@@ -17,6 +17,8 @@ fn paired() -> Config {
         tab_order: Default::default(),
         panel_width: None,
         settings_open: Vec::new(),
+        background_hidden: false,
+        outside_dismissed: Default::default(),
         notify: None,
         server: "http://127.0.0.1:7742".into(),
         device: Some(Device {
@@ -300,4 +302,24 @@ fn saves_notify_and_reads_old_configs() {
         serde_json::json!({"enabled": true, "kinds": ["permission", "idle"]})
     );
     assert_eq!(config::load(&path).unwrap(), Some(notified));
+}
+
+// gasho-web's `gasho.backgroundList`: written only once the list was hidden.
+#[test]
+fn saves_the_background_list_hidden_and_reads_old_configs() {
+    let dir = common::temp_dir("background");
+    let path = dir.join("gpui.json");
+    config::save(&path, &paired()).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(json.get("backgroundHidden").is_none());
+    assert!(!config::load(&path).unwrap().unwrap().background_hidden);
+
+    let hidden = Config {
+        background_hidden: true,
+        ..paired()
+    };
+    config::save(&path, &hidden).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(json["backgroundHidden"], true);
+    assert_eq!(config::load(&path).unwrap(), Some(hidden));
 }

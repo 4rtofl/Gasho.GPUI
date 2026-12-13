@@ -785,6 +785,7 @@ mod tests {
 
     use gpui::App;
 
+    use gasho_gpui::launch::Launch;
     use gasho_gpui::state::{MachineMemory, PastConversation};
     use gpui::{Focusable, Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size};
     use serde_json::{Value, json};
@@ -1274,7 +1275,7 @@ mod tests {
                 after: Route::Home,
                 asked: false,
             });
-            live.tab_launch = Some(("r2".into(), "m1".into(), "/repo".into()));
+            live.tab_launch = Some(("r2".into(), Launch::at("m1", "/repo")));
         });
         let (over_root, _) = moving(&root, cx);
         for id in ["tab-background-s1", "tab-removing-s1", "tabs-launching"] {
@@ -2466,7 +2467,7 @@ mod tests {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
         root.update(cx, |root, cx| {
-            live(root).tab_launch = Some(("r1".into(), "m1".into(), "/repo".into()));
+            live(root).tab_launch = Some(("r1".into(), Launch::at("m1", "/repo")));
             root.ws_event(
                 hub_event(json!({
                     "type": "command.result", "requestId": "r1", "machine": "m1",

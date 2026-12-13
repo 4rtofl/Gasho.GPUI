@@ -17,8 +17,8 @@ pub struct Match<'a> {
 }
 
 /// The skills whose name starts with the typed text, then those with a part of their name that does (after ":", "_"
-/// or "-": "review" finds "impl-review"), then those that have it anywhere in their name. Case is ignored. Each group
-/// is in the order of the names after their last ":", so that a plugin's skills sit among the others.
+/// or "-": "review" finds "impl-review", not "preview"). Case is ignored. Each group is in the order of the names after
+/// their last ":", so that a plugin's skills sit among the others.
 pub fn matches<'a>(skills: &'a [SkillInfo], query: &str) -> Vec<Match<'a>> {
     let q = query.to_lowercase();
     let mut found: Vec<(u8, Match<'a>)> = skills
@@ -32,10 +32,7 @@ pub fn matches<'a>(skills: &'a [SkillInfo], query: &str) -> Vec<Match<'a>> {
                 .match_indices([':', '_', '-'])
                 .map(|(at, _)| at + 1)
                 .find(|&at| name[at..].starts_with(&q));
-            if let Some(at) = after_separator {
-                return Some((1, Match { skill, at }));
-            }
-            name.find(&q).map(|at| (2, Match { skill, at }))
+            after_separator.map(|at| (1, Match { skill, at }))
         })
         .collect();
     let order = |s: &SkillInfo| {

@@ -31,7 +31,7 @@ use motion::{BADGE, Drawn, Motion, Part};
 use sorting::SortList;
 
 mod filter;
-mod heading;
+pub(super) mod heading;
 
 pub(super) use heading::{Launching, launch_menu_items};
 pub(super) mod motion;

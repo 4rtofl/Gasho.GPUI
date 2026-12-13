@@ -15,14 +15,15 @@ use super::super::scrollbar::ScrollbarsExt;
 use super::super::search_bar::search_bar;
 use super::super::sidebar::motion::{Drawn, Motion, Part};
 use super::super::sidebar::{button_row, item_row, list_area, slot};
+use super::super::tab_stops::{BUTTON_KEYS, act, pressable};
 use super::super::theme::{
     EMERALD_700, FOREGROUND, INDIGO_600, MUTED_FG, ORANGE_700, RADIUS_MD, RADIUS_XL, ROSE_600, SECONDARY, SKY_600,
     SUBTLE_FG, SURFACE_RAISED, TwText, VIOLET_600, border,
 };
 use super::super::{HEADING_NEW, HEADING_TITLE, Live, Root, Route, SETTINGS_QUERY, headings};
 use super::{
-    EFFORTS, Page, agent_effort_name, agent_efforts, agent_models, offers, offers_fable, sections, selected_model,
-    shows_default_agent,
+    EFFORTS, Page, agent_effort_name, agent_efforts, agent_models, offers, offers_fable, scrolled_page, sections,
+    selected_model, shows_default_agent,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +34,7 @@ pub(in crate::ui) enum Category {
     Codex,
     Antigravity,
     Sidebar,
+    Plugins,
     About,
 }
 
@@ -52,14 +54,19 @@ impl Category {
             Self::Codex => "既定のエージェント モデル Effort",
             Self::Antigravity => "モデル Effort",
             Self::Sidebar => "worktree の見出し 手で決めた状態",
+            // Found by the plugins' names and their settings' (`Row::words`).
+            Self::Plugins => "",
             Self::About => "バージョン gasho-hub gasho-daemon gasho-gpui コピー Beta を有効にする Stable チャネル 更新",
         }
     }
 }
 
 /// Where a category's settings are kept, beside its heading: this device only, or gasho-hub (the same for every one).
-const THIS_DEVICE: &str = "この端末だけ";
-const EVERY_DEVICE: &str = "どの端末でも同じ";
+pub(super) const THIS_DEVICE: &str = "この端末だけ";
+pub(super) const EVERY_DEVICE: &str = "どの端末でも同じ";
+
+/// fuchsia-700: the tile of 「プラグイン」.
+const FUCHSIA_700: u32 = 0xa800b7;
 
 /// The heading over the agents' categories, while nothing is searched for.
 const AGENTS_HEADING: &str = "新しいセッションの既定";
@@ -71,7 +78,7 @@ const GROUPS: [(Option<&str>, &[Category]); 4] = [
         Some(AGENTS_HEADING),
         &[Category::Claude, Category::Codex, Category::Antigravity],
     ),
-    (None, &[Category::Sidebar]),
+    (None, &[Category::Sidebar, Category::Plugins]),
     (None, &[Category::About]),
 ];
 
@@ -87,18 +94,25 @@ pub(super) struct Row {
     /// 「既定」 on the default agent's row.
     default: bool,
     scope: Option<&'static str>,
+    /// What else it is found by, besides its settings' names: the plugins' names and settings.
+    words: String,
 }
 
 /// Where the settings screen is: the category picked, and the screen to go back to.
 #[derive(Default)]
 pub(in crate::ui) struct Nav {
     /// None for the list on a narrow window, and the first category on a wide one.
-    category: Option<Category>,
+    pub(super) category: Option<Category>,
     /// The screen the settings were opened from.
     from: Option<Route>,
 }
 
 impl Nav {
+    /// Shows `category`.
+    pub(in crate::ui) fn show(&mut self, category: Category) {
+        self.category = Some(category);
+    }
+
     /// Opens the settings again at their list; `from` is the screen they are opened from, when it is not themselves.
     pub(in crate::ui) fn open(&mut self, from: Option<Route>) {
         self.category = None;
@@ -132,6 +146,7 @@ fn categories(live: &Live, size: u16, notify: &config::Notify) -> Vec<Row> {
             value: format!("会話の文字 {size}px"),
             default: false,
             scope: Some(THIS_DEVICE),
+            words: String::new(),
         },
         Row {
             id: Category::Notify,
@@ -145,6 +160,7 @@ fn categories(live: &Live, size: u16, notify: &config::Notify) -> Vec<Row> {
             },
             default: false,
             scope: None,
+            words: String::new(),
         },
     ];
     if let Some(server) = server {
@@ -161,6 +177,7 @@ fn categories(live: &Live, size: u16, notify: &config::Notify) -> Vec<Row> {
             value: defaults_text(CLAUDE, model.map(|_| model_name), effort),
             default: default_agent == Some(CLAUDE),
             scope: Some(EVERY_DEVICE),
+            words: String::new(),
         });
     }
     if let Some(defaults) = server.and_then(|s| s.agent_defaults.as_ref()) {
@@ -188,6 +205,7 @@ fn categories(live: &Live, size: u16, notify: &config::Notify) -> Vec<Row> {
                         value: defaults_text(agent, listed.map(|m| m.name.as_str()).or(model), effort),
                         default: default_agent == Some(agent),
                         scope: Some(EVERY_DEVICE),
+                        words: String::new(),
                     }
                 }),
         );
@@ -205,6 +223,26 @@ fn categories(live: &Live, size: u16, notify: &config::Notify) -> Vec<Row> {
             },
             default: false,
             scope: Some(EVERY_DEVICE),
+            words: String::new(),
+        });
+    }
+    let plugins = super::super::plugins::with_settings(live);
+    if !plugins.is_empty() {
+        rows.push(Row {
+            id: Category::Plugins,
+            name: "プラグイン",
+            icon: "puzzle",
+            tile: FUCHSIA_700,
+            value: plugins.iter().map(|p| p.name()).collect::<Vec<_>>().join("・"),
+            default: false,
+            scope: None,
+            words: plugins
+                .iter()
+                .flat_map(|p| {
+                    std::iter::once(p.name()).chain(p.manifest.settings.iter().map(|(_, s)| s.label.as_str()))
+                })
+                .collect::<Vec<_>>()
+                .join(" "),
         });
     }
     rows.push(Row {
@@ -215,6 +253,7 @@ fn categories(live: &Live, size: u16, notify: &config::Notify) -> Vec<Row> {
         value: format!("gasho-gpui {}", env!("CARGO_PKG_VERSION")),
         default: false,
         scope: None,
+        words: String::new(),
     });
     rows
 }
@@ -227,16 +266,61 @@ fn defaults_text(agent: &str, model: Option<&str>, effort: Option<&str>) -> Stri
     }
 }
 
-/// `text` to be searched: full-width letters, digits and spaces as half-width ones, and in lower case.
+/// The full-width katakana of the half-width ones U+FF66 to U+FF9D, in order (NFKC's).
+const HALF_KANA: [char; 56] = [
+    'ヲ', 'ァ', 'ィ', 'ゥ', 'ェ', 'ォ', 'ャ', 'ュ', 'ョ', 'ッ', 'ー', 'ア', 'イ', 'ウ', 'エ', 'オ', 'カ', 'キ', 'ク',
+    'ケ', 'コ', 'サ', 'シ', 'ス', 'セ', 'ソ', 'タ', 'チ', 'ツ', 'テ', 'ト', 'ナ', 'ニ', 'ヌ', 'ネ', 'ノ', 'ハ', 'ヒ',
+    'フ', 'ヘ', 'ホ', 'マ', 'ミ', 'ム', 'メ', 'モ', 'ヤ', 'ユ', 'ヨ', 'ラ', 'リ', 'ル', 'レ', 'ロ', 'ワ', 'ン',
+];
+
+/// `kana` with its (han)dakuten, as NFKC composes them: ｶﾞ to ガ, ﾊﾟ to パ, ｳﾞ to ヴ. None where there is no such letter.
+fn voiced(kana: char, mark: char) -> Option<char> {
+    let code = u32::from(kana);
+    let shifted = |by| char::from_u32(code + by);
+    match (kana, mark) {
+        ('ウ', '\u{ff9e}') => Some('ヴ'),
+        (_, '\u{ff9e}') if "カキクケコサシスセソタチツテト".contains(kana) => shifted(1),
+        ('ハ'..='ホ', '\u{ff9e}') if (code - u32::from('ハ')) % 3 == 0 => shifted(1),
+        ('ハ'..='ホ', '\u{ff9f}') if (code - u32::from('ハ')) % 3 == 0 => shifted(2),
+        _ => None,
+    }
+}
+
+/// `text` to be searched, as gasho-web's `normalize("NFKC").toLowerCase()` folds it for Japanese: full-width letters,
+/// digits and spaces as half-width ones, half-width katakana as full-width ones (with their (han)dakuten), circled
+/// numbers as digits, and in lower case.
 fn fold(text: &str) -> String {
-    text.chars()
-        .map(|c| match c {
+    let mut folded = String::with_capacity(text.len());
+    for c in text.chars() {
+        let c = match c {
             '\u{3000}' => ' ',
             '\u{ff01}'..='\u{ff5e}' => char::from_u32(u32::from(c) - 0xfee0).unwrap_or(c),
+            '\u{ff66}'..='\u{ff9d}' => HALF_KANA[(u32::from(c) - 0xff66) as usize],
+            '\u{ff9e}' | '\u{ff9f}' => {
+                let composed = folded.chars().last().and_then(|last| voiced(last, c));
+                if let Some(composed) = composed {
+                    folded.pop();
+                    folded.push(composed);
+                } else {
+                    folded.push(if c == '\u{ff9e}' { '\u{3099}' } else { '\u{309a}' });
+                }
+                continue;
+            }
+            '\u{ff61}' => '。',
+            '\u{ff62}' => '「',
+            '\u{ff63}' => '」',
+            '\u{ff64}' => '、',
+            '\u{ff65}' => '・',
+            // ① to ⑳.
+            '\u{2460}'..='\u{2473}' => {
+                folded.push_str(&(u32::from(c) - 0x245f).to_string());
+                continue;
+            }
             c => c,
-        })
-        .flat_map(char::to_lowercase)
-        .collect()
+        };
+        folded.extend(c.to_lowercase());
+    }
+    folded
 }
 
 /// Whether every word of `query` is in one of `texts`, as gasho-web's `matchesQuery`. An empty query finds all.
@@ -248,7 +332,7 @@ fn matches_query(query: &str, texts: &[&str]) -> bool {
 /// The categories found by `query`: by their names, what they are set to, and their settings' names.
 fn search<'a>(rows: &'a [Row], query: &str) -> Vec<&'a Row> {
     rows.iter()
-        .filter(|row| matches_query(query, &[row.name, &row.value, row.id.words()]))
+        .filter(|row| matches_query(query, &[row.name, &row.value, row.id.words(), &row.words]))
         .collect()
 }
 
@@ -332,42 +416,29 @@ pub(super) fn render(page: &Page, cx: &Context<Root>) -> AnyElement {
     let Some(shown) = page.settings.nav.shown(&rows, page.narrow) else {
         return list(page, &rows, cx);
     };
-    div()
-        .id(("settings", shown.id as usize))
-        .flex_1()
-        .min_w_0()
-        .h_full()
-        .overflow_y_scroll()
-        .child(
-            div()
-                .mx_auto()
-                .w_full()
-                .max_w(px(768.))
-                .when_else(page.narrow, |b| b.p_4(), |b| b.p_6())
-                .flex()
-                .flex_col()
-                .gap_4()
-                .when(page.narrow, |b| {
-                    b.child(back(
-                        "settings-to-list",
-                        "設定",
-                        cx.listener(|this, _, _, cx| this.settings_list(cx)),
-                    ))
-                })
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_x_3()
-                        .gap_y_1()
-                        .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child(shown.name))
-                        .children(shown.scope.map(scope_chip)),
-                )
-                .children(sections(page, Some(shown.id), cx)),
-        )
-        .scrollbars()
-        .into_any_element()
+    let mut items = Vec::new();
+    if page.narrow {
+        items.push(div().child(back(
+            "settings-to-list",
+            "設定",
+            cx.listener(|this, _, _, cx| this.settings_list(cx)),
+        )));
+    }
+    items.push(
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x_3()
+            .gap_y_1()
+            .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child(shown.name))
+            .children(shown.scope.map(scope_chip)),
+    );
+    let before = items.len();
+    items.extend(sections(page, Some(shown.id), cx));
+    // gasho-web's `gap-5 p-4 md:px-8 md:py-10`.
+    let pad = if page.narrow { (16., 16.) } else { (32., 40.) };
+    scrolled_page(("settings", shown.id as usize), page, pad, 20., items, before)
 }
 
 /// A narrow window's first page of the settings: the categories, to be searched, each opening its sections.
@@ -413,7 +484,7 @@ fn list(page: &Page, rows: &[Row], cx: &Context<Root>) -> AnyElement {
                                 .when_some(title, |b, title| {
                                     b.child(div().px_2().pb_1().tw_text_xs().text_color(rgb(MUTED_FG)).child(title))
                                 })
-                                .children(rows.into_iter().map(|row| list_row(row, cx)))
+                                .children(rows.into_iter().map(|row| list_row(row, page, cx)))
                         }),
                 )
                 .when(found.is_empty(), |b| b.child(none_found().px_2())),
@@ -422,9 +493,10 @@ fn list(page: &Page, rows: &[Row], cx: &Context<Root>) -> AnyElement {
         .into_any_element()
 }
 
-fn list_row(row: &Row, cx: &Context<Root>) -> impl IntoElement + use<> {
+/// A category of the list, which the keys come to by Tab as gasho-web's button, and press by Enter or Space.
+fn list_row(row: &Row, page: &Page, cx: &Context<Root>) -> AnyElement {
     let id = row.id;
-    div()
+    let row = div()
         .id(("settings-category", id as usize))
         .min_h(px(52.))
         .flex()
@@ -449,8 +521,18 @@ fn list_row(row: &Row, cx: &Context<Root>) -> impl IntoElement + use<> {
                         .child(row.value.clone()),
                 ),
         )
-        .child(icon("chevron-right", 16., rgb(MUTED_FG)))
-        .on_click(cx.listener(move |this, _, _, cx| this.pick_settings_category(id, cx)))
+        .child(icon("chevron-right", 16., rgb(MUTED_FG)));
+    pressable(
+        row,
+        &page.settings.stops.get(category_stop(id), cx),
+        BUTTON_KEYS,
+        Some(act(cx, move |this, _, cx| this.pick_settings_category(id, cx))),
+    )
+}
+
+/// The stop of the category `id`, in the list and in the sidebar.
+fn category_stop(id: Category) -> String {
+    format!("settings-category-{}", id as usize)
 }
 
 /// The sidebar's content while the settings are open on a wide window with the Beta feature: 「戻る」 at its top, the
@@ -473,7 +555,7 @@ pub(super) fn render_sidebar(page: &Page, collapsed: bool, motion: &Motion, cx: 
     let item = |row: &Row| {
         let id = row.id;
         let active = shown == Some(id);
-        item_row(("settings-category", id as usize), Part::List, active, None, motion, cx)
+        let row = item_row(("settings-category", id as usize), Part::List, active, None, motion, cx)
             .py(px(6.))
             // Into the row's padding, as gasho-web's tile (`-mx-1`): folded, it stays where the row's icons are.
             .child(tile(row, 28., 16.).mx(px(-4.)))
@@ -487,8 +569,13 @@ pub(super) fn render_sidebar(page: &Page, collapsed: bool, motion: &Motion, cx: 
                             .child(row.value.clone()),
                     ),
                 )
-            })
-            .on_click(cx.listener(move |this, _, _, cx| this.pick_settings_category(id, cx)))
+            });
+        pressable(
+            row,
+            &page.settings.stops.get(category_stop(id), cx),
+            BUTTON_KEYS,
+            Some(act(cx, move |this, _, cx| this.pick_settings_category(id, cx))),
+        )
     };
     div()
         .flex_1()
@@ -607,10 +694,12 @@ fn none_found() -> Div {
         .child("当てはまる設定はありません。")
 }
 
-/// Where a category's settings are kept, as a chip beside its heading.
-fn scope_chip(scope: &'static str) -> Div {
+/// Where a category's settings are kept, as a chip beside its heading, or beside a section's title where its category's
+/// sections are kept in different places (gasho-web's `ScopeChip`).
+pub(super) fn scope_chip(scope: &'static str) -> Div {
     div()
         .flex_none()
+        .font_weight(FontWeight::NORMAL)
         .px(px(10.))
         .py(px(2.))
         .rounded_full()
@@ -661,6 +750,7 @@ mod tests {
             value: value.to_owned(),
             default: false,
             scope: None,
+            words: String::new(),
         }
     }
 
@@ -685,6 +775,10 @@ mod tests {
         assert_eq!(ids(&search(&rows, "opus")), [Category::Claude]);
         assert_eq!(ids(&search(&rows, "ＥＦＦＯＲＴ　ｆａｂｌｅ")), [Category::Claude]);
         assert_eq!(ids(&search(&rows, "15px 見本")), [Category::Display]);
+        // NFKC, as gasho-web's: half-width katakana, with their (han)dakuten, and circled numbers.
+        assert_eq!(ids(&search(&rows, "ｵﾌ")), [Category::Notify]);
+        assert_eq!(ids(&search(&rows, "ﾊﾞｰｼﾞｮﾝ")), [Category::About]);
+        assert_eq!(fold("ｶﾞｷﾞﾂﾞﾃﾞﾄﾞﾊﾟﾋﾟﾌﾞｳﾞﾝﾞ①⑳｡"), "ガギヅデドパピブヴン\u{3099}120。");
         assert_eq!(ids(&search(&rows, "Stable")), [Category::About]);
         assert!(search(&rows, "見本 Stable").is_empty());
     }
@@ -883,50 +977,67 @@ mod tests {
             root.go(Route::Settings, cx);
             root
         });
-        let shown = [
-            (Category::Display, &[Section::Text][..]),
-            (Category::Notify, &[Section::Notify, Section::Home]),
-            (Category::Claude, &[Section::Agent, Section::Model, Section::Effort]),
-            (Category::Codex, &[Section::Agent, Section::Codex]),
-            (Category::Antigravity, &[Section::Agent, Section::Antigravity]),
-            (Category::Sidebar, &[Section::Headings]),
-            (Category::About, &[Section::Versions, Section::Channel]),
+        let key = |section: Section| (section as usize).to_string();
+        // The cards of each category, by what names them: a section's number, or the card's own name.
+        let shown: [(Category, Vec<String>); 7] = [
+            (Category::Display, vec![key(Section::Text)]),
+            (Category::Notify, vec![key(Section::Notify), key(Section::Home)]),
+            (
+                Category::Claude,
+                vec!["default-agent-claude".into(), key(Section::Model), key(Section::Effort)],
+            ),
+            (
+                Category::Codex,
+                vec!["default-agent-codex".into(), key(Section::Codex), "codex-effort".into()],
+            ),
+            (
+                Category::Antigravity,
+                vec![
+                    "default-agent-antigravity".into(),
+                    key(Section::Antigravity),
+                    "antigravity-effort".into(),
+                ],
+            ),
+            (Category::Sidebar, vec![key(Section::Headings)]),
+            (Category::About, vec![key(Section::Versions), key(Section::Channel)]),
         ];
         for width in [2464., 480.] {
             cx.simulate_resize(size(px(width), px(1400.)));
-            for (category, sections) in shown {
+            for (category, cards) in &shown {
+                let category = *category;
                 root.update(cx, |root, cx| root.pick_settings_category(category, cx));
                 cx.run_until_parked();
                 let at = format!("{category:?} at {width}px");
-                for &section in sections {
-                    let index = section as usize;
-                    let card = bounds(cx, format!("settings-card-{index}"));
-                    let body = bounds(cx, format!("settings-body-{index}"));
-                    let action = bounds(cx, format!("settings-action-{index}"));
+                for name in cards {
+                    let card = bounds(cx, format!("settings-card-{name}"));
                     // Also tells a card left from a wider window, which the bounds drawn keep.
                     assert!(
                         card.right() <= px(width),
-                        "{section:?}'s card runs out of the window in {at}"
+                        "{name}'s card runs out of the window in {at}"
                     );
                     // The card's border and padding are 1px and 16px on each side.
-                    assert_eq!(body.size.width, card.size.width - px(34.), "{section:?}'s body in {at}");
-                    assert!(
-                        action.right() <= card.right(),
-                        "{section:?}'s summary runs out of the card in {at}"
-                    );
+                    if let Some(body) = cx.debug_bounds(format!("settings-body-{name}").leak()) {
+                        assert_eq!(body.size.width, card.size.width - px(34.), "{name}'s body in {at}");
+                    } else {
+                        assert!(name.starts_with("default-agent-"), "{name}'s body is not drawn in {at}");
+                    }
+                    if let Some(action) = cx.debug_bounds(format!("settings-action-{name}").leak()) {
+                        assert!(
+                            action.right() <= card.right(),
+                            "{name}'s summary runs out of the card in {at}"
+                        );
+                    }
                 }
-                let body = |cx: &mut VisualTestContext, section: Section| {
-                    bounds(cx, format!("settings-body-{}", section as usize))
-                };
+                let body = |cx: &mut VisualTestContext, name: &str| bounds(cx, format!("settings-body-{name}"));
                 // The Effort tabs' bar takes the whole width of the body, as gasho-web's in its block.
                 let tabs = match category {
-                    Category::Claude => Some(("effort-bar", Section::Effort)),
-                    Category::Codex => Some(("agent-effort-bar", Section::Codex)),
-                    Category::Antigravity => Some(("agent-effort-bar", Section::Antigravity)),
+                    Category::Claude => Some(("effort-bar", key(Section::Effort))),
+                    Category::Codex => Some(("agent-effort-bar", "codex-effort".to_owned())),
+                    Category::Antigravity => Some(("agent-effort-bar", "antigravity-effort".to_owned())),
                     _ => None,
                 };
-                if let Some((bar, section)) = tabs {
-                    let (bar, body) = (bounds(cx, bar.to_owned()), body(cx, section));
+                if let Some((bar, name)) = tabs {
+                    let (bar, body) = (bounds(cx, bar.to_owned()), body(cx, &name));
                     assert_eq!(
                         (bar.left(), bar.right()),
                         (body.left(), body.right()),
@@ -936,7 +1047,7 @@ mod tests {
                 match category {
                     Category::Notify => {
                         for (section, name) in [(Section::Notify, "notify-kind"), (Section::Home, "home-kind")] {
-                            let body = body(cx, section);
+                            let body = body(cx, &key(section));
                             for index in 0..gasho_gpui::notify::KINDS.len() {
                                 let kind = bounds(cx, format!("{name}-{index}"));
                                 // Beside its switch, and not squeezed to a letter a line.
@@ -951,7 +1062,7 @@ mod tests {
                     }
                     Category::Sidebar => {
                         let new = bounds(cx, "heading-new".to_owned());
-                        let body = body(cx, Section::Headings);
+                        let body = body(cx, &key(Section::Headings));
                         assert!(
                             new.size.width > body.size.width / 2.,
                             "the new heading's field in {at}: {new:?}"
@@ -959,19 +1070,40 @@ mod tests {
                         assert!(new.right() <= body.right(), "the new heading's field in {at}: {new:?}");
                     }
                     Category::Codex | Category::Antigravity => {
-                        let (agent, section) = if category == Category::Codex {
-                            (CODEX, Section::Codex)
+                        let agent = if category == Category::Codex {
+                            CODEX
                         } else {
-                            (ANTIGRAVITY, Section::Antigravity)
+                            ANTIGRAVITY
                         };
-                        let body = body(cx, section);
-                        for group in ["model-field", "effort"] {
-                            let choices = bounds(cx, format!("{agent}-{group}"));
-                            assert!(
-                                choices.right() <= body.right(),
-                                "{agent}'s {group}s run out in {at}: {choices:?}"
-                            );
+                        let models = bounds(cx, format!("{agent}-model-field"));
+                        let model_body = body(
+                            cx,
+                            &key(if agent == CODEX {
+                                Section::Codex
+                            } else {
+                                Section::Antigravity
+                            }),
+                        );
+                        assert!(
+                            models.right() <= model_body.right(),
+                            "{agent}'s models run out in {at}: {models:?}"
+                        );
+                        // The model cards sit side by side where there is room, and one a row where there is not.
+                        let (first, second) = (
+                            bounds(cx, format!("{agent}-model-card-0")),
+                            bounds(cx, format!("{agent}-model-card-1")),
+                        );
+                        if width > 1000. {
+                            assert_eq!(first.top(), second.top(), "{agent}'s model cards in {at}");
+                        } else {
+                            assert!(second.top() > first.top(), "{agent}'s model cards in {at}");
                         }
+                        let effort = bounds(cx, format!("{agent}-effort"));
+                        let effort_body = body(cx, &format!("{agent}-effort"));
+                        assert!(
+                            effort.right() <= effort_body.right(),
+                            "{agent}'s efforts run out in {at}: {effort:?}"
+                        );
                     }
                     _ => {}
                 }

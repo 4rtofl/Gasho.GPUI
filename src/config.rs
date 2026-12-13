@@ -48,6 +48,15 @@ pub struct Config {
     /// first. Kept through a logout, as the sidebar is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub settings_open: Vec<String>,
+    /// The list of the work running in the background above the message box was hidden with its button, for every
+    /// session (gasho-web's `gasho.backgroundList`). Kept through a logout, as the sidebar is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background_hidden: bool,
+    /// The conversations open outside Gasho in each worktree when the banner above its tabs was closed (gasho-web's
+    /// `gasho.outsideSessions.dismissed`): while only they are open, it stays closed. Kept through a logout, as
+    /// gasho-web's localStorage is.
+    #[serde(default, skip_serializing_if = "crate::outside::OutsideDismissed::is_empty")]
+    pub outside_dismissed: crate::outside::OutsideDismissed,
 }
 
 /// Which notifications of gasho-hub this device shows as the OS's desktop notifications.

@@ -10,6 +10,7 @@ mod auth;
 mod badge;
 mod beta;
 mod builtin_plugins;
+mod cleared;
 mod clock;
 mod combobox;
 mod composer;
@@ -129,10 +130,11 @@ use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
-    BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN,
-    MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode, QuestionAnswer, REPLY_VISUALS,
-    SESSION_PAGING, SETTINGS_SIDEBAR, SentFileKind, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript,
-    TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeHeading, agent_of, display_name,
+    ACCOUNT_USAGE, BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, GashoNotification,
+    HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode,
+    QuestionAnswer, REPLY_VISUALS, SESSION_PAGING, SETTINGS_SIDEBAR, SentFileKind, SessionInfo, SessionProfile,
+    SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeHeading,
+    agent_of, display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::turns;
@@ -517,8 +519,9 @@ struct Live {
     /// The `session.remove`s not answered yet, kept after their sessions are closed, for a failure that comes after
     /// the list no longer has the session (and to drop its draft on success).
     removing: Vec<dialogs::Removal>,
-    /// The `requestId`, the machine and the folder of the `session.launch` the tabs' "+" sent.
-    tab_launch: Option<(String, String, String)>,
+    /// The `requestId` of the `session.launch` the tabs' "+" sent, and what it starts: sent again with `trust` from
+    /// the launcher, should Claude Code ask whether to trust the folder.
+    tab_launch: Option<(String, Launch)>,
     /// The session a category's 「＋」 started, until its answer comes.
     heading_launch: Option<sidebar::Launching>,
     /// Why the tabs' "+" could not start a session: told among the tabs until it is pressed again, or another session
@@ -864,6 +867,13 @@ struct History {
     /// The `requestId` of the `session.resume` not answered yet, and the conversation it resumes.
     resuming: Option<(String, String)>,
     error: Option<SharedString>,
+    /// The account picked above the list for each agent's conversations; none: the one it ran with (gasho-web's
+    /// `accounts` of `SessionHistory`).
+    accounts: HashMap<String, String>,
+    /// Resumed with something to tell before going to it: the session, and what it tells (gasho-web's `notice`).
+    notice: Option<(String, SharedString)>,
+    /// The focus of the fields of the accounts.
+    stops: tab_stops::Stops,
 }
 
 impl History {
@@ -882,10 +892,14 @@ impl History {
                 self.error = Some(failed("履歴を読めませんでした", result));
             }
         } else if self.resuming.take_if(|(r, _)| r == id).is_some() {
-            if result.ok {
-                return result.session_id.clone();
+            match (result.ok, &result.session_id) {
+                // What the answer warns of is told in the list, with 「開く」 to go to the session.
+                (true, Some(session_id)) => match &result.warning {
+                    Some(warning) => self.notice = Some((session_id.clone(), warning.clone().into())),
+                    None => return Some(session_id.clone()),
+                },
+                _ => self.error = Some(failed("再開できませんでした", result)),
             }
-            self.error = Some(failed("再開できませんでした", result));
         }
         None
     }
@@ -911,6 +925,9 @@ pub struct Pending {
     at: f64,
 }
 
+/// How long the error of files not attached stays (gasho-web's `flashError`).
+const ATTACH_ERROR_FOR: Duration = Duration::from_secs(5);
+
 /// How long a message typed into the session stays shown from here, should the conversation not show it by then.
 const SENT_GRACE: Duration = Duration::from_secs(20);
 
@@ -933,13 +950,84 @@ fn settle_pending_list(pending: &mut Vec<Pending>, transcript: &Transcript) {
     });
 }
 
-/// An input currently waiting for its `command.result` from gasho-hub, tracked per session in [`Root`].
+/// Drops the inputs that may not have been sent once the conversation shows them (gasho-web's `notRecordedYet`).
+fn settle_unsent_list(unsent: &mut Vec<Unsent>, transcript: &Transcript) {
+    let names: Vec<Vec<String>> = unsent.iter().map(|u| u.attachments.names()).collect();
+    let refs: Vec<pending::PendingRef<'_>> = unsent
+        .iter()
+        .zip(&names)
+        .map(|(u, files)| pending::PendingRef {
+            text: &u.text,
+            files,
+            after: u.after,
+        })
+        .collect();
+    let matched = pending::match_recorded(&refs, &transcript.entries, transcript.start);
+    let mut idx = 0;
+    unsent.retain(|_| {
+        let recorded = matched.get(idx).copied().unwrap_or(false);
+        idx += 1;
+        !recorded
+    });
+}
+
+/// An input currently waiting for its `command.result` from gasho-hub. The box was emptied as it was sent (gasho-web's
+/// `PromptInput`): what it held is kept here, to be put back should it not be taken.
 struct Sending {
+    /// `(machine, session_id)`.
+    key: (String, String),
     request_id: String,
+    /// What is sent: trimmed.
     text: String,
-    attachment_ids: Vec<u64>,
+    /// What the box held, as it was typed.
+    typed: String,
+    attachments: AttachmentQueue,
+    thumbs: HashMap<u64, Arc<gpui::RenderImage>>,
     picks: Picks,
-    browse_gen: u64,
+    /// How many entries the conversation had when it was sent.
+    after: u64,
+}
+
+#[cfg(all(test, target_os = "linux"))]
+impl Sending {
+    /// An input of `text` with no files, sent to the session `(machine, session_id)` as `request_id`.
+    fn for_test(key: (&str, &str), request_id: &str, text: &str) -> Self {
+        Self {
+            key: (key.0.to_owned(), key.1.to_owned()),
+            request_id: request_id.to_owned(),
+            text: text.to_owned(),
+            typed: text.to_owned(),
+            attachments: AttachmentQueue::default(),
+            thumbs: HashMap::new(),
+            picks: Picks::default(),
+            after: 0,
+        }
+    }
+}
+
+/// An input sent when the connection closed before its result came: it may have been typed into the session, so it is
+/// not put back in the box until asked (gasho-web's `unsent`, `views/session.tsx`), and goes once the conversation
+/// shows it.
+struct Unsent {
+    text: String,
+    attachments: AttachmentQueue,
+    thumbs: HashMap<u64, Arc<gpui::RenderImage>>,
+    after: u64,
+}
+
+/// What the message box says of the inputs that may not have been sent ([`Unsent`]): gasho-web's `UNKNOWN_SENT`.
+const UNKNOWN_SENT_HEAD: &str = "Gasho サーバーとの接続が切れたので、送れたか分かりません。Claude の作業中に届いた指示は、作業が終わってから会話に出ます。";
+
+/// The note of the first [`Unsent`], whether the conversation read again holds less than came after it was sent
+/// (gasho-web's `UNKNOWN_SENT_UNREAD`).
+pub(super) fn unknown_sent(unread: bool) -> String {
+    if unread {
+        format!(
+            "{UNKNOWN_SENT_HEAD}切れているあいだに進んだ会話は、上に遡ると読み込みます。そこにも出ていなければ、入力欄に戻して、もう一度送ってください。"
+        )
+    } else {
+        format!("{UNKNOWN_SENT_HEAD}出なければ、入力欄に戻して、もう一度送ってください。")
+    }
 }
 
 /// Unsent composer text and attachments preserved while switching away from a session.
@@ -1067,8 +1155,16 @@ struct Detail {
     skills_at: Option<Instant>,
     /// The `requestId` of the `session.skills` not answered yet.
     skills_request: Option<String>,
+    /// Why the last read of `skills` failed; none once one did not.
+    skills_error: Option<String>,
+    /// Takes the error of files not attached away after [`ATTACH_ERROR_FOR`].
+    attach_error_timer: Option<Task<()>>,
+    /// The conversation was clicked since the message box was: the box is left as gasho-web's is as its focus goes
+    /// (the "/" and ":" lists put away, its border at rest), though the keys still go to it.
+    left_box: bool,
     /// The row of the "/" list Enter picks.
-    slash_active: usize,
+    /// The "/" list's row chosen by ↑↓ or the pointer: none until then.
+    slash_active: Option<usize>,
     slash_scroll: ScrollHandle,
     /// The text the "/" list was closed at with Esc: it stays closed until the text changes.
     slash_closed: Option<String>,
@@ -1169,8 +1265,11 @@ impl Detail {
             skills: None,
             skills_at: None,
             skills_request: None,
+            skills_error: None,
+            attach_error_timer: None,
+            left_box: false,
             send_failed: None,
-            slash_active: 0,
+            slash_active: None,
             slash_scroll: ScrollHandle::new(),
             slash_closed: None,
             emoji_active: 0,
@@ -1262,12 +1361,12 @@ impl Detail {
             && detail::near_transcript_top(self.scroll.offset().y, self.scroll.bounds().size.height)
     }
 
-    fn connection_lost(&mut self, had_inflight_send: bool) {
+    /// An input whose result was lost is not said here: it is kept to put back ([`Unsent`]).
+    fn connection_lost(&mut self) {
         if self.loading == Some(Loading::Older) {
             self.older_error = Some("gasho-hub との接続が切れました".into());
         }
         let waited = self.loading == Some(Loading::Last)
-            || had_inflight_send
             || self.answers.values().any(|a| matches!(a, Answer::Sending { .. }))
             || self.interrupting.is_some()
             || self.renaming.is_some()
@@ -1427,13 +1526,13 @@ impl Live {
             .collect()
     }
 
-    fn connection_lost(&mut self, had_inflight_send: bool) {
+    fn connection_lost(&mut self) {
         self.removing.clear();
         self.tab_launch = None;
         self.heading_launch = None;
         self.worktree_history.connection_lost();
         if let Some(detail) = &mut self.detail {
-            detail.connection_lost(had_inflight_send);
+            detail.connection_lost();
         }
         if let Some(launcher) = &mut self.launcher {
             launcher.connection_lost();
@@ -1538,7 +1637,11 @@ impl Live {
         let id = machine.id.clone();
         let usage = machine.connected && machine.can_read_usage && session.agent() == CLAUDE;
         // The usage of the account the session runs with, where it can be read; else the default account's.
-        let account = session.account.clone().filter(|_| machine.can_read_account_usage);
+        // With the Beta feature account-usage only (gasho-web's `readsAccountUsage`).
+        let account = session
+            .account
+            .clone()
+            .filter(|_| machine.can_read_account_usage && self.machines.beta_enabled(ACCOUNT_USAGE));
         if usage {
             self.send(&ClientToHub::UsageGet {
                 machine: id.clone(),
@@ -1739,6 +1842,8 @@ impl Live {
                         detail.skills = Some(result.skills.clone().unwrap_or_default());
                     }
                     detail.skills_at = result.ok.then(Instant::now);
+                    detail.skills_error =
+                        (!result.ok).then(|| result.error.clone().unwrap_or_else(|| "読み込めませんでした。".into()));
                 } else if detail.forking.take_if(|r| *r == request_id).is_some() {
                     detail.result(&result, "");
                     if let (true, Some(session_id)) = (result.ok, &result.session_id) {
@@ -1814,6 +1919,8 @@ struct AfterEvents {
     restore: bool,
     sync_notification_reads: bool,
     machines_changed: bool,
+    /// The plugins changed: the settings' fields of theirs are made again for them.
+    plugins_changed: bool,
     /// What the open session's images depended on as the messages taken since an event of another kind began: `None`
     /// once they are seen to.
     media_was: Option<MediaState>,
@@ -1989,8 +2096,10 @@ pub struct Root {
     /// What was picked in the message box of each session (machine, session) left with it, kept while Gasho is open
     /// (gasho-web's `usePicks`, `lib/drafts.ts`).
     kept_picks: HashMap<(String, String), Picks>,
-    /// In-flight `session.input` requests keyed by `(machine, session_id)`, surviving tab switches.
-    sending_inputs: HashMap<(String, String), Sending>,
+    /// In-flight `session.input` requests, surviving tab switches: several may be for one session.
+    sending_inputs: Vec<Sending>,
+    /// The inputs of each session `(machine, session_id)` whose results were lost with the connection, oldest first.
+    unsent: HashMap<(String, String), Vec<Unsent>>,
     /// Pending user messages keyed by `(machine, session_id)`, surviving tab switches.
     pending_inputs: HashMap<(String, String), Vec<Pending>>,
     /// The messages a reply card sent again, unanswered, by their `requestId`: their sessions and cards, surviving tab
@@ -2016,6 +2125,9 @@ pub struct Root {
     panel_focus: FocusHandle,
     /// The width the panel beside the conversation was given; none, 40% of the window.
     panel_width: Option<f32>,
+    /// Whether the list of the work running in the background shows above the message box: hidden with its button, it
+    /// is for every session, and next time too (gasho-web's `useBackgroundListOpen`).
+    background_open: bool,
     /// The panel's left edge, dragged to change its width.
     panel_edge: resize_edge::Edge,
     edge_focus: resize_edge::EdgeFocus,
@@ -2052,6 +2164,8 @@ impl Root {
         let mut home_tiles = home::TileOrder::new(saved.as_ref().map_or(&[], |c| &c.home_tile_order), cx);
         home_tiles.let_go_on_blur(window, cx);
         let tab_sort = session_tabs::TabSort::new(saved.as_ref().map(|c| c.tab_order.clone()).unwrap_or_default());
+        let background_open = !saved.as_ref().is_some_and(|c| c.background_hidden);
+        let outside_dismissed = saved.as_ref().map(|c| c.outside_dismissed.clone()).unwrap_or_default();
         let panel_width = saved
             .as_ref()
             .and_then(|c| c.panel_width)
@@ -2062,8 +2176,8 @@ impl Root {
         );
         let inputs = [
             cx.new(|cx| TextInput::new(false, &server, DEFAULT_SERVER, cx)),
-            cx.new(|cx| TextInput::new(false, &default_name(), "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "ABCD-2345", cx).code()),
+            cx.new(|cx| TextInput::new(false, &default_name(), "", cx).max_chars(60)),
+            cx.new(|cx| TextInput::new(false, "", "ABCD-2345", cx).code().upper()),
             cx.new(|cx| TextInput::new(true, "", composer::PROMPT_PLACEHOLDER, cx).prompt()),
             cx.new(|cx| TextInput::new(false, "", "/home/me/project", cx)),
             cx.new(|cx| TextInput::new(false, "", "空なら Claude Code が名付けます", cx)),
@@ -2074,8 +2188,8 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "空ならリポジトリの名前", cx)),
             cx.new(|cx| TextInput::new(false, "", "/home/me/repos/…（絶対パス）", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
-            cx.new(|cx| TextInput::new(false, "", "新しい見出しの名前", cx).tab_stop()),
-            cx.new(|cx| TextInput::new(false, "", "見出しの名前", cx).tab_stop()),
+            cx.new(|cx| TextInput::new(false, "", "新しい見出しの名前", cx).field().tab_stop()),
+            cx.new(|cx| TextInput::new(false, "", "見出しの名前", cx).field().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "feat/", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
@@ -2090,6 +2204,10 @@ impl Root {
             })
             .detach();
         }
+        // gasho-web's `onBlur={commit}`: a heading's name is kept once its field is left.
+        let heading_title = inputs[HEADING_TITLE].read(cx).focus_handle(cx);
+        cx.on_blur(&heading_title, window, |this, _, cx| this.save_heading_title(cx))
+            .detach();
         cx.observe_window_activation(window, |this, window, cx| {
             this.window_activation_changed(window.is_window_active(), cx);
         })
@@ -2138,11 +2256,12 @@ impl Root {
             emoji_seen: (String::new(), false),
             drafts: HashMap::new(),
             kept_picks: HashMap::new(),
-            sending_inputs: HashMap::new(),
+            sending_inputs: Vec::new(),
+            unsent: HashMap::new(),
             pending_inputs: HashMap::new(),
             resends: HashMap::new(),
             prompt_histories: HashMap::new(),
-            outside_dismissed: OutsideDismissed::default(),
+            outside_dismissed,
             outside_notices: HashMap::new(),
             menu: None,
             menu_opener: None,
@@ -2152,6 +2271,7 @@ impl Root {
             terminal_focus: cx.focus_handle(),
             panel_focus: cx.focus_handle(),
             panel_width,
+            background_open,
             panel_edge: resize_edge::Edge::default(),
             edge_focus: resize_edge::EdgeFocus::new(cx),
             replace_moves: false,
@@ -2324,7 +2444,9 @@ impl Root {
         cx.notify();
     }
 
-    fn logout(&mut self, cx: &mut Context<Self>) {
+    /// Signs this device out, revoking its registration. `in_dialog`: from the dialog that revokes it, which keeps why
+    /// it could not.
+    fn logout(&mut self, in_dialog: bool, cx: &mut Context<Self>) {
         if self.task.is_some() {
             return;
         }
@@ -2346,16 +2468,16 @@ impl Root {
         self.settings.connection_lost();
         self.accounts.connection_lost();
         self.sidebar.placing.clear();
-        self.run(cx, logout, |this, result, cx| match result {
+        self.run(cx, logout, move |this, result, cx| match result {
             Ok(()) => {
                 this.palette = None;
                 this.notice = None;
                 this.drafts.clear();
                 this.kept_picks.clear();
                 this.sending_inputs.clear();
+                this.unsent.clear();
                 this.pending_inputs.clear();
                 this.prompt_histories.clear();
-                this.outside_dismissed.clear();
                 this.outside_notices.clear();
                 this.close_panel(cx);
                 this.panel_file_logout(cx);
@@ -2365,7 +2487,13 @@ impl Root {
                 this.screen = Screen::Pair;
             }
             Err(e) => {
-                this.notice = Some(format!("ログアウトできませんでした: {e}").into());
+                match this.device_dialog().filter(|_| in_dialog) {
+                    Some(dialog) => {
+                        dialog.busy = false;
+                        dialog.error = Some(e.to_string().into());
+                    }
+                    None => this.notice = Some(format!("ログアウトできませんでした: {e}").into()),
+                }
                 this.open_ws(cx);
             }
         });
@@ -2460,6 +2588,9 @@ impl Root {
         if !after.any {
             return;
         }
+        if after.plugins_changed {
+            self.plugin_fields(cx);
+        }
         if after.machines_changed {
             self.remember_worktrees();
             self.forget_stop_said();
@@ -2527,17 +2658,12 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        let open_key = live
-            .detail
-            .as_ref()
-            .map(|d| (d.transcript.machine.clone(), d.transcript.session_id.clone()));
         match event {
             ws::Event::Connecting => live.link = Link::Connecting,
             ws::Event::Connected => {
                 live.link = Link::Online;
                 live.machines.beta = None;
-                let had_send = open_key.as_ref().is_some_and(|k| self.sending_inputs.contains_key(k));
-                live.connection_lost(had_send);
+                live.connection_lost();
                 // Before the open transcript is asked for (with the snapshot): gasho-hub takes them in order.
                 live.send(&ClientToHub::Features {
                     features: FEATURES.to_vec(),
@@ -2557,8 +2683,7 @@ impl Root {
             ws::Event::Reconnecting { .. } => {
                 live.link = Link::Reconnecting;
                 live.beta_disconnected();
-                let had_send = open_key.as_ref().is_some_and(|k| self.sending_inputs.contains_key(k));
-                live.connection_lost(had_send);
+                live.connection_lost();
                 self.clear_inflight_inputs();
                 self.resends_lost(cx);
                 self.panel_connection_lost(cx);
@@ -2614,14 +2739,13 @@ impl Root {
                 if let HubToClient::Notification { notification } = &message
                     && !live.machines.notifications.iter().any(|n| n.id == notification.id)
                     && live.machines.notification_is_listed(notification)
+                    && notify::should_show(&self.notify, notification, cx.active_window().is_some())
                 {
-                    let viewing = live.route.session_key()
-                        == Some((notification.machine.as_str(), notification.session_id.as_str()));
-                    if notify::should_show(&self.notify, notification, cx.active_window().is_some(), viewing) {
-                        notify::show(notification.title.clone());
-                    }
+                    let clicked = Self::on_notification_clicked(notification, cx);
+                    notify::show(notification.title.clone(), clicked);
                 }
                 let beta = matches!(message, HubToClient::Beta { .. });
+                after.plugins_changed |= matches!(message, HubToClient::Plugins { .. } | HubToClient::Snapshot { .. });
                 // What the machines did not take: of the open session, and the answers.
                 let version = live.machines.list.version();
                 let message = live.machines.apply(message);
@@ -2634,6 +2758,10 @@ impl Root {
                 }
                 if machines_changed {
                     self.accounts.sync(&live.machines.list);
+                }
+                // The accounts open read their usage again as they, or the Beta features, change.
+                if (machines_changed || beta) && self.accounts.usage_to_read(&live.machines) {
+                    live.read_account_usage(None);
                 }
                 if let Some(HubToClient::CommandResult {
                     machine,
@@ -2688,9 +2816,9 @@ impl Root {
                 // A session the tabs' "+" started opens; a folder it asks to trust is left to the launcher.
                 let mut tab_launched = None;
                 if let Some(HubToClient::CommandResult { request_id, result, .. }) = &message
-                    && let Some((_, machine, cwd)) = live.tab_launch.take_if(|(r, _, _)| r == request_id)
+                    && let Some((_, launch)) = live.tab_launch.take_if(|(r, _)| r == request_id)
                 {
-                    tab_launched = Some((machine, cwd, result.clone()));
+                    tab_launched = Some((launch, result.clone()));
                 }
                 let heading_launched = match &message {
                     Some(HubToClient::CommandResult { request_id, result, .. })
@@ -2725,11 +2853,15 @@ impl Root {
                 if let Some(route) = leave_to {
                     self.replacing(cx, |this, cx| this.go(route, cx));
                 }
+                if after.machines_changed {
+                    self.follow_cleared(cx);
+                }
                 if let Some(key) = removed_session {
                     self.drafts.remove(&key);
                     self.kept_picks.remove(&key);
                     self.pending_inputs.remove(&key);
-                    self.sending_inputs.remove(&key);
+                    self.sending_inputs.retain(|s| s.key != key);
+                    self.unsent.remove(&key);
                     self.prompt_histories.remove(&key);
                 }
                 if transcript_changed {
@@ -2750,15 +2882,19 @@ impl Root {
                 if let Some((request_id, result)) = heading_launched {
                     self.heading_launched(&request_id, &result, cx);
                 }
-                if let Some((machine, cwd, result)) = tab_launched {
+                if let Some((launch, result)) = tab_launched {
                     match (&result.session_id, result.ok) {
-                        (Some(session_id), true) => self.open_session(&machine, session_id, cx),
-                        _ if result.needs_trust => {
-                            self.open_launcher(&machine, &cwd, LaunchPlacement::Modal, cx);
-                            if let Some(launcher) = self.launcher_mut() {
-                                launcher.error =
-                                    Some("このフォルダーを信頼するかを確かめてから、もう一度起動してください".into());
+                        // Started without a default its agent does not offer: said at the top of the session it goes to.
+                        (Some(session_id), true) => {
+                            self.open_session(&launch.machine, session_id, cx);
+                            if let Some(warning) = result.warning.clone() {
+                                self.notice = Some(warning.into());
                             }
+                        }
+                        // Claude Code asks whether to trust the folder: the launcher asks it, with what Claude Code
+                        // warned of, and 「信頼して起動する」 there starts the same session (gasho-web's `onAskTrust`).
+                        _ if result.needs_trust => {
+                            self.open_failed_launch(launch, None, result.trust_warnings.clone(), cx)
                         }
                         (_, true) => {}
                         (_, false) => {
@@ -2821,9 +2957,9 @@ impl Root {
                 self.drafts.clear();
                 self.kept_picks.clear();
                 self.sending_inputs.clear();
+                self.unsent.clear();
                 self.pending_inputs.clear();
                 self.prompt_histories.clear();
-                self.outside_dismissed.clear();
                 self.outside_notices.clear();
                 self.close_panel(cx);
                 self.panel_file_logout(cx);
@@ -3024,7 +3160,10 @@ impl Root {
             InputEvent::Nav(nav) => self.slash_nav(*nav, cx),
             InputEvent::History(nav) if index == INPUT => self.recall_history(*nav, cx),
             InputEvent::History(_) => {}
-            InputEvent::Edited if index == INPUT => self.history_edited(),
+            InputEvent::Edited if index == INPUT => {
+                self.history_edited();
+                self.back_in_box(cx);
+            }
             InputEvent::Edited if index == DEVICE_NAME => self.device_name_edited(cx),
             InputEvent::Edited if index == SESSION_NAME => self.session_name_edited(cx),
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
@@ -3032,6 +3171,8 @@ impl Root {
             InputEvent::Edited => {}
             InputEvent::PasteImages(images) if index == INPUT => self.paste_images(images.take(), cx),
             InputEvent::PasteImages(_) => {}
+            InputEvent::PastePaths(paths) if index == INPUT => self.drop_paths(paths.take(), cx),
+            InputEvent::PastePaths(_) => {}
             InputEvent::Tab { back } => {
                 if self.tab_dialog(*back, window, cx) || self.tab_questions(*back, window, cx) {
                     return;
@@ -3098,7 +3239,7 @@ impl Root {
                 SETTINGS_QUERY => self.open_found_setting(cx),
                 BETA_QUERY => {}
                 HEADING_NEW => self.add_heading(cx),
-                HEADING_TITLE => self.save_heading_title(cx),
+                HEADING_TITLE => self.submit_heading_title(window, cx),
                 RENAME => self.save_rename(cx),
                 _ => self.send_input(cx),
             },
@@ -3197,6 +3338,7 @@ impl Root {
         live.launcher = None;
         let hid = live.hide_detail();
         let mut opened = Detail::new(machine, session_id, awaiting);
+        opened.background_open = self.background_open;
         opened.cwd = live.machines.session(machine, session_id).map(|(_, s)| s.cwd.clone());
         if let Some(kept) = live.hidden.show(machine, session_id, Instant::now()) {
             opened.transcript = kept;
@@ -3576,9 +3718,6 @@ impl Root {
             Some(detail) => (detail.transcript.machine.clone(), detail.transcript.session_id.clone()),
             None => return,
         };
-        if self.sending_inputs.contains_key(&key) {
-            return;
-        }
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
@@ -3636,7 +3775,6 @@ impl Root {
             });
         let attachments = (!detail.attachments.is_empty()).then(|| detail.attachments.clone());
         let file_names = detail.attachments.names();
-        let attachment_ids = detail.attachments.ids();
         let sent_picks = detail.picks.clone();
         let after = detail.transcript.start + detail.transcript.entries.len() as u64;
         // Sent while Claude is stopped, it shows at once as the newest page (gasho-web's `newPage`).
@@ -3656,20 +3794,22 @@ impl Root {
             agent_effort: own.effort,
             files: attachments.map(|a| a.to_input_files()),
         });
-        if let Some(detail) = &mut live.detail {
-            detail.notice = None;
-            match sent {
-                Ok(()) => {
-                    detail.error = None;
-                    detail.scroll_to_bottom();
-                }
-                Err(e) => {
-                    detail.error = Some(format!("送信できませんでした: {e}").into());
-                    cx.notify();
-                    return;
-                }
-            }
+        let Some(detail) = &mut live.detail else {
+            return;
+        };
+        detail.notice = None;
+        if let Err(e) = sent {
+            detail.error = Some(format!("送信できませんでした: {e}").into());
+            cx.notify();
+            return;
         }
+        detail.error = None;
+        detail.send_failed = None;
+        detail.scroll_to_bottom();
+        // Emptied at once, and in the history at once (gasho-web's `submit`): another can be written and sent while this
+        // one's result is awaited, and what it held comes back should it not be taken.
+        let sent_attachments = std::mem::take(&mut detail.attachments);
+        let sent_thumbs = std::mem::take(&mut detail.attachment_thumbs);
         self.pending_inputs.entry(key.clone()).or_default().push(Pending {
             text: text.clone(),
             files: file_names,
@@ -3681,30 +3821,110 @@ impl Root {
             page,
             at: now_ms(),
         });
-        let browse_gen = self.prompt_histories.get(&key).map_or(0, PromptHistory::browse_gen);
-        self.sending_inputs.insert(
+        if !text.is_empty() {
+            let history = self.prompt_histories.entry(key.clone()).or_default();
+            history.on_edit();
+            history.push(&text);
+        }
+        self.inputs[INPUT].update(cx, |input, cx| input.set_text("", cx));
+        self.sending_inputs.push(Sending {
             key,
-            Sending {
-                request_id,
-                text,
-                attachment_ids,
-                picks: sent_picks,
-                browse_gen,
-            },
-        );
+            request_id,
+            text,
+            typed: raw_text,
+            attachments: sent_attachments,
+            thumbs: sent_thumbs,
+            picks: sent_picks,
+            after,
+        });
         cx.notify();
     }
 
+    /// The inputs whose results the connection took with it: kept to be put back when asked ([`Unsent`]).
     fn clear_inflight_inputs(&mut self) {
         let inflight = std::mem::take(&mut self.sending_inputs);
-        for (key, sending) in inflight {
-            if let Some(list) = self.pending_inputs.get_mut(&key) {
+        for sending in inflight {
+            if let Some(list) = self.pending_inputs.get_mut(&sending.key) {
                 list.retain(|p| p.request_id != sending.request_id);
                 if list.is_empty() {
-                    self.pending_inputs.remove(&key);
+                    self.pending_inputs.remove(&sending.key);
                 }
             }
+            self.unsent.entry(sending.key).or_default().push(Unsent {
+                text: sending.text,
+                attachments: sending.attachments,
+                thumbs: sending.thumbs,
+                after: sending.after,
+            });
         }
+    }
+
+    /// Puts the oldest input that may not have been sent back in the message box, after what was typed since: each goes
+    /// back as it was sent, to be sent again on its own. Files the box does not take now stay to put back.
+    fn put_back_unsent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.open_key() else {
+            return;
+        };
+        let can_attach = self.can_attach_open();
+        let Some(first) = self.unsent.get_mut(&key).and_then(|list| list.first_mut()) else {
+            return;
+        };
+        let text = std::mem::take(&mut first.text);
+        if let Screen::Connected(live) = &mut self.screen
+            && let Some(detail) = &mut live.detail
+            && !first.attachments.is_empty()
+            && can_attach
+            && detail.attachments.is_empty()
+        {
+            detail.attachments = std::mem::take(&mut first.attachments);
+            detail.attachment_thumbs = std::mem::take(&mut first.thumbs);
+        }
+        if let Some(list) = self.unsent.get_mut(&key) {
+            if list
+                .first()
+                .is_some_and(|u| u.text.is_empty() && u.attachments.is_empty())
+            {
+                list.remove(0);
+            }
+            if list.is_empty() {
+                self.unsent.remove(&key);
+            }
+        }
+        if !text.is_empty() {
+            let typed = self.inputs[INPUT].read(cx).text().trim_end().to_owned();
+            let value = if typed.is_empty() {
+                text
+            } else {
+                format!("{typed}\n{text}")
+            };
+            self.history_edited();
+            self.inputs[INPUT].update(cx, |input, cx| input.set_text_at(&value, value.len(), cx));
+        }
+        window.focus(&self.focus(INPUT, cx), cx);
+        cx.notify();
+    }
+
+    /// Forgets the oldest input that may not have been sent (閉じる): one that reached the session but shows in the
+    /// conversation otherwise.
+    fn dismiss_unsent(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.open_key() else {
+            return;
+        };
+        if let Some(list) = self.unsent.get_mut(&key) {
+            if !list.is_empty() {
+                list.remove(0);
+            }
+            if list.is_empty() {
+                self.unsent.remove(&key);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The open session's `(machine, session_id)`.
+    fn open_key(&self) -> Option<(String, String)> {
+        self.detail_ref()
+            .map(|d| (d.transcript.machine.clone(), d.transcript.session_id.clone()))
     }
 
     /// Drops what was picked in the sessions' message boxes that they now run with ([`Picks::settle`]).
@@ -3744,6 +3964,12 @@ impl Root {
                 self.pending_inputs.remove(&key);
             }
         }
+        if let Some(list) = self.unsent.get_mut(&key) {
+            settle_unsent_list(list, transcript);
+            if list.is_empty() {
+                self.unsent.remove(&key);
+            }
+        }
     }
 
     fn sync_pending_for_machines(&mut self) -> bool {
@@ -3778,32 +4004,20 @@ impl Root {
     }
 
     fn handle_input_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
-        let Some(key) = self
-            .sending_inputs
-            .iter()
-            .find_map(|(k, s)| (s.request_id == request_id).then(|| k.clone()))
-        else {
+        let Some(at) = self.sending_inputs.iter().position(|s| s.request_id == request_id) else {
             return;
         };
-        let Some(sending) = self.sending_inputs.remove(&key) else {
-            return;
-        };
-        let (session_busy, chat) = match &self.screen {
-            Screen::Connected(live) => live.machines.session(&key.0, &key.1).map_or((false, false), |(_, s)| {
-                (s.status == SessionStatus::Busy, s.profile == Some(SessionProfile::Chat))
-            }),
-            _ => (false, false),
+        let sending = self.sending_inputs.remove(at);
+        let key = sending.key.clone();
+        let session_busy = match &self.screen {
+            Screen::Connected(live) => live
+                .machines
+                .session(&key.0, &key.1)
+                .is_some_and(|(_, s)| s.status == SessionStatus::Busy),
+            _ => false,
         };
         let is_open = self.detail_ref().is_some_and(|d| d.transcript.is_for(&key.0, &key.1));
         if result.ok {
-            if !sending.text.is_empty() {
-                let history = self.prompt_histories.entry(key.clone()).or_default();
-                if history.browse_gen() == sending.browse_gen {
-                    history.on_edit();
-                }
-                history.push(&sending.text);
-            }
-            let browsing_history = self.prompt_histories.get(&key).is_some_and(PromptHistory::is_browsing);
             let shell = transcript_group::is_shell_input(&sending.text);
             let mut page = false;
             if let Some(list) = self.pending_inputs.get_mut(&key)
@@ -3818,57 +4032,53 @@ impl Root {
             if is_open {
                 if let Some(detail) = self.detail_mut() {
                     detail.result(result, "");
-                    detail.attachments.remove_ids(&sending.attachment_ids);
-                    for id in &sending.attachment_ids {
-                        detail.attachment_thumbs.remove(id);
-                    }
                     detail.picks.unapplied(&sending.picks, &result.unapplied);
-                }
-                if !sending.text.is_empty() && !browsing_history && !self.inputs[INPUT].read(cx).is_composing() {
-                    self.inputs[INPUT].update(cx, |input, cx| {
-                        if input.text().trim() == sending.text {
-                            input.set_text("", cx);
-                        }
-                    });
                 }
                 self.settle_open_pending();
                 // Sent from an earlier page, the latest is shown (its own page showed as it was sent).
                 if !page {
                     self.go_page(usize::MAX, cx);
                 }
-            } else if let Some(draft) = self.drafts.get_mut(&key) {
-                draft.attachments.remove_ids(&sending.attachment_ids);
-                for id in &sending.attachment_ids {
-                    draft.thumbs.remove(id);
-                }
-                if !sending.text.is_empty() && !browsing_history && draft.text.trim() == sending.text {
-                    draft.text.clear();
-                }
-                if draft.text.trim().is_empty() && draft.attachments.is_empty() {
-                    self.drafts.remove(&key);
-                }
             }
             self.schedule_pending_cleanup(cx);
+            return;
+        }
+        if let Some(list) = self.pending_inputs.get_mut(&key) {
+            list.retain(|p| p.request_id != request_id);
+            if list.is_empty() {
+                self.pending_inputs.remove(&key);
+            }
+        }
+        // Everything is put back, so that nothing typed is lost: the text into an empty box, the files where none are.
+        if is_open {
+            let composing = self.inputs[INPUT].read(cx).is_composing();
+            if self.inputs[INPUT].read(cx).text().is_empty() && !composing {
+                self.inputs[INPUT].update(cx, |input, cx| input.set_text(&sending.typed, cx));
+            }
+            if let Some(detail) = self.detail_mut() {
+                if detail.attachments.is_empty() {
+                    detail.attachments = sending.attachments;
+                    detail.attachment_thumbs = sending.thumbs;
+                }
+                detail.said(result, "送れませんでした。");
+                detail.send_failed = Some(request_id.to_owned());
+                Self::forget_send_failed(request_id.to_owned(), cx);
+            }
+            cx.notify();
         } else {
-            if let Some(list) = self.pending_inputs.get_mut(&key) {
-                list.retain(|p| p.request_id != request_id);
-                if list.is_empty() {
-                    self.pending_inputs.remove(&key);
-                }
+            let draft = self.drafts.entry(key).or_insert_with(|| Draft {
+                text: String::new(),
+                attachments: AttachmentQueue::default(),
+                thumbs: HashMap::new(),
+            });
+            if draft.text.is_empty() {
+                draft.text = sending.typed;
             }
-            if is_open {
-                if let Some(detail) = self.detail_mut() {
-                    if chat {
-                        detail.said(result, "送れませんでした。");
-                        detail.send_failed = Some(request_id.to_owned());
-                        Self::forget_send_failed(request_id.to_owned(), cx);
-                    } else {
-                        detail.result(result, "");
-                    }
-                }
-            } else {
-                self.notice = Some(failed("送信できませんでした", result));
+            if draft.attachments.is_empty() {
+                draft.attachments = sending.attachments;
+                draft.thumbs = sending.thumbs;
             }
+            self.notice = Some(failed("送信できませんでした", result));
         }
     }
 
@@ -4054,20 +4264,17 @@ impl Root {
         };
         let shell = self.shell_input_open(cx);
         if shell {
-            if let Some(detail) = self.detail_mut() {
-                detail.error = Some("シェルのコマンドには、ファイルを添付できません。".into());
-                cx.notify();
-            }
+            self.flash_attach_error(Some("シェルのコマンドには、ファイルを添付できません。".into()), cx);
             return;
         }
         if self
             .detail_ref()
             .is_some_and(|d| d.attachments.len() >= attachment::MAX_FILES)
         {
-            if let Some(detail) = self.detail_mut() {
-                detail.error = Some(format!("添付できるファイルは {} 個までです", attachment::MAX_FILES).into());
-                cx.notify();
-            }
+            self.flash_attach_error(
+                Some(format!("添付できるファイルは {} 個までです", attachment::MAX_FILES).into()),
+                cx,
+            );
             return;
         }
         let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
@@ -4130,10 +4337,7 @@ impl Root {
         };
         let shell = self.shell_input_open(cx);
         if shell {
-            if let Some(detail) = self.detail_mut() {
-                detail.error = Some("シェルのコマンドには、ファイルを添付できません。".into());
-                cx.notify();
-            }
+            self.flash_attach_error(Some("シェルのコマンドには、ファイルを添付できません。".into()), cx);
             return;
         }
         let svg_renderer = cx.svg_renderer();
@@ -4176,10 +4380,7 @@ impl Root {
         };
         let shell = self.shell_input_open(cx);
         if shell {
-            if let Some(detail) = self.detail_mut() {
-                detail.error = Some("シェルのコマンドには、ファイルを添付できません。".into());
-                cx.notify();
-            }
+            self.flash_attach_error(Some("シェルのコマンドには、ファイルを添付できません。".into()), cx);
             return;
         }
         let svg_renderer = cx.svg_renderer();
@@ -4266,24 +4467,25 @@ impl Root {
     ) {
         let can_attach = self.can_attach_open();
         let shell = self.shell_input_open(cx);
-        let Some(detail) = self.detail_mut() else {
-            return;
-        };
-        if !detail.transcript.is_for(machine, session_id) {
+        if !self
+            .detail_ref()
+            .is_some_and(|d| d.transcript.is_for(machine, session_id))
+        {
             return;
         }
         if !can_attach {
-            detail.error = Some("このセッションではファイルを添付できません。".into());
-            cx.notify();
+            self.flash_attach_error(Some("このセッションではファイルを添付できません。".into()), cx);
             return;
         }
+        if shell {
+            self.flash_attach_error(Some("シェルのコマンドには、ファイルを添付できません。".into()), cx);
+            return;
+        }
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
         let mut new_thumbs = Vec::new();
         let mut combined_errors = pre_errors;
-        if shell {
-            detail.error = Some("シェルのコマンドには、ファイルを添付できません。".into());
-            cx.notify();
-            return;
-        }
         for (file, thumb) in loaded {
             let outcome = detail.attachments.add_incoming(vec![file], Vec::new(), false);
             if let Some(id) = outcome.added_ids.first().copied()
@@ -4296,8 +4498,51 @@ impl Root {
                 combined_errors.push(err);
             }
         }
-        detail.error = attachment::summarize_problems(&combined_errors).map(Into::into);
         self.images.extend(new_thumbs);
+        self.flash_attach_error(attachment::summarize_problems(&combined_errors).map(Into::into), cx);
+    }
+
+    /// The conversation was clicked: the message box is left ([`Detail::left_box`]).
+    fn leave_box(&mut self, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut()
+            && !detail.left_box
+        {
+            detail.left_box = true;
+            cx.notify();
+        }
+    }
+
+    /// The message box was clicked or typed in again.
+    fn back_in_box(&mut self, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut()
+            && detail.left_box
+        {
+            detail.left_box = false;
+            cx.notify();
+        }
+    }
+
+    /// Says why files were not attached (`None`: all were), for 5 seconds unless something says otherwise meanwhile
+    /// (gasho-web's `flashError`).
+    fn flash_attach_error(&mut self, error: Option<SharedString>, cx: &mut Context<Self>) {
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        detail.error = error.clone();
+        detail.attach_error_timer = error.map(|error| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(ATTACH_ERROR_FOR).await;
+                this.update(cx, |this, cx| {
+                    if let Some(detail) = this.detail_mut()
+                        && detail.error.as_ref() == Some(&error)
+                    {
+                        detail.error = None;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+        });
         cx.notify();
     }
 
@@ -4592,6 +4837,14 @@ impl Render for Root {
         let Screen::Connected(live) = &self.screen else {
             return page.child(auth::render(self, &self.screen, idle, cx));
         };
+        // gasho-web's `disabled={offline}`: nothing is typed in the box while the working server is offline.
+        let offline = live.open_session().is_some_and(|(m, _)| !m.connected);
+        if self.inputs[INPUT].read(cx).is_read_only() != offline {
+            self.inputs[INPUT].update(cx, |input, _| input.set_read_only(offline));
+            if offline && self.inputs[INPUT].read(cx).focus_handle(cx).is_focused(window) {
+                window.blur(cx);
+            }
+        }
         let lists = self.lists(live);
         let main_width = self.room();
         // While the window is narrow, the files or the Git graph take the conversation's place, as on gasho-web.
@@ -4601,21 +4854,33 @@ impl Render for Root {
             (Route::Session { .. }, Some(detail), None) => {
                 let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
                 let pending = self.pending_inputs.get(&key).map_or(&[][..], Vec::as_slice);
-                let sending = self.sending_inputs.contains_key(&key);
+                let can_attach = self.can_attach_open();
+                let unsent = self
+                    .unsent
+                    .get(&key)
+                    .and_then(|list| list.first().map(|first| (list.len(), first)));
+                let unsent = unsent.map(|(count, first)| detail::UnsentView {
+                    count,
+                    can_put_back: !first.text.is_empty() || can_attach && !first.attachments.is_empty(),
+                    unread: first.after < detail.transcript.start,
+                });
                 let outside_banner = live.open_session().and_then(|(m, s)| {
                     let folder = s.worktree.as_ref().map_or(s.cwd.as_str(), |w| w.path.as_str());
                     self.outside_banner_for(live, &m.id, folder)
                 });
+                let typing = self.focus(INPUT, cx).is_focused(window) && !detail.left_box;
                 let view = detail::View {
                     header_open: self.header_open,
                     narrow: self.sidebar.narrow,
                     popover: self.popover,
-                    slash: self.slash_matches(cx),
+                    // The lists show while the box has the focus: a click elsewhere puts them away until it is back.
+                    slash: self.slash_matches(cx).filter(|_| typing),
                     emoji: self
                         .emoji_matches()
-                        .zip(self.emoji_typed.as_ref().map(|t| t.name.len())),
+                        .zip(self.emoji_typed.as_ref().map(|t| t.name.len()))
+                        .filter(|_| typing),
                     pending,
-                    sending,
+                    unsent,
                     outside_banner,
                     page_query: Some(self.inputs[PAGE_QUERY].clone()),
                     layers: self.parts.layers(),
@@ -4624,6 +4889,7 @@ impl Render for Root {
                     tall: window.viewport_size().height,
                     toolbar: &self.toolbar_focus,
                     list_active: self.list_keys.active,
+                    typing,
                 };
                 let transcript = self.parts.transcript();
                 detail::render(live, detail, &self.inputs, view, transcript, cx).into_any_element()
@@ -4843,6 +5109,33 @@ impl Root {
     fn open_notification(&mut self, id: &str, machine: &str, session_id: &str, cx: &mut Context<Self>) {
         self.mark_read(vec![id.to_owned()], cx);
         self.open_session(machine, session_id, cx);
+    }
+
+    /// What a click on the desktop notification of `notification` does, called on the notification's thread: brings
+    /// the app to the front and opens the session it is of (gasho-web's `gasho.open`).
+    fn on_notification_clicked(
+        notification: &GashoNotification,
+        cx: &mut Context<Self>,
+    ) -> impl FnOnce() + Send + 'static {
+        let (clicked, click) = async_channel::bounded::<()>(1);
+        let (id, machine, session_id) = (
+            notification.id.clone(),
+            notification.machine.clone(),
+            notification.session_id.clone(),
+        );
+        cx.spawn(async move |this, cx| {
+            if click.recv().await.is_ok() {
+                this.update(cx, |this, cx| {
+                    cx.activate(true);
+                    this.open_notification(&id, &machine, &session_id, cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
+        move || {
+            clicked.send_blocking(()).ok();
+        }
     }
 }
 
@@ -5299,6 +5592,8 @@ impl Root {
             settings: &self.settings,
             inputs: &self.inputs,
             narrow: self.sidebar.narrow,
+            width: self.room(),
+            plugins: &self.plugins,
         }
     }
 
@@ -5369,8 +5664,12 @@ impl Root {
             self.dismissed = None;
         }
         let (devices, plugins) = (live.route == Route::Devices, live.route == Route::Plugins);
+        let settings = live.route == Route::Settings;
         if devices {
             self.devices_reload(cx);
+        }
+        if settings {
+            self.plugin_fields(cx);
         }
         if plugins {
             self.request_catalog(false, cx);
@@ -5816,7 +6115,7 @@ impl Root {
             #[cfg(feature = "just-chat")]
             "escape" if self.chat_cancel_rename(cx) => {}
             "escape" if self.settings.renaming.is_some() && self.focus(HEADING_TITLE, cx).is_focused(window) => {
-                self.cancel_heading_rename(cx)
+                self.revert_heading_title(cx)
             }
             // gasho-web's search box: Esc clears what was typed, then leaves the box, the window's keys coming here.
             "escape"
@@ -6920,27 +7219,55 @@ impl Root {
         Some((machine.id.clone(), path.clone()))
     }
 
-    /// Reads the past conversations of the open session's worktree.
+    /// Reads the past conversations of the open session's worktree, as the list opens: what a resume warned of before
+    /// is no longer told.
     fn read_tab_history(&mut self, cx: &mut Context<Self>) {
         let Some((machine, cwd)) = self.open_worktree_folder() else {
             return;
         };
+        let mut subfolders = false;
+        if let Screen::Connected(live) = &mut self.screen {
+            // A git worktree's sessions may run in the folders inside it: theirs are listed too (gasho-web's
+            // `worktree.subfolders`).
+            let key = worktree::key(&machine, &cwd);
+            subfolders = live.machines.list.worktrees().iter().any(|e| e.key == key && e.git);
+            let history = live
+                .detail
+                .as_mut()
+                .map_or(&mut live.worktree_history, |d| &mut d.history);
+            history.notice = None;
+        }
         self.send_tab_history(
             |request_id| ClientToHub::SessionHistory {
                 request_id,
                 machine,
                 cwd,
-                subfolders: None,
+                subfolders: subfolders.then_some(true),
             },
             None,
             cx,
         );
     }
 
+    /// Opens the past conversation `session_id` again: with the account picked above the list for its agent, while the
+    /// working server still offers it, else the one it ran with (gasho-web's `resume` of `SessionHistory`).
     fn resume_from_tabs(&mut self, session_id: &str, cx: &mut Context<Self>) {
         let Some((machine, _)) = self.open_worktree_folder() else {
             return;
         };
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let history = live.detail.as_ref().map_or(&live.worktree_history, |d| &d.history);
+        let agent = (history.list.iter().flatten())
+            .find(|c| c.session_id == session_id)
+            .map_or(CLAUDE, |c| agent_of(c.agent.as_deref()));
+        let account = live
+            .machines
+            .list
+            .iter()
+            .find(|m| m.id == machine)
+            .and_then(|m| launch_account(m, agent, history.accounts.get(agent).map(String::as_str)));
         let resumed = session_id.to_owned();
         let session_id = session_id.to_owned();
         self.send_tab_history(
@@ -6948,11 +7275,49 @@ impl Root {
                 request_id,
                 machine,
                 session_id,
-                account: None,
+                account,
             },
             Some(resumed),
             cx,
         );
+    }
+
+    /// Picks `account` above the past conversations for `agent`'s; none: the one each ran with.
+    fn pick_history_account(&mut self, agent: &str, account: Option<String>, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let history = live
+            .detail
+            .as_mut()
+            .map_or(&mut live.worktree_history, |d| &mut d.history);
+        if history.resuming.is_some() {
+            return;
+        }
+        match account {
+            Some(account) => history.accounts.insert(agent.to_owned(), account),
+            None => history.accounts.remove(agent),
+        };
+        cx.notify();
+    }
+
+    /// 「開く」 under what the resume warned of: goes to the session it opened.
+    fn open_history_notice(&mut self, cx: &mut Context<Self>) {
+        let Some((machine, _)) = self.open_worktree_folder() else {
+            return;
+        };
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let history = live
+            .detail
+            .as_mut()
+            .map_or(&mut live.worktree_history, |d| &mut d.history);
+        let Some((session_id, _)) = history.notice.take() else {
+            return;
+        };
+        self.popover = None;
+        self.open_session(&machine, &session_id, cx);
     }
 
     /// Sends what `message` makes, to read the worktree's past conversations, or to resume one (`resuming`).
@@ -7021,26 +7386,26 @@ impl Root {
         if live.tab_launch.is_some() {
             return;
         }
-        let picked = agent.zip(live.machines.list.iter().find(|m| m.id == machine));
-        let (agent, account) = match picked {
-            Some((agent, m)) => {
+        // The agent picked from the menu, else the default one where this working server can start it (gasho-web's
+        // `launchAgentFor`): gasho-hub does not apply the default itself.
+        let (agent, account) = match live.machines.list.iter().find(|m| m.id == machine) {
+            Some(m) => {
                 let default = live.machines.server.as_ref().and_then(|s| s.default_agent.as_deref());
-                let agent = launch_agent(m, Some(agent), default);
+                let agent = launch_agent(m, agent, default);
                 (Some(agent.to_owned()), launch_account(m, agent, account.as_deref()))
             }
             None => (None, None),
         };
         live.tab_launch_error = None;
-        let message = Launch {
-            machine: machine.clone(),
-            cwd: cwd.clone(),
+        let launch = Launch {
+            machine,
+            cwd,
             name: None,
             agent,
             account,
-        }
-        .message(&request_id, false);
-        match live.send(&message) {
-            Ok(()) => live.tab_launch = Some((request_id, machine, cwd)),
+        };
+        match live.send(&launch.message(&request_id, false)) {
+            Ok(()) => live.tab_launch = Some((request_id, launch)),
             Err(e) => live.tab_launch_error = Some(format!("起動できませんでした: {e}").into()),
         }
         cx.notify();
@@ -7102,8 +7467,13 @@ impl Root {
     }
 
     fn toggle_background(&mut self, cx: &mut Context<Self>) {
+        self.background_open = !self.background_open;
+        let open = self.background_open;
         if let Some(detail) = self.detail_mut() {
-            detail.background_open = !detail.background_open;
+            detail.background_open = open;
+        }
+        if let Err(e) = self.save_config(|saved| saved.background_hidden = !open) {
+            self.notice = Some(format!("バックグラウンドの一覧の開閉を保存できませんでした。{e}").into());
         }
         cx.notify();
     }
@@ -7348,34 +7718,53 @@ impl Root {
         true
     }
 
-    /// The skills the "/" list shows for what is written now, or `None` while it shows nothing: there is no "/" query,
-    /// the session takes no input, or Esc closed it.
-    fn slash_matches(&self, cx: &App) -> Option<Vec<SkillInfo>> {
+    /// What the "/" list shows for what is written now, or `None` while it shows nothing: there is no "/" query, the
+    /// session takes no input or lists no skills, Esc closed it, or no skill has the name and there is nothing to say
+    /// (gasho-web's `slashShown`, but for the focus, which [`Self::render`] looks at).
+    fn slash_matches(&self, cx: &App) -> Option<detail::SlashView> {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
-        // gasho-web's MessageInput, a chat's box, lists no skills after "/".
-        if live
-            .open_session()
-            .is_some_and(|(_, s)| s.profile == Some(SessionProfile::Chat))
+        let (machine, session) = live.open_session()?;
+        // gasho-web's MessageInput, a chat's box, lists no skills after "/"; nor does a box that is `disabled` (the
+        // working server offline).
+        if session.profile == Some(SessionProfile::Chat)
+            || !machine.connected
+            || !machine.can_do(session.agent(), "skills")
         {
             return None;
         }
         let detail = live.detail.as_ref()?;
         let text = self.inputs[INPUT].read(cx).text();
         let query = slash::query(text)?;
-        if detail.slash_closed.as_deref() == Some(text) || detail.skills_request.is_none() && detail.skills.is_none() {
+        if detail.slash_closed.as_deref() == Some(text) {
             return None;
         }
-        let Some(skills) = detail.skills.as_deref() else {
-            // Shown with the note that they are being read.
-            return Some(vec![]);
-        };
-        let found: Vec<SkillInfo> = slash::matches(skills, query)
+        let skills = detail.skills.as_deref().filter(|_| machine.can_list_skills);
+        let found: Vec<(SkillInfo, usize)> = slash::matches(skills.unwrap_or_default(), query)
             .into_iter()
-            .map(|m| m.skill.clone())
+            .map(|m| (m.skill.clone(), m.at))
             .collect();
-        (!found.is_empty()).then_some(found)
+        // gasho-web's `commandsNote`: said while no skill is listed at all.
+        let note: Option<SharedString> = if !machine.can_list_skills {
+            Some(
+                "この working server の gasho-daemon は古いため、スキルの候補を出せません。gasho-daemon を更新してください。"
+                    .into(),
+            )
+        } else if skills.is_some_and(|s| !s.is_empty()) {
+            None
+        } else if let Some(error) = &detail.skills_error {
+            Some(format!("スキルを読み込めませんでした：{error}").into())
+        } else if detail.skills_request.is_some() || skills.is_none() {
+            Some("スキルを読み込んでいます…".into())
+        } else {
+            None
+        };
+        (!found.is_empty() || note.is_some()).then_some(detail::SlashView {
+            found,
+            typed: query.len(),
+            note,
+        })
     }
 
     /// Keeps the "/" list's row on the first one when the query changes, and gives the keys to the "/" or ":" list
@@ -7383,14 +7772,22 @@ impl Root {
     fn sync_slash(&mut self, cx: &mut Context<Self>) {
         let query = slash::query(self.inputs[INPUT].read(cx).text()).map(str::to_owned);
         if query != self.slash_query {
+            // The skills are read again as the list opens, unless they were a moment ago (gasho-web's
+            // `onCommandsOpen`).
+            if self.slash_query.is_none()
+                && query.is_some()
+                && let Screen::Connected(live) = &mut self.screen
+            {
+                live.read_skills();
+            }
             self.slash_query = query;
             if let Some(detail) = self.detail_mut() {
-                detail.slash_active = 0;
+                detail.slash_active = None;
                 composer::scroll_to_suggestion(&detail.slash_scroll, 0);
             }
         }
         self.sync_emoji(cx);
-        let listing = self.emoji_matches().is_some() || self.slash_matches(cx).is_some_and(|m| !m.is_empty());
+        let listing = self.emoji_matches().is_some() || self.slash_matches(cx).is_some_and(|m| !m.found.is_empty());
         // gasho-web leaves the Markdown of a shell command as typed (`shellMode ? [] : markdownLooks`).
         let shell = self.shell_input_open(cx);
         self.inputs[INPUT].update(cx, |input, cx| {
@@ -7403,6 +7800,12 @@ impl Root {
     /// it, or Esc closed it.
     fn emoji_matches(&self) -> Option<Vec<emoji::Match>> {
         let detail = self.detail_ref()?;
+        // `!disabled`: none while the working server is offline.
+        if let Screen::Connected(live) = &self.screen
+            && live.open_session().is_some_and(|(m, _)| !m.connected)
+        {
+            return None;
+        }
         let typed = self.emoji_typed.as_ref()?;
         if detail.emoji_closed.as_ref() == Some(typed) {
             return None;
@@ -7459,7 +7862,7 @@ impl Root {
                 detail.emoji_active = (detail.emoji_active.min(len - 1) + step) % len;
                 composer::scroll_to_suggestion(&detail.emoji_scroll, detail.emoji_active);
             }
-            Nav::Pick => {
+            Nav::Tab | Nav::Enter => {
                 let at = detail.emoji_active.min(len - 1);
                 self.pick_emoji(found[at].emoji, cx);
                 return;
@@ -7495,8 +7898,11 @@ impl Root {
         }
     }
 
+    /// gasho-web's: no row is chosen until ↑↓ (or the pointer) choose one. Enter puts the chosen row, and sends what was
+    /// typed while none is, since Claude Code's own commands (/review, /help) are not in the list. Tab puts the chosen
+    /// row, or the first.
     fn slash_nav(&mut self, nav: Nav, cx: &mut Context<Self>) {
-        let Some(found) = self.slash_matches(cx) else {
+        let Some(found) = self.slash_matches(cx).map(|m| m.found) else {
             return;
         };
         let text = self.inputs[INPUT].read(cx).text().to_owned();
@@ -7504,18 +7910,27 @@ impl Root {
             return;
         };
         let len = found.len();
+        let chosen = detail.slash_active.filter(|_| len > 0).map(|at| at.min(len - 1));
         match nav {
             Nav::Up | Nav::Down if len > 0 => {
-                let step = if nav == Nav::Up { len - 1 } else { 1 };
-                detail.slash_active = (detail.slash_active.min(len - 1) + step) % len;
-                composer::scroll_to_suggestion(&detail.slash_scroll, detail.slash_active);
+                let down = nav == Nav::Down;
+                let next = match chosen {
+                    None if down => 0,
+                    None => len - 1,
+                    Some(at) if down => (at + 1) % len,
+                    Some(at) => (at + len - 1) % len,
+                };
+                detail.slash_active = Some(next);
+                composer::scroll_to_suggestion(&detail.slash_scroll, next);
             }
-            Nav::Pick => {
-                let at = detail.slash_active.min(len.saturating_sub(1));
-                if let Some(skill) = found.get(at) {
-                    self.pick_skill(skill, cx);
-                    return;
+            Nav::Tab | Nav::Enter => {
+                let at = if nav == Nav::Tab { chosen.or(Some(0)) } else { chosen };
+                match at.and_then(|at| found.get(at)) {
+                    Some((skill, _)) => self.pick_skill(skill, cx),
+                    None if nav == Nav::Enter => self.send_input(cx),
+                    None => {}
                 }
+                return;
             }
             Nav::Close => detail.slash_closed = Some(text),
             Nav::Up | Nav::Down => {}
@@ -7582,8 +7997,14 @@ impl Root {
         })
     }
 
+    /// Closes the banner of the worktree `worktree_key` over the conversations open outside Gasho now, and keeps that
+    /// for the next run. Not kept, it stays closed for this run only, as gasho-web's blocked localStorage does.
     fn dismiss_outside(&mut self, worktree_key: &str, outside_ids: Vec<String>, cx: &mut Context<Self>) {
         self.outside_dismissed.dismiss(worktree_key, outside_ids);
+        let dismissed = self.outside_dismissed.clone();
+        if let Err(e) = self.save_config(|saved| saved.outside_dismissed = dismissed) {
+            eprintln!("Gasho の外の会話の帯を閉じたことを保存できませんでした: {e}");
+        }
         cx.notify();
     }
 
@@ -7594,9 +8015,9 @@ impl Root {
 
     fn hover_slash(&mut self, row: usize, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut()
-            && detail.slash_active != row
+            && detail.slash_active != Some(row)
         {
-            detail.slash_active = row;
+            detail.slash_active = Some(row);
             cx.notify();
         }
     }
@@ -7768,6 +8189,8 @@ mod tests {
                             tab_order: Default::default(),
                             panel_width: None,
                             settings_open: Vec::new(),
+                            background_hidden: false,
+                            outside_dismissed: Default::default(),
                         },
                     )
                     .unwrap();
@@ -8041,7 +8464,8 @@ mod tests {
             emoji_seen: (String::new(), false),
             drafts: HashMap::new(),
             kept_picks: HashMap::new(),
-            sending_inputs: HashMap::new(),
+            sending_inputs: Vec::new(),
+            unsent: HashMap::new(),
             pending_inputs: HashMap::new(),
             resends: HashMap::new(),
             prompt_histories: HashMap::new(),
@@ -8055,6 +8479,7 @@ mod tests {
             terminal_focus: cx.focus_handle(),
             panel_focus: cx.focus_handle(),
             panel_width: None,
+            background_open: true,
             panel_edge: resize_edge::Edge::default(),
             edge_focus: resize_edge::EdgeFocus::new(cx),
             replace_moves: false,
@@ -9068,7 +9493,7 @@ mod tests {
                     assert_eq!(root.detail_ref().unwrap().emoji_active, last);
                     root.emoji_nav(Nav::Down, cx);
                     root.emoji_nav(Nav::Down, cx);
-                    root.emoji_nav(Nav::Pick, cx);
+                    root.emoji_nav(Nav::Enter, cx);
                     root.sync_slash(cx);
                     assert_eq!(prompt_text(root, cx), format!("{before}😏"));
                     assert_eq!(
@@ -9221,10 +9646,11 @@ mod tests {
                         "type": "snapshot",
                         "machines": [
                             {"id": "m1", "name": "box", "connected": true, "sessions": [
-                                {"sessionId": "s1", "cwd": "/repo", "status": "idle", "previousSessionIds": ["old-s1"]}
+                                {"sessionId": "s1", "cwd": "/repo", "status": "idle", "managed": true,
+                                 "previousSessionIds": ["old-s1"]}
                             ]},
                             {"id": "m2", "name": "box2", "connected": true, "sessions": [
-                                {"sessionId": "s1", "cwd": "/repo", "status": "idle"}
+                                {"sessionId": "s1", "cwd": "/repo", "status": "idle", "managed": true}
                             ]}
                         ],
                         "notifications": [
@@ -9446,90 +9872,66 @@ mod tests {
         assert!(page.at > 0., "the time it was typed in");
     }
 
+    // gasho-web's `submit`: an input not taken comes back to its own session's box (its draft, while another session is
+    // open), into an empty one only; the open session's box is untouched.
     #[test]
-    fn handle_input_result_records_history_for_origin_session_after_tab_switch_and_preserves_browse() {
+    fn an_input_not_taken_goes_back_to_its_own_session_s_draft() {
         gpui_platform::headless().run(|cx| {
-            // Session A ("m1", "s1") sent "hello from A", then user switched to Session B ("m1", "s2")
-            // before CommandResult arrived.
             let root = cx.new(|cx| root_for_test("m1", "s2", cx));
             let key_a = ("m1".to_owned(), "s1".to_owned());
-            let key_b = ("m1".to_owned(), "s2".to_owned());
             root.update(cx, |root, cx| {
                 root.inputs[INPUT].update(cx, |i, cx| i.set_text("typing in B", cx));
-                root.drafts.insert(
-                    key_a.clone(),
-                    Draft {
-                        text: "hello from A".into(),
-                        attachments: AttachmentQueue::default(),
-                        thumbs: HashMap::new(),
-                    },
-                );
-                root.sending_inputs.insert(
-                    key_a.clone(),
-                    Sending {
-                        request_id: "req-a".into(),
-                        text: "hello from A".into(),
-                        attachment_ids: vec![],
-                        picks: Picks::default(),
-                        browse_gen: 0,
-                    },
-                );
-                let ok: CommandResult = serde_json::from_value(serde_json::json!({ "ok": true })).unwrap();
-                root.handle_input_result("req-a", &ok, cx);
-
-                // History is recorded on origin session A, not open session B; B's live input is untouched.
-                assert_eq!(
-                    root.prompt_histories.get(&key_a).map(PromptHistory::entries),
-                    Some(&["hello from A".to_owned()][..])
-                );
-                assert!(!root.prompt_histories.contains_key(&key_b));
-                assert_eq!(root.inputs[INPUT].read(cx).text(), "typing in B");
-                assert!(!root.drafts.contains_key(&key_a));
-
-                // While open on B, send starts at browse_gen 0, then user starts browsing prior history in B before
-                // the response arrives (browse_gen becomes 1 != 0).
-                let hb = root.prompt_histories.entry(key_b.clone()).or_default();
-                hb.push("older in B");
-                let sent_gen = hb.browse_gen();
-                assert_eq!(hb.recall_up("new draft B"), Some("older in B"));
-                root.inputs[INPUT].update(cx, |i, cx| i.set_text("older in B", cx));
-                root.sending_inputs.insert(
-                    key_b.clone(),
-                    Sending {
-                        request_id: "req-b".into(),
-                        text: "older in B".into(),
-                        attachment_ids: vec![],
-                        picks: Picks::default(),
-                        browse_gen: sent_gen,
-                    },
-                );
-                root.handle_input_result("req-b", &ok, cx);
-
-                // Active browsing and unsent draft are preserved, and live input is not wiped while browsing.
-                let hb = root.prompt_histories.get_mut(&key_b).unwrap();
-                assert!(hb.is_browsing());
-                assert_eq!(root.inputs[INPUT].read(cx).text(), "older in B");
-                assert_eq!(hb.recall_down(), Some("new draft B"));
-
-                // Sending a recalled entry that fails must keep browsing state so ↓ still restores the unsent draft.
-                assert_eq!(hb.recall_up("unsent before fail"), Some("older in B"));
-                let fail_gen = hb.browse_gen();
-                root.sending_inputs.insert(
-                    key_b.clone(),
-                    Sending {
-                        request_id: "req-fail".into(),
-                        text: "older in B".into(),
-                        attachment_ids: vec![],
-                        picks: Picks::default(),
-                        browse_gen: fail_gen,
-                    },
-                );
+                root.sending_inputs
+                    .push(Sending::for_test(("m1", "s1"), "req-a", "hello from A"));
+                root.sending_inputs
+                    .push(Sending::for_test(("m1", "s1"), "req-a2", "again from A"));
                 let err: CommandResult =
                     serde_json::from_value(serde_json::json!({ "ok": false, "error": "boom" })).unwrap();
-                root.handle_input_result("req-fail", &err, cx);
-                let hb = root.prompt_histories.get_mut(&key_b).unwrap();
-                assert!(hb.is_browsing());
-                assert_eq!(hb.recall_down(), Some("unsent before fail"));
+                root.handle_input_result("req-a", &err, cx);
+                assert_eq!(root.drafts.get(&key_a).map(|d| d.text.as_str()), Some("hello from A"));
+                assert_eq!(root.inputs[INPUT].read(cx).text(), "typing in B");
+                // A second one not taken does not write over what came back first.
+                root.handle_input_result("req-a2", &err, cx);
+                assert_eq!(root.drafts.get(&key_a).map(|d| d.text.as_str()), Some("hello from A"));
+                assert!(root.sending_inputs.is_empty());
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // gasho-web's `unsent`: inputs whose results the connection took are kept, not put back at once; 入力欄に戻す puts
+    // the oldest back after what was typed since, and 閉じる forgets it; the conversation showing one drops it.
+    #[test]
+    fn inputs_whose_results_were_lost_wait_to_be_put_back() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            let key = ("m1".to_owned(), "s1".to_owned());
+            root.update(cx, |root, cx| {
+                root.sending_inputs.push(Sending::for_test(("m1", "s1"), "r1", "first"));
+                root.sending_inputs
+                    .push(Sending::for_test(("m1", "s1"), "r2", "second"));
+                root.sending_inputs.push(Sending::for_test(("m1", "s1"), "r3", "third"));
+                root.clear_inflight_inputs();
+                assert!(root.sending_inputs.is_empty());
+                let texts = |root: &Root| root.unsent[&key].iter().map(|u| u.text.clone()).collect::<Vec<_>>();
+                assert_eq!(texts(root), ["first", "second", "third"]);
+                assert_eq!(root.inputs[INPUT].read(cx).text(), "", "not put back at once");
+
+                root.dismiss_unsent(cx);
+                assert_eq!(texts(root), ["second", "third"]);
+                root.unsent.get_mut(&key).unwrap().remove(0);
+            });
+            root.update(cx, |root, _| {
+                let list = root.unsent.get_mut(&key).unwrap();
+                let mut transcript = Transcript::new("m1", "s1");
+                transcript.entries = vec![
+                    serde_json::from_value(serde_json::json!({
+                        "uuid": "u1", "role": "user", "blocks": [{"type": "text", "text": "third"}]
+                    }))
+                    .unwrap(),
+                ];
+                settle_unsent_list(list, &transcript);
+                assert!(list.is_empty(), "the conversation shows it");
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });

@@ -17,10 +17,9 @@ use gasho_gpui::usage::parse_iso;
 use gasho_gpui::working::Working;
 use gpui::{
     Animation, AnyElement, App, AvailableSpace, BorderStyle, Bounds, ContentMask, Context, Corners, Div, Element,
-    ElementId, Entity, ExternalPaths, FontWeight, GlobalElementId, HighlightStyle, HoverListenerMode, Hsla,
-    InspectorElementId, LayoutId, MouseButton, ObjectFit, Pixels, Rgba, ScrollHandle, SharedString, StyledText,
-    TextAlign, TextRun, Window, canvas, checkerboard, div, fill, img, outline, point, prelude::*, px, relative, rgb,
-    rgba, size,
+    ElementId, Entity, FontWeight, GlobalElementId, HighlightStyle, HoverListenerMode, Hsla, InspectorElementId,
+    LayoutId, MouseButton, ObjectFit, Pixels, Rgba, ScrollHandle, SharedString, StyledText, TextAlign, TextRun, Window,
+    canvas, checkerboard, div, fill, img, outline, point, prelude::*, px, relative, rgb, rgba, size,
 };
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -396,6 +395,25 @@ impl Rows {
     }
 }
 
+/// What the message box says of the inputs that may not have been sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnsentView {
+    pub count: usize,
+    /// The first has a text, or files the box takes now: 入力欄に戻す is enabled.
+    pub can_put_back: bool,
+    pub unread: bool,
+}
+
+/// What the "/" list shows (gasho-web's `matches` and `commandsNote`): the skills the name typed could be, each with
+/// where in its name the typed text is, or what is said in their place while there are none.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SlashView {
+    pub found: Vec<(SkillInfo, usize)>,
+    /// How long the name typed is, to underline it in theirs.
+    pub typed: usize,
+    pub note: Option<SharedString>,
+}
+
 /// What the screen shows that the open session's state does not hold.
 pub struct View<'a> {
     pub header_open: bool,
@@ -403,12 +421,14 @@ pub struct View<'a> {
     /// header's toggle (gasho-web's `md:hidden` top bar).
     pub narrow: bool,
     pub popover: Option<Popover>,
-    /// The skills the "/" list shows, while it shows.
-    pub slash: Option<Vec<SkillInfo>>,
+    /// What the "/" list shows, while it shows.
+    pub slash: Option<SlashView>,
     /// The emoji the ":" list shows, while it shows, and how long the name typed is (to underline it in theirs).
     pub emoji: Option<(Vec<emoji::Match>, usize)>,
     pub pending: &'a [Pending],
-    pub sending: bool,
+    /// The inputs of the open session that may not have been sent ([`super::Unsent`]): how many, whether the first has
+    /// a text to put back, and whether it was sent before the first entry of the conversation read.
+    pub unsent: Option<UnsentView>,
     pub outside_banner: Option<OutsideBanner>,
     /// The field of the list of the turns: the conversation shows a turn at a time where the Beta feature
     /// session-paging has it (the session screen only).
@@ -424,6 +444,8 @@ pub struct View<'a> {
     pub(super) toolbar: &'a super::toolbar_keys::ToolbarFocus,
     /// The row of the open model list or effort menu that is lit.
     pub(super) list_active: Option<usize>,
+    /// The message box has the focus and was not left for the conversation: its lists show, and its border is lit.
+    pub typing: bool,
 }
 
 /// Where the transcript last laid out the work going on, which is drawn over it as a view of its own: its clock does
@@ -496,9 +518,6 @@ pub fn render(
         .h_full()
         .flex()
         .flex_col()
-        .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-            this.drop_paths(paths.paths().to_vec(), cx);
-        }))
         .when_some(view.outside_banner.clone(), |b, banner| {
             b.child(session_tabs::render_outside_banner(banner, cx))
         })
@@ -544,7 +563,20 @@ pub(super) fn render_conversation(
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let composer = composer::render(live, detail, input, view, cx);
-    let conversation = div().flex_1().min_h_0().flex().flex_col().child(transcript);
+    let conversation = div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        // A click in the conversation, as its rows or its pages draw it, leaves the message box, as it takes a page's
+        // focus from gasho-web's. Caught on the way in, as the box's own click is (see `composer`): that one comes
+        // after, the box being inside, and takes it back.
+        .capture_any_mouse_down(cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+            if event.button == gpui::MouseButton::Left {
+                this.leave_box(cx);
+            }
+        }))
+        .child(transcript);
     if view.page_query.is_some() && live.shown_turns().is_some() {
         return conversation.child(composer);
     }
@@ -4043,7 +4075,7 @@ mod history_tests {
         detail.transcript.entries = vec![TranscriptEntry::default()];
         detail.loading = Some(Loading::Older);
 
-        detail.connection_lost(false);
+        detail.connection_lost();
 
         assert!(detail.loading.is_none());
         assert_eq!(

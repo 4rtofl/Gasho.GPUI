@@ -12,21 +12,22 @@ use gasho_gpui::emoji;
 use gasho_gpui::motion::{DurationSpring, Spring, Tween};
 use gasho_gpui::state::{
     AskedQuestion, BackgroundTask, CLAUDE, JUST_CHAT_PICKERS, MachineInfo, PermissionDecision, PermissionRequestInfo,
-    PlanMode, SessionInfo, SessionProfile, SessionStatus, SkillInfo, WaitingInput, agent_name, agent_speaker,
+    PlanMode, SessionInfo, SessionProfile, SessionStatus, WaitingInput, agent_name, agent_speaker,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::now_ms;
 use gpui::{
-    AnyElement, Context, Div, Entity, FontWeight, HighlightStyle, HoverListenerMode, KeyDownEvent, MouseButton,
-    ObjectFit, Pixels, RenderImage, ScrollHandle, SharedString, StyledText, UnderlineStyle, deferred, div, hsla, img,
-    prelude::*, px, rgb, rgba,
+    AnyElement, Context, Div, Entity, ExternalPaths, FontWeight, HighlightStyle, HoverListenerMode, Hsla, KeyDownEvent,
+    MouseButton, MouseDownEvent, ObjectFit, Pixels, RenderImage, ScrollHandle, SharedString, Stateful, StyledText,
+    UnderlineStyle, deferred, div, hsla, img, prelude::*, px, rgb, rgba,
 };
 
 use super::anim::{
-    HoverColors, HoverColorsExt, Hovered, Listeners, PressExt, Slots, Timing, TransitionExt as _, Turn, chevron,
-    fit_height, motion_reduced, part_height, pinging_dot, presence, presence_list, pressed_icon, spinner,
+    HoverColors, HoverColorsExt, Hovered, Listeners, PressExt, Pressed as PressedElement, Slots, Timing,
+    TransitionExt as _, Turn, chevron, fit_height, lit_along, mix_oklab, motion_reduced, part_height, pinging_dot,
+    presence, presence_list, pressed_icon, spinner,
 };
-use super::detail::{COLUMN, FADE, RISE, View, render_markdown};
+use super::detail::{COLUMN, FADE, RISE, SlashView, View, render_markdown};
 use super::focus_ring::FocusRingExt;
 use super::fonts::mono_text;
 use super::icons::icon;
@@ -127,6 +128,7 @@ pub fn render(
                         .when(!chat, |b| {
                             b.child(render_hints(machine, session, detail, input, cx))
                                 .children(render_status(machine, session, detail, pages.is_some()))
+                                .children(view.unsent.map(|unsent| render_unsent(unsent, cx)))
                         })
                     }
                 })
@@ -206,49 +208,6 @@ fn said(
     } else {
         (note?.into(), MUTED_FG)
     })
-}
-
-/// What gasho-web's session screen says under its message box of the session (`status`), in its order: the working
-/// server offline, nothing while it hibernates or comes back (said over the box), what waits to be sent (unless the
-/// pages list it), and how to answer what it waits on that did not reach Gasho. Only the last is said yet: the others
-/// are left to the message box's work.
-fn status(machine: &MachineInfo, session: &SessionInfo, paged: bool) -> Option<SharedString> {
-    if !machine.connected
-        || session.hibernation.as_deref().is_some_and(|h| !h.is_empty())
-        || (session.pending_inputs > 0 && !(paged && session.queued_inputs.is_some()))
-    {
-        return None;
-    }
-    (session.status == SessionStatus::Waiting && session.permission_requests.is_empty()).then(|| {
-        if session.waiting_for.as_deref() == Some("input needed") {
-            "この質問は Gasho に届いていないため、端末か公式アプリで答えてください。（質問中の gasho-daemon の再起動や時間切れ、更新前に起動したセッションで起こります）".into()
-        } else {
-            "確認を待っています。端末か公式アプリで答えてください。".into()
-        }
-    })
-}
-
-/// [`status`] on its line under the hints (`mt-1.5 px-3 text-xs text-muted-foreground`), unless the hints' line says
-/// what went wrong, which gasho-web says in its place (`error ?? warning ?? status`).
-fn render_status(
-    machine: &MachineInfo,
-    session: &SessionInfo,
-    detail: &Detail,
-    paged: bool,
-) -> Option<impl IntoElement + use<>> {
-    if detail.error.is_some() || detail.notice.is_some() {
-        return None;
-    }
-    let text = status(machine, session, paged)?;
-    Some(
-        div()
-            .debug_selector(|| "session-status".into())
-            .mt(px(6.))
-            .px_3()
-            .tw_text_xs()
-            .text_color(rgb(MUTED_FG))
-            .child(text),
-    )
 }
 
 /// The line of [`said`], `mt-1.5 px-3 text-xs`.
@@ -2113,7 +2072,6 @@ fn render_prompt(
     let agent = session.agent();
     let shell = session.allows_shell(machine) && is_shell_input(&text);
     let managed = session.managed;
-    let sending = view.sending;
     let busy = session.status == SessionStatus::Busy;
     let attachments_len = detail.attachments.len();
     let stop = attachment::is_stop_shown(busy, managed, &text, attachments_len);
@@ -2121,7 +2079,6 @@ fn render_prompt(
     let streaming = managed && busy;
     let allow_attachments = attachment::allows_attachments(machine, session);
     let ready = managed
-        && !sending
         && machine.connected
         && (attachments_len == 0 || allow_attachments)
         && attachment::can_send(&text, attachments_len, over_limit(&text));
@@ -2148,7 +2105,9 @@ fn render_prompt(
         _ => Vec::new(),
     };
     // gasho-web's `softBtn`, which shrinks while pressed where it `shrinks` (`active:scale-[0.94]`).
-    let tool = |id: &'static str, enabled: bool, shrinks: bool| {
+    // `lit`: open (`data-[state=open]:` and the background tasks' `open &&`), in the colors it has under the pointer.
+    // `fill` puts what it holds in it, the icons in `fill`'s color: they take the text's (`currentColor`).
+    let tool = |id: &'static str, enabled: bool, shrinks: bool, lit: bool, fill: ToolFill| {
         div()
             .id(id)
             .relative()
@@ -2161,23 +2120,20 @@ fn render_prompt(
             .rounded(px(12.))
             .text_size(px(13.))
             .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(NEUTRAL_500))
             .when(enabled, |b| b.cursor_pointer())
             .press(if enabled && shrinks { 0.94 } else { 1. }, Tween::TRANSITION)
-            .hover_now(move |b| {
-                if enabled {
-                    b.bg(rgba(0xffffff12)).text_color(rgb(0xf5f5f5))
-                } else {
-                    b
-                }
+            .hover_along(move |b, hovered| {
+                let (bg, fg) = soft_button(enabled, lit, hovered);
+                fill(b.bg(bg).text_color(fg), fg)
             })
             .when(!enabled, |b| b.opacity(0.4))
     };
     let on = Listeners::of(cx);
-    let slash = view.slash.clone().map(|skills| SlashList {
-        active: detail.slash_active.min(skills.len().saturating_sub(1)),
-        loading: detail.skills.is_none(),
-        skills,
+    let slash = view.slash.clone().map(|slash| SlashList {
+        active: detail
+            .slash_active
+            .map(|at| at.min(slash.found.len().saturating_sub(1))),
+        slash,
     });
     let emoji = view.emoji.clone().map(|(found, typed)| EmojiList {
         active: detail.emoji_active.min(found.len().saturating_sub(1)),
@@ -2185,27 +2141,31 @@ fn render_prompt(
         typed,
     });
     let droppable = managed && machine.connected && allow_attachments && !shell;
+    // Files are taken where they are dropped on the box only (`dragProps`), as it shows.
+    let on_drop = cx.listener(|this, paths: &ExternalPaths, _, cx| this.drop_paths(paths.paths().to_vec(), cx));
     let message_box = div()
         .debug_selector(|| "message-box".into())
         .relative()
+        // Caught on its way in: the text field keeps its own clicks to itself.
+        .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+            if event.button == MouseButton::Left {
+                this.back_in_box(cx);
+            }
+        }))
         .flex()
         .flex_col()
         .p_2()
         .rounded(px(RADIUS_COMPOSER))
         .bg(rgb(SURFACE))
         .border_1()
-        .border_color(if shell {
-            alpha(AMBER_400, 0x66)
-        } else {
-            rgba(0xffffff17)
-        })
         // Its own `boxShadow`, `0 1px 2px rgba(0,0,0,0.04), 0 18px 40px -24px rgba(0,0,0,0.25)`, the first drawn over
         // the other.
         .shadow(vec![
             css_shadow(0., 18., 40., -24., hsla(0., 0., 0., 0.25)),
             css_shadow(0., 1., 2., 0., hsla(0., 0., 0., 0.04)),
         ])
-        .when(!managed, |b| b.opacity(0.6))
+        // `disabled && "opacity-60"`: a session not started by Gasho, or one whose working server is offline.
+        .when(!managed || !machine.connected, |b| b.opacity(0.6))
         .children(toolbar.top.map(|top| top_edge(top).mb_1()))
         .child(render_slash(slash, detail.slash_scroll.clone(), &on))
         .child(render_emoji(emoji, detail.emoji_scroll.clone(), &on))
@@ -2277,17 +2237,15 @@ fn render_prompt(
                                     .rounded(px(12.))
                                     // `softBtn`: not while it is disabled (`disabled:pointer-events-none`).
                                     .press(if can_attach { 0.94 } else { 1. }, Tween::TRANSITION)
-                                    .hover_now(move |b| if can_attach { b.bg(rgba(0xffffff12)) } else { b })
+                                    .hover_along(move |b, hovered| {
+                                        let (bg, color) = soft_button(can_attach, false, hovered);
+                                        b.bg(bg).child(pressed_icon(icon("paperclip", 18., color)))
+                                    })
                                     .when(can_attach, |b| {
                                         b.cursor_pointer()
                                             .on_click(cx.listener(|this, _, _, cx| this.pick_attachments(cx)))
                                     })
                                     .when(!can_attach, |b| b.opacity(0.4))
-                                    .child(pressed_icon(icon(
-                                        "paperclip",
-                                        18.,
-                                        rgb(if can_attach { 0xd4d4d4 } else { NEUTRAL_500 }),
-                                    )))
                                     // `focusRing`: `focus-visible:ring-2 dark:focus-visible:ring-white/40`.
                                     .focus_ring(can_attach.then_some(&view.toolbar.attach))
                                     .ring_color(alpha(0xffffff, 0x66)),
@@ -2300,17 +2258,25 @@ fn render_prompt(
                                 && !session.background.is_empty()
                                 && toolbar.background,
                             |b| {
+                                let background_spinner =
+                                    spinner("background-spinner", "loader-circle", 16., rgb(SKY_400))
+                                        .over(view.layers.root);
+                                let background_count = session.background.len();
                                 b.child(
-                                    // The background tasks' button (`views/session.tsx`): it does not shrink.
-                                    tool("toggle-background", true, false)
-                                        .debug_selector(|| "toggle-background".into())
-                                        .tabular_nums()
-                                        .child(
-                                            spinner("background-spinner", "loader-circle", 16., rgb(SKY_400))
-                                                .over(view.layers.root),
-                                        )
-                                        .child(format!("{}", session.background.len()))
-                                        .on_click(cx.listener(|this, _, _, cx| this.toggle_background(cx))),
+                                    // The background tasks' button (`views/session.tsx`): it does not shrink. Lit
+                                    // while its list is open.
+                                    tool(
+                                        "toggle-background",
+                                        true,
+                                        false,
+                                        detail.background_open,
+                                        Box::new(move |b, _| {
+                                            b.child(background_spinner).child(format!("{background_count}"))
+                                        }),
+                                    )
+                                    .debug_selector(|| "toggle-background".into())
+                                    .tabular_nums()
+                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_background(cx))),
                                 )
                             },
                         ),
@@ -2340,13 +2306,51 @@ fn render_prompt(
         .flex()
         .flex_col()
         .child(motion::Glow::new(streaming, view.layers.beneath))
-        .map(|b| {
-            if droppable {
-                b.child(DropTarget::new("drop-files", message_box, RADIUS_COMPOSER))
-            } else {
-                b.child(message_box)
-            }
-        })
+        // Its border lights as the box takes the focus, over `transition-[box-shadow] duration-200`.
+        .child(lit_along(
+            "message-box-focus",
+            view.typing,
+            Tween::TRANSITION.lasting(200),
+            move |_, along| {
+                let message_box = message_box.border_color(box_border(shell, along));
+                if droppable {
+                    DropTarget::new("drop-files", message_box.on_drop(on_drop), RADIUS_COMPOSER).into_any_element()
+                } else {
+                    message_box.into_any_element()
+                }
+            },
+        ))
+}
+
+/// What puts what a button of the toolbar holds in it, given the color its icons take.
+type ToolFill = Box<dyn FnOnce(PressedElement<Stateful<Div>>, Hsla) -> PressedElement<Stateful<Div>>>;
+
+/// The message box's border, `along` of the way to its color while the box has the focus: `ring-white/[0.09]
+/// focus-within:ring-white/25`, and in a shell command `ring-amber-400/40 focus-within:ring-amber-400/60`.
+fn box_border(shell: bool, along: f32) -> Hsla {
+    let (rest, focused) = if shell {
+        (alpha(AMBER_400, 0x66), alpha(AMBER_400, 0x99))
+    } else {
+        (rgba(0xffffff17), rgba(0xffffff40))
+    };
+    mix_oklab(rest.into(), focused.into(), along)
+}
+
+/// The background and the color of a button of the toolbar (`softBtn`, and `BUTTON` of `session-controls.tsx`),
+/// `hovered` of the way to theirs under the pointer: `text-neutral-500 hover:bg-white/[0.07] hover:text-neutral-100`,
+/// over `duration-150`. `lit`: in those while open. A disabled one does not change.
+fn soft_button(enabled: bool, lit: bool, hovered: f32) -> (Hsla, Hsla) {
+    let along = if !enabled {
+        0.
+    } else if lit {
+        1.
+    } else {
+        hovered
+    };
+    (
+        mix_oklab(Hsla::transparent_black(), rgba(0xffffff12).into(), along),
+        mix_oklab(rgb(NEUTRAL_500).into(), rgb(0xf5f5f5).into(), along),
+    )
 }
 
 /// The send button, and the stop button it turns into while the agent works, with the ring that turns round it then
@@ -2461,10 +2465,9 @@ const SUGGESTION_PAD: f32 = 6.;
 /// The skills the "/" list shows, and which of them is picked.
 #[derive(Clone, Debug, PartialEq)]
 struct SlashList {
-    skills: Vec<SkillInfo>,
-    active: usize,
-    /// The skills are yet to be read.
-    loading: bool,
+    slash: SlashView,
+    /// The row chosen by ↑↓ or the pointer: none until then.
+    active: Option<usize>,
 }
 
 /// The emoji the ":" list shows, how long the name typed is, and which of them is picked.
@@ -2484,21 +2487,27 @@ pub(super) fn scroll_to_suggestion(scroll: &ScrollHandle, row: usize) {
 fn render_slash(list: Option<SlashList>, scroll: ScrollHandle, on: &Listeners<Root>) -> impl IntoElement + use<> {
     let on = on.clone();
     presence("slash", list, motion::SUGGESTIONS, move |list, look| {
-        let rows = if list.loading {
+        let SlashView { found, typed, note } = list.slash.clone();
+        let listed = !found.is_empty();
+        let rows = if !listed {
+            // `px-4 py-3`, outside the rows' `p-1.5`.
             vec![
                 div()
-                    .px_3()
-                    .py_2()
+                    .debug_selector(|| "slash-note".into())
+                    .m(px(-SUGGESTION_PAD))
+                    .px_4()
+                    .py_3()
                     .text_size(px(12.5))
                     .text_color(rgb(NEUTRAL_500))
-                    .child("スキルを読み込んでいます…")
+                    .children(note)
                     .into_any_element(),
             ]
         } else {
-            list.skills
-                .iter()
+            found
+                .into_iter()
                 .enumerate()
-                .map(|(i, skill)| {
+                .map(|(i, (skill, at))| {
+                    let name = format!("/{}", skill.name);
                     let picked = skill.clone();
                     suggestion(("slash", i))
                         .on_mouse_move(on.listener(move |this, _, _, cx| this.hover_slash(i, cx)))
@@ -2512,7 +2521,13 @@ fn render_slash(list: Option<SlashList>, scroll: ScrollHandle, on: &Listeners<Ro
                                 .text_size(px(13.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(0xf5f5f5))
-                                .child(mono_text(format!("/{}", skill.name))),
+                                .map(|b| match typed_range(&name, at, typed) {
+                                    // `Typed`: the part of the name typed is underlined.
+                                    Some(range) if name.is_ascii() => {
+                                        b.child(StyledText::new(name).with_highlights([(range, typed_underline())]))
+                                    }
+                                    _ => b.child(mono_text(name)),
+                                }),
                         )
                         .when_some(skill.description.clone(), |b, description| {
                             b.child(
@@ -2529,14 +2544,29 @@ fn render_slash(list: Option<SlashList>, scroll: ScrollHandle, on: &Listeners<Ro
                 })
                 .collect()
         };
-        suggestions(
-            "slash-list",
-            &scroll,
-            look,
-            (!list.loading).then_some(list.active),
-            rows,
-        )
+        let active = list.active.filter(|_| listed);
+        suggestions("slash-list", &scroll, look, active, rows)
     })
+}
+
+/// Where in `shown` ("/" and the name) the text typed is, `typed` long from `at` in the name; `None` when that is
+/// not within it.
+fn typed_range(shown: &str, at: usize, typed: usize) -> Option<std::ops::Range<usize>> {
+    let range = 1 + at..1 + at + typed;
+    (typed > 0 && shown.get(range.clone()).is_some()).then_some(range)
+}
+
+/// The underline of what was typed in a row of the "/" or ":" list: `underline decoration-neutral-400
+/// underline-offset-[3px]`.
+fn typed_underline() -> HighlightStyle {
+    HighlightStyle {
+        underline: Some(UnderlineStyle {
+            thickness: px(1.),
+            color: Some(rgb(NEUTRAL_400).into()),
+            wavy: false,
+        }),
+        ..HighlightStyle::default()
+    }
 }
 
 /// The emoji the ":" and name written could be, over the message box: ↑↓ pick one, Tab or Enter puts it in, Esc
@@ -2795,6 +2825,111 @@ pub(super) fn render_models(rows: Option<Vec<ModelRow>>, wide: bool, on: &Listen
 }
 
 /// Under the message box: how it sends (or what became of the last input), and how much is written.
+/// What the session screen says under its message box (`views/session.tsx`, `error ?? warning ?? status`): what became
+/// of the last input or stop, else the session's state.
+fn status(machine: &MachineInfo, session: &SessionInfo, detail: &Detail, paged: bool) -> Option<(SharedString, u32)> {
+    if let Some(error) = &detail.error {
+        return Some((error.clone(), DESTRUCTIVE));
+    }
+    if let Some(notice) = &detail.notice {
+        return Some((notice.clone(), AMBER_400));
+    }
+    let text = if !machine.connected {
+        "working server がオフラインです。".to_owned()
+    } else if session.hibernation.as_deref().is_some_and(|h| !h.is_empty()) {
+        // Coming back, or why it could not, is said above the box.
+        return None;
+    } else if session.pending_inputs > 0 && !(paged && session.queued_inputs.is_some()) {
+        format!("送信待ち {} 件。作業が終わったら順に送ります。", session.pending_inputs)
+    } else if session.status == SessionStatus::Waiting && session.permission_requests.is_empty() {
+        if session.waiting_for.as_deref() == Some("input needed") {
+            "この質問は Gasho に届いていないため、端末か公式アプリで答えてください。（質問中の gasho-daemon の再起動や時間切れ、更新前に起動したセッションで起こります）".to_owned()
+        } else {
+            "確認を待っています。端末か公式アプリで答えてください。".to_owned()
+        }
+    } else {
+        return None;
+    };
+    Some((text.into(), MUTED_FG))
+}
+
+/// The line of [`status`], `mt-1.5 px-3 text-xs`. Only for a session Gasho started: the other's box says why it takes
+/// nothing.
+fn render_status(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    detail: &Detail,
+    paged: bool,
+) -> Option<impl IntoElement + use<>> {
+    if !session.managed {
+        return None;
+    }
+    let (text, color) = status(machine, session, detail, paged)?;
+    Some(
+        div()
+            .debug_selector(|| "session-status".into())
+            .mt(px(6.))
+            .px_3()
+            .tw_text_xs()
+            .text_color(rgb(color))
+            .child(text),
+    )
+}
+
+/// What the session screen says of the inputs that may not have been sent (`views/session.tsx`): the note in amber, and
+/// after it on its line 入力欄に戻す and 閉じる (`ml-1.5`, `ml-3`), underlined (`font-medium underline
+/// decoration-amber-400/50`). One paragraph, as gasho-web's `<p>`, so that the buttons follow the note's last line.
+fn render_unsent(unsent: super::detail::UnsentView, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let put_back = if unsent.count > 1 {
+        format!("入力欄に戻す（残り {} 件）", unsent.count)
+    } else {
+        "入力欄に戻す".to_owned()
+    };
+    let note = super::unknown_sent(unsent.unread);
+    // Two spaces and four, about the 6px and 12px of the buttons' margins at `text-xs`.
+    let put_back_at = note.len() + 2;
+    let dismiss_at = put_back_at + put_back.len() + 4;
+    let text = format!("{note}  {put_back}    閉じる");
+    let link = |enabled: bool| HighlightStyle {
+        font_weight: Some(FontWeight::MEDIUM),
+        underline: Some(UnderlineStyle {
+            thickness: px(1.),
+            color: Some(alpha(AMBER_400, 0x80).into()),
+            wavy: false,
+        }),
+        fade_out: (!enabled).then_some(0.5),
+        ..HighlightStyle::default()
+    };
+    let put_back_range = put_back_at..put_back_at + put_back.len();
+    let dismiss_range = dismiss_at..text.len();
+    let styled = StyledText::new(text).with_highlights([
+        (put_back_range.clone(), link(unsent.can_put_back)),
+        (dismiss_range.clone(), link(true)),
+    ]);
+    // Where the paragraph was laid out, to find which button a click is on: the paragraph's own click, which a quick
+    // press and release does not miss (gpui's `InteractiveText` waits for a frame between them).
+    let layout = styled.layout().clone();
+    let can_put_back = unsent.can_put_back;
+    div()
+        .id("composer-unsent")
+        .debug_selector(|| "composer-unsent".into())
+        .mt(px(6.))
+        .px_3()
+        .tw_text_xs()
+        .text_color(rgb(AMBER_400))
+        .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+            let Ok(at) = layout.index_for_position(event.position()) else {
+                return;
+            };
+            if can_put_back && put_back_range.contains(&at) {
+                this.put_back_unsent(window, cx);
+            } else if dismiss_range.contains(&at) {
+                this.dismiss_unsent(cx);
+            }
+        }))
+        .child(styled)
+}
+
 fn render_hints(
     machine: &MachineInfo,
     session: &SessionInfo,
@@ -2805,7 +2940,6 @@ fn render_hints(
     let text = input.read(cx).text();
     let count = input_len(text);
     let shell = session.allows_shell(machine) && is_shell_input(text);
-    let modifier = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
     let key = |label: &'static str| {
         div()
             .flex_none()
@@ -2822,21 +2956,16 @@ fn render_hints(
             .text_color(rgb(0xd4d4d4))
             .child(label)
     };
-    let left = if let Some(error) = detail.error.clone() {
+    // `PromptInput`'s own error (`flashError`) in place of the hint; the session's errors are said on the line below
+    // ([`render_status`]).
+    let left = if detail.send_failed.is_some() {
         div()
+            .debug_selector(|| "send-failed".into())
             .flex_1()
             .min_w_0()
             .truncate()
             .text_color(rgb(ROSE_500))
-            .child(error)
-            .into_any_element()
-    } else if let Some(notice) = detail.notice.clone() {
-        div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .text_color(rgb(AMBER_400))
-            .child(notice)
+            .child("送れませんでした。入力は欄に戻しました。")
             .into_any_element()
     } else if session.managed {
         div()
@@ -2844,14 +2973,19 @@ fn render_hints(
             .min_w_0()
             .flex()
             .items_center()
+            // gasho-web's on a desktop: `<Kbd>↵</Kbd> で送信<span class="ml-2" /><Kbd>⇧</Kbd><Kbd>↵</Kbd> で改行`, as
+            // the items of `Hint`'s `flex items-center gap-1`.
             .gap_1()
-            .child(key(modifier))
             .child(key("↵"))
-            .child(div().flex_1().min_w_0().truncate().child(if shell {
+            .child(div().flex_none().whitespace_nowrap().child(if shell {
                 "でシェルのコマンドを実行"
             } else {
                 "で送信"
             }))
+            .child(div().flex_none().ml_2())
+            .child(key("⇧"))
+            .child(key("↵"))
+            .child(div().min_w_0().truncate().child("で改行"))
             .into_any_element()
     } else {
         div()
@@ -3211,10 +3345,11 @@ mod chat_box_tests {
     use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
     use serde_json::{Value, json};
 
+    use super::super::input::Nav;
     use super::super::parts::window_for_test;
     use super::super::test_hub::ws_hub;
     use super::super::tests::{connect_for_test, root_for_test};
-    use super::super::{INPUT, Picks, SEND_FAILED_FOR, Screen, Sending};
+    use super::super::{INPUT, SEND_FAILED_FOR, Screen, Sending};
     use super::*;
 
     /// A window 1200px wide on the session s1, idle, with what `session` says of it besides.
@@ -3305,16 +3440,7 @@ mod chat_box_tests {
         let failed: CommandResult =
             serde_json::from_value(json!({"ok": false, "error": "セッションが見つかりません。"})).expect("a result");
         root.update(cx, |root, cx| {
-            root.sending_inputs.insert(
-                ("m1".into(), "s1".into()),
-                Sending {
-                    request_id: "r1".into(),
-                    text: "hi".into(),
-                    attachment_ids: vec![],
-                    picks: Picks::default(),
-                    browse_gen: 0,
-                },
-            );
+            root.sending_inputs.push(Sending::for_test(("m1", "s1"), "r1", "hi"));
             root.handle_input_result("r1", &failed, cx);
         });
         let message_box = bounds(&root, "message-box", cx).expect("the box is drawn");
@@ -3336,34 +3462,245 @@ mod chat_box_tests {
         assert!(cx.debug_bounds("chat-said").is_some());
     }
 
+    // gasho-web's `submit`: what was sent comes back into the empty box, `PromptInput` says so in place of its hint for
+    // 5 seconds, and the session screen says the error as the working server gave it on the line under that.
     #[test]
-    fn the_session_screen_says_an_input_not_taken_on_its_line_of_hints_as_before() {
+    fn the_session_screen_puts_an_input_not_taken_back_and_says_so() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, json!({}));
         let failed: CommandResult =
             serde_json::from_value(json!({"ok": false, "error": "セッションが見つかりません。"})).expect("a result");
         root.update(cx, |root, cx| {
-            root.sending_inputs.insert(
-                ("m1".into(), "s1".into()),
-                Sending {
-                    request_id: "r1".into(),
-                    text: "hi".into(),
-                    attachment_ids: vec![],
-                    picks: Picks::default(),
-                    browse_gen: 0,
-                },
-            );
+            root.sending_inputs.push(Sending::for_test(("m1", "s1"), "r1", "hi"));
             root.handle_input_result("r1", &failed, cx);
         });
-        assert!(bounds(&root, "send-failed", cx).is_none());
-        root.read_with(cx, |root, _| {
+        let hints = bounds(&root, "hints", cx).expect("the hints are drawn");
+        let flash = cx.debug_bounds("send-failed").expect("said in place of the hint");
+        assert!(hints.contains(&flash.center()));
+        let status = cx
+            .debug_bounds("session-status")
+            .expect("the error is said under the hints");
+        assert_eq!(status.top(), hints.bottom() + px(6.));
+        root.read_with(cx, |root, cx| {
+            assert_eq!(root.inputs[INPUT].read(cx).text(), "hi");
             let detail = root.detail_ref().expect("the session is open");
-            assert_eq!(
-                detail.error.as_deref(),
-                Some("gasho-hub が受け付けませんでした: セッションが見つかりません。")
-            );
-            assert_eq!(detail.send_failed, None);
+            assert_eq!(detail.error.as_deref(), Some("セッションが見つかりません。"));
         });
+        cx.executor().advance_clock(SEND_FAILED_FOR + Duration::from_millis(10));
+        cx.run_until_parked();
+        assert!(
+            bounds(&root, "send-failed", cx).is_none(),
+            "5 seconds on, the hint again"
+        );
+    }
+
+    // gasho-web's `unsent`: the amber note under the box, with 入力欄に戻す（残り N 件） and 閉じる; 入力欄に戻す puts the
+    // oldest back in the box.
+    #[test]
+    fn inputs_whose_results_were_lost_are_put_back_from_under_the_box() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        assert!(cx.debug_bounds("composer-unsent").is_none());
+        root.update(cx, |root, cx| {
+            root.sending_inputs.push(Sending::for_test(("m1", "s1"), "r1", "first"));
+            root.sending_inputs
+                .push(Sending::for_test(("m1", "s1"), "r2", "second"));
+            root.clear_inflight_inputs();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let hints = bounds(&root, "hints", cx).expect("the hints are drawn");
+        let unsent = cx.debug_bounds("composer-unsent").expect("the note is drawn");
+        assert_eq!(unsent.top(), hints.bottom() + px(6.));
+        cx.update(|window, cx| root.update(cx, |root, cx| root.put_back_unsent(window, cx)));
+        cx.run_until_parked();
+        root.read_with(cx, |root, cx| {
+            assert_eq!(root.inputs[INPUT].read(cx).text(), "first");
+            assert_eq!(root.unsent[&("m1".to_owned(), "s1".to_owned())].len(), 1);
+        });
+        root.update(cx, |root, cx| root.dismiss_unsent(cx));
+        assert!(bounds(&root, "composer-unsent", cx).is_none());
+    }
+
+    // gasho-web's `submit`: the box is emptied and the text is in the history as it is sent, and another can be sent
+    // while the first one's result is awaited.
+    #[test]
+    fn the_box_is_emptied_as_it_sends_and_another_can_be_sent_meanwhile() {
+        let (url, next) = ws_hub(&["session.input"]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        root.update(cx, |root, cx| connect_for_test(root, &url, cx));
+        type_in(&root, "one", cx);
+        root.update(cx, |root, cx| root.send_input(cx));
+        cx.run_until_parked();
+        assert_eq!(next()["text"], "one");
+        root.read_with(cx, |root, cx| {
+            assert_eq!(root.inputs[INPUT].read(cx).text(), "");
+            let key = ("m1".to_owned(), "s1".to_owned());
+            assert_eq!(root.prompt_histories[&key].entries(), ["one".to_owned()]);
+        });
+        type_in(&root, "two", cx);
+        let send = bounds(&root, "send", cx).expect("the send button is drawn");
+        cx.simulate_click(send.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(next()["text"], "two", "sent while the first one's result is awaited");
+        root.read_with(cx, |root, _| assert_eq!(root.sending_inputs.len(), 2));
+    }
+
+    // `views/session.tsx`'s `status`: the error, else the warning, else the working server offline, the messages
+    // waiting, or what the session waits for.
+    #[test]
+    fn the_line_under_the_box_says_the_session_s_state_as_gasho_web_s() {
+        let machine = |connected: bool| -> MachineInfo {
+            serde_json::from_value(json!({"id": "m1", "name": "box", "connected": connected})).expect("a machine")
+        };
+        let session = |extra: Value| -> SessionInfo {
+            let mut info = json!({"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"});
+            info.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            serde_json::from_value(info).expect("a session")
+        };
+        let mut detail = Detail::new("m1", "s1", false);
+        let said = |m: &MachineInfo, s: &SessionInfo, d: &Detail, paged: bool| {
+            status(m, s, d, paged).map(|(text, color)| (text.to_string(), color))
+        };
+        assert_eq!(said(&machine(true), &session(json!({})), &detail, false), None);
+        assert_eq!(
+            said(&machine(false), &session(json!({"pendingInputs": 2})), &detail, false),
+            Some(("working server がオフラインです。".into(), MUTED_FG))
+        );
+        assert_eq!(
+            said(
+                &machine(true),
+                &session(json!({"status": "busy", "pendingInputs": 2})),
+                &detail,
+                false
+            ),
+            Some(("送信待ち 2 件。作業が終わったら順に送ります。".into(), MUTED_FG))
+        );
+        let queued = session(json!({"pendingInputs": 1, "queuedInputs": [{"id": "q1", "text": "それと"}]}));
+        assert_eq!(
+            said(&machine(true), &queued, &detail, true),
+            None,
+            "the pages list what waits"
+        );
+        assert_eq!(
+            said(&machine(true), &session(json!({"status": "waiting"})), &detail, false),
+            Some((
+                "確認を待っています。端末か公式アプリで答えてください。".into(),
+                MUTED_FG
+            ))
+        );
+        let lost = session(json!({"status": "waiting", "waitingFor": "input needed"}));
+        assert!(
+            said(&machine(true), &lost, &detail, false)
+                .unwrap()
+                .0
+                .starts_with("この質問は Gasho に届いていないため")
+        );
+        detail.notice = Some("警告".into());
+        assert_eq!(
+            said(&machine(false), &lost, &detail, false),
+            Some(("警告".into(), AMBER_400))
+        );
+        detail.error = Some("止められませんでした。".into());
+        assert_eq!(
+            said(&machine(false), &lost, &detail, false),
+            Some(("止められませんでした。".into(), DESTRUCTIVE))
+        );
+    }
+
+    // gasho-web's `disabled={offline}`: while the working server is offline, the box is faded, takes nothing typed,
+    // shows no "/" list and picks no model or effort.
+    #[test]
+    fn the_box_takes_nothing_while_the_working_server_is_offline() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        root.update(cx, |root, cx| {
+            if let Some(detail) = root.detail_mut() {
+                detail.skills = Some(vec![serde_json::from_value(json!({"name": "review"})).unwrap()]);
+            }
+            root.inputs[INPUT].update(cx, |input, cx| input.set_text("/re", cx));
+        });
+        assert!(root.read_with(cx, |root, cx| root.slash_matches(cx).is_some()));
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            let mut machines = live.machines.list.to_vec();
+            machines[0].connected = false;
+            live.machines.list = machines.into();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        root.read_with(cx, |root, cx| {
+            assert!(root.inputs[INPUT].read(cx).is_read_only());
+            assert!(root.slash_matches(cx).is_none());
+            assert!(root.emoji_matches().is_none());
+        });
+        assert!(cx.debug_bounds("session-status").is_some(), "says it is offline");
+        let model = cx.debug_bounds("pick-model");
+        if let Some(model) = model {
+            cx.simulate_click(model.center(), Modifiers::none());
+            cx.run_until_parked();
+            assert_eq!(root.read_with(cx, |root, _| root.popover), None);
+        }
+    }
+
+    // `prompt-input.tsx`: no row of the "/" list is chosen until ↑↓ choose one; Enter then sends what was typed, and
+    // Tab puts the chosen row, or the first.
+    #[test]
+    fn the_slash_list_chooses_no_row_until_the_arrows_do() {
+        let (url, next) = ws_hub(&["session.input"]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        root.update(cx, |root, cx| {
+            connect_for_test(root, &url, cx);
+            if let Screen::Connected(live) = &mut root.screen {
+                let mut list = live.machines.list.to_vec();
+                list[0].can_list_skills = true;
+                live.machines.list = list.into();
+            }
+            if let Some(detail) = root.detail_mut() {
+                detail.skills = Some(vec![
+                    serde_json::from_value(json!({"name": "review"})).unwrap(),
+                    serde_json::from_value(json!({"name": "release"})).unwrap(),
+                ]);
+            }
+        });
+        let typed = |root: &Entity<Root>, text: &str, cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| {
+                root.inputs[INPUT].update(cx, |input, cx| input.set_text(text, cx));
+                root.sync_slash(cx);
+            });
+        };
+        let chosen = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().slash_active)
+        };
+        let text = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().to_owned())
+        };
+        typed(&root, "/re", cx);
+        assert_eq!(chosen(&root, cx), None);
+        let first = root.read_with(cx, |root, cx| {
+            format!("/{} ", root.slash_matches(cx).unwrap().found[0].0.name)
+        });
+        root.update(cx, |root, cx| root.slash_nav(Nav::Up, cx));
+        assert_eq!(chosen(&root, cx), Some(1), "↑ chooses the last");
+        root.update(cx, |root, cx| root.slash_nav(Nav::Down, cx));
+        assert_eq!(chosen(&root, cx), Some(0));
+        root.update(cx, |root, cx| root.slash_nav(Nav::Enter, cx));
+        assert_eq!(text(&root, cx), first);
+
+        typed(&root, "/rel", cx);
+        typed(&root, "/re", cx);
+        assert_eq!(chosen(&root, cx), None, "a change of what was typed drops the choice");
+        root.update(cx, |root, cx| root.slash_nav(Nav::Tab, cx));
+        assert_eq!(text(&root, cx), first, "Tab puts the first");
+
+        typed(&root, "/re", cx);
+        root.update(cx, |root, cx| root.slash_nav(Nav::Enter, cx));
+        cx.run_until_parked();
+        assert_eq!(next()["text"], "/re", "Enter sends what was typed");
     }
 
     // gasho-web's MessageInput takes no `shell`: "!ls" is a message, which gasho-daemon types so that the chat's
@@ -4118,10 +4455,10 @@ mod says_tests {
             .unwrap()
             .extend(session.as_object().unwrap().clone());
         let session: SessionInfo = serde_json::from_value(fields).expect("a session");
-        status(&machine, &session, paged).map(String::from)
+        status(&machine, &session, &Detail::new("m1", "s1", false), paged).map(|(text, _)| String::from(text))
     }
 
-    // gasho-web's `status`, in its order: what comes before the hint is left to the message box's work.
+    // gasho-web's `status`, in its order.
     #[test]
     fn the_line_under_the_box_says_how_to_answer_what_did_not_reach_gasho() {
         let not_here = "この質問は Gasho に届いていないため、端末か公式アプリで答えてください。（質問中の gasho-daemon の再起動や時間切れ、更新前に起動したセッションで起こります）";
@@ -4144,15 +4481,19 @@ mod says_tests {
         assert_eq!(said(json!({"status": "idle"})), None);
         assert_eq!(said(json!({"status": "busy"})), None);
 
-        assert_eq!(status_of(false, json!({"status": "waiting"}), false), None, "offline");
+        assert_eq!(
+            status_of(false, json!({"status": "waiting"}), false).as_deref(),
+            Some("working server がオフラインです。"),
+            "offline"
+        );
         assert_eq!(
             said(json!({"status": "waiting", "hibernation": "resuming"})),
             None,
             "said over the box"
         );
         assert_eq!(
-            said(json!({"status": "waiting", "pendingInputs": 1})),
-            None,
+            said(json!({"status": "waiting", "pendingInputs": 1})).as_deref(),
+            Some("送信待ち 1 件。作業が終わったら順に送ります。"),
             "what waits to be sent"
         );
         assert_eq!(
@@ -4165,5 +4506,216 @@ mod says_tests {
             Some(waiting),
             "listed by the pages"
         );
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod details_tests {
+    use std::time::Duration;
+
+    use gasho_gpui::state::SkillInfo;
+    use gpui::{App, Entity, TestAppContext, VisualTestContext, size};
+    use serde_json::{Value, json};
+
+    use super::super::parts::window_for_test;
+    use super::super::tests::root_for_test;
+    use super::super::{INPUT, Screen};
+    use super::*;
+
+    /// A window on the session s1 of a working server with what `machine` says of it besides.
+    fn window(app: &mut TestAppContext, machine: Value) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx) = window_for_test(app, move |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            set_machine(&mut root, &machine);
+            root
+        });
+        cx.simulate_resize(size(px(1200.), px(900.)));
+        cx.run_until_parked();
+        (root, cx)
+    }
+
+    fn set_machine(root: &mut Root, machine: &Value) {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        let mut info = json!({
+            "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0",
+            "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}]
+        });
+        info.as_object_mut()
+            .expect("an object")
+            .extend(machine.as_object().expect("an object").clone());
+        live.machines.list = vec![serde_json::from_value(info).expect("a machine")].into();
+        live.follow_open_session();
+    }
+
+    fn skills(names: &[&str]) -> Option<Vec<SkillInfo>> {
+        Some(
+            names
+                .iter()
+                .map(|n| serde_json::from_value(json!({ "name": n })).expect("a skill"))
+                .collect(),
+        )
+    }
+
+    // gasho-web's `commandsNote`, and `matchSlash` with where in each name the typed text is.
+    #[test]
+    fn the_slash_list_says_why_it_has_no_skills_and_where_the_typed_name_is() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let note = |root: &Root, cx: &App| root.slash_matches(cx).and_then(|m| m.note.map(|n| n.to_string()));
+                root.inputs[INPUT].update(cx, |input, cx| input.set_text("/", cx));
+                set_machine(root, &json!({}));
+                assert_eq!(
+                    note(root, cx).as_deref(),
+                    Some(
+                        "この working server の gasho-daemon は古いため、スキルの候補を出せません。gasho-daemon を更新してください。"
+                    )
+                );
+                set_machine(root, &json!({"canListSkills": true}));
+                assert_eq!(note(root, cx).as_deref(), Some("スキルを読み込んでいます…"));
+                let detail = root.detail_mut().expect("the session is open");
+                detail.skills = Some(vec![]);
+                detail.skills_error = Some("応答がありませんでした。".into());
+                assert_eq!(
+                    note(root, cx).as_deref(),
+                    Some("スキルを読み込めませんでした：応答がありませんでした。")
+                );
+                // Read, with none: nothing to say, and the list does not show.
+                root.detail_mut().expect("the session is open").skills_error = None;
+                assert_eq!(root.slash_matches(cx), None);
+
+                let detail = root.detail_mut().expect("the session is open");
+                detail.skills = skills(&["review", "impl-review", "preview"]);
+                detail.skills_error = Some("前に読めなかった".into());
+                root.inputs[INPUT].update(cx, |input, cx| input.set_text("/rev", cx));
+                let shown = root.slash_matches(cx).expect("the list shows");
+                assert_eq!(shown.note, None, "the skills read before are listed");
+                assert_eq!(shown.typed, 3);
+                let found: Vec<_> = shown.found.iter().map(|(s, at)| (s.name.as_str(), *at)).collect();
+                assert_eq!(found, [("review", 0), ("impl-review", 5)]);
+                // "view" is only in the middle of their names.
+                root.inputs[INPUT].update(cx, |input, cx| input.set_text("/view", cx));
+                assert_eq!(root.slash_matches(cx), None);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    #[test]
+    fn the_typed_part_of_a_name_is_where_it_was_found() {
+        assert_eq!(typed_range("/impl-review", 5, 3), Some(6..9));
+        assert_eq!(typed_range("/review", 0, 0), None, "nothing typed");
+        assert_eq!(typed_range("/rev", 0, 9), None);
+    }
+
+    // `slashShown` and `emojiShown` are `focused && …`: a click elsewhere puts the list away until the box is back. The
+    // session screen keeps the keys in its box: a click in the conversation leaves it as gasho-web's focus would.
+    #[test]
+    fn the_slash_list_is_put_away_as_the_conversation_is_clicked() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        root.update(cx, |root, cx| {
+            root.inputs[INPUT].update(cx, |input, cx| input.set_text("/", cx));
+        });
+        let shown = |cx: &mut VisualTestContext| {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            cx.debug_bounds("slash-note").is_some()
+        };
+        cx.update(|window, cx| {
+            window.focus(&root.read(cx).focus(INPUT, cx), cx);
+            // The tests' root is not told of what is typed, as `Root::new`'s is.
+            root.update(cx, |root, cx| {
+                let input = root.inputs[INPUT].clone();
+                cx.subscribe_in(&input, window, |root, _, event, window, cx| {
+                    root.input_event(INPUT, event, window, cx)
+                })
+                .detach();
+            });
+        });
+        assert!(shown(cx));
+        let message_box = cx.debug_bounds("message-box").expect("the box is drawn");
+        // What is under the pointer is known as it moves, as a person's does before a click.
+        let click = |at: gpui::Point<gpui::Pixels>, cx: &mut VisualTestContext| {
+            cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+            cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        };
+        // Above the box, in the conversation.
+        click(gpui::point(message_box.center().x, message_box.top() - px(200.)), cx);
+        assert!(!shown(cx));
+        click(message_box.center(), cx);
+        assert!(shown(cx), "the box is clicked again");
+        root.update(cx, |root, cx| root.leave_box(cx));
+        assert!(!shown(cx));
+        cx.simulate_keystrokes("a");
+        assert!(shown(cx), "typed in again");
+    }
+
+    // `ring-white/[0.09] focus-within:ring-white/25`, and the shell's `ring-amber-400/40 focus-within:ring-amber-400/60`.
+    #[test]
+    fn the_box_s_border_lights_with_the_focus() {
+        assert_eq!(box_border(false, 0.), rgba(0xffffff17).into());
+        assert_eq!(box_border(false, 1.), rgba(0xffffff40).into());
+        assert_eq!(box_border(true, 0.), alpha(AMBER_400, 0x66).into());
+        assert_eq!(box_border(true, 1.), alpha(AMBER_400, 0x99).into());
+    }
+
+    // `softBtn` and `BUTTON`: `text-neutral-500`, `hover:bg-white/[0.07] hover:text-neutral-100`, and the background
+    // tasks' button so while its list is open.
+    #[test]
+    fn a_toolbar_button_lights_under_the_pointer_and_while_open() {
+        let rest = (Hsla::transparent_black(), rgb(NEUTRAL_500).into());
+        let lit = (rgba(0xffffff12).into(), rgb(0xf5f5f5).into());
+        assert_eq!(soft_button(true, false, 0.), rest);
+        assert_eq!(soft_button(true, false, 1.), lit);
+        assert_eq!(soft_button(true, true, 0.), lit);
+        assert_eq!(soft_button(false, false, 1.), rest, "a disabled one does not change");
+    }
+
+    // gasho-web's `flashError`: 5 seconds, from the last one.
+    #[test]
+    fn the_error_of_files_not_attached_goes_after_5_seconds() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        let error = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            root.read_with(cx, |root, _| root.detail_ref().and_then(|d| d.error.clone()))
+        };
+        root.update(cx, |root, cx| root.flash_attach_error(Some("1 つめ".into()), cx));
+        cx.executor().advance_clock(Duration::from_secs(3));
+        root.update(cx, |root, cx| root.flash_attach_error(Some("2 つめ".into()), cx));
+        cx.executor().advance_clock(Duration::from_secs(3));
+        assert_eq!(error(cx).as_deref(), Some("2 つめ"));
+        cx.executor().advance_clock(Duration::from_secs(2));
+        assert_eq!(error(cx), None);
+        // One that something else said meanwhile stays.
+        root.update(cx, |root, cx| root.flash_attach_error(Some("添付".into()), cx));
+        root.update(cx, |root, _| {
+            root.detail_mut().expect("the session is open").error = Some("送信できませんでした".into())
+        });
+        cx.executor().advance_clock(Duration::from_secs(6));
+        assert_eq!(error(cx).as_deref(), Some("送信できませんでした"));
+    }
+
+    // gasho-web's `useBackgroundListOpen`: hidden in one session, the list is hidden in the others.
+    #[test]
+    fn the_background_list_stays_hidden_in_another_session() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                assert!(root.detail_ref().expect("the session is open").background_open);
+                root.toggle_background(cx);
+                assert!(!root.background_open);
+                root.open_session("m1", "s2", cx);
+                assert!(!root.detail_ref().expect("the session is open").background_open);
+                root.toggle_background(cx);
+                root.open_session("m1", "s1", cx);
+                assert!(root.detail_ref().expect("the session is open").background_open);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
     }
 }

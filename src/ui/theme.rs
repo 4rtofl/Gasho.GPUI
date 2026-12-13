@@ -82,6 +82,7 @@ pub const VIOLET_600: u32 = 0x7f22fe;
 pub const INDIGO_600: u32 = 0x4f39f6;
 // red-400 is DESTRUCTIVE.
 pub const RED_300: u32 = 0xffa2a2;
+pub const RED_400: u32 = 0xff6467;
 pub const RED_500: u32 = 0xfb2c36;
 pub const RED_600: u32 = 0xe7000b;
 pub const ROSE_500: u32 = 0xff2056;
@@ -373,24 +374,6 @@ pub fn quiet_button(
         .when(!enabled, |b| b.opacity(0.5))
         .when(enabled, |b| b.cursor_pointer())
         .hover_colors(HoverColors::default().bg(rgb(SECONDARY), rgb(hovered)))
-}
-
-/// A button that removes or stops something, in red text.
-pub fn danger_button(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    enabled: bool,
-) -> Hovered<gpui::Stateful<gpui::Div>> {
-    let hovered = if enabled {
-        soft(DESTRUCTIVE)
-    } else {
-        alpha(DESTRUCTIVE, 0)
-    };
-    button_base(id, label, None)
-        .text_color(rgb(DESTRUCTIVE))
-        .when(!enabled, |b| b.opacity(0.5))
-        .when(enabled, |b| b.cursor_pointer())
-        .hover_colors(HoverColors::default().bg(alpha(DESTRUCTIVE, 0), hovered))
 }
 
 /// gasho-web's `Switch` (`components/ui/switch.tsx`): a track 36 by 20, white at 15% while off and the primary while

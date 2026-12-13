@@ -56,6 +56,13 @@ fn tab_order() -> BTreeMap<String, Vec<String>> {
     BTreeMap::from([("m\u{1f}/a".to_owned(), vec!["s2".to_owned(), "s1".to_owned()])])
 }
 
+/// The banner of the conversations outside Gasho closed over s1 in a worktree: kept through pairing and a logout.
+fn outside_dismissed() -> gasho_gpui::outside::OutsideDismissed {
+    let mut dismissed = gasho_gpui::outside::OutsideDismissed::default();
+    dismissed.dismiss("m1\u{0}/repo", vec!["s1".into()]);
+    dismissed
+}
+
 #[test]
 fn pairs_connects_and_logs_out() {
     let hub = hub_server();
@@ -74,6 +81,8 @@ fn pairs_connects_and_logs_out() {
             tab_order: tab_order(),
             panel_width: Some(500),
             settings_open: vec!["chat-text".into(), "versions".into()],
+            background_hidden: true,
+            outside_dismissed: outside_dismissed(),
             notify: None,
         },
     )
@@ -90,6 +99,8 @@ fn pairs_connects_and_logs_out() {
             tab_order: tab_order(),
             panel_width: Some(500),
             settings_open: vec!["chat-text".into(), "versions".into()],
+            background_hidden: true,
+            outside_dismissed: outside_dismissed(),
             notify: None,
             server: hub.url.clone(),
             device: Some(device())
@@ -110,6 +121,8 @@ fn pairs_connects_and_logs_out() {
             tab_order: tab_order(),
             panel_width: Some(500),
             settings_open: vec!["chat-text".into(), "versions".into()],
+            background_hidden: true,
+            outside_dismissed: outside_dismissed(),
             notify: None,
             server: hub.url.clone(),
             device: None
@@ -158,6 +171,8 @@ fn saves_the_hub_gasho_web_names_and_keeps_the_token() {
             tab_order: Default::default(),
             panel_width: None,
             settings_open: Vec::new(),
+            background_hidden: false,
+            outside_dismissed: Default::default(),
             notify: None,
             server: web.url.clone(),
             device: Some(device()),
@@ -176,6 +191,8 @@ fn saves_the_hub_gasho_web_names_and_keeps_the_token() {
             tab_order: Default::default(),
             panel_width: None,
             settings_open: Vec::new(),
+            background_hidden: false,
+            outside_dismissed: Default::default(),
             notify: None,
             server: hub.url.clone(),
             device: Some(device())
@@ -194,6 +211,8 @@ fn a_revoked_token_is_unauthorized() {
         tab_order: Default::default(),
         panel_width: None,
         settings_open: Vec::new(),
+        background_hidden: false,
+        outside_dismissed: Default::default(),
         notify: None,
         server: hub.url.clone(),
         device: Some(device()),
@@ -216,6 +235,8 @@ fn reconnects_at_another_url_and_saves_it_once_it_answers() {
         tab_order: Default::default(),
         panel_width: None,
         settings_open: Vec::new(),
+        background_hidden: false,
+        outside_dismissed: Default::default(),
         notify: None,
         server: closed_url(),
         device: Some(device()),
@@ -243,6 +264,8 @@ fn logging_out_a_token_the_hub_forgot_forgets_it_too() {
             tab_order: Default::default(),
             panel_width: None,
             settings_open: Vec::new(),
+            background_hidden: false,
+            outside_dismissed: Default::default(),
             notify: None,
             server: hub.url.clone(),
             device: Some(device()),
@@ -263,6 +286,8 @@ fn logging_out_where_nothing_answers_keeps_the_token() {
         tab_order: Default::default(),
         panel_width: None,
         settings_open: Vec::new(),
+        background_hidden: false,
+        outside_dismissed: Default::default(),
         notify: None,
         server: closed_url(),
         device: Some(device()),
@@ -293,6 +318,8 @@ fn logs_out_with_json_and_the_cookie() {
             tab_order: Default::default(),
             panel_width: None,
             settings_open: Vec::new(),
+            background_hidden: false,
+            outside_dismissed: Default::default(),
             notify: None,
             server: server.url.clone(),
             device: Some(device()),

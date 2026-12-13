@@ -35,6 +35,60 @@ pub(super) fn clipboard_images(item: ClipboardItem) -> Vec<Image> {
 /// How tall the message box grows, its room above and below the text in it (gasho-web's `PromptInput`, `maxHeight`:
 /// the height of CodeMirror's content, which has the room in it).
 const PROMPT_MAX_HEIGHT: f32 = 224.;
+/// The text of a clipboard's entries, a line each, trimmed, without the empty ones.
+fn clipboard_lines(item: &ClipboardItem) -> Vec<String> {
+    item.entries()
+        .iter()
+        .filter_map(|entry| match entry {
+            ClipboardEntry::String(text) => Some(text.text()),
+            _ => None,
+        })
+        .flat_map(|text| {
+            text.lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Whether a paste into the message box attaches the clipboard's images: not when it has text as well (gasho-web's
+/// `pastedFiles`), as a spreadsheet puts a picture of the cells copied beside their text.
+pub(super) fn pastes_images(item: &ClipboardItem) -> bool {
+    let image = item
+        .entries()
+        .iter()
+        .any(|entry| matches!(entry, ClipboardEntry::Image(image) if !image.bytes.is_empty()));
+    image && clipboard_lines(item).is_empty()
+}
+
+/// The files a paste into the message box attaches, copied in a file manager, where the platform gives them: none
+/// when the clipboard has text besides their names, one a line (gasho-web's `pastedFiles`). gpui on Linux gives no
+/// files from the clipboard.
+pub(super) fn pasted_paths(item: &ClipboardItem) -> Vec<std::path::PathBuf> {
+    let paths: Vec<std::path::PathBuf> = item
+        .entries()
+        .iter()
+        .filter_map(|entry| match entry {
+            ClipboardEntry::ExternalPaths(paths) => Some(paths.paths().to_vec()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let mut lines = clipboard_lines(item);
+    if paths.is_empty() || lines.is_empty() {
+        return paths;
+    }
+    let mut names: Vec<String> = paths
+        .iter()
+        .filter_map(|p| p.file_name())
+        .map(|n| n.to_string_lossy().trim().to_owned())
+        .collect();
+    lines.sort();
+    names.sort();
+    if lines == names { paths } else { Vec::new() }
+}
 
 /// What a field asks of the screen it is on.
 pub enum InputEvent {
@@ -50,6 +104,8 @@ pub enum InputEvent {
     Edited,
     /// Images pasted from the clipboard into the prompt box.
     PasteImages(RefCell<Vec<Image>>),
+    /// Files copied in a file manager pasted into the prompt box ([`pasted_paths`]).
+    PastePaths(RefCell<Vec<std::path::PathBuf>>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,8 +118,10 @@ pub enum HistoryNav {
 pub enum Nav {
     Up,
     Down,
-    /// Tab or Enter: what is picked in the list.
-    Pick,
+    /// Tab: the row chosen in the list, or its first.
+    Tab,
+    /// Enter: the row chosen in the list (the "/" list sends what was typed while none is chosen).
+    Enter,
     Close,
 }
 
@@ -91,17 +149,27 @@ pub struct TextInput {
     follow_cursor: bool,
     /// A code to type exactly: larger, in monospace.
     code: bool,
+    /// A code in a small field ([`Self::small_code`]).
+    small_code: bool,
     /// Drawn without a box of its own, in a box of the screen's (the palette's search box).
     bare: bool,
     /// The field of gasho-web's search box (`IOSSearchBar`): `text-sm`, with no room above and below it, its
     /// placeholder `text-muted-foreground`.
     search: bool,
+    /// gasho-web's `FIELD` of the settings: `rounded-lg border border-border px-2.5 py-1.5`.
+    field: bool,
     /// The message box: drawn without a box of its own, a little larger.
     prompt: bool,
     /// A file editor, with the chosen line wrapping.
     editor_wrap: Option<bool>,
     /// Enter puts in a line break, and Ctrl+Enter (⌘+Enter) sends.
     send_with_modifier: bool,
+    /// Enter sends, Shift+Enter (Alt+Enter) puts in a line break, and Ctrl+Enter (⌘+Enter) sends too: gasho-web's
+    /// `PromptInput` on a desktop (`enter = enterToSend ?? finePointer`).
+    enter_sends: bool,
+    /// Nothing can be typed or chosen in it (gasho-web's `disabled`: CodeMirror's `editable` off, while the working
+    /// server is offline).
+    read_only: bool,
     // The question card owns the Tab order because it also contains buttons and choices.
     question: bool,
     /// The screen shows a list over the field: ↑↓, Tab, Enter and Esc go to it.
@@ -736,11 +804,15 @@ impl TextInput {
             scroll: ScrollHandle::new(),
             follow_cursor: false,
             code: false,
+            small_code: false,
             bare: false,
             search: false,
+            field: false,
             prompt: false,
             editor_wrap: None,
             send_with_modifier: false,
+            enter_sends: false,
+            read_only: false,
             question: false,
             intercept: false,
             markdown: false,
@@ -748,10 +820,10 @@ impl TextInput {
         }
     }
 
-    /// The message box of the session screen: no box of its own; Enter puts in a line break, Ctrl+Enter sends.
+    /// The message box of the session screen: no box of its own; Enter sends, Shift+Enter puts in a line break.
     pub fn prompt(mut self) -> Self {
         self.prompt = true;
-        self.send_with_modifier = true;
+        self.enter_sends = true;
         self.markdown = true;
         self
     }
@@ -817,6 +889,15 @@ impl TextInput {
         self.intercept = on;
     }
 
+    /// Whether nothing can be typed in it: it takes no focus, keys nor text then.
+    pub fn set_read_only(&mut self, on: bool) {
+        self.read_only = on;
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
     /// Drawn without a box of its own.
     pub fn bare(mut self) -> Self {
         self.bare = true;
@@ -830,20 +911,21 @@ impl TextInput {
         self
     }
 
-    /// A field Tab comes to among the other controls of the window that it reaches (gpui's tab stops), as a browser's
-    /// does: Tab in it still goes on as [`InputEvent::Tab`] says.
+    /// The field of gasho-web's settings (`FIELD`): `rounded-lg border border-border bg-background px-2.5 py-1.5 text-sm
+    /// focus:border-border-hover`.
+    pub fn field(mut self) -> Self {
+        self.field = true;
+        self
+    }
+
     /// Typing and pasting make it no longer than `max` UTF-16 units (an input's `maxLength`).
     pub fn max_len(mut self, max: usize) -> Self {
         self.buffer.set_max_len(Some(max));
         self
     }
 
-    /// Selects all of its text, as an input's `select()` (gasho-web's name dialogs as they open).
-    pub fn select_all(&mut self, cx: &mut Context<Self>) {
-        self.buffer.select_all();
-        cx.notify();
-    }
-
+    /// A field Tab comes to among the other controls of the window that it reaches (gpui's tab stops), as a browser's
+    /// does: Tab in it still goes on as [`InputEvent::Tab`] says.
     pub fn tab_stop(mut self) -> Self {
         self.focus = self.focus.clone().tab_stop(true);
         self
@@ -853,6 +935,30 @@ impl TextInput {
     pub fn code(mut self) -> Self {
         self.code = true;
         self
+    }
+
+    /// A code typed in capitals, as gasho-web turns it as it is typed.
+    pub fn upper(mut self) -> Self {
+        self.buffer.set_upper(true);
+        self
+    }
+
+    /// At most `max` characters typed or pasted in (HTML's `maxLength`).
+    pub fn max_chars(mut self, max: usize) -> Self {
+        self.buffer.set_max_chars(max);
+        self
+    }
+
+    /// A small field of a code (`h-7 rounded-md px-2 font-mono text-xs`): the one a login asks for.
+    pub fn small_code(mut self) -> Self {
+        self.small_code = true;
+        self
+    }
+
+    /// Selects the whole text, as a field does once its dialog opens with it (`input.select()`).
+    pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.buffer.select_all();
+        self.changed(cx);
     }
 
     pub fn text(&self) -> &str {
@@ -1065,6 +1171,9 @@ impl TextInput {
         cx: &mut Context<Self>,
         shape: impl FnMut(SharedString, Pixels, &[TextRun], Option<Pixels>) -> Vec<LayoutLine>,
     ) {
+        if self.read_only {
+            return;
+        }
         self.ensure_layout_with(shape);
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
@@ -1093,7 +1202,8 @@ impl TextInput {
             _ if !self.intercept || self.buffer.is_composing() => None,
             "up" if plain => Some(Nav::Up),
             "down" if plain => Some(Nav::Down),
-            "tab" | "enter" if plain => Some(Nav::Pick),
+            "tab" if plain => Some(Nav::Tab),
+            "enter" if plain => Some(Nav::Enter),
             "escape" if plain => Some(Nav::Close),
             _ => None,
         };
@@ -1114,6 +1224,8 @@ impl TextInput {
             // Holding the key that confirmed a conversion must not submit the answer.
             "enter" if self.question && secondary && event.is_held => {}
             "enter" if editor && !secondary => self.buffer.insert("\n"),
+            "enter" if self.enter_sends && (secondary || !shift && !modifiers.alt) => cx.emit(InputEvent::Submit),
+            "enter" if self.enter_sends && self.buffer.is_multiline() => self.buffer.insert("\n"),
             "enter" if shift && self.buffer.is_multiline() => self.buffer.insert("\n"),
             "enter" if self.send_with_modifier && secondary => cx.emit(InputEvent::Submit),
             "enter" if self.send_with_modifier && self.buffer.is_multiline() => self.buffer.insert("\n"),
@@ -1132,15 +1244,27 @@ impl TextInput {
             "left" => self.buffer.move_left(shift),
             "right" => self.buffer.move_right(shift),
             "up" | "down" if self.buffer.is_composing() => return,
-            "up" if self.prompt && plain && self.buffer.selected_range().is_empty() && at_first_line => {
+            // gasho-web's: ↑ recalls only from the very start of the text, ↓ only from its very end. On the first (last)
+            // line, they first go to the start (end), as CodeMirror's.
+            "up" if self.prompt && plain && self.buffer.selected_range().is_empty() && self.buffer.cursor() == 0 => {
                 cx.emit(InputEvent::History(HistoryNav::Up));
                 cx.stop_propagation();
                 return;
             }
-            "down" if self.prompt && plain && self.buffer.selected_range().is_empty() && at_last_line => {
+            "down"
+                if self.prompt
+                    && plain
+                    && self.buffer.selected_range().is_empty()
+                    && self.buffer.cursor() == self.buffer.text().len() =>
+            {
                 cx.emit(InputEvent::History(HistoryNav::Down));
                 cx.stop_propagation();
                 return;
+            }
+            "up" if self.prompt && plain_or_shift && at_first_line => self.buffer.move_to(0, shift),
+            "down" if self.prompt && plain_or_shift && at_last_line => {
+                let end = self.buffer.text().len();
+                self.buffer.move_to(end, shift);
             }
             "up" | "down" if (editor || self.prompt || self.question) && plain_or_shift => {
                 if let Some(layout) = &self.layout {
@@ -1199,12 +1323,13 @@ impl TextInput {
             }
             "v" if secondary => {
                 if let Some(item) = cx.read_from_clipboard() {
-                    if self.prompt
-                        && item
-                            .entries()
-                            .iter()
-                            .any(|entry| matches!(entry, ClipboardEntry::Image(image) if !image.bytes.is_empty()))
-                    {
+                    let paths = if self.prompt { pasted_paths(&item) } else { Vec::new() };
+                    if !paths.is_empty() {
+                        cx.emit(InputEvent::PastePaths(RefCell::new(paths)));
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if self.prompt && pastes_images(&item) {
                         cx.emit(InputEvent::PasteImages(RefCell::new(clipboard_images(item))));
                         cx.stop_propagation();
                         return;
@@ -1323,6 +1448,9 @@ impl TextInput {
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         window.focus(&self.focus, cx);
         self.ensure_layout(window);
         self.selecting = true;
@@ -1435,6 +1563,9 @@ impl TextInput {
         (text, runs, false)
     }
     fn apply_replace_text(&mut self, range_utf16: Option<Range<usize>>, text: &str, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         let before = self.buffer.version();
         self.buffer.replace_text_in_range(range_utf16, text);
         if self.buffer.version() != before {
@@ -1452,6 +1583,9 @@ impl TextInput {
         new_selected_range_utf16: Option<Range<usize>>,
         cx: &mut Context<Self>,
     ) {
+        if self.read_only {
+            return;
+        }
         let before = self.buffer.version();
         self.buffer
             .replace_and_mark_text_in_range(range_utf16, new_text, new_selected_range_utf16);
@@ -1592,10 +1726,20 @@ impl Render for TextInput {
             .text_color(rgb(FOREGROUND))
             .tw_text_sm()
             .when(self.code, |b| b.tw_text_lg().font_family(MONO))
+            // `h-7 px-2 text-xs`: 28 high, its 16 of a line in the middle of its border.
+            .when(self.small_code, |b| {
+                b.h(px(28.)).px_2().py(px(5.)).font_family(MONO).tw_text_xs()
+            })
             .when(self.bare, |b| {
                 b.px_0().border_0().bg(gpui::transparent_black()).tw_text_base()
             })
             .when(self.search, |b| b.py_0().tw_text_sm())
+            .when(self.field, |b| {
+                b.px(px(10.))
+                    .py(px(6.))
+                    .rounded(px(RADIUS_LG))
+                    .border_color(if focused { border_hover() } else { border() })
+            })
             // The field of a question's own answer (`min-h-8 rounded-lg bg-black/30 px-2.5 py-1.5 text-[13.5px]
             // ring-1 ring-white/[0.08] focus:ring-white/20`).
             .when(self.question, |b| {
@@ -1877,6 +2021,30 @@ mod tests {
         let bytes = image.bytes.as_ptr();
         let images = clipboard_images(image.into());
         assert_eq!(images[0].bytes.as_ptr(), bytes);
+    }
+
+    // gasho-web's `pastedFiles`: an image with text is the text (a spreadsheet's cells); files are taken when the text
+    // is only their names.
+    #[test]
+    fn a_paste_with_text_besides_the_files_is_the_text() {
+        let image = ClipboardEntry::Image(Image::from_bytes(gpui::ImageFormat::Png, vec![1, 2, 3]));
+        let text = |t: &str| ClipboardEntry::String(gpui::ClipboardString::new(t.into()));
+        let item = |entries: Vec<ClipboardEntry>| ClipboardItem { entries };
+        assert!(pastes_images(&item(vec![image.clone()])));
+        assert!(pastes_images(&item(vec![image.clone(), text(" \n")])));
+        assert!(!pastes_images(&item(vec![image, text("A1\tB1")])));
+
+        let files = ClipboardEntry::ExternalPaths(gpui::ExternalPaths(
+            vec!["/tmp/a.pdf".into(), "/tmp/b.txt".into()].into(),
+        ));
+        let both = ["/tmp/a.pdf", "/tmp/b.txt"].map(std::path::PathBuf::from).to_vec();
+        assert_eq!(pasted_paths(&item(vec![files.clone()])), both);
+        assert_eq!(pasted_paths(&item(vec![files.clone(), text("b.txt\na.pdf")])), both);
+        assert!(pasted_paths(&item(vec![files, text("ほかの文")])).is_empty());
+        assert!(
+            pasted_paths(&item(vec![text("/tmp/a.pdf")])).is_empty(),
+            "a path written is text"
+        );
     }
 
     fn key(keystroke: &'static str) -> KeyDownEvent {
@@ -2172,6 +2340,9 @@ mod tests {
                     InputEvent::History(HistoryNav::Down) => "history-down",
                     InputEvent::Nav(Nav::Up) => "nav-up",
                     InputEvent::Nav(Nav::Down) => "nav-down",
+                    InputEvent::Nav(Nav::Tab) => "nav-tab",
+                    InputEvent::Nav(Nav::Enter) => "nav-enter",
+                    InputEvent::Submit => "submit",
                     InputEvent::Edited => "edited",
                     _ => "other",
                 };
@@ -2184,24 +2355,101 @@ mod tests {
     }
 
     #[test]
-    fn prompt_arrows_recall_history_only_on_boundary_lines() {
+    fn prompt_arrows_recall_history_only_at_the_ends_of_the_text() {
         with_prompt("line1\nline2\nline3", |prompt, cx, events| {
-            // Cursor starts at end (last line): Down recalls history, Up moves up within text.
+            // The cursor starts at the end: ↓ recalls (gasho-web's `at.from === typed.length`).
             prompt.update(cx, |p, cx| p.key_down(&key("down"), cx));
             assert_eq!(*events.borrow(), vec!["history-down"]);
 
+            // ↑ goes up the lines, and from the first line to the start of the text, without recalling.
             events.borrow_mut().clear();
-            prompt.update(cx, |p, cx| p.key_down(&key("up"), cx));
-            assert!(
-                events.borrow().is_empty(),
-                "middle line up must move cursor, not recall"
-            );
-
-            // One more Up reaches first line; next Up triggers history recall.
-            prompt.update(cx, |p, cx| p.key_down(&key("up"), cx));
-            assert!(events.borrow().is_empty());
+            for _ in 0..3 {
+                prompt.update(cx, |p, cx| p.key_down(&key("up"), cx));
+            }
+            assert!(events.borrow().is_empty(), "lines above, then the start: no recall");
+            assert_eq!(prompt.read(cx).selected_range(), 0..0);
+            // At the very start, ↑ recalls (`at.head === 0`).
             prompt.update(cx, |p, cx| p.key_down(&key("up"), cx));
             assert_eq!(*events.borrow(), vec!["history-up"]);
+        });
+    }
+
+    #[test]
+    fn prompt_up_in_the_middle_of_its_only_line_goes_to_the_start() {
+        with_prompt("abc", |prompt, cx, events| {
+            prompt.update(cx, |p, cx| {
+                p.set_text_at("abc", 2, cx);
+                p.key_down(&key("up"), cx);
+            });
+            assert!(
+                events.borrow().is_empty(),
+                "the issue's case: the cursor after \"b\", ↑ only goes to the start"
+            );
+            assert_eq!(prompt.read(cx).selected_range(), 0..0);
+            // ↓ from the start goes to the end of the only line, then recalls.
+            prompt.update(cx, |p, cx| p.key_down(&key("down"), cx));
+            assert!(events.borrow().is_empty());
+            assert_eq!(prompt.read(cx).selected_range(), 3..3);
+            prompt.update(cx, |p, cx| p.key_down(&key("down"), cx));
+            assert_eq!(*events.borrow(), vec!["history-down"]);
+        });
+    }
+
+    #[test]
+    fn prompt_enter_sends_and_shift_enter_breaks_the_line() {
+        with_prompt("hi", |prompt, cx, events| {
+            prompt.update(cx, |p, cx| p.key_down(&key("enter"), cx));
+            assert_eq!(*events.borrow(), vec!["submit"]);
+            assert_eq!(prompt.read(cx).text(), "hi");
+
+            events.borrow_mut().clear();
+            prompt.update(cx, |p, cx| p.key_down(&key("ctrl-enter"), cx));
+            assert_eq!(*events.borrow(), vec!["submit"], "Ctrl+Enter sends too");
+
+            events.borrow_mut().clear();
+            prompt.update(cx, |p, cx| p.key_down(&key("shift-enter"), cx));
+            assert_eq!(*events.borrow(), vec!["edited"]);
+            assert_eq!(prompt.read(cx).text(), "hi\n");
+
+            events.borrow_mut().clear();
+            prompt.update(cx, |p, cx| p.key_down(&key("alt-enter"), cx));
+            assert_eq!(
+                *events.borrow(),
+                vec!["edited"],
+                "Alt+Enter breaks the line, as CodeMirror's"
+            );
+            assert_eq!(prompt.read(cx).text(), "hi\n\n");
+        });
+    }
+
+    #[test]
+    fn prompt_lists_tell_tab_from_enter() {
+        with_prompt("/re", |prompt, cx, events| {
+            prompt.update(cx, |p, cx| {
+                p.set_intercept(true);
+                p.key_down(&key("tab"), cx);
+                p.key_down(&key("enter"), cx);
+            });
+            assert_eq!(*events.borrow(), vec!["nav-tab", "nav-enter"]);
+        });
+    }
+
+    #[test]
+    fn read_only_prompt_takes_no_keys_nor_text() {
+        with_prompt("", |prompt, cx, events| {
+            prompt.update(cx, |p, cx| {
+                p.set_read_only(true);
+                p.key_down(&key("enter"), cx);
+                p.apply_replace_text(None, "a", cx);
+                p.apply_replace_and_mark_text(None, "あ", None, cx);
+            });
+            assert!(events.borrow().is_empty());
+            assert_eq!(prompt.read(cx).text(), "");
+            prompt.update(cx, |p, cx| {
+                p.set_read_only(false);
+                p.apply_replace_text(None, "a", cx);
+            });
+            assert_eq!(prompt.read(cx).text(), "a");
         });
     }
 
@@ -2286,12 +2534,12 @@ mod tests {
             assert_eq!(*events.borrow(), vec!["edited"]);
             assert_eq!(prompt.read(cx).text(), "changed");
 
-            // Selecting a single newline and pressing Enter keeps text identical -> no Edited event.
+            // Selecting a single newline and pressing Shift+Enter keeps text identical -> no Edited event.
             events.borrow_mut().clear();
             prompt.update(cx, |p, cx| {
                 p.set_text_at("a\nb", 1, cx);
                 p.key_down(&key("shift-right"), cx);
-                p.key_down(&key("enter"), cx);
+                p.key_down(&key("shift-enter"), cx);
             });
             assert_eq!(prompt.read(cx).text(), "a\nb");
             assert!(

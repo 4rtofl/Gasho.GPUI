@@ -114,3 +114,23 @@ fn outside_sessions_leaves_out_a_session_with_a_profile() {
         .collect();
     assert_eq!(ids, ["plain"]);
 }
+
+// Kept in the app's file as gasho-web keeps `gasho.outsideSessions.dismissed` in localStorage: the worktree closed
+// last first, each with the conversations open then.
+#[test]
+fn outside_dismissed_is_kept_as_gasho_web_keeps_it() {
+    let mut d = OutsideDismissed::default();
+    d.dismiss("wt1", vec!["a".into()]);
+    d.dismiss("wt2", vec!["b".into(), "c".into()]);
+    let kept = serde_json::to_value(&d).unwrap();
+    assert_eq!(
+        kept,
+        serde_json::json!([
+            {"worktree": "wt2", "sessions": ["b", "c"]},
+            {"worktree": "wt1", "sessions": ["a"]}
+        ])
+    );
+    let read: OutsideDismissed = serde_json::from_value(kept).unwrap();
+    assert_eq!(read, d);
+    assert!(!read.is_visible("wt2", &["b".into()]));
+}

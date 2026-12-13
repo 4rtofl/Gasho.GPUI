@@ -703,9 +703,10 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         slash: root.slash_matches(cx),
         emoji: root
             .emoji_matches()
-            .zip(root.emoji_typed.as_ref().map(|t| t.name.len())),
+            .zip(root.emoji_typed.as_ref().map(|t| t.name.len()))
+            .filter(|_| !detail.left_box),
         pending: root.pending_inputs.get(&detail_key).map_or(&[][..], Vec::as_slice),
-        sending: root.sending_inputs.contains_key(&detail_key),
+        unsent: None,
         outside_banner: None,
         page_query: None,
         layers: root.parts.layers(),
@@ -714,6 +715,8 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         tall: px(root.sidebar.window_height),
         toolbar: &root.toolbar_focus,
         list_active: root.list_keys.active,
+        // The screen keeps the keys in the box: it is left only as the conversation is clicked.
+        typing: !detail.left_box,
     };
     let transcript = detail::TranscriptView {
         popover: root.popover,
