@@ -1245,7 +1245,14 @@ mod tests {
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!()
             };
-            live.removing = Some(("r1".into(), "m1".into(), "s1".into()));
+            live.removing.push(super::super::dialogs::Removal {
+                request_id: "r1".into(),
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                label: "s1".into(),
+                after: Route::Home,
+                asked: false,
+            });
             live.tab_launch = Some(("r2".into(), "m1".into(), "/repo".into()));
         });
         let (over_root, _) = moving(&root, cx);
