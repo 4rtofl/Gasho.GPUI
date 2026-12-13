@@ -10,8 +10,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use gasho_gpui::config;
 use gasho_gpui::dashboard::{
-    self, Heatmap, MemoryLevel, StatusSummary, TokenTrend, Trend, compact, home_sessions, memory_meter, operation_icon,
-    operation_text, recent_operations, sent_trend, session_label, share, status_summary, token_day_of, token_trend,
+    self, Heatmap, MemoryLevel, StatusSummary, TokenTrend, Trend, compact, home_order, memory_meter, operation_icon,
+    operation_text, recent_operations, sent_trend, session_label, share, summary_of, token_day_of, token_trend_of,
     usage_total, waiting_text,
 };
 use gasho_gpui::launch::ago;
@@ -142,7 +142,7 @@ const HOUR: f64 = 3_600_000.;
 /// to read otherwise.
 #[derive(Default)]
 struct Totals {
-    sessions: Option<Sessions>,
+    sessions: Sessions,
     /// By the version of the list and the hour.
     tokens: Option<(u64, f64, Rc<TokenTrend>)>,
     /// The times of the instructions sent, their trend and when it may first read otherwise.
@@ -152,9 +152,10 @@ struct Totals {
 
 /// The sessions shown of a version of the list of working servers, as where each is in it, and how many are in each
 /// state.
+#[derive(Default)]
 struct Sessions {
     version: u64,
-    places: Rc<[(usize, usize)]>,
+    places: Rc<Vec<(usize, usize)>>,
     summary: Rc<StatusSummary>,
 }
 
@@ -167,40 +168,31 @@ struct DaysMap {
 }
 
 impl Totals {
-    /// [`home_sessions`] and [`status_summary`] of `machines`.
     fn sessions<'a>(
         &mut self,
         machines: &'a MachineList,
-    ) -> (Vec<(&'a MachineInfo, &'a SessionInfo)>, Rc<StatusSummary>) {
-        let (places, summary) = match &self.sessions {
-            Some(known) if known.version == machines.version() => (known.places.clone(), known.summary.clone()),
-            _ => {
-                let places: Rc<[(usize, usize)]> = home_sessions(machines)
-                    .into_iter()
-                    .map(|(machine, session)| {
-                        let m = machines.iter().position(|m| std::ptr::eq(m, machine)).unwrap();
-                        let s = machine.sessions.iter().position(|s| std::ptr::eq(s, session)).unwrap();
-                        (m, s)
-                    })
-                    .collect();
-                let summary = Rc::new(status_summary(machines));
-                self.sessions = Some(Sessions {
-                    version: machines.version(),
-                    places: places.clone(),
-                    summary: summary.clone(),
-                });
-                (places, summary)
-            }
-        };
-        let rows = places
-            .iter()
-            .map(|&(m, s)| (&machines[m], &machines[m].sessions[s]))
-            .collect();
-        (rows, summary)
+    ) -> (
+        impl ExactSizeIterator<Item = (&'a MachineInfo, &'a SessionInfo)> + Clone + use<'a>,
+        Rc<StatusSummary>,
+    ) {
+        let at = move |&(m, s): &(usize, usize)| (&machines[m], &machines[m].sessions[s]);
+        let cached = &mut self.sessions;
+        if cached.version != machines.version() {
+            cached.version = machines.version();
+            cached.places = Rc::new(home_order(machines));
+            cached.summary = Rc::new(summary_of(cached.places.iter().map(at)));
+        }
+        let places = cached.places.clone();
+        ((0..places.len()).map(move |i| at(&places[i])), cached.summary.clone())
     }
 
-    /// [`token_trend`] of `rows`, the sessions shown of the list's `version`.
-    fn tokens(&mut self, version: u64, rows: &[(&MachineInfo, &SessionInfo)], now: f64) -> Rc<TokenTrend> {
+    /// [`token_trend_of`] of `rows`, the sessions shown of the list's `version`.
+    fn tokens<'a>(
+        &mut self,
+        version: u64,
+        rows: impl Iterator<Item = (&'a MachineInfo, &'a SessionInfo)>,
+        now: f64,
+    ) -> Rc<TokenTrend> {
         let hour = (now / HOUR).floor();
         if let Some((known, at, trend)) = &self.tokens
             && *known == version
@@ -208,7 +200,7 @@ impl Totals {
         {
             return trend.clone();
         }
-        let trend = Rc::new(token_trend(rows, now));
+        let trend = Rc::new(token_trend_of(rows, now));
         self.tokens = Some((version, hour, trend.clone()));
         trend
     }
@@ -381,7 +373,7 @@ pub fn render_home(
     let totals = &mut *root.home_tiles.totals.borrow_mut();
     let (rows, summary) = totals.sessions(machines);
     let sent = totals.sent(&live.machines, now);
-    let tokens = totals.tokens(machines.version(), &rows, now);
+    let tokens = totals.tokens(machines.version(), rows.clone(), now);
     let unread = unread_notifications(live);
     let launch = live.launcher_at(LaunchPlacement::Home);
 
@@ -557,7 +549,7 @@ pub fn render_home(
         "sessions",
         tile(Some(("layers", "セッション")))
             .child(render_sessions(
-                &rows,
+                rows,
                 now,
                 tile_inner(Size::Large),
                 live.machines.received,
@@ -833,15 +825,16 @@ fn effort_name(effort: &str) -> Option<&'static str> {
     })
 }
 
-fn render_sessions(
-    rows: &[(&MachineInfo, &SessionInfo)],
+fn render_sessions<'a>(
+    rows: impl ExactSizeIterator<Item = (&'a MachineInfo, &'a SessionInfo)>,
     now: f64,
     width: f32,
     received: bool,
     over: &Slots,
     cx: &Context<Root>,
 ) -> AnyElement {
-    if rows.is_empty() {
+    let count = rows.len();
+    if count == 0 {
         return div()
             .flex_grow(1.)
             .min_h(px(160.))
@@ -885,25 +878,23 @@ fn render_sessions(
         w if w >= 512. => 2,
         _ => 1,
     };
-    let shown = rows.len().min(SESSIONS_SHOWN);
     let card_width = (width - 12. * f32::from(per_row - 1)) / f32::from(per_row);
     div()
         .flex()
         .flex_col()
         .child(
             div().grid().grid_cols(per_row).gap_3().children(
-                rows[..shown]
-                    .iter()
+                rows.take(SESSIONS_SHOWN)
                     .map(|(m, s)| session_card(m, s, now, card_width, over, cx)),
             ),
         )
-        .when(rows.len() > SESSIONS_SHOWN, |b| {
+        .when(count > SESSIONS_SHOWN, |b| {
             b.child(
                 div()
                     .mt_3()
                     .tw_text_xs()
                     .text_color(rgb(MUTED_FG))
-                    .child(format!("ほか {} 件", rows.len() - SESSIONS_SHOWN)),
+                    .child(format!("ほか {} 件", count - SESSIONS_SHOWN)),
             )
         })
         .into_any_element()
@@ -2028,6 +2019,7 @@ mod totals_tests {
         let mut list = list();
         let mut totals = Totals::default();
         let (rows, summary) = totals.sessions(&list);
+        let rows: Vec<_> = rows.collect();
         let shown = home_sessions(&list);
         assert_eq!(rows.len(), shown.len());
         assert!(
@@ -2040,6 +2032,7 @@ mod totals_tests {
 
         list[1].sessions[0].status = SessionStatus::Waiting;
         let (rows, summary) = totals.sessions(&list);
+        let rows: Vec<_> = rows.collect();
         assert_eq!(ids(&rows), ids(&home_sessions(&list)));
         assert_eq!(*summary, status_summary(&list));
         assert_eq!(summary.waiting.count, 2);
@@ -2050,23 +2043,25 @@ mod totals_tests {
         let list = list();
         let mut totals = Totals::default();
         let (rows, _) = totals.sessions(&list);
-        let trend = totals.tokens(list.version(), &rows, NOW);
+        let rows: Vec<_> = rows.collect();
+        let trend = totals.tokens(list.version(), rows.iter().copied(), NOW);
         assert_eq!(*trend, token_trend(&rows, NOW));
         assert!(Rc::ptr_eq(
             &trend,
-            &totals.tokens(list.version(), &rows, NOW + HOUR - 1.)
+            &totals.tokens(list.version(), rows.iter().copied(), NOW + HOUR - 1.)
         ));
 
         // The hour after, the oldest hour is of the 24 hours before.
-        let next = totals.tokens(list.version(), &rows, NOW + HOUR);
+        let next = totals.tokens(list.version(), rows.iter().copied(), NOW + HOUR);
         assert_eq!(*next, token_trend(&rows, NOW + HOUR));
         assert_ne!(*next, *trend);
 
         let mut changed = list.clone();
         changed[0].sessions.remove(0);
         let (rows, _) = totals.sessions(&changed);
+        let rows: Vec<_> = rows.collect();
         assert_eq!(
-            *totals.tokens(changed.version(), &rows, NOW + HOUR),
+            *totals.tokens(changed.version(), rows.iter().copied(), NOW + HOUR),
             token_trend(&rows, NOW + HOUR)
         );
     }

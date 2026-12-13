@@ -73,7 +73,7 @@ use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, launch_account, laun
 use gasho_gpui::model;
 use gasho_gpui::notify;
 use gasho_gpui::outside::{self, OutsideDismissed};
-use gasho_gpui::palette::{PaletteItem, shown, step};
+use gasho_gpui::palette::{PaletteIndex, PaletteItem, step};
 use gasho_gpui::pending;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::prompt_history::PromptHistory;
@@ -1571,6 +1571,7 @@ struct AfterEvents {
     any: bool,
     restore: bool,
     sync_notification_reads: bool,
+    machines_changed: bool,
     /// What the open session's images depended on as the messages taken since an event of another kind began: `None`
     /// once they are seen to.
     media_was: Option<MediaState>,
@@ -1684,7 +1685,7 @@ pub struct Root {
     palette: Option<usize>,
     /// The search the palette's row was picked in: another one starts from the first row.
     palette_query: String,
-    palette_scroll: ScrollHandle,
+    palette_scroll: gpui::ListState,
     /// ↑↓ moved the palette's row: the list scrolls it into view.
     palette_follow: bool,
     /// What had the focus when the palette opened: it goes back there as the palette closes.
@@ -1830,7 +1831,7 @@ impl Root {
             lists: RefCell::new(None),
             palette: None,
             palette_query: String::new(),
-            palette_scroll: ScrollHandle::new(),
+            palette_scroll: palette::scroll(),
             palette_follow: false,
             palette_opener: None,
             dialog_opener: None,
@@ -2170,7 +2171,9 @@ impl Root {
         if !after.any {
             return;
         }
-        self.remember_worktrees();
+        if after.machines_changed {
+            self.remember_worktrees();
+        }
         #[cfg(feature = "just-chat")]
         self.chat_sync(cx);
         if after.restore {
@@ -2327,7 +2330,9 @@ impl Root {
                 }
                 let beta = matches!(message, HubToClient::Beta { .. });
                 // What the machines did not take: of the open session, and the answers.
+                let version = live.machines.list.version();
                 let message = live.machines.apply(message);
+                after.machines_changed |= live.machines.list.version() != version;
                 if let Some(HubToClient::ServerResult { request_id, result }) = &message {
                     live.beta_result(request_id, result);
                 }
@@ -4101,9 +4106,10 @@ impl Render for Root {
         }
         self.sync_slash(cx);
         let idle = self.task.is_none();
-        let query = self.inputs[PALETTE].read(cx).text().to_owned();
+        let query = self.inputs[PALETTE].read(cx).text();
         if query != self.palette_query {
-            self.palette_query = query.clone();
+            query.clone_into(&mut self.palette_query);
+            self.palette_scroll = palette::scroll();
             if let Some(active) = &mut self.palette {
                 *active = 0;
             }
@@ -4215,11 +4221,11 @@ impl Render for Root {
             );
         let palette = self.palette.map(|active| {
             let palette = lists.palette(self, live);
-            let found = palette.found(&query);
+            let found = palette.found(&self.palette_query);
             let active = active.min(found.len().saturating_sub(1));
             palette::render(
-                &palette.entries,
-                &found,
+                palette.entries.clone(),
+                found,
                 active,
                 self.inputs[PALETTE].clone(),
                 &self.palette_scroll,
@@ -4464,7 +4470,7 @@ struct Lists {
     /// The repositories the list can be narrowed to, and the keys of those it is narrowed to.
     repos: Vec<worktree::RepoChoice>,
     narrowed: HashSet<String>,
-    entries: Vec<WorktreeEntry>,
+    entries: Arc<Vec<WorktreeEntry>>,
     open: Option<String>,
     rows: Vec<Row>,
     groups: Vec<Group>,
@@ -4473,9 +4479,9 @@ struct Lists {
 
 /// The palette's commands, and the rows of them the last search shows.
 struct Palette {
-    entries: Vec<PaletteEntry>,
-    items: Vec<PaletteItem>,
-    found: RefCell<Option<(String, Vec<usize>)>>,
+    entries: Rc<Vec<PaletteEntry>>,
+    index: PaletteIndex,
+    found: RefCell<Option<(String, Rc<Vec<usize>>)>>,
 }
 
 impl Lists {
@@ -4483,7 +4489,7 @@ impl Lists {
         let all = live.machines.list.worktrees();
         let repos = worktree::repo_choices(all);
         let narrowed = worktree::narrowed(&repos, &root.sidebar.repos);
-        let entries = root.sidebar_entries(live, all.to_vec());
+        let entries = root.sidebar_entries(live, &narrowed);
         let open = open_worktree_key(live, &entries);
         let (rows, groups) = root.sidebar_rows(live, &entries, open.as_deref());
         Self {
@@ -4499,12 +4505,15 @@ impl Lists {
 
     fn palette(&self, root: &Root, live: &Live) -> &Palette {
         self.palette.get_or_init(|| {
-            let (entries, rows) = root.sidebar_list(live);
-            let entries = root.palette_entries(live, &entries, &rows);
-            let items = entries.iter().map(|e| e.item.clone()).collect();
+            let entries = if root.shown_grouping(live) == Grouping::Flat {
+                root.palette_entries(live, &self.entries, &self.rows)
+            } else {
+                let (entries, rows) = root.sidebar_list(live);
+                root.palette_entries(live, &entries, &rows)
+            };
             Palette {
-                entries,
-                items,
+                index: PaletteIndex::new(entries.iter().map(|e| &e.item)),
+                entries: Rc::new(entries),
                 found: RefCell::new(None),
             }
         })
@@ -4513,12 +4522,12 @@ impl Lists {
 
 impl Palette {
     /// The rows `query` shows, in the palette's order.
-    fn found(&self, query: &str) -> Vec<usize> {
+    fn found(&self, query: &str) -> Rc<Vec<usize>> {
         let mut found = self.found.borrow_mut();
         match &*found {
             Some((kept, rows)) if kept == query => rows.clone(),
             _ => {
-                let rows = shown(&self.items, query);
+                let rows = Rc::new(self.index.shown(query));
                 *found = Some((query.to_owned(), rows.clone()));
                 rows
             }
@@ -4592,8 +4601,15 @@ impl Root {
         }
     }
 
-    fn sidebar_entries(&self, live: &Live, mut entries: Vec<WorktreeEntry>) -> Vec<WorktreeEntry> {
+    fn sidebar_entries(&self, live: &Live, narrowed: &HashSet<String>) -> Arc<Vec<WorktreeEntry>> {
         let grouping = self.shown_grouping(live);
+        let all = live.machines.list.shared_worktrees();
+        let ordered = grouping == Grouping::Flat && (self.sidebar.held.is_some() || !self.sidebar.order.is_empty());
+        let placing = grouping == Grouping::Manual && !self.sidebar.placing.is_empty();
+        if !ordered && !placing && narrowed.is_empty() && !self.sidebar.unnested {
+            return all.clone();
+        }
+        let mut entries = all.to_vec();
         if grouping == Grouping::Manual {
             // A row dropped under another heading shows there while gasho-hub has not answered yet.
             for placing in &self.sidebar.placing {
@@ -4607,7 +4623,7 @@ impl Root {
         } else {
             entries
         };
-        self.nested(worktree::narrow(entries, &self.narrowed(live)))
+        Arc::new(self.nested(worktree::narrow(entries, narrowed)))
     }
 
     /// `entries` as held, then in the order dragged into.
@@ -4705,7 +4721,9 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        live.machines.list.keep(self.sidebar.kept.clone());
+        if live.machines.list.kept() != &self.sidebar.kept {
+            live.machines.list.keep(self.sidebar.kept.clone());
+        }
         let Some(kept) = self.sidebar.kept.with(live.machines.list.worktrees()) else {
             return;
         };
@@ -5374,7 +5392,7 @@ impl Root {
         self.sidebar.filter_open = false;
         self.palette_opener = window.focused(cx);
         self.palette = Some(0);
-        self.palette_scroll = ScrollHandle::new();
+        self.palette_scroll = palette::scroll();
         self.set_value(PALETTE, "", cx);
         window.focus(&self.focus(PALETTE, cx), cx);
         cx.notify();
@@ -5404,26 +5422,17 @@ impl Root {
         }
     }
 
-    /// The commands and whether they can run, in the palette's current order.
-    fn palette_rows(&self, cx: &App) -> Vec<(Command, bool)> {
+    fn palette_rows<R>(&self, cx: &App, read: impl FnOnce(&[PaletteEntry], &[usize]) -> R) -> R {
         let Screen::Connected(live) = &self.screen else {
-            return vec![];
+            return read(&[], &[]);
         };
         let lists = self.lists(live);
         let palette = lists.palette(self, live);
-        let query = self.inputs[PALETTE].read(cx).text();
-        palette
-            .found(query)
-            .into_iter()
-            .map(|i| {
-                let entry = &palette.entries[i];
-                (entry.command.clone(), entry.unavailable.is_none())
-            })
-            .collect()
+        read(&palette.entries, &palette.found(self.inputs[PALETTE].read(cx).text()))
     }
 
     fn step_palette(&mut self, by: isize, cx: &mut Context<Self>) {
-        let len = self.palette_rows(cx).len();
+        let len = self.palette_rows(cx, |_, rows| rows.len());
         if let Some(active) = &mut self.palette {
             *active = step((*active).min(len.saturating_sub(1)), len, by);
             self.palette_follow = true;
@@ -5434,14 +5443,13 @@ impl Root {
     /// Closes the palette and does what its row `row` does.
     fn run_palette_row(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         // Rows may have gone since it was picked: the last one is run, as the palette shows it picked.
-        let mut rows = self.palette_rows(cx);
-        if rows.is_empty() {
+        let Some(command) = self.palette_rows(cx, |entries, rows| {
+            let i = rows.get(row).or_else(|| rows.last())?;
+            let entry = &entries[*i];
+            entry.unavailable.is_none().then(|| entry.command.clone())
+        }) else {
             return;
-        }
-        let (command, available) = rows.swap_remove(row.min(rows.len() - 1));
-        if !available {
-            return;
-        }
+        };
         self.palette = None;
         // The focus goes back before the row is run, as on gasho-web: a dialog the row opens gives it back there.
         if let Some(opener) = self.palette_opener.take() {
@@ -5565,17 +5573,26 @@ impl Root {
         if live.has_chat() {
             items.push(entry("ページ", "Chat", String::new(), "message-circle", Command::Chat));
         }
+        let sessions = live
+            .machines
+            .list
+            .iter()
+            .flat_map(|m| &m.sessions)
+            .filter(|s| s.is_listed())
+            .count();
+        items.reserve(rows.len() + sessions);
         for row in rows {
             let w = &entries[row.index];
-            let description = [
-                w.repo.clone(),
-                several.then(|| w.machine_name.clone()),
-                Some(w.path.clone()),
-            ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" · ");
+            let mut description = String::new();
+            if let Some(repo) = &w.repo {
+                description.push_str(repo);
+                description.push_str(" · ");
+            }
+            if several {
+                description.push_str(&w.machine_name);
+                description.push_str(" · ");
+            }
+            description.push_str(&w.path);
             items.push(PaletteEntry {
                 dot: Some((format!("worktree-{}", w.key).into(), sidebar::worktree_dot(w, &unread))),
                 ..entry(
@@ -5589,11 +5606,11 @@ impl Root {
         }
         for machine in &live.machines.list {
             for s in machine.sessions.iter().filter(|s| s.is_listed()) {
-                let description = [Some(s.cwd.clone()), several.then(|| machine.name.clone())]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>()
-                    .join(" · ");
+                let description = if several {
+                    format!("{} · {}", s.cwd, machine.name)
+                } else {
+                    s.cwd.clone()
+                };
                 items.push(PaletteEntry {
                     dot: Some((
                         format!("session-{}-{}", machine.id, s.session_id).into(),
@@ -7313,7 +7330,7 @@ mod tests {
             lists: RefCell::new(None),
             palette: None,
             palette_query: String::new(),
-            palette_scroll: ScrollHandle::new(),
+            palette_scroll: palette::scroll(),
             palette_follow: false,
             palette_opener: None,
             dialog_opener: None,
@@ -8580,7 +8597,13 @@ mod tests {
                     let remove = palette.iter().find(|e| e.command == Command::RemoveSession).unwrap();
                     assert_eq!(remove.keys.as_ref().map(|keys| keys.as_ref()), Some("Ctrl+Alt+W"));
                     assert_eq!(remove.unavailable.as_deref(), reason);
-                    assert_eq!(root.palette_rows(cx), vec![(Command::RemoveSession, reason.is_none())]);
+                    assert_eq!(
+                        root.palette_rows(cx, |entries, rows| rows
+                            .iter()
+                            .map(|&i| (entries[i].command.clone(), entries[i].unavailable.is_none()))
+                            .collect::<Vec<_>>()),
+                        vec![(Command::RemoveSession, reason.is_none())]
+                    );
 
                     root.notice = None;
                     if let Screen::Connected(live) = &mut root.screen {
@@ -8621,7 +8644,13 @@ mod tests {
                     remove.unavailable.as_deref(),
                     Some("セッションを開いているときに使えます。")
                 );
-                assert_eq!(root.palette_rows(cx), vec![(Command::RemoveSession, false)]);
+                assert_eq!(
+                    root.palette_rows(cx, |entries, rows| rows
+                        .iter()
+                        .map(|&i| (entries[i].command.clone(), entries[i].unavailable.is_none()))
+                        .collect::<Vec<_>>()),
+                    vec![(Command::RemoveSession, false)]
+                );
                 root.notice = None;
                 root.ask_remove_open(cx);
                 assert!(root.notice.is_none());
@@ -9495,6 +9524,10 @@ mod tests {
                 root.ws_event(two_folders(), cx);
                 let kept = kept_lists(root);
                 assert_eq!(shown_paths(&kept), ["/a", "/b"]);
+                let Screen::Connected(live) = &root.screen else {
+                    unreachable!()
+                };
+                assert!(Arc::ptr_eq(&kept.entries, live.machines.list.shared_worktrees()));
                 assert_eq!(kept.open, Some(worktree::key("m1", "/a")));
                 // Drawn again, or told what is not of the machines: the same.
                 assert!(Rc::ptr_eq(&kept, &kept_lists(root)));
@@ -9581,10 +9614,12 @@ mod tests {
                 );
                 assert!(std::ptr::eq(palette, root.lists(live).palette(root, live)));
 
+                let items: Vec<_> = made.into_iter().map(|e| e.item).collect();
                 let all = palette.found("");
-                assert_eq!(all, shown(&palette.items, ""));
+                assert_eq!(*all, gasho_gpui::palette::shown(&items, ""));
+                assert!(Rc::ptr_eq(&all, &palette.found("")));
                 let b = palette.found("/b");
-                assert_eq!(b, shown(&palette.items, "/b"));
+                assert_eq!(*b, gasho_gpui::palette::shown(&items, "/b"));
                 assert!(b.len() < all.len());
                 assert_eq!(palette.found(""), all);
             });

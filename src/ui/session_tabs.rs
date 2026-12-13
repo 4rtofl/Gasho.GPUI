@@ -27,7 +27,7 @@ use super::dialogs::Menu;
 use super::icons::icon;
 use super::input::TextInput;
 use super::parts::RootLayers;
-use super::sortable::{Mode, Sorter, previewed};
+use super::sortable::{Mode, Sorter};
 use super::theme::*;
 use super::{Detail, History, Live, OutsideBanner, Popover, Root, Route, Screen};
 
@@ -340,6 +340,9 @@ pub(super) struct Unread<'a>(HashSet<(&'a str, &'a str)>);
 impl<'a> Unread<'a> {
     pub(super) fn of(machines: &'a Machines) -> Self {
         let notified: HashSet<(&str, &str)> = unread_notified(machines).collect();
+        if notified.is_empty() {
+            return Self(notified);
+        }
         let sessions = machines.list.iter().flat_map(|m| {
             let notified = &notified;
             m.sessions
@@ -369,20 +372,11 @@ pub fn render_tabs(
     layers: RootLayers,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let machine = live.open_session().map(|(m, _)| m);
-    let unread = Unread::of(&live.machines);
-    let worktree = worktree_tabs(live).map(|(key, _, _)| key);
-    let sessions = worktree_tabs(live).map_or_else(Vec::new, |(key, machine, tabs)| {
-        // In the order kept for the worktree, or while one is dragged, the order it is dragged into.
+    let (machine, worktree, sessions) = if let Some((key, machine, tabs)) = worktree_tabs(live) {
+        let unread = Unread::of(&live.machines);
         let tabs = worktree::arrange_tabs(tabs, sort.saved(&key), |s| &s.session_id);
         let tabs = match sort.sort.order(&key) {
-            Some(preview) => {
-                let ids: Vec<String> = tabs.iter().map(|s| s.session_id.clone()).collect();
-                previewed(&ids, preview)
-                    .iter()
-                    .filter_map(|id| tabs.iter().find(|s| s.session_id == *id).copied())
-                    .collect()
-            }
+            Some(preview) => worktree::arrange_by(tabs, preview, |s| &s.session_id),
             None => tabs,
         };
         let mut hasher = DefaultHasher::new();
@@ -399,7 +393,8 @@ pub fn render_tabs(
             sort.scroll.scroll_to_item(i + 1);
             *sort.scrolled_to.borrow_mut() = Some(open);
         }
-        tabs.into_iter()
+        let sessions = tabs
+            .into_iter()
             .map(|s| {
                 let id = s.session_id.clone();
                 let pressed = id.clone();
@@ -433,8 +428,11 @@ pub fn render_tabs(
                 );
                 sort.sort.item(key.clone(), id, generation, tab).into_any_element()
             })
-            .collect::<Vec<_>>()
-    });
+            .collect();
+        (Some(machine), Some(key), sessions)
+    } else {
+        (None, None, Vec::new())
+    };
     tab_bar(
         live,
         machine,

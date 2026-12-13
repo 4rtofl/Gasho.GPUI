@@ -23,6 +23,10 @@ pub struct TextBuffer {
     keep_controls: bool,
 }
 
+fn utf16_len(text: &str) -> usize {
+    text.chars().map(char::len_utf16).sum()
+}
+
 impl TextBuffer {
     /// An empty buffer. A multiline one keeps the line breaks it is given; another drops them.
     pub fn new(multiline: bool) -> Self {
@@ -106,33 +110,44 @@ impl TextBuffer {
         if offset >= self.utf16_len {
             return self.text.len();
         }
-        let mut utf8 = 0;
-        let mut utf16 = 0;
-        for c in self.text.chars() {
-            if utf16 + c.len_utf16() > offset {
-                return utf8;
-            }
-            utf16 += c.len_utf16();
-            utf8 += c.len_utf8();
+        if self.utf16_len == self.text.len() {
+            return offset;
         }
-        utf8
+        if offset > self.utf16_len / 2 {
+            let mut at = self.utf16_len;
+            for (i, c) in self.text.char_indices().rev() {
+                at -= c.len_utf16();
+                if at <= offset {
+                    return i;
+                }
+            }
+            return 0;
+        }
+        let mut at = 0;
+        for (i, c) in self.text.char_indices() {
+            at += c.len_utf16();
+            if at > offset {
+                return i;
+            }
+        }
+        self.text.len()
     }
 
     /// The UTF-16 offset of a UTF-8 one: back to the start of the character it falls in, and to the end past it.
+    #[inline]
     pub fn offset_to_utf16(&self, offset: usize) -> usize {
         if offset >= self.text.len() {
             return self.utf16_len;
         }
-        let mut utf8 = 0;
-        let mut utf16 = 0;
-        for c in self.text.chars() {
-            if utf8 + c.len_utf8() > offset {
-                return utf16;
-            }
-            utf8 += c.len_utf8();
-            utf16 += c.len_utf16();
+        if self.utf16_len == self.text.len() {
+            return offset;
         }
-        utf16
+        let offset = self.text.floor_char_boundary(offset);
+        if offset > self.text.len() / 2 {
+            self.utf16_len - utf16_len(&self.text[offset..])
+        } else {
+            utf16_len(&self.text[..offset])
+        }
     }
 
     pub fn range_from_utf16(&self, range: &Range<usize>) -> Range<usize> {
@@ -144,6 +159,7 @@ impl TextBuffer {
         start.min(end)..start.max(end)
     }
 
+    #[inline]
     pub fn range_to_utf16(&self, range: &Range<usize>) -> Range<usize> {
         let start = self.offset_to_utf16(range.start);
         if range.start == range.end {
@@ -317,6 +333,12 @@ impl TextBuffer {
     }
 
     fn clean<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        if let Some(c) = text.chars().next()
+            && c.len_utf8() == text.len()
+            && !c.is_control()
+        {
+            return Cow::Borrowed(text);
+        }
         let mut text = if self.multiline || self.keep_controls {
             crate::file_text::normalize_newlines(text)
         } else {
@@ -330,19 +352,24 @@ impl TextBuffer {
     }
 
     fn replace(&mut self, range: Range<usize>, text: &str) {
-        if self.text[range.clone()] != *text {
-            if range.start == 0 && range.end == self.text.len() {
-                self.utf16_len = text.encode_utf16().count();
+        if self.text[range.clone()] == *text {
+            return;
+        }
+        if range.start == self.text.len() {
+            self.text.push_str(text);
+        } else {
+            if range.len() == self.text.len() {
+                self.utf16_len = 0;
             } else {
-                self.utf16_len -= self.text[range.clone()].encode_utf16().count();
-                self.utf16_len += text.encode_utf16().count();
+                self.utf16_len -= utf16_len(&self.text[range.clone()]);
             }
             self.text.replace_range(range, text);
             if self.text.capacity() > 64 * 1024 && self.text.len() < self.text.capacity() / 4 {
                 self.text.shrink_to_fit();
             }
-            self.version += 1;
         }
+        self.utf16_len += utf16_len(text);
+        self.version += 1;
     }
 
     fn collapse(&mut self, offset: usize) {

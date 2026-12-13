@@ -3445,3 +3445,38 @@ fn single_session_change_reuses_the_ordered_list() {
     assert_eq!(machines.list[0].sessions_seq, Some(3));
     assert!(machines.take_stale().is_empty());
 }
+
+#[test]
+fn batches_reuse_the_session_list_and_changes_win_over_old_positions() {
+    let mut machines = Machines::default();
+    machines.apply(snapshot(vec![machine_with(
+        "m",
+        Some(1),
+        &[("a", "/a"), ("b", "/b"), ("c", "/c")],
+    )]));
+    let initial = machines.list[0].sessions.as_ptr();
+    machines.apply(sessions_message(
+        "m",
+        2,
+        &["a", "b", "c"],
+        &[("b", "/b2"), ("a", "/a2"), ("b", "/ignored")],
+    ));
+    assert_eq!(session_ids(&machines, "m"), ["a:/a2", "b:/b2", "c:/c"]);
+    assert_eq!(machines.list[0].sessions.as_ptr(), initial);
+    machines.apply(sessions_message("m", 3, &["c", "a", "b"], &[]));
+    assert_eq!(session_ids(&machines, "m"), ["c:/c", "a:/a2", "b:/b2"]);
+    assert_eq!(machines.list[0].sessions.as_ptr(), initial);
+    machines.apply(sessions_message(
+        "m",
+        4,
+        &["d", "b", "c", "c", "a"],
+        &[("d", "/d"), ("c", "/c2")],
+    ));
+    assert_eq!(session_ids(&machines, "m"), ["d:/d", "b:/b2", "c:/c2", "a:/a2"]);
+    machines.apply(sessions_message("m", 5, &["a", "d"], &[("b", "/b3")]));
+    assert_eq!(session_ids(&machines, "m"), ["a:/a2", "d:/d"]);
+    machines.apply(sessions_message("m", 6, &["d", "a", "missing"], &[("d", "/d2")]));
+    assert_eq!(session_ids(&machines, "m"), ["a:/a2", "d:/d"]);
+    assert_eq!(machines.list[0].sessions_seq, Some(5));
+    assert_eq!(machines.take_stale(), ["m"]);
+}
