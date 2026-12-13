@@ -26,7 +26,7 @@ use gpui::{
     px, relative, rgb, rgba,
 };
 
-use super::anim::{self, Slots, Transition, TransitionExt};
+use super::anim::{self, GroupHoverExt, HoverColorsExt, Hovered, Slots, Transition, TransitionExt};
 use super::badge;
 use super::heatmap::{self, ActivityHeatmap, activity_heatmap};
 use super::icons::icon;
@@ -412,7 +412,7 @@ pub fn render_home(
                     b.child(
                         div()
                             .id("home-reset-order")
-                            .group("home-reset-order")
+                            .hover_group("home-reset-order")
                             .track_focus(&root.home_tiles.reset.handle)
                             .track_scroll(&root.home_tiles.reset.layout)
                             .flex()
@@ -424,12 +424,12 @@ pub fn render_home(
                             .tw_text_sm()
                             .text_color(rgb(MUTED_FG))
                             .cursor_pointer()
-                            .hover(|b| b.text_color(rgb(FOREGROUND)))
+                            .hover_now(|b| b.text_color(rgb(FOREGROUND)))
                             .focus(|b| b.bg(rgb(SURFACE)).text_color(rgb(FOREGROUND)))
                             .child({
                                 let lit = root.home_tiles.reset.handle.is_focused(window);
                                 icon("rotate-ccw", 16., rgb(if lit { FOREGROUND } else { MUTED_FG }))
-                                    .group_hover("home-reset-order", |s| s.text_color(rgb(FOREGROUND)))
+                                    .group_hover_now("home-reset-order", |s| s.text_color(rgb(FOREGROUND)))
                             })
                             .child("並びを元に戻す")
                             .on_click(cx.listener(|this, _, window, cx| this.reset_home_tiles(window, cx)))
@@ -458,7 +458,7 @@ pub fn render_home(
                             .tw_text_sm()
                             .font_weight(FontWeight::MEDIUM)
                             .cursor_pointer()
-                            .hover(|b| b.opacity(0.9))
+                            .hover_now(|b| b.opacity(0.9))
                             .child(icon("plus", 16., rgb(PRIMARY_FG)))
                             .child("新しいセッション")
                             .on_click(cx.listener(|this, _, _, cx| this.new_session(LaunchPlacement::Home, cx))),
@@ -727,7 +727,7 @@ pub fn render_home(
                                 .justify_center()
                                 .rounded_b(px(RADIUS_LG))
                                 .cursor(CursorStyle::OpenHand)
-                                .hover(|b| b.bg(rgb(SURFACE)))
+                                .hover_now(|b| b.bg(rgb(SURFACE)))
                                 .focus(|b| b.border_1().border_color(rgb(RING)))
                                 .child(icon("grip-horizontal", 16., rgb(NEUTRAL_500)))
                                 .on_mouse_down(
@@ -873,7 +873,7 @@ fn render_sessions(
                     .border_color(white(0x1a))
                     .tw_text_sm()
                     .cursor_pointer()
-                    .hover(|b| b.border_color(white(0x38)))
+                    .hover_now(|b| b.border_color(white(0x38)))
                     .child(icon("rocket", 16., rgb(FOREGROUND)))
                     .child("セッションを起動する")
                     .on_click(cx.listener(|this, _, _, cx| this.new_session(LaunchPlacement::Home, cx))),
@@ -946,11 +946,11 @@ fn session_card(
             if waiting {
                 b.bg(alpha(AMBER, 0x0f))
                     .border_color(alpha(AMBER, 0x66))
-                    .hover(|b| b.border_color(alpha(AMBER, 0x99)))
+                    .hover_now(|b| b.border_color(alpha(AMBER, 0x99)))
             } else {
                 b.bg(white(0x08))
                     .border_color(white(0x0f))
-                    .hover(|b| b.bg(white(0x0d)).border_color(white(0x1f)))
+                    .hover_now(|b| b.bg(white(0x0d)).border_color(white(0x1f)))
             }
         })
         .cursor_pointer()
@@ -1350,9 +1350,11 @@ fn render_notifications(
     cx: &Context<Root>,
 ) -> AnyElement {
     let total = unread.len();
-    let ring = |b: gpui::Stateful<gpui::Div>, target: &Target| {
-        b.when(state.focused.as_ref() == Some(target), |b| b.border_color(rgb(RING)))
-    };
+    // A tile's toggle, card or ×, ringed while the keyboard has it.
+    fn ring<E: Styled>(b: E, on: bool) -> E {
+        if on { b.border_color(rgb(RING)) } else { b }
+    }
+    let focused = |target: &Target| state.focused.as_ref() == Some(target);
     let header = div()
         .px_1()
         .flex()
@@ -1380,10 +1382,10 @@ fn render_notifications(
                     .text_size(px(11.))
                     .text_color(rgb(NEUTRAL_500))
                     .cursor_pointer()
-                    .hover(|b| b.text_color(rgb(NEUTRAL_400)))
+                    .hover_now(|b| b.text_color(rgb(NEUTRAL_400)))
                     .child(if state.expanded { "重ねる" } else { "すべて表示" })
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_notifications(cx))),
-                &Target::Toggle,
+                focused(&Target::Toggle),
             ))
         });
     let shown = notification_stack::shown(total, state.expanded);
@@ -1425,7 +1427,7 @@ fn render_notifications(
             } else {
                 CursorStyle::OpenHand
             })
-            .hover(|b| b.border_color(rgb(0x404040)));
+            .hover_now(|b| b.border_color(rgb(0x404040)));
         // gpui cannot scale a div: a card is narrowed about its middle, and keeps its height.
         let inset = width * (1. - pose.scale) / 2.;
         let natural = !card.leaving && (state.expanded || card.index == 0);
@@ -1475,7 +1477,7 @@ fn render_notifications(
             .border_color(gpui::transparent_black())
             .cursor_pointer()
             .child(icon("x", 14., rgb(NEUTRAL_600)));
-        let content = |placed: gpui::Stateful<gpui::Div>, read: gpui::Stateful<gpui::Div>| {
+        let content = |placed: Hovered<gpui::Stateful<gpui::Div>>, read: gpui::Stateful<gpui::Div>| {
             placed
                 .child(measured)
                 .child(div().flex_none().mt(px(2.)).child(icon(icon_name, 16., rgb(color))))
@@ -1524,7 +1526,7 @@ fn render_notifications(
         }
         let (id, machine, session) = (n.id.clone(), n.machine.clone(), n.session_id.clone());
         let (pressed, dismiss) = (n.id.clone(), n.id.clone());
-        let placed = ring(placed, &Target::Open(n.id.clone()))
+        let placed = ring(placed, focused(&Target::Open(n.id.clone())))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -1536,7 +1538,7 @@ fn render_notifications(
             }));
         let read = ring(
             read.on_click(cx.listener(move |this, _, _, cx| this.dismiss_notification(&dismiss, cx))),
-            &Target::Dismiss(n.id.clone()),
+            focused(&Target::Dismiss(n.id.clone())),
         );
         content(placed, read).into_any_element()
     };
@@ -1805,7 +1807,7 @@ fn render_operations(live: &Live, now: f64, cx: &Context<Root>) -> AnyElement {
                 (Some(m), Some(s)) => {
                     let (machine_id, session_id) = (m.id.clone(), s.session_id.clone());
                     row.cursor_pointer()
-                        .hover(|b| b.bg(white(0x0a)))
+                        .hover_now(|b| b.bg(white(0x0a)))
                         .on_click(cx.listener(move |this, _, _, cx| this.open_session(&machine_id, &session_id, cx)))
                         .into_any_element()
                 }

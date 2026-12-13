@@ -9,6 +9,7 @@ use gpui::{
     Pixels, RenderImage, ScrollEvent, SharedString, canvas, checkerboard, div, fill, img, prelude::*, px, rgb, rgba,
 };
 
+use super::anim::HoverColorsExt;
 use super::theme::{MUTED_FG, RADIUS_LG, RADIUS_XL, TwText, border, border_hover};
 use super::{MediaEntry, Root, Screen, enter, icons::icon, tooltip};
 
@@ -329,7 +330,7 @@ pub(super) fn render(
                             .border_1()
                             .border_color(border())
                             .cursor_pointer()
-                            .hover(|b| b.border_color(border_hover()))
+                            .hover_now(|b| b.border_color(border_hover()))
                             .child(icon("maximize", 14., rgb(MUTED_FG)))
                             .child("全体を表示")
                             .on_click(cx.listener(|this, _, _, cx| this.fit_attached_image(cx))),
@@ -371,7 +372,7 @@ pub(super) fn render(
                         .justify_center()
                         .rounded_full()
                         .cursor_pointer()
-                        .hover(|b| b.bg(rgba(0xffffff1a)))
+                        .hover_now(|b| b.bg(rgba(0xffffff1a)))
                         .child(icon("x", 20., rgba(0xffffffd9)))
                         .on_click(cx.listener(|this, _, _, cx| this.close_viewer(cx))),
                 ),

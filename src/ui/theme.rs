@@ -290,9 +290,8 @@ pub(super) fn button_marked(
         .bg(rgb(PRIMARY))
         .text_color(rgb(PRIMARY_FG))
         .when(!enabled, |b| b.opacity(0.5))
-        .when(enabled, |b| b.cursor_pointer().hover(|b| b.opacity(0.9)))
-        // No color of it changes: of a type with the other buttons, it asks for no frames.
-        .hover_colors(HoverColors::default())
+        .when(enabled, |b| b.cursor_pointer())
+        .hover_now(move |b| if enabled { b.opacity(0.9) } else { b })
 }
 
 /// A secondary button, for what is less often pressed.

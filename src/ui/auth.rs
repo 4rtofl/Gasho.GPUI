@@ -4,6 +4,7 @@
 
 use gpui::{AnyElement, Context, Entity, FontWeight, div, prelude::*, px, rgb, rgba};
 
+use super::anim::HoverColorsExt;
 use super::icons::icon;
 use super::input::TextInput;
 use super::theme::{
@@ -87,10 +88,9 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                     .tw_text_sm()
                     .font_weight(FontWeight::MEDIUM)
                     .when(!ready, |b| b.opacity(0.5))
+                    .hover_now(move |b| if ready { b.bg(rgb(0xd4d4d4)) } else { b })
                     .when(ready, |b| {
-                        b.cursor_pointer()
-                            .hover(|b| b.bg(rgb(0xd4d4d4)))
-                            .on_click(cx.listener(|this, _, _, cx| this.pair(cx)))
+                        b.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.pair(cx)))
                     })
                     .child(if idle {
                         "登録する"
@@ -143,7 +143,7 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                                 .flex_none()
                                 .text_color(rgb(FOREGROUND))
                                 .cursor_pointer()
-                                .hover(|b| b.underline())
+                                .hover_now(|b| b.underline())
                                 .on_click(cx.listener(|this, _, window, cx| this.show_server(window, cx)))
                                 .child("変更"),
                         ),

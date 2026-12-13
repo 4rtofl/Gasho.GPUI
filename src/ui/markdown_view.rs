@@ -15,7 +15,7 @@ use gpui::{
     Window, canvas, div, img, prelude::*, px, relative, rgb, rgba,
 };
 
-use super::anim::{self, Slots};
+use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
 use super::detail::{place, render_visual};
 use super::fonts::{is_cjk, mono_text};
 use super::icons::icon;
@@ -378,7 +378,7 @@ impl Md<'_> {
         let button = div()
             .id(SharedString::from(format!("copy-{key}")))
             .debug_selector(|| "code-copy".into())
-            .group(group.clone())
+            .hover_group(group.clone())
             .flex_none()
             .h(px(28.))
             .px(px(8.))
@@ -389,13 +389,13 @@ impl Md<'_> {
             .whitespace_nowrap()
             .text_size(px(11.5 * scale))
             .text_color(rgb(color))
-            .when(!copied, |b| b.hover(|b| b.text_color(rgb(FOREGROUND))))
+            .when(!copied, |b| b.hover_now(|b| b.text_color(rgb(FOREGROUND))))
             .on_click(self.cx.listener(move |this, _, _, cx| {
                 this.copy_code(&copy_key, &copy_code, COPIED_FOR, cx);
             }))
             .child(
                 icon(if copied { "code-check" } else { "code-copy" }, 12., rgb(color))
-                    .when(!copied, |i| i.group_hover(group, |i| i.text_color(rgb(FOREGROUND)))),
+                    .group_hover_now(group, move |i| if copied { i } else { i.text_color(rgb(FOREGROUND)) }),
             )
             .child(if copied { "コピーしました" } else { "コピー" });
         div()

@@ -14,13 +14,13 @@ use gasho_gpui::state::{
 use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
 use gasho_gpui::usage::parse_iso;
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, ElementId, Entity, Focusable, FontWeight, Pixels, ScrollHandle,
-    SharedString, Window, deferred, div, point, prelude::*, px, rgb, rgba,
+    Animation, AnimationExt, AnyElement, Context, ElementId, Entity, Focusable, FontWeight, HoverListenerMode, Pixels,
+    ScrollHandle, SharedString, Window, deferred, div, point, prelude::*, px, rgb, rgba,
 };
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
-use super::anim::{self, Slots};
+use super::anim::{self, HoverColorsExt, Slots};
 use super::clock::Clock;
 use super::composer::{PermissionCard, permission_card};
 use super::detail::{self, COLUMN, chat_px, column};
@@ -533,7 +533,7 @@ pub(super) fn render(
                                         .text_size(px(13.))
                                         .text_color(rgba(0xfafafad9))
                                         .cursor_pointer()
-                                        .hover(|b| b.text_color(rgb(FOREGROUND)))
+                                        .hover_now(|b| b.text_color(rgb(FOREGROUND)))
                                         .on_click(cx.listener(|this, _, _, cx| this.go_page(usize::MAX, cx)))
                                         .child(pill)
                                         .child(icon("chevron-right", 14., rgb(MUTED_FG))),
@@ -664,7 +664,7 @@ fn page_view(
                     .text_size(chat_px(13., scale))
                     .text_color(rgb(SKY_300))
                     .cursor_pointer()
-                    .hover(|b| b.underline())
+                    .hover_now(|b| b.underline())
                     .on_click(cx.listener(move |this, _, _, cx| this.go_page(i - 1, cx)))
                     .child(format!("{i} 件目の確認への答え")),
             )
@@ -849,7 +849,7 @@ fn page_view(
                             .text_size(chat_px(14., scale))
                             .text_color(rgb(SKY_200))
                             .cursor_pointer()
-                            .hover(|b| b.bg(rgb(SKY_950)))
+                            .hover_now(|b| b.bg(rgb(SKY_950)))
                             .on_click(cx.listener(move |this, _, _, cx| this.go_page(i + 1, cx)))
                             .child(div().min_w_0().truncate().child(format!(
                                 "この確認への答え: 「{}」（{} 件目）",
@@ -883,7 +883,7 @@ fn page_view(
                                 .px_1()
                                 .text_color(rgb(SKY_300))
                                 .cursor_pointer()
-                                .hover(|b| b.underline())
+                                .hover_now(|b| b.underline())
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_steps(cx)))
                                 .child(if detail.paging.steps_open {
                                     "閉じる"
@@ -1342,6 +1342,7 @@ fn controls(
             .items_center()
             .justify_end()
             .overflow_hidden()
+            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if !*hovered {
                     this.hover_tick(None, cx);
@@ -1357,7 +1358,7 @@ fn controls(
                         .tw_text_xs()
                         .text_color(rgb(MUTED_FG))
                         .cursor_pointer()
-                        .hover(|b| b.text_color(rgb(FOREGROUND)))
+                        .hover_now(|b| b.text_color(rgb(FOREGROUND)))
                         .on_click(cx.listener(|this, _, window, cx| this.toggle_turn_list(window, cx)))
                         .child(format!("前の {from} 件")),
                 )
@@ -1372,6 +1373,7 @@ fn controls(
                     .child(
                         div()
                             .id(("tick", i))
+                            .debug_selector(move || format!("tick-{i}"))
                             .w(px(width))
                             .h(px(44.))
                             .flex()
@@ -1379,6 +1381,7 @@ fn controls(
                             .justify_center()
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| this.go_page(i, cx)))
+                            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
                             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                                 if *hovered {
                                     this.hover_tick(Some(i), cx);
@@ -1444,7 +1447,7 @@ fn controls(
                             rgba(0xfafafabf)
                         })
                         .cursor_pointer()
-                        .hover(|b| b.text_color(rgb(FOREGROUND)))
+                        .hover_now(|b| b.text_color(rgb(FOREGROUND)))
                         .on_click(cx.listener(|this, _, window, cx| this.toggle_turn_list(window, cx)))
                         .child(icon("list", 16., rgb(MUTED_FG)))
                         .child("一覧"),
@@ -1526,7 +1529,7 @@ fn turn_list(
                                 .rounded(px(RADIUS_LG))
                                 .cursor_pointer()
                                 .when(i == cur, |b| b.bg(rgba(0xffffff0f)))
-                                .when(i != cur, |b| b.hover(|b| b.bg(rgba(0xffffff0a))))
+                                .hover_now(move |b| if i != cur { b.bg(rgba(0xffffff0a)) } else { b })
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.go_page(i, cx);
                                     window.focus(&this.focus(INPUT, cx), cx);
@@ -1690,10 +1693,9 @@ mod layer_tests {
         root.read_with(cx, |root, cx| root.parts.over_conversation.read(cx).laid_out())
     }
 
-    #[test]
-    fn the_spinner_and_the_pulsing_tick_of_the_pages_move_over_the_conversation_and_not_in_it() {
-        let mut cx = TestAppContext::single();
-        let (root, cx) = window_for_test(&mut cx, |cx| {
+    /// A window on s1 of m1, which Claude works on, with the pages of its 2 turns, on the latest page.
+    fn paged(cx: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
+        window_for_test(cx, |cx| {
             let mut root = root_for_test("m1", "s1", cx);
             let Screen::Connected(live) = &mut root.screen else {
                 panic!("expected connected screen");
@@ -1726,7 +1728,45 @@ mod layer_tests {
             ]))
             .unwrap();
             root
+        })
+    }
+
+    // gasho-web's preview of a tick's turn stays up as keys are pressed (`onMouseEnter`, `onMouseLeave`); gpui's
+    // `on_hover` took it down from a key's press until the pointer moved. A tick that comes under the pointer as keys
+    // are pressed brings up its own, as Chromium hovers what comes under a pointer that stays.
+    #[test]
+    fn a_tick_s_preview_stays_up_as_keys_are_pressed_and_follows_the_ticks_that_come_under_the_pointer() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = paged(&mut cx);
+        let hover = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.hover)
+        };
+        let last = cx.debug_bounds("tick-1").expect("the latest turn's tick");
+        cx.simulate_mouse_move(last.center(), None, gpui::Modifiers::none());
+        assert_eq!(hover(&root, cx), Some(1));
+        cx.simulate_keystrokes("a");
+        assert!(cx.update(|window, _| window.last_input_was_keyboard()));
+        assert_eq!(hover(&root, cx), Some(1), "a key leaves it up");
+
+        // A turn more: the ticks end where they did, and the pointer is on the new last one.
+        root.update(cx, |root, _| {
+            let transcript = &mut root.detail_mut().unwrap().transcript;
+            transcript
+                .turns
+                .as_mut()
+                .unwrap()
+                .push(serde_json::from_value(json!({"index": 108, "uuid": "e108", "prompt": "次"})).unwrap());
         });
+        assert_eq!(hover(&root, cx), Some(2));
+        assert!(cx.debug_bounds("tick-2").unwrap().contains(&last.center()));
+    }
+
+    #[test]
+    fn the_spinner_and_the_pulsing_tick_of_the_pages_move_over_the_conversation_and_not_in_it() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = paged(&mut cx);
         // The latest page, which Claude works on: its spinner. Its tick, the page shown, does not pulse.
         assert_eq!(laid_out(&root, cx), 1);
 

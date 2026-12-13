@@ -15,7 +15,7 @@ use gasho_gpui::state::{CLAUDE, CommandResult, MachineInfo, OTHER_AGENTS, agent_
 use gasho_gpui::worktree::grouping::Group;
 use gasho_gpui::worktree::{WorktreeEntry, unregister_plan, unregister_problem};
 
-use super::super::anim::{self, HoverColors, HoverColorsExt, Turn};
+use super::super::anim::{self, GroupHoverExt, HoverColors, HoverColorsExt, Turn};
 use super::super::dialogs::{Dialog, Menu, RepoUnregister};
 use super::super::icons::icon;
 use super::super::theme::{FOREGROUND, RADIUS_SM, SECONDARY, SIDEBAR_BORDER, SUBTLE_FG, TwText, alpha};
@@ -182,7 +182,7 @@ pub(super) fn render(
 
 /// An icon of a heading, lit with its text under the pointer.
 fn lit_icon(name: &'static str, size: f32) -> impl IntoElement {
-    icon(name, size, rgb(ROW_TEXT)).group_hover(ROW, |icon| icon.text_color(rgb(FOREGROUND)))
+    icon(name, size, rgb(ROW_TEXT)).group_hover_now(ROW, |icon| icon.text_color(rgb(FOREGROUND)))
 }
 
 /// The 「＋」 of a category whose worktree to start in is on a working server that can start sessions now (gasho-web's
@@ -218,7 +218,7 @@ fn launch_button(
         }
     } else {
         icon("plus", 16., rgb(SUBTLE_FG))
-            .group_hover(id.clone(), |icon| icon.text_color(rgb(FOREGROUND)))
+            .group_hover_now(id.clone(), |icon| icon.text_color(rgb(FOREGROUND)))
             .into_any_element()
     };
     let (key, menu_key) = (target.key.clone(), target.key.clone());
@@ -230,7 +230,7 @@ fn launch_button(
                 move || id.to_string()
             })
             .id(id.clone())
-            .group(id)
+            .hover_group(id)
             .flex_none()
             .size(px(24.))
             .flex()

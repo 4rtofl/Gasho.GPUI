@@ -19,8 +19,12 @@
 //!
 //! While the colors move, the view the element is drawn in is drawn again on each frame, as for any transition
 //! ([`super::TransitionExt`]): in a cached view, that is the whole view.
+//!
+//! What changes at once, as gpui's `hover` and `group_hover` change it, is given with [`HoverColorsExt::hover_now`],
+//! [`HoverColorsExt::hover_group`] and [`GroupHoverExt::group_hover_now`]. gpui's own find nothing under the pointer
+//! from a key's press until the pointer moves; Chromium's `:hover` stays on what is under it, and so does all here.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -28,7 +32,7 @@ use gasho_gpui::motion::Tween;
 use gpui::{
     AnyElement, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla,
     InspectorElementId, InteractiveElement, Interactivity, IntoElement, LayoutId, MouseMoveEvent, ParentElement,
-    Pixels, Rgba, StatefulInteractiveElement, StyleRefinement, Styled, Window,
+    Pixels, Refineable, Rgba, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window,
 };
 
 use super::Course;
@@ -103,6 +107,10 @@ pub(in crate::ui) struct Hovered<E> {
     /// Whether it was given `draw`, which is taken as it is laid out.
     draws: bool,
     tween: Tween,
+    /// The style it takes at once under the pointer ([`HoverColorsExt::hover_now`]).
+    now: Option<Box<StyleRefinement>>,
+    /// The group whose members it lights under the pointer ([`HoverColorsExt::hover_group`]).
+    group: Option<SharedString>,
 }
 
 /// gpui's `hover`, with the colors changing over time.
@@ -117,7 +125,21 @@ pub(in crate::ui) trait HoverColorsExt: Element + Styled + Sized {
             draw: None,
             draws: false,
             tween: Tween::TRANSITION,
+            now: None,
+            group: None,
         }
+    }
+
+    /// gpui's `hover`: the element takes `f`'s style at once under the pointer, and leaves it at once. It keeps under
+    /// its id whether the pointer is over it.
+    fn hover_now(self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Hovered<Self> {
+        self.hover_colors(HoverColors::default()).hover_now(f)
+    }
+
+    /// gpui's `group`: the members of `group` it holds ([`GroupHoverExt::group_hover_now`]) take their style while
+    /// the pointer is over it. It keeps under its id whether the pointer is over it.
+    fn hover_group(self, group: impl Into<SharedString>) -> Hovered<Self> {
+        self.hover_colors(HoverColors::default()).hover_group(group)
     }
 
     /// The element as `draw` draws it, `along` of the way from rest (0) to under the pointer (1): what it holds
@@ -134,9 +156,26 @@ pub(in crate::ui) trait HoverColorsExt: Element + Styled + Sized {
 impl<E: StatefulInteractiveElement + Element + Styled> HoverColorsExt for E {}
 
 impl<E> Hovered<E> {
-    /// Whether anything of it changes under the pointer.
-    fn change(&self) -> bool {
+    /// Whether anything of it moves as the pointer comes and goes.
+    fn moves(&self) -> bool {
         self.draws || self.colors.change()
+    }
+
+    /// Whether anything of it, or of what it holds, changes under the pointer.
+    fn change(&self) -> bool {
+        self.moves() || self.now.is_some() || self.group.is_some()
+    }
+
+    /// As [`HoverColorsExt::hover_now`], along with its colors.
+    pub(in crate::ui) fn hover_now(mut self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        self.now = Some(Box::new(f(StyleRefinement::default())));
+        self
+    }
+
+    /// As [`HoverColorsExt::hover_group`], along with its colors.
+    pub(in crate::ui) fn hover_group(mut self, group: impl Into<SharedString>) -> Self {
+        self.group = Some(group.into());
+        self
     }
 
     /// Changing over `millis` (`duration-200` and its like) in place of Tailwind's 150ms.
@@ -216,7 +255,7 @@ impl<E: Element + Styled + 'static> Element for Hovered<E> {
             let drawn = (state.course.value(now), state.course.moving(now), state.hovered.clone());
             (drawn, state)
         });
-        if moving && self.change() {
+        if moving && self.moves() {
             #[cfg(test)]
             frames::count(window.current_view());
             window.request_animation_frame();
@@ -226,8 +265,18 @@ impl<E: Element + Styled + 'static> Element for Hovered<E> {
             element = draw(element, along);
         }
         self.colors.put(element.style(), along);
+        // Not while something is dragged, as gpui's `hover` and `group_hover`.
+        let lit = hovered.get() && !cx.has_active_drag();
+        #[cfg(test)]
+        if let Some(id) = &self.id {
+            seen::lay(id, lit);
+        }
+        if lit && let Some(now) = &self.now {
+            element.style().refine(now);
+        }
         let mut element = element.into_any_element();
-        (element.request_layout(window, cx), (element, hovered))
+        let layout = groups::within(self.group.clone(), lit, || element.request_layout(window, cx));
+        (layout, (element, hovered))
     }
 
     fn prepaint(
@@ -239,10 +288,14 @@ impl<E: Element + Styled + 'static> Element for Hovered<E> {
         window: &mut Window,
         cx: &mut App,
     ) -> Hitbox {
-        // Under what it holds, as an element's own hitbox is, so that the pointer over what it holds is over it.
-        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+        #[cfg(test)]
+        if let Some(id) = &self.id {
+            seen::place(id, bounds);
+        }
         element.prepaint(window, cx);
-        hitbox
+        // Over what it holds, as `:hover` is on an element while the pointer is over anything in it, though what
+        // holds the pointer back (`occlude`) is; under what is drawn after it.
+        window.insert_hitbox(bounds, HitboxBehavior::Normal)
     }
 
     fn paint(
@@ -259,19 +312,176 @@ impl<E: Element + Styled + 'static> Element for Hovered<E> {
         if !self.change() {
             return;
         }
-        // Drawn under the pointer, or away from it, without the pointer moving.
-        if hitbox.is_hovered(window) != hovered.get() {
+        let view = window.current_view();
+        if window.last_input_was_keyboard() {
+            // From a key's press until the pointer moves, gpui's `is_hovered` finds nothing under the pointer. What is
+            // under it whatever the keys did, gpui finds in a frame drawn: in this one, once it is, as gpui's
+            // `on_hover` does.
+            let (hitbox, hovered) = (hitbox.clone(), hovered.clone());
+            window.defer(cx, move |window, cx| {
+                if hitbox.is_hovered_at(window.mouse_position(), window) != hovered.get() {
+                    hovered.set(!hovered.get());
+                    cx.notify(view);
+                }
+            });
+        } else if hitbox.is_hovered(window) != hovered.get() {
+            // Drawn under the pointer, or away from it, without the pointer moving.
             hovered.set(!hovered.get());
             window.request_animation_frame();
         }
         let (hitbox, hovered) = (hitbox.clone(), hovered.clone());
-        let view = window.current_view();
         window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
             if phase == DispatchPhase::Capture && hitbox.is_hovered(window) != hovered.get() {
                 hovered.set(!hovered.get());
                 cx.notify(view);
             }
         });
+    }
+}
+
+/// An element that takes a style at once while the pointer is over the element of its group it is in
+/// ([`GroupHoverExt::group_hover_now`]).
+pub(in crate::ui) struct GroupLit<E> {
+    element: Option<E>,
+    group: SharedString,
+    style: Box<StyleRefinement>,
+}
+
+/// gpui's `group_hover`, which keeps the style while keys are pressed.
+pub(in crate::ui) trait GroupHoverExt: Element + Styled + Sized {
+    /// The element with `f`'s style while the pointer is over the element it is in that names `group`
+    /// ([`HoverColorsExt::hover_group`]), as gpui's `group_hover`.
+    fn group_hover_now(
+        self,
+        group: impl Into<SharedString>,
+        f: impl FnOnce(StyleRefinement) -> StyleRefinement,
+    ) -> GroupLit<Self> {
+        GroupLit {
+            element: Some(self),
+            group: group.into(),
+            style: Box::new(f(StyleRefinement::default())),
+        }
+    }
+}
+
+impl<E: Element + Styled> GroupHoverExt for E {}
+
+impl<E> GroupLit<E> {
+    /// What it holds, as `f` changes it.
+    pub(in crate::ui) fn map_element(mut self, f: impl FnOnce(E) -> E) -> Self {
+        self.element = self.element.map(f);
+        self
+    }
+
+    fn element(&mut self) -> &mut E {
+        self.element
+            .as_mut()
+            .expect("an element is built before it is laid out")
+    }
+}
+
+impl<E: Styled> Styled for GroupLit<E> {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.element().style()
+    }
+}
+
+impl<E: InteractiveElement> InteractiveElement for GroupLit<E> {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.element().interactivity()
+    }
+}
+
+impl<E: StatefulInteractiveElement> StatefulInteractiveElement for GroupLit<E> {}
+
+impl<E: ParentElement> ParentElement for GroupLit<E> {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.element().extend(elements);
+    }
+}
+
+impl<E: Element + Styled + 'static> Element for GroupLit<E> {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, AnyElement) {
+        let mut element = self.element.take().expect("an element is laid out once");
+        if groups::lit(&self.group) {
+            element.style().refine(&self.style);
+        }
+        let mut element = element.into_any_element();
+        (element.request_layout(window, cx), element)
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        element: &mut AnyElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        element.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        element: &mut AnyElement,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        element.paint(window, cx);
+    }
+}
+
+/// The groups the element being laid out is in, innermost last, each with whether the pointer is over it: what an
+/// element of a group lays out is laid out within it.
+mod groups {
+    use super::*;
+
+    thread_local! {
+        static GROUPS: RefCell<Vec<(SharedString, bool)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// `lay_out`, within `group` (if any), which the pointer is over if `lit`.
+    pub(super) fn within<R>(group: Option<SharedString>, lit: bool, lay_out: impl FnOnce() -> R) -> R {
+        let Some(group) = group else {
+            return lay_out();
+        };
+        GROUPS.with_borrow_mut(|groups| groups.push((group, lit)));
+        let laid_out = lay_out();
+        GROUPS.with_borrow_mut(|groups| groups.pop());
+        laid_out
+    }
+
+    /// Whether the pointer is over the innermost element named `group` that the element being laid out is in.
+    pub(super) fn lit(group: &SharedString) -> bool {
+        GROUPS.with_borrow(|groups| {
+            groups
+                .iter()
+                .rev()
+                .find(|(name, _)| name == group)
+                .is_some_and(|&(_, lit)| lit)
+        })
     }
 }
 
@@ -340,6 +550,33 @@ fn from_linear(c: f64) -> f64 {
     }
 }
 
+/// Whether each element with hover parts was lit as it was last laid out, and where it was placed, by its id: what the
+/// tests see of its colors, and where they put the pointer over it.
+#[cfg(test)]
+pub(in crate::ui) mod seen {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    use gpui::{Bounds, ElementId, Pixels};
+
+    thread_local! {
+        static SEEN: RefCell<HashMap<String, (bool, Bounds<Pixels>)>> = RefCell::default();
+    }
+
+    pub(super) fn lay(id: &ElementId, lit: bool) {
+        SEEN.with_borrow_mut(|seen| seen.entry(id.to_string()).or_default().0 = lit);
+    }
+
+    pub(super) fn place(id: &ElementId, bounds: Bounds<Pixels>) {
+        SEEN.with_borrow_mut(|seen| seen.entry(id.to_string()).or_default().1 = bounds);
+    }
+
+    /// Whether the element of `id` was lit, and where it was.
+    pub(in crate::ui) fn get(id: &str) -> Option<(bool, Bounds<Pixels>)> {
+        SEEN.with_borrow(|seen| seen.get(id).copied())
+    }
+}
+
 /// How many frames each view was asked to draw for colors moving: the tests' measure of what a hover costs.
 #[cfg(test)]
 pub(in crate::ui) mod frames {
@@ -365,7 +602,10 @@ pub(in crate::ui) mod frames {
 mod tests {
     use std::time::Duration;
 
-    use gpui::{Context, Modifiers, Render, TestAppContext, div, rgb, rgba};
+    use gpui::{
+        AppContext, Context, Empty, Modifiers, MouseButton, Render, TestAppContext, VisualTestContext, div, point, px,
+        rgb, rgba,
+    };
 
     use super::*;
     use crate::ui::theme::{CARD, FOREGROUND, MUTED_FG, SECONDARY};
@@ -549,5 +789,131 @@ mod tests {
             Tween::TRANSITION.lasting(200),
             "`duration-200`"
         );
+    }
+
+    /// A box that widens at once under the pointer, a group whose member widens under it, both of which `away`
+    /// moves from where they are, and a handle to drag.
+    struct Keys {
+        away: bool,
+    }
+
+    impl Render for Keys {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let left = px(if self.away { 300. } else { 0. });
+            div()
+                .size_full()
+                .p_10()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .child(
+                    div()
+                        .id("box")
+                        .debug_selector(|| "box".into())
+                        // Holding the pointer back from what is under it, not from its own hover.
+                        .occlude()
+                        .ml(left)
+                        .w(px(80.))
+                        .h(px(80.))
+                        .hover_now(|b| b.w(px(120.))),
+                )
+                .child(
+                    div()
+                        .id("group")
+                        .debug_selector(|| "group".into())
+                        .ml(left)
+                        .size(px(80.))
+                        .hover_group("g")
+                        .child(
+                            div()
+                                .debug_selector(|| "member".into())
+                                .w(px(10.))
+                                .h(px(10.))
+                                .group_hover_now("g", |b| b.w(px(40.))),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("handle")
+                        .debug_selector(|| "handle".into())
+                        .size(px(80.))
+                        .on_drag((), |_, _, _, cx| cx.new(|_| Empty)),
+                )
+        }
+    }
+
+    fn width(cx: &mut VisualTestContext, name: &'static str) -> Pixels {
+        cx.debug_bounds(name).expect("drawn").size.width
+    }
+
+    /// Draws the frame asked for, and the one after it, which runs what waits for a frame drawn.
+    fn settle(cx: &mut VisualTestContext) {
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update(|_, _| {});
+        }
+    }
+
+    #[gpui::test]
+    fn what_lights_under_the_pointer_stays_lit_as_keys_are_pressed_until_it_moves_away(app: &mut TestAppContext) {
+        let (view, cx) = app.add_window_view(|_, _| Keys { away: false });
+        assert_eq!((width(cx, "box"), width(cx, "member")), (px(80.), px(10.)), "at rest");
+
+        let over = cx.debug_bounds("box").expect("drawn").center();
+        cx.simulate_mouse_move(over, None, Modifiers::none());
+        settle(cx);
+        assert_eq!(
+            width(cx, "box"),
+            px(120.),
+            "under the pointer, though it holds the pointer back"
+        );
+        cx.simulate_keystrokes("a");
+        settle(cx);
+        assert!(cx.update(|window, _| window.last_input_was_keyboard()));
+        assert_eq!(
+            width(cx, "box"),
+            px(120.),
+            "a key leaves it lit, as Chromium's `:hover`"
+        );
+        let (lit, placed) = seen::get("box").expect("laid out");
+        assert!(lit && placed.contains(&over), "seen lit where it is");
+
+        let over = cx.debug_bounds("group").expect("drawn").center();
+        cx.simulate_mouse_move(over, None, Modifiers::none());
+        settle(cx);
+        assert_eq!(
+            (width(cx, "box"), width(cx, "member")),
+            (px(80.), px(40.)),
+            "its group lit"
+        );
+        cx.simulate_keystrokes("a");
+        settle(cx);
+        assert_eq!(width(cx, "member"), px(40.), "a key leaves its group lit");
+
+        // Moved from under the pointer that stays, it is no more under it, as Chromium finds once it lays out again.
+        view.update(cx, |keys, cx| {
+            keys.away = true;
+            cx.notify();
+        });
+        settle(cx);
+        assert!(cx.update(|window, _| window.last_input_was_keyboard()));
+        assert_eq!(width(cx, "member"), px(10.), "moved away");
+    }
+
+    #[gpui::test]
+    fn nothing_lights_at_once_while_something_is_dragged_as_with_gpui_s_hover(app: &mut TestAppContext) {
+        let (_, cx) = app.add_window_view(|_, _| Keys { away: false });
+        let handle = cx.debug_bounds("handle").expect("drawn").center();
+        let over = cx.debug_bounds("box").expect("drawn").center();
+        cx.simulate_mouse_down(handle, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(handle + point(px(10.), px(0.)), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(over, MouseButton::Left, Modifiers::none());
+        settle(cx);
+        assert!(cx.update(|_, cx| cx.has_active_drag()));
+        assert_eq!(width(cx, "box"), px(80.), "not lit while dragged over");
+        cx.simulate_mouse_up(over, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(over + point(px(1.), px(0.)), None, Modifiers::none());
+        settle(cx);
+        assert_eq!(width(cx, "box"), px(120.), "lit once dropped");
     }
 }

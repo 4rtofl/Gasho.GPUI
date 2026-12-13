@@ -4,7 +4,7 @@ use gasho_gpui::hub::ProtocolMismatch;
 use gasho_gpui::worktree::WorktreeEntry;
 use gpui::{Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px, rgb, rgba};
 
-use super::anim::{self, Hovered, Slots};
+use super::anim::{self, HoverColorsExt, Hovered, Slots};
 use super::icons::icon;
 use super::parts::RootLayers;
 use super::scrollbar::ScrollbarsExt;
@@ -45,7 +45,7 @@ pub(super) fn render_worktree(
         .child(div().id("worktree-page").flex_1().min_h_0().overflow_y_scroll().child(
             div().mx_auto().w_full().max_w(px(768.)).p_6().flex().flex_col().gap_4().tw_text_sm().text_color(rgb(MUTED_FG))
                 .child(div().flex().child(div().id("worktree-home").flex().items_center().gap_1().cursor_pointer()
-                    .tw_text_xs().hover(|b| b.text_color(rgb(FOREGROUND)))
+                    .tw_text_xs().hover_now(|b| b.text_color(rgb(FOREGROUND)))
                     .child(icon("arrow-left", 14., rgb(MUTED_FG))).child("ホーム")
                     .on_click(cx.listener(|this, _, _, cx| this.go(Route::Home, cx)))))
                 .when_none(&entry, |b| {
@@ -167,7 +167,7 @@ pub(super) fn render_protocol(
             .font_weight(FontWeight::MEDIUM)
             .text_color(rgb(BAND_BUTTON))
             .cursor_pointer()
-            .hover(|b| b.bg(rgba(BAND_BG)))
+            .hover_now(|b| b.bg(rgba(BAND_BG)))
             .child(label)
     };
     let action = match mismatch {
@@ -216,7 +216,7 @@ pub(super) fn render_notice(notice: SharedString, narrow: bool, cx: &Context<Roo
                 .justify_center()
                 .rounded(px(RADIUS_MD))
                 .cursor_pointer()
-                .hover(|b| b.bg(rgba(BAND_BG)))
+                .hover_now(|b| b.bg(rgba(BAND_BG)))
                 .child(icon("x", 14., rgb(BAND_BUTTON)))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.notice = None;

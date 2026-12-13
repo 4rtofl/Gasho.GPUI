@@ -17,6 +17,7 @@ use gpui::{
     Window, div, prelude::*, px, rgb, rgba,
 };
 
+use super::anim::{HoverColorsExt, Hovered};
 use super::scrollbar::ScrollbarsExt;
 use super::theme::TwText;
 use super::{
@@ -825,7 +826,7 @@ pub(super) fn small_button(
     glyph: Option<&'static str>,
     danger: bool,
     enabled: bool,
-) -> Stateful<Div> {
+) -> Hovered<Stateful<Div>> {
     let color = if danger { DESTRUCTIVE } else { FOREGROUND };
     let mark = glyph.map(|glyph| icon(glyph, 14., rgb(color)).into_any_element());
     small_button_marked(id, label, mark, danger, enabled)
@@ -838,7 +839,7 @@ fn small_button_marked(
     mark: Option<AnyElement>,
     danger: bool,
     enabled: bool,
-) -> Stateful<Div> {
+) -> Hovered<Stateful<Div>> {
     let color = if danger { DESTRUCTIVE } else { FOREGROUND };
     row()
         .id(id)
@@ -854,9 +855,11 @@ fn small_button_marked(
         .text_color(rgb(color))
         .children(mark)
         .child(label.into())
-        .when(enabled, |b| {
-            b.cursor_pointer()
-                .hover(move |b| b.border_color(if danger { rgb(DESTRUCTIVE) } else { border_hover() }))
+        .when(enabled, |b| b.cursor_pointer())
+        .hover_now(move |b| match (enabled, danger) {
+            (false, _) => b,
+            (true, true) => b.border_color(rgb(DESTRUCTIVE)),
+            (true, false) => b.border_color(border_hover()),
         })
         .when(!enabled, |b| b.opacity(0.5))
 }

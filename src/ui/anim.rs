@@ -49,7 +49,9 @@ mod presence;
 pub(super) use focus::{FocusAlong, focus_along};
 #[cfg(all(test, target_os = "linux"))]
 pub(super) use hover::frames as hover_frames;
-pub(super) use hover::{HoverColors, HoverColorsExt, Hovered, mix_oklab};
+#[cfg(all(test, target_os = "linux"))]
+pub(super) use hover::seen as hover_seen;
+pub(super) use hover::{GroupHoverExt, GroupLit, HoverColors, HoverColorsExt, Hovered, mix_oklab};
 pub(super) use layout::{Slide, fit_height, part_height};
 pub(super) use presence::{Listeners, Way, presence, presence_list, swap};
 
@@ -858,11 +860,11 @@ pub(super) fn chevron_lit(
     color: impl Into<Hsla>,
     group: &'static str,
     tween: Tween,
-) -> Transition<Svg> {
+) -> Transition<GroupLit<Svg>> {
     icon(turn.icon(), size, color)
-        .group_hover(group, |icon| icon.text_color(rgb(FOREGROUND)))
+        .group_hover_now(group, |icon| icon.text_color(rgb(FOREGROUND)))
         .with_transition(id, if open { turn.open() } else { 0. }, tween, |icon, turned| {
-            icon.with_transformation(Transformation::rotate(percentage(turned)))
+            icon.map_element(|icon| icon.with_transformation(Transformation::rotate(percentage(turned))))
         })
 }
 

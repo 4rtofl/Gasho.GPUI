@@ -877,7 +877,8 @@ fn title(
                     None => b.p_1(),
                 })
                 .when(busy, |b| b.opacity(0.4))
-                .when(!busy, |b| b.cursor_pointer().hover(|b| b.bg(rgb(SURFACE_HOVER))))
+                .when(!busy, |b| b.cursor_pointer())
+                .hover_now(move |b| if busy { b } else { b.bg(rgb(SURFACE_HOVER)) })
                 .child(icon("x", 16., rgb(MUTED_FG))),
             focus,
             !busy,
@@ -1250,7 +1251,7 @@ fn render_repos(
                             .tw_text_xs()
                             .text_color(rgb(MUTED_FG))
                             .cursor_pointer()
-                            .hover(|b| b.text_color(rgb(FOREGROUND)))
+                            .hover_now(|b| b.text_color(rgb(FOREGROUND)))
                             .child("一覧に無いフォルダーを登録する…"),
                         focus.get(&Control::Target(m.id.clone())),
                         true,
@@ -1400,7 +1401,8 @@ fn render_clone(
                             .font_family(MONO)
                             .tw_text_xs()
                             .text_color(rgb(if on { FOREGROUND } else { MUTED_FG }))
-                            .when(!busy, |b| b.cursor_pointer().hover(|b| b.text_color(rgb(FOREGROUND))))
+                            .when(!busy, |b| b.cursor_pointer())
+                            .hover_now(move |b| if busy { b } else { b.text_color(rgb(FOREGROUND)) })
                             .child(mono_text(clip(f, 80))),
                         focus.get(&Control::Folder(f.clone())),
                         !busy,
@@ -1976,7 +1978,11 @@ pub(super) fn move_in_place(window: &mut Window, cx: &mut App) {
 }
 
 /// An item of a menu that says what it does without an icon (gasho-web's `MENU_ITEM` with text alone).
-fn text_item(id: impl Into<gpui::ElementId>, label: impl IntoElement, enabled: bool) -> gpui::Stateful<gpui::Div> {
+fn text_item(
+    id: impl Into<gpui::ElementId>,
+    label: impl IntoElement,
+    enabled: bool,
+) -> Hovered<gpui::Stateful<gpui::Div>> {
     div()
         .id(id)
         .flex()
@@ -1986,7 +1992,8 @@ fn text_item(id: impl Into<gpui::ElementId>, label: impl IntoElement, enabled: b
         .rounded(px(RADIUS_LG))
         .child(div().min_w_0().truncate().child(label))
         .when(!enabled, |b| b.opacity(0.4))
-        .when(enabled, |b| b.cursor_pointer().hover(|b| b.bg(rgb(SURFACE_RAISED))))
+        .when(enabled, |b| b.cursor_pointer())
+        .hover_now(move |b| if enabled { b.bg(rgb(SURFACE_RAISED)) } else { b })
 }
 
 fn menu_item(
@@ -1995,7 +2002,7 @@ fn menu_item(
     label: &'static str,
     enabled: bool,
     destructive: bool,
-) -> gpui::Stateful<gpui::Div> {
+) -> Hovered<gpui::Stateful<gpui::Div>> {
     let color = if destructive { DESTRUCTIVE } else { FOREGROUND };
     div()
         .id(id)
@@ -2007,14 +2014,11 @@ fn menu_item(
         .rounded(px(RADIUS_LG))
         .text_color(rgb(color))
         .when(!enabled, |b| b.opacity(0.4))
-        .when(enabled, |b| {
-            b.cursor_pointer().hover(move |b| {
-                b.bg(if destructive {
-                    soft(RED_500)
-                } else {
-                    rgb(SURFACE_RAISED)
-                })
-            })
+        .when(enabled, |b| b.cursor_pointer())
+        .hover_now(move |b| match (enabled, destructive) {
+            (false, _) => b,
+            (true, true) => b.bg(soft(RED_500)),
+            (true, false) => b.bg(rgb(SURFACE_RAISED)),
         })
         .child(icon(name, 16., rgb(if destructive { color } else { MUTED_FG })))
         .child(label)

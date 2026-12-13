@@ -16,7 +16,7 @@ use gpui::{
     point, prelude::*, px, rgb, size,
 };
 
-use super::anim::{Course, HoverColors, HoverColorsExt, Timing, Way, mix_oklab, motion_reduced, swap};
+use super::anim::{Course, HoverColors, HoverColorsExt, Hovered, Timing, Way, mix_oklab, motion_reduced, swap};
 use super::theme::{FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_MD, TwText, border, border_hover};
 
 // The drawing's own units (`W`, `H`, `R`, `THICKNESS`, `CENTRE`, `LABEL_R`, `PAD` of semi-gauge.tsx).
@@ -189,7 +189,7 @@ impl Element for Arcs {
         _: &mut (),
         drawn: &mut Drawn,
         window: &mut Window,
-        _: &mut App,
+        cx: &mut App,
     ) {
         let origin = bounds.origin;
         for (i, &[width, filled, lit]) in drawn.arcs.iter().enumerate() {
@@ -220,17 +220,34 @@ impl Element for Arcs {
                     .flatten()
             }
         };
-        let over = under(window);
-        if over.is_some() {
-            window.set_cursor_style(CursorStyle::PointingHand, &drawn.hitbox);
-        }
-        // Drawn under the pointer, or away from it, without the pointer moving.
-        if over != drawn.hovered.get() {
-            drawn.hovered.set(over);
-            window.request_animation_frame();
-        }
         let view = window.current_view();
         let hovered = drawn.hovered.clone();
+        if window.last_input_was_keyboard() {
+            // From a key's press until the pointer moves, gpui finds nothing under it: what is, it finds in a frame
+            // drawn, as the hover parts do (`anim::Hovered`).
+            let (hitbox, widths, hovered) = (drawn.hitbox.clone(), widths.clone(), hovered.clone());
+            window.defer(cx, move |window, cx| {
+                let at = window.mouse_position();
+                let over = hitbox
+                    .is_hovered_at(at, window)
+                    .then(|| step_at(at - origin, &widths))
+                    .flatten();
+                if over != hovered.get() {
+                    hovered.set(over);
+                    cx.notify(view);
+                }
+            });
+        } else {
+            let over = under(window);
+            // Drawn under the pointer, or away from it, without the pointer moving.
+            if over != drawn.hovered.get() {
+                drawn.hovered.set(over);
+                window.request_animation_frame();
+            }
+        }
+        if drawn.hovered.get().is_some() {
+            window.set_cursor_style(CursorStyle::PointingHand, &drawn.hitbox);
+        }
         window.on_mouse_event({
             let under = under.clone();
             move |_: &MouseMoveEvent, phase, window, cx| {
@@ -394,7 +411,11 @@ pub(super) fn semi_gauge(
 }
 
 /// A radio of a gauge's group beside its steps (the default under the ring): `bg-primary` picked, framed not.
-pub(super) fn gauge_radio(id: impl Into<ElementId>, label: impl Into<SharedString>, picked: bool) -> Stateful<Div> {
+pub(super) fn gauge_radio(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    picked: bool,
+) -> Hovered<Stateful<Div>> {
     div()
         .id(id)
         .px_3()
@@ -408,12 +429,10 @@ pub(super) fn gauge_radio(id: impl Into<ElementId>, label: impl Into<SharedStrin
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(rgb(PRIMARY_FG))
             } else {
-                radio
-                    .border_1()
-                    .border_color(border())
-                    .hover(|b| b.border_color(border_hover()))
+                radio.border_1().border_color(border())
             }
         })
+        .hover_now(move |b| if picked { b } else { b.border_color(border_hover()) })
         .child(label.into())
 }
 
@@ -555,6 +574,13 @@ mod tests {
             redraw(&gauge, cx);
             assert_eq!(painted()[i].1, lit, "step {i}");
         }
+        // As Chromium's `:hover`, a key leaves it lit.
+        let over = at(cx, R, middle(3));
+        cx.simulate_mouse_move(over, None, Modifiers::none());
+        cx.simulate_keystrokes("a");
+        assert!(cx.update(|window, _| window.last_input_was_keyboard()));
+        redraw(&gauge, cx);
+        assert_eq!(painted()[3].1, Hsla::white().opacity(0.16), "a key leaves it lit");
         let away = at(cx, R + 20., middle(3));
         cx.simulate_mouse_move(away, None, Modifiers::none());
         redraw(&gauge, cx);

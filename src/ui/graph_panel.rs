@@ -13,7 +13,7 @@ use gpui::{
 use gasho_gpui::motion::Tween;
 
 use super::Root;
-use super::anim::{self, Slots, Turn};
+use super::anim::{self, HoverColorsExt, Hovered, Slots, Turn};
 use super::dock_panel::back_to_session;
 use super::fonts::mono_text;
 use super::icons::icon;
@@ -179,7 +179,7 @@ pub(super) fn render(
                             .justify_center()
                             .rounded(px(RADIUS_MD))
                             .cursor_pointer()
-                            .hover(|button| button.bg(rgb(SURFACE_RAISED)))
+                            .hover_now(|button| button.bg(rgb(SURFACE_RAISED)))
                             .child(icon("x", 16., rgb(MUTED_FG)))
                             .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))),
                     )
@@ -217,7 +217,7 @@ fn status(message: &str, color: u32) -> Div {
     div().tw_text_sm().text_color(rgb(color)).child(message.to_owned())
 }
 
-fn header_button(id: &'static str, enabled: bool) -> Stateful<Div> {
+fn header_button(id: &'static str, enabled: bool) -> Hovered<Stateful<Div>> {
     div()
         .id(id)
         .flex_none()
@@ -231,9 +231,14 @@ fn header_button(id: &'static str, enabled: bool) -> Stateful<Div> {
         .rounded(px(RADIUS_MD))
         .tw_text_xs()
         .when(!enabled, |button| button.opacity(0.5))
-        .when(enabled, |button| {
-            button.cursor_pointer().hover(|button| button.bg(rgb(SURFACE_RAISED)))
+        .hover_now(move |button| {
+            if enabled {
+                button.bg(rgb(SURFACE_RAISED))
+            } else {
+                button
+            }
         })
+        .when(enabled, |button| button.cursor_pointer())
 }
 
 fn repo_tabs(session: &SessionInfo, selected: Option<&str>, cx: &Context<Root>) -> Stateful<Div> {
@@ -259,7 +264,7 @@ fn repo_tabs(session: &SessionInfo, selected: Option<&str>, cx: &Context<Root>) 
                 .tw_text_sm()
                 .text_color(rgb(if active { FOREGROUND } else { MUTED_FG }))
                 .cursor_pointer()
-                .hover(|button| button.text_color(rgb(FOREGROUND)))
+                .hover_now(|button| button.text_color(rgb(FOREGROUND)))
                 .child(path.clone())
                 .on_click(cx.listener(move |this, _, _, cx| this.open_graph(Some(path.clone()), cx)))
         }))
@@ -427,7 +432,7 @@ fn branch_row(graph: &GitGraph, branch: &GitBranch, index: usize, head: bool) ->
                     .flex_none()
                     .cursor_pointer()
                     .rounded(px(RADIUS_MD))
-                    .hover(|button| button.bg(rgb(SURFACE_RAISED)))
+                    .hover_now(|button| button.bg(rgb(SURFACE_RAISED)))
                     .child(icon("external-link", 14., rgb(MUTED_FG)))
                     .on_click(move |_, _, cx| cx.open_url(&url)),
             )
@@ -596,7 +601,7 @@ fn commit_row(
         })
 }
 
-fn short_hash(graph: &GitGraph, commit: &GitCommit, index: usize) -> Stateful<Div> {
+fn short_hash(graph: &GitGraph, commit: &GitCommit, index: usize) -> Hovered<Stateful<Div>> {
     let url = github_url(graph).map(|url| format!("{url}/commit/{}", encode_uri_component(&commit.hash)));
     let short: String = commit.hash.chars().take(7).collect();
     div()
@@ -607,10 +612,12 @@ fn short_hash(graph: &GitGraph, commit: &GitCommit, index: usize) -> Stateful<Di
         .text_color(rgb(MUTED_FG))
         .font_family(MONO)
         .child(short)
+        .hover_now({
+            let opens = url.is_some();
+            move |hash| if opens { hash.text_color(rgb(FOREGROUND)) } else { hash }
+        })
         .when_some(url, |hash, url| {
-            hash.cursor_pointer()
-                .hover(|hash| hash.text_color(rgb(FOREGROUND)))
-                .on_click(move |_, _, cx| cx.open_url(&url))
+            hash.cursor_pointer().on_click(move |_, _, cx| cx.open_url(&url))
         })
 }
 
