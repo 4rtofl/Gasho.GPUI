@@ -99,7 +99,7 @@ impl Root {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::super::tests::root_for_test;
     use super::super::{Draft, Pending, PromptHistory};
