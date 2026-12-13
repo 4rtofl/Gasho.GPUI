@@ -283,21 +283,22 @@ pub fn relative_time_changes(at: f64, now: f64) -> f64 {
     at + ((minutes / step).floor() + 1.) * step * 60_000.
 }
 
-/// How long ago `since` was, for something still going on ("40 秒", "12 分", "1 時間 5 分", "2 日").
+/// How long ago `since` was, for something still going on (gasho-web's `elapsedTime`: "40秒", "12分", "1時間5分",
+/// "2日").
 pub fn elapsed_time(since: f64, now: f64) -> String {
     let seconds = ((now - since) / 1000.).max(0.).floor() as u64;
     if seconds < 60 {
-        return format!("{seconds} 秒");
+        return format!("{seconds}秒");
     }
     let minutes = seconds / 60;
     if minutes < 60 {
-        return format!("{minutes} 分");
+        return format!("{minutes}分");
     }
     let hours = minutes / 60;
     match (hours, minutes % 60) {
-        (24.., _) => format!("{} 日", hours / 24),
-        (_, 0) => format!("{hours} 時間"),
-        (_, m) => format!("{hours} 時間 {m} 分"),
+        (24.., _) => format!("{}日", hours / 24),
+        (_, 0) => format!("{hours}時間"),
+        (_, m) => format!("{hours}時間{m}分"),
     }
 }
 

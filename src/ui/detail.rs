@@ -133,6 +133,17 @@ struct Rows {
     sent: Rc<[SentPrompt]>,
 }
 
+/// Whether the conversation ends with the latest turn shown (in its card, or what the agent does in it), as laid out
+/// `layout`: the work in the background shows there with the Beta feature activity-while-working.
+pub(super) fn latest_turn_shown(detail: &Detail, layout: Layout) -> bool {
+    layout.cards
+        && detail.transcript.loaded
+        && matches!(
+            detail.transcript_cache.rows(&detail.transcript, layout).rows.last(),
+            Some(Row::Card { latest: true, .. })
+        )
+}
+
 /// How the conversation's rows are laid out: whether Claude's replies are in cards (the Beta feature
 /// ai-response-cards), and whether the session is at its work, which a turn with nothing in it yet shows as a card only
 /// while it is.
@@ -922,11 +933,17 @@ fn render_transcript(
                         latest: *latest,
                         at_work: files.at_work,
                     };
-                    let in_card = Files { in_card: true, ..files };
-                    let body = reply_turns::activity_body(turn_items, entries)
-                        .into_iter()
-                        .map(|i| item_row(&turn_items[i], in_card))
-                        .collect();
+                    // While the agent works on it, the rows that are not steps, as rows of the conversation
+                    // (`WorkingTurn`); in its card, those under its activity (`InCard`).
+                    let (body, files) = if turn.shows_working(cards) {
+                        (reply_turns::working_body(turn_items, entries), files)
+                    } else {
+                        (
+                            reply_turns::activity_body(turn_items, entries),
+                            Files { in_card: true, ..files },
+                        )
+                    };
+                    let body = body.into_iter().map(|i| item_row(&turn_items[i], files)).collect();
                     let drawn = reply_card::Drawn {
                         cards,
                         state: &detail.reply_cards,
@@ -934,6 +951,9 @@ fn render_transcript(
                         wide: view.wide,
                         layer: view.layer,
                         scale,
+                        clock,
+                        detail,
+                        files,
                     };
                     reply_card::render(&turn, body, &drawn, cx)
                 }

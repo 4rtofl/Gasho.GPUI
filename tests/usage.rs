@@ -99,13 +99,13 @@ fn reads_iso_times() {
 fn elapsed_time_is_for_what_still_goes_on() {
     const MIN: f64 = 60_000.;
     let say = |ms: f64| elapsed_time(0., ms);
-    assert_eq!(say(40_000.), "40 秒");
-    assert_eq!(say(12. * MIN), "12 分");
-    assert_eq!(say(60. * MIN), "1 時間");
-    assert_eq!(say(65. * MIN), "1 時間 5 分");
-    assert_eq!(say(48. * 60. * MIN), "2 日");
+    assert_eq!(say(40_000.), "40秒");
+    assert_eq!(say(12. * MIN), "12分");
+    assert_eq!(say(60. * MIN), "1時間");
+    assert_eq!(say(65. * MIN), "1時間5分");
+    assert_eq!(say(48. * 60. * MIN), "2日");
     // A clock that is behind is not a negative time.
-    assert_eq!(elapsed_time(10_000., 0.), "0 秒");
+    assert_eq!(elapsed_time(10_000., 0.), "0秒");
 }
 
 #[test]
@@ -117,7 +117,7 @@ fn the_warning_for_a_hub_that_cannot_write_says_since_when_and_why() {
     };
     let text = db_write_warning(&failure, 12. * 60_000.);
     assert!(text.contains("hub.db"), "{text}");
-    assert!(text.contains("12 分前から"), "{text}");
+    assert!(text.contains("12分前から"), "{text}");
     assert!(text.contains("最後の失敗は1 分前"), "{text}");
     assert!(text.ends_with("disk full"), "{text}");
 }

@@ -4,9 +4,18 @@
 //! turn goes; what the agent did in the turn ([`super::agent_activity`]); the rows of its answer; and buttons to copy
 //! the answer and to send the message again.
 //!
+//! With the Beta feature activity-while-working (4rtofl/Gasho.Epic#548), a turn the agent works on, or one it said it
+//! waits to go on after, shows what it does in the conversation itself in place of a card ([`working`]); the card of a
+//! turn done has the agent's mark in place of the orb and no activity, and the latest one the work that runs on in the
+//! background.
+//!
 //! What a card keeps of its own (gasho-web's state of each `ReplyCard`) is kept here by the card's key, for the session
 //! open ([`Cards`]): whether its activity is open, which of its steps are, whether it is sending its message again,
 //! and why that failed.
+
+mod working;
+
+pub(super) use working::task_words;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -16,7 +25,8 @@ use gasho_gpui::markdown::js_space;
 use gasho_gpui::motion::{Tween, ease};
 use gasho_gpui::reply_turns::{self, ReplyStatus, Step as TurnStep};
 use gasho_gpui::state::{
-    AI_RESPONSE_CARDS, ClientToHub, CommandResult, SessionStatus, TranscriptBlock, TranscriptEntry, agent_speaker,
+    ACTIVITY_WHILE_WORKING, AI_RESPONSE_CARDS, BackgroundTask, ClientToHub, CommandResult, SessionAwaiting,
+    SessionStatus, TranscriptBlock, TranscriptEntry, agent_speaker,
 };
 use gasho_gpui::transcript_group::{Call, CallState, Item, is_shell_input};
 use gasho_gpui::turns;
@@ -25,14 +35,16 @@ use gpui::{
     Pixels, SharedString, TextRun, Window, canvas, div, point, prelude::*, px, rgb, rgba,
 };
 
-use super::agent_activity::{self, Activity, Part, Status, Title};
+use super::agent_activity::{self, Activity, Look, Part, Status, Title};
 use super::anim::{self, HoverColorsExt, Motion, Slots, mix_oklab, motion_reduced};
-use super::detail::{chat_px, place, pretty, result_label, tool_summary};
+use super::clock::Clock;
+use super::detail::{self, Files, Layout, chat_px, place, pretty, result_label, tool_summary};
 use super::icons::icon;
 use super::markdown_view::COPIED_FOR;
+use super::session_tabs::agent_mark_sized;
 use super::theme::*;
 use super::tooltip;
-use super::{Live, Pending, PendingState, Root, Screen};
+use super::{Detail, Live, Pending, PendingState, Root, Screen};
 
 /// The window's width from which Tailwind's `sm:` holds.
 pub(super) const WIDE: f32 = 640.;
@@ -52,6 +64,37 @@ pub(super) struct CardsOf {
     pub(super) speaker: SharedString,
     /// The session's working server is connected: the latest card sends its message again (`onRegenerate`).
     pub(super) can_send: bool,
+    /// The agent that answers, whose mark the cards' headers show while the Beta feature activity-while-working is on.
+    pub(super) agent: SharedString,
+    /// What the latest turn shows of the session, while the Beta feature activity-while-working is on too.
+    pub(super) live: Option<LiveTurn>,
+}
+
+/// What the latest turn shows of the session with the Beta feature activity-while-working (`LiveTurnInfo`): what the
+/// agent waits for, and the work running in the background, which can be stopped from there.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct LiveTurn {
+    pub(super) awaiting: Option<SessionAwaiting>,
+    pub(super) background: Vec<BackgroundTask>,
+    /// The session's working server is connected: the work in the background can be stopped.
+    pub(super) connected: bool,
+    /// The stop on its way: of a task by its id, or of all of them.
+    pub(super) stopping: Option<Option<String>>,
+    /// What the last stop said, and whether it failed.
+    pub(super) stop_said: Option<(SharedString, bool)>,
+}
+
+/// Whether the conversation shows the work the open session runs in the background, in its latest turn (the Beta
+/// feature activity-while-working, `useBackgroundInConversation`): the list over the message box is not shown then,
+/// so that the same work does not show in two places.
+pub(super) fn background_in_conversation(live: &Live) -> bool {
+    let shown = |detail: &Detail| detail::latest_turn_shown(detail, Layout::of(live));
+    live.machines.beta_enabled(ACTIVITY_WHILE_WORKING)
+        && live
+            .open_session()
+            .is_some_and(|(_, session)| !session.background.is_empty())
+        && live.detail.as_ref().is_some_and(shown)
+        && cards_of(live).is_some()
 }
 
 /// What the cards of the open session say, while the Beta feature ai-response-cards is on.
@@ -60,10 +103,19 @@ pub(super) fn cards_of(live: &Live) -> Option<CardsOf> {
         return None;
     }
     let (machine, session) = live.open_session()?;
+    let detail = live.detail.as_ref()?;
     Some(CardsOf {
         model: reply_turns::model_label(session.model.as_deref()).map(Into::into),
         speaker: SharedString::from(agent_speaker(session.agent()).to_owned()),
         can_send: machine.connected,
+        agent: SharedString::from(session.agent().to_owned()),
+        live: live.machines.beta_enabled(ACTIVITY_WHILE_WORKING).then(|| LiveTurn {
+            awaiting: session.awaiting.clone(),
+            background: session.background.clone(),
+            connected: machine.connected,
+            stopping: detail.stopping.as_ref().map(|(_, task)| task.clone()),
+            stop_said: detail.stop_said.clone(),
+        }),
     })
 }
 
@@ -99,6 +151,10 @@ struct CardState {
     /// Why its message could not be sent again.
     error: Option<String>,
     spin: Spin,
+    /// While the agent works on its turn: the steps before the latest show (「ほか N 件の作業」 was pressed), and what it
+    /// wrote while it waits is open.
+    peek_all: bool,
+    told_open: bool,
 }
 
 /// What the cards of the session open keep of their own, by their keys.
@@ -151,6 +207,25 @@ impl Turn<'_> {
         self.latest && self.at_work
     }
 
+    /// How the turn goes (`TurnCardOf`'s `replyStatus`).
+    fn status(&self) -> ReplyStatus {
+        reply_turns::reply_status(reply_turns::turn_entries(self.items, self.entries), self.generating())
+    }
+
+    /// Whether it shows what the agent does in place of its card (`showsWorking`, with the Beta feature
+    /// activity-while-working): while the agent works on it, or once it is over but the agent said it waits to go on.
+    /// A turn stopped or failed shows its card.
+    pub(super) fn shows_working(&self, cards: &CardsOf) -> bool {
+        let Some(live) = &cards.live else {
+            return false;
+        };
+        match self.status() {
+            ReplyStatus::Generating => true,
+            ReplyStatus::Complete => self.latest && live.awaiting.is_some(),
+            ReplyStatus::Cancelled | ReplyStatus::Error => false,
+        }
+    }
+
     /// The entries its items show on rows of their own (`entriesOf`), by their numbers in the whole conversation.
     fn numbers(&self) -> Vec<u64> {
         self.items
@@ -173,13 +248,24 @@ pub(super) struct Drawn<'a> {
     pub(super) wide: bool,
     pub(super) layer: Option<&'a Slots>,
     pub(super) scale: f32,
+    /// The time it is drawn at, for how long the work in the background has run.
+    pub(super) clock: &'a Clock,
+    /// The session open, and how its rows are drawn: for what the agent wrote while it waits.
+    pub(super) detail: &'a Detail,
+    pub(super) files: Files,
 }
 
-/// A turn's card (`TurnCard`): its header, its activity, `body` (the rows of its answer), and its buttons.
+/// A turn's card (`TurnCard`): its header, its activity, `body` (the rows of its answer), and its buttons. With the Beta
+/// feature activity-while-working, what the agent does in place of it while it works ([`Turn::shows_working`]).
 pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, cx: &Context<Root>) -> AnyElement {
+    if let Some(live) = &drawn.cards.live
+        && turn.shows_working(drawn.cards)
+    {
+        return working::render(turn, body, live, drawn, cx);
+    }
     let now = cx.background_executor().now();
     let generating = turn.generating();
-    let status = reply_turns::reply_status(reply_turns::turn_entries(turn.items, turn.entries), generating);
+    let status = turn.status();
     let key = &turn.key;
     let (sending, error, spin, activity) = {
         let mut states = drawn.state.states.borrow_mut();
@@ -207,7 +293,13 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
             },
             (spin, false) => spin,
         };
-        let activity = activity_of(turn, state, generating, drawn, now);
+        // `!cards.activity && <TurnActivity>`.
+        let activity = drawn
+            .cards
+            .live
+            .is_none()
+            .then(|| activity_of(turn, state, generating, drawn, now))
+            .flatten();
         (sending, state.error.clone(), state.spin, activity)
     };
     let shown = if sending { ReplyStatus::Generating } else { status };
@@ -250,6 +342,13 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
                     .children(body),
             )
         })
+        // The work that runs on once the turn is done, in the latest card (`still`).
+        .children(
+            (drawn.cards.live.as_ref())
+                .filter(|_| turn.latest && status != ReplyStatus::Generating)
+                .and_then(|live| working::background_list(&turn.key, live, "動き続けているもの", drawn, cx))
+                .map(|list| div().mt_3().child(list)),
+        )
         .child(actions(turn, shown, prompt, drawn, cx))
         .children(error.map(|error| {
             div()
@@ -287,29 +386,14 @@ fn activity_of(
     } else {
         steps.len().saturating_sub(STEPS_SHOWN)
     };
-    // What the steps say is made only while the timeline is drawn; what they show open, only while they are open.
+    // What the steps say is made only while the timeline is drawn.
     let shown = if drawn_open {
-        steps
-            .iter()
-            .zip(&statuses)
-            .skip(hidden)
-            .map(|(step, &status)| {
-                let key = step_key(step, turn.start);
-                let open = state.steps_open.contains(&key);
-                let parts = (open || state.steps_closed.contains_key(&key)).then(|| step_parts(step, turn.entries));
-                agent_activity::Step {
-                    status,
-                    title: step_title(step, turn.entries),
-                    open,
-                    parts,
-                    key,
-                }
-            })
-            .collect()
+        activity_steps(turn, &steps, &statuses, hidden, state)
     } else {
         Vec::new()
     };
     Some(Activity {
+        look: Look::Framed,
         key: turn.key.clone(),
         steps: shown,
         total: steps.len(),
@@ -327,6 +411,34 @@ fn activity_of(
         wide: drawn.wide,
         scale: drawn.scale,
     })
+}
+
+/// The steps of a turn from the `from`th on, as its activity shows them: what they show open is made only while they are
+/// open or closing.
+fn activity_steps(
+    turn: &Turn<'_>,
+    steps: &[TurnStep],
+    statuses: &[Status],
+    from: usize,
+    state: &CardState,
+) -> Vec<agent_activity::Step> {
+    steps
+        .iter()
+        .zip(statuses)
+        .skip(from)
+        .map(|(step, &status)| {
+            let key = step_key(step, turn.start);
+            let open = state.steps_open.contains(&key);
+            let parts = (open || state.steps_closed.contains_key(&key)).then(|| step_parts(step, turn.entries));
+            agent_activity::Step {
+                status,
+                title: step_title(step, turn.entries),
+                open,
+                parts,
+                key,
+            }
+        })
+        .collect()
 }
 
 /// What a step is known by: the number of its block's entry in the whole conversation, and the block's index.
@@ -525,7 +637,17 @@ fn header(
                 .min_w_0()
                 .items_center()
                 .gap(px(10.))
-                .child(orb(key, busy, spin, now, reduced, drawn.layer))
+                // `icon ?? <Orb />`: the agent's mark (`size-[18px]`) with the Beta feature activity-while-working.
+                // An agent this app has no mark for has none.
+                .children(match drawn.cards.live {
+                    Some(_) => agent_mark_sized(
+                        SharedString::from(format!("reply-agent-{key}")),
+                        &drawn.cards.agent,
+                        ORB,
+                    )
+                    .map(|mark| mark.debug_selector(|| "reply-agent".into()).into_any_element()),
+                    None => Some(orb(key, busy, spin, now, reduced, drawn.layer)),
+                })
                 .child(
                     div()
                         .debug_selector(|| "reply-card-speaker".into())
@@ -906,6 +1028,25 @@ impl Root {
         cx.notify();
     }
 
+    /// Shows or takes away the steps before the latest of what the agent does in the turn `key` (「ほか N 件の作業」,
+    /// 「たたむ」).
+    pub(super) fn toggle_peek(&mut self, key: &str, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut() {
+            detail.reply_cards.change(key, |state| state.peek_all = !state.peek_all);
+        }
+        cx.notify();
+    }
+
+    /// Opens or folds what the agent wrote while it waits, in the turn `key`.
+    pub(super) fn toggle_told(&mut self, key: &str, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut() {
+            detail
+                .reply_cards
+                .change(key, |state| state.told_open = !state.told_open);
+        }
+        cx.notify();
+    }
+
     /// Shows the earlier steps of the activity of the card `key`.
     pub(super) fn show_earlier_steps(&mut self, key: &str, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
@@ -1261,22 +1402,28 @@ mod window_tests {
 
     /// The open session `status` on a working server connected, with `entries`, the cards on (`cards`).
     fn set(root: &mut Root, status: &str, entries: Value, cards: bool) {
+        let features: &[&str] = if cards { &[AI_RESPONSE_CARDS] } else { &[] };
+        set_with(root, session(status), entries, features);
+    }
+
+    /// The open session `session` (s1) on a working server connected, with `entries`, the Beta features `features` on.
+    pub(super) fn set_with(root: &mut Root, session: Value, entries: Value, features: &[&str]) {
         let Screen::Connected(live) = &mut root.screen else {
             unreachable!("the tests' window is connected")
         };
         live.machines.list = serde_json::from_value(json!([{
-            "id": "m1", "name": "box", "connected": true, "sessions": [session(status)]
+            "id": "m1", "name": "box", "connected": true, "sessions": [session]
         }]))
         .expect("a machine");
-        let features: Vec<Value> = cards
-            .then(|| {
+        let features: Vec<Value> = features
+            .iter()
+            .map(|id| {
                 json!({
-                    "id": AI_RESPONSE_CARDS, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#361",
+                    "id": id, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#361",
                     "status": "trial", "default": true, "requires": {}, "on": true, "chosen": false, "enabled": true,
                     "missing": []
                 })
             })
-            .into_iter()
             .collect();
         live.machines.beta = serde_json::from_value(json!({"channel": "beta", "features": features})).ok();
         let transcript = &mut live.detail.as_mut().expect("the session is open").transcript;
@@ -1303,7 +1450,7 @@ mod window_tests {
     }
 
     /// The conversation drawn anew: gpui keeps an element's `debug_bounds` from where it last drew it.
-    fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    pub(super) fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
         root.update(cx, |root, cx| {
             root.parts.conversation.update(cx, |_, cx| cx.notify());
             cx.notify();
@@ -1316,7 +1463,7 @@ mod window_tests {
         redraw(root, cx);
     }
 
-    fn click(cx: &mut VisualTestContext, selector: &'static str) {
+    pub(super) fn click(cx: &mut VisualTestContext, selector: &'static str) {
         let at = cx
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} is drawn"))
@@ -1325,7 +1472,7 @@ mod window_tests {
     }
 
     /// The ids of the parts the conversation laid out to move over its layer.
-    fn moving(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
+    pub(super) fn moving(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
         root.read_with(cx, |root, cx| root.parts.over_conversation.read(cx).laid_out_ids())
     }
 

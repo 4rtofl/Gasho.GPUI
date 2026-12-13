@@ -94,6 +94,22 @@ pub fn reply_body(items: &[Item], entries: &[TranscriptEntry]) -> Vec<usize> {
         .collect()
 }
 
+/// The items that show under the activity while the agent works (their indices, `workingBody`; the Beta feature
+/// activity-while-working): those of [`reply_body`], but for its own entries of texts and calls only, which are all
+/// steps then ([`reply_steps`] with `trailing`).
+pub fn working_body(items: &[Item], entries: &[TranscriptEntry]) -> Vec<usize> {
+    reply_body(items, entries)
+        .into_iter()
+        .filter(|&i| match &items[i] {
+            Item::Entry { entry, .. } => {
+                let e = &entries[*entry];
+                !own_entry(e) || !(e.blocks.iter()).all(|b| matches!(b, TranscriptBlock::Text { .. }) || own_call(b, e))
+            }
+            _ => true,
+        })
+        .collect()
+}
+
 /// A step of what Claude did in a turn, for the card's activity (4rtofl/Gasho.Epic#471).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -212,6 +228,283 @@ pub fn page_steps(entries: &[TranscriptEntry], trailing: bool) -> Vec<Step> {
         })
         .collect();
     steps_of(&units, entries, trailing)
+}
+
+/// The input of a call, as its block holds it.
+fn call_input<'a>(call: &Call, entries: &'a [TranscriptEntry]) -> &'a str {
+    match &entries[call.at.entry].blocks[call.at.block] {
+        TranscriptBlock::ToolUse { input, .. } => input,
+        _ => "",
+    }
+}
+
+/// The text of what was said at `at`.
+fn text_at(at: At, entries: &[TranscriptEntry]) -> &str {
+    match &entries[at.entry].blocks[at.block] {
+        TranscriptBlock::Text { text } => text,
+        _ => "",
+    }
+}
+
+/// Whether a call tells Gasho that the agent waits to go on by itself (`isWaitCall`: `gasho-daemon session wait`, which
+/// sets the session's `awaiting`; 4rtofl/Gasho.Epic#548): a command run in a shell, its words joined when they come as
+/// a list (Codex's), or an input that is not JSON as the command itself; whatever came of it.
+pub fn is_wait_call(call: &Call, entries: &[TranscriptEntry]) -> bool {
+    let input = call_input(call, entries);
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(input) else {
+        return wait_command(input);
+    };
+    match value.get("command") {
+        Some(serde_json::Value::String(command)) => wait_command(command),
+        Some(serde_json::Value::Array(words)) => {
+            let words: Vec<&str> = words.iter().filter_map(serde_json::Value::as_str).collect();
+            wait_command(&words.join(" "))
+        }
+        _ => false,
+    }
+}
+
+/// `/(^|[\s;&|/])gasho-daemon\s+session\s+wait\b/`: `gasho-daemon session wait` in a command, wherever it starts
+/// (after `cd … &&`, a path, a pipe).
+fn wait_command(command: &str) -> bool {
+    const NAME: &str = "gasho-daemon";
+    command.match_indices(NAME).any(|(at, _)| {
+        let starts = command[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|c| js_space(c) || matches!(c, ';' | '&' | '|' | '/'));
+        starts
+            && after_spaced(&command[at + NAME.len()..], "session")
+                .and_then(|rest| after_spaced(rest, "wait"))
+                .is_some_and(|rest| !rest.starts_with(js_word))
+    })
+}
+
+/// `\s+` then `word`: what follows it in `rest`, or none.
+fn after_spaced<'a>(rest: &'a str, word: &str) -> Option<&'a str> {
+    let words = rest.trim_start_matches(js_space);
+    if words.len() == rest.len() {
+        return None;
+    }
+    words.strip_prefix(word)
+}
+
+/// JavaScript's `\w`, without the `u` flag.
+fn js_word(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// The steps an activity while the agent works shows (`workingSteps`): all but its calls of `gasho-daemon session wait`.
+pub fn working_steps(steps: &[Step], entries: &[TranscriptEntry]) -> Vec<Step> {
+    (steps.iter())
+        .filter(|step| !matches!(step, Step::Call(call) if is_wait_call(call, entries)))
+        .copied()
+        .collect()
+}
+
+/// What the agent wrote after its last call among `steps` (those of [`working_steps`], `saidAfterCalls`): while it
+/// waits to go on, what it wants the person to read, which 「いまの様子」 shows whole. Empty when it wrote nothing.
+pub fn said_after_calls<'a>(steps: &[Step], entries: &'a [TranscriptEntry]) -> Vec<&'a str> {
+    let from = steps
+        .iter()
+        .rposition(|step| matches!(step, Step::Call(_)))
+        .map_or(0, |at| at + 1);
+    (steps[from..].iter())
+        .filter_map(|step| match step {
+            Step::Said(at) => Some(text_at(*at, entries)),
+            Step::Call(_) => None,
+        })
+        .collect()
+}
+
+/// What the agent said last among `steps` (`lastSaid`, 「いまの様子」 while it works): none when it said nothing.
+pub fn last_said<'a>(steps: &[Step], entries: &'a [TranscriptEntry]) -> Option<&'a str> {
+    steps.iter().rev().find_map(|step| match step {
+        Step::Said(at) => Some(text_at(*at, entries).trim_matches(js_space)),
+        Step::Call(_) => None,
+    })
+}
+
+/// The first line of a Markdown text as words (`firstPlainLine`, the heading of 「いまの様子」's text while the agent
+/// waits): its first line that says something, without the marks of a heading, a list, a quote, emphasis, code or a
+/// link. Fences and rules are skipped. Empty when there is none.
+pub fn first_plain_line(text: &str) -> String {
+    for raw in text.split('\n') {
+        let line = raw.trim_matches(js_space);
+        if line.is_empty() || is_fence(line) || is_rule(line) {
+            continue;
+        }
+        let line = strip_list_mark(strip_heading_mark(strip_quote_marks(line)));
+        let plain = [
+            links_as_words as fn(&str) -> String,
+            code_as_words,
+            strong_as_words,
+            |t| emphasis_as_words(t, '*', |c| js_word(c) || c == '*'),
+            |t| emphasis_as_words(t, '_', js_word),
+            struck_as_words,
+        ]
+        .iter()
+        .fold(line.to_owned(), |text, replace| replace(&text));
+        let plain = plain.trim_matches(js_space);
+        if !plain.is_empty() {
+            return plain.to_owned();
+        }
+    }
+    String::new()
+}
+
+/// `/^(`{3,}|~{3,})/`.
+fn is_fence(line: &str) -> bool {
+    line.starts_with("```") || line.starts_with("~~~")
+}
+
+/// `/^([-*_])(\s*\1){2,}$/`: three or more of one of `-*_`, and spaces between them only.
+fn is_rule(line: &str) -> bool {
+    let Some(mark) = line.chars().next().filter(|c| matches!(c, '-' | '*' | '_')) else {
+        return false;
+    };
+    line.chars().all(|c| c == mark || js_space(c)) && line.chars().filter(|&c| c == mark).count() >= 3
+}
+
+/// `.replace(/^(>\s*)+/, "")`.
+fn strip_quote_marks(mut line: &str) -> &str {
+    while let Some(rest) = line.strip_prefix('>') {
+        line = rest.trim_start_matches(js_space);
+    }
+    line
+}
+
+/// `.replace(/^#{1,6}\s+/, "")`.
+fn strip_heading_mark(line: &str) -> &str {
+    let rest = line.trim_start_matches('#');
+    let marks = line.len() - rest.len();
+    match rest.trim_start_matches(js_space) {
+        words if (1..=6).contains(&marks) && words.len() < rest.len() => words,
+        _ => line,
+    }
+}
+
+/// `.replace(/^([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/, "")`.
+fn strip_list_mark(line: &str) -> &str {
+    let after_mark = match line.strip_prefix(['-', '*', '+']) {
+        Some(rest) => rest,
+        None => {
+            let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
+            if rest.len() == line.len() {
+                return line;
+            }
+            match rest.strip_prefix(['.', ')']) {
+                Some(rest) => rest,
+                None => return line,
+            }
+        }
+    };
+    let words = after_mark.trim_start_matches(js_space);
+    if words.len() == after_mark.len() {
+        return line;
+    }
+    let checked = ["[ ]", "[x]", "[X]"].iter().find_map(|box_| words.strip_prefix(box_));
+    match checked.map(|rest| (rest, rest.trim_start_matches(js_space))) {
+        Some((rest, after)) if after.len() < rest.len() => after,
+        _ => words,
+    }
+}
+
+/// Replaces in `text` each match `at` finds where it is tried (at each char, from the end of the last match on) by what
+/// it gives: the match's length in bytes and what to put in its place.
+fn replace_all(text: &str, at: impl Fn(&str, &str) -> Option<(usize, String)>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    while from < text.len() {
+        match at(&text[..from], &text[from..]) {
+            Some((len, words)) if len > 0 => {
+                out.push_str(&words);
+                from += len;
+            }
+            _ => {
+                let c = text[from..].chars().next().expect("not at the end");
+                out.push(c);
+                from += c.len_utf8();
+            }
+        }
+    }
+    out
+}
+
+/// `(.+?)` then `close`: the fewest chars, one at least, after which `close` comes and `after` holds (`.` is any char
+/// but a line break's). Its length in bytes.
+fn lazy_until(rest: &str, close: &str, after: impl Fn(&str) -> bool) -> Option<usize> {
+    let mut chars = rest.char_indices().skip(1).map(|(i, _)| i).chain([rest.len()]);
+    let mut at = 0;
+    loop {
+        let c = rest[at..].chars().next()?;
+        if matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}') {
+            return None;
+        }
+        at = chars.next()?;
+        if rest[at..].starts_with(close) && after(&rest[at + close.len()..]) {
+            return Some(at);
+        }
+    }
+}
+
+/// `.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")`.
+fn links_as_words(text: &str) -> String {
+    replace_all(text, |_, rest| {
+        let after = rest.strip_prefix('!').unwrap_or(rest);
+        let label_and_more = after.strip_prefix('[')?;
+        let label_end = label_and_more.find(']')?;
+        let address = label_and_more[label_end + 1..].strip_prefix('(')?;
+        let address_end = address.find(')')?;
+        let len = rest.len() - address.len() + address_end + 1;
+        Some((len, label_and_more[..label_end].to_owned()))
+    })
+}
+
+/// `.replace(/(`+)(.+?)\1/g, "$2")`: the longest run of backticks first, then shorter ones.
+fn code_as_words(text: &str) -> String {
+    replace_all(text, |_, rest| {
+        let run = rest.len() - rest.trim_start_matches('`').len();
+        (1..=run).rev().find_map(|ticks| {
+            let close = &rest[..ticks];
+            let inner = &rest[ticks..];
+            let len = lazy_until(inner, close, |_| true)?;
+            Some((ticks + len + ticks, inner[..len].to_owned()))
+        })
+    })
+}
+
+/// `.replace(/(\*\*|__)(.+?)\1/g, "$2")`.
+fn strong_as_words(text: &str) -> String {
+    replace_all(text, |_, rest| {
+        let mark = ["**", "__"].into_iter().find(|mark| rest.starts_with(mark))?;
+        let inner = &rest[2..];
+        let len = lazy_until(inner, mark, |_| true)?;
+        Some((2 + len + 2, inner[..len].to_owned()))
+    })
+}
+
+/// `.replace(/(?<![\w*])\*(?!\s)(.+?)\*(?![\w*])/g, "$1")` with `*`, and `.replace(/(?<!\w)_(?!\s)(.+?)_(?!\w)/g, "$1")`
+/// with `_`: `mark` around words, not next to a char `stuck` says goes on with them.
+fn emphasis_as_words(text: &str, mark: char, stuck: impl Fn(char) -> bool) -> String {
+    let close = mark.to_string();
+    replace_all(text, |before, rest| {
+        let inner = rest.strip_prefix(mark)?;
+        if before.chars().next_back().is_some_and(&stuck) || inner.starts_with(js_space) {
+            return None;
+        }
+        let len = lazy_until(inner, &close, |after| !after.starts_with(&stuck))?;
+        Some((1 + len + 1, inner[..len].to_owned()))
+    })
+}
+
+/// `.replace(/~~(.+?)~~/g, "$1")`.
+fn struck_as_words(text: &str) -> String {
+    replace_all(text, |_, rest| {
+        let inner = rest.strip_prefix("~~")?;
+        let len = lazy_until(inner, "~~", |_| true)?;
+        Some((2 + len + 2, inner[..len].to_owned()))
+    })
 }
 
 /// The items a card shows in its body under the activity (their indices, `activityBody`): those of [`reply_body`], but
@@ -379,6 +672,156 @@ mod tests {
             },
             Segment::Turn { items, .. } => format!("turn({})", items.len()),
         }
+    }
+
+    fn shell(id: &str, command: serde_json::Value, name: &str) -> TranscriptBlock {
+        TranscriptBlock::ToolUse {
+            id: Some(id.to_owned()),
+            name: name.to_owned(),
+            input: serde_json::json!({ "command": command }).to_string(),
+            summary: None,
+            sent: None,
+        }
+    }
+
+    /// Whether the call of the one entry `block` is in is a wait.
+    fn waits(block: TranscriptBlock) -> bool {
+        let entries = [entry(Assistant, vec![block])];
+        let call = Call {
+            at: At { entry: 0, block: 0 },
+            result: None,
+            is_error: false,
+            awaited: false,
+        };
+        is_wait_call(&call, &entries)
+    }
+
+    // gasho-web's test/reply-turns.test.ts.
+    #[test]
+    fn a_call_of_gasho_daemon_session_wait_is_told_by_its_command_after_cd_or_a_path_too_and_by_no_other_call() {
+        let wait = "gasho-daemon session wait --for 'Web のリリース' --then '/cur で報告'";
+        assert!(waits(shell("a", wait.into(), "Bash")));
+        assert!(waits(shell("b", format!("cd /work && {wait}").into(), "Bash")));
+        assert!(waits(shell("c", format!("~/.local/bin/{wait}").into(), "Bash")));
+        // Codex's commands may come as a list of words, and an input that is not JSON as the command itself.
+        assert!(waits(shell(
+            "d",
+            serde_json::json!(["bash", "-lc", wait]),
+            "commandExecution"
+        )));
+        assert!(waits(TranscriptBlock::ToolUse {
+            id: Some("e".to_owned()),
+            name: "shell".to_owned(),
+            input: wait.to_owned(),
+            summary: None,
+            sent: None,
+        }));
+        assert!(!waits(shell("f", "gasho-daemon session list".into(), "Bash")));
+        assert!(!waits(shell("g", "echo my-gasho-daemon session wait".into(), "Bash")));
+        assert!(!waits(shell("h", "gasho-daemon session waiting".into(), "Bash")));
+        assert!(!waits(TranscriptBlock::ToolUse {
+            id: Some("i".to_owned()),
+            name: "Grep".to_owned(),
+            input: serde_json::json!({ "pattern": wait }).to_string(),
+            summary: None,
+            sent: None,
+        }));
+    }
+
+    #[test]
+    fn while_claude_works_its_activity_leaves_out_its_waits_says_what_it_said_last_and_the_body_keeps_no_step() {
+        let entries = [
+            said(User, "リリースまで進めて"),
+            entry(Assistant, vec![text("マージします。"), call("a")]),
+            result("a"),
+            said(Assistant, "リリースを待ちます。\n\n決めたこと：**版は 1.68.0**"),
+            entry(
+                Assistant,
+                vec![shell("w", "gasho-daemon session wait --for x --then y".into(), "Bash")],
+            ),
+            entry(
+                User,
+                vec![TranscriptBlock::ToolResult {
+                    tool_use_id: Some("w".to_owned()),
+                    content: "denied".to_owned(),
+                    is_error: true,
+                }],
+            ),
+            said(Assistant, "違う扱いにしたければ教えてください。"),
+        ];
+        let items = group(&entries);
+        let Some(Segment::Turn { items: turn, .. }) = segments(&items, &entries).pop() else {
+            panic!("a turn")
+        };
+        let turn = &items[turn];
+        let steps = working_steps(&reply_steps(turn, &entries, true), &entries);
+        // The wait is neither shown nor counted, failed or not.
+        let names: Vec<String> = (steps.iter())
+            .map(|step| match step {
+                Step::Said(at) => text_at(*at, &entries).to_owned(),
+                Step::Call(call) => format!("call:{}", call.at.entry),
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "マージします。",
+                "call:1",
+                "リリースを待ちます。\n\n決めたこと：**版は 1.68.0**",
+                "違う扱いにしたければ教えてください。"
+            ]
+        );
+        assert_eq!(
+            last_said(&steps, &entries),
+            Some("違う扱いにしたければ教えてください。")
+        );
+        // What it wrote after its last call (the wait left out), whole, for 「いまの様子」 while it waits.
+        assert_eq!(
+            said_after_calls(&steps, &entries),
+            [
+                "リリースを待ちます。\n\n決めたこと：**版は 1.68.0**",
+                "違う扱いにしたければ教えてください。"
+            ]
+        );
+        assert!(said_after_calls(&[], &entries).is_empty());
+        // Its texts and calls are all steps: no row of them is left in the body.
+        assert!(working_body(turn, &entries).is_empty());
+        // An image Claude made keeps its entry in the body.
+        let with_image = [
+            said(User, "描いて"),
+            entry(Assistant, vec![text("どうぞ"), TranscriptBlock::Image]),
+        ];
+        let items = group(&with_image);
+        let Some(Segment::Turn { items: turn, .. }) = segments(&items, &with_image).pop() else {
+            panic!("a turn")
+        };
+        assert_eq!(working_body(&items[turn], &with_image).len(), 1);
+    }
+
+    #[test]
+    fn the_heading_of_what_the_agent_wrote_while_it_waits_is_its_first_line_that_says_something_as_words() {
+        assert_eq!(
+            first_plain_line("リリースを待ちます。\n\n決めたこと：**版は 1.68.0**"),
+            "リリースを待ちます。"
+        );
+        assert_eq!(first_plain_line("\n\n  ## **確認**したこと  \n- a"), "確認したこと");
+        assert_eq!(first_plain_line("- [x] `npm test` が通る"), "npm test が通る");
+        assert_eq!(
+            first_plain_line("1. [PR #12](https://github.com/o/r/pull/12) を _見て_ ~~いない~~"),
+            "PR #12 を 見て いない"
+        );
+        assert_eq!(first_plain_line("> 引用の *文*"), "引用の 文");
+        // Fences and rules are skipped; a word with underscores keeps them.
+        assert_eq!(first_plain_line("```sh\nsnake_case_name\n```"), "snake_case_name");
+        assert_eq!(first_plain_line("---\n* * *\n本文"), "本文");
+        assert_eq!(first_plain_line(" \n```\n```"), "");
+        // As the expressions match: a longer run of backticks closes only with as many, a heading's marks need a space
+        // after them, and emphasis stuck to a word stays.
+        assert_eq!(first_plain_line("``a`b`` と `c`"), "a`b と c");
+        assert_eq!(first_plain_line("#タグ"), "#タグ");
+        assert_eq!(first_plain_line("####### 七つ"), "####### 七つ");
+        assert_eq!(first_plain_line("a*b*c と *d*"), "a*b*c と d");
+        assert_eq!(first_plain_line("***太字と斜体***"), "太字と斜体");
     }
 
     // gasho-web's test/reply-turns.test.ts.

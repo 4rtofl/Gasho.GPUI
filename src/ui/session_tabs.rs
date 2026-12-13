@@ -831,17 +831,22 @@ fn render_tab(
 /// The mark of the agent that runs a session or kept a conversation, as gasho-web's `AgentMark`: the agent's icon in
 /// its color, named on hover; none for an agent this app has no icon for (one a newer gasho-daemon runs).
 pub(super) fn agent_mark(id: impl Into<gpui::ElementId>, agent: &str) -> Option<Stateful<gpui::Div>> {
+    agent_mark_sized(id, agent, AGENT_MARK)
+}
+
+/// The agent's mark, `size` px wide and high (a reply card's header has it at `size-[18px]`).
+pub(super) fn agent_mark_sized(id: impl Into<gpui::ElementId>, agent: &str, size: f32) -> Option<Stateful<gpui::Div>> {
     let (name, color) = agent_icon(agent)?;
     Some(
         div()
             .id(id)
             .relative()
             .flex_none()
-            .size(px(AGENT_MARK))
-            .child(icon(name, AGENT_MARK, rgb(color)))
+            .size(px(size))
+            .child(icon(name, size, rgb(color)))
             .when(agent == ANTIGRAVITY, |b| {
                 b.child(
-                    icon("agent-antigravity-a", AGENT_MARK, rgb(0xffffff))
+                    icon("agent-antigravity-a", size, rgb(0xffffff))
                         .absolute()
                         .top_0()
                         .left_0(),
