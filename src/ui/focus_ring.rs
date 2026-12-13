@@ -215,6 +215,8 @@ pub(super) mod drawn {
         TIMES.get()
     }
 
+    // Read by the home's tests, which run on Linux only.
+    #[cfg(target_os = "linux")]
     pub(in crate::ui) fn last() -> Option<Hsla> {
         LAST.get()
     }

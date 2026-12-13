@@ -708,24 +708,30 @@ pub(super) mod tests {
         pub(in crate::ui) static FRAME: RefCell<HashMap<&'static str, Frame>> = RefCell::default();
     }
 
+    // These are read by the home's tests, which run on Linux only.
+    #[cfg(target_os = "linux")]
     impl Frame {
         pub(in crate::ui) fn point(&self, i: usize) -> (f32, f32) {
             self.points[i]
         }
     }
 
+    #[cfg(target_os = "linux")]
     pub(in crate::ui) fn number(label: &str) -> String {
         NUMBER.with_borrow(|shown| shown[label].clone())
     }
 
+    #[cfg(target_os = "linux")]
     pub(in crate::ui) fn sub(label: &str) -> String {
         SUB.with_borrow(|shown| shown[label].clone())
     }
 
+    #[cfg(target_os = "linux")]
     pub(in crate::ui) fn frame(label: &str) -> Frame {
         FRAME.with_borrow(|frames| frames[label].clone())
     }
 
+    #[cfg(target_os = "linux")]
     /// How much of the line is drawn `since` the card was first drawn, and how opaque its fill is.
     pub(in crate::ui) fn entered(since: Duration) -> (f32, f32) {
         let part = |tween: Tween, delay: Duration| {
@@ -736,6 +742,7 @@ pub(super) mod tests {
         (part(DRAW, DRAW_DELAY), part(AREA, AREA_DELAY))
     }
 
+    #[cfg(target_os = "linux")]
     /// The number counting up to `to`, `since` the card was first drawn.
     pub(in crate::ui) fn counted_up(to: f32, since: Duration) -> f32 {
         to * COUNT_UP

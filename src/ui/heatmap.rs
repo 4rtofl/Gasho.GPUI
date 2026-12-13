@@ -628,27 +628,34 @@ pub(super) mod tests {
         pub(in crate::ui) static TIP_TEXT: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
     }
 
+    // These are read by the home's tests, which run on Linux only.
+    #[cfg(target_os = "linux")]
     pub(in crate::ui) fn texts() -> (String, Option<String>) {
         TEXTS.with_borrow(Clone::clone)
     }
 
+    #[cfg(target_os = "linux")]
     pub(in crate::ui) fn tip() -> Option<(String, String)> {
         TIP_TEXT.with_borrow(Clone::clone)
     }
 
+    #[cfg(target_os = "linux")]
     pub(in crate::ui) fn title(date: &str, weekday: usize) -> String {
         day_title(&cell(date, weekday))
     }
 
+    #[cfg(target_os = "linux")]
     /// What the heatmap drew last.
     pub(in crate::ui) fn frame() -> Frame {
         FRAME.with_borrow(|frame| frame.clone().expect("the heatmap is drawn"))
     }
 
+    #[cfg(target_os = "linux")]
     pub(in crate::ui) fn grown_at(since: Duration, week: usize, day: usize) -> f32 {
         grown(since, week, day)
     }
 
+    #[cfg(target_os = "linux")]
     pub(in crate::ui) fn placed_at(day: (f32, f32), tip: (f32, f32), width: f32) -> (f32, f32) {
         placed(day, tip, width)
     }
