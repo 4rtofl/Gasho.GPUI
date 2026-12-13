@@ -342,37 +342,41 @@ pub(super) fn send_face(look: SendLook) -> Div {
     let arrow_scale = arrow_scale * look.scale;
     let (square_opacity, square_scale) = square_at(look.square);
     let square_scale = square_scale * look.scale;
-    scaled_face(div().bg(bg).overflow_hidden(), look.scale, Origin::Center, look.radius)
-        .child(
-            div()
-                .absolute()
-                .left_0()
-                .top(px(down * look.scale))
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .opacity(arrow_opacity)
-                .child(
-                    icon("arrow-up", 18., ink)
-                        .with_transformation(Transformation::scale(size(arrow_scale, arrow_scale))),
-                ),
-        )
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .opacity(square_opacity)
-                .child(
-                    div()
-                        .size(px(12. * square_scale))
-                        .rounded(px(3. * square_scale))
-                        .bg(ink),
-                ),
-        )
+    scaled_face(
+        div().debug_selector(|| "send-face".into()).bg(bg).overflow_hidden(),
+        look.scale,
+        Origin::Center,
+        look.radius,
+    )
+    .child(
+        div()
+            .absolute()
+            .left_0()
+            .top(px(down * look.scale))
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .opacity(arrow_opacity)
+            .child(
+                icon("arrow-up", 18., ink).with_transformation(Transformation::scale(size(arrow_scale, arrow_scale))),
+            ),
+    )
+    .child(
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .opacity(square_opacity)
+            .child(
+                div()
+                    .size(px(12. * square_scale))
+                    .rounded(px(3. * square_scale))
+                    .bg(ink),
+            ),
+    )
 }
 
 /// How far the ring round the send button stands out from it, each side (`-inset-[3px]`).

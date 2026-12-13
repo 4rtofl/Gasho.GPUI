@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::config::{self, CHAT_TEXT_DEFAULT, CHAT_TEXT_MAX, CHAT_TEXT_MIN};
+use gasho_gpui::motion::Spring;
 use gasho_gpui::notify;
 use gasho_gpui::release_channel::{self, AHEAD_TEXT, BETA, STABLE, STABLE_CONFIRM_LINES};
 use gasho_gpui::state::{
@@ -17,7 +18,7 @@ use gpui::{
 };
 
 use super::accordion::{unfold_body, unfold_title};
-use super::anim::{HoverColorsExt, Hovered};
+use super::anim::{HoverColorsExt, Hovered, PressExt, pressed_icon};
 use super::composer::EFFORTS;
 use super::fonts::mono_text;
 use super::gauge::{GaugeStep, Pick, gauge_radio, semi_gauge};
@@ -1699,8 +1700,14 @@ fn versions(live: &Live, settings: &Settings, flat: bool, cx: &Context<Root>) ->
                 .border_1()
                 .border_color(border())
                 .cursor_pointer()
+                // `MorphingButton`'s `whileTap={{ scale: 0.97 }}`, by `springSnappy`.
+                .press(0.97, Spring::SNAPPY)
                 .hover_now(|b| b.border_color(border_hover()))
-                .child(icon(if copied { "check" } else { "copy" }, 14., rgb(FOREGROUND)))
+                .child(pressed_icon(icon(
+                    if copied { "check" } else { "copy" },
+                    14.,
+                    rgb(FOREGROUND),
+                )))
                 .child(if copied {
                     "コピーしました"
                 } else {
