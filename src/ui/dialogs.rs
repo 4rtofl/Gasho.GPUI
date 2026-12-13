@@ -3862,6 +3862,7 @@ mod root_tests {
                         id: "d1".into(),
                         name: "phone".into(),
                         kind: "browser".into(),
+                        current: false,
                         busy,
                         error: None,
                     })
@@ -4075,6 +4076,7 @@ mod root_tests {
                     id: "d1".into(),
                     name: "phone".into(),
                     kind: "browser".into(),
+                    current: false,
                     busy: false,
                     error: None,
                 }),

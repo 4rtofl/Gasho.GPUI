@@ -130,8 +130,8 @@ use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
-    BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN,
-    MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode, QuestionAnswer, REPLY_VISUALS,
+    ACCOUNT_USAGE, BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient,
+    KEEP_HIDDEN, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode, QuestionAnswer, REPLY_VISUALS,
     SESSION_PAGING, SETTINGS_SIDEBAR, SentFileKind, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript,
     TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeHeading, agent_of, display_name,
 };
@@ -1621,7 +1621,11 @@ impl Live {
         let id = machine.id.clone();
         let usage = machine.connected && machine.can_read_usage && session.agent() == CLAUDE;
         // The usage of the account the session runs with, where it can be read; else the default account's.
-        let account = session.account.clone().filter(|_| machine.can_read_account_usage);
+        // With the Beta feature account-usage only (gasho-web's `readsAccountUsage`).
+        let account = session
+            .account
+            .clone()
+            .filter(|_| machine.can_read_account_usage && self.machines.beta_enabled(ACCOUNT_USAGE));
         if usage {
             self.send(&ClientToHub::UsageGet {
                 machine: id.clone(),
@@ -2146,8 +2150,8 @@ impl Root {
         );
         let inputs = [
             cx.new(|cx| TextInput::new(false, &server, DEFAULT_SERVER, cx)),
-            cx.new(|cx| TextInput::new(false, &default_name(), "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "ABCD-2345", cx).code()),
+            cx.new(|cx| TextInput::new(false, &default_name(), "", cx).max_chars(60)),
+            cx.new(|cx| TextInput::new(false, "", "ABCD-2345", cx).code().upper()),
             cx.new(|cx| TextInput::new(true, "", composer::PROMPT_PLACEHOLDER, cx).prompt()),
             cx.new(|cx| TextInput::new(false, "", "/home/me/project", cx)),
             cx.new(|cx| TextInput::new(false, "", "空なら Claude Code が名付けます", cx)),
@@ -2162,7 +2166,7 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "見出しの名前", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "feat/", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "新しい名前", cx)),
+            cx.new(|cx| TextInput::new(false, "", "新しい名前", cx).max_chars(60)),
             cx.new(|cx| TextInput::new(false, "", "指示と 1 行目から絞り込む", cx)),
             cx.new(|cx| TextInput::new(false, "", "設定を探す", cx).search().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "名前や ID で探す", cx).search().tab_stop()),
@@ -2407,7 +2411,9 @@ impl Root {
         cx.notify();
     }
 
-    fn logout(&mut self, cx: &mut Context<Self>) {
+    /// Signs this device out, revoking its registration. `in_dialog`: from the dialog that revokes it, which keeps why
+    /// it could not.
+    fn logout(&mut self, in_dialog: bool, cx: &mut Context<Self>) {
         if self.task.is_some() {
             return;
         }
@@ -2429,7 +2435,7 @@ impl Root {
         self.settings.connection_lost();
         self.accounts.connection_lost();
         self.sidebar.placing.clear();
-        self.run(cx, logout, |this, result, cx| match result {
+        self.run(cx, logout, move |this, result, cx| match result {
             Ok(()) => {
                 this.palette = None;
                 this.notice = None;
@@ -2449,7 +2455,13 @@ impl Root {
                 this.screen = Screen::Pair;
             }
             Err(e) => {
-                this.notice = Some(format!("ログアウトできませんでした: {e}").into());
+                match this.device_dialog().filter(|_| in_dialog) {
+                    Some(dialog) => {
+                        dialog.busy = false;
+                        dialog.error = Some(e.to_string().into());
+                    }
+                    None => this.notice = Some(format!("ログアウトできませんでした: {e}").into()),
+                }
                 this.open_ws(cx);
             }
         });
@@ -2712,6 +2724,10 @@ impl Root {
                 }
                 if machines_changed {
                     self.accounts.sync(&live.machines.list);
+                }
+                // The accounts open read their usage again as they, or the Beta features, change.
+                if (machines_changed || beta) && self.accounts.usage_to_read(&live.machines) {
+                    live.read_account_usage(None);
                 }
                 if let Some(HubToClient::CommandResult {
                     machine,

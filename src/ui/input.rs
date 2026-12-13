@@ -149,6 +149,8 @@ pub struct TextInput {
     follow_cursor: bool,
     /// A code to type exactly: larger, in monospace.
     code: bool,
+    /// A code in a small field ([`Self::small_code`]).
+    small_code: bool,
     /// Drawn without a box of its own, in a box of the screen's (the palette's search box).
     bare: bool,
     /// The field of gasho-web's search box (`IOSSearchBar`): `text-sm`, with no room above and below it, its
@@ -800,6 +802,7 @@ impl TextInput {
             scroll: ScrollHandle::new(),
             follow_cursor: false,
             code: false,
+            small_code: false,
             bare: false,
             search: false,
             prompt: false,
@@ -916,6 +919,30 @@ impl TextInput {
     pub fn code(mut self) -> Self {
         self.code = true;
         self
+    }
+
+    /// A code typed in capitals, as gasho-web turns it as it is typed.
+    pub fn upper(mut self) -> Self {
+        self.buffer.set_upper(true);
+        self
+    }
+
+    /// At most `max` characters typed or pasted in (HTML's `maxLength`).
+    pub fn max_chars(mut self, max: usize) -> Self {
+        self.buffer.set_max_chars(max);
+        self
+    }
+
+    /// A small field of a code (`h-7 rounded-md px-2 font-mono text-xs`): the one a login asks for.
+    pub fn small_code(mut self) -> Self {
+        self.small_code = true;
+        self
+    }
+
+    /// Selects the whole text, as a field does once its dialog opens with it (`input.select()`).
+    pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.buffer.select_all();
+        self.changed(cx);
     }
 
     pub fn text(&self) -> &str {
@@ -1683,6 +1710,10 @@ impl Render for TextInput {
             .text_color(rgb(FOREGROUND))
             .tw_text_sm()
             .when(self.code, |b| b.tw_text_lg().font_family(MONO))
+            // `h-7 px-2 text-xs`: 28 high, its 16 of a line in the middle of its border.
+            .when(self.small_code, |b| {
+                b.h(px(28.)).px_2().py(px(5.)).font_family(MONO).tw_text_xs()
+            })
             .when(self.bare, |b| {
                 b.px_0().border_0().bg(gpui::transparent_black()).tw_text_base()
             })

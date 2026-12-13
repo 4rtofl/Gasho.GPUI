@@ -22,6 +22,10 @@ pub struct TextBuffer {
     marked_range: Option<Range<usize>>,
     multiline: bool,
     keep_controls: bool,
+    /// How many characters the text may have (HTML's `maxLength`): what is typed or pasted past them is left out.
+    max_chars: Option<usize>,
+    /// What is typed or pasted is put in in capitals, as gasho-web's code fields (`toUpperCase` as it is typed).
+    upper: bool,
     /// What Ctrl+Z takes back and Ctrl+Shift+Z puts again.
     history: History,
     /// The changes of the edit being made, recorded once it is done.
@@ -114,6 +118,16 @@ impl TextBuffer {
             keep_controls: true,
             ..Self::default()
         }
+    }
+
+    /// At most `max` characters are typed or pasted in (HTML's `maxLength`).
+    pub fn set_max_chars(&mut self, max: usize) {
+        self.max_chars = Some(max);
+    }
+
+    /// What is typed or pasted in is put in capitals.
+    pub fn set_upper(&mut self, upper: bool) {
+        self.upper = upper;
     }
 
     pub fn text(&self) -> &str {
@@ -256,6 +270,7 @@ impl TextBuffer {
         self.recorded(Kind::Type, |b| {
             let range = b.target(range_utf16);
             let new_text = b.clean(new_text);
+            let new_text = b.admitted(new_text, &range);
             b.replace(range.clone(), &new_text);
             let cursor = range.start + new_text.len();
             b.collapse(cursor);
@@ -609,8 +624,9 @@ impl TextBuffer {
     }
 
     fn put(&mut self, text: &str) {
-        let text = self.clean(text);
         let range = self.selected_range.clone();
+        let text = self.clean(text);
+        let text = self.admitted(text, &range);
         self.replace(range.clone(), &text);
         self.collapse(range.start + text.len());
         self.marked_range = None;
@@ -635,6 +651,22 @@ impl TextBuffer {
             Some(range) => self.range_from_utf16(&range),
             None => self.marked_range.clone().unwrap_or_else(|| self.selected_range.clone()),
         }
+    }
+
+    /// `text`, to be put in place of `range`, as the field takes it: in capitals, and cut to the characters left.
+    fn admitted<'a>(&self, text: Cow<'a, str>, range: &Range<usize>) -> Cow<'a, str> {
+        let mut text = text;
+        if self.upper && text.chars().any(char::is_lowercase) {
+            text = Cow::Owned(text.to_uppercase());
+        }
+        if let Some(max) = self.max_chars {
+            let kept = self.text.chars().count() - self.text[range.clone()].chars().count();
+            let room = max.saturating_sub(kept);
+            if let Some((cut, _)) = text.char_indices().nth(room) {
+                text.to_mut().truncate(cut);
+            }
+        }
+        text
     }
 
     fn clean<'a>(&self, text: &'a str) -> Cow<'a, str> {
@@ -968,5 +1000,24 @@ mod tests {
         assert_eq!(buffer.line_with_break_at(5), 0..16);
         assert_eq!(buffer.line_with_break_at(17), 16..20);
         assert_eq!(at("a\n\nb", 0).word_at(2), 2..2);
+    }
+
+    #[test]
+    fn a_field_with_a_limit_takes_no_more_and_a_code_field_capitals() {
+        let mut buffer = TextBuffer::new(false);
+        buffer.set_max_chars(5);
+        buffer.paste("あいうえおか");
+        assert_eq!(buffer.text(), "あいうえお");
+        buffer.replace_text_in_range(None, "x");
+        assert_eq!(buffer.text(), "あいうえお", "nothing past the limit is typed");
+        buffer.select_all();
+        buffer.replace_text_in_range(None, "abc");
+        assert_eq!(buffer.text(), "abc", "what is replaced makes room");
+
+        let mut code = TextBuffer::new(false);
+        code.set_upper(true);
+        code.replace_text_in_range(None, "ab");
+        code.paste("cd-2");
+        assert_eq!(code.text(), "ABCD-2");
     }
 }
