@@ -413,8 +413,6 @@ pub struct View<'a> {
     /// The field of the list of the turns: the conversation shows a turn at a time where the Beta feature
     /// session-paging has it (the session screen only).
     pub page_query: Option<Entity<TextInput>>,
-    /// As [`TranscriptView::narrow`].
-    pub narrow: bool,
     /// The layers the parts of the tabs and the header that go on moving are laid out over.
     pub(super) layers: RootLayers<'a>,
     pub(super) tabs: &'a session_tabs::TabSort,

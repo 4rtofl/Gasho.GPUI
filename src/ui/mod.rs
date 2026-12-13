@@ -4229,7 +4229,6 @@ impl Render for Root {
                     sending,
                     outside_banner,
                     page_query: Some(self.inputs[PAGE_QUERY].clone()),
-                    narrow: self.sidebar.narrow,
                     layers: self.parts.layers(),
                     tabs: &self.tab_sort,
                     wide: window.viewport_size().width >= px(reply_card::WIDE),
