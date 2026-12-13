@@ -629,7 +629,7 @@ mod window_tests {
         let effort = cx.debug_bounds("pick-effort").expect("the effort button is drawn");
         assert_eq!((model.size.height, effort.size.height), (px(36.), px(36.)));
         assert_eq!(effort.left(), model.right() + px(2.));
-        assert!(cx.debug_bounds("picks-note").is_none());
+        assert!(cx.debug_bounds("chat-said").is_none());
 
         click(model, cx);
         let list = bounds(&root, "model-picker", cx).expect("the list is open");
@@ -640,7 +640,7 @@ mod window_tests {
         click(sonnet, cx);
         assert_eq!(picks(&root, cx).model.as_deref(), Some("sonnet"));
         assert!(bounds(&root, "model-picker", cx).is_none());
-        let note = cx.debug_bounds("picks-note").expect("the note is drawn");
+        let note = cx.debug_bounds("chat-said").expect("the note is drawn");
         assert_eq!(
             root.read_with(cx, |root, _| {
                 let Screen::Connected(live) = &root.screen else {
@@ -664,7 +664,7 @@ mod window_tests {
         let opus = bounds(&root, "model-row-0", cx).expect("Opus is listed");
         click(opus, cx);
         assert_eq!(picks(&root, cx), Picks::default());
-        assert!(bounds(&root, "picks-note", cx).is_none());
+        assert!(bounds(&root, "chat-said", cx).is_none());
     }
 
     // gasho-web's EffortSlider: 288px wide, 8px over its button; the thumb's middle goes from 8px to 8px short of the
@@ -767,7 +767,7 @@ mod window_tests {
         let row = cx.debug_bounds("model-row-0").expect("a model is listed");
         assert!(row.size.height < px(48.), "{row:?}");
         root.update(cx, |root, cx| root.pick(Pick::Model(Some("sonnet".into())), true, cx));
-        assert!(bounds(&root, "picks-note", cx).is_none());
+        assert!(bounds(&root, "chat-said", cx).is_none());
         root.update(cx, |root, _| root.popover = Some(Popover::Effort));
         assert!(bounds(&root, "effort-picker", cx).is_some());
         assert!(cx.debug_bounds("effort-slider").is_none());
