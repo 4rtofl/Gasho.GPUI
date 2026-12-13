@@ -473,9 +473,9 @@ impl Element for Highlight {
         bounds: Bounds<Pixels>,
         _: &mut (),
         window: &mut Window,
-        _: &mut App,
+        cx: &mut App,
     ) -> Option<Bounds<Pixels>> {
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         let id = id.expect("a highlight has an id");
         let to = self.spot.get().map(|row| window.layout_bounds(row));
         let timing: Timing = if self.reduced {
@@ -524,7 +524,6 @@ impl Element for Highlight {
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
-    use std::thread::sleep;
     use std::time::Duration;
 
     use gpui::{Context, Focusable, Modifiers, Render, TestAppContext, VisualTestContext};
@@ -728,14 +727,15 @@ mod tests {
         cx.simulate_mouse_move(third.center(), None, Modifiers::none());
         redraw(&combo, cx);
         assert_eq!(active(&combo, cx), 2);
-        sleep(MS * 30);
+        cx.executor().advance_clock(MS * 30);
         redraw(&combo, cx);
         let gliding = HIGHLIGHT.get().expect("drawn");
         assert!(
             first.top() < gliding.top() && gliding.top() < third.top(),
             "{gliding:?}"
         );
-        sleep(Spring::GLIDE.set_off(0., 1., 0.).duration());
+        cx.executor()
+            .advance_clock(Spring::GLIDE.set_off(0., 1., 0.).duration());
         redraw(&combo, cx);
         assert_eq!(HIGHLIGHT.get(), Some(third));
         cx.simulate_click(third.center(), Modifiers::none());
@@ -802,7 +802,8 @@ mod tests {
         let rows = || OPACITY.with_borrow(Vec::len);
         assert_eq!(rows(), 2);
         // The highlight goes to the last one, as the one it was on is not found.
-        sleep(Spring::GLIDE.set_off(0., 1., 0.).duration());
+        cx.executor()
+            .advance_clock(Spring::GLIDE.set_off(0., 1., 0.).duration());
         redraw(&combo, cx);
         assert_eq!(HIGHLIGHT.get(), Some(row(cx, 1)));
         typed(&combo, "/X/", cx);

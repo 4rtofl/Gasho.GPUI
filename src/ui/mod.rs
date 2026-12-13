@@ -4053,7 +4053,7 @@ impl Render for Root {
         let window_width = f32::from(window.viewport_size().width);
         self.sidebar.window_height = f32::from(window.viewport_size().height);
         self.sidebar.fit(window_width);
-        self.sidebar.follow(window_width, Instant::now());
+        self.sidebar.follow(window_width, cx.background_executor().now());
         if let Screen::Connected(live) = &self.screen
             && let Some(detail) = &live.detail
         {
@@ -4120,12 +4120,12 @@ impl Render for Root {
             let list =
                 matches!(&self.screen, Screen::Connected(live) if !settings::replaces_list(&self.settings_page(live)));
             if list {
-                self.sorting_frame(window);
+                self.sorting_frame(window, cx);
             } else {
                 self.list_gone();
             }
         }
-        self.tab_sorting_frame(window);
+        self.tab_sorting_frame(window, cx);
         let page = div().id("root").relative().size_full().flex();
         let follow = std::mem::take(&mut self.palette_follow);
         let Screen::Connected(live) = &self.screen else {
@@ -6631,7 +6631,7 @@ impl Root {
     fn scroll_to_latest(&mut self, cx: &mut Context<Self>) {
         let reduced = anim::motion_reduced(cx);
         if let Some(detail) = self.detail_mut() {
-            detail.glide_to_end(Instant::now(), reduced);
+            detail.glide_to_end(cx.background_executor().now(), reduced);
         }
         cx.notify();
     }
@@ -6687,7 +6687,7 @@ impl Root {
     fn pick_sent_prompt(&mut self, row: usize, cx: &mut Context<Self>) {
         let reduced = anim::motion_reduced(cx);
         if let Some(detail) = self.detail_mut() {
-            detail.scroll_to_sent(row, Instant::now(), reduced);
+            detail.scroll_to_sent(row, cx.background_executor().now(), reduced);
         }
         self.close_popover(cx);
     }

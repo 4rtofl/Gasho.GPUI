@@ -45,7 +45,6 @@ pub(super) fn search_bar(
                 );
                 #[cfg(test)]
                 tests::BAR.set(Some(tests::Bar {
-                    when: std::time::Instant::now(),
                     lit,
                     hovered,
                     border,
@@ -65,7 +64,7 @@ pub(super) fn search_bar(
                                 |magnifier, lit| {
                                     let color = mix_oklab(rgb(MUTED_FG).into(), rgb(FOREGROUND).into(), lit);
                                     #[cfg(test)]
-                                    tests::MAGNIFIER.set(Some((std::time::Instant::now(), lit, color)));
+                                    tests::MAGNIFIER.set(Some((lit, color)));
                                     magnifier.child(icon("search", 16., color))
                                 },
                             ),
@@ -103,7 +102,7 @@ fn clear(typed: bool, on_clear: OnClear) -> impl IntoElement + use<> {
     let ways = [way(0., ease::FRAMER_EASE_OUT), way(0.8, ease::FRAMER_EASE_IN_OUT)];
     presence("clear", typed.then_some(()), ways, move |_, [opacity, scale]| {
         #[cfg(test)]
-        tests::CLEAR.set(Some((std::time::Instant::now(), opacity, scale)));
+        tests::CLEAR.set(Some((opacity, scale)));
         let on_clear = on_clear.clone();
         div()
             .id("clear")
@@ -148,19 +147,17 @@ fn clear(typed: bool, on_clear: OnClear) -> impl IntoElement + use<> {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
-    use std::thread::sleep;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use gasho_gpui::motion::CubicBezier;
     use gpui::{Bounds, Context, Hsla, Modifiers, Pixels, Render, TestAppContext, VisualTestContext};
 
     use super::*;
 
-    /// The box as drawn last: when, how far its colors are along to those with the focus and to those under the
-    /// pointer, and its border and background.
+    /// The box as drawn last: how far its colors are along to those with the focus and to those under the pointer,
+    /// and its border and background.
     #[derive(Clone, Copy, Debug)]
     pub(super) struct Bar {
-        pub(super) when: Instant,
         pub(super) lit: f32,
         pub(super) hovered: f32,
         pub(super) border: Hsla,
@@ -169,10 +166,10 @@ mod tests {
 
     thread_local! {
         pub(super) static BAR: Cell<Option<Bar>> = const { Cell::new(None) };
-        /// The magnifier drawn last: when, how far it is along to its color with the focus, and its color.
-        pub(super) static MAGNIFIER: Cell<Option<(Instant, f32, Hsla)>> = const { Cell::new(None) };
-        /// The clear button drawn last: when, and its opacity and scale.
-        pub(super) static CLEAR: Cell<Option<(Instant, f32, f32)>> = const { Cell::new(None) };
+        /// The magnifier drawn last: how far it is along to its color with the focus, and its color.
+        pub(super) static MAGNIFIER: Cell<Option<(f32, Hsla)>> = const { Cell::new(None) };
+        /// The clear button drawn last: its opacity and scale.
+        pub(super) static CLEAR: Cell<Option<(f32, f32)>> = const { Cell::new(None) };
     }
 
     const MS: Duration = Duration::from_millis(1);
@@ -225,12 +222,16 @@ mod tests {
         rgb(hex).into()
     }
 
-    /// Whether `along`, drawn `at`, is where a move by `ease` over `millis` set off between `earliest` and `latest`
-    /// is.
-    fn on_its_way(along: f32, at: Instant, (earliest, latest): (Instant, Instant), ease: CubicBezier, millis: u64) {
-        let way = |from: Instant| ease.at((at - from).as_secs_f32() * 1000. / millis as f32);
-        let (least, most) = (way(latest) - 1e-3, way(earliest) + 1e-3);
-        assert!(least <= along && along <= most, "{along} not in {least}..={most}");
+    /// Moves the window's clock on by `millis`, and draws the field again.
+    fn after(millis: u64, field: &Entity<Field>, cx: &mut VisualTestContext) {
+        cx.executor().advance_clock(MS * millis as u32);
+        redraw(field, cx);
+    }
+
+    /// Asserts that `along` is where a move by `ease` over `millis` is `elapsed` ms after it set off.
+    fn on_its_way(along: f32, elapsed: u64, ease: CubicBezier, millis: u64) {
+        let want = ease.at(elapsed as f32 / millis as f32);
+        assert!((along - want).abs() < 1e-4, "{along}, not {want}, {elapsed}ms in");
         assert!(0. < along && along < 1., "{along}: not partway");
     }
 
@@ -249,8 +250,7 @@ mod tests {
         assert_eq!(text.right(), bar.right() - px(13.));
         assert_eq!(CLEAR.get(), None, "no clear button with nothing typed");
         typed(&field, "通知", cx);
-        sleep(MS * 180);
-        redraw(&field, cx);
+        after(150, &field, cx);
         let (text, clear) = (bounds(cx, "search-field"), bounds(cx, "search-clear"));
         assert_eq!(clear.size, gpui::size(px(20.), px(20.)));
         assert_eq!(
@@ -267,13 +267,12 @@ mod tests {
         let (field, cx) = field(app);
         let bar = BAR.get().expect("drawn");
         assert_eq!((bar.border, bar.bg), (border().into(), color(SURFACE)));
-        assert_eq!(MAGNIFIER.get().expect("drawn").2, color(MUTED_FG));
+        assert_eq!(MAGNIFIER.get().expect("drawn").1, color(MUTED_FG));
         let handle = field.read_with(cx, |field, cx| field.input.read(cx).focus_handle(cx));
         for (focused, ends) in [
             (true, (border_hover().into(), color(SURFACE_RAISED), color(FOREGROUND))),
             (false, (border().into(), color(SURFACE), color(MUTED_FG))),
         ] {
-            let earliest = Instant::now();
             cx.update(|window, cx| {
                 if focused {
                     window.focus(&handle, cx)
@@ -282,23 +281,14 @@ mod tests {
                 }
             });
             redraw(&field, cx);
-            let latest = BAR.get().expect("drawn").when;
-            sleep(MS * 70);
-            redraw(&field, cx);
+            after(70, &field, cx);
             let (bar, magnifier) = (BAR.get().expect("drawn"), MAGNIFIER.get().expect("drawn"));
             let toward = |along: f32| if focused { along } else { 1. - along };
-            on_its_way(toward(bar.lit), bar.when, (earliest, latest), ease::TAILWIND, 200);
-            on_its_way(
-                toward(magnifier.1),
-                magnifier.0,
-                (earliest, latest),
-                ease::TAILWIND,
-                150,
-            );
-            sleep(MS * 200);
-            redraw(&field, cx);
+            on_its_way(toward(bar.lit), 70, ease::TAILWIND, 200);
+            on_its_way(toward(magnifier.0), 70, ease::TAILWIND, 150);
+            after(130, &field, cx);
             let (bar, magnifier) = (BAR.get().expect("drawn"), MAGNIFIER.get().expect("drawn"));
-            assert_eq!((bar.border, bar.bg, magnifier.2), ends, "focused: {focused}");
+            assert_eq!((bar.border, bar.bg, magnifier.1), ends, "focused: {focused}");
         }
     }
 
@@ -306,17 +296,13 @@ mod tests {
     #[gpui::test]
     fn under_the_pointer_its_border_lights_over_200ms(app: &mut TestAppContext) {
         let (field, cx) = field(app);
-        let earliest = Instant::now();
         let over = bounds(cx, "search-bar").center();
         cx.simulate_mouse_move(over, None, Modifiers::none());
         redraw(&field, cx);
-        let latest = BAR.get().expect("drawn").when;
-        sleep(MS * 70);
-        redraw(&field, cx);
+        after(70, &field, cx);
         let bar = BAR.get().expect("drawn");
-        on_its_way(bar.hovered, bar.when, (earliest, latest), ease::TAILWIND, 200);
-        sleep(MS * 200);
-        redraw(&field, cx);
+        on_its_way(bar.hovered, 70, ease::TAILWIND, 200);
+        after(130, &field, cx);
         let bar = BAR.get().expect("drawn");
         assert_eq!((bar.border, bar.bg), (border_hover().into(), color(SURFACE)));
     }
@@ -325,31 +311,20 @@ mod tests {
     #[gpui::test]
     fn the_clear_button_comes_in_as_something_is_typed_and_clears_it_and_goes(app: &mut TestAppContext) {
         let (field, cx) = field(app);
-        let earliest = Instant::now();
         typed(&field, "通知", cx);
-        // Drawn as the field changed and again: it set off no later than this.
-        let (latest, opacity, scale) = CLEAR.get().expect("drawn");
-        assert!(opacity < 0.1 && scale < 0.82, "{opacity}, {scale}");
-        sleep(MS * 60);
-        redraw(&field, cx);
-        let (at, opacity, scale) = CLEAR.get().expect("drawn");
-        on_its_way(opacity, at, (earliest, latest), ease::FRAMER_EASE_OUT, 150);
-        on_its_way(
-            (scale - 0.8) / 0.2,
-            at,
-            (earliest, latest),
-            ease::FRAMER_EASE_IN_OUT,
-            150,
-        );
+        assert_eq!(CLEAR.get(), Some((0., 0.8)), "as it sets off");
+        after(60, &field, cx);
+        let (opacity, scale) = CLEAR.get().expect("drawn");
+        on_its_way(opacity, 60, ease::FRAMER_EASE_OUT, 150);
+        on_its_way((scale - 0.8) / 0.2, 60, ease::FRAMER_EASE_IN_OUT, 150);
         let face = bounds(cx, "search-clear-face");
         // Laid out to the whole pixel.
         assert!(
             (f32::from(face.size.width) - 20. * scale).abs() <= 1.,
             "{face:?} at {scale}"
         );
-        sleep(MS * 120);
-        redraw(&field, cx);
-        assert_eq!(CLEAR.get().map(|(_, opacity, scale)| (opacity, scale)), Some((1., 1.)));
+        after(90, &field, cx);
+        assert_eq!(CLEAR.get(), Some((1., 1.)));
 
         let clear = bounds(cx, "search-clear").center();
         cx.simulate_click(clear, Modifiers::none());
@@ -363,9 +338,11 @@ mod tests {
             cx.update(|window, _| handle.is_focused(window)),
             "the focus is back in the field"
         );
-        assert!(CLEAR.get().is_some(), "it goes as it came");
-        sleep(MS * 180);
-        redraw(&field, cx);
+        after(60, &field, cx);
+        let (opacity, scale) = CLEAR.get().expect("it goes as it came");
+        on_its_way(1. - opacity, 60, ease::FRAMER_EASE_OUT, 150);
+        on_its_way((1. - scale) / 0.2, 60, ease::FRAMER_EASE_IN_OUT, 150);
+        after(90, &field, cx);
         redraw(&field, cx);
         assert_eq!(CLEAR.get(), None);
     }
