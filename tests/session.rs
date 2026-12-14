@@ -84,6 +84,7 @@ fn pairs_connects_and_logs_out() {
             background_hidden: true,
             outside_dismissed: outside_dismissed(),
             notify: None,
+            panel_flags: Default::default(),
         },
     )
     .unwrap();
@@ -102,6 +103,7 @@ fn pairs_connects_and_logs_out() {
             background_hidden: true,
             outside_dismissed: outside_dismissed(),
             notify: None,
+            panel_flags: Default::default(),
             server: hub.url.clone(),
             device: Some(device())
         })
@@ -124,6 +126,7 @@ fn pairs_connects_and_logs_out() {
             background_hidden: true,
             outside_dismissed: outside_dismissed(),
             notify: None,
+            panel_flags: Default::default(),
             server: hub.url.clone(),
             device: None
         })
@@ -174,6 +177,7 @@ fn saves_the_hub_gasho_web_names_and_keeps_the_token() {
             background_hidden: false,
             outside_dismissed: Default::default(),
             notify: None,
+            panel_flags: Default::default(),
             server: web.url.clone(),
             device: Some(device()),
         },
@@ -194,6 +198,7 @@ fn saves_the_hub_gasho_web_names_and_keeps_the_token() {
             background_hidden: false,
             outside_dismissed: Default::default(),
             notify: None,
+            panel_flags: Default::default(),
             server: hub.url.clone(),
             device: Some(device())
         })
@@ -214,6 +219,7 @@ fn a_revoked_token_is_unauthorized() {
         background_hidden: false,
         outside_dismissed: Default::default(),
         notify: None,
+        panel_flags: Default::default(),
         server: hub.url.clone(),
         device: Some(device()),
     };
@@ -238,6 +244,7 @@ fn reconnects_at_another_url_and_saves_it_once_it_answers() {
         background_hidden: false,
         outside_dismissed: Default::default(),
         notify: None,
+        panel_flags: Default::default(),
         server: closed_url(),
         device: Some(device()),
     };
@@ -267,6 +274,7 @@ fn logging_out_a_token_the_hub_forgot_forgets_it_too() {
             background_hidden: false,
             outside_dismissed: Default::default(),
             notify: None,
+            panel_flags: Default::default(),
             server: hub.url.clone(),
             device: Some(device()),
         },
@@ -289,6 +297,7 @@ fn logging_out_where_nothing_answers_keeps_the_token() {
         background_hidden: false,
         outside_dismissed: Default::default(),
         notify: None,
+        panel_flags: Default::default(),
         server: closed_url(),
         device: Some(device()),
     };
@@ -321,6 +330,7 @@ fn logs_out_with_json_and_the_cookie() {
             background_hidden: false,
             outside_dismissed: Default::default(),
             notify: None,
+            panel_flags: Default::default(),
             server: server.url.clone(),
             device: Some(device()),
         },

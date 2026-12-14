@@ -46,6 +46,7 @@ mod parts;
     expect(dead_code, reason = "4rtofl/Gasho.GPUI#394 のプラグインのカードの一覧が使う")
 )]
 mod peek_card;
+mod pick_text;
 mod pickers;
 mod plugins;
 mod range;
@@ -2165,6 +2166,7 @@ impl Root {
         home_tiles.let_go_on_blur(window, cx);
         let tab_sort = session_tabs::TabSort::new(saved.as_ref().map(|c| c.tab_order.clone()).unwrap_or_default());
         let background_open = !saved.as_ref().is_some_and(|c| c.background_hidden);
+        let panel_flags = saved.as_ref().map(|c| c.panel_flags.clone()).unwrap_or_default();
         let outside_dismissed = saved.as_ref().map(|c| c.outside_dismissed.clone()).unwrap_or_default();
         let panel_width = saved
             .as_ref()
@@ -2303,8 +2305,8 @@ impl Root {
             home_scroll: ScrollHandle::new(),
             home_tiles,
             tab_sort,
-            graph: graph_panel::GraphPanel::default(),
-            files: files_panel::Files::default(),
+            graph: graph_panel::GraphPanel::new(!panel_flags.branches_folded),
+            files: files_panel::Files::new(&panel_flags),
             devices: devices::Devices::new(cx),
             plugins: plugins::Plugins::new(cx),
             beta_page: beta::Page::new(),
@@ -2904,7 +2906,8 @@ impl Root {
                     self.schedule_pending_cleanup(cx);
                 }
                 if panel_was_connected && !panel_connected {
-                    self.cancel_panel_loads("対象マシンとの接続が切れました");
+                    // The panel says the working server is offline, as gasho-web's, without an error of its own.
+                    self.stop_panel_loads();
                 }
                 if let Some(error) = remove_failed {
                     self.notice = Some(error);
@@ -8306,6 +8309,7 @@ mod tests {
                             panel_width: None,
                             settings_open: Vec::new(),
                             background_hidden: false,
+                            panel_flags: Default::default(),
                             outside_dismissed: Default::default(),
                         },
                     )

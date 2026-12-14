@@ -57,6 +57,31 @@ pub struct Config {
     /// gasho-web's localStorage is.
     #[serde(default, skip_serializing_if = "crate::outside::OutsideDismissed::is_empty")]
     pub outside_dismissed: crate::outside::OutsideDismissed,
+    /// How the panels beside a session show what they show (gasho-web's `gasho.files.wrap`, `gasho.files.source` and
+    /// `gasho.branchList`). Kept through a logout, as gasho-web's localStorage is.
+    #[serde(default, skip_serializing_if = "PanelFlags::is_default")]
+    pub panel_flags: PanelFlags,
+}
+
+/// How the panels beside a session were left showing what they show; absent, as a computer's gasho-web shows it first.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PanelFlags {
+    /// The file panel wraps long lines (`gasho.files.wrap`, off on a computer).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub files_wrap: bool,
+    /// The file panel shows Markdown and SVG as their text (`gasho.files.source`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub files_source: bool,
+    /// The branch graph's list of branches is folded (`gasho.branchList` off).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub branches_folded: bool,
+}
+
+impl PanelFlags {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// Which notifications of gasho-hub this device shows as the OS's desktop notifications.

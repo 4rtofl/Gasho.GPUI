@@ -16,6 +16,20 @@ pub fn clock_time(at: f64, offset: i64) -> String {
     format!("{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
+/// `at` (milliseconds since the epoch) as the date and time `offset` seconds east of UTC: "2026/12/14 9:07:05"
+/// (`new Date(at).toLocaleString("ja-JP")`).
+pub fn date_time(at: f64, offset: i64) -> String {
+    let seconds = (at / 1000.).floor() as i64 + offset;
+    let (year, month, day) = crate::dashboard::civil_from_days(seconds.div_euclid(86_400));
+    let of_day = seconds.rem_euclid(86_400);
+    format!(
+        "{year}/{month}/{day} {}:{:02}:{:02}",
+        of_day / 3600,
+        of_day / 60 % 60,
+        of_day % 60
+    )
+}
+
 #[cfg(unix)]
 #[allow(
     clippy::useless_conversion,
@@ -66,6 +80,15 @@ fn system_offset(_at: i64) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_date_and_time_is_written_as_ja_jp_s_to_locale_string() {
+        // 2026-12-14 00:07:05 UTC.
+        let at = 1_797_206_825_000.;
+        assert_eq!(date_time(at, 9 * 3600), "2026/12/14 9:07:05");
+        assert_eq!(date_time(at, 0), "2026/12/14 0:07:05");
+        assert_eq!(date_time(at, -3600), "2026/12/13 23:07:05");
+    }
 
     #[test]
     fn a_time_of_day_is_two_digits_each_where_the_offset_puts_it() {
