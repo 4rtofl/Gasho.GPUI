@@ -7,6 +7,7 @@ use std::{
 };
 
 use gasho_gpui::{
+    config::PanelFlags,
     file_text::{
         EditableText, base_name, decode_base64, format_bytes, is_markdown, is_svg, join_path, line_count,
         new_file_name_problem, parent_path, path_steps,
@@ -15,34 +16,41 @@ use gasho_gpui::{
         Point, Size, View, WHEEL_LINE, changed, fit_view, folder_images, is_previewed_image, movable, move_view,
         step_image, wheel_factor,
     },
+    local_time,
     markdown::{Block, Html, parse},
     state::{ClientToHub, CommandResult, DirEntry, DirListing, FileContent, FileImage},
     usage::{now_ms, relative_time},
     worktree::basename,
 };
 use gpui::{
-    AnyElement, App, Bounds, Context, CursorStyle, Entity, FocusHandle, Focusable, Font, Image, ImageFormat,
-    MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, PromptButton, PromptLevel, RenderImage,
-    ScrollEvent, ScrollHandle, SharedString, Subscription, Task, TextRun, Window, canvas, div, img, prelude::*, px,
-    relative, rgb, rgba,
+    AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, Entity, FocusHandle, Focusable, Font, FontWeight,
+    Image, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, PinchEvent, Pixels,
+    PromptButton, PromptLevel, RenderImage, ScrollEvent, ScrollHandle, SharedString, Subscription, Task, TextRun,
+    Window, canvas, div, img, prelude::*, px, relative, rgb, rgba,
 };
 
-use super::anim::{HoverColorsExt, Hovered};
+use super::anim::{GroupHoverExt, HoverColorsExt, Hovered};
 use super::theme::TwText;
 use super::{
     Detail, Link, Root, Screen, SidePanel,
     anim::{self, Slots},
     detail::markdown_body,
     dock_panel::Heading,
-    fonts::{cjk_in_sans, mono_text},
+    fonts::cjk_in_sans,
     icons::icon,
     input::{InputEvent, TextInput},
     lazy_rows::lazy_rows,
+    pick_text::Pick,
     theme::{
-        AMBER, BACKGROUND, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, MONO, MUTED_FG, RADIUS_MD, SKY, SURFACE_HOVER,
-        SURFACE_RAISED, border, border_hover, button, edge, quiet_button, soft,
+        AMBER, AMBER_200, AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, RADIUS_LG, RADIUS_SM,
+        RADIUS_XL, RED_400, SKY_400, SURFACE, SURFACE_RAISED, alpha, border, border_hover, button, edge, quiet_button,
+        soft,
     },
+    tooltip,
 };
+
+/// Beyond this many lines, a text is shown without line numbers (gasho-web's `MAX_NUMBERED_LINES`).
+const MAX_NUMBERED_LINES: usize = 5000;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct FileKey {
@@ -58,7 +66,8 @@ struct Draft {
     base_hash: Option<String>,
     conflict: bool,
     error: Option<String>,
-    saved: bool,
+    /// When it was last saved, while nothing is typed since.
+    saved_at: Option<f64>,
     /// The lines of the text being edited, by its version.
     lines: Cell<Option<(u64, usize)>>,
 }
@@ -196,6 +205,12 @@ pub(super) struct Files {
     active: Option<(FileKey, bool)>,
     pub(super) dir: Option<DirListing>,
     pub(super) file: Option<FileContent>,
+    /// When `dir` or `file` was read.
+    pub(super) at: Option<f64>,
+    /// The folders and files read, by where they are, shown at once when opened again while they are read afresh
+    /// (gasho-web's `dirs` and `files` in its store).
+    dirs: HashMap<FileKey, (DirListing, f64)>,
+    reads: HashMap<FileKey, (FileContent, f64)>,
     /// The text of `file`.
     shown: Option<Shown>,
     pub(super) error: Option<String>,
@@ -204,7 +219,6 @@ pub(super) struct Files {
     writes: HashMap<String, Write>,
     create: Option<CreateForm>,
     pub(super) edit_on_load: bool,
-    focus_editor: bool,
     wrap: bool,
     source: bool,
     image: Option<PreviewImage>,
@@ -221,9 +235,22 @@ pub(super) struct Files {
     image_focus: Option<FocusHandle>,
     focus_image: bool,
     scroll: ScrollHandle,
+    /// What is picked of the text shown, to be copied.
+    pick: Pick,
+    /// The text shown, which takes Ctrl+C once it is clicked.
+    text_focus: Option<FocusHandle>,
 }
 
 impl Files {
+    /// The files as the panel was left showing them (`gasho.files.wrap`, `gasho.files.source`).
+    pub(super) fn new(flags: &PanelFlags) -> Self {
+        Self {
+            wrap: flags.files_wrap,
+            source: flags.files_source,
+            ..Self::default()
+        }
+    }
+
     fn key(&self, folder: bool) -> Option<&FileKey> {
         self.active
             .as_ref()
@@ -355,25 +382,54 @@ impl Root {
         }
         self.files.image_view = None;
         self.files.image_drag = None;
+        // What was read there before is shown at once, while it is read again (gasho-web's store keeps it by its key).
+        let (dir, file, at) = match &active {
+            Some((key, true)) => match self.files.dirs.get(key) {
+                Some((dir, at)) => (Some(dir.clone()), None, Some(*at)),
+                None => (None, None, None),
+            },
+            Some((key, false)) => match self.files.reads.get(key) {
+                Some((file, at)) => (None, Some(file.clone()), Some(*at)),
+                None => (None, None, None),
+            },
+            None => (None, None, None),
+        };
         self.files.active = active;
-        self.files.file = None;
-        self.files.shown = None;
+        self.files.dir = dir;
+        self.files.at = at;
+        self.files.shown = file.as_ref().and_then(|file| file.text.as_deref()).map(Shown::new);
+        let image = file.as_ref().and_then(|file| file.image.clone());
+        self.files.file = file;
+        if self.files.file.is_some() {
+            self.files.text_focus.get_or_insert_with(|| cx.focus_handle());
+            self.draw_panel_picture(image, cx);
+        }
         self.files.error = None;
         self.files.loading = false;
         self.files.create = None;
         self.files.edit_on_load = false;
-        self.files.focus_editor = false;
+        self.files.pick = Pick::default();
         self.files.scroll = ScrollHandle::new();
         if let Some(draft) = self.files.draft() {
             let wrap = self.files.wrap;
-            draft.input.update(cx, |input, cx| input.set_editor_wrap(wrap, cx));
+            let scroll = self.files.scroll.clone();
+            draft.input.update(cx, |input, cx| {
+                input.set_outer_scroll(scroll);
+                input.set_editor_wrap(wrap, cx);
+            });
         }
     }
 
-    pub(super) fn panel_file_received(&mut self, mut file: FileContent, cx: &mut Context<Self>) {
-        let image = file.image.take();
+    pub(super) fn panel_file_received(&mut self, file: FileContent, cx: &mut Context<Self>) {
+        let image = file.image.clone();
+        let at = now_ms();
+        if let Some((key, false)) = &self.files.active {
+            self.files.reads.insert(key.clone(), (file.clone(), at));
+        }
+        self.files.at = Some(at);
         self.files.shown = file.text.as_deref().map(Shown::new);
         self.files.file = Some(file);
+        self.files.text_focus.get_or_insert_with(|| cx.focus_handle());
         self.draw_panel_picture(image, cx);
         if std::mem::take(&mut self.files.edit_on_load) {
             self.edit_panel_file(cx);
@@ -444,6 +500,16 @@ impl Root {
     }
 
     /// The listing of the folder `path`, read for the image open in the panel.
+    /// The listing of the folder open in the panel, read just now.
+    pub(super) fn panel_folder_received(&mut self, dir: DirListing) {
+        let at = now_ms();
+        if let Some((key, true)) = &self.files.active {
+            self.files.dirs.insert(key.clone(), (dir.clone(), at));
+        }
+        self.files.at = Some(at);
+        self.files.dir = Some(dir);
+    }
+
     pub(super) fn panel_images_received(&mut self, path: String, entries: Vec<DirEntry>) {
         if let Some((file, false)) = &self.files.active {
             let folder = FileKey { path, ..file.clone() };
@@ -581,7 +647,25 @@ impl Root {
 
     pub(super) fn panel_file_logout(&mut self, cx: &mut Context<Self>) {
         self.files.release_image(cx);
-        self.files = Files::default();
+        // The graphs read are the account's; how its branches are shown is this machine's.
+        self.graph = super::graph_panel::GraphPanel::new(self.graph.branches_open());
+        // How the text is shown is this machine's, kept as gasho-web's localStorage keeps it.
+        self.files = Files {
+            wrap: self.files.wrap,
+            source: self.files.source,
+            ..Files::default()
+        };
+    }
+
+    /// Writes how the file panel shows its text into `gpui.json`.
+    fn keep_file_flags(&mut self) {
+        let (wrap, source) = (self.files.wrap, self.files.source);
+        if let Err(e) = self.save_config(|saved| {
+            saved.panel_flags.files_wrap = wrap;
+            saved.panel_flags.files_source = source;
+        }) {
+            self.notice = Some(format!("ファイルの表示のしかたを保存できませんでした。{e}").into());
+        }
     }
 
     pub(super) fn panel_file_connection_lost(&mut self, cx: &mut Context<Self>) {
@@ -619,11 +703,6 @@ impl Root {
         {
             window.focus(focus, cx);
         }
-        if std::mem::take(&mut self.files.focus_editor)
-            && let Some(input) = self.panel_file_input()
-        {
-            window.focus(&input.read(cx).focus_handle(cx), cx);
-        }
     }
 
     pub(super) fn cancel_panel_creation(&mut self, cx: &mut Context<Self>) -> bool {
@@ -648,10 +727,16 @@ impl Root {
 
     fn start_panel_creation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let input = cx.new(|cx| TextInput::new(false, "", "memo.md", cx));
-        let submitted = cx.subscribe(&input, |this, _, event, cx| {
-            if matches!(event, InputEvent::Submit) {
-                this.create_panel_file(cx);
+        let submitted = cx.subscribe(&input, |this, _, event, cx| match event {
+            InputEvent::Submit => this.create_panel_file(cx),
+            // As gasho-web's, typing again takes the error away, and 作る waits for a name.
+            InputEvent::Edited => {
+                if let Some(form) = &mut this.files.create {
+                    form.error = None;
+                }
+                cx.notify();
             }
+            _ => {}
         });
         window.focus(&input.read(cx).focus_handle(cx), cx);
         self.files.create = Some(CreateForm {
@@ -673,7 +758,8 @@ impl Root {
             return;
         };
         let input = form.input.read(cx);
-        if input.is_composing() {
+        // As gasho-web's form, whose 作る waits for a name.
+        if input.is_composing() || input.text().trim().is_empty() {
             return;
         }
         if let Some(problem) = new_file_name_problem(input.text()) {
@@ -716,8 +802,6 @@ impl Root {
             return;
         };
         if self.files.drafts.contains_key(&key) {
-            self.files.focus_editor = true;
-            cx.notify();
             return;
         }
         let Some(file) = self.files.file.as_ref().filter(|file| file.writable) else {
@@ -729,7 +813,12 @@ impl Root {
         let original = EditableText::new(text);
         let base_hash = file.hash.clone();
         let wrap = self.files.wrap;
-        let input = cx.new(|cx| TextInput::editor(&original.value, wrap, cx));
+        let scroll = self.files.scroll.clone();
+        let input = cx.new(|cx| {
+            let mut input = TextInput::editor(&original.value, wrap, cx);
+            input.set_outer_scroll(scroll);
+            input
+        });
         let changes = cx.observe(&input, |_, _, cx| cx.notify());
         self.files.drafts.insert(
             key,
@@ -740,11 +829,11 @@ impl Root {
                 base_hash,
                 conflict: false,
                 error: None,
-                saved: false,
+                saved_at: None,
                 lines: Cell::new(None),
             },
         );
-        self.files.focus_editor = true;
+        // As gasho-web's, the editor opens without taking the focus.
         cx.notify();
     }
 
@@ -811,16 +900,33 @@ impl Root {
                     draft.conflict = result.conflict;
                     draft.error = (!result.ok && !result.conflict)
                         .then(|| result.error.clone().unwrap_or_else(|| "保存できませんでした。".into()));
-                    draft.saved = result.ok;
+                    draft.saved_at = result.ok.then(now_ms);
                     if result.ok {
-                        if active && let Some(file) = &mut self.files.file {
-                            let text = draft.original.encode(&value);
-                            self.files.shown = Some(Shown::new(&text));
-                            file.text = Some(text);
+                        let text = draft.original.encode(&value);
+                        // Written just now, it is known as it was written (gasho-web's `saveFile`).
+                        let written = |file: &mut FileContent| {
+                            file.text = Some(text.clone());
+                            file.image = None;
+                            file.binary = false;
+                            file.too_large = false;
+                            file.writable = true;
                             if let Some(stamp) = &result.written {
                                 file.hash = Some(stamp.hash.clone());
                                 file.size = stamp.size;
                                 file.mtime = stamp.mtime;
+                            }
+                        };
+                        if result.written.is_some()
+                            && let Some((file, at)) = self.files.reads.get_mut(&key)
+                        {
+                            written(file);
+                            *at = now_ms();
+                        }
+                        if active && let Some(file) = &mut self.files.file {
+                            self.files.shown = Some(Shown::new(&text));
+                            written(file);
+                            if result.written.is_some() {
+                                self.files.at = Some(now_ms());
                             }
                         }
                         draft.original.value = value;
@@ -850,14 +956,17 @@ impl Root {
             return;
         }
         if self.files.draft().is_some_and(|draft| draft.dirty(cx)) {
+            // gasho-web's `window.confirm`, which asks one thing for leaving the editor and another for reading again.
+            let question = if reload {
+                "編集した内容を捨てて、いまのファイルを読み込み直しますか？"
+            } else {
+                "保存していない変更を捨てて、編集をやめますか？"
+            };
             let answer = window.prompt(
                 PromptLevel::Warning,
-                "保存していない変更を破棄しますか？",
+                question,
                 None,
-                &[
-                    PromptButton::Ok("変更を破棄".into()),
-                    PromptButton::Cancel("キャンセル".into()),
-                ],
+                &[PromptButton::Ok("OK".into()), PromptButton::Cancel("キャンセル".into())],
                 cx,
             );
             cx.spawn(async move |this, cx| {
@@ -884,11 +993,57 @@ impl Root {
 
     fn toggle_file_wrap(&mut self, cx: &mut Context<Self>) {
         self.files.wrap = !self.files.wrap;
+        // The lines are pieces of other sizes now: what was picked of them is let go.
+        self.files.pick.ends = None;
         if let Some(draft) = self.files.draft() {
             let wrap = self.files.wrap;
             draft.input.update(cx, |input, cx| input.set_editor_wrap(wrap, cx));
         }
+        self.keep_file_flags();
         cx.notify();
+    }
+
+    fn set_file_source(&mut self, source: bool, cx: &mut Context<Self>) {
+        if self.files.source != source {
+            self.files.source = source;
+            self.files.pick.ends = None;
+            self.keep_file_flags();
+            cx.notify();
+        }
+    }
+
+    /// The pieces of the text shown, which a pick is made of: its lines, or the whole of it when it is shown wrapped
+    /// without line numbers.
+    fn panel_text_pieces(&self) -> Vec<SharedString> {
+        let Some(shown) = &self.files.shown else {
+            return Vec::new();
+        };
+        if self.files.wrap && shown.line_count > MAX_NUMBERED_LINES {
+            vec![shown.text.clone()]
+        } else {
+            shown.lines().lines.clone()
+        }
+    }
+
+    /// Ctrl+C (⌘C) copies what is picked of the text shown, and Ctrl+A (⌘A) picks all of it, as a browser's page.
+    fn panel_text_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let modifiers = event.keystroke.modifiers;
+        if !modifiers.secondary(cx) || modifiers.alt || modifiers.shift {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "c" => {
+                if let Some(text) = self.files.pick.text(&self.panel_text_pieces()) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+            }
+            "a" => {
+                self.files.pick.all(&self.panel_text_pieces());
+                cx.notify();
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
     }
 }
 
@@ -917,15 +1072,25 @@ pub(super) fn heading(root: &Root, layer: &Slots, cx: &Context<Root>) -> Option<
 
 /// The files: beside the conversation, under their heading; `alone` in its place, whose heading is in the top bar.
 pub(super) fn render(root: &Root, detail: &Detail, alone: bool, layer: &Slots, cx: &Context<Root>) -> AnyElement {
-    let name = match &root.screen {
+    let session = match &root.screen {
         Screen::Connected(live) => live.open_session(),
         _ => None,
-    }
-    .map_or("セッション", |(_, session)| basename(&session.cwd));
-    let online = root.files_online();
+    };
+    let name = session.map_or("セッション", |(_, session)| basename(&session.cwd));
+    let shown = Shows {
+        online: root.files_online(),
+        // As gasho-web, the working server known to be offline says so, by its name.
+        offline: session
+            .filter(|(machine, _)| !machine.connected)
+            .map(|(machine, _)| format!("{} はオフラインです。", machine.name)),
+        now: now_ms(),
+    };
     let contents = match &root.panel {
-        SidePanel::Folder { path } => render_folder(&root.files, path, name, online, cx),
-        SidePanel::File { path } => render_file(&root.files, detail, path, name, online, cx),
+        SidePanel::Folder { path } => render_folder(&root.files, path, name, &shown, cx),
+        SidePanel::File { path } => {
+            let stage = (root.sidebar.window_height * 0.7).max(STAGE_MIN_HEIGHT);
+            render_file(&root.files, detail, path, name, &shown, stage, cx)
+        }
         _ => return div().into_any_element(),
     };
     let heading = (!alone).then(|| heading(root, layer, cx)).flatten();
@@ -942,6 +1107,8 @@ pub(super) fn render(root: &Root, detail: &Detail, alone: bool, layer: &Slots, c
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                // A sideways wheel moves the text and the image it is over, never the panel up and down, as Web's.
+                .restrict_scroll_to_axis()
                 .track_scroll(&root.files.scroll)
                 .px_4()
                 .py_4()
@@ -950,22 +1117,30 @@ pub(super) fn render(root: &Root, detail: &Detail, alone: bool, layer: &Slots, c
         .into_any_element()
 }
 
+/// What the panel's parts are drawn with: whether it can read and write, and what it says of an offline working server.
+struct Shows {
+    online: bool,
+    offline: Option<String>,
+    now: f64,
+}
+
+/// gasho-web's `PANEL_BUTTON` (`inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-xs
+/// hover:border-border-hover disabled:opacity-50`).
 fn panel_button(id: &'static str, enabled: bool) -> Hovered<gpui::Stateful<gpui::Div>> {
     div()
         .id(id)
-        .h(px(28.))
-        .px(px(8.))
+        .px(px(10.))
+        .py_1()
         .flex()
         .flex_none()
         .whitespace_nowrap()
         .items_center()
         .justify_center()
         .gap(px(6.))
-        .rounded(px(RADIUS_MD))
+        .rounded(px(RADIUS_LG))
         .border_1()
         .border_color(border())
         .tw_text_xs()
-        .text_color(rgb(FOREGROUND))
         .hover_now(move |b| if enabled { b.border_color(border_hover()) } else { b })
         .when(enabled, |b| b.cursor_pointer())
         .when(!enabled, |b| b.opacity(0.5))
@@ -975,7 +1150,9 @@ fn folder_actions(root: &Root, online: bool, layer: &Slots, cx: &Context<Root>) 
     let can_create = online && root.files.create.is_none();
     vec![
         panel_button("new-panel-file", can_create)
-            .child(icon("plus", 14., rgb(MUTED_FG)))
+            .text_color(rgb(FOREGROUND))
+            .tooltip(tooltip::text("このフォルダーに新しいファイルを作る"))
+            .child(icon("file-plus", 14., rgb(FOREGROUND)))
             .child("新しいファイル")
             .when(can_create, |b| {
                 b.on_click(cx.listener(|this, _, window, cx| this.start_panel_creation(window, cx)))
@@ -992,10 +1169,12 @@ fn file_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) 
         .is_some_and(|file| file.writable && file.text.is_some());
     if let Some(draft) = files.draft() {
         let saving = files.key(false).is_some_and(|key| files.saving(key));
-        let can_save = online && writable && draft.dirty(cx) && !draft.input.read(cx).is_composing() && !saving;
+        let dirty = draft.dirty(cx);
+        let can_save = online && writable && dirty && !draft.input.read(cx).is_composing() && !saving;
         return vec![
             panel_button("cancel-panel-edit", !saving)
-                .child("キャンセル")
+                .text_color(rgb(FOREGROUND))
+                .child(if dirty { "やめる" } else { "閉じる" })
                 .when(!saving, |b| {
                     b.on_click(cx.listener(|this, _, window, cx| this.discard_panel_draft(false, window, cx)))
                 })
@@ -1004,16 +1183,23 @@ fn file_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) 
                 .h(px(28.))
                 .px(px(10.))
                 .tw_text_xs()
+                .tooltip(tooltip::text("保存する（Ctrl+S・⌘S）"))
                 .when(can_save, |b| {
                     b.on_click(cx.listener(|this, _, _, cx| this.save_panel_file(cx)))
                 })
                 .into_any_element(),
         ];
     }
-    let edit = files.file.as_ref().is_some_and(|file| file.text.is_some()).then(|| {
+    let edit = files.file.as_ref().filter(|file| file.text.is_some()).map(|file| {
         let can_edit = online && writable;
         panel_button("edit-panel-file", can_edit)
-            .child(icon("file-pen", 14., rgb(MUTED_FG)))
+            .text_color(rgb(FOREGROUND))
+            .tooltip(tooltip::text(if file.writable {
+                "このファイルを編集する"
+            } else {
+                "このファイルには書き込めません（読み取り専用）"
+            }))
+            .child(icon("pencil", 14., rgb(FOREGROUND)))
             .child("編集")
             .when(can_edit, |b| {
                 b.on_click(cx.listener(|this, _, _, cx| this.edit_panel_file(cx)))
@@ -1029,55 +1215,69 @@ fn file_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) 
 fn reload_button(online: bool, loading: bool, layer: &Slots, cx: &Context<Root>) -> Hovered<gpui::Stateful<gpui::Div>> {
     let enabled = online && !loading;
     panel_button("reload-files-panel", enabled)
-        .w(px(28.))
-        .px_0()
+        .tooltip(tooltip::text("再読み込み"))
         .child(if loading {
-            anim::spinner("reload-files-panel-spin", "refresh-cw", 14., anim::dimmed(MUTED_FG))
+            anim::spinner("reload-files-panel-spin", "refresh-cw", 14., anim::dimmed(FOREGROUND))
                 .over(layer)
                 .into_any_element()
         } else {
-            icon("refresh-cw", 14., rgb(MUTED_FG)).into_any_element()
+            icon("refresh-cw", 14., rgb(FOREGROUND)).into_any_element()
         })
         .when(enabled, |b| {
             b.on_click(cx.listener(|this, _, _, cx| this.reload_panel(cx)))
         })
 }
 
+/// Where the folder (and the file) is (gasho-web's `Breadcrumbs`): the session's folder, then each folder on the way,
+/// each opening its folder, but the one shown.
 fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>) -> impl IntoElement + use<> {
     let mut crumbs = vec![(root, "")];
     crumbs.extend(path_steps(folder));
+    let separator = || icon("chevron-right", 14., rgb(MUTED_FG));
     div()
+        .mx(px(-4.))
+        .mb_3()
         .flex()
         .flex_wrap()
         .items_center()
-        .gap_1()
+        .gap_y(px(2.))
         .tw_text_sm()
-        .children(crumbs.into_iter().map(|(name, path)| {
+        .text_color(rgb(MUTED_FG))
+        .children(crumbs.into_iter().enumerate().map(|(index, (name, path))| {
             let current = file.is_none() && path == folder;
             let path = path.to_owned();
+            let group = SharedString::from(format!("files-crumb/{path}"));
+            let color = if current { FOREGROUND } else { MUTED_FG };
             div()
                 .flex_none()
                 .max_w_full()
                 .flex()
                 .items_center()
-                .gap_1()
-                .when(!path.is_empty(), |b| b.child(icon("chevron-right", 12., rgb(MUTED_FG))))
+                .when(index > 0, |b| b.child(separator()))
                 .child(
                     div()
-                        .id(SharedString::from(format!("files-crumb/{path}")))
+                        .id(group.clone())
                         .max_w_full()
                         .flex()
                         .items_center()
-                        .gap_1()
+                        .gap(px(6.))
                         .px_1()
-                        .rounded(px(RADIUS_MD))
-                        .when(path.is_empty(), |b| b.child(icon("folder-open", 14., rgb(SKY))))
-                        .text_color(rgb(if current { FOREGROUND } else { MUTED_FG }))
+                        .py(px(2.))
+                        .rounded(px(RADIUS_SM))
+                        .text_color(rgb(color))
+                        .when(current, |b| b.font_weight(FontWeight::MEDIUM))
+                        .when(path.is_empty(), |b| {
+                            b.child(
+                                icon("folder-open", 14., rgb(color))
+                                    .group_hover_now(group.clone(), |icon| icon.text_color(rgb(FOREGROUND))),
+                            )
+                        })
+                        .hover_group(group.clone())
                         .hover_now(move |b| {
-                            if !current {
-                                b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND))
-                            } else {
+                            if current {
                                 b
+                            } else {
+                                b.bg(rgb(SURFACE_RAISED)).text_color(rgb(FOREGROUND))
                             }
                         })
                         .when(!current, |b| {
@@ -1088,33 +1288,46 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
                 )
         }))
         .when_some(file, |b, file| {
-            b.child(icon("chevron-right", 12., rgb(MUTED_FG)))
-                .child(div().flex_none().max_w_full().truncate().child(file.to_owned()))
+            b.child(separator()).child(
+                div()
+                    .flex_none()
+                    .max_w_full()
+                    .px_1()
+                    .py(px(2.))
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(FOREGROUND))
+                    .child(file.to_owned()),
+            )
         })
 }
 
-fn render_folder(files: &Files, path: &str, root: &str, online: bool, cx: &Context<Root>) -> AnyElement {
-    let mut body = div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .child(breadcrumbs(root, path, None, cx))
-        .children(read_notice(files, online, files.dir.is_none()));
+fn render_folder(files: &Files, path: &str, root: &str, shows: &Shows, cx: &Context<Root>) -> AnyElement {
+    let mut body = div().flex().flex_col().child(breadcrumbs(root, path, None, cx));
     if let Some(form) = &files.create {
         let busy = files.creating();
-        let can_create = online && !busy;
+        // As gasho-web's, 作る waits for a name.
+        let named = !form.input.read(cx).text().trim().is_empty();
+        let can_create = shows.online && !busy && named;
         body = body.child(
             div()
+                .mb_3()
                 .flex()
                 .flex_col()
-                .gap_2()
+                .gap(px(10.))
                 .p_3()
-                .rounded(px(RADIUS_MD))
+                .rounded(px(RADIUS_XL))
                 .border_1()
                 .border_color(border())
-                .child(message("新しいファイルの名前", MUTED_FG))
-                .child(form.input.clone())
-                .when_some(form.error.clone(), |b, error| b.child(message(error, DESTRUCTIVE)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(message("新しいファイルの名前（このフォルダーに作ります）", MUTED_FG))
+                        .child(form.input.clone()),
+                )
+                .when_some(form.error.clone(), |b, error| b.child(notice(error, RED_400)))
                 .child(
                     div()
                         .flex()
@@ -1128,23 +1341,33 @@ fn render_folder(files: &Files, path: &str, root: &str, online: bool, cx: &Conte
                             }),
                         )
                         .child(
-                            button("submit-file-create", if busy { "作成中…" } else { "作る" }, can_create)
-                                .when(can_create, |b| {
-                                    b.on_click(cx.listener(|this, _, _, cx| this.create_panel_file(cx)))
-                                }),
+                            button(
+                                "submit-file-create",
+                                if busy { "作っています…" } else { "作る" },
+                                can_create,
+                            )
+                            .when(can_create, |b| {
+                                b.on_click(cx.listener(|this, _, _, cx| this.create_panel_file(cx)))
+                            }),
                         ),
                 ),
         );
     }
 
+    let mut list = div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .children(read_notice(files, shows, files.dir.is_none()));
     if let Some(dir) = &files.dir {
         if dir.entries.is_empty() {
-            body = body.child(message("このフォルダーは空です。", MUTED_FG));
+            list = list.child(notice("このフォルダーは空です。", MUTED_FG));
         } else {
             let path = path.to_owned();
-            body = body.child(
+            let now = shows.now;
+            list = list.child(
                 div()
-                    .rounded(px(RADIUS_MD))
+                    .rounded(px(RADIUS_XL))
                     .border_1()
                     .border_color(border())
                     .overflow_hidden()
@@ -1154,31 +1377,40 @@ fn render_folder(files: &Files, path: &str, root: &str, online: bool, cx: &Conte
                             let Some(dir) = &root.files.dir else {
                                 return Vec::new();
                             };
-                            let now = now_ms();
+                            let first = rows.start;
                             dir.entries[rows]
                                 .iter()
-                                .map(|entry| folder_row(&root.files, &path, entry, now, cx))
+                                .enumerate()
+                                .map(|(i, entry)| folder_row(&root.files, &path, entry, first + i, now, cx))
                                 .collect()
                         }),
                     )),
             );
         }
         if dir.truncated {
-            body = body.child(message(
-                format!("最初の {} 件を表示しています。", dir.entries.len()),
+            list = list.child(message(
+                format!("名前の順に、最初の {} 件を表示しています。", dir.entries.len()),
                 MUTED_FG,
             ));
         }
     }
-    body.into_any_element()
+    if let Some(at) = files.at.filter(|_| files.dir.is_some()) {
+        list = list.child(message(format!("{} に読み込み", clock(at)), MUTED_FG));
+    }
+    body.child(list).into_any_element()
 }
 
-/// A row of the list of the folder at `path`.
-fn folder_row(files: &Files, path: &str, entry: &DirEntry, now: f64, cx: &Context<Root>) -> AnyElement {
+/// `at` as the time of day here: "09:07" (gasho-web's `toLocaleTimeString("ja-JP", { hour: "2-digit", minute:
+/// "2-digit" })`).
+fn clock(at: f64) -> String {
+    local_time::clock_time(at, local_time::offset_seconds((at / 1000.) as i64))
+}
+
+/// The row `index` of the list of the folder at `path` (gasho-web's `EntryRow`).
+fn folder_row(files: &Files, path: &str, entry: &DirEntry, index: usize, now: f64, cx: &Context<Root>) -> AnyElement {
     let folder = entry.kind == "dir";
     let file = entry.kind == "file";
     let next_path = join_path(path, &entry.name);
-    let open = !entry.outside && (folder || file);
     let dirty = files.key(true).is_some_and(|origin| {
         let key = FileKey {
             path: next_path.clone(),
@@ -1186,42 +1418,75 @@ fn folder_row(files: &Files, path: &str, entry: &DirEntry, now: f64, cx: &Contex
         };
         files.drafts.get(&key).is_some_and(|draft| draft.dirty(cx))
     });
-    let status = if entry.outside {
+    // What cannot be opened says why.
+    let why = if entry.outside {
         Some("フォルダーの外")
-    } else if !open {
+    } else if !(folder || file) {
         Some(if entry.link {
             "リンク切れ"
         } else {
             "開けません"
         })
-    } else if entry.link {
-        Some("リンク")
     } else {
         None
     };
-    let metadata = entry.size.map(|size| match entry.mtime {
+    let open = why.is_none();
+    let metadata = entry.size.filter(|_| file && open).map(|size| match entry.mtime {
         Some(at) => format!("{} · {}", format_bytes(size), relative_time(at, now)),
         None => format_bytes(size),
     });
-    let row_icon = if folder {
-        "folder-open"
-    } else if image_name(&entry.name) {
-        "image"
-    } else {
-        "file-text"
+    let row_icon = match (folder, file, entry.link) {
+        (true, _, true) => "folder-symlink",
+        (true, _, false) => "folder",
+        (_, true, true) => "file-symlink",
+        (_, true, false) if image_name(&entry.name) => "file-image",
+        (_, true, false) => "file-text",
+        _ => "file-question-mark",
     };
     div()
         .id(SharedString::from(format!("file-tree-entry/{next_path}")))
-        .flex()
-        .items_center()
-        .gap_2()
-        .border_b_1()
-        .border_color(border())
-        .px_2()
-        .py_2()
-        .tw_text_sm()
-        .when(!open, |b| b.opacity(0.65))
-        .hover_now(move |b| if open { b.bg(rgb(SURFACE_HOVER)) } else { b })
+        .relative()
+        // `divide-y`: a line between the rows, the rows all as high (as the list measures them by the first).
+        .pt(px(1.))
+        .when(index > 0, |b| {
+            b.child(div().absolute().top_0().left_0().right_0().h(px(1.)).bg(border()))
+        })
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .px_3()
+                .py_2()
+                .when(!open, |b| b.opacity(0.6))
+                .child(icon(row_icon, 16., rgb(if folder { SKY_400 } else { MUTED_FG })))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .tw_text_sm()
+                        .child(entry.name.clone()),
+                )
+                .when(dirty, |b| {
+                    b.child(message("未保存", AMBER_400).flex_none().whitespace_nowrap())
+                })
+                .when_some(why, |b, why| {
+                    b.child(message(why, MUTED_FG).flex_none().whitespace_nowrap())
+                })
+                .when_some(metadata, |b, metadata| {
+                    b.child(
+                        message(metadata, MUTED_FG)
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .tabular_nums(),
+                    )
+                }),
+        )
+        .when(entry.outside, |b| {
+            b.tooltip(tooltip::text("セッションのフォルダーの外を指すリンクは開けません。"))
+        })
+        .hover_now(move |b| if open { b.bg(rgb(SURFACE_RAISED)) } else { b })
         .when(open, |b| {
             b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
                 if folder {
@@ -1232,22 +1497,6 @@ fn folder_row(files: &Files, path: &str, entry: &DirEntry, now: f64, cx: &Contex
                     this.open_file(next_path.clone(), cx);
                 }
             }))
-        })
-        .child(icon(row_icon, 15., rgb(if folder { SKY } else { MUTED_FG })))
-        .child(div().flex_1().min_w_0().truncate().child(entry.name.clone()))
-        .when(dirty, |b| {
-            b.child(message("未保存", AMBER).flex_none().whitespace_nowrap())
-        })
-        .when_some(status, |b, status| {
-            b.child(message(status, MUTED_FG).flex_none().whitespace_nowrap())
-        })
-        .when_some(metadata, |b, metadata| {
-            b.child(
-                message(metadata, MUTED_FG)
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .tabular_nums(),
-            )
         })
         .into_any_element()
 }
@@ -1268,16 +1517,23 @@ fn has_views(path: &str) -> bool {
     is_markdown(path) || is_svg(path)
 }
 
-fn render_file(files: &Files, detail: &Detail, path: &str, root: &str, online: bool, cx: &Context<Root>) -> AnyElement {
+#[allow(clippy::too_many_arguments)]
+fn render_file(
+    files: &Files,
+    detail: &Detail,
+    path: &str,
+    root: &str,
+    shows: &Shows,
+    stage: f32,
+    cx: &Context<Root>,
+) -> AnyElement {
     let file = files.file.as_ref();
     let draft = files.draft();
     let dirty = draft.is_some_and(|draft| draft.dirty(cx));
     let mut body = div()
         .flex()
         .flex_col()
-        .gap_3()
-        .child(breadcrumbs(root, parent_path(path), Some(base_name(path)), cx))
-        .children(read_notice(files, online, file.is_none() && draft.is_none()));
+        .child(breadcrumbs(root, parent_path(path), Some(base_name(path)), cx));
 
     if let Some(file) = file {
         let shown = files.shown.as_ref();
@@ -1288,27 +1544,55 @@ fn render_file(files: &Files, detail: &Detail, path: &str, root: &str, online: b
         );
         body = body.child(
             div()
+                .mb_3()
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap_2()
-                .child(message(format_bytes(file.size), MUTED_FG).tabular_nums())
-                .child(message(
-                    format!("更新 {}", relative_time(file.mtime, now_ms())),
-                    MUTED_FG,
-                ))
+                .gap_x_3()
+                .gap_y_2()
+                .tw_text_xs()
+                .text_color(rgb(MUTED_FG))
+                .child(div().tabular_nums().child(format_bytes(file.size)))
+                .child(
+                    div()
+                        .id("panel-file-mtime")
+                        .tooltip(tooltip::text(local_time::date_time(
+                            file.mtime,
+                            local_time::offset_seconds((file.mtime / 1000.) as i64),
+                        )))
+                        .child(format!("更新 {}", relative_time(file.mtime, shows.now))),
+                )
                 .when_some(lines, |b, lines| {
-                    b.child(message(format!("{lines} 行"), MUTED_FG).tabular_nums())
+                    b.child(div().tabular_nums().child(format!("{lines} 行")))
                 })
-                .when(crlf, |b| b.child(message("CRLF", MUTED_FG)))
-                .when(!file.writable, |b| b.child(message("読み取り専用", AMBER)))
-                .when(dirty, |b| b.child(message("未保存", AMBER)))
+                .when(crlf, |b| {
+                    b.child(
+                        div()
+                            .id("panel-file-crlf")
+                            .tooltip(tooltip::text(
+                                "改行が CRLF のファイルです。保存するときも CRLF にします。",
+                            ))
+                            .child("CRLF"),
+                    )
+                })
+                .when(!file.writable, |b| {
+                    b.child(div().text_color(rgb(AMBER_400)).child("読み取り専用"))
+                })
+                .when(dirty, |b| {
+                    b.child(div().text_color(rgb(AMBER_400)).child("未保存の変更があります"))
+                })
                 .when(lines.is_some(), |b| {
                     b.child(view_options(files, has_views(path) && draft.is_none(), cx))
                 }),
         );
     }
 
+    let mut rest =
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .children(read_notice(files, shows, file.is_none() && draft.is_none()));
     if let Some(draft) = draft {
         let stale = file
             .and_then(|file| file.hash.as_ref())
@@ -1316,238 +1600,412 @@ fn render_file(files: &Files, detail: &Detail, path: &str, root: &str, online: b
             .is_some_and(|(current, base)| current != base);
         if draft.conflict || stale {
             let saving = files.key(false).is_some_and(|key| files.saving(key));
-            let overwrite = online && !saving && file.is_some_and(|file| file.writable);
-            body = body.child(conflict_notice(overwrite, !saving, cx));
+            let overwrite = shows.online && !saving && file.is_some_and(|file| file.writable);
+            rest = rest.child(conflict_notice(draft.conflict, overwrite, !saving, cx));
         }
-        return body
-            .when_some(draft.error.clone(), |b, error| b.child(message(error, DESTRUCTIVE)))
-            .when(draft.saved && !dirty && draft.error.is_none(), |b| {
-                b.child(message("保存しました。", EMERALD))
+        rest = rest
+            .when_some(draft.error.clone(), |b, error| b.child(notice(error, RED_400)))
+            .when_some(draft.saved_at.filter(|_| !dirty && draft.error.is_none()), |b, at| {
+                b.child(message(format!("保存しました（{}）", clock(at)), EMERALD_400))
             })
-            .child(draft.input.clone())
-            .into_any_element();
+            .child(draft.input.clone());
+    } else if let Some(file) = file {
+        rest = rest.child(file_view(files, path, file, detail, stage, cx));
     }
-
-    body.when_some(file, |b, file| b.child(file_view(files, path, file, detail, cx)))
-        .into_any_element()
+    body.child(rest).into_any_element()
 }
 
-fn read_notice(files: &Files, online: bool, empty: bool) -> Vec<AnyElement> {
+/// What the panel says of reading it, all at once as gasho-web says it: that the working server is offline, the error,
+/// and that it is read while nothing is shown yet (`empty`).
+fn read_notice(files: &Files, shows: &Shows, empty: bool) -> Vec<AnyElement> {
     let mut messages = Vec::new();
+    if let Some(offline) = &shows.offline {
+        messages.push(notice(offline.clone(), MUTED_FG).into_any_element());
+    }
     if let Some(error) = &files.error {
-        messages.push(message(error.clone(), DESTRUCTIVE).into_any_element());
-    } else if files.loading && empty {
-        messages.push(message("読み込み中…", MUTED_FG).into_any_element());
-    } else if !online {
-        messages.push(message("作業サーバーはオフラインです。", MUTED_FG).into_any_element());
+        messages.push(notice(error.clone(), RED_400).into_any_element());
+    }
+    if files.loading && empty {
+        messages.push(notice("読み込み中…", MUTED_FG).into_any_element());
     }
     messages
 }
 
+/// A small line (`text-xs`).
 fn message(text: impl Into<SharedString>, color: u32) -> gpui::Div {
     div().tw_text_xs().text_color(rgb(color)).child(text.into())
 }
 
+/// A line of what the panel says (`text-sm`).
+fn notice(text: impl Into<SharedString>, color: u32) -> gpui::Div {
+    div().tw_text_sm().text_color(rgb(color)).child(text.into())
+}
+
+/// The ways the text is shown, at the right of its line (gasho-web's `ViewToggle` and 折り返す).
 fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let wrap = files.wrap;
     div()
+        .ml_auto()
         .flex()
         .items_center()
-        .gap_1()
+        .gap(px(6.))
         .when(format_toggle, |b| {
-            b.children([(false, "表示"), (true, "テキスト")].map(|(source, label)| {
-                quiet_button(("file-source", usize::from(source)), label, true)
-                    .when(files.source == source, |b| {
-                        b.bg(rgb(SURFACE_HOVER)).border_1().border_color(border())
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.files.source = source;
-                        cx.notify();
-                    }))
-            }))
+            b.child(
+                div()
+                    .flex()
+                    .overflow_hidden()
+                    .rounded(px(RADIUS_LG))
+                    .border_1()
+                    .border_color(border())
+                    .children(
+                        [(false, "表示", "eye"), (true, "テキスト", "code")].map(|(source, label, name)| {
+                            let on = files.source == source;
+                            let group = SharedString::from(format!("file-source-{source}"));
+                            div()
+                                .id(("file-source", usize::from(source)))
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .px_2()
+                                .py_1()
+                                .when(source, |b| b.border_l_1().border_color(border()))
+                                .text_color(rgb(if on { FOREGROUND } else { MUTED_FG }))
+                                .when(on, |b| b.bg(rgb(SURFACE_RAISED)))
+                                .cursor_pointer()
+                                .hover_group(group.clone())
+                                .hover_now(|b| b.text_color(rgb(FOREGROUND)))
+                                .child(
+                                    icon(name, 14., rgb(if on { FOREGROUND } else { MUTED_FG }))
+                                        .group_hover_now(group, |icon| icon.text_color(rgb(FOREGROUND))),
+                                )
+                                .child(label)
+                                .on_click(cx.listener(move |this, _, _, cx| this.set_file_source(source, cx)))
+                        }),
+                    ),
+            )
         })
         .child(
-            quiet_button(
-                "file-wrap",
-                if files.wrap {
-                    "折り返しあり"
-                } else {
-                    "折り返しなし"
-                },
-                true,
-            )
-            .when(files.wrap, |b| {
-                b.bg(rgb(SURFACE_HOVER)).border_1().border_color(border())
-            })
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_file_wrap(cx))),
+            panel_button("file-wrap", true)
+                .tooltip(tooltip::text("長い行を折り返す"))
+                .text_color(rgb(if wrap { FOREGROUND } else { MUTED_FG }))
+                .when(wrap, |b| b.border_color(border_hover()).bg(rgb(SURFACE_RAISED)))
+                .child(icon("wrap-text", 14., rgb(if wrap { FOREGROUND } else { MUTED_FG })))
+                .child("折り返す")
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_file_wrap(cx))),
         )
 }
 
-fn conflict_notice(overwrite: bool, reload: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+/// The file changed since editing started (gasho-web's `ConflictNotice`): `refused`, the last save was refused for it.
+fn conflict_notice(refused: bool, overwrite: bool, reload: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let said = if refused {
+        "保存しませんでした。このファイルは、編集を始めたあとで変更されています（Claude が書き換えたのかもしれません）。上書きして保存すると、その変更は消えます。"
+    } else {
+        "このファイルは、編集を始めたあとで変更されています（Claude が書き換えたのかもしれません）。上書きして保存すると、その変更は消えます。"
+    };
     div()
         .flex()
         .flex_col()
-        .gap_2()
-        .p_3()
-        .rounded(px(RADIUS_MD))
+        .gap(px(10.))
+        .px_3()
+        .py(px(10.))
+        .rounded(px(RADIUS_XL))
         .bg(soft(AMBER))
         .border_1()
         .border_color(edge(AMBER))
-        .child(message(
-            "このファイルは編集中に変更されました。上書きすると、ほかで行われた変更が消えます。",
-            AMBER,
-        ))
+        .tw_text_sm()
+        .text_color(rgb(AMBER_200))
+        .child(said)
         .child(
             div()
                 .flex()
                 .flex_wrap()
                 .gap_2()
                 .child(
-                    quiet_button("overwrite-panel-file", "このまま上書き", overwrite).when(overwrite, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| this.write_panel_file(true, cx)))
-                    }),
+                    panel_button("overwrite-panel-file", overwrite)
+                        .child("上書きして保存")
+                        .when(overwrite, |b| {
+                            b.on_click(cx.listener(|this, _, _, cx| this.write_panel_file(true, cx)))
+                        }),
                 )
                 .child(
-                    quiet_button("reload-conflicting-file", "変更を破棄して再読み込み", reload).when(reload, |b| {
-                        b.on_click(cx.listener(|this, _, window, cx| this.discard_panel_draft(true, window, cx)))
-                    }),
+                    panel_button("reload-conflicting-file", reload)
+                        .child("編集を捨てて読み込み直す")
+                        .when(reload, |b| {
+                            b.on_click(cx.listener(|this, _, window, cx| this.discard_panel_draft(true, window, cx)))
+                        }),
                 ),
         )
 }
 
-fn file_view(files: &Files, path: &str, file: &FileContent, detail: &Detail, cx: &Context<Root>) -> AnyElement {
-    let too_large = file.too_large.then(|| {
-        message(
+/// A box of a picture (`rounded-xl border p-3` on gasho-web's ground that shows what is transparent).
+fn picture_box() -> gpui::Div {
+    div()
+        .relative()
+        .flex()
+        .justify_center()
+        .p_3()
+        .overflow_hidden()
+        .rounded(px(RADIUS_XL))
+        .border_1()
+        .border_color(border())
+        .child(checkerboard())
+}
+
+/// gasho-web's ground of a picture, which shows what of it is transparent (`repeating-conic-gradient(#ffffff0d 0% 25%,
+/// transparent 0% 50%)` in squares of 16px): squares of 8px, every other one white at 5%.
+fn checkerboard() -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        |bounds, (), window, _| {
+            const CELL: f32 = 8.;
+            let columns = (f32::from(bounds.size.width) / CELL).ceil() as usize;
+            let rows = (f32::from(bounds.size.height) / CELL).ceil() as usize;
+            for row in 0..rows {
+                for column in (row % 2..columns).step_by(2) {
+                    let origin = bounds.origin + gpui::point(px(column as f32 * CELL), px(row as f32 * CELL));
+                    let cell = Bounds::new(origin, gpui::size(px(CELL), px(CELL))).intersect(&bounds);
+                    window.paint_quad(gpui::fill(cell, rgba(0xffffff0d)));
+                }
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+fn file_view(
+    files: &Files,
+    path: &str,
+    file: &FileContent,
+    detail: &Detail,
+    stage: f32,
+    cx: &Context<Root>,
+) -> AnyElement {
+    if is_previewed_image(path) {
+        let notice = if file.too_large {
+            Some(format!(
+                "大きすぎるので表示しません（{}）。表示できる画像は 5MB までです。",
+                format_bytes(file.size)
+            ))
+        } else if files.image.is_none() {
+            Some("画像として読めなかったので、表示しません。".into())
+        } else {
+            None
+        };
+        return image_preview(files, path, file.size, notice, stage, cx);
+    }
+    if file.too_large {
+        return notice(
             format!(
-                "ファイルが大きすぎるため表示できません（{}）。テキストは 1 MB、画像は 5 MB まで表示できます。",
+                "大きすぎるので表示しません（{}）。表示できるのは、テキストは 1MB、画像は 5MB までです。",
                 format_bytes(file.size)
             ),
             MUTED_FG,
         )
-    });
-    if is_previewed_image(path) && (too_large.is_some() || files.image.is_some()) {
-        return image_preview(files, path, too_large, cx);
-    }
-    if let Some(too_large) = too_large {
-        return too_large.into_any_element();
+        .into_any_element();
     }
     if let Some(image) = files.picture(path) {
         return match image {
-            PreviewImage::Loading => message("画像を読み込み中…", MUTED_FG).into_any_element(),
-            PreviewImage::Failed(error) => message(error.clone(), DESTRUCTIVE).into_any_element(),
-            PreviewImage::Ready(image) => div()
-                .flex()
-                .justify_center()
-                .p_3()
-                .rounded(px(RADIUS_MD))
-                .border_1()
-                .border_color(border())
-                .bg(rgb(CARD))
+            PreviewImage::Loading => notice("画像を読み込み中…", MUTED_FG).into_any_element(),
+            PreviewImage::Failed(error) => notice(error.clone(), RED_400).into_any_element(),
+            PreviewImage::Ready(image) => picture_box()
                 .child(
                     img(image.clone())
                         .max_w_full()
-                        .max_h(px(540.))
+                        .max_h(px(stage))
                         .object_fit(ObjectFit::Contain),
                 )
                 .into_any_element(),
         };
     }
     let (Some(text), Some(shown)) = (file.text.as_deref(), files.shown.as_ref()) else {
-        return message(
-            "バイナリか UTF-8 以外の文字コードのため、テキストとして表示できません。",
+        return notice(
+            "テキストのファイルではない（バイナリか、UTF-8 以外の文字コードの）ので、表示しません。",
             MUTED_FG,
         )
         .into_any_element();
     };
     if shown.text.is_empty() {
-        return message("空のファイルです。", MUTED_FG).into_any_element();
+        return notice("空のファイルです。", MUTED_FG).into_any_element();
     }
     if is_markdown(path) && !files.source {
-        if shown.text.trim().is_empty() {
-            return message("空のファイルです。", MUTED_FG).into_any_element();
-        }
         return div()
             .min_w_0()
-            .p_3()
-            .rounded(px(RADIUS_MD))
+            .px_4()
+            .py_3()
+            .rounded(px(RADIUS_XL))
             .border_1()
             .border_color(border())
-            .child(markdown_body("dock-file", shown.markdown(text), detail, 1., cx))
+            .child(if shown.text.trim().is_empty() {
+                notice("空のファイルです。", MUTED_FG).into_any_element()
+            } else {
+                markdown_body("dock-file", shown.markdown(text), detail, 1., cx).into_any_element()
+            })
             .into_any_element();
     }
+    text_view(files, shown, cx)
+}
 
-    let numbered = shown.line_count <= 5_000;
+/// The text's size and lines (`font-mono text-[12.5px] leading-[1.6]`).
+const TEXT_SIZE: f32 = 12.5;
+const LINE_HEIGHT: f32 = 20.;
+/// A digit's width in the text's monospace font (`1ch`), about 0.6 of its size.
+const DIGIT_WIDTH: f32 = TEXT_SIZE * 0.6;
+
+/// How wide the line numbers are for `lines` lines (`calc(${digits}ch + 1.5rem)`, their padding in it).
+fn gutter_width(lines: usize) -> f32 {
+    lines.max(1).to_string().len() as f32 * DIGIT_WIDTH + 24.
+}
+
+/// The text with its line numbers, which stay in place while long lines scroll sideways (gasho-web's `TextView`); its
+/// text is picked out with the mouse and copied, and its numbers are not copied with it.
+fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
+    let numbered = shown.line_count <= MAX_NUMBERED_LINES;
+    let wrap = files.wrap;
     let viewer = div()
         .id("panel-file-text")
+        .debug_selector(|| "panel-file-text".into())
+        .when_some(files.text_focus.as_ref(), |b, focus| b.track_focus(focus))
+        .relative()
         .min_w_0()
-        .rounded(px(RADIUS_MD))
+        .rounded(px(RADIUS_XL))
         .border_1()
         .border_color(border())
-        .overflow_hidden()
-        .when(!files.wrap, |b| b.overflow_x_scroll().whitespace_nowrap())
-        .tw_text_xs()
+        .bg(rgb(SURFACE))
+        .py_2()
+        .text_size(px(TEXT_SIZE))
         .font_family(MONO)
-        .line_height(px(20.));
-    if !numbered && files.wrap {
-        return viewer.p_2().child(mono_text(shown.text.clone())).into_any_element();
-    }
+        .line_height(px(LINE_HEIGHT))
+        .cursor(CursorStyle::IBeam)
+        .when(!wrap, |b| b.whitespace_nowrap())
+        .child(files.pick.frame())
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                if let Some(focus) = &this.files.text_focus {
+                    window.focus(focus, cx);
+                }
+                this.files.pick.press(event.position, event.modifiers.shift);
+                cx.notify();
+            }),
+        )
+        .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+            if event.pressed_button != Some(MouseButton::Left) {
+                this.files.pick.dragging = false;
+            } else if this.files.pick.drag(event.position) {
+                cx.notify();
+            }
+        }))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, _, _, _| this.files.pick.dragging = false),
+        )
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(|this, _, _, _| this.files.pick.dragging = false),
+        )
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.panel_text_key(event, cx)));
     let lines = shown.lines();
-    if files.wrap {
+    if !numbered {
+        // Too many lines to number (as gasho-web's `pre`).
+        if wrap {
+            return viewer
+                .px_3()
+                .child(files.pick.piece(0, shown.text.clone()))
+                .into_any_element();
+        }
+        let widest = lines.clone();
         return viewer
-            .flex()
-            .flex_col()
-            .children(
-                lines
-                    .lines
-                    .iter()
-                    .enumerate()
-                    .map(|(i, line)| numbered_line(i, line.clone(), true)),
+            .child(
+                sideways("panel-file-lines").child(
+                    lazy_rows(
+                        lines.lines.len(),
+                        cx.processor(|root: &mut Root, rows: Range<usize>, _, _| text_rows(root, rows, false)),
+                    )
+                    .width_from(move |window, _| widest.widest(window)),
+                ),
             )
             .into_any_element();
     }
+    let gutter = gutter_width(lines.lines.len());
+    if wrap {
+        // Wrapped, a line takes as many rows as it needs, and its number stays beside it.
+        return viewer
+            .flex()
+            .flex_col()
+            .children(lines.lines.iter().enumerate().map(|(i, line)| {
+                div()
+                    .flex()
+                    .min_h(px(LINE_HEIGHT))
+                    .child(line_number(i, gutter))
+                    .child(div().flex_1().min_w_0().pr_4().child(files.pick.piece(i, line.clone())))
+            }))
+            .into_any_element();
+    }
+    // The numbers apart from the lines, which scroll sideways under none of them (`sticky left-0`).
     let widest = lines.clone();
-    let rows = lazy_rows(lines.lines.len(), move |rows, _, _| {
-        let first = rows.start;
-        lines.lines[rows]
-            .iter()
-            .enumerate()
-            .map(|(i, line)| {
-                if numbered {
-                    numbered_line(first + i, line.clone(), false)
-                } else {
-                    div().min_h(px(20.)).child(mono_text(line.clone())).into_any_element()
-                }
-            })
-            .collect()
-    })
-    .width_from(move |window, _| widest.widest(window));
-    viewer.when(!numbered, |b| b.p_2()).child(rows).into_any_element()
-}
-
-/// The line `i` (from 0) of a text view, with its number.
-fn numbered_line(i: usize, line: SharedString, wrap: bool) -> AnyElement {
-    div()
+    viewer
         .flex()
-        .min_h(px(20.))
-        .min_w_0()
-        .flex_none()
         .child(
             div()
-                .w(px(45.))
                 .flex_none()
-                .pr_2()
-                .text_right()
-                .text_color(rgb(MUTED_FG))
-                .bg(rgb(SURFACE_RAISED))
-                .child((i + 1).to_string()),
+                .w(px(gutter))
+                .child(lazy_rows(lines.lines.len(), move |rows, _, _| {
+                    rows.map(|i| line_number(i, gutter).into_any_element()).collect()
+                })),
         )
         .child(
-            div()
-                .px_2()
-                .when(wrap, |b| b.flex_1().min_w_0())
-                .when(!wrap, |b| b.flex_none())
-                .child(mono_text(line)),
+            sideways("panel-file-lines").flex_1().child(
+                lazy_rows(
+                    lines.lines.len(),
+                    cx.processor(|root: &mut Root, rows: Range<usize>, _, _| text_rows(root, rows, true)),
+                )
+                .width_from(move |window, _| widest.widest(window)),
+            ),
         )
         .into_any_element()
+}
+
+/// A box of lines that scroll sideways, and not the wheel's way: the wheel scrolls the panel.
+fn sideways(id: &'static str) -> gpui::Stateful<gpui::Div> {
+    let mut lines = div().id(id).min_w_0().overflow_x_scroll();
+    lines.style().restrict_scroll_to_axis = Some(true);
+    lines
+}
+
+/// The lines `rows` of the text shown, beside their numbers (`numbered`) or in the box's padding.
+fn text_rows(root: &mut Root, rows: Range<usize>, numbered: bool) -> Vec<AnyElement> {
+    let Some(shown) = &root.files.shown else {
+        return Vec::new();
+    };
+    let lines = shown.lines();
+    let pick = &root.files.pick;
+    rows.filter_map(|i| {
+        let line = lines.lines.get(i)?.clone();
+        Some(
+            div()
+                .min_h(px(LINE_HEIGHT))
+                .when(numbered, |b| b.pr_4())
+                .when(!numbered, |b| b.px_3())
+                .child(pick.piece(i, line))
+                .into_any_element(),
+        )
+    })
+    .collect()
+}
+
+/// The number of the line `i` (from 0), `width` wide with its padding (`pl-3 pr-3 text-muted-foreground/50`).
+fn line_number(i: usize, width: f32) -> gpui::Div {
+    div()
+        .flex_none()
+        .w(px(width))
+        .h(px(LINE_HEIGHT))
+        .px_3()
+        .text_right()
+        .text_color(alpha(MUTED_FG, 0x80))
+        .child((i + 1).to_string())
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -1654,37 +2112,45 @@ mod svg_tests {
     }
 }
 
-/// The stage's height, as the image was shown before it could be zoomed.
-const STAGE_HEIGHT: f32 = 540.;
+/// The stage's least height, for a window too low for 70% of it to show an image (`h-[70vh]`).
+const STAGE_MIN_HEIGHT: f32 = 240.;
 
 /// An image of the panel, at `path`: in a stage where the wheel zooms it and a drag moves it, with arrows to the other
 /// images of its folder. `notice`: what is shown in its place when it is too large.
-fn image_preview(files: &Files, path: &str, notice: Option<gpui::Div>, cx: &Context<Root>) -> AnyElement {
+fn image_preview(
+    files: &Files,
+    path: &str,
+    size: u64,
+    said: Option<String>,
+    height: f32,
+    cx: &Context<Root>,
+) -> AnyElement {
     let nav = files.image_nav(path);
     let geometry = files.image_geometry();
+    // gasho-web's `BOX`: 70% of the window high, on the ground that shows what is transparent.
     let stage = div()
         .id("panel-image-stage")
         .relative()
         .w_full()
-        .h(px(STAGE_HEIGHT))
+        .h(px(height))
         .overflow_hidden()
-        .rounded(px(RADIUS_MD))
+        .rounded(px(RADIUS_XL))
         .border_1()
         .border_color(border())
-        .bg(rgb(CARD));
-    let stage = match (&files.image, notice) {
-        (_, Some(notice)) => stage.flex().items_center().justify_center().px(px(56.)).child(notice),
-        (Some(PreviewImage::Loading), _) | (None, _) => stage
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(message("画像を読み込み中…", MUTED_FG)),
-        (Some(PreviewImage::Failed(error)), _) => stage
+        .child(checkerboard());
+    let saying = |stage: gpui::Stateful<gpui::Div>, text: SharedString| {
+        stage
             .flex()
             .items_center()
             .justify_center()
             .px(px(56.))
-            .child(message(error.clone(), DESTRUCTIVE)),
+            .py(px(24.))
+            .child(notice(text, MUTED_FG).text_center())
+    };
+    let stage = match (&files.image, said) {
+        (_, Some(said)) => saying(stage, said.into()),
+        (Some(PreviewImage::Loading), _) | (None, _) => saying(stage, "画像を読み込み中…".into()),
+        (Some(PreviewImage::Failed(error)), _) => saying(stage, error.clone().into()),
         (Some(PreviewImage::Ready(image)), _) => {
             let root = cx.entity().downgrade();
             let dragging = files.image_drag.is_some();
@@ -1728,6 +2194,11 @@ fn image_preview(files: &Files, path: &str, notice: Option<gpui::Div>, cx: &Cont
                     this.zoom_panel_image(event, cx);
                     cx.stop_propagation();
                 }))
+                // A trackpad's pinch zooms it too, as gasho-web's `gesturechange`.
+                .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
+                    this.move_panel_image(1. + event.delta, event.position, Point::default(), cx);
+                    cx.stop_propagation();
+                }))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -1745,6 +2216,11 @@ fn image_preview(files: &Files, path: &str, notice: Option<gpui::Div>, cx: &Cont
             let enabled = step_image(&paths, index, by).is_some();
             div()
                 .id(SharedString::from(format!("panel-image-step/{by}")))
+                .tooltip(tooltip::text(if by < 0 {
+                    "前の画像（←）"
+                } else {
+                    "次の画像（→）"
+                }))
                 .absolute()
                 .top(relative(0.5))
                 .mt(px(-18.))
@@ -1787,6 +2263,7 @@ fn image_preview(files: &Files, path: &str, notice: Option<gpui::Div>, cx: &Cont
                 .when_some(natural, |b, natural| {
                     b.child(message(format!("{} × {} px", natural.width, natural.height), MUTED_FG).tabular_nums())
                 })
+                .child(message(format_bytes(size), MUTED_FG).tabular_nums())
                 .when_some(position, |b, position| {
                     b.child(message(position, MUTED_FG).tabular_nums())
                 })
@@ -1797,9 +2274,15 @@ fn image_preview(files: &Files, path: &str, notice: Option<gpui::Div>, cx: &Cont
                             .flex()
                             .items_center()
                             .gap(px(6.))
-                            .child(message(format!("{}%", (scale * 100.).round()), MUTED_FG).tabular_nums())
+                            .child(
+                                div()
+                                    .id("panel-image-scale")
+                                    .tooltip(tooltip::text("倍率"))
+                                    .child(message(format!("{}%", (scale * 100.).round()), MUTED_FG).tabular_nums()),
+                            )
                             .child(
                                 panel_button("fit-panel-image", true)
+                                    .tooltip(tooltip::text("画像の全体が収まる大きさに戻す"))
                                     .child(icon("maximize", 14., rgb(MUTED_FG)))
                                     .child("全体を表示")
                                     .on_click(cx.listener(|this, _, _, cx| this.fit_panel_image(cx))),

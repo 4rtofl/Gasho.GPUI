@@ -43,6 +43,16 @@ const ICONS: &[(&str, &str)] = &[
         r#"<path d="M2 5h20"/><path d="M6 12h12"/><path d="M9 19h6"/>"#,
     ),
     ("plus", r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#),
+    // The two halves of gasho-web's `DataTable` `SortIcon` (a 12 by 14 box, lines 1.6 wide), drawn apart so that each
+    // has its own opacity: its box fitted into this one's height, as `h-3 w-3` fits it.
+    (
+        "sort-up",
+        r#"<path d="M6.857 8.914 12 3.771l5.143 5.143" stroke-width="2.743"/>"#,
+    ),
+    (
+        "sort-down",
+        r#"<path d="M6.857 15.086 12 20.229l5.143-5.143" stroke-width="2.743"/>"#,
+    ),
     (
         "chevrons-up-down",
         r#"<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>"#,

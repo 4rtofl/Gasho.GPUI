@@ -1796,6 +1796,7 @@ mod dragging {
             panel_width: None,
             settings_open: Vec::new(),
             background_hidden: false,
+            panel_flags: Default::default(),
             outside_dismissed: Default::default(),
         };
         config::save(&path, &config).unwrap();

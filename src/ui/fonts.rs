@@ -125,6 +125,13 @@ pub struct MonoText {
     styled: StyledText,
 }
 
+impl MonoText {
+    /// Where its text was laid out, once it is prepainted.
+    pub fn layout(&self) -> &gpui::TextLayout {
+        self.styled.layout()
+    }
+}
+
 impl Element for MonoText {
     type RequestLayoutState = ();
     type PrepaintState = ();

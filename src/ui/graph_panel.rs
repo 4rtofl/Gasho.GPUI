@@ -3,25 +3,28 @@ use std::ops::Range;
 
 use gasho_gpui::graph_layout::{GraphLayout, GraphRow, LANE_COLORS, layout_graph};
 use gasho_gpui::hub::{branch_url, encode_uri_component};
+use gasho_gpui::local_time;
 use gasho_gpui::state::{GitBranch, GitChanges, GitCommit, GitGraph, SessionInfo};
 use gasho_gpui::usage::{now_ms, relative_time};
+use gasho_gpui::worktree::by_name;
 use gpui::{
-    AnyElement, Bounds, Context, Div, IntoElement, PathBuilder, Pixels, Point, ScrollHandle, Stateful, Window, canvas,
-    div, fill, point, prelude::*, px, rgb, size,
+    AnyElement, Bounds, Context, Div, FontWeight, IntoElement, PathBuilder, Pixels, Point, ScrollHandle, SharedString,
+    Stateful, Window, canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, size,
 };
 
 use gasho_gpui::motion::Tween;
 
 use super::Root;
-use super::anim::{self, HoverColorsExt, Hovered, Slots, Turn};
+use super::anim::{self, GroupHoverExt, HoverColorsExt, Hovered, Slots, Turn};
 use super::dock_panel::Heading;
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::lazy_rows::lazy_rows;
 use super::theme::{
-    BACKGROUND, DESTRUCTIVE, EMERALD, EMERALD_950, FOREGROUND, MONO, MUTED_FG, RADIUS_MD, RADIUS_XL, SKY,
-    SURFACE_RAISED, TwText, border, soft,
+    AMBER, AMBER_300, BACKGROUND, EMERALD, EMERALD_300, EMERALD_400, EMERALD_950, FOREGROUND, MONO, MUTED_FG,
+    RADIUS_MD, RADIUS_SM, RADIUS_XL, RED_400, SKY, SKY_300, SURFACE_RAISED, TwText, alpha, border,
 };
+use super::tooltip;
 
 const LANE_WIDTH: f32 = 14.;
 const LANE_PAD: f32 = 4.;
@@ -30,16 +33,30 @@ const MID: f32 = ROW_HEIGHT / 2.;
 const HEAD_BACKGROUND: u32 = 0x091612;
 /// The panel body's padding on each side (`p_4`); the commit rows get the panel's width less these.
 const BODY_PADDING: f32 = 16.;
-/// From this body width the author and the short id get columns, as Web's `@md` (28rem) gives the id one.
-/// Web's author column waits for `@3xl` (48rem), wider than a docked panel ever gets (620px), so both switch here.
+/// From this body width the short id gets a column (gasho-web's `@md`, 28rem).
 const COLUMNS_MIN_WIDTH: f32 = 448.;
+/// From this body width the author gets a column (gasho-web's `@3xl`, 48rem): wider than a docked panel gets (620px),
+/// and than a window narrow enough to show the panel in the conversation's place.
+const AUTHOR_COLUMN_MIN_WIDTH: f32 = 768.;
 const AUTHOR_WIDTH: f32 = 128.;
+/// How much of a commit's line fades out at its right, to show there is more of it (gasho-web's `FADE`, 1.5rem).
+const FADE_WIDTH: f32 = 24.;
+
+/// Which graph: of the session's repository at its machine, or of the repository `repo` in its folder.
+type GraphKey = (String, String, Option<String>);
 
 pub(super) struct GraphPanel {
     shown: Option<Shown>,
     pub error: Option<String>,
     pub loading: bool,
     branches_open: bool,
+    /// When `shown` was read.
+    at: Option<f64>,
+    /// The graph shown.
+    key: Option<GraphKey>,
+    /// The graphs read before, by their key, shown at once when opened again while they are read afresh (gasho-web's
+    /// `graphs` in its store).
+    read: HashMap<GraphKey, (Shown, f64)>,
 }
 
 /// A graph read, and where its commits are drawn: worked out as it is read rather than each time it is drawn.
@@ -52,16 +69,48 @@ struct Shown {
 
 impl Default for GraphPanel {
     fn default() -> Self {
-        Self {
-            shown: None,
-            error: None,
-            loading: false,
-            branches_open: true,
-        }
+        Self::new(true)
     }
 }
 
 impl GraphPanel {
+    /// No graph yet, its list of branches open or folded as it was left (`gasho.branchList`).
+    pub(super) fn new(branches_open: bool) -> Self {
+        Self {
+            shown: None,
+            error: None,
+            loading: false,
+            branches_open,
+            at: None,
+            key: None,
+            read: HashMap::new(),
+        }
+    }
+
+    pub(super) fn branches_open(&self) -> bool {
+        self.branches_open
+    }
+
+    /// Shows the graph `key` (none, while the panel shows none): the one read of it before, at once, while it is read
+    /// again. The one shown until now is kept for when it is opened again.
+    pub(super) fn open(&mut self, key: Option<GraphKey>) {
+        if self.key == key {
+            return;
+        }
+        if let (Some(old), Some(shown)) = (self.key.take(), self.shown.take()) {
+            self.read.insert(old, (shown, self.at.unwrap_or_default()));
+        }
+        self.error = None;
+        self.loading = false;
+        let (shown, at) = key
+            .as_ref()
+            .and_then(|key| self.read.remove(key))
+            .map_or((None, None), |(shown, at)| (Some(shown), Some(at)));
+        self.shown = shown;
+        self.at = at;
+        self.key = key;
+    }
+
     /// Shows `graph`, the commits of the graph read before, if any, kept scrolled as far sideways as they were.
     pub(super) fn show(&mut self, graph: GitGraph) {
         let mut subjects = self.shown.take().map(|shown| shown.subjects).unwrap_or_default();
@@ -71,12 +120,17 @@ impl GraphPanel {
             subjects,
             graph,
         });
+        self.at = Some(now_ms());
     }
 }
 
 impl Root {
     fn toggle_graph_branches(&mut self, cx: &mut Context<Self>) {
         self.graph.branches_open = !self.graph.branches_open;
+        let folded = !self.graph.branches_open;
+        if let Err(e) = self.save_config(|saved| saved.panel_flags.branches_folded = folded) {
+            self.notice = Some(format!("ブランチの一覧の開閉を保存できませんでした。{e}").into());
+        }
         cx.notify();
     }
 }
@@ -109,6 +163,7 @@ pub(super) fn heading(
             .into_any_element()
     });
     let reload = header_button("graph-reload", can_reload)
+        .tooltip(tooltip::text("再読み込み"))
         .child(if panel.loading {
             anim::spinner("graph-reload-spin", "refresh-cw", 14., anim::dimmed(MUTED_FG))
                 .over(layer)
@@ -136,6 +191,7 @@ pub(super) fn heading(
 pub(super) fn render(
     session: &SessionInfo,
     connected: bool,
+    offline: Option<String>,
     repo: Option<&str>,
     panel: &GraphPanel,
     panel_width: f32,
@@ -143,7 +199,7 @@ pub(super) fn render(
     layer: &Slots,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let columns = has_columns(panel_width);
+    let columns = Columns::of(panel_width);
     let selected = repo.or_else(|| session.repos.first().map(|item| item.path.as_str()));
     let graph = panel.shown.as_ref().map(|shown| &shown.graph);
     let heading = (!alone).then(|| heading(session, connected, repo, panel, layer, cx));
@@ -157,27 +213,29 @@ pub(super) fn render(
             panel.child(repo_tabs(session, selected, cx))
         })
         .child(
-            div().id("graph-body").flex_1().min_h_0().overflow_y_scroll().child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_5()
-                    .p_4()
-                    .when(!connected, |body| {
-                        body.child(status("作業サーバーはオフラインです。", MUTED_FG))
-                    })
-                    .when_some(panel.error.as_ref(), |body, error| {
-                        body.child(status(error, DESTRUCTIVE))
-                    })
-                    .when(graph.is_none() && panel.loading, |body| {
-                        body.child(status("読み込み中…", MUTED_FG))
-                    })
-                    .when_some(panel.shown.as_ref(), |body, shown| {
-                        body.child(summary(&shown.graph))
-                            .child(branch_list(&shown.graph, panel.branches_open, cx))
-                            .child(commits(&shown.graph, columns, cx))
-                    }),
-            ),
+            div()
+                .id("graph-body")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .restrict_scroll_to_axis()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_5()
+                        .p_4()
+                        .when_some(graph, |body, graph| body.child(summary(graph, panel.at)))
+                        .when_some(offline, |body, offline| body.child(status(&offline, MUTED_FG)))
+                        .when_some(panel.error.as_ref(), |body, error| body.child(status(error, RED_400)))
+                        .when(graph.is_none() && panel.loading, |body| {
+                            body.child(status("読み込み中…", MUTED_FG))
+                        })
+                        .when_some(panel.shown.as_ref(), |body, shown| {
+                            body.child(branch_list(&shown.graph, panel.branches_open, cx))
+                                .child(commits(&shown.graph, columns, cx))
+                        }),
+                ),
         )
 }
 
@@ -241,7 +299,7 @@ fn repo_tabs(session: &SessionInfo, selected: Option<&str>, cx: &Context<Root>) 
         }))
 }
 
-fn summary(graph: &GitGraph) -> Div {
+fn summary(graph: &GitGraph, at: Option<f64>) -> Div {
     div()
         .flex()
         .flex_wrap()
@@ -265,6 +323,12 @@ fn summary(graph: &GitGraph) -> Div {
         )
         .when_some(graph.changes.as_ref(), |summary, changes| {
             summary.child(changes_label(changes))
+        })
+        .when_some(at, |summary, at| {
+            summary.child(format!(
+                "{} に読み込み",
+                local_time::clock_time(at, local_time::offset_seconds((at / 1000.) as i64))
+            ))
         })
 }
 
@@ -307,8 +371,11 @@ fn branch_list(graph: &GitGraph, open: bool, cx: &Context<Root>) -> Div {
         .iter()
         .filter(|branch| !branch.remote || !tracked.contains(branch.name.as_str()))
         .collect();
+    // Local branches first, the one checked out at their top, then the remote ones, each by `localeCompare`.
     branches.sort_by(|a, b| {
-        (a.remote, head != Some(a.name.as_str()), &a.name).cmp(&(b.remote, head != Some(b.name.as_str()), &b.name))
+        (a.remote, head != Some(a.name.as_str()))
+            .cmp(&(b.remote, head != Some(b.name.as_str())))
+            .then_with(|| by_name(&a.name, &b.name))
     });
     div()
         .flex()
@@ -321,12 +388,13 @@ fn branch_list(graph: &GitGraph, open: bool, cx: &Context<Root>) -> Div {
                 .items_center()
                 .gap_1()
                 .tw_text_sm()
+                .font_weight(FontWeight::MEDIUM)
                 .cursor_pointer()
                 .child(anim::chevron(
                     "graph-branches-chevron",
                     Turn::Quarter,
                     open,
-                    14.,
+                    16.,
                     rgb(MUTED_FG),
                     Tween::TRANSITION,
                 ))
@@ -364,13 +432,15 @@ fn branch_row(graph: &GitGraph, branch: &GitBranch, index: usize, head: bool) ->
     let url = github_url(graph)
         .zip(remote.and_then(|name| name.strip_prefix("origin/")))
         .map(|(url, branch)| branch_url(url, branch));
+    // The icon's color (gasho-web's `BranchRow`); the name is in the text's.
     let color = if head {
-        LANE_COLORS[1]
+        EMERALD_400
     } else if branch.remote {
-        LANE_COLORS[0]
+        SKY_300
     } else {
         MUTED_FG
     };
+    let link = SharedString::from(format!("graph-branch-link/{index}"));
     div()
         .flex()
         .items_center()
@@ -387,66 +457,132 @@ fn branch_row(graph: &GitGraph, branch: &GitBranch, index: usize, head: bool) ->
         )))
         .child(
             div()
-                .flex_1()
+                .id(("graph-branch-name", index))
                 .min_w_0()
                 .truncate()
                 .font_family(MONO)
-                .text_color(rgb(color))
+                .tooltip(tooltip::text(branch.name.clone()))
                 .child(mono_text(branch.name.clone())),
         )
-        .when(head, |row| row.child(badge("チェックアウト中".into(), "local", false)))
-        .when(!branch.remote, |row| row.child(upstream_state(branch)))
-        .when_some(url, |row, url| {
+        .when(head, |row| {
             row.child(
                 div()
-                    .id(("graph-branch-link", index))
                     .flex_none()
-                    .cursor_pointer()
-                    .rounded(px(RADIUS_MD))
-                    .hover_now(|button| button.bg(rgb(SURFACE_RAISED)))
-                    .child(icon("external-link", 14., rgb(MUTED_FG)))
-                    .on_click(move |_, _, cx| cx.open_url(&url)),
+                    .rounded(px(RADIUS_SM))
+                    .bg(alpha(EMERALD, 0x26))
+                    .px(px(6.))
+                    .text_size(px(11.))
+                    .text_color(rgb(EMERALD_300))
+                    .child("チェックアウト中"),
             )
         })
+        .child(
+            div()
+                .ml_auto()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_3()
+                .tw_text_xs()
+                .text_color(rgb(MUTED_FG))
+                .when(!branch.remote, |row| row.child(upstream_state(branch, index)))
+                .when_some(url, |row, url| {
+                    row.child(
+                        div()
+                            .id(link.clone())
+                            .flex_none()
+                            .size(px(24.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .rounded(px(RADIUS_SM))
+                            .tooltip(tooltip::text("GitHub で開く"))
+                            .hover_group(link.clone())
+                            .hover_now(|button| button.bg(rgb(SURFACE_RAISED)))
+                            .child(
+                                icon("external-link", 14., rgb(MUTED_FG))
+                                    .group_hover_now(link, |icon| icon.text_color(rgb(FOREGROUND))),
+                            )
+                            .on_click(move |_, _, cx| cx.open_url(&url)),
+                    )
+                }),
+        )
 }
 
-fn upstream_state(branch: &GitBranch) -> Div {
+/// How the branch `index` stands to its upstream (gasho-web's `UpstreamState`), each part saying what it means.
+fn upstream_state(branch: &GitBranch, index: usize) -> Stateful<Div> {
     let state = div()
+        .id(("graph-upstream", index))
         .flex_none()
         .flex()
         .gap_2()
-        .tw_text_xs()
-        .tabular_nums()
-        .text_color(rgb(MUTED_FG));
+        .tabular_nums();
     let ahead = branch.ahead.unwrap_or(0);
     let behind = branch.behind.unwrap_or(0);
+    let upstream = branch.upstream.clone().unwrap_or_default();
     if branch.upstream_gone {
-        state.child("上流は削除済み")
+        state
+            .tooltip(tooltip::text(format!("{upstream} は削除されています")))
+            .child("上流は削除済み")
     } else if branch.upstream.is_none() {
         state.child("上流なし")
     } else if ahead == 0 && behind == 0 {
-        state.child("同期済み")
+        state
+            .tooltip(tooltip::text(format!("{upstream} と同じ")))
+            .child("同期済み")
     } else {
         state
             .when(ahead > 0, |state| {
-                state.child(div().text_color(rgb(LANE_COLORS[3])).child(format!("↑{ahead}")))
+                state.child(
+                    div()
+                        .id(("graph-ahead", index))
+                        .text_color(rgb(AMBER_300))
+                        .tooltip(tooltip::text(format!(
+                            "{upstream} にまだ push していないコミット {ahead} 件"
+                        )))
+                        .child(format!("↑{ahead}")),
+                )
             })
             .when(behind > 0, |state| {
-                state.child(div().text_color(rgb(LANE_COLORS[0])).child(format!("↓{behind}")))
+                state.child(
+                    div()
+                        .id(("graph-behind", index))
+                        .text_color(rgb(SKY_300))
+                        .tooltip(tooltip::text(format!(
+                            "{upstream} にあって、まだ取り込んでいないコミット {behind} 件"
+                        )))
+                        .child(format!("↓{behind}")),
+                )
             })
     }
 }
 
-fn has_columns(panel_width: f32) -> bool {
-    panel_width - BODY_PADDING * 2. >= COLUMNS_MIN_WIDTH
+/// Which columns the commits get beside their line, by the panel's width (gasho-web's container queries).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Columns {
+    /// The short id (`@md`).
+    id: bool,
+    /// The author (`@3xl`).
+    author: bool,
 }
 
-fn commits(graph: &GitGraph, columns: bool, cx: &Context<Root>) -> Div {
+impl Columns {
+    fn of(panel_width: f32) -> Self {
+        let body = panel_width - BODY_PADDING * 2.;
+        Self {
+            id: body >= COLUMNS_MIN_WIDTH,
+            author: body >= AUTHOR_COLUMN_MIN_WIDTH,
+        }
+    }
+}
+
+fn commits(graph: &GitGraph, columns: Columns, cx: &Context<Root>) -> Div {
     let section = div()
         .flex()
         .flex_col()
         .gap_2()
-        .child(div().tw_text_sm().child("コミット"));
+        .child(div().tw_text_sm().font_weight(FontWeight::MEDIUM).child("コミット"));
     if graph.commits.is_empty() {
         return section.child(status("コミットはまだありません。", MUTED_FG));
     }
@@ -470,7 +606,7 @@ fn commits(graph: &GitGraph, columns: bool, cx: &Context<Root>) -> Div {
         })
 }
 
-fn commit_rows(shown: &Shown, rows: Range<usize>, columns: bool) -> Vec<AnyElement> {
+fn commit_rows(shown: &Shown, rows: Range<usize>, columns: Columns) -> Vec<AnyElement> {
     let graph = &shown.graph;
     let upstreams: HashMap<_, _> = graph
         .branches
@@ -505,10 +641,11 @@ fn commit_row(
     upstreams: &HashMap<&str, &str>,
     index: usize,
     now: f64,
-    columns: bool,
+    columns: Columns,
     subject: &ScrollHandle,
 ) -> Div {
     let head = graph.head_hash.as_deref() == Some(commit.hash.as_str());
+    let ground = if head { HEAD_BACKGROUND } else { BACKGROUND };
     let author = || {
         div()
             .flex_none()
@@ -520,61 +657,99 @@ fn commit_row(
     div()
         .flex()
         .items_center()
+        .w_full()
         .h(px(ROW_HEIGHT))
         .pr_3()
-        .gap_1()
         .text_size(px(13.))
         .when(head, |row| row.bg(rgb(HEAD_BACKGROUND)))
         .child(lanes(row, lane_count, head))
         .child(
-            // A flex row, so the line keeps its whole width: GPUI scrolls only as far as the direct child reaches.
             div()
-                .id(("graph-subject", index))
-                .flex()
+                .relative()
                 .flex_1()
                 .min_w_0()
-                .overflow_x_scroll()
-                .track_scroll(subject)
-                .map(|mut subject| {
-                    // The wheel scrolls the list, not this row sideways, as Web's `overflow-x-auto`.
-                    subject.style().restrict_scroll_to_axis = Some(true);
-                    subject
-                })
+                .child(
+                    // A flex row, so the line keeps its whole width: GPUI scrolls only as far as the direct child
+                    // reaches.
+                    div()
+                        .id(("graph-subject", index))
+                        .flex()
+                        .min_w_0()
+                        .overflow_x_scroll()
+                        .track_scroll(subject)
+                        .map(|mut subject| {
+                            // The wheel scrolls the list, not this row sideways, as Web's `overflow-x-auto`.
+                            subject.style().restrict_scroll_to_axis = Some(true);
+                            subject
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(6.))
+                                .pl_1()
+                                .pr_6()
+                                .children(refs(commit, index, head, graph.head.as_deref(), upstreams))
+                                .child(div().flex_none().whitespace_nowrap().child(commit.subject.clone()))
+                                .when(!columns.author, |line| line.child(author().pl_2()))
+                                .when(!columns.id, |line| line.child(short_hash(graph, commit, index))),
+                        ),
+                )
+                // Its right edge fades out, to show there is more of it (`mask-image`).
                 .child(
                     div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap_1()
-                        .pr_4()
-                        .children(refs(commit, head, graph.head.as_deref(), upstreams))
-                        .child(div().flex_none().whitespace_nowrap().child(commit.subject.clone()))
-                        .when(!columns, |line| {
-                            line.child(author().pl_2()).child(short_hash(graph, commit, index))
-                        }),
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .h_full()
+                        .w(px(FADE_WIDTH))
+                        .bg(linear_gradient(
+                            90.,
+                            linear_color_stop(alpha(ground, 0), 0.),
+                            linear_color_stop(rgb(ground), 1.),
+                        )),
                 ),
         )
-        .when(columns, |line| {
-            line.child(author().w(px(AUTHOR_WIDTH)).pl_3().truncate())
+        .when(columns.author, |line| {
+            line.child(
+                div()
+                    .id(("graph-author", index))
+                    .tooltip(tooltip::text(commit.author.clone()))
+                    .child(author().w(px(AUTHOR_WIDTH)).pl_3().truncate()),
+            )
         })
         .child(
             div()
+                .id(("graph-commit-time", index))
                 .w(px(64.))
                 .flex_none()
                 .whitespace_nowrap()
                 .text_right()
                 .tw_text_xs()
                 .text_color(rgb(MUTED_FG))
+                .tooltip(tooltip::text(local_time::date_time(
+                    commit.at,
+                    local_time::offset_seconds((commit.at / 1000.) as i64),
+                )))
                 .child(relative_time(commit.at, now)),
         )
-        .when(columns, |line| {
-            line.child(short_hash(graph, commit, index).w(px(62.)).text_right())
+        .when(columns.id, |line| {
+            line.child(
+                div()
+                    .w(px(64.))
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    .child(short_hash(graph, commit, index)),
+            )
         })
 }
 
 fn short_hash(graph: &GitGraph, commit: &GitCommit, index: usize) -> Hovered<Stateful<Div>> {
     let url = github_url(graph).map(|url| format!("{url}/commit/{}", encode_uri_component(&commit.hash)));
     let short: String = commit.hash.chars().take(7).collect();
+    let opens = url.is_some();
     div()
         .id(("graph-commit-link", index))
         .flex_none()
@@ -583,16 +758,28 @@ fn short_hash(graph: &GitGraph, commit: &GitCommit, index: usize) -> Hovered<Sta
         .text_color(rgb(MUTED_FG))
         .font_family(MONO)
         .child(short)
-        .hover_now({
-            let opens = url.is_some();
-            move |hash| if opens { hash.text_color(rgb(FOREGROUND)) } else { hash }
+        .when(opens, |hash| hash.tooltip(tooltip::text("GitHub でコミットを開く")))
+        .hover_now(move |hash| {
+            if opens {
+                hash.text_color(rgb(FOREGROUND)).underline()
+            } else {
+                hash
+            }
         })
         .when_some(url, |hash, url| {
             hash.cursor_pointer().on_click(move |_, _, cx| cx.open_url(&url))
         })
 }
 
-fn refs(commit: &GitCommit, head: bool, head_branch: Option<&str>, upstreams: &HashMap<&str, &str>) -> Vec<Div> {
+/// The branches and tags at a commit (gasho-web's `Refs`): a local branch and the remote branch it tracks there make
+/// one badge, with a cloud mark.
+fn refs(
+    commit: &GitCommit,
+    index: usize,
+    head: bool,
+    head_branch: Option<&str>,
+    upstreams: &HashMap<&str, &str>,
+) -> Vec<Stateful<Div>> {
     let remote: HashSet<_> = commit
         .refs
         .iter()
@@ -630,47 +817,77 @@ fn refs(commit: &GitCommit, head: bool, head_branch: Option<&str>, upstreams: &H
     });
     let mut badges = Vec::new();
     if head && head_branch.is_none() {
-        badges.push(badge("HEAD".into(), "head", false));
+        badges.push(badge(
+            (index, 0),
+            "HEAD".into(),
+            "head",
+            false,
+            "HEAD（特定のブランチを指していません）".into(),
+        ));
     }
-    badges.extend(refs.into_iter().map(|reference| {
-        let on_remote = reference.kind == "local"
-            && upstreams
-                .get(reference.name.as_str())
-                .is_some_and(|upstream| synced.contains(upstream));
+    badges.extend(refs.into_iter().enumerate().map(|(i, reference)| {
+        let upstream = (reference.kind == "local")
+            .then(|| upstreams.get(reference.name.as_str()).copied())
+            .flatten();
+        let on_remote = upstream.is_some_and(|upstream| synced.contains(upstream));
+        let name = &reference.name;
+        let title = match reference.kind.as_str() {
+            "local" => format!(
+                "{name}{}{}",
+                if Some(name.as_str()) == head_branch {
+                    "（チェックアウト中）"
+                } else {
+                    ""
+                },
+                upstream
+                    .filter(|_| on_remote)
+                    .map(|upstream| format!("。{upstream} と同じコミット"))
+                    .unwrap_or_default()
+            ),
+            "remote" => format!("{name}（リモート）"),
+            _ => format!("タグ {name}"),
+        };
         badge(
+            (index, i + 1),
             reference.name.clone(),
             tone(&reference.kind, &reference.name),
             on_remote,
+            title,
         )
     }));
     badges
 }
 
-fn badge(label: String, tone: &str, on_remote: bool) -> Div {
-    let color = match tone {
-        "head" => EMERALD,
-        "local" => LANE_COLORS[1],
-        "remote" => SKY,
-        _ => LANE_COLORS[3],
+/// A branch's or a tag's badge (gasho-web's `RefBadge`: `rounded-md px-1.5 py-px font-mono text-[11px] font-medium
+/// ring-1`, in its tone's colors), saying what it is under the pointer.
+fn badge((commit, at): (usize, usize), label: String, tone: &str, on_remote: bool, title: String) -> Stateful<Div> {
+    // The ground, the text and the ring of each tone (gasho-web's `TONE`).
+    let (ground, text, ring) = match tone {
+        "head" => (rgb(EMERALD), EMERALD_950, rgb(EMERALD_400)),
+        "local" => (alpha(EMERALD, 0x1a), EMERALD_300, alpha(EMERALD, 0x4d)),
+        "remote" => (alpha(SKY, 0x1a), SKY_300, alpha(SKY, 0x40)),
+        _ => (alpha(AMBER, 0x1a), AMBER_300, alpha(AMBER, 0x40)),
     };
     div()
+        .id(SharedString::from(format!("graph-ref/{commit}/{at}")))
+        .tooltip(tooltip::text(title))
         .flex()
         .flex_none()
         .items_center()
         .gap_1()
-        .px_1()
-        .rounded(px(RADIUS_MD))
+        .px(px(6.))
+        .py(px(1.))
+        .rounded(px(RADIUS_SM))
         .border_1()
-        .border_color(soft(color))
-        .bg(soft(color))
+        .border_color(ring)
+        .bg(ground)
         .text_size(px(11.))
-        .text_color(rgb(color))
-        .when(tone == "head", |pill| {
-            pill.bg(rgb(EMERALD)).text_color(rgb(EMERALD_950))
-        })
-        .when(tone == "tag", |pill| pill.child(icon("tag", 12., rgb(color))))
+        .line_height(px(14.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(text))
+        .when(tone == "tag", |pill| pill.child(icon("tag", 12., rgb(text))))
         .child(div().whitespace_nowrap().font_family(MONO).child(mono_text(label)))
-        .when(on_remote, |pill| pill.child(icon("cloud", 12., rgb(color))))
+        .when(on_remote, |pill| pill.child(icon("cloud", 12., rgb(text)).opacity(0.8)))
 }
 
 fn lanes(row: GraphRow, lane_count: usize, head: bool) -> impl IntoElement {
@@ -692,20 +909,24 @@ fn lanes(row: GraphRow, lane_count: usize, head: bool) -> impl IntoElement {
             let color = LANE_COLORS[row.color];
             let background = if head { HEAD_BACKGROUND } else { BACKGROUND };
             if head {
-                let outer = Bounds::new(center - point(px(8.), px(8.)), size(px(16.), px(16.)));
+                // A ring of radius 7.5, its line 1.5 wide, at 60% (`r={7.5} strokeWidth={1.5} opacity={0.6}`).
+                let outer = Bounds::new(center - point(px(8.25), px(8.25)), size(px(16.5), px(16.5)));
                 window.paint_quad(gpui::quad(
                     outer,
-                    px(8.),
+                    px(8.25),
                     gpui::transparent_black(),
                     px(1.5),
-                    rgb(color),
+                    alpha(color, 0x99),
                     gpui::BorderStyle::default(),
                 ));
             }
             let radius = px(if head { 5. } else { 4. });
-            draw_dot(window, center, radius, color);
             if row.merge {
-                draw_dot(window, center, radius - px(2.), background);
+                // A circle drawn in the ground with a line 2 wide: a ring 1 outside the radius and 1 inside it.
+                draw_dot(window, center, radius + px(1.), color);
+                draw_dot(window, center, radius - px(1.), background);
+            } else {
+                draw_dot(window, center, radius, color);
             }
         },
     )
@@ -794,15 +1015,78 @@ mod tests {
         let mut panel = GraphPanel::default();
         panel.show(graph(vec![commit("c", &["b"]), commit("b", &["a"]), commit("a", &[])]));
         let shown = panel.shown.as_ref().unwrap();
-        assert_eq!(commit_rows(shown, 1..3, true).len(), 2);
-        assert!(commit_rows(shown, 3..3, false).is_empty());
+        assert_eq!(commit_rows(shown, 1..3, Columns::of(620.)).len(), 2);
+        assert!(commit_rows(shown, 3..3, Columns::of(380.)).is_empty());
     }
 
     #[test]
-    fn author_and_short_id_get_columns_from_web_md_width() {
-        assert!(!has_columns(380.));
-        assert!(!has_columns(COLUMNS_MIN_WIDTH + BODY_PADDING * 2. - 1.));
-        assert!(has_columns(COLUMNS_MIN_WIDTH + BODY_PADDING * 2.));
-        assert!(has_columns(620.));
+    fn the_short_id_gets_a_column_from_web_md_width_and_the_author_from_3xl() {
+        let of = |id, author| Columns { id, author };
+        assert_eq!(Columns::of(380.), of(false, false));
+        assert_eq!(
+            Columns::of(COLUMNS_MIN_WIDTH + BODY_PADDING * 2. - 1.),
+            of(false, false)
+        );
+        assert_eq!(Columns::of(COLUMNS_MIN_WIDTH + BODY_PADDING * 2.), of(true, false));
+        // A docked panel is 620px at the widest: the author stays after the subject, as on gasho-web.
+        assert_eq!(Columns::of(620.), of(true, false));
+        assert_eq!(Columns::of(AUTHOR_COLUMN_MIN_WIDTH + BODY_PADDING * 2.), of(true, true));
+    }
+
+    #[test]
+    fn a_graph_read_before_is_shown_at_once_when_opened_again() {
+        let mut panel = GraphPanel::new(false);
+        let key = |repo: &str| Some(("m1".to_owned(), "s1".to_owned(), Some(repo.to_owned())));
+        panel.open(key("a"));
+        assert!(panel.shown.is_none());
+        panel.show(graph(vec![commit("a1", &[])]));
+        let read_at = panel.at;
+        assert!(read_at.is_some());
+
+        panel.open(key("b"));
+        assert!(panel.shown.is_none(), "another repository's graph is not read yet");
+        assert!(panel.at.is_none());
+        panel.loading = true;
+        panel.error = Some("読み込めませんでした。".into());
+
+        panel.open(key("a"));
+        let shown = panel.shown.as_ref().expect("the graph read before is shown");
+        assert_eq!(shown.graph.commits[0].hash, "a1");
+        assert_eq!(panel.at, read_at);
+        assert!(!panel.loading && panel.error.is_none(), "b's read is not a's");
+        assert!(!panel.branches_open, "the branches stay as they were left");
+
+        // Closed, the panel keeps it for when it opens again.
+        panel.open(None);
+        assert!(panel.shown.is_none());
+        panel.open(key("a"));
+        assert!(panel.shown.is_some());
+    }
+
+    #[test]
+    fn branches_are_listed_by_locale_compare_local_ones_first() {
+        let branch = |name: &str, remote: bool| GitBranch {
+            name: name.into(),
+            remote,
+            hash: String::new(),
+            upstream: None,
+            upstream_gone: false,
+            ahead: None,
+            behind: None,
+        };
+        let mut names = [
+            branch("Zeta", false),
+            branch("alpha", false),
+            branch("main", false),
+            branch("origin/b", true),
+        ];
+        let head = Some("main");
+        names.sort_by(|a, b| {
+            (a.remote, head != Some(a.name.as_str()))
+                .cmp(&(b.remote, head != Some(b.name.as_str())))
+                .then_with(|| by_name(&a.name, &b.name))
+        });
+        let names: Vec<_> = names.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(names, ["main", "alpha", "Zeta", "origin/b"]);
     }
 }

@@ -1,6 +1,7 @@
 //! 「すべて更新」 of the 端末 screen, as gasho-web's `update-all` has it: the working servers whose gasho-daemon can be
 //! updated now, one after another, each once its update is done, and the Gasho server last (its restart drops this
-//! app's connection, which the app makes again by itself). A failure does not stop the rest.
+//! app's connection, which the app makes again by itself, and the run waits until it is past its trial). A failure
+//! does not stop the rest.
 
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
@@ -70,7 +71,7 @@ pub fn targets(machines: &Machines) -> Vec<UpdateTarget> {
         let rolled_back = m.update.as_ref()?.rolled_back.as_ref().is_some_and(|r| r.from == to);
         (!rolled_back).then(|| UpdateTarget {
             machine: Some(m.id.clone()),
-            name: format!("「{}」の gasho-daemon", m.name),
+            name: m.name.clone(),
             version: to,
             back: false,
         })
@@ -92,61 +93,111 @@ pub fn targets(machines: &Machines) -> Vec<UpdateTarget> {
     daemons.chain(hub).collect()
 }
 
-/// What the dialog that asks first says each of `targets` does and what waits on it.
-pub fn describe(machines: &Machines, targets: &[UpdateTarget]) -> String {
-    let mut lines: Vec<String> = targets
+/// What waits on a working server that an update would affect (gasho-web's `pendingWork`): inputs still to send, and
+/// permission requests. A question read from the session's screen ("question:…") is read again after the restart; a
+/// permission request held through Claude Code's hook is not.
+pub fn pending_work(machine: &MachineInfo) -> (u32, usize) {
+    let inputs = machine.sessions.iter().map(|s| s.pending_inputs).sum();
+    let requests = (machine.sessions.iter())
+        .flat_map(|s| &s.permission_requests)
+        .filter(|r| !r.id.starts_with("question:"))
+        .count();
+    (inputs, requests)
+}
+
+/// Whether `version` is of a Rust program (1.x and later); 0.x were TypeScript, released in 4rtofl/Gasho.
+fn is_rust(version: &str) -> bool {
+    version_key(version)[0] >= 1
+}
+
+/// The changes between two versions of gasho-daemon (`hub` false) or of the Gasho server, on GitHub (gasho-web's
+/// `releaseChangesUrl`): each release is tagged <program>-v<version>, the TypeScript ones (0.x) in 4rtofl/Gasho and the
+/// Rust ones in the program's own repository. Between a TypeScript and a Rust version, the newer one's release.
+pub fn changes_url(hub: bool, from: &str, to: &str) -> String {
+    let (program, rust) = if hub {
+        ("hub", "4rtofl/Gasho.Hub")
+    } else {
+        ("daemon", "4rtofl/Gasho.Daemon")
+    };
+    let repository = |v: &str| if is_rust(v) { rust } else { "4rtofl/Gasho" };
+    let tag = |v: &str| format!("{program}-v{v}");
+    if is_rust(from) != is_rust(to) {
+        let newer = if version_key(from) > version_key(to) { from } else { to };
+        return format!("https://github.com/{}/releases/tag/{}", repository(newer), tag(newer));
+    }
+    format!(
+        "https://github.com/{}/compare/{}...{}",
+        repository(to),
+        tag(from),
+        tag(to)
+    )
+}
+
+/// A trial's length as the screen says it: in minutes when whole ones, else in seconds (gasho-web's `trialLength`).
+pub fn trial_length(ms: f64) -> String {
+    if ms % 60_000. == 0. {
+        format!("{}分", ms / 60_000.)
+    } else {
+        format!("{}秒", (ms / 1000.).round())
+    }
+}
+
+/// What a working server's row says while its new gasho-daemon is on trial (gasho-web's `trialLabel`).
+pub fn trial_label(trial_ms: Option<f64>) -> String {
+    let length = trial_ms
+        .map(|ms| format!("{}ほど。", trial_length(ms)))
+        .unwrap_or_default();
+    format!("新しいバージョンを確かめています（{length}起動できなければ、自動で前のバージョンに戻ります）")
+}
+
+/// A line of 「すべて更新」's dialog: what it updates, from and to which version, and what waits on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateItem {
+    pub name: String,
+    pub from: Option<String>,
+    pub to: String,
+    /// Inputs still to send, and permission requests (a working server's).
+    pub inputs: u32,
+    pub requests: usize,
+    /// Its changes on GitHub, where the version it goes from is known.
+    pub changes: Option<String>,
+}
+
+/// What 「すべて更新」's dialog lists, in the order it updates them (gasho-web's `ConfirmUpdateEverything`).
+pub fn items(machines: &Machines, targets: &[UpdateTarget]) -> Vec<UpdateItem> {
+    targets
         .iter()
         .map(|target| match &target.machine {
             Some(id) => {
                 let machine = machines.list.iter().find(|m| m.id == *id);
-                let from = machine.and_then(|m| m.daemon_version.as_deref());
-                let mut line = match from {
-                    Some(from) => format!("・{}：{from} → {}", target.name, target.version),
-                    None => format!("・{}：{}", target.name, target.version),
-                };
-                let inputs: u32 = machine.map_or(0, |m| m.sessions.iter().map(|s| s.pending_inputs).sum());
-                let requests = machine.map_or(0, |m| {
-                    m.sessions
-                        .iter()
-                        .flat_map(|s| &s.permission_requests)
-                        .filter(|r| !r.id.starts_with("question:"))
-                        .count()
-                });
-                if inputs > 0 {
-                    line.push_str(&format!(
-                        "\n　送るのを待っている入力が {inputs} 件あります。送り終えてから切り替えます（5 分たっても残っていれば、更新をやめます）。"
-                    ));
+                let from = machine.and_then(|m| m.daemon_version.clone());
+                let (inputs, requests) = machine.map(pending_work).unwrap_or_default();
+                UpdateItem {
+                    name: target.name.clone(),
+                    changes: from.as_deref().map(|from| changes_url(false, from, &target.version)),
+                    from,
+                    to: target.version.clone(),
+                    inputs,
+                    requests,
                 }
-                if requests > 0 {
-                    line.push_str(&format!(
-                        "\n　権限の確認を待っているものが {requests} 件あります。動かし直したあとは Gasho から答えられなくなります。"
-                    ));
-                }
-                line
             }
             None => {
-                let from = machines.server.as_ref().map(|s| s.version.as_str()).unwrap_or_default();
-                format!("・{}：{from} → {}（最後に更新します）", target.name, target.version)
+                let from = machines.server.as_ref().map(|s| s.version.clone());
+                UpdateItem {
+                    name: target.name.clone(),
+                    changes: from.as_deref().map(|from| changes_url(true, from, &target.version)),
+                    from,
+                    to: target.version.clone(),
+                    inputs: 0,
+                    requests: 0,
+                }
             }
         })
-        .collect();
-    lines.push(String::new());
-    lines.push(
-        "working server は 1 台ずつ、新しいバージョンを取り込み、起動できることを確かめてから切り替えます。1 台の更新が終わってから、次に進みます。うまくいかなかったものは何も変えずに、残りを続けます。"
-            .into(),
-    );
-    lines.push(
-        "セッションは止まりません。動かし直すあいだ（10 秒ほど）は、その working server の様子が届きません。".into(),
-    );
-    if targets.iter().any(|t| t.machine.is_none()) {
-        lines.push(
-            "Gasho サーバーは、working server の更新がすべて終わってから更新します。起動し直すあいだ、Gasho との接続が切れます。"
-                .into(),
-        );
-    }
-    lines.push("この画面を離れると、そのとき更新しているもののあとは更新しません。".into());
-    lines.join("\n")
+        .collect()
 }
+
+/// What 「すべて更新」's dialog says under the list.
+pub const ALL_NOTE: &str = "上から順に、前の更新が終わってから次を更新します。うまくいかなかったものは何も変えずに、残りを続けます。この画面を離れると、そのあとは更新しません。";
 
 /// Where a working server's update stands, as 「すべて更新」 waits for it before the next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -189,6 +240,39 @@ pub fn update_outcome(machine: Option<&MachineInfo>, version: &str, failed_befor
     }
 }
 
+/// Where the Gasho server's update stands, as 「すべて更新」 waits for it (gasho-web's `hubUpdateOutcome`): running
+/// while this app is not connected to it and while the update runs, its trial included; done once it runs `version`
+/// past its trial; failed when it failed or went back by itself. `before` is the times of the failure and of the going
+/// back its row showed when the update was started.
+pub fn hub_outcome(
+    server: Option<&ServerInfo>,
+    online: bool,
+    version: &str,
+    before: (Option<f64>, Option<f64>),
+) -> Outcome {
+    let Some((server, update)) = server.and_then(|s| Some((s, s.update.as_ref()?))).filter(|_| online) else {
+        return Outcome::Running;
+    };
+    if update
+        .failed
+        .as_ref()
+        .is_some_and(|f| f.version == version && Some(f.at) != before.0)
+    {
+        return Outcome::Failed;
+    }
+    if (update.rolled_back.as_ref()).is_some_and(|r| r.from == version && Some(r.at) != before.1) {
+        return Outcome::Failed;
+    }
+    if update.progress.is_some() {
+        return Outcome::Running;
+    }
+    if server.version == version {
+        Outcome::Done
+    } else {
+        Outcome::Running
+    }
+}
+
 struct Running {
     target: UpdateTarget,
     /// Whether the command was sent.
@@ -196,6 +280,8 @@ struct Running {
     /// The `requestId` of the command, until it is answered.
     request: Option<String>,
     failed_before: Option<f64>,
+    /// The Gasho server's: the times of its failure and of its going back when it was started.
+    hub_before: (Option<f64>, Option<f64>),
     seen: bool,
     since: Instant,
 }
@@ -255,11 +341,17 @@ impl UpdateAll {
                 }
                 None => None,
             };
+            let hub = machines.server.as_ref().and_then(|s| s.update.as_ref());
+            let hub_before = (
+                hub.and_then(|u| u.failed.as_ref()).map(|f| f.at),
+                hub.and_then(|u| u.rolled_back.as_ref()).map(|r| r.at),
+            );
             self.running = Some(Running {
                 target: target.clone(),
                 sent: false,
                 request: None,
                 failed_before,
+                hub_before,
                 seen: false,
                 since: now,
             });
@@ -292,24 +384,41 @@ impl UpdateAll {
         running.request = None;
         if !ok {
             self.fail_to_start(error.unwrap_or_default());
-        } else if running.target.machine.is_none() {
-            // gasho-hub restarts: nothing to wait for, and the connection is made again by itself.
-            self.running = None;
         }
         true
     }
 
-    /// Looks at what the working server says of the update being waited for, and at how long it takes.
-    pub fn observe(&mut self, machines: &Machines, now: Instant) {
+    /// Whether it waits for the Gasho server's update to be done, which drops this app's connection as it restarts:
+    /// the run goes on once the app is connected again.
+    pub fn waits_for_hub(&self) -> bool {
+        self.running
+            .as_ref()
+            .is_some_and(|r| r.target.machine.is_none() && r.sent && r.request.is_none())
+    }
+
+    /// Looks at what the working server (or the Gasho server, while this app is `online` to it) says of the update
+    /// being waited for, and at how long it takes.
+    pub fn observe(&mut self, machines: &Machines, online: bool, now: Instant) {
         let Some(running) = &mut self.running else {
-            return;
-        };
-        let Some(id) = running.target.machine.clone() else {
             return;
         };
         if running.request.is_some() || !running.sent {
             return;
         }
+        let Some(id) = running.target.machine.clone() else {
+            let version = running.target.version.clone();
+            match hub_outcome(machines.server.as_ref(), online, &version, running.hub_before) {
+                Outcome::Running => {
+                    if now.saturating_duration_since(running.since) >= WAIT {
+                        self.fail(format!(
+                            "{version} への更新が10分たっても終わらないので、待たずに次に進みました。"
+                        ));
+                    }
+                }
+                Outcome::Done | Outcome::Failed | Outcome::Gone => self.running = None,
+            }
+            return;
+        };
         let machine = machines.list.iter().find(|m| m.id == id);
         let version = running.target.version.clone();
         if machine
@@ -322,7 +431,7 @@ impl UpdateAll {
         match update_outcome(machine, &version, running.failed_before, running.seen) {
             Outcome::Running => {
                 if now.saturating_duration_since(running.since) >= WAIT {
-                    let why = format!("{version} への更新が 10 分たっても終わらないので、待たずに次に進みました。");
+                    let why = format!("{version} への更新が10分たっても終わらないので、待たずに次に進みました。");
                     self.fail(why);
                 }
             }
