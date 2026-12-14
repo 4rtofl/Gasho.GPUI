@@ -97,7 +97,7 @@ pub enum Inline {
         label: Vec<Inline>,
         url: String,
     },
-    /// Shown as a link to it (`画像：…`); in Claude's replies, as a picture with the Beta feature reply-images.
+    /// Shown as a link to it (`画像：…`); in Claude's replies, as a picture.
     Image {
         alt: String,
         url: String,

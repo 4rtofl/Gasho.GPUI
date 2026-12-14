@@ -368,7 +368,7 @@ fn place_in(laid: &[(String, bool)], index: usize, heights: &HashMap<String, f32
 /// What Tab reaches in the notifications, in the order of gasho-web's page.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
-    /// 「すべて既読」 (Beta: notification-read-all).
+    /// 「すべて既読」.
     ReadAll,
     /// 「すべて表示」 or 「重ねる」.
     Toggle,
@@ -378,10 +378,10 @@ pub enum Target {
     Dismiss(String),
 }
 
-/// The targets of the cards shown, by their ids; first 「すべて既読」, with `read_all` (Beta: notification-read-all).
-pub fn targets<'a>(shown: impl IntoIterator<Item = &'a str>, total: usize, read_all: bool) -> Vec<Target> {
+/// The targets of the cards shown, by their ids; first 「すべて既読」.
+pub fn targets<'a>(shown: impl IntoIterator<Item = &'a str>, total: usize) -> Vec<Target> {
     let mut targets = vec![];
-    if read_all && total > 0 {
+    if total > 0 {
         targets.push(Target::ReadAll);
     }
     if can_expand(total) {
@@ -755,11 +755,12 @@ mod tests {
     }
 
     #[test]
-    fn tab_goes_through_the_button_and_each_card_and_its_x_then_leaves() {
-        let all = targets(["a", "b"], 4, false);
+    fn tab_goes_through_the_buttons_and_each_card_and_its_x_then_leaves() {
+        let all = targets(["a", "b"], 4);
         assert_eq!(
             all,
             [
+                Target::ReadAll,
                 Target::Toggle,
                 Target::Open("a".into()),
                 Target::Dismiss("a".into()),
@@ -767,23 +768,23 @@ mod tests {
                 Target::Dismiss("b".into()),
             ]
         );
-        assert_eq!(step(&all, None, false), Some(Target::Toggle));
+        assert_eq!(step(&all, None, false), Some(Target::ReadAll));
+        assert_eq!(step(&all, Some(&Target::ReadAll), false), Some(Target::Toggle));
         assert_eq!(step(&all, Some(&Target::Toggle), false), Some(Target::Open("a".into())));
         assert_eq!(step(&all, Some(&Target::Dismiss("b".into())), false), None);
         assert_eq!(step(&all, None, true), Some(Target::Dismiss("b".into())));
-        assert_eq!(step(&all, Some(&Target::Toggle), true), None);
+        assert_eq!(step(&all, Some(&Target::ReadAll), true), None);
         // A card that went away is as if none were reached.
-        assert_eq!(step(&all, Some(&Target::Open("z".into())), false), Some(Target::Toggle));
+        assert_eq!(
+            step(&all, Some(&Target::Open("z".into())), false),
+            Some(Target::ReadAll)
+        );
 
         // One card has no button to spread them.
-        assert_eq!(targets(["a"], 1, false)[0], Target::Open("a".into()));
+        assert_eq!(targets(["a"], 1)[..2], [Target::ReadAll, Target::Open("a".into())]);
         // 「すべて既読」 comes first, before 「すべて表示」, once there is a notification to read.
-        assert_eq!(targets(["a", "b"], 2, true)[..2], [Target::ReadAll, Target::Toggle]);
-        assert_eq!(
-            targets(["a"], 1, true)[..2],
-            [Target::ReadAll, Target::Open("a".into())]
-        );
-        assert!(targets([], 0, true).is_empty());
+        assert_eq!(targets(["a", "b"], 2)[..2], [Target::ReadAll, Target::Toggle]);
+        assert!(targets([], 0).is_empty());
         assert_eq!(step(&[], None, false), None);
     }
 }

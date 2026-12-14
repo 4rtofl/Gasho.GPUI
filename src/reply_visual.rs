@@ -1,4 +1,4 @@
-//! The `gasho-ui` blocks an agent puts in its reply (the Beta feature reply-visuals, 4rtofl/Gasho.Epic#647), read
+//! The `gasho-ui` blocks an agent puts in its reply (4rtofl/Gasho.Epic#647), read
 //! as a title and a table: GPUI draws no charts, and the Web screen does. A block this does not read stays the code
 //! block it was.
 //!

@@ -10,8 +10,8 @@ use gasho_gpui::motion::{CubicBezier, Tween, ease};
 use gasho_gpui::reply_turns::{self, Segment};
 use gasho_gpui::reply_visual::{self, Visual};
 use gasho_gpui::state::{
-    ATTACHMENT_THUMBNAILS, REPLY_IMAGES, SentFile, SentFileKind, SentFiles, SessionStatus, SkillInfo, Transcript,
-    TranscriptBlock, TranscriptEntry, TranscriptRole,
+    SentFile, SentFileKind, SentFiles, SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry,
+    TranscriptRole,
 };
 use gasho_gpui::transcript_group::{self, Call, CallState, Item, Part, ShellOutput};
 use gasho_gpui::usage::parse_iso;
@@ -52,7 +52,7 @@ use super::{
 pub const COLUMN: f32 = 768.;
 
 /// How the conversation shows the files in it: whether the session's working server is connected, and whether an image
-/// the user sent is a small picture of it in its message (the Beta feature attachment-thumbnails). And whether the
+/// the user sent is a small picture of it in its message (none in a sample of the settings). And whether the
 /// session is at its work there, so that a tool call still without its result runs.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Files {
@@ -62,7 +62,7 @@ pub(super) struct Files {
     /// The window is narrower than a computer's screen (gasho-web's `md:`): the images sent take smaller slots. Set
     /// where the conversation is drawn: which images are read does not depend on it.
     pub(super) narrow: bool,
-    /// The images of Claude's replies are pictures (the Beta feature reply-images).
+    /// The images of Claude's replies are pictures (none in a sample of the settings).
     pub(super) pictures: bool,
     /// The window's height, of which a picture of Claude's is at most 70 % high. Set where the conversation is drawn,
     /// as `narrow`.
@@ -77,10 +77,10 @@ impl Files {
         let session = live.open_session().filter(|(m, _)| m.connected);
         Self {
             online: session.is_some(),
-            thumbnails: live.machines.beta_enabled(ATTACHMENT_THUMBNAILS),
+            thumbnails: true,
             at_work: session.is_some_and(|(_, s)| matches!(s.status, SessionStatus::Busy | SessionStatus::Waiting)),
             narrow: false,
-            pictures: live.machines.beta_enabled(REPLY_IMAGES),
+            pictures: true,
             window_height: Pixels::ZERO,
             in_card: false,
         }
@@ -134,7 +134,7 @@ struct Rows {
 }
 
 /// Whether the conversation ends with the latest turn shown (in its card, or what the agent does in it), as laid out
-/// `layout`: the work in the background shows there with the Beta feature activity-while-working.
+/// `layout`: the work in the background shows there.
 pub(super) fn latest_turn_shown(detail: &Detail, layout: Layout) -> bool {
     layout.cards
         && detail.transcript.loaded
@@ -144,8 +144,7 @@ pub(super) fn latest_turn_shown(detail: &Detail, layout: Layout) -> bool {
         )
 }
 
-/// How the conversation's rows are laid out: whether Claude's replies are in cards (the Beta feature
-/// ai-response-cards), and whether the session is at its work, which a turn with nothing in it yet shows as a card only
+/// How the conversation's rows are laid out: whether Claude's replies are in cards, and whether the session is at its work, which a turn with nothing in it yet shows as a card only
 /// while it is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Layout {
@@ -252,8 +251,6 @@ struct MarkdownCache {
     held: u64,
     /// The `gasho-ui` blocks of the replies read, by the code's length and its hash: none for one not read.
     visuals: HashMap<(usize, u64), ReadVisual>,
-    /// Whether the replies' `gasho-ui` blocks are tables (the Beta feature reply-visuals).
-    reply_visuals: bool,
 }
 
 /// How a text was read: as Markdown, with what becomes of its HTML, or by a card's parser.
@@ -304,16 +301,12 @@ impl TranscriptCache {
         parsed.blocks.clone()
     }
 
-    /// The `gasho-ui` block `code` of a reply as a title and a table, when the Beta feature reply-visuals is on and it
-    /// reads.
+    /// The `gasho-ui` block `code` of a reply as a title and a table, when it reads.
     pub(super) fn visual(&self, lang: &str, code: &str) -> Option<Rc<Visual>> {
         if lang != reply_visual::LANG {
             return None;
         }
         let mut cache = self.markdown.borrow_mut();
-        if !cache.reply_visuals {
-            return None;
-        }
         let key = (code.len(), cache.hasher.hash_one(code));
         let frame = cache.frame;
         let (visual, drawn) = cache
@@ -322,11 +315,6 @@ impl TranscriptCache {
             .or_insert_with(|| (reply_visual::read(code).map(Rc::new), frame));
         *drawn = frame;
         visual.clone()
-    }
-
-    /// Whether the replies' `gasho-ui` blocks are drawn as tables: once a frame, before anything is drawn in it.
-    pub(super) fn set_reply_visuals(&self, on: bool) {
-        self.markdown.borrow_mut().reply_visuals = on;
     }
 
     /// Forgets the Markdown not drawn in the last frame, nor, while `conversation` is shown, in its last drawing: a text
@@ -431,8 +419,8 @@ pub struct View<'a> {
     /// a text to put back, and whether it was sent before the first entry of the conversation read.
     pub unsent: Option<UnsentView>,
     pub outside_banner: Option<OutsideBanner>,
-    /// The field of the list of the turns: the conversation shows a turn at a time where the Beta feature
-    /// session-paging has it (the session screen only).
+    /// The field of the list of the turns: the conversation shows a turn at a time where it has its turns (the session
+    /// screen only).
     pub page_query: Option<Entity<TextInput>>,
     /// The layers the parts of the tabs and the header that go on moving are laid out over.
     pub(super) layers: RootLayers<'a>,
@@ -468,8 +456,7 @@ pub struct TranscriptView<'a> {
     /// The layer that draws the parts of the transcript that go on moving, where the transcript is drawn in a cached
     /// view: without one, they move where they are.
     pub(super) layer: Option<&'a Slots>,
-    /// What the cards of Claude's replies say of the session, while they are shown (the Beta feature
-    /// ai-response-cards).
+    /// What the cards of Claude's replies say of the session, while they are shown.
     pub(super) cards: Option<reply_card::CardsOf>,
     /// The window is at least 640px wide (Tailwind's `sm:`).
     pub(super) wide: bool,
@@ -664,7 +651,7 @@ fn behind_composer() -> impl IntoElement {
     .bottom_0()
 }
 
-/// The transcript, or the page of its turns where the Beta feature session-paging has them.
+/// The transcript, or the page of its turns where it has them.
 pub(super) fn render_transcript_area(
     live: &Live,
     detail: &Detail,
@@ -986,9 +973,9 @@ fn render_transcript(
                         title: None,
                         carried: None,
                     };
-                    // The latest turn goes on with the steps of the turns before it (the Beta feature work-steps,
-                    // `useCarried`): those of the last of them, as far as they are loaded.
-                    if cards.steps && index + 1 == grouped.rows.len() && turn.shows_working(cards) {
+                    // The latest turn goes on with the steps of the turns before it (`useCarried`): those of the
+                    // last of them, as far as they are loaded.
+                    if index + 1 == grouped.rows.len() && turn.shows_working(cards) {
                         let before: Vec<&Range<usize>> = (grouped.rows[..index].iter().rev())
                             .filter_map(|row| match row {
                                 Row::Card { items, .. } => Some(items),
@@ -2055,7 +2042,7 @@ fn render_entry(
 }
 
 /// What the user typed, as Markdown, with the files sent from Gasho as chips in their places, as gasho-web's
-/// `UserText`: with the Beta feature attachment-thumbnails, an image as a small picture of it. Its parts are `gap`
+/// `UserText`: an image as a small picture of it. Its parts are `gap`
 /// apart, as what they are drawn in spaces them (`space-y-2` in a bubble, nothing on a page), but the files: the 4px
 /// below them (their `mb-1`) takes the place of the gap after them.
 #[allow(clippy::too_many_arguments)]
@@ -2118,14 +2105,14 @@ pub(super) fn user_text(
 
 /// How a file the user sent is shown in its message.
 enum AttachmentShown {
-    /// By its name, as without the Beta feature attachment-thumbnails.
+    /// By its name.
     Chip,
     /// An empty box of the picture's size, while the image is read: the conversation does not move when it comes.
     Reading,
     Picture(Arc<gpui::RenderImage>),
 }
 
-/// An image as a small picture while the Beta feature attachment-thumbnails is on and the working server is connected:
+/// An image as a small picture while the conversation shows them and the working server is connected:
 /// read, or being read or about to be. Its chip again while the server is away or when it could not be read or shown,
 /// as gasho-web's `AttachmentChip` falls back to it; the chip still opens what was read.
 fn attachment_shown(name: &str, entry: Option<&MediaEntry>, files: Files) -> AttachmentShown {
@@ -3039,8 +3026,7 @@ pub(super) fn markdown_body(
     )
 }
 
-/// An agent's reply: its `gasho-ui` blocks are titles and tables while the Beta feature reply-visuals is on.
-/// Its images are pictures while the Beta feature reply-images is on (`files.pictures`).
+/// An agent's reply: its `gasho-ui` blocks are titles and tables, and its images pictures (`files.pictures`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reply_body(
     key: &str,
@@ -4382,7 +4368,6 @@ mod layer_tests {
         let square = picture(40, 40, cx);
         root.update(cx, |root, _| {
             sending(root, true, &[], vec![(SHOT, square)]);
-            beta(root, &[ATTACHMENT_THUMBNAILS]);
             let transcript = &mut root.detail_mut().expect("the session is open").transcript;
             transcript.entries = vec![
                 serde_json::from_value(serde_json::json!({
@@ -4412,7 +4397,6 @@ mod layer_tests {
         assert_eq!(time.origin.y - thumbnail.bottom(), px(4.));
 
         root.update(cx, |root, _| {
-            beta(root, &[ATTACHMENT_THUMBNAILS, gasho_gpui::state::SESSION_PAGING]);
             root.detail_mut().expect("the session is open").transcript.turns =
                 serde_json::from_value(serde_json::json!([{"index": 0, "uuid": "u", "prompt": "見て"}]))
                     .expect("the turns");
@@ -4449,7 +4433,6 @@ mod layer_tests {
 
         root.update(cx, |root, _| {
             sending(root, true, &[], vec![(SHOT, attached)]);
-            beta(root, &[ATTACHMENT_THUMBNAILS]);
             let transcript = &mut root.detail_mut().expect("the session is open").transcript;
             transcript.entries = vec![
                 serde_json::from_value(serde_json::json!({
@@ -4466,38 +4449,11 @@ mod layer_tests {
         assert!(rest_on(cx, "attachment-thumbnail"));
     }
 
-    /// The Beta features `ids` on, and no other.
-    fn beta(root: &mut Root, ids: &[&str]) {
+    /// The session's folder, from the list of sessions [`sending`] set.
+    fn follow(root: &mut Root) {
         let Screen::Connected(live) = &mut root.screen else {
             unreachable!("the tests' window is connected")
         };
-        let features: Vec<_> = ids
-            .iter()
-            .map(|id| {
-                serde_json::json!({
-                    "id": id, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#1", "status": "trial",
-                    "default": true, "requires": {}, "on": true, "chosen": false, "enabled": true, "missing": []
-                })
-            })
-            .collect();
-        live.machines.beta = serde_json::from_value(serde_json::json!({"channel": "beta", "features": features}))
-            .expect("the Beta features");
-    }
-
-    /// The Beta feature reply-images on or off.
-    fn reply_images(root: &mut Root, on: bool) {
-        let Screen::Connected(live) = &mut root.screen else {
-            unreachable!("the tests' window is connected")
-        };
-        live.machines.beta = serde_json::from_value(serde_json::json!({
-            "channel": "beta",
-            "features": [{
-                "id": REPLY_IMAGES, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#576", "status": "trial",
-                "default": false, "requires": {}, "on": on, "chosen": on, "enabled": on, "missing": []
-            }]
-        }))
-        .expect("the Beta features");
-        // The session's folder, from the list of sessions [`sending`] set.
         live.follow_open_session();
     }
 
@@ -4513,9 +4469,9 @@ mod layer_tests {
         detail.transcript.revision += 1;
     }
 
-    // As gasho-web's `ReplyImage` (`IMG`): with the Beta feature reply-images, an image of Claude's is a picture as large
-    // as it is, at most as wide as the text and 70 % of the window high. Without the feature, once it cannot be read,
-    // and while the working server it is on is away, it is its link.
+    // As gasho-web's `ReplyImage` (`IMG`): an image of Claude's is a picture as large as it is, at most as wide as the
+    // text and 70 % of the window high. Once it cannot be read, and while the working server it is on is away, it is its
+    // link.
     #[test]
     fn claude_s_images_are_pictures_as_large_as_they_are_within_the_text_and_seven_tenths_of_the_window() {
         let mut cx = TestAppContext::single();
@@ -4540,7 +4496,7 @@ mod layer_tests {
                     ("/repo/docs/gone.png", MediaEntry::Failed),
                 ],
             );
-            reply_images(root, true);
+            follow(root);
         });
         redraw(&root, cx);
         let tall = cx
@@ -4566,10 +4522,6 @@ mod layer_tests {
         redraw(&root, cx);
         assert!(cx.debug_bounds("reply-image:https://example.test/tall.png").is_some());
         assert!(cx.debug_bounds("reply-picture:/tmp/small.png").is_none());
-
-        root.update(cx, |root, _| reply_images(root, false));
-        redraw(&root, cx);
-        assert!(cx.debug_bounds("reply-picture:https://example.test/tall.png").is_none());
     }
 
     // As gasho-web's `FolderImage`: an image in the session's folder is read as the files panel reads its files, with a
@@ -4582,7 +4534,7 @@ mod layer_tests {
         root.update(cx, |root, _| {
             sending(root, true, &[], vec![("/repo/docs/a.png", MediaEntry::Loading(7))]);
             replied(root, "![図](./docs/a.png)");
-            reply_images(root, true);
+            follow(root);
             let detail = root.detail_mut().unwrap();
             detail
                 .asked_files
@@ -5074,13 +5026,9 @@ mod cache_tests {
     }
 
     #[test]
-    fn a_reply_s_gasho_ui_block_is_a_table_only_while_reply_visuals_is_on_and_it_reads() {
+    fn a_reply_s_gasho_ui_block_is_a_table_only_where_it_reads() {
         let cache = TranscriptCache::default();
         let block = r#"{"component": "donut-chart", "title": "内訳", "data": [{"label": "a", "value": 1}]}"#;
-        // Off: the code block it was.
-        assert!(cache.visual("gasho-ui", block).is_none());
-
-        cache.set_reply_visuals(true);
         let visual = cache.visual("gasho-ui", block).unwrap();
         assert_eq!(visual.title, "内訳");
         // Read once while it is drawn.
@@ -5099,11 +5047,7 @@ mod cache_tests {
                 .is_none()
         );
 
-        cache.set_reply_visuals(false);
-        assert!(cache.visual("gasho-ui", block).is_none());
-
         // Forgotten once not drawn.
-        cache.set_reply_visuals(true);
         cache.sweep(false);
         cache.sweep(false);
         assert!(cache.markdown.borrow().visuals.is_empty());
@@ -5307,7 +5251,7 @@ mod attachment_tests {
     }
 
     #[test]
-    fn an_image_is_a_picture_only_with_the_beta_feature_and_its_chip_when_it_cannot_be_read() {
+    fn an_image_is_a_picture_where_thumbnails_are_shown_and_its_chip_when_it_cannot_be_read() {
         gpui_platform::headless().run(|cx| {
             let image = Image::from_bytes(ImageFormat::Bmp, bmp(4, 3))
                 .to_image_data(cx.svg_renderer())
@@ -5328,10 +5272,10 @@ mod attachment_tests {
             };
             let away = Files { online: false, ..on };
 
-            // Without the Beta feature, its chip, as before, even once it was read for the viewer.
+            // Where thumbnails are not shown (the settings' sample), its chip, even once it was read for the viewer.
             assert_eq!(shown(off, Some(&loaded)), "chip");
             assert_eq!(shown(off, None), "chip");
-            // With it, a picture once read, and its box while it is read.
+            // Where they are, a picture once read, and its box while it is read.
             assert_eq!(shown(on, Some(&loaded)), "picture");
             assert_eq!(shown(on, Some(&MediaEntry::Loading(1))), "reading");
             assert_eq!(shown(on, None), "reading");
@@ -5352,11 +5296,11 @@ mod attachment_tests {
     }
 
     #[test]
-    fn the_images_sent_are_read_only_with_the_beta_feature_while_the_server_is_connected() {
+    fn the_images_sent_are_read_only_while_the_server_is_connected() {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
-                let set = |root: &mut Root, connected: bool, channel: &str, on: bool| {
+                let set = |root: &mut Root, connected: bool| {
                     let Screen::Connected(live) = &mut root.screen else {
                         panic!("expected connected screen");
                     };
@@ -5368,17 +5312,6 @@ mod attachment_tests {
                         .unwrap(),
                     ]
                     .into();
-                    live.machines.beta = Some(
-                        serde_json::from_value(serde_json::json!({
-                            "channel": channel,
-                            "features": [{
-                                "id": ATTACHMENT_THUMBNAILS, "name": "添付の縮小表示", "description": "",
-                                "epic": "4rtofl/Gasho.Epic#328", "status": "trial", "default": true,
-                                "on": on, "chosen": false, "enabled": on
-                            }]
-                        }))
-                        .unwrap(),
-                    );
                     let detail = live.detail.as_mut().unwrap();
                     detail.media.make_mut().clear();
                     detail.transcript.entries = serde_json::from_value(serde_json::json!([
@@ -5397,19 +5330,11 @@ mod attachment_tests {
                     asked
                 };
 
-                set(root, true, "beta", true);
+                set(root, true);
                 root.fetch_media(cx);
                 assert_eq!(asked(root), [IMAGE]);
 
-                set(root, true, "beta", false);
-                root.fetch_media(cx);
-                assert!(asked(root).is_empty(), "off, the chips stay and nothing is read");
-
-                set(root, true, "stable", true);
-                root.fetch_media(cx);
-                assert!(asked(root).is_empty(), "the Stable channel has no Beta feature");
-
-                set(root, false, "beta", true);
+                set(root, false);
                 root.fetch_media(cx);
                 assert!(asked(root).is_empty(), "nothing is asked of a server away");
             });

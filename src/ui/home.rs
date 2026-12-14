@@ -22,8 +22,7 @@ use gasho_gpui::local_time;
 use gasho_gpui::motion::Tween;
 use gasho_gpui::notification_stack::{self, Drag, STACK_OFFSET, Target, step, targets};
 use gasho_gpui::state::{
-    GashoNotification, LatestVersions, MachineInfo, MachineList, Machines, NOTIFICATION_READ_ALL, SessionInfo,
-    SessionStatus, TokenDay,
+    GashoNotification, LatestVersions, MachineInfo, MachineList, Machines, SessionInfo, SessionStatus, TokenDay,
 };
 use gasho_gpui::usage::relative_time;
 use gasho_gpui::worktree::basename;
@@ -641,7 +640,6 @@ pub fn render_home(
             .child(render_notifications(
                 &unread,
                 &root.notifications,
-                live.machines.beta_enabled(NOTIFICATION_READ_ALL),
                 now,
                 tile_inner(Size::Small),
                 window,
@@ -1525,8 +1523,7 @@ impl Root {
         }
         let unread = unread_notifications(live);
         let shown = notification_stack::shown(unread.len(), self.notifications.expanded);
-        let read_all = live.machines.beta_enabled(NOTIFICATION_READ_ALL);
-        let targets = targets(unread.iter().take(shown).map(|n| n.id.as_str()), unread.len(), read_all);
+        let targets = targets(unread.iter().take(shown).map(|n| n.id.as_str()), unread.len());
         let focused = self.notifications.focused.clone().filter(|t| targets.contains(t));
         if tab {
             self.notifications.focused = step(&targets, focused.as_ref(), m.shift);
@@ -1583,7 +1580,6 @@ fn heading_button(id: &'static str) -> impl StatefulInteractiveElement + ParentE
 fn render_notifications(
     unread: &[&GashoNotification],
     state: &Notifications,
-    read_all: bool,
     now: f64,
     width: f32,
     window: &mut Window,
@@ -1617,7 +1613,7 @@ fn render_notifications(
                 .flex()
                 .items_center()
                 .gap_3()
-                .when(read_all && total > 0, |b| {
+                .when(total > 0, |b| {
                     let ids: Vec<String> = unread.iter().map(|n| n.id.clone()).collect();
                     b.child(ring(
                         heading_button("notifications-read-all")
@@ -2796,7 +2792,9 @@ mod tests {
                 };
                 assert_eq!(ids(root), ["n2", "n3", "n4"]);
 
-                // Tab reaches the button, then the first card and its ×: Enter on the × reads it.
+                // Tab reaches 「すべて既読」 and the button, then the first card and its ×: Enter on the × reads it.
+                assert!(root.notification_key(&key("tab"), false, cx));
+                assert_eq!(root.notifications.focused, Some(Target::ReadAll));
                 assert!(root.notification_key(&key("tab"), false, cx));
                 assert_eq!(root.notifications.focused, Some(Target::Toggle));
                 assert!(root.notification_key(&key("enter"), false, cx));
@@ -2815,6 +2813,7 @@ mod tests {
                 // Esc leaves the cards, and Enter then does nothing.
                 assert!(root.notification_key(&key("escape"), false, cx));
                 assert!(!root.notification_key(&key("enter"), false, cx));
+                assert!(root.notification_key(&key("tab"), false, cx));
                 assert!(root.notification_key(&key("tab"), false, cx));
                 assert!(root.notification_key(&key("tab"), false, cx));
                 assert!(root.notification_key(&key("tab"), false, cx));

@@ -1,7 +1,7 @@
-//! The clone dialog of the Beta feature clone-palette, as gasho-web's `components/clone-palette.tsx`: one box where the
+//! The clone dialog, as gasho-web's `components/clone-palette.tsx`: one box where the
 //! repository, the folder it goes into and its name are picked in turn, each kept as a chip at the box's left (its ×
 //! goes back to it, as Backspace in the empty box does); then the clone and the registration as they go, with the time
-//! they have taken, and what can be done next. On Stable, the clone dialog's form ([`super::dialogs`]).
+//! they have taken, and what can be done next.
 //!
 //! Built as gasho-web builds it on EasyUI's Spotlight Search: a box over a list whose one highlight glides to the row
 //! picked with ↑↓ or the mouse by framer-motion's spring 520/40/0.6 ([`Spring::GLIDE`]), Enter running it; EasyUI's
@@ -2205,21 +2205,13 @@ mod root_tests {
         assert_eq!(done.status(), "終わりました");
     }
 
-    fn palette_window(app: &mut gpui::TestAppContext, beta: bool) -> (Entity<Root>, &mut VisualTestContext) {
+    fn palette_window(app: &mut gpui::TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
         let (root, cx) = window_for_test(app, |cx| root_for_test("m1", "s1", cx));
         root.update(cx, |root, cx| {
             let Screen::Connected(live) = &mut root.screen else {
                 panic!("expected connected screen");
             };
             live.machines.list = vec![box_machine()].into();
-            if beta {
-                let feature = json!({
-                    "id": "clone-palette", "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#335",
-                    "status": "trial", "default": true, "requires": {}, "on": true, "chosen": false, "enabled": true,
-                    "missing": []
-                });
-                live.machines.beta = serde_json::from_value(json!({"channel": "beta", "features": [feature]})).ok();
-            }
             // Read a moment ago: not asked again.
             live.cloneable.sent("m1", "read".into());
             live.cloneable.answered(
@@ -2249,14 +2241,8 @@ mod root_tests {
     }
 
     #[gpui::test]
-    fn the_palette_opens_in_place_of_the_form_while_the_beta_feature_is_enabled(app: &mut gpui::TestAppContext) {
-        let (root, cx) = palette_window(app, false);
-        cx.update(|window, cx| root.update(cx, |root, cx| root.open_clone(window, cx)));
-        root.read_with(cx, |root, _| {
-            assert!(matches!(&root.screen, Screen::Connected(live) if matches!(live.dialog, Some(Dialog::Clone(_)))));
-        });
-        root.update(cx, |root, cx| root.close_modal(cx));
-        let (root, cx) = palette_window(app, true);
+    fn the_clone_dialog_is_the_palette(app: &mut gpui::TestAppContext) {
+        let (root, cx) = palette_window(app);
         cx.update(|window, cx| root.update(cx, |root, cx| root.open_clone(window, cx)));
         cx.run_until_parked();
         assert_eq!(step(&root, cx), Step::Repo);
@@ -2265,7 +2251,7 @@ mod root_tests {
     // `sm:top-16 w-[min(37.5rem,…)]`: the box 58 high, the list 380, the steps 40; the highlight on the first row.
     #[gpui::test]
     fn the_palette_lies_where_gasho_web_s_does(app: &mut gpui::TestAppContext) {
-        let (root, cx) = palette_window(app, true);
+        let (root, cx) = palette_window(app);
         cx.simulate_resize(gpui::size(px(1440.), px(900.)));
         cx.update(|window, cx| root.update(cx, |root, cx| root.open_clone_palette(window, cx)));
         cx.run_until_parked();
@@ -2295,7 +2281,7 @@ mod root_tests {
     // Enter picks the row, Backspace in the empty box goes back, ↑↓ go round; the clone, its answers, and what is next.
     #[gpui::test]
     fn the_keys_go_through_the_steps_as_gasho_web_s(app: &mut gpui::TestAppContext) {
-        let (root, cx) = palette_window(app, true);
+        let (root, cx) = palette_window(app);
         cx.update(|window, cx| root.update(cx, |root, cx| root.open_clone_palette(window, cx)));
         cx.run_until_parked();
         root.update(cx, |root, cx| root.set_value(CLONE_QUERY, "owner/repo", cx));

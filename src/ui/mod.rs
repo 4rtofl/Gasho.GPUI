@@ -109,10 +109,9 @@ use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
-    ACCOUNT_USAGE, BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, GITHUB_AUTOMATIONS,
-    GashoNotification, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PastConversation,
-    PermissionDecision, PlanMode, QuestionAnswer, REPLY_VISUALS, SESSION_PAGING, SETTINGS_SIDEBAR, SentFileKind,
-    SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry,
+    BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, GashoNotification, HiddenTranscripts,
+    HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode, QuestionAnswer,
+    SentFileKind, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry,
     TranscriptRole, Watching, WorktreeHeading, agent_of, display_name,
 };
 use gasho_gpui::transcript_group;
@@ -218,7 +217,7 @@ pub enum Route {
     },
     Devices,
     Plugins,
-    /// The automations of the working servers, shown in the sidebar while their Beta feature is enabled.
+    /// The automations of the working servers, shown in the sidebar.
     Automations,
     Beta,
     #[cfg(feature = "just-chat")]
@@ -1111,7 +1110,7 @@ struct Detail {
     /// first drawn (an error open, the rest closed).
     toggled: Versioned<HashSet<String>>,
     /// The images Claude sent in this session, by their path on the working server, and those of its replies drawn as
-    /// pictures (the Beta feature reply-images), by that path or their address on the web.
+    /// pictures, by that path or their address on the web.
     media: Versioned<HashMap<String, MediaEntry>>,
     /// The images of Claude's replies asked for with `file.get`, by their path from the session's folder: where they are
     /// kept in `media`, and the generation they were asked with.
@@ -1173,7 +1172,7 @@ struct Detail {
     /// The `requestId` of the `session.cancelInput` not answered yet, with the input it takes back.
     cancelling: Option<(String, String)>,
     transcript_cache: detail::TranscriptCache,
-    /// What the reply cards of the conversation keep of their own (the Beta feature ai-response-cards).
+    /// What the reply cards of the conversation keep of their own.
     reply_cards: reply_card::Cards,
 }
 
@@ -1609,11 +1608,8 @@ impl Live {
         let id = machine.id.clone();
         let usage = machine.connected && machine.can_read_usage && session.agent() == CLAUDE;
         // The usage of the account the session runs with, where it can be read; else the default account's.
-        // With the Beta feature account-usage only (gasho-web's `readsAccountUsage`).
-        let account = session
-            .account
-            .clone()
-            .filter(|_| machine.can_read_account_usage && self.machines.beta_enabled(ACCOUNT_USAGE));
+        // gasho-web's `readsAccountUsage`.
+        let account = session.account.clone().filter(|_| machine.can_read_account_usage);
         if usage {
             self.send(&ClientToHub::UsageGet {
                 machine: id.clone(),
@@ -1678,8 +1674,8 @@ impl Live {
             Loading::Older if detail.can_load_older() => Some(transcript.start),
             Loading::Older => return,
         };
-        // The pages of session-paging list all the turns: the latest page brings them (older pages have them already).
-        let turns = which == Loading::Last && self.machines.beta_enabled(SESSION_PAGING);
+        // The pages list all the turns: the latest page brings them (older pages have them already).
+        let turns = which == Loading::Last;
         let message = ClientToHub::TranscriptGet {
             machine: transcript.machine.clone(),
             session_id: transcript.session_id.clone(),
@@ -1789,7 +1785,7 @@ impl Live {
                 }
                 // A turn begun may use a skill added since the skills were read: they are read again, as gasho-web
                 // does.
-                if detail.transcript.turns.as_ref().map_or(0, Vec::len) > before && self.machines.skill_tags_enabled() {
+                if detail.transcript.turns.as_ref().map_or(0, Vec::len) > before {
                     self.read_skills();
                 }
                 return true;
@@ -1976,17 +1972,17 @@ const NAMES_SEARCH: usize = 15;
 const NAMES_REPLACE: usize = 16;
 /// A registered device's new name, in its dialog on the devices' screen.
 const DEVICE_NAME: usize = 17;
-/// What narrows the list of the turns, on the pages of the Beta feature session-paging.
+/// What narrows the list of the turns, on the session's pages.
 const PAGE_QUERY: usize = 18;
-/// 「設定を探す」, on the settings screen of the Beta feature settings-sidebar.
+/// 「設定を探す」, on the settings screen.
 const SETTINGS_QUERY: usize = 19;
-/// 「名前や ID で探す」, on the 「Beta 機能」 screen of the Beta feature beta-screen-columns.
+/// 「名前や ID で探す」, on the 「Beta 機能」 screen.
 const BETA_QUERY: usize = 20;
 /// The name of a fork, in its dialog.
 const FORK_NAME: usize = 21;
 /// The name of a session, in the dialog its menu opens.
 pub(crate) const SESSION_NAME: usize = 22;
-/// The one box of the clone palette (the Beta feature clone-palette): the repository, the place, then the name.
+/// The one box of the clone palette: the repository, the place, then the name.
 const CLONE_QUERY: usize = 23;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2760,7 +2756,6 @@ impl Root {
                     let clicked = Self::on_notification_clicked(notification, cx);
                     notify::show(notification.title.clone(), clicked);
                 }
-                let beta = matches!(message, HubToClient::Beta { .. });
                 after.plugins_changed |= matches!(message, HubToClient::Plugins { .. } | HubToClient::Snapshot { .. });
                 // What the machines did not take: of the open session, and the answers.
                 let version = live.machines.list.version();
@@ -2769,14 +2764,11 @@ impl Root {
                 if let Some(HubToClient::ServerResult { request_id, result }) = &message {
                     live.beta_result(request_id, result);
                 }
-                if beta {
-                    live.ask_turns();
-                }
                 if machines_changed {
                     self.accounts.sync(&live.machines.list);
                 }
-                // The accounts open read their usage again as they, or the Beta features, change.
-                if (machines_changed || beta) && self.accounts.usage_to_read(&live.machines) {
+                // The accounts open read their usage again as they change.
+                if machines_changed && self.accounts.usage_to_read(&live.machines) {
                     live.read_account_usage(None);
                 }
                 if let Some(HubToClient::CommandResult {
@@ -2874,7 +2866,7 @@ impl Root {
                     self.follow_cleared(cx);
                 }
                 // The runs are read again as an automation runs, or a working server comes or goes.
-                if after.machines_changed || beta {
+                if after.machines_changed {
                     self.sync_automation_runs(cx);
                 }
                 if let Some(key) = removed_session {
@@ -3019,7 +3011,7 @@ impl Root {
                         (false, false) => &[],
                     };
                 }
-                if matches!(live.route, Route::Settings) && live.machines.beta_enabled(SETTINGS_SIDEBAR) {
+                if matches!(live.route, Route::Settings) {
                     return self.settings_fields(live);
                 }
                 if live.route == Route::Beta {
@@ -3027,13 +3019,6 @@ impl Root {
                         &[BETA_QUERY]
                     } else {
                         &[]
-                    };
-                }
-                if matches!(live.route, Route::Settings) && headings(live).is_some() {
-                    return if self.settings.renaming.is_some() {
-                        &[HEADING_TITLE, HEADING_NEW]
-                    } else {
-                        &[HEADING_NEW]
                     };
                 }
                 let listing = self.turn_list_open();
@@ -3242,7 +3227,6 @@ impl Root {
                         self.run_palette_row(row, window, cx);
                     }
                 }
-                FOLDER | CLONE_REPO | CLONE_AS if self.clone_dialog_open() => self.clone_repo(cx),
                 FOLDER | LAUNCH_NAME => self.launch(cx),
                 FOLDER_NAME => self.make_folder(cx),
                 CLONE_REPO | CLONE_AS => self.clone_in_launcher(cx),
@@ -3480,7 +3464,7 @@ impl Root {
         self.fetch_media(cx);
     }
 
-    /// Reads the image `src` of a reply of Claude's, drawn as a picture (the Beta feature reply-images), unless it was
+    /// Reads the image `src` of a reply of Claude's, drawn as a picture, unless it was
     /// asked for already: from the web; from the session's folder with `file.get`, as the files panel reads its files;
     /// else by its absolute path, as the files Claude sent are read.
     fn read_reply_image(&mut self, src: &str, cx: &mut Context<Self>) {
@@ -4786,9 +4770,6 @@ impl Render for Root {
         {
             let conversation = matches!(live.route, Route::Session { .. }) && !self.panel_alone();
             detail.transcript_cache.sweep(conversation);
-            detail
-                .transcript_cache
-                .set_reply_visuals(live.machines.beta_enabled(REPLY_VISUALS));
         }
         self.accounts.prepare_inputs(cx);
         if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing()) {
@@ -4940,14 +4921,9 @@ impl Render for Root {
             (Route::Automations, _, _) => {
                 automations::render(live, &self.automations, main_width, cx).into_any_element()
             }
-            (Route::Beta, _, _) => beta::render(
-                live,
-                &self.beta_page,
-                &self.inputs[BETA_QUERY],
-                self.sidebar.narrow,
-                window.viewport_size().width >= px(640.),
-                cx,
-            ),
+            (Route::Beta, _, _) => {
+                beta::render(live, &self.beta_page, &self.inputs[BETA_QUERY], self.sidebar.narrow, cx)
+            }
             #[cfg(feature = "just-chat")]
             (Route::JustChat, _, _) => just_chat::render(self, live, f32::from(window.viewport_size().width), cx),
             (Route::Settings, _, _) => settings::render(&self.settings_page(live), cx),
@@ -6447,9 +6423,7 @@ impl Root {
         }
         items.push(page("端末", "key-round", Route::Devices));
         items.push(page("プラグイン", "puzzle", Route::Plugins));
-        if live.machines.beta_enabled(GITHUB_AUTOMATIONS) {
-            items.push(page("自動処理", "bot", Route::Automations));
-        }
+        items.push(page("自動処理", "bot", Route::Automations));
         if live.machines.beta_features().is_some() {
             items.push(page("Beta 機能", "flask-conical", Route::Beta));
         }
@@ -6727,16 +6701,8 @@ impl Root {
         cx.notify();
     }
 
-    fn pick_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
-        self.set_value(FOLDER, folder, cx);
-        cx.notify();
-    }
-
     /// A folder typed anew in the launcher: Claude Code's question for the one before goes.
     fn folder_typed(&mut self, cx: &mut Context<Self>) {
-        if self.clone_dialog_open() {
-            return;
-        }
         if let Some(launcher) = self.launcher_mut() {
             launcher.flow.cancel();
         }
@@ -8543,7 +8509,14 @@ mod tests {
             #[cfg(feature = "just-chat")]
             chat: just_chat::ChatPage::default(),
             ws: None,
-            detail: Some(Detail::new(open_machine, open_session, false)),
+            // Read with its turns asked for, which came without: the conversation as a whole until a test gives it
+            // turns, as gasho-web's `fallback` (the pages show once it has them).
+            detail: Some({
+                let mut detail = Detail::new(open_machine, open_session, false);
+                detail.transcript.loaded = true;
+                detail.transcript.asked_turns = true;
+                detail
+            }),
             worktree_history: History::default(),
             trail: trail::Trail::default(),
             launcher: None,
@@ -8857,17 +8830,6 @@ mod tests {
                     ..MachineInfo::default()
                 }]
                 .into();
-                live.machines.beta = serde_json::from_value(json!({
-                    "channel": "beta",
-                    "features": [{
-                        "id": "session-paging", "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#312",
-                        "status": "trial", "default": true, "requires": {"web": "1.51.0", "daemon": "1.51.0"},
-                        "on": true, "chosen": false, "enabled": false,
-                        "missing": [{"part": "web", "need": "1.51.0", "reason": "version"}]
-                    }]
-                }))
-                .unwrap();
-
                 live.load(Loading::Last);
                 assert!(live.detail.as_ref().unwrap().transcript.asked_turns);
                 assert_eq!(
@@ -8961,7 +8923,7 @@ mod tests {
     }
 
     #[test]
-    fn the_skills_are_read_again_as_a_turn_begins_while_their_tags_show() {
+    fn the_skills_are_read_again_as_a_turn_begins() {
         use serde_json::{Value, json};
         use std::{net::TcpListener, sync::mpsc, thread};
 
@@ -8980,19 +8942,6 @@ mod tests {
             });
             let asked =
                 json!({"type": "session.skills", "requestId": "gpui-skills-s1", "machine": "m1", "sessionId": "s1"});
-            let beta = |tags: bool| {
-                let feature = |id: &str, on: bool| {
-                    json!({
-                        "id": id, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#405", "status": "trial",
-                        "default": true, "requires": {}, "on": on, "chosen": false, "enabled": on, "missing": []
-                    })
-                };
-                serde_json::from_value(json!({
-                    "channel": "beta",
-                    "features": [feature(SESSION_PAGING, true), feature(gasho_gpui::state::SKILL_TAGS, tags)]
-                }))
-                .unwrap()
-            };
             let answer = |ok: bool, names: &[&str]| -> HubToClient {
                 serde_json::from_value(json!({
                     "type": "command.result", "requestId": "gpui-skills-s1", "machine": "m1",
@@ -9048,7 +8997,6 @@ mod tests {
                     ..MachineInfo::default()
                 }]
                 .into();
-                live.machines.beta = beta(true);
                 live.detail.as_mut().unwrap().transcript.turns = Some(vec![]);
 
                 // Read as the session opens.
@@ -9072,14 +9020,8 @@ mod tests {
                 live.message_for_detail(answer(false, &[]));
                 assert_eq!(names(live), ["a"]);
 
-                // Without the tags, a turn begun does not read them.
-                live.machines.beta = beta(false);
+                // The skill added meanwhile is read with the next turn begun.
                 assert!(live.message_for_detail(turn(2)));
-                assert!(live.detail.as_ref().unwrap().skills_request.is_none());
-
-                // With them, the skill added meanwhile is read.
-                live.machines.beta = beta(true);
-                assert!(live.message_for_detail(turn(3)));
                 assert_eq!(sent_rx.recv_timeout(Duration::from_secs(5)).unwrap(), asked);
                 live.message_for_detail(answer(true, &["a", "b"]));
                 assert_eq!(names(live), ["a", "b"]);
@@ -9149,19 +9091,6 @@ mod tests {
                     {"id": "p1", "toolName": "Bash", "input": "{}", "always": "Bash(ls:*)"}
                 ]))]
                 .into();
-                let beta = |on: bool| {
-                    serde_json::from_value(json!({
-                        "channel": "beta",
-                        "features": [{
-                            "id": "session-paging", "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#312",
-                            "status": "trial", "default": true, "requires": {"web": "1.51.0", "daemon": "1.51.0"},
-                            "on": on, "chosen": false, "enabled": false,
-                            "missing": [{"part": "web", "need": "1.51.0", "reason": "version"}]
-                        }]
-                    }))
-                    .unwrap()
-                };
-                live.machines.beta = beta(false);
                 let detail = live.detail.as_mut().unwrap();
                 detail.transcript.turns = Some(
                     serde_json::from_value(json!([
@@ -9171,16 +9100,7 @@ mod tests {
                     .unwrap(),
                 );
 
-                // Off: the card stays over the message box, and the keys are not the card's.
-                assert!(live.composer_pages().is_none());
-                assert_eq!(root.visible_fields(cx), &[INPUT]);
-                assert!(!root.answer_card_key("1", cx));
-
-                // On: the card takes the place of the message box.
-                let Screen::Connected(live) = &mut root.screen else {
-                    panic!("expected connected screen");
-                };
-                live.machines.beta = beta(true);
+                // The card takes the place of the message box.
                 let pages = live.composer_pages().unwrap();
                 assert_eq!(pages.card.map(|r| r.id.as_str()), Some("p1"));
                 assert_eq!((pages.prefix, pages.next_number), (None, 3));
@@ -11199,7 +11119,7 @@ mod tests {
                         .map(|e| e.item.label.clone())
                         .collect::<Vec<_>>()
                 };
-                let pages = ["ホーム", "端末", "プラグイン", "設定"];
+                let pages = ["ホーム", "端末", "プラグイン", "自動処理", "設定"];
                 assert_eq!(labels(root, "ページ"), pages);
                 assert!(!labels(root, "操作").iter().any(|label| label.contains("ログアウト")));
 
@@ -11210,7 +11130,7 @@ mod tests {
                     .expect("the Beta channel");
                 assert_eq!(
                     labels(root, "ページ"),
-                    ["ホーム", "端末", "プラグイン", "Beta 機能", "設定"]
+                    ["ホーム", "端末", "プラグイン", "自動処理", "Beta 機能", "設定"]
                 );
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();

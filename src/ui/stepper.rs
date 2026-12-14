@@ -1,5 +1,4 @@
-//! easyui's Stepper, as gasho-web's `components/ui/stepper.tsx` draws it (the Beta feature work-steps,
-//! 4rtofl/Gasho.Epic#702): the steps an agent wrote for its work, a circle for each (done, the one now, one to come)
+//! easyui's Stepper, as gasho-web's `components/ui/stepper.tsx` draws it (4rtofl/Gasho.Epic#702): the steps an agent wrote for its work, a circle for each (done, the one now, one to come)
 //! on a line down the left, the line filled under the steps done. The ring of the step now moves to the next one, a
 //! step done draws its check, the line fills, and a step's row opens and closes what is under it (its tool calls);
 //! where the OS asks for less motion, at once. Only the vertical form is kept, as gasho-web's.

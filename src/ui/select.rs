@@ -8,7 +8,7 @@ use crate::ui::theme::rgb;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Div, FocusHandle, KeyDownEvent, MouseButton, SharedString, Window, deferred, div, prelude::*, px,
+    AnyElement, App, FocusHandle, KeyDownEvent, MouseButton, SharedString, Window, deferred, div, prelude::*, px,
 };
 
 use super::icons::icon;
@@ -321,17 +321,6 @@ pub(super) fn select(
     pick: Option<OnPick>,
 ) -> AnyElement {
     Select::new(id, focus, options, selected, pick).into_any_element()
-}
-
-/// gasho-web's `<label className="block max-w-sm space-y-1.5">`: `name` in `text-xs text-muted-foreground` over `field`.
-pub(super) fn labelled(name: impl Into<SharedString>, field: impl IntoElement) -> Div {
-    div()
-        .max_w(px(384.))
-        .flex()
-        .flex_col()
-        .gap(px(6.))
-        .child(div().tw_text_xs().text_color(MUTED_FG()).child(name.into()))
-        .child(field)
 }
 
 #[cfg(test)]

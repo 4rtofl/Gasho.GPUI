@@ -1,8 +1,7 @@
-//! The conversation a turn at a time, for the session screen of the Beta feature session-paging (4rtofl/Gasho.Epic#312,
-//! #402), as gasho-web's `lib/turns.ts` reads it. gasho-daemon lists the turns of the whole conversation
+//! The conversation a turn at a time, for the session screen (4rtofl/Gasho.Epic#312, #402), as gasho-web's `lib/turns.ts` reads it. gasho-daemon lists the turns of the whole conversation
 //! ([`TranscriptTurn`]): where each starts, its instruction, and its title once its work is done. The entries loaded
-//! are cut where the turns start. The skills used in a turn are found in its entries, for their tags (the Beta
-//! feature skill-tags, 4rtofl/Gasho.Epic#322, #405).
+//! are cut where the turns start. The skills used in a turn are found in its entries, for their tags
+//! (4rtofl/Gasho.Epic#322, #405).
 
 use std::borrow::Cow;
 use std::ops::Range;

@@ -1,17 +1,16 @@
-//! The session screen of the Beta feature session-paging (4rtofl/Gasho.Epic#312, #402), as gasho-web's
+//! The session screen (4rtofl/Gasho.Epic#312, #402), as gasho-web's
 //! `components/session-pages.tsx` lays it out: a Claude conversation a turn at a time. A page is one instruction of
 //! the person's and Claude's last answer to it; what came between is folded, counted. A row of ticks over the message
 //! box flips through the turns (the newest on the right), and a list looks one up. While the window is narrow, a thin
-//! bar of the turns' states stands for the ticks, and ‹ › and the list stay. With the Beta feature skill-tags too
-//! (4rtofl/Gasho.Epic#322, #405), the skills used in a turn show as tags of their names on its page, as gasho-web's
-//! `components/skill-tags.tsx` shows them.
+//! bar of the turns' states stands for the ticks, and ‹ › and the list stay. The skills used in a turn show as tags of their names on its page, as gasho-web's
+//! `components/skill-tags.tsx` shows them (4rtofl/Gasho.Epic#322, #405).
 
 use crate::ui::theme::rgb;
 use gasho_gpui::motion::{Spring, SpringRun, Tween};
 use gasho_gpui::reply_turns;
 use gasho_gpui::state::{
-    CLAUDE, MachineHookEvent, PermissionDecision, PermissionRequestInfo, SESSION_PAGING, SessionProfile, SessionStatus,
-    SkillInfo, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn,
+    CLAUDE, MachineHookEvent, PermissionDecision, PermissionRequestInfo, SessionProfile, SessionStatus, SkillInfo,
+    TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
@@ -356,12 +355,11 @@ fn page_placeholder(total: usize, latest: bool, working: bool) -> String {
 }
 
 impl Live {
-    /// The turns of the open conversation while the screen shows it a turn at a time: the Beta feature is enabled and
-    /// the session is Claude Code's. Before they are read, there are none, and the pages say why ([`no_page`]); a
+    /// The turns of the open conversation while the screen shows it a turn at a time: the session is Claude Code's. Before they are read, there are none, and the pages say why ([`no_page`]); a
     /// conversation read with them asked for that came without (gasho-daemon lists none for another agent's) is shown
     /// as a whole (gasho-web's `fallback`).
     pub(super) fn shown_turns(&self) -> Option<&[TranscriptTurn]> {
-        if !self.machines.beta_enabled(SESSION_PAGING) || !matches!(self.route, Route::Session { .. }) {
+        if !matches!(self.route, Route::Session { .. }) {
             return None;
         }
         let (_, session) = self.open_session()?;
@@ -418,7 +416,7 @@ impl Live {
             return false;
         };
         let entries = &transcript.entries[range];
-        let skills = detail.skills.as_deref().filter(|_| self.machines.skill_tags_enabled());
+        let skills = detail.skills.as_deref();
         let typed = skills.and_then(|skills| typed_of(&turns[i], entries, skills));
         turns::page_parts(entries, &turns[i].uuid, typed.is_some())
             .prompt
@@ -503,20 +501,6 @@ impl Live {
         }
         let limit = (start - turn.index).clamp(super::PAGE, MAX_PAGE);
         self.load_older(limit);
-    }
-
-    /// A conversation read before the pages were on (the Beta feature turned on) has no turns: it is read again with
-    /// them.
-    pub(super) fn ask_turns(&mut self) {
-        let enabled = self.machines.beta_enabled(SESSION_PAGING);
-        if let Some(detail) = &self.detail
-            && enabled
-            && detail.transcript.loaded
-            && !detail.transcript.asked_turns
-            && detail.loading.is_none()
-        {
-            self.load(super::Loading::Last);
-        }
     }
 }
 
@@ -930,7 +914,7 @@ impl Root {
 }
 
 /// The conversation a turn at a time, with the ticks, the list and the pill over the message box. `cards`: the answers
-/// are in cards of Claude's replies (the Beta feature ai-response-cards). `wide`: the window is at least 640px wide
+/// are in cards of Claude's replies. `wide`: the window is at least 640px wide
 /// (`sm:`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render(
@@ -959,8 +943,8 @@ pub(super) fn render(
             .text_color(MUTED_FG())
             .child(text)
     };
-    // The skills' tags show with both Beta features, once the session's skills are read.
-    let skills = detail.skills.as_deref().filter(|_| live.machines.skill_tags_enabled());
+    // The skills' tags show once the session's skills are read.
+    let skills = detail.skills.as_deref();
     let body = if turns.is_empty() {
         let none = no_page(detail, files.online);
         note(none.text())
@@ -1619,8 +1603,7 @@ struct PageOf<'a> {
     uses: &'a [SkillUse<'a>],
 }
 
-/// A page's answer in a card of Claude's reply (`PageReplyCard`), or, with the Beta feature activity-while-working,
-/// what Claude does while it works on it; then the skills it used and the way to the page that answers what it asks.
+/// A page's answer in a card of Claude's reply (`PageReplyCard`), or what Claude does while it works on it; then the skills it used and the way to the page that answers what it asks.
 fn page_card(
     page: &PageOf<'_>,
     cards: &CardsOf,
@@ -1656,9 +1639,9 @@ fn page_card(
         carried: None,
     };
     let working = card.shows_working(cards);
-    // The latest page goes on with the steps of the pages before (the Beta feature work-steps, `pagesBefore`): their
-    // entries, as far as they are loaded.
-    if cards.steps && latest && working {
+    // The latest page goes on with the steps of the pages before (`pagesBefore`): their entries, as far as they are
+    // loaded.
+    if latest && working {
         let transcript = &detail.transcript;
         let before: Vec<&[TranscriptEntry]> = (i.saturating_sub(reply_card::CARRIED)..i)
             .rev()
@@ -1697,7 +1680,7 @@ fn page_card(
         detail,
         files,
     };
-    let awaiting = (cards.live.as_ref()).is_some_and(|live| live.awaiting.is_some()) && latest;
+    let awaiting = cards.live.awaiting.is_some() && latest;
     let skills = (!uses.is_empty() && !live && !awaiting)
         .then(|| used_skills(uses, i, &detail.paging, shown.scale, shown.clock, cx).into_any_element());
     let link = (turns.get(i + 1))
@@ -3093,14 +3076,6 @@ mod layer_tests {
                 "id": "m1", "name": "box", "connected": true, "sessions": [s1]
             }]))
             .unwrap();
-            live.machines.beta = serde_json::from_value(json!({
-                "channel": "beta",
-                "features": [{
-                    "id": "session-paging", "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#312",
-                    "status": "trial", "default": true, "on": true, "chosen": false, "enabled": true
-                }]
-            }))
-            .unwrap();
             let transcript = &mut live.detail.as_mut().unwrap().transcript;
             transcript.loaded = true;
             transcript.start = 100;
@@ -3870,33 +3845,21 @@ mod layer_tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod card_tests {
-    use gasho_gpui::state::{ACTIVITY_WHILE_WORKING, AI_RESPONSE_CARDS};
     use gpui::{TestAppContext, VisualTestContext, size};
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
     use super::*;
 
     /// A window on the pages of s1 of m1, `status`, started from Gasho and running a test in the background
-    /// (`background`), the Beta features `features` on besides session-paging: its one turn, in which Claude looked,
+    /// (`background`): its one turn, in which Claude looked,
     /// then answered, and which Haiku titled.
     fn window<'a>(
         app: &'a mut TestAppContext,
         status: &str,
         background: bool,
-        features: &[&str],
     ) -> (Entity<Root>, &'a mut VisualTestContext) {
-        let features: Vec<Value> = ["session-paging"]
-            .iter()
-            .chain(features)
-            .map(|id| {
-                json!({
-                    "id": id, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#312", "status": "trial",
-                    "default": true, "on": true, "chosen": false, "enabled": true
-                })
-            })
-            .collect();
         let (root, cx) = window_for_test(app, |cx| {
             let mut root = root_for_test("m1", "s1", cx);
             let Screen::Connected(live) = &mut root.screen else {
@@ -3910,7 +3873,6 @@ mod card_tests {
                 "id": "m1", "name": "box", "connected": true, "sessions": [session]
             }]))
             .unwrap();
-            live.machines.beta = serde_json::from_value(json!({"channel": "beta", "features": features})).unwrap();
             let transcript = &mut live.detail.as_mut().unwrap().transcript;
             transcript.loaded = true;
             transcript.entries = serde_json::from_value(json!([
@@ -3943,18 +3905,13 @@ mod card_tests {
         cx.debug_bounds(selector).is_some()
     }
 
-    // gasho-web's `pagesBefore` (the Beta feature work-steps): the latest page goes on with the steps of the page before,
+    // gasho-web's `pagesBefore`: the latest page goes on with the steps of the page before,
     // which waited with steps not done. Its calls show how they went (gasho-web's page, which reads only its own
     // results, says they stopped).
     #[test]
     fn the_latest_page_goes_on_with_the_steps_of_the_page_before_as_they_went() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(
-            &mut app,
-            "busy",
-            false,
-            &[AI_RESPONSE_CARDS, ACTIVITY_WHILE_WORKING, gasho_gpui::state::WORK_STEPS],
-        );
+        let (root, cx) = window(&mut app, "busy", false);
         root.update(cx, |root, cx| {
             let steps = json!({"steps": [
                 {"title": "PR を出す", "status": "completed"},
@@ -4015,13 +3972,12 @@ mod card_tests {
         assert_eq!(cx.debug_bounds("step-check-0").expect("its check").size.width, whole);
     }
 
-    // gasho-web's `TurnPage` with ai-response-cards: the answer in a `PageReplyCard`, under its heading in bold, with
-    // when it ended at the header's right, what Claude did on the way in its activity, and its button to send the
-    // message again; the line of what was left out is not there. Without the feature, the page as it was.
+    // gasho-web's `TurnPage`: the answer in a `PageReplyCard`, under its heading in bold, with when it ended at the
+    // header's right, and its button to send the message again; the line of what was left out is not there.
     #[test]
-    fn with_cards_a_page_s_answer_is_in_a_card_with_its_heading_its_end_and_its_steps() {
+    fn a_page_s_answer_is_in_a_card_with_its_heading_and_its_end() {
         let mut app = TestAppContext::single();
-        let (_, cx) = window(&mut app, "idle", false, &[AI_RESPONSE_CARDS]);
+        let (_, cx) = window(&mut app, "idle", false);
         assert!(drawn(cx, "reply-card"));
         let card = cx.debug_bounds("reply-card").expect("the card");
         let heading = cx.debug_bounds("reply-card-heading").expect("its heading");
@@ -4030,48 +3986,32 @@ mod card_tests {
         // `mt-2.5` under the header.
         assert!(heading.top() >= speaker.bottom() + px(10.), "{heading:?} {speaker:?}");
         assert!(drawn(cx, "reply-card-time"));
-        assert!(drawn(cx, "activity-toggle"), "what it did on the way");
         assert!(drawn(cx, "reply-regenerate"), "the latest page's message, sent again");
         assert!(!drawn(cx, "page-steps"));
-
-        let mut app = TestAppContext::single();
-        let (_, cx) = window(&mut app, "idle", false, &[]);
-        assert!(!drawn(cx, "reply-card"));
-        assert!(drawn(cx, "page-steps"), "途中の発言を見る");
     }
 
-    // `PageReplyCard` with activity-while-working: while Claude works on the page, what it does, and the work in the
-    // background there and not over the message box.
+    // `PageReplyCard`: while Claude works on the page, what it does, and the work in the background there and not over
+    // the message box.
     #[test]
-    fn with_activity_while_working_the_page_claude_works_on_shows_what_it_does_and_its_work_in_the_background() {
+    fn the_page_claude_works_on_shows_what_it_does_and_its_work_in_the_background() {
         let mut app = TestAppContext::single();
-        let (_, cx) = window(&mut app, "busy", true, &[AI_RESPONSE_CARDS, ACTIVITY_WHILE_WORKING]);
+        let (_, cx) = window(&mut app, "busy", true);
         assert!(drawn(cx, "working-turn"));
         assert!(!drawn(cx, "reply-card"));
         assert!(drawn(cx, "background-list"));
         assert!(!drawn(cx, "background-tasks"));
 
         let mut app = TestAppContext::single();
-        let (_, cx) = window(&mut app, "idle", true, &[AI_RESPONSE_CARDS, ACTIVITY_WHILE_WORKING]);
+        let (_, cx) = window(&mut app, "idle", true);
         assert!(drawn(cx, "reply-card"));
         assert!(drawn(cx, "reply-agent"));
         assert!(drawn(cx, "background-list"), "動き続けているもの");
         assert!(!drawn(cx, "background-tasks"));
-
-        let mut app = TestAppContext::single();
-        let (_, cx) = window(&mut app, "busy", true, &[AI_RESPONSE_CARDS]);
-        assert!(
-            drawn(cx, "reply-card"),
-            "its card while Claude works, without activity-while-working"
-        );
-        assert!(!drawn(cx, "background-list"));
-        assert!(drawn(cx, "background-tasks"));
     }
 }
 
 #[cfg(all(test, target_os = "linux"))]
 mod content_tests {
-    use gasho_gpui::state::SKILL_TAGS;
     use gpui::{Modifiers, TestAppContext, VisualTestContext, size};
     use serde_json::{Value, json};
 
@@ -4079,8 +4019,7 @@ mod content_tests {
     use super::super::tests::root_for_test;
     use super::*;
 
-    /// A window on the pages of s1 of m1, stopped, with the Beta features session-paging and skill-tags on, and the
-    /// skill pdf: its turns `turns` of its entries `entries`, at the chat's text size `text_size`, and what was done
+    /// A window on the pages of s1 of m1, stopped, with the skill pdf: its turns `turns` of its entries `entries`, at the chat's text size `text_size`, and what was done
     /// from Gasho `operations`.
     fn window(
         app: &mut TestAppContext,
@@ -4089,15 +4028,6 @@ mod content_tests {
         operations: Value,
         text_size: u16,
     ) -> (Entity<Root>, &mut VisualTestContext) {
-        let features: Vec<Value> = ["session-paging", SKILL_TAGS]
-            .iter()
-            .map(|id| {
-                json!({
-                    "id": id, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#312", "status": "trial",
-                    "default": true, "on": true, "chosen": false, "enabled": true
-                })
-            })
-            .collect();
         let (root, cx) = window_for_test(app, |cx| {
             let mut root = root_for_test("m1", "s1", cx);
             root.chat_text_size = text_size;
@@ -4109,7 +4039,6 @@ mod content_tests {
                 "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle", "managed": true}]
             }]))
             .unwrap();
-            live.machines.beta = serde_json::from_value(json!({"channel": "beta", "features": features})).unwrap();
             live.machines.operations = serde_json::from_value(operations).unwrap();
             let detail = live.detail.as_mut().unwrap();
             detail.skills = Some(vec![SkillInfo {

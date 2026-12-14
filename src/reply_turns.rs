@@ -1,4 +1,4 @@
-//! Claude's replies as cards, a turn to a card (the Beta feature ai-response-cards, 4rtofl/Gasho.Epic#361), as gasho-web's
+//! Claude's replies as cards, a turn to a card (4rtofl/Gasho.Epic#361), as gasho-web's
 //! `lib/reply-turns.ts` puts them: what the conversation shows from one message the person sent to the next goes in one
 //! card. Here: how the items of the conversation ([`crate::transcript_group`]) are put into turns, and what a card says
 //! of its turn.
@@ -94,8 +94,7 @@ pub fn reply_body(items: &[Item], entries: &[TranscriptEntry]) -> Vec<usize> {
         .collect()
 }
 
-/// The items that show under the activity while the agent works (their indices, `workingBody`; the Beta feature
-/// activity-while-working): those of [`reply_body`], but for its own entries of texts and calls only, which are all
+/// The items that show under the activity while the agent works (their indices, `workingBody`): those of [`reply_body`], but for its own entries of texts and calls only, which are all
 /// steps then ([`reply_steps`] with `trailing`).
 pub fn working_body(items: &[Item], entries: &[TranscriptEntry]) -> Vec<usize> {
     reply_body(items, entries)

@@ -792,7 +792,7 @@ mod tests {
 
     use gasho_gpui::plugin::PluginCatalog;
 
-    use super::super::dialogs::{CloneRepo, CloneStep, Dialog, EndOutside, Repos};
+    use super::super::dialogs::{Dialog, EndOutside, Repos};
     use super::super::tests::{hub_event, root_for_test};
     use super::super::{INPUT, MediaEntry, PALETTE, Pending, SidePanel};
     use super::*;
@@ -892,6 +892,12 @@ mod tests {
             }));
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root.ws_event(busy, cx)));
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root.open_session("m1", "s2", cx)));
+            // Its conversation read, the pages wait no more.
+            assert!(drawn_again(&root, &drawn, cx, |root, _| {
+                let transcript = &mut root.detail_mut().unwrap().transcript;
+                transcript.loaded = true;
+                transcript.asked_turns = true;
+            }));
             assert!(!drawn_again(&root, &drawn, cx, |_, _| {}));
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1857,15 +1863,6 @@ mod tests {
         let (root, cx) = window(&mut app, 1400., |root| {
             let live = live(root);
             // The inputs sent show over the message box with the pages of the conversation.
-            live.machines.beta = serde_json::from_value(json!({
-                "channel": "beta",
-                "features": [{
-                    "id": gasho_gpui::state::SESSION_PAGING, "name": "", "description": "",
-                    "epic": "4rtofl/Gasho.Epic#312", "status": "trial", "default": true, "requires": {},
-                    "on": true, "chosen": false, "enabled": true, "missing": []
-                }]
-            }))
-            .unwrap();
             live.detail.as_mut().expect("the session is open").transcript.turns = Some(vec![
                 serde_json::from_value(json!({"index": 0, "uuid": "e0", "prompt": "最初"})).unwrap(),
             ]);
@@ -1980,15 +1977,6 @@ mod tests {
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!()
             };
-            live.machines.beta = serde_json::from_value(json!({
-                "channel": "beta",
-                "features": [{
-                    "id": gasho_gpui::state::SESSION_PAGING, "name": "", "description": "",
-                    "epic": "4rtofl/Gasho.Epic#312", "status": "trial", "default": true, "requires": {},
-                    "on": true, "chosen": false, "enabled": true, "missing": []
-                }]
-            }))
-            .unwrap();
             let detail = live.detail.as_mut().unwrap();
             detail.transcript.turns = Some(vec![
                 serde_json::from_value(json!({"index": 0, "uuid": "e0", "prompt": "最初"})).unwrap(),
@@ -2255,32 +2243,6 @@ mod tests {
         assert!(laid_out(cx).contains(&row), "{row} in {:?}", laid_out(cx));
         assert!(!moving(&root, cx).0.contains(&row), "not over the window's state");
         a_frame_draws_only(&over_overlays, overlays, &root, cx);
-    }
-
-    #[test]
-    fn a_dialog_s_spinner_turns_over_it_from_the_frame_it_is_drawn_in() {
-        let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
-        let over_modals = root.read_with(cx, |root, _| root.parts.over_modals.clone());
-        let cloning = |running| {
-            Dialog::Clone(CloneRepo {
-                machine: "m1".into(),
-                running,
-                cloned: None,
-                error: None,
-                target: String::new(),
-                unfinished: None,
-            })
-        };
-        change(&root, cx, |root| {
-            live(root).dialog = Some(cloning(Some((CloneStep::Clone, "r1".into()))));
-        });
-        // The dialogs are deferred: their layer is deferred after them, to read where they laid it out.
-        assert_eq!(drew(&over_modals, cx), 1, "drawn in the frame the dialog is drawn in");
-        a_frame_draws_only(&over_modals, root.entity_id(), &root, cx);
-
-        change(&root, cx, |root| live(root).dialog = Some(cloning(None)));
-        assert_eq!(drew(&over_modals, cx), 0, "cloned, nothing moves");
     }
 
     #[test]

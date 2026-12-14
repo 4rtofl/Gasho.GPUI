@@ -2,35 +2,33 @@
 //! remove and set), and the plugins of GashoPlugins' catalog by genre (to search and add). What a plugin's web part and
 //! daemon part do is not run here: this app only manages them (4rtofl/Gasho.GPUI#53).
 
+use crate::ui::theme::SURFACE;
 use crate::ui::theme::rgb;
-use crate::ui::theme::{SURFACE, Tint};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use std::rc::Rc;
 
 use gasho_gpui::plugin::{
-    self, CatalogPlugin, PluginCatalog, PluginDaemonState, PluginInfo, PluginSetting, SettingKind, UpdateAll,
-    UpdateTarget,
+    self, PluginCatalog, PluginDaemonState, PluginInfo, PluginSetting, SettingKind, UpdateAll, UpdateTarget,
 };
-use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, PLUGINS_CARD_GRID};
+use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo};
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, FontWeight, KeyDownEvent, Rgba, SharedString,
-    Stateful, Subscription, Task, Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, Rgba, SharedString, Stateful,
+    Subscription, Task, Window, div, prelude::*, px,
 };
 use serde_json::Value;
 
 use super::anim::{self, HoverColorsExt, Hovered, Slots};
-use super::devices::{card, note, row};
-use super::dialogs::{Dialog, PluginAsk, PluginConfirm};
+use super::devices::{note, row};
+use super::dialogs::{Dialog, PluginAsk};
 use super::icons::icon;
 use super::input::{InputEvent, TextInput};
-use super::scrollbar::ScrollbarsExt;
 use super::select::{OnPick, SelectOption, select};
 use super::tab_stops::Stops;
 use super::theme::{
-    AMBER, AMBER_400, BACKGROUND, DESTRUCTIVE, EMERALD_400, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG,
-    RADIUS_2XL, RADIUS_LG, RED_400, SKY, SKY_300, SKY_400, TwText, alpha, border, border_hover, soft, switch,
+    AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_2XL, RADIUS_LG, RED_400,
+    SKY_400, TwText, alpha, border, border_hover,
 };
 use super::{Link, Live, Root, Route, Screen};
 
@@ -43,7 +41,6 @@ const CHANGE_WAIT: Duration = Duration::from_secs(20);
 pub(super) enum Op {
     Enable,
     Setting,
-    Install,
     /// 「入れる」 of the grid of cards.
     Put,
     Update,
@@ -53,7 +50,7 @@ pub(super) enum Op {
 impl Op {
     fn wait(self) -> Duration {
         match self {
-            Self::Install | Self::Put | Self::Update => INSTALL_WAIT,
+            Self::Put | Self::Update => INSTALL_WAIT,
             _ => CHANGE_WAIT,
         }
     }
@@ -61,7 +58,6 @@ impl Op {
     fn failure(self) -> &'static str {
         match self {
             Self::Enable | Self::Setting => "変えられませんでした。",
-            Self::Install => "追加できませんでした。",
             Self::Put => "入れられませんでした。",
             Self::Update => "更新できませんでした。",
             Self::Remove => "外せませんでした。",
@@ -73,8 +69,6 @@ impl Op {
 pub(super) struct Pending {
     request_id: String,
     pub(super) op: Op,
-    /// Sent from a dialog, which says how it went: the card does not.
-    dialog: bool,
     _timeout: Task<()>,
 }
 
@@ -87,7 +81,7 @@ struct Field {
 }
 
 pub(super) struct Plugins {
-    /// The search box of the grid of cards (Beta plugins-card-grid).
+    /// The search box of the grid of cards.
     pub(super) search: Entity<TextInput>,
     /// By plugin id: one command at a time for each.
     pub(super) pending: HashMap<String, Pending>,
@@ -159,7 +153,7 @@ impl Plugins {
             .all
             .as_mut()
             .is_some_and(|all| all.answered(request_id, ok, why.as_deref()));
-        if !ok && !in_all && !pending.dialog {
+        if !ok && !in_all {
             let error = why.unwrap_or_else(|| pending.op.failure().to_owned());
             self.errors.insert(plugin.clone(), error.into());
         }
@@ -203,7 +197,6 @@ impl Root {
         &mut self,
         plugin: &str,
         op: Op,
-        dialog: bool,
         build: impl FnOnce(String) -> ClientToHub,
         cx: &mut Context<Self>,
     ) -> Option<Result<String, String>> {
@@ -224,7 +217,6 @@ impl Root {
             this.update(cx, |this, cx| {
                 const NO_ANSWER: &str = "応答がありませんでした。";
                 if this.plugins.finish(&id, false, Some(NO_ANSWER.into())).is_some() {
-                    this.plugin_dialog_answered(&id, false, Some(NO_ANSWER));
                     this.plugins_update_all_step(cx);
                     cx.notify();
                 }
@@ -236,7 +228,6 @@ impl Root {
             Pending {
                 request_id: request_id.clone(),
                 op,
-                dialog,
                 _timeout: timeout,
             },
         );
@@ -255,7 +246,7 @@ impl Root {
             return;
         }
         self.plugins.errors.remove(plugin);
-        if let Some(Err(e)) = self.send_plugin_command(plugin, op, false, build, cx) {
+        if let Some(Err(e)) = self.send_plugin_command(plugin, op, build, cx) {
             self.plugins
                 .errors
                 .insert(plugin.to_owned(), format!("{}{e}", op.failure()).into());
@@ -268,7 +259,6 @@ impl Root {
         let Some((plugin, op)) = self.plugins.finish(request_id, result.ok, why.clone()) else {
             return;
         };
-        self.plugin_dialog_answered(request_id, result.ok, why.as_deref());
         if result.ok && op == Op::Remove {
             self.plugins.forget(&plugin);
         }
@@ -318,7 +308,6 @@ impl Root {
             let sent = self.send_plugin_command(
                 &target.id,
                 Op::Update,
-                false,
                 |request_id| ClientToHub::PluginUpdate { request_id, plugin: id },
                 cx,
             );
@@ -524,69 +513,20 @@ impl Root {
         }
     }
 
-    /// Opens the dialog that asks first.
-    fn ask_plugin(&mut self, ask: PluginAsk, cx: &mut Context<Self>) {
-        self.open_dialog(Dialog::Plugin(PluginConfirm::new(ask)), cx);
-    }
-
-    /// The dialog's 「追加して有効にする」「外す」「更新する」「入れる」: adding and removing wait with the dialog open, and say
-    /// in it why they did not go; 「すべて更新」 and the grid's adding go on from the screen once it closes.
+    /// The dialog's 「更新する」「入れる」: 「すべて更新」 and the grid's adding go on from the screen once it closes.
     pub(super) fn confirm_plugin_dialog(&mut self, cx: &mut Context<Self>) {
         if !self.plugins_open() {
             return;
         }
-        let Some(Dialog::Plugin(d)) = self.live_mut().and_then(|l| l.dialog.as_ref()) else {
+        let Some(live) = self.live_mut() else {
             return;
         };
-        if d.busy.is_some() {
+        let Some(Dialog::Plugin(d)) = live.dialog.take_if(|d| matches!(d, Dialog::Plugin(_))) else {
             return;
-        }
-        let (plugin, op, build): (String, Op, Box<dyn FnOnce(String) -> ClientToHub>) = match &d.ask {
-            PluginAsk::UpdateAll(targets) => {
-                let targets = targets.clone();
-                if let Some(live) = self.live_mut() {
-                    live.dialog = None;
-                }
-                self.start_plugin_update_all(targets, cx);
-                cx.notify();
-                return;
-            }
-            PluginAsk::InstallFromGrid(p) => {
-                let id = p.id.clone();
-                if let Some(live) = self.live_mut() {
-                    live.dialog = None;
-                }
-                self.grid_install(&id, true, None, cx);
-                cx.notify();
-                return;
-            }
-            PluginAsk::Install(p) => {
-                let id = p.id.clone();
-                (
-                    id.clone(),
-                    Op::Install,
-                    Box::new(move |request_id| ClientToHub::PluginInstall { request_id, plugin: id }),
-                )
-            }
-            PluginAsk::Remove { id, .. } => {
-                let plugin = id.clone();
-                (
-                    id.clone(),
-                    Op::Remove,
-                    Box::new(move |request_id| ClientToHub::PluginRemove { request_id, plugin }),
-                )
-            }
         };
-        let sent = self.send_plugin_command(&plugin, op, true, build, cx);
-        if let Some(Dialog::Plugin(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
-            match sent {
-                Some(Ok(request_id)) => {
-                    d.busy = Some(request_id);
-                    d.error = None;
-                }
-                Some(Err(e)) => d.error = Some(format!("{}{e}", op.failure()).into()),
-                None => d.error = Some("ほかの変更が終わるのを待っています。".into()),
-            }
+        match d.ask {
+            PluginAsk::UpdateAll(targets) => self.start_plugin_update_all(targets, cx),
+            PluginAsk::InstallFromGrid(p) => self.grid_install(&p.id, true, None, cx),
         }
         cx.notify();
     }
@@ -613,37 +553,7 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<Root>,
 ) -> AnyElement {
-    if live.machines.beta_enabled(PLUGINS_CARD_GRID) {
-        return super::plugins_grid::render(live, plugins, width, layer, window, cx).into_any_element();
-    }
-    render_list(live, plugins, layer, cx).into_any_element()
-}
-
-/// gasho-web's `BUTTON` of the plugins screen: `inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5
-/// py-1 text-xs hover:border-border-hover disabled:opacity-50`, with `mark` (`size-3.5`) before its label.
-pub(super) fn plugin_button(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    mark: Option<AnyElement>,
-    enabled: bool,
-) -> Hovered<Stateful<Div>> {
-    row()
-        .id(id)
-        .flex_none()
-        .whitespace_nowrap()
-        .gap(px(6.))
-        .px(px(10.))
-        .py_1()
-        .rounded(px(RADIUS_LG))
-        .border_1()
-        .border_color(border())
-        .tw_text_xs()
-        .text_color(FOREGROUND())
-        .children(mark)
-        .child(label.into())
-        .when(enabled, |b| b.cursor_pointer())
-        .when(!enabled, |b| b.opacity(0.5))
-        .hover_now(move |b| if enabled { b.border_color(border_hover()) } else { b })
+    super::plugins_grid::render(live, plugins, width, layer, window, cx).into_any_element()
 }
 
 /// 「すべて更新（N）」, or which one a run is updating (gasho-web's `UpdateAllButton`): `ArrowUpCircle` while it waits, the
@@ -683,22 +593,6 @@ pub(super) fn update_all_label(plugins: &Plugins, count: usize) -> (String, bool
     }
 }
 
-/// gasho-web's `REMOVE_BUTTON`: a red trash can alone, 28 across, its ground red at 10% under the pointer.
-fn remove_button(id: impl Into<ElementId>, enabled: bool) -> Hovered<Stateful<Div>> {
-    div()
-        .id(id)
-        .flex_none()
-        .size(px(28.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(RADIUS_LG))
-        .child(icon("trash-2", 16., DESTRUCTIVE()))
-        .when(enabled, |b| b.cursor_pointer())
-        .when(!enabled, |b| b.opacity(0.5))
-        .hover_now(move |b| if enabled { b.bg(soft(DESTRUCTIVE())) } else { b })
-}
-
 /// The empty list, or one not known yet (`rounded-2xl border border-border bg-surface/40 p-4 text-sm`).
 pub(super) fn empty_box(text: impl Into<SharedString>) -> Div {
     div()
@@ -710,163 +604,6 @@ pub(super) fn empty_box(text: impl Into<SharedString>) -> Div {
         .tw_text_sm()
         .text_color(MUTED_FG())
         .child(text.into())
-}
-
-/// The reloading of the catalog (`requestCatalog(true)`), its icon turning while it is read.
-fn reload_button(catalog: &PluginCatalog, online: bool, layer: &Slots, cx: &Context<Root>) -> Hovered<Stateful<Div>> {
-    let enabled = online && !catalog.loading;
-    let mark = if catalog.loading {
-        anim::spinner("plugins-reload-spin", "refresh-cw", 14., FOREGROUND())
-            .over(layer)
-            .into_any_element()
-    } else {
-        icon("refresh-cw", 14., FOREGROUND()).into_any_element()
-    };
-    plugin_button("plugins-reload", "再読み込み", Some(mark), enabled).when(enabled, |b| {
-        b.on_click(cx.listener(|this, _, _, cx| this.request_catalog(true, cx)))
-    })
-}
-
-fn render_list(live: &Live, plugins: &Plugins, layer: &Slots, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let machines = &live.machines;
-    let online = matches!(live.link, Link::Online);
-    let catalog = machines.catalog.as_ref();
-    let infos = &machines.plugins;
-    let updates = plugin::updates_of(infos, catalog);
-    let missing = plugin::not_in_catalog(infos, catalog);
-    let available = plugin::available(infos, catalog, "");
-    let groups = plugin::by_genre(&available, catalog.and_then(|c| c.genres.as_deref()));
-    let targets = plugin::update_targets(infos, catalog);
-    let (all_label, running) = update_all_label(plugins, targets.len());
-    let all_shown = running || !targets.is_empty();
-    let all_enabled = online && !running;
-    div()
-        .id("plugins")
-        .size_full()
-        .flex_1()
-        .min_w_0()
-        .overflow_y_scroll()
-        .child(
-            div()
-                .w_full()
-                .max_w(px(768.))
-                .mx_auto()
-                .p_6()
-                .flex()
-                .flex_col()
-                .gap_6()
-                .child(
-                    row()
-                        .items_start()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("プラグイン"))
-                                .children(catalog_status(catalog)),
-                        )
-                        .child(
-                            row()
-                                .min_w_0()
-                                .flex_wrap()
-                                .justify_end()
-                                .gap_2()
-                                .when(all_shown, |b| {
-                                    b.child(update_all_button(all_label, running, all_enabled, layer).when(
-                                        all_enabled,
-                                        |b| {
-                                            b.on_click(cx.listener(move |this, _, _, cx| {
-                                                this.ask_plugin(PluginAsk::UpdateAll(targets.clone()), cx)
-                                            }))
-                                        },
-                                    ))
-                                })
-                                .when_some(catalog, |b, catalog| b.child(reload_button(catalog, online, layer, cx))),
-                        ),
-                )
-                .child(section("入れたもの").child(if !machines.received {
-                    empty_box("読み込み中…").into_any_element()
-                } else if infos.is_empty() {
-                    empty_box("まだプラグインは入っていません。").into_any_element()
-                } else {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .children(plugin::installed(infos).into_iter().map(|info| {
-                            installed_card(
-                                info,
-                                updates.get(&info.id).copied(),
-                                missing.contains(&info.id),
-                                plugin::genre_name(catalog, plugin::genre_of(info, catalog)),
-                                plugin::plugin_note(infos, info),
-                                live,
-                                plugins,
-                                online,
-                                layer,
-                                cx,
-                            )
-                        }))
-                        .into_any_element()
-                }))
-                .when_some(catalog, |b, catalog| {
-                    b.child(section("GashoPlugins にあるもの").child(if available.is_empty() {
-                        empty_box(if catalog.checked_at.is_some() {
-                            "ほかに入れられるプラグインはありません。"
-                        } else if catalog.loading {
-                            "一覧を読んでいます…"
-                        } else {
-                            "一覧をまだ読めていません。"
-                        })
-                        .into_any_element()
-                    } else if let Some(groups) = groups {
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_5()
-                            .children(groups.into_iter().map(|group| {
-                                let name = group.genre.map(|g| g.name.clone());
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .tw_text_xs()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(MUTED_FG())
-                                            .child(name.clone().unwrap_or_else(|| "ジャンルなし".into())),
-                                    )
-                                    .child(
-                                        div().flex().flex_col().gap_3().children(
-                                            group
-                                                .plugins
-                                                .into_iter()
-                                                .map(|p| catalog_card(p, name.as_deref(), online, cx)),
-                                        ),
-                                    )
-                            }))
-                            .into_any_element()
-                    } else {
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_3()
-                            .children(available.iter().map(|p| catalog_card(p, None, online, cx)))
-                            .into_any_element()
-                    }))
-                }),
-        )
-        .scrollbars()
-}
-
-fn section(title: &'static str) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .child(div().tw_text_sm().font_weight(FontWeight::MEDIUM).child(title))
 }
 
 /// What is said under the title (gasho-web's `CatalogStatus`): with no catalog, what the screen lists; else only why
@@ -888,209 +625,9 @@ pub(super) fn catalog_status(catalog: Option<&PluginCatalog>) -> Option<Div> {
     })
 }
 
-/// gasho-web's `CHIP`: `rounded-full border border-border px-1.5 py-px text-[11px] font-normal`.
-fn chip(label: impl Into<SharedString>, text: impl Tint, edge: Rgba) -> Div {
-    div()
-        .flex_none()
-        .px(px(6.))
-        .py(px(1.))
-        .rounded_full()
-        .border_1()
-        .border_color(edge)
-        .text_size(px(11.))
-        .line_height(px(15.))
-        .font_weight(FontWeight::NORMAL)
-        .text_color(text.tint())
-        .child(label.into())
-}
-
-/// The name line of a card: the icon (`Palette` for a theme, `Puzzle` otherwise), the name and the version.
-fn title_line(name: &str, version: &str, theme: bool) -> Div {
-    row()
-        .flex_wrap()
-        .gap_x_2()
-        .gap_y_1()
-        .tw_text_sm()
-        .font_weight(FontWeight::MEDIUM)
-        .child(icon(if theme { "palette" } else { "puzzle" }, 16., MUTED_FG()))
-        .child(name.to_owned())
-        .when(!version.is_empty(), |b| {
-            b.child(
-                div()
-                    .tw_text_xs()
-                    .font_weight(FontWeight::NORMAL)
-                    .tabular_nums()
-                    .text_color(MUTED_FG())
-                    .child(version.to_owned()),
-            )
-        })
-}
-
-/// A line of `text-xs` in `color`.
-fn said(text: impl Into<SharedString>, color: u32) -> Div {
-    div().tw_text_xs().text_color(rgb(color)).child(text.into())
-}
-
 /// Whether the screen tells that `info`'s web part is not run here: it has one, and it is not built into this app.
 pub(super) fn web_unused(info: &PluginInfo) -> bool {
     info.manifest.web.is_some() && !super::builtin_plugins::is_builtin(&info.id)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn installed_card(
-    info: &PluginInfo,
-    update: Option<&CatalogPlugin>,
-    missing: bool,
-    genre: Option<&str>,
-    warning: Option<String>,
-    live: &Live,
-    plugins: &Plugins,
-    online: bool,
-    layer: &Slots,
-    cx: &Context<Root>,
-) -> Div {
-    let pending = plugins.pending.get(&info.id).map(|p| p.op);
-    // While 「すべて更新」 updates it, it is busy as when its own 「更新」 was pressed.
-    let updating = pending == Some(Op::Update);
-    let enabled = online && pending.is_none();
-    // 「すべて更新」 is going: its own turn for each, so none by hand.
-    let update_enabled = enabled && !plugins.updating_all();
-    let can_update = update.filter(|u| plugin::api_supported(&u.api));
-    let all_failure = plugins
-        .all
-        .as_ref()
-        .and_then(|all| all.failures.get(&info.id))
-        .filter(|_| can_update.is_some());
-    let id = info.id.clone();
-    let name = info.name().to_owned();
-    let has_settings = has_settings(info);
-    let theme = info.manifest.theme.is_some();
-    let button_id = |what: &str| SharedString::from(format!("plugin-{what}-{}", info.id));
-    card()
-        .child(
-            row()
-                .items_start()
-                .justify_between()
-                .gap_3()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            title_line(&name, &info.manifest.version, theme)
-                                .when_some(update, |b, u| {
-                                    b.child(
-                                        div()
-                                            .tw_text_xs()
-                                            .font_weight(FontWeight::NORMAL)
-                                            .text_color(rgb(if can_update.is_some() {
-                                                rgb(SKY_300)
-                                            } else {
-                                                MUTED_FG()
-                                            }))
-                                            .child(if can_update.is_some() {
-                                                format!("（{} に更新できる）", u.version)
-                                            } else {
-                                                format!("（{} は API {} が要る）", u.version, u.api)
-                                            }),
-                                    )
-                                })
-                                // A theme that names no genre the catalog lists still says it is one.
-                                .when_some(genre, |b, g| b.child(chip(g.to_owned(), MUTED_FG(), border())))
-                                .when(genre.is_none() && theme, |b| {
-                                    b.child(chip("テーマ", MUTED_FG(), border()))
-                                })
-                                .when(info.dev, |b| b.child(chip("開発中", SKY_300, alpha(SKY, 0x66))))
-                                .when(missing, |b| {
-                                    b.child(chip("GashoPlugins の一覧にない", AMBER_400, alpha(AMBER, 0x4d)))
-                                }),
-                        )
-                        .when_some(info.manifest.description.as_ref(), |b, d| {
-                            b.child(note(d.clone()).mt_1())
-                        })
-                        .child(note(info.id.clone()).mt_1().font_family(MONO).text_size(px(11.))),
-                )
-                .child(
-                    row()
-                        .flex_none()
-                        .flex_wrap()
-                        .gap_2()
-                        .when_some(can_update, |b, _| {
-                            let mark = if updating {
-                                anim::spinner(button_id("update-spin"), "loader-circle", 14., FOREGROUND())
-                                    .over(layer)
-                                    .into_any_element()
-                            } else {
-                                icon("circle-arrow-up", 14., FOREGROUND()).into_any_element()
-                            };
-                            b.child(
-                                plugin_button(
-                                    button_id("update"),
-                                    if updating { "更新しています…" } else { "更新" },
-                                    Some(mark),
-                                    update_enabled,
-                                )
-                                .when(update_enabled, |b| {
-                                    let id = id.clone();
-                                    b.on_click(cx.listener(move |this, _, _, cx| this.update_plugin(&id, cx)))
-                                }),
-                            )
-                        })
-                        .when(has_settings && info.enabled, |b| {
-                            b.child(
-                                plugin_button(
-                                    button_id("settings"),
-                                    "設定",
-                                    Some(icon("settings-2", 14., FOREGROUND()).into_any_element()),
-                                    true,
-                                )
-                                .on_click({
-                                    let id = id.clone();
-                                    cx.listener(move |this, _, _, cx| this.open_plugin_settings(&id, cx))
-                                }),
-                            )
-                        })
-                        .child(
-                            switch(button_id("enabled"), info.enabled, enabled)
-                                .tooltip(super::tooltip::text(if info.enabled { "有効" } else { "無効" }))
-                                .when(enabled, |b| {
-                                    let (id, on) = (id.clone(), info.enabled);
-                                    b.on_click(cx.listener(move |this, _, _, cx| this.set_plugin_enabled(&id, !on, cx)))
-                                }),
-                        )
-                        .child(
-                            remove_button(button_id("remove"), enabled)
-                                .tooltip(super::tooltip::text("外す"))
-                                .when(enabled, |b| {
-                                    let (id, name, dev) = (id.clone(), name.clone(), info.dev);
-                                    b.on_click(cx.listener(move |this, _, _, cx| {
-                                        this.ask_plugin(
-                                            PluginAsk::Remove {
-                                                id: id.clone(),
-                                                name: name.clone(),
-                                                dev,
-                                            },
-                                            cx,
-                                        )
-                                    }))
-                                }),
-                        ),
-                ),
-        )
-        .when_some(info.error.as_ref(), |b, e| b.child(said(e.clone(), RED_400)))
-        .when_some(plugins.errors.get(&info.id), |b, e| b.child(said(e.clone(), RED_400)))
-        .when_some(all_failure, |b, e| b.child(said(e.clone(), RED_400)))
-        .when_some(warning, |b, n| b.child(said(n, AMBER_400)))
-        .when(web_unused(info) && info.enabled, |b| {
-            b.child(note(plugin::WEB_PART_NOTE))
-        })
-        .when_some(plugin::permissions_text(&info.manifest.permissions), |b, p| {
-            b.child(note(p))
-        })
-        // Disabled, it runs nowhere: every working server would only say so.
-        .when(info.manifest.daemon.is_some() && info.enabled, |b| {
-            b.child(daemon_states(info, &live.machines.list))
-        })
 }
 
 /// The dot and the words of a daemon part's state (gasho-web's `STATE`): none for a state it has no words for.
@@ -1104,47 +641,6 @@ pub(super) fn state_look(state: Option<PluginDaemonState>) -> (Option<&'static s
         Some(s @ (PluginDaemonState::Stopped | PluginDaemonState::Off)) => (Some(s.label()), MUTED_FG(), muted),
         Some(PluginDaemonState::Unknown) | None => (None, MUTED_FG(), alpha(MUTED_FG(), 0x80)),
     }
-}
-
-/// How the daemon part stands on each working server: it runs on every one of them while the plugin is enabled.
-fn daemon_states(info: &PluginInfo, machines: &[MachineInfo]) -> Div {
-    if machines.is_empty() {
-        return note("working server はまだ登録されていません。");
-    }
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .tw_text_xs()
-        .child(
-            row()
-                .items_start()
-                .gap_3()
-                .child(div().flex_none().text_color(MUTED_FG()).child("working server"))
-                .child(
-                    row()
-                        .min_w_0()
-                        .flex_wrap()
-                        .gap_x_4()
-                        .gap_y_1()
-                        .children(machines.iter().map(|m| {
-                            let (label, color, dot) = state_look(info.daemon.get(&m.id).map(|d| d.state));
-                            row()
-                                .min_w_0()
-                                .gap(px(6.))
-                                .child(div().flex_none().size(px(6.)).rounded_full().bg(dot))
-                                .child(div().min_w_0().truncate().child(m.name.clone()))
-                                .children(
-                                    label
-                                        .map(|l| div().flex_none().whitespace_nowrap().text_color(rgb(color)).child(l)),
-                                )
-                        })),
-                ),
-        )
-        .children(machines.iter().filter_map(|m| {
-            let error = info.daemon.get(&m.id)?.error.as_ref()?;
-            Some(div().text_color(rgb(RED_400)).child(format!("{}：{error}", m.name)))
-        }))
 }
 
 /// The settings a plugin built into this app keeps itself, above those of its manifest: Just Chat's working server.
@@ -1330,52 +826,12 @@ fn setting_row(
         .child(control)
 }
 
-/// A plugin of the catalog that is not installed: added after the questions of the dialog.
-fn catalog_card(plugin: &CatalogPlugin, genre: Option<&str>, online: bool, cx: &Context<Root>) -> Div {
-    let problem = (!plugin::api_supported(&plugin.api)).then(|| plugin::needs_api(&plugin.api));
-    let enabled = online && problem.is_none();
-    let target = plugin.clone();
-    card().child(
-        row()
-            .items_start()
-            .flex_wrap()
-            .justify_between()
-            .gap_3()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        title_line(&plugin.name, &plugin.version, false)
-                            .when_some(genre, |b, g| b.child(chip(g.to_owned(), MUTED_FG(), border()))),
-                    )
-                    .when_some(plugin.description.as_ref(), |b, d| b.child(note(d.clone()).mt_1()))
-                    .when_some(plugin::permissions_text(&plugin.permissions), |b, p| {
-                        b.child(note(p).mt_1())
-                    })
-                    .when_some(problem, |b, p| b.child(said(p, AMBER_400).mt_1())),
-            )
-            .child(
-                plugin_button(
-                    SharedString::from(format!("plugin-add-{}", plugin.id)),
-                    "追加",
-                    Some(icon("plus", 14., FOREGROUND()).into_any_element()),
-                    enabled,
-                )
-                .when(enabled, |b| {
-                    b.on_click(cx.listener(move |this, _, _, cx| {
-                        this.ask_plugin(PluginAsk::Install(Box::new(target.clone())), cx)
-                    }))
-                }),
-            ),
-    )
-}
-
 // Linux only, as `ui::tests`, whose Root these use.
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use serde_json::json;
 
+    use super::super::dialogs::PluginConfirm;
     use super::super::tests::root_for_test;
     use super::*;
 
@@ -1390,7 +846,6 @@ mod tests {
             Pending {
                 request_id: request_id.to_owned(),
                 op,
-                dialog: false,
                 _timeout: timeout,
             },
         );
@@ -1414,7 +869,7 @@ mod tests {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
-                waiting(root, "github", "r1", Op::Install, cx);
+                waiting(root, "github", "r1", Op::Put, cx);
                 // Another request's answer is not this one's.
                 root.plugins_result("other", &result(json!({"ok": true})), cx);
                 assert!(root.plugins.pending.contains_key("github"));
@@ -1594,108 +1049,8 @@ mod tests {
         });
     }
 
-    fn confirm(root: &Root) -> &PluginConfirm {
-        let Screen::Connected(live) = &root.screen else {
-            panic!("not connected");
-        };
-        match &live.dialog {
-            Some(Dialog::Plugin(d)) => d,
-            _ => panic!("no plugin dialog"),
-        }
-    }
-
     fn dialog_open(root: &Root) -> bool {
         matches!(&root.screen, Screen::Connected(live) if live.dialog.is_some())
-    }
-
-    /// The dialog of `ask`, open on the plugins screen, waiting for `request_id` about `plugin`.
-    fn asked_and_sent(root: &mut Root, ask: PluginAsk, plugin: &str, op: Op, request_id: &str, cx: &mut Context<Root>) {
-        root.go(Route::Plugins, cx);
-        root.ask_plugin(ask, cx);
-        waiting(root, plugin, request_id, op, cx);
-        root.plugins.pending.get_mut(plugin).unwrap().dialog = true;
-        if let Screen::Connected(live) = &mut root.screen
-            && let Some(Dialog::Plugin(d)) = &mut live.dialog
-        {
-            d.busy = Some(request_id.to_owned());
-        }
-    }
-
-    fn catalog_plugin(id: &str) -> Box<CatalogPlugin> {
-        Box::new(serde_json::from_value(json!({"id": id, "name": "Kanban", "version": "1.0.0", "api": "1.0"})).unwrap())
-    }
-
-    #[test]
-    fn adding_waits_in_its_dialog_and_says_there_why_it_did_not_go() {
-        gpui_platform::headless().run(|cx| {
-            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
-            root.update(cx, |root, cx| {
-                asked_and_sent(
-                    root,
-                    PluginAsk::Install(catalog_plugin("kanban")),
-                    "kanban",
-                    Op::Install,
-                    "r1",
-                    cx,
-                );
-                // While it waits, it stays open: neither Esc nor a press outside closes it.
-                root.close_modal(cx);
-                assert!(confirm(root).busy.is_some());
-
-                root.plugins_result("r1", &result(json!({"ok": false, "error": "取れません"})), cx);
-                let d = confirm(root);
-                assert!(d.busy.is_none());
-                assert_eq!(d.error.as_deref(), Some("取れません"));
-                // Said in the dialog, not on the card.
-                assert!(root.plugins.errors.is_empty());
-
-                // Sent again, and it went: the dialog closes.
-                waiting(root, "kanban", "r2", Op::Install, cx);
-                root.plugins.pending.get_mut("kanban").unwrap().dialog = true;
-                if let Screen::Connected(live) = &mut root.screen
-                    && let Some(Dialog::Plugin(d)) = &mut live.dialog
-                {
-                    d.busy = Some("r2".into());
-                }
-                root.plugins_result("r2", &result(json!({"ok": true})), cx);
-                assert!(!dialog_open(root));
-            });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
-        });
-    }
-
-    #[test]
-    fn removing_that_says_nothing_of_why_it_failed_says_it_could_not() {
-        gpui_platform::headless().run(|cx| {
-            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
-            root.update(cx, |root, cx| {
-                let ask = PluginAsk::Remove {
-                    id: "github".into(),
-                    name: "GitHub".into(),
-                    dev: false,
-                };
-                asked_and_sent(root, ask, "github", Op::Remove, "r1", cx);
-                root.plugins_result("r1", &result(json!({"ok": false})), cx);
-                assert_eq!(confirm(root).error.as_deref(), Some("外せませんでした。"));
-            });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
-        });
-    }
-
-    #[test]
-    fn a_dialog_whose_command_cannot_be_sent_says_so_in_it() {
-        gpui_platform::headless().run(|cx| {
-            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
-            root.update(cx, |root, cx| {
-                root.go(Route::Plugins, cx);
-                root.ask_plugin(PluginAsk::Install(catalog_plugin("kanban")), cx);
-                root.confirm_plugin_dialog(cx);
-                let d = confirm(root);
-                assert!(d.busy.is_none());
-                assert!(d.error.as_deref().unwrap().starts_with("追加できませんでした。"));
-            });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
-        });
     }
 
     #[test]
@@ -1705,7 +1060,7 @@ mod tests {
             root.update(cx, |root, cx| {
                 let targets = updatable(root);
                 root.go(Route::Plugins, cx);
-                root.ask_plugin(PluginAsk::UpdateAll(targets), cx);
+                root.open_dialog(Dialog::Plugin(PluginConfirm::new(PluginAsk::UpdateAll(targets))), cx);
                 root.confirm_plugin_dialog(cx);
                 assert!(!dialog_open(root));
                 // Started: each one was tried (none can be sent here).

@@ -1,5 +1,4 @@
-//! The GitHub repositories that the working servers' `gh` can clone, for the clone palette (the Beta feature
-//! clone-palette), as gasho-web's `lib/cloneable.ts` keeps them: read from each working server when the palette opens
+//! The GitHub repositories that the working servers' `gh` can clone, for the clone palette, as gasho-web's `lib/cloneable.ts` keeps them: read from each working server when the palette opens
 //! (`repo.cloneable`) and kept while Gasho is connected; read again when it opens a minute later, so that a repository
 //! made meanwhile is there the next time.
 

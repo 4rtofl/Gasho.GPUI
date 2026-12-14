@@ -19,7 +19,6 @@ use gpui::{
 };
 
 use gasho_gpui::motion::{Tween, ease};
-use gasho_gpui::state::GITHUB_AUTOMATIONS;
 
 use super::anim::{self, GroupHoverExt, HoverColors, HoverColorsExt, Hovered, Slots, TransitionExt, Turn};
 use super::icons::icon;
@@ -320,10 +319,8 @@ fn render_list(
             Route::Plugins,
             plugins_badge(live),
         ))
-        // While its Beta feature is enabled (4rtofl/Gasho.Epic#251).
-        .when(live.machines.beta_enabled(GITHUB_AUTOMATIONS), |b| {
-            b.child(page("automations", "自動処理", "bot", Route::Automations, None))
-        })
+        // 4rtofl/Gasho.Epic#251.
+        .child(page("automations", "自動処理", "bot", Route::Automations, None))
         .when(live.machines.beta_features().is_some(), |b| {
             b.child(page("beta", "Beta 機能", "flask-conical", Route::Beta, None))
         })
@@ -2607,7 +2604,7 @@ pub(super) mod tests {
         let mut app = gpui::TestAppContext::single();
         let (root, cx) = super::super::parts::window_for_test(&mut app, |cx| saving_root(&paired(), cx).0);
         // Low enough for the list to scroll, with room enough for it to scroll alone.
-        cx.simulate_resize(size(px(1400.), px(480.)));
+        cx.simulate_resize(size(px(1400.), px(518.)));
         cx.run_until_parked();
         let overflows = root.read_with(cx, |root, _| root.sidebar.list_scroll.max_offset().y);
         assert!(overflows > px(3.), "{overflows:?}");
@@ -2663,7 +2660,7 @@ pub(super) mod tests {
             cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is drawn"))
         };
         let mut seen = HashSet::new();
-        for height in 450..=470 {
+        for height in 488..=508 {
             cx.simulate_resize(size(px(1400.), px(height as f32)));
             drawn(cx);
             let room = bounds("sidebar-list", cx).size.height - bounds("sidebar-fixed", cx).size.height;
@@ -2694,7 +2691,7 @@ pub(super) mod tests {
             "the part that stays scrolled up with the list: {moved:?}"
         );
         assert_eq!(shadow, None);
-        let (together, moved, shadow) = scrolled(480., cx);
+        let (together, moved, shadow) = scrolled(518., cx);
         assert!(!together);
         assert_eq!(moved, px(0.), "the part that stays stays");
         assert!(shadow.is_some());
@@ -2954,7 +2951,7 @@ pub(super) mod tests {
             root.sidebar.grouping = Grouping::Flat;
             root
         });
-        cx.simulate_resize(size(px(1400.), px(360.)));
+        cx.simulate_resize(size(px(1400.), px(398.)));
         cx.run_until_parked();
         root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();

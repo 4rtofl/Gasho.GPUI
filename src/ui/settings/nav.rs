@@ -1,4 +1,4 @@
-//! The settings screen of the Beta feature settings-sidebar (4rtofl/Gasho.Epic#320, #401), as gasho-web's
+//! The settings screen (4rtofl/Gasho.Epic#320, #401), as gasho-web's
 //! `views/settings-nav.tsx`: the settings in categories, each with what it is set to now. On a wide window the sidebar
 //! lists the categories while the settings are open, with 「戻る」 at its top and 「設定を探す」 under it, and the page
 //! shows the sections of the one picked. On a narrow one the page lists them first, with 「戻る」 over them, and a
@@ -437,7 +437,7 @@ pub(super) fn render(page: &Page, cx: &Context<Root>) -> AnyElement {
             .children(shown.scope.map(scope_chip)),
     );
     let before = items.len();
-    items.extend(sections(page, Some(shown.id), cx));
+    items.extend(sections(page, shown.id, cx));
     // gasho-web's `gap-5 p-4 md:px-8 md:py-10`.
     let pad = if page.narrow { (16., 16.) } else { (32., 40.) };
     scrolled_page(("settings", shown.id as usize), page, pad, 20., items, before)
@@ -537,7 +537,7 @@ fn category_stop(id: Category) -> String {
     format!("settings-category-{}", id as usize)
 }
 
-/// The sidebar's content while the settings are open on a wide window with the Beta feature: 「戻る」 at its top, the
+/// The sidebar's content while the settings are open on a wide window: 「戻る」 at its top, the
 /// title and 「設定を探す」 under it (not while folded to its icons), and the categories as searched for, which move as
 /// the sidebar's rows do.
 pub(super) fn render_sidebar(page: &Page, collapsed: bool, motion: &Motion, cx: &Context<Root>) -> AnyElement {
@@ -848,16 +848,6 @@ mod tests {
                 let opened_from = live.route.clone();
                 live.machines.server =
                     Some(serde_json::from_value(json!({"headings": [], "defaultAgent": "claude"})).unwrap());
-                let mut beta = json!({
-                    "channel": "beta",
-                    "features": [{
-                        "id": "settings-sidebar", "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#320",
-                        "status": "trial", "default": true, "requires": {"web": "1.51.0"},
-                        "on": true, "chosen": false, "enabled": false,
-                        "missing": [{"part": "web", "need": "1.51.0", "reason": "version"}]
-                    }]
-                });
-                live.machines.beta = serde_json::from_value(beta.clone()).unwrap();
                 let shown = |root: &Root| {
                     let Screen::Connected(live) = &root.screen else {
                         panic!("expected connected screen");
@@ -906,17 +896,6 @@ mod tests {
                 assert_eq!(shown(root), None);
                 root.leave_settings(cx);
                 assert!(matches!(&root.screen, Screen::Connected(live) if live.route == opened_from));
-
-                // Without the Beta feature, the page of them all, as before.
-                beta["channel"] = json!("stable");
-                let Screen::Connected(live) = &mut root.screen else {
-                    panic!("expected connected screen");
-                };
-                live.machines.beta = serde_json::from_value(beta).unwrap();
-                root.sidebar.narrow = false;
-                root.go(Route::Settings, cx);
-                assert_eq!(root.visible_fields(cx), [HEADING_NEW]);
-                assert!(!draws(root, cx));
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -967,14 +946,6 @@ mod tests {
                     "antigravity": {"canLaunch": true, "models": models}
                 }
             }]))
-            .unwrap();
-            live.machines.beta = serde_json::from_value(json!({
-                "channel": "beta",
-                "features": [{
-                    "id": "settings-sidebar", "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#320",
-                    "status": "trial", "default": true, "on": true, "chosen": false, "enabled": true
-                }]
-            }))
             .unwrap();
             root.go(Route::Settings, cx);
             root
@@ -1132,14 +1103,6 @@ mod tests {
             };
             live.machines.server =
                 Some(serde_json::from_value(json!({"headings": [], "defaultAgent": "claude"})).unwrap());
-            live.machines.beta = serde_json::from_value(json!({
-                "channel": "beta",
-                "features": [{
-                    "id": "settings-sidebar", "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#320",
-                    "status": "trial", "default": true, "on": true, "chosen": false, "enabled": true
-                }]
-            }))
-            .unwrap();
             root.go(Route::Settings, cx);
             root
         });
@@ -1176,14 +1139,6 @@ mod tests {
             };
             live.machines.server =
                 Some(serde_json::from_value(json!({"headings": [], "defaultAgent": "claude"})).unwrap());
-            live.machines.beta = serde_json::from_value(json!({
-                "channel": "beta",
-                "features": [{
-                    "id": "settings-sidebar", "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#320",
-                    "status": "trial", "default": true, "on": true, "chosen": false, "enabled": true
-                }]
-            }))
-            .unwrap();
             root.go(Route::Settings, cx);
             root
         });
