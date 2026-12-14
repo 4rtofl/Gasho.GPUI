@@ -32,6 +32,10 @@ pub(super) enum Round {
     /// A radius, in pixels (`rounded-md` is 8, Gasho's `--radius-md`).
     By(f32),
     /// Half its height or width, whichever is less (`rounded-full`).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "丸い skeleton（アバターなど）を使う画面はまだ GPUI に無い")
+    )]
     Full,
 }
 

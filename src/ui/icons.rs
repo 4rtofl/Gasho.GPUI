@@ -70,6 +70,8 @@ const ICONS: &[(&str, &str)] = &[
     ("check", r#"<path d="M20 6 9 17l-5-5"/>"#),
     // `stroke-[2.5]`: the check of a step done, on a timeline of tool calls.
     ("check-thick", r#"<path d="M20 6 9 17l-5-5" stroke-width="2.5"/>"#),
+    // `<Check className="stroke-[3]">`: the steps done under the clone palette.
+    ("check-bold", r#"<path d="M20 6 9 17l-5-5" stroke-width="3"/>"#),
     // easyui's Stepper's check of a step done (`M5 12.5l4.5 4.5L19 7.5`, `strokeWidth={3}`).
     ("step-check", r#"<path stroke-width="3" d="M5 12.5 9.5 17 19 7.5"/>"#),
     // gasho-web's `ProgressRing` (`r=6` 2 wide in 16, in Lucide's 24): its circle, and the arc that turns on it

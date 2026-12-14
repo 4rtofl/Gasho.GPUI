@@ -151,6 +151,8 @@ pub struct TextInput {
     code: bool,
     /// A code in a small field ([`Self::small_code`]).
     small_code: bool,
+    /// The clone palette's box ([`Self::palette_box`]).
+    palette_box: bool,
     /// Drawn without a box of its own, in a box of the screen's (the palette's search box).
     bare: bool,
     /// The field of gasho-web's search box (`IOSSearchBar`): `text-sm`, with no room above and below it, its
@@ -805,6 +807,7 @@ impl TextInput {
             follow_cursor: false,
             code: false,
             small_code: false,
+            palette_box: false,
             bare: false,
             search: false,
             field: false,
@@ -952,6 +955,14 @@ impl TextInput {
     /// A small field of a code (`h-7 rounded-md px-2 font-mono text-xs`): the one a login asks for.
     pub fn small_code(mut self) -> Self {
         self.small_code = true;
+        self
+    }
+
+    /// The box of the clone palette, drawn bare in it: `font-mono text-[15px]`, with a `placeholder:font-sans
+    /// placeholder:text-muted-foreground` placeholder.
+    pub fn palette_box(mut self) -> Self {
+        self.bare = true;
+        self.palette_box = true;
         self
     }
 
@@ -1526,8 +1537,16 @@ impl TextInput {
         let text = self.buffer.text();
         if text.is_empty() {
             let placeholder = self.placeholder.clone();
-            let color = if self.search { MUTED_FG } else { SUBTLE_FG };
-            let runs = cjk_in_sans(&placeholder, vec![run(placeholder.len(), color)]);
+            let color = if self.search || self.palette_box {
+                MUTED_FG
+            } else {
+                SUBTLE_FG
+            };
+            let mut runs = vec![run(placeholder.len(), color)];
+            if self.palette_box {
+                runs[0].font.family = super::fonts::sans().into();
+            }
+            let runs = cjk_in_sans(&placeholder, runs);
             return (placeholder, runs, true);
         }
         let selected = self.buffer.selected_range();
@@ -1734,6 +1753,13 @@ impl Render for TextInput {
                 b.px_0().border_0().bg(gpui::transparent_black()).tw_text_base()
             })
             .when(self.search, |b| b.py_0().tw_text_sm())
+            // `text-[15px]` on lines of `text-sm`'s ratio, which it takes from the dialog.
+            .when(self.palette_box, |b| {
+                b.py_0()
+                    .font_family(MONO)
+                    .text_size(px(15.))
+                    .line_height(px(15. * 1.25 / 0.875))
+            })
             .when(self.field, |b| {
                 b.px(px(10.))
                     .py(px(6.))

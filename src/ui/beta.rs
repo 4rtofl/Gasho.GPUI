@@ -1380,7 +1380,7 @@ mod view_tests {
         let daemon = || missing("daemon", "offline", None, None, None);
         let used = feature("session-accounts", false, true, vec![web()]);
         let short = feature("work-steps", false, true, vec![web(), daemon()]);
-        let other = feature("clone-palette", false, true, vec![web()]);
+        let other = feature("plugins-card-grid", false, true, vec![web()]);
         let mut machines = Machines::default();
         machines.beta = serde_json::from_value(json!({"channel": "beta", "features": []})).unwrap();
         if let Some(beta) = machines.beta.as_mut() {
@@ -1567,7 +1567,7 @@ mod screen_tests {
         off["status"] = json!("iterate");
         off["chosen"] = json!(true);
         off["judge"] = json!("4rtofl/Gasho.Epic#702");
-        let mut other = feature("clone-palette", "clone のパレット", true, false);
+        let mut other = feature("plugins-card-grid", "プラグインのカードの格子", true, false);
         other["missing"] = json!([{"part": "web", "need": "1.43.0", "reason": "undeclared"}]);
         vec![
             feature(BETA_SCREEN_COLUMNS, "Beta 機能の画面", columns, columns),
@@ -1744,7 +1744,7 @@ mod screen_tests {
         root.update(cx, |root, cx| root.pick_beta("session-accounts", cx));
         redraw(&root, cx);
         assert_eq!(drawn_color("detail-state"), Hsla::from(rgb(MUTED_FG)));
-        root.update(cx, |root, cx| root.pick_beta("clone-palette", cx));
+        root.update(cx, |root, cx| root.pick_beta("plugins-card-grid", cx));
         redraw(&root, cx);
         assert_eq!(
             drawn_color("detail-state"),
@@ -1799,7 +1799,7 @@ mod screen_tests {
         assert!(cx.debug_bounds("beta-rows").is_none());
         let card = at(cx, "beta-card-session-accounts");
         assert_eq!(drawn_color("card-session-accounts"), Hsla::from(rgb(EMERALD_400)));
-        assert_eq!(drawn_color("card-clone-palette"), Hsla::from(rgb(AMBER_400)));
+        assert_eq!(drawn_color("card-plugins-card-grid"), Hsla::from(rgb(AMBER_400)));
         assert_eq!(drawn_color("card-work-steps"), Hsla::from(rgb(MUTED_FG)));
         let switch = at(cx, "beta-card-switch-session-accounts");
         assert_eq!(switch.size, size(px(36.), px(20.)));
@@ -1925,15 +1925,15 @@ mod screen_tests {
         cx.update(|window, _| window.activate_window());
         let query = root.read_with(cx, |root, cx| root.focus(BETA_QUERY, cx));
         cx.update(|window, cx| window.focus(&query, cx));
-        root.update(cx, |root, cx| root.set_value(BETA_QUERY, "PALETTE", cx));
+        root.update(cx, |root, cx| root.set_value(BETA_QUERY, "CARD-GRID", cx));
         redraw(&root, cx);
         assert!(cx.debug_bounds("beta-row-work-steps").is_none());
-        at(cx, "beta-row-clone-palette");
+        at(cx, "beta-row-plugins-card-grid");
         // The first, searched out of the list, takes its detail with it.
         assert!(cx.debug_bounds("beta-detail").is_none());
         root.update(cx, |root, cx| root.set_value(BETA_QUERY, "どれでもない", cx));
         redraw(&root, cx);
-        assert!(cx.debug_bounds("beta-row-clone-palette").is_none());
+        assert!(cx.debug_bounds("beta-row-plugins-card-grid").is_none());
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         assert_eq!(root.read_with(cx, |root, cx| root.value(BETA_QUERY, cx)), "");

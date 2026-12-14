@@ -1,6 +1,6 @@
 use gasho_gpui::folders::{
-    child_path, clone_path, clone_problem, daemon_at_least, folder_choices, folder_name_problem, repo_folder_name,
-    repo_problem,
+    PickedRepo, PlaceChoice, PlaceWhy, child_path, clone_path, clone_problem, daemon_at_least, folder_choices,
+    folder_name_problem, place_choices, repo_folder_name, repo_problem, typed_repo,
 };
 
 #[test]
@@ -83,4 +83,76 @@ fn reads_the_daemon_version() {
     assert!(daemon_at_least(Some("1.0.0-beta"), 0, 10));
     assert!(!daemon_at_least(Some("0.9.9"), 0, 10));
     assert!(!daemon_at_least(None, 0, 10));
+}
+
+// gasho-web's `typedRepo`: "owner/name" or a URL, named "owner/name" when it is a GitHub one; a bare name narrows the
+// list instead.
+#[test]
+fn a_repository_typed_in_the_palette_is_named_as_gasho_web_names_it() {
+    let picked = |spec: &str, label: &str, folder: &str| {
+        Some(PickedRepo {
+            spec: spec.into(),
+            label: label.into(),
+            folder: Some(folder.into()),
+        })
+    };
+    assert_eq!(typed_repo(" owner/web "), picked("owner/web", "owner/web", "web"));
+    assert_eq!(
+        typed_repo("https://github.com/owner/web.git"),
+        picked("https://github.com/owner/web.git", "owner/web", "web")
+    );
+    assert_eq!(
+        typed_repo("git@github.com:owner/web.git"),
+        picked("git@github.com:owner/web.git", "owner/web", "web")
+    );
+    assert_eq!(
+        typed_repo("ssh://git@github.com/owner/web"),
+        picked("ssh://git@github.com/owner/web", "owner/web", "web")
+    );
+    assert_eq!(
+        typed_repo("github.com/owner/web"),
+        picked("github.com/owner/web", "owner/web", "web")
+    );
+    // Another host's keeps what was typed.
+    assert_eq!(
+        typed_repo("gitlab.com/owner/web"),
+        picked("gitlab.com/owner/web", "gitlab.com/owner/web", "web")
+    );
+    for none in [
+        "web",
+        "",
+        "owner/",
+        "-x/y",
+        "a/b/c/d",
+        "owner/we b",
+        "github.com/owner/web/",
+    ] {
+        assert_eq!(typed_repo(none), None, "{none}");
+    }
+}
+
+// gasho-web's `placeChoices`: those holding the registered repositories, the most first; then the trusted folders and
+// those holding them, by name, a hidden one last.
+#[test]
+fn the_places_to_clone_into_come_in_gasho_web_s_order() {
+    let trusted = ["/home/me/repos/a", "/home/me/repos/b", "/home/me/.cache/x", "/srv/work"].map(String::from);
+    let repos = ["/home/me/repos/a", "/home/me/code/c", "/home/me/code/d"];
+    let choice = |path: &str, why, count| PlaceChoice {
+        path: path.into(),
+        why,
+        count,
+    };
+    assert_eq!(
+        place_choices(&trusted, &repos),
+        [
+            choice("/home/me/code", PlaceWhy::Repos, 2),
+            choice("/home/me/repos", PlaceWhy::Repos, 1),
+            choice("/home/me/repos/a", PlaceWhy::Trusted, 0),
+            choice("/home/me/repos/b", PlaceWhy::Trusted, 0),
+            choice("/srv/work", PlaceWhy::Trusted, 0),
+            choice("/home/me/.cache", PlaceWhy::Holder, 1),
+            choice("/home/me/.cache/x", PlaceWhy::Trusted, 0),
+        ]
+    );
+    assert!(place_choices(&[], &[]).is_empty());
 }

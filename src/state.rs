@@ -314,6 +314,10 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
+    /// The GitHub repositories that `repo.clone` can clone with the working server's `gh` (its login), the latest
+    /// pushed first ([`CommandResult::cloneable`]). Answered while the Beta feature [`CLONE_PALETTE`] is enabled.
+    #[serde(rename = "repo.cloneable", rename_all = "camelCase")]
+    RepoCloneable { request_id: String, machine: String },
     /// Registers the repository the folder `path` is in, answered with the repository's folder (`path`).
     #[serde(rename = "repo.register", rename_all = "camelCase")]
     RepoRegister {
@@ -505,7 +509,8 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// works on a turn, in the conversation itself, with [`ACTIVITY_WHILE_WORKING`], the steps it wrote on the Stepper
 /// with [`WORK_STEPS`], and the buttons of the model and the effort level in a chat's message box with
 /// [`JUST_CHAT_PICKERS`], the button reading every notification on the home with [`NOTIFICATION_READ_ALL`], and the
-/// usage of each account in the account list with [`ACCOUNT_USAGE`].
+/// usage of each account in the account list with [`ACCOUNT_USAGE`], and the clone dialog in one box with
+/// [`CLONE_PALETTE`].
 pub const BETA_FEATURES: &[&str] = &[
     "session-accounts",
     "codex-account-servers",
@@ -522,7 +527,12 @@ pub const BETA_FEATURES: &[&str] = &[
     BETA_SCREEN_COLUMNS,
     NOTIFICATION_READ_ALL,
     ACCOUNT_USAGE,
+    CLONE_PALETTE,
 ];
+
+/// The clone dialog that picks the repository, its place and its name in one box (4rtofl/Gasho.Epic#335,
+/// 4rtofl/Gasho.GPUI#431), in place of the clone dialog's form.
+pub const CLONE_PALETTE: &str = "clone-palette";
 
 /// The session screen that shows a Claude conversation a turn at a time (4rtofl/Gasho.Epic#312, #402).
 pub const SESSION_PAGING: &str = "session-paging";
@@ -2243,6 +2253,21 @@ pub struct CommandResult {
     /// `worktree.remove` without `force`: not removed because of these.
     #[serde(default)]
     pub changes: Option<WorktreeChanges>,
+    /// `repo.cloneable`: the repositories, the latest pushed first.
+    #[serde(default)]
+    pub cloneable: Option<Vec<CloneableRepo>>,
+}
+
+/// A GitHub repository the working server's `gh` can clone (`repo.cloneable`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CloneableRepo {
+    pub owner: String,
+    pub name: String,
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub description: Option<String>,
+    /// Its main language, as GitHub names it ("TypeScript").
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub language: Option<String>,
 }
 
 /// What keeps a worktree from being removed without `force`.

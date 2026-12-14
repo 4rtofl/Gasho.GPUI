@@ -152,3 +152,121 @@ pub fn daemon_at_least(version: Option<&str>, major: u64, minor: u64) -> bool {
         _ => false,
     }
 }
+
+/// A repository to clone: what `gh repo clone` is given, how the clone palette names it, and the folder it goes into by
+/// default (gasho-web's `PickedRepo`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickedRepo {
+    pub spec: String,
+    pub label: String,
+    pub folder: Option<String>,
+}
+
+/// The repository typed into the clone palette, as it is cloned: "owner/name" or a URL (not a bare name, which is typed
+/// while the list is narrowed), named "owner/name" when it is a GitHub one; `None` when gh would not take it
+/// (gasho-web's `typedRepo`).
+pub fn typed_repo(text: &str) -> Option<PickedRepo> {
+    let spec = text.trim();
+    if !spec.contains(['/', ':']) || repo_problem(spec).is_some() {
+        return None;
+    }
+    let label = github_owner_name(spec).unwrap_or_else(|| spec.to_owned());
+    Some(PickedRepo {
+        spec: spec.to_owned(),
+        label,
+        folder: repo_folder_name(spec),
+    })
+}
+
+/// "owner/name" of a GitHub repository given as "owner/name", its https URL (with or without "https://") or its SSH
+/// address, without a ".git" or a "/" at its end.
+fn github_owner_name(spec: &str) -> Option<String> {
+    let rest = [
+        "https://github.com/",
+        "github.com/",
+        "ssh://git@github.com:",
+        "ssh://git@github.com/",
+    ]
+    .iter()
+    .chain(&["git@github.com:", "git@github.com/"])
+    .find_map(|prefix| spec.strip_prefix(prefix))
+    .unwrap_or(spec);
+    let rest = rest.strip_suffix('/').unwrap_or(rest);
+    let (owner, name) = rest.split_once('/')?;
+    let name = name.strip_suffix(".git").filter(|n| !n.is_empty()).unwrap_or(name);
+    (segment(owner) && segment(name)).then(|| format!("{owner}/{name}"))
+}
+
+/// Why a folder is offered to clone into ([`place_choices`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaceWhy {
+    /// It holds `count` registered repositories.
+    Repos,
+    /// It holds `count` folders Claude Code trusts.
+    Holder,
+    /// Claude Code trusts it.
+    Trusted,
+}
+
+/// A folder offered to clone into, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaceChoice {
+    pub path: String,
+    pub why: PlaceWhy,
+    pub count: usize,
+}
+
+/// A folder with a hidden one on its path (a cache, a tool's own folder): offered after the others.
+fn hidden(path: &str) -> bool {
+    path.split('/').any(|p| p.starts_with('.'))
+}
+
+/// The folders of a working server offered to clone into: first those that hold its registered repositories (the most
+/// first), then the folders Claude Code trusts and those that hold them (as [`folder_choices`]), each once; a folder
+/// inside a hidden one comes last, so that a temporary folder is not the first offered (gasho-web's `placeChoices`).
+pub fn place_choices(trusted: &[String], repos: &[&str]) -> Vec<PlaceChoice> {
+    let by_name = |a: &PlaceChoice, b: &PlaceChoice| hidden(&a.path).cmp(&hidden(&b.path)).then(a.path.cmp(&b.path));
+    let tally = |paths: Vec<String>| {
+        let mut counted: Vec<(String, usize)> = Vec::new();
+        for path in paths {
+            match counted.iter_mut().find(|(p, _)| *p == path) {
+                Some((_, n)) => *n += 1,
+                None => counted.push((path, 1)),
+            }
+        }
+        counted
+    };
+    let mut holding: Vec<PlaceChoice> = tally(repos.iter().filter_map(|r| parent_of(r)).collect())
+        .into_iter()
+        .map(|(path, count)| PlaceChoice {
+            path,
+            why: PlaceWhy::Repos,
+            count,
+        })
+        .collect();
+    holding.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| by_name(a, b)));
+    let holders = tally(trusted.iter().filter_map(|dir| parent_of(dir)).collect());
+    let mut rest: Vec<PlaceChoice> = folder_choices(trusted, &[], true)
+        .into_iter()
+        .filter(|path| !holding.iter().any(|c| c.path == *path))
+        .map(|path| {
+            if trusted.contains(&path) {
+                PlaceChoice {
+                    path,
+                    why: PlaceWhy::Trusted,
+                    count: 0,
+                }
+            } else {
+                let count = holders.iter().find(|(p, _)| *p == path).map_or(0, |(_, n)| *n);
+                PlaceChoice {
+                    path,
+                    why: PlaceWhy::Holder,
+                    count,
+                }
+            }
+        })
+        .collect();
+    rest.sort_by(by_name);
+    holding.extend(rest);
+    holding
+}
