@@ -11,8 +11,8 @@ use std::rc::Rc;
 use gasho_gpui::folders::{clone_path, clone_problem, daemon_at_least, folder_choices, repo_folder_name};
 use gasho_gpui::outside;
 use gasho_gpui::state::{
-    CLAUDE, ClientToHub, CommandResult, FolderRepo, MachineInfo, SessionInfo, SessionStatus, WorktreeChanges,
-    display_name,
+    CLAUDE, CLONE_PALETTE, ClientToHub, CommandResult, FolderRepo, MachineInfo, SessionInfo, SessionStatus,
+    WorktreeChanges, display_name,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, Renamed, basename, is_inside, remove_problem, rename_by_replacing, shown_status};
@@ -23,6 +23,7 @@ use gpui::{
 };
 
 use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots};
+use super::clone_palette::ClonePalette;
 use super::combobox::{ComboOption, combobox_list};
 use super::devices::{self, DeviceDialog};
 use super::enter;
@@ -35,8 +36,8 @@ use super::scrollbar::ScrollbarsExt;
 use super::session_tabs::{pings, session_dot};
 use super::theme::*;
 use super::{
-    CLONE_AS, CLONE_REPO, DEVICE_NAME, FOLDER, FORK_NAME, LaunchPlacement, Live, NAMES_REPLACE, NAMES_SEARCH,
-    REPO_PATH, Root, Route, SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed,
+    CLONE_AS, CLONE_QUERY, CLONE_REPO, DEVICE_NAME, FOLDER, FORK_NAME, LaunchPlacement, Live, NAMES_REPLACE,
+    NAMES_SEARCH, REPO_PATH, Root, Route, SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed,
 };
 
 mod bulk_remove;
@@ -76,6 +77,8 @@ const LOST: &str = "接続が切れたため、結果を確かめられません
 pub enum Dialog {
     Repos(Repos),
     Clone(CloneRepo),
+    /// The clone dialog of the Beta feature clone-palette ([`super::clone_palette`]).
+    ClonePalette(ClonePalette),
     WorktreeName(WorktreeName),
     WorktreeNames(WorktreeNames),
     WorktreeRemove(WorktreeRemove),
@@ -405,6 +408,7 @@ impl Dialog {
             Self::Clone(d) if d.unfinished.is_none() && d.selected_machine(live).is_some() => {
                 &[CLONE_REPO, FOLDER, CLONE_AS]
             }
+            Self::ClonePalette(d) if d.step.in_input() => &[CLONE_QUERY],
             Self::WorktreeName(_) => &[WORKTREE_NAME],
             Self::DeviceRename(_) => &[DEVICE_NAME],
             Self::SessionRename(d) if d.notice.is_none() => &[SESSION_NAME],
@@ -419,6 +423,7 @@ impl Dialog {
         match self {
             Self::Repos(d) => !d.busy.is_empty(),
             Self::Clone(d) => d.running.is_some(),
+            Self::ClonePalette(d) => d.busy(),
             Self::WorktreeName(d) => d.busy.is_some(),
             Self::WorktreeNames(d) => !d.busy.is_empty(),
             Self::SessionFork(d) => d.busy.is_some(),
@@ -452,6 +457,7 @@ impl Dialog {
                     d.unfinished = Some(Unfinished::lost(step, false, path));
                 }
             }
+            Self::ClonePalette(d) => d.connection_lost(),
             Self::WorktreeName(d) => {
                 if d.busy.take().is_some() {
                     d.error = Some(LOST.into());
@@ -1261,6 +1267,8 @@ pub fn render(
         ),
         Dialog::RepoUnregister(d) => modal("repo-unregister", 448., repo_unregister::render(d, focus, cx), None, cx),
         Dialog::StableConfirm(d) => modal("stable-confirm", 448., stable_confirm::render(d, focus, cx), None, cx),
+        // Drawn by [`super::clone_palette::render`], over the screen as the command palette is.
+        Dialog::ClonePalette(_) => gpui::Empty.into_any_element(),
         Dialog::Plugin(d) => modal("plugin-confirm", 448., plugin_confirm::render(d, focus, cx), None, cx),
         // Drawn by `plugins_grid`, which knows how its plugin stands.
         Dialog::PluginDetail(_) => div().into_any_element(),
@@ -2880,7 +2888,8 @@ impl Root {
     fn focus_dialog_open(&self) -> bool {
         matches!(&self.screen, Screen::Connected(live)
             if live.dialog.as_ref().is_some_and(|d| matches!(d,
-                Dialog::Repos(_) | Dialog::Clone(_) | Dialog::WorktreeName(_) | Dialog::DeviceRename(_) | Dialog::SessionRename(_))
+                Dialog::Repos(_) | Dialog::Clone(_) | Dialog::ClonePalette(_) | Dialog::WorktreeName(_)
+                    | Dialog::DeviceRename(_) | Dialog::SessionRename(_))
                 || d.confirms()))
     }
 
@@ -3208,6 +3217,14 @@ impl Root {
 
     pub(super) fn open_clone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.live_mut().is_none_or(|live| live.modal_busy()) {
+            return;
+        }
+        // gasho-web's `App.tsx`: the palette in place of the form while the Beta feature clone-palette is enabled.
+        if self
+            .live_mut()
+            .is_some_and(|live| live.machines.beta_enabled(CLONE_PALETTE))
+        {
+            self.open_clone_palette(window, cx);
             return;
         }
         let opener = self.dialog_opener_now(window, cx);
@@ -4007,6 +4024,8 @@ impl Root {
                 Some(true) => live.dialog = None,
                 Some(false) => {}
             },
+            // [`Root::clone_palette_result`].
+            Dialog::ClonePalette(_) => return,
             Dialog::StableConfirm(d) => match d.answered(request_id, result) {
                 None => return,
                 Some(true) => live.dialog = None,

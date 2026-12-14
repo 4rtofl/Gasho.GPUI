@@ -13,6 +13,7 @@ mod beta;
 mod builtin_plugins;
 mod cleared;
 mod clock;
+mod clone_palette;
 mod combobox;
 mod composer;
 mod detail;
@@ -58,13 +59,6 @@ mod session_tabs;
 mod settings;
 mod sheet;
 mod sidebar;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "clone-palette（4rtofl/Gasho.Epic#335）が使う。Beta 機能の画面は、一覧を受け取ってから開くので使わない"
-    )
-)]
 mod skeleton;
 mod sortable;
 mod split_button;
@@ -95,6 +89,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use gasho_gpui::attachment::{self, AttachmentQueue, IncomingFile};
+use gasho_gpui::cloneable::Cloneable;
 use gasho_gpui::config;
 use gasho_gpui::emoji;
 use gasho_gpui::file_text::{decode_base64, is_svg};
@@ -519,6 +514,8 @@ struct Live {
     protocol: Option<ProtocolMismatch>,
     /// A dialog open over the screen besides the launcher's.
     dialog: Option<dialogs::Dialog>,
+    /// The GitHub repositories the working servers can clone, read for the clone palette and kept a minute.
+    cloneable: Cloneable,
     /// The transcripts of the sessions no longer open, kept for a minute in case one opens again.
     hidden: HiddenTranscripts,
     /// Which conversation gasho-hub was told is open.
@@ -1514,6 +1511,7 @@ impl Live {
         if let Some(dialog) = &mut self.dialog {
             dialog.connection_lost();
         }
+        self.cloneable.connection_lost(Instant::now());
     }
 
     /// Follows the open session in the list: asks for its transcript once a session opened as soon as it was started
@@ -1988,6 +1986,8 @@ const BETA_QUERY: usize = 20;
 const FORK_NAME: usize = 21;
 /// The name of a session, in the dialog its menu opens.
 pub(crate) const SESSION_NAME: usize = 22;
+/// The one box of the clone palette (the Beta feature clone-palette): the repository, the place, then the name.
+const CLONE_QUERY: usize = 23;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SidePanel {
@@ -2006,8 +2006,8 @@ pub struct Root {
     /// The fields, by [`URL`], [`NAME`], [`CODE`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
     /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`REPO_PATH`], [`WORKTREE_NAME`], [`HEADING_NEW`],
     /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`DEVICE_NAME`], [`PAGE_QUERY`], [`SETTINGS_QUERY`], [`BETA_QUERY`],
-    /// [`FORK_NAME`] and [`SESSION_NAME`].
-    inputs: [Entity<TextInput>; 23],
+    /// [`FORK_NAME`], [`SESSION_NAME`] and [`CLONE_QUERY`].
+    inputs: [Entity<TextInput>; 24],
     /// The fields of [`LAUNCH_FIELDS`] not in [`Self::inputs`] now: the home's form's while a dialog is open over it,
     /// else spares for that dialog.
     home_inputs: [Entity<TextInput>; 5],
@@ -2181,6 +2181,7 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "名前や ID で探す", cx).search().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_chars(dialogs::session_fork::MAX_SESSION_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
+            cx.new(|cx| TextInput::new(false, "", "", cx).palette_box()),
         ];
         for (index, input) in inputs.iter().enumerate() {
             cx.subscribe_in(input, window, move |this, _, event, window, cx| {
@@ -2535,6 +2536,7 @@ impl Root {
             tab_launch_error: None,
             protocol: None,
             dialog: None,
+            cloneable: Cloneable::default(),
             hidden: HiddenTranscripts::default(),
             watching: Watching::default(),
         }));
@@ -2938,6 +2940,7 @@ impl Root {
                     self.resend_result(&request_id, &result, cx);
                     self.tool_result(&request_id, &result, cx);
                     self.dialog_result(&request_id, &result, cx);
+                    self.clone_palette_result(&request_id, &result, cx);
                     self.panel_file_result(&request_id, &result, cx);
                     self.devices_result(&request_id, &result, cx);
                     self.plugins_result(&request_id, &result, cx);
@@ -4789,6 +4792,7 @@ impl Render for Root {
             self.focus_panel_file_input(window, cx);
         }
         self.focus_keyed_card(window, cx);
+        self.clone_palette_focus(window, cx);
         // A screen change can hide the focused field, leaving the keys with nowhere to go.
         let visible = self.visible_fields(cx);
         if !visible.iter().any(|&i| self.focus(i, cx).is_focused(window))
@@ -4802,6 +4806,7 @@ impl Render for Root {
             && !self.revise_focused(window)
             && !self.terminal_focused(window)
             && !self.dialog_control_focused(window)
+            && !self.clone_palette_focused(window, cx)
             && !self.home_tiles.focused(window)
             && !self.beta_page.focused(window)
             && !self.settings.focused(window)
@@ -4829,6 +4834,7 @@ impl Render for Root {
         self.sync_slash(cx);
         self.sync_placeholder(cx);
         self.sync_launch_placeholders(cx);
+        self.clone_palette_frame(cx);
         let idle = self.task.is_none();
         let query = self.inputs[PALETTE].read(cx).text();
         if query != self.palette_query {
@@ -5002,6 +5008,14 @@ impl Render for Root {
         });
         let turn_sheet = session_pages::turn_sheet(live, &self.inputs[PAGE_QUERY], &self.parts.root_motion, window, cx);
         let modal = match (&live.dialog, live.launcher_at(LaunchPlacement::Modal)) {
+            (Some(dialogs::Dialog::ClonePalette(d)), _) => Some(clone_palette::render(
+                live,
+                d,
+                &self.inputs[CLONE_QUERY],
+                window.viewport_size(),
+                &self.parts.modal_motion,
+                cx,
+            )),
             (Some(dialogs::Dialog::PluginDetail(id)), _) => Some(plugins_grid::detail(
                 live,
                 &self.plugins,
@@ -8493,6 +8507,7 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx).search().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_chars(dialogs::session_fork::MAX_SESSION_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
+            cx.new(|cx| TextInput::new(false, "", "", cx).palette_box()),
         ];
         let connected = Connected {
             server: "http://127.0.0.1:0".into(),
@@ -8529,6 +8544,7 @@ mod tests {
             tab_launch_error: None,
             protocol: None,
             dialog: None,
+            cloneable: Cloneable::default(),
             hidden: HiddenTranscripts::default(),
             watching: Watching::default(),
         };

@@ -6,6 +6,7 @@ pub mod automation;
 pub mod bulk_update;
 #[cfg(feature = "just-chat")]
 pub mod chat_availability;
+pub mod cloneable;
 pub mod config;
 pub mod dashboard;
 pub mod emoji;
