@@ -8,6 +8,7 @@
 //! what it holds keeps its size, as a dialog's ([`super::enter`]). The bar runs in a [`Motion`] of its own, which asks
 //! frames for the toast alone.
 
+use crate::ui::theme::rgb;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -15,7 +16,7 @@ use gasho_gpui::motion::Spring;
 use gpui::{
     Animation, App, Bounds, ContentMask, Context, Corners, Div, FocusHandle, FontWeight, Hsla, KeyDownEvent, Pixels,
     SharedString, Stateful, Subscription, Task, Window, canvas, deferred, div, point, prelude::*, px, quad, relative,
-    rgb, transparent_black,
+    transparent_black,
 };
 
 use super::anim::{HoverColors, HoverColorsExt, Motion, Timing, TransitionExt, mix_oklab};
@@ -167,12 +168,12 @@ impl UndoToast {
             .gap_1()
             .rounded(px(RADIUS_MD))
             .border_1()
-            .bg(rgb(SURFACE_RAISED))
+            .bg(SURFACE_RAISED())
             .px(px(10.))
             .py_1()
             .tw_text_xs()
             .font_weight(FontWeight::MEDIUM)
-            .child(icon("undo-2", 12., rgb(MUTED_FG)))
+            .child(icon("undo-2", 12., MUTED_FG()))
             .child("元に戻す")
             .hover_colors(HoverColors::default().border(border(), border_hover()))
             .focus_ring(Some(&self.undo_focus));
@@ -182,8 +183,8 @@ impl UndoToast {
             .rounded(px(RADIUS_MD))
             .p_1()
             .hover_along(|close, lit| {
-                let bg = mix_oklab(alpha(SURFACE_RAISED, 0).into(), rgb(SURFACE_RAISED).into(), lit);
-                let color = mix_oklab(rgb(MUTED_FG).into(), rgb(FOREGROUND).into(), lit);
+                let bg = mix_oklab(alpha(SURFACE_RAISED(), 0).into(), SURFACE_RAISED().into(), lit);
+                let color = mix_oklab(MUTED_FG().into(), FOREGROUND().into(), lit);
                 close.bg(bg).child(icon("x", 14., color))
             })
             .focus_ring(Some(&self.close_focus));
@@ -236,7 +237,7 @@ fn paint_bar(inside: Bounds<Pixels>, part: f32, window: &mut Window) {
         track.origin,
         point(track.left() + track.size.width * part, track.bottom()),
     );
-    for (cut, color) in [(track, BACKGROUND), (left, EMERALD_400)] {
+    for (cut, color) in [(track, BACKGROUND()), (left, rgb(EMERALD_400))] {
         window.with_content_mask(Some(ContentMask { bounds: cut }), |window| {
             window.paint_quad(quad(
                 inside,
@@ -264,11 +265,11 @@ impl Render for UndoToast {
             .rounded(px(RADIUS_LG))
             .border_1()
             .border_color(border())
-            .bg(rgb(SURFACE_RAISED))
+            .bg(SURFACE_RAISED())
             .child(if restored {
-                icon("check", 16., rgb(FOREGROUND))
+                icon("check", 16., FOREGROUND())
             } else {
-                icon("trash-2", 16., rgb(MUTED_FG))
+                icon("trash-2", 16., MUTED_FG())
             });
         let row = div()
             .flex()
@@ -302,7 +303,7 @@ impl Render for UndoToast {
                             .rounded(px(RADIUS_XL))
                             .border_1()
                             .border_color(border())
-                            .bg(rgb(SURFACE))
+                            .bg(SURFACE())
                             .shadow(vec![css_shadow(0., 12., 32., 0., Hsla::black().opacity(0.6))]),
                     )
                 },
@@ -314,7 +315,7 @@ impl Render for UndoToast {
             // The face draws the border: this keeps its place.
             .border_1()
             .border_color(transparent_black())
-            .text_color(rgb(FOREGROUND))
+            .text_color(FOREGROUND())
             .child(row)
             .when(!restored, |body| body.child(self.bar()));
         let toast = div()

@@ -5,8 +5,9 @@
 //! that takes it off its working server. Folded to icons, a folded category is one icon that opens the sidebar with it
 //! unfolded, and an unfolded one is a line above its rows.
 
+use crate::ui::theme::rgb;
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, SharedString, div, prelude::*, px, rgb,
+    AnyElement, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, SharedString, div, prelude::*, px,
 };
 
 use gasho_gpui::launch::{Launch, LaunchFlow, launch_account, launch_agent, launch_menu, launch_title};
@@ -21,7 +22,7 @@ use super::super::icons::icon;
 use super::super::theme::{FOREGROUND, RADIUS_MD, SECONDARY, SIDEBAR_BORDER, SUBTLE_FG, TwText, alpha};
 use super::super::{LaunchPlacement, Live, Root, Screen, tooltip};
 use super::sorting::SortList;
-use super::{Look, Part, ROW, ROW_TEXT, item_row, slot};
+use super::{Look, Part, ROW, item_row, row_text, slot};
 
 /// gasho-web's `text-neutral-300` of a heading's count.
 const COUNT_TEXT: u32 = 0xd4d4d4;
@@ -64,7 +65,7 @@ pub(super) fn render(
                 .mb(px(6.))
                 .h(px(1.))
                 .flex_none()
-                .bg(rgb(SIDEBAR_BORDER))
+                .bg(SIDEBAR_BORDER())
                 .into_any_element();
         }
         // Named by the tooltip: its title, its description and its count.
@@ -106,7 +107,7 @@ pub(super) fn render(
             Turn::Quarter,
             !group.folded,
             14.,
-            rgb(ROW_TEXT),
+            row_text(),
             ROW,
             Tween::TRANSITION.lasting(200),
         ))
@@ -125,7 +126,7 @@ pub(super) fn render(
                     .min_w_0()
                     .flex_shrink(2.)
                     .truncate()
-                    .text_color(rgb(SUBTLE_FG))
+                    .text_color(SUBTLE_FG())
                     .child(group.description.clone()),
             )
         })
@@ -137,7 +138,7 @@ pub(super) fn render(
                     .flex_none()
                     .px(px(6.))
                     .rounded(px(RADIUS_MD))
-                    .bg(rgb(SECONDARY))
+                    .bg(SECONDARY())
                     .text_size(px(11.))
                     .tabular_nums()
                     .text_color(rgb(COUNT_TEXT))
@@ -182,7 +183,7 @@ pub(super) fn render(
 
 /// An icon of a heading, lit with its text under the pointer.
 fn lit_icon(name: &'static str, size: f32) -> impl IntoElement {
-    icon(name, size, rgb(ROW_TEXT)).group_hover_now(ROW, |icon| icon.text_color(rgb(FOREGROUND)))
+    icon(name, size, row_text()).group_hover_now(ROW, |icon| icon.text_color(FOREGROUND()))
 }
 
 /// The 「＋」 of a category whose worktree to start in is on a working server that can start sessions now (gasho-web's
@@ -210,15 +211,15 @@ fn launch_button(
             SharedString::from(format!("{id}-loader")),
             "loader-circle",
             16.,
-            rgb(SUBTLE_FG),
+            SUBTLE_FG(),
         );
         match look.over {
             Some(layer) => spinner.over(layer).into_any_element(),
             None => spinner.into_any_element(),
         }
     } else {
-        icon("plus", 16., rgb(SUBTLE_FG))
-            .group_hover_now(id.clone(), |icon| icon.text_color(rgb(FOREGROUND)))
+        icon("plus", 16., SUBTLE_FG())
+            .group_hover_now(id.clone(), |icon| icon.text_color(FOREGROUND()))
             .into_any_element()
     };
     let (key, menu_key) = (target.key.clone(), target.key.clone());
@@ -252,7 +253,7 @@ fn launch_button(
                     }),
                 )
             })
-            .hover_colors(HoverColors::default().bg(alpha(SECONDARY, 0), rgb(SECONDARY)))
+            .hover_colors(HoverColors::default().bg(alpha(SECONDARY(), 0), SECONDARY()))
             .into_any_element(),
     )
 }

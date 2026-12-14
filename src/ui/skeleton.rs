@@ -13,7 +13,7 @@ use std::time::Duration;
 use gasho_gpui::motion::ease;
 use gpui::{
     Animation, Bounds, ContentMask, Corners, ElementId, Hsla, Pixels, Window, canvas, linear_color_stop,
-    linear_gradient, prelude::*, px, quad, rgb, transparent_black,
+    linear_gradient, prelude::*, px, quad, transparent_black,
 };
 
 use super::anim::Motion;
@@ -81,7 +81,7 @@ fn paint(bounds: Bounds<Pixels>, round: Round, band: f32, window: &mut Window) {
     window.paint_quad(quad(
         bounds,
         corners,
-        rgb(SURFACE_RAISED),
+        SURFACE_RAISED(),
         px(0.),
         transparent_black(),
         Default::default(),

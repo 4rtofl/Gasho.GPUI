@@ -1,3 +1,4 @@
+use crate::ui::theme::rgb;
 use std::collections::{HashMap, HashSet};
 
 use gasho_gpui::chat_availability::chat_availability;
@@ -8,7 +9,7 @@ use gasho_gpui::usage::now_ms;
 use gasho_gpui_just_chat::{
     Agent, Chat, ChatList, Conversation, FRESH_FOR, JustChat, Key, Next, Phase, WORKING_SERVER,
 };
-use gpui::{AnyElement, FontWeight, SharedString, px, rgb};
+use gpui::{AnyElement, FontWeight, SharedString, px};
 use serde_json::{Value, json};
 
 use super::anim::{GroupHoverExt, HoverColorsExt};
@@ -870,7 +871,7 @@ pub(super) fn settings(
     JUST_CHAT.installed(std::slice::from_ref(info))?;
     let candidates: Vec<_> = machines.iter().filter(|m| can_start(m)).collect();
     let current = chat_machine(machines, chosen(info)).map(|m| m.id.as_str());
-    let note = |text: &'static str| div().tw_text_xs().text_color(rgb(MUTED_FG)).child(text);
+    let note = |text: &'static str| div().tw_text_xs().text_color(MUTED_FG()).child(text);
     let control = if candidates.is_empty() {
         note("チャットを起動できる working server がありません。チャットに対応した gasho-daemon に更新してください。")
     } else {

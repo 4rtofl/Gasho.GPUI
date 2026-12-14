@@ -3,9 +3,10 @@
 //! left to right, with the name of each under them. It takes the keys as Radix's slider does (←→↑↓, Home, End, Page Up
 //! and Page Down), a press or a drag on it, and a click on a level's name.
 
+use crate::ui::theme::rgb;
 use gpui::{
     ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, deferred, div, prelude::*, px,
-    relative, rgb, rgba,
+    relative, rgba,
 };
 
 use super::Root;
@@ -170,7 +171,7 @@ pub(super) fn render(slider: &Slider, change: Change, on: &Listeners<Root>) -> i
             .py(px(2.))
             .text_size(px(11.))
             .when(on_it, |b| b.font_weight(FontWeight::MEDIUM))
-            .hover_colors(HoverColors::default().text(rgb(if on_it { 0xf5f5f5 } else { SUBTLE_FG }), rgb(0xf5f5f5)))
+            .hover_colors(HoverColors::default().text(if on_it { NEUTRAL_100() } else { SUBTLE_FG() }, NEUTRAL_100()))
             .lasting(100)
             .on_click(click(i))
             .child(level.name.clone())
@@ -197,7 +198,7 @@ pub(super) fn render(slider: &Slider, change: Change, on: &Listeners<Root>) -> i
                     .items_baseline()
                     .justify_between()
                     .px(px(2.))
-                    .child(div().tw_text_xs().text_color(rgb(SUBTLE_FG)).child("Effort"))
+                    .child(div().tw_text_xs().text_color(SUBTLE_FG()).child("Effort"))
                     .child(
                         div()
                             .flex()
@@ -208,7 +209,7 @@ pub(super) fn render(slider: &Slider, change: Change, on: &Listeners<Root>) -> i
                                 div()
                                     .debug_selector(|| "effort-name".into())
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(0xf5f5f5))
+                                    .text_color(NEUTRAL_100())
                                     .child(name),
                             ),
                     ),
@@ -238,7 +239,7 @@ pub(super) fn render(slider: &Slider, change: Change, on: &Listeners<Root>) -> i
                                     .left_0()
                                     .w(relative(along))
                                     .rounded_full()
-                                    .bg(rgb(0xd4d4d4)),
+                                    .bg(NEUTRAL_300()),
                             ),
                     )
                     // Radix keeps the thumb in the slider: its middle goes from half a thumb in to half a thumb in.
@@ -266,7 +267,7 @@ pub(super) fn render(slider: &Slider, change: Change, on: &Listeners<Root>) -> i
                         .mt_2()
                         .px(px(2.))
                         .text_size(px(12.))
-                        .text_color(rgb(NEUTRAL_400))
+                        .text_color(NEUTRAL_400())
                         .child(description),
                 )
             }),
@@ -283,7 +284,7 @@ fn now_badge() -> impl IntoElement {
         .px(px(6.))
         .py(px(1.))
         .text_size(px(10.5))
-        .text_color(rgb(NEUTRAL_400))
+        .text_color(NEUTRAL_400())
         .child("いま")
 }
 

@@ -3,6 +3,9 @@
 //! with `gasho-daemon automation`), a switch to pause or resume each, and what they started or let pass, in a table as
 //! gasho-web's `DataTable` draws it. gasho-daemon keeps them and runs them; this screen only shows them and pauses them.
 
+use crate::ui::theme::rgb;
+use crate::ui::theme::{NEUTRAL_100, NEUTRAL_200};
+use crate::ui::theme::{Tint, alpha};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
@@ -17,7 +20,7 @@ use gasho_gpui::state::{ClientToHub, CommandResult, GITHUB_AUTOMATIONS, MachineI
 use gasho_gpui::usage::now_ms;
 use gpui::{
     AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle, FontWeight, ScrollHandle, SharedString, Window, div,
-    hsla, point, prelude::*, px, rgb, rgba,
+    hsla, point, prelude::*, px, rgba,
 };
 
 use super::anim::{self, HoverColorsExt, Timing};
@@ -53,8 +56,6 @@ fn hairline() -> gpui::Rgba {
 }
 
 /// `text-neutral-100`, `-200`.
-const NEUTRAL_100: u32 = 0xf5f5f5;
-const NEUTRAL_200: u32 = 0xe5e5e5;
 /// `bg-surface/40`.
 const SURFACE_40: u32 = 0x12121266;
 
@@ -434,7 +435,7 @@ fn note_box(text: &'static str) -> Div {
         .bg(rgba(SURFACE_40))
         .p_4()
         .tw_text_sm()
-        .text_color(rgb(MUTED_FG))
+        .text_color(MUTED_FG())
         .child(text)
 }
 
@@ -449,12 +450,12 @@ fn outline_badge(mark: &'static str, words: &'static str) -> Div {
         .whitespace_nowrap()
         .rounded_full()
         .border_1()
-        .border_color(rgb(NEUTRAL_800))
+        .border_color(NEUTRAL_800())
         .px(px(10.))
         .tw_text_xs()
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(NEUTRAL_300))
-        .child(icon(mark, 12., rgb(NEUTRAL_300)))
+        .text_color(NEUTRAL_300())
+        .child(icon(mark, 12., NEUTRAL_300()))
         .child(words)
 }
 
@@ -482,7 +483,7 @@ fn automation_card(
     .when(can, |b| {
         b.on_click(cx.listener(move |this, _, _, cx| this.set_automation(&machine, &id, !on, cx)))
     });
-    let term = |text: &'static str| div().text_color(rgb(MUTED_FG)).child(text);
+    let term = |text: &'static str| div().text_color(MUTED_FG()).child(text);
     let mut terms: Vec<(Div, Div)> = vec![
         (
             term("フォルダー"),
@@ -538,7 +539,7 @@ fn automation_card(
                                 .gap_y_1()
                                 .tw_text_sm()
                                 .font_weight(FontWeight::MEDIUM)
-                                .child(icon("bot", 16., rgb(MUTED_FG)))
+                                .child(icon("bot", 16., MUTED_FG()))
                                 .child(a.name.clone())
                                 .child(if a.enabled {
                                     badge(
@@ -563,14 +564,14 @@ fn automation_card(
                             div()
                                 .mt_1()
                                 .tw_text_xs()
-                                .text_color(rgb(MUTED_FG))
+                                .text_color(MUTED_FG())
                                 .child(trigger_text(&a.trigger)),
                         )
                         .when(!conditions.is_empty(), |b| {
                             b.child(
                                 div()
                                     .tw_text_xs()
-                                    .text_color(rgb(MUTED_FG))
+                                    .text_color(MUTED_FG())
                                     .child(format!("条件：{}", conditions.join("、"))),
                             )
                         }),
@@ -613,7 +614,7 @@ const TERM_WIDTH: f32 = 68.;
 const TERM_WIDE: f32 = 82.;
 
 /// `DataTable`'s `SortIcon`: two chevrons, the one of the way it is sorted lit, both dim while it is not.
-fn sort_icon(state: Option<bool>, color: u32) -> Div {
+fn sort_icon(state: Option<bool>, color: impl Tint) -> Div {
     let (up, down) = match state {
         Some(false) => (1., 0.2),
         Some(true) => (0.2, 1.),
@@ -628,14 +629,14 @@ fn sort_icon(state: Option<bool>, color: u32) -> Div {
                 .absolute()
                 .inset_0()
                 .opacity(up)
-                .child(icon("sort-up", 12., rgb(color))),
+                .child(icon("sort-up", 12., color.tint())),
         )
         .child(
             div()
                 .absolute()
                 .inset_0()
                 .opacity(down)
-                .child(icon("sort-down", 12., rgb(color))),
+                .child(icon("sort-down", 12., color.tint())),
         )
 }
 
@@ -650,7 +651,7 @@ fn runs_section(live: &Live, page: &Automations, cards: bool, clock: &Clock, cx:
             b.child(div().tw_text_xs().text_color(rgb(RED_400)).child(e))
         });
     if page.runs.is_none() {
-        return section.child(div().tw_text_sm().text_color(rgb(MUTED_FG)).child("読み込み中…"));
+        return section.child(div().tw_text_sm().text_color(MUTED_FG()).child("読み込み中…"));
     }
     section.child(table(live, page, cards, clock, cx))
 }
@@ -701,7 +702,7 @@ fn table(live: &Live, page: &Automations, cards: bool, clock: &Clock, cx: &Conte
                 .flex_none()
                 .text_size(px(12.5))
                 .tabular_nums()
-                .text_color(rgb(SUBTLE_FG))
+                .text_color(SUBTLE_FG())
                 .child(format!("{count} 件")),
         );
     let body: Vec<AnyElement> = shown
@@ -725,7 +726,7 @@ fn table(live: &Live, page: &Automations, cards: bool, clock: &Clock, cx: &Conte
             .px_6()
             .py(px(56.))
             .tw_text_sm()
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .child("まだ記録はありません。")
     });
     let more = (count > page.limit).then(|| {
@@ -743,7 +744,7 @@ fn table(live: &Live, page: &Automations, cards: bool, clock: &Clock, cx: &Conte
             .child(
                 div()
                     .tabular_nums()
-                    .text_color(rgb(SUBTLE_FG))
+                    .text_color(SUBTLE_FG())
                     .child(format!("{count} 件中 {} 件を表示", shown.len())),
             )
             .child(
@@ -758,7 +759,7 @@ fn table(live: &Live, page: &Automations, cards: bool, clock: &Clock, cx: &Conte
                     .hover_now(|s| s.bg(rgba(0xffffff1c)))
                     .cursor_pointer()
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(NEUTRAL_200))
+                    .text_color(NEUTRAL_200())
                     .child(format!("さらに {next} 件を表示"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.automations.limit += PAGE;
@@ -780,7 +781,7 @@ fn table(live: &Live, page: &Automations, cards: bool, clock: &Clock, cx: &Conte
             .flex_col()
             .rounded(px(RADIUS_2XL))
             .overflow_hidden()
-            .bg(rgb(BACKGROUND))
+            .bg(BACKGROUND())
             // `ring-1` is a box-shadow, which the table's own `boxShadow` takes the place of: no ring shows.
             .shadow(vec![
                 BoxShadow {
@@ -841,22 +842,25 @@ fn table_header(page: &Automations, scrolled: bool, cx: &Context<Root>) -> Div {
             .gap(px(6.))
             .rounded(px(10.))
             .cursor_pointer()
-            .text_color(rgb(if state.is_some() { NEUTRAL_100 } else { SUBTLE_FG }))
+            .text_color(rgb(if state.is_some() { NEUTRAL_100() } else { SUBTLE_FG() }))
             .hover_now(move |s| {
                 if state.is_none() {
-                    s.text_color(rgb(NEUTRAL_100))
+                    s.text_color(NEUTRAL_100())
                 } else {
                     s
                 }
             })
             .child(div().truncate().child(column.header()))
-            .child(sort_icon(state, if state.is_some() { NEUTRAL_100 } else { SUBTLE_FG }))
+            .child(sort_icon(
+                state,
+                if state.is_some() { NEUTRAL_100() } else { SUBTLE_FG() },
+            ))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.automations.change_sort(column);
                 cx.notify();
             }))
     };
-    let plain = |text: &'static str| div().truncate().text_color(rgb(SUBTLE_FG)).child(text);
+    let plain = |text: &'static str| div().truncate().text_color(SUBTLE_FG()).child(text);
     div()
         .flex()
         .items_center()
@@ -865,7 +869,7 @@ fn table_header(page: &Automations, scrolled: bool, cx: &Context<Root>) -> Div {
         .font_weight(FontWeight::MEDIUM)
         .border_b_1()
         .border_color(hairline())
-        .bg(rgba(0x0a0a0ae6))
+        .bg(alpha(BACKGROUND(), 0xe6))
         .when(scrolled, |b| {
             b.shadow(vec![BoxShadow {
                 color: hsla(0., 0., 0., 0.25),
@@ -952,7 +956,7 @@ fn event_cell(row: &RunRow, offset: i64, cx: &Context<Root>) -> AnyElement {
             .min_w_0()
             .underline()
             .cursor_pointer()
-            .hover_now(|s| s.text_color(rgb(FOREGROUND)))
+            .hover_now(|s| s.text_color(FOREGROUND()))
             .child(text)
             .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
             .into_any_element(),
@@ -976,13 +980,13 @@ fn result_cell(live: &Live, row: &RunRow, cx: &Context<Root>) -> Div {
             .id(SharedString::from(format!("automation-open-{}-{}", row.machine, r.id)))
             .underline()
             .cursor_pointer()
-            .hover_now(|s| s.text_color(rgb(FOREGROUND)))
+            .hover_now(|s| s.text_color(FOREGROUND()))
             .child("セッションを開く")
             .on_click(cx.listener(move |this, _, _, cx| this.open_session(&machine, &session, cx)))
             .into_any_element()
     } else {
         div()
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .child("終了したセッション")
             .into_any_element()
     };
@@ -993,9 +997,7 @@ fn result_cell(live: &Live, row: &RunRow, cx: &Context<Root>) -> Div {
         .gap(px(2.))
         .tw_text_xs()
         .child(shown)
-        .when_some(r.error.clone(), |b, e| {
-            b.child(div().text_color(rgb(MUTED_FG)).child(e))
-        })
+        .when_some(r.error.clone(), |b, e| b.child(div().text_color(MUTED_FG()).child(e)))
 }
 
 fn run_row(live: &Live, row: &RunRow, last: bool, clock: &Clock, offset: i64, cx: &Context<Root>) -> impl IntoElement {
@@ -1008,16 +1010,16 @@ fn run_row(live: &Live, row: &RunRow, last: bool, clock: &Clock, offset: i64, cx
         .flex()
         .items_center()
         .min_h(px(60.))
-        .bg(rgb(BACKGROUND))
+        .bg(BACKGROUND())
         .hover_now(|s| s.bg(rgba(0xffffff06)))
         .when(!last, |b| b.border_b_1().border_color(hairline()))
         .text_size(px(13.5))
-        .text_color(rgb(NEUTRAL_300))
+        .text_color(NEUTRAL_300())
         .child(pad(None, clock.relative(row.run.at).into_any_element()))
         .child(
             pad(Some(1.), div().min_w_0().child(row.run.name.clone()).into_any_element())
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(NEUTRAL_100)),
+                .text_color(NEUTRAL_100()),
         )
         .child(pad(Some(2.), event_cell(row, offset, cx)))
         .child(pad(Some(2.), result_cell(live, row, cx).into_any_element()))
@@ -1028,12 +1030,12 @@ fn run_card(live: &Live, row: &RunRow, clock: &Clock, offset: i64, cx: &Context<
     let field = |label: &'static str, value: AnyElement| {
         div()
             .min_w_0()
-            .child(div().mb_1().text_size(px(11.5)).text_color(rgb(SUBTLE_FG)).child(label))
-            .child(div().text_size(px(13.5)).text_color(rgb(NEUTRAL_200)).child(value))
+            .child(div().mb_1().text_size(px(11.5)).text_color(SUBTLE_FG()).child(label))
+            .child(div().text_size(px(13.5)).text_color(NEUTRAL_200()).child(value))
     };
     div()
         .rounded(px(RADIUS_2XL))
-        .bg(rgb(BACKGROUND))
+        .bg(BACKGROUND())
         .border_1()
         .border_color(hairline())
         .p_4()
@@ -1041,7 +1043,7 @@ fn run_card(live: &Live, row: &RunRow, clock: &Clock, offset: i64, cx: &Context<
             div()
                 .text_size(px(14.))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(NEUTRAL_100))
+                .text_color(NEUTRAL_100())
                 .child(row.run.name.clone()),
         )
         .child(

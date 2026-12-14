@@ -1,3 +1,5 @@
+use crate::ui::theme::rgb;
+use crate::ui::theme::{SURFACE, alpha};
 use std::{
     cell::Cell,
     collections::HashMap,
@@ -15,7 +17,7 @@ use gasho_gpui::{
 };
 use gpui::{
     AnyElement, App, Context, Div, ElementId, Entity, FontWeight, ScrollHandle, SharedString, Stateful, Task, Window,
-    div, prelude::*, px, rgb, rgba,
+    div, prelude::*, px, rgba,
 };
 
 use super::anim::{HoverColorsExt, Hovered};
@@ -710,7 +712,7 @@ pub(super) fn render(
                         .child(
                             div()
                                 .text_size(px(13.))
-                                .text_color(rgb(MUTED_FG))
+                                .text_color(MUTED_FG())
                                 .child("Gasho サーバーに登録したブラウザと working server です。"),
                         ),
                 )
@@ -727,7 +729,7 @@ pub(super) fn render(
             b.child(item(
                 div()
                     .tw_text_sm()
-                    .text_color(rgb(DESTRUCTIVE))
+                    .text_color(DESTRUCTIVE())
                     .child(error)
                     .into_any_element(),
             ))
@@ -762,7 +764,7 @@ pub(super) fn render_rename(
             div()
                 .mt_2()
                 .tw_text_sm()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child(if d.kind == "machine" {
                     "端末の一覧とサイドバーに出る名前を変えます。どのブラウザにも同じ名前が出ます。"
                 } else {
@@ -822,7 +824,7 @@ pub(super) fn render_revoke(d: &DeviceDialog, focus: &DialogFocus, cx: &Context<
             div()
                 .mt_2()
                 .tw_text_sm()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child(if d.current {
                     format!(
                         "いま開いているこのブラウザ（「{}」）です。取り消すと登録の画面に戻り、もう一度登録するまで使えません。",
@@ -878,10 +880,10 @@ fn changes_link(id: impl Into<ElementId>, from: &str, url: String, cx: &Context<
         .id(id)
         .gap_1()
         .cursor_pointer()
-        .text_color(rgb(FOREGROUND))
+        .text_color(FOREGROUND())
         .hover_now(|s| s.underline())
         .child(format!("{from} からの変更を GitHub で見る"))
-        .child(icon("external-link", 14., rgb(FOREGROUND)))
+        .child(icon("external-link", 14., FOREGROUND()))
         .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
 }
 
@@ -968,7 +970,7 @@ pub(super) fn render_update(
                 .flex_col()
                 .gap(px(6.))
                 .tw_text_sm()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .children(lines.into_iter().map(|line| div().child(line)))
                 .children(from.map(|from| {
                     let url = bulk_update::changes_url(target.machine.is_none(), &from, &target.version);
@@ -991,7 +993,7 @@ pub(super) fn render_update(
                 .rounded(px(RADIUS_XL))
                 .border_1()
                 .border_color(border())
-                .bg(rgb(BACKGROUND))
+                .bg(BACKGROUND())
                 .children(items.iter().enumerate().map(|(i, item)| {
                     let versions = match &item.from {
                         Some(from) => format!("{from} → {}", item.to),
@@ -1006,7 +1008,7 @@ pub(super) fn render_update(
                             row()
                                 .flex_wrap()
                                 .gap_x_2()
-                                .text_color(rgb(FOREGROUND))
+                                .text_color(FOREGROUND())
                                 .child(div().font_weight(FontWeight::MEDIUM).child(item.name.clone()))
                                 .child(note(versions).font_family(MONO)),
                         )
@@ -1036,7 +1038,7 @@ pub(super) fn render_update(
                 .flex_col()
                 .gap_3()
                 .tw_text_sm()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child(list)
                 .child(div().child(bulk_update::ALL_NOTE));
             (
@@ -1099,7 +1101,7 @@ pub(super) fn card() -> Div {
         .gap_3()
         .p_4()
         .rounded(px(RADIUS_2XL))
-        .bg(rgba(0x12121266))
+        .bg(alpha(SURFACE(), 0x66))
         .border_1()
         .border_color(border())
 }
@@ -1109,12 +1111,12 @@ fn title(name: &'static str, label: &'static str) -> Div {
         .gap_2()
         .tw_text_sm()
         .font_weight(FontWeight::MEDIUM)
-        .child(icon(name, 16., rgb(FOREGROUND)))
+        .child(icon(name, 16., FOREGROUND()))
         .child(div().flex_1().min_w_0().child(label))
 }
 
 pub(super) fn note(text: impl Into<SharedString>) -> Div {
-    div().tw_text_xs().text_color(rgb(MUTED_FG)).child(text.into())
+    div().tw_text_xs().text_color(MUTED_FG()).child(text.into())
 }
 
 pub(super) fn small_button(
@@ -1124,7 +1126,7 @@ pub(super) fn small_button(
     danger: bool,
     enabled: bool,
 ) -> Hovered<Stateful<Div>> {
-    let color = if danger { DESTRUCTIVE } else { FOREGROUND };
+    let color = if danger { DESTRUCTIVE() } else { FOREGROUND() };
     let mark = glyph.map(|glyph| icon(glyph, 14., rgb(color)).into_any_element());
     small_button_marked(id, label, mark, danger, enabled)
 }
@@ -1137,7 +1139,7 @@ fn small_button_marked(
     danger: bool,
     enabled: bool,
 ) -> Hovered<Stateful<Div>> {
-    let color = if danger { DESTRUCTIVE } else { FOREGROUND };
+    let color = if danger { DESTRUCTIVE() } else { FOREGROUND() };
     row()
         .id(id)
         .flex_none()
@@ -1147,7 +1149,7 @@ fn small_button_marked(
         .py_1()
         .rounded(px(RADIUS_MD))
         .border_1()
-        .border_color(if danger { edge(DESTRUCTIVE) } else { border() })
+        .border_color(if danger { edge(DESTRUCTIVE()) } else { border() })
         .tw_text_xs()
         .text_color(rgb(color))
         .children(mark)
@@ -1155,7 +1157,7 @@ fn small_button_marked(
         .when(enabled, |b| b.cursor_pointer())
         .hover_now(move |b| match (enabled, danger) {
             (false, _) => b,
-            (true, true) => b.border_color(rgb(DESTRUCTIVE)),
+            (true, true) => b.border_color(DESTRUCTIVE()),
             (true, false) => b.border_color(border_hover()),
         })
         .when(!enabled, |b| b.opacity(0.5))
@@ -1208,7 +1210,7 @@ fn pairing_card(live: &Live, devices: &Devices, enabled: bool, clock: &Clock, cx
                     .gap_2()
                     .p_4()
                     .rounded(px(RADIUS_XL))
-                    .bg(rgb(BACKGROUND))
+                    .bg(BACKGROUND())
                     .border_1()
                     .border_color(border())
                     .child(
@@ -1223,7 +1225,7 @@ fn pairing_card(live: &Live, devices: &Devices, enabled: bool, clock: &Clock, cx
                                 } else {
                                     format!("あと {} 分 {} 秒", seconds / 60, seconds % 60)
                                 })
-                                .when(seconds == 0, |b| b.text_color(rgb(DESTRUCTIVE))),
+                                .when(seconds == 0, |b| b.text_color(DESTRUCTIVE())),
                             ),
                     )
                     .child(note("• ブラウザ：新しい端末で Gasho を開き、このコードを入力する").leading_relaxed())
@@ -1273,7 +1275,7 @@ fn updates_card(live: &Live, devices: &Devices, clock: &Clock, over: &Slots, cx:
                         .child(title("circle-arrow-up", "Gasho サーバーと gasho-daemon の更新"))
                         .child(note(latest_label(latest, clock)))
                         .when_some(latest.and_then(|v| v.error.as_ref()), |b, error| {
-                            b.child(note(error.clone()).text_color(rgb(DESTRUCTIVE)))
+                            b.child(note(error.clone()).text_color(DESTRUCTIVE()))
                         })
                         .when_some(latest.and_then(|v| v.hub_error.as_ref()), |b, error| {
                             b.child(note(error.clone()))
@@ -1286,7 +1288,7 @@ fn updates_card(live: &Live, devices: &Devices, clock: &Clock, over: &Slots, cx:
                         .gap_2()
                         .when(all_shown, |b| {
                             let mark = all.is_some().then(|| {
-                                anim::spinner("devices-updating-all", "loader-circle", 14., anim::dimmed(PRIMARY_FG))
+                                anim::spinner("devices-updating-all", "loader-circle", 14., anim::dimmed(PRIMARY_FG()))
                                     .over(over)
                                     .into_any_element()
                             });
@@ -1310,9 +1312,9 @@ fn updates_card(live: &Live, devices: &Devices, clock: &Clock, over: &Slots, cx:
                                 },
                                 // It turns while it checks (`animate-spin`), in the button's half opacity.
                                 Some(if checking {
-                                    spinning("devices-checking", "refresh-cw", 14., rgb(FOREGROUND), 0.5, over)
+                                    spinning("devices-checking", "refresh-cw", 14., FOREGROUND(), 0.5, over)
                                 } else {
-                                    icon("refresh-cw", 14., rgb(FOREGROUND)).into_any_element()
+                                    icon("refresh-cw", 14., FOREGROUND()).into_any_element()
                                 }),
                                 false,
                                 checkable,
@@ -1514,7 +1516,7 @@ fn update_row(
         .gap_3()
         .p_3()
         .rounded(px(RADIUS_XL))
-        .bg(rgb(BACKGROUND))
+        .bg(BACKGROUND())
         .border_1()
         .border_color(border())
         .child(
@@ -1530,7 +1532,7 @@ fn update_row(
                 )
                 .when_some(
                     newer.filter(|_| !can_update && item.online && item.update.is_some() && reported.is_none()),
-                    |b, v| b.child(note(format!("{v} が公開されています。")).text_color(rgb(FOREGROUND))),
+                    |b, v| b.child(note(format!("{v} が公開されています。")).text_color(FOREGROUND())),
                 )
                 // An update on its way spins before its step (gasho-web's `daemon-updates.tsx`).
                 .when(!status.is_empty(), |b| match reported {
@@ -1541,7 +1543,7 @@ fn update_row(
                                 ("update-progress", i),
                                 "loader-circle",
                                 14.,
-                                rgb(MUTED_FG),
+                                MUTED_FG(),
                                 1.,
                                 over,
                             ))
@@ -1598,10 +1600,10 @@ fn update_row(
                     )
                 })
                 .when_some(all_failure, |b, why| {
-                    b.child(note(why.clone()).mt_1().text_color(rgb(DESTRUCTIVE)))
+                    b.child(note(why.clone()).mt_1().text_color(DESTRUCTIVE()))
                 })
                 .when_some(db_failed, |b, f| {
-                    b.child(note(clock.db_write_warning(f)).mt_1().text_color(rgb(DESTRUCTIVE)))
+                    b.child(note(clock.db_write_warning(f)).mt_1().text_color(DESTRUCTIVE()))
                 })
                 .when_some(failed, |b, f| {
                     b.child(
@@ -1612,7 +1614,7 @@ fn update_row(
                             f.error
                         ))
                         .mt_1()
-                        .text_color(rgb(DESTRUCTIVE)),
+                        .text_color(DESTRUCTIVE()),
                     )
                 }),
         )
@@ -1666,7 +1668,7 @@ fn badge(label: &'static str, with_dot: bool, success: bool) -> Div {
     let (ground, text, dot) = if success {
         (soft(EMERALD), rgb(EMERALD_400), rgb(EMERALD))
     } else {
-        (rgb(NEUTRAL_800), rgb(NEUTRAL_300), rgb(NEUTRAL_400))
+        (NEUTRAL_800(), NEUTRAL_300(), NEUTRAL_400())
     };
     row()
         .flex_none()
@@ -1741,7 +1743,7 @@ fn device_table(
             .when_some(width, |b, width| b.w(px(width)).flex_none())
             .when(width.is_none(), |b| b.flex_1())
             .when(matches!(sort, Sort::Created | Sort::Seen), |b| b.justify_end())
-            .text_color(rgb(if active { FOREGROUND } else { SUBTLE_FG }))
+            .text_color(rgb(if active { FOREGROUND() } else { SUBTLE_FG() }))
             .child(label)
             .child(icon(
                 if active {
@@ -1750,7 +1752,7 @@ fn device_table(
                     "chevrons-up-down"
                 },
                 11.,
-                rgb(if active { FOREGROUND } else { SUBTLE_FG }),
+                rgb(if active { FOREGROUND() } else { SUBTLE_FG() }),
             ))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.devices.change_sort(sort);
@@ -1774,8 +1776,8 @@ fn device_table(
                         .gap_2()
                         .px_3()
                         .rounded(px(RADIUS_XL))
-                        .bg(rgb(CARD))
-                        .child(icon("search", 14., rgb(MUTED_FG)))
+                        .bg(CARD())
+                        .child(icon("search", 14., MUTED_FG()))
                         .child(div().flex_1().min_w_0().child(devices.search.clone())),
                 )
                 .child(
@@ -1783,7 +1785,7 @@ fn device_table(
                         .flex_none()
                         .tw_text_xs()
                         .tabular_nums()
-                        .text_color(rgb(SUBTLE_FG))
+                        .text_color(SUBTLE_FG())
                         .child(format!("{} 件", rows.len())),
                 ),
         )
@@ -1848,7 +1850,7 @@ fn device_row(
         .flex_1()
         .min_w_0()
         .gap_2()
-        .child(icon(if machine { "monitor" } else { "laptop" }, 16., rgb(SUBTLE_FG)))
+        .child(icon(if machine { "monitor" } else { "laptop" }, 16., SUBTLE_FG()))
         .child(
             div()
                 .min_w_0()
@@ -1875,7 +1877,7 @@ fn device_row(
             .text_right()
             .tw_text_sm()
             .flex_none()
-            .when(narrow, |b| b.tw_text_xs().text_color(rgb(MUTED_FG)))
+            .when(narrow, |b| b.tw_text_xs().text_color(MUTED_FG()))
             .when(!narrow, |b| b.w(px(98.)))
             .child(if narrow {
                 format!("{label} {}", time_label(at, clock))

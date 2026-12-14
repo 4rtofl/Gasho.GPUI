@@ -2,6 +2,8 @@
 //! remove and set), and the plugins of GashoPlugins' catalog by genre (to search and add). What a plugin's web part and
 //! daemon part do is not run here: this app only manages them (4rtofl/Gasho.GPUI#53).
 
+use crate::ui::theme::rgb;
+use crate::ui::theme::{SURFACE, Tint};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -14,7 +16,7 @@ use gasho_gpui::plugin::{
 use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, PLUGINS_CARD_GRID};
 use gpui::{
     AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, FontWeight, KeyDownEvent, Rgba, SharedString,
-    Stateful, Subscription, Task, Window, div, prelude::*, px, rgb, rgba,
+    Stateful, Subscription, Task, Window, div, prelude::*, px,
 };
 use serde_json::Value;
 
@@ -444,6 +446,20 @@ impl Root {
         cx.notify();
     }
 
+    /// Draws with the theme plugin in use (P16), as gasho-web's `plugins/theme.ts` does on `snapshot` and `plugins`: the
+    /// windows are drawn again in its colors, and they are kept for the next start, so that it opens in them. As
+    /// gasho-web's localStorage, a file that cannot be written leaves the next start in Gasho's own colors at first.
+    pub(super) fn apply_theme(&mut self, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let values = super::theme::of_plugins(&live.machines.plugins);
+        if super::theme::set(&values) {
+            cx.refresh_windows();
+            self.save_config(|saved| saved.theme = values).ok();
+        }
+    }
+
     /// Makes the fields of the text and number settings of the plugins the settings screen shows, with their values,
     /// and forgets those of the plugins it no longer shows (gasho-web's sections are drawn anew).
     pub(super) fn plugin_fields(&mut self, cx: &mut Context<Self>) {
@@ -622,7 +638,7 @@ pub(super) fn plugin_button(
         .border_1()
         .border_color(border())
         .tw_text_xs()
-        .text_color(rgb(FOREGROUND))
+        .text_color(FOREGROUND())
         .children(mark)
         .child(label.into())
         .when(enabled, |b| b.cursor_pointer())
@@ -634,11 +650,11 @@ pub(super) fn plugin_button(
 /// turning `LoaderCircle` while it runs, the words cut short where there is no room.
 pub(super) fn update_all_button(label: String, running: bool, enabled: bool, layer: &Slots) -> Hovered<Stateful<Div>> {
     let mark = if running {
-        anim::spinner("plugins-update-all-spin", "loader-circle", 14., rgb(PRIMARY_FG))
+        anim::spinner("plugins-update-all-spin", "loader-circle", 14., PRIMARY_FG())
             .over(layer)
             .into_any_element()
     } else {
-        icon("circle-arrow-up", 14., rgb(PRIMARY_FG)).into_any_element()
+        icon("circle-arrow-up", 14., PRIMARY_FG()).into_any_element()
     };
     row()
         .id("plugins-update-all")
@@ -648,10 +664,10 @@ pub(super) fn update_all_button(label: String, running: bool, enabled: bool, lay
         .px(px(10.))
         .py(px(6.))
         .rounded(px(RADIUS_LG))
-        .bg(rgb(PRIMARY))
+        .bg(PRIMARY())
         .tw_text_xs()
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(PRIMARY_FG))
+        .text_color(PRIMARY_FG())
         .child(mark)
         .child(div().min_w_0().truncate().child(label))
         .when(enabled, |b| b.cursor_pointer())
@@ -677,10 +693,10 @@ fn remove_button(id: impl Into<ElementId>, enabled: bool) -> Hovered<Stateful<Di
         .items_center()
         .justify_center()
         .rounded(px(RADIUS_LG))
-        .child(icon("trash-2", 16., rgb(DESTRUCTIVE)))
+        .child(icon("trash-2", 16., DESTRUCTIVE()))
         .when(enabled, |b| b.cursor_pointer())
         .when(!enabled, |b| b.opacity(0.5))
-        .hover_now(move |b| if enabled { b.bg(soft(DESTRUCTIVE)) } else { b })
+        .hover_now(move |b| if enabled { b.bg(soft(DESTRUCTIVE())) } else { b })
 }
 
 /// The empty list, or one not known yet (`rounded-2xl border border-border bg-surface/40 p-4 text-sm`).
@@ -690,9 +706,9 @@ pub(super) fn empty_box(text: impl Into<SharedString>) -> Div {
         .rounded(px(RADIUS_2XL))
         .border_1()
         .border_color(border())
-        .bg(rgba(0x12121266))
+        .bg(alpha(SURFACE(), 0x66))
         .tw_text_sm()
-        .text_color(rgb(MUTED_FG))
+        .text_color(MUTED_FG())
         .child(text.into())
 }
 
@@ -700,11 +716,11 @@ pub(super) fn empty_box(text: impl Into<SharedString>) -> Div {
 fn reload_button(catalog: &PluginCatalog, online: bool, layer: &Slots, cx: &Context<Root>) -> Hovered<Stateful<Div>> {
     let enabled = online && !catalog.loading;
     let mark = if catalog.loading {
-        anim::spinner("plugins-reload-spin", "refresh-cw", 14., rgb(FOREGROUND))
+        anim::spinner("plugins-reload-spin", "refresh-cw", 14., FOREGROUND())
             .over(layer)
             .into_any_element()
     } else {
-        icon("refresh-cw", 14., rgb(FOREGROUND)).into_any_element()
+        icon("refresh-cw", 14., FOREGROUND()).into_any_element()
     };
     plugin_button("plugins-reload", "再読み込み", Some(mark), enabled).when(enabled, |b| {
         b.on_click(cx.listener(|this, _, _, cx| this.request_catalog(true, cx)))
@@ -819,7 +835,7 @@ fn render_list(live: &Live, plugins: &Plugins, layer: &Slots, cx: &Context<Root>
                                         div()
                                             .tw_text_xs()
                                             .font_weight(FontWeight::MEDIUM)
-                                            .text_color(rgb(MUTED_FG))
+                                            .text_color(MUTED_FG())
                                             .child(name.clone().unwrap_or_else(|| "ジャンルなし".into())),
                                     )
                                     .child(
@@ -860,7 +876,7 @@ pub(super) fn catalog_status(catalog: Option<&PluginCatalog>) -> Option<Div> {
         return Some(
             div()
                 .tw_text_sm()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child("Gasho サーバーに入っているプラグインです。"),
         );
     };
@@ -873,7 +889,7 @@ pub(super) fn catalog_status(catalog: Option<&PluginCatalog>) -> Option<Div> {
 }
 
 /// gasho-web's `CHIP`: `rounded-full border border-border px-1.5 py-px text-[11px] font-normal`.
-fn chip(label: impl Into<SharedString>, text: u32, edge: Rgba) -> Div {
+fn chip(label: impl Into<SharedString>, text: impl Tint, edge: Rgba) -> Div {
     div()
         .flex_none()
         .px(px(6.))
@@ -884,7 +900,7 @@ fn chip(label: impl Into<SharedString>, text: u32, edge: Rgba) -> Div {
         .text_size(px(11.))
         .line_height(px(15.))
         .font_weight(FontWeight::NORMAL)
-        .text_color(rgb(text))
+        .text_color(text.tint())
         .child(label.into())
 }
 
@@ -896,7 +912,7 @@ fn title_line(name: &str, version: &str, theme: bool) -> Div {
         .gap_y_1()
         .tw_text_sm()
         .font_weight(FontWeight::MEDIUM)
-        .child(icon(if theme { "palette" } else { "puzzle" }, 16., rgb(MUTED_FG)))
+        .child(icon(if theme { "palette" } else { "puzzle" }, 16., MUTED_FG()))
         .child(name.to_owned())
         .when(!version.is_empty(), |b| {
             b.child(
@@ -904,7 +920,7 @@ fn title_line(name: &str, version: &str, theme: bool) -> Div {
                     .tw_text_xs()
                     .font_weight(FontWeight::NORMAL)
                     .tabular_nums()
-                    .text_color(rgb(MUTED_FG))
+                    .text_color(MUTED_FG())
                     .child(version.to_owned()),
             )
         })
@@ -967,7 +983,11 @@ fn installed_card(
                                         div()
                                             .tw_text_xs()
                                             .font_weight(FontWeight::NORMAL)
-                                            .text_color(rgb(if can_update.is_some() { SKY_300 } else { MUTED_FG }))
+                                            .text_color(rgb(if can_update.is_some() {
+                                                rgb(SKY_300)
+                                            } else {
+                                                MUTED_FG()
+                                            }))
                                             .child(if can_update.is_some() {
                                                 format!("（{} に更新できる）", u.version)
                                             } else {
@@ -976,9 +996,9 @@ fn installed_card(
                                     )
                                 })
                                 // A theme that names no genre the catalog lists still says it is one.
-                                .when_some(genre, |b, g| b.child(chip(g.to_owned(), MUTED_FG, border())))
+                                .when_some(genre, |b, g| b.child(chip(g.to_owned(), MUTED_FG(), border())))
                                 .when(genre.is_none() && theme, |b| {
-                                    b.child(chip("テーマ", MUTED_FG, border()))
+                                    b.child(chip("テーマ", MUTED_FG(), border()))
                                 })
                                 .when(info.dev, |b| b.child(chip("開発中", SKY_300, alpha(SKY, 0x66))))
                                 .when(missing, |b| {
@@ -997,11 +1017,11 @@ fn installed_card(
                         .gap_2()
                         .when_some(can_update, |b, _| {
                             let mark = if updating {
-                                anim::spinner(button_id("update-spin"), "loader-circle", 14., rgb(FOREGROUND))
+                                anim::spinner(button_id("update-spin"), "loader-circle", 14., FOREGROUND())
                                     .over(layer)
                                     .into_any_element()
                             } else {
-                                icon("circle-arrow-up", 14., rgb(FOREGROUND)).into_any_element()
+                                icon("circle-arrow-up", 14., FOREGROUND()).into_any_element()
                             };
                             b.child(
                                 plugin_button(
@@ -1021,7 +1041,7 @@ fn installed_card(
                                 plugin_button(
                                     button_id("settings"),
                                     "設定",
-                                    Some(icon("settings-2", 14., rgb(FOREGROUND)).into_any_element()),
+                                    Some(icon("settings-2", 14., FOREGROUND()).into_any_element()),
                                     true,
                                 )
                                 .on_click({
@@ -1074,15 +1094,15 @@ fn installed_card(
 }
 
 /// The dot and the words of a daemon part's state (gasho-web's `STATE`): none for a state it has no words for.
-pub(super) fn state_look(state: Option<PluginDaemonState>) -> (Option<&'static str>, u32, Rgba) {
-    let muted = rgb(MUTED_FG);
+pub(super) fn state_look(state: Option<PluginDaemonState>) -> (Option<&'static str>, gpui::Rgba, Rgba) {
+    let muted = MUTED_FG();
     match state {
-        Some(PluginDaemonState::Running) => (Some("動いている"), EMERALD_400, rgb(EMERALD_400)),
-        Some(PluginDaemonState::Old) => (Some("gasho-daemon が古い"), AMBER_400, rgb(AMBER_400)),
-        Some(PluginDaemonState::Failed) => (Some("失敗"), RED_400, rgb(RED_400)),
-        Some(PluginDaemonState::Offline) => (Some("オフライン"), MUTED_FG, alpha(MUTED_FG, 0x80)),
-        Some(s @ (PluginDaemonState::Stopped | PluginDaemonState::Off)) => (Some(s.label()), MUTED_FG, muted),
-        Some(PluginDaemonState::Unknown) | None => (None, MUTED_FG, alpha(MUTED_FG, 0x80)),
+        Some(PluginDaemonState::Running) => (Some("動いている"), rgb(EMERALD_400), rgb(EMERALD_400)),
+        Some(PluginDaemonState::Old) => (Some("gasho-daemon が古い"), rgb(AMBER_400), rgb(AMBER_400)),
+        Some(PluginDaemonState::Failed) => (Some("失敗"), rgb(RED_400), rgb(RED_400)),
+        Some(PluginDaemonState::Offline) => (Some("オフライン"), MUTED_FG(), alpha(MUTED_FG(), 0x80)),
+        Some(s @ (PluginDaemonState::Stopped | PluginDaemonState::Off)) => (Some(s.label()), MUTED_FG(), muted),
+        Some(PluginDaemonState::Unknown) | None => (None, MUTED_FG(), alpha(MUTED_FG(), 0x80)),
     }
 }
 
@@ -1100,7 +1120,7 @@ fn daemon_states(info: &PluginInfo, machines: &[MachineInfo]) -> Div {
             row()
                 .items_start()
                 .gap_3()
-                .child(div().flex_none().text_color(rgb(MUTED_FG)).child("working server"))
+                .child(div().flex_none().text_color(MUTED_FG()).child("working server"))
                 .child(
                     row()
                         .min_w_0()
@@ -1196,9 +1216,9 @@ fn checkbox(id: SharedString, checked: bool, enabled: bool, focus: FocusHandle) 
         .border_1()
         .border_color(border_hover())
         .when(checked, |b| {
-            b.bg(rgb(FOREGROUND))
-                .border_color(rgb(FOREGROUND))
-                .child(icon("check", 12., rgb(BACKGROUND)))
+            b.bg(FOREGROUND())
+                .border_color(FOREGROUND())
+                .child(icon("check", 12., BACKGROUND()))
         })
         .focus_visible(|b| b.border_color(rgb(SKY_400)))
         .when(enabled, |b| b.cursor_pointer())
@@ -1303,7 +1323,7 @@ fn setting_row(
                 .child(
                     div()
                         .text_size(px(11.))
-                        .text_color(rgb(MUTED_FG))
+                        .text_color(MUTED_FG())
                         .child("すべてのブラウザーで共通の設定"),
                 ),
         )
@@ -1327,7 +1347,7 @@ fn catalog_card(plugin: &CatalogPlugin, genre: Option<&str>, online: bool, cx: &
                     .min_w_0()
                     .child(
                         title_line(&plugin.name, &plugin.version, false)
-                            .when_some(genre, |b, g| b.child(chip(g.to_owned(), MUTED_FG, border()))),
+                            .when_some(genre, |b, g| b.child(chip(g.to_owned(), MUTED_FG(), border()))),
                     )
                     .when_some(plugin.description.as_ref(), |b, d| b.child(note(d.clone()).mt_1()))
                     .when_some(plugin::permissions_text(&plugin.permissions), |b, p| {
@@ -1339,7 +1359,7 @@ fn catalog_card(plugin: &CatalogPlugin, genre: Option<&str>, online: bool, cx: &
                 plugin_button(
                     SharedString::from(format!("plugin-add-{}", plugin.id)),
                     "追加",
-                    Some(icon("plus", 14., rgb(FOREGROUND)).into_any_element()),
+                    Some(icon("plus", 14., FOREGROUND()).into_any_element()),
                     enabled,
                 )
                 .when(enabled, |b| {

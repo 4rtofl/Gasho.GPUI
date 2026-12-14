@@ -8,6 +8,7 @@
 //! div().relative().child(mark.drawn("pill", PRIMARY, Some(RADIUS_LG), Spring::MORPH)).child(mark.under(picked))
 //! ```
 
+use crate::ui::theme::rgb;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
@@ -15,7 +16,7 @@ use std::time::Instant;
 use gasho_gpui::motion::Spring;
 use gpui::{
     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels,
-    Position, Style, Window, fill, point, px, rgb, size,
+    Position, Style, Window, fill, point, px, size,
 };
 
 use super::anim::Course;
@@ -44,7 +45,7 @@ impl Mark {
     pub(super) fn drawn(
         &self,
         id: impl Into<ElementId>,
-        color: u32,
+        color: gpui::Rgba,
         radius: Option<f32>,
         spring: Spring,
     ) -> AnyElement {
@@ -120,7 +121,7 @@ impl Element for Marked {
 struct Pill {
     id: ElementId,
     spot: Mark,
-    color: u32,
+    color: gpui::Rgba,
     /// Its corners' radius; none for round ends.
     radius: Option<f32>,
     spring: Spring,
@@ -267,7 +268,7 @@ pub(super) mod tests {
         /// The mark painted last.
         pub(in crate::ui) static MARK: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
         /// Its color.
-        pub(in crate::ui) static COLOR: Cell<Option<u32>> = const { Cell::new(None) };
+        pub(in crate::ui) static COLOR: Cell<Option<gpui::Rgba>> = const { Cell::new(None) };
     }
 
     const MS: Duration = Duration::from_millis(1);
@@ -321,7 +322,7 @@ pub(super) mod tests {
                             .relative()
                             .flex()
                             .flex_col()
-                            .child(mark.drawn("mark", 0x2f6fde, Some(8.), Spring::SMOOTH))
+                            .child(mark.drawn("mark", rgb(0x2f6fde), Some(8.), Spring::SMOOTH))
                             .children((0..10).map(|i| {
                                 let row = div().debug_selector(move || format!("row-{i}")).h(px(30.));
                                 if i == self.at {

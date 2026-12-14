@@ -6,7 +6,7 @@
 //! as the card starts adding it.
 
 use gasho_gpui::plugin::{self, CatalogPlugin, UPDATE_ALL_NOTES, UpdateTarget};
-use gpui::{Context, FontWeight, SharedString, div, prelude::*, px, rgb};
+use gpui::{Context, FontWeight, SharedString, div, prelude::*, px};
 
 use super::super::theme::*;
 use super::{Control, Dialog, DialogFocus, LOST, Root, danger, error_text, pressable_button, primary, secondary};
@@ -72,7 +72,7 @@ fn lines() -> gpui::Div {
         .flex_col()
         .gap(px(6.))
         .tw_text_sm()
-        .text_color(rgb(MUTED_FG))
+        .text_color(MUTED_FG())
 }
 
 /// The version and the description, on one line.
@@ -95,7 +95,7 @@ fn listed(items: impl IntoIterator<Item = gpui::AnyElement>) -> gpui::Div {
         .rounded(px(RADIUS_XL))
         .border_1()
         .border_color(border())
-        .bg(rgb(BACKGROUND))
+        .bg(BACKGROUND())
         .children(items)
 }
 
@@ -145,12 +145,12 @@ pub(super) fn render(d: &PluginConfirm, focus: &DialogFocus, cx: &Context<Root>)
                                 .flex_wrap()
                                 .items_baseline()
                                 .gap_x_2()
-                                .text_color(rgb(FOREGROUND))
+                                .text_color(FOREGROUND())
                                 .child(div().font_weight(FontWeight::MEDIUM).child(t.name.clone()))
                                 .child(
                                     div()
                                         .tw_text_xs()
-                                        .text_color(rgb(MUTED_FG))
+                                        .text_color(MUTED_FG())
                                         .tabular_nums()
                                         .child(if t.from.is_empty() {
                                             t.to.clone()
@@ -187,12 +187,12 @@ pub(super) fn render(d: &PluginConfirm, focus: &DialogFocus, cx: &Context<Root>)
                         .rounded(px(RADIUS_XL))
                         .border_1()
                         .border_color(border())
-                        .bg(rgb(BACKGROUND))
+                        .bg(BACKGROUND())
                         .child(div().tw_text_xs().child("Gasho に頼む操作"))
                         .child(
                             div()
                                 .mt_1()
-                                .text_color(rgb(FOREGROUND))
+                                .text_color(FOREGROUND())
                                 .children(p.permissions.iter().map(|x| div().child(plugin::permission_name(x).to_owned()))),
                         ),
                 )

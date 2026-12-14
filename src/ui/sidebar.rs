@@ -1,6 +1,8 @@
 //! The left pane, as gasho-web's sidebar: the logo, the pages, the worktrees of all working servers (nested under the
 //! worktree they were started from, narrowed to some repositories), and the button that folds it to its icons.
 
+use crate::ui::theme::rgb;
+use crate::ui::theme::{NEUTRAL_300, NEUTRAL_950};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -13,7 +15,7 @@ use std::time::Duration;
 use gpui::{
     Anchor, Animation, AnimationExt, AnyElement, Bounds, BoxShadow, Context, Div, ElementId, FontWeight,
     HoverListenerMode, MouseButton, MouseDownEvent, Pixels, ScrollHandle, SharedString, Stateful, anchored, canvas,
-    deferred, div, point, prelude::*, px, rgb, rgba,
+    deferred, div, point, prelude::*, px, rgba,
 };
 
 use gasho_gpui::motion::{Tween, ease};
@@ -62,7 +64,9 @@ const SCROLLED_REACH: f32 = 24.;
 const SCROLLED_CASTER: f32 = 64.;
 
 /// neutral-400: the text of a row that is not the open one.
-const ROW_TEXT: u32 = NEUTRAL_400;
+pub(super) fn row_text() -> gpui::Rgba {
+    NEUTRAL_400()
+}
 /// neutral-900: the ground of a row under the mouse.
 const ROW_HOVER: u32 = 0x171717;
 /// White at 4.5% and its ring at 25%: a row selected together with others, as Web marks it.
@@ -173,7 +177,7 @@ fn fold_chevron(folded: bool) -> impl IntoElement {
         Turn::Quarter,
         !folded,
         12.,
-        rgb(SUBTLE_FG),
+        SUBTLE_FG(),
         FOLD,
         Tween::TRANSITION.lasting(200),
     )
@@ -181,8 +185,8 @@ fn fold_chevron(folded: bool) -> impl IntoElement {
 
 /// An icon of a row of the sidebar, lit with its text under the pointer, and while its row is `active`.
 fn row_icon(name: &'static str, active: bool) -> impl IntoElement {
-    icon(name, 18., rgb(if active { FOREGROUND } else { ROW_TEXT }))
-        .group_hover_now(ROW, |icon| icon.text_color(rgb(FOREGROUND)))
+    icon(name, 18., rgb(if active { FOREGROUND() } else { row_text() }))
+        .group_hover_now(ROW, |icon| icon.text_color(FOREGROUND()))
 }
 
 /// How the rows of the list are drawn in this frame.
@@ -331,7 +335,7 @@ fn render_list(
             .mx(px(18.))
             .my_2()
             .h(px(1.))
-            .bg(rgb(SIDEBAR_BORDER))
+            .bg(SIDEBAR_BORDER())
             .into_any_element()
     } else {
         let title = list.title();
@@ -365,7 +369,7 @@ fn render_list(
                     .min_w_0()
                     .truncate()
                     .tw_text_xs()
-                    .text_color(rgb(SUBTLE_FG))
+                    .text_color(SUBTLE_FG())
                     .child(title),
             )
             // Bright while the list is narrowed or grouped, as gasho-web's.
@@ -674,7 +678,7 @@ fn sortable(
         .rounded(px(RADIUS_LG))
         .when(lifted, |b| {
             // `bg-neutral-900 shadow-lg ring-1 ring-white/10`.
-            b.bg(rgb(CARD)).shadow(TwShadow::Lg.layers()).child(
+            b.bg(CARD()).shadow(TwShadow::Lg.layers()).child(
                 div()
                     .absolute()
                     .top(px(-1.))
@@ -733,7 +737,7 @@ pub fn render(
     let footer = div()
         .flex_none()
         .border_t_1()
-        .border_color(rgb(SIDEBAR_BORDER))
+        .border_color(SIDEBAR_BORDER())
         .p_2()
         .child(
             button_row("sidebar-accounts", accounts_open)
@@ -776,7 +780,7 @@ pub fn render(
                                     .right(px(-2. - 2.))
                                     .p(px(2.))
                                     .rounded_full()
-                                    .bg(rgb(SIDEBAR_BG))
+                                    .bg(SIDEBAR_BG())
                                     .child(dot(AMBER)),
                             )
                         }),
@@ -797,8 +801,8 @@ pub fn render(
         .flex_col()
         .overflow_hidden()
         .border_r_1()
-        .border_color(rgb(SIDEBAR_BORDER))
-        .bg(rgb(SIDEBAR_BG))
+        .border_color(SIDEBAR_BORDER())
+        .bg(SIDEBAR_BG())
         .tw_text_sm()
         .child(content)
         .child(footer)
@@ -830,7 +834,7 @@ pub fn render_top_bar(connected: bool, shows: TopBar, cx: &Context<Root>) -> imp
         .gap_2()
         .px_3()
         .border_b_1()
-        .border_color(rgb(SIDEBAR_BORDER))
+        .border_color(SIDEBAR_BORDER())
         .child(
             div()
                 .id("sidebar-open")
@@ -845,16 +849,12 @@ pub fn render_top_bar(connected: bool, shows: TopBar, cx: &Context<Root>) -> imp
                 .on_click(cx.listener(|this, _, _, cx| this.open_drawer(cx)))
                 // `dark:text-neutral-400 transition-colors dark:hover:bg-neutral-800 dark:hover:text-white`.
                 .hover_along(|b, along| {
-                    b.bg(anim::mix_oklab(
-                        alpha(SECONDARY, 0).into(),
-                        rgb(SECONDARY).into(),
-                        along,
-                    ))
-                    .child(icon(
-                        "panel-left",
-                        18.,
-                        anim::mix_oklab(rgb(ROW_TEXT).into(), rgb(0xffffff).into(), along),
-                    ))
+                    b.bg(anim::mix_oklab(alpha(SECONDARY(), 0).into(), SECONDARY().into(), along))
+                        .child(icon(
+                            "panel-left",
+                            18.,
+                            anim::mix_oklab(row_text().into(), rgb(0xffffff).into(), along),
+                        ))
                 }),
         );
     let (bar, toggle) = match shows {
@@ -894,7 +894,7 @@ pub fn render_top_bar(connected: bool, shows: TopBar, cx: &Context<Root>) -> imp
                 .ml_auto()
                 .flex_none()
                 .tw_text_xs()
-                .text_color(rgb(DESTRUCTIVE))
+                .text_color(DESTRUCTIVE())
                 .child("再接続中…"),
         )
     })
@@ -927,7 +927,7 @@ pub fn render_drawer(
                 .absolute()
                 .inset_0()
                 // gasho-web's neutral-950/40.
-                .bg(rgba(0x0a0a0a66))
+                .bg(alpha(NEUTRAL_950(), 0x66))
                 .opacity(backdrop)
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_drawer(cx))),
         )
@@ -977,7 +977,7 @@ fn nav_row(id: impl Into<ElementId>, active: bool) -> Hovered<Stateful<Div>> {
         .px(px(10.))
         .rounded(px(RADIUS_LG))
         .cursor_pointer()
-        .text_color(rgb(if active { FOREGROUND } else { ROW_TEXT }))
+        .text_color(rgb(if active { FOREGROUND() } else { row_text() }))
 }
 
 /// A row of the sidebar's top or foot, the open one and the hovered one on the same ground of their own (gasho-web's
@@ -987,7 +987,7 @@ pub(super) fn button_row(id: impl Into<ElementId>, active: bool) -> Hovered<Stat
         .when(active, |b| b.bg(rgb(ROW_HOVER)))
         .hover_now(move |b| {
             if !active {
-                b.bg(rgb(ROW_HOVER)).text_color(rgb(FOREGROUND))
+                b.bg(rgb(ROW_HOVER)).text_color(FOREGROUND())
             } else {
                 b
             }
@@ -1009,8 +1009,8 @@ pub(super) fn item_row(
     let gliding = active && motion.pick(&id);
     let hovered = id.clone();
     nav_row(id.clone(), active)
-        .when(active && !gliding, |b| b.bg(rgb(SECONDARY)))
-        .hover_now(move |b| if !active { b.text_color(rgb(FOREGROUND)) } else { b })
+        .when(active && !gliding, |b| b.bg(SECONDARY()))
+        .hover_now(move |b| if !active { b.text_color(FOREGROUND()) } else { b })
         .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
         // Not while a row is dragged, as gasho-web's.
         .on_hover(cx.listener(move |this, over: &bool, _, cx| {
@@ -1129,10 +1129,10 @@ fn count(label: impl Into<SharedString>) -> impl IntoElement {
         .flex_none()
         .px(px(6.))
         .rounded(px(RADIUS_MD))
-        .bg(rgb(SECONDARY))
+        .bg(SECONDARY())
         .text_size(px(11.))
         .tabular_nums()
-        .text_color(rgb(0xd4d4d4))
+        .text_color(NEUTRAL_300())
         .child(label.into())
         .with_animation("badge", BADGE.animation(), |badge, opacity| badge.opacity(opacity))
 }
@@ -1151,22 +1151,22 @@ fn section_button(id: &'static str, name: &'static str, on: bool, still: bool) -
         .rounded(px(RADIUS_MD))
         .cursor_pointer()
         .child(
-            icon(name, 16., rgb(if on { FOREGROUND } else { SUBTLE_FG }))
-                .group_hover_now(id, move |b| if still { b } else { b.text_color(rgb(FOREGROUND)) }),
+            icon(name, 16., rgb(if on { FOREGROUND() } else { SUBTLE_FG() }))
+                .group_hover_now(id, move |b| if still { b } else { b.text_color(FOREGROUND()) }),
         )
         .hover_colors(HoverColors::default().bg(
-            alpha(SECONDARY, 0),
-            if still { alpha(SECONDARY, 0) } else { rgb(SECONDARY) },
+            alpha(SECONDARY(), 0),
+            if still { alpha(SECONDARY(), 0) } else { SECONDARY() },
         ))
         .hover_group(id)
 }
 
-fn status_color(status: WorktreeStatus) -> u32 {
+fn status_color(status: WorktreeStatus) -> gpui::Rgba {
     match status {
-        WorktreeStatus::Waiting | WorktreeStatus::Busy => AMBER,
-        WorktreeStatus::Idle => EMERALD,
-        WorktreeStatus::Unknown => UNKNOWN_DOT,
-        WorktreeStatus::None => NEUTRAL_DOT,
+        WorktreeStatus::Waiting | WorktreeStatus::Busy => rgb(AMBER),
+        WorktreeStatus::Idle => rgb(EMERALD),
+        WorktreeStatus::Unknown => UNKNOWN_DOT(),
+        WorktreeStatus::None => NEUTRAL_DOT(),
     }
 }
 
@@ -1325,7 +1325,7 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
                                 .truncate()
                                 .text_size(px(11.))
                                 .line_height(px(16.))
-                                .text_color(rgb(SUBTLE_FG))
+                                .text_color(SUBTLE_FG())
                                 .child(description),
                         )
                     }),
@@ -1415,7 +1415,7 @@ fn nest(
                 .flex_col()
                 .gap(px(2.))
                 .when(!collapsed, |b| {
-                    b.ml(px(19.)).pl_1().border_l_1().border_color(rgb(SIDEBAR_BORDER))
+                    b.ml(px(19.)).pl_1().border_l_1().border_color(SIDEBAR_BORDER())
                 })
                 .children(nest(&after[..under], entries, collapsed, row));
             div()
@@ -4004,7 +4004,10 @@ pub(super) mod tests {
         let dot = |color, ping| StatusDot::Dot { color, ping };
 
         serving(&mut machines, true);
-        assert_eq!(dots(&machines), [dot(AMBER, Ping::Pinging), dot(EMERALD, Ping::Still)]);
+        assert_eq!(
+            dots(&machines),
+            [dot(rgb(AMBER), Ping::Pinging), dot(rgb(EMERALD), Ping::Still)]
+        );
         // The session at rest in /a has one.
         machines.notifications = vec![
             serde_json::from_value(
@@ -4012,10 +4015,10 @@ pub(super) mod tests {
             )
             .unwrap(),
         ];
-        assert_eq!(dots(&machines), [StatusDot::Bell, dot(EMERALD, Ping::Still)]);
+        assert_eq!(dots(&machines), [StatusDot::Bell, dot(rgb(EMERALD), Ping::Still)]);
         // Offline, the state is not known; what was not read stays so.
         serving(&mut machines, false);
-        assert_eq!(dots(&machines), [StatusDot::Bell, dot(UNKNOWN_DOT, Ping::Still)]);
-        assert_eq!(status_color(WorktreeStatus::None), NEUTRAL_DOT, "without sessions");
+        assert_eq!(dots(&machines), [StatusDot::Bell, dot(UNKNOWN_DOT(), Ping::Still)]);
+        assert_eq!(status_color(WorktreeStatus::None), NEUTRAL_DOT(), "without sessions");
     }
 }

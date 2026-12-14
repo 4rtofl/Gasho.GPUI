@@ -3,6 +3,7 @@
 //! a folder or clone a repository into the chosen one first, and Claude Code's question whether to trust the folder.
 //! Tab goes through all of them in the order they show (gasho-web's form is all HTML controls).
 
+use crate::ui::theme::rgb;
 use std::rc::Rc;
 
 use gasho_gpui::folders::{
@@ -11,9 +12,7 @@ use gasho_gpui::folders::{
 use gasho_gpui::launch::{LaunchFlow, account_choices, agent_choices, launch_account, offers_agent_choice};
 use gasho_gpui::state::{AgentAccount, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo, Machines, agent_name};
 use gasho_gpui::usage::{account_usage_line, now_ms};
-use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, FontWeight, SharedString, Window, div, prelude::*, px, rgb, rgba,
-};
+use gpui::{AnyElement, App, Context, Entity, FocusHandle, FontWeight, SharedString, Window, div, prelude::*, px};
 
 use super::accounts::account_name;
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
@@ -221,7 +220,7 @@ pub(super) fn render_home(
         .rounded(px(RADIUS_2XL))
         .border_1()
         .border_color(border())
-        .bg(rgba((SURFACE << 8) | 0x80))
+        .bg(alpha(SURFACE(), 0x80))
         .tw_text_sm()
         .child(content(live, launcher, inputs, focus, false, layer, cx))
 }
@@ -290,7 +289,7 @@ fn content(
                 .child(
                     div()
                         .tw_text_xs()
-                        .text_color(rgb(MUTED_FG))
+                        .text_color(MUTED_FG())
                         .child(if live.machines.list.iter().any(offers_agent_choice) {
                             "working server でセッションを起動します。Gasho から入力できます。"
                         } else {
@@ -302,7 +301,7 @@ fn content(
     let body = match selected_machine(live, launcher) {
         None => div()
             .tw_text_sm()
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .child("起動できる working server がありません。接続していて、セッションの端末を作れる working server が必要です（gasho-daemon の doctor の「端末」）。")
             .into_any_element(),
         Some(machine) => match &launcher.started {
@@ -324,11 +323,9 @@ fn close_button(drawn: &Drawn) -> impl IntoElement {
             .rounded(px(RADIUS_SM))
             .when(busy, |b| b.opacity(0.4))
             .when(!busy, |b| b.cursor_pointer())
-            .child(
-                icon("x", 16., rgb(MUTED_FG)).group_hover_now("launcher-close", move |s| {
-                    if busy { s } else { s.text_color(rgb(FOREGROUND)) }
-                }),
-            ),
+            .child(icon("x", 16., MUTED_FG()).group_hover_now("launcher-close", move |s| {
+                if busy { s } else { s.text_color(FOREGROUND()) }
+            })),
         drawn.get(Control::Close),
         !busy,
         drawn.cx,
@@ -349,7 +346,7 @@ fn render_started(warning: SharedString, drawn: &Drawn) -> AnyElement {
                 .items_center()
                 .gap_2()
                 .tw_text_sm()
-                .text_color(rgb(FOREGROUND))
+                .text_color(FOREGROUND())
                 .child(icon("check", 16., rgb(EMERALD_400)))
                 .child("起動しました。"),
         )
@@ -447,7 +444,7 @@ fn render_form(
                 choices
                     .into_iter()
                     .filter_map(|(_, problem)| problem)
-                    .map(|reason| div().tw_text_xs().text_color(rgb(MUTED_FG)).child(reason)),
+                    .map(|reason| div().tw_text_xs().text_color(MUTED_FG()).child(reason)),
             ),
         );
     }
@@ -531,19 +528,19 @@ fn render_form(
                     .rounded(px(RADIUS_LG))
                     .border_1()
                     .border_color(if on { border_hover() } else { border() })
-                    .when(on, |b| b.bg(rgb(SURFACE_RAISED)))
+                    .when(on, |b| b.bg(SURFACE_RAISED()))
                     .tw_text_xs()
-                    .text_color(rgb(if on { FOREGROUND } else { MUTED_FG }))
+                    .text_color(rgb(if on { FOREGROUND() } else { MUTED_FG() }))
                     .when(!enabled, |b| b.opacity(0.5))
                     .when(enabled, |b| b.cursor_pointer())
                     .hover_now(move |b| {
                         if enabled {
-                            b.bg(rgb(SURFACE_RAISED)).text_color(rgb(FOREGROUND))
+                            b.bg(SURFACE_RAISED()).text_color(FOREGROUND())
                         } else {
                             b
                         }
                     })
-                    .child(icon(name, 14., rgb(if on { FOREGROUND } else { MUTED_FG })))
+                    .child(icon(name, 14., rgb(if on { FOREGROUND() } else { MUTED_FG() })))
                     .child(label),
                 drawn.get(control),
                 enabled,
@@ -572,7 +569,7 @@ fn render_form(
                 )),
         );
     } else {
-        folders = folders.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(format!(
+        folders = folders.child(div().tw_text_xs().text_color(MUTED_FG()).child(format!(
             "フォルダーの作成と clone は、{} の gasho-daemon を 0.10.0 以上に更新すると使えます。",
             machine.name
         )));
@@ -632,7 +629,7 @@ fn render_form(
                             )
                             .when(working == Some(Tool::Clone), |b| {
                                 b.flex_row_reverse().gap(px(6.)).child(
-                                    anim::spinner("clone-here-spin", "loader-circle", 14., anim::dimmed(FOREGROUND))
+                                    anim::spinner("clone-here-spin", "loader-circle", 14., anim::dimmed(FOREGROUND()))
                                         .over(layer),
                                 )
                             }),
@@ -642,7 +639,7 @@ fn render_form(
                             |this, _, cx| this.clone_in_launcher(cx),
                         )),
                     )
-                    .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(format!(
+                    .child(div().tw_text_xs().text_color(MUTED_FG()).child(format!(
                         "{} の GitHub CLI で gh repo clone します。gh のログインが要ります。大きいリポジトリでは数分かかります。",
                         machine.name
                     ))),
@@ -651,7 +648,7 @@ fn render_form(
         None => {}
     }
     if let Some(error) = launcher.tool_error.clone() {
-        folders = folders.child(div().tw_text_sm().text_color(rgb(DESTRUCTIVE)).child(error));
+        folders = folders.child(div().tw_text_sm().text_color(DESTRUCTIVE()).child(error));
     }
     if let Some((text, path, offer)) = launcher.made_notice.clone() {
         let pick = path.clone();
@@ -679,7 +676,7 @@ fn render_form(
                             div()
                                 .font_family(MONO)
                                 .tw_text_xs()
-                                .text_color(rgb(MUTED_FG))
+                                .text_color(MUTED_FG())
                                 .child(mono_text(path.clone())),
                         ),
                 )
@@ -697,17 +694,17 @@ fn render_form(
     form = form.child(folders);
     // Only Claude Code trusts folders (gasho-web's `agent === "claude"`).
     if agent == CLAUDE {
-        form = form.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(if can_make {
+        form = form.child(div().tw_text_xs().text_color(MUTED_FG()).child(if can_make {
             "一覧には、Claude Code が信頼しているフォルダーと、その親フォルダーが出ます。Claude Code がまだ信頼していないフォルダーで起動するときは、信頼するかを先に確かめます。"
         } else {
             "一覧に出るのは、Claude Code がすでに信頼しているフォルダーです。ほかのフォルダーは、端末で一度 claude を起動して信頼してから使ってください。"
         }));
     }
     if let Some(error) = launcher.error.clone() {
-        form = form.child(div().tw_text_sm().text_color(rgb(DESTRUCTIVE)).child(error));
+        form = form.child(div().tw_text_sm().text_color(DESTRUCTIVE()).child(error));
     }
     if let Some(notice) = launcher.notice.clone() {
-        form = form.child(div().tw_text_sm().text_color(rgb(MUTED_FG)).child(notice));
+        form = form.child(div().tw_text_sm().text_color(MUTED_FG()).child(notice));
     }
     form = match trust_asked(launcher, machine) {
         Some((cwd, warnings)) => form.child(render_trust(cwd, warnings, !busy, drawn)),
@@ -725,7 +722,7 @@ fn render_form(
                         ready,
                     )
                     .flex_row_reverse()
-                    .child(icon("plus", 16., rgb(PRIMARY_FG))),
+                    .child(icon("plus", 16., PRIMARY_FG())),
                     drawn.get(Control::Launch),
                     ready,
                     cx,
@@ -746,7 +743,7 @@ fn tool_panel() -> gpui::Div {
         .rounded(px(RADIUS_LG))
         .border_1()
         .border_color(border())
-        .bg(gpui::rgba(0x0a0a0a66))
+        .bg(alpha(BACKGROUND(), 0x66))
 }
 
 /// Where the tool's folder goes, beside its button.
@@ -757,7 +754,7 @@ fn tool_footer(target: String) -> gpui::Div {
             .min_w_0()
             .font_family(MONO)
             .tw_text_xs()
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .child(mono_text(target)),
     )
 }

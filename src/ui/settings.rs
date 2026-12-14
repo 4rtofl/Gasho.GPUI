@@ -1,5 +1,6 @@
 //! Settings shared with gasho-hub and the conversation text size for this device.
 
+use crate::ui::theme::rgb;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -20,7 +21,7 @@ use gasho_gpui::transcript_group;
 use gasho_gpui::usage::now_ms;
 use gpui::{
     AnyElement, App, ClipboardItem, Context, Div, Entity, FontWeight, ScrollHandle, SharedString, Window, div,
-    prelude::*, px, rgb, rgba,
+    prelude::*, px,
 };
 
 use super::accordion::{unfold_body, unfold_title};
@@ -49,8 +50,6 @@ use nav::Category;
 const CLAUDE_DEFAULT: &str = "Claude Code の既定";
 /// What the section of a plugin's settings is known by among the sections left open, after it the plugin's id.
 const PLUGIN_KEY: &str = "plugin:";
-/// neutral-600: the round mark of a model card not picked.
-const NEUTRAL_600: u32 = 0x525252;
 const SETTINGS_TIMEOUT: Duration = Duration::from_secs(20);
 
 fn trim_heading_title(title: &str) -> &str {
@@ -917,7 +916,7 @@ pub(super) fn render(page: &Page, cx: &Context<Root>) -> AnyElement {
             div()
                 .text_size(px(13.))
                 .line_height(px(20.))
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 // gasho-web's 「スマホと PC で別々に」: this app is on a computer, of which each has its own.
                 .child("この端末で使う設定です。端末ごとに別々に決められます。"),
         );
@@ -1011,7 +1010,7 @@ fn sections(page: &Page, only: Option<Category>, cx: &Context<Root>) -> Vec<Div>
                         .tabular_nums()
                         .child(format!("{size}px"))
                         .when(size == CHAT_TEXT_DEFAULT, |b| {
-                            b.child(div().text_color(rgb(MUTED_FG)).child("（標準）"))
+                            b.child(div().text_color(MUTED_FG()).child("（標準）"))
                         })
                         .flex(),
                 )
@@ -1187,7 +1186,7 @@ fn plugin_section(info: &PluginInfo, page: &Page, cx: &Context<Root>) -> Div {
         .flex()
         .flex_col()
         .rounded(px(RADIUS_2XL))
-        .bg(rgba(0x12121266))
+        .bg(alpha(SURFACE(), 0x66))
         .border_1()
         .border_color(border())
         .debug_selector(move || key.to_string())
@@ -1215,7 +1214,7 @@ fn card(
         .flex()
         .flex_col()
         .rounded(px(RADIUS_2XL))
-        .bg(rgba(0x12121266))
+        .bg(alpha(SURFACE(), 0x66))
         .border_1()
         .border_color(border())
         .debug_selector(move || card)
@@ -1236,9 +1235,7 @@ fn card(
                         .flex()
                         .flex_col()
                         .child(div().tw_text_sm().font_weight(FontWeight::MEDIUM).child(title))
-                        .children(
-                            description.map(|d| div().mt(px(2.)).tw_text_xs().text_color(rgb(MUTED_FG)).child(d)),
-                        ),
+                        .children(description.map(|d| div().mt(px(2.)).tw_text_xs().text_color(MUTED_FG()).child(d))),
                 )
                 .children(action.map(|action| div().flex_none().debug_selector(move || action_key).child(action))),
         )
@@ -1343,8 +1340,8 @@ fn model_cards(
                 .min_w_0()
                 .when_else(
                     on,
-                    |b| b.border_color(rgba(0xfafafab3)).bg(rgb(SURFACE_RAISED)),
-                    |b| b.border_color(border()).bg(rgb(BACKGROUND)),
+                    |b| b.border_color(alpha(FOREGROUND(), 0xb3)).bg(SURFACE_RAISED()),
+                    |b| b.border_color(border()).bg(BACKGROUND()),
                 )
                 .when(model.disabled, |b| b.cursor_not_allowed())
                 .when(!model.disabled && !on, |b| b.cursor_pointer())
@@ -1356,13 +1353,13 @@ fn model_cards(
                         .children(
                             model
                                 .description
-                                .map(|d| div().tw_text_xs().text_color(rgb(MUTED_FG)).child(d)),
+                                .map(|d| div().tw_text_xs().text_color(MUTED_FG()).child(d)),
                         ),
                 )
                 .child(div().mt(px(2.)).flex_none().size_4().rounded_full().when_else(
                     on,
-                    |b| b.border(px(5.)).border_color(rgb(FOREGROUND)),
-                    |b| b.border(px(1.5)).border_color(rgb(NEUTRAL_600)),
+                    |b| b.border(px(5.)).border_color(FOREGROUND()),
+                    |b| b.border(px(1.5)).border_color(NEUTRAL_600()),
                 ))
                 .hover_colors(if on || model.disabled {
                     HoverColors::default()
@@ -1452,7 +1449,7 @@ fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
                 .gap_3()
                 .child(model_cards("claude-model", cards, at, pick, page, cx))
                 .when(has_pro, |b| {
-                    b.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(concat!(
+                    b.child(div().tw_text_xs().text_color(MUTED_FG()).child(concat!(
                         "Pro プランの working server では Fable を使えません。",
                         "既定のモデルが Fable でも、Claude Code の既定のモデルで起動します。"
                     )))
@@ -1575,7 +1572,7 @@ fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div>
                         .debug_selector(move || format!("{id}-field")),
                 )
                 .when(models.is_empty(), |b| {
-                    b.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(format!(
+                    b.child(div().tw_text_xs().text_color(MUTED_FG()).child(format!(
                         "{name} のセッションを開くと、{name} のモデルの一覧から選べます。"
                     )))
                 }),
@@ -1597,7 +1594,7 @@ fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div>
                 b.child(
                     div()
                         .tw_text_xs()
-                        .text_color(rgb(MUTED_FG))
+                        .text_color(MUTED_FG())
                         .child(format!("{} には Effort がありません。", model.name)),
                 )
             });
@@ -1747,17 +1744,11 @@ fn accordion_described(
                     .gap_y_1()
                     .tw_text_sm()
                     .font_weight(FontWeight::MEDIUM)
-                    .children(glyph.map(|glyph| icon(glyph, 16., rgb(FOREGROUND))))
+                    .children(glyph.map(|glyph| icon(glyph, 16., FOREGROUND())))
                     .child(title)
                     .children(section.scope().map(nav::scope_chip)),
             )
-            .child(
-                div()
-                    .mt(px(2.))
-                    .tw_text_xs()
-                    .text_color(rgb(MUTED_FG))
-                    .child(description),
-            )
+            .child(div().mt(px(2.)).tw_text_xs().text_color(MUTED_FG()).child(description))
             .into_any_element()
     } else {
         pressable(
@@ -1782,7 +1773,7 @@ fn accordion_described(
         .flex()
         .flex_col()
         .rounded(px(RADIUS_2XL))
-        .bg(rgba(0x12121266))
+        .bg(alpha(SURFACE(), 0x66))
         .border_1()
         .border_color(border())
         .debug_selector(move || format!("settings-card-{index}"))
@@ -1848,19 +1839,23 @@ fn heading_button(
 ) -> AnyElement {
     let enabled = act.is_some();
     let (fg, fg_hover) = if secondary {
-        (FOREGROUND, FOREGROUND)
+        (FOREGROUND(), FOREGROUND())
     } else {
-        (MUTED_FG, FOREGROUND)
+        (MUTED_FG(), FOREGROUND())
     };
     let colors = if secondary {
         HoverColors::default()
-            .bg(rgb(SURFACE), rgb(if enabled { SURFACE_HOVER } else { SURFACE }))
+            .bg(SURFACE(), rgb(if enabled { SURFACE_HOVER() } else { SURFACE() }))
             .border(border(), if enabled { border_hover() } else { border() })
     } else {
         HoverColors::default()
             .bg(
-                rgba(0x24242400),
-                if enabled { rgb(SURFACE_HOVER) } else { rgba(0x24242400) },
+                alpha(SURFACE_HOVER(), 0x00),
+                if enabled {
+                    SURFACE_HOVER()
+                } else {
+                    alpha(SURFACE_HOVER(), 0x00)
+                },
             )
             .border(gpui::transparent_black(), gpui::transparent_black())
             .text(rgb(fg), rgb(if enabled { fg_hover } else { fg }))
@@ -1909,7 +1904,7 @@ fn heading_name(heading: &WorktreeHeading, settings: &Settings, cx: &Context<Roo
         .rounded(px(RADIUS_LG))
         .border_1()
         .border_color(border())
-        .bg(rgb(BACKGROUND))
+        .bg(BACKGROUND())
         .tw_text_sm()
         .truncate()
         .cursor(gpui::CursorStyle::IBeam)
@@ -1991,7 +1986,7 @@ fn heading_list(
         .flex()
         .flex_col()
         .gap_3()
-        .child(div().tw_text_xs().leading_relaxed().text_color(rgb(MUTED_FG)).child(concat!(
+        .child(div().tw_text_xs().leading_relaxed().text_color(MUTED_FG()).child(concat!(
             "サイドバーの worktree の一覧の ▤ のメニューで、分け方を「手で決めた状態」にすると、この順に見出しが並びます。",
             "worktree の行を見出しへドラッグすると、その見出しに入ります。どの見出しにも入れていない worktree と、",
             "消した見出しにあった worktree は、最後の「その他」に並びます。見出しと、worktree を入れた見出しは、",
@@ -2000,7 +1995,7 @@ fn heading_list(
         .child(if count == 0 {
             div()
                 .tw_text_xs()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child("見出しはありません。どの worktree も「その他」に並びます。")
         } else {
             div()
@@ -2043,7 +2038,7 @@ fn heading_list(
 }
 
 fn error(error: Option<&SharedString>) -> Option<Div> {
-    error.map(|e| div().tw_text_xs().text_color(rgb(DESTRUCTIVE)).child(e.clone()))
+    error.map(|e| div().tw_text_xs().text_color(DESTRUCTIVE()).child(e.clone()))
 }
 
 /// The switch beside 「この端末に通知する」, which turns this device's notifications on and off folded too
@@ -2066,7 +2061,7 @@ fn notify_choices(notify: &config::Notify, settings: &Settings, cx: &Context<Roo
     if !notify.enabled {
         return div()
             .tw_text_xs()
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .child("オンにすると、通知する種類を選べます。");
     }
     kind_list(notify::KINDS.iter().enumerate().map(|(index, (kind, label, note))| {
@@ -2124,7 +2119,7 @@ fn kind_list(rows: impl Iterator<Item = AnyElement>) -> Div {
         .rounded(px(RADIUS_XL))
         .border_1()
         .border_color(border())
-        .bg(rgb(BACKGROUND))
+        .bg(BACKGROUND())
         .children(
             rows.enumerate()
                 .map(|(i, row)| div().when(i != 0, |b| b.border_t_1().border_color(border())).child(row)),
@@ -2160,7 +2155,7 @@ fn kind_row(
                 .min_w_0()
                 .debug_selector(move || format!("{list}-{index}"))
                 .child(div().tw_text_sm().child(label))
-                .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(note)),
+                .child(div().tw_text_xs().text_color(MUTED_FG()).child(note)),
         )
         .child(switch((list, index), on, enabled).debug_selector(move || format!("{list}-switch-{index}")));
     pressable(
@@ -2253,7 +2248,7 @@ fn text_size_reset(settings: &Settings, cx: &Context<Root>) -> AnyElement {
             .tw_text_xs()
             .cursor_pointer()
             .hover_now(|b| b.border_color(border_hover()))
-            .child(icon("rotate-ccw", 14., rgb(FOREGROUND)))
+            .child(icon("rotate-ccw", 14., FOREGROUND()))
             .child("標準に戻す"),
         &settings.stops.get("chat-text-reset", cx),
         BUTTON_KEYS,
@@ -2310,9 +2305,9 @@ fn text_size(size: u16, settings: &Settings, cx: &Context<Root>) -> Div {
                 .rounded(px(RADIUS_XL))
                 .border_1()
                 .border_color(border())
-                .bg(rgb(BACKGROUND))
+                .bg(BACKGROUND())
                 .p_4()
-                .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child("見本"))
+                .child(div().tw_text_xs().text_color(MUTED_FG()).child("見本"))
                 .child(sample(settings.sample(), size, cx)),
         )
 }
@@ -2470,7 +2465,7 @@ fn model_choices(
         .gap_3()
         .child(labelled("Claude Code の既定のモデル", field))
         .when(has_pro, |b| {
-            b.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(concat!(
+            b.child(div().tw_text_xs().text_color(MUTED_FG()).child(concat!(
                 "Pro プランの working server では Fable を使えません。",
                 "既定のモデルが Fable でも、Claude Code の既定のモデルで起動します。"
             )))
@@ -2620,7 +2615,7 @@ fn agent_defaults(
                 .gap_3()
                 .child(labelled(format!("{name} の既定のモデル"), field))
                 .when(models.is_empty(), |b| {
-                    b.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(format!(
+                    b.child(div().tw_text_xs().text_color(MUTED_FG()).child(format!(
                         "{name} のセッションを開くと、{name} のモデルの一覧から選べます。"
                     )))
                 })
@@ -2634,7 +2629,7 @@ fn agent_defaults(
                     b.child(
                         div()
                             .tw_text_xs()
-                            .text_color(rgb(MUTED_FG))
+                            .text_color(MUTED_FG())
                             .child(format!("{} には Effort がありません。", model.name)),
                     )
                 })
@@ -2733,7 +2728,7 @@ fn effort_tabs(
                 .self_stretch()
                 .debug_selector(move || format!("{id}-bar")),
         )
-        .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(description))
+        .child(div().tw_text_xs().text_color(MUTED_FG()).child(description))
 }
 
 fn effort_gauge(current: Option<&str>, flat: bool, settings: &Settings, cx: &Context<Root>) -> Div {
@@ -2867,7 +2862,7 @@ fn release_channel_section(live: &Live, settings: &Settings, flat: bool, cx: &Co
             if beta {
                 div()
                     .tw_text_sm()
-                    .text_color(rgb(MUTED_FG))
+                    .text_color(MUTED_FG())
                     .child("Beta です。公開された最新のバージョンを、更新として受け取ります。")
             } else {
                 stable_versions(live)
@@ -2889,7 +2884,7 @@ fn stable_versions(live: &Live) -> Div {
     else {
         return div()
             .tw_text_sm()
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .child("Stable のバージョンを調べています…");
     };
     let rows = std::iter::once((
@@ -2904,7 +2899,7 @@ fn stable_versions(live: &Live) -> Div {
             release_channel::daemon_ahead(m, Some(latest)),
         )
     }));
-    let note = |text: &String| div().tw_text_xs().text_color(rgb(MUTED_FG)).child(text.clone());
+    let note = |text: &String| div().tw_text_xs().text_color(MUTED_FG()).child(text.clone());
     div()
         .flex()
         .flex_col()
@@ -2912,7 +2907,7 @@ fn stable_versions(live: &Live) -> Div {
         .child(
             div()
                 .tw_text_xs()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child("Stable の今のバージョン"),
         )
         .child(
@@ -2920,7 +2915,7 @@ fn stable_versions(live: &Live) -> Div {
                 .flex()
                 .flex_col()
                 .rounded(px(RADIUS_XL))
-                .bg(rgb(BACKGROUND))
+                .bg(BACKGROUND())
                 .border_1()
                 .border_color(border())
                 .children(rows.enumerate().map(|(i, (name, version, ahead))| {
@@ -2938,12 +2933,12 @@ fn stable_versions(live: &Live) -> Div {
                                     div()
                                         .font_family(MONO)
                                         .tw_text_xs()
-                                        .text_color(rgb(MUTED_FG))
+                                        .text_color(MUTED_FG())
                                         .child(mono_text(version.unwrap_or("まだ公開されていません").to_owned())),
                                 ),
                         )
                         .when(ahead, |b| {
-                            b.child(div().mt_0p5().tw_text_xs().text_color(rgb(MUTED_FG)).child(AHEAD_TEXT))
+                            b.child(div().mt_0p5().tw_text_xs().text_color(MUTED_FG()).child(AHEAD_TEXT))
                         })
                 })),
         )
@@ -3067,9 +3062,9 @@ fn copy_button(text: String, copied: bool, settings: &Settings, cx: &Context<Roo
             Spring::SNAPPY,
             move |label, along| {
                 let (glyph, words, color) = if copied {
-                    ("check", "コピーしました", EMERALD)
+                    ("check", "コピーしました", rgb(EMERALD))
                 } else {
-                    ("copy", "バージョンをコピー", FOREGROUND)
+                    ("copy", "バージョンをコピー", FOREGROUND())
                 };
                 let shown = if copied { along } else { 1. - along };
                 label
@@ -3105,7 +3100,7 @@ fn versions(live: &Live, settings: &Settings, flat: bool, cx: &Context<Root>) ->
                 .flex()
                 .flex_col()
                 .rounded(px(RADIUS_XL))
-                .bg(rgb(BACKGROUND))
+                .bg(BACKGROUND())
                 .border_1()
                 .border_color(border())
                 .children(rows.into_iter().enumerate().map(|(i, row)| {
@@ -3132,13 +3127,13 @@ fn versions(live: &Live, settings: &Settings, flat: bool, cx: &Context<Root>) ->
                                     div()
                                         .font_family(MONO)
                                         .tw_text_xs()
-                                        .text_color(rgba(0xfafafacc))
+                                        .text_color(alpha(FOREGROUND(), 0xcc))
                                         .child(mono_text(row.value)),
                                 )
                                 .children(
                                     row.details
                                         .into_iter()
-                                        .map(|d| div().tw_text_xs().text_color(rgb(MUTED_FG)).child(d)),
+                                        .map(|d| div().tw_text_xs().text_color(MUTED_FG()).child(d)),
                                 ),
                         )
                         .children(row.newer.map(|(version, updatable)| {

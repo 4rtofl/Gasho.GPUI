@@ -16,7 +16,7 @@ use gasho_gpui::motion::Spring;
 use gpui::{
     AnyElement, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Window, deferred, div,
-    point, prelude::*, px, rgb, rgba,
+    point, prelude::*, px, rgba,
 };
 
 use super::anim::{Course, Timing, TransitionExt};
@@ -242,7 +242,7 @@ impl Element for Pulled {
             .border_x_1()
             .border_t_1()
             .border_color(border())
-            .bg(rgb(SURFACE))
+            .bg(SURFACE())
             .shadow(TwShadow::Xl2.layers())
             // Not the backdrop under it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

@@ -5,8 +5,9 @@
 //! Its pill look as tabs that switch a panel (`AnimatedTabList`, `components/ui/animated-tab-list.tsx`) is
 //! [`animated_tab_list`]: round tabs with a count beside their names, which ← → Home End move between.
 
+use crate::ui::theme::rgb;
 use gasho_gpui::motion::{Spring, Tween};
-use gpui::{Div, FocusHandle, FontWeight, KeyDownEvent, SharedString, div, prelude::*, px, rgb};
+use gpui::{Div, FocusHandle, FontWeight, KeyDownEvent, SharedString, div, prelude::*, px};
 
 use super::anim::{HoverColorsExt, TransitionExt, mix_oklab};
 use super::focus_ring::FocusRingExt;
@@ -21,7 +22,7 @@ use super::theme::{
 /// changed).
 pub(super) fn animated_tabs(id: &'static str, tabs: Vec<SharedString>, at: Option<usize>, pick: Option<Pick>) -> Div {
     let mark = Mark::default();
-    let pill = mark.drawn((id, usize::MAX), PRIMARY, Some(RADIUS_LG), Spring::MORPH);
+    let pill = mark.drawn((id, usize::MAX), PRIMARY(), Some(RADIUS_LG), Spring::MORPH);
     let tabs = tabs.into_iter().enumerate().map(move |(i, label)| {
         let active = at == Some(i);
         // `transition-colors`: muted, the foreground under the pointer, and the primary's foreground picked.
@@ -34,8 +35,8 @@ pub(super) fn animated_tabs(id: &'static str, tabs: Vec<SharedString>, at: Optio
                     if active { 1. } else { 0. },
                     Tween::TRANSITION,
                     move |label, picked| {
-                        let rest = mix_oklab(rgb(MUTED_FG).into(), rgb(FOREGROUND).into(), hovered);
-                        let color = mix_oklab(rest, rgb(PRIMARY_FG).into(), picked);
+                        let rest = mix_oklab(MUTED_FG().into(), FOREGROUND().into(), hovered);
+                        let color = mix_oklab(rest, PRIMARY_FG().into(), picked);
                         #[cfg(test)]
                         tests::COLORS.with_borrow_mut(|colors| colors.push((i, color)));
                         label.text_color(color)
@@ -74,7 +75,7 @@ pub(super) fn animated_tabs(id: &'static str, tabs: Vec<SharedString>, at: Optio
         .rounded(px(RADIUS_XL))
         .border_1()
         .border_color(border())
-        .bg(rgb(SURFACE))
+        .bg(SURFACE())
         .p_1()
         .child(pill)
         .children(tabs)
@@ -99,7 +100,7 @@ pub(super) fn animated_tab_list(
     focus: Option<&FocusHandle>,
 ) -> Div {
     let mark = Mark::default();
-    let pill = mark.drawn((id, usize::MAX), SURFACE_RAISED, None, Spring::MORPH);
+    let pill = mark.drawn((id, usize::MAX), SURFACE_RAISED(), None, Spring::MORPH);
     let count = tabs.len();
     let focus = focus.cloned();
     let tabs = tabs.into_iter().enumerate().map(move |(i, tab)| {
@@ -129,8 +130,8 @@ pub(super) fn animated_tab_list(
                     if active { 1. } else { 0. },
                     Tween::TRANSITION,
                     move |label, picked| {
-                        let rest = mix_oklab(rgb(MUTED_FG).into(), rgb(FOREGROUND).into(), hovered);
-                        let color = mix_oklab(rest, rgb(FOREGROUND).into(), picked);
+                        let rest = mix_oklab(MUTED_FG().into(), FOREGROUND().into(), hovered);
+                        let color = mix_oklab(rest, FOREGROUND().into(), picked);
                         #[cfg(test)]
                         tests::COLORS.with_borrow_mut(|colors| colors.push((i, color)));
                         label.text_color(color)
@@ -183,15 +184,19 @@ pub(super) fn animated_tab_list(
         .rounded_full()
         .border_1()
         .border_color(border())
-        .bg(rgb(SURFACE))
+        .bg(SURFACE())
         .p(px(3.))
         .child(pill)
         .children(tabs)
 }
 
 /// A tab's count's color: the accent while it is not 0 where `accent`, muted otherwise.
-fn count_color(count: usize, accent: bool) -> u32 {
-    if accent && count > 0 { EMERALD_400 } else { MUTED_FG }
+fn count_color(count: usize, accent: bool) -> gpui::Rgba {
+    if accent && count > 0 {
+        rgb(EMERALD_400)
+    } else {
+        MUTED_FG()
+    }
 }
 
 /// The tab a key on the tab `at` of `count` goes to: ← and → the one before and after it, round the ends, Home the
@@ -291,7 +296,7 @@ mod tests {
         assert_eq!(MARK.get(), Some(second), "under the one picked");
         assert_eq!(
             colors(),
-            [MUTED_FG, PRIMARY_FG, MUTED_FG].map(|color| Hsla::from(rgb(color)))
+            [MUTED_FG(), PRIMARY_FG(), MUTED_FG()].map(|color| Hsla::from(rgb(color)))
         );
     }
 
@@ -324,7 +329,7 @@ mod tests {
         assert_eq!(MARK.get(), Some(third));
         assert_eq!(
             colors(),
-            [MUTED_FG, MUTED_FG, PRIMARY_FG].map(|color| Hsla::from(rgb(color)))
+            [MUTED_FG(), MUTED_FG(), PRIMARY_FG()].map(|color| Hsla::from(rgb(color)))
         );
     }
 
@@ -338,7 +343,7 @@ mod tests {
             redraw(&bar, cx);
             cx.executor().advance_clock(Tween::TRANSITION.duration);
             redraw(&bar, cx);
-            let want = if i == 0 { PRIMARY_FG } else { FOREGROUND };
+            let want = if i == 0 { PRIMARY_FG() } else { FOREGROUND() };
             assert_eq!(colors()[i], Hsla::from(rgb(want)), "tab {i}");
         }
     }
@@ -419,16 +424,16 @@ mod tests {
         // `text-foreground` picked, `text-muted-foreground` not.
         assert_eq!(
             colors_of(3),
-            [MUTED_FG, FOREGROUND, MUTED_FG].map(|color| Hsla::from(rgb(color)))
+            [MUTED_FG(), FOREGROUND(), MUTED_FG()].map(|color| Hsla::from(rgb(color)))
         );
     }
 
     // `tab.accent && tab.count > 0 ? "text-emerald-400" : "text-muted-foreground"`.
     #[test]
     fn a_count_is_in_the_accent_only_where_it_is_not_0_and_the_tab_asks_for_it() {
-        assert_eq!(count_color(3, true), EMERALD_400);
-        assert_eq!(count_color(0, true), MUTED_FG);
-        assert_eq!(count_color(3, false), MUTED_FG);
+        assert_eq!(count_color(3, true), rgb(EMERALD_400));
+        assert_eq!(count_color(0, true), MUTED_FG());
+        assert_eq!(count_color(3, false), MUTED_FG());
     }
 
     // `onKeyDown`: ← → round the ends, Home End; the tab picked takes the focus.

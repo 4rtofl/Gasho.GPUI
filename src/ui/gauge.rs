@@ -5,6 +5,7 @@
 //! names take the keys as Torque Dial's: ←/↓ one step lower, →/↑ one higher, Home and End the ends, the keys going
 //! with the step.
 
+use crate::ui::theme::rgb;
 use std::cell::Cell;
 use std::f32::consts::PI;
 use std::rc::Rc;
@@ -14,7 +15,7 @@ use gpui::{
     App, Bounds, CursorStyle, DispatchPhase, Div, Element, ElementId, FocusHandle, FontWeight, GlobalElementId, Hitbox,
     HitboxBehavior, Hsla, InspectorElementId, KeyDownEvent, LayoutId, LineCap, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PathBuilder, PathStyle, Pixels, Point, Position, SharedString, Stateful,
-    StrokeOptions, Style, Window, div, point, prelude::*, px, relative, rgb, size,
+    StrokeOptions, Style, Window, div, point, prelude::*, px, relative, size,
 };
 
 use super::anim::{Course, HoverColors, HoverColorsExt, Hovered, Timing, Way, mix_oklab, motion_reduced, swap};
@@ -111,7 +112,7 @@ impl Arcs {
 /// way to `stroke-white/[0.16]`.
 fn arc_color(filled: f32, lit: f32) -> Hsla {
     let white = |alpha: f32| Hsla::white().opacity(alpha);
-    mix_oklab(mix_oklab(white(0.07), white(0.16), lit), rgb(PRIMARY).into(), filled)
+    mix_oklab(mix_oklab(white(0.07), white(0.16), lit), PRIMARY().into(), filled)
 }
 
 impl Element for Arcs {
@@ -346,7 +347,7 @@ pub(super) fn semi_gauge(
                 .text_size(px(24.))
                 .line_height(px(24.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(FOREGROUND))
+                .text_color(FOREGROUND())
                 .child(name.clone())
                 .into_any_element()
         },
@@ -419,8 +420,10 @@ pub(super) fn semi_gauge(
             .whitespace_nowrap()
             .when(active, |b| b.font_weight(FontWeight::MEDIUM))
             .debug_selector(move || format!("{id}-label-{i}"))
-            .text_color(rgb(if active { FOREGROUND } else { MUTED_FG }))
-            .hover_colors(HoverColors::default().text(rgb(if active { FOREGROUND } else { MUTED_FG }), rgb(FOREGROUND)))
+            .text_color(rgb(if active { FOREGROUND() } else { MUTED_FG() }))
+            .hover_colors(
+                HoverColors::default().text(rgb(if active { FOREGROUND() } else { MUTED_FG() }), FOREGROUND()),
+            )
             .when_some(pick.clone().filter(|_| !active), |b, pick| {
                 b.on_click(move |_, window, cx| pick(&i, window, cx))
             })
@@ -475,7 +478,7 @@ pub(super) fn semi_gauge(
                 .flex()
                 .flex_col()
                 .tw_text_xs()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child(description),
         )
 }
@@ -495,9 +498,9 @@ pub(super) fn gauge_radio(
         .map(|radio| {
             if picked {
                 radio
-                    .bg(rgb(PRIMARY))
+                    .bg(PRIMARY())
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(PRIMARY_FG))
+                    .text_color(PRIMARY_FG())
             } else {
                 radio.border_1().border_color(border())
             }
@@ -632,7 +635,7 @@ mod tests {
     }
 
     fn primary() -> Hsla {
-        rgb(PRIMARY).into()
+        PRIMARY().into()
     }
 
     // `stroke-primary` up to the step picked, `stroke-white/[0.07]` after it, the one picked 18px thick.

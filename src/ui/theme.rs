@@ -1,53 +1,22 @@
 //! gasho-web's dark theme (`.dark` of `apps/web/src/index.css`, its oklch values in sRGB) and the few pieces every
 //! screen is drawn with: neutral grounds, white text, a white primary button, and amber, emerald, sky and violet only
-//! for the states of sessions.
+//! for the states of sessions. The colors a theme plugin can set (`--background` …, the neutral grays) are read as the
+//! screen is drawn ([`palette`]); Tailwind's other colors are the constants here.
 
 use std::sync::{Arc, LazyLock};
 
 use gasho_gpui::motion::Tween;
 use gpui::{
     AnyElement, BoxShadow, ClipboardItem, ElementId, FontFeatures, Hsla, IntoElement, ParentElement, Rgba,
-    SharedString, Styled, div, hsla, point, prelude::*, px, relative, rems, rgb, rgba,
+    SharedString, Styled, div, hsla, point, prelude::*, px, relative, rems,
 };
 
 use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots, TransitionExt};
 use super::fonts::mono_text;
 use super::icons::icon;
 
-/// oklch(0.145 0 0)
-pub const BACKGROUND: u32 = 0x0a0a0a;
-/// oklch(0.985 0 0)
-pub const FOREGROUND: u32 = 0xfafafa;
-/// oklch(0.18 0 0)
-pub const SURFACE: u32 = 0x121212;
-/// oklch(0.205 0 0)
-pub const CARD: u32 = 0x171717;
-/// oklch(0.22 0 0)
-pub const SURFACE_RAISED: u32 = 0x1b1b1b;
-/// oklch(0.26 0 0)
-pub const SURFACE_HOVER: u32 = 0x242424;
-/// oklch(0.269 0 0)
-pub const SECONDARY: u32 = 0x262626;
-// gasho-web names the same gray by what it is the ground of; the session screen of the next phase uses them.
-#[allow(dead_code)]
-pub const MUTED: u32 = SECONDARY;
-#[allow(dead_code)]
-pub const ACCENT_BG: u32 = SECONDARY;
-/// oklch(0.708 0 0)
-pub const MUTED_FG: u32 = 0xa1a1a1;
-/// neutral-500: text dimmer than [`MUTED_FG`] (the line under a row, a hint).
-pub const SUBTLE_FG: u32 = 0x737373;
-/// oklch(0.922 0 0)
-pub const PRIMARY: u32 = 0xe5e5e5;
-pub const PRIMARY_FG: u32 = 0x171717;
-/// oklch(0.704 0.191 22.216)
-pub const DESTRUCTIVE: u32 = 0xff6467;
-#[allow(dead_code)]
-pub const RING: u32 = 0x737373;
-/// `dark:bg-neutral-950`
-pub const SIDEBAR_BG: u32 = 0x0a0a0a;
-/// `dark:border-neutral-800`
-pub const SIDEBAR_BORDER: u32 = 0x262626;
+mod palette;
+pub use palette::*;
 
 /// amber-500: working, waiting for an answer.
 pub const AMBER: u32 = 0xfe9a00;
@@ -88,17 +57,6 @@ pub const RED_600: u32 = 0xe7000b;
 pub const ROSE_500: u32 = 0xff2056;
 pub const ROSE_600: u32 = 0xec003f;
 pub const ORANGE_700: u32 = 0xca3500;
-/// neutral-300: a neutral badge's words.
-pub const NEUTRAL_300: u32 = 0xd4d4d4;
-/// neutral-400, of the same gray as [`MUTED_FG`].
-pub const NEUTRAL_400: u32 = MUTED_FG;
-/// neutral-800, of the same gray as [`SECONDARY`]: a neutral badge's ground.
-pub const NEUTRAL_800: u32 = SECONDARY;
-/// No session (neutral-500).
-pub const NEUTRAL_DOT: u32 = 0x737373;
-/// A state not known, as while its working server is offline (neutral-700).
-pub const UNKNOWN_DOT: u32 = 0x404040;
-
 pub const RADIUS_SM: f32 = 6.0;
 pub const RADIUS_MD: f32 = 8.0;
 pub const RADIUS_LG: f32 = 10.0;
@@ -182,24 +140,13 @@ pub trait TwText: Styled + Sized {
 
 impl<E: Styled> TwText for E {}
 
-/// White at 10%.
-pub fn border() -> Rgba {
-    rgba(0xffffff1a)
-}
-
-/// White at 22%.
-pub fn border_hover() -> Rgba {
-    rgba(0xffffff38)
-}
-
-/// White at 15%.
-pub fn input_border() -> Rgba {
-    rgba(0xffffff26)
-}
-
 /// `color` at `alpha` of 255, as Tailwind's `/10` … (`bg-amber-500/30` is `alpha(AMBER, 0x4d)`).
-pub fn alpha(color: u32, alpha: u8) -> Rgba {
-    rgba((color << 8) | u32::from(alpha))
+pub fn alpha(color: impl Tint, alpha: u8) -> Rgba {
+    let color = color.tint();
+    Rgba {
+        a: color.a * f32::from(alpha) / 255.,
+        ..color
+    }
 }
 
 /// A layer of CSS's `box-shadow`, `x y blur spread color`, as CSS draws it. gpui blurs a shadow by its `blur_radius`
@@ -270,12 +217,12 @@ impl TwShadow {
 }
 
 /// A color at 10%, for the ground of a mark in it.
-pub fn soft(color: u32) -> Rgba {
+pub fn soft(color: impl Tint) -> Rgba {
     alpha(color, 0x1a)
 }
 
 /// A color at 40%, for the border of a card in it.
-pub fn edge(color: u32) -> Rgba {
+pub fn edge(color: impl Tint) -> Rgba {
     alpha(color, 0x66)
 }
 
@@ -333,7 +280,7 @@ pub(super) fn command_line(id: impl Into<ElementId>, command: String) -> Hovered
                 .text_size(px(11.))
                 .child(mono_text(command.clone())),
         )
-        .child(icon("copy", 14., rgb(MUTED_FG)))
+        .child(icon("copy", 14., MUTED_FG()))
         .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.clone())))
 }
 
@@ -355,8 +302,8 @@ pub(super) fn button_marked(
     enabled: bool,
 ) -> Hovered<gpui::Stateful<gpui::Div>> {
     button_base(id, label, mark)
-        .bg(rgb(PRIMARY))
-        .text_color(rgb(PRIMARY_FG))
+        .bg(PRIMARY())
+        .text_color(PRIMARY_FG())
         .when(!enabled, |b| b.opacity(0.5))
         .when(enabled, |b| b.cursor_pointer())
         .hover_now(move |b| if enabled { b.opacity(0.9) } else { b })
@@ -368,12 +315,12 @@ pub fn quiet_button(
     label: impl Into<SharedString>,
     enabled: bool,
 ) -> Hovered<gpui::Stateful<gpui::Div>> {
-    let hovered = if enabled { 0x303030 } else { SECONDARY };
+    let hovered = if enabled { rgb(0x303030) } else { SECONDARY() };
     button_base(id, label, None)
-        .text_color(rgb(FOREGROUND))
+        .text_color(FOREGROUND())
         .when(!enabled, |b| b.opacity(0.5))
         .when(enabled, |b| b.cursor_pointer())
-        .hover_colors(HoverColors::default().bg(rgb(SECONDARY), rgb(hovered)))
+        .hover_colors(HoverColors::default().bg(SECONDARY(), rgb(hovered)))
 }
 
 /// gasho-web's `Switch` (`components/ui/switch.tsx`): a track 36 by 20, white at 15% while off and the primary while
@@ -381,7 +328,7 @@ pub fn quiet_button(
 /// color moves with the knob (`transition-colors`, `transition-transform`); the knob's own color changes at once.
 /// Disabled, it is drawn at half.
 pub(super) fn switch(id: impl Into<ElementId>, on: bool, enabled: bool) -> gpui::Stateful<gpui::Div> {
-    let knob = rgb(if on { PRIMARY_FG } else { FOREGROUND });
+    let knob = rgb(if on { PRIMARY_FG() } else { FOREGROUND() });
     div()
         .id(id)
         .flex_none()
@@ -394,7 +341,7 @@ pub(super) fn switch(id: impl Into<ElementId>, on: bool, enabled: bool) -> gpui:
             Tween::TRANSITION,
             move |track, along| {
                 track
-                    .bg(anim::mix_oklab(input_border().into(), rgb(PRIMARY).into(), along))
+                    .bg(anim::mix_oklab(input_border().into(), PRIMARY().into(), along))
                     .child(
                         div()
                             .debug_selector(|| "switch-knob".into())
@@ -411,8 +358,8 @@ pub(super) fn switch(id: impl Into<ElementId>, on: bool, enabled: bool) -> gpui:
 }
 
 /// A small round mark of a state.
-pub fn dot(color: u32) -> impl IntoElement {
-    div().flex_none().size(px(8.)).rounded_full().bg(rgb(color))
+pub fn dot(color: impl Tint) -> impl IntoElement {
+    div().flex_none().size(px(8.)).rounded_full().bg(color.tint())
 }
 
 /// Whether the dot of a state pings: while the state is one of work (gasho-web's `StatusDot` while busy or waiting,
@@ -433,7 +380,7 @@ impl Ping {
 /// view it is drawn in, where there is one, as [`anim::Motion::over`]; `id` names its ping there among the layer's.
 pub(super) fn state_dot(
     id: impl Into<ElementId>,
-    color: u32,
+    color: impl Tint,
     size: f32,
     ping: Ping,
     over: Option<&Slots>,
@@ -443,7 +390,7 @@ pub(super) fn state_dot(
             .flex_none()
             .size(px(size))
             .rounded_full()
-            .bg(rgb(color))
+            .bg(color.tint())
             .into_any_element(),
         (Ping::Pinging, Some(layer)) => anim::pinging_dot(id, color, size).over(layer).into_any_element(),
         (Ping::Pinging, None) => anim::pinging_dot(id, color, size).into_any_element(),
@@ -452,9 +399,9 @@ pub(super) fn state_dot(
 
 /// What stands for a state where gasho-web shows its `StatusDot`: a dot of the state's color, pinging or still, or a
 /// bell in its place while a response or a question has not been seen yet.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum StatusDot {
-    Dot { color: u32, ping: Ping },
+    Dot { color: Rgba, ping: Ping },
     Bell,
 }
 
@@ -627,23 +574,11 @@ mod tests {
         })
     }
 
-    /// Each color is Tailwind 4.3.5's, `--color-*` of `tailwindcss/theme.css` and gasho-web's `.dark` of `index.css`.
+    /// Each color is Tailwind 4.3.5's, `--color-*` of `tailwindcss/theme.css`; a theme's are tested with it
+    /// (`palette::tests`).
     #[test]
     fn colors_are_gasho_web_s() {
         let colors = [
-            ("background", BACKGROUND, (0.145, 0., 0.)),
-            ("foreground", FOREGROUND, (0.985, 0., 0.)),
-            ("surface", SURFACE, (0.18, 0., 0.)),
-            ("card", CARD, (0.205, 0., 0.)),
-            ("surface-raised", SURFACE_RAISED, (0.22, 0., 0.)),
-            ("surface-hover", SURFACE_HOVER, (0.26, 0., 0.)),
-            ("secondary", SECONDARY, (0.269, 0., 0.)),
-            ("muted-foreground", MUTED_FG, (0.708, 0., 0.)),
-            ("neutral-300", NEUTRAL_300, (0.87, 0., 0.)),
-            ("neutral-500", SUBTLE_FG, (0.556, 0., 0.)),
-            ("neutral-800", NEUTRAL_800, (0.269, 0., 0.)),
-            ("primary", PRIMARY, (0.922, 0., 0.)),
-            ("destructive", DESTRUCTIVE, (0.704, 0.191, 22.216)),
             ("amber-50", AMBER_50, (0.987, 0.022, 95.277)),
             ("amber-100", AMBER_100, (0.962, 0.059, 95.617)),
             ("amber-200", AMBER_200, (0.924, 0.12, 95.746)),

@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use gasho_gpui::motion::{Tween, ease};
-use gpui::{App, ClickEvent, ElementId, Entity, Focusable, Transformation, Window, div, prelude::*, px, relative, rgb};
+use gpui::{App, ClickEvent, ElementId, Entity, Focusable, Transformation, Window, div, prelude::*, px, relative};
 
 use super::anim::{FocusAlong, HoverColorsExt, Timing, TransitionExt, Way, focus_along, mix_oklab, presence};
 use super::icons::icon;
@@ -92,7 +92,7 @@ pub(super) fn shaped_search_bar(
                 let rest = mix_oklab(border().into(), border_hover().into(), hovered);
                 let (border, bg) = (
                     mix_oklab(rest, border_hover().into(), lit),
-                    mix_oklab(rgb(SURFACE).into(), rgb(SURFACE_RAISED).into(), lit),
+                    mix_oklab(SURFACE().into(), SURFACE_RAISED().into(), lit),
                 );
                 #[cfg(test)]
                 tests::BAR.set(Some(tests::Bar {
@@ -113,7 +113,7 @@ pub(super) fn shaped_search_bar(
                                 if focused { 1. } else { 0. },
                                 Tween::TRANSITION,
                                 |magnifier, lit| {
-                                    let color = mix_oklab(rgb(MUTED_FG).into(), rgb(FOREGROUND).into(), lit);
+                                    let color = mix_oklab(MUTED_FG().into(), FOREGROUND().into(), lit);
                                     #[cfg(test)]
                                     tests::MAGNIFIER.set(Some((lit, color)));
                                     magnifier.child(icon("search", 16., color))
@@ -174,20 +174,12 @@ fn clear(typed: bool, on_clear: OnClear) -> impl IntoElement + use<> {
                             .absolute()
                             .inset(relative(off))
                             .rounded_full()
-                            .bg(mix_oklab(
-                                rgb(SURFACE_RAISED).into(),
-                                rgb(SURFACE_HOVER).into(),
-                                hovered,
-                            )),
+                            .bg(mix_oklab(SURFACE_RAISED().into(), SURFACE_HOVER().into(), hovered)),
                     )
                     .child(
                         div().absolute().inset_0().flex().items_center().justify_center().child(
-                            icon(
-                                "x",
-                                12.,
-                                mix_oklab(rgb(MUTED_FG).into(), rgb(FOREGROUND).into(), hovered),
-                            )
-                            .with_transformation(Transformation::scale(gpui::size(scale, scale))),
+                            icon("x", 12., mix_oklab(MUTED_FG().into(), FOREGROUND().into(), hovered))
+                                .with_transformation(Transformation::scale(gpui::size(scale, scale))),
                         ),
                     )
             })
@@ -204,6 +196,7 @@ mod tests {
     use gpui::{Bounds, Context, Hsla, Modifiers, Pixels, Render, TestAppContext, VisualTestContext};
 
     use super::*;
+    use crate::ui::theme::rgb;
 
     /// The box as drawn last: how far its colors are along to those with the focus and to those under the pointer,
     /// and its border and background.
@@ -279,7 +272,7 @@ mod tests {
         redraw(field, cx);
     }
 
-    fn color(hex: u32) -> Hsla {
+    fn color(hex: impl crate::ui::theme::Tint) -> Hsla {
         rgb(hex).into()
     }
 
@@ -342,12 +335,15 @@ mod tests {
     fn the_box_lights_over_200ms_as_it_takes_the_focus_and_its_magnifier_over_150ms(app: &mut TestAppContext) {
         let (field, cx) = field(app);
         let bar = BAR.get().expect("drawn");
-        assert_eq!((bar.border, bar.bg), (border().into(), color(SURFACE)));
-        assert_eq!(MAGNIFIER.get().expect("drawn").1, color(MUTED_FG));
+        assert_eq!((bar.border, bar.bg), (border().into(), color(SURFACE())));
+        assert_eq!(MAGNIFIER.get().expect("drawn").1, color(MUTED_FG()));
         let handle = field.read_with(cx, |field, cx| field.input.read(cx).focus_handle(cx));
         for (focused, ends) in [
-            (true, (border_hover().into(), color(SURFACE_RAISED), color(FOREGROUND))),
-            (false, (border().into(), color(SURFACE), color(MUTED_FG))),
+            (
+                true,
+                (border_hover().into(), color(SURFACE_RAISED()), color(FOREGROUND())),
+            ),
+            (false, (border().into(), color(SURFACE()), color(MUTED_FG()))),
         ] {
             cx.update(|window, cx| {
                 if focused {
@@ -380,7 +376,7 @@ mod tests {
         on_its_way(bar.hovered, 70, ease::TAILWIND, 200);
         after(130, &field, cx);
         let bar = BAR.get().expect("drawn");
-        assert_eq!((bar.border, bar.bg), (border_hover().into(), color(SURFACE)));
+        assert_eq!((bar.border, bar.bg), (border_hover().into(), color(SURFACE())));
     }
 
     // framer-motion's `{ opacity: 0, scale: 0.8 }` to `{ opacity: 1, scale: 1 }` and back over `{ duration: 0.15 }`.

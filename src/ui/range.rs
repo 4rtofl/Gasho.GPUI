@@ -6,7 +6,7 @@
 
 use std::rc::Rc;
 
-use gpui::{App, FocusHandle, KeyDownEvent, MouseButton, MouseMoveEvent, Window, div, prelude::*, px, relative, rgb};
+use gpui::{App, FocusHandle, KeyDownEvent, MouseButton, MouseMoveEvent, Window, div, prelude::*, px, relative};
 
 use super::focus_ring::FocusRingExt;
 use super::theme::{FOREGROUND, alpha};
@@ -50,7 +50,7 @@ pub(super) fn range(
     } else {
         f32::from(value - min) / f32::from(steps)
     };
-    let lit = rgb(FOREGROUND);
+    let lit = FOREGROUND();
     let to = {
         let change = change.clone();
         move |to: u16| {

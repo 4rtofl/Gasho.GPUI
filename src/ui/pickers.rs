@@ -5,12 +5,13 @@
 //! switched to when the next message is sent: Claude Code's `model` and `effort`, or the `agentModel` and `agentEffort`
 //! of an agent that lists its own models (Codex, Antigravity).
 
+use crate::ui::theme::rgb;
 use gasho_gpui::model::{self, Choice, Current, KEEP, OwnSwitch};
 use gasho_gpui::motion::Tween;
 use gasho_gpui::state::{CLAUDE, MachineInfo, SessionInfo};
 use gpui::{
     AnyElement, ClickEvent, FocusHandle, FontWeight, SharedString, Transformation, Window, deferred, div, percentage,
-    prelude::*, px, rgb, rgba,
+    prelude::*, px, rgba,
 };
 
 use super::anim::{GroupHoverExt, HoverColorsExt, Hovered, Listeners, PressExt, Pressed, TransitionExt as _};
@@ -553,7 +554,11 @@ fn effort_menu(
             .child(
                 menu_item(("ultracode", ultracode_row), active == Some(ultracode_row), on)
                     .debug_selector(|| "ultracode-row".into())
-                    .child(icon("workflow", 16., rgb(if u.value { VIOLET_300 } else { SUBTLE_FG })))
+                    .child(icon(
+                        "workflow",
+                        16.,
+                        rgb(if u.value { rgb(VIOLET_300) } else { SUBTLE_FG() }),
+                    ))
                     .child(
                         div()
                             .flex_1()
@@ -602,7 +607,7 @@ fn effort_menu(
                     .pb(px(6.))
                     .text_size(px(12.))
                     .line_height(px(16.))
-                    .text_color(rgb(SUBTLE_FG))
+                    .text_color(SUBTLE_FG())
                     .child("Effort"),
             )
             .children(levels)
@@ -654,7 +659,7 @@ fn menu_description(text: SharedString) -> impl IntoElement {
     div()
         .text_size(px(12.))
         .line_height(px(12. * 20. / 14.))
-        .text_color(rgb(SUBTLE_FG))
+        .text_color(SUBTLE_FG())
         .child(text)
 }
 
@@ -668,7 +673,7 @@ fn now_badge(text: &'static str) -> impl IntoElement {
         .py(px(1.))
         .text_size(px(10.5))
         .line_height(px(10.5 * 20. / 14.))
-        .text_color(rgb(NEUTRAL_400))
+        .text_color(NEUTRAL_400())
         .child(text)
 }
 
@@ -714,7 +719,7 @@ fn button(
     shrinks: bool,
     focus: &FocusHandle,
 ) -> Hovered<Pressed<gpui::Stateful<gpui::Div>>> {
-    let lit = |b: gpui::StyleRefinement| b.bg(rgba(0xffffff12)).text_color(rgb(0xf5f5f5));
+    let lit = |b: gpui::StyleRefinement| b.bg(rgba(0xffffff12)).text_color(NEUTRAL_100());
     div()
         .id(id)
         // Not reached by Tab while disabled (`disabled`).
@@ -729,8 +734,8 @@ fn button(
         .rounded(px(12.))
         .text_size(px(13.))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(SUBTLE_FG))
-        .when(open, |b| b.bg(rgba(0xffffff12)).text_color(rgb(0xf5f5f5)))
+        .text_color(SUBTLE_FG())
+        .when(open, |b| b.bg(rgba(0xffffff12)).text_color(NEUTRAL_100()))
         .when(enabled, |b| b.cursor_pointer())
         .when(!enabled, |b| b.opacity(0.4))
         .press(if enabled && shrinks { 0.94 } else { 1. }, Tween::TRANSITION)
@@ -740,14 +745,14 @@ fn button(
 
 /// An icon of a button, of the button's color (`currentColor`): lit with it.
 fn lit_icon(name: &'static str, size: f32, button: &'static str, open: bool) -> impl IntoElement {
-    let rest = if open { 0xf5f5f5 } else { SUBTLE_FG };
-    icon(name, size, rgb(rest)).group_hover_now(button, |b| b.text_color(rgb(0xf5f5f5)))
+    let rest = if open { NEUTRAL_100() } else { SUBTLE_FG() };
+    icon(name, size, rgb(rest)).group_hover_now(button, |b| b.text_color(NEUTRAL_100()))
 }
 
 /// The model button's chevron, of its color, which turns up while the list is open (`rotate-180`, `duration-200`).
 fn model_chevron(open: bool) -> impl IntoElement {
-    icon("chevron-down", 14., rgb(SUBTLE_FG))
-        .group_hover_now("pick-model", |b| b.text_color(rgb(0xf5f5f5)))
+    icon("chevron-down", 14., SUBTLE_FG())
+        .group_hover_now("pick-model", |b| b.text_color(NEUTRAL_100()))
         .with_transition(
             "chat-model-chevron",
             if open { 0.5 } else { 0. },

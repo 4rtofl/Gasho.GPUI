@@ -17,6 +17,7 @@ mod working;
 
 pub(super) use working::task_words;
 
+use crate::ui::theme::rgb;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -34,7 +35,7 @@ use gasho_gpui::usage::now_ms;
 use gasho_gpui::work_steps::{self, StepCall, WorkStep};
 use gpui::{
     Animation, AnyElement, App, Bounds, ContentMask, Context, Corners, FontWeight, Hsla, PathBuilder, Pixels,
-    SharedString, TextRun, Window, canvas, div, point, prelude::*, px, rgb, rgba,
+    SharedString, TextRun, Window, canvas, div, point, prelude::*, px, rgba,
 };
 
 use super::agent_activity::{self, Activity, Look, Part, Status, Title};
@@ -428,8 +429,8 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
         .flex_col()
         .p(px(padding))
         .rounded(px(CARD_RADIUS))
-        .bg(rgb(SURFACE))
-        .text_color(alpha(FOREGROUND, 0xe6))
+        .bg(SURFACE())
+        .text_color(alpha(FOREGROUND(), 0xe6))
         // `ring-1 ring-border`: a line outside it, which takes no room.
         .child(
             div()
@@ -469,7 +470,7 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
                 .debug_selector(|| "reply-card-error".into())
                 .mt_1()
                 .tw_text_xs_by(drawn.scale)
-                .text_color(rgb(DESTRUCTIVE))
+                .text_color(DESTRUCTIVE())
                 .child(format!("再生成できませんでした：{error}"))
         }))
         .into_any_element()
@@ -720,7 +721,7 @@ fn header(
         .items_center()
         .gap_3()
         .text_size(chat_px(12., scale))
-        .text_color(rgb(MUTED_FG))
+        .text_color(MUTED_FG())
         .child(match status {
             ReplyStatus::Generating => div()
                 .flex()
@@ -739,7 +740,7 @@ fn header(
                     reduced,
                     drawn.layer,
                 )),
-            ReplyStatus::Error => div().text_color(rgb(DESTRUCTIVE)).child(label),
+            ReplyStatus::Error => div().text_color(DESTRUCTIVE()).child(label),
             ReplyStatus::Cancelled => div().text_color(rgb(AMBER)).child(label),
             ReplyStatus::Complete => div().child(label),
         })
@@ -779,7 +780,7 @@ fn header(
                         .truncate()
                         .text_size(chat_px(13., scale))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(FOREGROUND))
+                        .text_color(FOREGROUND())
                         .child(drawn.cards.speaker.clone()),
                 )
                 .children(drawn.cards.model.clone().map(|model| {
@@ -788,7 +789,7 @@ fn header(
                         .min_w_0()
                         .truncate()
                         .text_size(chat_px(12., scale))
-                        .text_color(rgb(MUTED_FG))
+                        .text_color(MUTED_FG())
                         .child(model)
                 })),
         )
@@ -809,14 +810,14 @@ fn heading(key: &str, title: &TurnTitle, scale: f32) -> impl IntoElement + use<>
         .text_size(chat_px(18., scale))
         .line_height(gpui::relative(1.375))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgb(FOREGROUND))
+        .text_color(FOREGROUND())
         .when(title.by == "haiku", |b| {
             b.child(
                 div()
                     .id(SharedString::from(format!("reply-haiku-{key}")))
                     .flex_none()
                     .text_size(chat_px(18. * 0.7, scale))
-                    .text_color(rgb(MUTED_FG))
+                    .text_color(MUTED_FG())
                     .tooltip(tooltip::text("Haiku が付けた見出し"))
                     .child("✦"),
             )
@@ -998,7 +999,7 @@ fn paint_shimmer(word: &SharedString, bounds: Bounds<Pixels>, position: f32, win
     if width <= 0. {
         return;
     }
-    let color = |x: f32| mix_oklab(rgb(MUTED_FG).into(), rgb(FOREGROUND).into(), shimmer_lit(position, x));
+    let color = |x: f32| mix_oklab(MUTED_FG().into(), FOREGROUND().into(), shimmer_lit(position, x));
     let paint = |from: Pixels, to: Pixels, color: Hsla, window: &mut Window, cx: &mut App| {
         if to <= from {
             return;
@@ -1077,9 +1078,9 @@ fn actions(
             let color = if copied {
                 rgb(EMERALD).into()
             } else {
-                mix_oklab(rgb(MUTED_FG).into(), rgb(FOREGROUND).into(), along)
+                mix_oklab(MUTED_FG().into(), FOREGROUND().into(), along)
             };
-            b.bg(mix_oklab(Hsla::transparent_black(), rgb(SURFACE_HOVER).into(), along))
+            b.bg(mix_oklab(Hsla::transparent_black(), SURFACE_HOVER().into(), along))
                 .child(pressed_icon(icon(
                     if copied { "code-check" } else { "code-copy" },
                     15.,
@@ -1094,7 +1095,7 @@ fn actions(
                     SharedString::from(format!("reply-retry-{key}")),
                     "reply-retry",
                     15.,
-                    alpha(MUTED_FG, 0x4d),
+                    alpha(MUTED_FG(), 0x4d),
                 ),
                 drawn.layer,
             )
@@ -1112,8 +1113,8 @@ fn actions(
                 if busy {
                     return b.children(spinner);
                 }
-                let color = mix_oklab(rgb(MUTED_FG).into(), rgb(FOREGROUND).into(), along);
-                b.bg(mix_oklab(Hsla::transparent_black(), rgb(SURFACE_HOVER).into(), along))
+                let color = mix_oklab(MUTED_FG().into(), FOREGROUND().into(), along);
+                b.bg(mix_oklab(Hsla::transparent_black(), SURFACE_HOVER().into(), along))
                     .child(pressed_icon(icon("reply-retry", 15., color)))
             })
     });

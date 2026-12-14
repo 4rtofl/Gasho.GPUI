@@ -7,6 +7,7 @@
 //! What the steps say is told by [`Step`]; which are open, and where the ring was, is kept by the card it is in
 //! ([`StepperState`]).
 
+use crate::ui::theme::rgb;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -15,7 +16,7 @@ use std::time::Instant;
 use gasho_gpui::motion::{CubicBezier, Spring, Tween, ease};
 use gpui::{
     AnyElement, App, ClickEvent, Div, FontWeight, SharedString, Transformation, Window, div, prelude::*, px, radians,
-    relative, rgb,
+    relative,
 };
 
 use super::anim::{GroupHoverExt, HoverColorsExt, Slots, Timing, TransitionExt, mix_oklab, part_height};
@@ -243,9 +244,7 @@ fn item(
                     SharedString::from(format!("step-title-{key}")),
                     f32::from(u8::from(upcoming)),
                     or_at_once(Timing::Css(COLORS), reduced),
-                    |title, upcoming| {
-                        title.text_color(mix_oklab(rgb(FOREGROUND).into(), rgb(MUTED_FG).into(), upcoming))
-                    },
+                    |title, upcoming| title.text_color(mix_oklab(FOREGROUND().into(), MUTED_FG().into(), upcoming)),
                 ),
         )
         .children(description);
@@ -264,7 +263,7 @@ fn item(
                 .child(indicator)
                 .child(text)
                 .child(div().mt_2().flex_none().child(
-                    icon("chevron-down", 14., alpha(MUTED_FG, 0xcc)).with_transition(
+                    icon("chevron-down", 14., alpha(MUTED_FG(), 0xcc)).with_transition(
                         SharedString::from(format!("step-chevron-{key}")),
                         if open { 180. } else { 0. },
                         or_at_once(Timing::Tween(CHEVRON), reduced),
@@ -334,7 +333,7 @@ fn item(
                             .top_0()
                             .left_0()
                             .right_0()
-                            .bg(rgb(FOREGROUND))
+                            .bg(FOREGROUND())
                             .with_transition(
                                 SharedString::from(format!("step-line-{key}")),
                                 f32::from(u8::from(complete)),
@@ -377,7 +376,7 @@ fn indicator(
                         .h(px(14.))
                         .w(px(reach.min(14.)))
                         .overflow_hidden()
-                        .child(icon("step-check", 14., rgb(BACKGROUND))),
+                        .child(icon("step-check", 14., BACKGROUND())),
                 )
             },
         );
@@ -397,7 +396,7 @@ fn indicator(
             .right(px(-5.))
             .rounded_full()
             .border_1()
-            .border_color(alpha(FOREGROUND, 0x40));
+            .border_color(alpha(FOREGROUND(), 0x40));
         let moving = ring.with_transition(
             SharedString::from(format!("step-ring-{key}")),
             0.,
@@ -429,14 +428,14 @@ fn indicator(
             [f32::from(u8::from(complete)), f32::from(u8::from(upcoming))],
             [or_at_once(Timing::Css(COLORS), reduced); 2],
             |circle, [complete, upcoming]| {
-                let foreground = rgb(FOREGROUND).into();
-                let background = rgb(BACKGROUND).into();
+                let foreground = FOREGROUND().into();
+                let background = BACKGROUND().into();
                 circle
                     .border_color(mix_oklab(foreground, border().into(), upcoming))
                     .bg(mix_oklab(background, foreground, complete))
                     .text_color(mix_oklab(
                         mix_oklab(foreground, background, complete),
-                        rgb(MUTED_FG).into(),
+                        MUTED_FG().into(),
                         upcoming,
                     ))
             },

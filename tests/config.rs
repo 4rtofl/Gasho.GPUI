@@ -19,6 +19,7 @@ fn paired() -> Config {
         settings_open: Vec::new(),
         background_hidden: false,
         outside_dismissed: Default::default(),
+        theme: Default::default(),
         notify: None,
         panel_flags: Default::default(),
         server: "http://127.0.0.1:7742".into(),

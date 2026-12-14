@@ -2,6 +2,7 @@
 //! the shell of the session's folder in the side panel, drawn from [`Terminal`]'s screen. Keys go to the shell as they
 //! are typed (IME commits through the platform's input handler); those with ⌘ (the platform key) stay the window's.
 
+use crate::ui::theme::rgb;
 use std::{ops::Range, time::Duration};
 
 use gasho_gpui::{
@@ -12,7 +13,7 @@ use gasho_gpui::{
 use gpui::{
     AnyElement, App, Bounds, Context, CursorStyle, ElementInputHandler, EntityInputHandler, FontStyle, FontWeight,
     KeyDownEvent, Keystroke, MouseButton, Pixels, Point, TextRun, UTF16Selection, UnderlineStyle, Window, canvas, div,
-    fill, font, point, prelude::*, px, rgb, size,
+    fill, font, point, prelude::*, px, size,
 };
 
 use super::theme::TwText;
@@ -411,7 +412,7 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
                     .p_2()
                     .border_t_1()
                     .border_color(border())
-                    .child(div().tw_text_sm().text_color(rgb(MUTED_FG)).child(status))
+                    .child(div().tw_text_sm().text_color(MUTED_FG()).child(status))
                     .when(retry, |b| {
                         b.child(quiet_button("terminal-retry", "開き直す", true).on_click(cx.listener(
                             |root, _, window, cx| {

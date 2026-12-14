@@ -16,10 +16,9 @@ use gpui::{
     Pixels, StatefulInteractiveElement, StyleRefinement, Styled, Window, px, quad, transparent_black,
 };
 
+use super::theme::RING;
 use super::theme::alpha;
 
-/// gasho-web's `--ring` (oklch 0.556, as neutral-500), which the ring is at 50% of (`ring-ring/50`).
-const RING: u32 = 0x737373;
 /// How wide the ring is, outside the border (`ring-2`).
 const RING_WIDTH: f32 = 2.;
 
@@ -101,7 +100,7 @@ pub(super) trait FocusRingExt: Styled + IntoElement + Sized {
         Ringed {
             element: Some(self),
             focus: focus.cloned(),
-            color: alpha(RING, 0x80).into(),
+            color: alpha(RING(), 0x80).into(),
             outline: None,
         }
     }
@@ -295,7 +294,7 @@ mod tests {
     #[test]
     fn a_checkbox_has_chromiums_ring_its_color_over_white() {
         let bounds = Bounds::new(point(px(10.), px(20.)), size(px(16.), px(16.)));
-        let color = alpha(RING, 0x80).into();
+        let color = alpha(RING(), 0x80).into();
         let [white, ring] = browser_outline(bounds, Corners::all(px(4.)), color, CHECKBOX_OFFSET);
         assert_eq!(
             white,
@@ -319,7 +318,7 @@ mod tests {
     #[test]
     fn a_button_has_chromiums_ring_right_on_its_edge() {
         let bounds = Bounds::new(point(px(10.), px(20.)), size(px(100.), px(40.)));
-        let color = alpha(RING, 0x80).into();
+        let color = alpha(RING(), 0x80).into();
         let [white, ring] = browser_outline(bounds, Corners::all(px(12.)), color, 0.);
         assert_eq!(white.0, Bounds::new(point(px(8.), px(18.)), size(px(104.), px(44.))));
         assert_eq!(white.1, Corners::all(px(14.)));

@@ -1,3 +1,5 @@
+use crate::ui::theme::Tint;
+use crate::ui::theme::rgb;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -9,7 +11,7 @@ use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::by_name;
 use gpui::{
     AnyElement, Bounds, Context, Div, FontWeight, IntoElement, PathBuilder, Pixels, Point, ScrollHandle, SharedString,
-    Stateful, Window, canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, size,
+    Stateful, Window, canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, size,
 };
 
 use gasho_gpui::motion::Tween;
@@ -158,18 +160,18 @@ pub(super) fn heading(
         let url = url.to_owned();
         header_button("graph-github", true)
             .child("GitHub")
-            .child(icon("external-link", 14., rgb(MUTED_FG)))
+            .child(icon("external-link", 14., MUTED_FG()))
             .on_click(move |_, _, cx| cx.open_url(&url))
             .into_any_element()
     });
     let reload = header_button("graph-reload", can_reload)
         .tooltip(tooltip::text("再読み込み"))
         .child(if panel.loading {
-            anim::spinner("graph-reload-spin", "refresh-cw", 14., anim::dimmed(MUTED_FG))
+            anim::spinner("graph-reload-spin", "refresh-cw", 14., anim::dimmed(MUTED_FG()))
                 .over(layer)
                 .into_any_element()
         } else {
-            icon("refresh-cw", 14., rgb(MUTED_FG)).into_any_element()
+            icon("refresh-cw", 14., MUTED_FG()).into_any_element()
         })
         .child(if panel.loading {
             "読み込み中…"
@@ -226,10 +228,10 @@ pub(super) fn render(
                         .gap_5()
                         .p_4()
                         .when_some(graph, |body, graph| body.child(summary(graph, panel.at)))
-                        .when_some(offline, |body, offline| body.child(status(&offline, MUTED_FG)))
+                        .when_some(offline, |body, offline| body.child(status(&offline, MUTED_FG())))
                         .when_some(panel.error.as_ref(), |body, error| body.child(status(error, RED_400)))
                         .when(graph.is_none() && panel.loading, |body| {
-                            body.child(status("読み込み中…", MUTED_FG))
+                            body.child(status("読み込み中…", MUTED_FG()))
                         })
                         .when_some(panel.shown.as_ref(), |body, shown| {
                             body.child(branch_list(&shown.graph, panel.branches_open, cx))
@@ -239,8 +241,8 @@ pub(super) fn render(
         )
 }
 
-fn status(message: &str, color: u32) -> Div {
-    div().tw_text_sm().text_color(rgb(color)).child(message.to_owned())
+fn status(message: &str, color: impl Tint) -> Div {
+    div().tw_text_sm().text_color(color.tint()).child(message.to_owned())
 }
 
 fn header_button(id: &'static str, enabled: bool) -> Hovered<Stateful<Div>> {
@@ -257,13 +259,7 @@ fn header_button(id: &'static str, enabled: bool) -> Hovered<Stateful<Div>> {
         .rounded(px(RADIUS_MD))
         .tw_text_xs()
         .when(!enabled, |button| button.opacity(0.5))
-        .hover_now(move |button| {
-            if enabled {
-                button.bg(rgb(SURFACE_RAISED))
-            } else {
-                button
-            }
-        })
+        .hover_now(move |button| if enabled { button.bg(SURFACE_RAISED()) } else { button })
         .when(enabled, |button| button.cursor_pointer())
 }
 
@@ -286,11 +282,11 @@ fn repo_tabs(session: &SessionInfo, selected: Option<&str>, cx: &Context<Root>) 
                 .px_3()
                 .py_2()
                 .border_b_2()
-                .border_color(rgb(if active { FOREGROUND } else { BACKGROUND }))
+                .border_color(rgb(if active { FOREGROUND() } else { BACKGROUND() }))
                 .tw_text_sm()
-                .text_color(rgb(if active { FOREGROUND } else { MUTED_FG }))
+                .text_color(rgb(if active { FOREGROUND() } else { MUTED_FG() }))
                 .cursor_pointer()
-                .hover_now(|button| button.text_color(rgb(FOREGROUND)))
+                .hover_now(|button| button.text_color(FOREGROUND()))
                 .child(path.clone())
                 // As gasho-web's: another repository replaces the place.
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -307,13 +303,13 @@ fn summary(graph: &GitGraph, at: Option<f64>) -> Div {
         .gap_x_4()
         .gap_y_1()
         .tw_text_xs()
-        .text_color(rgb(MUTED_FG))
+        .text_color(MUTED_FG())
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap_1()
-                .child(icon("git-branch", 14., rgb(MUTED_FG)))
+                .child(icon("git-branch", 14., MUTED_FG()))
                 .child(
                     graph
                         .head
@@ -395,7 +391,7 @@ fn branch_list(graph: &GitGraph, open: bool, cx: &Context<Root>) -> Div {
                     Turn::Quarter,
                     open,
                     16.,
-                    rgb(MUTED_FG),
+                    MUTED_FG(),
                     Tween::TRANSITION,
                 ))
                 .child(format!("ブランチ（{}）", branches.len()))
@@ -434,11 +430,11 @@ fn branch_row(graph: &GitGraph, branch: &GitBranch, index: usize, head: bool) ->
         .map(|(url, branch)| branch_url(url, branch));
     // The icon's color (gasho-web's `BranchRow`); the name is in the text's.
     let color = if head {
-        EMERALD_400
+        rgb(EMERALD_400)
     } else if branch.remote {
-        SKY_300
+        rgb(SKY_300)
     } else {
-        MUTED_FG
+        MUTED_FG()
     };
     let link = SharedString::from(format!("graph-branch-link/{index}"));
     div()
@@ -484,7 +480,7 @@ fn branch_row(graph: &GitGraph, branch: &GitBranch, index: usize, head: bool) ->
                 .items_center()
                 .gap_3()
                 .tw_text_xs()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .when(!branch.remote, |row| row.child(upstream_state(branch, index)))
                 .when_some(url, |row, url| {
                     row.child(
@@ -499,10 +495,10 @@ fn branch_row(graph: &GitGraph, branch: &GitBranch, index: usize, head: bool) ->
                             .rounded(px(RADIUS_SM))
                             .tooltip(tooltip::text("GitHub で開く"))
                             .hover_group(link.clone())
-                            .hover_now(|button| button.bg(rgb(SURFACE_RAISED)))
+                            .hover_now(|button| button.bg(SURFACE_RAISED()))
                             .child(
-                                icon("external-link", 14., rgb(MUTED_FG))
-                                    .group_hover_now(link, |icon| icon.text_color(rgb(FOREGROUND))),
+                                icon("external-link", 14., MUTED_FG())
+                                    .group_hover_now(link, |icon| icon.text_color(FOREGROUND())),
                             )
                             .on_click(move |_, _, cx| cx.open_url(&url)),
                     )
@@ -584,7 +580,7 @@ fn commits(graph: &GitGraph, columns: Columns, cx: &Context<Root>) -> Div {
         .gap_2()
         .child(div().tw_text_sm().font_weight(FontWeight::MEDIUM).child("コミット"));
     if graph.commits.is_empty() {
-        return section.child(status("コミットはまだありません。", MUTED_FG));
+        return section.child(status("コミットはまだありません。", MUTED_FG()));
     }
     section
         .child(list().py_1().child(lazy_rows(
@@ -600,7 +596,7 @@ fn commits(graph: &GitGraph, columns: Columns, cx: &Context<Root>) -> Div {
             section.child(
                 div()
                     .tw_text_xs()
-                    .text_color(rgb(MUTED_FG))
+                    .text_color(MUTED_FG())
                     .child(format!("新しいものから {} 件を表示しています。", graph.commits.len())),
             )
         })
@@ -645,13 +641,13 @@ fn commit_row(
     subject: &ScrollHandle,
 ) -> Div {
     let head = graph.head_hash.as_deref() == Some(commit.hash.as_str());
-    let ground = if head { HEAD_BACKGROUND } else { BACKGROUND };
+    let ground = if head { rgb(HEAD_BACKGROUND) } else { BACKGROUND() };
     let author = || {
         div()
             .flex_none()
             .whitespace_nowrap()
             .tw_text_xs()
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .child(commit.author.clone())
     };
     div()
@@ -727,7 +723,7 @@ fn commit_row(
                 .whitespace_nowrap()
                 .text_right()
                 .tw_text_xs()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .tooltip(tooltip::text(local_time::date_time(
                     commit.at,
                     local_time::offset_seconds((commit.at / 1000.) as i64),
@@ -755,13 +751,13 @@ fn short_hash(graph: &GitGraph, commit: &GitCommit, index: usize) -> Hovered<Sta
         .flex_none()
         .whitespace_nowrap()
         .tw_text_xs()
-        .text_color(rgb(MUTED_FG))
+        .text_color(MUTED_FG())
         .font_family(MONO)
         .child(short)
         .when(opens, |hash| hash.tooltip(tooltip::text("GitHub でコミットを開く")))
         .hover_now(move |hash| {
             if opens {
-                hash.text_color(rgb(FOREGROUND)).underline()
+                hash.text_color(FOREGROUND()).underline()
             } else {
                 hash
             }
@@ -907,7 +903,7 @@ fn lanes(row: GraphRow, lane_count: usize, head: bool) -> impl IntoElement {
             }
             let center = at(row.lane, MID);
             let color = LANE_COLORS[row.color];
-            let background = if head { HEAD_BACKGROUND } else { BACKGROUND };
+            let background = if head { rgb(HEAD_BACKGROUND) } else { BACKGROUND() };
             if head {
                 // A ring of radius 7.5, its line 1.5 wide, at 60% (`r={7.5} strokeWidth={1.5} opacity={0.6}`).
                 let outer = Bounds::new(center - point(px(8.25), px(8.25)), size(px(16.5), px(16.5)));
@@ -948,9 +944,9 @@ fn draw_edge(window: &mut Window, from: Point<Pixels>, to: Point<Pixels>, color:
     }
 }
 
-fn draw_dot(window: &mut Window, center: Point<Pixels>, radius: Pixels, color: u32) {
+fn draw_dot(window: &mut Window, center: Point<Pixels>, radius: Pixels, color: impl Tint) {
     let bounds = Bounds::new(center - point(radius, radius), size(radius * 2., radius * 2.));
-    window.paint_quad(fill(bounds, rgb(color)).corner_radii(radius));
+    window.paint_quad(fill(bounds, color.tint()).corner_radii(radius));
 }
 
 #[cfg(test)]

@@ -2,6 +2,7 @@
 //! the same worktree, with the worktree's past conversations before them, "+" after them and the header's toggle at the
 //! right end; then the header, which can be hidden.
 
+use crate::ui::theme::rgb;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -17,7 +18,7 @@ use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, shown_status};
 use gpui::{
     AnyElement, App, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, ScrollEvent,
-    ScrollHandle, SharedString, Stateful, Window, deferred, div, point, prelude::*, px, rgb,
+    ScrollHandle, SharedString, Stateful, Window, deferred, div, point, prelude::*, px,
 };
 
 use super::accounts::account_name;
@@ -208,9 +209,9 @@ pub(super) fn render_outside_banner(banner: OutsideBanner, cx: &Context<Root>) -
         .py(px(6.))
         .border_b_1()
         .border_color(border())
-        .bg(rgb(SURFACE))
+        .bg(SURFACE())
         .tw_text_xs()
-        .text_color(rgb(MUTED_FG))
+        .text_color(MUTED_FG())
         .child(div().flex_1().min_w_0().child(text))
         .child(if is_notice {
             dismiss_button("outside-notice-close")
@@ -233,8 +234,8 @@ pub(super) fn render_outside_banner(banner: OutsideBanner, cx: &Context<Root>) -
                         .border_1()
                         .border_color(border())
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(FOREGROUND))
-                        .hover_now(move |b| if usable { b.bg(rgb(SURFACE_RAISED)) } else { b })
+                        .text_color(FOREGROUND())
+                        .hover_now(move |b| if usable { b.bg(SURFACE_RAISED()) } else { b })
                         .when(usable, |b| {
                             b.cursor_pointer().on_click(
                                 cx.listener(move |this, _, _, cx| {
@@ -261,7 +262,7 @@ pub fn icon_button(
     box_px: f32,
     icon_px: f32,
 ) -> Hovered<gpui::Stateful<gpui::Div>> {
-    icon_box(id, box_px).child(icon(name, icon_px, rgb(MUTED_FG)))
+    icon_box(id, box_px).child(icon(name, icon_px, MUTED_FG()))
 }
 
 /// [`icon_button`] without its icon.
@@ -275,7 +276,7 @@ fn dismiss_button(id: &'static str) -> Hovered<Pressed<gpui::Stateful<gpui::Div>
     icon_face(id, 24.)
         .press(0.95, Tween::TRANSITION)
         .hover_now(lit_icon_box)
-        .child(pressed_icon(icon("x", 14., rgb(MUTED_FG))))
+        .child(pressed_icon(icon("x", 14., MUTED_FG())))
 }
 
 /// [`icon_box`] at rest.
@@ -288,18 +289,18 @@ fn icon_face(id: impl Into<gpui::ElementId>, box_px: f32) -> gpui::Stateful<gpui
         .items_center()
         .justify_center()
         .rounded(px(RADIUS_MD))
-        .text_color(rgb(MUTED_FG))
+        .text_color(MUTED_FG())
         .cursor_pointer()
 }
 
 /// [`icon_box`] under the pointer.
 fn lit_icon_box(b: gpui::StyleRefinement) -> gpui::StyleRefinement {
-    b.bg(rgb(SURFACE_RAISED)).text_color(rgb(FOREGROUND))
+    b.bg(SURFACE_RAISED()).text_color(FOREGROUND())
 }
 
 /// A loader turning (`animate-spin`): [`spinning`]'s `loader-circle`.
-fn loader(id: impl Into<gpui::ElementId>, size: f32, color: u32, opacity: f32, over: &Slots) -> AnyElement {
-    spinning(id, "loader-circle", size, rgb(color), opacity, over)
+fn loader(id: impl Into<gpui::ElementId>, size: f32, color: impl Tint, opacity: f32, over: &Slots) -> AnyElement {
+    spinning(id, "loader-circle", size, color.tint(), opacity, over)
 }
 
 /// A session's state as its dot shows it (gasho-web's `sessionDot`): not known while its working server is offline,
@@ -315,11 +316,11 @@ fn dot_status(machine: &MachineInfo, session: &SessionInfo) -> SessionStatus {
 }
 
 /// The color of a session's dot.
-pub fn session_dot(machine: &MachineInfo, session: &SessionInfo) -> u32 {
+pub fn session_dot(machine: &MachineInfo, session: &SessionInfo) -> gpui::Rgba {
     match dot_status(machine, session) {
-        SessionStatus::Busy | SessionStatus::Waiting => AMBER,
-        SessionStatus::Idle => EMERALD,
-        SessionStatus::Unknown => UNKNOWN_DOT,
+        SessionStatus::Busy | SessionStatus::Waiting => rgb(AMBER),
+        SessionStatus::Idle => rgb(EMERALD),
+        SessionStatus::Unknown => UNKNOWN_DOT(),
     }
 }
 
@@ -433,7 +434,7 @@ pub fn render_tabs(
                 .when(sort.sort.lifted(&key, &id), |b| {
                     // `rounded-md bg-background shadow-lg ring-1 ring-border`.
                     b.rounded(px(RADIUS_MD))
-                        .bg(rgb(BACKGROUND))
+                        .bg(BACKGROUND())
                         .shadow(TwShadow::Lg.layers())
                         .child(
                             div()
@@ -483,7 +484,7 @@ pub(super) fn header_toggle(id: &'static str, header_open: bool, cx: &Context<Ro
     } else {
         "ヘッダーを表示"
     };
-    let icon = |id: &'static str, color: u32| {
+    let icon = |id: &'static str, color: gpui::Rgba| {
         anim::morphing_icon(
             id,
             ["panel-top-close", "panel-top-open"],
@@ -493,7 +494,7 @@ pub(super) fn header_toggle(id: &'static str, header_open: bool, cx: &Context<Ro
             cx,
         )
     };
-    let (rest, lit) = (icon("icon", MUTED_FG), icon("icon-lit", FOREGROUND));
+    let (rest, lit) = (icon("icon", MUTED_FG()), icon("icon-lit", FOREGROUND()));
     div()
         .id(id)
         .debug_selector(move || id.into())
@@ -509,8 +510,8 @@ pub(super) fn header_toggle(id: &'static str, header_open: bool, cx: &Context<Ro
         .on_click(cx.listener(|this, _, _, cx| this.toggle_header(cx)))
         .hover_along(move |b, along| {
             b.bg(mix_oklab(
-                alpha(SURFACE_RAISED, 0).into(),
-                rgb(SURFACE_RAISED).into(),
+                alpha(SURFACE_RAISED(), 0).into(),
+                SURFACE_RAISED().into(),
                 along,
             ))
             .child(rest)
@@ -582,7 +583,7 @@ fn tab_bar(
     // The menu of agents and accounts to start with, on a right-click, where there is a choice.
     let menu = worktree.filter(|_| can_launch && machine.is_some_and(|m| !launch_menu(m).is_empty()));
     let launch = if launching {
-        let spinner = loader("tabs-launching", 16., MUTED_FG, 0.4, layers.root);
+        let spinner = loader("tabs-launching", 16., MUTED_FG(), 0.4, layers.root);
         row_button("tabs-launch", false, false, move |_| spinner)
     } else {
         row_button("tabs-launch", can_launch, false, |color| {
@@ -646,7 +647,7 @@ fn tab_bar(
                     .min_w_0()
                     .truncate()
                     .tw_text_xs()
-                    .text_color(rgb(DESTRUCTIVE))
+                    .text_color(DESTRUCTIVE())
                     .debug_selector(|| "tabs-launch-error".into())
                     .tooltip(super::tooltip::text(error.clone()))
                     .child(error),
@@ -741,7 +742,7 @@ fn row_button(
             } else {
                 0.
             };
-            b.child(face(mix_oklab(rgb(MUTED_FG).into(), rgb(FOREGROUND).into(), along)))
+            b.child(face(mix_oklab(MUTED_FG().into(), FOREGROUND().into(), along)))
         })
 }
 
@@ -794,8 +795,8 @@ fn render_tab(
         .flex()
         .items_center()
         .tw_text_xs()
-        .text_color(rgb(if active { FOREGROUND } else { MUTED_FG }))
-        .hover_colors(HoverColors::default().text(rgb(if active { FOREGROUND } else { MUTED_FG }), rgb(FOREGROUND)))
+        .text_color(rgb(if active { FOREGROUND() } else { MUTED_FG() }))
+        .hover_colors(HoverColors::default().text(rgb(if active { FOREGROUND() } else { MUTED_FG() }), FOREGROUND()))
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
@@ -844,7 +845,7 @@ fn render_tab(
                         .id("account")
                         .debug_selector(|| format!("tab-account-{id}"))
                         .flex_none()
-                        .child(icon("circle-user-round", 14., rgb(MUTED_FG)))
+                        .child(icon("circle-user-round", 14., MUTED_FG()))
                         .tooltip(super::tooltip::text(format!("アカウント：{account}")))
                 }))
                 .child(div().min_w_0().truncate().child(label))
@@ -889,12 +890,12 @@ fn render_tab(
                     loader(
                         SharedString::from(format!("tab-removing-{id}")),
                         12.,
-                        FOREGROUND,
+                        FOREGROUND(),
                         close_opacity,
                         over,
                     )
                 } else {
-                    icon("x", 12., rgb(FOREGROUND)).into_any_element()
+                    icon("x", 12., FOREGROUND()).into_any_element()
                 })
                 // `opacity-60 transition hover:bg-white/15 hover:opacity-100`.
                 .hover_along(move |b, along| {
@@ -912,7 +913,7 @@ fn render_tab(
                     .bottom_0()
                     .h(px(2.))
                     .rounded_full()
-                    .bg(rgb(FOREGROUND)),
+                    .bg(FOREGROUND()),
             )
         })
 }
@@ -1044,8 +1045,8 @@ fn render_history(
             .gap_2()
             .px_2()
             .py(px(6.))
-            .text_color(rgb(MUTED_FG))
-            .child(loader("history-reading", 16., MUTED_FG, 1., over))
+            .text_color(MUTED_FG())
+            .child(loader("history-reading", 16., MUTED_FG(), 1., over))
             .child("読み込んでいます…")
             .into_any_element()
     } else if let Some(list) = history.list.as_ref().filter(|l| !l.is_empty()) {
@@ -1081,7 +1082,7 @@ fn render_history(
                     .px_2()
                     .pb(px(6.))
                     .tw_text_xs()
-                    .text_color(rgb(MUTED_FG))
+                    .text_color(MUTED_FG())
                     .child(div().flex_none().child(label))
                     .child(div().flex_1().min_w_0().child(
                         Select::new(id.clone(), history.stops.get(id, cx), options, Some(selected), pick).small(),
@@ -1116,7 +1117,7 @@ fn render_history(
                     .when(resuming.is_some_and(|r| r != c.session_id), |b| b.opacity(0.5))
                     .hover_now({
                         let usable = resuming.is_none();
-                        move |b| if usable { b.bg(rgb(SURFACE_HOVER)) } else { b }
+                        move |b| if usable { b.bg(SURFACE_HOVER()) } else { b }
                     })
                     .when(resuming.is_none(), |b| {
                         b.cursor_pointer()
@@ -1145,13 +1146,13 @@ fn render_history(
                                             .child(c.title.clone().unwrap_or_else(|| "（題のない会話）".into())),
                                     ),
                             )
-                            .child(div().truncate().tw_text_xs().text_color(rgb(MUTED_FG)).child(second)),
+                            .child(div().truncate().tw_text_xs().text_color(MUTED_FG()).child(second)),
                     )
                     .when(resuming == Some(c.session_id.as_str()), |b| {
                         b.child(loader(
                             SharedString::from(format!("history-resuming-{}", c.session_id)),
                             16.,
-                            MUTED_FG,
+                            MUTED_FG(),
                             1.,
                             over,
                         ))
@@ -1169,7 +1170,7 @@ fn render_history(
         div()
             .px_2()
             .py(px(6.))
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .child("開いていない過去の会話はありません。")
             .into_any_element()
     } else {
@@ -1188,7 +1189,7 @@ fn render_history(
             .rounded(px(RADIUS_XL))
             .border_1()
             .border_color(border())
-            .bg(rgb(SURFACE))
+            .bg(SURFACE())
             .shadow(TwShadow::Xl.layers())
             .tw_text_sm()
             .occlude()
@@ -1199,7 +1200,7 @@ fn render_history(
                     .pt_1()
                     .pb(px(6.))
                     .tw_text_xs()
-                    .text_color(rgb(MUTED_FG))
+                    .text_color(MUTED_FG())
                     .child("過去の会話"),
             )
             .child(body)
@@ -1209,7 +1210,7 @@ fn render_history(
                         .px_2()
                         .pt(px(6.))
                         .tw_text_xs()
-                        .text_color(rgb(DESTRUCTIVE))
+                        .text_color(DESTRUCTIVE())
                         .child(error),
                 )
             }),
@@ -1255,11 +1256,11 @@ pub fn render_header(
                 .items_center()
                 .gap_1()
                 .tw_text_xs()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .cursor_pointer()
-                .hover_now(|b| b.text_color(rgb(FOREGROUND)))
+                .hover_now(|b| b.text_color(FOREGROUND()))
                 .on_click(cx.listener(|this, _, _, cx| this.close_session(cx)))
-                .child(icon("arrow-left", 14., rgb(MUTED_FG)))
+                .child(icon("arrow-left", 14., MUTED_FG()))
                 .child("ホーム"),
         )
         .child(
@@ -1290,14 +1291,14 @@ pub fn render_header(
                                 .items_center()
                                 .gap(px(6.))
                                 .tw_text_xs()
-                                .text_color(rgb(MUTED_FG))
+                                .text_color(MUTED_FG())
                                 .children(mark)
                                 .children(account.map(|name| {
                                     div()
                                         .flex_none()
                                         .max_w(px(240.))
                                         .truncate()
-                                        .text_color(rgb(FOREGROUND))
+                                        .text_color(FOREGROUND())
                                         .child(name)
                                 }))
                                 .child(div().min_w_0().truncate().child(place)),
@@ -1338,7 +1339,7 @@ pub(super) fn status_badge(id: &'static str, machine: &MachineInfo, session: &Se
             .flex_none()
             .whitespace_nowrap()
             .tw_text_xs()
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .child("オフライン")
             .into_any_element();
     }
@@ -1407,7 +1408,7 @@ fn render_meta(session: &SessionInfo, cx: &Context<Root>) -> impl IntoElement + 
         .gap_x_4()
         .gap_y_1()
         .tw_text_xs()
-        .text_color(rgb(MUTED_FG))
+        .text_color(MUTED_FG())
         .when(session.status == SessionStatus::Waiting, |b| {
             b.child(
                 div()
@@ -1422,7 +1423,7 @@ fn render_meta(session: &SessionInfo, cx: &Context<Root>) -> impl IntoElement + 
                     .id("meta-repo")
                     .hover_now({
                         let opens = !url.is_empty();
-                        move |b| if opens { b.text_color(rgb(FOREGROUND)) } else { b }
+                        move |b| if opens { b.text_color(FOREGROUND()) } else { b }
                     })
                     .when(!url.is_empty(), |b| {
                         b.cursor_pointer()
@@ -1438,8 +1439,8 @@ fn render_meta(session: &SessionInfo, cx: &Context<Root>) -> impl IntoElement + 
                         item()
                             .id("meta-branch-graph")
                             .cursor_pointer()
-                            .hover_now(|b| b.text_color(rgb(FOREGROUND)))
-                            .child(icon("git-branch", 14., rgb(MUTED_FG)))
+                            .hover_now(|b| b.text_color(FOREGROUND()))
+                            .child(icon("git-branch", 14., MUTED_FG()))
                             .child(branch)
                             .on_click(cx.listener(|this, _, _, cx| this.open_graph(None, cx))),
                     )
@@ -1453,9 +1454,9 @@ fn render_meta(session: &SessionInfo, cx: &Context<Root>) -> impl IntoElement + 
                                 .justify_center()
                                 .rounded(px(4.))
                                 .cursor_pointer()
-                                .hover_now(|b| b.bg(rgb(SURFACE_RAISED)))
+                                .hover_now(|b| b.bg(SURFACE_RAISED()))
                                 .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
-                                .child(icon("external-link", 12., rgb(MUTED_FG))),
+                                .child(icon("external-link", 12., MUTED_FG())),
                         )
                     }),
             )
@@ -1464,9 +1465,9 @@ fn render_meta(session: &SessionInfo, cx: &Context<Root>) -> impl IntoElement + 
             item()
                 .id("meta-files")
                 .cursor_pointer()
-                .hover_now(|b| b.text_color(rgb(FOREGROUND)))
+                .hover_now(|b| b.text_color(FOREGROUND()))
                 .on_click(cx.listener(|this, _, _, cx| this.open_folder(String::new(), cx)))
-                .child(icon("folder-open", 14., rgb(MUTED_FG)))
+                .child(icon("folder-open", 14., MUTED_FG()))
                 .child("ファイル"),
         )
         .children(session.pr_links.iter().enumerate().map(|(i, pr)| {
@@ -1475,13 +1476,13 @@ fn render_meta(session: &SessionInfo, cx: &Context<Root>) -> impl IntoElement + 
                 .id(("meta-pr", i))
                 .hover_now({
                     let opens = !url.is_empty();
-                    move |b| if opens { b.text_color(rgb(FOREGROUND)) } else { b }
+                    move |b| if opens { b.text_color(FOREGROUND()) } else { b }
                 })
                 .when(!url.is_empty(), |b| {
                     b.cursor_pointer()
                         .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
                 })
-                .child(icon("git-pull-request", 14., rgb(MUTED_FG)))
+                .child(icon("git-pull-request", 14., MUTED_FG()))
                 .child(format!("#{}", pr.number))
         }))
         .when_some(session.last_activity_at, |b, at| {
@@ -1546,30 +1547,30 @@ mod tests {
     fn a_session_s_dot_has_the_color_and_the_ping_of_gasho_web_s_session_dot() {
         let dot = |color, ping| StatusDot::Dot { color, ping };
         for (connected, session, want) in [
-            (true, json!({"status": "busy"}), dot(AMBER, Ping::Pinging)),
-            (true, json!({"status": "waiting"}), dot(AMBER, Ping::Pinging)),
+            (true, json!({"status": "busy"}), dot(rgb(AMBER), Ping::Pinging)),
+            (true, json!({"status": "waiting"}), dot(rgb(AMBER), Ping::Pinging)),
             // Claude Code coming back is shown working, as is work going on in the background.
             (
                 true,
                 json!({"status": "idle", "hibernation": "resuming"}),
-                dot(AMBER, Ping::Pinging),
+                dot(rgb(AMBER), Ping::Pinging),
             ),
             (
                 true,
                 json!({"status": "idle", "background": [{"id": "b1", "kind": "shell"}]}),
-                dot(AMBER, Ping::Pinging),
+                dot(rgb(AMBER), Ping::Pinging),
             ),
             (
                 true,
                 json!({"status": "idle", "hibernation": "hibernated", "background": [{"id": "b1", "kind": "shell"}]}),
-                dot(EMERALD, Ping::Still),
+                dot(rgb(EMERALD), Ping::Still),
             ),
-            (true, json!({"status": "idle"}), dot(EMERALD, Ping::Still)),
-            (true, json!({"status": "unknown"}), dot(UNKNOWN_DOT, Ping::Still)),
+            (true, json!({"status": "idle"}), dot(rgb(EMERALD), Ping::Still)),
+            (true, json!({"status": "unknown"}), dot(UNKNOWN_DOT(), Ping::Still)),
             (
                 false,
                 json!({"status": "busy", "hibernation": "resuming"}),
-                dot(UNKNOWN_DOT, Ping::Still),
+                dot(UNKNOWN_DOT(), Ping::Still),
             ),
         ] {
             let mut s = json!({"sessionId": "s1", "cwd": "/repo", "managed": true});
@@ -1608,7 +1609,7 @@ mod tests {
             notification("n5", "m2", "s5", "done", false),
         ]);
         let pinging = StatusDot::Dot {
-            color: AMBER,
+            color: rgb(AMBER),
             ping: Ping::Pinging,
         };
         let bells = [StatusDot::Bell, StatusDot::Bell, pinging, pinging, pinging];
@@ -1620,7 +1621,7 @@ mod tests {
 
         // What was not read stays so while the working server is offline.
         let offline = StatusDot::Dot {
-            color: UNKNOWN_DOT,
+            color: UNKNOWN_DOT(),
             ping: Ping::Still,
         };
         assert_eq!(
@@ -1798,6 +1799,7 @@ mod dragging {
             background_hidden: false,
             panel_flags: Default::default(),
             outside_dismissed: Default::default(),
+            theme: Default::default(),
         };
         config::save(&path, &config).unwrap();
         path

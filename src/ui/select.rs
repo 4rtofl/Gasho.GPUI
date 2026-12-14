@@ -4,11 +4,11 @@
 //! outside closes the list. An option that is not enabled is shown but not picked. gasho-web's settings draw it as
 //! `FIELD` (`views/settings.tsx`); the list is drawn here, where a browser has the OS draw it.
 
+use crate::ui::theme::rgb;
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Div, FocusHandle, KeyDownEvent, MouseButton, SharedString, Window, deferred, div, prelude::*, px,
-    rgb,
 };
 
 use super::icons::icon;
@@ -157,8 +157,8 @@ impl RenderOnce for Select {
             .gap_2()
             .border_1()
             .border_color(if focused || open { border_hover() } else { border() })
-            .bg(rgb(BACKGROUND))
-            .text_color(rgb(FOREGROUND))
+            .bg(BACKGROUND())
+            .text_color(FOREGROUND())
             .map(|field| {
                 if self.small {
                     field.h(px(28.)).rounded(px(RADIUS_MD)).px(px(6.)).tw_text_xs()
@@ -167,7 +167,7 @@ impl RenderOnce for Select {
                 }
             })
             .child(div().flex_1().min_w_0().truncate().child(label))
-            .child(icon("chevron-down", if self.small { 14. } else { 16. }, rgb(MUTED_FG)))
+            .child(icon("chevron-down", if self.small { 14. } else { 16. }, MUTED_FG()))
             .map(|field| match self.pick.clone() {
                 None => field.opacity(0.6),
                 Some(pick) => {
@@ -252,8 +252,8 @@ impl RenderOnce for Select {
                     .px_3()
                     .py(px(6.))
                     .rounded(px(6.))
-                    .when(i == highlight && option.enabled, |row| row.bg(rgb(SURFACE_RAISED)))
-                    .text_color(rgb(if option.enabled { FOREGROUND } else { MUTED_FG }))
+                    .when(i == highlight && option.enabled, |row| row.bg(SURFACE_RAISED()))
+                    .text_color(rgb(if option.enabled { FOREGROUND() } else { MUTED_FG() }))
                     .child(option.label);
                 if !option.enabled {
                     return row;
@@ -296,7 +296,7 @@ impl RenderOnce for Select {
                     .rounded(px(RADIUS_LG))
                     .border_1()
                     .border_color(border())
-                    .bg(rgb(BACKGROUND))
+                    .bg(BACKGROUND())
                     .shadow(TwShadow::Lg.layers())
                     .tw_text_sm()
                     .on_mouse_down_out({
@@ -330,7 +330,7 @@ pub(super) fn labelled(name: impl Into<SharedString>, field: impl IntoElement) -
         .flex()
         .flex_col()
         .gap(px(6.))
-        .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(name.into()))
+        .child(div().tw_text_xs().text_color(MUTED_FG()).child(name.into()))
         .child(field)
 }
 

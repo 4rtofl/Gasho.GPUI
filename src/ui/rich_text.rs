@@ -2,6 +2,7 @@
 //! inline code in the monospaced font on a rounded ground, and links that open, underlined until the pointer is over
 //! them, or underlined in dots when they must not open. Parts with a `title` say it once the pointer rests on them.
 
+use crate::ui::theme::rgb;
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
@@ -11,7 +12,7 @@ use gpui::{
     AnyTooltip, AnyView, App, Bounds, CursorStyle, DispatchPhase, Element, ElementId, GlobalElementId, HighlightStyle,
     Hitbox, HitboxBehavior, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     Pixels, Point, ScrollEvent, SharedString, StyledText, Task, TextAlign, TextLayout, TextRun, TextStyle, Window,
-    fill, font, point, px, rgb, size,
+    fill, font, point, px, size,
 };
 
 use super::fonts::cjk_in_sans;
@@ -231,7 +232,7 @@ impl Element for RichText {
                         point(line.left, line.baseline - ascent),
                         point(line.right, line.baseline + descent),
                     );
-                    window.paint_quad(fill(ground, rgb(SURFACE_RAISED)).corner_radii(px(RADIUS_MD)));
+                    window.paint_quad(fill(ground, SURFACE_RAISED()).corner_radii(px(RADIUS_MD)));
                 }
             }
         }
@@ -246,9 +247,9 @@ impl Element for RichText {
                 let mut x = line.left;
                 while x < line.right {
                     let color = if self.inlines.muted_decoration {
-                        MUTED_FG
+                        MUTED_FG()
                     } else {
-                        SUBTLE_FG
+                        SUBTLE_FG()
                     };
                     window.paint_quad(fill(Bounds::new(point(x, y), size(px(1.), px(1.))), rgb(color)));
                     x += px(2.);

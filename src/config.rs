@@ -61,6 +61,11 @@ pub struct Config {
     /// `gasho.branchList`). Kept through a logout, as gasho-web's localStorage is.
     #[serde(default, skip_serializing_if = "PanelFlags::is_default")]
     pub panel_flags: PanelFlags,
+    /// The values of the theme plugin in use, by name, as gasho-web keeps them in localStorage (`gasho.theme`) for its
+    /// `index.html` to set them before the page is drawn: the window opens in them, not in Gasho's own colors first.
+    /// The plugins gasho-hub sends replace them. Kept through a logout, as gasho-web's localStorage is.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub theme: BTreeMap<String, String>,
 }
 
 /// How the panels beside a session were left showing what they show; absent, as a computer's gasho-web shows it first.

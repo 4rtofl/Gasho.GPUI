@@ -1,13 +1,14 @@
 //! gasho-web's `Badge` in its soft look (`components/ui/badge.tsx`), and the `StatusBadge` of a session's state that
 //! the home's cards and a session's header show (`components/status-badge.tsx`).
 
+use crate::ui::theme::rgb;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use gasho_gpui::motion::Spring;
 use gasho_gpui::state::{SessionInfo, SessionStatus};
 use gasho_gpui::worktree::shown_status;
-use gpui::{AnyElement, Div, ElementId, FontWeight, Rgba, SharedString, div, point, prelude::*, px, rgb};
+use gpui::{AnyElement, Div, ElementId, FontWeight, Rgba, SharedString, div, point, prelude::*, px};
 
 use super::anim::{Slots, Timing, Way, presence_list};
 use super::theme::{
@@ -24,11 +25,11 @@ pub(super) enum Tone {
 
 impl Tone {
     /// Its ground, its words' color and its dot's color, in the soft look (`dark:` of `styles.soft`, and `dots`).
-    fn colors(self) -> (Rgba, u32, u32) {
+    fn colors(self) -> (Rgba, Rgba, Rgba) {
         match self {
-            Self::Neutral => (rgb(NEUTRAL_800), NEUTRAL_300, NEUTRAL_400),
-            Self::Success => (alpha(EMERALD, 0x1a), EMERALD_400, EMERALD),
-            Self::Warning => (alpha(AMBER, 0x1a), AMBER_400, AMBER),
+            Self::Neutral => (NEUTRAL_800(), NEUTRAL_300(), NEUTRAL_400()),
+            Self::Success => (alpha(EMERALD, 0x1a), rgb(EMERALD_400), rgb(EMERALD)),
+            Self::Warning => (alpha(AMBER, 0x1a), rgb(AMBER_400), rgb(AMBER)),
         }
     }
 }
@@ -149,8 +150,8 @@ mod tests {
     #[test]
     fn a_badge_is_of_gasho_web_s_soft_colors() {
         // bg-neutral-800 text-neutral-300 and a neutral-400 dot; amber-500 at 10%, amber-400 and an amber-500 dot.
-        assert_eq!(Tone::Neutral.colors(), (rgb(0x262626), 0xd4d4d4, 0xa1a1a1));
-        assert_eq!(Tone::Warning.colors(), (alpha(AMBER, 0x1a), AMBER_400, AMBER));
+        assert_eq!(Tone::Neutral.colors(), (rgb(0x262626), rgb(0xd4d4d4), rgb(0xa1a1a1)));
+        assert_eq!(Tone::Warning.colors(), (alpha(AMBER, 0x1a), rgb(AMBER_400), rgb(AMBER)));
     }
 
     /// A badge of `words`, in a window.

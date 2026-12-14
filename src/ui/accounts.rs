@@ -1,3 +1,5 @@
+use crate::ui::theme::Tint;
+use crate::ui::theme::rgb;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -8,7 +10,7 @@ use gasho_gpui::state::{
 use gasho_gpui::usage::{account_usage_line, now_ms};
 use gpui::{
     AnyElement, ClipboardItem, Context, Div, ElementId, Entity, FontWeight, SharedString, Stateful, Subscription,
-    Window, div, prelude::*, px, rgb,
+    Window, div, prelude::*, px,
 };
 
 use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots};
@@ -555,7 +557,7 @@ fn small_button(
         .rounded(px(RADIUS_MD))
         .border_1()
         .tw_text_xs()
-        .text_color(rgb(FOREGROUND))
+        .text_color(FOREGROUND())
         .children(mark)
         .child(label.into())
         .when(enabled, |b| b.cursor_pointer())
@@ -580,10 +582,10 @@ fn primary_button(
         .gap_1()
         .whitespace_nowrap()
         .rounded(px(RADIUS_MD))
-        .bg(rgb(PRIMARY))
+        .bg(PRIMARY())
         .tw_text_xs()
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(PRIMARY_FG))
+        .text_color(PRIMARY_FG())
         .children(mark)
         .child(label.into())
         .when(enabled, |b| b.cursor_pointer())
@@ -592,12 +594,12 @@ fn primary_button(
 }
 
 /// An icon of a button (`size-3`), or the `LoaderCircle` turning in its place while what it does goes on.
-fn mark(name: &'static str, spin: Option<(ElementId, &Slots)>, color: u32) -> AnyElement {
+fn mark(name: &'static str, spin: Option<(ElementId, &Slots)>, color: impl Tint) -> AnyElement {
     match spin {
-        Some((id, layer)) => anim::spinner(id, "loader-circle", 12., rgb(color))
+        Some((id, layer)) => anim::spinner(id, "loader-circle", 12., color.tint())
             .over(layer)
             .into_any_element(),
-        None => icon(name, 12., rgb(color)).into_any_element(),
+        None => icon(name, 12., color.tint()).into_any_element(),
     }
 }
 
@@ -606,7 +608,7 @@ fn small_note(text: impl Into<SharedString>) -> Div {
     div()
         .text_size(px(11.))
         .line_height(px(16.))
-        .text_color(rgb(MUTED_FG))
+        .text_color(MUTED_FG())
         .child(text.into())
 }
 
@@ -650,7 +652,7 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
                 .rounded(px(RADIUS_XL))
                 .border_1()
                 .border_color(border())
-                .bg(rgb(SURFACE))
+                .bg(SURFACE())
                 .tw_text_sm()
                 .shadow(TwShadow::Xl.layers())
                 .on_click(|_, _, cx| cx.stop_propagation())
@@ -674,7 +676,7 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
                         .px_3()
                         .pb_3()
                         .when(machines.is_empty(), |b| {
-                            b.child(div().px_1().py_2().text_color(rgb(MUTED_FG)).child(if live.machines.received {
+                            b.child(div().px_1().py_2().text_color(MUTED_FG()).child(if live.machines.received {
                                 "working server がまだありません。"
                             } else {
                                 "working server の一覧を待っています…"
@@ -692,7 +694,7 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
                                 .rounded(px(RADIUS_XL))
                                 .border_1()
                                 .border_color(border())
-                                .bg(rgb(BACKGROUND))
+                                .bg(BACKGROUND())
                                 .child(
                                     div()
                                         .flex()
@@ -705,13 +707,13 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
                                                 div()
                                                     .flex_none()
                                                     .rounded_full()
-                                                    .bg(rgb(SURFACE_RAISED))
+                                                    .bg(SURFACE_RAISED())
                                                     .px(px(6.))
                                                     .py(px(2.))
                                                     .text_size(px(10.))
                                                     .line_height(px(14.))
                                                     .font_weight(FontWeight::NORMAL)
-                                                    .text_color(rgb(MUTED_FG))
+                                                    .text_color(MUTED_FG())
                                                     .child("オフライン"),
                                             )
                                         }),
@@ -719,7 +721,7 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
                                 .when(agents.is_empty(), |b| {
                                     // A gasho-daemon that manages accounts tells its agents: one that tells none
                                     // found neither (`m.agents` is absent from one that does not look for them).
-                                    b.child(div().mt_1().tw_text_xs().text_color(rgb(MUTED_FG)).child(
+                                    b.child(div().mt_1().tw_text_xs().text_color(MUTED_FG()).child(
                                         if managed || !m.agents.is_empty() {
                                             "Claude Code も Codex も見つかりませんでした。"
                                         } else {
@@ -777,7 +779,7 @@ fn render_state_only(machine: &MachineInfo, agent: &'static str) -> Div {
             div()
                 .tw_text_xs()
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child(agent_name(agent)),
         )
         .child(
@@ -786,14 +788,14 @@ fn render_state_only(machine: &MachineInfo, agent: &'static str) -> Div {
                 .flex()
                 .items_baseline()
                 .child(info.map_or("状態が分かりません", |i| status_label(&i.status)))
-                .children(plan.map(|plan| div().ml(px(6.)).tw_text_xs().text_color(rgb(MUTED_FG)).child(plan))),
+                .children(plan.map(|plan| div().ml(px(6.)).tw_text_xs().text_color(MUTED_FG()).child(plan))),
         )
         .when(info.is_some_and(|i| i.status == "loginRequired"), |b| {
             b.child(
                 div()
                     .mt_1()
                     .tw_text_xs()
-                    .text_color(rgb(MUTED_FG))
+                    .text_color(MUTED_FG())
                     .child("working server でこのコマンドを実行して、ログインしてください。"),
             )
             .child(command_line(
@@ -853,7 +855,7 @@ fn render_agent(
                         .min_w_0()
                         .tw_text_xs()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(MUTED_FG))
+                        .text_color(MUTED_FG())
                         .child(agent_name(agent)),
                 )
                 .when(login.is_none(), |b| {
@@ -866,7 +868,7 @@ fn render_agent(
                         small_button(
                             "start",
                             label,
-                            Some(mark("log-in", starting.then(|| (ElementId::from("start-spin"), layer)), FOREGROUND)),
+                            Some(mark("log-in", starting.then(|| (ElementId::from("start-spin"), layer)), FOREGROUND())),
                             enabled,
                         )
                         .when(enabled, |b| b.on_click(send(Operation::Start(accounts.len())))),
@@ -874,7 +876,7 @@ fn render_agent(
                 }),
         )
         .when(accounts.is_empty() && login.is_none(), |b| {
-            b.child(div().mt_1().tw_text_xs().text_color(rgb(MUTED_FG)).child("アカウントがありません。"))
+            b.child(div().mt_1().tw_text_xs().text_color(MUTED_FG()).child("アカウントがありません。"))
         })
         .child(
             div()
@@ -907,7 +909,7 @@ fn render_agent(
                         .px(px(6.))
                         .py_1()
                         .rounded(px(RADIUS_LG))
-                        .hover_colors(HoverColors::default().bg(alpha(SURFACE_RAISED, 0), rgb(SURFACE_RAISED)))
+                        .hover_colors(HoverColors::default().bg(alpha(SURFACE_RAISED(), 0), SURFACE_RAISED()))
                         .child(
                             div()
                                 .flex_1()
@@ -921,7 +923,7 @@ fn render_agent(
                                             div()
                                                 .min_w_0()
                                                 .truncate()
-                                                .when(a.email.is_none(), |b| b.text_color(rgb(MUTED_FG)))
+                                                .when(a.email.is_none(), |b| b.text_color(MUTED_FG()))
                                                 .child(name.clone()),
                                         )
                                         .when(a.is_default, |b| b.child(default_badge())),
@@ -932,7 +934,7 @@ fn render_agent(
                         .when(!a.is_default && a.status == "available", |b| {
                             let spin = switching.then(|| (ElementId::from("default-spin"), layer));
                             let spinner = spin.map(|(id, layer)| {
-                                anim::spinner(id, "loader-circle", 12., rgb(FOREGROUND))
+                                anim::spinner(id, "loader-circle", 12., FOREGROUND())
                                     .over(layer)
                                     .into_any_element()
                             });
@@ -946,7 +948,7 @@ fn render_agent(
                         })
                         .when(a.status != "loginRequired", |b| {
                             b.child(
-                                small_button("logout", "ログアウト", Some(mark("log-out", None, FOREGROUND)), enabled)
+                                small_button("logout", "ログアウト", Some(mark("log-out", None, FOREGROUND())), enabled)
                                     .when(enabled, |b| {
                                         b.on_click(ask(Operation::Logout {
                                             account: a.id.clone(),
@@ -1082,12 +1084,12 @@ fn default_badge() -> Div {
         .px(px(6.))
         .py(px(2.))
         .rounded_full()
-        .bg(alpha(PRIMARY, 0x26))
+        .bg(alpha(PRIMARY(), 0x26))
         .text_size(px(10.))
         .line_height(px(14.))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(PRIMARY))
-        .child(icon("check", 10., rgb(PRIMARY)))
+        .text_color(PRIMARY())
+        .child(icon("check", 10., PRIMARY()))
         .child("既定")
 }
 
@@ -1131,11 +1133,11 @@ where
         .rounded(px(RADIUS_LG))
         .border_1()
         .border_color(border())
-        .bg(rgb(SURFACE))
+        .bg(SURFACE())
         .tw_text_xs()
         .child(
             div()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child("1. 認証のページを開いて、ログインしてください。"),
         )
         .child(
@@ -1148,7 +1150,7 @@ where
                         primary_button(
                             "auth-page",
                             "認証のページを開く",
-                            Some(icon("external-link", 12., rgb(PRIMARY_FG)).into_any_element()),
+                            Some(icon("external-link", 12., PRIMARY_FG()).into_any_element()),
                             true,
                         )
                         .min_w_0()
@@ -1169,7 +1171,7 @@ where
                     small_button(
                         "copy-url",
                         "URL をコピー",
-                        Some(icon("copy", 12., rgb(FOREGROUND)).into_any_element()),
+                        Some(icon("copy", 12., FOREGROUND()).into_any_element()),
                         true,
                     )
                     .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))),
@@ -1181,7 +1183,7 @@ where
                 div()
                     .child(
                         div()
-                            .text_color(rgb(MUTED_FG))
+                            .text_color(MUTED_FG())
                             .child("2. ページで次のコードを入れてください。"),
                     )
                     .child(
@@ -1198,13 +1200,13 @@ where
                             .py_1()
                             .rounded(px(RADIUS_MD))
                             .border_1()
-                            .bg(rgb(BACKGROUND))
+                            .bg(BACKGROUND())
                             .font_family(super::theme::MONO)
                             .tw_text_base()
                             .cursor_pointer()
                             .hover_colors(HoverColors::default().border(border(), border_hover()))
                             .child(spaced(&user_code))
-                            .child(icon("copy", 14., rgb(MUTED_FG)))
+                            .child(icon("copy", 14., MUTED_FG()))
                             .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))),
                     ),
             )
@@ -1217,7 +1219,7 @@ where
                     .gap_1()
                     .child(
                         div()
-                            .text_color(rgb(MUTED_FG))
+                            .text_color(MUTED_FG())
                             .child("2. ログインのあとにページに出るコードを貼り付けてください。"),
                     )
                     .child(
@@ -1230,7 +1232,7 @@ where
                                     "send-code",
                                     "送る",
                                     sending.then(|| {
-                                        anim::spinner("send-code-spin", "loader-circle", 12., rgb(PRIMARY_FG))
+                                        anim::spinner("send-code-spin", "loader-circle", 12., PRIMARY_FG())
                                             .over(layer)
                                             .into_any_element()
                                     }),
@@ -1247,8 +1249,8 @@ where
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .text_color(rgb(MUTED_FG))
-                    .child(anim::spinner("waiting-spin", "loader-circle", 12., rgb(MUTED_FG)).over(layer))
+                    .text_color(MUTED_FG())
+                    .child(anim::spinner("waiting-spin", "loader-circle", 12., MUTED_FG()).over(layer))
                     .child("ログインが終わるのを待っています…"),
             )
         })
@@ -1261,7 +1263,7 @@ where
                     Some(mark(
                         "x",
                         cancelling.then(|| (ElementId::from("cancel-login-spin"), layer)),
-                        FOREGROUND,
+                        FOREGROUND(),
                     )),
                     online && !cancelling,
                 )

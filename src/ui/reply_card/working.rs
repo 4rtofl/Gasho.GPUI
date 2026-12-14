@@ -5,6 +5,7 @@
 //! stop button (`BackgroundList`, `components/background-tasks.tsx`), and the rows of the turn that are not steps. Its
 //! calls of `gasho-daemon session wait` are neither shown nor counted.
 
+use crate::ui::theme::rgb;
 use std::time::Instant;
 
 use gasho_gpui::reply_turns::{self, Step as TurnStep};
@@ -13,7 +14,7 @@ use gasho_gpui::transcript_group::CallState;
 use gasho_gpui::turns;
 use gasho_gpui::usage::{elapsed_time, elapsed_time_changes};
 use gasho_gpui::work_steps::{self, WorkStep, WorkStepStatus};
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px, relative, rgb};
+use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px, relative};
 
 use super::super::accordion::smooth_accordion;
 use super::super::agent_activity::{self, Activity, Look, Status};
@@ -113,7 +114,7 @@ pub(super) fn render(
                 .line_clamp(4)
                 .text_size(chat_px(14., drawn.scale))
                 .line_height(relative(RELAXED))
-                .text_color(rgb(FOREGROUND))
+                .text_color(FOREGROUND())
                 .child(said.unwrap_or_default().to_owned())
                 .into_any_element(),
         };
@@ -124,7 +125,7 @@ pub(super) fn render(
             .items_start()
             .gap(px(10.))
             .rounded(px(RADIUS_XL))
-            .bg(alpha(FOREGROUND, 0x0a))
+            .bg(alpha(FOREGROUND(), 0x0a))
             .px(px(14.))
             .py(px(12.))
             .child(mark)
@@ -141,7 +142,7 @@ pub(super) fn render(
                             .flex()
                             .text_size(px(11.))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(MUTED_FG))
+                            .text_color(MUTED_FG())
                             .children(
                                 "いまの様子"
                                     .chars()
@@ -208,7 +209,7 @@ fn failed(calls: &[WorkCall<'_>]) -> usize {
 }
 
 /// `text-red-600 dark:text-red-400`.
-const RED: u32 = DESTRUCTIVE;
+const RED: u32 = RED_400;
 
 /// A step's calls as its row says them (`StepCount`): 「ツール 3 件」, and 「 · エラー 1 件」 in red when some failed.
 fn step_count(calls: usize, errors: usize, scale: f32) -> gpui::Div {
@@ -218,7 +219,7 @@ fn step_count(calls: usize, errors: usize, scale: f32) -> gpui::Div {
         .flex_wrap()
         .tw_text_xs_by(scale)
         .line_height(relative(RELAXED))
-        .text_color(rgb(MUTED_FG))
+        .text_color(MUTED_FG())
         .tabular_nums()
         .child(format!("ツール {calls} 件"))
         .when(errors > 0, |b| {
@@ -241,7 +242,7 @@ fn step_now(key: &str, calls: &[WorkCall<'_>], drawn: &Drawn<'_>) -> Option<gpui
             .gap(px(6.))
             .tw_text_xs_by(drawn.scale)
             .line_height(relative(RELAXED))
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .when(latest.state == CallState::Running, |b| {
                 b.child(
                     stepper::progress_ring(SharedString::from(format!("step-now-ring-{key}")), drawn.layer)
@@ -281,9 +282,9 @@ fn call_row(key: &str, call: &WorkCall<'_>, drawn: &Drawn<'_>) -> gpui::Div {
         .text_size(chat_px(13., drawn.scale))
         .line_height(px(18.))
         .text_color(rgb(if status == Status::Running {
-            FOREGROUND
+            FOREGROUND()
         } else {
-            MUTED_FG
+            MUTED_FG()
         }))
         .child(
             div()
@@ -349,7 +350,7 @@ fn work_steps_view(
                         .rounded(px(10.))
                         .border_1()
                         .border_color(border())
-                        .bg(rgb(SURFACE))
+                        .bg(SURFACE())
                         .py(px(6.))
                         .children(
                             (s.calls.iter().enumerate())
@@ -389,14 +390,14 @@ fn work_steps_view(
                     div()
                         .text_size(chat_px(13., drawn.scale))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(FOREGROUND))
+                        .text_color(FOREGROUND())
                         .child("作業の工程"),
                 )
                 .child(
                     div()
                         .debug_selector(|| "work-steps-done".into())
                         .tw_text_xs_by(drawn.scale)
-                        .text_color(rgb(MUTED_FG))
+                        .text_color(MUTED_FG())
                         .tabular_nums()
                         .child(format!("{} 件中 {done} 件完了", steps.len())),
                 )
@@ -471,17 +472,11 @@ fn awaited(awaiting: &SessionAwaiting, scale: f32) -> gpui::Div {
                     .flex()
                     .flex_col()
                     .flex_none()
-                    .text_color(rgb(MUTED_FG))
+                    .text_color(MUTED_FG())
                     .child(TERMS[at])
                     .child(div().h_0().overflow_hidden().invisible().child(TERMS[1 - at])),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_color(rgb(FOREGROUND))
-                    .child(what.to_owned()),
-            )
+            .child(div().flex_1().min_w_0().text_color(FOREGROUND()).child(what.to_owned()))
     };
     div()
         .debug_selector(|| "working-awaiting".into())
@@ -508,7 +503,7 @@ fn told_fold(key: &str, told: &str, open: bool, drawn: &Drawn<'_>, cx: &Context<
     let blocks = drawn.detail.transcript_cache.card_markdown(told);
     let body = div()
         .text_size(chat_px(14., scale))
-        .text_color(rgb(FOREGROUND))
+        .text_color(FOREGROUND())
         .child(reply_body(
             &format!("working-told-{key}"),
             &blocks,
@@ -576,19 +571,19 @@ pub(super) fn background_list(
                 .truncate()
                 .tw_text_xs_by(scale)
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child(title),
         )
         .child(
             div()
                 .flex_none()
                 .rounded_full()
-                .bg(alpha(FOREGROUND, 0x14))
+                .bg(alpha(FOREGROUND(), 0x14))
                 .px(px(6.))
                 .py(px(1.))
                 .text_size(px(10.5))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .tabular_nums()
                 .child(live.background.len().to_string()),
         );
@@ -615,11 +610,11 @@ pub(super) fn background_list(
                             .truncate()
                             .text_size(chat_px(13., scale))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(FOREGROUND))
+                            .text_color(FOREGROUND())
                             .tooltip(tooltip::text(task.title.clone()))
                             .child(task.title.clone()),
                     )
-                    .child(task_line(task, drawn).tw_text_xs_by(scale).text_color(rgb(MUTED_FG))),
+                    .child(task_line(task, drawn).tw_text_xs_by(scale).text_color(MUTED_FG())),
             )
             .child(stop_button(key, task, stopping, enabled, cx))
     });
@@ -627,7 +622,7 @@ pub(super) fn background_list(
         div()
             .debug_selector(|| "background-list-said".into())
             .tw_text_xs_by(scale)
-            .text_color(rgb(if *error { DESTRUCTIVE } else { AMBER }))
+            .text_color(rgb(if *error { DESTRUCTIVE() } else { rgb(AMBER) }))
             .child(words.clone())
     });
     Some(
@@ -640,7 +635,7 @@ pub(super) fn background_list(
             .border_1()
             // `border-border/70`.
             .border_color(gpui::rgba(0xffffff12))
-            .bg(alpha(FOREGROUND, 0x05))
+            .bg(alpha(FOREGROUND(), 0x05))
             .px_3()
             .py_2()
             .child(header)
@@ -699,7 +694,7 @@ fn stop_button(
         .hover_along(move |b, along| {
             let along = if enabled { along } else { 0. };
             b.bg(mix_oklab(gpui::transparent_black(), alpha(RED_500, 0x1a).into(), along))
-                .text_color(mix_oklab(rgb(FOREGROUND).into(), rgb(DESTRUCTIVE).into(), along))
+                .text_color(mix_oklab(FOREGROUND().into(), DESTRUCTIVE().into(), along))
                 .child(if stopping { "止めています…" } else { "止める" })
         })
 }

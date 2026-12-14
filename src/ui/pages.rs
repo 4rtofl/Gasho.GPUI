@@ -1,8 +1,9 @@
 //! The worktree landing page and the bands above the page.
 
+use crate::ui::theme::rgb;
 use gasho_gpui::hub::ProtocolMismatch;
 use gasho_gpui::worktree::WorktreeEntry;
-use gpui::{Context, Div, FontWeight, SharedString, div, prelude::*, px, rgb, rgba};
+use gpui::{Context, Div, FontWeight, SharedString, div, prelude::*, px, rgba};
 
 use super::anim::HoverColorsExt;
 use super::icons::icon;
@@ -48,7 +49,7 @@ pub(super) fn render_worktree(
                             .flex_col()
                             .gap_4()
                             .tw_text_sm()
-                            .text_color(rgb(MUTED_FG))
+                            .text_color(MUTED_FG())
                             .child(home_link(cx))
                             .child(if live.machines.received {
                                 "この worktree はサイドバーにありません。"
@@ -71,10 +72,10 @@ pub(super) fn render_worktree(
         .when_some(outside_banner, |b, banner| b.child(session_tabs::render_outside_banner(banner, cx)))
         .when_some(machine, |b, machine| b.child(session_tabs::render_worktree_tabs(live, machine, popover, layers, cx)))
         .child(div().id("worktree-page").flex_1().min_h_0().overflow_y_scroll().child(
-            div().mx_auto().w_full().max_w(px(768.)).p_6().flex().flex_col().gap_4().tw_text_sm().text_color(rgb(MUTED_FG))
+            div().mx_auto().w_full().max_w(px(768.)).p_6().flex().flex_col().gap_4().tw_text_sm().text_color(MUTED_FG())
                 .child(home_link(cx))
                 .child(div().min_w_0()
-                    .child(div().truncate().tw_text_lg().font_weight(FontWeight::SEMIBOLD).text_color(rgb(FOREGROUND)).child(entry.title().to_owned()))
+                    .child(div().truncate().tw_text_lg().font_weight(FontWeight::SEMIBOLD).text_color(FOREGROUND()).child(entry.title().to_owned()))
                     .child(div().truncate().tw_text_xs().child(worktree_place(entry))))
                 .child("この worktree にセッションはありません。タブの右の「＋」で新しいセッションを起動するか、左の履歴から過去の会話を開き直せます。")
                 .map(|b| match registered {
@@ -103,8 +104,8 @@ fn home_link(cx: &Context<Root>) -> impl IntoElement + use<> {
             .gap_1()
             .cursor_pointer()
             .tw_text_xs()
-            .hover_now(|b| b.text_color(rgb(FOREGROUND)))
-            .child(icon("arrow-left", 14., rgb(MUTED_FG)))
+            .hover_now(|b| b.text_color(FOREGROUND()))
+            .child(icon("arrow-left", 14., MUTED_FG()))
             .child("ホーム")
             .on_click(cx.listener(|this, _, _, cx| this.go(Route::Home, cx))),
     )

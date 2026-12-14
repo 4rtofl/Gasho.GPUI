@@ -7,6 +7,7 @@
 //! Where this app names a feature, the screen says whether this app uses it ([`Machines::beta_enabled`]), and leaves
 //! out the gasho-web that gasho-hub always lists as missing for this app.
 
+use crate::ui::theme::rgb;
 use std::time::Duration;
 
 use gasho_gpui::motion::Spring;
@@ -14,7 +15,7 @@ use gasho_gpui::state::{BETA_FEATURES, BETA_SCREEN_COLUMNS, BetaFeature, BetaMis
 use gpui::{
     AnyElement, App, Bounds, Context, Display, Div, Element, ElementId, Entity, FlexDirection, FocusHandle, FontWeight,
     GlobalElementId, InspectorElementId, InteractiveElement, LayoutId, Pixels, Point, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Style, Task, Window, div, point, prelude::*, px, relative, rgb,
+    StatefulInteractiveElement, Style, Task, Window, div, point, prelude::*, px, relative,
 };
 
 use super::anim::HoverColorsExt;
@@ -420,7 +421,7 @@ fn columns(live: &Live, page: &Page, query: &Entity<TextInput>, narrow: bool, cx
                     .flex()
                     .flex_col()
                     .when(desktop, |rows| rows.px(px(6.)).pb_2())
-                    .child(mark.drawn("beta-lit", LIT, Some(RADIUS_MD), Spring::SMOOTH))
+                    .child(mark.drawn("beta-lit", rgb(LIT), Some(RADIUS_MD), Spring::SMOOTH))
                     .children(found.iter().map(|&i| {
                         let lit = desktop && picked == Some(i);
                         row(
@@ -440,7 +441,7 @@ fn columns(live: &Live, page: &Page, query: &Entity<TextInput>, narrow: bool, cx
                         .px_2()
                         .py_4()
                         .text_size(px(12.5))
-                        .text_color(rgb(MUTED_FG))
+                        .text_color(MUTED_FG())
                         .child("当てはまる機能はありません。"),
                 )
             });
@@ -505,7 +506,7 @@ fn columns(live: &Live, page: &Page, query: &Entity<TextInput>, narrow: bool, cx
                     div()
                         .debug_selector(|| "beta-count".into())
                         .tw_text_xs()
-                        .text_color(rgb(MUTED_FG))
+                        .text_color(MUTED_FG())
                         .child(format!("{} 件のうち {enabled} 件が有効", features.len())),
                 ),
             )
@@ -532,14 +533,14 @@ fn row(
     let name_color = if lit {
         rgb(0xffffff)
     } else if feature.on {
-        rgb(FOREGROUND)
+        FOREGROUND()
     } else {
         rgb(DIM)
     };
     #[cfg(test)]
     drawn(format!("row-{id}"), name_color);
     let mark_icon = if f.missing.is_empty() {
-        icon("flask-conical", 14., if lit { white(85.) } else { rgb(MUTED_FG) })
+        icon("flask-conical", 14., if lit { white(85.) } else { MUTED_FG() })
     } else {
         icon("triangle-alert", 14., rgb(AMBER_400))
     };
@@ -579,7 +580,7 @@ fn row(
                         .child(feature.name.clone()),
                 )
                 .when_some(controls.error.clone().filter(|_| !desktop), |name, error| {
-                    name.child(div().tw_text_xs().text_color(rgb(DESTRUCTIVE)).child(error))
+                    name.child(div().tw_text_xs().text_color(DESTRUCTIVE()).child(error))
                 }),
         )
         .when(feature.status == "iterate", |button| button.child(iterate(lit)));
@@ -642,7 +643,7 @@ fn iterate(lit: bool) -> Div {
         .px(px(6.))
         .py(px(1.))
         .text_size(px(10.5))
-        .text_color(if lit { white(85.) } else { rgb(MUTED_FG) })
+        .text_color(if lit { white(85.) } else { MUTED_FG() })
         .child(div().py(px(1.)).child("改善中"))
 }
 
@@ -668,7 +669,10 @@ fn detail(f: &Shown, phone: bool, controls: &Controls, page: &Page, cx: &Context
     let id = feature.id.clone();
     let short = feature.on && !f.enabled && !f.missing.is_empty();
     #[cfg(test)]
-    drawn("detail-state".into(), rgb(if short { AMBER_400 } else { MUTED_FG }));
+    drawn(
+        "detail-state".into(),
+        rgb(if short { rgb(AMBER_400) } else { MUTED_FG() }),
+    );
     let requires = requires_text(feature);
     let switch_id = SharedString::from("beta-detail-switch");
     let switch_focus = page.stop(&switch_id, cx);
@@ -681,14 +685,14 @@ fn detail(f: &Shown, phone: bool, controls: &Controls, page: &Page, cx: &Context
         .debug_selector(move || switch_id.to_string())
         .h(px(44.))
         .px_1()
-        .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(on_off(on)));
+        .child(div().tw_text_xs().text_color(MUTED_FG()).child(on_off(on)));
     let cell = || div().py_2().border_t_1().border_color(white(8.));
     let label_width = px(if phone { 92. } else { 120. });
     let info_row = |label: &'static str, value: Div, last: bool| {
         div()
             .flex()
             .when(last, |row| row.border_b_1().border_color(white(8.)))
-            .child(cell().w(label_width).flex_none().text_color(rgb(MUTED_FG)).child(label))
+            .child(cell().w(label_width).flex_none().text_color(MUTED_FG()).child(label))
             .child(value.flex_1().min_w_0())
     };
 
@@ -767,7 +771,7 @@ fn detail(f: &Shown, phone: bool, controls: &Controls, page: &Page, cx: &Context
                                         .items_center()
                                         .gap_2()
                                         .tw_text_xs()
-                                        .text_color(rgb(if short { AMBER_400 } else { MUTED_FG }))
+                                        .text_color(rgb(if short { rgb(AMBER_400) } else { MUTED_FG() }))
                                         .child(state_text(f))
                                         .when(feature.status == "iterate", |state| state.child(iterate(false))),
                                 )
@@ -777,7 +781,7 @@ fn detail(f: &Shown, phone: bool, controls: &Controls, page: &Page, cx: &Context
                                             .debug_selector(|| "beta-detail-error".into())
                                             .mt_1()
                                             .tw_text_xs()
-                                            .text_color(rgb(DESTRUCTIVE))
+                                            .text_color(DESTRUCTIVE())
                                             .child(error),
                                     )
                                 }),
@@ -855,7 +859,7 @@ fn detail(f: &Shown, phone: bool, controls: &Controls, page: &Page, cx: &Context
                             "判定の Issue",
                             match &feature.judge {
                                 Some(judge) => cell().child(issue("beta-detail-judge", judge, Some(LINK), page, cx)),
-                                None => cell().text_color(rgb(MUTED_FG)).child("まだありません"),
+                                None => cell().text_color(MUTED_FG()).child("まだありません"),
                             },
                             true,
                         )),
@@ -880,9 +884,9 @@ fn detail(f: &Shown, phone: bool, controls: &Controls, page: &Page, cx: &Context
                 .border_color(white(12.))
                 .px_3()
                 .tw_text_xs()
-                .text_color(rgb(FOREGROUND))
+                .text_color(FOREGROUND())
                 .when(!enabled, |button| button.cursor_not_allowed().opacity(0.4))
-                .child(icon("rotate-ccw", 13., rgb(FOREGROUND)))
+                .child(icon("rotate-ccw", 13., FOREGROUND()))
                 .child(format!("既定（{}）に戻す", on_off(feature.default)))
                 .hover_now(|style| style.border_color(border_hover()));
             detail.child(pressable(
@@ -903,14 +907,14 @@ fn note_box() -> Div {
         .rounded(px(RADIUS_2XL))
         .border_1()
         .border_color(border())
-        .bg(alpha(SURFACE, 0x66))
+        .bg(alpha(SURFACE(), 0x66))
 }
 
 fn note(text: &'static str) -> Div {
     note_box()
         .debug_selector(|| "beta-note".into())
         .tw_text_sm()
-        .text_color(rgb(MUTED_FG))
+        .text_color(MUTED_FG())
         .child(text)
 }
 
@@ -959,11 +963,11 @@ fn card(f: &Shown, controls: &Controls, sm: bool, page: &Page, cx: &Context<Root
     let requires = requires_text(feature);
     let (state_color, status) = (
         if f.enabled {
-            EMERALD_400
+            rgb(EMERALD_400)
         } else if feature.on && !f.missing.is_empty() {
-            AMBER_400
+            rgb(AMBER_400)
         } else {
-            MUTED_FG
+            MUTED_FG()
         },
         match feature.status.as_str() {
             "trial" => "試用中",
@@ -1008,7 +1012,7 @@ fn card(f: &Shown, controls: &Controls, sm: bool, page: &Page, cx: &Context<Root
             .py_1()
             .tw_text_xs()
             .when(!enabled, |button| button.opacity(0.5))
-            .child(icon("rotate-ccw", 14., rgb(FOREGROUND)))
+            .child(icon("rotate-ccw", 14., FOREGROUND()))
             .child("既定に戻す")
             .tooltip(tooltip::text(format!("既定は {}", on_off(feature.default))))
             .hover_now(|style| style.border_color(border_hover()));
@@ -1049,7 +1053,7 @@ fn card(f: &Shown, controls: &Controls, sm: bool, page: &Page, cx: &Context<Root
                                 .gap_y_1()
                                 .tw_text_sm()
                                 .font_weight(FontWeight::MEDIUM)
-                                .child(icon("flask-conical", 16., rgb(MUTED_FG)))
+                                .child(icon("flask-conical", 16., MUTED_FG()))
                                 .child(div().min_w_0().child(feature.name.clone()))
                                 .child(
                                     div()
@@ -1060,7 +1064,7 @@ fn card(f: &Shown, controls: &Controls, sm: bool, page: &Page, cx: &Context<Root
                                         .py(px(1.))
                                         .text_size(px(11.))
                                         .font_weight(FontWeight::NORMAL)
-                                        .text_color(rgb(MUTED_FG))
+                                        .text_color(MUTED_FG())
                                         .child(status.to_owned()),
                                 )
                                 .child(
@@ -1079,7 +1083,7 @@ fn card(f: &Shown, controls: &Controls, sm: bool, page: &Page, cx: &Context<Root
                             div()
                                 .mt_1()
                                 .tw_text_xs()
-                                .text_color(rgb(MUTED_FG))
+                                .text_color(MUTED_FG())
                                 .child(feature.description.clone()),
                         )
                         .child(
@@ -1087,7 +1091,7 @@ fn card(f: &Shown, controls: &Controls, sm: bool, page: &Page, cx: &Context<Root
                                 .mt_1()
                                 .font_family(MONO)
                                 .text_size(px(11.))
-                                .text_color(rgb(MUTED_FG))
+                                .text_color(MUTED_FG())
                                 .child(feature.id.clone()),
                         ),
                 )
@@ -1102,7 +1106,7 @@ fn card(f: &Shown, controls: &Controls, sm: bool, page: &Page, cx: &Context<Root
                         .child(switch),
                 ),
         )
-        .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(format!(
+        .child(div().tw_text_xs().text_color(MUTED_FG()).child(format!(
             "要る部品：{}",
             if requires.is_empty() {
                 "なし".to_owned()
@@ -1128,7 +1132,7 @@ fn card(f: &Shown, controls: &Controls, sm: bool, page: &Page, cx: &Context<Root
                 .gap_x_4()
                 .gap_y_1()
                 .tw_text_xs()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child(div().flex().child("元の Issue：").child(issue(
                     &format!("beta-card-epic-{id}"),
                     &feature.epic,
@@ -1155,7 +1159,7 @@ fn card(f: &Shown, controls: &Controls, sm: bool, page: &Page, cx: &Context<Root
                         move || format!("beta-card-{id}-error")
                     })
                     .tw_text_xs()
-                    .text_color(rgb(DESTRUCTIVE))
+                    .text_color(DESTRUCTIVE())
                     .child(error),
             )
         })
@@ -1178,7 +1182,7 @@ fn issue(id: &str, issue: &str, color: Option<u32>, page: &Page, cx: &Context<Ro
         .cursor_pointer()
         .when_some(color, |link, color| link.text_color(rgb(color)))
         .child(issue.to_owned())
-        .hover_now(|style| style.text_color(rgb(FOREGROUND)));
+        .hover_now(|style| style.text_color(FOREGROUND()));
     pressable(
         link,
         &focus,
@@ -1641,9 +1645,9 @@ mod screen_tests {
             Some(Bounds::from_corners(first.origin, switch.bottom_right())),
             "under the first row, at once"
         );
-        assert_eq!(layout_mark::tests::COLOR.get(), Some(0x2f6fde));
+        assert_eq!(layout_mark::tests::COLOR.get(), Some(rgb(0x2f6fde)));
         assert_eq!(drawn_color("row-beta-screen-columns"), Hsla::from(rgb(0xffffff)));
-        assert_eq!(drawn_color("row-session-accounts"), Hsla::from(rgb(FOREGROUND)));
+        assert_eq!(drawn_color("row-session-accounts"), Hsla::from(FOREGROUND()));
         assert_eq!(drawn_color("row-work-steps"), Hsla::from(rgb(DIM)), "Off");
 
         let detail = at(cx, "beta-detail");
@@ -1729,7 +1733,7 @@ mod screen_tests {
         redraw(&root, cx);
         assert_eq!(layout_mark::tests::MARK.get().map(|mark| mark.origin), Some(row.origin));
         assert_eq!(drawn_color("row-work-steps"), Hsla::from(rgb(0xffffff)));
-        assert_eq!(drawn_color("row-beta-screen-columns"), Hsla::from(rgb(FOREGROUND)));
+        assert_eq!(drawn_color("row-beta-screen-columns"), Hsla::from(FOREGROUND()));
         // Its detail: being improved, chosen, with its judge.
         at(cx, "beta-detail-reset");
         at(cx, "beta-detail-judge");
@@ -1743,7 +1747,7 @@ mod screen_tests {
         let (root, cx) = screen(app, 1280., features(true));
         root.update(cx, |root, cx| root.pick_beta("session-accounts", cx));
         redraw(&root, cx);
-        assert_eq!(drawn_color("detail-state"), Hsla::from(rgb(MUTED_FG)));
+        assert_eq!(drawn_color("detail-state"), Hsla::from(MUTED_FG()));
         root.update(cx, |root, cx| root.pick_beta("future-feature", cx));
         redraw(&root, cx);
         assert_eq!(
@@ -1800,7 +1804,7 @@ mod screen_tests {
         let card = at(cx, "beta-card-session-accounts");
         assert_eq!(drawn_color("card-session-accounts"), Hsla::from(rgb(EMERALD_400)));
         assert_eq!(drawn_color("card-future-feature"), Hsla::from(rgb(AMBER_400)));
-        assert_eq!(drawn_color("card-work-steps"), Hsla::from(rgb(MUTED_FG)));
+        assert_eq!(drawn_color("card-work-steps"), Hsla::from(MUTED_FG()));
         let switch = at(cx, "beta-card-switch-session-accounts");
         assert_eq!(switch.size, size(px(36.), px(20.)));
         assert_eq!(switch.right(), card.right() - px(17.), "`p-4` in its border");

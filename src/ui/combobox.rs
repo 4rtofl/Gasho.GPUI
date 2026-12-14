@@ -12,7 +12,7 @@ use gasho_gpui::motion::{Spring, Tween};
 use gpui::{
     AnyElement, App, Bounds, Div, ElementId, Entity, FontWeight, GlobalElementId, HighlightStyle, InspectorElementId,
     KeyDownEvent, LayoutId, Pixels, Position, ScrollHandle, SharedString, Stateful, Style, StyledText, UnderlineStyle,
-    Window, div, fill, prelude::*, px, rgb,
+    Window, div, fill, prelude::*, px,
 };
 
 use super::anim::{Course, Timing, motion_reduced};
@@ -57,7 +57,7 @@ fn underline() -> HighlightStyle {
     HighlightStyle {
         underline: Some(UnderlineStyle {
             thickness: px(1.),
-            color: Some(rgb(MUTED_FG).into()),
+            color: Some(MUTED_FG().into()),
             wavy: false,
         }),
         ..HighlightStyle::default()
@@ -220,7 +220,7 @@ impl RenderOnce for ComboboxList {
                                 .truncate()
                                 .tw_text_sm()
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(FOREGROUND))
+                                .text_color(FOREGROUND())
                                 .child(label),
                         )
                         .when_some(o.description, |b, description| {
@@ -229,7 +229,7 @@ impl RenderOnce for ComboboxList {
                                     .truncate()
                                     .font_family(MONO)
                                     .tw_text_xs()
-                                    .text_color(rgb(MUTED_FG))
+                                    .text_color(MUTED_FG())
                                     .child(mono_text(description)),
                             )
                         }),
@@ -242,7 +242,7 @@ impl RenderOnce for ComboboxList {
                                 .debug_selector(move || format!("combobox-row-{i}-aside"))
                                 .flex_none()
                                 .tw_text_xs()
-                                .text_color(rgb(MUTED_FG))
+                                .text_color(MUTED_FG())
                                 .child(aside),
                         )
                     }),
@@ -280,7 +280,7 @@ impl RenderOnce for ComboboxList {
                         .py_6()
                         .text_center()
                         .tw_text_sm()
-                        .text_color(rgb(MUTED_FG))
+                        .text_color(MUTED_FG())
                         .child(self.empty),
                 )
             });
@@ -293,7 +293,7 @@ impl RenderOnce for ComboboxList {
             .rounded(px(RADIUS_XL))
             .border_1()
             .border_color(border())
-            .bg(rgb(BACKGROUND))
+            .bg(BACKGROUND())
             .capture_key_down(keys)
             .child(
                 div()
@@ -303,7 +303,7 @@ impl RenderOnce for ComboboxList {
                     .border_b_1()
                     .border_color(border())
                     .px_3()
-                    .child(icon("search", 16., rgb(MUTED_FG)))
+                    .child(icon("search", 16., MUTED_FG()))
                     .child(
                         div()
                             .debug_selector(|| "combobox-search".into())
@@ -516,7 +516,7 @@ impl Element for Highlight {
         if let Some(bounds) = *drawn {
             #[cfg(test)]
             tests::HIGHLIGHT.set(Some(bounds));
-            window.paint_quad(fill(bounds, rgb(SURFACE_RAISED)).corner_radii(px(RADIUS_LG)));
+            window.paint_quad(fill(bounds, SURFACE_RAISED()).corner_radii(px(RADIUS_LG)));
         }
     }
 }
@@ -836,7 +836,7 @@ mod tests {
         let line = underline().underline.expect("underlined");
         assert_eq!(
             (line.thickness, line.color, line.wavy),
-            (px(1.), Some(rgb(MUTED_FG).into()), false)
+            (px(1.), Some(MUTED_FG().into()), false)
         );
     }
 

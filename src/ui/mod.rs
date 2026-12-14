@@ -2136,6 +2136,8 @@ impl Root {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let path = config::path().map_err(|e| e.to_string());
         let saved = path.as_deref().ok().and_then(|path| config::load(path).ok().flatten());
+        // The theme in use when the app was left, from the first frame on (gasho-web's index.html).
+        theme::set(saved.as_ref().map_or(&BTreeMap::new(), |c| &c.theme));
         let chat_text_size = saved
             .as_ref()
             .and_then(|c| c.chat_text_size)
@@ -2601,6 +2603,7 @@ impl Root {
             return;
         }
         if after.plugins_changed {
+            self.apply_theme(cx);
             self.plugin_fields(cx);
         }
         if after.machines_changed {
@@ -8163,7 +8166,13 @@ fn decode_thumbnail(
         return Some(full);
     }
     let raw = full.as_bytes(0)?;
-    let bmp = attachment::downsample_bgra_to_bmp(raw, w, h, attachment::THUMBNAIL_EDGE_PX, theme::SURFACE_RAISED)?;
+    let bmp = attachment::downsample_bgra_to_bmp(
+        raw,
+        w,
+        h,
+        attachment::THUMBNAIL_EDGE_PX,
+        theme::to_hex(theme::SURFACE_RAISED()),
+    )?;
     drop(full);
     gpui::Image::from_bytes(gpui::ImageFormat::Bmp, bmp)
         .to_image_data(renderer.clone())
@@ -8313,6 +8322,7 @@ mod tests {
                             background_hidden: false,
                             panel_flags: Default::default(),
                             outside_dismissed: Default::default(),
+                            theme: Default::default(),
                         },
                     )
                     .unwrap();
@@ -10233,7 +10243,7 @@ mod tests {
                                 session_id: "ext-1".into(),
                                 pid: Some(1001),
                                 name: "ext-1".into(),
-                                dot: 0,
+                                dot: theme::rgb(0),
                                 time: None,
                                 working: false,
                             },
@@ -10241,7 +10251,7 @@ mod tests {
                                 session_id: "ext-2".into(),
                                 pid: Some(1002),
                                 name: "ext-2".into(),
-                                dot: 0,
+                                dot: theme::rgb(0),
                                 time: None,
                                 working: false,
                             },
@@ -11244,12 +11254,12 @@ mod tests {
                     dots
                 };
                 let still = StatusDot::Dot {
-                    color: theme::EMERALD,
+                    color: theme::rgb(theme::EMERALD),
                     ping: theme::Ping::Still,
                 };
                 // s2 coming back: its worktree is shown at rest, as gasho-web's `worktreeDot` shows it.
                 let working = StatusDot::Dot {
-                    color: theme::AMBER,
+                    color: theme::rgb(theme::AMBER),
                     ping: theme::Ping::Pinging,
                 };
                 let (a, b) = (

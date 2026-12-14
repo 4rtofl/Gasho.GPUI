@@ -4,6 +4,7 @@
 //! model and effort pickers, and the line of hints under it. A chat's box is gasho-web's `MessageInput`
 //! (`plugins/conversation.tsx`), with no hints but a line of what became of the last input under it.
 
+use crate::ui::theme::rgb;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -19,7 +20,7 @@ use gasho_gpui::usage::now_ms;
 use gpui::{
     AnyElement, Context, Div, Entity, ExternalPaths, FontWeight, HighlightStyle, HoverListenerMode, Hsla, KeyDownEvent,
     MouseButton, MouseDownEvent, ObjectFit, Pixels, RenderImage, ScrollHandle, SharedString, Stateful, StyledText,
-    UnderlineStyle, deferred, div, hsla, img, prelude::*, px, rgb, rgba,
+    UnderlineStyle, deferred, div, hsla, img, prelude::*, px, rgba,
 };
 
 use super::anim::{
@@ -46,8 +47,6 @@ use super::{
 mod motion;
 
 use motion::{DropTarget, Origin, scaled_face};
-
-const NEUTRAL_500: u32 = 0x737373;
 
 /// Claude Code's effort levels, lowest first, with its own names.
 pub(super) const EFFORTS: &[(&str, &str, &str)] = &[
@@ -192,21 +191,21 @@ fn said(
     session: &SessionInfo,
     detail: &Detail,
     note: Option<String>,
-) -> Option<(SharedString, u32)> {
+) -> Option<(SharedString, gpui::Rgba)> {
     Some(if let Some(error) = &detail.error {
-        (error.clone(), DESTRUCTIVE)
+        (error.clone(), DESTRUCTIVE())
     } else if let Some(notice) = &detail.notice {
-        (notice.clone(), AMBER_400)
+        (notice.clone(), rgb(AMBER_400))
     } else if !machine.connected {
-        ("working server がオフラインです。".into(), MUTED_FG)
+        ("working server がオフラインです。".into(), MUTED_FG())
     } else if session.pending_inputs > 0 {
         let waiting = session.pending_inputs;
         (
             format!("送信待ち {waiting} 件。作業が終わったら順に送ります。").into(),
-            MUTED_FG,
+            MUTED_FG(),
         )
     } else {
-        (note?.into(), MUTED_FG)
+        (note?.into(), MUTED_FG())
     })
 }
 
@@ -236,7 +235,7 @@ fn render_said(
 fn to_latest(shown: bool, cx: &Context<Root>) -> impl IntoElement {
     let risen = if shown { 1. } else { 0. };
     let arrow =
-        icon("arrow-down", 20., rgb(0xf5f5f5)).with_transition("to-latest-arrow", risen, RISE, |arrow, risen| {
+        icon("arrow-down", 20., NEUTRAL_100()).with_transition("to-latest-arrow", risen, RISE, |arrow, risen| {
             arrow.size(px(20. * to_latest_risen(risen).0))
         });
     let button = div()
@@ -245,11 +244,11 @@ fn to_latest(shown: bool, cx: &Context<Root>) -> impl IntoElement {
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(rgba(0x262626b3))
+        .bg(alpha(NEUTRAL_800(), 0xb3))
         .border_1()
         .border_color(rgba(0xffffff26))
         .shadow(TwShadow::Lg.layers())
-        .hover_now(move |b| if shown { b.bg(rgba(0x404040cc)) } else { b })
+        .hover_now(move |b| if shown { b.bg(alpha(NEUTRAL_700(), 0xcc)) } else { b })
         .when(shown, |b| {
             b.cursor_pointer()
                 .on_click(cx.listener(|this, _, _, cx| this.scroll_to_latest(cx)))
@@ -394,7 +393,7 @@ fn render_waiting(
             .child(
                 div()
                     .tw_text_xs()
-                    .text_color(rgb(MUTED_FG))
+                    .text_color(MUTED_FG())
                     .child(format!("送った指示 {} 件", rows.len())),
             )
             .children(rows.into_iter().enumerate().map(|(i, row)| {
@@ -422,13 +421,13 @@ fn render_waiting(
                                 div()
                                     .truncate()
                                     .tw_text_sm()
-                                    .text_color(rgba(0xfafafad9))
+                                    .text_color(alpha(FOREGROUND(), 0xd9))
                                     .child(row.text),
                             )
                             .child(
                                 div()
                                     .tw_text_xs()
-                                    .text_color(rgb(if row.uncancellable { AMBER_400 } else { MUTED_FG }))
+                                    .text_color(rgb(if row.uncancellable { rgb(AMBER_400) } else { MUTED_FG() }))
                                     .child(row.note),
                             ),
                     )
@@ -438,7 +437,7 @@ fn render_waiting(
                                 ("cancel-input", i),
                                 if this_cancelling {
                                     // In the disabled button's half opacity, as `disabled:opacity-50` shows it.
-                                    spinning("cancel-input-spinner", "loader-circle", 14., rgb(MUTED_FG), 0.5, over)
+                                    spinning("cancel-input-spinner", "loader-circle", 14., MUTED_FG(), 0.5, over)
                                 } else {
                                     "取り消す".into_any_element()
                                 },
@@ -535,8 +534,8 @@ fn render_carded(
     let line = detail
         .error
         .clone()
-        .map(|e| (e, DESTRUCTIVE))
-        .or_else(|| detail.notice.clone().map(|n| (n, AMBER_400)));
+        .map(|e| (e, DESTRUCTIVE()))
+        .or_else(|| detail.notice.clone().map(|n| (n, rgb(AMBER_400))));
     div()
         .min_h_0()
         .flex()
@@ -551,7 +550,7 @@ fn render_carded(
                 .rounded(px(RADIUS_COMPOSER))
                 .border_1()
                 .border_color(rgb(if question { 0x1d3a5c } else { 0x5a4314 }))
-                .bg(rgb(SURFACE))
+                .bg(SURFACE())
                 // `rounded-[24px] border bg-surface p-2`: no shadow, as gasho-web's.
                 .child(top_edge(top).mb_2())
                 .child(render_requests(session, detail, &prefix, machine.connected, tall, cx))
@@ -564,7 +563,7 @@ fn render_carded(
                         .px_1()
                         .pt_2()
                         .when(queued, |b| {
-                            b.child(div().flex_1().min_w_0().tw_text_xs().text_color(rgb(MUTED_FG)).child(
+                            b.child(div().flex_1().min_w_0().tw_text_xs().text_color(MUTED_FG()).child(
                                 if asking.questions.is_some() {
                                     "答えずに止めると、送った指示の 1 件目が次の指示になります"
                                 } else {
@@ -592,7 +591,7 @@ fn note(text: &'static str) -> impl IntoElement {
         .min_w_0()
         .py_2()
         .tw_text_xs()
-        .text_color(rgb(MUTED_FG))
+        .text_color(MUTED_FG())
         .child(text)
 }
 
@@ -625,16 +624,16 @@ fn card_button(
         .font_weight(FontWeight::MEDIUM)
         .child(label);
     let b = match look {
-        Look::Primary => b.bg(rgb(PRIMARY)).text_color(rgb(PRIMARY_FG)),
-        Look::Secondary => b.bg(rgba(0xffffff14)).text_color(rgb(FOREGROUND)),
-        Look::Quiet => b.text_color(rgb(MUTED_FG)),
-        Look::Deny => b.text_color(rgb(DESTRUCTIVE)),
+        Look::Primary => b.bg(PRIMARY()).text_color(PRIMARY_FG()),
+        Look::Secondary => b.bg(rgba(0xffffff14)).text_color(FOREGROUND()),
+        Look::Quiet => b.text_color(MUTED_FG()),
+        Look::Deny => b.text_color(DESTRUCTIVE()),
     };
     let b = b.hover_now(move |b| match look {
         _ if !enabled => b,
-        Look::Primary => b.bg(alpha(PRIMARY, 0xe6)),
+        Look::Primary => b.bg(alpha(PRIMARY(), 0xe6)),
         Look::Secondary => b.bg(rgba(0xffffff24)),
-        Look::Quiet => b.bg(rgba(0xffffff0f)).text_color(rgb(FOREGROUND)),
+        Look::Quiet => b.bg(rgba(0xffffff0f)).text_color(FOREGROUND()),
         Look::Deny => b.bg(soft(RED_500)),
     });
     b.when(enabled, |b| b.cursor_pointer())
@@ -642,7 +641,7 @@ fn card_button(
 }
 
 /// A card of what waits for an answer, in the color of its kind.
-fn card(edge_color: u32) -> gpui::Div {
+fn card(edge_color: impl Tint) -> gpui::Div {
     card_face(edge_color)
         .flex()
         .flex_col()
@@ -651,15 +650,20 @@ fn card(edge_color: u32) -> gpui::Div {
 }
 
 /// The background, border and shadow of a card (`CARD`'s `shadow-lg`).
-fn card_face(edge_color: u32) -> gpui::Div {
+fn card_face(edge_color: impl Tint) -> gpui::Div {
     div()
         .border_1()
         .border_color(edge(edge_color))
-        .bg(rgba(0x171717e6))
+        .bg(alpha(NEUTRAL_900(), 0xe6))
         .shadow(TwShadow::Lg.layers())
 }
 
-fn card_title(name: &'static str, color: u32, text: u32, title: impl Into<SharedString>) -> impl IntoElement {
+fn card_title(
+    name: &'static str,
+    color: impl Tint,
+    text: impl Tint,
+    title: impl Into<SharedString>,
+) -> impl IntoElement {
     div()
         .flex()
         .items_center()
@@ -667,8 +671,8 @@ fn card_title(name: &'static str, color: u32, text: u32, title: impl Into<Shared
         .px_3()
         .pt(px(10.))
         .tw_text_xs()
-        .text_color(rgb(text))
-        .child(icon(name, 16., rgb(color)))
+        .text_color(text.tint())
+        .child(icon(name, 16., color.tint()))
         .child(title.into())
 }
 
@@ -699,7 +703,7 @@ fn answer_error_note(detail: &Detail, request: &PermissionRequestInfo, index: us
         div()
             .debug_selector(move || format!("answer-error-{index}"))
             .tw_text_xs()
-            .text_color(rgb(DESTRUCTIVE))
+            .text_color(DESTRUCTIVE())
             .child(error.clone()),
     )
 }
@@ -819,7 +823,7 @@ fn render_terminal_answer(
                                 div()
                                     .w_full()
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(FOREGROUND))
+                                    .text_color(FOREGROUND())
                                     .child(question.question.clone()),
                             )
                             // `list-disc pl-5`: each option after its disc, in the room on the left.
@@ -832,7 +836,7 @@ fn render_terminal_answer(
                                         .flex_col()
                                         .gap(px(2.))
                                         .tw_text_xs()
-                                        .text_color(rgb(MUTED_FG))
+                                        .text_color(MUTED_FG())
                                         .children(question.options.iter().map(|option| {
                                             div()
                                                 .flex()
@@ -854,13 +858,13 @@ fn render_terminal_answer(
                 .px_3()
                 .py(px(10.))
                 .tw_text_xs()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .child(icon("square-terminal", 14., rgb(MUTED_FG)))
+                        .child(icon("square-terminal", 14., MUTED_FG()))
                         .child(div().flex_1().min_w_0().child(instructions)),
                 )
                 .child(
@@ -898,10 +902,10 @@ fn render_terminal_answer(
                                 .items_center()
                                 .gap_1()
                                 .cursor_pointer()
-                                .text_color(rgb(FOREGROUND))
+                                .text_color(FOREGROUND())
                                 .hover_now(|b| b.underline())
                                 .on_click(move |_, _, cx| cx.open_url(&url))
-                                .child(icon("external-link", 14., rgb(FOREGROUND)))
+                                .child(icon("external-link", 14., FOREGROUND()))
                                 .child("公式アプリで開く"),
                         )
                     },
@@ -1013,7 +1017,7 @@ fn render_permission(
                                         .min_w_0()
                                         .truncate()
                                         .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(FOREGROUND))
+                                        .text_color(FOREGROUND())
                                         .tooltip(tooltip::text(request.tool_name.clone()))
                                         .child(request.tool_name.clone()),
                                 )
@@ -1024,7 +1028,7 @@ fn render_permission(
                                             .flex_1()
                                             .truncate()
                                             .tw_text_xs()
-                                            .text_color(rgb(MUTED_FG))
+                                            .text_color(MUTED_FG())
                                             .child(mono_text(clip(&summary, 200))),
                                     )
                                 }),
@@ -1042,16 +1046,16 @@ fn render_permission(
                         .items_center()
                         .gap_1()
                         .tw_text_xs()
-                        .text_color(rgb(MUTED_FG))
+                        .text_color(MUTED_FG())
                         .cursor_pointer()
-                        .hover_now(|b| b.text_color(rgb(FOREGROUND)))
+                        .hover_now(|b| b.text_color(FOREGROUND()))
                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&input_key, cx)))
                         .child(chevron(
                             SharedString::from(format!("perm-input-chevron-{}", request.id)),
                             Turn::Quarter,
                             input_open,
                             14.,
-                            rgb(MUTED_FG),
+                            MUTED_FG(),
                             Tween::TRANSITION,
                         ))
                         .child("入力"),
@@ -1070,7 +1074,7 @@ fn render_permission(
                             .font_family(MONO)
                             .text_size(px(11.))
                             .leading_relaxed()
-                            .text_color(rgba(0xfafafacc))
+                            .text_color(alpha(FOREGROUND(), 0xcc))
                             .child(mono_text(clip(&request.input, 20_000))),
                     )
                 }),
@@ -1081,7 +1085,7 @@ fn render_permission(
                     .px_3()
                     .pt_2()
                     .tw_text_xs()
-                    .text_color(rgb(MUTED_FG))
+                    .text_color(MUTED_FG())
                     .child("この working server の gasho-daemon は古いため、Gasho からは答えられません。端末か公式アプリで答えてください。"),
             )
         })
@@ -1152,7 +1156,7 @@ struct Asks<'a> {
 /// by `rounded-2xl`.
 fn panel_face() -> Div {
     div()
-        .bg(rgb(CARD))
+        .bg(CARD())
         .border_1()
         .border_color(border())
         .shadow(TwShadow::Xl.layers())
@@ -1188,7 +1192,7 @@ fn choice_tile(on: bool, round: bool) -> Div {
                     .border_color(alpha(SKY_400, 0x4d))
             } else {
                 tile.bg(rgba(0xffffff0d))
-                    .text_color(rgb(NEUTRAL_400))
+                    .text_color(NEUTRAL_400())
                     .border_color(rgba(0xffffff0f))
             }
         })
@@ -1196,8 +1200,6 @@ fn choice_tile(on: bool, round: bool) -> Div {
 
 /// `bg-white/[0.06]`: a row chosen.
 const CHOSEN: u32 = 0xffffff0f;
-/// `text-neutral-100`.
-const NEUTRAL_100: u32 = 0xf5f5f5;
 
 /// An AskUserQuestion, as gasho-web's `QuestionCard` draws it in a panel: its questions, each option in a row with its
 /// number in a tile, and a row to answer in one's own words; how many are answered, and its two buttons.
@@ -1262,9 +1264,9 @@ fn render_questions(
         .hover_colors(if can_stop {
             HoverColors::default()
                 .bg(gpui::transparent_black(), alpha(RED_500, 0x1a))
-                .text(rgb(NEUTRAL_500), rgb(RED_300))
+                .text(NEUTRAL_500(), rgb(RED_300))
         } else {
-            HoverColors::default().text(rgb(NEUTRAL_500), rgb(NEUTRAL_500))
+            HoverColors::default().text(NEUTRAL_500(), NEUTRAL_500())
         })
         .focus_ring(Some(&controls.stop.handle))
         .ring_color(rgba(0xffffff66));
@@ -1280,7 +1282,7 @@ fn render_questions(
         .rounded(px(RADIUS_LG))
         .text_size(px(12.5))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(CARD))
+        .text_color(CARD())
         .track_scroll(&controls.answer.layout)
         .when(ready, |b| {
             b.track_focus(&controls.answer.handle)
@@ -1294,7 +1296,7 @@ fn render_questions(
         .when(!form.draft.is_complete(), |b| b.tooltip(tooltip::text(ANSWER_ALL)))
         .child(sending_label(detail, request, Pressed::Allow, "回答する"))
         // `bg-neutral-100 hover:bg-white`, not while it cannot be pressed (`disabled:hover:bg-neutral-100`).
-        .hover_colors(HoverColors::default().bg(rgb(NEUTRAL_100), rgb(if ready { 0xffffff } else { NEUTRAL_100 })))
+        .hover_colors(HoverColors::default().bg(NEUTRAL_100(), rgb(if ready { rgb(0xffffff) } else { NEUTRAL_100() })))
         .focus_ring(Some(&controls.answer.handle))
         .ring_color(rgba(0xffffff66));
     let body = div()
@@ -1317,7 +1319,7 @@ fn render_questions(
                         .truncate()
                         .tw_text_xs()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(NEUTRAL_400))
+                        .text_color(NEUTRAL_400())
                         .child(format!("{prefix}{} からの質問", agent_speaker(agent))),
                 )
                 .child(
@@ -1330,7 +1332,7 @@ fn render_questions(
                         .bg(rgba(0xffffff14))
                         .text_size(px(10.5))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(NEUTRAL_400))
+                        .text_color(NEUTRAL_400())
                         .tabular_nums()
                         .child(questions.len().to_string()),
                 ),
@@ -1341,7 +1343,7 @@ fn render_questions(
                     .px(px(14.))
                     .pb_1()
                     .text_size(px(12.))
-                    .text_color(rgb(NEUTRAL_500))
+                    .text_color(NEUTRAL_500())
                     .child(AS_MESSAGE),
             )
         })
@@ -1382,9 +1384,9 @@ fn render_questions(
                         .truncate()
                         .text_size(px(12.))
                         .map(|said| match detail.answers.get(&request.id) {
-                            Some(Answer::Failed(error)) => said.text_color(rgb(DESTRUCTIVE)).child(error.clone()),
+                            Some(Answer::Failed(error)) => said.text_color(DESTRUCTIVE()).child(error.clone()),
                             Some(Answer::Sent { .. }) => said.text_color(rgb(SKY_300)).child("送りました"),
-                            _ => said.text_color(rgb(NEUTRAL_500)).child(format!(
+                            _ => said.text_color(NEUTRAL_500()).child(format!(
                                 "{} / {} 問に答えました",
                                 form.draft.answered(),
                                 questions.len()
@@ -1472,11 +1474,11 @@ fn render_question(
                         div()
                             .text_size(px(13.5))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(NEUTRAL_100))
+                            .text_color(NEUTRAL_100())
                             .child(option.label.clone()),
                     )
                     .when_some(option.description.clone(), |b, description| {
-                        b.child(div().text_size(px(12.)).text_color(rgb(NEUTRAL_500)).child(description))
+                        b.child(div().text_size(px(12.)).text_color(NEUTRAL_500()).child(description))
                     }),
             )
             .hover_now(move |b| if on { b } else { b.bg(rgba(0xffffff0a)) })
@@ -1519,7 +1521,11 @@ fn render_question(
                         b.cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| this.toggle_option(&permission, q, at, cx)))
                     })
-                    .child(icon("pen-line", 16., rgb(if other { SKY_300 } else { NEUTRAL_400 })))
+                    .child(icon(
+                        "pen-line",
+                        16.,
+                        rgb(if other { rgb(SKY_300) } else { NEUTRAL_400() }),
+                    ))
                     .focus_ring(Some(&focus))
                     .ring_color(rgba(0xffffff4d)),
             )
@@ -1561,14 +1567,14 @@ fn render_question(
                         .w_full()
                         .text_size(px(13.5))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(NEUTRAL_100))
+                        .text_color(NEUTRAL_100())
                         .child(question.question.clone()),
                 )
                 .when(multi, |b| {
                     b.child(
                         div()
                             .text_size(px(11.5))
-                            .text_color(rgb(NEUTRAL_500))
+                            .text_color(NEUTRAL_500())
                             .child("いくつでも選べます"),
                     )
                 }),
@@ -1591,7 +1597,7 @@ fn render_question(
                     .font_family(MONO)
                     .text_size(px(11.))
                     .leading_relaxed()
-                    .text_color(rgb(NEUTRAL_300))
+                    .text_color(NEUTRAL_300())
                     .child(mono_text(preview)),
             )
         })
@@ -1638,7 +1644,7 @@ fn render_plan(
                 .px_3()
                 .pt_1()
                 .tw_text_xs()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child(format!("{speaker} が計画を立てました。この計画で進めますか？")),
         )
         .child(
@@ -1803,7 +1809,7 @@ fn render_background(
                         .whitespace_nowrap()
                         .tw_text_xs()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(NEUTRAL_400))
+                        .text_color(NEUTRAL_400())
                         .child("バックグラウンドで実行中"),
                 )
                 .child(
@@ -1815,7 +1821,7 @@ fn render_background(
                         .text_size(px(10.5))
                         .tabular_nums()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(NEUTRAL_400))
+                        .text_color(NEUTRAL_400())
                         .child(tasks.len().to_string()),
                 )
                 .child(div().flex_1())
@@ -1829,7 +1835,7 @@ fn render_background(
                                 "すべて止める"
                             },
                         )
-                        .text_color(rgb(NEUTRAL_500))
+                        .text_color(NEUTRAL_500())
                         .when(enabled, |b| {
                             b.on_click(cx.listener(|this, _, _, cx| this.stop_task(None, cx)))
                         }),
@@ -1868,7 +1874,7 @@ fn render_background(
                                 .bg(rgba(0xffffff0d))
                                 .border_1()
                                 .border_color(rgba(0xffffff0f))
-                                .child(icon(task_icon(task), 16., rgb(0xd4d4d4))),
+                                .child(icon(task_icon(task), 16., NEUTRAL_300())),
                         )
                         .child(
                             div()
@@ -1881,17 +1887,17 @@ fn render_background(
                                         .truncate()
                                         .text_size(px(13.5))
                                         .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(0xf5f5f5))
+                                        .text_color(NEUTRAL_100())
                                         .child(task.title.clone()),
                                 )
-                                .child(task_line(task, now).tw_text_xs().text_color(rgb(NEUTRAL_500))),
+                                .child(task_line(task, now).tw_text_xs().text_color(NEUTRAL_500())),
                         )
                         .child(
                             stop_button(
                                 ("stop-task", i).into(),
                                 if stopping { "止めています…" } else { "止める" },
                             )
-                            .text_color(rgb(0xd4d4d4))
+                            .text_color(NEUTRAL_300())
                             .border_1()
                             .border_color(rgba(0xffffff14))
                             .when(enabled, |b| {
@@ -1908,7 +1914,7 @@ fn render_background(
                 .px(px(14.))
                 .py_2()
                 .tw_text_xs()
-                .text_color(rgb(if *error { DESTRUCTIVE } else { AMBER_400 }))
+                .text_color(rgb(if *error { DESTRUCTIVE() } else { rgb(AMBER_400) }))
                 .child(said.clone())
         }));
     motion::panel(
@@ -1980,7 +1986,7 @@ fn render_hibernation(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_color(rgb(if failed { DESTRUCTIVE } else { MUTED_FG }))
+                    .text_color(rgb(if failed { DESTRUCTIVE() } else { MUTED_FG() }))
                     .child(text),
             )
             .when(failed, |b| {
@@ -1994,7 +2000,7 @@ fn render_hibernation(
                         .rounded(px(RADIUS_SM))
                         .bg(rgba(0xffffff14))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(FOREGROUND))
+                        .text_color(FOREGROUND())
                         .when(waking, |b| b.opacity(0.5))
                         .hover_now(move |b| if waking { b } else { b.bg(rgba(0xffffff24)) })
                         .when(!waking, |b| {
@@ -2156,7 +2162,7 @@ fn render_prompt(
         .flex_col()
         .p_2()
         .rounded(px(RADIUS_COMPOSER))
-        .bg(rgb(SURFACE))
+        .bg(SURFACE())
         .border_1()
         // Its own `boxShadow`, `0 1px 2px rgba(0,0,0,0.04), 0 18px 40px -24px rgba(0,0,0,0.25)`, the first drawn over
         // the other.
@@ -2188,7 +2194,7 @@ fn render_prompt(
                 .px_3()
                 .py_2()
                 .text_size(px(15.))
-                .text_color(rgb(NEUTRAL_500))
+                .text_color(NEUTRAL_500())
                 .child("Gasho からは入力できません")
                 .into_any_element()
         })
@@ -2294,7 +2300,11 @@ fn render_prompt(
                                     .text_size(px(11.5))
                                     .line_height(px(17.25))
                                     .tabular_nums()
-                                    .text_color(rgb(if count > MAX_INPUT { ROSE_500 } else { NEUTRAL_500 }))
+                                    .text_color(rgb(if count > MAX_INPUT {
+                                        rgb(ROSE_500)
+                                    } else {
+                                        NEUTRAL_500()
+                                    }))
                                     .child(format!("{count}/{MAX_INPUT}")),
                             )
                         })
@@ -2349,7 +2359,7 @@ fn soft_button(enabled: bool, lit: bool, hovered: f32) -> (Hsla, Hsla) {
     };
     (
         mix_oklab(Hsla::transparent_black(), rgba(0xffffff12).into(), along),
-        mix_oklab(rgb(NEUTRAL_500).into(), rgb(0xf5f5f5).into(), along),
+        mix_oklab(NEUTRAL_500().into(), NEUTRAL_100().into(), along),
     )
 }
 
@@ -2498,7 +2508,7 @@ fn render_slash(list: Option<SlashList>, scroll: ScrollHandle, on: &Listeners<Ro
                     .px_4()
                     .py_3()
                     .text_size(px(12.5))
-                    .text_color(rgb(NEUTRAL_500))
+                    .text_color(NEUTRAL_500())
                     .children(note)
                     .into_any_element(),
             ]
@@ -2520,7 +2530,7 @@ fn render_slash(list: Option<SlashList>, scroll: ScrollHandle, on: &Listeners<Ro
                                 .font_family(MONO)
                                 .text_size(px(13.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(0xf5f5f5))
+                                .text_color(NEUTRAL_100())
                                 .map(|b| match typed_range(&name, at, typed) {
                                     // `Typed`: the part of the name typed is underlined.
                                     Some(range) if name.is_ascii() => {
@@ -2536,7 +2546,7 @@ fn render_slash(list: Option<SlashList>, scroll: ScrollHandle, on: &Listeners<Ro
                                     .min_w_0()
                                     .truncate()
                                     .text_size(px(12.5))
-                                    .text_color(rgb(NEUTRAL_500))
+                                    .text_color(NEUTRAL_500())
                                     .child(description),
                             )
                         })
@@ -2562,7 +2572,7 @@ fn typed_underline() -> HighlightStyle {
     HighlightStyle {
         underline: Some(UnderlineStyle {
             thickness: px(1.),
-            color: Some(rgb(NEUTRAL_400).into()),
+            color: Some(NEUTRAL_400().into()),
             wavy: false,
         }),
         ..HighlightStyle::default()
@@ -2577,7 +2587,7 @@ fn render_emoji(list: Option<EmojiList>, scroll: ScrollHandle, on: &Listeners<Ro
         let underline = HighlightStyle {
             underline: Some(UnderlineStyle {
                 thickness: px(1.),
-                color: Some(rgb(NEUTRAL_400).into()),
+                color: Some(NEUTRAL_400().into()),
                 wavy: false,
             }),
             ..HighlightStyle::default()
@@ -2610,7 +2620,7 @@ fn render_emoji(list: Option<EmojiList>, scroll: ScrollHandle, on: &Listeners<Ro
                             .font_family(MONO)
                             .text_size(px(13.))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(0xf5f5f5))
+                            .text_color(NEUTRAL_100())
                             .child(StyledText::new(format!(":{}:", m.name)).with_highlights([(typed_at, underline)])),
                     )
                     .into_any_element()
@@ -2669,7 +2679,7 @@ fn suggestions(
             .overflow_y_scroll()
             .occlude()
             .rounded(px(16.))
-            .bg(rgb(CARD))
+            .bg(CARD())
             .border_1()
             .border_color(border())
             .shadow(TwShadow::Xl.layers())
@@ -2692,7 +2702,7 @@ fn glide_top(row: usize) -> f32 {
 /// The background, border and shadow of a popover (`shadow-xl`).
 pub(super) fn picker_face() -> gpui::Div {
     div()
-        .bg(rgb(CARD))
+        .bg(CARD())
         .border_1()
         .border_color(border())
         .shadow(TwShadow::Xl.layers())
@@ -2711,7 +2721,7 @@ fn picker_row_now(
         .truncate()
         .text_size(px(13.5))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(0xf5f5f5))
+        .text_color(NEUTRAL_100())
         .child(name);
     div()
         .id(id)
@@ -2736,10 +2746,10 @@ fn picker_row_now(
                     }
                 })
                 .when_some(description, |b, d| {
-                    b.child(div().mt(px(2.)).tw_text_xs().text_color(rgb(NEUTRAL_500)).child(d))
+                    b.child(div().mt(px(2.)).tw_text_xs().text_color(NEUTRAL_500()).child(d))
                 }),
         )
-        .when(on, |b| b.child(icon("check", 16., rgb(0xf5f5f5))))
+        .when(on, |b| b.child(icon("check", 16., NEUTRAL_100())))
 }
 
 /// The badge いま of what the session uses now, in a list of models (gasho-web's `PromptModel` `badge`).
@@ -2752,7 +2762,7 @@ fn now_badge() -> impl IntoElement {
         .py(px(1.))
         .text_size(px(10.5))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(NEUTRAL_500))
+        .text_color(NEUTRAL_500())
         .child("いま")
 }
 
@@ -2827,12 +2837,17 @@ pub(super) fn render_models(rows: Option<Vec<ModelRow>>, wide: bool, on: &Listen
 /// Under the message box: how it sends (or what became of the last input), and how much is written.
 /// What the session screen says under its message box (`views/session.tsx`, `error ?? warning ?? status`): what became
 /// of the last input or stop, else the session's state.
-fn status(machine: &MachineInfo, session: &SessionInfo, detail: &Detail, paged: bool) -> Option<(SharedString, u32)> {
+fn status(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    detail: &Detail,
+    paged: bool,
+) -> Option<(SharedString, gpui::Rgba)> {
     if let Some(error) = &detail.error {
-        return Some((error.clone(), DESTRUCTIVE));
+        return Some((error.clone(), DESTRUCTIVE()));
     }
     if let Some(notice) = &detail.notice {
-        return Some((notice.clone(), AMBER_400));
+        return Some((notice.clone(), rgb(AMBER_400)));
     }
     let text = if !machine.connected {
         "working server がオフラインです。".to_owned()
@@ -2850,7 +2865,7 @@ fn status(machine: &MachineInfo, session: &SessionInfo, detail: &Detail, paged: 
     } else {
         return None;
     };
-    Some((text.into(), MUTED_FG))
+    Some((text.into(), MUTED_FG()))
 }
 
 /// The line of [`status`], `mt-1.5 px-3 text-xs`. Only for a session Gasho started: the other's box says why it takes
@@ -2953,7 +2968,7 @@ fn render_hints(
             .bg(rgba(0xffffff14))
             .text_size(px(10.5))
             .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(0xd4d4d4))
+            .text_color(NEUTRAL_300())
             .child(label)
     };
     // `PromptInput`'s own error (`flashError`) in place of the hint; the session's errors are said on the line below
@@ -3005,7 +3020,7 @@ fn render_hints(
         .px_3()
         .pt_2()
         .tw_text_xs()
-        .text_color(rgb(NEUTRAL_500))
+        .text_color(NEUTRAL_500())
         .child(left)
         .when(session.managed, |b| {
             b.child(
@@ -3013,7 +3028,11 @@ fn render_hints(
                     .flex_none()
                     .tabular_nums()
                     // gasho-web's `over && "text-rose-500"`: red only past the limit.
-                    .text_color(rgb(if count > MAX_INPUT { ROSE_500 } else { NEUTRAL_500 }))
+                    .text_color(rgb(if count > MAX_INPUT {
+                        rgb(ROSE_500)
+                    } else {
+                        NEUTRAL_500()
+                    }))
                     .child(format!("{count}/{MAX_INPUT}")),
             )
         })
@@ -3105,7 +3124,7 @@ fn render_chip(chip: &Chip, opacity: f32, scale: f32, on: &Listeners<Root>) -> A
                 .justify_center()
                 .map(|b| match chip.thumb.clone() {
                     Some(image) => b.child(img(image).size_full().object_fit(ObjectFit::Cover)),
-                    None => b.child(icon(chip.icon, 18., rgb(NEUTRAL_500))),
+                    None => b.child(icon(chip.icon, 18., NEUTRAL_500())),
                 }),
         )
         .child(
@@ -3120,14 +3139,14 @@ fn render_chip(chip: &Chip, opacity: f32, scale: f32, on: &Listeners<Root>) -> A
                         .truncate()
                         .text_size(px(12.5))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(0xe5e5e5))
+                        .text_color(NEUTRAL_200())
                         .child(chip.name.clone()),
                 )
                 .child(
                     div()
                         .whitespace_nowrap()
                         .text_size(px(11.5))
-                        .text_color(rgb(NEUTRAL_500))
+                        .text_color(NEUTRAL_500())
                         .child(chip.size.clone()),
                 ),
         )
@@ -3145,7 +3164,7 @@ fn render_chip(chip: &Chip, opacity: f32, scale: f32, on: &Listeners<Root>) -> A
                 .press(0.94, Tween::TRANSITION)
                 .hover_now(|b| b.bg(rgba(0xffffff14)))
                 .on_click(on.listener(move |this, _, _, cx| this.remove_attachment(id, cx)))
-                .child(pressed_icon(icon("x", 14., rgb(NEUTRAL_500)))),
+                .child(pressed_icon(icon("x", 14., NEUTRAL_500()))),
         )
         .into_any_element()
 }
@@ -3313,19 +3332,22 @@ mod said_tests {
         };
         assert_eq!(
             line(&machine, &detail),
-            Some(("送信待ち 2 件。作業が終わったら順に送ります。".into(), MUTED_FG))
+            Some(("送信待ち 2 件。作業が終わったら順に送ります。".into(), MUTED_FG()))
         );
         machine.connected = false;
         assert_eq!(
             line(&machine, &detail),
-            Some(("working server がオフラインです。".into(), MUTED_FG))
+            Some(("working server がオフラインです。".into(), MUTED_FG()))
         );
         detail.notice = Some("あとで送ります。".into());
-        assert_eq!(line(&machine, &detail), Some(("あとで送ります。".into(), AMBER_400)));
+        assert_eq!(
+            line(&machine, &detail),
+            Some(("あとで送ります。".into(), rgb(AMBER_400)))
+        );
         detail.error = Some("セッションが見つかりません。".into());
         assert_eq!(
             line(&machine, &detail),
-            Some(("セッションが見つかりません。".into(), DESTRUCTIVE))
+            Some(("セッションが見つかりません。".into(), DESTRUCTIVE()))
         );
 
         let idle = SessionInfo {
@@ -3566,7 +3588,7 @@ mod chat_box_tests {
         assert_eq!(said(&machine(true), &session(json!({})), &detail, false), None);
         assert_eq!(
             said(&machine(false), &session(json!({"pendingInputs": 2})), &detail, false),
-            Some(("working server がオフラインです。".into(), MUTED_FG))
+            Some(("working server がオフラインです。".into(), MUTED_FG()))
         );
         assert_eq!(
             said(
@@ -3575,7 +3597,7 @@ mod chat_box_tests {
                 &detail,
                 false
             ),
-            Some(("送信待ち 2 件。作業が終わったら順に送ります。".into(), MUTED_FG))
+            Some(("送信待ち 2 件。作業が終わったら順に送ります。".into(), MUTED_FG()))
         );
         let queued = session(json!({"pendingInputs": 1, "queuedInputs": [{"id": "q1", "text": "それと"}]}));
         assert_eq!(
@@ -3587,7 +3609,7 @@ mod chat_box_tests {
             said(&machine(true), &session(json!({"status": "waiting"})), &detail, false),
             Some((
                 "確認を待っています。端末か公式アプリで答えてください。".into(),
-                MUTED_FG
+                MUTED_FG()
             ))
         );
         let lost = session(json!({"status": "waiting", "waitingFor": "input needed"}));
@@ -3600,12 +3622,12 @@ mod chat_box_tests {
         detail.notice = Some("警告".into());
         assert_eq!(
             said(&machine(false), &lost, &detail, false),
-            Some(("警告".into(), AMBER_400))
+            Some(("警告".into(), rgb(AMBER_400)))
         );
         detail.error = Some("止められませんでした。".into());
         assert_eq!(
             said(&machine(false), &lost, &detail, false),
-            Some(("止められませんでした。".into(), DESTRUCTIVE))
+            Some(("止められませんでした。".into(), DESTRUCTIVE()))
         );
     }
 
@@ -4667,7 +4689,7 @@ mod details_tests {
     // tasks' button so while its list is open.
     #[test]
     fn a_toolbar_button_lights_under_the_pointer_and_while_open() {
-        let rest = (Hsla::transparent_black(), rgb(NEUTRAL_500).into());
+        let rest = (Hsla::transparent_black(), NEUTRAL_500().into());
         let lit = (rgba(0xffffff12).into(), rgb(0xf5f5f5).into());
         assert_eq!(soft_button(true, false, 0.), rest);
         assert_eq!(soft_button(true, false, 1.), lit);

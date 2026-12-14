@@ -12,12 +12,11 @@
 //! What it holds is told by [`Activity`]; whether it is open, which steps are, and whether the earlier ones show, is
 //! kept by the card it is in ([`super::reply_card`]), which its presses go to.
 
+use crate::ui::theme::rgb;
 use std::cell::Cell;
 
 use gasho_gpui::motion::{Spring, Tween};
-use gpui::{
-    AnyElement, Context, Div, FontWeight, SharedString, Transformation, div, prelude::*, px, radians, rgb, rgba,
-};
+use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Transformation, div, prelude::*, px, radians, rgba};
 
 use super::Root;
 use super::anim::{
@@ -158,7 +157,7 @@ pub(super) fn render(activity: Activity, layer: Option<&Slots>, cx: &Context<Roo
         .rounded(px(RADIUS_XL))
         .border_1()
         .border_color(frame_border())
-        .bg(alpha(FOREGROUND, 0x05))
+        .bg(alpha(FOREGROUND(), 0x05))
         .child(header)
         // `AnimatePresence initial={false}`: an activity first drawn open is not opened.
         .child(div().flex().flex_col().with_transition(
@@ -188,14 +187,14 @@ fn header(activity: &Activity, layer: Option<&Slots>, reduced: bool, cx: &Contex
         .items_center()
         .gap(px(6.))
         .tw_text_xs_by(scale)
-        .text_color(rgb(MUTED_FG))
+        .text_color(MUTED_FG())
         .tabular_nums()
         .child(if activity.running {
             div()
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .text_color(rgb(FOREGROUND))
+                .text_color(FOREGROUND())
                 .child(place(
                     anim::pulse(SharedString::from(format!("activity-running-{key}")), 1., || {
                         div().size(px(6.)).rounded_full().bg(rgb(EMERALD))
@@ -210,21 +209,21 @@ fn header(activity: &Activity, layer: Option<&Slots>, reduced: bool, cx: &Contex
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .text_color(rgb(FOREGROUND))
+                .text_color(FOREGROUND())
                 .child(div().size(px(6.)).rounded_full().bg(rgb(SKY_400)))
                 .child("待機中")
         } else {
             div().child(format!("{} 件中 {done} 件完了", activity.total))
         })
         .when(errors > 0, |b| {
-            b.child(div().text_color(rgb(DESTRUCTIVE)).child(format!("エラー {errors} 件")))
+            b.child(div().text_color(DESTRUCTIVE()).child(format!("エラー {errors} 件")))
         });
     let title = div()
         .min_w_0()
         .truncate()
         .text_size(chat_px(13., scale))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(FOREGROUND))
+        .text_color(FOREGROUND())
         .child(match activity.look {
             Look::Framed => "作業の流れ",
             Look::Peek { .. } => "Activity",
@@ -267,7 +266,7 @@ fn header(activity: &Activity, layer: Option<&Slots>, reduced: bool, cx: &Contex
         .gap_2()
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, _, cx| this.toggle_activity(&toggle, cx)))
-        .child(icon("chevron-down", 14., alpha(MUTED_FG, 0xb3)).with_transition(
+        .child(icon("chevron-down", 14., alpha(MUTED_FG(), 0xb3)).with_transition(
             "activity-chevron",
             if activity.open { 0. } else { -90. },
             spring_or_at_once(reduced),
@@ -280,8 +279,8 @@ fn header(activity: &Activity, layer: Option<&Slots>, reduced: bool, cx: &Contex
                 .id(SharedString::from(format!("{id}-{key}")))
                 .py_1()
                 .cursor_pointer()
-                .text_color(rgb(MUTED_FG))
-                .hover_colors(anim::HoverColors::default().text(rgb(MUTED_FG), rgb(FOREGROUND)))
+                .text_color(MUTED_FG())
+                .hover_colors(anim::HoverColors::default().text(MUTED_FG(), FOREGROUND()))
                 .child(label)
         };
         let (open, close) = (key.clone(), key.clone());
@@ -328,7 +327,7 @@ fn timeline(activity: &Activity, layer: Option<&Slots>, reduced: bool, cx: &Cont
                     .py(px(24.))
                     .text_center()
                     .tw_text_xs_by(scale)
-                    .text_color(rgb(MUTED_FG))
+                    .text_color(MUTED_FG())
                     .child("まだ何もしていません"),
             )
             .into_any_element();
@@ -358,8 +357,8 @@ fn timeline(activity: &Activity, layer: Option<&Slots>, reduced: bool, cx: &Cont
                 .items_center()
                 .cursor_pointer()
                 .tw_text_xs_by(scale)
-                .text_color(rgb(MUTED_FG))
-                .hover_now(|b| b.text_color(rgb(FOREGROUND)).underline())
+                .text_color(MUTED_FG())
+                .hover_now(|b| b.text_color(FOREGROUND()).underline())
                 .on_click(cx.listener(move |this, _, _, cx| this.show_earlier_steps(&show, cx)))
                 .child(format!("前の {} 件を見る", activity.hidden)),
         )
@@ -392,7 +391,7 @@ fn peek_line(key: &str, before: usize, all: bool, scale: f32, cx: &Context<Root>
             .gap(px(10.))
             .cursor_pointer()
             .tw_text_xs_by(scale)
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_peek(&toggle, cx)))
             // `hover:text-foreground`, at once, the chevron's `currentColor` too.
             .child(
@@ -400,8 +399,8 @@ fn peek_line(key: &str, before: usize, all: bool, scale: f32, cx: &Context<Root>
                 div().w(px(20.)).flex_none().flex().justify_center().map(|mark| {
                     if all {
                         mark.child(
-                            icon("chevron-up", 14., rgb(MUTED_FG))
-                                .group_hover_now(PEEK_GROUP, |s| s.text_color(rgb(FOREGROUND))),
+                            icon("chevron-up", 14., MUTED_FG())
+                                .group_hover_now(PEEK_GROUP, |s| s.text_color(FOREGROUND())),
                         )
                     } else {
                         mark.child(div().mr(px(2.)).child("⋮"))
@@ -414,7 +413,7 @@ fn peek_line(key: &str, before: usize, all: bool, scale: f32, cx: &Context<Root>
                 format!("ほか {before} 件の作業")
             })
             .hover_group(PEEK_GROUP)
-            .hover_now(|s| s.text_color(rgb(FOREGROUND))),
+            .hover_now(|s| s.text_color(FOREGROUND())),
     )
 }
 
@@ -447,7 +446,7 @@ pub(super) fn state_circle(status: Status, key: &str, layer: Option<&Slots>) -> 
             .relative()
             .border_1()
             .border_color(border())
-            .bg(rgb(SURFACE))
+            .bg(SURFACE())
             // `ring-2 ring-emerald-500/20`: a line outside it, that takes no room.
             .child(
                 div()
@@ -465,7 +464,7 @@ pub(super) fn state_circle(status: Status, key: &str, layer: Option<&Slots>) -> 
                     SharedString::from(format!("activity-step-running-{key}")),
                     "rotate-cw",
                     12.,
-                    rgb(FOREGROUND),
+                    FOREGROUND(),
                 )
                 // `motion-reduce:animate-none`.
                 .reduced_to(0.),
@@ -476,12 +475,12 @@ pub(super) fn state_circle(status: Status, key: &str, layer: Option<&Slots>) -> 
             .child(icon("check-thick", 12., rgb(EMERALD_400))),
         Status::Error => circle
             .bg(alpha(RED_500, 0x33))
-            .child(icon("circle-alert", 14., rgb(DESTRUCTIVE))),
+            .child(icon("circle-alert", 14., DESTRUCTIVE())),
         Status::Cancelled => circle
             .border_1()
             .border_color(rgba(0xffffff14))
-            .bg(rgb(SURFACE))
-            .child(icon("pause", 12., rgb(MUTED_FG))),
+            .bg(SURFACE())
+            .child(icon("pause", 12., MUTED_FG())),
     }
 }
 
@@ -499,9 +498,9 @@ fn status_label(status: Status) -> &'static str {
 /// medium weight; the others are at 85% of it, and in it under the pointer (`group-hover/row:text-foreground`).
 fn title(title: &Title, running: bool, along: f32, scale: f32) -> Div {
     let color = if running {
-        rgb(FOREGROUND).into()
+        FOREGROUND().into()
     } else {
-        mix_oklab(alpha(FOREGROUND, 0xd9).into(), rgb(FOREGROUND).into(), along)
+        mix_oklab(alpha(FOREGROUND(), 0xd9).into(), FOREGROUND().into(), along)
     };
     let row = div()
         .flex()
@@ -520,7 +519,7 @@ fn title(title: &Title, running: bool, along: f32, scale: f32) -> Div {
         Title::Said(said) => row.child(div().min_w_0().truncate().child(clip(said, 200))),
         Title::Call { name, summary } => row.children(tool_label(name, summary)),
         Title::Skill(line) => row
-            .child(div().flex_none().text_color(rgb(MUTED_FG)).child("スキル"))
+            .child(div().flex_none().text_color(MUTED_FG()).child("スキル"))
             .child(
                 div()
                     .flex_1()
@@ -555,7 +554,7 @@ fn item(
             let key = key.clone();
             let shown = step.title.clone();
             move |row, along| {
-                let chevron = mix_oklab(alpha(MUTED_FG, 0x99).into(), rgb(FOREGROUND).into(), along);
+                let chevron = mix_oklab(alpha(MUTED_FG(), 0x99).into(), FOREGROUND().into(), along);
                 row.child(
                     div()
                         .flex()
@@ -638,7 +637,7 @@ fn step_parts(key: &str, parts: &[Part], scale: f32) -> Div {
                     div()
                         .text_size(chat_px(10.5, scale))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(if part.error { DESTRUCTIVE } else { MUTED_FG }))
+                        .text_color(rgb(if part.error { DESTRUCTIVE() } else { MUTED_FG() }))
                         .child(part.label.clone()),
                 )
                 .child(
@@ -647,7 +646,7 @@ fn step_parts(key: &str, parts: &[Part], scale: f32) -> Div {
                         .rounded(px(RADIUS_LG))
                         .border_1()
                         .border_color(rgba(0xffffff0a))
-                        .bg(alpha(SURFACE_RAISED, 0x80)),
+                        .bg(alpha(SURFACE_RAISED(), 0x80)),
                 )
         }))
 }

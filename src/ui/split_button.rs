@@ -5,13 +5,15 @@
 //! The caller keeps whether the menu is open, as it does a popover's: the ▾ opens and closes it as it is pressed (Radix
 //! opens a menu on `pointerdown`), and a press outside the menu or on an action closes it.
 
+use crate::ui::theme::Tint;
+use crate::ui::theme::rgb;
 use std::f32::consts::PI;
 use std::rc::Rc;
 
 use gasho_gpui::motion::Spring;
 use gpui::{
     Anchor, App, Div, FontWeight, MouseButton, Radians, SharedString, Transformation, Window, anchored, deferred, div,
-    point, prelude::*, px, rgb,
+    point, prelude::*, px,
 };
 
 use super::anim::{HoverColors, HoverColorsExt, Timing, TransitionExt};
@@ -48,11 +50,11 @@ pub(super) enum SplitLook {
 
 impl SplitLook {
     /// Its border and the line before the ▾, and its text.
-    fn colors(self) -> (gpui::Rgba, u32) {
+    fn colors(self) -> (gpui::Rgba, gpui::Rgba) {
         match self {
             // `/45`: 45% of 255.
-            Self::Accent => (alpha(EMERALD_400, 115), EMERALD_400),
-            Self::Plain => (border_hover(), FOREGROUND),
+            Self::Accent => (alpha(EMERALD_400, 115), rgb(EMERALD_400)),
+            Self::Plain => (border_hover(), FOREGROUND()),
         }
     }
 }
@@ -99,7 +101,7 @@ impl SplitButton {
                 .items_center()
                 .justify_center()
                 .when_else(enabled, |b| b.cursor_pointer(), |b| b.cursor_not_allowed())
-                .hover_colors(HoverColors::default().bg(alpha(SURFACE_RAISED, 0), rgb(SURFACE_RAISED)))
+                .hover_colors(HoverColors::default().bg(alpha(SURFACE_RAISED(), 0), SURFACE_RAISED()))
         };
         let main = part("main")
             .px_4()
@@ -137,10 +139,10 @@ impl SplitButton {
 }
 
 /// The ▾, turned over while the menu is `open` (`animate={{ rotate: open ? 180 : 0 }}`, springSnappy).
-fn chevron(id: &'static str, open: bool, color: u32) -> impl IntoElement {
+fn chevron(id: &'static str, open: bool, color: impl Tint) -> impl IntoElement {
     div()
         .flex()
-        .child(icon("chevron-down", 16., rgb(color)).with_transition(
+        .child(icon("chevron-down", 16., color.tint()).with_transition(
             SharedString::from(format!("{id}-turn")),
             if open { 180. } else { 0. },
             Timing::Spring(Spring::SNAPPY),
@@ -175,8 +177,8 @@ fn menu(id: &'static str, options: Vec<SplitOption>, on_open: Open) -> impl Into
             .py(px(6.))
             .rounded(px(RADIUS_LG))
             .cursor_pointer()
-            .when(danger, |b| b.text_color(rgb(DESTRUCTIVE)))
-            .hover_now(|b| b.bg(rgb(SURFACE_RAISED)))
+            .when(danger, |b| b.text_color(DESTRUCTIVE()))
+            .hover_now(|b| b.bg(SURFACE_RAISED()))
             .on_click(move |_, window, cx| {
                 close(false, window, cx);
                 on_select(window, cx);
@@ -197,7 +199,7 @@ fn menu(id: &'static str, options: Vec<SplitOption>, on_open: Open) -> impl Into
                     .rounded(px(RADIUS_XL))
                     .border_1()
                     .border_color(border())
-                    .bg(rgb(SURFACE))
+                    .bg(SURFACE())
                     .shadow(TwShadow::Xl.layers()),
                 div()
                     .id(SharedString::from(format!("{id}-menu")))
@@ -208,7 +210,7 @@ fn menu(id: &'static str, options: Vec<SplitOption>, on_open: Open) -> impl Into
                     .border_1()
                     .border_color(gpui::transparent_black())
                     .tw_text_sm()
-                    .text_color(rgb(FOREGROUND))
+                    .text_color(FOREGROUND())
                     .on_mouse_down_out(move |_, window, cx| close(false, window, cx))
                     .children(items),
             )),
@@ -315,8 +317,11 @@ mod tests {
         assert_eq!(chevron.left(), main.right());
         assert_eq!(chevron.size, gpui::size(px(36.), px(36.)));
         assert_eq!(pill.right() - chevron.right(), px(1.));
-        assert_eq!(SplitLook::Accent.colors(), (alpha(EMERALD_400, 115), EMERALD_400));
-        assert_eq!(SplitLook::Plain.colors(), (border_hover(), FOREGROUND));
+        assert_eq!(
+            SplitLook::Accent.colors(),
+            (alpha(rgb(EMERALD_400), 115), rgb(EMERALD_400))
+        );
+        assert_eq!(SplitLook::Plain.colors(), (border_hover(), FOREGROUND()));
     }
 
     #[gpui::test]

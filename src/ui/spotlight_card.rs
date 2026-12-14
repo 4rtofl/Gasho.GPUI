@@ -8,6 +8,7 @@
 //! drawn as the ring in short pieces, each in the gradient's color where it lies; the face's, as circles about the
 //! pointer, each over the last, which together are as bright as the gradient within a 7px step of it.
 
+use crate::ui::theme::rgb;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
@@ -16,7 +17,7 @@ use gasho_gpui::motion::Tween;
 use gpui::{
     AnyElement, App, Bounds, ContentMask, Corners, Div, ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla,
     InspectorElementId, Interactivity, LayoutId, MouseMoveEvent, Pixels, Point, StyleRefinement, Window, div, point,
-    prelude::*, px, quad, rgb, size, transparent_black,
+    prelude::*, px, quad, size, transparent_black,
 };
 
 use super::anim::Course;
@@ -208,7 +209,7 @@ impl Element for SpotlightCard {
         window.paint_quad(quad(
             card,
             Corners::all(px(CARD_RADIUS)),
-            rgb(SURFACE),
+            SURFACE(),
             px(0.),
             transparent_black(),
             Default::default(),

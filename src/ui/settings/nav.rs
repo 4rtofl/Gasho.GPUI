@@ -4,9 +4,11 @@
 //! shows the sections of the one picked. On a narrow one the page lists them first, with 「戻る」 over them, and a
 //! category's sections go back to the list with 「設定」. The sections are those of the page of them all, always open.
 
+use crate::ui::theme::NEUTRAL_300;
+use crate::ui::theme::rgb;
 use gasho_gpui::config;
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, OTHER_AGENTS, agent_name};
-use gpui::{AnyElement, App, Context, Div, Entity, FontWeight, SharedString, div, prelude::*, px, rgb};
+use gpui::{AnyElement, App, Context, Div, Entity, FontWeight, SharedString, div, prelude::*, px};
 
 use super::super::anim::{FocusAlong, HoverColorsExt};
 use super::super::icons::icon;
@@ -482,7 +484,7 @@ fn list(page: &Page, rows: &[Row], cx: &Context<Root>) -> AnyElement {
                                 .flex_col()
                                 .gap(px(2.))
                                 .when_some(title, |b, title| {
-                                    b.child(div().px_2().pb_1().tw_text_xs().text_color(rgb(MUTED_FG)).child(title))
+                                    b.child(div().px_2().pb_1().tw_text_xs().text_color(MUTED_FG()).child(title))
                                 })
                                 .children(rows.into_iter().map(|row| list_row(row, page, cx)))
                         }),
@@ -506,7 +508,7 @@ fn list_row(row: &Row, page: &Page, cx: &Context<Root>) -> AnyElement {
         .py(px(6.))
         .rounded(px(RADIUS_XL))
         .cursor_pointer()
-        .hover_now(|b| b.bg(rgb(SURFACE_RAISED)))
+        .hover_now(|b| b.bg(SURFACE_RAISED()))
         .child(tile(row, 32., 18.))
         .child(
             div()
@@ -517,11 +519,11 @@ fn list_row(row: &Row, page: &Page, cx: &Context<Root>) -> AnyElement {
                     div()
                         .truncate()
                         .tw_text_xs()
-                        .text_color(rgb(MUTED_FG))
+                        .text_color(MUTED_FG())
                         .child(row.value.clone()),
                 ),
         )
-        .child(icon("chevron-right", 16., rgb(MUTED_FG)));
+        .child(icon("chevron-right", 16., MUTED_FG()));
     pressable(
         row,
         &page.settings.stops.get(category_stop(id), cx),
@@ -548,7 +550,7 @@ pub(super) fn render_sidebar(page: &Page, collapsed: bool, motion: &Motion, cx: 
     let header = div().h(px(56.)).flex_none().flex().items_center().px_2().child(
         button_row("settings-back", false)
             .flex_1()
-            .child(slot(icon("chevron-left", 18., rgb(MUTED_FG))))
+            .child(slot(icon("chevron-left", 18., MUTED_FG())))
             .when(!collapsed, |b| b.child("戻る"))
             .on_click(cx.listener(|this, _, _, cx| this.leave_settings(cx))),
     );
@@ -565,7 +567,7 @@ pub(super) fn render_sidebar(page: &Page, collapsed: bool, motion: &Motion, cx: 
                         div()
                             .truncate()
                             .tw_text_xs()
-                            .text_color(rgb(SUBTLE_FG))
+                            .text_color(SUBTLE_FG())
                             .child(row.value.clone()),
                     ),
                 )
@@ -597,7 +599,7 @@ pub(super) fn render_sidebar(page: &Page, collapsed: bool, motion: &Motion, cx: 
                             .px(px(10.))
                             .tw_text_lg()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(FOREGROUND))
+                            .text_color(FOREGROUND())
                             .child("設定"),
                     )
                     .child(search_field(page.inputs, cx))
@@ -629,7 +631,7 @@ pub(super) fn render_sidebar(page: &Page, collapsed: bool, motion: &Motion, cx: 
                                             .px(px(10.))
                                             .py_1()
                                             .tw_text_xs()
-                                            .text_color(rgb(SUBTLE_FG))
+                                            .text_color(SUBTLE_FG())
                                             .child(title),
                                     )
                                 })
@@ -653,9 +655,9 @@ fn name(row: &Row) -> Div {
                     .flex_none()
                     .px(px(6.))
                     .rounded(px(RADIUS_MD))
-                    .bg(rgb(SECONDARY))
+                    .bg(SECONDARY())
                     .text_size(px(11.))
-                    .text_color(rgb(0xd4d4d4))
+                    .text_color(NEUTRAL_300())
                     .child("既定"),
             )
         })
@@ -690,7 +692,7 @@ fn search_field(inputs: &[Entity<TextInput>], cx: &Context<Root>) -> FocusAlong 
 fn none_found() -> Div {
     div()
         .tw_text_xs()
-        .text_color(rgb(MUTED_FG))
+        .text_color(MUTED_FG())
         .child("当てはまる設定はありません。")
 }
 
@@ -706,7 +708,7 @@ pub(super) fn scope_chip(scope: &'static str) -> Div {
         .border_1()
         .border_color(border())
         .tw_text_xs()
-        .text_color(rgb(MUTED_FG))
+        .text_color(MUTED_FG())
         .child(scope)
 }
 
@@ -729,9 +731,9 @@ fn back(
             .rounded(px(RADIUS_MD))
             .cursor_pointer()
             .tw_text_sm()
-            .text_color(rgb(MUTED_FG))
-            .hover_now(|b| b.text_color(rgb(FOREGROUND)))
-            .child(icon("chevron-left", 18., rgb(MUTED_FG)))
+            .text_color(MUTED_FG())
+            .hover_now(|b| b.text_color(FOREGROUND()))
+            .child(icon("chevron-left", 18., MUTED_FG()))
             .child(SharedString::from(label))
             .on_click(on_click),
     )

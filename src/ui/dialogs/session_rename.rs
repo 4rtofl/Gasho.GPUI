@@ -1,10 +1,11 @@
 //! Renaming a session from its menu (`session.rename`), as gasho-web does (`NameDialog`, `components/session-menu.tsx`):
 //! the dialog opens over the page open, which stays where it is, with the name written and selected.
 
+use crate::ui::theme::rgb;
 use gasho_gpui::dashboard::session_label;
 use gasho_gpui::state::{ANTIGRAVITY, CODEX, ClientToHub, CommandResult};
 use gasho_gpui::worktree::name_problem;
-use gpui::{Context, Entity, FontWeight, SharedString, Window, div, prelude::*, rgb};
+use gpui::{Context, Entity, FontWeight, SharedString, Window, div, prelude::*};
 
 use super::super::input::TextInput;
 use super::super::theme::*;
@@ -88,7 +89,7 @@ pub(super) fn render(
                 div()
                     .mt_2()
                     .tw_text_sm()
-                    .text_color(rgb(MUTED_FG))
+                    .text_color(MUTED_FG())
                     .child("名前を変えました。"),
             )
             .child(
@@ -116,7 +117,7 @@ pub(super) fn render(
             div()
                 .mt_2()
                 .tw_text_sm()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child(rename_says(&d.agent)),
         )
         .child(

@@ -4,6 +4,8 @@
 //! what it holds: the face is drawn in from the sides by the part of its size the scale takes off, about the point
 //! the scale keeps, and what it holds keeps its size, so that its text is not laid out again.
 
+use crate::ui::theme::rgb;
+use crate::ui::theme::{NEUTRAL_200, NEUTRAL_900};
 use std::cell::Cell;
 use std::f32::consts::TAU;
 use std::rc::Rc;
@@ -13,7 +15,7 @@ use gasho_gpui::motion::{DurationSpring, Tween, ease};
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, Bounds, BoxShadow, Corners, Div, ElementId, ExternalPaths,
     FileDropEvent, FontWeight, GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, RenderOnce, Rgba, Svg,
-    Transformation, Window, canvas, div, percentage, point, prelude::*, px, relative, rgb, rgba, size,
+    Transformation, Window, canvas, div, percentage, point, prelude::*, px, relative, rgba, size,
 };
 
 use super::super::anim::{Motion, Slots, Timing, Way, presence};
@@ -314,8 +316,8 @@ fn drop_overlay(radius: f32) -> Div {
         .gap_2()
         .text_size(px(13.5))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(0xe5e5e5))
-        .child(icon("paperclip", 18., rgb(0xe5e5e5)))
+        .text_color(NEUTRAL_200())
+        .child(icon("paperclip", 18., NEUTRAL_200()))
         .child("ドロップして添付")
 }
 
@@ -336,8 +338,8 @@ pub(super) struct SendLook {
 
 /// The send button's face, as large as the button, at `look`: its arrow and the stop button's square in it.
 pub(super) fn send_face(look: SendLook) -> Div {
-    let bg = mix(mix(rgba(0xffffff14), rgb(0xffffff), look.lit), rgb(0xe5e5e5), look.hot);
-    let ink = mix(rgb(NEUTRAL_500), rgb(0x171717), look.lit);
+    let bg = mix(mix(rgba(0xffffff14), rgb(0xffffff), look.lit), NEUTRAL_200(), look.hot);
+    let ink = mix(NEUTRAL_500(), NEUTRAL_900(), look.lit);
     let (arrow_opacity, arrow_scale, down) = arrow_at(look.arrow);
     let arrow_scale = arrow_scale * look.scale;
     let (square_opacity, square_scale) = square_at(look.square);
@@ -382,7 +384,9 @@ pub(super) fn send_face(look: SendLook) -> Div {
 /// How far the ring round the send button stands out from it, each side (`-inset-[3px]`).
 pub(super) const RING_OUT: f32 = 3.;
 /// The ring's color (`text-neutral-400`).
-const RING_COLOR: u32 = NEUTRAL_400;
+fn ring_color() -> gpui::Rgba {
+    NEUTRAL_400()
+}
 /// How long the ring takes to turn once (`{ duration: 1.1, ease: "linear" }`).
 const RING_ROUND: Duration = Duration::from_millis(1100);
 
@@ -392,7 +396,7 @@ pub(super) fn send_ring(opacity: f32, scale: f32, turn: f32) -> Svg {
     icon(
         "send-ring",
         40. + 2. * RING_OUT,
-        Hsla::from(rgb(RING_COLOR)).opacity(opacity),
+        Hsla::from(ring_color()).opacity(opacity),
     )
     .with_transformation(Transformation::scale(size(scale, scale)).with_rotation(percentage(turn)))
 }

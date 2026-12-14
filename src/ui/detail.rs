@@ -1,6 +1,7 @@
 //! The session screen, as gasho-web's `views/session.tsx` lays it out: the tabs and the header, the transcript in a
 //! column in the middle, the message box floating under it, and the footer.
 
+use crate::ui::theme::rgb;
 use gasho_gpui::attachment::{MessagePart, message_parts, sent_attachment};
 use gasho_gpui::emoji;
 use gasho_gpui::image_view::{self, is_attached_image};
@@ -19,7 +20,7 @@ use gpui::{
     Animation, AnyElement, App, AvailableSpace, BorderStyle, Bounds, ContentMask, Context, Corners, Div, Element,
     ElementId, Entity, FontWeight, GlobalElementId, HighlightStyle, HoverListenerMode, Hsla, InspectorElementId,
     LayoutId, MouseButton, ObjectFit, Pixels, Rgba, ScrollHandle, SharedString, StyledText, TextAlign, TextRun, Window,
-    canvas, checkerboard, div, fill, img, outline, point, prelude::*, px, relative, rgb, rgba, size,
+    canvas, checkerboard, div, fill, img, outline, point, prelude::*, px, relative, rgba, size,
 };
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -494,12 +495,12 @@ fn fold_border() -> gpui::Rgba {
 }
 
 fn fold_ground() -> gpui::Rgba {
-    rgba(0x12121299)
+    alpha(SURFACE(), 0x99)
 }
 
 /// `bg-primary/10`: the ground of what the person sent.
 fn bubble_ground() -> gpui::Rgba {
-    rgba(0xe5e5e51a)
+    alpha(PRIMARY(), 0x1a)
 }
 
 /// `transcript`: [`render_transcript_area`], or the view that draws it.
@@ -633,7 +634,7 @@ fn behind_composer() -> impl IntoElement {
         |bounds, (), window, _| {
             let height = f32::from(bounds.size.height);
             let color = |y: f32| {
-                let mut color: Hsla = rgb(BACKGROUND).into();
+                let mut color: Hsla = BACKGROUND().into();
                 color.a = behind_alpha(y, height);
                 color
             };
@@ -861,7 +862,7 @@ fn render_transcript(
         div()
             .text_center()
             .tw_text_sm_by(scale)
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .child(text)
     };
     let failed = failed_message(detail);
@@ -876,9 +877,9 @@ fn render_transcript(
             .items_center()
             .gap_2()
             .tw_text_xs_by(scale)
-            .text_color(rgb(MUTED_FG));
+            .text_color(MUTED_FG());
         if let Some(error) = failed {
-            row.child(div().min_w_0().truncate().text_color(rgb(DESTRUCTIVE)).child(error))
+            row.child(div().min_w_0().truncate().text_color(DESTRUCTIVE()).child(error))
                 .when(transcript.start > 0, |row| {
                     row.child(
                         pill_button("retry-older", "もう一度", scale)
@@ -888,7 +889,7 @@ fn render_transcript(
         } else if detail.loading == Some(Loading::Older) {
             row.child(place(
                 // `animate-spin` without `motion-reduce:animate-none`: it turns all the same.
-                anim::spinner("older-loading", "loader-circle", 14., rgb(MUTED_FG)),
+                anim::spinner("older-loading", "loader-circle", 14., MUTED_FG()),
                 view.layer,
             ))
             .child("前の会話を読み込んでいます…")
@@ -905,7 +906,7 @@ fn render_transcript(
                 .items_center()
                 .gap_2()
                 .tw_text_sm_by(scale)
-                .text_color(rgb(DESTRUCTIVE))
+                .text_color(DESTRUCTIVE())
                 .child(said)
                 .child(
                     pill_button("reload", "もう一度", scale).on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
@@ -1214,7 +1215,7 @@ fn render_sent_prompts(
                 .rounded_full()
                 .border_1()
                 .border_color(rest)
-                .bg(alpha(SURFACE, 0xf2))
+                .bg(alpha(SURFACE(), 0xf2))
                 // `shadow-[0_10px_30px_rgba(0,0,0,0.6)]` under `ring-1 ring-white/5`.
                 .shadow(with_ring(
                     vec![css_shadow(0., 10., 30., 0., alpha(0x000000, 0x99))],
@@ -1222,7 +1223,7 @@ fn render_sent_prompts(
                     alpha(0xffffff, 0x0d),
                 ))
                 .text_size(chat_px(12., scale))
-                .text_color(rgb(FOREGROUND))
+                .text_color(FOREGROUND())
                 .when(active.is_some(), |pill| {
                     // Radix opens it as the button goes down.
                     pill.block_mouse_except_scroll()
@@ -1234,14 +1235,14 @@ fn render_sent_prompts(
                         })
                 })
                 .hover_colors(HoverColors::default().border(rest, if active.is_some() { border_hover() } else { rest }))
-                .child(icon("message-square", 12., rgb(MUTED_FG)).flex_none())
+                .child(icon("message-square", 12., MUTED_FG()).flex_none())
                 .child(div().min_w_0().truncate().child(said))
                 .child(div().flex_none().child(anim::chevron(
                     "sent-prompts-chevron",
                     Turn::Half,
                     open,
                     12.,
-                    rgb(MUTED_FG),
+                    MUTED_FG(),
                     Tween::TRANSITION,
                 )))
                 .with_transition(
@@ -1295,7 +1296,7 @@ fn render_sent_prompts(
                 .rounded(px(RADIUS_2XL))
                 .border_1()
                 .border_color(border())
-                .bg(rgb(SURFACE))
+                .bg(SURFACE())
                 .shadow(TwShadow::Xl.layers());
             let centered_list = list.clone();
             // `animate-in fade-in-0 zoom-in-95`, as a menu of gasho-web comes in.
@@ -1325,7 +1326,7 @@ fn render_sent_prompts(
                     .border_color(gpui::transparent_black())
                     // Out of the conversation's text (a portal): `text-xs` at its own size.
                     .tw_text_xs()
-                    .text_color(rgb(FOREGROUND))
+                    .text_color(FOREGROUND())
                     .occlude()
                     .on_mouse_down_out(move |_, _, cx| {
                         let _ = dismiss_root.update(cx, |this, cx| this.dismiss_popover(cx));
@@ -1336,7 +1337,7 @@ fn render_sent_prompts(
                             .px(px(10.))
                             .pt_1()
                             .pb_1p5()
-                            .text_color(rgb(MUTED_FG))
+                            .text_color(MUTED_FG())
                             .child("送った文"),
                     )
                     .children(sent.iter().enumerate().rev().enumerate().map(|(shown, (index, item))| {
@@ -1360,8 +1361,8 @@ fn render_sent_prompts(
                             } else {
                                 gpui::transparent_black().into()
                             })
-                            .when(current, |b| b.bg(rgb(SURFACE_RAISED)))
-                            .when(highlight == Some(shown), |b| b.bg(rgb(SURFACE_HOVER)))
+                            .when(current, |b| b.bg(SURFACE_RAISED()))
+                            .when(highlight == Some(shown), |b| b.bg(SURFACE_HOVER()))
                             // Radix's item takes the highlight as the pointer moves on it, and gives it up as it leaves.
                             .on_mouse_move(move |_, _, cx| {
                                 let _ = hover_root.update(cx, |this, cx| this.highlight_sent(Some(shown), cx));
@@ -1379,7 +1380,7 @@ fn render_sent_prompts(
                             .children(
                                 times[index]
                                     .clone()
-                                    .map(|time| div().flex_none().tabular_nums().text_color(rgb(MUTED_FG)).child(time)),
+                                    .map(|time| div().flex_none().tabular_nums().text_color(MUTED_FG()).child(time)),
                             )
                     })),
             )
@@ -1544,7 +1545,7 @@ pub(super) fn render_working(work: &Working, now: f64, scale: f32, shown: Shown)
                             .truncate()
                             .tw_text_xs_by(scale)
                             .tabular_nums()
-                            .text_color(rgb(MUTED_FG))
+                            .text_color(MUTED_FG())
                             .child(format!("({meta})")),
                     )
                 }),
@@ -1557,7 +1558,7 @@ pub(super) fn render_working(work: &Working, now: f64, scale: f32, shown: Shown)
                     .gap_2()
                     .pl_7()
                     .tw_text_xs_by(scale)
-                    .text_color(rgb(MUTED_FG))
+                    .text_color(MUTED_FG())
                     .child("⎿")
                     .child(div().min_w_0().truncate().font_family(MONO).child(tool)),
             )
@@ -1793,9 +1794,9 @@ fn pill_button(id: &'static str, label: &'static str, scale: f32) -> Hovered<gpu
         .border_1()
         .border_color(border())
         .tw_text_xs_by(scale)
-        .text_color(rgb(MUTED_FG))
+        .text_color(MUTED_FG())
         .cursor_pointer()
-        .hover_now(|b| b.text_color(rgb(FOREGROUND)))
+        .hover_now(|b| b.text_color(FOREGROUND()))
         .child(label)
 }
 
@@ -1876,7 +1877,7 @@ pub(super) fn render_item(
 fn sidechain_label(scale: f32) -> impl IntoElement {
     div()
         .text_size(chat_px(10., scale))
-        .text_color(rgb(MUTED_FG))
+        .text_color(MUTED_FG())
         .child("サブエージェント")
 }
 
@@ -1911,7 +1912,7 @@ fn render_entry(
     scale: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let line = |color: u32, name: &'static str| {
+    let line = |color: gpui::Rgba, name: &'static str| {
         div()
             .flex()
             .items_center()
@@ -1921,14 +1922,14 @@ fn render_entry(
             .child(icon(name, 14., rgb(color)))
     };
     if entry.unreadable {
-        return line(DESTRUCTIVE, "circle-alert")
+        return line(DESTRUCTIVE(), "circle-alert")
             .child("この行を表示できません")
             .into_any_element();
     }
     if entry.interrupted {
-        return line(AMBER_400, "triangle-alert")
+        return line(rgb(AMBER_400), "triangle-alert")
             .child("割り込まれました")
-            .children(time_of(entry, clock).map(|t| div().text_color(rgb(MUTED_FG)).child(t)))
+            .children(time_of(entry, clock).map(|t| div().text_color(MUTED_FG()).child(t)))
             .into_any_element();
     }
     let key = format!("md-{number}");
@@ -2022,7 +2023,7 @@ fn render_entry(
                             .flex()
                             .justify_end()
                             .text_size(chat_px(10., scale))
-                            .text_color(rgb(MUTED_FG))
+                            .text_color(MUTED_FG())
                             .child(div().whitespace_nowrap().child(t))
                     })),
             )
@@ -2034,7 +2035,7 @@ fn render_entry(
             .flex_col()
             .tw_text_xs_by(scale)
             .italic()
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .children(shown)
             .into_any_element();
     }
@@ -2213,7 +2214,7 @@ fn attachment_chip(
         .rounded(px(RADIUS_LG))
         .bg(rgba(0xffffff0f))
         .tw_text_xs_by(scale)
-        .child(icon("paperclip", 14., rgb(FOREGROUND)))
+        .child(icon("paperclip", 14., FOREGROUND()))
         .child(div().min_w_0().truncate().child(name.to_owned()))
         .hover_now(move |b| if image { b.bg(rgba(0xffffff1a)) } else { b })
         .when(image, |b| {
@@ -2296,7 +2297,7 @@ fn render_pending(key: &str, pending: &Pending, detail: &Detail, scale: f32, cx:
                                     .rounded(px(RADIUS_MD))
                                     .bg(alpha(0xffffff, 0x0f))
                                     .tw_text_xs_by(scale)
-                                    .child(icon("paperclip", 14., rgb(FOREGROUND)))
+                                    .child(icon("paperclip", 14., FOREGROUND()))
                                     .child(div().min_w_0().truncate().child(name.clone()))
                             })),
                     )
@@ -2306,7 +2307,7 @@ fn render_pending(key: &str, pending: &Pending, detail: &Detail, scale: f32, cx:
                         .flex()
                         .justify_end()
                         .text_size(chat_px(10., scale))
-                        .text_color(rgb(MUTED_FG))
+                        .text_color(MUTED_FG())
                         .child(div().min_w_0().text_right().child(state)),
                 ),
         )
@@ -2376,7 +2377,7 @@ fn shell_card(
                         .tw_text_xs_by(scale)
                         .leading_relaxed()
                         .when(stdout.is_empty() && stderr.is_empty(), |b| {
-                            b.child(div().text_color(rgb(MUTED_FG)).child("（出力なし）"))
+                            b.child(div().text_color(MUTED_FG()).child("（出力なし）"))
                         })
                         .when(!stdout.is_empty(), |b| b.child(div().child(mono_text(stdout))))
                         .when(!stderr.is_empty(), |b| {
@@ -2393,7 +2394,7 @@ fn shell_card(
                         .pt_1()
                         .pb_2()
                         .text_size(chat_px(10., scale))
-                        .text_color(rgb(MUTED_FG))
+                        .text_color(MUTED_FG())
                         .child(footer),
                 )
             }),
@@ -2427,8 +2428,8 @@ fn render_compaction(
                 .gap_3()
                 .py_1()
                 .tw_text_xs_by(scale)
-                .text_color(rgb(MUTED_FG))
-                .hover_now(move |b| if folds { b.text_color(rgb(FOREGROUND)) } else { b })
+                .text_color(MUTED_FG())
+                .hover_now(move |b| if folds { b.text_color(FOREGROUND()) } else { b })
                 .when(folds, |b| {
                     b.hover_group(FOLD_LINE)
                         .cursor_pointer()
@@ -2441,7 +2442,7 @@ fn render_compaction(
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .child(line_icon("fold-vertical", MUTED_FG))
+                        .child(line_icon("fold-vertical", MUTED_FG()))
                         .child("会話を要約しました")
                         .children(time.map(|time| div().tabular_nums().child(time)))
                         .when(summary.is_some(), |b| b.child(fold_chevron(open))),
@@ -2461,7 +2462,7 @@ fn render_compaction(
                     .border_color(fold_border())
                     .bg(fold_ground())
                     .tw_text_xs_by(scale)
-                    .text_color(rgba(0xfafafacc))
+                    .text_color(alpha(FOREGROUND(), 0xcc))
                     .child(markdown_body(
                         &format!("{key}-md"),
                         &detail.transcript_cache.markdown(summary),
@@ -2541,7 +2542,7 @@ pub(super) fn tool_label(name: &str, summary: &str) -> [gpui::Div; 2] {
             .truncate()
             .font_family(MONO)
             .font_weight(FontWeight::MEDIUM)
-            .text_color(alpha(FOREGROUND, 0xe6))
+            .text_color(alpha(FOREGROUND(), 0xe6))
             .child(name.to_owned()),
         // A very long input would take long to lay out; the start of it fills the line.
         div()
@@ -2626,10 +2627,10 @@ fn tool_fold(
         .min_w_0()
         .items_center()
         .gap_2()
-        .child(line_icon("wrench", if error { DESTRUCTIVE } else { MUTED_FG }))
+        .child(line_icon("wrench", if error { DESTRUCTIVE() } else { MUTED_FG() }))
         .children(tool_label(shown.name, &shown.summary))
         .when(error, |b| {
-            b.child(div().ml_auto().flex_none().text_color(rgb(DESTRUCTIVE)).child("エラー"))
+            b.child(div().ml_auto().flex_none().text_color(DESTRUCTIVE()).child("エラー"))
         });
     fold_box(
         key,
@@ -2657,12 +2658,12 @@ fn orphan_result(
         .min_w_0()
         .items_center()
         .gap_2()
-        .child(line_icon("wrench", if is_error { DESTRUCTIVE } else { MUTED_FG }))
+        .child(line_icon("wrench", if is_error { DESTRUCTIVE() } else { MUTED_FG() }))
         .child(
             div()
                 .min_w_0()
                 .truncate()
-                .when(is_error, |b| b.text_color(rgb(DESTRUCTIVE)))
+                .when(is_error, |b| b.text_color(DESTRUCTIVE()))
                 .child(part.label.clone()),
         );
     fold_box(key, detail.toggled.contains(key), title, vec![part], scale, cx)
@@ -2704,12 +2705,12 @@ fn tools_fold(
                 .gap_2()
                 .px(px(10.))
                 .py(px(6.))
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .cursor_pointer()
-                .hover_now(|b| b.text_color(rgb(FOREGROUND)))
+                .hover_now(|b| b.text_color(FOREGROUND()))
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
                 .child(fold_chevron(open))
-                .child(line_icon("wrench", if errors > 0 { DESTRUCTIVE } else { MUTED_FG }))
+                .child(line_icon("wrench", if errors > 0 { DESTRUCTIVE() } else { MUTED_FG() }))
                 .child(
                     div()
                         .debug_selector(|| "tools-count".into())
@@ -2734,7 +2735,7 @@ fn tools_fold(
                             .debug_selector(|| "tools-errors".into())
                             .ml_auto()
                             .flex_none()
-                            .text_color(rgb(DESTRUCTIVE))
+                            .text_color(DESTRUCTIVE())
                             .child(format!("エラー {errors} 回")),
                     )
                 }),
@@ -2795,7 +2796,7 @@ fn status_icon(state: CallState, key: &str, layer: Option<&Slots>) -> impl IntoE
                     SharedString::from(format!("step-running-{key}")),
                     "rotate-cw",
                     12.,
-                    rgb(FOREGROUND),
+                    FOREGROUND(),
                 )
                 .reduced_to(0.),
                 layer,
@@ -2805,14 +2806,13 @@ fn status_icon(state: CallState, key: &str, layer: Option<&Slots>) -> impl IntoE
             .child(icon("check-thick", 12., rgb(EMERALD_400))),
         CallState::Error => mark
             .bg(alpha(RED_500, 0x33))
-            .child(icon("circle-alert", 14., rgb(DESTRUCTIVE))),
-        CallState::Stopped => {
-            mark.border_1()
-                .border_color(alpha(0xffffff, 0x14))
-                .child(icon("pause", 12., rgb(MUTED_FG)))
-        }
+            .child(icon("circle-alert", 14., DESTRUCTIVE())),
+        CallState::Stopped => mark
+            .border_1()
+            .border_color(alpha(0xffffff, 0x14))
+            .child(icon("pause", 12., MUTED_FG())),
     };
-    div().flex_none().rounded_full().bg(rgb(SURFACE)).child(mark)
+    div().flex_none().rounded_full().bg(SURFACE()).child(mark)
 }
 
 /// A call on a timeline: its state and what it worked on, on a line that opens on its input and its result. `place`:
@@ -2845,9 +2845,9 @@ fn timeline_step(
                 .gap_2()
                 .px(px(10.))
                 .py(px(6.))
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .cursor_pointer()
-                .hover_now(|b| b.text_color(rgb(FOREGROUND)))
+                .hover_now(|b| b.text_color(FOREGROUND()))
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
                 .when(after, |b| b.child(timeline_line().top_0().bottom(relative(0.5))))
                 .when(before, |b| b.child(timeline_line().top(relative(0.5)).bottom_0()))
@@ -2859,7 +2859,7 @@ fn timeline_step(
                         .min_w_0()
                         .items_center()
                         .gap_2()
-                        .when(state == CallState::Running, |b| b.text_color(rgb(FOREGROUND)))
+                        .when(state == CallState::Running, |b| b.text_color(FOREGROUND()))
                         .children(tool_label(shown.name, &shown.summary)),
                 )
                 .child(anim::chevron(
@@ -2867,7 +2867,7 @@ fn timeline_step(
                     Turn::Half,
                     open,
                     14.,
-                    alpha(MUTED_FG, 0x99),
+                    alpha(MUTED_FG(), 0x99),
                     // `motion-reduce:transition-none`.
                     if anim::motion_reduced(cx) {
                         Tween::TRANSITION.lasting(0)
@@ -2896,7 +2896,7 @@ fn timeline_step(
                                 div()
                                     .text_size(chat_px(10.5, scale))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(if part.error { DESTRUCTIVE } else { MUTED_FG }))
+                                    .text_color(rgb(if part.error { DESTRUCTIVE() } else { MUTED_FG() }))
                                     .child(part.label),
                             )
                             .child(
@@ -2905,7 +2905,7 @@ fn timeline_step(
                                     .rounded(px(RADIUS_MD))
                                     .border_1()
                                     .border_color(alpha(0xffffff, 0x0a))
-                                    .bg(alpha(SURFACE_RAISED, 0x80)),
+                                    .bg(alpha(SURFACE_RAISED(), 0x80)),
                             )
                     })),
             )
@@ -2922,7 +2922,7 @@ pub(super) fn fold_text(id: String, text: &str, scale: f32) -> gpui::Stateful<gp
         .font_family(MONO)
         .text_size(chat_px(11., scale))
         .leading_relaxed()
-        .text_color(alpha(FOREGROUND, 0xcc))
+        .text_color(alpha(FOREGROUND(), 0xcc))
         // A very long output would take long to lay out; the start of it says what it was.
         .child(mono_text(clip(text, 20_000)))
 }
@@ -2931,10 +2931,10 @@ pub(super) fn fold_text(id: String, text: &str, scale: f32) -> gpui::Stateful<gp
 const FOLD_LINE: &str = "fold-line";
 
 /// An icon on a fold's line, lit with its text as the line is hovered.
-fn line_icon(name: &'static str, color: u32) -> GroupLit<gpui::Svg> {
-    icon(name, 14., rgb(color)).group_hover_now(FOLD_LINE, move |icon| {
-        if color == MUTED_FG {
-            icon.text_color(rgb(FOREGROUND))
+fn line_icon(name: &'static str, color: impl Tint) -> GroupLit<gpui::Svg> {
+    icon(name, 14., color.tint()).group_hover_now(FOLD_LINE, move |icon| {
+        if color.tint() == MUTED_FG() {
+            icon.text_color(FOREGROUND())
         } else {
             icon
         }
@@ -2949,7 +2949,7 @@ fn fold_chevron(open: bool) -> impl IntoElement {
         Turn::Quarter,
         open,
         14.,
-        rgb(MUTED_FG),
+        MUTED_FG(),
         FOLD_LINE,
         Tween::TRANSITION,
     )
@@ -2983,9 +2983,9 @@ fn fold_box(
                 .gap_2()
                 .px(px(10.))
                 .py(px(6.))
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .cursor_pointer()
-                .hover_now(|b| b.text_color(rgb(FOREGROUND)))
+                .hover_now(|b| b.text_color(FOREGROUND()))
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
                 .child(fold_chevron(open))
                 .child(title),
@@ -3000,7 +3000,7 @@ fn fold_box(
                             .px_3()
                             .pt_2()
                             .text_size(chat_px(10.5, scale))
-                            .text_color(rgb(if part.error { DESTRUCTIVE } else { MUTED_FG }))
+                            .text_color(rgb(if part.error { DESTRUCTIVE() } else { MUTED_FG() }))
                             .child(part.label),
                     )
                     .child(
@@ -3089,7 +3089,7 @@ pub(super) fn render_visual(
     let row = |cells: &[String], head: bool, last: bool| {
         div()
             .flex()
-            .when(head, |b| b.bg(rgb(SURFACE_RAISED)).font_weight(FontWeight::SEMIBOLD))
+            .when(head, |b| b.bg(SURFACE_RAISED()).font_weight(FontWeight::SEMIBOLD))
             .when(!last, |b| b.border_b_1().border_color(border()))
             .children(cells.iter().enumerate().map(|(col, cell)| {
                 div()
@@ -3111,7 +3111,7 @@ pub(super) fn render_visual(
         .rounded(px(12.))
         .border_1()
         .border_color(border())
-        .bg(rgb(CARD))
+        .bg(CARD())
         .overflow_hidden()
         .child(
             div()
@@ -3124,16 +3124,11 @@ pub(super) fn render_visual(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_size(px(14. * scale))
-                        .text_color(rgb(FOREGROUND))
+                        .text_color(FOREGROUND())
                         .child(visual.title.clone()),
                 )
                 .when_some(visual.caption.clone(), |b, caption| {
-                    b.child(
-                        div()
-                            .text_size(px(12. * scale))
-                            .text_color(rgb(MUTED_FG))
-                            .child(caption),
-                    )
+                    b.child(div().text_size(px(12. * scale)).text_color(MUTED_FG()).child(caption))
                 }),
         )
         .child(
@@ -3150,7 +3145,7 @@ pub(super) fn render_visual(
                         .flex()
                         .flex_col()
                         .text_size(px(13. * scale))
-                        .text_color(rgb(FOREGROUND))
+                        .text_color(FOREGROUND())
                         .child(row(&table.head, true, table.rows.is_empty()))
                         .children(
                             table
@@ -3170,9 +3165,9 @@ pub(super) fn render_visual(
                 .py_2()
                 .border_t_1()
                 .border_color(border())
-                .bg(rgb(SURFACE_RAISED))
+                .bg(SURFACE_RAISED())
                 .text_size(px(12. * scale))
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .when_some(table.note.clone(), |b, note| b.child(note))
                 .when_some(visual.source.clone(), |b, source| {
                     b.child(format!("出どころ：{source}"))
@@ -3196,11 +3191,11 @@ pub(super) fn render_visual(
                                 .py(px(2.))
                                 .rounded(px(RADIUS_SM))
                                 .cursor_pointer()
-                                .hover_now(|b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
+                                .hover_now(|b| b.bg(SURFACE_HOVER()).text_color(FOREGROUND()))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.copy_code(&copy_key, &copy_code, JSON_COPIED_FOR, cx);
                                 }))
-                                .child(icon(if copied { "check" } else { "copy" }, 12., rgb(MUTED_FG)))
+                                .child(icon(if copied { "check" } else { "copy" }, 12., MUTED_FG()))
                                 .child(if copied {
                                     "コピーしました"
                                 } else {
@@ -3245,8 +3240,8 @@ pub(super) fn image_mark(scale: f32) -> Div {
         .items_center()
         .gap_1()
         .tw_text_xs_by(scale)
-        .text_color(rgb(MUTED_FG))
-        .child(icon("image", 14., rgb(MUTED_FG)))
+        .text_color(MUTED_FG())
+        .child(icon("image", 14., MUTED_FG()))
         .child("画像")
 }
 
@@ -3291,8 +3286,8 @@ pub(super) fn render_sent(
                     .items_center()
                     .gap(px(6.))
                     .tw_text_xs_by(scale)
-                    .text_color(rgb(MUTED_FG))
-                    .child(icon("image-off", 14., rgb(MUTED_FG)))
+                    .text_color(MUTED_FG())
+                    .child(icon("image-off", 14., MUTED_FG()))
                     .child(not_readable(media, downloadable)),
             )
         })
@@ -3333,7 +3328,7 @@ pub(super) fn render_sent(
                 div()
                     .text_size(chat_px(13., scale))
                     .leading_relaxed()
-                    .text_color(rgba(0xfafafacc))
+                    .text_color(alpha(FOREGROUND(), 0xcc))
                     .child(caption),
             )
         })
@@ -3342,7 +3337,7 @@ pub(super) fn render_sent(
             b.child(
                 div()
                     .tw_text_xs_by(scale)
-                    .text_color(rgb(DESTRUCTIVE))
+                    .text_color(DESTRUCTIVE())
                     .child(format!("送れませんでした：{error}")),
             )
         })
@@ -3402,7 +3397,7 @@ fn file_chip(
             Some(ChipPress::Save { .. }) | None => b.tooltip(tooltip::text(file.path.clone())),
         })
         .when(saving, |b| b.opacity(0.6))
-        .child(icon(kind_icon, 14., rgb(FOREGROUND)))
+        .child(icon(kind_icon, 14., FOREGROUND()))
         .child(div().min_w_0().truncate().child(file_name(&file.path).to_owned()))
         .when(saving, |b| {
             b.child(
@@ -3410,7 +3405,7 @@ fn file_chip(
                     .flex_none()
                     .whitespace_nowrap()
                     .text_size(chat_px(11., scale))
-                    .text_color(rgb(MUTED_FG))
+                    .text_color(MUTED_FG())
                     .child("保存中…"),
             )
         })
@@ -3533,7 +3528,7 @@ fn unavailable(id: &str, path: &str, why: &str, cell: bool, narrow: bool, scale:
     let name = file_name(path);
     let text = format!("{name}{why}");
     let named = HighlightStyle {
-        color: Some(rgba(0xfafafacc).into()),
+        color: Some(alpha(FOREGROUND(), 0xcc).into()),
         font_weight: Some(FontWeight::MEDIUM),
         ..HighlightStyle::default()
     };
@@ -3548,7 +3543,7 @@ fn unavailable(id: &str, path: &str, why: &str, cell: bool, narrow: bool, scale:
         .border_1()
         .border_color(fold_border())
         .tw_text_xs_by(scale)
-        .text_color(rgb(MUTED_FG))
+        .text_color(MUTED_FG())
         .map(|b| {
             if cell {
                 b.h(px(slot_height(true, narrow)))
@@ -3561,7 +3556,7 @@ fn unavailable(id: &str, path: &str, why: &str, cell: bool, narrow: bool, scale:
                 b.items_center()
             }
         })
-        .child(div().flex_none().child(icon("image-off", 16., rgb(MUTED_FG))))
+        .child(div().flex_none().child(icon("image-off", 16., MUTED_FG())))
         .child(
             div()
                 .min_w_0()
