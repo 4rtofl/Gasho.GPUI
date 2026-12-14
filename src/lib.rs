@@ -2,6 +2,7 @@
 //! never to gasho-daemon (4rtofl/Gasho.GPUI#1).
 
 pub mod attachment;
+pub mod automation;
 pub mod bulk_update;
 #[cfg(feature = "just-chat")]
 pub mod chat_availability;

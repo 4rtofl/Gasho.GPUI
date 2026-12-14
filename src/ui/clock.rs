@@ -31,6 +31,11 @@ impl Clock {
         relative_time(at, self.now)
     }
 
+    /// The system's offset from UTC at `now`, in seconds east of it.
+    pub(super) fn offset(&self) -> i64 {
+        self.offset
+    }
+
     /// The time of day of `at` here: "09:07" (gasho-web's `clockTime`).
     pub(super) fn time_of_day(&self, at: f64) -> String {
         local_time::clock_time(at, self.offset)

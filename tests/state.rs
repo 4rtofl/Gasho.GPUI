@@ -1470,7 +1470,7 @@ fn says_the_features_it_takes_and_asks_for_a_machine_again() {
             "beta":["session-accounts","codex-account-servers","session-paging","skill-tags","attachment-thumbnails","settings-sidebar",
                 "reply-visuals","reply-images","ai-response-cards",
                 "activity-while-working","work-steps","just-chat-pickers","beta-screen-columns",
-                "notification-read-all","account-usage"]})
+                "notification-read-all","account-usage","github-automations","review-request-automations"]})
     );
     assert_eq!(
         serde_json::to_value(ClientToHub::MachineGet { machine: "m1".into() }).unwrap(),

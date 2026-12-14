@@ -17,6 +17,7 @@ use gpui::{
 };
 
 use gasho_gpui::motion::{Tween, ease};
+use gasho_gpui::state::GITHUB_AUTOMATIONS;
 
 use super::anim::{self, GroupHoverExt, HoverColors, HoverColorsExt, Hovered, Slots, TransitionExt, Turn};
 use super::icons::icon;
@@ -315,6 +316,10 @@ fn render_list(
             Route::Plugins,
             plugins_badge(live),
         ))
+        // While its Beta feature is enabled (4rtofl/Gasho.Epic#251).
+        .when(live.machines.beta_enabled(GITHUB_AUTOMATIONS), |b| {
+            b.child(page("automations", "自動処理", "bot", Route::Automations, None))
+        })
         .when(live.machines.beta_features().is_some(), |b| {
             b.child(page("beta", "Beta 機能", "flask-conical", Route::Beta, None))
         })
@@ -946,6 +951,7 @@ fn route_page(route: &Route) -> Option<&'static str> {
         Route::Home => Some("home"),
         Route::Devices => Some("devices"),
         Route::Plugins => Some("plugins"),
+        Route::Automations => Some("automations"),
         Route::Beta => Some("beta"),
         Route::Settings => Some("settings"),
         Route::Session { .. } | Route::Worktree { .. } => None,

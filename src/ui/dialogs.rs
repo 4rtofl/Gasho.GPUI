@@ -81,6 +81,7 @@ pub enum Dialog {
     EndOutside(EndOutside),
     DeviceRename(DeviceDialog),
     DeviceRevoke(DeviceDialog),
+    DeviceUpdate(devices::UpdateDialog),
     RepoUnregister(RepoUnregister),
     SessionRemove(SessionRemove),
     SessionFork(SessionFork),
@@ -419,6 +420,7 @@ impl Dialog {
             Self::BulkRemove(d) => d.busy(),
             Self::EndOutside(d) => d.busy.is_some(),
             Self::DeviceRename(d) | Self::DeviceRevoke(d) => d.busy,
+            Self::DeviceUpdate(d) => d.busy(),
             Self::RepoUnregister(d) => d.busy.is_some(),
             Self::SessionRemove(d) => d.busy.is_some(),
             Self::SessionRename(d) => d.busy.is_some(),
@@ -468,6 +470,11 @@ impl Dialog {
             }
             // Asked over HTTP, not over the lost connection: its answer still comes.
             Self::DeviceRename(_) | Self::DeviceRevoke(_) => {}
+            Self::DeviceUpdate(d) => {
+                if d.request.take().is_some() {
+                    d.error = Some(LOST.into());
+                }
+            }
             Self::RepoUnregister(d) => d.connection_lost(),
             Self::SessionRemove(d) => d.connection_lost(),
             Self::SessionFork(d) => d.connection_lost(),
@@ -666,6 +673,7 @@ impl Dialog {
                 | Self::BulkRemove(_)
                 | Self::EndOutside(_)
                 | Self::DeviceRevoke(_)
+                | Self::DeviceUpdate(_)
                 | Self::RepoUnregister(_)
                 | Self::SessionRemove(_)
                 | Self::StableConfirm(_)
@@ -747,6 +755,10 @@ impl Dialog {
             Self::DeviceRevoke(d) => {
                 stops.push(control(Control::Cancel, !d.busy));
                 stops.push(control(Control::Confirm, !d.busy));
+            }
+            Self::DeviceUpdate(d) => {
+                stops.push(control(Control::Cancel, !d.busy()));
+                stops.push(control(Control::Confirm, !d.busy()));
             }
             Self::RepoUnregister(d) => {
                 let free = d.busy.is_none();
@@ -1224,6 +1236,13 @@ pub fn render(
             cx,
         ),
         Dialog::DeviceRevoke(d) => modal("device-revoke", 448., devices::render_revoke(d, focus, cx), None, cx),
+        Dialog::DeviceUpdate(d) => modal(
+            "device-update",
+            448.,
+            devices::render_update(live, d, focus, cx),
+            None,
+            cx,
+        ),
         Dialog::RepoUnregister(d) => modal("repo-unregister", 448., repo_unregister::render(d, focus, cx), None, cx),
         Dialog::StableConfirm(d) => modal("stable-confirm", 448., stable_confirm::render(d, focus, cx), None, cx),
         Dialog::SessionRemove(d) => modal(
@@ -3952,6 +3971,8 @@ impl Root {
             }
             // Answered over HTTP, in `devices`.
             Dialog::DeviceRename(_) | Dialog::DeviceRevoke(_) => return,
+            // Answered in `devices`.
+            Dialog::DeviceUpdate(_) => return,
             Dialog::RepoUnregister(d) => match d.answered(request_id, result) {
                 None => return,
                 Some(true) => live.dialog = None,
