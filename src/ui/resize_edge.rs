@@ -2,10 +2,11 @@
 //! right edge of the sidebar and the left edge of the panel beside the conversation. Pressed twice, it takes the pane
 //! back to its own width; with the focus, ←/→ move it by 8. A width it is let go at, or moved to by a key, is kept.
 
+use crate::ui::theme::rgb;
 use gasho_gpui::motion::Tween;
 use gpui::{
     App, Context, CursorStyle, FocusHandle, HoverListenerMode, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Window, div, prelude::*, px, rgb,
+    MouseMoveEvent, Window, div, prelude::*, px,
 };
 
 use super::anim::{TransitionExt, mix_oklab};

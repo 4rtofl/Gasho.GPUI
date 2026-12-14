@@ -16,7 +16,7 @@ use gpui::{
     AbsoluteLength, Along, AnyElement, App, Axis, Bounds, CursorStyle, Div, Edges, Element, ElementId, EntityId,
     GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Overflow, Pixels, Point, ScrollHandle, Size, Stateful,
-    StatefulInteractiveElement, StyleRefinement, Styled, Window, fill, point, px, rgb, size,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window, fill, point, px, size,
 };
 
 use super::anim::motion_reduced;
@@ -310,11 +310,7 @@ impl Bar {
 
 /// The thumb's color: `--border-hover`, or `--muted-foreground` under the pointer or while held.
 fn thumb_color(lit: bool) -> Hsla {
-    if lit {
-        rgb(MUTED_FG).into()
-    } else {
-        border_hover().into()
-    }
+    if lit { MUTED_FG().into() } else { border_hover().into() }
 }
 
 impl Element for Scrollbars {
@@ -685,6 +681,7 @@ mod tests {
 
     use super::super::anim::set_motion_reduced;
     use super::*;
+    use crate::ui::theme::rgb;
 
     /// A list's row, in [`Probe`].
     const ROW: f32 = 20.;

@@ -9,7 +9,7 @@ use std::rc::Rc;
 use gasho_gpui::dashboard::session_label;
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, CommandResult, SessionInfo, SessionStatus};
 use gasho_gpui::worktree::{self, shown_status};
-use gpui::{Context, FontWeight, HighlightStyle, SharedString, div, prelude::*, px, rgb};
+use gpui::{Context, FontWeight, HighlightStyle, SharedString, div, prelude::*, px};
 
 use super::super::rich_text::{Inlines, Piece, rich_text};
 use super::super::session_tabs::route_after_removal;
@@ -101,7 +101,7 @@ pub(super) fn render(
                 .flex_col()
                 .gap(px(6.))
                 .tw_text_sm()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child(div().child(what))
                 .child(div().child(kept)),
         )

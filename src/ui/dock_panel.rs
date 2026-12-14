@@ -2,9 +2,7 @@ use gasho_gpui::{
     file_text::parent_path,
     state::{ClientToHub, HubToClient},
 };
-use gpui::{
-    AnyElement, AnyView, App, BoxShadow, Context, FontWeight, SharedString, Window, div, hsla, prelude::*, px, rgb,
-};
+use gpui::{AnyElement, AnyView, App, BoxShadow, Context, FontWeight, SharedString, Window, div, hsla, prelude::*, px};
 
 use super::anim::{GroupHoverExt, HoverColorsExt};
 use super::icons::icon;
@@ -305,7 +303,7 @@ impl Root {
                 .min_w_0()
                 .min_h_0()
                 .h_full()
-                .bg(rgb(BACKGROUND))
+                .bg(BACKGROUND())
                 .child(body)
                 .into_any_element(),
         )
@@ -357,7 +355,7 @@ impl Root {
                                 .px_4()
                                 .py_4()
                                 .tw_text_sm()
-                                .text_color(rgb(MUTED_FG))
+                                .text_color(MUTED_FG())
                                 .child("セッションを読み込めませんでした"),
                         )
                         .into_any_element()
@@ -408,7 +406,7 @@ impl Root {
                 .size_full()
                 .border_l_1()
                 .border_color(border())
-                .bg(rgb(BACKGROUND))
+                .bg(BACKGROUND())
                 .child(
                     div()
                         .debug_selector(|| "dock-body".into())
@@ -451,7 +449,7 @@ impl Heading {
             .child(
                 div().min_w_0().flex_1().child(beside_title(self.title)).children(
                     self.subtitle
-                        .map(|subtitle| div().truncate().tw_text_xs().text_color(rgb(MUTED_FG)).child(subtitle)),
+                        .map(|subtitle| div().truncate().tw_text_xs().text_color(MUTED_FG()).child(subtitle)),
                 ),
             )
             .when(!self.actions.is_empty(), |b| {
@@ -478,10 +476,9 @@ impl Heading {
                     .cursor_pointer()
                     .tooltip(tooltip::text(CLOSE))
                     .hover_group("panel-close")
-                    .hover_now(|b| b.bg(rgb(SURFACE_RAISED)))
+                    .hover_now(|b| b.bg(SURFACE_RAISED()))
                     .child(
-                        icon("x", 16., rgb(MUTED_FG))
-                            .group_hover_now("panel-close", |icon| icon.text_color(rgb(FOREGROUND))),
+                        icon("x", 16., MUTED_FG()).group_hover_now("panel-close", |icon| icon.text_color(FOREGROUND())),
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))),
             )
@@ -514,10 +511,10 @@ impl Heading {
                     .cursor_pointer()
                     .tooltip(tooltip::text(BACK))
                     .hover_group("top-bar-back")
-                    .hover_now(|b| b.bg(rgb(SURFACE_RAISED)))
+                    .hover_now(|b| b.bg(SURFACE_RAISED()))
                     .child(
-                        icon("arrow-left", 16., rgb(MUTED_FG))
-                            .group_hover_now("top-bar-back", |icon| icon.text_color(rgb(FOREGROUND))),
+                        icon("arrow-left", 16., MUTED_FG())
+                            .group_hover_now("top-bar-back", |icon| icon.text_color(FOREGROUND())),
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))),
             )
@@ -539,7 +536,7 @@ impl Heading {
                             .truncate()
                             .text_size(px(11.))
                             .line_height(px(11. * 1.25))
-                            .text_color(rgb(MUTED_FG))
+                            .text_color(MUTED_FG())
                             .child(subtitle)
                     })),
             )

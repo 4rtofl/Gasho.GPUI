@@ -8,7 +8,7 @@ use std::cell::Cell;
 use gasho_gpui::motion::{Spring, Tween};
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, SharedString, Stateful, Svg, Transformation, Window,
-    div, prelude::*, px, radians, rgb,
+    div, prelude::*, px, radians,
 };
 
 use super::anim::{HoverColorsExt, Hovered, Timing, Transition, TransitionExt, mix_oklab, motion_reduced, part_height};
@@ -28,7 +28,7 @@ fn or_at_once(timing: impl Into<Timing>, reduced: bool) -> Timing {
 /// comes over what it is in (`group-hover:text-foreground`), turned `turn` degrees clockwise by springSnappy while
 /// `open`.
 fn chevron(name: &'static str, turn: f32, open: bool, along: f32, reduced: bool) -> Transition<Svg> {
-    let color = mix_oklab(rgb(MUTED_FG).into(), rgb(FOREGROUND).into(), along);
+    let color = mix_oklab(MUTED_FG().into(), FOREGROUND().into(), along);
     icon(name, 16., color).with_transition(
         "chevron",
         if open { turn } else { 0. },
@@ -83,16 +83,10 @@ pub(super) fn unfold_title(
                                 .gap_2()
                                 .tw_text_sm()
                                 .font_weight(FontWeight::MEDIUM)
-                                .children(glyph.map(|glyph| icon(glyph, 16., rgb(FOREGROUND))))
+                                .children(glyph.map(|glyph| icon(glyph, 16., FOREGROUND())))
                                 .child(title),
                         )
-                        .child(
-                            div()
-                                .mt(px(2.))
-                                .tw_text_xs()
-                                .text_color(rgb(MUTED_FG))
-                                .child(description),
-                        ),
+                        .child(div().mt(px(2.)).tw_text_xs().text_color(MUTED_FG()).child(description)),
                 )
         })
 }
@@ -151,9 +145,9 @@ pub(super) fn smooth_accordion(
     // The frame clips what it holds to its rounded corners in gasho-web: a button lit there has them inside the border.
     let inner = RADIUS_XL - 1.;
     let hovered = if bare {
-        Hsla::from(rgb(FOREGROUND)).opacity(0.04)
+        Hsla::from(FOREGROUND()).opacity(0.04)
     } else {
-        rgb(SURFACE_HOVER).into()
+        SURFACE_HOVER().into()
     };
     let button = div()
         .id("button")
@@ -186,7 +180,7 @@ pub(super) fn smooth_accordion(
                         .truncate()
                         .tw_text_sm()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(FOREGROUND))
+                        .text_color(FOREGROUND())
                         .child(title),
                 )
                 .child(
@@ -213,7 +207,7 @@ pub(super) fn smooth_accordion(
                     .when(!bare, |b| b.px_4().pb_4())
                     .tw_text_sm()
                     .leading_relaxed()
-                    .text_color(rgb(FOREGROUND))
+                    .text_color(FOREGROUND())
                     .child(body);
                 fold.opacity(part).child(part_height("height", part, content))
             });
@@ -222,10 +216,7 @@ pub(super) fn smooth_accordion(
         .flex()
         .flex_col()
         .when(!bare, |b| {
-            b.rounded(px(RADIUS_XL))
-                .border_1()
-                .border_color(border())
-                .bg(rgb(SURFACE))
+            b.rounded(px(RADIUS_XL)).border_1().border_color(border()).bg(SURFACE())
         })
         .child(button)
         .child(fold)

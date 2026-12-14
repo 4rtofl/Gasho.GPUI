@@ -6,7 +6,7 @@
 use gasho_gpui::image_view::{Point, Size, View, WHEEL_LINE, changed, fit_view, movable, move_view, wheel_factor};
 use gpui::{
     Bounds, Context, CursorStyle, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, PinchEvent,
-    Pixels, RenderImage, ScrollEvent, SharedString, canvas, checkerboard, div, fill, img, prelude::*, px, rgb, rgba,
+    Pixels, RenderImage, ScrollEvent, SharedString, canvas, checkerboard, div, fill, img, prelude::*, px, rgba,
 };
 
 use super::anim::HoverColorsExt;
@@ -278,7 +278,7 @@ pub(super) fn render(
                 .py_6()
                 .text_center()
                 .tw_text_sm()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child(UNREADABLE),
         ),
         (None, _) => stage,
@@ -301,7 +301,7 @@ pub(super) fn render(
             .gap_y_2()
             .tw_text_xs()
             .tabular_nums()
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .child(format!("{} × {} px", natural.width, natural.height))
             .child(
                 div()
@@ -331,7 +331,7 @@ pub(super) fn render(
                             .border_color(border())
                             .cursor_pointer()
                             .hover_now(|b| b.border_color(border_hover()))
-                            .child(icon("maximize", 14., rgb(MUTED_FG)))
+                            .child(icon("maximize", 14., MUTED_FG()))
                             .child("全体を表示")
                             .on_click(cx.listener(|this, _, _, cx| this.fit_attached_image(cx))),
                     ),

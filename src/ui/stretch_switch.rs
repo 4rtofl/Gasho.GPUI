@@ -16,6 +16,7 @@
 //! gasho-web's is a `button`, which Tab reaches and Space or Enter turns; here the caller gives it the focus and the
 //! keys, and rings it (`focus_ring`), as it does [`super::theme::switch`].
 
+use crate::ui::theme::rgb;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -23,14 +24,16 @@ use gasho_gpui::motion::{Spring, Tween};
 use gpui::{
     AnyElement, App, Bounds, DispatchPhase, Div, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla,
     InspectorElementId, Interactivity, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Stateful, StyleRefinement, Window, div, prelude::*, px, rgb,
+    Stateful, StyleRefinement, Window, div, prelude::*, px,
 };
 
 use super::anim::{Timing, TransitionExt, mix_oklab};
-use super::theme::{NEUTRAL_400, PRIMARY, PRIMARY_FG, RADIUS_LG, UNKNOWN_DOT, css_shadow};
+use super::theme::{NEUTRAL_400, NEUTRAL_700, PRIMARY, PRIMARY_FG, RADIUS_LG, css_shadow};
 
 /// `bg-neutral-700`: the track while off.
-const TRACK_OFF: u32 = UNKNOWN_DOT;
+fn track_off() -> gpui::Rgba {
+    NEUTRAL_700()
+}
 /// How much wider the thumb is while pressed (`scaleX: 1.18`).
 const STRETCH_X: f32 = 1.18;
 /// How much shorter (`scaleY: 0.86`).
@@ -162,7 +165,7 @@ fn track(on: bool, size: SwitchSize, held: bool) -> impl IntoElement {
             move |thumb, [x, wide, tall]| thumb.child(thumb_at(m, on, x, wide, tall)),
         ))
         .with_transition("track", if on { 1. } else { 0. }, color, move |track, along| {
-            let bg = mix_oklab(rgb(TRACK_OFF).into(), rgb(PRIMARY).into(), along);
+            let bg = mix_oklab(track_off().into(), PRIMARY().into(), along);
             #[cfg(test)]
             tests::TRACK.set(Some(bg));
             track.bg(bg)
@@ -173,7 +176,7 @@ fn track(on: bool, size: SwitchSize, held: bool) -> impl IntoElement {
 fn thumb_at(m: Measures, on: bool, x: f32, wide: f32, tall: f32) -> Div {
     let (width, height) = (m.thumb * wide, m.thumb * tall);
     // `bg-primary-foreground` on, `bg-neutral-400` off; `shadow-xs`.
-    let color: Hsla = rgb(if on { PRIMARY_FG } else { NEUTRAL_400 }).into();
+    let color: Hsla = rgb(if on { PRIMARY_FG() } else { NEUTRAL_400() }).into();
     div()
         .debug_selector(|| "stretch-switch-thumb".into())
         .absolute()
@@ -374,7 +377,7 @@ mod tests {
     #[gpui::test]
     fn a_click_sends_the_thumb_across_by_spring_snappy_and_turns_the_track_over_200ms(app: &mut TestAppContext) {
         let (row, cx) = row(app, false, SwitchSize::Md, true);
-        assert_eq!(TRACK.get(), Some(rgb(TRACK_OFF).into()));
+        assert_eq!(TRACK.get(), Some(track_off().into()));
         let area = bounds(cx, "stretch-switch");
         cx.simulate_click(area.center(), Modifiers::none());
         redraw(&row, cx);
@@ -384,14 +387,10 @@ mod tests {
         let x = f32::from(thumb(cx).center().x) - 12.;
         assert!((x - snappy(16., 60)).abs() <= 1., "{x}, not {}", snappy(16., 60));
         let mid = TRACK.get().expect("drawn");
-        let want = mix_oklab(
-            rgb(TRACK_OFF).into(),
-            rgb(PRIMARY).into(),
-            ease::TAILWIND.at(60. / 200.),
-        );
+        let want = mix_oklab(track_off().into(), PRIMARY().into(), ease::TAILWIND.at(60. / 200.));
         assert!((mid.l - want.l).abs() < 1e-3, "{mid:?}, not {want:?}");
         after(200, &row, cx);
-        assert_eq!(TRACK.get(), Some(rgb(PRIMARY).into()));
+        assert_eq!(TRACK.get(), Some(PRIMARY().into()));
         after(400, &row, cx);
         assert_eq!(thumb(cx), at(19., 3., 18., 18.));
     }

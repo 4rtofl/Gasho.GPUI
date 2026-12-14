@@ -25,7 +25,7 @@ use gpui::{
     AnyElement, AnyView, App, Bounds, Canvas, ContentMask, Context, Element, ElementId, Empty, Entity, GlobalElementId,
     InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
     Pixels, Render, SharedString, Size, Style, StyleRefinement, Task, WeakEntity, Window, canvas, deferred, div,
-    prelude::*, rems, rgb,
+    prelude::*, rems,
 };
 
 use super::anim::{self, Layer, Slots};
@@ -401,7 +401,7 @@ impl Render for Shell {
             )
             .relative()
             .size_full()
-            .bg(rgb(BACKGROUND))
+            .bg(BACKGROUND())
             .map(window_text)
             .child(Beneath {
                 over: AnyView::from(self.root.clone())
@@ -741,7 +741,7 @@ impl Root {
 /// rather than gpui's own (1.618 times it).
 fn window_text<E: Styled>(el: E) -> E {
     el.font_family(fonts::sans())
-        .text_color(rgb(FOREGROUND))
+        .text_color(FOREGROUND())
         .text_size(rems(0.875))
         .leading_normal()
 }
@@ -796,6 +796,7 @@ mod tests {
     use super::super::tests::{hub_event, root_for_test};
     use super::super::{INPUT, MediaEntry, PALETTE, Pending, SidePanel};
     use super::*;
+    use crate::ui::theme::rgb;
     use gasho_gpui::hub::ProtocolMismatch;
 
     /// Changes `root` as `change` does, then notifies it, as each change made from an event does: whether the
@@ -2626,12 +2627,16 @@ mod tests {
         cx.simulate_mouse_move(edge.center(), None, none);
         let halfway = after(75, cx).a;
         assert!(0. < halfway && halfway < 1., "{halfway}");
-        assert_eq!(after(75, cx), rgb(0x404040).into(), "under the pointer");
+        assert_eq!(
+            after(75, cx),
+            crate::ui::theme::NEUTRAL_700().into(),
+            "under the pointer"
+        );
 
         // Dragged past the sidebar's widest, off the edge.
         cx.simulate_mouse_down(edge.center(), MouseButton::Left, none);
         cx.simulate_mouse_move(edge.center() + point(px(300.), px(0.)), MouseButton::Left, none);
-        assert_eq!(after(150, cx), rgb(0x404040).into(), "dragged");
+        assert_eq!(after(150, cx), crate::ui::theme::NEUTRAL_700().into(), "dragged");
         cx.simulate_mouse_up(edge.center() + point(px(300.), px(0.)), MouseButton::Left, none);
         assert_eq!(after(150, cx).a, 0., "let go off it");
 

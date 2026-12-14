@@ -13,7 +13,7 @@ use gasho_gpui::motion::{Spring, Tween};
 use gpui::{
     AnyElement, App, Bounds, ContentMask, Context, Element, ElementId, Entity, GlobalElementId, InspectorElementId,
     LayoutId, ListAlignment, ListOffset, ListState, MouseButton, Pixels, SharedString, Size, Window, deferred, div,
-    fill, point, prelude::*, px, rgb, rgba, size,
+    fill, point, prelude::*, px, rgba, size,
 };
 
 use super::anim::{Course, HoverColors, HoverColorsExt, Slots, Timing, motion_reduced};
@@ -200,7 +200,7 @@ pub fn render(
             .flex()
             .justify_center()
             .tw_text_sm()
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .child(format!("「{}」に合うものがありません", input.read(cx).text().trim()))
             .into_any_element()
     } else {
@@ -269,7 +269,7 @@ pub fn render(
         // The face draws the border: this keeps its place.
         .border_1()
         .border_color(gpui::transparent_black())
-        .text_color(rgb(FOREGROUND))
+        .text_color(FOREGROUND())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             div()
@@ -281,7 +281,7 @@ pub fn render(
                 .px_4()
                 .border_b_1()
                 .border_color(border())
-                .child(icon("search", 16., rgb(MUTED_FG)))
+                .child(icon("search", 16., MUTED_FG()))
                 .child(
                     // The field without its own box (`h-12`): the palette's top is the box.
                     div().flex_1().min_w_0().h(px(48.)).flex().items_center().child(input),
@@ -300,7 +300,7 @@ pub fn render(
                 .border_t_1()
                 .border_color(border())
                 .tw_text_xs()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child(hint(&["↑", "↓"], "移動"))
                 .child(hint(&["↵"], "実行"))
                 .child(div().flex_1())
@@ -332,7 +332,7 @@ pub fn render(
                 .rounded(px(RADIUS_2XL))
                 .border_1()
                 .border_color(border())
-                .bg(rgb(SURFACE))
+                .bg(SURFACE())
                 .shadow(TwShadow::Xl2.layers()),
             card,
         ));
@@ -353,8 +353,8 @@ fn close_button(cx: &Context<Root>) -> impl IntoElement + use<> {
         .border_color(border())
         .text_size(px(10.))
         .line_height(px(15.))
-        .text_color(rgb(MUTED_FG))
-        .hover_colors(HoverColors::default().text(rgb(MUTED_FG), rgb(FOREGROUND)))
+        .text_color(MUTED_FG())
+        .hover_colors(HoverColors::default().text(MUTED_FG(), FOREGROUND()))
         .on_click(cx.listener(|this, _, _, cx| this.close_palette(cx)))
         .child("esc")
 }
@@ -376,7 +376,7 @@ fn heading(group: String) -> impl IntoElement {
         .pb_1()
         .tw_text_xs()
         .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(rgb(MUTED_FG))
+        .text_color(MUTED_FG())
         .child(group)
 }
 
@@ -387,7 +387,7 @@ fn description(entry: &PaletteEntry) -> &str {
 fn render_row(entry: &PaletteEntry, row: usize, over: &Slots, cx: &Context<Root>) -> AnyElement {
     let mark = match &entry.dot {
         Some((key, dot)) => status_dot(SharedString::from(format!("palette-ping-{key}")), *dot, 10., Some(over)),
-        None => icon(entry.icon, 16., rgb(MUTED_FG)).into_any_element(),
+        None => icon(entry.icon, 16., MUTED_FG()).into_any_element(),
     };
     let description = description(entry);
     let usable = entry.unavailable.is_none();
@@ -434,7 +434,7 @@ fn render_row(entry: &PaletteEntry, row: usize, over: &Slots, cx: &Context<Root>
                                 div()
                                     .truncate()
                                     .tw_text_xs()
-                                    .text_color(rgb(MUTED_FG))
+                                    .text_color(MUTED_FG())
                                     .child(description.to_owned()),
                             )
                         }),
@@ -462,10 +462,10 @@ fn keycaps(keys: &[&'static str]) -> impl IntoElement + use<> {
                 .rounded(px(4.))
                 .border_1()
                 .border_color(border())
-                .bg(rgb(BACKGROUND))
+                .bg(BACKGROUND())
                 .text_size(px(11.))
                 .line_height(px(11.))
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child(key)
         }))
 }
@@ -593,7 +593,7 @@ impl Element for Highlighted {
         #[cfg(test)]
         tests::HIGHLIGHT.set(Some(*highlight));
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            window.paint_quad(fill(*highlight, rgb(SURFACE_RAISED)).corner_radii(px(RADIUS_LG)));
+            window.paint_quad(fill(*highlight, SURFACE_RAISED()).corner_radii(px(RADIUS_LG)));
         });
         self.list.paint(window, cx);
     }

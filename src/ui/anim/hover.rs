@@ -613,7 +613,7 @@ mod tests {
     fn colors_are_mixed_halfway_in_oklab_and_a_color_comes_out_of_transparent_by_its_alpha_alone() {
         // gasho-web's card (oklch 0.205) to its secondary (oklch 0.269): halfway is oklch 0.237, which sRGB's halfway
         // is not.
-        let (card, hover) = (Hsla::from(rgb(CARD)), Hsla::from(rgb(SECONDARY)));
+        let (card, hover) = (Hsla::from(CARD()), Hsla::from(SECONDARY()));
         let half = mix_oklab(card, hover, 0.5);
         let lightness = |color: Hsla| oklab(color)[0];
         let want = (lightness(card) + lightness(hover)) / 2.;
@@ -645,13 +645,13 @@ mod tests {
     #[test]
     fn the_colors_set_are_those_along_the_way_and_the_rest_are_left() {
         let colors = HoverColors::default()
-            .bg(rgb(CARD), rgb(SECONDARY))
+            .bg(CARD(), SECONDARY())
             .border(rgba(0xffffff1a), rgba(0xffffff38));
         let mut style = StyleRefinement::default();
         colors.put(&mut style, 0.3);
         assert_eq!(
             style.background,
-            Some(mix_oklab(rgb(CARD).into(), rgb(SECONDARY).into(), 0.3).into())
+            Some(mix_oklab(CARD().into(), SECONDARY().into(), 0.3).into())
         );
         assert_eq!(
             style.border_color,
@@ -662,9 +662,9 @@ mod tests {
 
         let mut style = StyleRefinement::default();
         HoverColors::default()
-            .text(rgb(MUTED_FG), rgb(FOREGROUND))
+            .text(MUTED_FG(), FOREGROUND())
             .put(&mut style, 1.);
-        assert_eq!(style.text.color, Some(rgb(FOREGROUND).into()));
+        assert_eq!(style.text.color, Some(FOREGROUND().into()));
         assert!(!HoverColors::default().bg(rgb(0x262626), rgb(0x262626)).change());
     }
 

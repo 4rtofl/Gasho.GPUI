@@ -1,8 +1,9 @@
+use crate::ui::theme::rgb;
 use std::collections::VecDeque;
 
 use gasho_gpui::state::{CommandResult, MachineInfo, MachineList, WorktreeChanges};
 use gasho_gpui::worktree::{self, WorktreeEntry, is_inside, remove_problem};
-use gpui::{Context, FontWeight, SharedString, div, prelude::*, px, rgb};
+use gpui::{Context, FontWeight, SharedString, div, prelude::*, px};
 
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
@@ -68,11 +69,13 @@ impl Outcome {
 
     /// What its row says under its place: why it was not removed (gasho-web's `text-amber-400` for changes, else
     /// `text-red-400`).
-    fn failure(&self) -> Option<(SharedString, u32)> {
+    fn failure(&self) -> Option<(SharedString, gpui::Rgba)> {
         match self {
-            Self::Failed(_, Some(changes)) => Some((format!("{}があります", changes_text(changes)).into(), AMBER_400)),
-            Self::Failed(error, None) => Some((error.clone(), DESTRUCTIVE)),
-            Self::Excluded(reason) => Some((reason.clone().into(), DESTRUCTIVE)),
+            Self::Failed(_, Some(changes)) => {
+                Some((format!("{}があります", changes_text(changes)).into(), rgb(AMBER_400)))
+            }
+            Self::Failed(error, None) => Some((error.clone(), DESTRUCTIVE())),
+            Self::Excluded(reason) => Some((reason.clone().into(), DESTRUCTIVE())),
             _ => None,
         }
     }
@@ -231,7 +234,7 @@ pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) ->
                         )
                     }),
             )
-            .child(div().truncate().tw_text_xs().text_color(rgb(MUTED_FG)).child(place))
+            .child(div().truncate().tw_text_xs().text_color(MUTED_FG()).child(place))
             .when_some(t.outcome.failure(), |b, (text, color)| {
                 b.child(div().tw_text_xs().text_color(rgb(color)).child(text))
             })
@@ -244,7 +247,7 @@ pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) ->
         div()
             .px_2()
             .py(px(6.))
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .child(div().truncate().child(t.entry.title().to_owned()))
             .child(div().tw_text_xs().child(reason))
     });
@@ -272,7 +275,7 @@ pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) ->
                 .flex_col()
                 .gap(px(6.))
                 .tw_text_sm()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child(removal_text(sessions, other_agent, working))
                 .when(sessions > 0, |b| b.child("会話の記録は、それぞれの working server に残ります。")),
         )
@@ -280,7 +283,7 @@ pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) ->
             b.child(list("bulk-remove-targets", 224.).mt_3().children(targets).scrollbars())
         })
         .when(d.targets.iter().any(|t| t.left_out), |b| {
-            b.child(div().mt_3().tw_text_xs().text_color(rgb(MUTED_FG)).child("削除しない worktree"))
+            b.child(div().mt_3().tw_text_xs().text_color(MUTED_FG()).child("削除しない worktree"))
                 .child(list("bulk-remove-excluded", 160.).children(left_out).scrollbars())
         })
         .when(d.removable().any(|t| t.entry.branch.is_some()), |b| {
@@ -300,7 +303,7 @@ pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) ->
             ))
         })
         .when(with_changes > 0 && !busy, |b| {
-            b.child(div().mt_3().tw_text_sm().text_color(rgb(DESTRUCTIVE)).child(format!(
+            b.child(div().mt_3().tw_text_sm().text_color(DESTRUCTIVE()).child(format!(
                 "{with_changes} 件の worktree は、未コミットの変更か push していない commit があるため、削除していません。削除すると、これらは失われます。"
             )))
         })
@@ -535,7 +538,7 @@ mod tests {
             error: Some("ロックされています".into()),
             ..Default::default()
         });
-        assert_eq!(failed.failure(), Some(("ロックされています".into(), DESTRUCTIVE)));
+        assert_eq!(failed.failure(), Some(("ロックされています".into(), DESTRUCTIVE())));
         assert!(failed.retryable());
         assert_eq!(failed.changes(), None);
 
@@ -551,7 +554,7 @@ mod tests {
             refused.failure(),
             Some((
                 "未コミットの変更 2 件、push していない commit 1 件があります".into(),
-                AMBER_400
+                rgb(AMBER_400)
             ))
         );
         assert_eq!(refused.changes(), Some(changes));

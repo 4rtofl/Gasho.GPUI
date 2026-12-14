@@ -3,6 +3,7 @@
 //! them, the larger of two that meet. In a card of a reply (the Beta feature ai-response-cards), as the card's own
 //! `MarkdownBlocks` draws them ([`Look::Card`]).
 
+use crate::ui::theme::rgb;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -13,7 +14,7 @@ use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gpui::{
     AnyElement, App, Context, Div, Element, ElementId, FontStyle, FontWeight, Global, GlobalElementId, HighlightStyle,
     InspectorElementId, LayoutId, Pixels, Point, RenderImage, ScrollEvent, SharedString, StrikethroughStyle, TextAlign,
-    UnderlineStyle, Window, canvas, div, img, prelude::*, px, relative, rgb, rgba,
+    UnderlineStyle, Window, canvas, div, img, prelude::*, px, relative,
 };
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
@@ -213,12 +214,12 @@ fn heading(level: u8) -> Heading {
 /// The marker of a list's item, and its color: `1. ` in the muted color, `• ` in the text's (`list-disc`); none for a
 /// task, nor for any item of a bulleted task list (`contains-task-list`, no `list-disc`). An ordered list's
 /// `marker:text-muted-foreground` reaches the markers of every list in it (`numbered`) too.
-fn marker(list: &List, item: usize, numbered: bool) -> Option<(String, Option<u32>)> {
+fn marker(list: &List, item: usize, numbered: bool) -> Option<(String, Option<gpui::Rgba>)> {
     match (list.items[item].checked, list.ordered) {
         (Some(_), _) => None,
-        (None, true) => Some((format!("{}. ", list.start as usize + item), Some(MUTED_FG))),
+        (None, true) => Some((format!("{}. ", list.start as usize + item), Some(MUTED_FG()))),
         (None, false) if list.has_tasks() => None,
-        (None, false) => Some(("• ".to_owned(), numbered.then_some(MUTED_FG))),
+        (None, false) => Some(("• ".to_owned(), numbered.then_some(MUTED_FG()))),
     }
 }
 
@@ -239,7 +240,7 @@ impl Md<'_> {
                     .text_size(px(look.size * self.scale))
                     .line_height(relative(look.leading))
                     .font_weight(look.weight)
-                    .when(look.muted, |h| h.text_color(rgb(MUTED_FG)))
+                    .when(look.muted, |h| h.text_color(MUTED_FG()))
                     .child(self.text(key, spans));
                 Flowed::new(heading, look.top, look.bottom)
             }
@@ -267,7 +268,7 @@ impl Md<'_> {
                     .border_l_2()
                     .border_color(border())
                     .pl(px(12.))
-                    .text_color(rgb(MUTED_FG));
+                    .text_color(MUTED_FG());
                 Flowed::new(quote, top.max(8.), bottom.max(8.))
             }
             Block::Table(table) => Flowed::new(self.table(key, table), 12., 12.),
@@ -368,7 +369,11 @@ impl Md<'_> {
             }
             None if picture.folder => place(
                 anim::pulse(SharedString::from(format!("{id}-pulse")), 1., || {
-                    div().w(px(160.)).h(px(96.)).rounded(px(RADIUS_MD)).bg(rgba(0xfafafa0d))
+                    div()
+                        .w(px(160.))
+                        .h(px(96.))
+                        .rounded(px(RADIUS_MD))
+                        .bg(alpha(FOREGROUND(), 0x0d))
                 }),
                 pictures.layer,
             ),
@@ -392,7 +397,7 @@ impl Md<'_> {
         let copied = self.detail.copied.as_deref() == Some(key);
         let (copy_key, copy_code) = (key.to_owned(), code.to_owned());
         let group = SharedString::from(format!("{key}-copy"));
-        let color = if copied { EMERALD } else { MUTED_FG };
+        let color = if copied { rgb(EMERALD) } else { MUTED_FG() };
         let button = div()
             .id(SharedString::from(format!("copy-{key}")))
             .debug_selector(|| "code-copy".into())
@@ -407,13 +412,13 @@ impl Md<'_> {
             .whitespace_nowrap()
             .text_size(px(11.5 * scale))
             .text_color(rgb(color))
-            .when(!copied, |b| b.hover_now(|b| b.text_color(rgb(FOREGROUND))))
+            .when(!copied, |b| b.hover_now(|b| b.text_color(FOREGROUND())))
             .on_click(self.cx.listener(move |this, _, _, cx| {
                 this.copy_code(&copy_key, &copy_code, COPIED_FOR, cx);
             }))
             .child(
                 icon(if copied { "code-check" } else { "code-copy" }, 12., rgb(color))
-                    .group_hover_now(group, move |i| if copied { i } else { i.text_color(rgb(FOREGROUND)) }),
+                    .group_hover_now(group, move |i| if copied { i } else { i.text_color(FOREGROUND()) }),
             )
             .child(if copied { "コピーしました" } else { "コピー" });
         div()
@@ -422,7 +427,7 @@ impl Md<'_> {
             .flex()
             .flex_col()
             .rounded(px(RADIUS_XL))
-            .bg(alpha(FOREGROUND, 0x08))
+            .bg(alpha(FOREGROUND(), 0x08))
             // `ring-1`: a line around it, outside it, which takes no room.
             .child(
                 div()
@@ -450,7 +455,7 @@ impl Md<'_> {
                             .truncate()
                             .font_family(MONO)
                             .text_size(px(11. * scale))
-                            .text_color(rgb(MUTED_FG))
+                            .text_color(MUTED_FG())
                             .child(mono_text(lang.to_owned())),
                     )
                     .child(button),
@@ -473,7 +478,7 @@ impl Md<'_> {
                             .font_family(MONO)
                             .text_size(px(12.5 * scale))
                             .line_height(relative(1.7))
-                            .text_color(alpha(FOREGROUND, 0xe6))
+                            .text_color(alpha(FOREGROUND(), 0xe6))
                             .child(mono_text(expand_tabs(code))),
                     ),
             )
@@ -662,7 +667,7 @@ impl TableFit {
             div()
                 .flex()
                 .when(head, |row| {
-                    row.bg(rgb(SURFACE_RAISED))
+                    row.bg(SURFACE_RAISED())
                         .rounded_t(px(RADIUS_LG - 1.))
                         .font_weight(FontWeight::MEDIUM)
                         .whitespace_nowrap()
@@ -922,7 +927,7 @@ impl Built<'_> {
                 Inline::Code(code) => {
                     self.push(CODE_ROOM, style, false);
                     let code_style = HighlightStyle {
-                        color: Some(rgb(FOREGROUND).into()),
+                        color: Some(FOREGROUND().into()),
                         ..style
                     };
                     self.push(code, code_style, true);
@@ -935,7 +940,7 @@ impl Built<'_> {
                         font_weight: Some(FontWeight::SEMIBOLD),
                         color: match self.look {
                             Look::Text => style.color,
-                            Look::Card => Some(rgb(FOREGROUND).into()),
+                            Look::Card => Some(FOREGROUND().into()),
                         },
                         ..style
                     },
@@ -950,7 +955,7 @@ impl Built<'_> {
                 Inline::Strike(children) => self.add(
                     children,
                     HighlightStyle {
-                        color: Some(rgb(MUTED_FG).into()),
+                        color: Some(MUTED_FG().into()),
                         strikethrough: Some(StrikethroughStyle {
                             thickness: px(1.),
                             color: None,
@@ -1008,8 +1013,8 @@ impl Built<'_> {
     /// The color links are underlined in (`decoration-neutral-500`, in a card `decoration-muted-foreground`).
     fn decoration(&self) -> gpui::Hsla {
         rgb(match self.look {
-            Look::Text => SUBTLE_FG,
-            Look::Card => MUTED_FG,
+            Look::Text => SUBTLE_FG(),
+            Look::Card => MUTED_FG(),
         })
         .into()
     }
@@ -1056,7 +1061,7 @@ fn underlined(style: HighlightStyle, color: Option<gpui::Hsla>) -> HighlightStyl
 #[cfg(test)]
 mod tests {
     use gasho_gpui::markdown::{Html, ListItem, parse};
-    use gpui::{TextStyle, rgb};
+    use gpui::TextStyle;
 
     use super::*;
 
@@ -1124,13 +1129,13 @@ mod tests {
             items,
         };
         let numbered = list(true, 3, vec![item(None), item(Some(true)), item(None)]);
-        assert_eq!(marker(&numbered, 0, false), Some(("3. ".into(), Some(MUTED_FG))));
+        assert_eq!(marker(&numbered, 0, false), Some(("3. ".into(), Some(MUTED_FG()))));
         assert_eq!(marker(&numbered, 1, false), None);
-        assert_eq!(marker(&numbered, 2, false), Some(("5. ".into(), Some(MUTED_FG))));
+        assert_eq!(marker(&numbered, 2, false), Some(("5. ".into(), Some(MUTED_FG()))));
         let bullets = list(false, 1, vec![item(None)]);
         assert_eq!(marker(&bullets, 0, false), Some(("• ".into(), None)));
         // In an ordered list: its `marker:text-muted-foreground` is on its descendants' markers too.
-        assert_eq!(marker(&bullets, 0, true), Some(("• ".into(), Some(MUTED_FG))));
+        assert_eq!(marker(&bullets, 0, true), Some(("• ".into(), Some(MUTED_FG()))));
         assert_eq!(
             marker(&list(false, 1, vec![item(Some(false)), item(None)]), 1, false),
             None
@@ -1147,7 +1152,7 @@ mod tests {
         let code = &built.pieces[0];
         assert_eq!(&built.text[code.range.clone()], "x");
         assert!(code.mono);
-        assert_eq!(code.style.color, Some(rgb(FOREGROUND).into()));
+        assert_eq!(code.style.color, Some(FOREGROUND().into()));
         // 6px at 14px: a thin and a four-per-em space of Gen Interface JP.
         assert_eq!(CODE_ROOM, "\u{2009}\u{2005}");
     }
@@ -1186,7 +1191,7 @@ mod tests {
                 .and_then(|piece| piece.style.underline)
         };
         // `decoration-neutral-500`, and the image's in the text's color.
-        assert_eq!(underline("安全").and_then(|u| u.color), Some(rgb(SUBTLE_FG).into()));
+        assert_eq!(underline("安全").and_then(|u| u.color), Some(SUBTLE_FG().into()));
         assert_eq!(underline("画像：図").map(|u| u.color), Some(None));
         assert_eq!(underline("危ない"), None);
     }
@@ -1200,7 +1205,7 @@ mod tests {
                 .filter_map(|run| run.underline.map(|u| u.color.unwrap_or(run.color)))
                 .collect::<Vec<_>>()
         };
-        let subtle = rgb(SUBTLE_FG).into();
+        let subtle = SUBTLE_FG().into();
         let text_color = TextStyle::default().color;
         assert_eq!(colors(None), [subtle, subtle]);
         assert_eq!(colors(Some(1)), [subtle, text_color]);
@@ -1209,7 +1214,7 @@ mod tests {
     #[test]
     fn struck_text_is_muted_and_strong_text_semibold() {
         let built = inlines(&spans_of("~~旧~~ **太**"));
-        assert_eq!(built.pieces[0].style.color, Some(rgb(MUTED_FG).into()));
+        assert_eq!(built.pieces[0].style.color, Some(MUTED_FG().into()));
         assert!(built.pieces[0].style.strikethrough.is_some());
         assert_eq!(built.pieces[1].style.font_weight, Some(FontWeight::SEMIBOLD));
     }

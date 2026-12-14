@@ -1,6 +1,7 @@
 //! A text field the platform's IME writes into: each field is an entity that takes keys while focused, and hands
 //! the IME its text, selection and where to show its window through `gpui::EntityInputHandler`.
 
+use crate::ui::theme::rgb;
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use gasho_gpui::md_looks::{self, LineStyle, Look};
@@ -11,18 +12,16 @@ use gpui::{
     GlobalElementId, Image, KeyDownEvent, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PaintQuad, Pixels, Point, ScrollHandle, SharedString, StrikethroughStyle, Style, Subscription,
     TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, WrappedLine, div, fill, point, prelude::*, px,
-    relative, rgb, rgba, size,
+    relative, rgba, size,
 };
 
 use super::fonts::cjk_in_sans;
 use super::md_input::{self, DisplayLine};
+use super::theme::NEUTRAL_500;
 use super::theme::{
     BACKGROUND, FOREGROUND, MONO, MUTED_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL, SUBTLE_FG, SURFACE, SURFACE_RAISED,
     TwText, border, border_hover, input_border,
 };
-
-/// A link's underline (gasho-web's `textDecorationColor: var(--color-neutral-500)`).
-const NEUTRAL_500: u32 = 0x737373;
 
 pub(super) fn clipboard_images(item: ClipboardItem) -> Vec<Image> {
     item.into_entries()
@@ -303,7 +302,7 @@ fn line_runs(
     if style.code_block {
         base.family = MONO.into();
     }
-    let base_color = if style.quote { MUTED_FG } else { FOREGROUND };
+    let base_color = if style.quote { MUTED_FG() } else { FOREGROUND() };
     let mut runs: Vec<TextRun> = cuts
         .windows(2)
         .filter(|cut| cut[0] < cut[1])
@@ -326,7 +325,7 @@ fn line_runs(
                 font.family = MONO.into();
             }
             let color = if marks.strikethrough || marks.bullet {
-                MUTED_FG
+                MUTED_FG()
             } else {
                 base_color
             };
@@ -336,12 +335,12 @@ fn line_runs(
                 color: rgb(color).into(),
                 background_color: None,
                 underline: marks.link.then(|| UnderlineStyle {
-                    color: Some(rgb(NEUTRAL_500).into()),
+                    color: Some(NEUTRAL_500().into()),
                     thickness: px(1.),
                     wavy: false,
                 }),
                 strikethrough: marks.strikethrough.then(|| StrikethroughStyle {
-                    color: Some(rgb(MUTED_FG).into()),
+                    color: Some(MUTED_FG().into()),
                     thickness: px(1.),
                 }),
             };
@@ -350,7 +349,7 @@ fn line_runs(
             }
             if marked.as_ref().is_some_and(|r| r.start <= from && to <= r.end) {
                 run.underline = Some(UnderlineStyle {
-                    color: Some(rgb(FOREGROUND).into()),
+                    color: Some(FOREGROUND().into()),
                     thickness: px(1.),
                     wavy: false,
                 });
@@ -1542,7 +1541,7 @@ impl TextInput {
     /// The text to paint, and how each part of it looks: the selection on the accent's ground, the IME's text being
     /// composed underlined.
     fn runs_with_font(&self, shapes: &mut Shapes, font: &Font) -> (SharedString, Vec<TextRun>, bool) {
-        let run = |len: usize, color: u32| TextRun {
+        let run = |len: usize, color: gpui::Rgba| TextRun {
             len,
             font: font.clone(),
             color: rgb(color).into(),
@@ -1554,9 +1553,9 @@ impl TextInput {
         if text.is_empty() {
             let placeholder = self.placeholder.clone();
             let color = if self.search || self.palette_box {
-                MUTED_FG
+                MUTED_FG()
             } else {
-                SUBTLE_FG
+                SUBTLE_FG()
             };
             let mut runs = vec![run(placeholder.len(), color)];
             if self.palette_box {
@@ -1575,13 +1574,13 @@ impl TextInput {
             .windows(2)
             .map(|cut| {
                 let (start, end) = (cut[0], cut[1]);
-                let mut run = run(end - start, FOREGROUND);
+                let mut run = run(end - start, FOREGROUND());
                 if selected.start <= start && end <= selected.end {
                     run.background_color = Some(rgba(0xffffff33).into());
                 }
                 if marked.as_ref().is_some_and(|m| m.start <= start && end <= m.end) {
                     run.underline = Some(UnderlineStyle {
-                        color: Some(rgb(FOREGROUND).into()),
+                        color: Some(FOREGROUND().into()),
                         thickness: px(1.),
                         wavy: false,
                     });
@@ -1760,8 +1759,8 @@ impl Render for TextInput {
             .rounded(px(RADIUS_MD))
             .border_1()
             .border_color(if focused { border_hover() } else { input_border() })
-            .bg(rgb(BACKGROUND))
-            .text_color(rgb(FOREGROUND))
+            .bg(BACKGROUND())
+            .text_color(FOREGROUND())
             .tw_text_sm()
             .when(self.code, |b| b.tw_text_lg().font_family(MONO))
             // `h-7 px-2 text-xs`: 28 high, its 16 of a line in the middle of its border.
@@ -1815,7 +1814,7 @@ impl Render for TextInput {
             // sideways in it.
             .when_some(self.editor_wrap, |b, wrap| {
                 b.rounded(px(RADIUS_XL))
-                    .bg(rgb(SURFACE))
+                    .bg(SURFACE())
                     .font_family(MONO)
                     .text_size(px(12.5))
                     .line_height(px(20.))
@@ -1920,7 +1919,7 @@ impl Element for TextElement {
             let at = layout.position_with_row(input.buffer.cursor(), input.visual_line).0;
             fill(
                 Bounds::new(bounds.origin + at, size(px(1.5), line_height)),
-                rgb(FOREGROUND),
+                FOREGROUND(),
             )
         });
         Prepaint {
@@ -2016,7 +2015,7 @@ fn paint_styled(
         window.paint_quad(
             fill(
                 Bounds::new(origin + point(border_width, px(0.)), size(width - border_width, height)),
-                rgb(SURFACE_RAISED),
+                SURFACE_RAISED(),
             )
             .corner_radii(gpui::Corners {
                 top_left: top,
@@ -2049,7 +2048,7 @@ fn paint_styled(
                 window.paint_quad(
                     fill(
                         Bounds::new(at, size(to_x - from.x, row_height - px(4.))),
-                        rgb(SURFACE_RAISED),
+                        SURFACE_RAISED(),
                     )
                     .corner_radii(px(6.)),
                 );
@@ -2121,7 +2120,7 @@ mod tests {
     fn a_search_box_s_placeholder_is_muted_as_gasho_web_s() {
         gpui_platform::headless().run(|cx| {
             let font = gpui::font(".SystemUIFont");
-            for (search, color) in [(true, MUTED_FG), (false, SUBTLE_FG)] {
+            for (search, color) in [(true, MUTED_FG()), (false, SUBTLE_FG())] {
                 let field = cx.new(|cx| {
                     let field = TextInput::new(false, "", "設定を探す", cx);
                     if search { field.search() } else { field.bare() }

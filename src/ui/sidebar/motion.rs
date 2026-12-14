@@ -3,6 +3,7 @@
 //! the hovered row of each part, and the ground of the picked row (`layoutId`). A value sent elsewhere on its way sets
 //! off again from where it is then, as framer-motion's does. A frame is asked for only while something moves.
 
+use crate::ui::theme::rgb;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::mem;
@@ -10,7 +11,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gasho_gpui::motion::{Spring, SpringMove, Tween, ease};
-use gpui::{Bounds, ElementId, IntoElement, Pixels, Point, Styled, canvas, fill, point, px, rgb, size};
+use gpui::{Bounds, ElementId, IntoElement, Pixels, Point, Styled, canvas, fill, point, px, size};
 
 use super::super::theme::{RADIUS_LG, SECONDARY};
 use super::ROW_HOVER;
@@ -512,7 +513,7 @@ impl Motion {
                 }
                 if let Some(ground) = marks.ground_in(part, now) {
                     let at = Bounds::new(bounds.origin + ground.origin, ground.size);
-                    window.paint_quad(fill(at, rgb(SECONDARY)).corner_radii(px(RADIUS_LG)));
+                    window.paint_quad(fill(at, SECONDARY()).corner_radii(px(RADIUS_LG)));
                 }
             },
         )

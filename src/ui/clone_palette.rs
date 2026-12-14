@@ -8,6 +8,8 @@
 //! Skeleton while the repositories are read. The repositories are those each working server's `gh` can clone
 //! (`repo.cloneable`), kept a minute ([`gasho_gpui::cloneable`]).
 
+use crate::ui::theme::rgb;
+use crate::ui::theme::{NEUTRAL_600, NEUTRAL_700};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -21,7 +23,7 @@ use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo};
 use gpui::{
     AnyElement, App, Bounds, ContentMask, Context, Element, ElementId, Entity, FocusHandle, GlobalElementId,
     InspectorElementId, KeyDownEvent, LayoutId, MouseButton, Pixels, ScrollHandle, SharedString, Size, Task, Window,
-    canvas, deferred, div, fill, point, prelude::*, px, rgb, rgba, size,
+    canvas, deferred, div, fill, point, prelude::*, px, rgba, size,
 };
 
 use super::anim::{
@@ -40,9 +42,6 @@ use super::{CLONE_QUERY, LaunchPlacement, Live, Root, Screen};
 
 /// The one colour besides black and greys: the mark of the row picked, what goes on, and the steps done (`ACCENT`).
 pub(super) const ACCENT: u32 = EMERALD_400;
-/// Tailwind's `neutral-600` and `neutral-700`.
-pub(super) const NEUTRAL_600: u32 = 0x525252;
-pub(super) const NEUTRAL_700: u32 = 0x404040;
 /// The steps under the list.
 pub(super) const STEPS: [&str; 4] = ["リポジトリ", "置き場所", "名前", "clone"];
 const TYPE_TO_CLONE: &str = "owner/name か URL を入れると、そのまま clone できます。";
@@ -1327,7 +1326,7 @@ pub(super) fn render(
         .gap_2()
         .px_4()
         .py(px(10.))
-        .child(icon("search", 18., rgb(MUTED_FG)));
+        .child(icon("search", 18., MUTED_FG()));
     if let Some(repo) = &repo_chip {
         let back = in_input.then(|| {
             let repo = repo.clone();
@@ -1358,7 +1357,7 @@ pub(super) fn render(
                 .debug_selector(|| "clone-palette-status".into())
                 .flex_1()
                 .tw_text_sm()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child(d.step.status().to_owned()),
         )
     };
@@ -1424,7 +1423,7 @@ pub(super) fn render(
                 .flex()
                 .items_center()
                 .gap_2()
-                .when(i > 0, |b| b.child(icon("chevron-right", 12., rgb(NEUTRAL_700))))
+                .when(i > 0, |b| b.child(icon("chevron-right", 12., NEUTRAL_700())))
                 .child(
                     div()
                         .debug_selector(move || format!("clone-palette-step-{i}"))
@@ -1432,9 +1431,11 @@ pub(super) fn render(
                         .items_center()
                         .gap_1()
                         .when(now, |b| {
-                            b.font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(FOREGROUND))
+                            b.font_weight(gpui::FontWeight::SEMIBOLD).text_color(FOREGROUND())
                         })
-                        .when(!now, |b| b.text_color(rgb(if done { MUTED_FG } else { NEUTRAL_600 })))
+                        .when(!now, |b| {
+                            b.text_color(rgb(if done { MUTED_FG() } else { NEUTRAL_600() }))
+                        })
                         .when(done, |b| b.child(icon("check-bold", 12., rgb(ACCENT))))
                         .child(*label),
                 )
@@ -1451,7 +1452,7 @@ pub(super) fn render(
         // The face draws the border: this keeps its place.
         .border_1()
         .border_color(gpui::transparent_black())
-        .text_color(rgb(FOREGROUND))
+        .text_color(FOREGROUND())
         .tw_text_sm()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .capture_key_down(cx.listener(Root::clone_palette_key))
@@ -1484,7 +1485,7 @@ pub(super) fn render(
                 .rounded(px(RADIUS_2XL))
                 .border_1()
                 .border_color(border())
-                .bg(rgb(SURFACE))
+                .bg(SURFACE())
                 .shadow(TwShadow::Xl2.layers()),
             card,
         ));
@@ -1508,7 +1509,7 @@ fn chip(id: &'static str, label: String, back: Option<(&'static str, Action)>, c
         .rounded(px(RADIUS_LG))
         .border_1()
         .border_color(border())
-        .bg(rgb(SURFACE_RAISED))
+        .bg(SURFACE_RAISED())
         .font_family(MONO)
         .tw_text_xs()
         .when(has_back, |b| b.pl(px(10.)).pr_1())
@@ -1532,11 +1533,10 @@ fn chip(id: &'static str, label: String, back: Option<(&'static str, Action)>, c
                     )
                     // `hover:text-foreground`, the ×'s `currentColor` too.
                     .child(
-                        icon("x", 12., rgb(MUTED_FG)).group_hover_now(SharedString::from(format!("{id}-back")), |s| {
-                            s.text_color(rgb(FOREGROUND))
-                        }),
+                        icon("x", 12., MUTED_FG())
+                            .group_hover_now(SharedString::from(format!("{id}-back")), |s| s.text_color(FOREGROUND())),
                     )
-                    .hover_colors(HoverColors::default().bg(gpui::transparent_black(), rgb(SURFACE_HOVER)))
+                    .hover_colors(HoverColors::default().bg(gpui::transparent_black(), SURFACE_HOVER()))
                     .hover_group(SharedString::from(format!("{id}-back"))),
             )
         })
@@ -1553,10 +1553,10 @@ fn chip(id: &'static str, label: String, back: Option<(&'static str, Action)>, c
 /// others quiet on the raised surface (the hovered one's picked).
 fn row_icon(icon_name: &'static str, accent: bool, on: bool, key: &str) -> impl IntoElement {
     let (color, ground) = match (accent, on) {
-        (true, false) => (ACCENT, alpha(ACCENT, 0x1a)),
-        (true, true) => (ACCENT, alpha(ACCENT, 0x33)),
-        (false, false) => (MUTED_FG, rgb(SURFACE_RAISED)),
-        (false, true) => (MUTED_FG, rgb(SURFACE_HOVER)),
+        (true, false) => (rgb(ACCENT), alpha(rgb(ACCENT), 0x1a)),
+        (true, true) => (rgb(ACCENT), alpha(rgb(ACCENT), 0x33)),
+        (false, false) => (MUTED_FG(), SURFACE_RAISED()),
+        (false, true) => (MUTED_FG(), SURFACE_HOVER()),
     };
     let ground: gpui::Hsla = ground.into();
     div()
@@ -1609,13 +1609,13 @@ fn render_row(
                 .items_center()
                 .gap(px(6.))
                 .tw_text_xs()
-                .text_color(rgb(if *dim { NEUTRAL_600 } else { MUTED_FG }))
+                .text_color(rgb(if *dim { NEUTRAL_600() } else { MUTED_FG() }))
                 .when(*server, |b| {
-                    b.child(icon("server", 13., rgb(if *dim { NEUTRAL_600 } else { MUTED_FG })))
+                    b.child(icon("server", 13., rgb(if *dim { NEUTRAL_600() } else { MUTED_FG() })))
                 })
                 .child(div().min_w_0().truncate().child(label.clone()))
                 .when_some(right.clone(), |b, right| {
-                    b.child(div().ml_auto().flex_none().text_color(rgb(MUTED_FG)).child(right))
+                    b.child(div().ml_auto().flex_none().text_color(MUTED_FG()).child(right))
                 })
                 .into_any_element()
         }
@@ -1671,9 +1671,9 @@ fn render_row(
                         .flex_col()
                         .child(
                             // A long path loses the folders it is in first: the folder's own name stays.
-                            text_13(div().flex().min_w_0().text_color(rgb(FOREGROUND)), *mono)
+                            text_13(div().flex().min_w_0().text_color(FOREGROUND()), *mono)
                                 .when_some(pre.clone(), |b, pre| {
-                                    b.child(div().min_w_0().truncate().text_color(rgb(MUTED_FG)).child(pre))
+                                    b.child(div().min_w_0().truncate().text_color(MUTED_FG()).child(pre))
                                 })
                                 .child(
                                     div()
@@ -1683,11 +1683,11 @@ fn render_row(
                                 ),
                         )
                         .when_some(sub.clone(), |b, sub| {
-                            b.child(div().truncate().tw_text_xs().text_color(rgb(MUTED_FG)).child(sub))
+                            b.child(div().truncate().tw_text_xs().text_color(MUTED_FG()).child(sub))
                         }),
                 )
                 .when_some(right.clone(), |b, right| {
-                    b.child(div().flex_none().tw_text_xs().text_color(rgb(MUTED_FG)).child(right))
+                    b.child(div().flex_none().tw_text_xs().text_color(MUTED_FG()).child(right))
                 })
                 .into_any_element()
         }
@@ -1742,11 +1742,7 @@ fn render_row(
                 StageState::Ok => icon("check-thick", 15., rgb(ACCENT)).into_any_element(),
                 StageState::Fail => icon("x", 15., rgb(RED_400)).into_any_element(),
                 StageState::Warn => icon("triangle-alert", 15., rgb(AMBER_400)).into_any_element(),
-                StageState::Wait => div()
-                    .size(px(6.))
-                    .rounded_full()
-                    .bg(rgb(NEUTRAL_700))
-                    .into_any_element(),
+                StageState::Wait => div().size(px(6.)).rounded_full().bg(NEUTRAL_700()).into_any_element(),
             };
             let key = key.clone();
             div()
@@ -1757,9 +1753,9 @@ fn render_row(
                 .px_3()
                 .py(px(10.))
                 .text_color(rgb(if *state == StageState::Wait {
-                    MUTED_FG
+                    MUTED_FG()
                 } else {
-                    FOREGROUND
+                    FOREGROUND()
                 }))
                 .child(
                     div()
@@ -1769,7 +1765,7 @@ fn render_row(
                         .items_center()
                         .justify_center()
                         .rounded(px(RADIUS_LG))
-                        .bg(rgb(SURFACE_RAISED))
+                        .bg(SURFACE_RAISED())
                         .child(mark),
                 )
                 .child(text_13(div().flex_1().min_w_0().truncate(), *mono).child(label.clone()))
@@ -1779,7 +1775,7 @@ fn render_row(
                             .debug_selector(|| "clone-palette-elapsed".into())
                             .flex_none()
                             .tw_text_xs()
-                            .text_color(rgb(MUTED_FG))
+                            .text_color(MUTED_FG())
                             .child(elapsed(since.elapsed())),
                     )
                 })
@@ -1793,7 +1789,7 @@ fn render_row(
                     .mx_3()
                     .mt(px(6.))
                     .mb(px(10.))
-                    .text_color(rgb(MUTED_FG)),
+                    .text_color(MUTED_FG()),
                 *mono,
             )
             .child(text.clone())
@@ -1806,9 +1802,9 @@ fn render_row(
             lines,
         } => {
             let (edge, ground, text) = match tone {
-                Tone::Red => (alpha(RED_400, 0x4d), alpha(RED_400, 0x1a), RED_300),
-                Tone::Amber => (alpha(AMBER, 0x4d), alpha(AMBER, 0x1a), AMBER_300),
-                Tone::Plain => (border(), rgb(SURFACE_RAISED), FOREGROUND),
+                Tone::Red => (alpha(rgb(RED_400), 0x4d), alpha(rgb(RED_400), 0x1a), rgb(RED_300)),
+                Tone::Amber => (alpha(rgb(AMBER), 0x4d), alpha(rgb(AMBER), 0x1a), rgb(AMBER_300)),
+                Tone::Plain => (border(), SURFACE_RAISED(), FOREGROUND()),
             };
             let plain = *tone == Tone::Plain;
             let key = key.clone();
@@ -1832,7 +1828,7 @@ fn render_row(
                     div()
                         .tw_text_xs()
                         .when(*mono, |b| b.font_family(MONO))
-                        .when(!*mono || plain, |b| b.text_color(rgb(MUTED_FG)))
+                        .when(!*mono || plain, |b| b.text_color(MUTED_FG()))
                         .child(line.clone())
                 }))
                 .into_any_element()
@@ -1955,7 +1951,7 @@ impl Element for Glide {
         tests::HIGHLIGHT.set(*highlight);
         if let Some(highlight) = *highlight {
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                window.paint_quad(fill(highlight, rgb(SURFACE_RAISED)).corner_radii(px(ROW_RADIUS)));
+                window.paint_quad(fill(highlight, SURFACE_RAISED()).corner_radii(px(ROW_RADIUS)));
             });
         }
         self.list.paint(window, cx);

@@ -132,7 +132,7 @@ fn chat_list(
                 .px_2()
                 .py_1()
                 .tw_text_xs()
-                .text_color(rgb(DESTRUCTIVE))
+                .text_color(DESTRUCTIVE())
                 .child(format!("{}：{error}", m.name)),
         )
     });
@@ -149,7 +149,7 @@ fn chat_list(
         .flex_col()
         .flex_none()
         .h_full()
-        .bg(rgb(SURFACE))
+        .bg(SURFACE())
         .border_r_1()
         .border_color(border())
         .when(narrow, |b| b.w_full())
@@ -168,16 +168,16 @@ fn chat_list(
                     .rounded(px(RADIUS_LG))
                     .border_1()
                     .border_color(border())
-                    .bg(rgb(BACKGROUND))
+                    .bg(BACKGROUND())
                     .tw_text_sm()
-                    .text_color(rgb(FOREGROUND))
+                    .text_color(FOREGROUND())
                     .when(!idle, |b| b.opacity(0.5))
-                    .hover_now(move |b| if idle { b.bg(rgb(SURFACE_HOVER)) } else { b })
+                    .hover_now(move |b| if idle { b.bg(SURFACE_HOVER()) } else { b })
                     .when(idle, |b| {
                         b.cursor_pointer()
                             .on_click(cx.listener(|root, _, _, cx| root.chat_page(Page::New, cx)))
                     })
-                    .child(icon("square-pen", 16., rgb(FOREGROUND)))
+                    .child(icon("square-pen", 16., FOREGROUND()))
                     .child("新しいチャット"),
             ),
         )
@@ -198,7 +198,7 @@ fn chat_list(
                             .px_2()
                             .py_3()
                             .tw_text_xs()
-                            .text_color(rgb(MUTED_FG))
+                            .text_color(MUTED_FG())
                             .child(if all_read {
                                 "チャットはまだありません。"
                             } else {
@@ -218,7 +218,7 @@ fn chat_list(
                                 .py_1()
                                 .tw_text_xs()
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(MUTED_FG))
+                                .text_color(MUTED_FG())
                                 .child(day.name()),
                         )
                         .child(
@@ -255,12 +255,12 @@ fn chat_row(
         .rounded(px(RADIUS_MD))
         .tw_text_sm()
         .when(current, |b| {
-            b.bg(rgb(SURFACE_HOVER))
+            b.bg(SURFACE_HOVER())
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(FOREGROUND))
+                .text_color(FOREGROUND())
         })
-        .when(!current, |b| b.text_color(rgb(MUTED_FG)))
-        .hover_now(move |b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
+        .when(!current, |b| b.text_color(MUTED_FG()))
+        .hover_now(move |b| b.bg(SURFACE_HOVER()).text_color(FOREGROUND()))
         .when(idle, |b| {
             b.cursor_pointer()
                 .on_click(cx.listener(move |root, _, _, cx| root.chat_select(key.clone(), cx)))
@@ -312,7 +312,7 @@ fn notice_of(child: impl IntoElement) -> Div {
         .max_w(px(512.))
         .p_6()
         .tw_text_sm()
-        .text_color(rgb(MUTED_FG))
+        .text_color(MUTED_FG())
         .child(child)
 }
 
@@ -345,18 +345,18 @@ fn chat_button(
         .rounded(px(RADIUS_MD))
         .whitespace_nowrap();
     let base = match kind {
-        Kind::Plain | Kind::Danger => base.h_7().px_2().border_1().bg(rgb(BACKGROUND)).tw_text_xs(),
-        Kind::Primary => base.h_8().px_3().bg(rgb(PRIMARY)).tw_text_sm(),
+        Kind::Plain | Kind::Danger => base.h_7().px_2().border_1().bg(BACKGROUND()).tw_text_xs(),
+        Kind::Primary => base.h_8().px_3().bg(PRIMARY()).tw_text_sm(),
     };
     let base = match kind {
-        Kind::Plain => base.border_color(border()).text_color(rgb(FOREGROUND)),
-        Kind::Primary => base.text_color(rgb(PRIMARY_FG)),
-        Kind::Danger => base.border_color(alpha(RED_500, 0x66)).text_color(rgb(DESTRUCTIVE)),
+        Kind::Plain => base.border_color(border()).text_color(FOREGROUND()),
+        Kind::Primary => base.text_color(PRIMARY_FG()),
+        Kind::Danger => base.border_color(alpha(RED_500, 0x66)).text_color(DESTRUCTIVE()),
     };
     base.when(!enabled, |b| b.opacity(0.5))
         .hover_now(move |b| match (enabled, kind) {
             (false, _) => b,
-            (true, Kind::Plain) => b.bg(rgb(SURFACE_HOVER)),
+            (true, Kind::Plain) => b.bg(SURFACE_HOVER()),
             (true, Kind::Primary) => b.opacity(0.9),
             (true, Kind::Danger) => b.bg(alpha(RED_500, 0x1a)),
         })
@@ -376,7 +376,7 @@ fn icon_button(
     cx: &Context<Root>,
     press: impl Fn(&mut Root, &mut Context<Root>) + 'static,
 ) -> impl IntoElement {
-    let icon = icon(name, 16., rgb(MUTED_FG));
+    let icon = icon(name, 16., MUTED_FG());
     div()
         .id(id)
         .debug_selector(move || id.into())
@@ -389,13 +389,13 @@ fn icon_button(
         .tooltip(crate::ui::tooltip::text(label))
         .when(!enabled, |b| b.opacity(0.5))
         .hover_group(id)
-        .hover_now(move |b| if enabled { b.bg(rgb(SURFACE_HOVER)) } else { b })
+        .hover_now(move |b| if enabled { b.bg(SURFACE_HOVER()) } else { b })
         .when(enabled, |b| {
             b.cursor_pointer()
                 .on_click(cx.listener(move |root, _, _, cx| press(root, cx)))
         })
         .child(if enabled {
-            icon.group_hover_now(id, |s| s.text_color(rgb(FOREGROUND)))
+            icon.group_hover_now(id, |s| s.text_color(FOREGROUND()))
                 .into_any_element()
         } else {
             icon.into_any_element()
@@ -410,7 +410,7 @@ fn back(id: &'static str, cx: &Context<Root>) -> impl IntoElement {
         .flex_none()
         .cursor_pointer()
         .hover_group(id)
-        .child(icon("arrow-left", 16., rgb(MUTED_FG)).group_hover_now(id, |s| s.text_color(rgb(FOREGROUND))))
+        .child(icon("arrow-left", 16., MUTED_FG()).group_hover_now(id, |s| s.text_color(FOREGROUND())))
         .on_click(cx.listener(|root, _, _, cx| root.chat_page(Page::List, cx)))
 }
 
@@ -467,7 +467,7 @@ fn chat_view(
                                 .rounded(px(RADIUS_MD))
                                 .border_1()
                                 .border_color(border())
-                                .bg(rgb(BACKGROUND))
+                                .bg(BACKGROUND())
                                 .tw_text_sm()
                                 .child(root.inputs[RENAME].clone()),
                         )
@@ -505,7 +505,7 @@ fn chat_view(
                         .gap_1()
                         .min_w_0()
                         .tw_text_xs()
-                        .text_color(rgb(MUTED_FG))
+                        .text_color(MUTED_FG())
                         .child(agent_mark(chat.options.agent, 14., false))
                         .child(
                             div()
@@ -552,7 +552,7 @@ fn chat_view(
                     .child(
                         div()
                             .tw_text_xs()
-                            .text_color(rgb(MUTED_FG))
+                            .text_color(MUTED_FG())
                             .child("セッションも終了します。"),
                     )
                     .child(chat_button(
@@ -577,7 +577,7 @@ fn chat_view(
                     )),
             )
         });
-    let bar = |text: String, color: u32| {
+    let bar = |text: String, color: gpui::Rgba| {
         div()
             .flex()
             .items_center()
@@ -610,7 +610,7 @@ fn chat_view(
                 .items_start()
                 .child("このチャットのセッションは、まだ起動していません。")
                 .when_some(error, |b, error| {
-                    b.child(div().mt_1().text_color(rgb(DESTRUCTIVE)).child(error.to_owned()))
+                    b.child(div().mt_1().text_color(DESTRUCTIVE()).child(error.to_owned()))
                 })
                 .child(div().mt_3().child(chat_button(
                     "chat-launch",
@@ -632,7 +632,7 @@ fn chat_view(
                 .flex()
                 .flex_col()
                 .child("このチャットの会話を、続きから開けませんでした。")
-                .child(div().mt_1().text_color(rgb(DESTRUCTIVE)).child(error.clone()))
+                .child(div().mt_1().text_color(DESTRUCTIVE()).child(error.clone()))
                 .child(
                     div()
                         .mt_3()
@@ -677,7 +677,7 @@ fn chat_view(
         .min_h_0()
         .child(header)
         .when_some(state.error.clone(), |b, error| {
-            b.child(bar(error, DESTRUCTIVE).when(repair, |b| {
+            b.child(bar(error, DESTRUCTIVE()).when(repair, |b| {
                 b.child(chat_button(
                     "chat-attach",
                     "セッションを一覧に覚える",
@@ -688,7 +688,7 @@ fn chat_view(
                 ))
             }))
         })
-        .when_some(state.warning.clone(), |b, warning| b.child(bar(warning, MUTED_FG)))
+        .when_some(state.warning.clone(), |b, warning| b.child(bar(warning, MUTED_FG())))
         .child(div().flex().flex_col().flex_1().min_h_0().child(body))
         .into_any_element()
 }
@@ -756,7 +756,7 @@ fn start_screen(live: &Live, online: bool, narrow: bool, cx: &Context<Root>) -> 
         None => vec![
             div()
                 .tw_text_sm()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child("チャットを起動できる working server がありません。チャットに対応した gasho-daemon に更新してください。")
                 .into_any_element(),
         ],
@@ -777,14 +777,14 @@ fn start_screen(live: &Live, online: bool, narrow: bool, cx: &Context<Root>) -> 
                 .flex_wrap()
                 .justify_center()
                 .tw_text_xs()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child(format!("{} で動きます · ", machine.name))
                 .child(
                     div()
                         .id("chat-settings")
                         .cursor_pointer()
                         .underline()
-                        .hover_now(|b| b.text_color(rgb(FOREGROUND)))
+                        .hover_now(|b| b.text_color(FOREGROUND()))
                         .on_click(cx.listener(|root, _, _, cx| root.chat_settings(cx)))
                         .child("設定で変える"),
                 );
@@ -795,7 +795,7 @@ fn start_screen(live: &Live, online: bool, narrow: bool, cx: &Context<Root>) -> 
                     .filter_map(|(agent, problem)| problem.map(|p| format!("{}：{p}", agent.start_name())))
                     .collect(),
             };
-            let note = |text: &'static str| div().tw_text_xs().text_color(rgb(MUTED_FG)).child(text);
+            let note = |text: &'static str| div().tw_text_xs().text_color(MUTED_FG()).child(text);
             let mut body = vec![buttons.into_any_element(), place.into_any_element()];
             body.extend(loading.then(|| note("読み込み中…").into_any_element()));
             if !reasons.is_empty() {
@@ -805,7 +805,7 @@ fn start_screen(live: &Live, online: bool, narrow: bool, cx: &Context<Root>) -> 
                         .flex_col()
                         .gap(px(2.))
                         .tw_text_xs()
-                        .text_color(rgb(MUTED_FG))
+                        .text_color(MUTED_FG())
                         .children(reasons)
                         .into_any_element(),
                 );
@@ -813,7 +813,7 @@ fn start_screen(live: &Live, online: bool, narrow: bool, cx: &Context<Root>) -> 
             body.extend(state.error.as_ref().map(|error| {
                 div()
                     .tw_text_sm()
-                    .text_color(rgb(DESTRUCTIVE))
+                    .text_color(DESTRUCTIVE())
                     .child(error.clone())
                     .into_any_element()
             }));
@@ -858,8 +858,8 @@ fn start_screen(live: &Live, online: bool, narrow: bool, cx: &Context<Root>) -> 
                                 .rounded(px(RADIUS_2XL))
                                 .border_1()
                                 .border_color(border())
-                                .bg(rgb(SURFACE))
-                                .child(icon("message-circle", 24., rgb(FOREGROUND))),
+                                .bg(SURFACE())
+                                .child(icon("message-circle", 24., FOREGROUND())),
                         )
                         .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("Just Chat")),
                 )
@@ -882,11 +882,11 @@ fn start_button(agent: Agent, starting: bool, enabled: bool, cx: &Context<Root>)
         .rounded(px(RADIUS_LG))
         .border_1()
         .border_color(border())
-        .bg(rgb(SURFACE))
+        .bg(SURFACE())
         .tw_text_sm()
-        .text_color(rgb(FOREGROUND))
+        .text_color(FOREGROUND())
         .when(!enabled, |b| b.opacity(0.5))
-        .hover_now(move |b| if enabled { b.bg(rgb(SURFACE_HOVER)) } else { b })
+        .hover_now(move |b| if enabled { b.bg(SURFACE_HOVER()) } else { b })
         .when(enabled, |b| {
             b.cursor_pointer()
                 .on_click(cx.listener(move |root, _, _, cx| root.chat_start(agent, cx)))

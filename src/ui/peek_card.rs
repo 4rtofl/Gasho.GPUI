@@ -14,7 +14,7 @@ use std::time::Duration;
 use gasho_gpui::motion::{Spring, Tween, ease};
 use gpui::{
     AnyElement, App, Bounds, Context, Div, FocusHandle, Hsla, Pixels, SharedString, Stateful, Subscription, Task,
-    Window, canvas, deferred, div, prelude::*, px, relative, rgb,
+    Window, canvas, deferred, div, prelude::*, px, relative,
 };
 
 use super::anim::{Timing, Way, presence};
@@ -219,7 +219,7 @@ fn card(
                     .rounded(px(RADIUS_XL))
                     .border_1()
                     .border_color(border())
-                    .bg(rgb(SURFACE_RAISED))
+                    .bg(SURFACE_RAISED())
                     .shadow(vec![css_shadow(0., 16., 40., 0., Hsla::black().opacity(0.6))]),
             )
             .child(
@@ -229,7 +229,7 @@ fn card(
                     // The face draws the border: this keeps its place.
                     .border_1()
                     .border_color(gpui::transparent_black())
-                    .text_color(rgb(FOREGROUND))
+                    .text_color(FOREGROUND())
                     .child(content),
             ),
     )

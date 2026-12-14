@@ -31,6 +31,7 @@
 //! do, and not from `Instant::now()`: tests move that clock on (`advance_clock`), and see each part at a set time on
 //! however slow a machine.
 
+use crate::ui::theme::rgb;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -39,11 +40,11 @@ use gasho_gpui::motion::{self, DurationSpring, Ping, Spring, SpringMove, SpringR
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, ContentMask, Context, ElementId, Empty, Global, GlobalElementId,
     Hsla, InspectorElementId, LayoutId, Pixels, Render, Svg, Transformation, Window, canvas, div, percentage,
-    prelude::*, px, radians, rgb,
+    prelude::*, px, radians,
 };
 
 use super::icons::icon;
-use super::theme::{AMBER, FOREGROUND};
+use super::theme::{AMBER, FOREGROUND, Tint};
 
 mod focus;
 mod hover;
@@ -395,8 +396,8 @@ pub(super) fn spinner(id: impl Into<ElementId>, name: &'static str, size: f32, c
 }
 
 /// `color` as a disabled button (`disabled:opacity-50`) shows it, for a part a layer draws over the button.
-pub(super) fn dimmed(color: u32) -> Hsla {
-    Hsla::from(rgb(color)).opacity(0.5)
+pub(super) fn dimmed(color: impl Tint) -> Hsla {
+    Hsla::from(color.tint()).opacity(0.5)
 }
 
 /// The opacity gasho-web starts a ping at (`opacity-60`, or a color at 60%).
@@ -405,7 +406,7 @@ const PING_OPACITY: f32 = 0.6;
 /// A round dot of a state, `size` across, that pings: behind it, `animate-ping` grows a dot of its color to twice its
 /// size and fades it out, each second. Where the OS asks for less motion, the ping stays under the dot, as large
 /// (`motion-reduce:animate-none`).
-pub(super) fn pinging_dot(id: impl Into<ElementId>, color: u32, size: f32) -> Motion {
+pub(super) fn pinging_dot(id: impl Into<ElementId>, color: impl Tint, size: f32) -> Motion {
     Motion::new(id, motion::ping(), move |delta| {
         let (grown, opacity) = ping_grown(size, delta);
         let from = px((size - grown) / 2.);
@@ -420,10 +421,10 @@ pub(super) fn pinging_dot(id: impl Into<ElementId>, color: u32, size: f32) -> Mo
                     .top(from)
                     .size(px(grown))
                     .rounded_full()
-                    .bg(rgb(color))
+                    .bg(color.tint())
                     .opacity(opacity),
             )
-            .child(div().absolute().inset_0().rounded_full().bg(rgb(color)))
+            .child(div().absolute().inset_0().rounded_full().bg(color.tint()))
             .into_any_element()
     })
     .reduced_to(0.)
@@ -868,7 +869,7 @@ pub(super) fn chevron_lit(
     tween: Tween,
 ) -> Transition<GroupLit<Svg>> {
     icon(turn.icon(), size, color)
-        .group_hover_now(group, |icon| icon.text_color(rgb(FOREGROUND)))
+        .group_hover_now(group, |icon| icon.text_color(FOREGROUND()))
         .with_transition(id, if open { turn.open() } else { 0. }, tween, |icon, turned| {
             icon.map_element(|icon| icon.with_transformation(Transformation::rotate(percentage(turned))))
         })

@@ -5,6 +5,7 @@
 //! what it asks Gasho to do, where it runs, how it stands on each working server, and one button to update, disable or
 //! enable it, with removing beside it. A removal waits while 「元に戻す」 is offered and is never sent if it is pressed.
 
+use crate::ui::theme::rgb;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
@@ -15,7 +16,7 @@ use gasho_gpui::state::{ClientToHub, MachineInfo};
 use gpui::Focusable;
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Hsla, SharedString, Stateful, Task, Window, div,
-    prelude::*, px, rgb,
+    prelude::*, px,
 };
 
 use super::anim::{self, HoverColorsExt, Hovered, Slots, Timing, Way, swap};
@@ -302,11 +303,11 @@ fn card_state(e: &PluginEntry, live: &Live, plugins: &Plugins) -> CardState {
     }
 }
 
-fn tone(tone: Tone) -> u32 {
+fn tone(tone: Tone) -> gpui::Rgba {
     match tone {
-        Tone::Error => RED_400,
-        Tone::Warning => AMBER_400,
-        Tone::Muted => MUTED_FG,
+        Tone::Error => rgb(RED_400),
+        Tone::Warning => rgb(AMBER_400),
+        Tone::Muted => MUTED_FG(),
     }
 }
 
@@ -512,11 +513,11 @@ fn empty_text(tab: PluginTab, in_tab: usize, received: bool, catalog: Option<&Pl
 fn reload_button(catalog: &PluginCatalog, online: bool, layer: &Slots, cx: &Context<Root>) -> Hovered<Stateful<Div>> {
     let enabled = online && !catalog.loading;
     let mark = if catalog.loading {
-        anim::spinner("plugins-reload-spin", "refresh-cw", 14., rgb(FOREGROUND))
+        anim::spinner("plugins-reload-spin", "refresh-cw", 14., FOREGROUND())
             .over(layer)
             .into_any_element()
     } else {
-        icon("refresh-cw", 14., rgb(FOREGROUND)).into_any_element()
+        icon("refresh-cw", 14., FOREGROUND()).into_any_element()
     };
     row()
         .id("plugins-reload")
@@ -558,9 +559,9 @@ fn genre_button(
         .cursor_pointer()
         .map(|b| {
             if picked {
-                b.border_color(rgb(MUTED_FG)).text_color(rgb(FOREGROUND))
+                b.border_color(MUTED_FG()).text_color(FOREGROUND())
             } else {
-                b.border_color(border()).text_color(rgb(MUTED_FG))
+                b.border_color(border()).text_color(MUTED_FG())
             }
         })
         .child(name)
@@ -569,7 +570,7 @@ fn genre_button(
             if picked {
                 b
             } else {
-                b.border_color(border_hover()).text_color(rgb(FOREGROUND))
+                b.border_color(border_hover()).text_color(FOREGROUND())
             }
         })
 }
@@ -587,10 +588,10 @@ fn tile(name: &str, large: bool) -> Div {
         .rounded(px(radius))
         .border_1()
         .border_color(alpha_hsla(border_hover(), 0.6))
-        .bg(rgb(SURFACE_RAISED))
+        .bg(SURFACE_RAISED())
         .text_size(px(text))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgb(FOREGROUND))
+        .text_color(FOREGROUND())
         .child(plugin::monogram(name))
 }
 
@@ -650,7 +651,7 @@ fn plugin_card(
                             .child(e.name.clone()),
                     )
                     .when_some(genre, |b, g| {
-                        b.child(div().truncate().tw_text_xs().text_color(rgb(MUTED_FG)).child(g))
+                        b.child(div().truncate().tw_text_xs().text_color(MUTED_FG()).child(g))
                     }),
             ),
         )
@@ -660,7 +661,7 @@ fn plugin_card(
                 .text_size(px(13.))
                 .line_height(px(19.5))
                 .line_clamp(2)
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child(e.description.clone().unwrap_or_default()),
         )
         .when_some(first, |b, (text, t)| {
@@ -679,9 +680,9 @@ fn plugin_card(
             .border_color(border())
             .text_size(px(11.))
             .whitespace_nowrap()
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .cursor_pointer()
-            .child(icon("lock", 12., rgb(MUTED_FG)))
+            .child(icon("lock", 12., MUTED_FG()))
             .child(format!("操作 {count}"));
         peek_card(
             SharedString::from(format!("plugin-peek-{}", e.id)),
@@ -692,7 +693,7 @@ fn plugin_card(
                         div()
                             .mb_1()
                             .tw_text_xs()
-                            .text_color(rgb(MUTED_FG))
+                            .text_color(MUTED_FG())
                             .child("Gasho に頼む操作"),
                     )
                     .child(
@@ -721,7 +722,7 @@ fn plugin_card(
                     .tw_text_xs()
                     .whitespace_nowrap()
                     .tabular_nums()
-                    .text_color(rgb(MUTED_FG))
+                    .text_color(MUTED_FG())
                     .child(format!("v{v}")),
             )
         })
@@ -783,14 +784,14 @@ fn card_button(
     let enabled = enabled && (press == Press::Open || online);
     // 「入れる」 and its states: an icon alone.
     let icon_only = matches!(key, 0 | 2 | 6);
-    let (edge, ground, text): (Hsla, Hsla, u32) = match look {
-        Look::Plain => (border().into(), gpui::transparent_black(), MUTED_FG),
+    let (edge, ground, text): (Hsla, Hsla, gpui::Rgba) = match look {
+        Look::Plain => (border().into(), gpui::transparent_black(), MUTED_FG()),
         Look::Accent => (
-            alpha(EMERALD_400, 115).into(),
-            alpha(EMERALD_400, 0x1a).into(),
-            EMERALD_400,
+            alpha(rgb(EMERALD_400), 115).into(),
+            alpha(rgb(EMERALD_400), 0x1a).into(),
+            rgb(EMERALD_400),
         ),
-        Look::Primary => (rgb(FOREGROUND).into(), rgb(FOREGROUND).into(), BACKGROUND),
+        Look::Primary => (FOREGROUND().into(), FOREGROUND().into(), BACKGROUND()),
     };
     let spin_id = SharedString::from(format!("plugin-card-spin-{}", e.id));
     let layer = layer.clone();
@@ -823,14 +824,14 @@ fn card_button(
                         spin_id.clone(),
                         "loader-circle",
                         if key == 0 { 16. } else { 14. },
-                        rgb(MUTED_FG),
+                        MUTED_FG(),
                     )
                     .over(&layer)
                     .into_any_element(),
                 ),
-                2 | 5 => Some(icon("check", 16., rgb(MUTED_FG)).into_any_element()),
-                3 => Some(icon("check", 14., rgb(MUTED_FG)).into_any_element()),
-                6 => Some(icon("plus", 16., rgb(BACKGROUND)).into_any_element()),
+                2 | 5 => Some(icon("check", 16., MUTED_FG()).into_any_element()),
+                3 => Some(icon("check", 14., MUTED_FG()).into_any_element()),
+                6 => Some(icon("plus", 16., BACKGROUND()).into_any_element()),
                 _ => None,
             };
             row()
@@ -931,9 +932,9 @@ fn detail_body(
     let has_settings = info.is_some_and(|i| !i.manifest.settings.is_empty() && i.enabled);
     let permissions = permission_names(&e.permissions);
     let id = e.id.clone();
-    let mut lines: Vec<(String, u32)> = Vec::new();
+    let mut lines: Vec<(String, gpui::Rgba)> = Vec::new();
     if let Some(error) = &state.error {
-        lines.push((error.to_string(), RED_400));
+        lines.push((error.to_string(), rgb(RED_400)));
     }
     lines.extend(state.status.iter().map(|(t, s)| (t.clone(), tone(*s))));
     div()
@@ -955,13 +956,7 @@ fn detail_body(
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(e.name.clone()),
                         )
-                        .child(
-                            div()
-                                .tw_text_xs()
-                                .tabular_nums()
-                                .text_color(rgb(MUTED_FG))
-                                .child(subtitle),
-                        ),
+                        .child(div().tw_text_xs().tabular_nums().text_color(MUTED_FG()).child(subtitle)),
                 )
                 .child(
                     div()
@@ -973,18 +968,13 @@ fn detail_body(
                         .justify_center()
                         .rounded(px(RADIUS_LG))
                         .cursor_pointer()
-                        .hover_now(|b| b.bg(rgb(SURFACE_RAISED)))
-                        .child(icon("x", 18., rgb(MUTED_FG)))
+                        .hover_now(|b| b.bg(SURFACE_RAISED()))
+                        .child(icon("x", 18., MUTED_FG()))
                         .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                 ),
         )
         .when_some(e.description.clone(), |b, d| {
-            b.child(
-                div()
-                    .tw_text_sm()
-                    .text_color(alpha_hsla(rgb(FOREGROUND), 0.85))
-                    .child(d),
-            )
+            b.child(div().tw_text_sm().text_color(alpha_hsla(FOREGROUND(), 0.85)).child(d))
         })
         .when(!lines.is_empty(), |b| {
             b.child(
@@ -1012,14 +1002,14 @@ fn detail_body(
                             div()
                                 .mb_1()
                                 .tw_text_xs()
-                                .text_color(rgb(MUTED_FG))
+                                .text_color(MUTED_FG())
                                 .child("Gasho に頼む操作"),
                         )
                         .map(|b| {
                             if permissions.is_empty() {
                                 b.child(
                                     div()
-                                        .text_color(rgb(MUTED_FG))
+                                        .text_color(MUTED_FG())
                                         .child("セッションや worktree を操作しません"),
                                 )
                             } else {
@@ -1033,7 +1023,7 @@ fn detail_body(
                         .py(px(10.))
                         .border_t_1()
                         .border_color(border())
-                        .child(div().mb_0p5().tw_text_xs().text_color(rgb(MUTED_FG)).child("動く場所"))
+                        .child(div().mb_0p5().tw_text_xs().text_color(MUTED_FG()).child("動く場所"))
                         .child(if e.daemon {
                             "画面と、すべての working server"
                         } else {
@@ -1052,10 +1042,10 @@ fn detail_body(
                     .self_start()
                     .gap(px(6.))
                     .tw_text_xs()
-                    .text_color(rgb(MUTED_FG))
+                    .text_color(MUTED_FG())
                     .cursor_pointer()
-                    .hover_now(|b| b.text_color(rgb(FOREGROUND)).underline())
-                    .child(icon("settings-2", 14., rgb(MUTED_FG)))
+                    .hover_now(|b| b.text_color(FOREGROUND()).underline())
+                    .child(icon("settings-2", 14., MUTED_FG()))
                     .child("このプラグインの設定を開く")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(live) = this.live_mut() {
@@ -1073,7 +1063,7 @@ fn detail_body(
                     div()
                         .mr_auto()
                         .tw_text_xs()
-                        .text_color(rgb(MUTED_FG))
+                        .text_color(MUTED_FG())
                         .child("入れると、すぐに有効になります。"),
                 )
                 .child(
@@ -1082,10 +1072,10 @@ fn detail_body(
                         .h_9()
                         .px_5()
                         .rounded_full()
-                        .bg(rgb(PRIMARY))
+                        .bg(PRIMARY())
                         .tw_text_sm()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(PRIMARY_FG))
+                        .text_color(PRIMARY_FG())
                         .child(if installing {
                             "入れています…"
                         } else {
@@ -1197,12 +1187,12 @@ fn machine_states(info: &PluginInfo, machines: &[MachineInfo]) -> Div {
     let line = || div().px(px(14.)).py(px(10.)).border_t_1().border_color(border());
     if !info.enabled {
         return line()
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .child("無効にしているので、どの working server でも動かしていません。");
     }
     if machines.is_empty() {
         return line()
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .child("working server はまだ登録されていません。");
     }
     div().flex().flex_col().children(machines.iter().map(|m| {

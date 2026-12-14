@@ -3,6 +3,8 @@
 //! it that fades in. The pointer over the tile, or the arrow keys once it has the focus, scrub along the trend: a
 //! cursor springs to the point, and the number and the line under it tell that point's.
 
+use crate::ui::theme::NEUTRAL_300;
+use crate::ui::theme::rgb;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -11,7 +13,7 @@ use gasho_gpui::motion::{Spring, Tween, ease};
 use gpui::{
     AnyElement, App, Bounds, Div, ElementId, FontWeight, GlobalElementId, HoverListenerMode, Hsla, InspectorElementId,
     LayoutId, LineCap, LineJoin, MouseMoveEvent, PathBuilder, PathStyle, Pixels, SharedString, Stateful, StrokeOptions,
-    Style, Window, div, fill, hsla, linear_color_stop, linear_gradient, point, prelude::*, px, relative, rgb, size,
+    Style, Window, div, fill, hsla, linear_color_stop, linear_gradient, point, prelude::*, px, relative, size,
 };
 
 use super::ScrollFocus;
@@ -61,8 +63,8 @@ pub(super) fn tile_surface() -> Div {
         .flex()
         .flex_col()
         .rounded(px(RADIUS_2XL))
-        .bg(rgb(BACKGROUND))
-        .text_color(rgb(0xd4d4d4))
+        .bg(BACKGROUND())
+        .text_color(NEUTRAL_300())
         // `TILE_SHADOW`, `0 1px 2px rgba(0,0,0,0.04), 0 18px 36px -28px rgba(0,0,0,0.2)`, the first drawn over the other;
         // the tile's own `boxShadow`, in place of `TILE`'s ring.
         .shadow(vec![
@@ -142,8 +144,8 @@ pub(super) fn stat_card(card: StatCard, wide: bool, reduced: bool) -> AnyElement
                 .items_center()
                 .gap(px(6.))
                 .text_size(px(12.5))
-                .text_color(rgb(SUBTLE_FG))
-                .child(icon(card.icon, 14., rgb(SUBTLE_FG)))
+                .text_color(SUBTLE_FG())
+                .child(icon(card.icon, 14., SUBTLE_FG()))
                 .child(card.label),
         )
         .when_some(change, |b, (change, what)| b.child(change_pill(label, change, what)));
@@ -201,7 +203,7 @@ pub(super) fn stat_card(card: StatCard, wide: bool, reduced: bool) -> AnyElement
                 .px_4()
                 .truncate()
                 .text_size(px(12.))
-                .text_color(rgb(SUBTLE_FG))
+                .text_color(SUBTLE_FG())
                 .child(sub),
         )
         .when_some(card.meter.filter(|_| spark.is_none()), |b, (total, color)| {
@@ -320,7 +322,7 @@ fn change_pill(label: &'static str, change: f64, what: &'static str) -> Stateful
         .text_size(px(11.5))
         .font_weight(FontWeight::MEDIUM)
         .tabular_nums()
-        .text_color(rgb(SUBTLE_FG))
+        .text_color(SUBTLE_FG())
         .when(change != 0., |b| b.child(triangle(change < 0.)))
         .child(percent_text(change))
         .tooltip(tooltip::text(what))
@@ -339,7 +341,7 @@ fn triangle(down: bool) -> impl IntoElement {
             let mut path = PathBuilder::fill();
             path.add_polygon(&[at(5., 1.5), at(9., 7.5), at(1., 7.5)], true);
             if let Ok(path) = path.build() {
-                window.paint_path(path, rgb(SUBTLE_FG));
+                window.paint_path(path, SUBTLE_FG());
             }
         },
     )
@@ -653,7 +655,7 @@ impl Element for Sparkline {
 
         // A point ringed in the ground: its fill, under a stroke 2 wide in the ground.
         let ringed = |window: &mut Window, center: At, radius: f32, opacity: f32| {
-            let ground = Hsla::from(rgb(BACKGROUND)).opacity(opacity);
+            let ground = Hsla::from(BACKGROUND()).opacity(opacity);
             for (r, color) in [(radius + 1., ground), (radius - 1., color(opacity))] {
                 let mut disc = PathBuilder::fill();
                 let c = at(center);
@@ -691,7 +693,7 @@ impl Element for Sparkline {
             cut.arc_to(point(r, r), px(0.), false, toward > 0., side);
             cut.close();
             if let Ok(path) = cut.build() {
-                window.paint_path(path, rgb(BACKGROUND));
+                window.paint_path(path, BACKGROUND());
             }
         }
     }

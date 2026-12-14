@@ -3,6 +3,8 @@
 //! used (the last 24 hours, by kind, and a year of days as a heatmap), then the latest operations, the working servers
 //! and their memory. As many columns as the home's width holds, from two to five.
 
+use crate::ui::theme::rgb;
+use crate::ui::theme::{NEUTRAL_100, NEUTRAL_700, Tint};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -28,7 +30,7 @@ use gasho_gpui::worktree::basename;
 use gpui::{
     AnimationExt, AnyElement, App, ClickEvent, Context, CursorStyle, FontWeight, Hsla, Keystroke, MouseButton,
     MouseDownEvent, MouseMoveEvent, Pixels, Point, Rgba, SharedString, Subscription, Window, canvas, div, prelude::*,
-    px, relative, rgb, rgba,
+    px, relative, rgba,
 };
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Hovered, Slots, Transition, TransitionExt, mix_oklab};
@@ -43,13 +45,10 @@ use super::theme::{
     AMBER, AMBER_300, AMBER_400, EMERALD, FOREGROUND, MUTED_FG, NEUTRAL_400, PRIMARY, PRIMARY_FG, RADIUS_2XL,
     RADIUS_LG, RADIUS_XL, RING, SURFACE, TwShadow, TwText, VIOLET, VIOLET_200, alpha, with_ring,
 };
+use super::theme::{NEUTRAL_200, NEUTRAL_500, NEUTRAL_600, NEUTRAL_800};
 use super::tooltip;
 use super::{LaunchPlacement, Live, Root, Route, Screen, ScrollFocus, launcher};
 
-const NEUTRAL_500: u32 = 0x737373;
-const NEUTRAL_200: u32 = 0xe5e5e5;
-const NEUTRAL_600: u32 = 0x525252;
-const NEUTRAL_800: u32 = 0x262626;
 /// The meters of the number tiles: the state's share of the sessions, in the colors of its dot elsewhere.
 const METER_AMBER: u32 = 0xf59e0b;
 const METER_EMERALD: u32 = 0x10b981;
@@ -457,7 +456,7 @@ pub fn render_home(
                 .flex()
                 .flex_col()
                 .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("ホーム"))
-                .child(div().tw_text_sm().text_color(rgb(MUTED_FG)).child(format!(
+                .child(div().tw_text_sm().text_color(MUTED_FG()).child(format!(
                     "{} 台の working server・{} セッション",
                     machines.len(),
                     rows.len()
@@ -483,14 +482,14 @@ pub fn render_home(
                             .px(px(10.))
                             .py(px(6.))
                             .tw_text_sm()
-                            .text_color(rgb(MUTED_FG))
+                            .text_color(MUTED_FG())
                             .cursor_pointer()
-                            .hover_now(|b| b.text_color(rgb(FOREGROUND)))
-                            .focus(|b| b.bg(rgb(SURFACE)).text_color(rgb(FOREGROUND)))
+                            .hover_now(|b| b.text_color(FOREGROUND()))
+                            .focus(|b| b.bg(SURFACE()).text_color(FOREGROUND()))
                             .child({
                                 let lit = root.home_tiles.reset.handle.is_focused(window);
-                                icon("rotate-ccw", 16., rgb(if lit { FOREGROUND } else { MUTED_FG }))
-                                    .group_hover_now("home-reset-order", |s| s.text_color(rgb(FOREGROUND)))
+                                icon("rotate-ccw", 16., rgb(if lit { FOREGROUND() } else { MUTED_FG() }))
+                                    .group_hover_now("home-reset-order", |s| s.text_color(FOREGROUND()))
                             })
                             .child("並びを元に戻す")
                             .tooltip(tooltip::text("タイルを最初の並びに戻します"))
@@ -516,13 +515,13 @@ pub fn render_home(
                             .px_3()
                             .py(px(6.))
                             .rounded(px(RADIUS_LG))
-                            .bg(rgb(PRIMARY))
-                            .text_color(rgb(PRIMARY_FG))
+                            .bg(PRIMARY())
+                            .text_color(PRIMARY_FG())
                             .tw_text_sm()
                             .font_weight(FontWeight::MEDIUM)
                             .cursor_pointer()
                             .hover_now(|b| b.opacity(0.9))
-                            .child(icon("plus", 16., rgb(PRIMARY_FG)))
+                            .child(icon("plus", 16., PRIMARY_FG()))
                             .child("新しいセッション"),
                         &focus,
                         |this, _, cx| this.new_session(LaunchPlacement::Home, cx),
@@ -795,7 +794,7 @@ pub fn render_home(
                 .tooltip(tooltip::text("ドラッグして移動（矢印キーでも動かせます）"))
                 // `dark:hover:bg-white/[0.06] dark:hover:text-neutral-200`, over `transition-[color,background-color]`.
                 .hover_along(|grip, along| {
-                    let color = mix_oklab(rgb(NEUTRAL_500).into(), rgb(NEUTRAL_200).into(), along);
+                    let color = mix_oklab(NEUTRAL_500().into(), NEUTRAL_200().into(), along);
                     grip.bg(mix_oklab(
                         alpha(0xffffff, 0).into(),
                         alpha(0xffffff, 0x0f).into(),
@@ -914,20 +913,20 @@ fn tile(title: Option<(&'static str, &'static str)>) -> gpui::Div {
                 .gap_2()
                 .text_size(px(13.))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(0xf5f5f5))
-                .child(icon(name, 16., rgb(NEUTRAL_500)))
+                .text_color(NEUTRAL_100())
+                .child(icon(name, 16., NEUTRAL_500()))
                 .child(title),
         )
     })
 }
 
 /// The fill of a meter, `share` of its track, which moves as the share changes.
-pub(super) fn meter_fill(id: SharedString, share: f32, color: u32) -> Transition<gpui::Div> {
+pub(super) fn meter_fill(id: SharedString, share: f32, color: impl Tint) -> Transition<gpui::Div> {
     div()
         .debug_selector(|| id.to_string())
         .h_full()
         .rounded_full()
-        .bg(rgb(color))
+        .bg(color.tint())
         .with_transition(id, share, METER, |fill, share| fill.w(relative(share)))
 }
 
@@ -945,7 +944,7 @@ fn status_badge(machine: &MachineInfo, s: &SessionInfo, over: &Slots) -> AnyElem
     badge::status_badge(ping, s, over)
 }
 
-fn chip(label: impl Into<SharedString>, ground: Rgba, color: u32) -> impl IntoElement {
+fn chip(label: impl Into<SharedString>, ground: Rgba, color: impl Tint) -> impl IntoElement {
     div()
         .flex_none()
         .whitespace_nowrap()
@@ -953,7 +952,7 @@ fn chip(label: impl Into<SharedString>, ground: Rgba, color: u32) -> impl IntoEl
         .py(px(2.))
         .rounded(px(6.))
         .bg(ground)
-        .text_color(rgb(color))
+        .text_color(color.tint())
         .child(label.into())
 }
 
@@ -994,7 +993,7 @@ fn render_sessions<'a>(
             .border_1()
             .border_dashed()
             .border_color(white(0x1a))
-            .child(div().tw_text_sm().text_color(rgb(MUTED_FG)).child(if received {
+            .child(div().tw_text_sm().text_color(MUTED_FG()).child(if received {
                 "Gasho から起動したセッションはまだありません。"
             } else {
                 "一覧を待っています…"
@@ -1013,7 +1012,7 @@ fn render_sessions<'a>(
                     .tw_text_sm()
                     .cursor_pointer()
                     .hover_now(|b| b.border_color(white(0x38)))
-                    .child(icon("rocket", 16., rgb(FOREGROUND)))
+                    .child(icon("rocket", 16., FOREGROUND()))
                     .child("セッションを起動する"),
                 &buttons.borrow_mut().button("sessions", "launch-empty".into(), cx),
                 |this, _, cx| this.new_session(LaunchPlacement::Home, cx),
@@ -1047,9 +1046,9 @@ fn render_sessions<'a>(
                         .id("home-sessions-all")
                         .mt_3()
                         .tw_text_xs()
-                        .text_color(rgb(MUTED_FG))
+                        .text_color(MUTED_FG())
                         .cursor_pointer()
-                        .hover_now(|b| b.text_color(rgb(FOREGROUND)))
+                        .hover_now(|b| b.text_color(FOREGROUND()))
                         .child(if all {
                             "少なく表示".to_owned()
                         } else {
@@ -1089,7 +1088,7 @@ fn session_card(
         .join(" · ");
     let tokens = s.tokens.as_ref().map(usage_total).filter(|t| *t > 0);
     let (machine_id, session_id) = (machine.id.clone(), s.session_id.clone());
-    let muted = rgb(MUTED_FG);
+    let muted = MUTED_FG();
     let card = div()
         .id(SharedString::from(format!("card-{}-{}", machine.id, s.session_id)))
         // GPUI shapes truncated text during measurement, so give it the track width from the first pass.
@@ -1141,7 +1140,7 @@ fn session_card(
                         .truncate()
                         .tw_text_sm()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(FOREGROUND))
+                        .text_color(FOREGROUND())
                         .child(session_label(s)),
                 )
                 .child(div().w_full().truncate().tw_text_xs().text_color(muted).child(place)),
@@ -1160,10 +1159,10 @@ fn session_card(
                 .text_color(muted)
                 .when_some(s.model.clone(), |b, model| {
                     let model = model.trim_end_matches(" (default)").to_owned();
-                    b.child(chip(model, white(0x0f), MUTED_FG))
+                    b.child(chip(model, white(0x0f), MUTED_FG()))
                 })
                 .when_some(s.effort.as_deref().and_then(effort_name), |b, effort| {
-                    b.child(chip(effort, white(0x0f), MUTED_FG))
+                    b.child(chip(effort, white(0x0f), MUTED_FG()))
                 })
                 .when(s.ultracode, |b| {
                     b.child(chip("Ultracode", alpha(VIOLET, 0x26), VIOLET_200))
@@ -1576,9 +1575,9 @@ fn heading_button(id: &'static str) -> impl StatefulInteractiveElement + ParentE
         .border_1()
         .border_color(gpui::transparent_black())
         .text_size(px(11.))
-        .text_color(rgb(NEUTRAL_500))
+        .text_color(NEUTRAL_500())
         .cursor_pointer()
-        .hover_now(|b| b.text_color(rgb(NEUTRAL_400)))
+        .hover_now(|b| b.text_color(NEUTRAL_400()))
 }
 
 fn render_notifications(
@@ -1593,7 +1592,7 @@ fn render_notifications(
     let total = unread.len();
     // A tile's toggle, card or ×, ringed while the keyboard has it.
     fn ring<E: Styled>(b: E, on: bool) -> E {
-        if on { b.border_color(rgb(RING)) } else { b }
+        if on { b.border_color(RING()) } else { b }
     }
     let focused = |target: &Target| state.focused.as_ref() == Some(target);
     let header = div()
@@ -1608,8 +1607,8 @@ fn render_notifications(
                 .gap_2()
                 .tw_text_xs()
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(NEUTRAL_400))
-                .child(icon("bell", 14., rgb(NEUTRAL_600)))
+                .text_color(NEUTRAL_400())
+                .child(icon("bell", 14., NEUTRAL_600()))
                 .child(format!("通知（{total}）")),
         )
         .child(
@@ -1653,9 +1652,9 @@ fn render_notifications(
         let pose = card.pose(frame);
         let (icon_name, color) = match n.kind.as_str() {
             // gasho-web's NotificationStack: CheckCircle2 in white, AlertCircle in amber-400, Info in neutral-200.
-            "done" => ("circle-check", 0xffffff),
-            "permission" | "error" => ("circle-alert", AMBER_400),
-            _ => ("info", NEUTRAL_200),
+            "done" => ("circle-check", rgb(0xffffff)),
+            "permission" | "error" => ("circle-alert", rgb(AMBER_400)),
+            _ => ("info", NEUTRAL_200()),
         };
         let dragging = state.drag.as_ref().is_some_and(|d| d.id == n.id && d.started);
         let base = div()
@@ -1667,8 +1666,8 @@ fn render_notifications(
             .p(px(14.))
             .rounded(px(RADIUS_XL))
             .border_1()
-            .border_color(rgb(NEUTRAL_800))
-            .bg(rgb(SURFACE))
+            .border_color(NEUTRAL_800())
+            .bg(SURFACE())
             .shadow(TwShadow::Md.layers())
             .opacity(pose.opacity)
             // Let the enclosing tile receive the drop when a tile is dragged over the cards.
@@ -1678,7 +1677,7 @@ fn render_notifications(
             } else {
                 CursorStyle::OpenHand
             })
-            .hover_now(|b| b.border_color(rgb(0x404040)));
+            .hover_now(|b| b.border_color(NEUTRAL_700()));
         // gpui cannot scale a div: a card is narrowed about its middle, and keeps its height.
         let inset = width * (1. - pose.scale) / 2.;
         let natural = !card.leaving && (state.expanded || card.index == 0);
@@ -1727,7 +1726,7 @@ fn render_notifications(
             .border_1()
             .border_color(gpui::transparent_black())
             .cursor_pointer()
-            .child(icon("x", 14., rgb(NEUTRAL_600)));
+            .child(icon("x", 14., NEUTRAL_600()));
         let content = |placed: Hovered<gpui::Stateful<gpui::Div>>, read: gpui::Stateful<gpui::Div>| {
             placed
                 .child(measured)
@@ -1748,14 +1747,14 @@ fn render_notifications(
                                         .truncate()
                                         .tw_text_xs()
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(rgb(0xfafafa))
+                                        .text_color(FOREGROUND())
                                         .child(n.title.clone()),
                                 )
                                 .child(
                                     div()
                                         .flex_none()
                                         .text_size(px(10.))
-                                        .text_color(rgb(NEUTRAL_500))
+                                        .text_color(NEUTRAL_500())
                                         .child(relative_time(n.at, now)),
                                 ),
                         )
@@ -1764,7 +1763,7 @@ fn render_notifications(
                                 div()
                                     .mt(px(2.))
                                     .text_size(px(11.))
-                                    .text_color(rgb(NEUTRAL_400))
+                                    .text_color(NEUTRAL_400())
                                     .line_clamp(2)
                                     // As the browser lays out a paragraph (`white-space: normal`): its line breaks and
                                     // runs of spaces are one space, so that two lines are cut of the whole.
@@ -1803,10 +1802,10 @@ fn render_notifications(
             .justify_center()
             .rounded(px(RADIUS_XL))
             .border_1()
-            .border_color(rgb(NEUTRAL_800))
-            .bg(rgb(SURFACE))
+            .border_color(NEUTRAL_800())
+            .bg(SURFACE())
             .tw_text_xs()
-            .text_color(rgb(NEUTRAL_500))
+            .text_color(NEUTRAL_500())
             .child("新しい通知はありません")
             // It fades in each time it comes, by framer-motion's own transition for opacity.
             .with_animation("notifications-empty", Tween::FRAMER_DEFAULT.animation(), |b, delta| {
@@ -1839,7 +1838,7 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
     if tokens.total == 0 {
         return div()
             .tw_text_sm()
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .child("過去24時間に使ったトークンはありません。")
             .into_any_element();
     }
@@ -1878,22 +1877,15 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
                 .items_center()
                 .gap_2()
                 .child(div().size(px(8.)).flex_none().rounded_full().bg(rgb(color)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(rgb(MUTED_FG))
-                        .child(name),
-                )
-                .child(div().tabular_nums().text_color(rgb(FOREGROUND)).child(compact(*n)))
+                .child(div().flex_1().min_w_0().truncate().text_color(MUTED_FG()).child(name))
+                .child(div().tabular_nums().text_color(FOREGROUND()).child(compact(*n)))
                 .child(
                     div()
                         .w(px(64.))
                         .flex()
                         .justify_end()
                         .tabular_nums()
-                        .text_color(rgb(MUTED_FG))
+                        .text_color(MUTED_FG())
                         .child(share(*n, tokens.total)),
                 )
         }));
@@ -1919,14 +1911,14 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_color(rgb(MUTED_FG))
+                            .text_color(MUTED_FG())
                             .child(t.label.clone()),
                     )
                     .child(
                         div()
                             .flex_none()
                             .tabular_nums()
-                            .text_color(rgb(FOREGROUND))
+                            .text_color(FOREGROUND())
                             .child(compact(t.total)),
                     ),
             )
@@ -1944,7 +1936,7 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
         div()
             .text_size(px(11.))
             .leading_relaxed()
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .child("キャッシュからの読み込みは、それまでの会話を毎回読み直した分です。"),
     );
     // Side by side from 576 wide (`@xl`).
@@ -1966,7 +1958,7 @@ fn render_heatmap(
     width: f32,
     draw: impl FnOnce(Rc<Heatmap>, f32) -> AnyElement,
 ) -> AnyElement {
-    let text = |t: &'static str| div().tw_text_sm().text_color(rgb(MUTED_FG)).child(t).into_any_element();
+    let text = |t: &'static str| div().tw_text_sm().text_color(MUTED_FG()).child(t).into_any_element();
     let Some(days) = &live.machines.token_days else {
         return text("読み込んでいます…");
     };
@@ -1989,7 +1981,7 @@ fn render_heatmap(
                 .debug_selector(|| "heatmap-note".into())
                 .mt_2()
                 .text_size(px(11.))
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child(dashboard::heatmap_note(&live.machines.list)),
         )
         .into_any_element()
@@ -2000,7 +1992,7 @@ fn render_operations(live: &Live, now: f64, buttons: &RefCell<Buttons>, cx: &Con
     if items.is_empty() {
         return div()
             .tw_text_sm()
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .child("まだ操作はありません。")
             .into_any_element();
     }
@@ -2035,7 +2027,7 @@ fn render_operations(live: &Live, now: f64, buttons: &RefCell<Buttons>, cx: &Con
                 .child(
                     div()
                         .mt(px(2.))
-                        .child(icon(operation_icon(&e.event).unwrap_or("send"), 14., rgb(NEUTRAL_500))),
+                        .child(icon(operation_icon(&e.event).unwrap_or("send"), 14., NEUTRAL_500())),
                 )
                 .child(
                     div()
@@ -2045,14 +2037,14 @@ fn render_operations(live: &Live, now: f64, buttons: &RefCell<Buttons>, cx: &Con
                             div()
                                 .truncate()
                                 .tw_text_sm()
-                                .text_color(rgb(FOREGROUND))
+                                .text_color(FOREGROUND())
                                 .child(operation_text(e)),
                         )
                         .child(
                             div()
                                 .truncate()
                                 .tw_text_xs()
-                                .text_color(rgb(MUTED_FG))
+                                .text_color(MUTED_FG())
                                 .child(format!("{place} · {}", relative_time(e.at, now))),
                         ),
                 );
@@ -2078,7 +2070,7 @@ fn render_machines(machines: &[MachineInfo], latest: Option<&LatestVersions>, no
     if machines.is_empty() {
         return div()
             .tw_text_sm()
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .child("登録された working server はありません。")
             .into_any_element();
     }
@@ -2117,7 +2109,7 @@ fn render_machines(machines: &[MachineInfo], latest: Option<&LatestVersions>, no
                         .size(px(8.))
                         .flex_none()
                         .rounded_full()
-                        .bg(rgb(if m.connected { EMERALD } else { NEUTRAL_600 })),
+                        .bg(rgb(if m.connected { rgb(EMERALD) } else { NEUTRAL_600() })),
                 )
                 .child(
                     div()
@@ -2128,10 +2120,10 @@ fn render_machines(machines: &[MachineInfo], latest: Option<&LatestVersions>, no
                                 .truncate()
                                 .tw_text_sm()
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(FOREGROUND))
+                                .text_color(FOREGROUND())
                                 .child(m.name.clone()),
                         )
-                        .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(facts)),
+                        .child(div().tw_text_xs().text_color(MUTED_FG()).child(facts)),
                 )
         }))
         .into_any_element()
@@ -2142,7 +2134,7 @@ fn render_memory(live: &Live) -> AnyElement {
     if machines.is_empty() {
         return div()
             .tw_text_sm()
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .child("登録された working server はありません。")
             .into_any_element();
     }
@@ -2157,7 +2149,7 @@ fn render_memory(live: &Live) -> AnyElement {
                 .truncate()
                 .tw_text_sm()
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(FOREGROUND))
+                .text_color(FOREGROUND())
                 .child(m.name.clone());
             let Some(memory) = live.machines.memory.get(&m.id).filter(|_| m.connected) else {
                 return div()
@@ -2170,13 +2162,13 @@ fn render_memory(live: &Live) -> AnyElement {
                         div()
                             .flex_none()
                             .tw_text_xs()
-                            .text_color(rgb(MUTED_FG))
+                            .text_color(MUTED_FG())
                             .child(if m.connected { "未対応" } else { "オフライン" }),
                     );
             };
             let meter = memory_meter(memory);
             let (color, text): (u32, Hsla) = match meter.level {
-                MemoryLevel::Normal => (CHART_BLUE, rgb(FOREGROUND).into()),
+                MemoryLevel::Normal => (CHART_BLUE, FOREGROUND().into()),
                 MemoryLevel::Caution => (0xf59e0b, rgb(AMBER_400).into()),
                 MemoryLevel::Warning => (0xef4444, rgb(0xff6467).into()),
             };
@@ -2222,7 +2214,7 @@ fn render_memory(live: &Live) -> AnyElement {
                         .mt_1()
                         .tw_text_xs()
                         .tabular_nums()
-                        .text_color(rgb(MUTED_FG))
+                        .text_color(MUTED_FG())
                         .child(meter.amount),
                 )
         }))
@@ -3534,6 +3526,7 @@ mod tile_sort_tests {
             background_hidden: false,
             panel_flags: Default::default(),
             outside_dismissed: Default::default(),
+            theme: Default::default(),
         };
         config::save(&path, &config).unwrap();
         path

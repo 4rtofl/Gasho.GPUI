@@ -2,7 +2,8 @@
 //! registering this device with a code. The server's URL, which a browser has from its address, is a line under the
 //! form here, opened to change it.
 
-use gpui::{AnyElement, Context, Entity, FontWeight, div, prelude::*, px, rgb, rgba};
+use crate::ui::theme::{NEUTRAL_300, SURFACE, alpha};
+use gpui::{AnyElement, Context, Entity, FontWeight, div, prelude::*, px};
 
 use super::anim::HoverColorsExt;
 use super::icons::icon;
@@ -23,19 +24,19 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
         .rounded(px(RADIUS_2XL))
         .border_1()
         .border_color(border())
-        .bg(rgba(0x12121299));
+        .bg(alpha(SURFACE(), 0x99));
     let error = root
         .message
         .clone()
-        .map(|message| div().tw_text_sm().text_color(rgb(DESTRUCTIVE)).child(message));
+        .map(|message| div().tw_text_sm().text_color(DESTRUCTIVE()).child(message));
     let card = match screen {
         Screen::Connecting | Screen::Connected(_) => card.child(
             div()
                 .flex()
                 .items_center()
                 .gap_2()
-                .text_color(rgb(MUTED_FG))
-                .child(icon("refresh-cw", 16., rgb(MUTED_FG)))
+                .text_color(MUTED_FG())
+                .child(icon("refresh-cw", 16., MUTED_FG()))
                 .child("gasho-hub に接続しています…"),
         ),
         Screen::Retry => card
@@ -83,12 +84,12 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                     .flex()
                     .justify_center()
                     .rounded(px(RADIUS_MD))
-                    .bg(rgb(PRIMARY))
-                    .text_color(rgb(PRIMARY_FG))
+                    .bg(PRIMARY())
+                    .text_color(PRIMARY_FG())
                     .tw_text_sm()
                     .font_weight(FontWeight::MEDIUM)
                     .when(!ready, |b| b.opacity(0.5))
-                    .hover_now(move |b| if ready { b.bg(rgb(0xd4d4d4)) } else { b })
+                    .hover_now(move |b| if ready { b.bg(NEUTRAL_300()) } else { b })
                     .when(ready, |b| {
                         b.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.pair(cx)))
                     })
@@ -105,7 +106,7 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                     .gap_1()
                     .tw_text_xs()
                     .leading_relaxed()
-                    .text_color(rgb(MUTED_FG))
+                    .text_color(MUTED_FG())
                     .child("登録コードは、次のどちらかで発行します。コードは10分間有効で、1回だけ使えます。")
                     .child(bullet(
                         div()
@@ -115,7 +116,7 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                             .child(
                                 div()
                                     .font_family(MONO)
-                                    .text_color(rgba(0xfafafacc))
+                                    .text_color(alpha(FOREGROUND(), 0xcc))
                                     .child("gasho-hub pair"),
                             )
                             .child(" を実行する"),
@@ -129,7 +130,7 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                         .items_center()
                         .gap_1()
                         .tw_text_xs()
-                        .text_color(rgb(MUTED_FG))
+                        .text_color(MUTED_FG())
                         .child(
                             div()
                                 .flex_1()
@@ -141,7 +142,7 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                             div()
                                 .id("show-server")
                                 .flex_none()
-                                .text_color(rgb(FOREGROUND))
+                                .text_color(FOREGROUND())
                                 .cursor_pointer()
                                 .hover_now(|b| b.underline())
                                 .on_click(cx.listener(|this, _, window, cx| this.show_server(window, cx)))
@@ -157,7 +158,7 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
         .justify_center()
         .items_center()
         .p_4()
-        .bg(rgb(BACKGROUND))
+        .bg(BACKGROUND())
         .child(card)
         .into_any_element()
 }
@@ -174,10 +175,10 @@ fn heading(name: &'static str, title: &'static str, text: impl Into<gpui::Shared
                 .gap_2()
                 .tw_text_lg()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(icon(name, 20., rgb(FOREGROUND)))
+                .child(icon(name, 20., FOREGROUND()))
                 .child(title),
         )
-        .child(div().tw_text_sm().text_color(rgb(MUTED_FG)).child(text.into()))
+        .child(div().tw_text_sm().text_color(MUTED_FG()).child(text.into()))
 }
 
 fn field(label: &'static str, input: &Entity<TextInput>) -> impl IntoElement {
@@ -185,7 +186,7 @@ fn field(label: &'static str, input: &Entity<TextInput>) -> impl IntoElement {
         .flex()
         .flex_col()
         .gap(px(6.))
-        .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(label))
+        .child(div().tw_text_xs().text_color(MUTED_FG()).child(label))
         .child(input.clone())
 }
 

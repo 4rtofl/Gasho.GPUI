@@ -11,7 +11,7 @@ use gasho_gpui::worktree::RepoChoice;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
     Anchor, AnyElement, Context, Div, ElementId, MouseButton, SharedString, Transformation, anchored, deferred, div,
-    point, prelude::*, px, rgb, size,
+    point, prelude::*, px, size,
 };
 
 use super::super::Root;
@@ -122,7 +122,7 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
             .pt_1()
             .pb(px(6.))
             .tw_text_xs()
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .child(text)
     };
     let section = |label_text: Option<&'static str>| {
@@ -148,8 +148,8 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
             .px(px(10.))
             .py(px(6.))
             .rounded(px(RADIUS_LG))
-            .when(at.is_some() && at == highlight, |b| b.bg(rgb(SURFACE_RAISED)))
-            .hover_now(|b| b.bg(rgb(SURFACE_RAISED)))
+            .when(at.is_some() && at == highlight, |b| b.bg(SURFACE_RAISED()))
+            .hover_now(|b| b.bg(SURFACE_RAISED()))
             // The pointer over it highlights it, from where the keys go on (Radix's `onPointerMove`).
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 if at.is_some() && this.sidebar.filter_highlight != at {
@@ -182,7 +182,7 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
                             div()
                                 .debug_selector(move || selector)
                                 .tw_text_xs()
-                                .text_color(rgb(MUTED_FG))
+                                .text_color(MUTED_FG())
                                 .child(format!(" · {}", choice.machine_name)),
                         )
                     })
@@ -219,7 +219,7 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
         .border_1()
         .border_color(gpui::transparent_black())
         .tw_text_sm()
-        .text_color(rgb(FOREGROUND))
+        .text_color(FOREGROUND())
         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
             if !std::mem::take(&mut this.sidebar.filter_pressed) {
                 this.close_filter(cx);
@@ -248,7 +248,7 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
         )))
         .child(section(None).child(item(
             "repo-manage".into(),
-            icon("folder-git-2", 16., rgb(MUTED_FG)).into_any_element(),
+            icon("folder-git-2", 16., MUTED_FG()).into_any_element(),
             "リポジトリを登録・解除…".into_any_element(),
             FilterItem::Manage,
         )))
@@ -270,7 +270,7 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
                     .rounded(px(RADIUS_XL))
                     .border_1()
                     .border_color(border())
-                    .bg(rgb(SURFACE))
+                    .bg(SURFACE())
                     .shadow(TwShadow::Xl.layers()),
                 body,
             )),
@@ -397,8 +397,8 @@ fn checkbox(id: impl Into<ElementId>, checked: bool, still: bool) -> impl IntoEl
                 .size(px(side))
                 .rounded(px(4. * box_scale))
                 .border_1()
-                .border_color(mix_oklab(border().into(), rgb(PRIMARY).into(), color))
-                .bg(mix_oklab(rgb(SURFACE_RAISED).into(), rgb(PRIMARY).into(), color))
+                .border_color(mix_oklab(border().into(), PRIMARY().into(), color))
+                .bg(mix_oklab(SURFACE_RAISED().into(), PRIMARY().into(), color))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -422,7 +422,7 @@ fn checkbox(id: impl Into<ElementId>, checked: bool, still: bool) -> impl IntoEl
                                 .overflow_hidden()
                                 .opacity(opacity)
                                 .child(
-                                    icon("draw-check", 12., rgb(PRIMARY_FG))
+                                    icon("draw-check", 12., PRIMARY_FG())
                                         .absolute()
                                         .left(px(OVER))
                                         .top(px(OVER))
@@ -447,12 +447,10 @@ fn radio(id: impl Into<ElementId>, checked: bool) -> impl IntoElement {
         .flex()
         .items_center()
         .justify_center()
-        .when(checked, |b| {
-            b.child(div().size(px(6.)).rounded_full().bg(rgb(PRIMARY_FG)))
-        })
+        .when(checked, |b| b.child(div().size(px(6.)).rounded_full().bg(PRIMARY_FG())))
         .with_transition(id, on, Tween::TRANSITION, |mark, color| {
-            mark.border_color(mix_oklab(border().into(), rgb(PRIMARY).into(), color))
-                .bg(mix_oklab(rgb(SURFACE_RAISED).into(), rgb(PRIMARY).into(), color))
+            mark.border_color(mix_oklab(border().into(), PRIMARY().into(), color))
+                .bg(mix_oklab(SURFACE_RAISED().into(), PRIMARY().into(), color))
         })
 }
 

@@ -4,7 +4,7 @@
 
 use gasho_gpui::release_channel::{STABLE, STABLE_CONFIRM_LINES};
 use gasho_gpui::state::{ClientToHub, CommandResult};
-use gpui::{Context, FontWeight, SharedString, div, prelude::*, px, rgb};
+use gpui::{Context, FontWeight, SharedString, div, prelude::*, px};
 
 use super::super::theme::*;
 use super::{Control, Dialog, DialogFocus, LOST, Root, error_text, pressable_button, primary, secondary};
@@ -58,7 +58,7 @@ pub(super) fn render(d: &StableConfirm, focus: &DialogFocus, cx: &Context<Root>)
                 .flex_col()
                 .gap(px(6.))
                 .tw_text_sm()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .children(STABLE_CONFIRM_LINES.iter().map(|&line| div().child(line))),
         )
         .children(error_text(d.error.clone()).map(|e| div().mt_3().child(e)))

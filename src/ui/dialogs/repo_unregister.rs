@@ -4,7 +4,7 @@
 
 use gasho_gpui::state::{ClientToHub, CommandResult};
 use gasho_gpui::worktree::UnregisterPlan;
-use gpui::{Context, FontWeight, SharedString, div, prelude::*, px, rgb};
+use gpui::{Context, FontWeight, SharedString, div, prelude::*, px};
 
 use super::super::theme::*;
 use super::{Control, Dialog, DialogFocus, Fact, LOST, Root, danger, error_text, facts, pressable_button, secondary};
@@ -69,7 +69,7 @@ pub(super) fn render(d: &RepoUnregister, focus: &DialogFocus, cx: &Context<Root>
                 .flex_col()
                 .gap(px(6.))
                 .tw_text_sm()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child(format!(
                     "{} を、{} に登録したリポジトリから外します。フォルダーとファイルは消しません。",
                     d.title, d.machine_name

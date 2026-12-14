@@ -3,9 +3,8 @@
 //! sidebar's look, and shows under the pointer once it has rested there (gpui's `tooltip`, after its 500ms), on any
 //! part that has an id: `.tooltip(tooltip::text("…"))`.
 
-use gpui::{
-    AnyView, App, Context, Div, FontWeight, IntoElement, Render, SharedString, Window, div, prelude::*, px, rgb,
-};
+use crate::ui::theme::rgb;
+use gpui::{AnyView, App, Context, Div, FontWeight, IntoElement, Render, SharedString, Window, div, prelude::*, px};
 
 use super::theme::*;
 

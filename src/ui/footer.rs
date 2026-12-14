@@ -1,29 +1,30 @@
 //! The line at the bottom of the session screen, as gasho-web's `components/session-footer.tsx` draws it: the
 //! connection, the machine's memory, the session's context and the plan's limits, opening on their details.
 
+use crate::ui::theme::rgb;
 use gasho_gpui::state::{CLAUDE, MachineInfo, MachineUsage, SessionInfo, agent_name};
 use gasho_gpui::usage::{
     LimitRow, Tone, clamp_percent, codex_plan_name, footer_rows, memory_amount, memory_percent, memory_tone, now_ms,
     relative_time, reset_label, session_limit_rows, short_tokens, tone,
 };
-use gpui::{AnyElement, Context, FontWeight, deferred, div, prelude::*, px, rgb, rgba};
+use gpui::{AnyElement, Context, FontWeight, deferred, div, prelude::*, px, rgba};
 
 use super::anim::HoverColorsExt;
 use super::stat_card::CHART_BLUE;
 use super::theme::*;
 use super::{Link, Live, Popover, Root};
 
-fn tone_text(tone: Tone) -> u32 {
+fn tone_text(tone: Tone) -> gpui::Rgba {
     match tone {
-        Tone::Normal => FOREGROUND,
-        Tone::Warn => AMBER_400,
-        Tone::Danger => DESTRUCTIVE,
+        Tone::Normal => FOREGROUND(),
+        Tone::Warn => rgb(AMBER_400),
+        Tone::Danger => DESTRUCTIVE(),
     }
 }
 
 fn tone_bar(tone: Tone) -> gpui::Rgba {
     match tone {
-        Tone::Normal => rgba(0xfafafa99),
+        Tone::Normal => alpha(FOREGROUND(), 0x99),
         Tone::Warn => rgb(AMBER),
         Tone::Danger => rgb(RED_500),
     }
@@ -45,7 +46,7 @@ fn bar(percent: u32, color: gpui::Rgba) -> impl IntoElement {
         .w(px(32.))
         .h(px(4.))
         .rounded_full()
-        .bg(rgba(0xfafafa1a))
+        .bg(alpha(FOREGROUND(), 0x1a))
         .child(
             div()
                 .h_full()
@@ -72,7 +73,7 @@ fn ring(percent: u32) -> impl IntoElement {
         .size(px(12.))
         .rounded_full()
         .border_2()
-        .border_color(rgba((color << 8) | 0x40))
+        .border_color(alpha(color, 0x40))
         .child(
             div()
                 .size_full()
@@ -130,8 +131,8 @@ pub fn render(
             .px_1()
             .rounded(px(4.))
             .cursor_pointer()
-            .hover_now(|b| b.bg(rgb(SURFACE_HOVER)).text_color(rgb(FOREGROUND)))
-            .when(popover == Some(Popover::Usage), |b| b.text_color(rgb(FOREGROUND)))
+            .hover_now(|b| b.bg(SURFACE_HOVER()).text_color(FOREGROUND()))
+            .when(popover == Some(Popover::Usage), |b| b.text_color(FOREGROUND()))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::Usage, cx)))
     };
     let device = live.connected.me.name.clone();
@@ -144,10 +145,10 @@ pub fn render(
         .px_2()
         .border_t_1()
         .border_color(border())
-        .bg(rgb(BACKGROUND))
+        .bg(BACKGROUND())
         .text_size(px(11.5))
         .tabular_nums()
-        .text_color(rgb(MUTED_FG))
+        .text_color(MUTED_FG())
         .child(
             item(true)
                 .child(
@@ -246,7 +247,7 @@ pub fn render(
         })
 }
 
-fn heading(label: String, percent: Option<u32>, color: u32) -> impl IntoElement {
+fn heading(label: String, percent: Option<u32>, color: impl Tint) -> impl IntoElement {
     div()
         .flex()
         .items_baseline()
@@ -255,21 +256,26 @@ fn heading(label: String, percent: Option<u32>, color: u32) -> impl IntoElement 
         .text_size(px(13.))
         .font_weight(FontWeight::MEDIUM)
         .child(div().flex_1().min_w_0().truncate().child(label))
-        .children(percent.map(|p| div().flex_none().text_color(rgb(color)).child(format!("{p}%"))))
+        .children(percent.map(|p| div().flex_none().text_color(color.tint()).child(format!("{p}%"))))
 }
 
 fn meter(percent: u32, color: gpui::Rgba) -> impl IntoElement {
-    div().w_full().h(px(6.)).rounded_full().bg(rgba(0xfafafa1a)).child(
-        div()
-            .h_full()
-            .w(gpui::relative(percent as f32 / 100.))
-            .rounded_full()
-            .bg(color),
-    )
+    div()
+        .w_full()
+        .h(px(6.))
+        .rounded_full()
+        .bg(alpha(FOREGROUND(), 0x1a))
+        .child(
+            div()
+                .h_full()
+                .w(gpui::relative(percent as f32 / 100.))
+                .rounded_full()
+                .bg(color),
+        )
 }
 
 fn small(text: String) -> impl IntoElement {
-    div().tw_text_xs().text_color(rgb(MUTED_FG)).child(text)
+    div().tw_text_xs().text_color(MUTED_FG()).child(text)
 }
 
 fn render_limit(row: &LimitRow, now: f64) -> AnyElement {
@@ -392,7 +398,7 @@ fn render_details(
                             .bg(rgba(0xffffff14))
                             .tw_text_xs()
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(FOREGROUND))
+                            .text_color(FOREGROUND())
                             .when(reading, |b| b.opacity(0.5))
                             .hover_now(move |b| if !reading { b.bg(rgba(0xffffff24)) } else { b })
                             .when(!reading, |b| {
@@ -422,10 +428,10 @@ fn render_details(
             .rounded(px(RADIUS_XL))
             .border_1()
             .border_color(border())
-            .bg(rgb(SURFACE))
+            .bg(SURFACE())
             .shadow(TwShadow::Xl.layers())
             .tw_text_sm()
-            .text_color(rgb(FOREGROUND))
+            .text_color(FOREGROUND())
             .occlude()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))
             .children(memory_part)

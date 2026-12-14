@@ -3,11 +3,12 @@
 //! own, and 「フォークする」 sends `session.fork` with both. The fork opens once it has started; what it has to tell
 //! stays in the dialog until 「閉じる」.
 
+use crate::ui::theme::rgb;
 use std::rc::Rc;
 
 use gasho_gpui::launch::account_choices;
 use gasho_gpui::state::{AgentAccount, CODEX, ClientToHub, CommandResult, MachineInfo, SessionInfo};
-use gpui::{App, Context, FontWeight, SharedString, Window, div, prelude::*, rgb};
+use gpui::{App, Context, FontWeight, SharedString, Window, div, prelude::*};
 
 use super::super::FORK_NAME;
 use super::super::accounts::account_name;
@@ -163,7 +164,7 @@ pub(super) fn render(
                 div()
                     .mt_2()
                     .tw_text_sm()
-                    .text_color(rgb(MUTED_FG))
+                    .text_color(MUTED_FG())
                     .child("フォークしたセッションを開きました。"),
             )
             .child(
@@ -219,7 +220,7 @@ pub(super) fn render(
                 .flex_col()
                 .gap(gpui::px(6.))
                 .tw_text_sm()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child("会話をここまで引き継いだ新しいセッションを、同じフォルダーで起動します。元のセッションは、そのまま続けられます。")
                 .child(
                     div()

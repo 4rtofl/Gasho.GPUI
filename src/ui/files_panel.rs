@@ -1,3 +1,5 @@
+use crate::ui::theme::Tint;
+use crate::ui::theme::rgb;
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
@@ -26,7 +28,7 @@ use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, Entity, FocusHandle, Focusable, Font, FontWeight,
     Image, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, PinchEvent, Pixels,
     PromptButton, PromptLevel, RenderImage, ScrollEvent, ScrollHandle, SharedString, Subscription, Task, TextRun,
-    Window, canvas, div, img, prelude::*, px, relative, rgb, rgba,
+    Window, canvas, div, img, prelude::*, px, relative, rgba,
 };
 
 use super::anim::{GroupHoverExt, HoverColorsExt, Hovered};
@@ -1150,9 +1152,9 @@ fn folder_actions(root: &Root, online: bool, layer: &Slots, cx: &Context<Root>) 
     let can_create = online && root.files.create.is_none();
     vec![
         panel_button("new-panel-file", can_create)
-            .text_color(rgb(FOREGROUND))
+            .text_color(FOREGROUND())
             .tooltip(tooltip::text("このフォルダーに新しいファイルを作る"))
-            .child(icon("file-plus", 14., rgb(FOREGROUND)))
+            .child(icon("file-plus", 14., FOREGROUND()))
             .child("新しいファイル")
             .when(can_create, |b| {
                 b.on_click(cx.listener(|this, _, window, cx| this.start_panel_creation(window, cx)))
@@ -1173,7 +1175,7 @@ fn file_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) 
         let can_save = online && writable && dirty && !draft.input.read(cx).is_composing() && !saving;
         return vec![
             panel_button("cancel-panel-edit", !saving)
-                .text_color(rgb(FOREGROUND))
+                .text_color(FOREGROUND())
                 .child(if dirty { "やめる" } else { "閉じる" })
                 .when(!saving, |b| {
                     b.on_click(cx.listener(|this, _, window, cx| this.discard_panel_draft(false, window, cx)))
@@ -1193,13 +1195,13 @@ fn file_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) 
     let edit = files.file.as_ref().filter(|file| file.text.is_some()).map(|file| {
         let can_edit = online && writable;
         panel_button("edit-panel-file", can_edit)
-            .text_color(rgb(FOREGROUND))
+            .text_color(FOREGROUND())
             .tooltip(tooltip::text(if file.writable {
                 "このファイルを編集する"
             } else {
                 "このファイルには書き込めません（読み取り専用）"
             }))
-            .child(icon("pencil", 14., rgb(FOREGROUND)))
+            .child(icon("pencil", 14., FOREGROUND()))
             .child("編集")
             .when(can_edit, |b| {
                 b.on_click(cx.listener(|this, _, _, cx| this.edit_panel_file(cx)))
@@ -1217,11 +1219,11 @@ fn reload_button(online: bool, loading: bool, layer: &Slots, cx: &Context<Root>)
     panel_button("reload-files-panel", enabled)
         .tooltip(tooltip::text("再読み込み"))
         .child(if loading {
-            anim::spinner("reload-files-panel-spin", "refresh-cw", 14., anim::dimmed(FOREGROUND))
+            anim::spinner("reload-files-panel-spin", "refresh-cw", 14., anim::dimmed(FOREGROUND()))
                 .over(layer)
                 .into_any_element()
         } else {
-            icon("refresh-cw", 14., rgb(FOREGROUND)).into_any_element()
+            icon("refresh-cw", 14., FOREGROUND()).into_any_element()
         })
         .when(enabled, |b| {
             b.on_click(cx.listener(|this, _, _, cx| this.reload_panel(cx)))
@@ -1233,7 +1235,7 @@ fn reload_button(online: bool, loading: bool, layer: &Slots, cx: &Context<Root>)
 fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>) -> impl IntoElement + use<> {
     let mut crumbs = vec![(root, "")];
     crumbs.extend(path_steps(folder));
-    let separator = || icon("chevron-right", 14., rgb(MUTED_FG));
+    let separator = || icon("chevron-right", 14., MUTED_FG());
     div()
         .mx(px(-4.))
         .mb_3()
@@ -1242,12 +1244,12 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
         .items_center()
         .gap_y(px(2.))
         .tw_text_sm()
-        .text_color(rgb(MUTED_FG))
+        .text_color(MUTED_FG())
         .children(crumbs.into_iter().enumerate().map(|(index, (name, path))| {
             let current = file.is_none() && path == folder;
             let path = path.to_owned();
             let group = SharedString::from(format!("files-crumb/{path}"));
-            let color = if current { FOREGROUND } else { MUTED_FG };
+            let color = if current { FOREGROUND() } else { MUTED_FG() };
             div()
                 .flex_none()
                 .max_w_full()
@@ -1269,7 +1271,7 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
                         .when(path.is_empty(), |b| {
                             b.child(
                                 icon("folder-open", 14., rgb(color))
-                                    .group_hover_now(group.clone(), |icon| icon.text_color(rgb(FOREGROUND))),
+                                    .group_hover_now(group.clone(), |icon| icon.text_color(FOREGROUND())),
                             )
                         })
                         .hover_group(group.clone())
@@ -1277,7 +1279,7 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
                             if current {
                                 b
                             } else {
-                                b.bg(rgb(SURFACE_RAISED)).text_color(rgb(FOREGROUND))
+                                b.bg(SURFACE_RAISED()).text_color(FOREGROUND())
                             }
                         })
                         .when(!current, |b| {
@@ -1296,7 +1298,7 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
                     .py(px(2.))
                     .truncate()
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(FOREGROUND))
+                    .text_color(FOREGROUND())
                     .child(file.to_owned()),
             )
         })
@@ -1324,7 +1326,7 @@ fn render_folder(files: &Files, path: &str, root: &str, shows: &Shows, cx: &Cont
                         .flex()
                         .flex_col()
                         .gap(px(6.))
-                        .child(message("新しいファイルの名前（このフォルダーに作ります）", MUTED_FG))
+                        .child(message("新しいファイルの名前（このフォルダーに作ります）", MUTED_FG()))
                         .child(form.input.clone()),
                 )
                 .when_some(form.error.clone(), |b, error| b.child(notice(error, RED_400)))
@@ -1361,7 +1363,7 @@ fn render_folder(files: &Files, path: &str, root: &str, shows: &Shows, cx: &Cont
         .children(read_notice(files, shows, files.dir.is_none()));
     if let Some(dir) = &files.dir {
         if dir.entries.is_empty() {
-            list = list.child(notice("このフォルダーは空です。", MUTED_FG));
+            list = list.child(notice("このフォルダーは空です。", MUTED_FG()));
         } else {
             let path = path.to_owned();
             let now = shows.now;
@@ -1390,12 +1392,12 @@ fn render_folder(files: &Files, path: &str, root: &str, shows: &Shows, cx: &Cont
         if dir.truncated {
             list = list.child(message(
                 format!("名前の順に、最初の {} 件を表示しています。", dir.entries.len()),
-                MUTED_FG,
+                MUTED_FG(),
             ));
         }
     }
     if let Some(at) = files.at.filter(|_| files.dir.is_some()) {
-        list = list.child(message(format!("{} に読み込み", clock(at)), MUTED_FG));
+        list = list.child(message(format!("{} に読み込み", clock(at)), MUTED_FG()));
     }
     body.child(list).into_any_element()
 }
@@ -1459,7 +1461,7 @@ fn folder_row(files: &Files, path: &str, entry: &DirEntry, index: usize, now: f6
                 .px_3()
                 .py_2()
                 .when(!open, |b| b.opacity(0.6))
-                .child(icon(row_icon, 16., rgb(if folder { SKY_400 } else { MUTED_FG })))
+                .child(icon(row_icon, 16., rgb(if folder { rgb(SKY_400) } else { MUTED_FG() })))
                 .child(
                     div()
                         .flex_1()
@@ -1472,11 +1474,11 @@ fn folder_row(files: &Files, path: &str, entry: &DirEntry, index: usize, now: f6
                     b.child(message("未保存", AMBER_400).flex_none().whitespace_nowrap())
                 })
                 .when_some(why, |b, why| {
-                    b.child(message(why, MUTED_FG).flex_none().whitespace_nowrap())
+                    b.child(message(why, MUTED_FG()).flex_none().whitespace_nowrap())
                 })
                 .when_some(metadata, |b, metadata| {
                     b.child(
-                        message(metadata, MUTED_FG)
+                        message(metadata, MUTED_FG())
                             .flex_none()
                             .whitespace_nowrap()
                             .tabular_nums(),
@@ -1486,7 +1488,7 @@ fn folder_row(files: &Files, path: &str, entry: &DirEntry, index: usize, now: f6
         .when(entry.outside, |b| {
             b.tooltip(tooltip::text("セッションのフォルダーの外を指すリンクは開けません。"))
         })
-        .hover_now(move |b| if open { b.bg(rgb(SURFACE_RAISED)) } else { b })
+        .hover_now(move |b| if open { b.bg(SURFACE_RAISED()) } else { b })
         .when(open, |b| {
             b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
                 if folder {
@@ -1551,7 +1553,7 @@ fn render_file(
                 .gap_x_3()
                 .gap_y_2()
                 .tw_text_xs()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child(div().tabular_nums().child(format_bytes(file.size)))
                 .child(
                     div()
@@ -1620,25 +1622,25 @@ fn render_file(
 fn read_notice(files: &Files, shows: &Shows, empty: bool) -> Vec<AnyElement> {
     let mut messages = Vec::new();
     if let Some(offline) = &shows.offline {
-        messages.push(notice(offline.clone(), MUTED_FG).into_any_element());
+        messages.push(notice(offline.clone(), MUTED_FG()).into_any_element());
     }
     if let Some(error) = &files.error {
         messages.push(notice(error.clone(), RED_400).into_any_element());
     }
     if files.loading && empty {
-        messages.push(notice("読み込み中…", MUTED_FG).into_any_element());
+        messages.push(notice("読み込み中…", MUTED_FG()).into_any_element());
     }
     messages
 }
 
 /// A small line (`text-xs`).
-fn message(text: impl Into<SharedString>, color: u32) -> gpui::Div {
-    div().tw_text_xs().text_color(rgb(color)).child(text.into())
+fn message(text: impl Into<SharedString>, color: impl Tint) -> gpui::Div {
+    div().tw_text_xs().text_color(color.tint()).child(text.into())
 }
 
 /// A line of what the panel says (`text-sm`).
-fn notice(text: impl Into<SharedString>, color: u32) -> gpui::Div {
-    div().tw_text_sm().text_color(rgb(color)).child(text.into())
+fn notice(text: impl Into<SharedString>, color: impl Tint) -> gpui::Div {
+    div().tw_text_sm().text_color(color.tint()).child(text.into())
 }
 
 /// The ways the text is shown, at the right of its line (gasho-web's `ViewToggle` and 折り返す).
@@ -1669,14 +1671,14 @@ fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root>) -> impl 
                                 .px_2()
                                 .py_1()
                                 .when(source, |b| b.border_l_1().border_color(border()))
-                                .text_color(rgb(if on { FOREGROUND } else { MUTED_FG }))
-                                .when(on, |b| b.bg(rgb(SURFACE_RAISED)))
+                                .text_color(rgb(if on { FOREGROUND() } else { MUTED_FG() }))
+                                .when(on, |b| b.bg(SURFACE_RAISED()))
                                 .cursor_pointer()
                                 .hover_group(group.clone())
-                                .hover_now(|b| b.text_color(rgb(FOREGROUND)))
+                                .hover_now(|b| b.text_color(FOREGROUND()))
                                 .child(
-                                    icon(name, 14., rgb(if on { FOREGROUND } else { MUTED_FG }))
-                                        .group_hover_now(group, |icon| icon.text_color(rgb(FOREGROUND))),
+                                    icon(name, 14., rgb(if on { FOREGROUND() } else { MUTED_FG() }))
+                                        .group_hover_now(group, |icon| icon.text_color(FOREGROUND())),
                                 )
                                 .child(label)
                                 .on_click(cx.listener(move |this, _, _, cx| this.set_file_source(source, cx)))
@@ -1687,9 +1689,13 @@ fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root>) -> impl 
         .child(
             panel_button("file-wrap", true)
                 .tooltip(tooltip::text("長い行を折り返す"))
-                .text_color(rgb(if wrap { FOREGROUND } else { MUTED_FG }))
-                .when(wrap, |b| b.border_color(border_hover()).bg(rgb(SURFACE_RAISED)))
-                .child(icon("wrap-text", 14., rgb(if wrap { FOREGROUND } else { MUTED_FG })))
+                .text_color(rgb(if wrap { FOREGROUND() } else { MUTED_FG() }))
+                .when(wrap, |b| b.border_color(border_hover()).bg(SURFACE_RAISED()))
+                .child(icon(
+                    "wrap-text",
+                    14.,
+                    rgb(if wrap { FOREGROUND() } else { MUTED_FG() }),
+                ))
                 .child("折り返す")
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_file_wrap(cx))),
         )
@@ -1802,13 +1808,13 @@ fn file_view(
                 "大きすぎるので表示しません（{}）。表示できるのは、テキストは 1MB、画像は 5MB までです。",
                 format_bytes(file.size)
             ),
-            MUTED_FG,
+            MUTED_FG(),
         )
         .into_any_element();
     }
     if let Some(image) = files.picture(path) {
         return match image {
-            PreviewImage::Loading => notice("画像を読み込み中…", MUTED_FG).into_any_element(),
+            PreviewImage::Loading => notice("画像を読み込み中…", MUTED_FG()).into_any_element(),
             PreviewImage::Failed(error) => notice(error.clone(), RED_400).into_any_element(),
             PreviewImage::Ready(image) => picture_box()
                 .child(
@@ -1823,12 +1829,12 @@ fn file_view(
     let (Some(text), Some(shown)) = (file.text.as_deref(), files.shown.as_ref()) else {
         return notice(
             "テキストのファイルではない（バイナリか、UTF-8 以外の文字コードの）ので、表示しません。",
-            MUTED_FG,
+            MUTED_FG(),
         )
         .into_any_element();
     };
     if shown.text.is_empty() {
-        return notice("空のファイルです。", MUTED_FG).into_any_element();
+        return notice("空のファイルです。", MUTED_FG()).into_any_element();
     }
     if is_markdown(path) && !files.source {
         return div()
@@ -1839,7 +1845,7 @@ fn file_view(
             .border_1()
             .border_color(border())
             .child(if shown.text.trim().is_empty() {
-                notice("空のファイルです。", MUTED_FG).into_any_element()
+                notice("空のファイルです。", MUTED_FG()).into_any_element()
             } else {
                 markdown_body("dock-file", shown.markdown(text), detail, 1., cx).into_any_element()
             })
@@ -1873,7 +1879,7 @@ fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
         .rounded(px(RADIUS_XL))
         .border_1()
         .border_color(border())
-        .bg(rgb(SURFACE))
+        .bg(SURFACE())
         .py_2()
         .text_size(px(TEXT_SIZE))
         .font_family(MONO)
@@ -2004,7 +2010,7 @@ fn line_number(i: usize, width: f32) -> gpui::Div {
         .h(px(LINE_HEIGHT))
         .px_3()
         .text_right()
-        .text_color(alpha(MUTED_FG, 0x80))
+        .text_color(alpha(MUTED_FG(), 0x80))
         .child((i + 1).to_string())
 }
 
@@ -2145,7 +2151,7 @@ fn image_preview(
             .justify_center()
             .px(px(56.))
             .py(px(24.))
-            .child(notice(text, MUTED_FG).text_center())
+            .child(notice(text, MUTED_FG()).text_center())
     };
     let stage = match (&files.image, said) {
         (_, Some(said)) => saying(stage, said.into()),
@@ -2233,15 +2239,15 @@ fn image_preview(
                 .rounded_full()
                 .border_1()
                 .border_color(border())
-                .bg(rgba((BACKGROUND << 8) | 0xcc))
-                .hover_now(move |b| if enabled { b.bg(rgb(SURFACE_RAISED)) } else { b })
+                .bg(alpha(BACKGROUND(), 0xcc))
+                .hover_now(move |b| if enabled { b.bg(SURFACE_RAISED()) } else { b })
                 .when(enabled, |b| {
                     b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
                         this.step_panel_image(by, cx);
                     }))
                 })
                 .when(!enabled, |b| b.opacity(0.3))
-                .child(icon(name, 20., rgb(FOREGROUND)))
+                .child(icon(name, 20., FOREGROUND()))
         })
     });
     let natural = geometry.map(|(natural, ..)| natural);
@@ -2261,11 +2267,11 @@ fn image_preview(
                 .gap_x_3()
                 .gap_y_2()
                 .when_some(natural, |b, natural| {
-                    b.child(message(format!("{} × {} px", natural.width, natural.height), MUTED_FG).tabular_nums())
+                    b.child(message(format!("{} × {} px", natural.width, natural.height), MUTED_FG()).tabular_nums())
                 })
-                .child(message(format_bytes(size), MUTED_FG).tabular_nums())
+                .child(message(format_bytes(size), MUTED_FG()).tabular_nums())
                 .when_some(position, |b, position| {
-                    b.child(message(position, MUTED_FG).tabular_nums())
+                    b.child(message(position, MUTED_FG()).tabular_nums())
                 })
                 .when_some(scale, |b, scale| {
                     b.child(
@@ -2278,12 +2284,12 @@ fn image_preview(
                                 div()
                                     .id("panel-image-scale")
                                     .tooltip(tooltip::text("倍率"))
-                                    .child(message(format!("{}%", (scale * 100.).round()), MUTED_FG).tabular_nums()),
+                                    .child(message(format!("{}%", (scale * 100.).round()), MUTED_FG()).tabular_nums()),
                             )
                             .child(
                                 panel_button("fit-panel-image", true)
                                     .tooltip(tooltip::text("画像の全体が収まる大きさに戻す"))
-                                    .child(icon("maximize", 14., rgb(MUTED_FG)))
+                                    .child(icon("maximize", 14., MUTED_FG()))
                                     .child("全体を表示")
                                     .on_click(cx.listener(|this, _, _, cx| this.fit_panel_image(cx))),
                             ),

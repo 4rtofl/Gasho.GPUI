@@ -63,6 +63,11 @@ fn outside_dismissed() -> gasho_gpui::outside::OutsideDismissed {
     dismissed
 }
 
+/// The colors of ayu-dark, kept by the last start: kept through pairing and a logout, as gasho-web's localStorage.
+fn theme() -> BTreeMap<String, String> {
+    BTreeMap::from([("background".to_owned(), "#10141c".to_owned())])
+}
+
 #[test]
 fn pairs_connects_and_logs_out() {
     let hub = hub_server();
@@ -83,6 +88,7 @@ fn pairs_connects_and_logs_out() {
             settings_open: vec!["chat-text".into(), "versions".into()],
             background_hidden: true,
             outside_dismissed: outside_dismissed(),
+            theme: theme(),
             notify: None,
             panel_flags: Default::default(),
         },
@@ -102,6 +108,7 @@ fn pairs_connects_and_logs_out() {
             settings_open: vec!["chat-text".into(), "versions".into()],
             background_hidden: true,
             outside_dismissed: outside_dismissed(),
+            theme: theme(),
             notify: None,
             panel_flags: Default::default(),
             server: hub.url.clone(),
@@ -125,6 +132,7 @@ fn pairs_connects_and_logs_out() {
             settings_open: vec!["chat-text".into(), "versions".into()],
             background_hidden: true,
             outside_dismissed: outside_dismissed(),
+            theme: theme(),
             notify: None,
             panel_flags: Default::default(),
             server: hub.url.clone(),
@@ -176,6 +184,7 @@ fn saves_the_hub_gasho_web_names_and_keeps_the_token() {
             settings_open: Vec::new(),
             background_hidden: false,
             outside_dismissed: Default::default(),
+            theme: Default::default(),
             notify: None,
             panel_flags: Default::default(),
             server: web.url.clone(),
@@ -197,6 +206,7 @@ fn saves_the_hub_gasho_web_names_and_keeps_the_token() {
             settings_open: Vec::new(),
             background_hidden: false,
             outside_dismissed: Default::default(),
+            theme: Default::default(),
             notify: None,
             panel_flags: Default::default(),
             server: hub.url.clone(),
@@ -218,6 +228,7 @@ fn a_revoked_token_is_unauthorized() {
         settings_open: Vec::new(),
         background_hidden: false,
         outside_dismissed: Default::default(),
+        theme: Default::default(),
         notify: None,
         panel_flags: Default::default(),
         server: hub.url.clone(),
@@ -243,6 +254,7 @@ fn reconnects_at_another_url_and_saves_it_once_it_answers() {
         settings_open: Vec::new(),
         background_hidden: false,
         outside_dismissed: Default::default(),
+        theme: Default::default(),
         notify: None,
         panel_flags: Default::default(),
         server: closed_url(),
@@ -273,6 +285,7 @@ fn logging_out_a_token_the_hub_forgot_forgets_it_too() {
             settings_open: Vec::new(),
             background_hidden: false,
             outside_dismissed: Default::default(),
+            theme: Default::default(),
             notify: None,
             panel_flags: Default::default(),
             server: hub.url.clone(),
@@ -296,6 +309,7 @@ fn logging_out_where_nothing_answers_keeps_the_token() {
         settings_open: Vec::new(),
         background_hidden: false,
         outside_dismissed: Default::default(),
+        theme: Default::default(),
         notify: None,
         panel_flags: Default::default(),
         server: closed_url(),
@@ -329,6 +343,7 @@ fn logs_out_with_json_and_the_cookie() {
             settings_open: Vec::new(),
             background_hidden: false,
             outside_dismissed: Default::default(),
+            theme: Default::default(),
             notify: None,
             panel_flags: Default::default(),
             server: server.url.clone(),

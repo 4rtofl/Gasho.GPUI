@@ -3,6 +3,7 @@
 //! the weeks. The pointer over a day, or the arrow keys once it has the focus, put a frame round the day and a tooltip
 //! over it with the day's count and date.
 
+use crate::ui::theme::rgb;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -12,14 +13,14 @@ use gasho_gpui::motion::{Spring, Tween, ease};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Div, ElementId, FontWeight, GlobalElementId, HighlightStyle,
     HoverListenerMode, Hsla, InspectorElementId, LayoutId, MouseMoveEvent, Pixels, Point, ShapedLine, Style,
-    StyledText, TextAlign, TextRun, Window, div, fill, point, prelude::*, px, quad, relative, rgb, size,
-    transparent_black,
+    StyledText, TextAlign, TextRun, Window, div, fill, point, prelude::*, px, quad, relative, size, transparent_black,
 };
 
 use super::ScrollFocus;
 use super::anim::{Course, Timing};
 use super::focus_ring::FocusRingExt;
 use super::stat_card::Scrub;
+use super::theme::{NEUTRAL_100, NEUTRAL_500};
 use super::theme::{RADIUS_MD, RADIUS_XL, TwShadow, TwText, alpha, with_ring};
 
 /// The column of the weekdays' names, the row of the months' over the cells, and the gap between cells.
@@ -33,8 +34,6 @@ const WEEKS: usize = 53;
 /// The steps of use on the tiles' near-black surface: the more use, the further from it (`dark:fill-white/[0.06]`,
 /// then blue 900, 700, 500 and 300).
 pub(super) const LEVELS: [u32; 5] = [0x191919, 0x1c398e, 0x1447e6, 0x2b7fff, 0x8ec5ff];
-const NEUTRAL_500: u32 = 0x737373;
-const NEUTRAL_100: u32 = 0xf5f5f5;
 /// Each cell growing in, from this much of its size and transparent, as the heatmap is first drawn (`heat-cell`).
 const ENTER: Tween = Tween::new(550, ease::WEB_EASE_OUT);
 const ENTER_FROM: f32 = 0.4;
@@ -126,7 +125,7 @@ pub(super) fn activity_heatmap(heatmap: ActivityHeatmap) -> AnyElement {
                 .text_size(px(13.))
                 .font_weight(FontWeight::MEDIUM)
                 .tabular_nums()
-                .text_color(rgb(NEUTRAL_100))
+                .text_color(NEUTRAL_100())
                 .child(summary),
         )
         .when_some(best, |b, (title, value)| {
@@ -135,7 +134,7 @@ pub(super) fn activity_heatmap(heatmap: ActivityHeatmap) -> AnyElement {
                     .debug_selector(|| "heatmap-best".into())
                     .flex()
                     .text_size(px(12.))
-                    .text_color(rgb(NEUTRAL_500))
+                    .text_color(NEUTRAL_500())
                     .child(format!("最も多い日 {title} · "))
                     .child(div().tabular_nums().child(format(value))),
             )
@@ -213,7 +212,7 @@ pub(super) fn activity_heatmap(heatmap: ActivityHeatmap) -> AnyElement {
                 .justify_end()
                 .gap_2()
                 .text_size(px(11.5))
-                .text_color(rgb(NEUTRAL_500))
+                .text_color(NEUTRAL_500())
                 .child("少ない")
                 .child(
                     div()
@@ -323,11 +322,11 @@ fn tip_box(day: Option<(String, &'static str, String)>) -> Div {
                     .debug_selector(|| "heatmap-tip-count".into())
                     .font_weight(FontWeight::MEDIUM)
                     .tabular_nums()
-                    .text_color(rgb(NEUTRAL_100))
+                    .text_color(NEUTRAL_100())
                     .child(StyledText::new(text.clone()).with_highlights([(
                         unit_at..text.len(),
                         HighlightStyle {
-                            color: Some(rgb(NEUTRAL_500).into()),
+                            color: Some(NEUTRAL_500().into()),
                             font_weight: Some(FontWeight::NORMAL),
                             ..HighlightStyle::default()
                         },
@@ -337,7 +336,7 @@ fn tip_box(day: Option<(String, &'static str, String)>) -> Div {
                 div()
                     .debug_selector(|| "heatmap-tip-date".into())
                     .mt(px(2.))
-                    .text_color(rgb(NEUTRAL_500))
+                    .text_color(NEUTRAL_500())
                     .child(title),
             )
         })
@@ -410,7 +409,7 @@ impl Grid {
             let run = TextRun {
                 len: text.len(),
                 font: font.clone(),
-                color: rgb(NEUTRAL_500).into(),
+                color: NEUTRAL_500().into(),
                 background_color: None,
                 underline: None,
                 strikethrough: None,

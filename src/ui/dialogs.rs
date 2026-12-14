@@ -5,6 +5,7 @@
 //! (`components/session-menu.tsx`), and renaming a registered device and revoking its registration
 //! (`views/devices.tsx`), which `devices` opens and answers.
 
+use crate::ui::theme::rgb;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -19,7 +20,7 @@ use gasho_gpui::worktree::{self, Renamed, basename, is_inside, remove_problem, r
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, FontWeight, HighlightStyle, KeyDownEvent, MouseButton,
     MouseMoveEvent, Pixels, PlatformInput, Point, ScrollHandle, SharedString, StyledText, Subscription, Window,
-    anchored, deferred, div, prelude::*, px, rgb, rgba,
+    anchored, deferred, div, prelude::*, px, rgba,
 };
 
 use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots};
@@ -308,7 +309,7 @@ pub struct WorktreeRemove {
     pub path: String,
     pub branch: Option<String>,
     /// The sessions it ends: their id, name and dot, and whether the dot pings.
-    pub sessions: Vec<(String, String, u32, Ping)>,
+    pub sessions: Vec<(String, String, gpui::Rgba, Ping)>,
     /// Whether one of them is another agent than Claude Code.
     pub other_agent: bool,
     /// Whether one of them is working (or waiting for an answer).
@@ -353,7 +354,7 @@ pub struct OutsideRow {
     pub session_id: String,
     pub pid: Option<u32>,
     pub name: String,
-    pub dot: u32,
+    pub dot: gpui::Rgba,
     pub time: Option<String>,
     pub working: bool,
 }
@@ -900,11 +901,11 @@ pub fn field_label(label: impl Into<SharedString>) -> gpui::Div {
         .flex()
         .flex_col()
         .gap(px(6.))
-        .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(label.into()))
+        .child(div().tw_text_xs().text_color(MUTED_FG()).child(label.into()))
 }
 
 /// A box in a color at 10%, for what is said of a result.
-pub fn notice_box(color: u32) -> gpui::Div {
+pub fn notice_box(color: impl Tint) -> gpui::Div {
     div().px_3().py_2().rounded(px(RADIUS_LG)).bg(soft(color)).tw_text_sm()
 }
 
@@ -937,7 +938,7 @@ pub fn modal(
                 .rounded(px(RADIUS_2XL))
                 .border_1()
                 .border_color(border())
-                .bg(rgb(SURFACE))
+                .bg(SURFACE())
                 .shadow(TwShadow::Xl2.layers()),
             div()
                 .id(id)
@@ -949,7 +950,7 @@ pub fn modal(
                 // The face draws the border: this keeps its place.
                 .border_1()
                 .border_color(gpui::transparent_black())
-                .text_color(rgb(FOREGROUND))
+                .text_color(FOREGROUND())
                 .tw_text_sm()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(panel)
@@ -1049,9 +1050,7 @@ fn checkbox(
                 .rounded(px(4.))
                 .border_1()
                 .border_color(border_hover())
-                .when(checked, |b| {
-                    b.bg(rgb(FOREGROUND)).child(icon("check", 12., rgb(BACKGROUND)))
-                })
+                .when(checked, |b| b.bg(FOREGROUND()).child(icon("check", 12., BACKGROUND())))
                 .focus_ring(focus.map(|focus| &focus.handle))
                 .browser_outline(),
         )
@@ -1105,7 +1104,7 @@ fn title(
                 .flex_col()
                 .gap_1()
                 .child(div().tw_text_base().font_weight(FontWeight::SEMIBOLD).child(text))
-                .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(description.into())),
+                .child(div().tw_text_xs().text_color(MUTED_FG()).child(description.into())),
         )
         .child(pressable(
             div()
@@ -1119,8 +1118,8 @@ fn title(
                 })
                 .when(busy, |b| b.opacity(0.4))
                 .when(!busy, |b| b.cursor_pointer())
-                .hover_now(move |b| if busy { b } else { b.bg(rgb(SURFACE_HOVER)) })
-                .child(icon("x", 16., rgb(MUTED_FG))),
+                .hover_now(move |b| if busy { b } else { b.bg(SURFACE_HOVER()) })
+                .child(icon("x", 16., MUTED_FG())),
             focus,
             !busy,
             cx,
@@ -1151,13 +1150,13 @@ pub(super) fn secondary(
         .border_color(border())
         .tw_text_sm()
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(FOREGROUND))
+        .text_color(FOREGROUND())
         .child(label.into())
         .when(!enabled, |b| b.opacity(0.5))
         .when(enabled, |b| b.cursor_pointer())
         .hover_colors(HoverColors::default().bg(
-            alpha(SURFACE_RAISED, 0),
-            alpha(SURFACE_RAISED, if enabled { 0xff } else { 0 }),
+            alpha(SURFACE_RAISED(), 0),
+            alpha(SURFACE_RAISED(), if enabled { 0xff } else { 0 }),
         ))
 }
 
@@ -1193,7 +1192,7 @@ pub(super) fn danger(
 }
 
 pub(super) fn error_text(error: Option<SharedString>) -> Option<impl IntoElement> {
-    error.map(|e| div().tw_text_sm().text_color(rgb(DESTRUCTIVE)).child(e))
+    error.map(|e| div().tw_text_sm().text_color(DESTRUCTIVE()).child(e))
 }
 
 pub fn render(
@@ -1311,7 +1310,7 @@ fn render_repos(
             cx,
         ))
         .when(machines.is_empty(), |b| {
-            b.child(div().tw_text_sm().text_color(rgb(MUTED_FG)).child("working server がありません。"))
+            b.child(div().tw_text_sm().text_color(MUTED_FG()).child("working server がありません。"))
         })
         .children(machines.iter().map(|m| {
             let target = m.id == d.target;
@@ -1337,12 +1336,12 @@ fn render_repos(
                         .font_weight(FontWeight::MEDIUM)
                         .child(m.name.clone())
                         .when(!m.connected, |b| {
-                            b.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child("オフライン"))
+                            b.child(div().tw_text_xs().text_color(MUTED_FG()).child("オフライン"))
                         }),
                 );
             let section = if m.repos.is_empty() {
                 // The Gasho server tells an offline working server's repositories once it has connected.
-                section.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(if m.connected {
+                section.child(div().tw_text_xs().text_color(MUTED_FG()).child(if m.connected {
                     "登録したリポジトリはありません。"
                 } else {
                     "つながると、登録したリポジトリがここに出ます。"
@@ -1369,7 +1368,7 @@ fn render_repos(
                                 .px_3()
                                 .py_2()
                                 .when(i > 0, |b| b.border_t_1().border_color(border()))
-                                .child(icon("folder-git-2", 16., rgb(MUTED_FG)))
+                                .child(icon("folder-git-2", 16., MUTED_FG()))
                                 .child(
                                     div()
                                         .flex_1()
@@ -1388,7 +1387,7 @@ fn render_repos(
                                                         .debug_selector(|| "registered-repo-count".into())
                                                         .flex_none()
                                                         .tw_text_xs()
-                                                        .text_color(rgb(MUTED_FG))
+                                                        .text_color(MUTED_FG())
                                                         .child(format!(" · worktree {}", r.worktrees.len())),
                                                 ),
                                         )
@@ -1397,11 +1396,11 @@ fn render_repos(
                                                 .truncate()
                                                 .font_family(MONO)
                                                 .tw_text_xs()
-                                                .text_color(rgb(MUTED_FG))
+                                                .text_color(MUTED_FG())
                                                 .child(mono_text(r.path.clone())),
                                         )
                                         .when_some(r.error.clone(), |b, e| {
-                                            b.child(div().tw_text_xs().text_color(rgb(DESTRUCTIVE)).child(e))
+                                            b.child(div().tw_text_xs().text_color(DESTRUCTIVE()).child(e))
                                         }),
                                 )
                                 .child(pressable_button(
@@ -1435,12 +1434,12 @@ fn render_repos(
             let candidates = match (&m.folder_repos, focus.lists.get(&m.id)) {
                 (None, _) => div()
                     .tw_text_xs()
-                    .text_color(rgb(MUTED_FG))
+                    .text_color(MUTED_FG())
                     .child("この working server の gasho-daemon は古いため、リポジトリの候補を出せません。gasho-daemon を更新すると候補が出ます。")
                     .into_any_element(),
                 (Some(found), _) if offered.is_empty() => div()
                     .tw_text_xs()
-                    .text_color(rgb(MUTED_FG))
+                    .text_color(MUTED_FG())
                     .child(none_offered(found))
                     .into_any_element(),
                 // Its search box is made as the dialog's focus is kept in step, before it is drawn.
@@ -1487,7 +1486,7 @@ fn render_repos(
                                     SharedString::from(format!("offer-spin-{}", m.id)),
                                     "loader-circle",
                                     16.,
-                                    rgb(MUTED_FG),
+                                    MUTED_FG(),
                                 )
                                 .over(layer)
                                 .into_any_element();
@@ -1511,7 +1510,7 @@ fn render_repos(
             };
             let id = m.id.clone();
             let section = section
-                .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child("登録するリポジトリ"))
+                .child(div().tw_text_xs().text_color(MUTED_FG()).child("登録するリポジトリ"))
                 .child(candidates)
                 .child(if target {
                     field_label("一覧に無いフォルダーを登録する（worktree のフォルダーや、worktree を並べた親フォルダーなら、そのリポジトリを登録します）")
@@ -1529,12 +1528,12 @@ fn render_repos(
                                                 "register-typed-spin",
                                                 "loader-circle",
                                                 16.,
-                                                anim::dimmed(PRIMARY_FG),
+                                                anim::dimmed(PRIMARY_FG()),
                                             )
                                             .over(layer)
                                             .into_any_element()
                                         } else {
-                                            icon("plus", 16., rgb(PRIMARY_FG)).into_any_element()
+                                            icon("plus", 16., PRIMARY_FG()).into_any_element()
                                         }),
                                     focus.get(&Control::Register),
                                     ready,
@@ -1549,16 +1548,16 @@ fn render_repos(
                         div()
                             .id(SharedString::from(format!("repos-target-{}", m.id)))
                             .tw_text_xs()
-                            .text_color(rgb(MUTED_FG))
+                            .text_color(MUTED_FG())
                             .cursor_pointer()
-                            .hover_now(|b| b.text_color(rgb(FOREGROUND)))
+                            .hover_now(|b| b.text_color(FOREGROUND()))
                             .child("一覧に無いフォルダーを登録する…"),
                         focus.get(&Control::Target(m.id.clone())),
                         true,
                         cx,
                         move |this, window, cx| this.repos_target(&id, window, cx),
                     )
-                    .focus(|b| b.text_color(rgb(FOREGROUND)).underline())
+                    .focus(|b| b.text_color(FOREGROUND()).underline())
                     .into_any_element()
                 });
             said(section)
@@ -1653,7 +1652,7 @@ fn render_clone(
                             .rounded(px(RADIUS_LG))
                             .border_1()
                             .border_color(if on { border_hover() } else { border() })
-                            .when(on, |b| b.bg(rgb(SURFACE_RAISED)))
+                            .when(on, |b| b.bg(SURFACE_RAISED()))
                             .when(!busy, |b| b.cursor_pointer())
                             .child(dot(EMERALD))
                             .child(m.name.clone()),
@@ -1667,7 +1666,7 @@ fn render_clone(
         )
     });
     let Some(machine) = machine else {
-        return panel.child(div().tw_text_sm().text_color(rgb(MUTED_FG)).child(if candidates.is_empty() {
+        return panel.child(div().tw_text_sm().text_color(MUTED_FG()).child(if candidates.is_empty() {
             "clone できる working server がありません。接続していて、gasho-daemon が 0.10.0 以上の working server が必要です。"
         } else {
             "clone する working server を選んでください。"
@@ -1681,7 +1680,7 @@ fn render_clone(
     let ready = clone_ready(live, d, inputs, cx);
     panel
         .when(!available && !busy, |b| {
-            b.child(div().tw_text_xs().text_color(rgb(DESTRUCTIVE)).child(format!(
+            b.child(div().tw_text_xs().text_color(DESTRUCTIVE()).child(format!(
                 "{} では、いま clone できません（オフラインか、gasho-daemon が古いため）。つながるのを待つか、ほかの working server を選んでください。",
                 machine.name
             )))
@@ -1701,12 +1700,12 @@ fn render_clone(
                             .rounded(px(RADIUS_MD))
                             .border_1()
                             .border_color(if on { border_hover() } else { border() })
-                            .bg(rgb(if on { SURFACE_RAISED } else { BACKGROUND }))
+                            .bg(rgb(if on { SURFACE_RAISED() } else { BACKGROUND() }))
                             .font_family(MONO)
                             .tw_text_xs()
-                            .text_color(rgb(if on { FOREGROUND } else { MUTED_FG }))
+                            .text_color(rgb(if on { FOREGROUND() } else { MUTED_FG() }))
                             .when(!busy, |b| b.cursor_pointer())
-                            .hover_now(move |b| if busy { b } else { b.text_color(rgb(FOREGROUND)) })
+                            .hover_now(move |b| if busy { b } else { b.text_color(FOREGROUND()) })
                             .child(mono_text(clip(f, 80))),
                         focus.get(&Control::Folder(f.clone())),
                         !busy,
@@ -1729,13 +1728,13 @@ fn render_clone(
                     .px_3()
                     .py_2()
                     .rounded(px(RADIUS_LG))
-                    .bg(rgba(0x0a0a0a66))
-                    .child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child("clone される場所"))
+                    .bg(alpha(BACKGROUND(), 0x66))
+                    .child(div().tw_text_xs().text_color(MUTED_FG()).child("clone される場所"))
                     .child(div().font_family(MONO).tw_text_xs().child(mono_text(target))),
             )
         })
         .when_some(d.running.as_ref().map(|(s, _)| *s), |b, step| {
-            b.child(div().tw_text_xs().text_color(rgb(MUTED_FG)).child(match step {
+            b.child(div().tw_text_xs().text_color(MUTED_FG()).child(match step {
                 CloneStep::Clone => {
                     "clone しています。大きいリポジトリでは最長 10 分かかります。終わるまで、このダイアログは閉じられません。"
                 }
@@ -1767,7 +1766,7 @@ fn render_clone(
                     )
                     .when(busy, |b| {
                         b.flex_row_reverse().gap(px(6.)).child(
-                            anim::spinner("clone-run-spin", "loader-circle", 16., anim::dimmed(PRIMARY_FG))
+                            anim::spinner("clone-run-spin", "loader-circle", 16., anim::dimmed(PRIMARY_FG()))
                                 .over(layer),
                         )
                     }),
@@ -1798,7 +1797,7 @@ fn render_worktree_name(
         .flex()
         .flex_col()
         .child(div().tw_text_base().font_weight(FontWeight::SEMIBOLD).child("名前を変更"))
-        .child(div().mt_2().tw_text_sm().text_color(rgb(MUTED_FG)).child(
+        .child(div().mt_2().tw_text_sm().text_color(MUTED_FG()).child(
             "サイドバーで、ブランチ名の代わりにこの名前を出します。どの端末にも同じ名前が出ます。名前を消すと、ブランチ名に戻ります。",
         ))
         .child(
@@ -1807,7 +1806,7 @@ fn render_worktree_name(
                 .truncate()
                 .font_family(MONO)
                 .tw_text_xs()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child(mono_text(format!("{} · {}", d.origin, d.machine_name))),
         )
         .child(div().mt_4().child(field_label("名前").child(inputs[WORKTREE_NAME].clone())))
@@ -1860,14 +1859,7 @@ fn render_worktree_names(
     let plan = plan_names(live, d, search.text(), replacement.text());
     let changes = plan.iter().filter(|p| p.to_send().is_some()).count();
     let ready = !busy && !composing && changes > 0;
-    let muted = |text: String| {
-        div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .text_color(rgb(MUTED_FG))
-            .child(text)
-    };
+    let muted = |text: String| div().flex_1().min_w_0().truncate().text_color(MUTED_FG()).child(text);
     let rows = plan.into_iter().map(|p| {
         let error = d.failed.get(&p.key).cloned().or(match &p.after {
             Renamed::Refused { error, .. } => Some(error.clone().into()),
@@ -1896,10 +1888,10 @@ fn render_worktree_names(
                     .items_center()
                     .gap_2()
                     .child(div().flex_1().min_w_0().truncate().child(p.before))
-                    .child(icon("arrow-right", 14., rgb(MUTED_FG)))
+                    .child(icon("arrow-right", 14., MUTED_FG()))
                     .child(after),
             )
-            .children(error.map(|e| div().tw_text_xs().text_color(rgb(DESTRUCTIVE)).child(e)))
+            .children(error.map(|e| div().tw_text_xs().text_color(DESTRUCTIVE()).child(e)))
     });
     div()
         .flex()
@@ -1914,7 +1906,7 @@ fn render_worktree_names(
             div()
                 .mt_2()
                 .tw_text_sm()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child("今の名前（名前が無ければブランチ名）の中の検索文字列を、すべて置換文字列に置き換えます。"),
         )
         .child(
@@ -2017,7 +2009,7 @@ fn render_worktree_remove(
                 .flex_col()
                 .gap(px(6.))
                 .tw_text_sm()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child(removal_text(n, d.other_agent, d.working))
                 .when(n > 0, |b| {
                     b.child(format!("会話の記録は {} に残ります。", d.machine_name))
@@ -2131,7 +2123,7 @@ fn render_end_outside(d: &EndOutside, focus: &DialogFocus, layer: &Slots, cx: &C
                 .flex_col()
                 .gap(px(6.))
                 .tw_text_sm()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .child(if working {
                     "Gasho の外（Orca や端末）で開いている次の会話の Claude Code を終了します。作業中の会話は、作業が途中で止まります。"
                 } else {
@@ -2175,7 +2167,7 @@ fn render_end_outside(d: &EndOutside, focus: &DialogFocus, layer: &Slots, cx: &C
                                     .flex_none()
                                     .whitespace_nowrap()
                                     .tw_text_xs()
-                                    .text_color(rgb(MUTED_FG))
+                                    .text_color(MUTED_FG())
                                     .child(t),
                             )
                         })
@@ -2256,7 +2248,7 @@ pub(super) fn facts(lines: &[Fact]) -> gpui::Div {
         .child(
             column()
                 .flex_none()
-                .text_color(rgb(MUTED_FG))
+                .text_color(MUTED_FG())
                 .children(lines.iter().map(|f| div().child(f.label))),
         )
         .child(column().flex_1().min_w_0().children(lines.iter().map(|f| {
@@ -2444,8 +2436,8 @@ fn text_item(
         .child(div().min_w_0().truncate().child(label))
         .when(!enabled, |b| b.opacity(0.4))
         .when(enabled, |b| b.cursor_pointer())
-        .when(highlighted, |b| b.bg(rgb(SURFACE_RAISED)))
-        .hover_now(move |b| if enabled { b.bg(rgb(SURFACE_RAISED)) } else { b })
+        .when(highlighted, |b| b.bg(SURFACE_RAISED()))
+        .hover_now(move |b| if enabled { b.bg(SURFACE_RAISED()) } else { b })
 }
 
 fn menu_item(
@@ -2456,11 +2448,11 @@ fn menu_item(
     destructive: bool,
     highlighted: bool,
 ) -> Hovered<gpui::Stateful<gpui::Div>> {
-    let color = if destructive { DESTRUCTIVE } else { FOREGROUND };
+    let color = if destructive { DESTRUCTIVE() } else { FOREGROUND() };
     let lit = match (enabled, destructive) {
         (false, _) => None,
         (true, true) => Some(soft(RED_500)),
-        (true, false) => Some(rgb(SURFACE_RAISED)),
+        (true, false) => Some(SURFACE_RAISED()),
     };
     div()
         .id(id)
@@ -2478,7 +2470,7 @@ fn menu_item(
             Some(bg) => b.bg(bg),
             None => b,
         })
-        .child(icon(name, 16., rgb(if destructive { color } else { MUTED_FG })))
+        .child(icon(name, 16., rgb(if destructive { color } else { MUTED_FG() })))
         .child(label)
 }
 
@@ -2513,7 +2505,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             .pb(px(6.))
             .truncate()
             .tw_text_xs()
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .child(text)
     };
     let separator = || div().mx_1().my_1().h(px(1.)).bg(border());
@@ -2524,7 +2516,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             .pt(px(6.))
             .pb_1()
             .tw_text_xs()
-            .text_color(rgb(MUTED_FG))
+            .text_color(MUTED_FG())
             .child(text)
     };
     let actions = menu_actions(live, &open.menu);
@@ -2550,7 +2542,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                         .pt_1()
                         .pb(px(6.))
                         .tw_text_xs()
-                        .text_color(rgb(MUTED_FG))
+                        .text_color(MUTED_FG())
                         .child(div().truncate().child(entry_of.title().to_owned()))
                         // What the name stands in for, as gasho-web's menu shows it where no pointer hovers.
                         .when(entry_of.name.is_some(), |b| {
@@ -2611,7 +2603,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                     let label = StyledText::new(label).with_highlights([(
                         muted,
                         HighlightStyle {
-                            color: Some(rgb(MUTED_FG).into()),
+                            color: Some(MUTED_FG().into()),
                             ..HighlightStyle::default()
                         },
                     )]);
@@ -2633,7 +2625,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                         .pt_1()
                         .pb(px(6.))
                         .tw_text_xs()
-                        .text_color(rgb(MUTED_FG))
+                        .text_color(MUTED_FG())
                         .child(div().truncate().child(title.clone()))
                         .child(
                             div()
@@ -2704,7 +2696,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                     .rounded(px(RADIUS_XL))
                     .border_1()
                     .border_color(border())
-                    .bg(rgb(SURFACE))
+                    .bg(SURFACE())
                     .shadow(TwShadow::Xl.layers()),
                 div()
                     .id("context-menu")
@@ -2713,7 +2705,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                     .border_1()
                     .border_color(gpui::transparent_black())
                     .tw_text_sm()
-                    .text_color(rgb(FOREGROUND))
+                    .text_color(FOREGROUND())
                     .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)))
                     // The pointer leaving the items leaves none highlighted (Radix's `onPointerLeave`).
                     .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
