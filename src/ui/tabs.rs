@@ -80,10 +80,6 @@ pub(super) fn animated_tabs(id: &'static str, tabs: Vec<SharedString>, at: Optio
         .children(tabs)
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "4rtofl/Gasho.GPUI#394 のプラグインのカードの一覧が使う")
-)]
 /// A tab of [`animated_tab_list`]: its name, and a count beside it, in the accent while it is not 0 where `accent`.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct ListTab {
@@ -92,10 +88,6 @@ pub(super) struct ListTab {
     pub(super) accent: bool,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "4rtofl/Gasho.GPUI#394 のプラグインのカードの一覧が使う")
-)]
 /// A bar of round `tabs` that switch a panel, `at` the one picked, `pick` picking another. With `focus`, the tab picked
 /// takes it (`tabIndex={on ? 0 : -1}`), and ← → Home End pick the next, the last, the first and the last of them, which
 /// takes it then.
@@ -197,19 +189,11 @@ pub(super) fn animated_tab_list(
         .children(tabs)
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "4rtofl/Gasho.GPUI#394 のプラグインのカードの一覧が使う")
-)]
 /// A tab's count's color: the accent while it is not 0 where `accent`, muted otherwise.
 fn count_color(count: usize, accent: bool) -> u32 {
     if accent && count > 0 { EMERALD_400 } else { MUTED_FG }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "4rtofl/Gasho.GPUI#394 のプラグインのカードの一覧が使う")
-)]
 /// The tab a key on the tab `at` of `count` goes to: ← and → the one before and after it, round the ends, Home the
 /// first, End the last; none for another key, or one held with a modifier.
 fn next_tab(at: usize, count: usize, event: &KeyDownEvent) -> Option<usize> {

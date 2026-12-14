@@ -9,8 +9,9 @@ use gpui::{
     App, AvailableSpace, Bounds, ClipboardEntry, ClipboardItem, Context, CursorStyle, Element, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, FontStyle, FontWeight,
     GlobalElementId, Image, KeyDownEvent, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PaintQuad, Pixels, Point, ScrollHandle, SharedString, StrikethroughStyle, Style, TextAlign, TextRun,
-    UTF16Selection, UnderlineStyle, Window, WrappedLine, div, fill, point, prelude::*, px, relative, rgb, rgba, size,
+    MouseUpEvent, PaintQuad, Pixels, Point, ScrollHandle, SharedString, StrikethroughStyle, Style, Subscription,
+    TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, WrappedLine, div, fill, point, prelude::*, px,
+    relative, rgb, rgba, size,
 };
 
 use super::fonts::cjk_in_sans;
@@ -106,6 +107,8 @@ pub enum InputEvent {
     PasteImages(RefCell<Vec<Image>>),
     /// Files copied in a file manager pasted into the prompt box ([`pasted_paths`]).
     PastePaths(RefCell<Vec<std::path::PathBuf>>),
+    /// The field lost the focus (`onBlur`), once it has been drawn.
+    Blur,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -183,6 +186,8 @@ pub struct TextInput {
     markdown: bool,
     /// Whether the field had the focus as it was last drawn: away from it, every mark of the Markdown is hidden.
     focused: bool,
+    /// What says [`InputEvent::Blur`]: made as the field is first drawn, where the window is known.
+    blur: Option<Subscription>,
 }
 
 /// A shaped logical line inside [`Layout`]: painted by GPUI in production, or a faithful GPUI wrap-boundary model in
@@ -824,6 +829,7 @@ impl TextInput {
             intercept: false,
             markdown: false,
             focused: false,
+            blur: None,
         }
     }
 
@@ -1733,6 +1739,9 @@ impl Render for TextInput {
         let focused = self.focus.is_focused(window);
         // Away from the field, every mark of its Markdown is hidden (gasho-web's `view.hasFocus`).
         self.focused = focused;
+        if self.blur.is_none() {
+            self.blur = Some(cx.on_blur(&self.focus, window, |_, _, cx| cx.emit(InputEvent::Blur)));
+        }
         let multiline = self.buffer.is_multiline();
         div()
             .id(ElementId::from(("text-input", cx.entity_id().as_u64() as usize)))

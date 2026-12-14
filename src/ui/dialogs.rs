@@ -41,12 +41,14 @@ use super::{
 };
 
 mod bulk_remove;
+mod plugin_confirm;
 mod repo_unregister;
 pub(super) mod session_fork;
 mod session_remove;
 mod session_rename;
 mod stable_confirm;
 use bulk_remove::BulkRemove;
+pub use plugin_confirm::{PluginAsk, PluginConfirm};
 pub use repo_unregister::RepoUnregister;
 pub use session_fork::SessionFork;
 pub use session_remove::{Removal, RemovalAnswer, SessionRemove};
@@ -91,6 +93,10 @@ pub enum Dialog {
     SessionRename(SessionRename),
     /// 「Beta を Off にしますか？」 of the settings.
     StableConfirm(StableConfirm),
+    /// Adding, removing and updating plugins, from the plugins screen.
+    Plugin(PluginConfirm),
+    /// The detail of a plugin of the grid of cards, by id (`plugins_grid` draws it).
+    PluginDetail(String),
 }
 
 /// Registering repositories with each working server and taking them off.
@@ -430,6 +436,8 @@ impl Dialog {
             Self::SessionRemove(d) => d.busy.is_some(),
             Self::SessionRename(d) => d.busy.is_some(),
             Self::StableConfirm(d) => d.busy.is_some(),
+            Self::Plugin(d) => d.busy.is_some(),
+            Self::PluginDetail(_) => false,
         }
     }
 
@@ -486,6 +494,8 @@ impl Dialog {
             Self::SessionFork(d) => d.connection_lost(),
             Self::SessionRename(d) => d.connection_lost(),
             Self::StableConfirm(d) => d.connection_lost(),
+            Self::Plugin(d) => d.connection_lost(),
+            Self::PluginDetail(_) => {}
         }
     }
 }
@@ -683,6 +693,7 @@ impl Dialog {
                 | Self::RepoUnregister(_)
                 | Self::SessionRemove(_)
                 | Self::StableConfirm(_)
+                | Self::Plugin(_)
         )
     }
 
@@ -815,6 +826,11 @@ impl Dialog {
                 ));
             }
             Self::StableConfirm(d) => {
+                let free = d.busy.is_none();
+                stops.push(control(Control::Cancel, free));
+                stops.push(control(Control::Confirm, free));
+            }
+            Self::Plugin(d) => {
                 let free = d.busy.is_none();
                 stops.push(control(Control::Cancel, free));
                 stops.push(control(Control::Confirm, free));
@@ -1253,6 +1269,9 @@ pub fn render(
         Dialog::StableConfirm(d) => modal("stable-confirm", 448., stable_confirm::render(d, focus, cx), None, cx),
         // Drawn by [`super::clone_palette::render`], over the screen as the command palette is.
         Dialog::ClonePalette(_) => gpui::Empty.into_any_element(),
+        Dialog::Plugin(d) => modal("plugin-confirm", 448., plugin_confirm::render(d, focus, cx), None, cx),
+        // Drawn by `plugins_grid`, which knows how its plugin stands.
+        Dialog::PluginDetail(_) => div().into_any_element(),
         Dialog::SessionRemove(d) => modal(
             "session-remove",
             448.,
@@ -4012,6 +4031,8 @@ impl Root {
                 Some(true) => live.dialog = None,
                 Some(false) => {}
             },
+            // Answered in `plugins`, which waits for every plugin's command.
+            Dialog::Plugin(_) | Dialog::PluginDetail(_) => return,
         }
         cx.notify();
     }

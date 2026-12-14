@@ -1,9 +1,12 @@
 use std::cmp::Ordering;
 
+use std::collections::HashSet;
+
 use gasho_gpui::plugin::{
-    CatalogPlugin, PluginCatalog, PluginDaemonState, PluginGenre, PluginInfo, SettingKind, UpdateAll, UpdateTarget,
-    api_supported, available, by_genre, compare_versions, describe_updates, genre_name, genre_of, installed,
-    not_in_catalog, parse_number, permissions_text, setting_text, setting_value, update_targets, updates_of,
+    ABSORBED_NOTE, CatalogPlugin, PluginCatalog, PluginDaemonState, PluginGenre, PluginInfo, PluginTab, SettingKind,
+    Tone, UpdateAll, UpdateTarget, WEB_PART_NOTE, api_supported, available, by_genre, compare_versions, enabled_themes,
+    filter_entries, genre_name, genre_of, installed, monogram, not_in_catalog, parse_number, permissions_text,
+    plugin_entries, plugin_note, setting_text, setting_value, status_of, tab_counts, update_targets, updates_of,
 };
 use gasho_gpui::state::{ClientToHub, HubToClient, Machines};
 use serde_json::{Value, json};
@@ -280,7 +283,11 @@ fn permissions_are_said_in_words_and_an_unknown_one_as_it_is() {
     assert_eq!(permissions_text(&[]), None);
     assert_eq!(
         permissions_text(&["session.input".into(), "worktree.remove".into()]).as_deref(),
-        Some("権限：セッションに発言を送る、worktree.remove")
+        Some("権限：セッションに発言を送る、worktree を削除する")
+    );
+    assert_eq!(
+        permissions_text(&["session.notification".into(), "terminal".into(), "web.fetch".into()]).as_deref(),
+        Some("権限：セッションの通知を受け取る、ターミナルを開く、web.fetch")
     );
 }
 
@@ -417,7 +424,6 @@ fn target(id: &str, to: &str) -> UpdateTarget {
         from: "1.0.0".into(),
         to: to.into(),
         permissions: Vec::new(),
-        new_permissions: Vec::new(),
     }
 }
 
@@ -449,7 +455,6 @@ fn update_all_takes_the_plugins_this_gasho_can_update_by_name_with_the_permissio
                 from: "2.0.0".into(),
                 to: "2.1.0".into(),
                 permissions: vec![],
-                new_permissions: vec![],
             },
             UpdateTarget {
                 id: "b".into(),
@@ -457,34 +462,10 @@ fn update_all_takes_the_plugins_this_gasho_can_update_by_name_with_the_permissio
                 from: "1.0.0".into(),
                 to: "1.1.0".into(),
                 permissions: vec!["session.input".into(), "session.launch".into()],
-                new_permissions: vec!["session.launch".into()],
             },
         ]
     );
     assert!(update_targets(&infos, None).is_empty());
-}
-
-#[test]
-fn the_dialog_says_each_plugins_versions_and_the_permissions_it_asks_for() {
-    let mut bravo = target("b", "1.1.0");
-    bravo.name = "Bravo".into();
-    bravo.permissions = vec!["session.input".into(), "session.launch".into()];
-    bravo.new_permissions = vec!["session.launch".into()];
-    let mut alpha = target("a", "2.1.0");
-    alpha.name = "Alpha".into();
-    alpha.from = String::new();
-    let text = describe_updates(&[alpha, bravo]);
-    let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(
-        lines[..4],
-        [
-            "・Alpha：2.1.0",
-            "・Bravo：1.0.0 → 1.1.0",
-            "　権限：セッションに発言を送る、セッションを起動する",
-            "　新しく要る権限：セッションを起動する",
-        ]
-    );
-    assert!(text.contains("残りを続けます"));
 }
 
 #[test]
@@ -502,7 +483,7 @@ fn update_all_updates_one_plugin_at_a_time_in_order() {
     assert!(!all.answered("other", true, None));
 
     assert!(all.answered("r1", true, None));
-    assert_eq!(all.done["a"], "1.1.0");
+    assert!(all.failures.is_empty());
     assert_eq!(all.begin_next(|_| true).map(|t| t.id), Some("b".into()));
     all.sent("r2".into());
     assert_eq!(all.progress().map(|(i, n, _)| (i, n)), Some((2, 2)));
@@ -530,7 +511,7 @@ fn update_all_keeps_why_one_failed_and_goes_on_with_the_rest() {
     all.sent("r3".into());
     assert!(all.answered("r3", false, None));
     assert_eq!(all.failures["c"], "3.0.0 に更新できませんでした。");
-    assert!(all.is_finished() && all.done.is_empty());
+    assert!(all.is_finished());
 
     // Updating one by itself forgets how it went.
     all.forget("a");
@@ -550,5 +531,140 @@ fn update_all_skips_what_was_updated_or_removed_meanwhile_and_stops_when_the_scr
     assert!(all.answered("r2", true, None));
     assert!(all.begin_next(|_| true).is_none());
     assert!(all.is_finished());
-    assert!(!all.done.contains_key("c") && !all.failures.contains_key("a"));
+    assert!(all.failures.is_empty());
+}
+
+#[test]
+fn a_plugin_gasho_took_in_and_a_second_theme_are_told_on_their_cards() {
+    let infos: Vec<PluginInfo> = serde_json::from_value(json!([
+        {"id": "pondering", "enabled": true, "manifest": {"name": "Pondering"}},
+        {"id": "b-theme", "enabled": true, "hash": "h", "manifest": {"name": "Ayu", "theme": {"background": "#000"}}},
+        {"id": "a-theme", "enabled": true, "hash": "h", "manifest": {"name": "Nord", "theme": {"background": "#111"}}},
+        // Disabled, or with no files to serve: not a theme in use.
+        {"id": "c-theme", "enabled": false, "hash": "h", "manifest": {"name": "Off", "theme": {}}},
+        {"id": "d-theme", "enabled": true, "manifest": {"name": "Unread", "theme": {}}}]))
+    .unwrap();
+    assert_eq!(plugin_note(&infos, &infos[0]).as_deref(), Some(ABSORBED_NOTE));
+    let ids: Vec<&str> = enabled_themes(&infos).iter().map(|i| i.id.as_str()).collect();
+    assert_eq!(ids, ["a-theme", "b-theme"]);
+    // The first by id is the one in use: the other is asked to be disabled.
+    assert_eq!(plugin_note(&infos, &infos[2]), None);
+    assert_eq!(
+        plugin_note(&infos, &infos[1]).as_deref(),
+        Some("テーマが2つ以上有効です。当てているのは Nord です。使わないテーマを無効にしてください。")
+    );
+    assert_eq!(plugin_note(&infos, &infos[3]), None);
+}
+
+fn grid_fixture() -> (Vec<PluginInfo>, PluginCatalog) {
+    let infos: Vec<PluginInfo> = serde_json::from_value(json!([
+        {"id": "git", "enabled": true, "manifest": {"name": "Git", "version": "1.0.0", "genre": "dev",
+            "permissions": ["session.input"]}},
+        {"id": "old", "enabled": false, "manifest": {"name": "Old", "version": "1.0.0"}}]))
+    .unwrap();
+    let catalog: PluginCatalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1,
+        "genres": [{"id": "dev", "name": "開発"}, {"id": "look", "name": "見た目"}],
+        "plugins": [
+            {"id": "git", "name": "Git", "version": "1.1.0", "api": "1.0", "genre": "dev"},
+            {"id": "kanban", "name": "Kanban", "version": "2.0.0", "api": "1.0", "genre": "dev",
+                "description": "タスクを並べる", "permissions": ["terminal"], "daemon": true},
+            {"id": "ayu", "name": "Ayu Dark", "version": "1.0.0", "api": "9.0", "genre": "look"}]}))
+    .unwrap();
+    (infos, catalog)
+}
+
+#[test]
+fn the_grid_has_a_card_for_each_plugin_installed_or_in_the_catalog_by_name() {
+    let (infos, catalog) = grid_fixture();
+    let entries = plugin_entries(&infos, Some(&catalog), &HashSet::new());
+    let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(ids, ["ayu", "git", "kanban", "old"]);
+    let git = &entries[1];
+    // The installed version, with the catalog's newer one to update to.
+    assert_eq!(git.version.as_deref(), Some("1.0.0"));
+    assert!(git.can_update() && git.info.is_some() && git.catalog.is_some());
+    let kanban = &entries[2];
+    assert!(kanban.info.is_none() && kanban.daemon);
+    assert_eq!(kanban.permissions, ["terminal"]);
+    // 入れているもの, 探す (installed or not), 更新.
+    assert_eq!(tab_counts(&entries), [2, 3, 1]);
+
+    // One being removed shows as not installed.
+    let removed: HashSet<String> = ["git".to_owned()].into();
+    let entries = plugin_entries(&infos, Some(&catalog), &removed);
+    assert!(entries.iter().find(|e| e.id == "git").unwrap().info.is_none());
+    assert_eq!(tab_counts(&entries), [1, 3, 0]);
+}
+
+#[test]
+fn a_tab_a_genre_and_the_words_of_the_search_box_narrow_the_cards() {
+    let (infos, catalog) = grid_fixture();
+    let entries = plugin_entries(&infos, Some(&catalog), &HashSet::new());
+    let ids = |tab, genre: Option<&str>, query: &str| -> Vec<String> {
+        filter_entries(&entries, tab, genre, query, Some(&catalog))
+            .into_iter()
+            .map(|e| e.id.clone())
+            .collect()
+    };
+    assert_eq!(ids(PluginTab::Find, None, ""), ["ayu", "git", "kanban"]);
+    assert_eq!(ids(PluginTab::Find, Some("dev"), ""), ["git", "kanban"]);
+    assert_eq!(ids(PluginTab::Installed, None, ""), ["git", "old"]);
+    assert_eq!(ids(PluginTab::Updates, None, ""), ["git"]);
+    // In the description, the id and the genre's name too, any case.
+    assert_eq!(ids(PluginTab::Find, None, "タスク"), ["kanban"]);
+    assert_eq!(ids(PluginTab::Find, None, "KANBAN"), ["kanban"]);
+    assert_eq!(ids(PluginTab::Find, None, "見た目"), ["ayu"]);
+    assert!(ids(PluginTab::Find, None, "nothing").is_empty());
+}
+
+#[test]
+fn a_card_tile_has_the_letters_of_the_name() {
+    assert_eq!(monogram("GitHub Review"), "GR");
+    assert_eq!(monogram("Git"), "Git");
+    assert_eq!(monogram("GitHub"), "GH");
+    assert_eq!(monogram("kanban"), "K");
+    assert_eq!(monogram("just-chat"), "JC");
+    assert_eq!(monogram("カンバン"), "カ");
+    assert_eq!(monogram(""), "");
+}
+
+#[test]
+fn what_is_to_know_of_a_plugin_comes_most_pressing_first() {
+    let (mut infos, catalog) = grid_fixture();
+    infos[0].error = Some("読めません".into());
+    infos[0].manifest.daemon = Some(json!({}));
+    infos[0].daemon = serde_json::from_value(json!({"m1": {"state": "failed"}, "m2": {"state": "old"}})).unwrap();
+    infos[0].dev = true;
+    let entries = plugin_entries(&infos, Some(&catalog), &HashSet::new());
+    let git = entries.iter().find(|e| e.id == "git").unwrap();
+    let status = status_of(git, &["m1", "m2"], true, Some("注意"), true);
+    assert_eq!(
+        status,
+        [
+            ("読めません".to_owned(), Tone::Error),
+            ("working server で動かせていません。".to_owned(), Tone::Error),
+            (
+                "gasho-daemon が古い working server があります。".to_owned(),
+                Tone::Warning
+            ),
+            ("GashoPlugins の一覧にありません。".to_owned(), Tone::Warning),
+            ("注意".to_owned(), Tone::Warning),
+            ("開発中（リンクで入れたもの）".to_owned(), Tone::Muted),
+            (WEB_PART_NOTE.to_owned(), Tone::Muted),
+        ]
+    );
+    let old = entries.iter().find(|e| e.id == "old").unwrap();
+    assert_eq!(
+        status_of(old, &[], false, None, false),
+        [("無効にしています。".to_owned(), Tone::Muted)]
+    );
+    // Not installed: only that this Gasho cannot use it.
+    let ayu = entries.iter().find(|e| e.id == "ayu").unwrap();
+    assert_eq!(
+        status_of(ayu, &[], false, None, false),
+        [(
+            "この Gasho では使えません（プラグインの API 9.0 が要ります）。".to_owned(),
+            Tone::Warning
+        )]
+    );
 }

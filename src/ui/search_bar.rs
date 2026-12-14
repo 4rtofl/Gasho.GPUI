@@ -37,6 +37,12 @@ impl BarShape {
         pad: 10.,
     };
 
+    /// The plugins screen's grid of cards: `h-10`, round.
+    pub(super) const PLUGINS: Self = Self {
+        height: 40.,
+        ..Self::ROUND
+    };
+
     /// …and on a narrow one: `rounded-lg px-2.5 h-9`.
     pub(super) const LIST_NARROW: Self = Self {
         height: 36.,

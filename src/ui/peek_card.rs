@@ -81,13 +81,14 @@ impl Peek {
 /// `button`, dressed by the caller, with the card `id` it opens holding what `content` draws. Its focus is the card's
 /// own: Tab reaches it.
 pub(super) fn peek_card(
-    id: &'static str,
+    id: impl Into<SharedString>,
     button: Stateful<Div>,
     content: impl Fn() -> AnyElement + 'static,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let peek = window.use_keyed_state(id, cx, Peek::new);
+    let id: SharedString = id.into();
+    let peek = window.use_keyed_state(id.clone(), cx, Peek::new);
     let (open, below, focus, button_at, card_at) = {
         let peek = peek.read(cx);
         let at = (peek.button_at.clone(), peek.card_at.clone());
@@ -105,7 +106,7 @@ pub(super) fn peek_card(
         .relative()
         .flex()
         .on_children_prepainted(move |bounds, _, _| button_at.set(bounds.first().copied()))
-        .id(id)
+        .id(id.clone())
         .on_hover(move |hovered, window, cx| {
             let hovered = *hovered;
             hover
@@ -133,7 +134,7 @@ pub(super) fn peek_card(
             SharedString::from(format!("{id}-card")),
             open.then_some(below),
             ways(below),
-            move |&below, [opacity, scale, y]| card(id, below, opacity, scale, y, content(), card_at.clone()),
+            move |&below, [opacity, scale, y]| card(id.clone(), below, opacity, scale, y, content(), card_at.clone()),
         ))
         .into_any_element()
 }
@@ -177,7 +178,7 @@ fn ways(below: bool) -> [Way; 3] {
 /// bg-surface-raised p-3 text-left shadow-[0_16px_40px_rgba(0,0,0,0.6)]`, `top-full mt-2` below the button and
 /// `bottom-full mb-2` above it.
 fn card(
-    id: &'static str,
+    id: SharedString,
     below: bool,
     opacity: f32,
     scale: f32,
@@ -190,7 +191,10 @@ fn card(
     let inset = (1. - scale) / 2.;
     deferred(
         div()
-            .debug_selector(move || format!("{id}-card"))
+            .debug_selector({
+                let id = id.clone();
+                move || format!("{id}-card")
+            })
             .absolute()
             .left_0()
             .w(px(WIDTH))

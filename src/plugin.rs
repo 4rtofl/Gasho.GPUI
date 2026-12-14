@@ -188,6 +188,9 @@ pub struct PluginManifest {
     /// Present when it has a daemon part.
     #[serde(default)]
     pub daemon: Option<Value>,
+    /// Present when it has a web part: what it adds to gasho-web's screens, which this app does not run.
+    #[serde(default)]
+    pub web: Option<Value>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub permissions: Vec<String>,
     #[serde(default, deserialize_with = "settings_in_order")]
@@ -216,6 +219,9 @@ pub struct PluginInfo {
     /// Why the plugin, or its newest files, cannot be used.
     #[serde(default)]
     pub error: Option<String>,
+    /// The hash of its files: none while gasho-hub has none of them to serve.
+    #[serde(default)]
+    pub hash: Option<String>,
     /// By machine id: only a plugin with a daemon part has it.
     #[serde(default, deserialize_with = "null_as_default")]
     pub daemon: HashMap<String, DaemonState>,
@@ -291,12 +297,16 @@ pub struct PluginCatalog {
     pub loading: bool,
 }
 
-/// What a plugin may do, in the words the screen uses; a permission it has no words for is shown as it is.
+/// What a plugin may do, in the words the screen uses (gasho-web's `PERMISSION_NAMES`); a permission it has no words
+/// for is shown as it is.
 pub fn permission_name(permission: &str) -> &str {
     match permission {
         "session.input" => "セッションに発言を送る",
         "session.launch" => "セッションを起動する",
         "session.remove" => "セッションを削除する",
+        "worktree.remove" => "worktree を削除する",
+        "session.notification" => "セッションの通知を受け取る",
+        "terminal" => "ターミナルを開く",
         other => other,
     }
 }
@@ -306,6 +316,40 @@ pub fn permissions_text(permissions: &[String]) -> Option<String> {
     (!permissions.is_empty()).then(|| {
         let names: Vec<&str> = permissions.iter().map(|p| permission_name(p)).collect();
         format!("権限：{}", names.join("、"))
+    })
+}
+
+/// The plugins whose parts Gasho took in (gasho-web's `lib/absorbed-plugins.ts`, 4rtofl/Gasho.Epic#218): the plugins
+/// screen asks for one still installed to be removed.
+pub const ABSORBED_PLUGINS: [&str; 4] = ["better-worktree-list", "worktree-status", "pondering", "image-preview"];
+
+/// What the plugins screen tells on the card of such a plugin.
+pub const ABSORBED_NOTE: &str = "Gasho の本体に取り込みました。外してください。";
+
+/// The enabled themes, the one in use first (by id), as gasho-web's `enabledThemes`.
+pub fn enabled_themes(infos: &[PluginInfo]) -> Vec<&PluginInfo> {
+    let mut themes: Vec<&PluginInfo> = infos
+        .iter()
+        .filter(|i| i.enabled && i.hash.is_some() && i.manifest.theme.is_some())
+        .collect();
+    themes.sort_by(|a, b| a.id.cmp(&b.id));
+    themes
+}
+
+/// Why an installed plugin is not used in full (gasho-web's `usePluginNote`): Gasho took it in, or another theme is the
+/// one in use. (gasho-web's notes about the sidebar's session list come from plugins' web parts, which this app does
+/// not run.)
+pub fn plugin_note(infos: &[PluginInfo], info: &PluginInfo) -> Option<String> {
+    if ABSORBED_PLUGINS.contains(&info.id.as_str()) {
+        return Some(ABSORBED_NOTE.to_owned());
+    }
+    let themes = enabled_themes(infos);
+    let (in_use, others) = themes.split_first()?;
+    others.iter().any(|t| t.id == info.id).then(|| {
+        format!(
+            "テーマが2つ以上有効です。当てているのは {} です。使わないテーマを無効にしてください。",
+            in_use.name()
+        )
     })
 }
 
@@ -487,7 +531,7 @@ pub fn parse_number(text: &str) -> Result<Value, &'static str> {
 }
 
 /// One plugin 「すべて更新」 updates: the version it has and the catalog's it is updated to, and the permissions that
-/// version asks for (those the installed one does not ask for apart).
+/// version asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateTarget {
     pub id: String,
@@ -495,7 +539,6 @@ pub struct UpdateTarget {
     pub from: String,
     pub to: String,
     pub permissions: Vec<String>,
-    pub new_permissions: Vec<String>,
 }
 
 /// What 「すべて更新」 updates now, by name: the installed plugins with a newer catalog version this Gasho can run (as
@@ -512,44 +555,17 @@ pub fn update_targets(infos: &[PluginInfo], catalog: Option<&PluginCatalog>) -> 
                 from: info.manifest.version.clone(),
                 to: newer.version.clone(),
                 permissions: newer.permissions.clone(),
-                new_permissions: newer
-                    .permissions
-                    .iter()
-                    .filter(|p| !info.manifest.permissions.contains(p))
-                    .cloned()
-                    .collect(),
             })
         })
         .collect()
 }
 
-/// What the dialog that asks first says: a line for each of `targets` with its versions and permissions, and what the
-/// updates do.
-pub fn describe_updates(targets: &[UpdateTarget]) -> String {
-    let mut lines = Vec::new();
-    for target in targets {
-        lines.push(if target.from.is_empty() {
-            format!("・{}：{}", target.name, target.to)
-        } else {
-            format!("・{}：{} → {}", target.name, target.from, target.to)
-        });
-        if let Some(text) = permissions_text(&target.permissions) {
-            lines.push(format!("　{text}"));
-        }
-        if !target.new_permissions.is_empty() {
-            let names: Vec<&str> = target.new_permissions.iter().map(|p| permission_name(p)).collect();
-            lines.push(format!("　新しく要る権限：{}", names.join("、")));
-        }
-    }
-    lines.push(String::new());
-    lines.push(
-        "1つずつ順に、GashoPlugins の新しいバージョンを取ってきて入れ替えます。入れ替えると、開いている画面と gasho-daemon で、すぐに新しいバージョンが動きます。"
-            .into(),
-    );
-    lines.push("うまくいかなかったプラグインはそのままにして、残りを続けます。".into());
-    lines.push("この画面を離れると、そのとき更新しているプラグインのあとは更新しません。".into());
-    lines.join("\n")
-}
+/// What the dialog that asks first says under the list of what it updates (gasho-web's `ConfirmPluginUpdates`).
+pub const UPDATE_ALL_NOTES: [&str; 3] = [
+    "1つずつ順に、GashoPlugins の新しいバージョンを取ってきて入れ替えます。入れ替えると、開いている画面と gasho-daemon で、すぐに新しいバージョンが動きます。",
+    "うまくいかなかったプラグインはそのままにして、残りを続けます。",
+    "この画面を離れると、そのとき更新しているプラグインのあとは更新しません。",
+];
 
 /// A run of 「すべて更新」 of the plugins screen: what is left, the one being updated (and the request it waits for),
 /// and how each went. Each update is over when gasho-hub answers its `plugin.update`; a failure does not stop the rest.
@@ -560,8 +576,6 @@ pub struct UpdateAll {
     running: Option<(UpdateTarget, Option<String>)>,
     /// Why a plugin's update did not go, by plugin id.
     pub failures: HashMap<String, String>,
-    /// The version each plugin updated to, by plugin id.
-    pub done: HashMap<String, String>,
 }
 
 impl UpdateAll {
@@ -571,7 +585,6 @@ impl UpdateAll {
             queue: targets.into(),
             running: None,
             failures: HashMap::new(),
-            done: HashMap::new(),
         }
     }
 
@@ -594,7 +607,6 @@ impl UpdateAll {
     /// Forgets how a plugin went: it is updated by itself.
     pub fn forget(&mut self, id: &str) {
         self.failures.remove(id);
-        self.done.remove(id);
     }
 
     /// Takes the next target off the queue once none is being updated, to send its command; skips those that cannot
@@ -630,9 +642,7 @@ impl UpdateAll {
         else {
             return false;
         };
-        if ok {
-            self.done.insert(target.id, target.to);
-        } else {
+        if !ok {
             self.fail(target, why.unwrap_or_default());
         }
         true
@@ -642,4 +652,252 @@ impl UpdateAll {
         let text = format!("{} に更新できませんでした。{why}", target.to);
         self.failures.insert(target.id, text);
     }
+}
+
+/// What the plugins screen says of an enabled plugin whose web part this app does not run (4rtofl/Gasho.GPUI#53): what
+/// it adds to gasho-web's screens is not shown here.
+pub const WEB_PART_NOTE: &str =
+    "画面に足す部分は、Gasho のデスクトップ版では動きません（ブラウザーの Gasho で使えます）。";
+
+/// The tabs of the grid of cards (gasho-web's `PluginTab`): what is installed, the catalog (installed or not), and what
+/// can be updated now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PluginTab {
+    Installed,
+    #[default]
+    Find,
+    Updates,
+}
+
+impl PluginTab {
+    pub const ALL: [PluginTab; 3] = [Self::Installed, Self::Find, Self::Updates];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Installed => "入れているもの",
+            Self::Find => "探す",
+            Self::Updates => "更新",
+        }
+    }
+}
+
+/// A plugin as a card of the grid shows it (gasho-web's `PluginEntry`): installed (`info`), in the catalog (`catalog`),
+/// or both.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginEntry<'a> {
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+    /// The installed version, or else the catalog's.
+    pub version: Option<String>,
+    /// The id of its genre.
+    pub genre: Option<String>,
+    /// The installed version's, or else the catalog's.
+    pub permissions: Vec<String>,
+    /// Whether it has a part that runs on the working servers.
+    pub daemon: bool,
+    pub info: Option<&'a PluginInfo>,
+    pub catalog: Option<&'a CatalogPlugin>,
+    /// The catalog's newer version of the installed one.
+    pub update: Option<&'a CatalogPlugin>,
+}
+
+impl PluginEntry<'_> {
+    /// Whether it has a newer version that this Gasho can run (as the sidebar's badge counts them).
+    pub fn can_update(&self) -> bool {
+        self.update.is_some_and(|u| api_supported(&u.api))
+    }
+
+    fn in_tab(&self, tab: PluginTab) -> bool {
+        match tab {
+            PluginTab::Installed => self.info.is_some(),
+            PluginTab::Find => self.catalog.is_some(),
+            PluginTab::Updates => self.can_update(),
+        }
+    }
+}
+
+/// Every plugin to show, by name: the installed ones and the catalog's (gasho-web's `pluginEntries`). Those in
+/// `removed` are shown as not installed (to be removed once 「元に戻す」 is no longer offered, or being removed).
+pub fn plugin_entries<'a>(
+    infos: &'a [PluginInfo],
+    catalog: Option<&'a PluginCatalog>,
+    removed: &HashSet<String>,
+) -> Vec<PluginEntry<'a>> {
+    let updates = updates_of(infos, catalog);
+    let installed: Vec<&PluginInfo> = infos.iter().filter(|i| !removed.contains(&i.id)).collect();
+    let listed: &[CatalogPlugin] = catalog.map_or(&[], |c| &c.plugins);
+    let mut ids: Vec<&str> = installed.iter().map(|i| i.id.as_str()).collect();
+    for p in listed {
+        if !ids.contains(&p.id.as_str()) {
+            ids.push(&p.id);
+        }
+    }
+    let mut entries: Vec<PluginEntry> = ids
+        .into_iter()
+        .map(|id| {
+            let info = installed.iter().copied().find(|i| i.id == id);
+            let c = listed.iter().find(|p| p.id == id);
+            let m = info.map(|i| &i.manifest);
+            let pick = |own: Option<&str>, theirs: Option<&str>| {
+                own.filter(|s| !s.is_empty())
+                    .or(theirs.filter(|s| !s.is_empty()))
+                    .map(str::to_owned)
+            };
+            PluginEntry {
+                id: id.to_owned(),
+                name: pick(m.map(|m| m.name.as_str()), c.map(|c| c.name.as_str())).unwrap_or_else(|| id.to_owned()),
+                description: pick(
+                    m.and_then(|m| m.description.as_deref()),
+                    c.and_then(|c| c.description.as_deref()),
+                ),
+                version: pick(m.map(|m| m.version.as_str()), c.map(|c| c.version.as_str())),
+                genre: match info {
+                    Some(info) => genre_of(info, catalog).map(str::to_owned),
+                    None => c.and_then(|c| c.genre.clone()),
+                },
+                permissions: match (m, c) {
+                    (Some(m), _) => m.permissions.clone(),
+                    (None, Some(c)) => c.permissions.clone(),
+                    (None, None) => Vec::new(),
+                },
+                daemon: match (m, c) {
+                    (Some(m), _) => m.daemon.is_some(),
+                    (None, Some(c)) => c.daemon,
+                    (None, None) => false,
+                },
+                info,
+                catalog: c,
+                update: info.and_then(|i| updates.get(&i.id).copied()),
+            }
+        })
+        .collect();
+    entries.sort_by_cached_key(|e| fold(&e.name));
+    entries
+}
+
+/// How many entries each tab has, in the order of [`PluginTab::ALL`].
+pub fn tab_counts(entries: &[PluginEntry]) -> [usize; 3] {
+    PluginTab::ALL.map(|tab| entries.iter().filter(|e| e.in_tab(tab)).count())
+}
+
+/// The entries a tab, a genre (none: every genre) and the words of the search box leave (gasho-web's `filterEntries`):
+/// the words are looked for in the name, the description, the id and the genre's name, any case.
+pub fn filter_entries<'a, 'b>(
+    entries: &'b [PluginEntry<'a>],
+    tab: PluginTab,
+    genre: Option<&str>,
+    query: &str,
+    catalog: Option<&PluginCatalog>,
+) -> Vec<&'b PluginEntry<'a>> {
+    let q = query.trim().to_lowercase();
+    entries
+        .iter()
+        .filter(|e| e.in_tab(tab))
+        .filter(|e| genre.is_none() || e.genre.as_deref() == genre)
+        .filter(|e| {
+            q.is_empty()
+                || [
+                    Some(e.name.as_str()),
+                    e.description.as_deref(),
+                    Some(e.id.as_str()),
+                    genre_name(catalog, e.genre.as_deref()),
+                ]
+                .into_iter()
+                .flatten()
+                .any(|s| s.to_lowercase().contains(&q))
+        })
+        .collect()
+}
+
+/// The letters on a card's tile, in place of an icon (gasho-web's `monogram`): the initials of the first two words
+/// ("GitHub Review" → "GR"), a short word whole ("Git"), the capitals of one word ("GitHub" → "GH"), or else the first
+/// letter ("カンバン" → "カ").
+pub fn monogram(name: &str) -> String {
+    let words: Vec<&str> = name
+        .trim()
+        .split([' ', '\t', '\n', '_', '-'])
+        .filter(|w| !w.is_empty())
+        .collect();
+    let first = words.first().copied().unwrap_or_default();
+    if !first.starts_with(|c: char| c.is_ascii_alphanumeric()) {
+        return first.chars().take(1).collect();
+    }
+    if let Some(second) = words.get(1) {
+        let initials: String = first.chars().take(1).chain(second.chars().take(1)).collect();
+        return initials.to_uppercase();
+    }
+    if first.chars().count() <= 3 {
+        return first.to_owned();
+    }
+    let capitals: Vec<char> = first.chars().filter(char::is_ascii_uppercase).collect();
+    if capitals.len() >= 2 {
+        capitals[..2].iter().collect()
+    } else {
+        first.chars().take(1).collect::<String>().to_uppercase()
+    }
+}
+
+/// How pressing a thing to know of a plugin is: its color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Error,
+    Warning,
+    Muted,
+}
+
+/// What is to know of a plugin, most pressing first (gasho-web's `statusOf`): why it cannot be used, what stands in its
+/// way, that it is disabled or being developed. A card shows the first; the detail shows them all. `machines`: the ids
+/// of the working servers; `note`: [`plugin_note`]'s; `web_unused`: its web part is not run here.
+pub fn status_of(
+    entry: &PluginEntry,
+    machines: &[&str],
+    missing: bool,
+    note: Option<&str>,
+    web_unused: bool,
+) -> Vec<(String, Tone)> {
+    let mut out = Vec::new();
+    let Some(info) = entry.info else {
+        if let Some(c) = entry.catalog.filter(|c| !api_supported(&c.api)) {
+            out.push((needs_api(&c.api), Tone::Warning));
+        }
+        return out;
+    };
+    if let Some(error) = &info.error {
+        out.push((error.clone(), Tone::Error));
+    }
+    if info.enabled && entry.daemon {
+        let states: Vec<Option<PluginDaemonState>> =
+            machines.iter().map(|m| info.daemon.get(*m).map(|d| d.state)).collect();
+        if states.contains(&Some(PluginDaemonState::Failed)) {
+            out.push(("working server で動かせていません。".into(), Tone::Error));
+        }
+        if states.contains(&Some(PluginDaemonState::Old)) {
+            out.push(("gasho-daemon が古い working server があります。".into(), Tone::Warning));
+        }
+    }
+    if missing {
+        out.push(("GashoPlugins の一覧にありません。".into(), Tone::Warning));
+    }
+    if let Some(note) = note {
+        out.push((note.to_owned(), Tone::Warning));
+    }
+    if let Some(u) = entry.update.filter(|u| !api_supported(&u.api)) {
+        out.push((format!("{} は API {} が要ります。", u.version, u.api), Tone::Muted));
+    }
+    if !info.enabled {
+        out.push(("無効にしています。".into(), Tone::Muted));
+    }
+    if info.dev {
+        out.push(("開発中（リンクで入れたもの）".into(), Tone::Muted));
+    }
+    if web_unused && info.enabled {
+        out.push((WEB_PART_NOTE.into(), Tone::Muted));
+    }
+    out
+}
+
+/// Why a plugin of the catalog cannot be added: the plugin API it needs.
+pub fn needs_api(api: &str) -> String {
+    format!("この Gasho では使えません（プラグインの API {api} が要ります）。")
 }
