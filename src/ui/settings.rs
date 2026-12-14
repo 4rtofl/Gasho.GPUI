@@ -1173,7 +1173,13 @@ fn plugin_section(info: &PluginInfo, page: &Page, cx: &Context<Root>) -> Div {
             .flex_col()
             .px_4()
             .pb_4()
-            .child(super::plugins::settings_body(info, page.live, page.plugins, cx))
+            .child(super::plugins::settings_body(
+                info,
+                page.live,
+                page.plugins,
+                &settings.stops,
+                cx,
+            ))
             .into_any_element()
     });
     let fold = gpui::ElementId::Name(format!("plugin-fold-{}", info.id).into());

@@ -61,3 +61,12 @@ pub(super) const TERMINAL_TEST: &dyn Plugin = &TerminalTest;
 
 #[cfg(feature = "just-chat")]
 pub(super) const REGISTERED: &[&dyn Plugin] = &[JUST_CHAT, TERMINAL_TEST];
+
+/// Whether this app draws what the plugin `id` adds to the screens itself (in place of its web part).
+pub(super) fn is_builtin(id: &str) -> bool {
+    #[cfg(feature = "just-chat")]
+    if id == gasho_gpui_just_chat::JustChat::ID {
+        return true;
+    }
+    id == TERMINAL_TEST.id()
+}

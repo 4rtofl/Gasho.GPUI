@@ -521,8 +521,9 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// works on a turn, in the conversation itself, with [`ACTIVITY_WHILE_WORKING`], the steps it wrote on the Stepper
 /// with [`WORK_STEPS`], and the buttons of the model and the effort level in a chat's message box with
 /// [`JUST_CHAT_PICKERS`], the button reading every notification on the home with [`NOTIFICATION_READ_ALL`], the
-/// usage of each account in the account list with [`ACCOUNT_USAGE`], and the 「自動処理」 screen with
-/// [`GITHUB_AUTOMATIONS`] and [`REVIEW_REQUEST_AUTOMATIONS`].
+/// usage of each account in the account list with [`ACCOUNT_USAGE`], the plugins as a grid of cards with
+/// [`PLUGINS_CARD_GRID`], and the 「自動処理」 screen with [`GITHUB_AUTOMATIONS`] and
+/// [`REVIEW_REQUEST_AUTOMATIONS`].
 pub const BETA_FEATURES: &[&str] = &[
     "session-accounts",
     "codex-account-servers",
@@ -539,6 +540,7 @@ pub const BETA_FEATURES: &[&str] = &[
     BETA_SCREEN_COLUMNS,
     NOTIFICATION_READ_ALL,
     ACCOUNT_USAGE,
+    PLUGINS_CARD_GRID,
     GITHUB_AUTOMATIONS,
     REVIEW_REQUEST_AUTOMATIONS,
 ];
@@ -581,6 +583,10 @@ pub const WORK_STEPS: &str = "work-steps";
 /// The buttons of the model and the effort level in the message box of Just Chat's chats, which switch them when the
 /// next message is sent (4rtofl/Gasho.Epic#649, plugin API 1.30).
 pub const JUST_CHAT_PICKERS: &str = "just-chat-pickers";
+
+/// The plugins screen as a grid of cards, every plugin installed or in the catalog, with tabs, genres and a search box
+/// (4rtofl/Gasho.Epic#331): [`crate::ui`]'s `plugins_grid`.
+pub const PLUGINS_CARD_GRID: &str = "plugins-card-grid";
 
 /// The 「Beta 機能」 screen as a list of the features, a row each with its switch, beside the detail of the one picked
 /// (4rtofl/Gasho.Epic#659): [`crate::ui`]'s `beta`.
