@@ -1057,7 +1057,8 @@ fn run_card(live: &Live, row: &RunRow, clock: &Clock, offset: i64, cx: &Context<
         )
 }
 
-#[cfg(test)]
+// `root_for_test` is the Linux tests' (`ui::tests`), as the other screens' that draw a `Root`.
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 
