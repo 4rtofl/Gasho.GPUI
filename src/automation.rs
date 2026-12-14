@@ -1,4 +1,4 @@
-//! The automations of a working server (Beta feature `github-automations`, 4rtofl/Gasho.Epic#251; docs/automations.md
+//! The automations of a working server (4rtofl/Gasho.Epic#251; docs/automations.md
 //! of 4rtofl/Gasho.Hub): what gasho-daemon tells of them ([`crate::state::MachineInfo::automations`]), what each run
 //! started or let pass (`automation.runs`), and what the 「自動処理」 screen says of them, as gasho-web's
 //! `lib/automations.ts`.
@@ -35,7 +35,7 @@ pub enum AutomationTrigger {
         #[serde(default)]
         days: Option<Vec<String>>,
     },
-    /// A review requested of a person on a pull request (Beta feature `review-request-automations`). `reviewer`: of
+    /// A review requested of a person on a pull request. `reviewer`: of
     /// this login only, or "@me".
     #[serde(rename_all = "camelCase")]
     ReviewRequest {

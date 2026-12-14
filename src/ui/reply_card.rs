@@ -1,17 +1,14 @@
-//! A card of an agent's reply, a turn to a card (the Beta feature ai-response-cards, 4rtofl/Gasho.Epic#361), as
+//! A card of an agent's reply, a turn to a card (4rtofl/Gasho.Epic#361), as
 //! gasho-web's `ReplyCard` and `TurnCard` (`components/transcript.tsx`) draw it in easyui's AIResponse
-//! (`components/ui/ai-response.tsx`): a header with a turning orb, the agent's name, the session's model and how the
-//! turn goes; what the agent did in the turn ([`super::agent_activity`]); the rows of its answer; and buttons to copy
-//! the answer and to send the message again.
+//! (`components/ui/ai-response.tsx`): a header with the agent's mark, its name, the session's model and how the
+//! turn goes; the rows of its answer; and buttons to copy the answer and to send the message again.
 //!
-//! With the Beta feature activity-while-working (4rtofl/Gasho.Epic#548), a turn the agent works on, or one it said it
-//! waits to go on after, shows what it does in the conversation itself in place of a card ([`working`]); the card of a
-//! turn done has the agent's mark in place of the orb and no activity, and the latest one the work that runs on in the
-//! background.
+//! A turn the agent works on, or one it said it waits to go on after, shows what it does in the conversation itself in
+//! place of a card ([`working`], 4rtofl/Gasho.Epic#548); the card of a turn done has the agent's mark and no activity,
+//! and the latest one the work that runs on in the background.
 //!
 //! What a card keeps of its own (gasho-web's state of each `ReplyCard`) is kept here by the card's key, for the session
-//! open ([`Cards`]): whether its activity is open, which of its steps are, whether it is sending its message again,
-//! and why that failed.
+//! open ([`Cards`]): which of its steps are open, whether it is sending its message again, and why that failed.
 
 mod working;
 
@@ -23,22 +20,22 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use gasho_gpui::markdown::js_space;
-use gasho_gpui::motion::{Tween, ease};
+use gasho_gpui::motion::Tween;
 use gasho_gpui::reply_turns::{self, ReplyStatus, Step as TurnStep};
 use gasho_gpui::state::{
-    ACTIVITY_WHILE_WORKING, AI_RESPONSE_CARDS, BackgroundTask, ClientToHub, CommandResult, SessionAwaiting,
-    SessionStatus, TranscriptBlock, TranscriptEntry, TurnTitle, WORK_STEPS, agent_speaker,
+    BackgroundTask, ClientToHub, CommandResult, SessionAwaiting, SessionStatus, TranscriptBlock, TranscriptEntry,
+    TurnTitle, agent_speaker,
 };
 use gasho_gpui::transcript_group::{Call, CallState, Item, is_shell_input};
 use gasho_gpui::turns;
 use gasho_gpui::usage::now_ms;
 use gasho_gpui::work_steps::{self, StepCall, WorkStep};
 use gpui::{
-    Animation, AnyElement, App, Bounds, ContentMask, Context, Corners, FontWeight, Hsla, PathBuilder, Pixels,
-    SharedString, TextRun, Window, canvas, div, point, prelude::*, px, rgba,
+    Animation, AnyElement, App, Bounds, ContentMask, Context, FontWeight, Hsla, Pixels, SharedString, TextRun, Window,
+    canvas, div, point, prelude::*, px,
 };
 
-use super::agent_activity::{self, Activity, Look, Part, Status, Title};
+use super::agent_activity::{self, Part, Status, Title};
 use super::anim::{self, HoverColorsExt, Motion, PressExt, Slots, mix_oklab, motion_reduced, pressed_icon};
 use super::clock::Clock;
 use super::detail::{self, Files, Layout, chat_px, place, pretty, result_label, tool_summary};
@@ -53,13 +50,10 @@ use super::{Detail, Live, Pending, PendingState, Root, Screen};
 /// The window's width from which Tailwind's `sm:` holds.
 pub(super) const WIDE: f32 = 640.;
 
-/// How many of a turn's latest steps its activity shows at first (`STEPS_SHOWN`).
-const STEPS_SHOWN: usize = 40;
-
 /// How long a message sent again is waited for (`sendCommand`'s `160_000`).
 const RESEND_WAIT: Duration = Duration::from_secs(160);
 
-/// What the cards of the open session say of it: shown only while the Beta feature ai-response-cards is on.
+/// What the cards of the open session say of it.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct CardsOf {
     /// The session's model, named in the cards' headers (`modelLabel`).
@@ -68,16 +62,14 @@ pub(super) struct CardsOf {
     pub(super) speaker: SharedString,
     /// The session's working server is connected: the latest card sends its message again (`onRegenerate`).
     pub(super) can_send: bool,
-    /// The agent that answers, whose mark the cards' headers show while the Beta feature activity-while-working is on.
+    /// The agent that answers, whose mark the cards' headers show.
     pub(super) agent: SharedString,
-    /// What the latest turn shows of the session, while the Beta feature activity-while-working is on too.
-    pub(super) live: Option<LiveTurn>,
-    /// With it, the Beta feature work-steps: what the agent does, in a turn in which it wrote its steps with set_steps,
-    /// is those steps on the Stepper (`ReplyCards`' `steps`).
-    pub(super) steps: bool,
+    /// What the latest turn shows of the session. What the agent does, in a turn in which it wrote its steps with
+    /// set_steps, is those steps on the Stepper (`ReplyCards`' `steps`).
+    pub(super) live: LiveTurn,
 }
 
-/// What the latest turn shows of the session with the Beta feature activity-while-working (`LiveTurnInfo`): what the
+/// What the latest turn shows of the session (`LiveTurnInfo`): what the
 /// agent waits for, and the work running in the background, which can be stopped from there.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct LiveTurn {
@@ -91,8 +83,8 @@ pub(super) struct LiveTurn {
     pub(super) stop_said: Option<(SharedString, bool)>,
 }
 
-/// Whether the conversation shows the work the open session runs in the background, in its latest turn (the Beta
-/// feature activity-while-working, `useBackgroundInConversation`): the list over the message box is not shown then,
+/// Whether the conversation shows the work the open session runs in the background, in its latest turn
+/// (`useBackgroundInConversation`): the list over the message box is not shown then,
 /// so that the same work does not show in two places. `paged`: the conversation shows a turn at a time, the latest one
 /// on its page.
 pub(super) fn background_in_conversation(live: &Live, paged: bool) -> bool {
@@ -103,19 +95,14 @@ pub(super) fn background_in_conversation(live: &Live, paged: bool) -> bool {
             (live.detail.as_ref()).is_some_and(|detail| detail::latest_turn_shown(detail, Layout::of(live)))
         }
     };
-    live.machines.beta_enabled(ACTIVITY_WHILE_WORKING)
-        && live
-            .open_session()
-            .is_some_and(|(_, session)| !session.background.is_empty())
+    live.open_session()
+        .is_some_and(|(_, session)| !session.background.is_empty())
         && cards_of(live).is_some()
         && shown()
 }
 
-/// What the cards of the open session say, while the Beta feature ai-response-cards is on.
+/// What the cards of the open session say.
 pub(super) fn cards_of(live: &Live) -> Option<CardsOf> {
-    if !live.machines.beta_enabled(AI_RESPONSE_CARDS) {
-        return None;
-    }
     let (machine, session) = live.open_session()?;
     let detail = live.detail.as_ref()?;
     Some(CardsOf {
@@ -123,49 +110,26 @@ pub(super) fn cards_of(live: &Live) -> Option<CardsOf> {
         speaker: SharedString::from(agent_speaker(session.agent()).to_owned()),
         can_send: machine.connected,
         agent: SharedString::from(session.agent().to_owned()),
-        live: live.machines.beta_enabled(ACTIVITY_WHILE_WORKING).then(|| LiveTurn {
+        live: LiveTurn {
             awaiting: session.awaiting.clone(),
             background: session.background.clone(),
             connected: machine.connected,
             stopping: detail.stopping.as_ref().map(|(_, task)| task.clone()),
             stop_said: detail.stop_said.clone(),
-        }),
-        steps: live.machines.beta_enabled(ACTIVITY_WHILE_WORKING) && live.machines.beta_enabled(WORK_STEPS),
+        },
     })
-}
-
-/// How the orb of a card's header turns: still; turning since then, while its turn is generated; or going back from
-/// where it was to where it stands still, since then, once it is no longer.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-enum Spin {
-    #[default]
-    Still,
-    Turning(Instant),
-    Settling {
-        from: f32,
-        at: Instant,
-    },
 }
 
 /// What a card keeps of its own, by its key.
 #[derive(Debug, Default)]
 struct CardState {
-    /// Its turn was being generated when it was last drawn: its activity opens as one starts and closes as it ends.
-    generating: bool,
-    /// Its activity's timeline shows.
-    open: bool,
-    /// When its timeline was last closed: it is drawn while it closes.
-    closed_at: Option<Instant>,
     /// Its steps open, by their keys, and when the others were last closed.
     steps_open: HashSet<String>,
     steps_closed: HashMap<String, Instant>,
-    /// Its earlier steps are shown (「前の N 件を見る」 was pressed).
-    earlier: bool,
     /// Its message is sent again, until it is answered.
     sending: bool,
     /// Why its message could not be sent again.
     error: Option<String>,
-    spin: Spin,
     /// While the agent works on its turn: the steps before the latest show (「ほか N 件の作業」 was pressed), and what it
     /// wrote while it waits is open.
     peek_all: bool,
@@ -200,10 +164,6 @@ fn closing_time() -> Duration {
     agent_activity::SPRING.settle_time(1.) + Duration::from_millis(50)
 }
 
-fn closing(closed_at: Option<&Instant>, now: Instant) -> bool {
-    closed_at.is_some_and(|at| now.saturating_duration_since(*at) < closing_time())
-}
-
 /// A turn of the conversation, or a page's, for its card.
 pub(super) struct Turn<'a> {
     /// What its card is known by: the number of its first entry in the whole conversation (a page's: `page-` and its
@@ -223,11 +183,11 @@ pub(super) struct Turn<'a> {
     pub(super) timestamp: Option<String>,
     /// The heading under the header (a page's).
     pub(super) title: Option<&'a TurnTitle>,
-    /// The steps it goes on with from the turns before it, with the Beta feature work-steps (the latest turn's).
+    /// The steps it goes on with from the turns before it (the latest turn's).
     pub(super) carried: Option<Vec<WorkStep<WorkCall<'a>>>>,
 }
 
-/// A tool call as the steps of the agent's work take it (the Beta feature work-steps): its tool, its input, and how
+/// A tool call as the steps of the agent's work take it: its tool, its input, and how
 /// it went in the conversation loaded.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct WorkCall<'a> {
@@ -267,7 +227,7 @@ impl StepCall for WorkCall<'_> {
 /// `CARRIED_PAGES`).
 pub(super) const CARRIED: usize = 8;
 
-/// The steps the latest turn goes on with (the Beta feature work-steps, `carriedInto`): those of the turns before it,
+/// The steps the latest turn goes on with (`carriedInto`): those of the turns before it,
 /// oldest first (each its steps and the entries they index), when the one just before waited with steps not done.
 pub(super) fn carried<'a>(
     turns: impl IntoIterator<Item = (Vec<TurnStep>, &'a [TranscriptEntry])>,
@@ -322,16 +282,12 @@ impl Turn<'_> {
         }
     }
 
-    /// Whether it shows what the agent does in place of its card (`showsWorking`, with the Beta feature
-    /// activity-while-working): while the agent works on it, or once it is over but the agent said it waits to go on.
+    /// Whether it shows what the agent does in place of its card (`showsWorking`): while the agent works on it, or once it is over but the agent said it waits to go on.
     /// A turn stopped or failed shows its card.
     pub(super) fn shows_working(&self, cards: &CardsOf) -> bool {
-        let Some(live) = &cards.live else {
-            return false;
-        };
         match self.status() {
             ReplyStatus::Generating => true,
-            ReplyStatus::Complete => self.latest && live.awaiting.is_some(),
+            ReplyStatus::Complete => self.latest && cards.live.awaiting.is_some(),
             ReplyStatus::Cancelled | ReplyStatus::Error => false,
         }
     }
@@ -369,52 +325,18 @@ pub(super) struct Drawn<'a> {
     pub(super) files: Files,
 }
 
-/// A turn's card (`TurnCard`): its header, its activity, `body` (the rows of its answer), and its buttons. With the Beta
-/// feature activity-while-working, what the agent does in place of it while it works ([`Turn::shows_working`]).
+/// A turn's card (`TurnCard`): its header, `body` (the rows of its answer), and its buttons; what the agent does in
+/// place of it while it works ([`Turn::shows_working`]).
 pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, cx: &Context<Root>) -> AnyElement {
-    if let Some(live) = &drawn.cards.live
-        && turn.shows_working(drawn.cards)
-    {
-        return working::render(turn, body, live, drawn, cx);
+    if turn.shows_working(drawn.cards) {
+        return working::render(turn, body, &drawn.cards.live, drawn, cx);
     }
-    let now = cx.background_executor().now();
-    let generating = turn.generating();
     let status = turn.status();
     let key = &turn.key;
-    let (sending, error, spin, activity) = {
+    let (sending, error) = {
         let mut states = drawn.state.states.borrow_mut();
-        let state = states.entry(key.clone()).or_insert_with(|| CardState {
-            generating,
-            open: generating,
-            ..CardState::default()
-        });
-        // `if (was !== generating) setOpen(generating)`.
-        if state.generating != generating {
-            state.generating = generating;
-            if state.open && !generating {
-                state.closed_at = Some(now);
-            }
-            state.open = generating;
-        }
-        let sending = state.sending;
-        let busy = generating || sending;
-        state.spin = match (state.spin, busy) {
-            (Spin::Turning(since), true) => Spin::Turning(since),
-            (_, true) => Spin::Turning(now),
-            (Spin::Turning(since), false) => Spin::Settling {
-                from: orb_turned(now.saturating_duration_since(since)),
-                at: now,
-            },
-            (spin, false) => spin,
-        };
-        // `!cards.activity && <TurnActivity>`.
-        let activity = drawn
-            .cards
-            .live
-            .is_none()
-            .then(|| activity_of(turn, state, generating, drawn, now))
-            .flatten();
-        (sending, state.error.clone(), state.spin, activity)
+        let state = states.entry(key.clone()).or_default();
+        (state.sending, state.error.clone())
     };
     let shown = if sending { ReplyStatus::Generating } else { status };
     let prompt = (turn.latest && drawn.cards.can_send && status != ReplyStatus::Generating)
@@ -443,9 +365,8 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
                 .border_1()
                 .border_color(border()),
         )
-        .child(header(turn, shown, spin, now, drawn, cx))
+        .child(header(turn, shown, drawn, cx))
         .children(turn.title.map(|title| heading(key, title, drawn.scale)))
-        .children(activity.map(|activity| div().mt_3().child(agent_activity::render(activity, drawn.layer, cx))))
         .when(!body.is_empty(), |card| {
             card.child(
                 div()
@@ -459,9 +380,9 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
         })
         // The work that runs on once the turn is done, in the latest card (`still`).
         .children(
-            (drawn.cards.live.as_ref())
-                .filter(|_| turn.latest && status != ReplyStatus::Generating)
-                .and_then(|live| working::background_list(&turn.key, live, "動き続けているもの", drawn, cx))
+            (turn.latest && status != ReplyStatus::Generating)
+                .then(|| working::background_list(&turn.key, &drawn.cards.live, "動き続けているもの", drawn, cx))
+                .flatten()
                 .map(|list| div().mt_3().child(list)),
         )
         .child(actions(turn, shown, prompt, drawn, cx))
@@ -478,56 +399,6 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
 
 /// `rounded-[20px]`.
 const CARD_RADIUS: f32 = 20.;
-
-/// A turn's activity (`TurnActivity`): none for a turn done with no step.
-fn activity_of(
-    turn: &Turn<'_>,
-    state: &mut CardState,
-    generating: bool,
-    drawn: &Drawn<'_>,
-    now: Instant,
-) -> Option<Activity> {
-    // A page's while Claude works: all of them, its answer not shown yet (`pageSteps(entries, generating)`).
-    let steps = turn.steps(matches!(turn.of, Of::Page { .. }) && generating);
-    if steps.is_empty() && !generating {
-        return None;
-    }
-    let drawn_open = state.open || closing(state.closed_at.as_ref(), now);
-    state
-        .steps_closed
-        .retain(|_, at| now.saturating_duration_since(*at) < closing_time());
-    let statuses: Vec<Status> = steps.iter().map(|step| step_status(step, turn.at_work)).collect();
-    let hidden = if state.earlier {
-        0
-    } else {
-        steps.len().saturating_sub(STEPS_SHOWN)
-    };
-    // What the steps say is made only while the timeline is drawn.
-    let shown = if drawn_open {
-        activity_steps(turn, &steps, &statuses, hidden, state)
-    } else {
-        Vec::new()
-    };
-    Some(Activity {
-        look: Look::Framed,
-        key: turn.key.clone(),
-        steps: shown,
-        total: steps.len(),
-        all: if drawn_open {
-            steps.iter().map(|step| step_key(step, turn.start)).collect()
-        } else {
-            Vec::new()
-        },
-        done: statuses.iter().filter(|&&s| s == Status::Success).count(),
-        errors: statuses.iter().filter(|&&s| s == Status::Error).count(),
-        running: generating,
-        open: state.open,
-        drawn: drawn_open,
-        hidden,
-        wide: drawn.wide,
-        scale: drawn.scale,
-    })
-}
 
 /// The steps of a turn from the `from`th on, as its activity shows them: what they show open is made only while they are
 /// open or closing.
@@ -700,17 +571,9 @@ fn step_parts(step: &TurnStep, entries: &[TranscriptEntry]) -> Vec<Part> {
 }
 
 /// The header (`AIResponseHeader`): the orb, who answers and the model; how the turn goes.
-fn header(
-    turn: &Turn<'_>,
-    status: ReplyStatus,
-    spin: Spin,
-    now: Instant,
-    drawn: &Drawn<'_>,
-    cx: &Context<Root>,
-) -> AnyElement {
+fn header(turn: &Turn<'_>, status: ReplyStatus, drawn: &Drawn<'_>, cx: &Context<Root>) -> AnyElement {
     let key = turn.key.as_str();
     let scale = drawn.scale;
-    let busy = status == ReplyStatus::Generating;
     let reduced = motion_reduced(cx);
     // `statusLabel ?? STATUS_LABELS[status]`.
     let label = turn.label.unwrap_or_else(|| status_label(status));
@@ -762,17 +625,15 @@ fn header(
                 .min_w_0()
                 .items_center()
                 .gap(px(10.))
-                // `icon ?? <Orb />`: the agent's mark (`size-[18px]`) with the Beta feature activity-while-working.
-                // An agent this app has no mark for has none.
-                .children(match drawn.cards.live {
-                    Some(_) => agent_mark_sized(
+                // `icon ?? <Orb />`: the agent's mark (`size-[18px]`). An agent this app has no mark for has none.
+                .children(
+                    agent_mark_sized(
                         SharedString::from(format!("reply-agent-{key}")),
                         &drawn.cards.agent,
                         ORB,
                     )
                     .map(|mark| mark.debug_selector(|| "reply-agent".into()).into_any_element()),
-                    None => Some(orb(key, busy, spin, now, reduced, drawn.layer)),
-                })
+                )
                 .child(
                     div()
                         .debug_selector(|| "reply-card-speaker".into())
@@ -836,107 +697,6 @@ fn status_label(status: ReplyStatus) -> &'static str {
 
 /// The orb's size (`h-[18px] w-[18px]`).
 const ORB: f32 = 18.;
-/// Its gradient (`conic-gradient(from 200deg, #c7d2fe, #fbcfe8, #fde68a, #a7f3d0, #c7d2fe)`).
-const ORB_COLORS: [u32; 5] = [0xc7d2fe, 0xfbcfe8, 0xfde68a, 0xa7f3d0, 0xc7d2fe];
-const ORB_FROM: f32 = 200.;
-/// A turn of it while its turn is generated (`{ repeat: Infinity, duration: 7, ease: "linear" }`).
-const ORB_ROUND: Duration = Duration::from_secs(7);
-/// How it goes back to where it stands still (`{ duration: 0.3 }`: a rotation, which framer-motion eases in and out).
-const ORB_SETTLE: Tween = Tween::new(300, ease::FRAMER_EASE_IN_OUT);
-/// How many wedges of one color each its gradient is painted in.
-const ORB_WEDGES: usize = 72;
-
-/// How far the orb has turned, in degrees, `since` it started turning.
-fn orb_turned(since: Duration) -> f32 {
-    (since.as_secs_f32() / ORB_ROUND.as_secs_f32()).fract() * 360.
-}
-
-/// The orb's color `degrees` clockwise from its top, as CSS's conic gradient has it: straight across sRGB between its
-/// colors, which are evenly apart from 200° on.
-fn orb_color(degrees: f32) -> Hsla {
-    let along = ((degrees - ORB_FROM) / 360.).rem_euclid(1.) * 4.;
-    let i = (along as usize).min(3);
-    let (from, to) = (rgb(ORB_COLORS[i]), rgb(ORB_COLORS[i + 1]));
-    let t = along - i as f32;
-    gpui::Rgba {
-        r: from.r + (to.r - from.r) * t,
-        g: from.g + (to.g - from.g) * t,
-        b: from.b + (to.b - from.b) * t,
-        a: 1.,
-    }
-    .into()
-}
-
-/// Paints the orb at `bounds`, turned `degrees` clockwise (`Orb`): its gradient in wedges, each a little over the next
-/// so that no seam shows between them, the drop shadow under it, which turns with it (`0 1px 4px
-/// rgba(120,120,160,0.35)`), and the white line inside its edge (`inset 0 0 0 1px rgba(255,255,255,0.45)`).
-fn paint_orb(bounds: Bounds<Pixels>, degrees: f32, window: &mut Window) {
-    let center = bounds.center();
-    let radius = f32::from(bounds.size.width) / 2.;
-    let turned = degrees.to_radians();
-    let shadow = css_shadow(-turned.sin(), turned.cos(), 4., 0., rgba(0x7878a059));
-    window.paint_drop_shadows(bounds, Corners::all(px(radius)), &[shadow]);
-    let step = 360. / ORB_WEDGES as f32;
-    let at = |degrees: f32| {
-        let (sin, cos) = degrees.to_radians().sin_cos();
-        point(center.x + px(radius * sin), center.y - px(radius * cos))
-    };
-    for i in 0..ORB_WEDGES {
-        let from = i as f32 * step;
-        let mut path = PathBuilder::fill();
-        path.add_polygon(&[center, at(from), at(from + step * 0.5), at(from + step * 1.5)], true);
-        if let Ok(path) = path.build() {
-            window.paint_path(path, orb_color(from + step / 2. - degrees));
-        }
-    }
-    window.paint_quad(gpui::outline(bounds, rgba(0xffffff73), gpui::BorderStyle::Solid).corner_radii(px(radius)));
-}
-
-/// How far the orb is turned, in degrees, `gone` after it began to go back from `from` to where it stands still.
-fn orb_settling(from: f32, gone: Duration) -> f32 {
-    from * (1.
-        - ORB_SETTLE
-            .ease
-            .at(gone.as_secs_f32() / ORB_SETTLE.duration.as_secs_f32()))
-}
-
-/// The orb, turned as `degrees` says at the time it is painted: by gpui's clock, it turns on from where it was however
-/// often it is drawn, and wherever it went while out of sight.
-fn orb_at(degrees: impl Fn(Instant) -> f32 + 'static) -> AnyElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, (), window, cx| paint_orb(bounds, degrees(cx.background_executor().now()), window),
-    )
-    .flex_none()
-    .size(px(ORB))
-    .into_any_element()
-}
-
-/// The orb: turning while its turn is generated, unless the OS asks for less motion; going back to where it stands
-/// still once it is no longer. Its motions only ask for the frames it is painted in.
-fn orb(key: &str, busy: bool, spin: Spin, now: Instant, reduced: bool, layer: Option<&Slots>) -> AnyElement {
-    match spin {
-        Spin::Turning(since) if busy && !reduced => place(
-            Motion::new(
-                SharedString::from(format!("reply-orb-{key}")),
-                Animation::new(ORB_ROUND).repeat(),
-                move |_| orb_at(move |now| orb_turned(now.saturating_duration_since(since))),
-            ),
-            layer,
-        ),
-        Spin::Settling { from, at } if !busy && !reduced && now.saturating_duration_since(at) < ORB_SETTLE.duration => {
-            place(
-                Motion::new(
-                    SharedString::from(format!("reply-orb-settle-{key}")),
-                    Animation::new(ORB_SETTLE.duration),
-                    move |_| orb_at(move |now| orb_settling(from, now.saturating_duration_since(at))),
-                ),
-                layer,
-            )
-        }
-        _ => orb_at(|_| 0.),
-    }
-}
 
 /// How lit the shimmer of the status is `x` of its width across it, its gradient (`linear-gradient(90deg, muted 35%,
 /// foreground 50%, muted 65%)`, `background-size: 250% 100%`, repeated) at `position` (`background-position`'s x,
@@ -1130,20 +890,6 @@ fn actions(
 }
 
 impl Root {
-    /// Opens or closes the timeline of the activity of the card `key`.
-    pub(super) fn toggle_activity(&mut self, key: &str, cx: &mut Context<Self>) {
-        let now = cx.background_executor().now();
-        if let Some(detail) = self.detail_mut() {
-            detail.reply_cards.change(key, |state| {
-                state.open = !state.open;
-                if !state.open {
-                    state.closed_at = Some(now);
-                }
-            });
-        }
-        cx.notify();
-    }
-
     /// Opens or closes a step of the activity of the card `key`.
     pub(super) fn toggle_step(&mut self, key: &str, step: &str, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
@@ -1159,30 +905,7 @@ impl Root {
         cx.notify();
     }
 
-    /// Opens all the steps of the activity of the card `key` (`expandAll`).
-    pub(super) fn open_steps(&mut self, key: &str, steps: &[String], cx: &mut Context<Self>) {
-        if let Some(detail) = self.detail_mut() {
-            detail
-                .reply_cards
-                .change(key, |state| state.steps_open = steps.iter().cloned().collect());
-        }
-        cx.notify();
-    }
-
-    /// Closes all the steps of the activity of the card `key` (`collapseAll`).
-    pub(super) fn close_steps(&mut self, key: &str, cx: &mut Context<Self>) {
-        let now = cx.background_executor().now();
-        if let Some(detail) = self.detail_mut() {
-            detail.reply_cards.change(key, |state| {
-                for step in state.steps_open.drain() {
-                    state.steps_closed.insert(step, now);
-                }
-            });
-        }
-        cx.notify();
-    }
-
-    /// Opens or closes the calls of the step `step` of the Stepper in the turn `key` (the Beta feature work-steps).
+    /// Opens or closes the calls of the step `step` of the Stepper in the turn `key`.
     pub(super) fn toggle_work_step(&mut self, key: &str, step: &str, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         if let Some(detail) = self.detail_mut() {
@@ -1206,14 +929,6 @@ impl Root {
             detail
                 .reply_cards
                 .change(key, |state| state.told_open = !state.told_open);
-        }
-        cx.notify();
-    }
-
-    /// Shows the earlier steps of the activity of the card `key`.
-    pub(super) fn show_earlier_steps(&mut self, key: &str, cx: &mut Context<Self>) {
-        if let Some(detail) = self.detail_mut() {
-            detail.reply_cards.change(key, |state| state.earlier = true);
         }
         cx.notify();
     }
@@ -1391,36 +1106,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_orb_s_gradient_starts_at_200_degrees_and_goes_round_its_colors_evenly() {
-        let hex = |c: Hsla| {
-            let c = gpui::Rgba::from(c);
-            ((c.r * 255.).round() as u32) << 16 | ((c.g * 255.).round() as u32) << 8 | (c.b * 255.).round() as u32
-        };
-        assert_eq!(hex(orb_color(200.)), 0xc7d2fe);
-        assert_eq!(hex(orb_color(290.)), 0xfbcfe8);
-        assert_eq!(hex(orb_color(20.)), 0xfde68a);
-        assert_eq!(hex(orb_color(110.)), 0xa7f3d0);
-        assert_eq!(hex(orb_color(199.999)), 0xc7d2fe);
-        // Halfway from #c7d2fe to #fbcfe8, straight across sRGB.
-        assert_eq!(hex(orb_color(245.)), 0xe1d1f3);
-    }
-
-    // `{ duration: 0.3 }`, by framer-motion's easeInOut: halfway back at half its time.
-    #[test]
-    fn the_orb_goes_back_to_where_it_stands_still_in_300ms() {
-        assert_eq!(orb_settling(120., Duration::ZERO), 120.);
-        assert!((orb_settling(120., Duration::from_millis(150)) - 60.).abs() < 1e-3);
-        assert_eq!(orb_settling(120., Duration::from_millis(300)), 0.);
-    }
-
-    #[test]
-    fn the_orb_turns_once_in_seven_seconds() {
-        assert_eq!(orb_turned(Duration::ZERO), 0.);
-        assert!((orb_turned(Duration::from_millis(1750)) - 90.).abs() < 1e-3);
-        assert!((orb_turned(Duration::from_millis(7000 + 3500)) - 180.).abs() < 1e-3);
-    }
-
-    #[test]
     fn the_shimmer_s_light_crosses_the_word_from_its_left_as_the_gradient_moves() {
         // At 120%, the light's middle is 0.55 of the width before the word: none of it is lit.
         assert_eq!(shimmer_position(0.), 1.2);
@@ -1500,14 +1185,10 @@ mod tests {
         ]))
     }
 
-    // gasho-web's `SPRING_PHYSICS`, `STEPS_SHOWN`, the orb's and the shimmer's `transition`, `rounded-[20px]` and
-    // `sendCommand`'s timeout.
+    // gasho-web's `SPRING_PHYSICS`, the shimmer's `transition`, `rounded-[20px]` and `sendCommand`'s timeout.
     #[test]
     fn the_cards_move_and_wait_by_gasho_web_s_values() {
         assert_eq!(agent_activity::SPRING, gasho_gpui::motion::Spring::new(300., 32., 0.6));
-        assert_eq!(STEPS_SHOWN, 40);
-        assert_eq!(ORB_ROUND, Duration::from_secs(7));
-        assert_eq!(ORB_SETTLE, Tween::new(300, ease::FRAMER_EASE_IN_OUT));
         assert_eq!(SHIMMER_ROUND, Duration::from_millis(1800));
         assert_eq!(CARD_RADIUS, 20.);
         assert_eq!(RESEND_WAIT, Duration::from_secs(160));
@@ -1569,14 +1250,13 @@ mod window_tests {
         Value::Array(entries)
     }
 
-    /// The open session `status` on a working server connected, with `entries`, the cards on (`cards`).
-    fn set(root: &mut Root, status: &str, entries: Value, cards: bool) {
-        let features: &[&str] = if cards { &[AI_RESPONSE_CARDS] } else { &[] };
-        set_with(root, session(status), entries, features);
+    /// The open session `status` on a working server connected, with `entries`.
+    fn set(root: &mut Root, status: &str, entries: Value) {
+        set_with(root, session(status), entries);
     }
 
-    /// The open session `session` (s1) on a working server connected, with `entries`, the Beta features `features` on.
-    pub(super) fn set_with(root: &mut Root, session: Value, entries: Value, features: &[&str]) {
+    /// The open session `session` (s1) on a working server connected, with `entries`.
+    pub(super) fn set_with(root: &mut Root, session: Value, entries: Value) {
         let Screen::Connected(live) = &mut root.screen else {
             unreachable!("the tests' window is connected")
         };
@@ -1584,17 +1264,6 @@ mod window_tests {
             "id": "m1", "name": "box", "connected": true, "sessions": [session]
         }]))
         .expect("a machine");
-        let features: Vec<Value> = features
-            .iter()
-            .map(|id| {
-                json!({
-                    "id": id, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#361",
-                    "status": "trial", "default": true, "requires": {}, "on": true, "chosen": false, "enabled": true,
-                    "missing": []
-                })
-            })
-            .collect();
-        live.machines.beta = serde_json::from_value(json!({"channel": "beta", "features": features})).ok();
         let transcript = &mut live.detail.as_mut().expect("the session is open").transcript;
         transcript.loaded = true;
         transcript.entries = serde_json::from_value(entries).expect("the entries");
@@ -1606,11 +1275,10 @@ mod window_tests {
         width: f32,
         status: &str,
         entries: Value,
-        cards: bool,
     ) -> (Entity<Root>, &'a mut VisualTestContext) {
         let (root, cx) = window_for_test(app, |cx| {
             let mut root = root_for_test("m1", "s1", cx);
-            set(&mut root, status, entries, cards);
+            set(&mut root, status, entries);
             root
         });
         cx.simulate_resize(size(px(width), px(900.)));
@@ -1628,7 +1296,7 @@ mod window_tests {
     }
 
     fn change(root: &Entity<Root>, cx: &mut VisualTestContext, status: &str, entries: Value) {
-        root.update(cx, |root, _| set(root, status, entries, true));
+        root.update(cx, |root, _| set(root, status, entries));
         redraw(root, cx);
     }
 
@@ -1653,24 +1321,16 @@ mod window_tests {
         })
     }
 
-    // gasho-web's `TurnRows`: with the Beta feature ai-response-cards, what Claude did after a message is in a card
-    // under it; without it, the rows as they were.
+    // gasho-web's `TurnRows`: what Claude did after a message is in a card under it; done, the card has no activity.
     #[test]
-    fn with_the_beta_feature_a_turn_is_in_a_card_under_its_message_and_without_it_in_rows() {
+    fn a_turn_is_in_a_card_under_its_message() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 1400., "idle", conversation(true), false);
-        assert!(cx.debug_bounds("reply-card").is_none());
-        assert!(cx.debug_bounds("user-row").is_some());
-
-        root.update(cx, |root, _| set(root, "idle", conversation(false), true));
-        redraw(&root, cx);
+        let (_, cx) = window(&mut app, 1400., "idle", conversation(false));
         let card = cx.debug_bounds("reply-card").expect("the card");
         let question = cx.debug_bounds("user-bubble").expect("the first message");
         assert!(card.top() > question.bottom(), "under its message");
         assert!(cx.debug_bounds("reply-card-model").is_some(), "the model in its header");
-        // Done, its activity closed: what it did is under its header, closed.
-        assert!(cx.debug_bounds("activity-toggle").is_some());
-        assert!(cx.debug_bounds("activity-step").is_none());
+        assert!(cx.debug_bounds("activity").is_none());
     }
 
     // gasho-web's `AIResponse` (`p-4 sm:p-6`, with `p-3.5 sm:p-4` before them in its CSS) and its buttons
@@ -1679,92 +1339,24 @@ mod window_tests {
     fn the_card_s_padding_is_24px_from_640px_wide_16px_below_and_its_buttons_32px_and_40px() {
         for (width, padding, button) in [(1400., 24., 32.), (600., 16., 40.)] {
             let mut app = TestAppContext::single();
-            let (_, cx) = window(&mut app, width, "idle", conversation(false), true);
+            let (_, cx) = window(&mut app, width, "idle", conversation(false));
             let card = cx.debug_bounds("reply-card").expect("the card");
             let speaker = cx.debug_bounds("reply-card-speaker").expect("its title");
-            // The orb, 18px, and the gap of 10px before the title.
+            // The agent's mark, 18px, and the gap of 10px before the title.
             assert_eq!(speaker.left() - card.left(), px(padding + 18. + 10.), "{width}px");
             let copy = cx.debug_bounds("reply-copy").expect("its copy button");
             assert_eq!(copy.size, size(px(button), px(button)), "{width}px");
             assert_eq!(card.bottom() - copy.bottom(), px(padding), "{width}px");
             // `-ml-2`: the buttons start 8px left of the text.
             assert_eq!(copy.left() - card.left(), px(padding - 8.), "{width}px");
-            // The activity's header: `px-3 py-2` inside its 1px border, its button `min-h-8`.
-            let activity = cx.debug_bounds("activity").expect("its activity");
-            let toggle = cx.debug_bounds("activity-toggle").expect("its header's button");
-            assert_eq!(activity.left() - card.left(), px(padding), "{width}px");
-            assert_eq!(toggle.left() - activity.left(), px(13.), "{width}px");
-            assert_eq!(toggle.top() - activity.top(), px(9.), "{width}px");
-            assert_eq!(toggle.size.height, px(32.), "{width}px");
         }
-    }
-
-    // gasho-web's `TurnActivity`: open while Claude works on the turn, closed once it is done, and open again on a
-    // press; a step opens on its parts.
-    #[test]
-    fn the_activity_is_open_while_the_turn_is_generated_closes_as_it_ends_and_opens_on_a_press() {
-        let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 1400., "busy", conversation(false), true);
-        assert!(cx.debug_bounds("activity-step").is_some(), "open while it is generated");
-
-        change(&root, cx, "idle", conversation(false));
-        cx.executor().advance_clock(closing_time());
-        redraw(&root, cx);
-        assert!(cx.debug_bounds("activity-step").is_none(), "closed once done");
-
-        click(cx, "activity-toggle");
-        cx.executor().advance_clock(closing_time());
-        redraw(&root, cx);
-        assert!(cx.debug_bounds("activity-step").is_some(), "open on a press");
-        assert!(cx.debug_bounds("activity-parts").is_none());
-        click(cx, "activity-step");
-        cx.executor().advance_clock(closing_time());
-        redraw(&root, cx);
-        assert!(cx.debug_bounds("activity-parts").is_some(), "a step open on its parts");
-    }
-
-    // The orb, the status's shimmer and the pulsing dots go on moving while the turn is generated: in the layer over
-    // the conversation, whose frames do not draw the conversation again.
-    #[test]
-    fn what_moves_in_a_card_moves_over_the_conversation_while_its_turn_is_generated() {
-        let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 1400., "busy", conversation(false), true);
-        let ids = moving(&root, cx);
-        for id in ["reply-orb-0", "reply-shimmer-0", "reply-pulse-0", "activity-running-0"] {
-            assert!(ids.iter().any(|laid| laid == id), "{id} in {ids:?}");
-        }
-
-        change(&root, cx, "idle", conversation(false));
-        let ids = moving(&root, cx);
-        assert_eq!(
-            ids,
-            ["reply-orb-settle-0"],
-            "the orb goes back to where it stands still"
-        );
-        cx.executor().advance_clock(ORB_SETTLE.duration);
-        redraw(&root, cx);
-        assert!(moving(&root, cx).is_empty());
-    }
-
-    #[test]
-    fn where_the_os_asks_for_less_motion_the_orb_and_the_shimmer_stand_still_and_the_dot_still_pulses() {
-        let mut app = TestAppContext::single();
-        app.update(|cx| anim::set_motion_reduced(cx, true));
-        let (root, cx) = window(&mut app, 1400., "busy", conversation(false), true);
-        let ids = moving(&root, cx);
-        assert!(
-            !ids.iter()
-                .any(|id| id.starts_with("reply-orb") || id.starts_with("reply-shimmer")),
-            "{ids:?}"
-        );
-        assert!(ids.iter().any(|id| id == "reply-pulse-0"), "{ids:?}");
     }
 
     // `useCopy`: the reply's Markdown, Claude's texts a blank line apart, and the button says so for 1.8 seconds.
     #[test]
     fn the_copy_button_copies_claude_s_texts_of_the_turn() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 1400., "idle", conversation(true), true);
+        let (root, cx) = window(&mut app, 1400., "idle", conversation(true));
         click(cx, "reply-copy");
         assert_eq!(
             cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
@@ -1778,7 +1370,7 @@ mod window_tests {
     #[test]
     fn only_the_latest_card_done_has_a_button_to_send_its_message_again() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 1400., "busy", conversation(false), true);
+        let (root, cx) = window(&mut app, 1400., "busy", conversation(false));
         assert!(cx.debug_bounds("reply-regenerate").is_none(), "while it is generated");
         change(&root, cx, "idle", conversation(false));
         assert!(cx.debug_bounds("reply-regenerate").is_some());
@@ -1791,7 +1383,7 @@ mod window_tests {
     #[test]
     fn a_message_that_cannot_be_sent_again_is_said_under_the_card_s_buttons() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 1400., "idle", conversation(false), true);
+        let (root, cx) = window(&mut app, 1400., "idle", conversation(false));
         click(cx, "reply-regenerate");
         redraw(&root, cx);
         assert_eq!(
@@ -1843,7 +1435,7 @@ mod window_tests {
     #[test]
     fn what_became_of_a_message_sent_again_is_shown_or_said_under_its_card() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 1400., "idle", conversation(false), true);
+        let (root, cx) = window(&mut app, 1400., "idle", conversation(false));
         let answer = |json: Value| -> CommandResult { serde_json::from_value(json).expect("a result") };
 
         resending(&root, cx);
@@ -1880,7 +1472,7 @@ mod window_tests {
     #[test]
     fn a_message_sent_again_is_settled_in_its_session_while_another_is_open() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 1400., "idle", conversation(false), true);
+        let (root, cx) = window(&mut app, 1400., "idle", conversation(false));
         resending(&root, cx);
         root.update(cx, |root, cx| {
             let Screen::Connected(live) = &mut root.screen else {
@@ -1902,7 +1494,7 @@ mod window_tests {
             {"uuid": "u1", "role": "user", "blocks": [{"type": "text", "text": "どこ？"}]},
             {"uuid": "a1", "role": "assistant", "blocks": [{"type": "text", "text": "[文書](https://example.com/a)"}]}
         ]);
-        let (_, cx) = window(&mut app, 1400., "idle", entries, true);
+        let (_, cx) = window(&mut app, 1400., "idle", entries);
         let body = cx.debug_bounds("reply-card-body").expect("the body is drawn");
         let rest_at = |cx: &mut VisualTestContext, at| {
             cx.simulate_mouse_move(at, None, Modifiers::none());
@@ -1948,7 +1540,7 @@ mod window_tests {
             }
         });
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 1400., "idle", conversation(false), true);
+        let (root, cx) = window(&mut app, 1400., "idle", conversation(false));
         root.update(cx, |root, cx| {
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!("the tests' window is connected")

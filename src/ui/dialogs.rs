@@ -9,11 +9,11 @@ use crate::ui::theme::rgb;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gasho_gpui::folders::{clone_path, clone_problem, daemon_at_least, folder_choices, repo_folder_name};
+use gasho_gpui::folders::daemon_at_least;
 use gasho_gpui::outside;
 use gasho_gpui::state::{
-    CLAUDE, CLONE_PALETTE, ClientToHub, CommandResult, FolderRepo, MachineInfo, SessionInfo, SessionStatus,
-    WorktreeChanges, display_name,
+    CLAUDE, ClientToHub, CommandResult, FolderRepo, MachineInfo, SessionInfo, SessionStatus, WorktreeChanges,
+    display_name,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, Renamed, basename, is_inside, remove_problem, rename_by_replacing, shown_status};
@@ -37,8 +37,8 @@ use super::scrollbar::ScrollbarsExt;
 use super::session_tabs::{pings, session_dot};
 use super::theme::*;
 use super::{
-    CLONE_AS, CLONE_QUERY, CLONE_REPO, DEVICE_NAME, FOLDER, FORK_NAME, LaunchPlacement, Live, NAMES_REPLACE,
-    NAMES_SEARCH, REPO_PATH, Root, Route, SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed,
+    CLONE_QUERY, DEVICE_NAME, FORK_NAME, LaunchPlacement, Live, NAMES_REPLACE, NAMES_SEARCH, REPO_PATH, Root, Route,
+    SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed,
 };
 
 mod bulk_remove;
@@ -77,8 +77,7 @@ const LOST: &str = "接続が切れたため、結果を確かめられません
 
 pub enum Dialog {
     Repos(Repos),
-    Clone(CloneRepo),
-    /// The clone dialog of the Beta feature clone-palette ([`super::clone_palette`]).
+    /// The clone dialog ([`super::clone_palette`]).
     ClonePalette(ClonePalette),
     WorktreeName(WorktreeName),
     WorktreeNames(WorktreeNames),
@@ -139,94 +138,6 @@ impl Repos {
             .iter()
             .find(|r| r.machine == machine && matches!(r.action, RepoAction::Register { typed: t } if t == typed))
             .map(|r| r.path.as_str())
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CloneStep {
-    Clone,
-    Register,
-}
-
-/// Cloning a repository onto a working server, then registering it.
-pub struct CloneRepo {
-    pub machine: String,
-    /// The step that waits for its answer, with its `requestId`.
-    pub running: Option<(CloneStep, String)>,
-    /// Where the clone went, once it is known.
-    pub cloned: Option<String>,
-    pub error: Option<SharedString>,
-    /// Where the clone goes, as far as it was known when it was asked (gasho-web's `target ?? parent`).
-    pub target: String,
-    /// Cloned or perhaps cloned, but not known to be registered.
-    pub unfinished: Option<Unfinished>,
-}
-
-/// Cloned or perhaps cloned, but not known to be registered (gasho-web's `Unfinished`): nothing is left to do but close.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Unfinished {
-    pub title: SharedString,
-    pub path: String,
-    pub reason: SharedString,
-    pub hint: SharedString,
-}
-
-/// How the folder cloned can still be registered (gasho-web's `REGISTER_HINT`).
-pub const REGISTER_HINT: &str = "絞り込みのメニューの「リポジトリを登録・解除…」から、このフォルダーを登録できます。";
-
-impl Unfinished {
-    /// The connection was lost while `step` waited for its answer (gasho-web's `cloneAndRegister` and
-    /// `registerCloned`): this app's to the Gasho server, or, `machine_gone`, the working server's to it. `path`: where
-    /// the clone goes, or went.
-    pub fn lost(step: CloneStep, machine_gone: bool, path: String) -> Self {
-        let lost = if machine_gone {
-            " working server と Gasho サーバーの"
-        } else {
-            " Gasho サーバーとの"
-        };
-        match step {
-            CloneStep::Clone => Self {
-                title: "clone できたか分かりません".into(),
-                path,
-                reason: format!(
-                    "clone の途中で{lost}接続が切れました。working server では clone が続いていることがあります。"
-                )
-                .into(),
-                hint: format!(
-                    "clone が終わると、このフォルダーができます。{}{REGISTER_HINT}",
-                    if machine_gone {
-                        "working server がつながったら、"
-                    } else {
-                        ""
-                    }
-                )
-                .into(),
-            },
-            CloneStep::Register => Self {
-                title: "clone できましたが、登録できたか分かりません".into(),
-                path,
-                reason: format!("登録の途中で{lost}接続が切れました。").into(),
-                hint: format!(
-                    "サイドバーの一覧に出ないときは、{}{REGISTER_HINT}",
-                    if machine_gone {
-                        "working server がつながってから、"
-                    } else {
-                        ""
-                    }
-                )
-                .into(),
-            },
-        }
-    }
-
-    /// Cloned into `path`, but the registration failed `reason` (gasho-web's `unregistered`).
-    pub fn unregistered(path: String, reason: impl Into<SharedString>) -> Self {
-        Self {
-            title: "clone できましたが、登録できませんでした".into(),
-            path,
-            reason: reason.into(),
-            hint: REGISTER_HINT.into(),
-        }
     }
 }
 
@@ -406,9 +317,6 @@ impl Dialog {
     pub(super) fn visible_fields(&self, live: &Live) -> &'static [usize] {
         match self {
             Self::Repos(d) if live.machines.list.iter().any(|m| m.id == d.target && m.connected) => &[REPO_PATH],
-            Self::Clone(d) if d.unfinished.is_none() && d.selected_machine(live).is_some() => {
-                &[CLONE_REPO, FOLDER, CLONE_AS]
-            }
             Self::ClonePalette(d) if d.step.in_input() => &[CLONE_QUERY],
             Self::WorktreeName(_) => &[WORKTREE_NAME],
             Self::DeviceRename(_) => &[DEVICE_NAME],
@@ -423,7 +331,6 @@ impl Dialog {
     pub fn busy(&self) -> bool {
         match self {
             Self::Repos(d) => !d.busy.is_empty(),
-            Self::Clone(d) => d.running.is_some(),
             Self::ClonePalette(d) => d.busy(),
             Self::WorktreeName(d) => d.busy.is_some(),
             Self::WorktreeNames(d) => !d.busy.is_empty(),
@@ -437,8 +344,7 @@ impl Dialog {
             Self::SessionRemove(d) => d.busy.is_some(),
             Self::SessionRename(d) => d.busy.is_some(),
             Self::StableConfirm(d) => d.busy.is_some(),
-            Self::Plugin(d) => d.busy.is_some(),
-            Self::PluginDetail(_) => false,
+            Self::Plugin(_) | Self::PluginDetail(_) => false,
         }
     }
 
@@ -447,15 +353,6 @@ impl Dialog {
             Self::Repos(d) => {
                 for request in d.busy.drain(..) {
                     d.errors.insert(request.machine, LOST.into());
-                }
-            }
-            Self::Clone(d) => {
-                if let Some((step, _)) = d.running.take() {
-                    let path = match step {
-                        CloneStep::Clone => d.target.clone(),
-                        CloneStep::Register => d.cloned.clone().unwrap_or_default(),
-                    };
-                    d.unfinished = Some(Unfinished::lost(step, false, path));
                 }
             }
             Self::ClonePalette(d) => d.connection_lost(),
@@ -495,8 +392,7 @@ impl Dialog {
             Self::SessionFork(d) => d.connection_lost(),
             Self::SessionRename(d) => d.connection_lost(),
             Self::StableConfirm(d) => d.connection_lost(),
-            Self::Plugin(d) => d.connection_lost(),
-            Self::PluginDetail(_) => {}
+            Self::Plugin(_) | Self::PluginDetail(_) => {}
         }
     }
 }
@@ -533,14 +429,8 @@ pub enum Control {
     Target(String),
     /// 「登録する」.
     Register,
-    /// A working server to clone on.
-    Machine(String),
-    /// A folder offered to clone into.
-    Folder(String),
-    /// 「やめる」, or 「閉じる」 once the clone is left unfinished.
+    /// 「やめる」.
     Cancel,
-    /// 「clone する」.
-    CloneRun,
     /// 「…ローカルのブランチも消す」 of a dialog removing worktrees.
     DeleteBranch,
     /// The button doing what a dialog asks to confirm (gasho-web's `AlertDialog`): 「削除する」, 「登録を外す」…, or
@@ -660,27 +550,6 @@ fn repos_ready(d: &Repos, inputs: &[Entity<TextInput>], cx: &App) -> bool {
     d.busy_with(&d.target).is_none() && !field.text().trim().is_empty() && !field.is_composing()
 }
 
-/// The working servers that can clone, and whether the dialog shows them to pick one.
-fn clone_machines<'a>(live: &'a Live, d: &CloneRepo) -> (Vec<&'a MachineInfo>, bool) {
-    let candidates: Vec<&MachineInfo> = live.machines.list.iter().filter(|m| can_clone(m)).collect();
-    let available = d.selected_machine(live).is_some_and(can_clone);
-    let shown = candidates.len() > 1 || (!available && !candidates.is_empty());
-    (candidates, shown)
-}
-
-/// Whether 「clone する」 clones.
-fn clone_ready(live: &Live, d: &CloneRepo, inputs: &[Entity<TextInput>], cx: &App) -> bool {
-    let typed = |i: usize| !inputs[i].read(cx).text().trim().is_empty();
-    let composing = [FOLDER, CLONE_REPO, CLONE_AS]
-        .iter()
-        .any(|&i| inputs[i].read(cx).is_composing());
-    d.running.is_none()
-        && d.selected_machine(live).is_some_and(can_clone)
-        && typed(CLONE_REPO)
-        && typed(FOLDER)
-        && !composing
-}
-
 impl Dialog {
     /// Whether it asks to confirm what was picked (gasho-web's `AlertDialog`): its cancel has the focus as it opens.
     fn confirms(&self) -> bool {
@@ -726,34 +595,6 @@ impl Dialog {
                     } else {
                         stops.push(control(Control::Target(m.id.clone()), true));
                     }
-                }
-            }
-            Self::Clone(d) if d.unfinished.is_some() => {
-                stops.push(control(Control::Close, true));
-                stops.push(control(Control::Cancel, true));
-            }
-            Self::Clone(d) => {
-                let busy = d.running.is_some();
-                stops.push(control(Control::Close, !busy));
-                let (candidates, shown) = clone_machines(live, d);
-                if shown {
-                    stops.extend(
-                        candidates
-                            .iter()
-                            .map(|m| control(Control::Machine(m.id.clone()), !busy)),
-                    );
-                }
-                if let Some(machine) = d.selected_machine(live) {
-                    stops.push((Stop::Field(CLONE_REPO), true));
-                    stops.push((Stop::Field(FOLDER), true));
-                    stops.extend(
-                        folder_choices(&machine.folders, &[], true)
-                            .into_iter()
-                            .map(|f| control(Control::Folder(f), !busy)),
-                    );
-                    stops.push((Stop::Field(CLONE_AS), true));
-                    stops.push(control(Control::Cancel, !busy));
-                    stops.push(control(Control::CloneRun, clone_ready(live, d, inputs, cx)));
                 }
             }
             Self::WorktreeRemove(d) => {
@@ -831,10 +672,9 @@ impl Dialog {
                 stops.push(control(Control::Cancel, free));
                 stops.push(control(Control::Confirm, free));
             }
-            Self::Plugin(d) => {
-                let free = d.busy.is_none();
-                stops.push(control(Control::Cancel, free));
-                stops.push(control(Control::Confirm, free));
+            Self::Plugin(_) => {
+                stops.push(control(Control::Cancel, true));
+                stops.push(control(Control::Confirm, true));
             }
             _ => return None,
         }
@@ -1212,13 +1052,6 @@ pub fn render(
             panel,
             cx,
         ),
-        Dialog::Clone(d) => modal(
-            "clone",
-            512.,
-            render_clone(live, d, inputs, focus, layer, cx),
-            panel,
-            cx,
-        ),
         Dialog::WorktreeName(d) => modal(
             "worktree-name",
             448.,
@@ -1564,221 +1397,6 @@ fn render_repos(
         }))
 }
 
-/// gasho-daemon 0.10.0 clones.
-fn can_clone(m: &MachineInfo) -> bool {
-    m.connected && daemon_at_least(m.daemon_version.as_deref(), 0, 10)
-}
-
-impl CloneRepo {
-    fn selected_machine<'a>(&self, live: &'a Live) -> Option<&'a MachineInfo> {
-        live.machines
-            .list
-            .iter()
-            .find(|m| !self.machine.is_empty() && m.id == self.machine)
-    }
-}
-
-fn render_clone(
-    live: &Live,
-    d: &CloneRepo,
-    inputs: &[Entity<TextInput>],
-    focus: &DialogFocus,
-    layer: &Slots,
-    cx: &Context<Root>,
-) -> impl IntoElement {
-    let busy = d.running.is_some();
-    let header = title(
-        "リポジトリを clone",
-        "working server の GitHub CLI で gh repo clone し、サイドバーの一覧に出るように登録します。",
-        busy,
-        focus.get(&Control::Close),
-        cx,
-    );
-    let panel = div().flex().flex_col().gap_4().child(header);
-    if let Some(Unfinished {
-        title: what,
-        path,
-        reason,
-        hint,
-    }) = &d.unfinished
-    {
-        return panel
-            .child(
-                notice_box(AMBER)
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .text_color(rgb(AMBER_200))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(icon("triangle-alert", 16., rgb(AMBER_200)))
-                            .child(div().flex_1().min_w_0().child(what.clone())),
-                    )
-                    .when(!path.is_empty(), |b| {
-                        b.child(div().font_family(MONO).tw_text_xs().child(mono_text(path.clone())))
-                    })
-                    .child(div().child(reason.clone()))
-                    .child(div().tw_text_xs().child(hint.clone())),
-            )
-            .child(div().flex().justify_end().child(pressable_button(
-                secondary("clone-close", "閉じる", true),
-                focus.get(&Control::Cancel),
-                true,
-                cx,
-                |this, _, cx| this.close_modal(cx),
-            )));
-    }
-    let (candidates, shown) = clone_machines(live, d);
-    let machine = d.selected_machine(live);
-    let available = machine.is_some_and(can_clone);
-    let panel = panel.when(shown, |b| {
-        b.child(
-            field_label("working server").child(div().flex().flex_wrap().gap_2().children(
-                candidates.iter().enumerate().map(|(i, m)| {
-                    let on = m.id == d.machine;
-                    let id = m.id.clone();
-                    pressable(
-                        div()
-                            .id(("clone-machine", i))
-                            .h(px(32.))
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .px_3()
-                            .rounded(px(RADIUS_LG))
-                            .border_1()
-                            .border_color(if on { border_hover() } else { border() })
-                            .when(on, |b| b.bg(SURFACE_RAISED()))
-                            .when(!busy, |b| b.cursor_pointer())
-                            .child(dot(EMERALD))
-                            .child(m.name.clone()),
-                        focus.get(&Control::Machine(m.id.clone())),
-                        !busy,
-                        cx,
-                        move |this, _, cx| this.clone_machine(&id, cx),
-                    )
-                }),
-            )),
-        )
-    });
-    let Some(machine) = machine else {
-        return panel.child(div().tw_text_sm().text_color(MUTED_FG()).child(if candidates.is_empty() {
-            "clone できる working server がありません。接続していて、gasho-daemon が 0.10.0 以上の working server が必要です。"
-        } else {
-            "clone する working server を選んでください。"
-        }));
-    };
-    let parent = inputs[FOLDER].read(cx).text().trim().to_owned();
-    let repo = inputs[CLONE_REPO].read(cx).text().trim().to_owned();
-    let name = inputs[CLONE_AS].read(cx).text().trim().to_owned();
-    let folders = folder_choices(&machine.folders, &[], true);
-    let target = clone_path(&parent, &repo, &name);
-    let ready = clone_ready(live, d, inputs, cx);
-    panel
-        .when(!available && !busy, |b| {
-            b.child(div().tw_text_xs().text_color(DESTRUCTIVE()).child(format!(
-                "{} では、いま clone できません（オフラインか、gasho-daemon が古いため）。つながるのを待つか、ほかの working server を選んでください。",
-                machine.name
-            )))
-        })
-        .child(field_label("clone するリポジトリ").child(inputs[CLONE_REPO].clone()))
-        .child(
-            field_label("clone 先のフォルダー")
-                .child(inputs[FOLDER].clone())
-                .child(div().flex().flex_wrap().gap_2().children(folders.iter().enumerate().map(|(i, f)| {
-                    let on = *f == parent;
-                    let picked = f.clone();
-                    pressable(
-                        div()
-                            .id(("clone-folder", i))
-                            .px_2()
-                            .py_1()
-                            .rounded(px(RADIUS_MD))
-                            .border_1()
-                            .border_color(if on { border_hover() } else { border() })
-                            .bg(rgb(if on { SURFACE_RAISED() } else { BACKGROUND() }))
-                            .font_family(MONO)
-                            .tw_text_xs()
-                            .text_color(rgb(if on { FOREGROUND() } else { MUTED_FG() }))
-                            .when(!busy, |b| b.cursor_pointer())
-                            .hover_now(move |b| if busy { b } else { b.text_color(FOREGROUND()) })
-                            .child(mono_text(clip(f, 80))),
-                        focus.get(&Control::Folder(f.clone())),
-                        !busy,
-                        cx,
-                        move |this, _, cx| this.pick_folder(&picked, cx),
-                    )
-                }))),
-        )
-        .child(field_label(format!(
-            "フォルダーの名前（任意。空なら {}）",
-            repo_folder_name(&repo).unwrap_or_else(|| "リポジトリの名前".into())
-        ))
-        .child(inputs[CLONE_AS].clone()))
-        .when_some(target, |b, target| {
-            b.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .px_3()
-                    .py_2()
-                    .rounded(px(RADIUS_LG))
-                    .bg(alpha(BACKGROUND(), 0x66))
-                    .child(div().tw_text_xs().text_color(MUTED_FG()).child("clone される場所"))
-                    .child(div().font_family(MONO).tw_text_xs().child(mono_text(target))),
-            )
-        })
-        .when_some(d.running.as_ref().map(|(s, _)| *s), |b, step| {
-            b.child(div().tw_text_xs().text_color(MUTED_FG()).child(match step {
-                CloneStep::Clone => {
-                    "clone しています。大きいリポジトリでは最長 10 分かかります。終わるまで、このダイアログは閉じられません。"
-                }
-                CloneStep::Register => "clone できました。リポジトリを登録しています。",
-            }))
-        })
-        .children(error_text(d.error.clone()))
-        .child(
-            div()
-                .flex()
-                .justify_end()
-                .gap_2()
-                .child(pressable_button(
-                    secondary("clone-cancel", "やめる", !busy),
-                    focus.get(&Control::Cancel),
-                    !busy,
-                    cx,
-                    |this, _, cx| this.close_modal(cx),
-                ))
-                .child(pressable_button(
-                    primary(
-                        "clone-run",
-                        match d.running.as_ref().map(|(s, _)| *s) {
-                            Some(CloneStep::Register) => "登録しています…",
-                            Some(CloneStep::Clone) => "clone しています…",
-                            None => "clone する",
-                        },
-                        ready,
-                    )
-                    .when(busy, |b| {
-                        b.flex_row_reverse().gap(px(6.)).child(
-                            anim::spinner("clone-run-spin", "loader-circle", 16., anim::dimmed(PRIMARY_FG()))
-                                .over(layer),
-                        )
-                    }),
-                    focus.get(&Control::CloneRun),
-                    ready,
-                    cx,
-                    |this, _, cx| this.clone_repo(cx),
-                )),
-        )
-}
-
-/// Whether 「変更する」 names the worktree as written: another name than it has.
 fn worktree_name_ready(d: &WorktreeName, inputs: &[Entity<TextInput>], cx: &App) -> bool {
     let field = inputs[WORKTREE_NAME].read(cx);
     let unchanged = field.text().trim() == d.current.as_deref().unwrap_or_default();
@@ -2835,10 +2453,6 @@ impl Root {
             if live.dialog.is_some() || live.launcher_at(LaunchPlacement::Modal).is_some())
     }
 
-    pub(super) fn clone_dialog_open(&self) -> bool {
-        matches!(&self.screen, Screen::Connected(live) if matches!(live.dialog, Some(Dialog::Clone(_))))
-    }
-
     /// Closes the dialog open, unless something waits for its answer.
     pub(super) fn close_modal(&mut self, cx: &mut Context<Self>) {
         let Some(live) = self.live_mut() else {
@@ -2880,7 +2494,7 @@ impl Root {
     fn focus_dialog_open(&self) -> bool {
         matches!(&self.screen, Screen::Connected(live)
             if live.dialog.as_ref().is_some_and(|d| matches!(d,
-                Dialog::Repos(_) | Dialog::Clone(_) | Dialog::ClonePalette(_) | Dialog::WorktreeName(_)
+                Dialog::Repos(_) | Dialog::ClonePalette(_) | Dialog::WorktreeName(_)
                     | Dialog::DeviceRename(_) | Dialog::SessionRename(_))
                 || d.confirms()))
     }
@@ -3211,107 +2825,8 @@ impl Root {
         if self.live_mut().is_none_or(|live| live.modal_busy()) {
             return;
         }
-        // gasho-web's `App.tsx`: the palette in place of the form while the Beta feature clone-palette is enabled.
-        if self
-            .live_mut()
-            .is_some_and(|live| live.machines.beta_enabled(CLONE_PALETTE))
-        {
-            self.open_clone_palette(window, cx);
-            return;
-        }
-        let opener = self.dialog_opener_now(window, cx);
-        let Some(live) = self.live_mut() else {
-            return;
-        };
-        let machine = live.machines.list.iter().find(|m| can_clone(m));
-        let folder = machine
-            .and_then(|m| folder_choices(&m.folders, &[], true).into_iter().next())
-            .unwrap_or_default();
-        let machine = machine.map(|m| m.id.clone()).unwrap_or_default();
-        for field in [CLONE_REPO, CLONE_AS] {
-            self.set_value(field, "", cx);
-        }
-        self.set_value(FOLDER, &folder, cx);
-        self.open_dialog(
-            Dialog::Clone(CloneRepo {
-                machine,
-                running: None,
-                cloned: None,
-                error: None,
-                target: String::new(),
-                unfinished: None,
-            }),
-            cx,
-        );
-        self.dialog_opener = opener;
-        if self.visible_fields(cx).contains(&CLONE_REPO) {
-            window.focus(&self.focus(CLONE_REPO, cx), cx);
-        }
-    }
-
-    fn clone_machine(&mut self, machine: &str, cx: &mut Context<Self>) {
-        let Some(live) = self.live_mut() else {
-            return;
-        };
-        let folder = live
-            .machines
-            .list
-            .iter()
-            .find(|m| m.id == machine)
-            .and_then(|m| folder_choices(&m.folders, &[], true).into_iter().next())
-            .unwrap_or_default();
-        if let Some(Dialog::Clone(d)) = &mut live.dialog
-            && d.running.is_none()
-        {
-            d.machine = machine.to_owned();
-            d.error = None;
-            self.set_value(FOLDER, &folder, cx);
-        }
-        cx.notify();
-    }
-
-    pub(super) fn clone_repo(&mut self, cx: &mut Context<Self>) {
-        if self.composing(&[FOLDER, CLONE_REPO, CLONE_AS], cx) {
-            return;
-        }
-        let [parent, repo, name] = [FOLDER, CLONE_REPO, CLONE_AS].map(|i| self.value(i, cx));
-        let Some(live) = self.live_mut() else {
-            return;
-        };
-        let Some(Dialog::Clone(d)) = &live.dialog else {
-            return;
-        };
-        let available = live.machines.list.iter().any(|m| m.id == d.machine && can_clone(m));
-        if d.running.is_some() || !available {
-            return;
-        }
-        let machine = d.machine.clone();
-        let target = clone_path(&parent, &repo, &name).unwrap_or_else(|| parent.clone());
-        if let Some(problem) = clone_problem(&parent, &repo, &name) {
-            if let Some(Dialog::Clone(d)) = &mut live.dialog {
-                d.error = Some(problem.into());
-            }
-            cx.notify();
-            return;
-        }
-        let sent = self.send_command(|request_id| ClientToHub::RepoClone {
-            request_id,
-            machine,
-            parent,
-            repo,
-            name: Some(name).filter(|n| !n.is_empty()),
-        });
-        if let Some(Dialog::Clone(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
-            match sent {
-                Ok(request_id) => {
-                    d.running = Some((CloneStep::Clone, request_id));
-                    d.target = target;
-                    d.error = None;
-                }
-                Err(e) => d.error = Some(e),
-            }
-        }
-        cx.notify();
+        // gasho-web's `App.tsx`: the palette.
+        self.open_clone_palette(window, cx);
     }
 
     pub(super) fn open_worktree_name(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -3808,52 +3323,6 @@ impl Root {
                     }
                 }
             }
-            Dialog::Clone(d) => match d.running.take_if(|(_, r)| r == request_id) {
-                // gasho-daemon goes on without the Gasho server: a working server that has gone says nothing of what it
-                // was asked.
-                Some((step, _))
-                    if !result.ok && !live.machines.list.iter().any(|m| m.id == d.machine && m.connected) =>
-                {
-                    let path = match step {
-                        CloneStep::Clone => d.target.clone(),
-                        CloneStep::Register => d.cloned.clone().unwrap_or_default(),
-                    };
-                    d.unfinished = Some(Unfinished::lost(step, true, path));
-                }
-                Some((CloneStep::Clone, _)) => match result.path.clone().filter(|_| result.ok) {
-                    None => d.error = Some(failed("clone できませんでした", result)),
-                    Some(path) => {
-                        d.cloned = Some(path.clone());
-                        let machine = d.machine.clone();
-                        let sent = self.send_command(|request_id| ClientToHub::RepoRegister {
-                            request_id,
-                            machine,
-                            path: path.clone(),
-                        });
-                        if let Some(Dialog::Clone(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
-                            match sent {
-                                Ok(request_id) => d.running = Some((CloneStep::Register, request_id)),
-                                Err(e) => d.unfinished = Some(Unfinished::unregistered(path, e)),
-                            }
-                        }
-                    }
-                },
-                Some((CloneStep::Register, _)) => {
-                    if result.ok {
-                        // As gasho-web's: nothing is said, the sidebar shows it.
-                        let path = result.path.clone().or(d.cloned.clone()).unwrap_or_default();
-                        let machine = d.machine.clone();
-                        live.dialog = None;
-                        self.show_cloned(&machine, &path);
-                    } else {
-                        d.unfinished = Some(Unfinished::unregistered(
-                            d.cloned.clone().unwrap_or_default(),
-                            result.error.clone().unwrap_or_else(|| "原因が分かりません。".into()),
-                        ));
-                    }
-                }
-                None => return,
-            },
             Dialog::SessionFork(d) => {
                 let Some((opened, close)) = d.answered(request_id, result) else {
                     return;
@@ -4040,32 +3509,7 @@ fn shows_removed_worktree(route: &Route, machine: &str, path: &str, ended: &[Str
 
 #[cfg(test)]
 mod tests {
-    use super::{CloneStep, Unfinished, menu_step, next_stop};
-
-    // gasho-web's `clone.ts`: which connection was lost, and what to do once the clone is done.
-    #[test]
-    fn a_clone_cut_off_says_which_connection_was_lost_and_how_to_register_it() {
-        let cut = Unfinished::lost(CloneStep::Clone, false, "/r".into());
-        assert_eq!(cut.title.as_ref(), "clone できたか分かりません");
-        assert_eq!(
-            cut.reason.as_ref(),
-            "clone の途中で Gasho サーバーとの接続が切れました。working server では clone が続いていることがあります。"
-        );
-        assert_eq!(
-            cut.hint.as_ref(),
-            "clone が終わると、このフォルダーができます。絞り込みのメニューの「リポジトリを登録・解除…」から、このフォルダーを登録できます。"
-        );
-        let gone = Unfinished::lost(CloneStep::Register, true, "/r".into());
-        assert_eq!(gone.title.as_ref(), "clone できましたが、登録できたか分かりません");
-        assert_eq!(
-            gone.reason.as_ref(),
-            "登録の途中で working server と Gasho サーバーの接続が切れました。"
-        );
-        assert_eq!(
-            gone.hint.as_ref(),
-            "サイドバーの一覧に出ないときは、working server がつながってから、絞り込みのメニューの「リポジトリを登録・解除…」から、このフォルダーを登録できます。"
-        );
-    }
+    use super::{menu_step, next_stop};
 
     // Radix's menus: ↑↓ go past what cannot be used and stop at the ends, Home and End go to the first and the last
     // that can; with none highlighted, ↓ highlights the first and ↑ the last.
@@ -4194,7 +3638,6 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod root_tests {
-    use gasho_gpui::folders::folder_choices;
     use gasho_gpui::state::MachineInfo;
     use gpui::AppContext;
     use serde_json::json;
@@ -4203,8 +3646,8 @@ mod root_tests {
 
     use super::super::devices::DeviceDialog;
     use super::super::tests::root_for_test;
-    use super::super::{CLONE_AS, CLONE_REPO, FOLDER, INPUT, REPO_PATH, Root, Screen};
-    use super::{CloneRepo, CloneStep, Control, Dialog, EndOutside, Repos, Stop, WorktreeRemove};
+    use super::super::{INPUT, REPO_PATH, Root, Screen};
+    use super::{Control, Dialog, EndOutside, Repos, Stop, WorktreeRemove};
 
     fn machine(value: serde_json::Value) -> MachineInfo {
         serde_json::from_value(value).unwrap()
@@ -4355,86 +3798,6 @@ mod root_tests {
         cx.simulate_keystrokes("shift-tab");
         cx.run_until_parked();
         assert!(cx.update(|window, _| unregister.is_focused(window)), "and back");
-    }
-
-    #[test]
-    fn tab_goes_through_the_clone_dialog_and_passes_over_what_waits() {
-        gpui_platform::headless().run(|cx| {
-            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
-            root.update(cx, |root, cx| {
-                let folders = vec!["/home/me/repos/a".to_owned()];
-                let Screen::Connected(live) = &mut root.screen else {
-                    panic!("expected connected screen");
-                };
-                live.machines.list = ["m1", "m2"]
-                    .map(|id| {
-                        machine(json!({
-                            "id": id, "name": id, "connected": true, "daemonVersion": "0.10.0", "folders": folders
-                        }))
-                    })
-                    .to_vec()
-                    .into();
-                live.dialog = Some(Dialog::Clone(CloneRepo {
-                    machine: "m1".into(),
-                    running: None,
-                    cloned: None,
-                    error: None,
-                    target: String::new(),
-                    unfinished: None,
-                }));
-                let chips = folder_choices(&folders, &[], true);
-                assert!(!chips.is_empty());
-                let stops = |usable: bool, ready: bool| {
-                    let mut stops = vec![
-                        control(Control::Close, usable),
-                        control(Control::Machine("m1".into()), usable),
-                        control(Control::Machine("m2".into()), usable),
-                        (Stop::Field(CLONE_REPO), true),
-                        (Stop::Field(FOLDER), true),
-                    ];
-                    stops.extend(chips.iter().map(|f| control(Control::Folder(f.clone()), usable)));
-                    stops.extend([
-                        (Stop::Field(CLONE_AS), true),
-                        control(Control::Cancel, usable),
-                        control(Control::CloneRun, ready),
-                    ]);
-                    stops
-                };
-                assert_eq!(root.dialog_stops(cx).unwrap(), stops(true, false));
-                root.set_value(CLONE_REPO, "owner/name", cx);
-                root.set_value(FOLDER, "/home/me/repos", cx);
-                assert_eq!(root.dialog_stops(cx).unwrap(), stops(true, true));
-
-                // While it clones, only its fields are reached.
-                let Screen::Connected(live) = &mut root.screen else {
-                    panic!("expected connected screen");
-                };
-                let Some(Dialog::Clone(d)) = &mut live.dialog else {
-                    panic!("expected the clone dialog");
-                };
-                d.running = Some((CloneStep::Clone, "r1".into()));
-                assert_eq!(root.dialog_stops(cx).unwrap(), stops(false, false));
-
-                // Left unfinished, the ✕ and 「閉じる」.
-                let Screen::Connected(live) = &mut root.screen else {
-                    panic!("expected connected screen");
-                };
-                let Some(Dialog::Clone(d)) = &mut live.dialog else {
-                    panic!("expected the clone dialog");
-                };
-                d.running = None;
-                d.unfinished = Some(crate::ui::dialogs::Unfinished::lost(
-                    CloneStep::Clone,
-                    false,
-                    String::new(),
-                ));
-                assert_eq!(
-                    root.dialog_stops(cx).unwrap(),
-                    vec![control(Control::Close, true), control(Control::Cancel, true)]
-                );
-            });
-            quit(cx);
-        });
     }
 
     fn worktree_remove(branch: Option<&str>, busy: bool) -> Dialog {

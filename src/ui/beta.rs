@@ -1,8 +1,7 @@
 //! The 「Beta 機能」 screen, opened from the sidebar on the Beta channel: what each Beta feature is, its state, a switch
 //! to turn it On or Off for every device, the parts it needs and those that are not there, and its Issues. gasho-hub
-//! keeps the list and the On/Off, and decides whether each is enabled. With the Beta feature beta-screen-columns, the
-//! features are a list beside the detail of the one picked (gasho-web's `views/beta-columns.tsx`); otherwise a card
-//! each (`views/beta.tsx`).
+//! keeps the list and the On/Off, and decides whether each is enabled. The features are a list beside the detail of
+//! the one picked (gasho-web's `views/beta-columns.tsx`).
 //!
 //! Where this app names a feature, the screen says whether this app uses it ([`Machines::beta_enabled`]), and leaves
 //! out the gasho-web that gasho-hub always lists as missing for this app.
@@ -11,7 +10,7 @@ use crate::ui::theme::rgb;
 use std::time::Duration;
 
 use gasho_gpui::motion::Spring;
-use gasho_gpui::state::{BETA_FEATURES, BETA_SCREEN_COLUMNS, BetaFeature, BetaMissing, CommandResult, Machines};
+use gasho_gpui::state::{BETA_FEATURES, BetaFeature, BetaMissing, CommandResult, Machines};
 use gpui::{
     AnyElement, App, Bounds, Context, Display, Div, Element, ElementId, Entity, FlexDirection, FocusHandle, FontWeight,
     GlobalElementId, InspectorElementId, InteractiveElement, LayoutId, Pixels, Point, ScrollHandle, SharedString,
@@ -26,11 +25,7 @@ use super::scrollbar::ScrollbarsExt;
 use super::search_bar::{BarShape, shaped_search_bar};
 use super::stretch_switch::{SwitchSize, stretch_switch};
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stops, act, pressable};
-use super::theme::{
-    AMBER_400, DESTRUCTIVE, EMERALD_400, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_LG, RADIUS_MD, SURFACE, TwText,
-    alpha, border, border_hover, switch,
-};
-use super::tooltip;
+use super::theme::{AMBER_400, DESTRUCTIVE, FOREGROUND, MONO, MUTED_FG, RADIUS_LG, RADIUS_MD, TwText, border_hover};
 use super::{BETA_QUERY, Link, Live, Root, Route, Screen};
 
 /// The row picked (`bg-[#2f6fde]`).
@@ -135,7 +130,7 @@ impl Page {
                 .as_deref()
                 .is_some_and(|id| features.iter().any(|feature| feature.id == id))
         };
-        live.machines.beta_enabled(BETA_SCREEN_COLUMNS) && !(narrow && detail())
+        !(narrow && detail())
     }
 
     /// Whether one of its controls has the focus.
@@ -164,10 +159,8 @@ impl Root {
             return;
         };
         // The list beside the detail says what failed of the one changed last only.
-        if live.machines.beta_enabled(BETA_SCREEN_COLUMNS) {
-            live.beta_changes
-                .retain(|_, change| matches!(change, Change::Pending { .. }));
-        }
+        live.beta_changes
+            .retain(|_, change| matches!(change, Change::Pending { .. }));
         let change = match live.send(&message) {
             Ok(()) => {
                 let id = id.to_owned();
@@ -268,14 +261,9 @@ pub(super) fn render(
     page: &Page,
     query: &Entity<TextInput>,
     narrow: bool,
-    sm: bool,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let content = if live.machines.beta_enabled(BETA_SCREEN_COLUMNS) {
-        columns(live, page, query, narrow, cx)
-    } else {
-        cards(live, page, narrow, sm, cx)
-    };
+    let content = columns(live, page, query, narrow, cx);
     div()
         .id("beta")
         .flex_1()
@@ -298,7 +286,7 @@ fn title() -> Div {
         .child("Beta 機能")
 }
 
-// --- The list beside the detail (beta-screen-columns) ---
+// --- The list beside the detail ---
 
 /// The column of the detail beside the list, whose `child` is `sticky top-0`: as the page is scrolled past its top, it
 /// stays at the top of `viewport`, down to the bottom of the column (the list's height, where that is taller).
@@ -900,271 +888,6 @@ fn detail(f: &Shown, phone: bool, controls: &Controls, page: &Page, cx: &Context
 
 // --- A card each ---
 
-/// `rounded-2xl border border-border bg-surface/40 p-4`.
-fn note_box() -> Div {
-    div()
-        .p_4()
-        .rounded(px(RADIUS_2XL))
-        .border_1()
-        .border_color(border())
-        .bg(alpha(SURFACE(), 0x66))
-}
-
-fn note(text: &'static str) -> Div {
-    note_box()
-        .debug_selector(|| "beta-note".into())
-        .tw_text_sm()
-        .text_color(MUTED_FG())
-        .child(text)
-}
-
-fn cards(live: &Live, page: &Page, narrow: bool, sm: bool, cx: &Context<Root>) -> Div {
-    let features = live.machines.beta_features();
-    // `mx-auto flex max-w-3xl flex-col gap-6 p-4 md:p-6`.
-    div()
-        .debug_selector(|| "beta-page".into())
-        .mx_auto()
-        .w_full()
-        .max_w(px(768.))
-        .flex()
-        .flex_col()
-        .gap_6()
-        .p(px(if narrow { 16. } else { 24. }))
-        .child(title())
-        .child(match (live.machines.beta.as_ref(), features) {
-            (None, _) => note("この Gasho サーバーは、Beta 機能に対応していません。Gasho サーバーを更新してください。"),
-            (Some(_), None) => note("Stable チャネルでは、Beta 機能はすべて Off です。"),
-            (Some(_), Some(features)) => div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(div().tw_text_sm().font_weight(FontWeight::MEDIUM).child("機能"))
-                .map(|section| {
-                    if features.is_empty() {
-                        section.child(note("今は、機能はありません。"))
-                    } else {
-                        section.child(div().flex().flex_col().gap_3().children(features.iter().map(|feature| {
-                            card(
-                                &shown(&live.machines, feature),
-                                &controls(live, &feature.id),
-                                sm,
-                                page,
-                                cx,
-                            )
-                        })))
-                    }
-                }),
-        })
-}
-
-fn card(f: &Shown, controls: &Controls, sm: bool, page: &Page, cx: &Context<Root>) -> Div {
-    let feature = f.feature;
-    let id = feature.id.clone();
-    let requires = requires_text(feature);
-    let (state_color, status) = (
-        if f.enabled {
-            rgb(EMERALD_400)
-        } else if feature.on && !f.missing.is_empty() {
-            rgb(AMBER_400)
-        } else {
-            MUTED_FG()
-        },
-        match feature.status.as_str() {
-            "trial" => "試用中",
-            "iterate" => "改善中",
-            status => status,
-        },
-    );
-    #[cfg(test)]
-    drawn(format!("card-{id}"), rgb(state_color));
-    let enabled = controls.enabled;
-    let on = feature.on;
-    let switch_id = SharedString::from(format!("beta-card-switch-{id}"));
-    let switch_focus = page.stop(&switch_id, cx);
-    let switch = switch(switch_id.clone(), on, enabled)
-        .debug_selector(move || switch_id.to_string())
-        .rounded_full()
-        .tooltip(tooltip::text(on_off(on)));
-    let switch = pressable(
-        switch,
-        &switch_focus,
-        BUTTON_KEYS,
-        enabled.then(|| {
-            let id = id.clone();
-            act(cx, move |root, _, cx| root.set_beta(&id, Some(!on), cx))
-        }),
-    );
-    let reset = feature.chosen.then(|| {
-        let reset_id = SharedString::from(format!("beta-card-reset-{id}"));
-        let focus = page.stop(&reset_id, cx);
-        // `inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-xs
-        // hover:border-border-hover disabled:opacity-50`.
-        let button = div()
-            .id(reset_id.clone())
-            .debug_selector(move || reset_id.to_string())
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .rounded(px(RADIUS_LG))
-            .border_1()
-            .border_color(border())
-            .px(px(10.))
-            .py_1()
-            .tw_text_xs()
-            .when(!enabled, |button| button.opacity(0.5))
-            .child(icon("rotate-ccw", 14., FOREGROUND()))
-            .child("既定に戻す")
-            .tooltip(tooltip::text(format!("既定は {}", on_off(feature.default))))
-            .hover_now(|style| style.border_color(border_hover()));
-        let id = id.clone();
-        pressable(
-            button,
-            &focus,
-            BUTTON_KEYS,
-            enabled.then(|| act(cx, move |root, _, cx| root.set_beta(&id, None, cx))),
-        )
-    });
-    note_box()
-        .debug_selector({
-            let id = id.clone();
-            move || format!("beta-card-{id}")
-        })
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(
-            // The switch stays at the top right, below the text only on a phone.
-            div()
-                .flex()
-                .items_start()
-                .justify_between()
-                .gap_3()
-                .when(!sm, |top| top.flex_wrap())
-                .child(
-                    div()
-                        .min_w_0()
-                        .when(sm, |text| text.flex_1())
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap_x_2()
-                                .gap_y_1()
-                                .tw_text_sm()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(icon("flask-conical", 16., MUTED_FG()))
-                                .child(div().min_w_0().child(feature.name.clone()))
-                                .child(
-                                    div()
-                                        .rounded_full()
-                                        .border_1()
-                                        .border_color(border())
-                                        .px(px(6.))
-                                        .py(px(1.))
-                                        .text_size(px(11.))
-                                        .font_weight(FontWeight::NORMAL)
-                                        .text_color(MUTED_FG())
-                                        .child(status.to_owned()),
-                                )
-                                .child(
-                                    div()
-                                        .debug_selector({
-                                            let id = id.clone();
-                                            move || format!("beta-card-{id}-state")
-                                        })
-                                        .tw_text_xs()
-                                        .font_weight(FontWeight::NORMAL)
-                                        .text_color(rgb(state_color))
-                                        .child(state_text(f)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .mt_1()
-                                .tw_text_xs()
-                                .text_color(MUTED_FG())
-                                .child(feature.description.clone()),
-                        )
-                        .child(
-                            div()
-                                .mt_1()
-                                .font_family(MONO)
-                                .text_size(px(11.))
-                                .text_color(MUTED_FG())
-                                .child(feature.id.clone()),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .children(reset)
-                        .child(switch),
-                ),
-        )
-        .child(div().tw_text_xs().text_color(MUTED_FG()).child(format!(
-            "要る部品：{}",
-            if requires.is_empty() {
-                "なし".to_owned()
-            } else {
-                requires.join("、")
-            }
-        )))
-        .when(!f.missing.is_empty(), |card| {
-            card.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .tw_text_xs()
-                    .text_color(rgb(AMBER_400))
-                    .children(f.missing.iter().filter_map(|missing| missing_text(missing))),
-            )
-        })
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_x_4()
-                .gap_y_1()
-                .tw_text_xs()
-                .text_color(MUTED_FG())
-                .child(div().flex().child("元の Issue：").child(issue(
-                    &format!("beta-card-epic-{id}"),
-                    &feature.epic,
-                    None,
-                    page,
-                    cx,
-                )))
-                .child(match &feature.judge {
-                    Some(judge) => div().flex().child("判定の Issue：").child(issue(
-                        &format!("beta-card-judge-{id}"),
-                        judge,
-                        None,
-                        page,
-                        cx,
-                    )),
-                    None => div().child("判定の Issue：まだありません"),
-                }),
-        )
-        .when_some(controls.error.clone(), |card, error| {
-            card.child(
-                div()
-                    .debug_selector({
-                        let id = id.clone();
-                        move || format!("beta-card-{id}-error")
-                    })
-                    .tw_text_xs()
-                    .text_color(DESTRUCTIVE())
-                    .child(error),
-            )
-        })
-}
-
 // --- Words ---
 
 /// An Issue named as `owner/repo#123`, a link to it (`underline underline-offset-2 hover:text-foreground`, in `color`
@@ -1376,13 +1099,13 @@ mod view_tests {
         }
     }
 
-    // gasho-hub lists gasho-web as missing for this app whatever it is: a feature this app names and uses is enabled,
-    // with nothing missing. One it does not name is as gasho-hub says.
+    // A feature this app does not name (it names none now) is as gasho-hub says: enabled where it says so, and what it
+    // finds missing, gasho-web too.
     #[test]
-    fn a_feature_this_app_uses_is_enabled_though_gasho_hub_finds_gasho_web_missing() {
+    fn a_feature_this_app_does_not_name_is_as_gasho_hub_says() {
         let web = || missing("web", "undeclared", None, None, None);
         let daemon = || missing("daemon", "offline", None, None, None);
-        let used = feature("session-accounts", false, true, vec![web()]);
+        let used = feature("used-feature", true, true, vec![]);
         let short = feature("work-steps", false, true, vec![web(), daemon()]);
         let other = feature("future-feature", false, true, vec![web()]);
         let mut machines = Machines::default();
@@ -1396,7 +1119,7 @@ mod view_tests {
         assert_eq!(state_text(&used), "有効");
         let short = shown(&machines, &short);
         assert!(!short.enabled);
-        assert_eq!(short.missing, [&daemon()]);
+        assert_eq!(short.missing, [&web(), &daemon()]);
         let other = shown(&machines, &other);
         assert!(!other.enabled);
         assert_eq!(other.missing, [&web()]);
@@ -1448,7 +1171,7 @@ mod tests {
         });
         let next = move || sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         let event = |message| ws::Event::Message(serde_json::from_value(message).unwrap());
-        let id = "session-accounts";
+        let id = "used-feature";
 
         gpui_platform::headless().run(move |cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
@@ -1561,24 +1284,16 @@ mod screen_tests {
         })
     }
 
-    /// Four features, the screen of beta-screen-columns where `columns`, in a window `width` wide: the screen itself,
-    /// one this app uses though gasho-hub finds gasho-web missing, one being improved and turned Off, and one this app
-    /// does not name.
-    fn features(columns: bool) -> Vec<Value> {
-        let mut used = feature("session-accounts", "アカウント選択", true, false);
-        used["missing"] = json!([{"part": "web", "need": "1.43.0", "reason": "undeclared"}]);
+    /// Four features: two enabled, one being improved and turned Off, and one short of parts.
+    fn features() -> Vec<Value> {
+        let used = feature("used-feature", "アカウント選択", true, true);
         let mut off = feature("work-steps", "作業の工程", false, false);
         off["status"] = json!("iterate");
         off["chosen"] = json!(true);
         off["judge"] = json!("4rtofl/Gasho.Epic#702");
         let mut other = feature("future-feature", "まだ使わない機能", true, false);
         other["missing"] = json!([{"part": "web", "need": "1.43.0", "reason": "undeclared"}]);
-        vec![
-            feature(BETA_SCREEN_COLUMNS, "Beta 機能の画面", columns, columns),
-            used,
-            off,
-            other,
-        ]
+        vec![feature("beta-screen", "Beta 機能の画面", true, true), used, off, other]
     }
 
     fn screen(app: &mut TestAppContext, width: f32, features: Vec<Value>) -> (Entity<Root>, &mut VisualTestContext) {
@@ -1622,7 +1337,7 @@ mod screen_tests {
     // `min-h-[34px]` in `px-1.5`, the first lit at once; the detail in `px-8 pt-7`, its flask in a box of 44.
     #[gpui::test]
     fn on_a_computer_the_list_lies_beside_the_detail_of_the_first(app: &mut TestAppContext) {
-        let (_, cx) = screen(app, 1280., features(true));
+        let (_, cx) = screen(app, 1280., features());
         let (frame, list, side) = (at(cx, "beta-frame"), at(cx, "beta-list"), at(cx, "beta-detail-side"));
         assert_eq!(list.size.width, px(340.));
         assert_eq!(list.origin, frame.origin + gpui::point(px(1.), px(1.)));
@@ -1632,12 +1347,12 @@ mod screen_tests {
         assert_eq!(bar.origin, list.origin + gpui::point(px(10.), px(10.)));
         let rows = at(cx, "beta-rows");
         assert_eq!(rows.top(), bar.bottom() + px(10.));
-        let first = at(cx, "beta-row-beta-screen-columns");
-        let second = at(cx, "beta-row-session-accounts");
+        let first = at(cx, "beta-row-beta-screen");
+        let second = at(cx, "beta-row-used-feature");
         assert_eq!(first.origin, rows.origin + gpui::point(px(6.), px(0.)));
         assert_eq!(first.size.height, px(34.));
         assert_eq!(second.top(), first.bottom());
-        let switch = at(cx, "beta-row-switch-beta-screen-columns");
+        let switch = at(cx, "beta-row-switch-beta-screen");
         assert_eq!(switch.size, size(px(52.), px(34.)));
         assert_eq!(switch.right(), rows.right() - px(6.));
         assert_eq!(
@@ -1646,8 +1361,8 @@ mod screen_tests {
             "under the first row, at once"
         );
         assert_eq!(layout_mark::tests::COLOR.get(), Some(rgb(0x2f6fde)));
-        assert_eq!(drawn_color("row-beta-screen-columns"), Hsla::from(rgb(0xffffff)));
-        assert_eq!(drawn_color("row-session-accounts"), Hsla::from(FOREGROUND()));
+        assert_eq!(drawn_color("row-beta-screen"), Hsla::from(rgb(0xffffff)));
+        assert_eq!(drawn_color("row-used-feature"), Hsla::from(FOREGROUND()));
         assert_eq!(drawn_color("row-work-steps"), Hsla::from(rgb(DIM)), "Off");
 
         let detail = at(cx, "beta-detail");
@@ -1673,7 +1388,7 @@ mod screen_tests {
     // `sticky top-0`: scrolled past, the detail stays at the top of the page, down to the bottom of the long list.
     #[gpui::test]
     fn scrolled_past_the_detail_stays_at_the_top_of_the_page(app: &mut TestAppContext) {
-        let mut many = features(true);
+        let mut many = features();
         many.extend((0..30).map(|i| feature(&format!("more-{i}"), &format!("機能 {i}"), true, true)));
         let (root, cx) = screen(app, 1280., many);
         // Lower than the detail is tall.
@@ -1713,7 +1428,7 @@ mod screen_tests {
     // framer-motion's `layoutId="beta-row"` by `motionTransitions.springSmooth` (200/28/0.85).
     #[gpui::test]
     fn a_row_picked_shows_its_detail_and_the_lit_slides_to_it_by_spring_smooth(app: &mut TestAppContext) {
-        let (root, cx) = screen(app, 1280., features(true));
+        let (root, cx) = screen(app, 1280., features());
         let from = layout_mark::tests::MARK.get().expect("drawn");
         let row = at(cx, "beta-row-work-steps");
         let center = row.center();
@@ -1733,19 +1448,18 @@ mod screen_tests {
         redraw(&root, cx);
         assert_eq!(layout_mark::tests::MARK.get().map(|mark| mark.origin), Some(row.origin));
         assert_eq!(drawn_color("row-work-steps"), Hsla::from(rgb(0xffffff)));
-        assert_eq!(drawn_color("row-beta-screen-columns"), Hsla::from(FOREGROUND()));
+        assert_eq!(drawn_color("row-beta-screen"), Hsla::from(FOREGROUND()));
         // Its detail: being improved, chosen, with its judge.
         at(cx, "beta-detail-reset");
         at(cx, "beta-detail-judge");
         at(cx, "beta-iterate");
     }
 
-    // A feature this app uses reads 有効, and counts so, though gasho-hub finds gasho-web missing; one it does not name
-    // is short of parts, marked in amber.
+    // An enabled feature reads 有効, and counts so; one short of parts is marked in amber.
     #[gpui::test]
     fn the_state_is_whether_this_app_uses_the_feature(app: &mut TestAppContext) {
-        let (root, cx) = screen(app, 1280., features(true));
-        root.update(cx, |root, cx| root.pick_beta("session-accounts", cx));
+        let (root, cx) = screen(app, 1280., features());
+        root.update(cx, |root, cx| root.pick_beta("used-feature", cx));
         redraw(&root, cx);
         assert_eq!(drawn_color("detail-state"), Hsla::from(MUTED_FG()));
         root.update(cx, |root, cx| root.pick_beta("future-feature", cx));
@@ -1769,7 +1483,7 @@ mod screen_tests {
     // in its place, which 「‹ Beta 機能」 goes back from.
     #[gpui::test]
     fn on_a_phone_a_row_opens_its_detail_in_the_list_s_place(app: &mut TestAppContext) {
-        let (root, cx) = screen(app, 600., features(true));
+        let (root, cx) = screen(app, 600., features());
         assert!(cx.debug_bounds("beta-frame").is_none());
         assert!(cx.debug_bounds("beta-detail").is_none(), "none picked");
         assert_eq!(at(cx, "search-bar").size.height, px(36.));
@@ -1796,27 +1510,9 @@ mod screen_tests {
         at(cx, "beta-rows");
     }
 
-    // Without beta-screen-columns, a card each (`views/beta.tsx`), the state in emerald where it is enabled.
     #[gpui::test]
-    fn without_beta_screen_columns_each_feature_is_a_card(app: &mut TestAppContext) {
-        let (_, cx) = screen(app, 1280., features(false));
-        assert!(cx.debug_bounds("beta-rows").is_none());
-        let card = at(cx, "beta-card-session-accounts");
-        assert_eq!(drawn_color("card-session-accounts"), Hsla::from(rgb(EMERALD_400)));
-        assert_eq!(drawn_color("card-future-feature"), Hsla::from(rgb(AMBER_400)));
-        assert_eq!(drawn_color("card-work-steps"), Hsla::from(MUTED_FG()));
-        let switch = at(cx, "beta-card-switch-session-accounts");
-        assert_eq!(switch.size, size(px(36.), px(20.)));
-        assert_eq!(switch.right(), card.right() - px(17.), "`p-4` in its border");
-        let reset = at(cx, "beta-card-reset-work-steps");
-        assert_eq!(at(cx, "beta-card-switch-work-steps").left(), reset.right() + px(8.));
-        let page = at(cx, "beta-page");
-        assert_eq!(page.size.width, px(768.));
-    }
-
-    #[gpui::test]
-    fn on_stable_it_says_every_feature_is_off(app: &mut TestAppContext) {
-        let (root, cx) = screen(app, 1280., features(true));
+    fn on_stable_it_lists_no_feature(app: &mut TestAppContext) {
+        let (root, cx) = screen(app, 1280., features());
         root.update(cx, |root, _| {
             let Screen::Connected(live) = &mut root.screen else {
                 panic!("expected connected screen");
@@ -1824,15 +1520,15 @@ mod screen_tests {
             live.machines.beta = serde_json::from_value(json!({"channel": "stable", "features": []})).unwrap();
         });
         redraw(&root, cx);
-        at(cx, "beta-note");
-        assert!(cx.debug_bounds("beta-rows").is_none());
+        assert!(cx.debug_bounds("beta-row-work-steps").is_none());
+        assert!(cx.debug_bounds("beta-detail").is_none());
     }
 
     // gasho-web's buttons and switches: Tab goes from the search box through each row and its switch to the detail's
     // controls and round again; Enter or Space presses the one it is on.
     #[gpui::test]
     fn tab_goes_through_the_controls_and_enter_or_space_presses_them(app: &mut TestAppContext) {
-        let (root, cx) = screen(app, 1280., features(true));
+        let (root, cx) = screen(app, 1280., features());
         cx.update(|window, _| window.activate_window());
         let query = root.read_with(cx, |root, cx| root.focus(BETA_QUERY, cx));
         let stop = |root: &Entity<Root>, cx: &mut VisualTestContext, id: &str| {
@@ -1857,10 +1553,10 @@ mod screen_tests {
         tab(cx, "tab");
         assert!(focused(cx, &query), "the search box first");
         from_query(&root, cx, false);
-        let first = stop(&root, cx, "beta-row-beta-screen-columns");
+        let first = stop(&root, cx, "beta-row-beta-screen");
         assert!(focused(cx, &first), "then the first row");
         tab(cx, "tab");
-        let next = stop(&root, cx, "beta-row-switch-beta-screen-columns");
+        let next = stop(&root, cx, "beta-row-switch-beta-screen");
         assert!(focused(cx, &next), "and its switch");
         tab(cx, "shift-tab");
         assert!(focused(cx, &first), "back");
@@ -1875,10 +1571,10 @@ mod screen_tests {
 
         // Space on a row's switch: the detail follows it, and says what failed (here, with no connection).
         tab(cx, "shift-tab");
-        let next = stop(&root, cx, "beta-row-switch-session-accounts");
+        let next = stop(&root, cx, "beta-row-switch-used-feature");
         assert!(focused(cx, &next));
         tab(cx, "space");
-        assert_eq!(asked(&root, cx).as_deref(), Some("session-accounts"));
+        assert_eq!(asked(&root, cx).as_deref(), Some("used-feature"));
         at(cx, "beta-detail-error");
 
         // From the search box back, round to the last: the detail's last control.
@@ -1892,7 +1588,7 @@ mod screen_tests {
     // has forgotten it.
     #[gpui::test]
     fn what_failed_is_said_of_the_last_changed_and_forgotten_as_the_screen_opens_again(app: &mut TestAppContext) {
-        let (root, cx) = screen(app, 1280., features(true));
+        let (root, cx) = screen(app, 1280., features());
         let failed = |root: &Entity<Root>, cx: &mut VisualTestContext| {
             root.read_with(cx, |root, _| {
                 let Screen::Connected(live) = &root.screen else {
@@ -1909,8 +1605,8 @@ mod screen_tests {
             })
         };
         // With no connection, each fails.
-        root.update(cx, |root, cx| root.toggle_beta("session-accounts", false, cx));
-        assert_eq!(failed(&root, cx), ["session-accounts"]);
+        root.update(cx, |root, cx| root.toggle_beta("used-feature", false, cx));
+        assert_eq!(failed(&root, cx), ["used-feature"]);
         root.update(cx, |root, cx| root.toggle_beta("work-steps", true, cx));
         assert_eq!(failed(&root, cx), ["work-steps"]);
         root.update(cx, |root, cx| root.go(Route::Beta, cx));
@@ -1925,7 +1621,7 @@ mod screen_tests {
     // gasho-web's `IOSSearchBar`: what is typed narrows the list by name or id; Esc clears it, then leaves the box.
     #[gpui::test]
     fn the_search_box_narrows_the_list_and_esc_clears_it_then_leaves(app: &mut TestAppContext) {
-        let (root, cx) = screen(app, 1280., features(true));
+        let (root, cx) = screen(app, 1280., features());
         cx.update(|window, _| window.activate_window());
         let query = root.read_with(cx, |root, cx| root.focus(BETA_QUERY, cx));
         cx.update(|window, cx| window.focus(&query, cx));

@@ -6,7 +6,6 @@
 
 use gasho_gpui::markdown::{Block, Html, parse};
 use gasho_gpui::reply_visual::{self, Format, Table, Visual, WEB_NOTICE};
-use gasho_gpui::state::{BETA_FEATURES, Machines, REPLY_VISUALS};
 use serde_json::{Value, json};
 
 fn fixtures() -> Vec<Value> {
@@ -271,27 +270,4 @@ fn numbers_are_written_as_the_prototype_s_format_writes_them() {
             case["format"]
         );
     }
-}
-
-#[test]
-fn reply_visuals_is_a_beta_feature_this_app_uses_while_it_is_on() {
-    assert_eq!(REPLY_VISUALS, "reply-visuals");
-    assert!(BETA_FEATURES.contains(&REPLY_VISUALS));
-    let mut machines = Machines::default();
-    let beta = |on: bool| {
-        json!({"type": "beta", "beta": {
-            "channel": "beta",
-            "features": [{
-                "id": "reply-visuals", "name": "返答の中の図", "description": "",
-                "epic": "4rtofl/Gasho.Epic#647", "status": "trial", "default": false,
-                "requires": {}, "on": on, "chosen": true, "enabled": on, "missing": []
-            }],
-            "concluded": []
-        }})
-    };
-    assert!(!machines.beta_enabled(REPLY_VISUALS));
-    machines.apply(serde_json::from_value(beta(true)).unwrap());
-    assert!(machines.beta_enabled(REPLY_VISUALS));
-    machines.apply(serde_json::from_value(beta(false)).unwrap());
-    assert!(!machines.beta_enabled(REPLY_VISUALS));
 }

@@ -104,7 +104,7 @@ impl Root {
         };
         let (machine, session) = live.open_session()?;
         let detail = live.detail.as_ref()?;
-        super::composer::Buttons::of(live, machine, session, detail).pickers()
+        super::composer::Buttons::of(machine, session, detail).pickers()
     }
 
     /// The buttons of the toolbar that the focus can come to, in their order: those drawn and not disabled.

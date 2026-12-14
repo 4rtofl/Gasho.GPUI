@@ -2,10 +2,9 @@ use gasho_gpui::state::{
     AgentDefaultField, AgentStateLine, AntigravityAbsence, AskedOption, AskedQuestion, BETA_FEATURES, BetaConcluded,
     CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MAX_EVENTS,
     MAX_NOTIFICATIONS, MachineHookEvent, MachineInfo, Machines, PastConversation, PermissionDecision,
-    PermissionRequestInfo, PlanMode, QuestionAnswer, SESSION_PAGING, SKILL_TAGS, SentFile, SentFileKind, SentFiles,
-    SessionAwaiting, SessionInfo, SessionProfile, SessionStatus, SkillInfo, TitleState, TokenDay, Transcript,
-    TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn, WaitingInput, Watching, WorktreeChanges,
-    agent_of, agent_speaker, display_name,
+    PermissionRequestInfo, PlanMode, QuestionAnswer, SentFile, SentFileKind, SentFiles, SessionAwaiting, SessionInfo,
+    SessionProfile, SessionStatus, SkillInfo, TitleState, TokenDay, Transcript, TranscriptBlock, TranscriptEntry,
+    TranscriptRole, TranscriptTurn, WaitingInput, Watching, WorktreeChanges, agent_of, agent_speaker, display_name,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -937,23 +936,23 @@ fn turns_of(list: &[(u64, &str)]) -> Vec<TranscriptTurn> {
 }
 
 #[test]
-fn session_paging_is_used_on_the_beta_channel_while_on_whatever_gasho_web_needs() {
+fn a_beta_feature_is_used_on_the_beta_channel_while_on_whatever_gasho_web_needs() {
+    const FEATURE: &str = "some-feature";
     let mut machines = Machines::default();
     let mut beta = json!({
         "channel": "beta",
         "features": [{
-            "id": "session-paging", "name": "やりとりを 1 件ずつめくるセッション画面", "description": "",
-            "epic": "4rtofl/Gasho.Epic#312", "status": "trial", "default": true,
+            "id": "some-feature", "name": "ある機能", "description": "",
+            "epic": "4rtofl/Gasho.Epic#1", "status": "trial", "default": true,
             "requires": {"web":"1.51.0", "daemon":"1.51.0"}, "on": true, "chosen": false, "enabled": false,
             "missing": [{"part":"web", "need":"1.51.0", "reason":"version"}]
         }],
         "concluded": []
     });
-    assert!(BETA_FEATURES.contains(&SESSION_PAGING));
-    assert!(!machines.beta_enabled(SESSION_PAGING));
+    assert!(!machines.beta_enabled(FEATURE));
     machines.apply(serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
     // gasho-hub lists gasho-web as missing for this app, which is not gasho-web.
-    assert!(machines.beta_enabled(SESSION_PAGING));
+    assert!(machines.beta_enabled(FEATURE));
     assert!(!machines.beta_enabled("unknown"));
 
     // A gasho-daemon that does not have it.
@@ -962,50 +961,22 @@ fn session_paging_is_used_on_the_beta_channel_while_on_whatever_gasho_web_needs(
         {"part":"daemon", "need":"1.51.0", "reason":"undeclared", "have":"1.51.0", "machine":"m1"}
     ]);
     machines.apply(serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
-    assert!(!machines.beta_enabled(SESSION_PAGING));
+    assert!(!machines.beta_enabled(FEATURE));
 
     beta["features"][0]["missing"] = json!([]);
     beta["features"][0]["on"] = json!(false);
     machines.apply(serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
-    assert!(!machines.beta_enabled(SESSION_PAGING));
+    assert!(!machines.beta_enabled(FEATURE));
 
     beta["features"][0]["on"] = json!(true);
     beta["features"][0]["enabled"] = json!(true);
     machines.apply(serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
-    assert!(machines.beta_enabled(SESSION_PAGING));
+    assert!(machines.beta_enabled(FEATURE));
 
     // Never on the Stable channel.
     beta["channel"] = json!("stable");
     machines.apply(serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
-    assert!(!machines.beta_enabled(SESSION_PAGING));
-}
-
-#[test]
-fn skill_tags_show_only_while_both_they_and_session_paging_are_used() {
-    let feature = |id: &str, on: bool| {
-        json!({
-            "id": id, "name": id, "description": "", "epic": "4rtofl/Gasho.Epic#322", "status": "trial",
-            "default": false, "requires": {"web":"1.60.0", "daemon":"1.60.0"}, "on": on, "chosen": true,
-            "enabled": false, "missing": [{"part":"web", "need":"1.60.0", "reason":"version"}]
-        })
-    };
-    let judge = |paging: bool, tags: bool, channel: &str| {
-        let mut machines = Machines::default();
-        let beta = json!({
-            "channel": channel,
-            "features": [feature(SESSION_PAGING, paging), feature(SKILL_TAGS, tags)],
-            "concluded": []
-        });
-        machines.apply(serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
-        machines.skill_tags_enabled()
-    };
-    assert!(BETA_FEATURES.contains(&SKILL_TAGS));
-    assert!(!Machines::default().skill_tags_enabled());
-    assert!(judge(true, true, "beta"));
-    assert!(!judge(true, false, "beta"));
-    assert!(!judge(false, true, "beta"));
-    assert!(!judge(false, false, "beta"));
-    assert!(!judge(true, true, "stable"));
+    assert!(!machines.beta_enabled(FEATURE));
 }
 
 #[test]
@@ -1467,10 +1438,7 @@ fn says_the_features_it_takes_and_asks_for_a_machine_again() {
         })
         .unwrap(),
         json!({"type":"features","features":["machine.sessions"],
-            "beta":["session-accounts","codex-account-servers","session-paging","skill-tags","attachment-thumbnails","settings-sidebar",
-                "reply-visuals","reply-images","ai-response-cards",
-                "activity-while-working","work-steps","just-chat-pickers","beta-screen-columns",
-                "notification-read-all","account-usage","clone-palette","plugins-card-grid","github-automations","review-request-automations"]})
+            "beta":[]})
     );
     assert_eq!(
         serde_json::to_value(ClientToHub::MachineGet { machine: "m1".into() }).unwrap(),

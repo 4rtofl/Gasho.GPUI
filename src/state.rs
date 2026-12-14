@@ -47,7 +47,7 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "Option::is_none")]
         before: Option<u64>,
         limit: u64,
-        /// Asks for all the turns of the conversation with the page (the Beta feature session-paging): gasho-daemon
+        /// Asks for all the turns of the conversation with the page: gasho-daemon
         /// adds them only while the feature is enabled.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         turns: bool,
@@ -233,7 +233,7 @@ pub enum ClientToHub {
         task_id: Option<String>,
     },
     /// Takes back an input waiting (one of the session's [`SessionInfo::queued_inputs`]): it is not typed into the
-    /// session. One already typed is not taken back (an error says so). The Beta feature session-paging.
+    /// session. One already typed is not taken back (an error says so).
     #[serde(rename = "session.cancelInput", rename_all = "camelCase")]
     SessionCancelInput {
         request_id: String,
@@ -331,7 +331,7 @@ pub enum ClientToHub {
         name: Option<String>,
     },
     /// The GitHub repositories that `repo.clone` can clone with the working server's `gh` (its login), the latest
-    /// pushed first ([`CommandResult::cloneable`]). Answered while the Beta feature [`CLONE_PALETTE`] is enabled.
+    /// pushed first ([`CommandResult::cloneable`]).
     #[serde(rename = "repo.cloneable", rename_all = "camelCase")]
     RepoCloneable { request_id: String, machine: String },
     /// Registers the repository the folder `path` is in, answered with the repository's folder (`path`).
@@ -517,104 +517,9 @@ pub struct WatchedSession {
 /// The `features` this app says: only the sessions that changed, rather than the whole machine.
 pub const FEATURES: &[&str] = &["machine.sessions"];
 
-/// GPUI already follows the daemon's account-picking capabilities for these features, shows the conversation a turn
-/// at a time with [`SESSION_PAGING`], the skills used on its pages with [`SKILL_TAGS`], the images the user sent as
-/// small pictures with [`ATTACHMENT_THUMBNAILS`], the settings in categories with [`SETTINGS_SIDEBAR`], the
-/// `gasho-ui` blocks of the replies as tables with [`REPLY_VISUALS`], the images of the replies as pictures with
-/// [`REPLY_IMAGES`], the replies in cards, a turn to a card, with [`AI_RESPONSE_CARDS`], what the agent does while it
-/// works on a turn, in the conversation itself, with [`ACTIVITY_WHILE_WORKING`], the steps it wrote on the Stepper
-/// with [`WORK_STEPS`], and the buttons of the model and the effort level in a chat's message box with
-/// [`JUST_CHAT_PICKERS`], the button reading every notification on the home with [`NOTIFICATION_READ_ALL`], the
-/// usage of each account in the account list with [`ACCOUNT_USAGE`], the plugins as a grid of cards with
-/// [`PLUGINS_CARD_GRID`], the 「自動処理」 screen with [`GITHUB_AUTOMATIONS`] and [`REVIEW_REQUEST_AUTOMATIONS`],
-/// and the clone dialog in one box with [`CLONE_PALETTE`].
-pub const BETA_FEATURES: &[&str] = &[
-    "session-accounts",
-    "codex-account-servers",
-    SESSION_PAGING,
-    SKILL_TAGS,
-    ATTACHMENT_THUMBNAILS,
-    SETTINGS_SIDEBAR,
-    REPLY_VISUALS,
-    REPLY_IMAGES,
-    AI_RESPONSE_CARDS,
-    ACTIVITY_WHILE_WORKING,
-    WORK_STEPS,
-    JUST_CHAT_PICKERS,
-    BETA_SCREEN_COLUMNS,
-    NOTIFICATION_READ_ALL,
-    ACCOUNT_USAGE,
-    CLONE_PALETTE,
-    PLUGINS_CARD_GRID,
-    GITHUB_AUTOMATIONS,
-    REVIEW_REQUEST_AUTOMATIONS,
-];
-
-/// The clone dialog that picks the repository, its place and its name in one box (4rtofl/Gasho.Epic#335,
-/// 4rtofl/Gasho.GPUI#431), in place of the clone dialog's form.
-pub const CLONE_PALETTE: &str = "clone-palette";
-
-/// The session screen that shows a Claude conversation a turn at a time (4rtofl/Gasho.Epic#312, #402).
-pub const SESSION_PAGING: &str = "session-paging";
-
-/// The skills used in a turn, as tags of their names on its page (4rtofl/Gasho.Epic#322, #405): with
-/// [`SESSION_PAGING`] only.
-pub const SKILL_TAGS: &str = "skill-tags";
-
-/// An image the user sent, shown in its message as a small picture rather than a chip (4rtofl/Gasho.Epic#328, #403).
-pub const ATTACHMENT_THUMBNAILS: &str = "attachment-thumbnails";
-
-/// The settings screen split into its categories, each with what it is set to now, and the one picked
-/// (4rtofl/Gasho.Epic#320, #401).
-pub const SETTINGS_SIDEBAR: &str = "settings-sidebar";
-
-/// The `gasho-ui` blocks an agent puts in its reply, which GPUI shows as a title and a table rather than a chart
-/// (4rtofl/Gasho.Epic#647, 4rtofl/Gasho.GPUI#257): [`crate::reply_visual`].
-pub const REPLY_VISUALS: &str = "reply-visuals";
-
-/// The images of Claude's Markdown (`![説明](…)`), shown as pictures rather than as links to them
-/// (4rtofl/Gasho.Epic#576): [`crate::reply_image`].
-pub const REPLY_IMAGES: &str = "reply-images";
-
-/// The agent's replies in cards, a turn to a card, with what it did in the turn on a timeline in it, and buttons to copy
-/// the reply and to send the message again (4rtofl/Gasho.Epic#361, #471): [`crate::reply_turns`].
-pub const AI_RESPONSE_CARDS: &str = "ai-response-cards";
-
-/// With [`AI_RESPONSE_CARDS`]: while the agent works on a turn, or has said it waits to go on
-/// ([`SessionInfo::awaiting`]), only what it does shows, in the conversation itself; once the turn is done, only the card
-/// of its answer, with the work that runs on (4rtofl/Gasho.Epic#548).
-pub const ACTIVITY_WHILE_WORKING: &str = "activity-while-working";
-
-/// With [`ACTIVITY_WHILE_WORKING`]: while the agent works on a turn in which it wrote its steps with Gasho's tool
-/// set_steps, what it does is those steps on easyui's Stepper (4rtofl/Gasho.Epic#702): [`crate::work_steps`].
-pub const WORK_STEPS: &str = "work-steps";
-
-/// The buttons of the model and the effort level in the message box of Just Chat's chats, which switch them when the
-/// next message is sent (4rtofl/Gasho.Epic#649, plugin API 1.30).
-pub const JUST_CHAT_PICKERS: &str = "just-chat-pickers";
-
-/// The plugins screen as a grid of cards, every plugin installed or in the catalog, with tabs, genres and a search box
-/// (4rtofl/Gasho.Epic#331): [`crate::ui`]'s `plugins_grid`.
-pub const PLUGINS_CARD_GRID: &str = "plugins-card-grid";
-
-/// The 「Beta 機能」 screen as a list of the features, a row each with its switch, beside the detail of the one picked
-/// (4rtofl/Gasho.Epic#659): [`crate::ui`]'s `beta`.
-pub const BETA_SCREEN_COLUMNS: &str = "beta-screen-columns";
-
-/// 「すべて既読」 in the heading of the home's notifications, which reads every notification the home lists at once.
-pub const NOTIFICATION_READ_ALL: &str = "notification-read-all";
-
-/// The automations that start sessions on GitHub's events, and their screen 「自動処理」 (4rtofl/Gasho.Epic#251).
-pub const GITHUB_AUTOMATIONS: &str = "github-automations";
-
-/// With [`GITHUB_AUTOMATIONS`]: the automations that start on a review requested of someone, and those whose sessions
-/// start with Claude in Chrome (4rtofl/Gasho.Epic#730). The 「自動処理」 screen lists them either way, and says on those of
-/// a review requested that they start nothing while it is not enabled.
-pub const REVIEW_REQUEST_AUTOMATIONS: &str = "review-request-automations";
-
-/// The usage of each logged-in account's plan under it in the account list, where gasho-daemon reads it
-/// (4rtofl/Gasho.Epic#500).
-pub const ACCOUNT_USAGE: &str = "account-usage";
+/// The Beta features this app has followed, which it says to gasho-hub (`features`'s `beta`): none now, as those it
+/// followed became regular features (4rtofl/Gasho.Epic#750).
+pub const BETA_FEATURES: &[&str] = &[];
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {
@@ -852,12 +757,11 @@ pub enum HubToClient {
         total: u64,
         #[serde(default)]
         error: Option<String>,
-        /// All the turns of the conversation, oldest first: when `transcript.get` asked for them and the Beta feature
-        /// session-paging is enabled.
+        /// All the turns of the conversation, oldest first: when `transcript.get` asked for them.
         #[serde(default)]
         turns: Option<Vec<TranscriptTurn>>,
     },
-    /// A turn of a conversation shown that began, or whose title was made (the Beta feature session-paging).
+    /// A turn of a conversation shown that began, or whose title was made.
     #[serde(rename = "transcript.turn", rename_all = "camelCase")]
     TranscriptTurn {
         machine: String,
@@ -1003,7 +907,7 @@ pub struct MachineInfo {
     /// The same for Codex (Beta feature `codex-account-servers`).
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_pick_codex_account: bool,
-    /// Whether `usage.get` reads the usage of any account of Claude Code and Codex (Beta feature `account-usage`).
+    /// Whether `usage.get` reads the usage of any account of Claude Code and Codex.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_read_account_usage: bool,
     /// The profiles it starts sessions with (`session.launch`'s `profile`). Absent from a gasho-daemon that starts none.
@@ -1015,8 +919,7 @@ pub struct MachineInfo {
     /// Whether gasho-daemon answers `automation.set` and `automation.runs`.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_automations: bool,
-    /// Its automations, in the order they were added: told only while the Beta feature [`GITHUB_AUTOMATIONS`] is
-    /// enabled for its gasho-daemon; absent until then, and from an older one.
+    /// Its automations, in the order they were added: absent until its gasho-daemon tells them, and from an older one.
     #[serde(default, deserialize_with = "crate::automation::readable")]
     pub automations: Option<Vec<Automation>>,
 }
@@ -1881,8 +1784,8 @@ pub struct SessionInfo {
     /// Inputs Gasho holds to type into the session once it is free.
     #[serde(default, deserialize_with = "null_as_default")]
     pub pending_inputs: u32,
-    /// The inputs waiting (those `pending_inputs` counts), oldest first: sessions started from Gasho, from a
-    /// gasho-daemon with the Beta feature session-paging enabled. `None` from one that does not list them.
+    /// The inputs waiting (those `pending_inputs` counts), oldest first: sessions started from Gasho.
+    /// `None` from a gasho-daemon that does not list them.
     #[serde(default)]
     pub queued_inputs: Option<Vec<WaitingInput>>,
     /// Started from Gasho, so that it takes `session.input`.
@@ -1932,8 +1835,7 @@ pub struct SessionInfo {
     #[serde(default, deserialize_with = "null_as_default")]
     pub background: Vec<BackgroundTask>,
     /// The agent said it ends its turn to go on later by itself (`gasho-daemon session wait --for … --then …`): what it
-    /// waits for and what it does then. Cleared when the next turn starts. Sent only while the Beta feature
-    /// activity-while-working is enabled, and not by an older gasho-hub.
+    /// waits for and what it does then. Cleared when the next turn starts. Not sent by an older gasho-hub.
     #[serde(default)]
     pub awaiting: Option<SessionAwaiting>,
     /// "hibernated" while its Claude Code does not run, "resuming" while it starts again.
@@ -2122,8 +2024,8 @@ pub struct TranscriptEntry {
     pub unreadable: bool,
 }
 
-/// A turn of a conversation: one instruction of the person's, and what came of it until the next (the Beta feature
-/// session-paging, Gasho.Hub's docs/session-paging.md).
+/// A turn of a conversation: one instruction of the person's, and what came of it until the next (Gasho.Hub's
+/// docs/session-paging.md).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptTurn {
@@ -2582,12 +2484,6 @@ impl Machines {
             })
     }
 
-    /// Whether the pages show the skills used as tags: [`SKILL_TAGS`] is on the pages of [`SESSION_PAGING`], and
-    /// both are used.
-    pub fn skill_tags_enabled(&self) -> bool {
-        self.beta_enabled(SESSION_PAGING) && self.beta_enabled(SKILL_TAGS)
-    }
-
     pub fn beta_set(&self, request_id: String, id: &str, on: Option<bool>) -> Option<ClientToHub> {
         self.beta_features()?.iter().find(|feature| feature.id == id)?;
         Some(ClientToHub::BetaSet {
@@ -2984,7 +2880,7 @@ pub struct Transcript {
     pub loaded: bool,
     /// The last page's error. The entries shown before it stay.
     pub error: Option<String>,
-    /// All the turns of the conversation, oldest first (the Beta feature session-paging): from the latest page read
+    /// All the turns of the conversation, oldest first: from the latest page read
     /// with them, and as `transcript.turn` tells them since.
     pub turns: Option<Vec<TranscriptTurn>>,
     /// The latest page was asked for with its turns: a conversation that comes without them has none.

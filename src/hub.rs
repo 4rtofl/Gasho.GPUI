@@ -434,7 +434,7 @@ pub fn fetch_media_with_limit(
     read_media(&mut response, max_bytes)
 }
 
-/// An image on the web, at `url`, for a picture of Claude's Markdown (the Beta feature reply-images): asked for as a
+/// An image on the web, at `url`, for a picture of Claude's Markdown: asked for as a
 /// browser asks for it with no referrer, which gasho-web does, and with nothing of gasho-hub's.
 pub fn fetch_web_image(agent: &ureq::Agent, url: &str) -> Result<Media, Error> {
     let mut response = agent

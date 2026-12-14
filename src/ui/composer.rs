@@ -12,8 +12,8 @@ use gasho_gpui::attachment;
 use gasho_gpui::emoji;
 use gasho_gpui::motion::{DurationSpring, Spring, Tween};
 use gasho_gpui::state::{
-    AskedQuestion, BackgroundTask, CLAUDE, JUST_CHAT_PICKERS, MachineInfo, PermissionDecision, PermissionRequestInfo,
-    PlanMode, SessionInfo, SessionProfile, SessionStatus, WaitingInput, agent_name, agent_speaker,
+    AskedQuestion, BackgroundTask, CLAUDE, MachineInfo, PermissionDecision, PermissionRequestInfo, PlanMode,
+    SessionInfo, SessionProfile, SessionStatus, WaitingInput, agent_name, agent_speaker,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::now_ms;
@@ -68,7 +68,7 @@ pub fn render(
     let pages = view.page_query.as_ref().and_then(|_| live.composer_pages());
     let near_end = detail.near_end() || pages.is_some();
     let carded = pages.is_some_and(|p| p.card.is_some());
-    // Not over the message box while the latest turn shows it (the Beta feature activity-while-working).
+    // Not over the message box while the latest turn shows it.
     let paged = view.page_query.is_some() && live.shown_turns().is_some();
     let in_conversation = reply_card::background_in_conversation(live, paged);
     // Just Chat's box is gasho-web's MessageInput.
@@ -88,7 +88,7 @@ pub fn render(
             )
             .into_any_element(),
         Some((machine, session)) => {
-            let buttons = Buttons::of(live, machine, session, detail);
+            let buttons = Buttons::of(machine, session, detail);
             let note = buttons.note();
             // The box offers the work in the background: not while the conversation shows it, nor in a chat's box.
             let background = !chat && !in_conversation;
@@ -2013,20 +2013,19 @@ fn render_hibernation(
     )
 }
 
-/// The model and effort buttons of a message box: the session screen's, or a chat's, which has them only while the
-/// Beta feature just-chat-pickers is on (gasho-web's MessageInput, `pickers`).
+/// The model and effort buttons of a message box: the session screen's, or a chat's (gasho-web's MessageInput,
+/// `pickers`).
 pub(super) enum Buttons {
     Session(Option<Pickers>),
     Chat(Option<Pickers>),
 }
 
 impl Buttons {
-    pub(super) fn of(live: &Live, machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> Self {
+    pub(super) fn of(machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> Self {
         if session.profile != Some(SessionProfile::Chat) {
             return Self::Session(pickers::session_pickers(machine, session, &detail.picks, now_ms()));
         }
-        let on = live.machines.beta_enabled(JUST_CHAT_PICKERS);
-        Self::Chat(on.then(|| pickers::pickers(machine, session, &detail.picks)).flatten())
+        Self::Chat(pickers::pickers(machine, session, &detail.picks))
     }
 
     /// The buttons drawn, if any.

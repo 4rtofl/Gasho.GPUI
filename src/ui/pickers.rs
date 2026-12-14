@@ -1,6 +1,6 @@
 //! The buttons of the model and the effort level in a message box that always has one of each picked, as gasho-web's
-//! `useMessagePickers` (`plugins/message-pickers.tsx`) puts them in the SDK's MessageInput of Just Chat's chats, while
-//! the Beta feature just-chat-pickers is on: the model list of the session screen's message box, and the effort level
+//! `useMessagePickers` (`plugins/message-pickers.tsx`) puts them in the SDK's MessageInput of Just Chat's chats: the
+//! model list of the session screen's message box, and the effort level
 //! on a slider ([`effort_slider`]). What is picked is kept in the session's [`Picks`] with the session screen's, and
 //! switched to when the next message is sent: Claude Code's `model` and `effort`, or the `agentModel` and `agentEffort`
 //! of an agent that lists its own models (Codex, Antigravity).
@@ -1079,7 +1079,6 @@ mod tests {
 mod window_tests {
     use std::time::Duration;
 
-    use gasho_gpui::state::JUST_CHAT_PICKERS;
     use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
     use serde_json::json;
 
@@ -1090,20 +1089,14 @@ mod window_tests {
     use super::super::{INPUT, Screen};
     use super::*;
 
-    /// A window 1200px wide on a session at the effort level High, of a chat where `profile` says so, with the Beta
-    /// feature just-chat-pickers `on` or off.
-    fn window<'a>(
-        app: &'a mut TestAppContext,
-        profile: Option<&str>,
-        on: bool,
-    ) -> (Entity<Root>, &'a mut VisualTestContext) {
-        window_at(app, profile, on, "high")
+    /// A window 1200px wide on a session at the effort level High, of a chat where `profile` says so.
+    fn window<'a>(app: &'a mut TestAppContext, profile: Option<&str>) -> (Entity<Root>, &'a mut VisualTestContext) {
+        window_at(app, profile, "high")
     }
 
     fn window_at<'a>(
         app: &'a mut TestAppContext,
         profile: Option<&str>,
-        on: bool,
         effort: &str,
     ) -> (Entity<Root>, &'a mut VisualTestContext) {
         let profile = profile.map(str::to_owned);
@@ -1129,15 +1122,6 @@ mod window_tests {
                 .expect("a machine"),
             ]
             .into();
-            live.machines.beta = serde_json::from_value(json!({
-                "channel": "beta",
-                "features": [{
-                    "id": JUST_CHAT_PICKERS, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#649",
-                    "status": "trial", "default": false, "requires": {}, "on": on, "chosen": on, "enabled": on,
-                    "missing": []
-                }]
-            }))
-            .expect("the Beta features");
             live.follow_open_session();
             root
         });
@@ -1170,7 +1154,7 @@ mod window_tests {
     #[test]
     fn a_chat_s_model_list_opens_over_its_button_and_what_is_picked_is_said_under_the_box() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, Some("chat"), true);
+        let (root, cx) = window(&mut app, Some("chat"));
         let model = bounds(&root, "pick-model", cx).expect("the model button is drawn");
         let effort = cx.debug_bounds("pick-effort").expect("the effort button is drawn");
         assert_eq!((model.size.height, effort.size.height), (px(36.), px(36.)));
@@ -1219,7 +1203,7 @@ mod window_tests {
     #[test]
     fn a_chat_s_effort_slider_takes_the_keys_a_name_and_a_press() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, Some("chat"), true);
+        let (root, cx) = window(&mut app, Some("chat"));
         let effort = bounds(&root, "pick-effort", cx).expect("the effort button is drawn");
         click(effort, cx);
         let slider = bounds(&root, "effort-slider", cx).expect("the slider is open");
@@ -1273,7 +1257,7 @@ mod window_tests {
     #[test]
     fn a_level_s_name_picks_it_while_the_session_s_effort_level_is_none_of_the_slider_s() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window_at(&mut app, Some("chat"), true, "turbo");
+        let (root, cx) = window_at(&mut app, Some("chat"), "turbo");
         let effort = bounds(&root, "pick-effort", cx).expect("the effort button is drawn");
         click(effort, cx);
         assert!(bounds(&root, "effort-slider", cx).is_some());
@@ -1284,29 +1268,13 @@ mod window_tests {
         assert_eq!(picks(&root, cx).effort.as_deref(), Some("low"));
     }
 
-    // gasho-web's MessageInput has no buttons without `pickers` on: the Beta feature just-chat-pickers off, a chat's
-    // message box has neither the session screen's nor its own.
-    #[test]
-    fn a_chat_has_no_model_or_effort_button_while_the_beta_feature_is_off() {
-        let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, Some("chat"), false);
-        assert!(bounds(&root, "pick-model", cx).is_none());
-        assert!(cx.debug_bounds("pick-effort").is_none());
-        for popover in [Popover::Model, Popover::Effort, Popover::EffortSlider] {
-            root.update(cx, |root, _| root.popover = Some(popover));
-            assert!(bounds(&root, "model-picker", cx).is_none());
-            assert!(cx.debug_bounds("effort-picker").is_none());
-            assert!(cx.debug_bounds("effort-slider").is_none());
-        }
-    }
-
     // gasho-web's `Composer`: the session screen's model list is its ModelPicker, 320px wide and 8px over its button,
     // its rows at least 48px high, the default first; its effort level is in a menu (`EffortPicker`, 256px wide), whose
     // levels close it and whose ultracode keeps it open; no line under the box.
     #[test]
     fn the_session_screen_s_model_list_and_effort_menu_are_gasho_web_s() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, None, true);
+        let (root, cx) = window(&mut app, None);
         let model = bounds(&root, "pick-model", cx).expect("the model button is drawn");
         click(model, cx);
         let list = bounds(&root, "model-picker", cx).expect("the list is open");
@@ -1340,7 +1308,7 @@ mod window_tests {
     #[test]
     fn what_is_picked_stays_with_its_session_and_goes_once_the_session_runs_with_it() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, None, true);
+        let (root, cx) = window(&mut app, None);
         root.update(cx, |root, cx| {
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!("the tests' window is connected")
@@ -1394,7 +1362,7 @@ mod window_tests {
     #[test]
     fn tab_goes_from_the_message_box_through_the_toolbar_s_buttons() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, None, true);
+        let (root, cx) = window(&mut app, None);
         bounds(&root, "pick-model", cx).expect("the model button is drawn");
         cx.update(|window, cx| window.focus(&root.read(cx).focus(INPUT, cx), cx));
         cx.run_until_parked();
@@ -1421,7 +1389,7 @@ mod window_tests {
     #[test]
     fn the_model_list_takes_the_keys_as_gasho_web_s() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, None, true);
+        let (root, cx) = window(&mut app, None);
         bounds(&root, "pick-model", cx).expect("the model button is drawn");
         cx.update(|window, cx| {
             let model = root.read(cx).toolbar_focus.model.clone();
@@ -1461,7 +1429,7 @@ mod window_tests {
     #[test]
     fn the_effort_menu_takes_the_keys_as_radix_s() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, None, true);
+        let (root, cx) = window(&mut app, None);
         let effort = bounds(&root, "pick-effort", cx).expect("the effort button is drawn");
         click(effort, cx);
         assert!(bounds(&root, "effort-picker", cx).is_some());

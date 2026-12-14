@@ -1,6 +1,6 @@
 //! Markdown drawn as gasho-web's `MarkdownText` and `UserMarkdown` draw it (`components/markdown.tsx`), with its code
 //! blocks as `CodeBlock` (`components/ui/ai-response.tsx`): the blocks one under another with CSS's margins between
-//! them, the larger of two that meet. In a card of a reply (the Beta feature ai-response-cards), as the card's own
+//! them, the larger of two that meet. In a card of a reply, as the card's own
 //! `MarkdownBlocks` draws them ([`Look::Card`]).
 
 use crate::ui::theme::rgb;
@@ -54,9 +54,9 @@ pub(super) struct Md<'a> {
     pub(super) detail: &'a Detail,
     pub(super) scale: f32,
     pub(super) look: Look,
-    /// An agent's reply, whose `gasho-ui` blocks are figures while the Beta feature reply-visuals is on.
+    /// An agent's reply, whose `gasho-ui` blocks are figures.
     pub(super) reply: bool,
-    /// Claude's reply in the conversation while the Beta feature reply-images is on: its images are pictures.
+    /// Claude's reply in the conversation: its images are pictures.
     pub(super) pictures: Option<Pictures<'a>>,
     pub(super) cx: &'a Context<'a, Root>,
 }

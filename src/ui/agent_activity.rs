@@ -1,13 +1,9 @@
-//! easyui's AI Agent Activity, as gasho-web's `components/ui/ai-agent-activity.tsx` draws it: what an agent did in a
-//! turn, its steps oldest first on a timeline, in a card of its reply (the Beta feature ai-response-cards,
-//! 4rtofl/Gasho.Epic#471). Its header opens and closes the timeline, and says how the steps went; a step opens on its
-//! labelled parts (what went in, what came out). A long timeline shows its latest steps, with a button for the ones
-//! before. The timeline and a step's parts open and close their height and opacity by the activity's spring, and the
-//! chevrons turn by it; where the OS asks for less motion, at once.
-//!
-//! While the agent works on a turn with the Beta feature activity-while-working (4rtofl/Gasho.Epic#548), it sits in the
-//! conversation itself with no frame (`bare`), and does not open: it shows its latest steps, the ones before above them
-//! on a press (`peek`, 4rtofl/Gasho.Epic#655).
+//! easyui's AI Agent Activity, as gasho-web's `components/ui/ai-agent-activity.tsx` draws it: what an agent does in a
+//! turn, its steps oldest first on a timeline (4rtofl/Gasho.Epic#471). While the agent works on a turn
+//! (4rtofl/Gasho.Epic#548), it sits in the conversation itself with no frame (`bare`), and does not open: it shows its
+//! latest steps, the ones before above them on a press (`peek`, 4rtofl/Gasho.Epic#655). Its header says how the steps
+//! go; a step opens on its labelled parts (what went in, what came out), its height and opacity by the activity's
+//! spring, and its chevron turns by it; where the OS asks for less motion, at once.
 //!
 //! What it holds is told by [`Activity`]; whether it is open, which steps are, and whether the earlier ones show, is
 //! kept by the card it is in ([`super::reply_card`]), which its presses go to.
@@ -72,8 +68,6 @@ pub(super) struct Step {
 /// How an activity is laid out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Look {
-    /// In its frame, in a card: its header opens and closes the timeline (`open`, `onOpenChange` and `limit`).
-    Framed,
     /// With no frame, in the conversation while the agent works (`bare`, `peek`, `title="Activity"`): its header does
     /// not open it; the timeline shows its latest steps, and the ones before too once `all` (「ほか N 件の作業」 was
     /// pressed). `waiting`: the agent said it waits to go on, which the header says when nothing runs (`statusLabel`).
@@ -90,29 +84,19 @@ pub(super) struct Activity {
     pub(super) key: String,
     /// The steps the timeline shows, while it is drawn: all but the `hidden` earliest.
     pub(super) steps: Vec<Step>,
-    /// How many steps it has, and, while the timeline is drawn, all their keys, which 「すべて開く」 opens.
+    /// How many steps it has.
     pub(super) total: usize,
-    pub(super) all: Vec<String>,
     /// How many of its steps are done, and how many failed.
     pub(super) done: usize,
     pub(super) errors: usize,
     /// The agent works on the turn (`isRunning`).
     pub(super) running: bool,
-    /// The timeline shows under the header.
-    pub(super) open: bool,
-    /// The timeline is drawn: while it shows, and while it closes.
-    pub(super) drawn: bool,
     /// How many of the earliest steps are not shown, for a button that shows them (`limit`); peeking, how many there
     /// are before the latest, shown or not.
     pub(super) hidden: usize,
     /// The window is at least 640px wide (`sm:`): the header has a dot between its title and how the steps went.
     pub(super) wide: bool,
     pub(super) scale: f32,
-}
-
-/// A frame of 70% of the border's (`border-border/70`).
-fn frame_border() -> gpui::Rgba {
-    rgba(0xffffff12)
 }
 
 /// `border-border/60`: the line under an open header, the timeline's line and the edge of a step's parts.
@@ -129,54 +113,22 @@ fn spring_or_at_once(reduced: bool) -> Timing {
     }
 }
 
-/// The activity in its frame (`rounded-xl border border-border/70 bg-foreground/[0.02]`): its header, and under it the
-/// timeline, opening and closing. Peeking, its header and the timeline, with no frame.
+/// The activity, with no frame (`bare`): its header and the timeline.
 pub(super) fn render(activity: Activity, layer: Option<&Slots>, cx: &Context<Root>) -> AnyElement {
     let reduced = motion_reduced(cx);
-    let key = activity.key.clone();
-    let header = header(&activity, layer, reduced, cx);
-    if let Look::Peek { .. } = activity.look {
-        return div()
-            .debug_selector(|| "activity".into())
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(header)
-            .child(timeline(&activity, layer, reduced, cx))
-            .into_any_element();
-    }
-    let timeline = activity.drawn.then(|| timeline(&activity, layer, reduced, cx));
-    let timeline = Cell::new(timeline);
-    let to = if activity.open { 1. } else { 0. };
+    let header = header(&activity, layer);
     div()
         .debug_selector(|| "activity".into())
         .w_full()
         .flex()
         .flex_col()
-        .overflow_hidden()
-        .rounded(px(RADIUS_XL))
-        .border_1()
-        .border_color(frame_border())
-        .bg(alpha(FOREGROUND(), 0x05))
         .child(header)
-        // `AnimatePresence initial={false}`: an activity first drawn open is not opened.
-        .child(div().flex().flex_col().with_transition(
-            SharedString::from(format!("activity-open-{key}")),
-            to,
-            spring_or_at_once(reduced),
-            move |fold, part| {
-                let Some(timeline) = timeline.take().filter(|_| part > 0.) else {
-                    return fold;
-                };
-                fold.opacity(part).child(part_height("height", part, timeline))
-            },
-        ))
+        .child(timeline(&activity, layer, reduced, cx))
         .into_any_element()
 }
 
-/// The header (`AgentActivityHeader`): the button that opens and closes the timeline, and while it is open, the
-/// buttons that open and close all the steps. Peeking, its title and how the steps go only (`toggles={false}`).
-fn header(activity: &Activity, layer: Option<&Slots>, reduced: bool, cx: &Context<Root>) -> Div {
+/// The header (`AgentActivityHeader`), peeking: its title and how the steps go only (`toggles={false}`).
+fn header(activity: &Activity, layer: Option<&Slots>) -> Div {
     let key = activity.key.clone();
     let (done, errors) = (activity.done, activity.errors);
     let scale = activity.scale;
@@ -224,10 +176,7 @@ fn header(activity: &Activity, layer: Option<&Slots>, reduced: bool, cx: &Contex
         .text_size(chat_px(13., scale))
         .font_weight(FontWeight::MEDIUM)
         .text_color(FOREGROUND())
-        .child(match activity.look {
-            Look::Framed => "作業の流れ",
-            Look::Peek { .. } => "Activity",
-        });
+        .child("Activity");
     // `hidden sm:inline-block`.
     let dot = activity
         .wide
@@ -241,85 +190,24 @@ fn header(activity: &Activity, layer: Option<&Slots>, reduced: bool, cx: &Contex
         .gap_x(px(12.))
         .gap_y(px(4.))
         .py(px(8.));
-    if let Look::Peek { .. } = activity.look {
-        // `border-b-0 px-0`.
-        return row.child(
-            div()
-                .flex()
-                .flex_1()
-                .min_w_0()
-                .min_h(px(32.))
-                .items_center()
-                .gap_2()
-                .children(label),
-        );
-    }
-    let toggle = key.clone();
-    let button = div()
-        .id(SharedString::from(format!("activity-toggle-{key}")))
-        .debug_selector(|| "activity-toggle".into())
-        .flex()
-        .flex_1()
-        .min_w_0()
-        .min_h(px(32.))
-        .items_center()
-        .gap_2()
-        .cursor_pointer()
-        .on_click(cx.listener(move |this, _, _, cx| this.toggle_activity(&toggle, cx)))
-        .child(icon("chevron-down", 14., alpha(MUTED_FG(), 0xb3)).with_transition(
-            "activity-chevron",
-            if activity.open { 0. } else { -90. },
-            spring_or_at_once(reduced),
-            |chevron, degrees| chevron.with_transformation(Transformation::rotate(radians(degrees.to_radians()))),
-        ))
-        .children(label);
-    let controls = activity.open.then(|| {
-        let link = |id: &str, label: &'static str| {
-            div()
-                .id(SharedString::from(format!("{id}-{key}")))
-                .py_1()
-                .cursor_pointer()
-                .text_color(MUTED_FG())
-                .hover_colors(anim::HoverColors::default().text(MUTED_FG(), FOREGROUND()))
-                .child(label)
-        };
-        let (open, close) = (key.clone(), key.clone());
-        let keys = activity.all.clone();
+    // `border-b-0 px-0`.
+    row.child(
         div()
-            .ml_auto()
             .flex()
-            .flex_none()
+            .flex_1()
+            .min_w_0()
+            .min_h(px(32.))
             .items_center()
-            .gap(px(10.))
-            .tw_text_xs_by(scale)
-            .child(
-                link("activity-open-all", "すべて開く")
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_steps(&open, &keys, cx))),
-            )
-            .child(div().text_color(rgba(0xffffff14)).child("/"))
-            .child(
-                link("activity-close-all", "すべて閉じる")
-                    .on_click(cx.listener(move |this, _, _, cx| this.close_steps(&close, cx))),
-            )
-    });
-    row.px(px(12.))
-        .when(activity.open, |b| b.border_b_1().border_color(line()))
-        .child(button)
-        .children(controls)
+            .gap_2()
+            .children(label),
+    )
 }
 
 /// The timeline (`AgentActivityTimeline` with `limit`): its latest steps, under a button for the ones before; or that
 /// nothing was done yet. Peeking (`peek`, `pt-1 px-0`), under a line that shows the ones before and takes them away.
 fn timeline(activity: &Activity, layer: Option<&Slots>, reduced: bool, cx: &Context<Root>) -> AnyElement {
     let scale = activity.scale;
-    let column = match activity.look {
-        Look::Framed => div().px(px(12.)).pt(px(12.)),
-        Look::Peek { .. } => div().pt_1(),
-    }
-    .w_full()
-    .flex()
-    .flex_col()
-    .pb(px(4.));
+    let column = div().pt_1().w_full().flex().flex_col().pb(px(4.));
     if activity.total == 0 {
         return column
             .child(
@@ -334,40 +222,11 @@ fn timeline(activity: &Activity, layer: Option<&Slots>, reduced: bool, cx: &Cont
     }
     let shown = &activity.steps;
     let key = activity.key.clone();
-    if let Look::Peek { all, .. } = activity.look {
-        let count = shown.len();
-        return column
-            .children((activity.hidden > 0).then(|| peek_line(&key, activity.hidden, all, scale, cx)))
-            .children(shown.iter().enumerate().map(|(i, step)| {
-                div()
-                    .when(i > 0, |b| b.mt_1())
-                    .child(item(&key, step, i + 1 == count, layer, reduced, scale, cx))
-            }))
-            .into_any_element();
-    }
-    let earlier = (activity.hidden > 0).then(|| {
-        let show = key.clone();
-        // `mb-2` under it, and `space-y-1` over the step after it.
-        div().flex().mb(px(12.)).child(
-            div()
-                .id(SharedString::from(format!("activity-earlier-{key}")))
-                .debug_selector(|| "activity-earlier".into())
-                .min_h(px(32.))
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .tw_text_xs_by(scale)
-                .text_color(MUTED_FG())
-                .hover_now(|b| b.text_color(FOREGROUND()).underline())
-                .on_click(cx.listener(move |this, _, _, cx| this.show_earlier_steps(&show, cx)))
-                .child(format!("前の {} 件を見る", activity.hidden)),
-        )
-    });
+    let Look::Peek { all, .. } = activity.look;
     let count = shown.len();
     column
-        .children(earlier)
+        .children((activity.hidden > 0).then(|| peek_line(&key, activity.hidden, all, scale, cx)))
         .children(shown.iter().enumerate().map(|(i, step)| {
-            // `space-y-1`.
             div()
                 .when(i > 0, |b| b.mt_1())
                 .child(item(&key, step, i + 1 == count, layer, reduced, scale, cx))

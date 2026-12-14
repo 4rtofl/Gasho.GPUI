@@ -1,5 +1,5 @@
-//! The images of Claude's Markdown in the conversation (`![説明](…)`), shown as pictures with the Beta feature
-//! reply-images (4rtofl/Gasho.Epic#576): where each is read from, as gasho-web's `lib/reply-images.ts` and
+//! The images of Claude's Markdown in the conversation (`![説明](…)`), shown as pictures
+//! (4rtofl/Gasho.Epic#576): where each is read from, as gasho-web's `lib/reply-images.ts` and
 //! `webImageSrc` (`lib/github-html.ts`) tell it. One on the web is read from its address; one inside the session's folder
 //! as the files panel reads its files (file.get); another by its absolute path, as the files Claude sent are read
 //! (gasho-hub's `/media/`), which gasho-daemon gives only for a file the session sent or was given.

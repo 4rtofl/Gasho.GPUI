@@ -1,5 +1,5 @@
-//! What the agent does in a turn while it works on it, in the conversation itself with no card (the Beta feature
-//! activity-while-working, 4rtofl/Gasho.Epic#548), as gasho-web's `WorkingTurn` and `WorkingActivity`
+//! What the agent does in a turn while it works on it, in the conversation itself with no card
+//! (4rtofl/Gasho.Epic#548), as gasho-web's `WorkingTurn` and `WorkingActivity`
 //! (`components/transcript.tsx`) draw it: 「いまの様子」 (what it waits for, or what it said last), its steps on an
 //! activity that peeks at the latest of them ([`agent_activity`]), the work it runs in the background, each with its
 //! stop button (`BackgroundList`, `components/background-tasks.tsx`), and the rows of the turn that are not steps. Its
@@ -43,25 +43,21 @@ pub(super) fn render(
     // What the latest turn's agent waits for (`useAwaiting`).
     let awaiting = live.awaiting.as_ref().filter(|_| turn.latest);
     let all = reply_turns::working_steps(&turn.steps(true), turn.entries);
-    // With the Beta feature work-steps, its calls of set_steps are neither shown nor counted.
+    // Its calls of set_steps are neither shown nor counted.
     let steps: Vec<TurnStep> = (all.iter())
-        .filter(|step| {
-            !drawn.cards.steps
-                || !matches!(step, TurnStep::Call(call) if work_steps::is_set_steps(call_of(call, turn.entries).name))
-        })
+        .filter(
+            |step| !matches!(step, TurnStep::Call(call) if work_steps::is_set_steps(call_of(call, turn.entries).name)),
+        )
         .copied()
         .collect();
     // The steps it wrote with set_steps, or that it goes on with from the turn before.
-    let plan = drawn.cards.steps.then(|| {
-        let calls: Vec<WorkCall<'_>> = (all.iter())
-            .filter_map(|step| match step {
-                TurnStep::Call(call) => Some(WorkCall::of(call, turn.entries, turn.at_work)),
-                TurnStep::Said(_) => None,
-            })
-            .collect();
-        work_steps::work_steps(&calls, turn.carried.as_deref())
-    });
-    let plan = plan.flatten();
+    let calls: Vec<WorkCall<'_>> = (all.iter())
+        .filter_map(|step| match step {
+            TurnStep::Call(call) => Some(WorkCall::of(call, turn.entries, turn.at_work)),
+            TurnStep::Said(_) => None,
+        })
+        .collect();
+    let plan = work_steps::work_steps(&calls, turn.carried.as_deref());
     let (activity, told_open) = {
         let mut states = drawn.state.states.borrow_mut();
         let state = states.entry(turn.key.clone()).or_default();
@@ -306,7 +302,7 @@ fn call_row(key: &str, call: &WorkCall<'_>, drawn: &Drawn<'_>) -> gpui::Div {
         )
 }
 
-/// The steps the agent wrote with set_steps, on the Stepper (`WorkStepsView`, the Beta feature work-steps):
+/// The steps the agent wrote with set_steps, on the Stepper (`WorkStepsView`):
 /// 「作業の工程」 and how many are done (and how many calls failed, in red), then the steps. Each step's calls are closed
 /// at first and open on a press of its row, and stay as they are once it is done; the step now says, while closed,
 /// the ring (while a call runs), how many calls it made and the latest of them.
@@ -446,12 +442,9 @@ fn activity_of(
         key: turn.key.clone(),
         steps: activity_steps(turn, steps, &statuses, from, state),
         total: steps.len(),
-        all: Vec::new(),
         done: statuses.iter().filter(|&&s| s == Status::Success).count(),
         errors: statuses.iter().filter(|&&s| s == Status::Error).count(),
         running: generating,
-        open: false,
-        drawn: true,
         hidden: before,
         wide: drawn.wide,
         scale: drawn.scale,
@@ -781,7 +774,6 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod window_tests {
-    use gasho_gpui::state::{ACTIVITY_WHILE_WORKING, AI_RESPONSE_CARDS, WORK_STEPS};
     use gpui::{Entity, Pixels, TestAppContext, VisualTestContext, size};
     use serde_json::{Value, json};
 
@@ -790,8 +782,6 @@ mod window_tests {
     use super::super::super::tests::{hub_event, root_for_test};
     use super::super::window_tests::{click, moving, redraw, set_with};
     use super::*;
-
-    const BOTH: &[&str] = &[AI_RESPONSE_CARDS, ACTIVITY_WHILE_WORKING];
 
     /// The session s1, `status`, started from Gasho, its agent waiting for a test (`awaiting`) and running it in the
     /// background (`background`).
@@ -837,15 +827,10 @@ mod window_tests {
         Value::Array(entries)
     }
 
-    fn window<'a>(
-        app: &'a mut TestAppContext,
-        session: Value,
-        entries: Value,
-        features: &'static [&'static str],
-    ) -> (Entity<Root>, &'a mut VisualTestContext) {
+    fn window(app: &mut TestAppContext, session: Value, entries: Value) -> (Entity<Root>, &mut VisualTestContext) {
         let (root, cx) = window_for_test(app, |cx| {
             let mut root = root_for_test("m1", "s1", cx);
-            set_with(&mut root, session, entries, features);
+            set_with(&mut root, session, entries);
             root
         });
         cx.simulate_resize(size(px(1400.), px(900.)));
@@ -854,7 +839,7 @@ mod window_tests {
     }
 
     fn change(root: &Entity<Root>, cx: &mut VisualTestContext, session: Value, entries: Value) {
-        root.update(cx, |root, _| set_with(root, session, entries, BOTH));
+        root.update(cx, |root, _| set_with(root, session, entries));
         redraw(root, cx);
     }
 
@@ -870,12 +855,12 @@ mod window_tests {
         })
     }
 
-    // gasho-web's `TurnRows` with both Beta features: while Claude works on the turn, what it does in place of its
-    // card, and once it is done, its card with the agent's mark and no activity. Either feature alone does not.
+    // gasho-web's `TurnRows`: while Claude works on the turn, what it does in place of its card, and once it is done,
+    // its card with the agent's mark and no activity.
     #[test]
-    fn with_both_beta_features_a_turn_at_work_shows_what_claude_does_and_once_done_its_card() {
+    fn a_turn_at_work_shows_what_claude_does_and_once_done_its_card() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, session("busy", false, false), conversation(false), BOTH);
+        let (root, cx) = window(&mut app, session("busy", false, false), conversation(false));
         assert!(drawn(cx, "working-turn"));
         assert!(!drawn(cx, "reply-card"));
         assert!(drawn(cx, "working-said"), "what it said last");
@@ -890,14 +875,6 @@ mod window_tests {
         assert!(drawn(cx, "reply-agent"), "the agent's mark in its header");
         assert!(!drawn(cx, "activity"), "no activity in it");
         assert!(moving(&root, cx).is_empty(), "no orb");
-
-        for features in [&[AI_RESPONSE_CARDS][..], &[ACTIVITY_WHILE_WORKING]] {
-            let mut app = TestAppContext::single();
-            let (_, cx) = window(&mut app, session("busy", false, false), conversation(false), features);
-            assert!(!drawn(cx, "working-turn"), "{features:?}");
-            assert!(!drawn(cx, "reply-agent"), "{features:?}");
-            assert_eq!(drawn(cx, "reply-card"), features == [AI_RESPONSE_CARDS], "{features:?}");
-        }
     }
 
     // `showsWorking` once the turn is done: the latest turn, whose agent said it waits, shows what it waits for and,
@@ -905,7 +882,7 @@ mod window_tests {
     #[test]
     fn the_latest_turn_whose_agent_waits_shows_what_it_waits_for_and_what_it_wrote_folded() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, session("idle", true, false), conversation(false), BOTH);
+        let (root, cx) = window(&mut app, session("idle", true, false), conversation(false));
         assert!(drawn(cx, "working-turn"));
         assert!(drawn(cx, "working-awaiting"));
         assert!(
@@ -929,7 +906,7 @@ mod window_tests {
     #[test]
     fn the_line_over_the_latest_steps_shows_the_ones_before_and_takes_them_away() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, session("busy", false, false), conversation(false), BOTH);
+        let (root, cx) = window(&mut app, session("busy", false, false), conversation(false));
         click(cx, "activity-peek");
         redraw(&root, cx);
         assert_eq!(state(&root, cx), (true, false));
@@ -945,7 +922,7 @@ mod window_tests {
                 {"type": "tool_use", "id": "t1", "name": "Bash", "input": "{\"command\":\"ls\"}"}
             ]}
         ]);
-        let (_, cx) = window(&mut app, session("busy", false, false), two, BOTH);
+        let (_, cx) = window(&mut app, session("busy", false, false), two);
         assert!(drawn(cx, "activity-step"));
         assert!(!drawn(cx, "activity-peek"), "no step before the latest two");
     }
@@ -955,7 +932,7 @@ mod window_tests {
     #[test]
     fn the_work_in_the_background_shows_in_the_latest_turn_in_place_of_over_the_message_box() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, session("busy", false, true), conversation(false), BOTH);
+        let (root, cx) = window(&mut app, session("busy", false, true), conversation(false));
         let list = cx.debug_bounds("background-list").expect("in what Claude does");
         let turn = cx.debug_bounds("working-turn").expect("what Claude does");
         assert!(turn.contains(&list.center()));
@@ -968,16 +945,6 @@ mod window_tests {
         let card = cx.debug_bounds("reply-card").expect("its card");
         assert!(card.contains(&list.center()));
         assert!(!drawn(cx, "background-tasks"));
-
-        let mut app = TestAppContext::single();
-        let features = &[AI_RESPONSE_CARDS][..];
-        let (_, cx) = window(&mut app, session("idle", false, true), conversation(false), features);
-        assert!(!drawn(cx, "background-list"));
-        assert!(
-            drawn(cx, "background-tasks"),
-            "over the message box without activity-while-working"
-        );
-        assert!(drawn(cx, "toggle-background"));
     }
 
     // `motion-reduce:animate-none` on the spinner and on the dot of 「実行中」, and `motion-reduce:hidden` on the ping
@@ -987,15 +954,13 @@ mod window_tests {
         for (reduce, moving) in [(true, 0), (false, 3)] {
             let mut app = TestAppContext::single();
             app.update(|cx| anim::set_motion_reduced(cx, reduce));
-            let (root, cx) = window(&mut app, session("busy", false, true), conversation(false), BOTH);
+            let (root, cx) = window(&mut app, session("busy", false, true), conversation(false));
             let layer = root.read_with(cx, |root, _| root.parts.over_conversation.entity_id());
             let before = anim::moving::times(layer);
             cx.update(|_, cx| cx.notify(layer));
             assert_eq!(anim::moving::times(layer) - before, moving, "reduced: {reduce}");
         }
     }
-
-    const STEPS: &[&str] = &[AI_RESPONSE_CARDS, ACTIVITY_WHILE_WORKING, WORK_STEPS];
 
     fn said(uuid: &str, role: &str, text: &str) -> Value {
         json!({"uuid": uuid, "role": role, "blocks": [{"type": "text", "text": text}]})
@@ -1053,7 +1018,7 @@ mod window_tests {
     }
 
     fn change_steps(root: &Entity<Root>, cx: &mut VisualTestContext, session: Value, entries: Vec<Value>) {
-        root.update(cx, |root, _| set_with(root, session, Value::Array(entries), STEPS));
+        root.update(cx, |root, _| set_with(root, session, Value::Array(entries)));
         redraw(root, cx);
     }
 
@@ -1074,7 +1039,7 @@ mod window_tests {
     #[test]
     fn with_set_steps_in_the_turn_what_claude_does_is_its_steps_on_the_stepper() {
         let mut app = TestAppContext::single();
-        let (_, cx) = window(&mut app, session("busy", false, false), Value::Array(working()), STEPS);
+        let (_, cx) = window(&mut app, session("busy", false, false), Value::Array(working()));
         assert!(drawn(cx, "work-steps"));
         for step in ["step-0-complete", "step-1-current", "step-2-upcoming"] {
             assert!(drawn(cx, step), "{step}");
@@ -1107,7 +1072,7 @@ mod window_tests {
         for reduce in [false, true] {
             let mut app = TestAppContext::single();
             app.update(|cx| anim::set_motion_reduced(cx, reduce));
-            let (root, cx) = window(&mut app, session("busy", false, false), Value::Array(working()), STEPS);
+            let (root, cx) = window(&mut app, session("busy", false, false), Value::Array(working()));
             let whole = px(14. * 20.5 / 24.);
             let near = |a: Pixels, b: Pixels| (a - b).abs() < px(0.5);
             assert!(
@@ -1165,7 +1130,7 @@ mod window_tests {
     #[test]
     fn a_step_s_calls_open_and_close_on_a_press_of_its_row() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, session("busy", false, false), Value::Array(working()), STEPS);
+        let (root, cx) = window(&mut app, session("busy", false, false), Value::Array(working()));
         assert!(!drawn(cx, "work-calls"));
         assert!(drawn(cx, "step-now"));
         assert!(drawn(cx, "progress-ring"), "its latest call runs");
@@ -1209,7 +1174,7 @@ mod window_tests {
         let mut entries = working();
         entries.push(result("r3", "c3", false));
         let mut app = TestAppContext::single();
-        let (_, cx) = window(&mut app, session("busy", false, false), Value::Array(entries), STEPS);
+        let (_, cx) = window(&mut app, session("busy", false, false), Value::Array(entries));
         assert!(drawn(cx, "step-now"));
         assert!(!drawn(cx, "progress-ring"));
     }
@@ -1224,7 +1189,7 @@ mod window_tests {
             result("rw", "w1", false),
         ]);
         let mut app = TestAppContext::single();
-        let (_, cx) = window(&mut app, session("idle", true, false), Value::Array(entries), STEPS);
+        let (_, cx) = window(&mut app, session("idle", true, false), Value::Array(entries));
         let note = cx.debug_bounds("working-awaiting").expect("「いまの様子」");
         assert!(note.bottom() < cx.debug_bounds("work-steps").expect("the steps").top());
     }
@@ -1253,7 +1218,7 @@ mod window_tests {
         let mut after = before.clone();
         after.extend([said("u2", "user", "CI が終わりました"), bash("a2", "c2", "gh run view")]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, session("busy", false, false), Value::Array(after), STEPS);
+        let (root, cx) = window(&mut app, session("busy", false, false), Value::Array(after));
         assert!(drawn(cx, "work-steps"));
         assert!(drawn(cx, "step-0-complete") && drawn(cx, "step-1-current") && drawn(cx, "step-2-upcoming"));
         // Its calls are those of the turn before and its own, the latest of them running.
@@ -1276,17 +1241,12 @@ mod window_tests {
         assert!(drawn(cx, "activity"));
     }
 
-    // A turn with no set_steps, and the feature off, show the activity as before.
+    // A turn with no set_steps shows the activity.
     #[test]
-    fn with_no_set_steps_or_the_feature_off_the_activity_shows_as_before() {
+    fn with_no_set_steps_the_activity_shows() {
         let plain = json!([said("u1", "user", "テスト"), bash("a1", "c1", "npm test")]);
         let mut app = TestAppContext::single();
-        let (_, cx) = window(&mut app, session("busy", false, false), plain, STEPS);
-        assert!(drawn(cx, "activity"));
-        assert!(!drawn(cx, "work-steps"));
-
-        let mut app = TestAppContext::single();
-        let (_, cx) = window(&mut app, session("busy", false, false), Value::Array(working()), BOTH);
+        let (_, cx) = window(&mut app, session("busy", false, false), plain);
         assert!(drawn(cx, "activity"));
         assert!(!drawn(cx, "work-steps"));
     }
@@ -1296,7 +1256,7 @@ mod window_tests {
     #[test]
     fn what_a_stop_said_is_under_the_list_until_nothing_runs() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, session("idle", false, true), conversation(false), BOTH);
+        let (root, cx) = window(&mut app, session("idle", false, true), conversation(false));
         let result = |request: &str, result: Value| {
             hub_event(json!({"type": "command.result", "requestId": request, "machine": "m1", "result": result}))
         };

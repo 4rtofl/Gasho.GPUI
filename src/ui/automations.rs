@@ -1,5 +1,5 @@
-//! The 「自動処理」 screen (gasho-web's `views/automations.tsx`, 4rtofl/Gasho.Epic#251), opened from the sidebar while
-//! the Beta feature `github-automations` is enabled: the automations of each working server (made in a conversation
+//! The 「自動処理」 screen (gasho-web's `views/automations.tsx`, 4rtofl/Gasho.Epic#251), opened from the sidebar: the
+//! automations of each working server (made in a conversation
 //! with `gasho-daemon automation`), a switch to pause or resume each, and what they started or let pass, in a table as
 //! gasho-web's `DataTable` draws it. gasho-daemon keeps them and runs them; this screen only shows them and pauses them.
 
@@ -12,11 +12,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::automation::{
-    Automation, AutomationFolder, AutomationRun, AutomationTrigger, condition_texts, event_text, folder_text,
-    skip_text, trigger_text,
+    Automation, AutomationFolder, AutomationRun, condition_texts, event_text, folder_text, skip_text, trigger_text,
 };
 use gasho_gpui::motion::{DurationSpring, Tween};
-use gasho_gpui::state::{ClientToHub, CommandResult, GITHUB_AUTOMATIONS, MachineInfo, REVIEW_REQUEST_AUTOMATIONS};
+use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo};
 use gasho_gpui::usage::now_ms;
 use gpui::{
     AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle, FontWeight, ScrollHandle, SharedString, Window, div,
@@ -274,10 +273,7 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        if live.route != Route::Automations
-            || !matches!(live.link, Link::Online)
-            || !live.machines.beta_enabled(GITHUB_AUTOMATIONS)
-        {
+        if live.route != Route::Automations || !matches!(live.link, Link::Online) {
             return;
         }
         let (key, machines) = runs_key(live);
@@ -369,8 +365,6 @@ impl Root {
 }
 
 pub(super) fn render(live: &Live, page: &Automations, width: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let enabled = live.machines.beta_enabled(GITHUB_AUTOMATIONS);
-    let requests = live.machines.beta_enabled(REVIEW_REQUEST_AUTOMATIONS);
     let machines = with_automations(live);
     let many = machines.len() > 1;
     let clock = &Clock::new(now_ms());
@@ -385,10 +379,6 @@ pub(super) fn render(live: &Live, page: &Automations, width: f32, cx: &Context<R
         .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("自動処理"));
     let content = if !live.machines.received {
         content.child(note_box("読み込み中…"))
-    } else if !enabled {
-        content.child(note_box(
-            "Beta 機能「GitHub の出来事で起動する自動処理」が有効なときに使えます。",
-        ))
     } else {
         let none = machines.iter().all(|(_, a)| a.is_empty());
         let list = div()
@@ -405,7 +395,7 @@ pub(super) fn render(live: &Live, page: &Automations, width: f32, cx: &Context<R
                 b.children(machines.iter().flat_map(|(m, automations)| {
                     automations
                         .iter()
-                        .map(move |a| automation_card(m, a, many, requests, page, clock, cx).into_any_element())
+                        .map(move |a| automation_card(m, a, many, page, clock, cx).into_any_element())
                 }))
             });
         content
@@ -459,13 +449,11 @@ fn outline_badge(mark: &'static str, words: &'static str) -> Div {
         .child(words)
 }
 
-/// An automation's card (gasho-web's `AutomationCard`). `requests`: whether the Beta feature
-/// review-request-automations is enabled, without which one of a review requested starts nothing.
+/// An automation's card (gasho-web's `AutomationCard`).
 fn automation_card(
     m: &MachineInfo,
     a: &Automation,
     show_server: bool,
-    requests: bool,
     page: &Automations,
     clock: &Clock,
     cx: &Context<Root>,
@@ -509,7 +497,6 @@ fn automation_card(
             _ => "まだありません".into(),
         }),
     ));
-    let review_request = matches!(a.trigger, AutomationTrigger::ReviewRequest { .. });
     let term_width = if show_server { TERM_WIDE } else { TERM_WIDTH };
     div()
         .flex()
@@ -592,14 +579,6 @@ fn automation_card(
                         .child(dd.flex_1())
                 })),
         )
-        .when(review_request && !requests, |b| {
-            b.child(
-                div()
-                    .tw_text_xs()
-                    .text_color(rgb(AMBER_400))
-                    .child("Beta 機能「レビューの依頼で起動する自動処理」が有効でないので、起動しません。"),
-            )
-        })
         .when_some(a.error.clone(), |b, e| {
             b.child(div().tw_text_xs().text_color(rgb(AMBER_400)).child(e))
         })

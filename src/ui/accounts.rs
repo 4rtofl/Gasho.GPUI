@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gasho_gpui::state::{
-    ACCOUNT_USAGE, AccountLogin, AgentAccount, AgentAccounts, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo,
-    Machines, SessionStatus, agent_name, display_name,
+    AccountLogin, AgentAccount, AgentAccounts, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo, Machines,
+    SessionStatus, agent_name, display_name,
 };
 use gasho_gpui::usage::{account_usage_line, now_ms};
 use gpui::{
@@ -290,12 +290,9 @@ impl Accounts {
     }
 }
 
-/// The logged-in accounts whose usage the list shows, as gasho-web's `usageTargets`: with the Beta feature
-/// account-usage, of the connected working servers whose gasho-daemon reads it.
+/// The logged-in accounts whose usage the list shows, as gasho-web's `usageTargets`: of the connected working servers
+/// whose gasho-daemon reads it.
 fn usage_targets(machines: &Machines) -> Vec<(String, &'static str, String)> {
-    if !machines.beta_enabled(ACCOUNT_USAGE) {
-        return vec![];
-    }
     machines
         .list
         .iter()
@@ -628,7 +625,6 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
     let mut machines: Vec<_> = live.machines.list.iter().collect();
     machines.sort_by_key(|m| !m.connected);
     let layer = &root.parts.overlays_motion;
-    let usage = live.machines.beta_enabled(ACCOUNT_USAGE);
     let online = matches!(live.link, Link::Online);
     div()
         .id("accounts-overlay")
@@ -744,7 +740,7 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
                                                         agent,
                                                         root.accounts.machines.get(&m.id).and_then(|a| a.get(agent)),
                                                         m.connected && online,
-                                                        usage && m.can_read_account_usage,
+                                                        m.can_read_account_usage,
                                                         layer,
                                                         cx,
                                                     )
@@ -1553,7 +1549,7 @@ mod tests {
     }
 
     #[test]
-    fn the_usage_of_the_accounts_is_read_with_the_beta_feature_only_and_again_as_they_change() {
+    fn the_usage_of_the_accounts_is_read_and_again_as_they_change() {
         let mut server = machine("server", &["home", "other"], None);
         server.can_read_account_usage = true;
         let mut machines = Machines::default();
@@ -1562,16 +1558,6 @@ mod tests {
             open: true,
             ..Default::default()
         };
-        assert!(!accounts.usage_to_read(&machines), "account-usage is off");
-        machines.beta = serde_json::from_value(json!({
-            "channel": "beta",
-            "features": [{
-                "id": ACCOUNT_USAGE, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#500", "status": "trial",
-                "default": false, "requires": {}, "on": true, "chosen": true, "enabled": true, "missing": []
-            }],
-        }))
-        .ok();
-        assert!(machines.beta.is_some());
         assert!(accounts.usage_to_read(&machines));
         assert!(
             !accounts.usage_to_read(&machines),
