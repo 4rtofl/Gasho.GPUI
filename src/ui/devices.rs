@@ -9,12 +9,13 @@ use gasho_gpui::{
     bulk_update::{self, UpdateAll, UpdateTarget, version_key},
     hub::{self, DeviceInfo, PairingCode},
     motion::{DurationSpring, Tween},
+    release_channel,
     state::{AgentStateLine, ClientToHub, CommandResult, DbWriteFailure, LatestVersions, UpdateInfo},
     usage::{db_write_warning, elapsed_time_changes, now_ms, relative_time_changes},
 };
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, FontWeight, PromptButton, PromptLevel, ScrollHandle,
-    SharedString, Stateful, Task, Window, div, prelude::*, px, rgb, rgba,
+    AnyElement, App, Context, Div, ElementId, Entity, FontWeight, ScrollHandle, SharedString, Stateful, Task, Window,
+    div, prelude::*, px, rgb, rgba,
 };
 
 use super::anim::{HoverColorsExt, Hovered};
@@ -34,6 +35,8 @@ use super::{
     },
 };
 
+/// How long a restart may take before its row suggests looking at the log.
+const RESTART_SLOW_MS: f64 = 2. * 60_000.;
 const DAEMON_INSTALL: &str = "curl -fsSL https://gasho.4rtofl.org/daemon/install.sh | sh";
 const HUB_INSTALL: &str = "npx @4rtofl/gasho-hub@latest service install";
 
@@ -43,6 +46,28 @@ enum Sort {
     Kind,
     Created,
     Seen,
+}
+
+/// What the dialog of an update asks before it starts (gasho-web's `ConfirmUpdate`, `ConfirmServerUpdate` and
+/// `ConfirmUpdateEverything`).
+pub enum UpdateAsk {
+    One(UpdateTarget),
+    All(Vec<UpdateTarget>),
+}
+
+/// Updating one, or all with 「すべて更新」, asked in a dialog over the screen first.
+pub struct UpdateDialog {
+    pub ask: UpdateAsk,
+    /// The update's command, until it is answered: the dialog stays open, 「始めています…」.
+    pub request: Option<String>,
+    /// Why it did not start: the dialog stays open to try again.
+    pub error: Option<SharedString>,
+}
+
+impl UpdateDialog {
+    pub fn busy(&self) -> bool {
+        self.request.is_some()
+    }
 }
 
 /// Renaming another device, or revoking its registration, in a dialog over the screen.
@@ -155,9 +180,13 @@ impl Devices {
         self.to_updates.set(true);
     }
 
+    /// The connection was lost: 「すべて更新」 is left, unless it waits for the Gasho server's update, whose restart drops
+    /// it: the run goes on once this app is connected again (gasho-web's `waitForUpdate`).
     pub(super) fn connection_lost(&mut self) {
         self.pending.clear();
-        self.all = None;
+        if !self.all.as_ref().is_some_and(UpdateAll::waits_for_hub) {
+            self.all = None;
+        }
     }
 
     /// Leaving the screen: the one being updated goes on, the rest are not started.
@@ -243,7 +272,18 @@ impl Root {
         self.devices.pending.retain(|_, (_, at)| now - *at < 20_000.);
         let given_up = self.devices.pending.len() != pending;
         if given_up {
-            self.devices.error = Some("更新の開始を確認できませんでした。".into());
+            let waiting: Vec<String> = self.devices.pending.keys().cloned().collect();
+            match self
+                .update_dialog()
+                .filter(|d| d.request.as_ref().is_some_and(|r| !waiting.contains(r)))
+            {
+                // As gasho-web's `sendCommand` that is not answered.
+                Some(d) => {
+                    d.request = None;
+                    d.error = Some("応答がありませんでした。".into());
+                }
+                None => self.devices.error = Some("更新の開始を確認できませんでした。".into()),
+            }
         }
         given_up || (self.devices_open() && now >= self.devices.redraw_at.get())
     }
@@ -424,59 +464,65 @@ impl Root {
         }
     }
 
-    fn confirm_device_action(&mut self, action: Confirm, window: &mut Window, cx: &mut Context<Self>) {
-        let (title, detail, label) = match &action {
-            Confirm::UpdateAll(targets) => {
-                let Screen::Connected(live) = &self.screen else {
-                    return;
-                };
-                (
-                    format!("{} 件を更新しますか？", targets.len()),
-                    bulk_update::describe(&live.machines, targets),
-                    "更新する",
-                )
-            }
-            Confirm::Update(target) => (
-                format!(
-                    "{} を {} に{}ますか？",
-                    target.name,
-                    target.version,
-                    if target.back { "戻し" } else { "更新し" }
-                ),
-                if target.machine.is_some() {
-                    "動かし直すあいだ、この working server の様子が届きません。セッションは動き続けます。".to_owned()
-                } else {
-                    "起動し直すあいだ、Gasho との接続が切れます。セッションは working server で動き続けます。"
-                        .to_owned()
-                },
-                if target.back { "戻す" } else { "更新する" },
-            ),
-        };
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            &title,
-            Some(&detail),
-            &[
-                PromptButton::Ok(label.into()),
-                PromptButton::Cancel("キャンセル".into()),
-            ],
+    fn confirm_device_action(&mut self, ask: UpdateAsk, window: &Window, cx: &mut Context<Self>) {
+        // Closed, the dialog gives the focus back to the button it was opened from, as Radix's does.
+        let opener = self.dialog_opener_now(window, cx);
+        self.open_dialog(
+            Dialog::DeviceUpdate(UpdateDialog {
+                ask,
+                request: None,
+                error: None,
+            }),
             cx,
         );
-        cx.spawn(async move |this, cx| {
-            if answer.await == Ok(0) {
-                this.update(cx, |this, cx| {
-                    if !this.devices_open() {
-                        return;
-                    }
-                    match action {
-                        Confirm::Update(target) => this.start_device_update(target, cx),
-                        Confirm::UpdateAll(targets) => this.start_update_all(targets, cx),
-                    }
-                })
-                .ok();
+        self.dialog_opener = opener;
+    }
+
+    fn update_dialog(&mut self) -> Option<&mut UpdateDialog> {
+        match &mut self.screen {
+            Screen::Connected(live) => match &mut live.dialog {
+                Some(Dialog::DeviceUpdate(d)) => Some(d),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// 「更新する」 of the dialog: one update starts and the dialog waits for its answer; 「すべて更新」 closes it and
+    /// its run starts.
+    pub(super) fn run_device_update(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.update_dialog().filter(|d| !d.busy()) else {
+            return;
+        };
+        match &d.ask {
+            UpdateAsk::All(targets) => {
+                let targets = targets.clone();
+                if let Screen::Connected(live) = &mut self.screen {
+                    live.dialog = None;
+                }
+                self.start_update_all(targets, cx);
             }
-        })
-        .detach();
+            UpdateAsk::One(target) => {
+                let target = target.clone();
+                if self.devices.update_pending(target.machine.as_deref()) || self.devices.updating_all() {
+                    return;
+                }
+                if let Some(all) = &mut self.devices.all {
+                    all.failures.remove(&target.machine);
+                }
+                let sent = self.send_update(target);
+                if let Some(d) = self.update_dialog() {
+                    match sent {
+                        Ok(request_id) => {
+                            d.request = Some(request_id);
+                            d.error = None;
+                        }
+                        Err(error) => d.error = Some(error.into()),
+                    }
+                }
+            }
+        }
+        cx.notify();
     }
 
     fn check_latest(&mut self, cx: &mut Context<Self>) {
@@ -489,20 +535,6 @@ impl Root {
                 .map(|error| error.to_string());
             cx.notify();
         }
-    }
-
-    fn start_device_update(&mut self, target: UpdateTarget, cx: &mut Context<Self>) {
-        if self.devices.update_pending(target.machine.as_deref()) || self.devices.updating_all() {
-            return;
-        }
-        if !matches!(&self.screen, Screen::Connected(live) if matches!(live.link, Link::Online)) {
-            return;
-        }
-        if let Some(all) = &mut self.devices.all {
-            all.failures.remove(&target.machine);
-        }
-        self.devices.error = self.send_update(target).err();
-        cx.notify();
     }
 
     /// Sends the command that updates `target`, and waits for its answer (`devices_result`).
@@ -555,11 +587,10 @@ impl Root {
                 return;
             };
             let now = Instant::now();
-            all.observe(&live.machines, now);
+            all.observe(&live.machines, matches!(live.link, Link::Online), now);
             let Some(target) = all.begin_next(&live.machines, now) else {
                 break;
             };
-            let daemon = target.machine.is_some();
             let sent = self.send_update(target);
             let Some(all) = &mut self.devices.all else {
                 return;
@@ -567,16 +598,14 @@ impl Root {
             match sent {
                 Ok(request_id) => {
                     all.sent(request_id);
-                    if daemon {
-                        // Looked at again when the wait is over, though no message comes.
-                        cx.spawn(async move |this, cx| {
-                            cx.background_executor()
-                                .timer(bulk_update::WAIT + Duration::from_secs(1))
-                                .await;
-                            this.update(cx, |this, cx| this.update_all_step(cx)).ok();
-                        })
-                        .detach();
-                    }
+                    // Looked at again when the wait is over, though no message comes.
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(bulk_update::WAIT + Duration::from_secs(1))
+                            .await;
+                        this.update(cx, |this, cx| this.update_all_step(cx)).ok();
+                    })
+                    .detach();
                 }
                 Err(error) => all.send_failed(&error),
             }
@@ -593,19 +622,31 @@ impl Root {
             .all
             .as_mut()
             .is_some_and(|all| all.answered(request_id, result.ok, result.error.as_deref()));
+        let asked = self
+            .update_dialog()
+            .filter(|d| d.request.as_deref() == Some(request_id));
+        if let Some(d) = asked {
+            d.request = None;
+            if !result.ok {
+                d.error = Some(
+                    result
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| "更新を始められませんでした。".into())
+                        .into(),
+                );
+            } else if let Screen::Connected(live) = &mut self.screen {
+                live.dialog = None;
+            }
+        } else if !result.ok && !in_all {
+            self.devices.error = Some(super::failed("更新を始められませんでした", result).to_string());
+        }
         if result.ok {
             self.devices.started.insert(target.machine, target.version);
-        } else if !in_all {
-            self.devices.error = Some(super::failed("更新を始められませんでした", result).to_string());
         }
         self.update_all_step(cx);
         cx.notify();
     }
-}
-
-enum Confirm {
-    Update(UpdateTarget),
-    UpdateAll(Vec<UpdateTarget>),
 }
 
 impl Clock {
@@ -830,6 +871,210 @@ pub(super) fn render_revoke(d: &DeviceDialog, focus: &DialogFocus, cx: &Context<
         )
 }
 
+/// The link to the changes from the running version to the one an update takes it to, on GitHub (gasho-web's
+/// `ChangesLink`).
+fn changes_link(id: impl Into<ElementId>, from: &str, url: String, cx: &Context<Root>) -> Hovered<Stateful<Div>> {
+    row()
+        .id(id)
+        .gap_1()
+        .cursor_pointer()
+        .text_color(rgb(FOREGROUND))
+        .hover_now(|s| s.underline())
+        .child(format!("{from} からの変更を GitHub で見る"))
+        .child(icon("external-link", 14., rgb(FOREGROUND)))
+        .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+}
+
+/// What the dialog of one update says it does (gasho-web's `ConfirmUpdate` and `ConfirmServerUpdate`): its title,
+/// its lines, and the version it goes from where it shows the changes.
+pub(super) fn one_update_text(live: &Live, target: &UpdateTarget) -> (String, Vec<String>, Option<String>) {
+    let back = target.back;
+    let ask = if back { "戻しますか" } else { "更新しますか" };
+    let v = &target.version;
+    match &target.machine {
+        Some(id) => {
+            let machine = live.machines.list.iter().find(|m| m.id == *id);
+            let update = machine.and_then(|m| m.update.as_ref());
+            let installed = update.is_some_and(|u| u.installed.contains(v));
+            let (inputs, requests) = machine.map(bulk_update::pending_work).unwrap_or_default();
+            let mut lines = vec![
+                if installed {
+                    format!("入っている {v} に切り替えて、gasho-daemon を動かし直します。")
+                } else {
+                    format!(
+                        "{v} を取り込み、起動できることを確かめてから切り替えて、gasho-daemon を動かし直します。うまくいかなかったときは、何も変えません。"
+                    )
+                },
+                "セッションは止まりません。動かし直すあいだ（10秒ほど）は、この working server の様子が届きません。"
+                    .into(),
+            ];
+            // A version older than the running one may not go back by itself.
+            if let Some(ms) = update.and_then(|u| u.trial_ms).filter(|_| !back) {
+                lines.push(format!(
+                    "新しいバージョンがうまく起動しなかったとき（{}のうちに止まったとき）は、自動で前のバージョンに戻します。",
+                    bulk_update::trial_length(ms)
+                ));
+            }
+            if inputs > 0 {
+                lines.push(format!("送るのを待っている入力が {inputs} 件あります。送り終えてから切り替えます。5分たっても残っているときは、更新をやめます。"));
+            }
+            if requests > 0 {
+                lines.push(format!("権限の確認を待っているものが {requests} 件あります。動かし直したあとは Gasho から答えられなくなるので、端末か公式アプリで答えてください。"));
+            }
+            let from = machine.and_then(|m| m.daemon_version.clone()).filter(|_| !back);
+            (
+                format!("「{}」の gasho-daemon を {v} に{ask}？", target.name),
+                lines,
+                from,
+            )
+        }
+        None => {
+            let server = live.machines.server.as_ref();
+            let installed = server
+                .and_then(|s| s.update.as_ref())
+                .is_some_and(|u| u.installed.contains(v));
+            let lines = vec![
+                if installed {
+                    format!("入っている {v} に切り替えて、Gasho サーバーを起動し直します。")
+                } else {
+                    format!("{v} を取り込み、起動できるかと、データベースを開けるか（写しで）を確かめてから切り替えて、Gasho サーバーを起動し直します。うまくいかなかったときは、何も変えません。")
+                },
+                "処理中の命令（セッションへの送信、起動、プラグインの追加など）が終わるのを待ってから起動し直します。そのあいだは新しい命令を受け付けず、2分たっても終わらなければ更新をやめます。".into(),
+                "起動し直すあいだ（数秒）、Gasho につながりません。セッションは working server で動き続けます。".into(),
+                "新しいバージョンがうまく起動しなかったとき（1分のうちに止まったとき）は、自動で前のバージョンに戻します。".into(),
+                "開いているページは、つながり直すと新しい画面に読み込み直します。入力欄に書きかけがあるページは、読み込み直すかを聞きます。".into(),
+            ];
+            let from = server.map(|s| s.version.clone()).filter(|_| !back);
+            (format!("Gasho サーバーを {v} に{ask}？"), lines, from)
+        }
+    }
+}
+
+/// The dialog of an update: one (its button waits for the answer, and a refusal shows in it), or all of
+/// 「すべて更新」, listed in a box in the order they are updated.
+pub(super) fn render_update(
+    live: &Live,
+    d: &UpdateDialog,
+    focus: &DialogFocus,
+    cx: &Context<Root>,
+) -> impl IntoElement {
+    let busy = d.busy();
+    let (title, body, confirm): (String, Div, SharedString) = match &d.ask {
+        UpdateAsk::One(target) => {
+            let (title, lines, from) = one_update_text(live, target);
+            let body = div()
+                .mt_2()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .tw_text_sm()
+                .text_color(rgb(MUTED_FG))
+                .children(lines.into_iter().map(|line| div().child(line)))
+                .children(from.map(|from| {
+                    let url = bulk_update::changes_url(target.machine.is_none(), &from, &target.version);
+                    changes_link("update-changes", &from, url, cx)
+                }));
+            let label = if busy {
+                "始めています…"
+            } else if target.back {
+                "戻す"
+            } else {
+                "更新する"
+            };
+            (title, body, label.into())
+        }
+        UpdateAsk::All(targets) => {
+            let items = bulk_update::items(&live.machines, targets);
+            let list = div()
+                .flex()
+                .flex_col()
+                .rounded(px(RADIUS_XL))
+                .border_1()
+                .border_color(border())
+                .bg(rgb(BACKGROUND))
+                .children(items.iter().enumerate().map(|(i, item)| {
+                    let versions = match &item.from {
+                        Some(from) => format!("{from} → {}", item.to),
+                        None => item.to.clone(),
+                    };
+                    let detail = item.inputs > 0 || item.requests > 0 || item.changes.is_some();
+                    div()
+                        .px_3()
+                        .py_2()
+                        .when(i > 0, |b| b.border_t_1().border_color(border()))
+                        .child(
+                            row()
+                                .flex_wrap()
+                                .gap_x_2()
+                                .text_color(rgb(FOREGROUND))
+                                .child(div().font_weight(FontWeight::MEDIUM).child(item.name.clone()))
+                                .child(note(versions).font_family(MONO)),
+                        )
+                        .when(detail, |b| {
+                            b.child(
+                                div()
+                                    .mt(px(2.))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .tw_text_xs()
+                                    .when(item.inputs > 0, |b| {
+                                        b.child(format!("送るのを待っている入力が {} 件あります。送り終えてから切り替えます。5分たっても残っているときは、この working server の更新をやめます。", item.inputs))
+                                    })
+                                    .when(item.requests > 0, |b| {
+                                        b.child(format!("権限の確認を待っているものが {} 件あります。動かし直したあとは Gasho から答えられなくなるので、端末か公式アプリで答えてください。", item.requests))
+                                    })
+                                    .children(item.from.as_ref().zip(item.changes.clone()).map(|(from, url)| {
+                                        changes_link(("update-all-changes", i), from, url, cx)
+                                    })),
+                            )
+                        })
+                }));
+            let body = div()
+                .mt_2()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .tw_text_sm()
+                .text_color(rgb(MUTED_FG))
+                .child(list)
+                .child(div().child(bulk_update::ALL_NOTE));
+            (
+                format!("{} 件を順に更新しますか？", items.len()),
+                body,
+                "更新する".into(),
+            )
+        }
+    };
+    div()
+        .flex()
+        .flex_col()
+        .child(div().tw_text_base().font_weight(FontWeight::SEMIBOLD).child(title))
+        .child(body)
+        .children(error_text(d.error.clone()).map(|e| div().mt_3().child(e)))
+        .child(
+            div()
+                .mt_5()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(pressable_button(
+                    secondary("device-update-cancel", "キャンセル", !busy),
+                    focus.get(&Control::Cancel),
+                    !busy,
+                    cx,
+                    |this, _, cx| this.close_modal(cx),
+                ))
+                .child(pressable_button(
+                    primary("device-update-run", confirm, !busy),
+                    focus.get(&Control::Confirm),
+                    !busy,
+                    cx,
+                    |this, _, cx| this.run_device_update(cx),
+                )),
+        )
+}
+
 /// The device a dialog is for: its kind and its name when the dialog opened.
 fn target_label(d: &DeviceDialog) -> String {
     format!("{}「{}」", kind_label(&d.kind), d.name)
@@ -1004,6 +1249,7 @@ fn updates_card(live: &Live, devices: &Devices, clock: &Clock, over: &Slots, cx:
         last_seen: None,
         db_write_failed: server.and_then(|s| s.db_write_failed.as_ref()),
         agents: vec![],
+        ahead: release_channel::hub_ahead(server, latest),
     };
     let hub_version = server.map(|s| s.version.as_str());
     let targets = bulk_update::targets(&live.machines);
@@ -1049,7 +1295,7 @@ fn updates_card(live: &Live, devices: &Devices, clock: &Clock, over: &Slots, cx:
                                     .tw_text_xs()
                                     .when(all_enabled, |b| {
                                         b.on_click(cx.listener(move |this, _, window, cx| {
-                                            this.confirm_device_action(Confirm::UpdateAll(targets.clone()), window, cx)
+                                            this.confirm_device_action(UpdateAsk::All(targets.clone()), window, cx)
                                         }))
                                     }),
                             )
@@ -1091,6 +1337,7 @@ fn updates_card(live: &Live, devices: &Devices, clock: &Clock, over: &Slots, cx:
                     last_seen: m.last_seen,
                     db_write_failed: None,
                     agents: if online { m.agent_states(hub_version) } else { vec![] },
+                    ahead: release_channel::daemon_ahead(m, latest),
                 },
                 devices,
                 clock,
@@ -1124,7 +1371,12 @@ fn latest_label(latest: Option<&LatestVersions>, clock: &Clock) -> String {
         .checked_at
         .map(|at| format!("（{}に調べました）", clock.relative(at)))
         .unwrap_or_default();
-    format!("公開されている最新のバージョン：{versions}{checked}")
+    let heading = if release_channel::latest_on_stable(Some(latest)) {
+        "Stable の今のバージョン"
+    } else {
+        "公開されている最新のバージョン"
+    };
+    format!("{heading}：{versions}{checked}")
 }
 
 struct UpdateRow<'a> {
@@ -1139,6 +1391,8 @@ struct UpdateRow<'a> {
     db_write_failed: Option<&'a DbWriteFailure>,
     /// Its agents and whether each can be used (a working server's row only).
     agents: Vec<AgentStateLine>,
+    /// On Stable: it runs a newer version than Stable's.
+    ahead: bool,
 }
 
 fn update_row(
@@ -1180,6 +1434,14 @@ fn update_row(
             .get(&id)
             .is_some_and(|v| Some(v.as_str()) == item.version);
     let reported = progress.filter(|p| item.online || p.step == "restart");
+    // Restarting for longer than this without coming back, the row says where to look (gasho-web's
+    // `RESTART_SLOW_MS`, `HUB_RESTART_SLOW_MS`).
+    let slow = reported
+        .filter(|p| p.step == "restart" && !item.online)
+        .is_some_and(|p| {
+            clock.changes_at(p.at + RESTART_SLOW_MS);
+            clock.now - p.at > RESTART_SLOW_MS
+        });
     let (status, command) = if let Some(p) = reported {
         let step = match p.step.as_str() {
             "install" => "新しいバージョンを取り込んでいます",
@@ -1187,11 +1449,20 @@ fn update_row(
             "check" => "起動できるか確かめています",
             "drain" => "処理中の命令が終わるのを待っています",
             "wait" => "送るのを待っている入力を、送り終えるまで待っています",
-            "restart" => "切り替えて、起動し直しています",
-            "trial" => "新しいバージョンを確かめています",
+            "restart" if hub => "切り替えて、起動し直しています",
+            "restart" => "切り替えて、動かし直しています",
             _ => "処理中です",
         };
-        (format!("{}：{step}", p.version), None)
+        if p.step == "trial" && item.online {
+            let trial = if hub {
+                "新しいバージョンを確かめています（1分ほど。起動できなければ、自動で前のバージョンに戻ります）".into()
+            } else {
+                bulk_update::trial_label(item.update.and_then(|u| u.trial_ms))
+            };
+            (trial, None)
+        } else {
+            (format!("{} に更新しています：{step}", p.version), None)
+        }
     } else if !item.online {
         let status = if hub {
             "Gasho サーバーにつながっていません。".into()
@@ -1214,20 +1485,18 @@ fn update_row(
                 .unwrap_or_else(|| "Gasho からは更新できません。".into()),
             update.command.as_deref(),
         )
-    } else if pending {
-        ("更新を始めています…".into(), None)
     } else if updated {
         (format!("{} に更新しました。", item.version.unwrap_or_default()), None)
-    } else if let Some(v) = newer {
-        (format!("{v} に更新できます。"), None)
+    } else if newer.is_some() {
+        // One to update to says nothing: its button says it.
+        (String::new(), None)
     } else {
-        (
-            item.published
-                .map(|_| "最新のバージョンです。")
-                .unwrap_or_default()
-                .into(),
-            None,
-        )
+        let said = if item.ahead {
+            release_channel::AHEAD_TEXT
+        } else {
+            "最新のバージョンです。"
+        };
+        (item.published.map(|_| said).unwrap_or_default().into(), None)
     };
     let version = item.version.map_or_else(
         || "バージョンは不明".into(),
@@ -1280,6 +1549,17 @@ fn update_row(
                     ),
                     None => b.child(note(status).when(updated, |b| b.text_color(rgb(EMERALD)))),
                 })
+                .when(slow, |b| {
+                    b.child(
+                        note(if hub {
+                            "起動し直してから2分以上たっても、つながりません。Gasho サーバーのマシンでログを見てください（Ubuntu：journalctl --user -u gasho-hub、Mac：~/Library/Logs/gasho-hub.log）。"
+                        } else {
+                            "動かし直してから2分以上たっても、つながりません。working server のログを見てください（Ubuntu：journalctl --user -u gasho-daemon、Mac：~/Library/Logs/gasho-daemon.log）。"
+                        })
+                        .mt_1()
+                        .text_color(rgb(AMBER)),
+                    )
+                })
                 .when_some(command, |b, command| {
                     b.child(
                         div()
@@ -1326,7 +1606,7 @@ fn update_row(
                 .when_some(failed, |b, f| {
                     b.child(
                         note(format!(
-                            "{} への更新に失敗しました（{}）。{}",
+                            "{} への更新に失敗しました（{}）。何も変えていません。{}",
                             f.version,
                             clock.relative(f.at),
                             f.error
@@ -1340,7 +1620,7 @@ fn update_row(
             let target = item.target(v, true);
             small_button(("update-back", i), format!("{v} に戻す"), None, false, !busy).when(!busy, |b| {
                 b.on_click(cx.listener(move |this, _, window, cx| {
-                    this.confirm_device_action(Confirm::Update(target.clone()), window, cx)
+                    this.confirm_device_action(UpdateAsk::One(target.clone()), window, cx)
                 }))
             })
         }))
@@ -1350,7 +1630,7 @@ fn update_row(
                 .tw_text_xs()
                 .when(!busy, |b| {
                     b.on_click(cx.listener(move |this, _, window, cx| {
-                        this.confirm_device_action(Confirm::Update(target.clone()), window, cx)
+                        this.confirm_device_action(UpdateAsk::One(target.clone()), window, cx)
                     }))
                 })
         }))
@@ -1360,11 +1640,7 @@ impl UpdateRow<'_> {
     fn target(&self, version: &str, back: bool) -> UpdateTarget {
         UpdateTarget {
             machine: self.machine.map(str::to_owned),
-            name: if self.machine.is_some() {
-                format!("「{}」の gasho-daemon", self.name)
-            } else {
-                self.name.to_owned()
-            },
+            name: self.name.to_owned(),
             version: version.to_owned(),
             back,
         }
@@ -1834,10 +2110,137 @@ mod dialog_tests {
                 root.devices.all = Some(all);
                 assert_eq!(moving(root, cx), ["devices-updating-all"]);
 
-                // gasho-hub restarts once it is told to: nothing more to wait for.
+                // gasho-hub restarts once it is told to: the run waits until it runs the new version past its trial.
                 let all = root.devices.all.as_mut().expect("the run goes on");
                 assert!(all.answered("r1", true, None));
+                assert_eq!(moving(root, cx), ["devices-updating-all"]);
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!();
+                };
+                live.machines.server = Some(gasho_gpui::state::ServerInfo {
+                    version: "1.61.0".into(),
+                    update: Some(UpdateInfo {
+                        can_update: true,
+                        ..UpdateInfo::default()
+                    }),
+                    ..Default::default()
+                });
+                let all = root.devices.all.as_mut().expect("the run goes on");
+                all.observe(&live.machines, true, Instant::now());
                 assert_eq!(moving(root, cx), Vec::<String>::new());
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    #[test]
+    fn an_update_asked_in_the_dialog_waits_for_its_answer_and_says_a_refusal_in_it() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(devices_root);
+            root.update(cx, |root, cx| {
+                let target = UpdateTarget {
+                    machine: None,
+                    name: "Gasho サーバー".into(),
+                    version: "1.61.0".into(),
+                    back: false,
+                };
+                let dialog = |root: &mut Root| root.update_dialog().map(|d| (d.request.clone(), d.error.clone()));
+                root.open_dialog(
+                    Dialog::DeviceUpdate(UpdateDialog {
+                        ask: UpdateAsk::One(target.clone()),
+                        request: None,
+                        error: None,
+                    }),
+                    cx,
+                );
+                assert_eq!(dialog(root), Some((None, None)));
+                // Not connected: it says so in the dialog, which stays open.
+                root.run_device_update(cx);
+                assert_eq!(dialog(root), Some((None, Some("gasho-hub に接続していません".into()))));
+
+                // Sent: 「始めています…」 until the answer comes; a refusal shows in the dialog.
+                root.devices.pending.insert("r1".into(), (target.clone(), now_ms()));
+                root.update_dialog().unwrap().request = Some("r1".into());
+                let refused = CommandResult {
+                    error: Some("処理中の命令があります".into()),
+                    ..Default::default()
+                };
+                root.devices_result("r1", &refused, cx);
+                assert_eq!(dialog(root), Some((None, Some("処理中の命令があります".into()))));
+                assert!(root.devices.error.is_none(), "said in the dialog, not on the screen");
+
+                // Started: the dialog closes.
+                root.devices.pending.insert("r2".into(), (target, now_ms()));
+                root.update_dialog().unwrap().request = Some("r2".into());
+                root.devices_result(
+                    "r2",
+                    &CommandResult {
+                        ok: true,
+                        ..Default::default()
+                    },
+                    cx,
+                );
+                assert!(root.update_dialog().is_none());
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    #[test]
+    fn the_dialog_of_one_update_says_what_waits_and_how_long_it_is_tried() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(devices_root);
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!();
+                };
+                let (id, name) = ("m9".to_owned(), "build".to_owned());
+                live.machines.list = vec![gasho_gpui::state::MachineInfo {
+                    id: id.clone(),
+                    name: name.clone(),
+                    connected: true,
+                    daemon_version: Some("1.80.0".into()),
+                    update: Some(UpdateInfo {
+                        can_update: true,
+                        trial_ms: Some(120_000.),
+                        ..UpdateInfo::default()
+                    }),
+                    sessions: vec![gasho_gpui::state::SessionInfo {
+                        session_id: "s9".into(),
+                        pending_inputs: 2,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }]
+                .into();
+                let target = UpdateTarget {
+                    machine: Some(id),
+                    name: name.clone(),
+                    version: "1.82.0".into(),
+                    back: false,
+                };
+                let (title, lines, from) = one_update_text(live, &target);
+                assert_eq!(title, format!("「{name}」の gasho-daemon を 1.82.0 に更新しますか？"));
+                assert!(lines[0].starts_with("1.82.0 を取り込み、"), "{lines:?}");
+                assert!(
+                    lines.iter().any(|l| l.contains("（2分のうちに止まったとき）")),
+                    "{lines:?}"
+                );
+                assert!(
+                    lines.iter().any(|l| l.contains("送るのを待っている入力が 2 件")),
+                    "{lines:?}"
+                );
+                assert_eq!(from.as_deref(), Some("1.80.0"));
+                // Going back: no trial to go back from, and no changes to show.
+                let back = UpdateTarget {
+                    version: "1.79.0".into(),
+                    back: true,
+                    ..target
+                };
+                let (title, lines, from) = one_update_text(live, &back);
+                assert!(title.ends_with("に戻しますか？"));
+                assert!(!lines.iter().any(|l| l.contains("のうちに止まったとき")));
+                assert_eq!(from, None);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });

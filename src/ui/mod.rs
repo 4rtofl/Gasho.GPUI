@@ -7,6 +7,7 @@ mod agent_activity;
 mod anim;
 mod attached_image;
 mod auth;
+mod automations;
 mod badge;
 mod beta;
 mod builtin_plugins;
@@ -41,6 +42,7 @@ mod pages;
 mod palette;
 mod parts;
 mod peek_card;
+mod pick_text;
 mod pickers;
 mod plugins;
 mod plugins_grid;
@@ -112,11 +114,11 @@ use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
-    ACCOUNT_USAGE, BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, GashoNotification,
-    HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode,
-    QuestionAnswer, REPLY_VISUALS, SESSION_PAGING, SETTINGS_SIDEBAR, SentFileKind, SessionInfo, SessionProfile,
-    SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeHeading,
-    agent_of, display_name,
+    ACCOUNT_USAGE, BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, GITHUB_AUTOMATIONS,
+    GashoNotification, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PastConversation,
+    PermissionDecision, PlanMode, QuestionAnswer, REPLY_VISUALS, SESSION_PAGING, SETTINGS_SIDEBAR, SentFileKind,
+    SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry,
+    TranscriptRole, Watching, WorktreeHeading, agent_of, display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::turns;
@@ -221,6 +223,8 @@ pub enum Route {
     },
     Devices,
     Plugins,
+    /// The automations of the working servers, shown in the sidebar while their Beta feature is enabled.
+    Automations,
     Beta,
     #[cfg(feature = "just-chat")]
     JustChat,
@@ -2121,6 +2125,7 @@ pub struct Root {
     beta_page: beta::Page,
     settings: settings::Settings,
     accounts: accounts::Accounts,
+    automations: automations::Automations,
     chat_text_size: u16,
     notify: config::Notify,
     window_active: bool,
@@ -2142,6 +2147,7 @@ impl Root {
         home_tiles.let_go_on_blur(window, cx);
         let tab_sort = session_tabs::TabSort::new(saved.as_ref().map(|c| c.tab_order.clone()).unwrap_or_default());
         let background_open = !saved.as_ref().is_some_and(|c| c.background_hidden);
+        let panel_flags = saved.as_ref().map(|c| c.panel_flags.clone()).unwrap_or_default();
         let outside_dismissed = saved.as_ref().map(|c| c.outside_dismissed.clone()).unwrap_or_default();
         let panel_width = saved
             .as_ref()
@@ -2280,13 +2286,14 @@ impl Root {
             home_scroll: ScrollHandle::new(),
             home_tiles,
             tab_sort,
-            graph: graph_panel::GraphPanel::default(),
-            files: files_panel::Files::default(),
+            graph: graph_panel::GraphPanel::new(!panel_flags.branches_folded),
+            files: files_panel::Files::new(&panel_flags),
             devices: devices::Devices::new(cx),
             plugins: plugins::Plugins::new(cx),
             beta_page: beta::Page::new(),
             settings,
             accounts: accounts::Accounts::default(),
+            automations: automations::Automations::new(cx),
             chat_text_size,
             notify,
             window_active: window.is_window_active(),
@@ -2468,6 +2475,7 @@ impl Root {
         self.panel_connection_lost(cx);
         self.settings.connection_lost();
         self.accounts.connection_lost();
+        self.automations.connection_lost();
         self.sidebar.placing.clear();
         self.run(cx, logout, move |this, result, cx| match result {
             Ok(()) => {
@@ -2693,6 +2701,7 @@ impl Root {
                 self.plugins.connection_lost();
                 self.settings.connection_lost();
                 self.accounts.connection_lost();
+                self.automations.connection_lost();
                 #[cfg(feature = "just-chat")]
                 self.chat_disconnected(cx);
                 self.sidebar.placing.clear();
@@ -2772,6 +2781,7 @@ impl Root {
                 }) = &message
                 {
                     self.accounts.result(&live.machines.list, machine, request_id, result);
+                    self.automations.result(machine, request_id, result);
                 }
                 for machine in live.machines.take_stale() {
                     live.send(&ClientToHub::MachineGet { machine }).ok();
@@ -2858,6 +2868,10 @@ impl Root {
                 if after.machines_changed {
                     self.follow_cleared(cx);
                 }
+                // The runs are read again as an automation runs, or a working server comes or goes.
+                if after.machines_changed || beta {
+                    self.sync_automation_runs(cx);
+                }
                 if let Some(key) = removed_session {
                     self.drafts.remove(&key);
                     self.kept_picks.remove(&key);
@@ -2873,7 +2887,8 @@ impl Root {
                     self.schedule_pending_cleanup(cx);
                 }
                 if panel_was_connected && !panel_connected {
-                    self.cancel_panel_loads("対象マシンとの接続が切れました");
+                    // The panel says the working server is offline, as gasho-web's, without an error of its own.
+                    self.stop_panel_loads();
                 }
                 if let Some(error) = remove_failed {
                     self.notice = Some(error);
@@ -4913,6 +4928,9 @@ impl Render for Root {
             (Route::Plugins, _, _) => {
                 plugins::render(live, &self.plugins, main_width, &self.parts.root_motion, window, cx).into_any_element()
             }
+            (Route::Automations, _, _) => {
+                automations::render(live, &self.automations, main_width, cx).into_any_element()
+            }
             (Route::Beta, _, _) => beta::render(
                 live,
                 &self.beta_page,
@@ -5069,7 +5087,9 @@ fn route_worktree_key(live: &Live) -> Option<Option<String>> {
             let path = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
             Some(Some(worktree::key(machine, path)))
         }
-        Route::Home | Route::Devices | Route::Plugins | Route::Beta | Route::Settings => Some(None),
+        Route::Home | Route::Devices | Route::Plugins | Route::Automations | Route::Beta | Route::Settings => {
+            Some(None)
+        }
         #[cfg(feature = "just-chat")]
         Route::JustChat => Some(None),
     }
@@ -5662,6 +5682,8 @@ impl Root {
         let entering_settings = route == Route::Settings && live.route != Route::Settings;
         // The 「Beta 機能」 screen opens at its list, and forgets what failed there before as it is opened from another.
         let entering_beta = route == Route::Beta && live.route != Route::Beta;
+        // The 「自動処理」 screen reads its record again, and forgets what it showed, as it is opened from another.
+        let entering_automations = route == Route::Automations && live.route != Route::Automations;
         if route == Route::Beta {
             self.beta_page.open();
         }
@@ -5695,6 +5717,10 @@ impl Root {
         }
         if entering_beta {
             self.set_value(BETA_QUERY, "", cx);
+        }
+        if entering_automations {
+            self.automations.enter(cx);
+            self.sync_automation_runs(cx);
         }
         if self.select_open() {
             self.keep_sidebar();
@@ -6023,6 +6049,12 @@ impl Root {
             .chain(
                 (unobscured && self.plugins_open())
                     .then(|| self.plugins.inputs())
+                    .into_iter()
+                    .flatten(),
+            )
+            .chain(
+                (unobscured && self.automations_open())
+                    .then(|| self.automations.inputs())
                     .into_iter()
                     .flatten(),
             )
@@ -6398,6 +6430,9 @@ impl Root {
         }
         items.push(page("端末", "key-round", Route::Devices));
         items.push(page("プラグイン", "puzzle", Route::Plugins));
+        if live.machines.beta_enabled(GITHUB_AUTOMATIONS) {
+            items.push(page("自動処理", "bot", Route::Automations));
+        }
         if live.machines.beta_features().is_some() {
             items.push(page("Beta 機能", "flask-conical", Route::Beta));
         }
@@ -8262,6 +8297,7 @@ mod tests {
                             panel_width: None,
                             settings_open: Vec::new(),
                             background_hidden: false,
+                            panel_flags: Default::default(),
                             outside_dismissed: Default::default(),
                         },
                     )
@@ -8569,6 +8605,7 @@ mod tests {
             beta_page: beta::Page::new(),
             settings: settings::Settings::default(),
             accounts: accounts::Accounts::default(),
+            automations: automations::Automations::new(cx),
             chat_text_size: config::CHAT_TEXT_DEFAULT,
             notify: config::Notify::default(),
             window_active: false,

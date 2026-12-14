@@ -1,0 +1,1137 @@
+//! The 「自動処理」 screen (gasho-web's `views/automations.tsx`, 4rtofl/Gasho.Epic#251), opened from the sidebar while
+//! the Beta feature `github-automations` is enabled: the automations of each working server (made in a conversation
+//! with `gasho-daemon automation`), a switch to pause or resume each, and what they started or let pass, in a table as
+//! gasho-web's `DataTable` draws it. gasho-daemon keeps them and runs them; this screen only shows them and pauses them.
+
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
+use std::time::Duration;
+
+use gasho_gpui::automation::{
+    Automation, AutomationFolder, AutomationRun, AutomationTrigger, condition_texts, event_text, folder_text,
+    skip_text, trigger_text,
+};
+use gasho_gpui::motion::{DurationSpring, Tween};
+use gasho_gpui::state::{ClientToHub, CommandResult, GITHUB_AUTOMATIONS, MachineInfo, REVIEW_REQUEST_AUTOMATIONS};
+use gasho_gpui::usage::now_ms;
+use gpui::{
+    AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle, FontWeight, ScrollHandle, SharedString, Window, div,
+    hsla, point, prelude::*, px, rgb, rgba,
+};
+
+use super::anim::{self, HoverColorsExt, Timing};
+use super::badge::{Tone, badge};
+use super::clock::Clock;
+use super::icons::icon;
+use super::input::TextInput;
+use super::scrollbar::ScrollbarsExt;
+use super::select::{OnPick, SelectOption, select};
+use super::theme::{
+    AMBER_400, BACKGROUND, FOREGROUND, MONO, MUTED_FG, NEUTRAL_300, NEUTRAL_800, Ping, RADIUS_2XL, RADIUS_XL, RED_400,
+    SUBTLE_FG, TwText, border, switch,
+};
+use super::{Link, Live, Root, Route, Screen};
+
+/// The runs read from each working server.
+const RUNS: u32 = 100;
+/// The rows of the table shown at first, and the more shown each time (`pageSize`).
+const PAGE: usize = 20;
+/// How long an answer is waited for (gasho-web's `sendCommand`).
+const WAIT: Duration = Duration::from_secs(60);
+const NO_REPLY: &str = "応答がありませんでした。";
+/// Below this width the table becomes cards (`cardBreakpoint`).
+const CARDS_BELOW: f32 = 640.;
+/// How high the table scrolls before its header stays (`maxHeight`).
+const TABLE_HIGH: f32 = 520.;
+/// How a row moves to where it is laid out anew (`DataTable`'s `{ type: "spring", duration: 0.55, bounce: 0.04 }`).
+const ROW_SLIDE: DurationSpring = DurationSpring::new(0.55, 0.04);
+
+/// `DataTable`'s `hairline` and `ring` in the dark: white at 7%.
+fn hairline() -> gpui::Rgba {
+    rgba(0xffffff12)
+}
+
+/// `text-neutral-100`, `-200`.
+const NEUTRAL_100: u32 = 0xf5f5f5;
+const NEUTRAL_200: u32 = 0xe5e5e5;
+/// `bg-surface/40`.
+const SURFACE_40: u32 = 0x12121266;
+
+/// The column the runs are sorted by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Column {
+    At,
+    Name,
+}
+
+impl Column {
+    fn header(self) -> &'static str {
+        match self {
+            Self::At => "時刻",
+            Self::Name => "自動処理",
+        }
+    }
+}
+
+/// A run, with the working server it is of.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct RunRow {
+    pub(super) machine: String,
+    pub(super) run: AutomationRun,
+}
+
+pub(super) struct Automations {
+    search: Entity<TextInput>,
+    sort_focus: FocusHandle,
+    /// The switches pressed, by request: the working server and the automation.
+    switching: HashMap<String, (String, String)>,
+    /// Why a switch did not change, by working server and automation.
+    errors: HashMap<(String, String), String>,
+    /// The runs read, the latest answers of every working server asked: none until they all answered.
+    runs: Option<Vec<RunRow>>,
+    runs_error: Option<String>,
+    /// What the runs were last asked for (gasho-web's `changed`): they are asked again as it changes.
+    asked: Option<String>,
+    /// The answers waited for, by request: the working server's.
+    waiting: HashMap<String, String>,
+    /// The answers in so far.
+    answers: Vec<(String, CommandResult)>,
+    /// The column the runs are sorted by, and whether the other way (descending).
+    sort: Option<(Column, bool)>,
+    /// How many rows are shown.
+    limit: usize,
+    /// The table's own scroll, whose header casts a shadow once it has scrolled.
+    table_scroll: ScrollHandle,
+}
+
+impl Automations {
+    pub(super) fn new(cx: &mut Context<Root>) -> Self {
+        let search = cx.new(|cx| TextInput::new(false, "", "自動処理の名前や出来事で絞る", cx).search());
+        cx.observe(&search, |this, _, cx| {
+            // A new search shows the first page again (`setLimit(pageSize)`).
+            this.automations.limit = PAGE;
+            cx.notify();
+        })
+        .detach();
+        Self {
+            search,
+            sort_focus: cx.focus_handle(),
+            switching: HashMap::new(),
+            errors: HashMap::new(),
+            runs: None,
+            runs_error: None,
+            asked: None,
+            waiting: HashMap::new(),
+            answers: Vec::new(),
+            sort: Some((Column::At, true)),
+            limit: PAGE,
+            table_scroll: ScrollHandle::new(),
+        }
+    }
+
+    /// Opened from another screen: read again from the start, as gasho-web's view mounts anew.
+    pub(super) fn enter(&mut self, cx: &mut Context<Root>) {
+        self.search.update(cx, |search, cx| search.set_text("", cx));
+        self.errors.clear();
+        self.runs = None;
+        self.runs_error = None;
+        self.asked = None;
+        self.waiting.clear();
+        self.answers.clear();
+        self.sort = Some((Column::At, true));
+        self.limit = PAGE;
+    }
+
+    pub(super) fn inputs(&self) -> impl Iterator<Item = &Entity<TextInput>> {
+        std::iter::once(&self.search)
+    }
+
+    /// The connection was lost: no answer comes, and the runs are asked for again once it is back.
+    pub(super) fn connection_lost(&mut self) {
+        self.switching.clear();
+        self.waiting.clear();
+        self.answers.clear();
+        self.asked = None;
+    }
+
+    /// A heading pressed: sorted by it, then the other way, then as read (`clickHeader`).
+    pub(super) fn change_sort(&mut self, column: Column) {
+        self.sort = match self.sort {
+            Some((c, false)) if c == column => Some((column, true)),
+            Some((c, true)) if c == column => None,
+            _ => Some((column, false)),
+        };
+    }
+
+    /// An answer of a working server: whether it was one this screen waited for.
+    pub(super) fn result(&mut self, machine: &str, request_id: &str, result: &CommandResult) -> bool {
+        if let Some((machine, id)) = self.switching.remove(request_id) {
+            if result.ok {
+                self.errors.remove(&(machine, id));
+            } else {
+                let error = result.error.clone().unwrap_or_else(|| "変えられませんでした。".into());
+                self.errors.insert((machine, id), error);
+            }
+            return true;
+        }
+        if self.waiting.remove(request_id).is_some() {
+            self.answers.push((machine.to_owned(), result.clone()));
+            if self.waiting.is_empty() {
+                self.finish_runs();
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Every answer in: the runs of them all, and the first error (`Promise.all`).
+    fn finish_runs(&mut self) {
+        let answers = std::mem::take(&mut self.answers);
+        self.runs_error = answers
+            .iter()
+            .find(|(_, r)| !r.ok)
+            .map(|(_, r)| r.error.clone().unwrap_or_default());
+        self.runs_error = self.runs_error.take().filter(|e| !e.is_empty());
+        self.runs = Some(
+            answers
+                .into_iter()
+                .flat_map(|(machine, r)| {
+                    r.automation_runs.into_iter().flatten().map(move |run| RunRow {
+                        machine: machine.clone(),
+                        run,
+                    })
+                })
+                .collect(),
+        );
+    }
+
+    /// The rows shown: those the search finds, in the order picked.
+    fn rows(&self, typed: &str, offset: i64) -> Vec<&RunRow> {
+        let query = typed.trim().to_lowercase();
+        let mut rows: Vec<&RunRow> = self
+            .runs
+            .iter()
+            .flatten()
+            .filter(|r| {
+                query.is_empty()
+                    || format!("{} {}", r.run.name, event_text(&r.run.event, offset))
+                        .to_lowercase()
+                        .contains(&query)
+                    || r.run.at.to_string().contains(&query)
+            })
+            .collect();
+        if let Some((column, descending)) = self.sort {
+            // Stable, as `sortRows`: rows of the same value keep the order they were read in.
+            rows.sort_by(|a, b| {
+                let order = match column {
+                    Column::At => a.run.at.total_cmp(&b.run.at),
+                    Column::Name => a.run.name.to_lowercase().cmp(&b.run.name.to_lowercase()),
+                };
+                if descending { order.reverse() } else { order }
+            });
+        }
+        rows
+    }
+}
+
+/// The working servers whose gasho-daemon told its automations.
+fn with_automations(live: &Live) -> Vec<(&MachineInfo, &[Automation])> {
+    (live.machines.list.iter())
+        .filter_map(|m| m.automations.as_deref().map(|a| (m, a)))
+        .collect()
+}
+
+/// What the runs are read for: the working servers asked and the last runs of their automations. A run changes an
+/// automation's `lastRunAt`, so the runs are read again then.
+fn runs_key(live: &Live) -> (String, Vec<String>) {
+    let asked: Vec<&MachineInfo> = with_automations(live)
+        .into_iter()
+        .map(|(m, _)| m)
+        .filter(|m| m.connected && m.can_automations)
+        .collect();
+    let key = asked
+        .iter()
+        .map(|m| {
+            let runs: Vec<String> = (m.automations.iter().flatten())
+                .map(|a| a.last_run_at.unwrap_or(0.).to_string())
+                .collect();
+            format!("{}:{}", m.id, runs.join(","))
+        })
+        .collect::<Vec<_>>()
+        .join("|");
+    (key, asked.into_iter().map(|m| m.id.clone()).collect())
+}
+
+impl Root {
+    pub(super) fn automations_open(&self) -> bool {
+        matches!(&self.screen, Screen::Connected(live) if live.route == Route::Automations)
+    }
+
+    /// Reads the runs again where what they are read for changed, while the screen is open.
+    pub(super) fn sync_automation_runs(&mut self, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        if live.route != Route::Automations
+            || !matches!(live.link, Link::Online)
+            || !live.machines.beta_enabled(GITHUB_AUTOMATIONS)
+        {
+            return;
+        }
+        let (key, machines) = runs_key(live);
+        if self.automations.asked.as_ref() == Some(&key) {
+            return;
+        }
+        self.automations.asked = Some(key);
+        self.automations.waiting.clear();
+        self.automations.answers.clear();
+        if machines.is_empty() {
+            self.automations.finish_runs();
+            cx.notify();
+            return;
+        }
+        for machine in machines {
+            let request_id = self.request_id();
+            let Screen::Connected(live) = &self.screen else {
+                return;
+            };
+            let sent = live.send(&ClientToHub::AutomationRuns {
+                request_id: request_id.clone(),
+                machine: machine.clone(),
+                limit: RUNS,
+            });
+            self.automations.waiting.insert(request_id.clone(), machine.clone());
+            if let Err(error) = sent {
+                self.automations.result(
+                    &machine,
+                    &request_id,
+                    &CommandResult {
+                        error: Some(error.to_string()),
+                        ..Default::default()
+                    },
+                );
+                continue;
+            }
+            self.automation_timeout(machine, request_id, cx);
+        }
+        cx.notify();
+    }
+
+    /// No answer in [`WAIT`]: as one that failed.
+    fn automation_timeout(&self, machine: String, request_id: String, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(WAIT).await;
+            this.update(cx, |this, cx| {
+                let no_reply = CommandResult {
+                    error: Some(NO_REPLY.into()),
+                    ..Default::default()
+                };
+                if this.automations.result(&machine, &request_id, &no_reply) {
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Pauses or resumes an automation (`automation.set`).
+    pub(super) fn set_automation(&mut self, machine: &str, id: &str, enabled: bool, cx: &mut Context<Self>) {
+        let busy = (self.automations.switching.values()).any(|(m, a)| m == machine && a == id);
+        if busy {
+            return;
+        }
+        let request_id = self.request_id();
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let key = (machine.to_owned(), id.to_owned());
+        self.automations.errors.remove(&key);
+        let sent = live.send(&ClientToHub::AutomationSet {
+            request_id: request_id.clone(),
+            machine: machine.to_owned(),
+            id: id.to_owned(),
+            enabled,
+        });
+        match sent {
+            Ok(()) => {
+                self.automations.switching.insert(request_id.clone(), key);
+                self.automation_timeout(machine.to_owned(), request_id, cx);
+            }
+            Err(error) => {
+                self.automations.errors.insert(key, error.to_string());
+            }
+        }
+        cx.notify();
+    }
+}
+
+pub(super) fn render(live: &Live, page: &Automations, width: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let enabled = live.machines.beta_enabled(GITHUB_AUTOMATIONS);
+    let requests = live.machines.beta_enabled(REVIEW_REQUEST_AUTOMATIONS);
+    let machines = with_automations(live);
+    let many = machines.len() > 1;
+    let clock = &Clock::new(now_ms());
+    let content = div()
+        .w_full()
+        .max_w(px(768.))
+        .mx_auto()
+        .p_6()
+        .flex()
+        .flex_col()
+        .gap_6()
+        .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("自動処理"));
+    let content = if !live.machines.received {
+        content.child(note_box("読み込み中…"))
+    } else if !enabled {
+        content.child(note_box(
+            "Beta 機能「GitHub の出来事で起動する自動処理」が有効なときに使えます。",
+        ))
+    } else {
+        let none = machines.iter().all(|(_, a)| a.is_empty());
+        let list = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(heading("一覧"))
+            .when(none, |b| {
+                b.child(note_box(
+                    "自動処理はありません。セッションで「PR にレビューが付いたら /auto-review-triage を流して」のように頼むと作られます。",
+                ))
+            })
+            .when(!none, |b| {
+                b.children(machines.iter().flat_map(|(m, automations)| {
+                    automations
+                        .iter()
+                        .map(move |a| automation_card(m, a, many, requests, page, clock, cx).into_any_element())
+                }))
+            });
+        content
+            .child(list)
+            .child(runs_section(live, page, width - 48. < CARDS_BELOW, clock, cx))
+    };
+    div()
+        .id("automations")
+        .size_full()
+        .flex_1()
+        .min_w_0()
+        .overflow_y_scroll()
+        .child(content)
+        .scrollbars()
+}
+
+fn heading(text: &'static str) -> Div {
+    div().tw_text_sm().font_weight(FontWeight::MEDIUM).child(text)
+}
+
+/// gasho-web's `NOTE`: `rounded-2xl border border-border bg-surface/40 p-4 text-sm text-muted-foreground`.
+fn note_box(text: &'static str) -> Div {
+    div()
+        .rounded(px(RADIUS_2XL))
+        .border_1()
+        .border_color(border())
+        .bg(rgba(SURFACE_40))
+        .p_4()
+        .tw_text_sm()
+        .text_color(rgb(MUTED_FG))
+        .child(text)
+}
+
+/// gasho-web's `Badge` in its outline look, `neutral`: a border of neutral-800, its words neutral-300.
+fn outline_badge(mark: &'static str, words: &'static str) -> Div {
+    div()
+        .flex_none()
+        .h(px(24.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .whitespace_nowrap()
+        .rounded_full()
+        .border_1()
+        .border_color(rgb(NEUTRAL_800))
+        .px(px(10.))
+        .tw_text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(NEUTRAL_300))
+        .child(icon(mark, 12., rgb(NEUTRAL_300)))
+        .child(words)
+}
+
+/// An automation's card (gasho-web's `AutomationCard`). `requests`: whether the Beta feature
+/// review-request-automations is enabled, without which one of a review requested starts nothing.
+fn automation_card(
+    m: &MachineInfo,
+    a: &Automation,
+    show_server: bool,
+    requests: bool,
+    page: &Automations,
+    clock: &Clock,
+    cx: &Context<Root>,
+) -> Div {
+    let busy = (page.switching.values()).any(|(machine, id)| *machine == m.id && *id == a.id);
+    let error = page.errors.get(&(m.id.clone(), a.id.clone())).cloned();
+    let conditions = condition_texts(&a.trigger);
+    let can = !busy && m.connected;
+    let (machine, id, on) = (m.id.clone(), a.id.clone(), a.enabled);
+    let toggle = switch(
+        SharedString::from(format!("automation-switch-{}-{}", m.id, a.id)),
+        a.enabled,
+        can,
+    )
+    .when(can, |b| {
+        b.on_click(cx.listener(move |this, _, _, cx| this.set_automation(&machine, &id, !on, cx)))
+    });
+    let term = |text: &'static str| div().text_color(rgb(MUTED_FG)).child(text);
+    let mut terms: Vec<(Div, Div)> = vec![
+        (
+            term("フォルダー"),
+            div()
+                .min_w_0()
+                .when(matches!(a.folder, AutomationFolder::Path { .. }), |b| {
+                    b.font_family(MONO)
+                })
+                .child(folder_text(&a.folder).to_owned()),
+        ),
+        (
+            term("送る文"),
+            div().min_w_0().font_family(MONO).child(a.prompt.clone()),
+        ),
+    ];
+    if show_server {
+        terms.push((term("working server"), div().min_w_0().child(m.name.clone())));
+    }
+    terms.push((
+        term("最後に動いた"),
+        div().min_w_0().child(match a.last_run_at {
+            Some(at) if at > 0. => clock.relative(at),
+            _ => "まだありません".into(),
+        }),
+    ));
+    let review_request = matches!(a.trigger, AutomationTrigger::ReviewRequest { .. });
+    let term_width = if show_server { TERM_WIDE } else { TERM_WIDTH };
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .rounded(px(RADIUS_2XL))
+        .border_1()
+        .border_color(border())
+        .bg(rgba(SURFACE_40))
+        .p_4()
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_x_2()
+                                .gap_y_1()
+                                .tw_text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(icon("bot", 16., rgb(MUTED_FG)))
+                                .child(a.name.clone())
+                                .child(if a.enabled {
+                                    badge(
+                                        SharedString::from(format!("automation-on-{}-{}", m.id, a.id)),
+                                        Tone::Success,
+                                        Some(Ping::Still),
+                                        "有効".into(),
+                                        None,
+                                    )
+                                } else {
+                                    badge(
+                                        SharedString::from(format!("automation-on-{}-{}", m.id, a.id)),
+                                        Tone::Neutral,
+                                        Some(Ping::Still),
+                                        "停止中".into(),
+                                        None,
+                                    )
+                                })
+                                .when(a.chrome, |b| b.child(outline_badge("globe", "Chrome つき"))),
+                        )
+                        .child(
+                            div()
+                                .mt_1()
+                                .tw_text_xs()
+                                .text_color(rgb(MUTED_FG))
+                                .child(trigger_text(&a.trigger)),
+                        )
+                        .when(!conditions.is_empty(), |b| {
+                            b.child(
+                                div()
+                                    .tw_text_xs()
+                                    .text_color(rgb(MUTED_FG))
+                                    .child(format!("条件：{}", conditions.join("、"))),
+                            )
+                        }),
+                )
+                .child(toggle),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_y_1()
+                .tw_text_xs()
+                .children(terms.into_iter().map(|(dt, dd)| {
+                    div()
+                        .flex()
+                        .gap_x_3()
+                        .child(dt.flex_none().w(px(term_width)))
+                        .child(dd.flex_1())
+                })),
+        )
+        .when(review_request && !requests, |b| {
+            b.child(
+                div()
+                    .tw_text_xs()
+                    .text_color(rgb(AMBER_400))
+                    .child("Beta 機能「レビューの依頼で起動する自動処理」が有効でないので、起動しません。"),
+            )
+        })
+        .when_some(a.error.clone(), |b, e| {
+            b.child(div().tw_text_xs().text_color(rgb(AMBER_400)).child(e))
+        })
+        .when_some(error, |b, e| {
+            b.child(div().tw_text_xs().text_color(rgb(RED_400)).child(e))
+        })
+}
+
+/// The width of the first column of a card's `dl` (`grid-cols-[auto_minmax(0,1fr)]`): its widest term in
+/// `text-xs`, 「最後に動いた」, or 「working server」 where it is shown.
+const TERM_WIDTH: f32 = 68.;
+const TERM_WIDE: f32 = 82.;
+
+/// `DataTable`'s `SortIcon`: two chevrons, the one of the way it is sorted lit, both dim while it is not.
+fn sort_icon(state: Option<bool>, color: u32) -> Div {
+    let (up, down) = match state {
+        Some(false) => (1., 0.2),
+        Some(true) => (0.2, 1.),
+        None => (0.4, 0.4),
+    };
+    div()
+        .relative()
+        .flex_none()
+        .size(px(12.))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .opacity(up)
+                .child(icon("sort-up", 12., rgb(color))),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .opacity(down)
+                .child(icon("sort-down", 12., rgb(color))),
+        )
+}
+
+/// The record: what the automations started or let pass, the latest first (gasho-web's `Runs`).
+fn runs_section(live: &Live, page: &Automations, cards: bool, clock: &Clock, cx: &Context<Root>) -> Div {
+    let section = div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(heading("記録"))
+        .when_some(page.runs_error.clone(), |b, e| {
+            b.child(div().tw_text_xs().text_color(rgb(RED_400)).child(e))
+        });
+    if page.runs.is_none() {
+        return section.child(div().tw_text_sm().text_color(rgb(MUTED_FG)).child("読み込み中…"));
+    }
+    section.child(table(live, page, cards, clock, cx))
+}
+
+/// gasho-web's `DataTable` as the record uses it: searched, sorted, 20 rows at a time, cards on a narrow screen.
+fn table(live: &Live, page: &Automations, cards: bool, clock: &Clock, cx: &Context<Root>) -> Div {
+    let offset = clock.offset();
+    let typed = page.search.read(cx).text().to_owned();
+    let rows = page.rows(&typed, offset);
+    let count = rows.len();
+    let shown: Vec<&RunRow> = rows.into_iter().take(page.limit).collect();
+    let order = {
+        let mut hasher = DefaultHasher::new();
+        shown.iter().for_each(|r| (&r.machine, &r.run.id).hash(&mut hasher));
+        hasher.finish()
+    };
+    let slide: Timing = if anim::motion_reduced(cx) {
+        Tween::TRANSITION.lasting(0).into()
+    } else {
+        ROW_SLIDE.into()
+    };
+    let toolbar = div()
+        .h_11()
+        .mb_3()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .flex_1()
+                .min_w_0()
+                .max_w(px(320.))
+                .h_9()
+                .gap_2()
+                .pl_3()
+                .pr_3()
+                .rounded(px(RADIUS_XL))
+                .bg(rgba(0xffffff0d))
+                .text_size(px(13.5))
+                .child(icon("search", 16., rgb(0xa3a3a3)))
+                .child(div().flex_1().min_w_0().child(page.search.clone())),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_size(px(12.5))
+                .tabular_nums()
+                .text_color(rgb(SUBTLE_FG))
+                .child(format!("{count} 件")),
+        );
+    let body: Vec<AnyElement> = shown
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let id = SharedString::from(format!("automation-run-{}-{}", row.machine, row.run.id));
+            let drawn = if cards {
+                run_card(live, row, clock, offset, cx).into_any_element()
+            } else {
+                run_row(live, row, i + 1 == shown.len(), clock, offset, cx).into_any_element()
+            };
+            anim::Slide::new(id, order, slide, drawn).into_any_element()
+        })
+        .collect();
+    let empty = (count == 0).then(|| {
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .px_6()
+            .py(px(56.))
+            .tw_text_sm()
+            .text_color(rgb(MUTED_FG))
+            .child("まだ記録はありません。")
+    });
+    let more = (count > page.limit).then(|| {
+        let next = PAGE.min(count - page.limit);
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .px_4()
+            .py_3()
+            .text_size(px(12.5))
+            .when(!cards, |b| b.border_t_1().border_color(hairline()))
+            .when(cards, |b| b.pt_4())
+            .child(
+                div()
+                    .tabular_nums()
+                    .text_color(rgb(SUBTLE_FG))
+                    .child(format!("{count} 件中 {} 件を表示", shown.len())),
+            )
+            .child(
+                div()
+                    .id("automation-runs-more")
+                    .h_9()
+                    .px(px(14.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(RADIUS_XL))
+                    .bg(rgba(0xffffff12))
+                    .hover_now(|s| s.bg(rgba(0xffffff1c)))
+                    .cursor_pointer()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(NEUTRAL_200))
+                    .child(format!("さらに {next} 件を表示"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.automations.limit += PAGE;
+                        cx.notify();
+                    })),
+            )
+    });
+    let frame = if cards {
+        div()
+            .flex()
+            .flex_col()
+            .child(card_header(page, cx))
+            .child(div().flex().flex_col().gap(px(10.)).children(body).children(empty))
+            .children(more)
+    } else {
+        let scrolled = page.table_scroll.offset().y < px(-2.);
+        div()
+            .flex()
+            .flex_col()
+            .rounded(px(RADIUS_2XL))
+            .overflow_hidden()
+            .bg(rgb(BACKGROUND))
+            // `ring-1` is a box-shadow, which the table's own `boxShadow` takes the place of: no ring shows.
+            .shadow(vec![
+                BoxShadow {
+                    color: hsla(0., 0., 0., 0.04),
+                    offset: point(px(0.), px(1.)),
+                    blur_radius: px(2.),
+                    spread_radius: px(0.),
+                    inset: false,
+                },
+                BoxShadow {
+                    color: hsla(0., 0., 0., 0.2),
+                    offset: point(px(0.), px(24.)),
+                    blur_radius: px(48.),
+                    spread_radius: px(-32.),
+                    inset: false,
+                },
+            ])
+            .child(table_header(page, scrolled, cx))
+            .child(
+                div()
+                    .id("automation-runs-scroll")
+                    .max_h(px(TABLE_HIGH - 44.))
+                    .overflow_y_scroll()
+                    .track_scroll(&page.table_scroll)
+                    .child(div().flex().flex_col().children(body).children(empty)),
+            )
+            .children(more)
+    };
+    div().w_full().flex().flex_col().child(toolbar).child(frame)
+}
+
+/// The share of the row each column takes (`110px`, `minmax(0, 1fr)`, `minmax(0, 2fr)`, `minmax(0, 2fr)`), its
+/// content `px-3` in it: the padding is in the share, as a grid's track has it.
+fn cell(grow: Option<f32>, content: impl IntoElement) -> Div {
+    let track = div().min_w_0().flex().items_center();
+    let track = match grow {
+        None => track.flex_none().w(px(110.)),
+        Some(grow) => {
+            let mut track = track.flex_basis(px(0.));
+            track.style().flex_grow = Some(grow);
+            track.style().flex_shrink = Some(1.);
+            track
+        }
+    };
+    track.child(div().w_full().min_w_0().px_3().flex().items_center().child(content))
+}
+
+fn table_header(page: &Automations, scrolled: bool, cx: &Context<Root>) -> Div {
+    let sortable = |column: Column| {
+        let state = page.sort.filter(|(c, _)| *c == column).map(|(_, d)| d);
+        div()
+            .id(SharedString::from(format!("automation-sort-{}", column.header())))
+            .h_8()
+            .ml(px(-8.))
+            .px_2()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded(px(10.))
+            .cursor_pointer()
+            .text_color(rgb(if state.is_some() { NEUTRAL_100 } else { SUBTLE_FG }))
+            .hover_now(move |s| {
+                if state.is_none() {
+                    s.text_color(rgb(NEUTRAL_100))
+                } else {
+                    s
+                }
+            })
+            .child(div().truncate().child(column.header()))
+            .child(sort_icon(state, if state.is_some() { NEUTRAL_100 } else { SUBTLE_FG }))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.automations.change_sort(column);
+                cx.notify();
+            }))
+    };
+    let plain = |text: &'static str| div().truncate().text_color(rgb(SUBTLE_FG)).child(text);
+    div()
+        .flex()
+        .items_center()
+        .h_11()
+        .text_size(px(12.))
+        .font_weight(FontWeight::MEDIUM)
+        .border_b_1()
+        .border_color(hairline())
+        .bg(rgba(0x0a0a0ae6))
+        .when(scrolled, |b| {
+            b.shadow(vec![BoxShadow {
+                color: hsla(0., 0., 0., 0.25),
+                offset: point(px(0.), px(8.)),
+                blur_radius: px(16.),
+                spread_radius: px(-12.),
+                inset: false,
+            }])
+        })
+        .child(cell(None, sortable(Column::At)).h_full())
+        .child(cell(Some(1.), sortable(Column::Name)).h_full())
+        .child(cell(Some(2.), plain("出来事")).h_full())
+        .child(cell(Some(2.), plain("結果")).h_full())
+}
+
+/// The cards' header: the column to sort by, and which way (`DataTable`'s `select` and its button).
+fn card_header(page: &Automations, cx: &Context<Root>) -> Div {
+    let options = vec![
+        SelectOption::new("並べ替え：既定の順"),
+        SelectOption::new("並べ替え：時刻"),
+        SelectOption::new("並べ替え：自動処理"),
+    ];
+    let selected = match page.sort {
+        None => 0,
+        Some((Column::At, _)) => 1,
+        Some((Column::Name, _)) => 2,
+    };
+    let listener = cx.listener(|this, &i: &usize, _, cx| {
+        let way = this.automations.sort.is_none_or(|(_, d)| d);
+        this.automations.sort = match i {
+            1 => Some((Column::At, way)),
+            2 => Some((Column::Name, way)),
+            _ => None,
+        };
+        cx.notify();
+    });
+    let pick = Rc::new(move |i, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as OnPick;
+    let sorted = page.sort.is_some();
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .px_1()
+        .pb_3()
+        .child(div().ml_1().flex_1().min_w_0().child(select(
+            "automation-runs-sort",
+            page.sort_focus.clone(),
+            options,
+            Some(selected),
+            Some(pick),
+        )))
+        .child(
+            div()
+                .id("automation-runs-way")
+                .size_10()
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(RADIUS_XL))
+                .bg(rgba(0xffffff0d))
+                .when(!sorted, |b| b.opacity(0.4))
+                .when(sorted, |b| {
+                    b.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
+                        if let Some((c, d)) = this.automations.sort {
+                            this.automations.sort = Some((c, !d));
+                        }
+                        cx.notify();
+                    }))
+                })
+                .child(sort_icon(page.sort.map(|(_, d)| d), 0xd4d4d4)),
+        )
+}
+
+/// The event a run was for, a link to its page on GitHub where it has one.
+fn event_cell(row: &RunRow, offset: i64, cx: &Context<Root>) -> AnyElement {
+    let text = event_text(&row.run.event, offset);
+    match row.run.event.url.clone() {
+        Some(url) => div()
+            .id(SharedString::from(format!(
+                "automation-event-{}-{}",
+                row.machine, row.run.id
+            )))
+            .min_w_0()
+            .underline()
+            .cursor_pointer()
+            .hover_now(|s| s.text_color(rgb(FOREGROUND)))
+            .child(text)
+            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+            .into_any_element(),
+        None => div().min_w_0().child(text).into_any_element(),
+    }
+}
+
+/// The session a run started (a link while it is there), or why it started none (gasho-web's `RunResult`).
+fn result_cell(live: &Live, row: &RunRow, cx: &Context<Root>) -> Div {
+    let r = &row.run;
+    let there = r.session_id.as_ref().filter(|id| {
+        (live.machines.list.iter())
+            .find(|m| m.id == row.machine)
+            .is_some_and(|m| m.sessions.iter().any(|s| s.session_id == **id))
+    });
+    let shown = if let Some(skipped) = skip_text(r) {
+        div().text_color(rgb(AMBER_400)).child(skipped).into_any_element()
+    } else if let Some(session) = there.cloned() {
+        let machine = row.machine.clone();
+        div()
+            .id(SharedString::from(format!("automation-open-{}-{}", row.machine, r.id)))
+            .underline()
+            .cursor_pointer()
+            .hover_now(|s| s.text_color(rgb(FOREGROUND)))
+            .child("セッションを開く")
+            .on_click(cx.listener(move |this, _, _, cx| this.open_session(&machine, &session, cx)))
+            .into_any_element()
+    } else {
+        div()
+            .text_color(rgb(MUTED_FG))
+            .child("終了したセッション")
+            .into_any_element()
+    };
+    div()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .tw_text_xs()
+        .child(shown)
+        .when_some(r.error.clone(), |b, e| {
+            b.child(div().text_color(rgb(MUTED_FG)).child(e))
+        })
+}
+
+fn run_row(live: &Live, row: &RunRow, last: bool, clock: &Clock, offset: i64, cx: &Context<Root>) -> impl IntoElement {
+    let pad = |grow, content: AnyElement| cell(grow, div().py(px(14.)).min_w_0().child(content));
+    div()
+        .id(SharedString::from(format!(
+            "automation-row-{}-{}",
+            row.machine, row.run.id
+        )))
+        .flex()
+        .items_center()
+        .min_h(px(60.))
+        .bg(rgb(BACKGROUND))
+        .hover_now(|s| s.bg(rgba(0xffffff06)))
+        .when(!last, |b| b.border_b_1().border_color(hairline()))
+        .text_size(px(13.5))
+        .text_color(rgb(NEUTRAL_300))
+        .child(pad(None, clock.relative(row.run.at).into_any_element()))
+        .child(
+            pad(Some(1.), div().min_w_0().child(row.run.name.clone()).into_any_element())
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(NEUTRAL_100)),
+        )
+        .child(pad(Some(2.), event_cell(row, offset, cx)))
+        .child(pad(Some(2.), result_cell(live, row, cx).into_any_element()))
+}
+
+/// A run as a card, on a narrow screen: its automation's name, then the other columns two to a line.
+fn run_card(live: &Live, row: &RunRow, clock: &Clock, offset: i64, cx: &Context<Root>) -> impl IntoElement {
+    let field = |label: &'static str, value: AnyElement| {
+        div()
+            .min_w_0()
+            .child(div().mb_1().text_size(px(11.5)).text_color(rgb(SUBTLE_FG)).child(label))
+            .child(div().text_size(px(13.5)).text_color(rgb(NEUTRAL_200)).child(value))
+    };
+    div()
+        .rounded(px(RADIUS_2XL))
+        .bg(rgb(BACKGROUND))
+        .border_1()
+        .border_color(hairline())
+        .p_4()
+        .child(
+            div()
+                .text_size(px(14.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(NEUTRAL_100))
+                .child(row.run.name.clone()),
+        )
+        .child(
+            div().mt(px(14.)).flex().flex_wrap().gap_y(px(14.)).children(
+                [
+                    field("時刻", div().child(clock.relative(row.run.at)).into_any_element()),
+                    field("出来事", event_cell(row, offset, cx)),
+                    field("結果", result_cell(live, row, cx).into_any_element()),
+                ]
+                .into_iter()
+                .map(|f| f.w(gpui::relative(0.5)).pr_2()),
+            ),
+        )
+}
+
+// `root_for_test` is the Linux tests' (`ui::tests`), as the other screens' that draw a `Root`.
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    fn run(id: &str, name: &str, at: f64) -> RunRow {
+        RunRow {
+            machine: "m".into(),
+            run: serde_json::from_value(serde_json::json!({
+                "id": id, "automationId": "a", "name": name, "at": at, "event": {"kind": "checks", "at": at},
+            }))
+            .unwrap(),
+        }
+    }
+
+    /// Runs `check` on a connected root's screen, then quits.
+    fn with_page(check: impl FnOnce(&mut Automations) + 'static) {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| crate::ui::tests::root_for_test("m1", "s1", cx));
+            root.update(cx, |root, _| check(&mut root.automations));
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    #[test]
+    fn the_record_is_the_latest_first_and_a_heading_sorts_it_then_the_other_way_then_not() {
+        with_page(|page| {
+            page.runs = Some(vec![run("1", "b", 1.), run("2", "a", 3.), run("3", "c", 2.)]);
+            let ids =
+                |page: &Automations| -> Vec<String> { page.rows("", 0).iter().map(|r| r.run.id.clone()).collect() };
+            assert_eq!(ids(page), ["2", "3", "1"]);
+            page.change_sort(Column::Name);
+            assert_eq!(ids(page), ["2", "1", "3"]);
+            page.change_sort(Column::Name);
+            assert_eq!(ids(page), ["3", "1", "2"]);
+            page.change_sort(Column::Name);
+            assert_eq!(ids(page), ["1", "2", "3"]);
+            // The search finds the name and the event.
+            assert_eq!(page.rows("A", 0).len(), 1);
+            assert_eq!(page.rows("CI の終了", 0).len(), 3);
+        });
+    }
+
+    #[test]
+    fn the_runs_show_once_every_working_server_answered_with_the_first_error() {
+        with_page(|page| {
+            page.waiting.insert("r1".into(), "m1".into());
+            page.waiting.insert("r2".into(), "m2".into());
+            let one = CommandResult {
+                ok: true,
+                automation_runs: Some(vec![run("1", "a", 1.).run]),
+                ..Default::default()
+            };
+            assert!(page.result("m1", "r1", &one));
+            assert!(page.runs.is_none());
+            let failed = CommandResult {
+                error: Some("読めません".into()),
+                ..Default::default()
+            };
+            assert!(page.result("m2", "r2", &failed));
+            assert_eq!(page.runs.as_ref().map(Vec::len), Some(1));
+            assert_eq!(page.runs_error.as_deref(), Some("読めません"));
+            assert!(!page.result("m2", "r3", &failed));
+        });
+    }
+
+    #[test]
+    fn a_switch_refused_says_why_on_its_card() {
+        with_page(|page| {
+            page.switching.insert("r".into(), ("m".into(), "a".into()));
+            assert!(page.result("m", "r", &CommandResult::default()));
+            assert_eq!(
+                page.errors.get(&("m".into(), "a".into())).map(String::as_str),
+                Some("変えられませんでした。")
+            );
+        });
+    }
+}

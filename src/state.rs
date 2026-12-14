@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::automation::{Automation, AutomationRun};
 use crate::bulk_update::version_key;
 use crate::plugin::{PluginCatalog, PluginInfo};
 use crate::worktree::{self, WorktreeEntry};
@@ -175,6 +176,21 @@ pub enum ClientToHub {
         machine: String,
         agent: &'static str,
         account: String,
+    },
+    /// Pauses an automation (`enabled: false`) or resumes it (where [`MachineInfo::can_automations`]).
+    #[serde(rename = "automation.set", rename_all = "camelCase")]
+    AutomationSet {
+        request_id: String,
+        machine: String,
+        id: String,
+        enabled: bool,
+    },
+    /// What the automations started or let pass, the latest first: at most `limit`.
+    #[serde(rename = "automation.runs", rename_all = "camelCase")]
+    AutomationRuns {
+        request_id: String,
+        machine: String,
+        limit: u32,
     },
     /// Answered with the new session's `sessionId`, or with `needsTrust` when Claude Code asks whether to trust the
     /// folder and `trust` was not given.
@@ -504,9 +520,10 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// [`REPLY_IMAGES`], the replies in cards, a turn to a card, with [`AI_RESPONSE_CARDS`], what the agent does while it
 /// works on a turn, in the conversation itself, with [`ACTIVITY_WHILE_WORKING`], the steps it wrote on the Stepper
 /// with [`WORK_STEPS`], and the buttons of the model and the effort level in a chat's message box with
-/// [`JUST_CHAT_PICKERS`], the button reading every notification on the home with [`NOTIFICATION_READ_ALL`], and the
-/// usage of each account in the account list with [`ACCOUNT_USAGE`], and the plugins as a grid of cards with
-/// [`PLUGINS_CARD_GRID`].
+/// [`JUST_CHAT_PICKERS`], the button reading every notification on the home with [`NOTIFICATION_READ_ALL`], the
+/// usage of each account in the account list with [`ACCOUNT_USAGE`], the plugins as a grid of cards with
+/// [`PLUGINS_CARD_GRID`], and the 「自動処理」 screen with [`GITHUB_AUTOMATIONS`] and
+/// [`REVIEW_REQUEST_AUTOMATIONS`].
 pub const BETA_FEATURES: &[&str] = &[
     "session-accounts",
     "codex-account-servers",
@@ -524,6 +541,8 @@ pub const BETA_FEATURES: &[&str] = &[
     NOTIFICATION_READ_ALL,
     ACCOUNT_USAGE,
     PLUGINS_CARD_GRID,
+    GITHUB_AUTOMATIONS,
+    REVIEW_REQUEST_AUTOMATIONS,
 ];
 
 /// The session screen that shows a Claude conversation a turn at a time (4rtofl/Gasho.Epic#312, #402).
@@ -575,6 +594,14 @@ pub const BETA_SCREEN_COLUMNS: &str = "beta-screen-columns";
 
 /// 「すべて既読」 in the heading of the home's notifications, which reads every notification the home lists at once.
 pub const NOTIFICATION_READ_ALL: &str = "notification-read-all";
+
+/// The automations that start sessions on GitHub's events, and their screen 「自動処理」 (4rtofl/Gasho.Epic#251).
+pub const GITHUB_AUTOMATIONS: &str = "github-automations";
+
+/// With [`GITHUB_AUTOMATIONS`]: the automations that start on a review requested of someone, and those whose sessions
+/// start with Claude in Chrome (4rtofl/Gasho.Epic#730). The 「自動処理」 screen lists them either way, and says on those of
+/// a review requested that they start nothing while it is not enabled.
+pub const REVIEW_REQUEST_AUTOMATIONS: &str = "review-request-automations";
 
 /// The usage of each logged-in account's plan under it in the account list, where gasho-daemon reads it
 /// (4rtofl/Gasho.Epic#500).
@@ -976,6 +1003,13 @@ pub struct MachineInfo {
     /// ms since the epoch.
     #[serde(default)]
     pub last_seen: Option<f64>,
+    /// Whether gasho-daemon answers `automation.set` and `automation.runs`.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_automations: bool,
+    /// Its automations, in the order they were added: told only while the Beta feature [`GITHUB_AUTOMATIONS`] is
+    /// enabled for its gasho-daemon; absent until then, and from an older one.
+    #[serde(default, deserialize_with = "crate::automation::readable")]
+    pub automations: Option<Vec<Automation>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -2249,6 +2283,9 @@ pub struct CommandResult {
     /// `worktree.remove` without `force`: not removed because of these.
     #[serde(default)]
     pub changes: Option<WorktreeChanges>,
+    /// `automation.runs`: the records, the latest first.
+    #[serde(default, deserialize_with = "crate::automation::readable")]
+    pub automation_runs: Option<Vec<AutomationRun>>,
 }
 
 /// What keeps a worktree from being removed without `force`.

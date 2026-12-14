@@ -86,7 +86,7 @@ pub fn new_file_name_problem(name: &str) -> Option<&'static str> {
     } else if matches!(name, "." | "..") {
         Some("この名前は使えません。")
     } else if name.contains('/') {
-        Some("名前に / は使えません。別のフォルダーに作るときは、そのフォルダーを開いてください。")
+        Some("名前に / は使えません。ほかのフォルダーに作るときは、そのフォルダーを開いてから作ってください。")
     } else if name.chars().any(char::is_control) {
         Some("ファイルの名前に改行や制御文字は使えません。")
     } else if name.len() > 255 {

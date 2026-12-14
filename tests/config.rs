@@ -3,7 +3,7 @@ mod common;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use gasho_gpui::config::{self, Config, Device, PATH_VAR, Sidebar, resolve_path};
+use gasho_gpui::config::{self, Config, Device, PATH_VAR, PanelFlags, Sidebar, resolve_path};
 
 fn env<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
     move |name| vars.iter().find(|(n, _)| *n == name).map(|(_, v)| OsString::from(v))
@@ -20,6 +20,7 @@ fn paired() -> Config {
         background_hidden: false,
         outside_dismissed: Default::default(),
         notify: None,
+        panel_flags: Default::default(),
         server: "http://127.0.0.1:7742".into(),
         device: Some(Device {
             device_id: "dev1".into(),
@@ -322,4 +323,31 @@ fn saves_the_background_list_hidden_and_reads_old_configs() {
     let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(json["backgroundHidden"], true);
     assert_eq!(config::load(&path).unwrap(), Some(hidden));
+}
+
+// gasho-web's `gasho.files.wrap`, `gasho.files.source` and `gasho.branchList`: written only once one was changed.
+#[test]
+fn saves_the_panel_flags_and_reads_old_configs() {
+    let dir = common::temp_dir("panel-flags");
+    let path = dir.join("gpui.json");
+    config::save(&path, &paired()).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(json.get("panelFlags").is_none());
+    assert_eq!(config::load(&path).unwrap().unwrap().panel_flags, PanelFlags::default());
+
+    let flagged = Config {
+        panel_flags: PanelFlags {
+            files_wrap: true,
+            files_source: false,
+            branches_folded: true,
+        },
+        ..paired()
+    };
+    config::save(&path, &flagged).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        json["panelFlags"],
+        serde_json::json!({"filesWrap": true, "branchesFolded": true})
+    );
+    assert_eq!(config::load(&path).unwrap(), Some(flagged));
 }

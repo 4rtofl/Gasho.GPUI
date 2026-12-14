@@ -12,6 +12,10 @@ use super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, SURFA
 use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel, resize_edge, terminal, tooltip};
 
 pub(super) const MIN_WIDTH: f32 = 380.;
+/// What a panel says when the Gasho server said no more of why it could not read it (gasho-web's store).
+const UNREAD: &str = "読み込めませんでした。";
+/// What a panel says when it is read while the app is not connected to the Gasho server (gasho-web's store).
+const UNCONNECTED: &str = "Gasho サーバーにつながっていません。";
 const MAX_WIDTH: f32 = 620.;
 /// What the panel leaves the conversation beside it, at the least, for it to be read.
 const CONVERSATION_WIDTH: f32 = 360.;
@@ -99,11 +103,20 @@ impl Root {
                 self.detach_terminal();
             }
             self.panel = panel;
-            self.graph = graph_panel::GraphPanel::default();
+            self.graph.open(self.graph_key());
             self.panel_file_changed(cx);
         }
         self.passed(from);
         self.reload_panel(cx);
+    }
+
+    /// Which graph the panel shows: of the session open, and of the repository picked in its folder.
+    fn graph_key(&self) -> Option<(String, String, Option<String>)> {
+        let SidePanel::Graph { repo } = &self.panel else {
+            return None;
+        };
+        let (machine, session_id) = self.panel_session()?;
+        Some((machine.to_owned(), session_id.to_owned(), repo.clone()))
     }
 
     pub(super) fn close_panel(&mut self, cx: &mut Context<Self>) {
@@ -111,7 +124,7 @@ impl Root {
             self.detach_terminal();
             self.panel = SidePanel::None;
             self.panel_edge.cancel();
-            self.graph = graph_panel::GraphPanel::default();
+            self.graph.open(None);
             self.panel_file_changed(cx);
             cx.notify();
         }
@@ -163,13 +176,13 @@ impl Root {
         }
         let result = match &self.screen {
             Screen::Connected(live) if matches!(live.link, Link::Online) => {
-                if live.panel_machine_connected() {
-                    live.send(&message).map_err(|e| e.to_string())
-                } else {
-                    Err("対象マシンがオフラインです".into())
+                if !live.panel_machine_connected() {
+                    // As gasho-web, nothing is read from an offline working server: the panel says it is offline.
+                    return;
                 }
+                live.send(&message).map_err(|e| e.to_string())
             }
-            _ => Err("Gasho サーバーにつながっていません".into()),
+            _ => Err(UNCONNECTED.into()),
         };
         *loading = result.is_ok();
         *error = result.err();
@@ -179,7 +192,7 @@ impl Root {
 
     pub(super) fn panel_connection_lost(&mut self, cx: &mut Context<Self>) {
         self.terminal_disconnected();
-        self.cancel_panel_loads("Gasho サーバーにつながっていません");
+        self.cancel_panel_loads(UNCONNECTED);
         self.panel_file_connection_lost(cx);
     }
 
@@ -190,6 +203,12 @@ impl Root {
         if std::mem::take(&mut self.files.loading) {
             self.files.error = Some(error.into());
         }
+    }
+
+    /// Reads no longer awaited: the working server went offline.
+    pub(super) fn stop_panel_loads(&mut self) {
+        self.graph.loading = false;
+        self.files.loading = false;
     }
 
     pub(super) fn panel_message(&mut self, message: HubToClient, cx: &mut Context<Self>) {
@@ -212,7 +231,7 @@ impl Root {
                     self.graph.show(graph);
                     self.graph.error = None;
                 } else {
-                    self.graph.error = Some(error.unwrap_or_else(|| "Git グラフを読み込めませんでした".into()));
+                    self.graph.error = Some(error.unwrap_or_else(|| UNREAD.into()));
                 }
             }
             HubToClient::Dir {
@@ -229,10 +248,11 @@ impl Root {
                 if let Some(mut dir) = dir {
                     // Folders first, as gasho-web lists them; sorted here rather than each time the list is drawn.
                     dir.entries.sort_by_key(|entry| entry.kind != "dir");
-                    self.files.dir = Some(dir);
+                    self.panel_folder_received(dir);
                     self.files.error = None;
                 } else {
-                    self.files.error = Some(error.unwrap_or_else(|| "フォルダーを読み込めませんでした".into()));
+                    // What was read before stays, with the error (gasho-web's store).
+                    self.files.error = Some(error.unwrap_or_else(|| UNREAD.into()));
                 }
             }
             HubToClient::Dir {
@@ -263,7 +283,7 @@ impl Root {
                     self.panel_file_received(file, cx);
                 } else {
                     self.files.edit_on_load = false;
-                    self.files.error = Some(error.unwrap_or_else(|| "ファイルを読み込めませんでした".into()));
+                    self.files.error = Some(error.unwrap_or_else(|| UNREAD.into()));
                 }
             }
             _ => return,
@@ -312,6 +332,7 @@ impl Root {
                     graph_panel::render(
                         session,
                         machine.connected && matches!(live.link, Link::Online),
+                        (!machine.connected).then(|| format!("{} はオフラインです。", machine.name)),
                         repo.as_deref(),
                         &self.graph,
                         width,
