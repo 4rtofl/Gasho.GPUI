@@ -5,8 +5,9 @@
 use std::collections::HashMap;
 
 use gasho_gpui::dashboard::{
-    MemoryLevel, compact, heatmap, heatmap_note, home_sessions, memory_meter, operation_text, recent_operations,
-    sent_trend, session_tokens_title, share, status_summary, token_day_of, token_trend, tokens_period, waiting_text,
+    MemoryLevel, OperationRow, compact, heatmap, heatmap_note, home_sessions, memory_meter, operation_icon,
+    operation_text, recent_operations, sent_trend, session_tokens_title, share, status_summary, token_day_of,
+    token_trend, tokens_period, waiting_text,
 };
 use gasho_gpui::state::{
     BackgroundTask, MAX_OPERATIONS, MachineHookEvent, MachineInfo, MachineMemory, PermissionRequestInfo, SessionInfo,
@@ -366,9 +367,9 @@ fn lists_the_latest_operations_in_words() {
         ),
         operation("Gasho:session.input", 8., "[file: a.png] [file: b.png]"),
     ];
-    let texts: Vec<String> = recent_operations(&operations, 6)
-        .into_iter()
-        .map(operation_text)
+    let texts: Vec<String> = recent_operations(&operations, 6, false)
+        .iter()
+        .map(OperationRow::text)
         .collect();
     assert_eq!(
         texts,
@@ -400,9 +401,9 @@ fn a_plugins_terminal_is_among_the_operations() {
         operation("Gasho:terminal.close", 2., "Shell：/home/a/web"),
         operation("Gasho:terminal.end", 3., ""),
     ];
-    let texts: Vec<String> = recent_operations(&operations, 6)
-        .into_iter()
-        .map(operation_text)
+    let texts: Vec<String> = recent_operations(&operations, 6, false)
+        .iter()
+        .map(OperationRow::text)
         .collect();
     assert_eq!(
         texts,
@@ -412,6 +413,178 @@ fn a_plugins_terminal_is_among_the_operations() {
             "ターミナルを開いた：Shell"
         ]
     );
+}
+
+/// A call of a screen tool, as gasho-daemon records it, in the session `session`.
+fn screen(command: &str, session: &str, at: f64, summary: &str) -> MachineHookEvent {
+    MachineHookEvent {
+        session_id: session.into(),
+        ..operation(&format!("Gasho:screen.{command}"), at, summary)
+    }
+}
+
+/// The rows as words, with the number of calls in each.
+fn rows(operations: &[MachineHookEvent], screens: bool) -> Vec<(String, usize)> {
+    recent_operations(operations, 6, screens)
+        .iter()
+        .map(|row| {
+            let calls = match row {
+                OperationRow::One(_) => 1,
+                OperationRow::Screen(calls) => calls.len(),
+            };
+            (row.text(), calls)
+        })
+        .collect()
+}
+
+// A session's screen operations in a row are one row, of the latest call's time and Senju, which lists each call.
+#[test]
+fn a_sessions_screen_operations_in_a_row_are_one_row() {
+    let operations = [
+        operation("Gasho:session.input", 1., "見て"),
+        screen("screenshot", "s1", 2., "モックの Senju: 撮る → 済み"),
+        screen("click", "s1", 3., "モックの Senju: 押す (120, 340) → 済み"),
+        // A record the operations do not list does not part them.
+        operation("Stop", 4., ""),
+        operation("Gasho:session.unknown", 4.5, ""),
+        screen("type_text", "s1", 5., "モックの Senju: 打つ「こんにちは」 → 済み"),
+    ];
+    let listed = recent_operations(&operations, 6, true);
+    assert_eq!(listed.len(), 2);
+    let OperationRow::Screen(calls) = &listed[0] else {
+        panic!("not one row: {listed:?}");
+    };
+    assert_eq!(listed[0].text(), "画面の操作 3 回・モックの Senju");
+    assert_eq!(listed[0].icon(), "monitor");
+    assert_eq!(listed[0].latest().at, 5.);
+    // The calls, the latest first, each with its icon and its summary as it is.
+    let each: Vec<(&str, String, f64)> = calls
+        .iter()
+        .map(|e| (operation_icon(&e.event).unwrap(), operation_text(e), e.at))
+        .collect();
+    assert_eq!(
+        each,
+        [
+            ("keyboard", "モックの Senju: 打つ「こんにちは」 → 済み".to_owned(), 5.),
+            (
+                "mouse-pointer-click",
+                "モックの Senju: 押す (120, 340) → 済み".to_owned(),
+                3.
+            ),
+            ("camera", "モックの Senju: 撮る → 済み".to_owned(), 2.),
+        ]
+    );
+    assert_eq!(listed[1].text(), "見て");
+}
+
+// Another session's operation, or an operation that is not on a screen, parts them.
+#[test]
+fn another_operation_between_parts_the_screen_operations() {
+    let operations = [
+        screen("screenshot", "s1", 1., "A: 撮る → 済み"),
+        screen("click", "s1", 2., "A: 押す (1, 2) → 済み"),
+        screen("screenshot", "s2", 3., "A: 撮る → 済み"),
+        screen("click", "s1", 4., "A: 押す (3, 4) → 済み"),
+        screen("key", "s1", 5., "A: キー ctrl+s → 済み"),
+        operation("Gasho:session.input", 6., "続けて"),
+        screen("scroll", "s1", 7., "A: スクロール (0, 0) 0, 3 → 済み"),
+        screen("drag", "s1", 8., "A: ドラッグ (0, 0) → (9, 9) → 済み"),
+    ];
+    assert_eq!(
+        rows(&operations, true),
+        [
+            ("画面の操作 2 回・A".to_owned(), 2),
+            ("続けて".to_owned(), 1),
+            ("画面の操作 2 回・A".to_owned(), 2),
+            ("A: 撮る → 済み".to_owned(), 1),
+            ("画面の操作 2 回・A".to_owned(), 2),
+        ]
+    );
+}
+
+// One call alone is its own row; a row of calls counts as one of the six.
+#[test]
+fn one_screen_operation_is_its_own_row() {
+    let mut operations = vec![
+        operation("Gasho:session.input", 1., "一"),
+        screen("wait", "s1", 2., "待つ 5 秒"),
+        operation("Gasho:session.input", 3., "二"),
+    ];
+    assert_eq!(
+        rows(&operations, true),
+        [("二".to_owned(), 1), ("待つ 5 秒".to_owned(), 1), ("一".to_owned(), 1)]
+    );
+    let listed = recent_operations(&operations, 6, true);
+    assert_eq!(listed[1].icon(), "hourglass");
+
+    operations.extend((0..40).map(|i| screen("click", "s1", 10. + f64::from(i), "A: 押す (1, 2) → 済み")));
+    operations.extend((0..5).map(|i| operation("Gasho:session.input", 100. + f64::from(i), "指示")));
+    let listed = rows(&operations, true);
+    assert_eq!(listed.len(), 6);
+    // Every call of the row is in it, however many.
+    assert_eq!(listed[5], ("画面の操作 40 回・A".to_owned(), 40));
+}
+
+// The latest call's Senju names the row, with 「ほか」 where the calls used another; none where they used none.
+#[test]
+fn a_row_of_screen_operations_is_named_by_its_senju() {
+    let named = |operations: &[MachineHookEvent]| rows(operations, true)[0].0.clone();
+    assert_eq!(
+        named(&[
+            screen("click", "s1", 1., "書斎の PC: 押す (1, 2) → 済み"),
+            screen("devices", "s1", 2., "端末の一覧"),
+            screen(
+                "screenshot",
+                "s1",
+                3.,
+                "モックの Senju: 撮る → 断られた（止まっている）"
+            ),
+        ]),
+        "画面の操作 3 回・モックの Senju ほか"
+    );
+    assert_eq!(
+        named(&[
+            screen("devices", "s1", 1., "端末の一覧"),
+            screen("screenshot", "s1", 2., "モックの Senju: 撮る → 済み"),
+            screen("zoom", "s1", 3., "モックの Senju: 拡大 (0, 0) 100x100 → 済み"),
+        ]),
+        "画面の操作 3 回・モックの Senju"
+    );
+    assert_eq!(
+        named(&[
+            screen("devices", "s1", 1., "端末の一覧"),
+            screen("wait", "s1", 2., "待つ 5 秒"),
+        ]),
+        "画面の操作 2 回"
+    );
+    // Each command has its icon.
+    for (command, icon) in [
+        ("screenshot", "camera"),
+        ("zoom", "zoom-in"),
+        ("click", "mouse-pointer-click"),
+        ("type_text", "keyboard"),
+        ("key", "command"),
+        ("scroll", "mouse"),
+        ("move", "mouse-pointer-2"),
+        ("drag", "grab"),
+        ("devices", "monitor-smartphone"),
+        ("wait", "hourglass"),
+    ] {
+        assert_eq!(operation_icon(&format!("Gasho:screen.{command}")), Some(icon));
+    }
+}
+
+// While the Beta feature senju is disabled, the screen operations are not listed, and do not part the others.
+#[test]
+fn the_screen_operations_are_listed_only_with_senju() {
+    let operations = [
+        operation("Gasho:session.input", 1., "一"),
+        screen("screenshot", "s1", 2., "A: 撮る → 済み"),
+        screen("click", "s1", 3., "A: 押す (1, 2) → 済み"),
+        operation("Gasho:session.input", 4., "二"),
+    ];
+    assert_eq!(rows(&operations, false), [("二".to_owned(), 1), ("一".to_owned(), 1)]);
+    assert_eq!(rows(&operations, true).len(), 3);
 }
 
 // Where Codex can be started, the tokens may be Codex's too, which counts none of its subagents'.
