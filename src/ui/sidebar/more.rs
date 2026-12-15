@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! 「その他のツール」 right above 「設定」 (the Beta feature `sidebar-items`, 4rtofl/Gasho.Epic#768): shown while some
 //! items of plugins are hidden from the sidebar, it opens at its right a dropdown in EasyUI's panel (its title and how
 //! many, a row with a tile for each hidden item, and 「サイドバーの項目を設定する」 under them), as gasho-web's. Picking a
