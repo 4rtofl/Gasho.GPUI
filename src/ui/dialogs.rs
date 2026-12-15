@@ -16,8 +16,8 @@ use std::rc::Rc;
 use gasho_gpui::folders::daemon_at_least;
 use gasho_gpui::outside;
 use gasho_gpui::state::{
-    CLAUDE, ClientToHub, CommandResult, FolderRepo, MachineInfo, SessionInfo, SessionStatus, WorktreeChanges,
-    display_name,
+    AgentAccount, CLAUDE, ClientToHub, CommandResult, FolderRepo, MachineInfo, SessionInfo, SessionStatus,
+    WorktreeChanges, display_name,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, Renamed, basename, is_inside, remove_problem, rename_by_replacing, shown_status};
@@ -45,6 +45,7 @@ use super::{
     SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed,
 };
 
+pub(super) mod account_add;
 mod bulk_remove;
 mod plugin_confirm;
 mod repo_unregister;
@@ -52,6 +53,8 @@ pub(super) mod session_fork;
 mod session_remove;
 mod session_rename;
 mod stable_confirm;
+use super::accounts::unified::{self, Provider};
+pub use account_add::AccountAdd;
 use bulk_remove::BulkRemove;
 pub use plugin_confirm::{PluginAsk, PluginConfirm};
 pub use repo_unregister::RepoUnregister;
@@ -81,6 +84,8 @@ const LOST: &str = "接続が切れたため、結果を確かめられません
 
 pub enum Dialog {
     Repos(Repos),
+    /// Adding an account to a working server (unified-accounts, [`account_add`]): boxed, as it keeps a login's steps.
+    AccountAdd(Box<AccountAdd>),
     /// The clone dialog ([`super::clone_palette`]).
     ClonePalette(ClonePalette),
     WorktreeName(WorktreeName),
@@ -327,6 +332,7 @@ impl Dialog {
             Self::SessionRename(d) if d.notice.is_none() => &[SESSION_NAME],
             Self::WorktreeNames(_) => &[NAMES_SEARCH, NAMES_REPLACE],
             Self::SessionFork(d) if d.notice.is_none() => &[FORK_NAME],
+            Self::AccountAdd(d) => d.fields(),
             _ => &[],
         }
     }
@@ -339,6 +345,7 @@ impl Dialog {
             Self::WorktreeName(d) => d.busy.is_some(),
             Self::WorktreeNames(d) => !d.busy.is_empty(),
             Self::SessionFork(d) => d.busy.is_some(),
+            Self::AccountAdd(d) => d.busy(),
             Self::WorktreeRemove(d) => d.busy.is_some(),
             Self::BulkRemove(d) => d.busy(),
             Self::EndOutside(d) => d.busy.is_some(),
@@ -394,6 +401,7 @@ impl Dialog {
             Self::RepoUnregister(d) => d.connection_lost(),
             Self::SessionRemove(d) => d.connection_lost(),
             Self::SessionFork(d) => d.connection_lost(),
+            Self::AccountAdd(d) => d.connection_lost(),
             Self::SessionRename(d) => d.connection_lost(),
             Self::StableConfirm(d) => d.connection_lost(),
             Self::Plugin(_) | Self::PluginDetail(_) => {}
@@ -704,12 +712,22 @@ pub enum Menu {
         path: String,
         title: String,
     },
+    /// The 「＋」 of a working server's accounts (unified-accounts): the kinds of account to add to it.
+    AccountAdd { machine: String },
+    /// An account's 「…」 (unified-accounts).
+    Account {
+        machine: String,
+        agent: &'static str,
+        account: String,
+    },
 }
 
 pub struct OpenMenu {
     pub menu: Menu,
     /// Where it was clicked, in the window.
     pub at: Point<Pixels>,
+    /// Which of its corners is at `at`: the top left, but for a menu under its button's right edge.
+    pub anchor: gpui::Anchor,
     /// The item the keys or the pointer highlight, among all of them (Radix's `data-highlighted`).
     pub highlight: Option<usize>,
 }
@@ -734,7 +752,20 @@ impl Menu {
             Self::Launch(key) | Self::TabLaunch(key) => {
                 live.machines.list.worktrees().iter().any(|entry| entry.key == *key)
             }
-            Self::Repo { machine, .. } => live.machines.list.iter().any(|m| m.id == *machine),
+            Self::Repo { machine, .. } | Self::AccountAdd { machine } => {
+                live.machines.list.iter().any(|m| m.id == *machine)
+            }
+            Self::Account {
+                machine,
+                agent,
+                account,
+            } => live
+                .machines
+                .list
+                .iter()
+                .filter(|m| m.id == *machine)
+                .filter_map(|m| m.agent_accounts(agent))
+                .any(|a| a.accounts.iter().any(|a| a.id == *account)),
         }
     }
 }
@@ -1060,6 +1091,13 @@ pub fn render(
             "worktree-name",
             448.,
             render_worktree_name(d, inputs, focus, cx),
+            None,
+            cx,
+        ),
+        Dialog::AccountAdd(d) => modal(
+            "account-add",
+            448.,
+            account_add::render(d, inputs, matches!(live.link, super::Link::Online), layer, cx),
             None,
             cx,
         ),
@@ -1943,6 +1981,23 @@ pub enum MenuAction {
         session_id: String,
         action: SessionAction,
     },
+    /// The dialog that adds an account of the kind to the working server.
+    AccountAdd {
+        machine: String,
+        provider: Provider,
+    },
+    /// Makes the account its kind's default.
+    AccountDefault {
+        machine: String,
+        agent: &'static str,
+        account: String,
+    },
+    /// Asks to log the account out (an API connection: to remove it).
+    AccountLogout {
+        machine: String,
+        agent: &'static str,
+        account: String,
+    },
 }
 
 /// What the items of `menu` do, in the order they show: `None` for one that cannot be used now. Empty once what it
@@ -2019,7 +2074,54 @@ pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
             actions.push(ok.then(|| action(SessionAction::Remove)));
             actions
         }
+        Menu::AccountAdd { machine } => {
+            let Some(m) = live.machines.list.iter().find(|m| m.id == *machine) else {
+                return vec![];
+            };
+            Provider::ALL
+                .into_iter()
+                .map(|provider| {
+                    unified::adds(m, provider).then(|| MenuAction::AccountAdd {
+                        machine: machine.clone(),
+                        provider,
+                    })
+                })
+                .collect()
+        }
+        Menu::Account {
+            machine,
+            agent,
+            account,
+        } => {
+            let Some(a) = account_of(live, machine, agent, account) else {
+                return vec![];
+            };
+            let mut actions = vec![];
+            if account_can_default(a) {
+                actions.push(Some(MenuAction::AccountDefault {
+                    machine: machine.clone(),
+                    agent,
+                    account: account.clone(),
+                }));
+            }
+            actions.push(Some(MenuAction::AccountLogout {
+                machine: machine.clone(),
+                agent,
+                account: account.clone(),
+            }));
+            actions
+        }
     }
+}
+
+fn account_of<'a>(live: &'a Live, machine: &str, agent: &str, account: &str) -> Option<&'a AgentAccount> {
+    let m = live.machines.list.iter().find(|m| m.id == machine)?;
+    m.agent_accounts(agent)?.accounts.iter().find(|a| a.id == account)
+}
+
+/// Whether an account can be made its kind's default from its 「…」: logged in, not the default, not an API connection.
+fn account_can_default(a: &AgentAccount) -> bool {
+    !a.is_default && a.api.is_none() && a.status == "available"
 }
 
 /// Where the keys move the highlight among the items `usable` from `at` (Radix's menus): ↓ to the next, ↑ to the one
@@ -2066,7 +2168,7 @@ fn text_item(
 fn menu_item(
     id: &'static str,
     name: &'static str,
-    label: &'static str,
+    label: impl Into<SharedString>,
     enabled: bool,
     destructive: bool,
     highlighted: bool,
@@ -2094,7 +2196,7 @@ fn menu_item(
             None => b,
         })
         .child(icon(name, 16., rgb(if destructive { color } else { MUTED_FG() })))
-        .child(label)
+        .child(label.into())
 }
 
 /// The item `i` of the menu: a click does what it does, and the pointer over it highlights it, from where the keys go
@@ -2307,9 +2409,107 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                 ))
                 .when_some(unavailable, |b, text| b.child(note(text)))
         }
+        Menu::AccountAdd { machine } => {
+            let Some(m) = live.machines.list.iter().find(|m| m.id == *machine) else {
+                return div().into_any_element();
+            };
+            div()
+                .child(
+                    div()
+                        .px(px(10.))
+                        .pt_1()
+                        .pb(px(6.))
+                        .truncate()
+                        .text_size(px(11.))
+                        .line_height(px(16.))
+                        .text_color(MUTED_FG())
+                        .child(format!("{} に追加", m.name)),
+                )
+                .children(Provider::ALL.into_iter().enumerate().map(|(i, provider)| {
+                    let can = usable(i);
+                    let item = div()
+                        .id(("menu-account-add", i))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .px(px(10.))
+                        .py(px(6.))
+                        .rounded(px(RADIUS_LG))
+                        .child(unified::provider_mark(provider, 16.))
+                        .child(
+                            div().flex_1().min_w_0().child(provider.name()).child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(11.))
+                                    .line_height(px(16.))
+                                    .text_color(MUTED_FG())
+                                    .child(if can {
+                                        provider.how()
+                                    } else {
+                                        "gasho-daemon を更新すると使えます"
+                                    }),
+                            ),
+                        )
+                        .when(!can, |b| b.opacity(0.6))
+                        .when(can, |b| b.cursor_pointer())
+                        .when(can && lit(i), |b| b.bg(SURFACE_RAISED()))
+                        .hover_now(move |b| if can { b.bg(SURFACE_RAISED()) } else { b });
+                    entry(item, i)
+                }))
+        }
+        Menu::Account {
+            machine,
+            agent,
+            account,
+        } => {
+            let Some(a) = account_of(live, machine, agent, account) else {
+                return div().into_any_element();
+            };
+            let api = a.api.is_some();
+            let default = account_can_default(a);
+            let logout = usize::from(default);
+            let provider = live
+                .machines
+                .list
+                .iter()
+                .find(|m| m.id == *machine)
+                .and_then(|m| {
+                    unified::listed(m)
+                        .into_iter()
+                        .find(|l| l.agent == *agent && l.account.id == *account)
+                })
+                .map_or(Provider::Claude, |l| l.provider);
+            div()
+                .when(default, |b| {
+                    b.child(entry(
+                        menu_item(
+                            "menu-account-default",
+                            "check",
+                            format!("{} の既定にする", provider.name()),
+                            true,
+                            false,
+                            lit(0),
+                        ),
+                        0,
+                    ))
+                    .child(separator())
+                })
+                .child(entry(
+                    menu_item(
+                        "menu-account-logout",
+                        if api { "trash-2" } else { "log-out" },
+                        if api { "消す…" } else { "ログアウト…" },
+                        true,
+                        true,
+                        lit(logout),
+                    ),
+                    logout,
+                ))
+        }
     };
     deferred(
         anchored()
+            .anchor(open.anchor)
             .position(open.at)
             .snap_to_window_with_margin(px(8.))
             .child(enter::panel(
@@ -2377,6 +2577,17 @@ impl Root {
                 session_id,
                 action,
             } => self.session_action(&machine, &session_id, action, window, cx),
+            MenuAction::AccountAdd { machine, provider } => self.open_account_add(&machine, provider, window, cx),
+            MenuAction::AccountDefault {
+                machine,
+                agent,
+                account,
+            } => self.account_default(&machine, agent, &account, cx),
+            MenuAction::AccountLogout {
+                machine,
+                agent,
+                account,
+            } => self.account_logout(&machine, agent, &account, cx),
         }
         cx.notify();
     }
@@ -2464,6 +2675,12 @@ impl Root {
             return;
         };
         match &live.dialog {
+            Some(Dialog::AccountAdd(d)) if !d.busy() => {
+                self.account_add_closing(cx);
+                if let Some(live) = self.live_mut() {
+                    live.dialog = None;
+                }
+            }
             Some(dialog) if !dialog.busy() => live.dialog = None,
             Some(_) => {}
             None if live.launcher_at(LaunchPlacement::Modal).is_some() => self.close_launcher(cx),
@@ -2675,11 +2892,23 @@ impl Root {
     }
 
     pub(super) fn open_menu(&mut self, menu: Menu, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.open_menu_anchored(menu, at, gpui::Anchor::TopLeft, cx);
+    }
+
+    /// [`Self::open_menu`] with its `anchor` corner at `at`.
+    pub(super) fn open_menu_anchored(
+        &mut self,
+        menu: Menu,
+        at: Point<Pixels>,
+        anchor: gpui::Anchor,
+        cx: &mut Context<Self>,
+    ) {
         self.sidebar.filter_open = false;
         self.sidebar.more_open = false;
         self.menu = Some(OpenMenu {
             menu,
             at,
+            anchor,
             highlight: None,
         });
         cx.notify();
@@ -3299,6 +3528,9 @@ impl Root {
 
     /// What an answer changes in the dialog open.
     pub(super) fn dialog_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
+        if self.account_add_result(request_id, result, cx) {
+            return;
+        }
         let Some(live) = self.live_mut() else {
             return;
         };
@@ -3306,6 +3538,8 @@ impl Root {
             return;
         };
         match dialog {
+            // Answered by [`Root::account_add_result`].
+            Dialog::AccountAdd(_) => return,
             Dialog::Repos(d) => {
                 let Some(at) = d.busy.iter().position(|r| r.request_id == request_id) else {
                     return;
@@ -3558,6 +3792,7 @@ mod tests {
         let open = |x: f32, y: f32| super::OpenMenu {
             menu: super::Menu::Worktree("m1:/repo".into()),
             at: gpui::point(gpui::px(x), gpui::px(y)),
+            anchor: gpui::Anchor::TopLeft,
             highlight: None,
         };
         // Drawn again where it is, it does not come in again.

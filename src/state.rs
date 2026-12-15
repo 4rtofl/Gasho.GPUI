@@ -181,6 +181,19 @@ pub enum ClientToHub {
         agent: &'static str,
         account: String,
     },
+    /// Adds an API connection of Claude Code (where [`MachineInfo::can_add_api_account`]), answered with its id
+    /// ([`CommandResult::account`]). gasho-daemon checks it as `gasho-daemon account add-api` does.
+    #[serde(rename = "account.api.add", rename_all = "camelCase")]
+    AccountApiAdd {
+        request_id: String,
+        machine: String,
+        name: String,
+        url: String,
+        model: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        context_tokens: Option<u64>,
+        key: ApiKey,
+    },
     /// Pauses an automation (`enabled: false`) or resumes it (where [`MachineInfo::can_automations`]).
     #[serde(rename = "automation.set", rename_all = "camelCase")]
     AutomationSet {
@@ -519,6 +532,18 @@ pub enum ClientToHub {
     PluginRemove { request_id: String, plugin: String },
 }
 
+/// An API connection's key, sent once to the working server that keeps it: never told by `Debug`, so that no log or
+/// error tells it.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct ApiKey(pub String);
+
+impl std::fmt::Debug for ApiKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ApiKey(…)")
+    }
+}
+
 /// A conversation named in `transcript.watch`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -531,12 +556,17 @@ pub struct WatchedSession {
 pub const FEATURES: &[&str] = &["machine.sessions"];
 
 /// The Beta features this app has followed, which it says to gasho-hub (`features`'s `beta`): the sidebar's items in
-/// the order set and some of them in 「その他のツール」 with [`SIDEBAR_ITEMS`].
-pub const BETA_FEATURES: &[&str] = &[SIDEBAR_ITEMS];
+/// the order set and some of them in 「その他のツール」 with [`SIDEBAR_ITEMS`]; the accounts of each working server in
+/// one list, added from its 「＋」, with [`UNIFIED_ACCOUNTS`].
+pub const BETA_FEATURES: &[&str] = &[SIDEBAR_ITEMS, UNIFIED_ACCOUNTS];
 
 /// The sidebar's items in the order the settings set, the same for every client, and those of plugins hidden in
 /// 「その他のツール」 above 「設定」 (4rtofl/Gasho.Epic#768, 4rtofl/Gasho.GPUI#451): [`crate::sidebar_items`].
 pub const SIDEBAR_ITEMS: &str = "sidebar-items";
+
+/// The Beta feature that lists the accounts of a working server in one list, adds them from its 「＋」 and draws
+/// Antigravity's mark in its colors (4rtofl/Gasho.Epic#777).
+pub const UNIFIED_ACCOUNTS: &str = "unified-accounts";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {
@@ -712,8 +742,9 @@ pub enum HubToClient {
     },
     #[serde(rename = "beta")]
     Beta { beta: BetaInfo },
+    /// Boxed: a working server's whole state is much larger than the other messages.
     #[serde(rename = "machine")]
-    Machine { machine: MachineInfo },
+    Machine { machine: Box<MachineInfo> },
     /// What changed in a working server's sessions, instead of `machine`: `ids` is every session's id in the list's
     /// order (those not in it are gone), `sessions` those added or changed. `seq` is the machine's `sessions_seq` after it.
     #[serde(rename = "machine.sessions")]
@@ -924,6 +955,16 @@ pub struct MachineInfo {
     /// The same for Codex (Beta feature `codex-account-servers`).
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_pick_codex_account: bool,
+    /// Whether it answers Antigravity's `account.*` and tells its accounts (`accounts.antigravity`). Absent from an
+    /// older gasho-daemon.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_manage_antigravity_accounts: bool,
+    /// Whether an Antigravity session can be started with a chosen account.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_pick_antigravity_account: bool,
+    /// Whether it answers `account.api.add`.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_add_api_account: bool,
     /// Whether `usage.get` reads the usage of any account of Claude Code and Codex.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_read_account_usage: bool,
@@ -945,6 +986,9 @@ pub struct MachineInfo {
 pub struct MachineAccounts {
     pub claude: Option<AgentAccounts>,
     pub codex: Option<AgentAccounts>,
+    /// Where [`MachineInfo::can_manage_antigravity_accounts`]: its "home" is the login of ~/.gemini.
+    #[serde(default)]
+    pub antigravity: Option<AgentAccounts>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -961,6 +1005,17 @@ pub struct AgentAccount {
     pub plan: Option<String>,
     #[serde(rename = "default")]
     pub is_default: bool,
+    /// An API connection's (4rtofl/Gasho.Epic#715), an account of Claude Code only: what it is called and the model it
+    /// runs. It has no email nor plan, and is never the default; its URL and key stay on the working server.
+    #[serde(default)]
+    pub api: Option<ApiConnection>,
+}
+
+/// What an API connection is called and the model it runs ([`AgentAccount::api`]).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ApiConnection {
+    pub name: String,
+    pub model: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -1143,6 +1198,7 @@ impl MachineInfo {
         match agent {
             CLAUDE => accounts.claude.as_ref(),
             CODEX => accounts.codex.as_ref(),
+            ANTIGRAVITY => accounts.antigravity.as_ref(),
             _ => None,
         }
     }
@@ -1152,6 +1208,7 @@ impl MachineInfo {
         match agent {
             CLAUDE => self.can_pick_account,
             CODEX => self.can_pick_codex_account,
+            ANTIGRAVITY => self.can_pick_antigravity_account,
             _ => false,
         }
     }
@@ -2221,6 +2278,9 @@ pub struct CommandResult {
     #[serde(default, deserialize_with = "null_as_default")]
     pub ended: Vec<String>,
     pub login: Option<AccountLogin>,
+    /// `account.api.add`: the id of the API connection added.
+    #[serde(default)]
+    pub account: Option<String>,
     pub stopped_turns: Option<u32>,
     /// `account.logout` without `force`: refused, as these sessions use the account.
     #[serde(default, deserialize_with = "null_as_default")]
@@ -2577,7 +2637,7 @@ impl Machines {
             HubToClient::Beta { beta } => self.beta = Some(beta),
             HubToClient::Machine { machine } => {
                 self.asked_again.remove(&machine.id);
-                self.upsert(machine);
+                self.upsert(*machine);
             }
             HubToClient::MachineSessions {
                 machine,

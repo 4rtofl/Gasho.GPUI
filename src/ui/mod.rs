@@ -116,7 +116,7 @@ use gasho_gpui::state::{
     BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, GashoNotification, HiddenTranscripts,
     HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode, QuestionAnswer,
     SentFileKind, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry,
-    TranscriptRole, Watching, WorktreeHeading, agent_of, display_name,
+    TranscriptRole, UNIFIED_ACCOUNTS, Watching, WorktreeHeading, agent_of, display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::turns;
@@ -1996,6 +1996,14 @@ const FORK_NAME: usize = 21;
 pub(crate) const SESSION_NAME: usize = 22;
 /// The one box of the clone palette: the repository, the place, then the name.
 const CLONE_QUERY: usize = 23;
+/// The code a login shows, pasted in the dialog that adds an account (unified-accounts).
+const ACCOUNT_CODE: usize = 24;
+/// An API connection's name, URL, model, context and key, in the dialog that registers it (unified-accounts).
+const API_NAME: usize = 25;
+const API_URL: usize = 26;
+const API_MODEL: usize = 27;
+const API_TOKENS: usize = 28;
+const API_KEY: usize = 29;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SidePanel {
@@ -2014,8 +2022,9 @@ pub struct Root {
     /// The fields, by [`URL`], [`NAME`], [`CODE`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
     /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`REPO_PATH`], [`WORKTREE_NAME`], [`HEADING_NEW`],
     /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`DEVICE_NAME`], [`PAGE_QUERY`], [`SETTINGS_QUERY`], [`BETA_QUERY`],
-    /// [`FORK_NAME`], [`SESSION_NAME`] and [`CLONE_QUERY`].
-    inputs: [Entity<TextInput>; 24],
+    /// [`FORK_NAME`], [`SESSION_NAME`], [`CLONE_QUERY`], [`ACCOUNT_CODE`], [`API_NAME`], [`API_URL`], [`API_MODEL`],
+    /// [`API_TOKENS`] and [`API_KEY`].
+    inputs: [Entity<TextInput>; 30],
     /// The fields of [`LAUNCH_FIELDS`] not in [`Self::inputs`] now: the home's form's while a dialog is open over it,
     /// else spares for that dialog.
     home_inputs: [Entity<TextInput>; 5],
@@ -2192,6 +2201,25 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "", cx).max_chars(dialogs::session_fork::MAX_SESSION_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).palette_box()),
+            cx.new(|cx| TextInput::new(false, "", "コード", cx).small_code()),
+            cx.new(|cx| {
+                TextInput::new(false, "", "例：社内の推論サーバー", cx)
+                    .form()
+                    .max_len(gasho_gpui::api_account::MAX_NAME)
+            }),
+            cx.new(|cx| {
+                TextInput::new(false, "", "https://api.example.com/anthropic", cx)
+                    .form()
+                    .mono()
+            }),
+            cx.new(|cx| {
+                TextInput::new(false, "", "qwen3-coder-480b", cx)
+                    .form()
+                    .mono()
+                    .max_len(gasho_gpui::api_account::MAX_MODEL)
+            }),
+            cx.new(|cx| TextInput::new(false, "", "200000", cx).form().mono()),
+            cx.new(|cx| TextInput::new(false, "", "", cx).form().mono().right_room(36.)),
         ];
         for (index, input) in inputs.iter().enumerate() {
             cx.subscribe_in(input, window, move |this, _, event, window, cx| {
@@ -2618,6 +2646,7 @@ impl Root {
             self.remember_worktrees();
             self.forget_stop_said();
             self.settle_picks();
+            self.account_add_changed(cx);
         }
         #[cfg(feature = "just-chat")]
         self.chat_sync(cx);
@@ -2777,7 +2806,11 @@ impl Root {
                     live.beta_result(request_id, result);
                 }
                 if machines_changed {
-                    self.accounts.sync(&live.machines.list);
+                    let unified = live.machines.beta_enabled(UNIFIED_ACCOUNTS);
+                    self.accounts.sync(&live.machines.list, unified);
+                    if let Some(dialogs::Dialog::AccountAdd(d)) = &mut live.dialog {
+                        d.sync(&live.machines.list);
+                    }
                 }
                 // The accounts open read their usage again as they change.
                 if machines_changed && self.accounts.usage_to_read(&live.machines) {
@@ -3185,6 +3218,18 @@ impl Root {
             InputEvent::Edited if index == SESSION_NAME => self.session_name_edited(cx),
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
             InputEvent::Edited if matches!(index, PAGE_QUERY | SETTINGS_QUERY | BETA_QUERY) => cx.notify(),
+            // A code typed: the page was gone to (gasho-web's `setOpened(true)`).
+            InputEvent::Edited if index == ACCOUNT_CODE => self.account_add_opened(cx),
+            // The context takes digits alone (`replace(/\D/g, "")`).
+            InputEvent::Edited if index == API_TOKENS => {
+                let text = self.value(API_TOKENS, cx);
+                if text.chars().any(|c| !c.is_ascii_digit()) {
+                    let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+                    self.set_value(API_TOKENS, &digits, cx);
+                }
+                cx.notify();
+            }
+            InputEvent::Edited if matches!(index, API_NAME | API_URL | API_MODEL | API_KEY) => cx.notify(),
             // A folder typed anew: Claude Code's question for the one before goes (gasho-web's `setTrustAsk(undefined)`).
             InputEvent::Edited if index == FOLDER => self.folder_typed(cx),
             InputEvent::Edited => {}
@@ -3245,6 +3290,8 @@ impl Root {
                 REPO_PATH => self.register_typed(cx),
                 WORKTREE_NAME => self.save_worktree_name(false, cx),
                 FORK_NAME => self.send_fork(cx),
+                ACCOUNT_CODE => self.send_account_code(cx),
+                API_NAME | API_URL | API_MODEL | API_TOKENS | API_KEY => self.send_api_account(cx),
                 DEVICE_NAME => self.save_device_name(cx),
                 SESSION_NAME => self.save_session_name(cx),
                 NAMES_SEARCH | NAMES_REPLACE => self.rename_worktrees(cx),
@@ -4762,6 +4809,9 @@ impl Render for Root {
         #[cfg(all(test, target_os = "linux"))]
         parts::drawn::count(cx.entity_id());
         self.parts.root_drawn();
+        if let Screen::Connected(live) = &self.screen {
+            accounts::set_unified(live.machines.beta_enabled(UNIFIED_ACCOUNTS));
+        }
         self.release_images(cx);
         self.restore_home_launcher(cx);
         self.working = self.sync_working(cx);
@@ -8526,6 +8576,12 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx).max_chars(dialogs::session_fork::MAX_SESSION_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).palette_box()),
+            cx.new(|cx| TextInput::new(false, "", "コード", cx).small_code()),
+            cx.new(|cx| TextInput::new(false, "", "", cx).form()),
+            cx.new(|cx| TextInput::new(false, "", "", cx).form().mono()),
+            cx.new(|cx| TextInput::new(false, "", "", cx).form().mono()),
+            cx.new(|cx| TextInput::new(false, "", "", cx).form().mono()),
+            cx.new(|cx| TextInput::new(false, "", "", cx).form().mono().right_room(36.)),
         ];
         let connected = Connected {
             server: "http://127.0.0.1:0".into(),

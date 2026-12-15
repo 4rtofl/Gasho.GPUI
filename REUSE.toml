@@ -30,3 +30,10 @@ path = "src/emoji.tsv"
 precedence = "override"
 SPDX-FileCopyrightText = "2014 Titus Wormer <tituswormer@gmail.com>"
 SPDX-License-Identifier = "MIT"
+
+# Antigravity's mark in its colors (@lobehub/icons-static-svg 1.107.0's antigravity-color.svg).
+[[annotations]]
+path = "assets/marks/antigravity-color.svg"
+precedence = "override"
+SPDX-FileCopyrightText = "2023 LobeHub"
+SPDX-License-Identifier = "MIT"

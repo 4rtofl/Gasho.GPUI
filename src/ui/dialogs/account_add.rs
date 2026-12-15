@@ -1,0 +1,1101 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! Adding an account of a kind to a working server, from its 「＋」 or a row's 「ログイン」 (unified-accounts), as
+//! gasho-web's `AddDialog` (`components/unified-accounts.tsx`) does: the steps of an agent's login, started as it
+//! opens (or the one under way taken up) and cancelled if it closes before it is done; or an API connection's form,
+//! whose key is sent once, to the working server, and not kept here once it is added.
+
+use crate::ui::theme::rgb;
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::time::Duration;
+
+use gasho_gpui::api_account::{self, ApiForm};
+use gasho_gpui::state::{AccountLogin, AgentAccount, ApiKey, ClientToHub, CommandResult, MachineInfo};
+use gpui::{ClipboardItem, Context, Entity, FontWeight, Window, div, prelude::*, px};
+
+use super::super::accounts::unified::{Provider, provider_mark};
+use super::super::accounts::{account_name, primary_button, small_button, spaced};
+use super::super::anim::{self, HoverColors, HoverColorsExt, Slots};
+use super::super::icons::icon;
+use super::super::input::TextInput;
+use super::super::stepper::{self, Step, StepState, StepperState};
+use super::super::theme::*;
+use super::super::{ACCOUNT_CODE, API_KEY, API_MODEL, API_NAME, API_TOKENS, API_URL};
+use super::{Dialog, LOST, Root, Screen, primary, secondary};
+
+/// How long the answers are waited for (gasho-web's `LOGIN_START_WAIT_MS`, `LOGIN_CODE_WAIT_MS`, `ACCOUNT_WAIT_MS`).
+const START_WAIT: Duration = Duration::from_secs(25);
+const CODE_WAIT: Duration = Duration::from_secs(45);
+const API_WAIT: Duration = Duration::from_secs(30);
+/// How long the account logged in is waited for once the login has ended, to name it.
+const NAMED_WAIT: Duration = Duration::from_secs(3);
+const NO_REPLY: &str = "応答がありませんでした。";
+
+/// What was added, as the dialog says it at its end.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Added {
+    pub name: String,
+    /// Its kind, and its plan or model.
+    pub detail: String,
+}
+
+impl Added {
+    fn of(provider: Provider, account: Option<&AgentAccount>) -> Self {
+        let plan = account.and_then(|a| match provider {
+            Provider::Api => a.api.as_ref().map(|api| api.model.clone()),
+            _ => super::super::accounts::plan_label(a.plan.as_deref()),
+        });
+        Self {
+            name: account.map_or_else(|| provider.name().to_owned(), |a| account_name(a).to_owned()),
+            detail: [Some(provider.name().to_owned()), plan]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · "),
+        }
+    }
+}
+
+pub struct AccountAdd {
+    pub machine: String,
+    pub machine_name: String,
+    pub provider: Provider,
+    /// The accounts there were as it opened: one more is the one logged in.
+    before: HashSet<String>,
+    /// The login gasho-daemon tells, as the working server was last told, and the one this dialog started.
+    told: Option<AccountLogin>,
+    started: Option<AccountLogin>,
+    /// gasho-daemon told the login: once it no longer does, it has ended.
+    was_told: bool,
+    /// The account that was not there as it opened.
+    fresh: Option<Added>,
+    /// `account.login.start` not answered yet, and why it failed.
+    start_request: Option<String>,
+    start_error: Option<String>,
+    /// The page was opened, or its URL copied, or a code typed: the next step is the one now.
+    opened: bool,
+    code_request: Option<String>,
+    code_ok: bool,
+    code_error: Option<String>,
+    /// The account logged in was waited for a little, and did not come: the kind is named in its place.
+    waited: bool,
+    waiting: bool,
+    /// `account.api.add` not answered yet, with what was typed, and why it failed.
+    api_request: Option<(String, ApiForm)>,
+    api_error: Option<String>,
+    key_shown: bool,
+    /// What was added: shown in place of the steps or the form.
+    pub added: Option<Added>,
+    /// What was added was said under the working server's rows.
+    reported: bool,
+    stepper: RefCell<StepperState>,
+}
+
+impl AccountAdd {
+    pub fn new(machine: &MachineInfo, provider: Provider) -> Self {
+        let known = machine.agent_accounts(provider.agent());
+        let told = known.and_then(|a| a.login.clone());
+        Self {
+            machine: machine.id.clone(),
+            machine_name: machine.name.clone(),
+            provider,
+            before: known
+                .into_iter()
+                .flat_map(|a| &a.accounts)
+                .map(|a| a.id.clone())
+                .collect(),
+            was_told: told.is_some(),
+            told,
+            started: None,
+            fresh: None,
+            start_request: None,
+            start_error: None,
+            opened: false,
+            code_request: None,
+            code_ok: false,
+            code_error: None,
+            waited: false,
+            waiting: false,
+            api_request: None,
+            api_error: None,
+            key_shown: false,
+            added: None,
+            reported: false,
+            stepper: RefCell::default(),
+        }
+    }
+
+    fn api(&self) -> bool {
+        self.provider == Provider::Api
+    }
+
+    /// The login under way: told by gasho-daemon, or the one started here.
+    fn login(&self) -> Option<&AccountLogin> {
+        self.told.as_ref().or(self.started.as_ref())
+    }
+
+    /// Whether the login has ended: its code worked, or gasho-daemon no longer tells it once it did or listed one more.
+    fn finished(&self) -> bool {
+        self.code_ok || (self.told.is_none() && (self.fresh.is_some() || self.was_told))
+    }
+
+    /// The working server was told again.
+    pub(in crate::ui) fn sync(&mut self, machines: &[MachineInfo]) {
+        if self.api() {
+            return;
+        }
+        let Some(m) = machines.iter().find(|m| m.id == self.machine) else {
+            return;
+        };
+        let known = m.agent_accounts(self.provider.agent());
+        self.told = known.and_then(|a| a.login.clone());
+        self.was_told |= self.told.is_some();
+        self.fresh = known
+            .into_iter()
+            .flat_map(|a| &a.accounts)
+            .find(|a| !self.before.contains(&a.id) && a.api.is_none())
+            .map(|a| Added::of(self.provider, Some(a)));
+        self.settle();
+    }
+
+    /// Once the login has ended, what was added: the account logged in, or after a little the kind.
+    fn settle(&mut self) {
+        if self.added.is_some() || !self.finished() {
+            return;
+        }
+        if let Some(fresh) = &self.fresh {
+            self.added = Some(fresh.clone());
+        } else if self.waited {
+            self.added = Some(Added::of(self.provider, None));
+        }
+    }
+
+    /// Whether something waits for its answer: the form being sent stays open.
+    pub fn busy(&self) -> bool {
+        self.api_request.is_some()
+    }
+
+    pub(super) fn connection_lost(&mut self) {
+        if self.start_request.take().is_some() {
+            self.start_error = Some(LOST.into());
+        }
+        if self.code_request.take().is_some() {
+            self.code_error = Some(LOST.into());
+        }
+        if self.api_request.take().is_some() {
+            self.api_error = Some(LOST.into());
+        }
+    }
+
+    /// The fields it shows, in the order Tab goes through them.
+    pub(super) fn fields(&self) -> &'static [usize] {
+        match (&self.added, self.api()) {
+            (Some(_), _) => &[],
+            (None, true) => &[API_NAME, API_URL, API_MODEL, API_TOKENS, API_KEY],
+            (None, false) if self.login().is_some_and(|l| l.needs_code) => &[ACCOUNT_CODE],
+            (None, false) => &[],
+        }
+    }
+
+    /// The answer to `request_id`, if it is one of its own.
+    fn answered(&mut self, machines: &[MachineInfo], request_id: &str, result: &CommandResult) -> bool {
+        if self.start_request.take_if(|r| r == request_id).is_some() {
+            match &result.login {
+                Some(login) if result.ok => self.started = Some(login.clone()),
+                _ => {
+                    self.start_error = Some(
+                        result
+                            .error
+                            .clone()
+                            .unwrap_or_else(|| "ログインを始められませんでした。".into()),
+                    )
+                }
+            }
+        } else if self.code_request.take_if(|r| r == request_id).is_some() {
+            if result.ok {
+                self.code_ok = true;
+                self.code_error = None;
+            } else {
+                self.code_error = Some(
+                    result
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| "コードが通りませんでした。".into()),
+                );
+            }
+        } else if let Some((_, form)) = self.api_request.take_if(|(r, _)| r == request_id) {
+            if !result.ok {
+                self.api_error = Some(result.error.clone().unwrap_or_else(|| "登録できませんでした。".into()));
+                return true;
+            }
+            // Its name and model come with the next capabilities: what was typed until then.
+            let listed = machines
+                .iter()
+                .find(|m| m.id == self.machine)
+                .and_then(|m| m.agent_accounts(self.provider.agent()))
+                .and_then(|a| a.accounts.iter().find(|a| Some(&a.id) == result.account.as_ref()))
+                .filter(|a| a.api.is_some());
+            self.added = Some(match listed {
+                Some(a) => Added::of(Provider::Api, Some(a)),
+                None => Added {
+                    name: form.name,
+                    detail: format!("{} · {}", Provider::Api.name(), form.model),
+                },
+            });
+        } else {
+            return false;
+        }
+        self.settle();
+        true
+    }
+}
+
+/// The dialog: its kind's mark and title, where it is saved, then what was added, the API form or the login's steps.
+pub(super) fn render(
+    d: &AccountAdd,
+    inputs: &[Entity<TextInput>],
+    online: bool,
+    layer: &Slots,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let title = if d.api() {
+        "API 接続を登録".to_owned()
+    } else {
+        format!("{} のアカウントを追加", d.provider.name())
+    };
+    let busy = d.busy();
+    let header = div()
+        .flex()
+        .items_start()
+        .gap(px(10.))
+        .child(provider_mark(d.provider, 20.).mt(px(2.)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(div().tw_text_base().font_weight(FontWeight::SEMIBOLD).child(title))
+                .child(
+                    div()
+                        .mt(px(2.))
+                        .tw_text_xs()
+                        .text_color(MUTED_FG())
+                        .child(format!("{} に保存します", d.machine_name)),
+                ),
+        )
+        .child(
+            div()
+                .id("account-add-close")
+                .mt(px(-4.))
+                .mr(px(-4.))
+                .size_7()
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(RADIUS_MD))
+                .when(busy, |b| b.opacity(0.4))
+                .hover_colors(HoverColors::default().bg(
+                    alpha(SURFACE_RAISED(), 0),
+                    if busy {
+                        alpha(SURFACE_RAISED(), 0)
+                    } else {
+                        SURFACE_RAISED()
+                    },
+                ))
+                .when(!busy, |b| {
+                    b.cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))
+                })
+                .child(icon("x", 16., MUTED_FG())),
+        );
+    let body = if let Some(added) = &d.added {
+        render_added(added, cx).into_any_element()
+    } else if d.api() {
+        render_api(d, inputs, online, cx).into_any_element()
+    } else {
+        render_login(d, &inputs[ACCOUNT_CODE], online, layer, cx).into_any_element()
+    };
+    div().flex().flex_col().child(header).child(div().mt_5().child(body))
+}
+
+fn render_added(added: &Added, cx: &Context<Root>) -> gpui::Div {
+    div()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .p_3()
+                .rounded(px(RADIUS_XL))
+                .border_1()
+                .border_color(border())
+                .bg(BACKGROUND())
+                .child(
+                    div()
+                        .size_7()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(FOREGROUND())
+                        .child(icon("check", 14., BACKGROUND())),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .tw_text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(added.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .tw_text_xs()
+                                .text_color(MUTED_FG())
+                                .child(format!("{} を追加しました", added.detail)),
+                        ),
+                ),
+        )
+        .child(div().mt_5().flex().justify_end().child(
+            primary("account-add-done", "閉じる", true).on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
+        ))
+}
+
+/// The login's steps (gasho-web's `LoginFlow`): the page, then the code pasted here (Claude Code, Antigravity), or
+/// Codex's device code and the wait for it to end.
+fn render_login(
+    d: &AccountAdd,
+    code: &Entity<TextInput>,
+    online: bool,
+    layer: &Slots,
+    cx: &Context<Root>,
+) -> gpui::Div {
+    let antigravity = d.provider == Provider::Antigravity;
+    let login = d.login();
+    let actions = if let Some(error) = d.start_error.clone() {
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .child(div().w_full().tw_text_xs().text_color(rgb(RED_400)).child(error))
+            .child(
+                small_button("account-add-restart", "もう一度始める", None, online).when(online, |b| {
+                    b.on_click(cx.listener(|this, _, _, cx| this.start_account_login(cx)))
+                }),
+            )
+    } else if let Some(l) = login {
+        let link = l
+            .url
+            .parse::<tungstenite::http::Uri>()
+            .ok()
+            .filter(|u| u.scheme_str() == Some("https") && u.host().is_some())
+            .is_some();
+        let url = l.url.clone();
+        let copy = l.url.clone();
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .when(link, |b| {
+                b.child(
+                    primary_button(
+                        "account-add-page",
+                        "認証のページを開く",
+                        Some(icon("external-link", 12., PRIMARY_FG()).into_any_element()),
+                        true,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.open_url(&url);
+                        this.account_add_opened(cx);
+                    })),
+                )
+            })
+            .when(!link, |b| {
+                b.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(MONO)
+                        .tw_text_xs()
+                        .child(l.url.clone()),
+                )
+            })
+            .child(
+                small_button(
+                    "account-add-copy",
+                    "URL をコピー",
+                    Some(icon("copy", 12., FOREGROUND()).into_any_element()),
+                    true,
+                )
+                .tooltip(super::super::tooltip::text(l.url.clone()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+                    this.account_add_opened(cx);
+                })),
+            )
+    } else {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .tw_text_xs()
+            .text_color(MUTED_FG())
+            .child(
+                anim::spinner("account-add-starting", "loader-circle", 12., MUTED_FG())
+                    .over(layer)
+                    .into_any_element(),
+            )
+            .child("ログインを始めています…")
+    };
+    let page = Step {
+        key: "page".into(),
+        title: if antigravity {
+            "Google アカウントでログインする"
+        } else {
+            "認証のページを開いて、ログインする"
+        }
+        .into(),
+        state: if d.opened {
+            StepState::Complete
+        } else {
+            StepState::Current
+        },
+        description: Some(div().mt_2().child(actions).into_any_element()),
+        opens: None,
+    };
+    let next = if d.opened {
+        StepState::Current
+    } else {
+        StepState::Upcoming
+    };
+    let steps = match login {
+        Some(l) if !l.needs_code => vec![
+            page,
+            Step {
+                key: "device".into(),
+                title: "ページで次のコードを入れる".into(),
+                state: next,
+                description: l.user_code.clone().map(|user_code| {
+                    let copied = user_code.clone();
+                    div()
+                        .id("account-add-device-code")
+                        .mt_2()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .self_start()
+                        .px_2()
+                        .py_1()
+                        .rounded(px(RADIUS_MD))
+                        .border_1()
+                        .border_color(border())
+                        .bg(BACKGROUND())
+                        .font_family(MONO)
+                        .tw_text_base()
+                        .cursor_pointer()
+                        .hover_colors(HoverColors::default().border(border(), border_hover()))
+                        .tooltip(super::super::tooltip::text("コピー"))
+                        .child(spaced(&user_code))
+                        .child(icon("copy", 14., MUTED_FG()))
+                        .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone())))
+                        .into_any_element()
+                }),
+                opens: None,
+            },
+            Step {
+                key: "wait".into(),
+                title: "ログインが終わるのを待つ".into(),
+                state: StepState::Upcoming,
+                description: Some(
+                    div()
+                        .mt_1()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .tw_text_xs()
+                        .text_color(MUTED_FG())
+                        .child(stepper::progress_ring("account-add-wait", Some(layer)))
+                        .child("ログインが終わるのを待っています…")
+                        .into_any_element(),
+                ),
+                opens: None,
+            },
+        ],
+        _ => {
+            let field = code.read(cx);
+            let sending = d.code_request.is_some();
+            let can_send =
+                login.is_some() && online && !sending && !field.text().trim().is_empty() && !field.is_composing();
+            vec![
+                page,
+                Step {
+                    key: "code".into(),
+                    title: if antigravity {
+                        "ページに出た認可コードを貼り付ける"
+                    } else {
+                        "ログインのあとにページに出るコードを貼り付ける"
+                    }
+                    .into(),
+                    state: next,
+                    description: Some(
+                        div()
+                            .mt_2()
+                            .flex()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .when(login.is_none(), |b| b.opacity(0.5))
+                                    .child(code.clone()),
+                            )
+                            .child(
+                                primary_button(
+                                    "account-add-send-code",
+                                    "送る",
+                                    sending.then(|| {
+                                        anim::spinner("account-add-code-spin", "loader-circle", 12., PRIMARY_FG())
+                                            .over(layer)
+                                            .into_any_element()
+                                    }),
+                                    can_send,
+                                )
+                                .when(can_send, |b| {
+                                    b.on_click(cx.listener(|this, _, _, cx| this.send_account_code(cx)))
+                                }),
+                            )
+                            .into_any_element(),
+                    ),
+                    opens: None,
+                },
+            ]
+        }
+    };
+    let problem = login.and_then(|l| l.error.clone()).or_else(|| d.code_error.clone());
+    let stepper = stepper::stepper(
+        "account-add-steps",
+        steps,
+        &mut d.stepper.borrow_mut(),
+        anim::motion_reduced(cx),
+        1.,
+    );
+    div()
+        .child(stepper)
+        .when_some(problem, |b, problem| {
+            b.child(div().mt_3().tw_text_xs().text_color(rgb(RED_400)).child(problem))
+        })
+        .child(
+            div().mt_6().flex().justify_end().child(
+                secondary("account-add-cancel", "取り消す", true)
+                    .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
+            ),
+        )
+}
+
+/// A field of the form: its label over it, and what it is for under it (gasho-web's `Field`).
+fn field(label: &'static str, hint: Option<&'static str>, input: impl IntoElement) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(div().tw_text_xs().text_color(MUTED_FG()).child(label))
+        .child(input)
+        .when_some(hint, |b, hint| {
+            b.child(
+                div()
+                    .text_size(px(11.))
+                    .line_height(px(16.))
+                    .text_color(alpha(MUTED_FG(), 0xcc))
+                    .child(hint),
+            )
+        })
+}
+
+/// Whether 「登録する」 can be pressed: the name, the URL, the model and the key are written.
+pub(super) fn api_ready(inputs: &[Entity<TextInput>], cx: &gpui::App) -> bool {
+    [API_NAME, API_URL, API_MODEL, API_KEY]
+        .iter()
+        .all(|&i| !inputs[i].read(cx).text().trim().is_empty() && !inputs[i].read(cx).is_composing())
+}
+
+/// An API connection's form (gasho-web's `ApiForm`).
+fn render_api(d: &AccountAdd, inputs: &[Entity<TextInput>], online: bool, cx: &Context<Root>) -> gpui::Div {
+    let busy = d.busy();
+    let ready = api_ready(inputs, cx) && !busy && online;
+    let shown = d.key_shown;
+    let eye = div()
+        .id("account-add-key-shown")
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right(px(6.))
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .size_6()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(RADIUS_SM))
+                .cursor_pointer()
+                .child(icon(if shown { "eye-off" } else { "eye" }, 14., MUTED_FG())),
+        )
+        .tooltip(super::super::tooltip::text(if shown {
+            "キーを隠す"
+        } else {
+            "キーを見る"
+        }))
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_api_key(cx)));
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(field("名前", None, inputs[API_NAME].clone()))
+        .child(field(
+            "URL",
+            Some("Anthropic 互換の API の URL"),
+            inputs[API_URL].clone(),
+        ))
+        .child(
+            div()
+                .flex()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(field("モデル名", None, inputs[API_MODEL].clone())),
+                )
+                .child(div().w(px(128.)).flex_none().child(field(
+                    "コンテキスト（任意）",
+                    None,
+                    inputs[API_TOKENS].clone(),
+                ))),
+        )
+        .child(field(
+            "API キー",
+            Some("この working server にだけ保存します。Gasho サーバーには残しません"),
+            div().relative().child(inputs[API_KEY].clone()).child(eye),
+        ))
+        .when_some(d.api_error.clone(), |b, error| {
+            b.child(div().tw_text_xs().text_color(rgb(RED_400)).child(error))
+        })
+        .child(
+            div()
+                .pt_2()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(
+                    secondary("account-add-api-cancel", "キャンセル", !busy).when(!busy, |b| {
+                        b.on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))
+                    }),
+                )
+                .child(
+                    primary(
+                        "account-add-api-send",
+                        if busy {
+                            "登録しています…"
+                        } else {
+                            "登録する"
+                        },
+                        ready,
+                    )
+                    .when(ready, |b| {
+                        b.on_click(cx.listener(|this, _, _, cx| this.send_api_account(cx)))
+                    }),
+                ),
+        )
+}
+
+impl Root {
+    /// Opens the dialog that adds an account of `provider` to `machine`: a login starts at once, unless one is under
+    /// way; the API form's name takes the focus.
+    pub(in crate::ui) fn open_account_add(
+        &mut self,
+        machine: &str,
+        provider: Provider,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = self.live_mut().filter(|live| !live.modal_busy()) else {
+            return;
+        };
+        let Some(m) = live.machines.list.iter().find(|m| m.id == machine) else {
+            return;
+        };
+        let dialog = AccountAdd::new(m, provider);
+        let takes_up = dialog.told.is_some();
+        for field in [ACCOUNT_CODE, API_NAME, API_URL, API_MODEL, API_TOKENS, API_KEY] {
+            self.set_value(field, "", cx);
+        }
+        self.inputs[API_KEY].update(cx, |field, cx| field.set_masked(true, cx));
+        let opener = window.focused(cx);
+        self.open_dialog(Dialog::AccountAdd(Box::new(dialog)), cx);
+        self.dialog_opener = opener;
+        if provider == Provider::Api {
+            window.focus(&self.focus(API_NAME, cx), cx);
+        } else if !takes_up {
+            self.start_account_login(cx);
+        }
+    }
+
+    fn account_add_mut(&mut self) -> Option<&mut AccountAdd> {
+        match self.live_mut().and_then(|l| l.dialog.as_mut()) {
+            Some(Dialog::AccountAdd(d)) => Some(d),
+            _ => None,
+        }
+    }
+
+    /// Sends `message` for the dialog, its answer waited for `wait`: `keep` puts its `requestId` where the dialog waits
+    /// for it, or says why it was not sent.
+    fn send_for_account_add(
+        &mut self,
+        message: impl FnOnce(String) -> ClientToHub,
+        wait: Duration,
+        keep: impl FnOnce(&mut AccountAdd, Result<String, String>),
+        cx: &mut Context<Self>,
+    ) {
+        let sent = self.send_command(message);
+        let Some(d) = self.account_add_mut() else {
+            return;
+        };
+        if let Ok(request_id) = &sent {
+            let request_id = request_id.clone();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                this.update(cx, |this, cx| {
+                    this.dialog_result(
+                        &request_id,
+                        &CommandResult {
+                            error: Some(NO_REPLY.into()),
+                            ..Default::default()
+                        },
+                        cx,
+                    )
+                })
+                .ok();
+            })
+            .detach();
+        }
+        keep(d, sent.map_err(|e| e.to_string()));
+        cx.notify();
+    }
+
+    pub(in crate::ui) fn start_account_login(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.account_add_mut() else {
+            return;
+        };
+        if d.start_request.is_some() || d.api() {
+            return;
+        }
+        d.start_error = None;
+        let (machine, agent) = (d.machine.clone(), d.provider.agent());
+        self.send_for_account_add(
+            |request_id| ClientToHub::AccountLoginStart {
+                request_id,
+                machine,
+                agent,
+            },
+            START_WAIT,
+            |d, sent| match sent {
+                Ok(request_id) => d.start_request = Some(request_id),
+                Err(error) => d.start_error = Some(error),
+            },
+            cx,
+        );
+    }
+
+    /// The page was opened, or its URL copied, or a code typed.
+    pub(in crate::ui) fn account_add_opened(&mut self, cx: &mut Context<Self>) {
+        if let Some(d) = self.account_add_mut()
+            && !d.opened
+        {
+            d.opened = true;
+            cx.notify();
+        }
+    }
+
+    pub(in crate::ui) fn send_account_code(&mut self, cx: &mut Context<Self>) {
+        if self.composing(&[ACCOUNT_CODE], cx) {
+            return;
+        }
+        let code = self.value(ACCOUNT_CODE, cx).trim().to_owned();
+        let Some(d) = self.account_add_mut() else {
+            return;
+        };
+        let Some(login) = d.login().map(|l| l.login_id.clone()) else {
+            return;
+        };
+        if code.is_empty() || d.code_request.is_some() || d.code_ok {
+            return;
+        }
+        d.code_error = None;
+        let machine = d.machine.clone();
+        self.send_for_account_add(
+            |request_id| ClientToHub::AccountLoginCode {
+                request_id,
+                machine,
+                login_id: login,
+                code,
+            },
+            CODE_WAIT,
+            |d, sent| match sent {
+                Ok(request_id) => d.code_request = Some(request_id),
+                Err(error) => d.code_error = Some(error),
+            },
+            cx,
+        );
+    }
+
+    pub(in crate::ui) fn toggle_api_key(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.account_add_mut() else {
+            return;
+        };
+        d.key_shown = !d.key_shown;
+        let shown = d.key_shown;
+        self.inputs[API_KEY].update(cx, |field, cx| field.set_masked(!shown, cx));
+        cx.notify();
+    }
+
+    /// 「登録する」: what was typed, checked as gasho-daemon checks it, is sent once; the key is not kept here.
+    pub(in crate::ui) fn send_api_account(&mut self, cx: &mut Context<Self>) {
+        if self.composing(&[API_NAME, API_URL, API_MODEL, API_TOKENS, API_KEY], cx) || !api_ready(&self.inputs, cx) {
+            return;
+        }
+        let [name, url, model, tokens, key] =
+            [API_NAME, API_URL, API_MODEL, API_TOKENS, API_KEY].map(|i| self.value(i, cx));
+        let Some(d) = self.account_add_mut() else {
+            return;
+        };
+        if d.busy() || d.added.is_some() {
+            return;
+        }
+        let checked = api_account::checked(&name, &url, &model, &tokens)
+            .and_then(|form| api_account::key_problem(&key).map_or(Ok(form), Err));
+        let form = match checked {
+            Ok(form) => form,
+            Err(problem) => {
+                d.api_error = Some(problem);
+                cx.notify();
+                return;
+            }
+        };
+        d.api_error = None;
+        let machine = d.machine.clone();
+        let sent = form.clone();
+        self.send_for_account_add(
+            |request_id| ClientToHub::AccountApiAdd {
+                request_id,
+                machine,
+                name: sent.name,
+                url: sent.url,
+                model: sent.model,
+                context_tokens: sent.context_tokens,
+                key: ApiKey(key.trim().to_owned()),
+            },
+            API_WAIT,
+            |d, sent| match sent {
+                Ok(request_id) => d.api_request = Some((request_id, form)),
+                Err(error) => d.api_error = Some(error),
+            },
+            cx,
+        );
+    }
+
+    /// The answer to one of the dialog's commands: whether it was its.
+    pub(super) fn account_add_result(
+        &mut self,
+        request_id: &str,
+        result: &CommandResult,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Screen::Connected(live) = &mut self.screen else {
+            return false;
+        };
+        let Some(Dialog::AccountAdd(d)) = &mut live.dialog else {
+            return false;
+        };
+        let api = d.api();
+        if !d.answered(&live.machines.list, request_id, result) {
+            return false;
+        }
+        // An API connection added: its key goes from the field.
+        if api && result.ok {
+            self.set_value(API_KEY, "", cx);
+        }
+        self.account_add_changed(cx);
+        true
+    }
+
+    /// After the dialog changed: what was added is said under the working server's rows once; an ended login whose
+    /// account is not listed yet is waited for a little.
+    pub(in crate::ui) fn account_add_changed(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.account_add_mut() else {
+            return;
+        };
+        if let Some(added) = d.added.clone().filter(|_| !d.reported) {
+            d.reported = true;
+            let (machine, agent) = (d.machine.clone(), d.provider.agent());
+            self.account_added(&machine, agent, &added.name, cx);
+        } else if d.finished() && d.added.is_none() && !d.waiting {
+            d.waiting = true;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(NAMED_WAIT).await;
+                this.update(cx, |this, cx| {
+                    if let Some(d) = this.account_add_mut() {
+                        d.waited = true;
+                        d.settle();
+                    }
+                    this.account_add_changed(cx);
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    /// The dialog closes: a login not done yet is cancelled, and the key goes from its field.
+    pub(super) fn account_add_closing(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.account_add_mut() else {
+            return;
+        };
+        let cancel = (!d.finished() && d.added.is_none())
+            .then(|| d.login().map(|l| (d.machine.clone(), l.login_id.clone())))
+            .flatten();
+        if let Some((machine, login_id)) = cancel {
+            self.send_command(|request_id| ClientToHub::AccountLoginCancel {
+                request_id,
+                machine,
+                login_id,
+            })
+            .ok();
+        }
+        self.set_value(API_KEY, "", cx);
+        self.set_value(ACCOUNT_CODE, "", cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn server(accounts: serde_json::Value) -> MachineInfo {
+        serde_json::from_value(json!({
+            "id": "m1", "name": "box", "connected": true, "canManageAccounts": true, "accounts": accounts,
+        }))
+        .unwrap()
+    }
+
+    fn login(needs_code: bool) -> serde_json::Value {
+        json!({"loginId": "l1", "url": "https://example.com/auth", "needsCode": needs_code, "expiresAt": 0})
+    }
+
+    #[test]
+    fn a_login_has_ended_once_its_code_worked_and_names_the_account_that_came() {
+        let m = server(json!({"claude": {"accounts": [{"id": "home", "status": "available", "default": true}]}}));
+        let mut d = AccountAdd::new(&m, Provider::Claude);
+        let start = CommandResult {
+            ok: true,
+            login: Some(serde_json::from_value(login(true)).unwrap()),
+            ..Default::default()
+        };
+        d.start_request = Some("r1".into());
+        assert!(d.answered(std::slice::from_ref(&m), "r1", &start));
+        assert_eq!(d.fields(), [ACCOUNT_CODE]);
+        assert!(!d.finished());
+        d.code_request = Some("r2".into());
+        assert!(d.answered(
+            std::slice::from_ref(&m),
+            "r2",
+            &CommandResult {
+                ok: true,
+                ..Default::default()
+            }
+        ));
+        assert!(d.finished());
+        assert_eq!(d.added, None, "the account is waited for");
+        let after = server(json!({"claude": {"accounts": [
+            {"id": "home", "status": "available", "default": true},
+            {"id": "c2", "status": "available", "email": "work@example.com", "plan": "max", "default": false},
+        ]}}));
+        d.sync(&[after]);
+        assert_eq!(d.added.as_ref().map(|a| a.name.as_str()), Some("work@example.com"));
+        assert!(d.added.as_ref().is_some_and(|a| a.detail.starts_with("Claude Code · ")));
+    }
+
+    #[test]
+    fn codex_s_login_ends_once_gasho_daemon_no_longer_tells_it() {
+        let told = server(json!({"codex": {"accounts": [], "login": login(false)}}));
+        let mut d = AccountAdd::new(&told, Provider::Codex);
+        assert!(d.login().is_some(), "the login under way is taken up");
+        assert_eq!(d.fields(), [] as [usize; 0]);
+        d.sync(&[server(json!({"codex": {"accounts": []}}))]);
+        assert!(d.finished());
+        assert_eq!(d.added, None);
+        d.waited = true;
+        d.settle();
+        assert_eq!(
+            d.added,
+            Some(Added {
+                name: "Codex".into(),
+                detail: "Codex".into()
+            })
+        );
+    }
+
+    #[test]
+    fn an_api_connection_added_is_named_as_typed_until_it_is_listed() {
+        let m = server(json!({}));
+        let mut d = AccountAdd::new(&m, Provider::Api);
+        assert_eq!(d.fields(), [API_NAME, API_URL, API_MODEL, API_TOKENS, API_KEY]);
+        let form = api_account::checked("社内", "https://api.example.com", "qwen3", "").unwrap();
+        d.api_request = Some(("r1".into(), form));
+        assert!(d.busy());
+        let failed = CommandResult {
+            error: Some("この URL には送れません。".into()),
+            ..Default::default()
+        };
+        assert!(d.answered(std::slice::from_ref(&m), "r1", &failed));
+        assert_eq!(d.api_error.as_deref(), Some("この URL には送れません。"));
+        let form = api_account::checked("社内", "https://api.example.com", "qwen3", "").unwrap();
+        d.api_request = Some(("r2".into(), form));
+        let ok = CommandResult {
+            ok: true,
+            account: Some("q1".into()),
+            ..Default::default()
+        };
+        assert!(d.answered(std::slice::from_ref(&m), "r2", &ok));
+        assert_eq!(
+            d.added,
+            Some(Added {
+                name: "社内".into(),
+                detail: "API 接続 · qwen3".into()
+            })
+        );
+        assert!(!d.answered(std::slice::from_ref(&m), "r3", &ok), "not its own");
+    }
+
+    #[test]
+    fn the_lost_connection_says_what_it_left_untold() {
+        let m = server(json!({}));
+        let mut d = AccountAdd::new(&m, Provider::Claude);
+        d.start_request = Some("r1".into());
+        d.connection_lost();
+        assert_eq!(d.start_error.as_deref(), Some(LOST));
+    }
+}

@@ -2221,7 +2221,7 @@ mod tests {
                 .unwrap(),
             ]
             .into();
-            root.accounts.sync(&live.machines.list);
+            root.accounts.sync(&live.machines.list, false);
             root.accounts.open = true;
         });
         assert_eq!(drew(&over_overlays, cx), 1, "「ログインが終わるのを待っています…」");
