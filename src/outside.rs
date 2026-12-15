@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Sessions started outside Gasho in the same worktree and the banner dismissal state,
 //! matching gasho-web's `components/outside-sessions.tsx` and `lib/outside-dismissed.ts`.
 

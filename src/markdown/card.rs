@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Claude's text in a card of its reply, as gasho-web's card reads it: the parser of
 //! `components/ui/ai-response.tsx` (`parseMarkdown`, line by line, and `INLINE` within a line), not CommonMark's. Its
 //! regular expressions are followed here by hand, their backtracking and look-arounds included. Raw HTML stays as the

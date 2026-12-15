@@ -1,3 +1,15 @@
+// SPDX-FileCopyrightText: 2013-present Cole Bemis
+// SPDX-FileCopyrightText: 2023 LobeHub
+// SPDX-FileCopyrightText: 2026 4rtofl
+// SPDX-FileCopyrightText: 2026 Lucide Icons and Contributors
+// SPDX-FileCopyrightText: 2026 Suraj Maurya
+// SPDX-FileCopyrightText: Simple Icons Collaborators
+//
+// SPDX-License-Identifier: CC0-1.0
+// SPDX-License-Identifier: ISC
+// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
+
 //! Lucide's icons (lucide-react 1.72's own definitions, as gasho-web draws them), served to GPUI's `svg()` as assets,
 //! so that no crate is added for them.
 

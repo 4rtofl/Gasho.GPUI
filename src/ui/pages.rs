@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The worktree landing page and the bands above the page.
 
 use crate::ui::theme::rgb;

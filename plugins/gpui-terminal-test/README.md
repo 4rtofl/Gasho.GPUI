@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2026 4rtofl
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # GPUI ターミナル試験
 
 端末に対応した試験用の gasho-hub と gasho-daemon を使います。リポジトリのルートで、試験用 Hub にこのプラグインを登録します。

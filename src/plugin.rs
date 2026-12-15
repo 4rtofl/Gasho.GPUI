@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The plugins gasho-hub keeps and the catalog of GashoPlugins, as `packages/protocol` of gasho-web has them
 //! (`PluginInfo`, `PluginCatalog`, …), and what the plugins screen works out of them: the newer versions of the
 //! installed plugins, the catalog's plugins by genre, and the settings it may change. Only the managing is here: a

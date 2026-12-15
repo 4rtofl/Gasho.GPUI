@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! How the message box shows the Markdown typed in it, as gasho-web's `lib/markdown-editor.ts` (`previewLooks`) does:
 //! the marks (`**`, "`", "# ", "> ", a link's "](url)") are hidden, and shown again on what the cursor is in or next
 //! to; a list's mark is drawn as a bullet. Only how the text looks changes: what is sent is the Markdown as typed.

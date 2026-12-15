@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The lines of the message box as its Markdown is drawn ([`gasho_gpui::md_looks`]): each line of the text with its
 //! hidden marks left out, a list's mark drawn as "•", and room on each side of inline code, and the way between an
 //! offset of the text and one of what is drawn.

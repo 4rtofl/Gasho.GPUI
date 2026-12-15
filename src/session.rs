@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The steps the screens take: each finds gasho-hub, talks to it and keeps what it learnt in the config file.
 
 use std::path::Path;

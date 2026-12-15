@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The `gasho-ui` blocks an agent puts in its reply (4rtofl/Gasho.Epic#647), read
 //! as a title and a table: GPUI draws no charts, and the Web screen does. A block this does not read stays the code
 //! block it was.

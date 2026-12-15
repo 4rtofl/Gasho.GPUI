@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The file the app keeps between runs: the gasho-hub URL it found and, once paired, the device's token, and how the
 //! sidebar and home were left.
 

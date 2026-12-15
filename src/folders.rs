@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The folders of the launcher and the clone dialog, as gasho-web's `lib/folders.ts` decides them: the names a new
 //! folder or a clone may have, where a clone goes, and the folders offered to start a session in.
 

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The buttons of the model and the effort level in a message box that always has one of each picked, as gasho-web's
 //! `useMessagePickers` (`plugins/message-pickers.tsx`) puts them in the SDK's MessageInput of Just Chat's chats: the
 //! model list of the session screen's message box, and the effort level

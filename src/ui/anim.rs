@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! gasho-web's moving parts, moved by [`gasho_gpui::motion`]: a spinner, a ping and a pulse, which go on for as long as
 //! they are drawn, and a bell that shakes as it comes ([`Motion`]); a value that moves to where it is set, as a CSS
 //! transition or framer-motion moves it ([`TransitionExt::with_transition`]), which turns the chevrons; what comes and

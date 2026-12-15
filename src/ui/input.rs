@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! A text field the platform's IME writes into: each field is an entity that takes keys while focused, and hands
 //! the IME its text, selection and where to show its window through `gpui::EntityInputHandler`.
 

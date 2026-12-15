@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! What the command palette (Ctrl+K / ⌘K) finds: every word typed must be in an item's label, its second line or its
 //! group, as gasho-web's `command-palette.tsx` matches them.
 

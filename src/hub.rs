@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! HTTP requests to gasho-hub, including pairing, device management and fetching session media.
 
 use std::fmt;

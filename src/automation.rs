@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The automations of a working server (4rtofl/Gasho.Epic#251; docs/automations.md
 //! of 4rtofl/Gasho.Hub): what gasho-daemon tells of them ([`crate::state::MachineInfo::automations`]), what each run
 //! started or let pass (`automation.runs`), and what the 「自動処理」 screen says of them, as gasho-web's

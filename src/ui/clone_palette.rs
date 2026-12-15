@@ -1,3 +1,9 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+// SPDX-FileCopyrightText: 2026 Suraj Maurya
+//
+// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
+
 //! The clone dialog, as gasho-web's `components/clone-palette.tsx`: one box where the
 //! repository, the folder it goes into and its name are picked in turn, each kept as a chip at the box's left (its ×
 //! goes back to it, as Backspace in the empty box does); then the clone and the registration as they go, with the time

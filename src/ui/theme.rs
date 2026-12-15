@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! gasho-web's dark theme (`.dark` of `apps/web/src/index.css`, its oklch values in sRGB) and the few pieces every
 //! screen is drawn with: neutral grounds, white text, a white primary button, and amber, emerald, sky and violet only
 //! for the states of sessions. The colors a theme plugin can set (`--background` …, the neutral grays) are read as the

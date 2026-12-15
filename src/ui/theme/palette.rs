@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The colors a theme plugin (P16) sets: gasho-web's theme variables (`--background` … of `apps/web/src/index.css`'s
 //! `.dark`) and the steps of Tailwind CSS's neutral gray (`--color-neutral-*`), read as the screen is drawn. Each is
 //! Gasho's own until a theme plugin is enabled, as gasho-web's `plugins/theme.ts` sets the enabled theme's values over

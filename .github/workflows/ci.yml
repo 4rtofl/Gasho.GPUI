@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
 # Checks every pull request and every push to main on the three platforms the app is for: the format once, then the
 # lints and the tests on Linux (each a check of its own), macOS and Windows. macOS and Windows run both in one job, since
 # their runners are few. GPUI links with each platform's own libraries (Wayland and X11 on Linux, Metal on macOS,

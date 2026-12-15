@@ -1,3 +1,9 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+// SPDX-FileCopyrightText: 2026 Suraj Maurya
+//
+// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
+
 //! gasho-web's `Skeleton` (`components/ui/skeleton.tsx`, EasyUI's): a quiet block in place of what is being read, with
 //! a light that sweeps across it, in `bg-surface-raised`. Where the OS asks for less motion, the block stands still,
 //! with no light.

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The line at the bottom of the session screen, as gasho-web's `components/session-footer.tsx` draws it: the
 //! connection, the machine's memory, the session's context and the plan's limits, opening on their details.
 

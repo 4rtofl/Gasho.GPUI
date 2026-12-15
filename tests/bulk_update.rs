@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 use std::time::{Duration, Instant};
 
 use gasho_gpui::bulk_update::{

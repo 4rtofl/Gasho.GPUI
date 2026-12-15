@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Claude's replies as cards, a turn to a card (4rtofl/Gasho.Epic#361), as gasho-web's
 //! `lib/reply-turns.ts` puts them: what the conversation shows from one message the person sent to the next goes in one
 //! card. Here: how the items of the conversation ([`crate::transcript_group`]) are put into turns, and what a card says

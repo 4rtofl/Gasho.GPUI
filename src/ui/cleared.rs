@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! After /clear, Claude Code goes on in the same process under a new session ID (the session's
 //! `previous_session_ids`): what its message box holds goes with it, as gasho-web's `moveDrafts` (`lib/store.ts`)
 //! moves the draft, the messages sent that are not typed yet and the texts sent before, and the page open on the old

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! What gasho-web shrinks while it is pressed: `active:scale-[…]` over Tailwind's `transition` (150ms), and
 //! framer-motion's `whileTap={{ scale }}` over a spring ([`PressExt::press`]).
 //!

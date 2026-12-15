@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! A browser's slider (`<input type="range">`), as gasho-web's settings have it (`h-6 min-w-0 flex-1
 //! accent-foreground`): a track whose part up to the thumb is in the accent color, and a round thumb, `min` on the left
 //! and `max` on the right, by steps of 1. ←/↓ take it a step lower, →/↑ a step higher, Page Down and Page Up a tenth of

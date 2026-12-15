@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 use gasho_gpui::outside::{MAX_DISMISSED, OutsideDismissed, end_notice, outside_sessions};
 use gasho_gpui::state::{MachineInfo, SessionInfo, SessionProfile, SessionWorktree};
 

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Lane placement for git log order (newest first, with children before their parents).
 
 use crate::state::GitCommit;

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! gasho-web's `lib/sortable.ts`, for lists and rows: items put in another order by dragging them with the mouse.
 //! Pressed, an item is lifted once the pointer has moved [`DRAG_THRESHOLD`], and follows it along its list (up and
 //! down, or left and right in a row: [`Mode`]) within the area the items take up, drawn over the others; the others make room for it by [`Spring::SORT`], and let go, it settles into

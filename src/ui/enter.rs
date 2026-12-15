@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! How gasho-web's dialogs, menus and palettes come onto the screen: `animate-in fade-in-0 zoom-in-95` (tw-animate-css,
 //! `dialog-styles.ts`), over [`Tween::ANIMATE_IN`]; its image viewers, by `fade-in-0` alone. They go at once, as on
 //! gasho-web, which animates nothing as they close. An entrance runs once each time what enters is drawn anew, as

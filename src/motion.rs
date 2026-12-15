@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! gasho-web's motion, for the screens to move as its screens do: the curves of its CSS (Tailwind's `transition` and
 //! `animate-*`, tw-animate-css's `animate-in`) and of framer-motion (its eases and springs, `lib/motion-tokens.ts`, and
 //! those its components set for themselves), worked out as a browser and framer-motion 14.12 work them out.

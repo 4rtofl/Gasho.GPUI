@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The keys of the message box's toolbar, as gasho-web's take them: the buttons of the files, the model and the effort
 //! level are reached with Tab from the box (`focusRing`, Radix's trigger), and each list is worked with the keys.
 //!

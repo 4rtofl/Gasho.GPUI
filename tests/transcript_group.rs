@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 use gasho_gpui::state::{SentFiles, TranscriptBlock, TranscriptEntry, TranscriptRole};
 use gasho_gpui::transcript_group::{At, Call, CallState, Item, Part, ShellOutput, group, shell_command, shell_output};
 

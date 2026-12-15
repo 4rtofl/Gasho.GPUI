@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Whether the OS asks apps for less motion: what CSS's `prefers-reduced-motion: reduce` tells gasho-web, and
 //! GPUI 0.3.0 reads nowhere. Each OS is asked where its browsers ask it: GNOME's `enable-animations` through the
 //! desktop portal (Chromium and Firefox read it as GTK's `gtk-enable-animations`), macOS's "Reduce motion", and

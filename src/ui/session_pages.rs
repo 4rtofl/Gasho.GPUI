@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The session screen (4rtofl/Gasho.Epic#312, #402), as gasho-web's
 //! `components/session-pages.tsx` lays it out: a Claude conversation a turn at a time. A page is one instruction of
 //! the person's and Claude's last answer to it; what came between is folded, counted. A row of ticks over the message
