@@ -149,6 +149,26 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "Option::is_none")]
         message: Option<String>,
     },
+    /// Lets a session use a Senju's screens at `level` for the rest of the session ([`SessionInfo::screen_grants`]),
+    /// as an answer "always" does; operate moves the grant from the session that had it ([`SenjuInfo::operator`]).
+    /// The Beta feature [`SENJU`]: only to a gasho-daemon that has it enabled (an older one does not answer). Nothing
+    /// but these fields: gasho-daemon drops a message with a field it does not know.
+    #[serde(rename = "screen.grant", rename_all = "camelCase")]
+    ScreenGrant {
+        request_id: String,
+        machine: String,
+        session_id: String,
+        device: String,
+        level: ScreenLevel,
+    },
+    /// Takes a session's grant of a Senju's screens back: its next call is asked for again. As `screen.grant`.
+    #[serde(rename = "screen.revoke", rename_all = "camelCase")]
+    ScreenRevoke {
+        request_id: String,
+        machine: String,
+        session_id: String,
+        device: String,
+    },
     #[serde(rename = "account.login.start", rename_all = "camelCase")]
     AccountLoginStart {
         request_id: String,
@@ -446,6 +466,15 @@ pub enum ClientToHub {
     /// gasho-hub does not answer it.
     #[serde(rename = "server.channel.set", rename_all = "camelCase")]
     ServerChannelSet { request_id: String, channel: &'static str },
+    /// Changes what a Senju lets sessions do without asking ([`SenjuInfo::policy`], the Beta feature [`SENJU`]):
+    /// answered with `server.result`, and every client and gasho-daemon gets `senju` again. An older gasho-hub does
+    /// not answer it.
+    #[serde(rename = "senju.policy.set", rename_all = "camelCase")]
+    SenjuPolicySet {
+        request_id: String,
+        device: String,
+        policy: SenjuPolicy,
+    },
     #[serde(rename = "defaultEffort.set", rename_all = "camelCase")]
     DefaultEffortSet {
         request_id: String,
@@ -562,8 +591,8 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// The Beta features this app has followed, which it says to gasho-hub (`features`'s `beta`): the sidebar's items in
 /// the order set and some of them in 「その他のツール」 with [`SIDEBAR_ITEMS`]; the accounts of each working server in
 /// one list, added from its 「＋」, with [`UNIFIED_ACCOUNTS`]; the button of the tools by the message box's effort
-/// level, with Ultracode and Fast, with [`PROMPT_TOOLS`].
-pub const BETA_FEATURES: &[&str] = &[SIDEBAR_ITEMS, UNIFIED_ACCOUNTS, PROMPT_TOOLS];
+/// level, with Ultracode and Fast, with [`PROMPT_TOOLS`]; the screens of Senjus, with [`SENJU`].
+pub const BETA_FEATURES: &[&str] = &[SIDEBAR_ITEMS, UNIFIED_ACCOUNTS, PROMPT_TOOLS, SENJU];
 
 /// The sidebar's items in the order the settings set, the same for every client, and those of plugins hidden in
 /// 「その他のツール」 above 「設定」 (4rtofl/Gasho.Epic#768, 4rtofl/Gasho.GPUI#451): [`crate::sidebar_items`].
@@ -576,6 +605,12 @@ pub const UNIFIED_ACCOUNTS: &str = "unified-accounts";
 /// The Beta feature that has the session screen's message box switch Ultracode and Fast with a button of the tools by
 /// the effort level, rather than Ultracode in the effort menu (4rtofl/Gasho.Epic#780).
 pub const PROMPT_TOOLS: &str = "prompt-tools";
+
+/// The Beta feature of the screens of Senjus (gasho-senju, 4rtofl/Gasho.Epic#782): the questions of a session's screen
+/// tools ([`PermissionRequestInfo::screen`]), a session's grants of them on its card on the home
+/// ([`SessionInfo::screen_grants`]), and each Senju on the 端末 screen with its policy ([`Machines::senju`]). Off: none
+/// of them is shown, and a question with `screen` is shown as any other permission.
+pub const SENJU: &str = "senju";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {
@@ -748,6 +783,15 @@ pub enum HubToClient {
         /// The catalog of plugins that can be added, as last read.
         #[serde(default)]
         catalog: Option<Box<PluginCatalog>>,
+        /// The Senjus (the Beta feature [`SENJU`]; absent while it is disabled, and from an older gasho-hub).
+        #[serde(default, deserialize_with = "readable_senju")]
+        senju: Option<Vec<SenjuInfo>>,
+    },
+    /// The Senjus, whenever one changes (the Beta feature [`SENJU`]).
+    #[serde(rename = "senju")]
+    Senju {
+        #[serde(default, deserialize_with = "readable_list")]
+        devices: Vec<SenjuInfo>,
     },
     #[serde(rename = "beta")]
     Beta { beta: BetaInfo },
@@ -1960,6 +2004,11 @@ pub struct SessionInfo {
     /// The id of the account it runs with, for a session started from Gasho on a working server that can pick one.
     #[serde(default)]
     pub account: Option<String>,
+    /// The screens of Senjus the session may use now (the Beta feature [`SENJU`]), one per Senju, for its card to
+    /// show: gasho-hub does not take them as leave to pass a call on. Empty when there are none, and from a
+    /// gasho-daemon before them; a grant this app cannot read is left out.
+    #[serde(default, deserialize_with = "readable_list")]
+    pub screen_grants: Vec<ScreenGrant>,
 }
 
 impl SessionInfo {
@@ -2023,6 +2072,12 @@ pub struct PermissionRequestInfo {
     pub answer_as_message: bool,
     #[serde(default)]
     pub unanswerable: Option<String>,
+    /// A question gasho-daemon asks itself before a session's screen tool uses a Senju (the Beta feature [`SENJU`]):
+    /// "allow" this call only, "always" this level for the rest of the session (with `holder`: moves the grant to
+    /// operate to this session, and "allow" is not offered), "deny" refuses it, with a `message` told to the agent.
+    /// Absent for the rest, and when this app cannot read it (it is then shown as any other permission).
+    #[serde(default, deserialize_with = "readable_option")]
+    pub screen: Option<ScreenAsk>,
 }
 
 impl PermissionRequestInfo {
@@ -2054,6 +2109,159 @@ pub struct AskedOption {
     /// Something to look at when it is chosen (a mockup, a snippet), shown in a monospace box.
     #[serde(default)]
     pub preview: Option<String>,
+}
+
+/// What a call of a screen tool needs: view (screenshot, zoom), or operate (input too; it includes view). One this app
+/// does not know is read as `Unknown`, which it never sends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScreenLevel {
+    View,
+    Operate,
+    #[serde(other)]
+    Unknown,
+}
+
+/// What a Senju lets sessions do without asking, as set in Gasho (kept by gasho-hub, with the Senju's device). off:
+/// nothing, not even asked. ask: every level is asked for (the default). view: viewing is not asked for, operating
+/// is. operate: neither is asked for. One this app does not know is read as `Unknown`, shown as ask and never sent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SenjuPolicy {
+    Off,
+    #[default]
+    Ask,
+    View,
+    Operate,
+    #[serde(other)]
+    Unknown,
+}
+
+/// A session that uses a Senju, as gasho-hub and gasho-senju name it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenSession {
+    /// The working server's id.
+    pub machine: String,
+    pub session_id: String,
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub name: Option<String>,
+}
+
+/// A screen (a display) of a Senju's machine.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SenjuScreen {
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub primary: bool,
+    #[serde(default)]
+    pub width: f64,
+    #[serde(default)]
+    pub height: f64,
+    #[serde(default)]
+    pub scale: Option<f64>,
+}
+
+/// A Senju (gasho-senju), as gasho-hub tells browsers of it (snapshot's `senju`, `senju`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SenjuInfo {
+    /// The id of its registered device.
+    pub id: String,
+    pub name: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub connected: bool,
+    /// ms since the epoch.
+    #[serde(default)]
+    pub last_seen: Option<f64>,
+    #[serde(default)]
+    pub version: Option<String>,
+    /// "windows", "macos", "x11" or "wayland".
+    #[serde(default)]
+    pub platform: Option<String>,
+    /// Its stop switch is on: every call is refused, and every grant of its screens is gone.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub stopped: bool,
+    /// It waits for the person (UAC, the lock screen, a permission of the system): what to do, for people.
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub needs_human: Option<String>,
+    #[serde(default, deserialize_with = "readable_list")]
+    pub screens: Vec<SenjuScreen>,
+    /// The commands it can do; absent: all of them.
+    #[serde(default)]
+    pub commands: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub policy: SenjuPolicy,
+    /// The session that may operate it now (only one at a time).
+    #[serde(default, deserialize_with = "readable_option")]
+    pub operator: Option<ScreenSession>,
+}
+
+/// A level of a Senju's screens a session may use ([`SessionInfo::screen_grants`]).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenGrant {
+    /// The Senju ([`SenjuInfo::id`]), and its name then.
+    pub device: String,
+    pub device_name: String,
+    pub level: ScreenLevel,
+}
+
+/// What a question with `screen` asks for ([`PermissionRequestInfo::screen`]).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenAsk {
+    /// The Senju ([`SenjuInfo::id`]), and its name then.
+    pub device: String,
+    pub device_name: String,
+    pub level: ScreenLevel,
+    /// Operating: the session that may operate the Senju now, when another one may. "allow" is then not offered, and
+    /// "always" moves the grant to this session.
+    #[serde(default, deserialize_with = "readable_option")]
+    pub holder: Option<ScreenSession>,
+}
+
+/// A list of which the items this app can read are kept, the rest left out: one from a newer gasho-hub or gasho-daemon
+/// that this app cannot read would otherwise lose the whole message with it.
+fn readable_list<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let Some(Value::Array(list)) = Option::<Value>::deserialize(deserializer)? else {
+        return Ok(Vec::new());
+    };
+    Ok(list
+        .into_iter()
+        .filter_map(|v| serde_json::from_value(v).ok())
+        .collect())
+}
+
+/// [`readable_list`] that tells an absent list (`None`) from an empty one.
+fn readable_senju<'de, D>(deserializer: D) -> Result<Option<Vec<SenjuInfo>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let Some(Value::Array(list)) = Option::<Value>::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+    Ok(Some(
+        list.into_iter()
+            .filter_map(|v| serde_json::from_value(v).ok())
+            .collect(),
+    ))
+}
+
+/// A value this app cannot read, read as none.
+fn readable_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    Ok(Option::<Value>::deserialize(deserializer)?.and_then(|v| serde_json::from_value(v).ok()))
 }
 
 /// A blank string read as none, as `null` is.
@@ -2408,6 +2616,9 @@ pub struct Machines {
     pub plugins: Vec<PluginInfo>,
     /// The catalog of plugins, as gasho-hub last read it.
     pub catalog: Option<PluginCatalog>,
+    /// The Senjus, as gasho-hub last told them (the Beta feature [`SENJU`]): absent while it is disabled, and from an
+    /// older gasho-hub.
+    pub senju: Option<Vec<SenjuInfo>>,
 }
 
 /// The working servers, with a version that is new each time they may have changed (each time they are reached to be
@@ -2617,8 +2828,10 @@ impl Machines {
                 sent_at,
                 plugins,
                 catalog,
+                senju,
                 ..
             } => {
+                self.senju = senju;
                 self.list.clear();
                 for machine in machines {
                     self.upsert(machine);
@@ -2648,6 +2861,7 @@ impl Machines {
                 self.asked_again.clear();
             }
             HubToClient::Beta { beta } => self.beta = Some(beta),
+            HubToClient::Senju { devices } => self.senju = Some(devices),
             HubToClient::Machine { machine } => {
                 self.asked_again.remove(&machine.id);
                 self.upsert(*machine);
@@ -3199,5 +3413,161 @@ impl Watching {
             .collect();
         self.told = Some(shown);
         Some(ClientToHub::TranscriptWatch { sessions })
+    }
+}
+
+/// The Senjus' messages (the Beta feature [`SENJU`]): read with their fields and without them, and sent with no field
+/// gasho-daemon does not know.
+#[cfg(test)]
+mod senju_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn read(value: serde_json::Value) -> HubToClient {
+        serde_json::from_value(value).expect("a message this app reads")
+    }
+
+    fn session(fields: serde_json::Value) -> SessionInfo {
+        let mut session = json!({"sessionId": "s1", "cwd": "/repo"});
+        session
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        serde_json::from_value(session).expect("a session")
+    }
+
+    #[test]
+    fn a_snapshot_and_senju_tell_of_the_senjus_and_an_older_snapshot_of_none() {
+        let mut machines = Machines::default();
+        machines.apply(read(json!({"type": "snapshot", "machines": []})));
+        assert_eq!(machines.senju, None, "absent from an older gasho-hub");
+        machines.apply(read(json!({
+            "type": "snapshot", "machines": [],
+            "senju": [{
+                "id": "d1", "name": "DELL-PC", "connected": true, "lastSeen": 10, "version": "0.1.0",
+                "platform": "windows", "screens": [{"id": "0", "width": 1920, "height": 1080, "primary": true}],
+                "commands": ["screenshot", "click"], "policy": "view",
+                "operator": {"machine": "m1", "sessionId": "s1", "name": "build"},
+                "later": "a field of a newer gasho-hub"
+            }]
+        })));
+        let senju = machines.senju.as_deref().expect("the Senjus");
+        assert_eq!(senju.len(), 1);
+        assert_eq!(senju[0].policy, SenjuPolicy::View);
+        assert_eq!(senju[0].platform.as_deref(), Some("windows"));
+        assert_eq!(senju[0].screens[0].width, 1920.);
+        assert_eq!(senju[0].operator.as_ref().map(|o| o.session_id.as_str()), Some("s1"));
+
+        machines.apply(read(json!({
+            "type": "senju",
+            "devices": [
+                {"id": "d2", "name": "mac", "connected": false, "screens": [], "policy": "ask", "stopped": true},
+                {"name": "no id: left out, the rest kept"}
+            ]
+        })));
+        let senju = machines.senju.as_deref().expect("the Senjus");
+        assert_eq!(senju.len(), 1);
+        assert_eq!(senju[0].id, "d2");
+        assert!(senju[0].stopped);
+        assert_eq!(senju[0].operator, None);
+    }
+
+    #[test]
+    fn a_session_reads_its_grants_and_one_without_them_has_none() {
+        assert!(session(json!({})).screen_grants.is_empty());
+        assert!(session(json!({"screenGrants": null})).screen_grants.is_empty());
+        let s = session(json!({"screenGrants": [
+            {"device": "d1", "deviceName": "DELL-PC", "level": "operate"},
+            {"device": "d2", "deviceName": "mac", "level": "a level of a newer gasho-daemon"},
+            {"device": "d3"}
+        ]}));
+        assert_eq!(
+            s.screen_grants,
+            [
+                ScreenGrant {
+                    device: "d1".into(),
+                    device_name: "DELL-PC".into(),
+                    level: ScreenLevel::Operate
+                },
+                ScreenGrant {
+                    device: "d2".into(),
+                    device_name: "mac".into(),
+                    level: ScreenLevel::Unknown
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_question_reads_what_it_asks_of_a_screen_and_one_without_it_none() {
+        let request = |fields: serde_json::Value| {
+            let mut r = json!({"id": "p1", "toolName": "mcp__gasho__screenshot", "input": "{}"});
+            r.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+            session(json!({"permissionRequests": [r]}))
+                .permission_requests
+                .remove(0)
+        };
+        assert_eq!(request(json!({})).screen, None);
+        assert_eq!(request(json!({"screen": {"device": "d1"}})).screen, None, "unreadable");
+        let held = request(json!({
+            "always": "このセッションに移す",
+            "screen": {
+                "device": "d1", "deviceName": "DELL-PC", "level": "operate",
+                "holder": {"machine": "m1", "sessionId": "s2"}
+            }
+        }));
+        let screen = held.screen.expect("what it asks");
+        assert_eq!(screen.level, ScreenLevel::Operate);
+        assert_eq!(
+            screen.holder,
+            Some(ScreenSession {
+                machine: "m1".into(),
+                session_id: "s2".into(),
+                name: None
+            })
+        );
+    }
+
+    #[test]
+    fn granting_revoking_and_a_policy_are_sent_with_their_fields_only() {
+        let grant = ClientToHub::ScreenGrant {
+            request_id: "r1".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            device: "d1".into(),
+            level: ScreenLevel::Operate,
+        };
+        assert_eq!(
+            serde_json::to_value(&grant).unwrap(),
+            json!({
+                "type": "screen.grant", "requestId": "r1", "machine": "m1", "sessionId": "s1", "device": "d1",
+                "level": "operate"
+            })
+        );
+        let revoke = ClientToHub::ScreenRevoke {
+            request_id: "r2".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            device: "d1".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&revoke).unwrap(),
+            json!({"type": "screen.revoke", "requestId": "r2", "machine": "m1", "sessionId": "s1", "device": "d1"})
+        );
+        let policy = ClientToHub::SenjuPolicySet {
+            request_id: "r3".into(),
+            device: "d1".into(),
+            policy: SenjuPolicy::Off,
+        };
+        assert_eq!(
+            serde_json::to_value(&policy).unwrap(),
+            json!({"type": "senju.policy.set", "requestId": "r3", "device": "d1", "policy": "off"})
+        );
+    }
+
+    #[test]
+    fn this_app_says_it_follows_the_beta_feature_senju() {
+        assert!(BETA_FEATURES.contains(&SENJU));
     }
 }

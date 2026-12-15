@@ -26,8 +26,8 @@ use gasho_gpui::local_time;
 use gasho_gpui::motion::Tween;
 use gasho_gpui::notification_stack::{self, Drag, STACK_OFFSET, Target, step, targets};
 use gasho_gpui::state::{
-    GashoNotification, LatestVersions, MachineInfo, MachineList, Machines, PROMPT_TOOLS, SessionInfo, SessionStatus,
-    TokenDay,
+    GashoNotification, LatestVersions, MachineInfo, MachineList, Machines, PROMPT_TOOLS, SENJU, SessionInfo,
+    SessionStatus, TokenDay,
 };
 use gasho_gpui::usage::relative_time;
 use gasho_gpui::worktree::basename;
@@ -42,6 +42,7 @@ use super::badge;
 use super::focus_ring::{self, FocusRingExt};
 use super::heatmap::{self, ActivityHeatmap, activity_heatmap};
 use super::icons::icon;
+use super::screens::{self, SenjuOps};
 use super::scrollbar::ScrollbarsExt;
 use super::sortable::{Mode, Sorter};
 use super::stat_card::{self, CHART_BLUE, CardTrend, StatCard, stat_card, tile_surface};
@@ -633,6 +634,7 @@ pub fn render_home(
                 &root.parts.root_motion,
                 root.home_tiles.all_sessions,
                 live.machines.beta_enabled(PROMPT_TOOLS),
+                live.machines.beta_enabled(SENJU).then_some(&live.senju),
                 buttons,
                 cx,
             ))
@@ -980,6 +982,7 @@ fn render_sessions<'a>(
     over: &Slots,
     all: bool,
     fast: bool,
+    grants: Option<&SenjuOps>,
     buttons: &RefCell<Buttons>,
     cx: &Context<Root>,
 ) -> AnyElement {
@@ -1039,7 +1042,8 @@ fn render_sessions<'a>(
                 let focus = buttons
                     .borrow_mut()
                     .button("sessions", format!("card-{}-{}", m.id, s.session_id), cx);
-                session_card(m, s, now, card_width, over, fast, &focus, cx)
+                let strip = grants.and_then(|ops| screens::grants_strip(ops, m, s, cx));
+                session_card(m, s, now, card_width, over, fast, strip, &focus, cx)
             }),
         ))
         // `mt-3 text-xs text-muted-foreground hover:text-foreground`.
@@ -1072,7 +1076,9 @@ fn render_sessions<'a>(
 }
 
 /// A session's card, with the Fast chip while the session uses it and `fast` (the Beta feature prompt-tools) is
-/// enabled.
+/// enabled. With `strip` (the session's grants of Senjus' screens, the Beta feature senju), the card is a box with the
+/// button that opens the session in it and the strip under it, whose buttons cannot be in that button (gasho-web's
+/// `SessionCard`).
 #[allow(clippy::too_many_arguments)]
 fn session_card(
     machine: &MachineInfo,
@@ -1081,6 +1087,7 @@ fn session_card(
     width: f32,
     over: &Slots,
     fast: bool,
+    strip: Option<AnyElement>,
     focus: &ScrollFocus,
     cx: &Context<Root>,
 ) -> AnyElement {
@@ -1098,18 +1105,9 @@ fn session_card(
     let tokens = s.tokens.as_ref().map(usage_total).filter(|t| *t > 0);
     let (machine_id, session_id) = (machine.id.clone(), s.session_id.clone());
     let muted = MUTED_FG();
-    let card = div()
-        .id(SharedString::from(format!("card-{}-{}", machine.id, s.session_id)))
-        // GPUI shapes truncated text during measurement, so give it the track width from the first pass.
-        .w(px(width))
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .p_3()
-        .rounded(px(RADIUS_XL))
-        .border_1()
-        .map(|b| {
+    // `rounded-xl ring-1`, waiting in amber: of the card, or of the box round it and its strip.
+    let face = |b: gpui::Stateful<gpui::Div>| {
+        b.rounded(px(RADIUS_XL)).border_1().map(|b| {
             if waiting {
                 b.bg(alpha(AMBER, 0x0f))
                     .border_color(alpha(AMBER, 0x66))
@@ -1118,6 +1116,23 @@ fn session_card(
                 b.bg(white(0x08))
                     .border_color(white(0x0f))
                     .hover_now(|b| b.bg(white(0x0d)).border_color(white(0x1f)))
+            }
+        })
+    };
+    let card = div()
+        .id(SharedString::from(format!("card-{}-{}", machine.id, s.session_id)))
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_3()
+        .rounded(px(RADIUS_XL))
+        // GPUI shapes truncated text during measurement, so give it the track width from the first pass.
+        .map(|b| {
+            if strip.is_some() {
+                b.w_full().flex_1().hover_now(|b| b)
+            } else {
+                face(b.w(px(width)))
             }
         })
         .cursor_pointer()
@@ -1203,13 +1218,26 @@ fn session_card(
                     )
                 }),
         );
-    focusable_button(
+    let button = focusable_button(
         card,
         focus,
         move |this, _, cx| this.open_session(&machine_id, &session_id, cx),
         cx,
-    )
-    .into_any_element()
+    );
+    match strip {
+        None => button.into_any_element(),
+        Some(strip) => face(
+            div()
+                .id(SharedString::from(format!("card-box-{}-{}", machine.id, s.session_id)))
+                .w(px(width))
+                .min_w_0()
+                .flex()
+                .flex_col(),
+        )
+        .child(button)
+        .child(strip)
+        .into_any_element(),
+    }
 }
 
 /// What the home's notifications keep between frames.

@@ -15,9 +15,11 @@ use std::sync::Arc;
 use gasho_gpui::attachment;
 use gasho_gpui::emoji;
 use gasho_gpui::motion::{DurationSpring, Spring, Tween};
+use gasho_gpui::senju;
 use gasho_gpui::state::{
     AskedQuestion, BackgroundTask, CLAUDE, MachineInfo, PROMPT_TOOLS, PermissionDecision, PermissionRequestInfo,
-    PlanMode, SessionInfo, SessionProfile, SessionStatus, WaitingInput, agent_name, agent_speaker,
+    PlanMode, SENJU, ScreenAsk, ScreenLevel, SessionInfo, SessionProfile, SessionStatus, WaitingInput, agent_name,
+    agent_speaker,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::now_ms;
@@ -102,7 +104,8 @@ pub fn render(
                 .flex()
                 .flex_col()
                 .when(!carded && !session.permission_requests.is_empty(), |b| {
-                    b.child(render_requests(session, detail, "", machine.connected, view.tall, cx).mb_2())
+                    let screens = screen_cards(live);
+                    b.child(render_requests(session, detail, "", machine.connected, view.tall, screens, cx).mb_2())
                 })
                 .when(
                     session.managed && detail.background_open && !session.background.is_empty() && background,
@@ -110,9 +113,16 @@ pub fn render(
                 )
                 .children(render_hibernation(machine, session, detail, cx))
                 .map(|b| match (pages, top) {
-                    (Some(pages), Some(top)) if carded => {
-                        b.child(render_carded(machine, session, detail, top, pages, view.tall, cx))
-                    }
+                    (Some(pages), Some(top)) if carded => b.child(render_carded(
+                        machine,
+                        session,
+                        detail,
+                        top,
+                        pages,
+                        view.tall,
+                        screen_cards(live),
+                        cx,
+                    )),
                     (_, top) => {
                         let toolbar = Toolbar {
                             buttons,
@@ -289,13 +299,15 @@ fn to_latest_risen(risen: f32) -> (f32, f32) {
 
 /// The cards of the permission requests, oldest first. `prefix`: put before each card's heading (which turn asks,
 /// while the pages show another one).
-/// The cards of the requests, in a window `tall` high.
+/// The cards of the requests, in a window `tall` high. `screens`: the working servers, while the Beta feature senju is
+/// enabled, for the questions of screen tools to have cards of their own ([`screen_cards`]).
 fn render_requests(
     session: &SessionInfo,
     detail: &Detail,
     prefix: &str,
     connected: bool,
     tall: Pixels,
+    screens: Option<&[MachineInfo]>,
     cx: &Context<Root>,
 ) -> gpui::Stateful<gpui::Div> {
     div()
@@ -312,7 +324,7 @@ fn render_requests(
             // offline.
             let held = held(detail, request) || !connected;
             let agent = session.agent();
-            match (permission_card(request), form) {
+            match (permission_card(request, screens.is_some()), form) {
                 (PermissionCard::Terminal(reason), _) => {
                     render_terminal_answer(i, request, reason, session, prefix, tall).into_any_element()
                 }
@@ -330,6 +342,18 @@ fn render_requests(
                 }
                 (PermissionCard::Plan(plan), Some(form)) => {
                     render_plan(i, request, plan, form, detail, agent, prefix, held, cx).into_any_element()
+                }
+                (PermissionCard::Screen(ask), Some(form)) => {
+                    let asks = ScreenAsks {
+                        index: i,
+                        request,
+                        ask,
+                        machines: screens.unwrap_or_default(),
+                        agent,
+                        prefix,
+                        held,
+                    };
+                    render_screen(&asks, form, detail, cx).into_any_element()
                 }
                 _ => render_permission(i, request, detail, prefix, agent, held, cx).into_any_element(),
             }
@@ -521,6 +545,7 @@ pub(super) fn waiting_rows(
 
 /// The pages' message box while Claude asks: the first request's card takes its place, until 指示を書く, as on
 /// gasho-web.
+#[allow(clippy::too_many_arguments)]
 fn render_carded(
     machine: &MachineInfo,
     session: &SessionInfo,
@@ -528,6 +553,7 @@ fn render_carded(
     top: AnyElement,
     pages: ComposerPages<'_>,
     tall: Pixels,
+    screens: Option<&[MachineInfo]>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let asking = pages.card.expect("a card to show");
@@ -557,7 +583,15 @@ fn render_carded(
                 .bg(SURFACE())
                 // `rounded-[24px] border bg-surface p-2`: no shadow, as gasho-web's.
                 .child(top_edge(top).mb_2())
-                .child(render_requests(session, detail, &prefix, machine.connected, tall, cx))
+                .child(render_requests(
+                    session,
+                    detail,
+                    &prefix,
+                    machine.connected,
+                    tall,
+                    screens,
+                    cx,
+                ))
                 .child(
                     div()
                         .flex()
@@ -716,14 +750,20 @@ pub(super) enum PermissionCard<'a> {
     Terminal(&'a str),
     Questions(&'a [AskedQuestion]),
     Plan(&'a str),
+    /// A question of a session's screen tools, while the Beta feature senju is enabled.
+    Screen(&'a ScreenAsk),
     Permission,
 }
 
-pub(super) fn permission_card(request: &PermissionRequestInfo) -> PermissionCard<'_> {
+/// The card `request` has. `screens`: the Beta feature senju is enabled, and a question of a screen tool has a card of
+/// its own; while it is not, it is shown as any other permission (gasho-web's `PermissionRequests`).
+pub(super) fn permission_card(request: &PermissionRequestInfo, screens: bool) -> PermissionCard<'_> {
     if let Some(reason) = request.unanswerable_reason() {
         PermissionCard::Terminal(reason)
     } else if let Some(questions) = request.questions.as_deref().filter(|questions| !questions.is_empty()) {
         PermissionCard::Questions(questions)
+    } else if let Some(ask) = request.screen.as_ref().filter(|_| screens) {
+        PermissionCard::Screen(ask)
     } else if let Some(plan) = request.plan.as_deref() {
         PermissionCard::Plan(plan)
     } else {
@@ -1605,6 +1645,192 @@ fn render_question(
                     .child(mono_text(preview)),
             )
         })
+}
+
+/// The working servers while the Beta feature senju is enabled: the questions of screen tools then have cards of their
+/// own, which name the sessions by them.
+pub(super) fn screen_cards(live: &Live) -> Option<&[MachineInfo]> {
+    live.machines
+        .beta_enabled(SENJU)
+        .then_some(live.machines.list.as_slice())
+}
+
+/// What a question of a screen tool's card shows (gasho-web's `ScreenCard`): its place among the cards, the request and
+/// what it asks for, the working servers that name the session that operates the Senju, the agent that asks, what is
+/// put before its heading, and whether it sends nothing now.
+struct ScreenAsks<'a> {
+    index: usize,
+    request: &'a PermissionRequestInfo,
+    ask: &'a ScreenAsk,
+    machines: &'a [MachineInfo],
+    agent: &'a str,
+    prefix: &'a str,
+    held: bool,
+}
+
+/// A question of a session's screen tools (gasho-web's `ScreenCard`): the Senju and the level, answered this once
+/// (allow), for the rest of the session (always, which the question's `always` says in Gasho's words), or refused
+/// (deny), with words for the agent if any are written. While another session operates the Senju (`holder`), "allow"
+/// is not offered: "always" moves the grant to operate to this session.
+fn render_screen(
+    asks: &ScreenAsks<'_>,
+    form: &PermissionForm,
+    detail: &Detail,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let ScreenAsks {
+        index,
+        request,
+        ask,
+        machines,
+        agent,
+        prefix,
+        held,
+    } = *asks;
+    let idle = !held;
+    let field = form.fields.first().cloned();
+    let composing = field.as_ref().is_some_and(|f| f.read(cx).is_composing());
+    let ready = idle && !composing;
+    let refusing = detail.toggled.contains(&format!("revise-{}", request.id));
+    let level = senju::level_text(ask.level);
+    let note = match &ask.holder {
+        Some(holder) => Some(format!(
+            "今は「{}」が操作しています。このセッションに移すと、あちらは操作できなくなります。",
+            senju::screen_session_name(holder, machines)
+        )),
+        None => (ask.level == ScreenLevel::Operate).then(|| "操作するには、見るのも含みます。".to_owned()),
+    };
+    let head = div()
+        .flex()
+        .items_start()
+        .gap_2()
+        .px_3()
+        .pt(px(10.))
+        .child(
+            div()
+                .flex_none()
+                .mt(px(2.))
+                .child(icon("monitor-smartphone", 16., rgb(AMBER_400))),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .tw_text_xs()
+                        .text_color(rgb(AMBER_300))
+                        .child(format!("{prefix}画面の許可")),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "screen-ask".into())
+                        .mt(px(2.))
+                        .min_w_0()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(FOREGROUND())
+                        .child(format!("{} の画面を{level}", ask.device_name)),
+                )
+                .when_some(note, |b, note| {
+                    b.child(
+                        div()
+                            .debug_selector(|| "screen-note".into())
+                            .mt_1()
+                            .tw_text_xs()
+                            .text_color(MUTED_FG())
+                            .child(note),
+                    )
+                }),
+        );
+    let speaker = agent_speaker(agent).to_owned();
+    let (back, close, open) = (request.id.clone(), request.id.clone(), request.id.clone());
+    // 断る sends "deny", with what was written or without it.
+    let refused_label = match detail.answers.get(&request.id) {
+        Some(Answer::Sending {
+            pressed: Pressed::Deny | Pressed::Revise,
+            ..
+        }) => SharedString::from("送信中…"),
+        _ => "断る".into(),
+    };
+    let body = if refusing {
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .px_3()
+            .pt(px(10.))
+            .pb(px(10.))
+            .children(field)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        card_button(("screen-refuse", index), refused_label, Look::Deny, ready).when(ready, |b| {
+                            b.on_click(cx.listener(move |this, _, _, cx| this.send_back_plan(&back, cx)))
+                        }),
+                    )
+                    .child(
+                        card_button(("screen-back", index), "戻る", Look::Quiet, idle).when(idle, |b| {
+                            b.on_click(cx.listener(move |this, _, window, cx| this.close_revise(&close, window, cx)))
+                        }),
+                    )
+                    .children(answer_error_note(detail, request, index)),
+            )
+    } else {
+        let answers = senju::screen_answers(ask, request.always.as_deref());
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .pt(px(10.))
+            .pb(px(10.))
+            .children(answers.into_iter().enumerate().map(|(at, answer)| {
+                let permission = request.id.clone();
+                let decision = answer.decision;
+                let pressed = match decision {
+                    PermissionDecision::Allow => Pressed::Allow,
+                    PermissionDecision::Always => Pressed::Always,
+                    PermissionDecision::Deny => Pressed::Deny,
+                };
+                let id = match decision {
+                    PermissionDecision::Allow => "screen-allow",
+                    _ => "screen-always",
+                };
+                let look = if at == 0 { Look::Primary } else { Look::Secondary };
+                card_button(
+                    (id, index),
+                    sending_label(detail, request, pressed, answer.label),
+                    look,
+                    ready,
+                )
+                .tooltip(tooltip::text(answer.title))
+                .when(ready, |b| {
+                    b.on_click(cx.listener(move |this, _, _, cx| this.answer(&permission, decision, cx)))
+                })
+            }))
+            .child(
+                card_button(("screen-deny", index), refused_label, Look::Deny, ready)
+                    .when_some(form.revise.as_ref(), |b, button| b.track_focus(button))
+                    .tooltip(tooltip::text(format!(
+                        "断ります。このセッションでは聞き直しません。添えた文は {speaker} に伝わります"
+                    )))
+                    .when(ready, |b| {
+                        b.on_click(cx.listener(move |this, _, window, cx| this.open_revise(&open, window, cx)))
+                    }),
+            )
+            .children(answer_error_note(detail, request, index))
+    };
+    card(AMBER)
+        .debug_selector(|| "screen-card".into())
+        .child(head)
+        .child(body)
 }
 
 /// An ExitPlanMode: the plan, to approve in one of two modes, to send back with what to change, or to stop at.

@@ -729,6 +729,7 @@ pub(super) fn render(
         ))
         .child(item(pairing_card(live, devices, enabled, clock, cx).into_any_element()))
         .child(item(updates_card(live, devices, clock, over, cx).into_any_element()))
+        .children(super::screens::senju_section(live, cx).map(item))
         .when_some(devices.error.clone(), |b, error| {
             b.child(item(
                 div()
@@ -1657,6 +1658,7 @@ fn kind_label(kind: &str) -> &str {
     match kind {
         "machine" => "working server",
         "browser" => "ブラウザ",
+        "senju" => "Senju",
         other => other,
     }
 }

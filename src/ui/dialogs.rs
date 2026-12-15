@@ -16,7 +16,7 @@ use std::rc::Rc;
 use gasho_gpui::folders::daemon_at_least;
 use gasho_gpui::outside;
 use gasho_gpui::state::{
-    AgentAccount, CLAUDE, ClientToHub, CommandResult, FolderRepo, MachineInfo, SessionInfo, SessionStatus,
+    AgentAccount, CLAUDE, ClientToHub, CommandResult, FolderRepo, MachineInfo, ScreenLevel, SessionInfo, SessionStatus,
     WorktreeChanges, display_name,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
@@ -49,6 +49,7 @@ pub(super) mod account_add;
 mod bulk_remove;
 mod plugin_confirm;
 mod repo_unregister;
+mod screen_grant;
 pub(super) mod session_fork;
 mod session_remove;
 mod session_rename;
@@ -58,6 +59,7 @@ pub use account_add::AccountAdd;
 use bulk_remove::BulkRemove;
 pub use plugin_confirm::{PluginAsk, PluginConfirm};
 pub use repo_unregister::RepoUnregister;
+pub use screen_grant::ScreenGrant;
 pub use session_fork::SessionFork;
 pub use session_remove::{Removal, RemovalAnswer, SessionRemove};
 pub use session_rename::SessionRename;
@@ -106,6 +108,8 @@ pub enum Dialog {
     Plugin(PluginConfirm),
     /// The detail of a plugin of the grid of cards, by id (`plugins_grid` draws it).
     PluginDetail(String),
+    /// 「画面を許す」 of a session's card on the home (the Beta feature senju).
+    ScreenGrant(ScreenGrant),
 }
 
 /// Registering repositories with each working server and taking them off.
@@ -355,6 +359,7 @@ impl Dialog {
             Self::SessionRemove(d) => d.busy.is_some(),
             Self::SessionRename(d) => d.busy.is_some(),
             Self::StableConfirm(d) => d.busy.is_some(),
+            Self::ScreenGrant(d) => d.busy.is_some(),
             Self::Plugin(_) | Self::PluginDetail(_) => false,
         }
     }
@@ -404,6 +409,7 @@ impl Dialog {
             Self::AccountAdd(d) => d.connection_lost(),
             Self::SessionRename(d) => d.connection_lost(),
             Self::StableConfirm(d) => d.connection_lost(),
+            Self::ScreenGrant(d) => d.connection_lost(),
             Self::Plugin(_) | Self::PluginDetail(_) => {}
         }
     }
@@ -450,6 +456,10 @@ pub enum Control {
     Confirm,
     /// 「名前を消す」 of the dialog naming a worktree.
     Clear,
+    /// A Senju of the dialog that lets a session use its screens, by its id.
+    ScreenDevice(String),
+    /// A level of it.
+    ScreenLevel(ScreenLevel),
 }
 
 /// A place Tab goes to in a dialog: a field, by its index, or a control.
@@ -688,6 +698,7 @@ impl Dialog {
                 stops.push(control(Control::Cancel, true));
                 stops.push(control(Control::Confirm, true));
             }
+            Self::ScreenGrant(d) => stops.extend(d.stops(live).into_iter().map(|(c, usable)| control(c, usable))),
             _ => return None,
         }
         Some(stops)
@@ -1141,6 +1152,13 @@ pub fn render(
         ),
         Dialog::RepoUnregister(d) => modal("repo-unregister", 448., repo_unregister::render(d, focus, cx), None, cx),
         Dialog::StableConfirm(d) => modal("stable-confirm", 448., stable_confirm::render(d, focus, cx), None, cx),
+        Dialog::ScreenGrant(d) => modal(
+            "screen-grant",
+            448.,
+            screen_grant::render(live, d, focus, cx),
+            panel,
+            cx,
+        ),
         // Drawn by [`super::clone_palette::render`], over the screen as the command palette is.
         Dialog::ClonePalette(_) => gpui::Empty.into_any_element(),
         Dialog::Plugin(d) => modal("plugin-confirm", 448., plugin_confirm::render(d, focus, cx), None, cx),
@@ -3729,6 +3747,11 @@ impl Root {
             // [`Root::clone_palette_result`].
             Dialog::ClonePalette(_) => return,
             Dialog::StableConfirm(d) => match d.answered(request_id, result) {
+                None => return,
+                Some(true) => live.dialog = None,
+                Some(false) => {}
+            },
+            Dialog::ScreenGrant(d) => match d.answered(request_id, result) {
                 None => return,
                 Some(true) => live.dialog = None,
                 Some(false) => {}
