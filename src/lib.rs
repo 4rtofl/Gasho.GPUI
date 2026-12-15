@@ -40,6 +40,7 @@ pub mod reply_image;
 pub mod reply_turns;
 pub mod reply_visual;
 pub mod session;
+pub mod sidebar_items;
 pub mod slash;
 pub mod state;
 pub mod terminal;

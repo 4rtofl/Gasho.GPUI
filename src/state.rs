@@ -445,6 +445,15 @@ pub enum ClientToHub {
     /// answered with `server.result`, and every client gets the server again.
     #[serde(rename = "homeNotificationKinds.set", rename_all = "camelCase")]
     HomeNotificationKindsSet { request_id: String, kinds: Vec<String> },
+    /// Changes the order of the sidebar's items and those hidden in 「その他のツール」, for every client
+    /// (`ServerInfo::sidebar_items`, the Beta feature [`SIDEBAR_ITEMS`]); empty `order` and `hidden` put them back as
+    /// they were at first. Answered with `server.result`, and every client gets the server again.
+    #[serde(rename = "sidebarItems.set", rename_all = "camelCase")]
+    SidebarItemsSet {
+        request_id: String,
+        order: Vec<String>,
+        hidden: Vec<String>,
+    },
     #[serde(rename = "agentDefault.set", rename_all = "camelCase")]
     AgentDefaultSet {
         request_id: String,
@@ -521,9 +530,13 @@ pub struct WatchedSession {
 /// The `features` this app says: only the sessions that changed, rather than the whole machine.
 pub const FEATURES: &[&str] = &["machine.sessions"];
 
-/// The Beta features this app has followed, which it says to gasho-hub (`features`'s `beta`): none now, as those it
-/// followed became regular features (4rtofl/Gasho.Epic#750).
-pub const BETA_FEATURES: &[&str] = &[];
+/// The Beta features this app has followed, which it says to gasho-hub (`features`'s `beta`): the sidebar's items in
+/// the order set and some of them in 「その他のツール」 with [`SIDEBAR_ITEMS`].
+pub const BETA_FEATURES: &[&str] = &[SIDEBAR_ITEMS];
+
+/// The sidebar's items in the order the settings set, the same for every client, and those of plugins hidden in
+/// 「その他のツール」 above 「設定」 (4rtofl/Gasho.Epic#768, 4rtofl/Gasho.GPUI#451): [`crate::sidebar_items`].
+pub const SIDEBAR_ITEMS: &str = "sidebar-items";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {
@@ -1637,6 +1650,23 @@ pub struct ServerInfo {
     /// "stable" (the versions 4rtofl/Gasho.Epic's stable.json names). Absent from an older gasho-hub, which is on Beta.
     #[serde(default)]
     pub release_channel: Option<String>,
+    /// The order of the sidebar's items and those hidden in 「その他のツール」, the same for every client (the Beta
+    /// feature [`SIDEBAR_ITEMS`]). Absent from an older gasho-hub, which keeps none: the sidebar is as it was.
+    #[serde(default)]
+    pub sidebar_items: Option<SidebarItems>,
+}
+
+/// How the sidebar's items are set ([`crate::sidebar_items`]), by their ids (`home`, `devices`, `plugins`,
+/// `automations`, `beta`, `plugin:<plugin>:<item>`): 「設定」 and 「その他のツール」 are none of them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct SidebarItems {
+    /// Their order. Those not in it go after the one before them in the order they are in at first; those in it that
+    /// this app does not show (other screens' plugins) are kept in it.
+    #[serde(default)]
+    pub order: Vec<String>,
+    /// Those hidden in 「その他のツール」: only plugins' (`plugin:`).
+    #[serde(default)]
+    pub hidden: Vec<String>,
 }
 
 /// A heading of the sidebar's worktrees, grouped by hand.

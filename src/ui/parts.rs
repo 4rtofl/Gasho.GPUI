@@ -378,6 +378,7 @@ impl Render for Shell {
                 this.drag_sorted(event.position, cx);
                 this.drag_tab(event.position, cx);
                 this.drag_home_tile(event.position, cx);
+                this.drag_sidebar_item(event.position, cx);
             }))
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
@@ -401,6 +402,7 @@ impl Render for Shell {
                     this.release_sorted(cx);
                     this.release_tab(cx);
                     this.release_home_tile(cx);
+                    this.release_sidebar_item(cx);
                 }),
             )
             .relative()

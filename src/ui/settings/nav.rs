@@ -59,7 +59,9 @@ impl Category {
             Self::Claude => "既定のエージェント 既定のモデル 既定の Effort Opus Fable Sonnet Haiku",
             Self::Codex => "既定のエージェント モデル Effort",
             Self::Antigravity => "モデル Effort",
-            Self::Sidebar => "worktree の見出し 手で決めた状態",
+            Self::Sidebar => {
+                "worktree の見出し 手で決めた状態 サイドバーの項目 並べ替え その他のツール はじめの並びに戻す"
+            }
             // Found by the plugins' names and their settings' (`Row::words`).
             Self::Plugins => "",
             Self::About => "バージョン gasho-hub gasho-daemon gasho-gpui コピー Beta を有効にする Stable チャネル 更新",
@@ -216,17 +218,20 @@ fn categories(live: &Live, size: u16, notify: &config::Notify) -> Vec<Row> {
                 }),
         );
     }
-    if let Some(headings) = headings(live) {
+    let items = super::items::summary(live);
+    if items.is_some() || headings(live).is_some() {
+        let value = match (items, headings(live)) {
+            (Some(items), _) => items,
+            (None, Some([])) => "worktree の見出し なし".to_owned(),
+            (None, Some(headings)) => format!("worktree の見出し {} 個", headings.len()),
+            (None, None) => String::new(),
+        };
         rows.push(Row {
             id: Category::Sidebar,
             name: "サイドバー",
             icon: "panel-left",
             tile: VIOLET_600,
-            value: if headings.is_empty() {
-                "worktree の見出し なし".to_owned()
-            } else {
-                format!("worktree の見出し {} 個", headings.len())
-            },
+            value,
             default: false,
             scope: Some(EVERY_DEVICE),
             words: String::new(),
