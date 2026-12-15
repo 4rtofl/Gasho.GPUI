@@ -757,21 +757,24 @@ pub fn render(
                         .items_center()
                         .justify_center()
                         .child(row_icon("circle-user-round", accounts_open))
-                        .when(super::accounts::needs_login(&live.machines.list), |b| {
-                            // At the slot's corner (`-top-0.5 -right-0.5`), in a ring of the sidebar's ground
-                            // (`ring-2`).
-                            b.child(
-                                div()
-                                    .debug_selector(|| "accounts-dot".into())
-                                    .absolute()
-                                    .top(px(-2. - 2.))
-                                    .right(px(-2. - 2.))
-                                    .p(px(2.))
-                                    .rounded_full()
-                                    .bg(SIDEBAR_BG())
-                                    .child(dot(AMBER)),
-                            )
-                        }),
+                        .when(
+                            super::accounts::needs_login(&live.machines.list, super::accounts::unified()),
+                            |b| {
+                                // At the slot's corner (`-top-0.5 -right-0.5`), in a ring of the sidebar's ground
+                                // (`ring-2`).
+                                b.child(
+                                    div()
+                                        .debug_selector(|| "accounts-dot".into())
+                                        .absolute()
+                                        .top(px(-2. - 2.))
+                                        .right(px(-2. - 2.))
+                                        .p(px(2.))
+                                        .rounded_full()
+                                        .bg(SIDEBAR_BG())
+                                        .child(dot(AMBER)),
+                                )
+                            },
+                        ),
                 )
                 .when(!collapsed, |b| b.child("アカウント"))
                 .on_click(cx.listener(|this, _, _, cx| {

@@ -281,20 +281,7 @@ fn chat_row(
 
 /// The agent's mark, in its color (gasho-web's Just Chat's `AgentMark`): named on hover unless beside its name.
 fn agent_mark(agent: Agent, size: f32, named: bool) -> AnyElement {
-    let (name, color) = crate::ui::session_tabs::agent_icon(agent.id()).expect("every agent of a chat has an icon");
-    let mark = div()
-        .relative()
-        .flex_none()
-        .size(px(size))
-        .child(icon(name, size, rgb(color)))
-        .when(agent == Agent::Antigravity, |b| {
-            b.child(
-                icon("agent-antigravity-a", size, rgb(0xffffff))
-                    .absolute()
-                    .top_0()
-                    .left_0(),
-            )
-        });
+    let mark = crate::ui::session_tabs::mark_of(agent.id(), size).expect("every agent of a chat has an icon");
     if named {
         mark.id(SharedString::from(format!("chat-mark-{}", agent.id())))
             .tooltip(crate::ui::tooltip::text(agent_name(agent.id())))

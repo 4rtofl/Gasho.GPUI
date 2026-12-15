@@ -289,7 +289,7 @@ fn a_snapshot_replaces_the_machines_and_the_last_of_an_id_wins() {
     let mut machines = Machines::default();
     assert!(!machines.received);
     machines.apply(HubToClient::Machine {
-        machine: machine("old", "old"),
+        machine: Box::new(machine("old", "old")),
     });
     machines.apply(snapshot(vec![
         machine("m1", "first"),
@@ -308,10 +308,10 @@ fn a_machine_replaces_the_one_with_its_id_in_place_or_comes_last() {
     let mut machines = Machines::default();
     machines.apply(snapshot(vec![machine("m1", "a"), machine("m2", "b")]));
     machines.apply(HubToClient::Machine {
-        machine: machine("m1", "renamed"),
+        machine: Box::new(machine("m1", "renamed")),
     });
     machines.apply(HubToClient::Machine {
-        machine: machine("m3", "c"),
+        machine: Box::new(machine("m3", "c")),
     });
     assert_eq!(
         machines.list,
@@ -440,7 +440,7 @@ fn a_missed_machine_sessions_asks_for_the_machine_once_until_it_comes() {
     assert!(machines.take_stale().is_empty());
     // Its answer: the list as of seq 7, and the next one applies.
     machines.apply(HubToClient::Machine {
-        machine: machine_with("m1", Some(7), &[("a", "/a"), ("b", "/b")]),
+        machine: Box::new(machine_with("m1", Some(7), &[("a", "/a"), ("b", "/b")])),
     });
     machines.apply(sessions_message("m1", 8, &["b"], &[]));
     assert_eq!(session_ids(&machines, "m1"), ["b:/b"]);
@@ -1442,7 +1442,7 @@ fn says_the_features_it_takes_and_asks_for_a_machine_again() {
         })
         .unwrap(),
         json!({"type":"features","features":["machine.sessions"],
-            "beta":["sidebar-items"]})
+            "beta":["sidebar-items","unified-accounts"]})
     );
     assert_eq!(
         serde_json::to_value(ClientToHub::MachineGet { machine: "m1".into() }).unwrap(),
@@ -3327,10 +3327,14 @@ fn counts_the_sessions_with_a_profile_that_wait_for_an_answer() {
             ..session_of("plain", "/work")
         },
     ];
-    machines.apply(HubToClient::Machine { machine: desk.clone() });
+    machines.apply(HubToClient::Machine {
+        machine: Box::new(desk.clone()),
+    });
     assert_eq!(machines.waiting_profile_sessions(), 1);
     desk.connected = false;
-    machines.apply(HubToClient::Machine { machine: desk });
+    machines.apply(HubToClient::Machine {
+        machine: Box::new(desk),
+    });
     assert_eq!(machines.waiting_profile_sessions(), 0);
 }
 
@@ -3471,6 +3475,48 @@ fn reads_the_accounts_of_a_machine_and_of_its_sessions() {
         serde_json::from_value(json!({"id": "m1", "name": "desk", "connected": true, "canPickAccount": null})).unwrap();
     assert!(!older.can_manage_accounts && !older.can_pick_account && !older.can_pick_codex_account);
     assert!(!older.can_pick("claude"));
+}
+
+#[test]
+fn reads_antigravity_s_accounts_and_the_api_connections() {
+    let machine: MachineInfo = serde_json::from_value(json!({
+        "id": "m1", "name": "desk", "connected": true,
+        "canManageAccounts": true, "canManageAntigravityAccounts": true, "canPickAntigravityAccount": true,
+        "canAddApiAccount": true,
+        "accounts": {
+            "claude": {"accounts": [
+                {"id": "home", "status": "available", "email": "home@example.com", "default": true},
+                {"id": "q1", "status": "available", "default": false, "api": {"name": "ローカルの Qwen", "model": "qwen3"}},
+            ]},
+            "antigravity": {
+                "accounts": [{"id": "home", "status": "available", "email": "you@gmail.com", "plan": "Google AI Pro", "default": true}],
+                "login": {"loginId": "l1", "url": "https://accounts.google.com/o/oauth2/auth", "needsCode": true},
+            },
+        },
+    }))
+    .unwrap();
+    assert!(machine.can_manage_antigravity_accounts && machine.can_add_api_account);
+    assert!(machine.can_pick("antigravity"));
+    let antigravity = machine.agent_accounts("antigravity").unwrap();
+    assert_eq!(antigravity.accounts[0].email.as_deref(), Some("you@gmail.com"));
+    assert!(antigravity.login.as_ref().unwrap().needs_code);
+    let api = machine.agent_accounts("claude").unwrap().accounts[1]
+        .api
+        .clone()
+        .unwrap();
+    assert_eq!((api.name.as_str(), api.model.as_str()), ("ローカルの Qwen", "qwen3"));
+
+    let older: MachineInfo = serde_json::from_value(json!({"id": "m1", "name": "desk", "connected": true})).unwrap();
+    assert!(!older.can_manage_antigravity_accounts && !older.can_add_api_account && !older.can_pick("antigravity"));
+    assert!(older.agent_accounts("antigravity").is_none());
+
+    let HubToClient::CommandResult { result, .. } = serde_json::from_value(json!({
+        "type": "command.result", "requestId": "r1", "machine": "m1", "result": {"ok": true, "account": "q2"},
+    }))
+    .unwrap() else {
+        panic!()
+    };
+    assert_eq!(result.account.as_deref(), Some("q2"));
 }
 
 #[test]

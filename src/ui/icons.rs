@@ -418,6 +418,14 @@ const ICONS: &[(&str, &str)] = &[
         r#"<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>"#,
     ),
     (
+        "eye-off",
+        r#"<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>"#,
+    ),
+    (
+        "plug",
+        r#"<path d="M12 22v-5"/><path d="M15 8V2"/><path d="M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z"/><path d="M9 8V2"/>"#,
+    ),
+    (
         "file-image",
         r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><circle cx="10" cy="12" r="2"/><path d="m20 17-1.296-1.296a2.41 2.41 0 0 0-3.408 0L9 22"/>"#,
     ),
@@ -548,11 +556,21 @@ const ICONS: &[(&str, &str)] = &[
     ),
 ];
 
-/// The icons, at `icons/<name>.svg`.
+/// Antigravity's mark in its colors (`antigravity-color.svg` of @lobehub/icons-static-svg 1.107.0, MIT, as gasho-web
+/// draws it with the Beta feature unified-accounts): drawn by `img()`, whose resvg keeps its colors, its mask and its
+/// blurs, where `svg()` draws one color.
+pub const ANTIGRAVITY_COLOR: &str = "marks/antigravity-color.svg";
+
+/// The icons, at `icons/<name>.svg`, and [`ANTIGRAVITY_COLOR`].
 pub struct Icons;
 
 impl AssetSource for Icons {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        if path == ANTIGRAVITY_COLOR {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../../assets/marks/antigravity-color.svg"
+            ))));
+        }
         let name = path.strip_prefix("icons/").and_then(|p| p.strip_suffix(".svg"));
         Ok(name
             .and_then(|name| ICONS.iter().find(|(n, _)| *n == name))
@@ -563,6 +581,7 @@ impl AssetSource for Icons {
         Ok(ICONS
             .iter()
             .map(|(name, _)| SharedString::from(format!("icons/{name}.svg")))
+            .chain([SharedString::from(ANTIGRAVITY_COLOR)])
             .filter(|p| p.starts_with(path))
             .collect())
     }

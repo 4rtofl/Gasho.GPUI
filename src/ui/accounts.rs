@@ -2,14 +2,19 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
+//! The accounts of the agents on each working server, beside the sidebar's アカウント button (gasho-web's
+//! `components/accounts.tsx`): by agent, each with its own login. With the Beta feature unified-accounts
+//! (4rtofl/Gasho.Epic#777), one list for each working server, added to from its 「＋」 ([`unified`]).
+
 use crate::ui::theme::Tint;
 use crate::ui::theme::rgb;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::time::Duration;
 
 use gasho_gpui::state::{
-    AccountLogin, AgentAccount, AgentAccounts, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo, Machines,
-    SessionStatus, agent_name, display_name,
+    ANTIGRAVITY, AccountLogin, AgentAccount, AgentAccounts, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo,
+    Machines, SessionStatus, agent_name, display_name,
 };
 use gasho_gpui::usage::{account_usage_line, now_ms};
 use gpui::{
@@ -27,8 +32,27 @@ use super::theme::{
 };
 use super::{Link, Live, Root, Screen, sidebar};
 
+pub(super) mod unified;
+
+/// The agents whose accounts the list shows without unified-accounts (whose usage is read), in its order.
 const AGENTS: [&str; 2] = [CLAUDE, CODEX];
 const NO_REPLY: &str = "応答がありませんでした。";
+
+thread_local! {
+    /// Whether the Beta feature unified-accounts is on, as the window was last drawn: what the accounts are called and
+    /// how Antigravity's mark looks follow it wherever they are drawn.
+    static UNIFIED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether the Beta feature unified-accounts is on ([`set_unified`]).
+pub(super) fn unified() -> bool {
+    UNIFIED.get()
+}
+
+/// Told as the window is drawn.
+pub(super) fn set_unified(on: bool) {
+    UNIFIED.set(on);
+}
 
 #[derive(Default)]
 pub(super) struct Accounts {
@@ -36,6 +60,8 @@ pub(super) struct Accounts {
     machines: HashMap<String, HashMap<&'static str, AgentUi>>,
     /// The accounts whose usage was last asked for while the list is open: asked again once they change.
     usage_read: Option<Vec<(String, &'static str, String)>>,
+    /// Where the one list's 「＋」s and 「…」s were laid out (unified-accounts).
+    triggers: unified::Triggers,
 }
 
 #[derive(Default)]
@@ -68,15 +94,18 @@ enum Operation {
     Code(String),
     Cancel(String),
     /// `in_use`: the sessions gasho-daemon said use the account, which the person agreed to log out anyway (`force`).
-    /// `name`: what the account is called, which the result says.
+    /// `name`: what the account is called, which the result says. `api`: an API connection's, which is removed.
     Logout {
         account: String,
         name: String,
         in_use: Vec<String>,
+        api: bool,
     },
+    /// `provider`: with unified-accounts, the kind whose default it becomes, which the result names.
     Switch {
         account: String,
         name: String,
+        provider: Option<&'static str>,
     },
 }
 
@@ -139,13 +168,14 @@ impl AgentUi {
     }
 
     fn finish(&mut self, operation: Operation, result: &CommandResult, count: usize) {
-        if let Operation::Logout { account, name, .. } = &operation
+        if let Operation::Logout { account, name, api, .. } = &operation
             && !result.in_use.is_empty()
         {
             self.confirm = Some(Operation::Logout {
                 account: account.clone(),
                 name: name.clone(),
                 in_use: result.in_use.clone(),
+                api: *api,
             });
             return;
         }
@@ -186,11 +216,18 @@ impl AgentUi {
                 }
                 "ログインしました。".to_owned()
             }
+            Operation::Logout { name, api: true, .. } => format!("{name} を消しました。"),
             Operation::Logout { name, .. } => format!("{name} をログアウトしました。"),
-            Operation::Switch { name, .. } => match result.stopped_turns.filter(|&n| n > 0) {
-                Some(turns) => format!("{name} に切り替えました。Codex のターンが {turns} 個止まりました。"),
-                None => format!("{name} に切り替えました。新しく始めるセッションから使います。"),
-            },
+            Operation::Switch { name, provider, .. } => {
+                let done = match provider {
+                    Some(provider) => format!("{name} を {provider} の既定にしました。"),
+                    None => format!("{name} に切り替えました。"),
+                };
+                match result.stopped_turns.filter(|&n| n > 0) {
+                    Some(turns) => format!("{done}Codex のターンが {turns} 個止まりました。"),
+                    None => format!("{done}新しく始めるセッションから使います。"),
+                }
+            }
         };
         self.notice = Some(Ok(done));
     }
@@ -205,18 +242,25 @@ impl Accounts {
             .filter(|_| self.open)
     }
 
-    pub fn sync(&mut self, machines: &[MachineInfo]) {
+    /// The machines changed. With unified-accounts (`unified`), a login is followed by the dialog that started it
+    /// ([`super::dialogs::account_add`]): the rows keep none of their own.
+    pub fn sync(&mut self, machines: &[MachineInfo], unified: bool) {
         self.machines.retain(|id, _| machines.iter().any(|m| m.id == *id));
         for machine in machines.iter().filter(|m| m.connected && m.can_manage_accounts) {
-            for agent in AGENTS {
+            for agent in unified::AGENTS {
                 let known = machine.agent_accounts(agent);
                 if known.is_some() || self.machines.get(&machine.id).is_some_and(|m| m.contains_key(agent)) {
-                    self.machines
+                    let row = self
+                        .machines
                         .entry(machine.id.clone())
                         .or_default()
                         .entry(agent)
-                        .or_default()
-                        .sync(known);
+                        .or_default();
+                    if unified {
+                        row.clear_login();
+                    } else if agent != ANTIGRAVITY {
+                        row.sync(known);
+                    }
                 }
             }
         }
@@ -306,7 +350,7 @@ fn usage_targets(machines: &Machines) -> Vec<(String, &'static str, String)> {
                 m.agent_accounts(agent)
                     .into_iter()
                     .flat_map(|a| &a.accounts)
-                    .filter(|a| a.status == "available")
+                    .filter(|a| a.status == "available" && a.api.is_none())
                     .map(move |a| (m.id.clone(), agent, a.id.clone()))
             })
         })
@@ -330,7 +374,11 @@ fn account_agents(machine: &MachineInfo) -> Vec<&'static str> {
         .collect()
 }
 
-pub(super) fn needs_login(machines: &[MachineInfo]) -> bool {
+/// Whether an account the list shows cannot be used until someone logs in: the アカウント button shows a dot then.
+pub(super) fn needs_login(machines: &[MachineInfo], unified: bool) -> bool {
+    if unified {
+        return unified::needs_login(machines);
+    }
     machines.iter().any(|m| {
         m.connected
             && account_agents(m)
@@ -349,7 +397,7 @@ fn status_label(status: &str) -> &'static str {
 }
 
 /// A plan as Claude Code (subscriptionType) and Codex (planType) name it, as people call it (gasho-web's `planLabel`).
-fn plan_label(plan: Option<&str>) -> Option<String> {
+pub(in crate::ui) fn plan_label(plan: Option<&str>) -> Option<String> {
     let plan = plan.filter(|p| !p.is_empty())?;
     let known = match plan.to_lowercase().as_str() {
         "max" => "Max",
@@ -364,12 +412,20 @@ fn plan_label(plan: Option<&str>) -> Option<String> {
     Some(known.to_owned())
 }
 
+/// What an account is called: an API connection's name, its address, or for one that does not tell it, where it is.
+/// With unified-accounts, "home" is called as any other: it is not told apart (gasho-web's `accountName`).
 pub(super) fn account_name(account: &AgentAccount) -> &str {
-    account.email.as_deref().unwrap_or(if account.id == "home" {
-        "この機械の既存のログイン"
-    } else {
-        "アドレスの分からないアカウント"
-    })
+    if let Some(api) = &account.api {
+        return &api.name;
+    }
+    account
+        .email
+        .as_deref()
+        .unwrap_or(if account.id == "home" && !unified() {
+            "この機械の既存のログイン"
+        } else {
+            "アドレスの分からないアカウント"
+        })
 }
 
 /// The turns of Codex that switching its account stops: none where each account has an app-server of its own.
@@ -416,13 +472,15 @@ impl Root {
     }
 
     fn confirm_account(&mut self, machine: &str, agent: &'static str, operation: Operation, cx: &mut Context<Self>) {
-        let row = self
-            .accounts
-            .machines
-            .entry(machine.to_owned())
-            .or_default()
-            .entry(agent)
-            .or_default();
+        let rows = self.accounts.machines.entry(machine.to_owned()).or_default();
+        // The one list asks one thing at a time, and says what was done in one place.
+        if unified() {
+            for row in rows.values_mut() {
+                row.confirm = None;
+                row.notice = None;
+            }
+        }
+        let row = rows.entry(agent).or_default();
         row.confirm = Some(operation);
         row.notice = None;
         cx.notify();
@@ -452,13 +510,16 @@ impl Root {
         {
             return;
         }
-        let row = self
-            .accounts
-            .machines
-            .entry(machine.to_owned())
-            .or_default()
-            .entry(agent)
-            .or_default();
+        let rows = self.accounts.machines.entry(machine.to_owned()).or_default();
+        if unified() {
+            if rows.values().any(|row| row.pending.is_some()) {
+                return;
+            }
+            for row in rows.values_mut() {
+                row.notice = None;
+            }
+        }
+        let row = rows.entry(agent).or_default();
         if row.pending.is_some() {
             return;
         }
@@ -540,7 +601,7 @@ impl Root {
 }
 
 /// gasho-web's `SMALL_BUTTON` of the accounts: `h-7 px-2 text-xs`, bordered, its icon `size-3` before its label.
-fn small_button(
+pub(in crate::ui) fn small_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     mark: Option<AnyElement>,
@@ -567,7 +628,7 @@ fn small_button(
 }
 
 /// gasho-web's `PRIMARY_BUTTON` of the accounts: `h-7 px-2.5 text-xs font-medium`, white, at 90% under the pointer.
-fn primary_button(
+pub(in crate::ui) fn primary_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     mark: Option<AnyElement>,
@@ -605,7 +666,7 @@ fn mark(name: &'static str, spin: Option<(ElementId, &Slots)>, color: impl Tint)
 }
 
 /// `text-[11px] text-muted-foreground`.
-fn small_note(text: impl Into<SharedString>) -> Div {
+pub(in crate::ui) fn small_note(text: impl Into<SharedString>) -> Div {
     div()
         .text_size(px(11.))
         .line_height(px(16.))
@@ -676,95 +737,121 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
                         .px_3()
                         .pb_3()
                         .when(machines.is_empty(), |b| {
-                            b.child(div().px_1().py_2().text_color(MUTED_FG()).child(if live.machines.received {
-                                "working server がまだありません。"
-                            } else {
-                                "working server の一覧を待っています…"
-                            }))
+                            b.child(
+                                div()
+                                    .px_1()
+                                    .py_2()
+                                    .text_color(MUTED_FG())
+                                    .child(if live.machines.received {
+                                        "working server がまだありません。"
+                                    } else {
+                                        "working server の一覧を待っています…"
+                                    }),
+                            )
                         })
                         .children(machines.into_iter().map(|m| {
-                            let agents = account_agents(m);
-                            let managed = m.can_manage_accounts;
-                            div()
-                                .id(SharedString::from(m.id.clone()))
-                                .flex_none()
-                                .flex()
-                                .flex_col()
-                                .p_3()
-                                .rounded(px(RADIUS_XL))
-                                .border_1()
-                                .border_color(border())
-                                .bg(BACKGROUND())
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child(div().min_w_0().truncate().child(m.name.clone()))
-                                        .when(!m.connected, |b| {
-                                            b.child(
-                                                div()
-                                                    .flex_none()
-                                                    .rounded_full()
-                                                    .bg(SURFACE_RAISED())
-                                                    .px(px(6.))
-                                                    .py(px(2.))
-                                                    .text_size(px(10.))
-                                                    .line_height(px(14.))
-                                                    .font_weight(FontWeight::NORMAL)
-                                                    .text_color(MUTED_FG())
-                                                    .child("オフライン"),
-                                            )
-                                        }),
-                                )
-                                .when(agents.is_empty(), |b| {
-                                    // A gasho-daemon that manages accounts tells its agents: one that tells none
-                                    // found neither (`m.agents` is absent from one that does not look for them).
-                                    b.child(div().mt_1().tw_text_xs().text_color(MUTED_FG()).child(
-                                        if managed || !m.agents.is_empty() {
-                                            "Claude Code も Codex も見つかりませんでした。"
-                                        } else {
-                                            "この gasho-daemon は、エージェントの状態を伝えません。"
-                                        },
-                                    ))
-                                })
-                                .when(!agents.is_empty(), |b| {
-                                    b.child(
-                                        div()
-                                            .mt_2()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_3()
-                                            .children(agents.into_iter().map(|agent| {
-                                                if managed {
-                                                    render_agent(
-                                                        m,
-                                                        &live.machines,
-                                                        agent,
-                                                        root.accounts.machines.get(&m.id).and_then(|a| a.get(agent)),
-                                                        m.connected && online,
-                                                        m.can_read_account_usage,
-                                                        layer,
-                                                        cx,
-                                                    )
-                                                    .into_any_element()
-                                                } else {
-                                                    render_state_only(m, agent).into_any_element()
-                                                }
-                                            }))
-                                            .when(!managed, |b| {
-                                                b.child(small_note(
-                                                    "この gasho-daemon は、画面からのログインと切替に対応していません。更新すると使えます。",
-                                                ))
-                                            }),
-                                    )
-                                })
+                            if unified() {
+                                unified::render_machine(root, live, m, online, layer, cx)
+                            } else {
+                                render_machine(root, live, m, online, layer, cx).into_any_element()
+                            }
                         }))
                         .scrollbars(),
                 ),
         )
         .into_any_element()
+}
+
+/// A working server's accounts, by agent: each with its accounts and its own login.
+fn render_machine(
+    root: &Root,
+    live: &Live,
+    m: &MachineInfo,
+    online: bool,
+    layer: &Slots,
+    cx: &Context<Root>,
+) -> gpui::Stateful<Div> {
+    let agents = account_agents(m);
+    let managed = m.can_manage_accounts;
+    div()
+        .id(SharedString::from(m.id.clone()))
+        .flex_none()
+        .flex()
+        .flex_col()
+        .p_3()
+        .rounded(px(RADIUS_XL))
+        .border_1()
+        .border_color(border())
+        .bg(BACKGROUND())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .font_weight(FontWeight::MEDIUM)
+                .child(div().min_w_0().truncate().child(m.name.clone()))
+                .when(!m.connected, |b| {
+                    b.child(
+                        div()
+                            .flex_none()
+                            .rounded_full()
+                            .bg(SURFACE_RAISED())
+                            .px(px(6.))
+                            .py(px(2.))
+                            .text_size(px(10.))
+                            .line_height(px(14.))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(MUTED_FG())
+                            .child("オフライン"),
+                    )
+                }),
+        )
+        .when(agents.is_empty(), |b| {
+            // A gasho-daemon that manages accounts tells its agents: one that tells none
+            // found neither (`m.agents` is absent from one that does not look for them).
+            b.child(
+                div()
+                    .mt_1()
+                    .tw_text_xs()
+                    .text_color(MUTED_FG())
+                    .child(if managed || !m.agents.is_empty() {
+                        "Claude Code も Codex も見つかりませんでした。"
+                    } else {
+                        "この gasho-daemon は、エージェントの状態を伝えません。"
+                    }),
+            )
+        })
+        .when(!agents.is_empty(), |b| {
+            b.child(
+                div()
+                    .mt_2()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .children(agents.into_iter().map(|agent| {
+                        if managed {
+                            render_agent(
+                                m,
+                                &live.machines,
+                                agent,
+                                root.accounts.machines.get(&m.id).and_then(|a| a.get(agent)),
+                                m.connected && online,
+                                m.can_read_account_usage,
+                                layer,
+                                cx,
+                            )
+                            .into_any_element()
+                        } else {
+                            render_state_only(m, agent).into_any_element()
+                        }
+                    }))
+                    .when(!managed, |b| {
+                        b.child(small_note(
+                            "この gasho-daemon は、画面からのログインと切替に対応していません。更新すると使えます。",
+                        ))
+                    }),
+            )
+        })
 }
 
 /// A gasho-daemon that does not keep accounts: whether the agent is logged in, and what to run to log in (gasho-web's
@@ -889,6 +976,7 @@ fn render_agent(
                     let switch = Operation::Switch {
                         account: a.id.clone(),
                         name: name.clone(),
+                        provider: None,
                     };
                     let line = [
                         plan_label(a.plan.as_deref()),
@@ -954,6 +1042,7 @@ fn render_agent(
                                             account: a.id.clone(),
                                             name,
                                             in_use: vec![],
+                                            api: false,
                                         }))
                                     }),
                             )
@@ -1275,7 +1364,7 @@ where
 }
 
 /// A device code as gasho-web spaces it (`tracking-[0.15em]`): its letters 0.15 of the font apart.
-fn spaced(code: &str) -> Div {
+pub(in crate::ui) fn spaced(code: &str) -> Div {
     div()
         .flex()
         .children(code.chars().map(|c| div().mr(px(16. * 0.15)).child(c.to_string())))
@@ -1306,6 +1395,7 @@ mod tests {
         Operation::Switch {
             account: "other".into(),
             name: "other@example.com".into(),
+            provider: None,
         }
     }
 
@@ -1321,7 +1411,7 @@ mod tests {
     fn command_result_is_for_one_server_and_request() {
         let machines = [machine("first", &["home"], None), machine("second", &["home"], None)];
         let mut accounts = Accounts::default();
-        accounts.sync(&machines);
+        accounts.sync(&machines, false);
         accounts
             .machines
             .get_mut("first")
@@ -1387,6 +1477,7 @@ mod tests {
             account: "a1".into(),
             name: "a1@example.com".into(),
             in_use,
+            api: false,
         };
         row.finish(
             logout(vec![]),
@@ -1544,6 +1635,7 @@ mod tests {
             account: "a".into(),
             name: "a".into(),
             in_use: vec![],
+            api: false,
         };
         assert_eq!(logout.timeout(), Duration::from_secs(30));
         assert_eq!(Operation::Cancel("l".into()).timeout(), Duration::from_secs(30));
