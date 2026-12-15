@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Forking a session under a name, with an account, from its menu's 「フォーク…」, as gasho-web's `NameDialog`
 //! (`components/session-menu.tsx`) does: the name starts as `forkName` of the session's, the account as the session's
 //! own, and 「フォークする」 sends `session.fork` with both. The fork opens once it has started; what it has to tell

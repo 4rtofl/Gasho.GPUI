@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The controls of a screen the keys come to, as a browser's buttons and links are: Tab and Shift+Tab go from one to
 //! the next in the order they are drawn, round from the last to the first, and Enter (and Space, for a button) presses
 //! the one they are at, which is ringed while the keys brought them there.

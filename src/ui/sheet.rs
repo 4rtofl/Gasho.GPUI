@@ -1,3 +1,9 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+// SPDX-FileCopyrightText: 2026 Suraj Maurya
+//
+// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
+
 //! gasho-web's `SheetContent` (`components/ui/sheet.tsx`, EasyUI's Sheet from the bottom): a panel that rises from the
 //! bottom of the window over a backdrop, and is dragged down by its handle to close; let go short of that, it springs
 //! back. It goes at once, as gasho-web's, which Radix unmounts as it closes.

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Composer file attachments: validation, MIME/kind classification, byte formatting and base64 encoding,
 //! matching gasho-web's `ui/prompt-input.tsx` and `views/session.tsx`.
 

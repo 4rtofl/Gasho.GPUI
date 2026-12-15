@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Renaming a session from its menu (`session.rename`), as gasho-web does (`NameDialog`, `components/session-menu.tsx`):
 //! the dialog opens over the page open, which stays where it is, with the name written and selected.
 

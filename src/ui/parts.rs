@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The parts of the window drawn as views of their own, so that what changes in one part does not lay out the others
 //! again. [`Root`] keeps the state, and each part draws from it. GPUI draws a view again when it is notified, and its
 //! parent views with it; a cached view, only then. A part is notified by what changes in it (a hover, a scroll, its
@@ -374,6 +378,7 @@ impl Render for Shell {
                 this.drag_sorted(event.position, cx);
                 this.drag_tab(event.position, cx);
                 this.drag_home_tile(event.position, cx);
+                this.drag_sidebar_item(event.position, cx);
             }))
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
@@ -397,6 +402,7 @@ impl Render for Shell {
                     this.release_sorted(cx);
                     this.release_tab(cx);
                     this.release_home_tile(cx);
+                    this.release_sidebar_item(cx);
                 }),
             )
             .relative()
@@ -2215,7 +2221,7 @@ mod tests {
                 .unwrap(),
             ]
             .into();
-            root.accounts.sync(&live.machines.list);
+            root.accounts.sync(&live.machines.list, false);
             root.accounts.open = true;
         });
         assert_eq!(drew(&over_overlays, cx), 1, "「ログインが終わるのを待っています…」");

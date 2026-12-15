@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! A text of Markdown wrapped as one, as gasho-web draws the inline parts of `components/markdown.tsx` in its lines:
 //! inline code in the monospaced font on a rounded ground, and links that open, underlined until the pointer is over
 //! them, or underlined in dots when they must not open. Parts with a `title` say it once the pointer rests on them.

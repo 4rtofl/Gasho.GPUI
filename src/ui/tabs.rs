@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! gasho-web's tabs (`AnimatedTabs`, `components/ui/animated-tabs.tsx`): a bar of tabs that picks one, with a pill
 //! under the one picked that slides to the next one picked by springMorph (framer-motion's `layoutId`). gasho-web sets
 //! no `MotionConfig`, so the pill slides where the OS asks for less motion too.

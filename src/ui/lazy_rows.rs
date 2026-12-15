@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Rows of one height inside a box that scrolls with what is above and below them, as the files and the Git graph of
 //! the panel show them: only the rows in view are made each frame.
 //!

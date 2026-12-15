@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The screens before the connection, as gasho-web's `views/pair.tsx`: checking the saved token, trying again, and
 //! registering this device with a code. The server's URL, which a browser has from its address, is a line under the
 //! form here, opened to change it.

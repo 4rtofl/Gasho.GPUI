@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Text that is picked out with the mouse and copied, as a browser's text is (gasho-web's file panel shows its text in
 //! plain `span`s): the lines of the file panel's text view. Each line is a piece; a pick runs from a place in one piece
 //! to a place in another, and takes the line breaks between them.

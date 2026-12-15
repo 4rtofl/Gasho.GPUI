@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The word the line at the end of a conversation says while the session works, picked as gasho-web picks it
 //! (`lib/pondering/phrases.ts`, from the Pondering plugin 1.0.2): a language, then one of its words, from the session
 //! and the time the Gasho server saw the work start. So it stays the same while the work goes on, and every screen that

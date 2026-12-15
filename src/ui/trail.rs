@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The places the screen went through, which back and forward go over again, as the browser's history of gasho-web's
 //! hash (`lib/route.ts`'s `go`): a move to another place adds the one left to the trail, and lets go of those gone back
 //! from; a move that replaces the place, as gasho-web's `go(…, { replace: true })`, adds nothing.

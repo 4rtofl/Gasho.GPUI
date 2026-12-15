@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // How release.ts apply writes the version, and what pack.ts builds and check-release.ts accepts, in a copy of this
 // repository's Cargo.toml and Cargo.lock with stand-ins for the programs: node --test scripts/*.test.ts
 import assert from "node:assert/strict";

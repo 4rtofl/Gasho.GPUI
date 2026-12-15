@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The release channel of gasho-hub (4rtofl/Gasho.Epic#261), as gasho-web's `lib/channel.ts` has it: Beta, the latest
 //! releases (the default), or Stable, the set of them raised by hand (4rtofl/Gasho.Epic's stable.json). gasho-hub
 //! keeps it, the same for every client, and looks the latest versions up on it. No version is taken back on Stable: a

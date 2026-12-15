@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! What a picker of a few steps is made of: a step's name and what it does, and what is done with the one picked.
 
 use std::rc::Rc;

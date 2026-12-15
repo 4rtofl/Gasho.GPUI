@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The window: pairing with gasho-hub, then gasho-web's sidebar on the left (its pages and the worktrees of all
 //! working servers) and the page or the session open on the right, with the command palette over them.
 
@@ -112,7 +116,7 @@ use gasho_gpui::state::{
     BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, GashoNotification, HiddenTranscripts,
     HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PROMPT_TOOLS, PastConversation, PermissionDecision, PlanMode,
     QuestionAnswer, SentFileKind, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
-    TranscriptEntry, TranscriptRole, Watching, WorktreeHeading, agent_of, display_name,
+    TranscriptEntry, TranscriptRole, UNIFIED_ACCOUNTS, Watching, WorktreeHeading, agent_of, display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::turns;
@@ -250,6 +254,11 @@ pub struct SidebarState {
     filter_highlight: Option<usize>,
     /// The press under way began on the filter's button: it is not one outside its menu.
     filter_pressed: bool,
+    /// 「その他のツール」's dropdown is open, the item of it highlighted, and the press under way began on its button
+    /// (the Beta feature `sidebar-items`).
+    more_open: bool,
+    more_highlight: Option<usize>,
+    more_pressed: bool,
     /// The repositories picked to narrow the list to, by [`worktree::RepoChoice::key`]: it is narrowed to those of them
     /// a worktree is in ([`worktree::narrowed`]); none narrows nothing.
     repos: HashSet<String>,
@@ -332,6 +341,9 @@ impl SidebarState {
             filter_open: false,
             filter_highlight: None,
             filter_pressed: false,
+            more_open: false,
+            more_highlight: None,
+            more_pressed: false,
             repos: kept.repos.iter().cloned().collect(),
             unnested: kept.unnested,
             window_height: 0.,
@@ -2030,6 +2042,14 @@ const FORK_NAME: usize = 21;
 pub(crate) const SESSION_NAME: usize = 22;
 /// The one box of the clone palette: the repository, the place, then the name.
 const CLONE_QUERY: usize = 23;
+/// The code a login shows, pasted in the dialog that adds an account (unified-accounts).
+const ACCOUNT_CODE: usize = 24;
+/// An API connection's name, URL, model, context and key, in the dialog that registers it (unified-accounts).
+const API_NAME: usize = 25;
+const API_URL: usize = 26;
+const API_MODEL: usize = 27;
+const API_TOKENS: usize = 28;
+const API_KEY: usize = 29;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SidePanel {
@@ -2048,8 +2068,9 @@ pub struct Root {
     /// The fields, by [`URL`], [`NAME`], [`CODE`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
     /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`REPO_PATH`], [`WORKTREE_NAME`], [`HEADING_NEW`],
     /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`DEVICE_NAME`], [`PAGE_QUERY`], [`SETTINGS_QUERY`], [`BETA_QUERY`],
-    /// [`FORK_NAME`], [`SESSION_NAME`] and [`CLONE_QUERY`].
-    inputs: [Entity<TextInput>; 24],
+    /// [`FORK_NAME`], [`SESSION_NAME`], [`CLONE_QUERY`], [`ACCOUNT_CODE`], [`API_NAME`], [`API_URL`], [`API_MODEL`],
+    /// [`API_TOKENS`] and [`API_KEY`].
+    inputs: [Entity<TextInput>; 30],
     /// The fields of [`LAUNCH_FIELDS`] not in [`Self::inputs`] now: the home's form's while a dialog is open over it,
     /// else spares for that dialog.
     home_inputs: [Entity<TextInput>; 5],
@@ -2226,6 +2247,25 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "", cx).max_chars(dialogs::session_fork::MAX_SESSION_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).palette_box()),
+            cx.new(|cx| TextInput::new(false, "", "コード", cx).small_code()),
+            cx.new(|cx| {
+                TextInput::new(false, "", "例：社内の推論サーバー", cx)
+                    .form()
+                    .max_len(gasho_gpui::api_account::MAX_NAME)
+            }),
+            cx.new(|cx| {
+                TextInput::new(false, "", "https://api.example.com/anthropic", cx)
+                    .form()
+                    .mono()
+            }),
+            cx.new(|cx| {
+                TextInput::new(false, "", "qwen3-coder-480b", cx)
+                    .form()
+                    .mono()
+                    .max_len(gasho_gpui::api_account::MAX_MODEL)
+            }),
+            cx.new(|cx| TextInput::new(false, "", "200000", cx).form().mono()),
+            cx.new(|cx| TextInput::new(false, "", "", cx).form().mono().right_room(36.)),
         ];
         for (index, input) in inputs.iter().enumerate() {
             cx.subscribe_in(input, window, move |this, _, event, window, cx| {
@@ -2652,6 +2692,7 @@ impl Root {
             self.remember_worktrees();
             self.forget_stop_said();
             self.settle_picks();
+            self.account_add_changed(cx);
         }
         #[cfg(feature = "just-chat")]
         self.chat_sync(cx);
@@ -2811,7 +2852,11 @@ impl Root {
                     live.beta_result(request_id, result);
                 }
                 if machines_changed {
-                    self.accounts.sync(&live.machines.list);
+                    let unified = live.machines.beta_enabled(UNIFIED_ACCOUNTS);
+                    self.accounts.sync(&live.machines.list, unified);
+                    if let Some(dialogs::Dialog::AccountAdd(d)) = &mut live.dialog {
+                        d.sync(&live.machines.list);
+                    }
                 }
                 // The accounts open read their usage again as they change.
                 if machines_changed && self.accounts.usage_to_read(&live.machines) {
@@ -3219,6 +3264,18 @@ impl Root {
             InputEvent::Edited if index == SESSION_NAME => self.session_name_edited(cx),
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
             InputEvent::Edited if matches!(index, PAGE_QUERY | SETTINGS_QUERY | BETA_QUERY) => cx.notify(),
+            // A code typed: the page was gone to (gasho-web's `setOpened(true)`).
+            InputEvent::Edited if index == ACCOUNT_CODE => self.account_add_opened(cx),
+            // The context takes digits alone (`replace(/\D/g, "")`).
+            InputEvent::Edited if index == API_TOKENS => {
+                let text = self.value(API_TOKENS, cx);
+                if text.chars().any(|c| !c.is_ascii_digit()) {
+                    let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+                    self.set_value(API_TOKENS, &digits, cx);
+                }
+                cx.notify();
+            }
+            InputEvent::Edited if matches!(index, API_NAME | API_URL | API_MODEL | API_KEY) => cx.notify(),
             // A folder typed anew: Claude Code's question for the one before goes (gasho-web's `setTrustAsk(undefined)`).
             InputEvent::Edited if index == FOLDER => self.folder_typed(cx),
             InputEvent::Edited => {}
@@ -3279,6 +3336,8 @@ impl Root {
                 REPO_PATH => self.register_typed(cx),
                 WORKTREE_NAME => self.save_worktree_name(false, cx),
                 FORK_NAME => self.send_fork(cx),
+                ACCOUNT_CODE => self.send_account_code(cx),
+                API_NAME | API_URL | API_MODEL | API_TOKENS | API_KEY => self.send_api_account(cx),
                 DEVICE_NAME => self.save_device_name(cx),
                 SESSION_NAME => self.save_session_name(cx),
                 NAMES_SEARCH | NAMES_REPLACE => self.rename_worktrees(cx),
@@ -4803,6 +4862,9 @@ impl Render for Root {
         #[cfg(all(test, target_os = "linux"))]
         parts::drawn::count(cx.entity_id());
         self.parts.root_drawn();
+        if let Screen::Connected(live) = &self.screen {
+            accounts::set_unified(live.machines.beta_enabled(UNIFIED_ACCOUNTS));
+        }
         self.release_images(cx);
         self.restore_home_launcher(cx);
         self.working = self.sync_working(cx);
@@ -4896,6 +4958,7 @@ impl Render for Root {
         }
         self.tab_sorting_frame(window, cx);
         self.home_sorting_frame(window, cx);
+        self.sidebar_items_sorting_frame(window, cx);
         let page = div().id("root").relative().size_full().flex();
         let follow = std::mem::take(&mut self.palette_follow);
         let Screen::Connected(live) = &self.screen else {
@@ -5077,9 +5140,10 @@ impl Render for Root {
         };
         let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));
         // Before the sidebar, whose filter menu is deferred after it.
-        let page = page.when(menu.is_some() || self.sidebar.filter_open, |b| {
-            b.child(dialogs::menu_backdrop(window, cx))
-        });
+        let page = page.when(
+            menu.is_some() || self.sidebar.filter_open || self.sidebar.more_open,
+            |b| b.child(dialogs::menu_backdrop(window, cx)),
+        );
         // The drawer, the viewers and the accounts lie over the conversation: `Shell` draws them after it.
         let page = if !self.sidebar.narrow {
             let settings = settings::sidebar(&self.settings_page(live), &self.sidebar, cx);
@@ -5154,6 +5218,7 @@ impl Root {
             self.release_sorted(cx);
             self.release_tab(cx);
             self.release_home_tile(cx);
+            self.release_sidebar_item(cx);
         }
         self.mark_open_session_read(cx);
     }
@@ -5243,6 +5308,8 @@ struct ListInputs {
     unread: Vec<(String, String)>,
     /// On the Beta channel: the palette has the page of the Beta features.
     beta: bool,
+    /// The order of the sidebar's items the palette lists its pages in, while the Beta feature `sidebar-items` is on.
+    sidebar_items: Option<gasho_gpui::state::SidebarItems>,
 }
 
 impl ListInputs {
@@ -5274,6 +5341,7 @@ impl ListInputs {
                 .map(|(machine, session_id)| (machine.to_owned(), session_id.to_owned()))
                 .collect(),
             beta: live.machines.beta_features().is_some(),
+            sidebar_items: sidebar::items::kept(live).cloned(),
         }
     }
 
@@ -5300,10 +5368,12 @@ impl ListInputs {
             held,
             unread,
             beta,
+            sidebar_items,
         } = self;
         let sidebar = &root.sidebar;
         *machines == live.machines.list.version()
             && *beta == live.machines.beta_features().is_some()
+            && sidebar_items.as_ref() == sidebar::items::kept(live)
             && kept_headings.as_deref() == headings(live)
             && *plugins == live.machines.plugins
             && *online == matches!(live.link, Link::Online)
@@ -5891,6 +5961,7 @@ impl Root {
     /// Folds the sidebar to its icons or unfolds it; while the window is narrow, opens or closes the drawer instead.
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar.filter_open = false;
+        self.sidebar.more_open = false;
         if self.sidebar.narrow {
             self.sidebar.drawer = !self.sidebar.drawer;
         } else {
@@ -5920,6 +5991,7 @@ impl Root {
         if self.sidebar.drawer {
             self.sidebar.drawer = false;
             self.sidebar.filter_open = false;
+            self.sidebar.more_open = false;
             cx.notify();
         }
     }
@@ -5928,6 +6000,20 @@ impl Root {
     fn pick_page(&mut self, route: Route, cx: &mut Context<Self>) {
         self.close_drawer(cx);
         self.go(route, cx);
+    }
+
+    /// An item of the sidebar, or of 「その他のツール」, was picked: its page opens, and the drawer it was picked in
+    /// closes.
+    fn open_sidebar_item(&mut self, open: Command, cx: &mut Context<Self>) {
+        match open {
+            Command::Go(route) => self.pick_page(route, cx),
+            #[cfg(feature = "just-chat")]
+            Command::Chat => {
+                self.close_drawer(cx);
+                self.open_chat(cx);
+            }
+            _ => {}
+        }
     }
 
     /// A worktree of the sidebar was picked: it opens, and the drawer it was picked in closes.
@@ -5952,6 +6038,7 @@ impl Root {
     fn pick_grouping(&mut self, grouping: Grouping, cx: &mut Context<Self>) {
         self.sidebar.grouping = grouping;
         self.sidebar.filter_open = false;
+        self.sidebar.more_open = false;
         self.keep_sidebar();
         cx.notify();
     }
@@ -6071,6 +6158,7 @@ impl Root {
         }
         let machine = machine.map(|m| m.id.clone()).unwrap_or_default();
         self.sidebar.filter_open = false;
+        self.sidebar.more_open = false;
         self.open_launcher(&machine, "", placement, cx);
     }
 
@@ -6138,6 +6226,7 @@ impl Root {
             || self.menu.is_some()
             || self.popover.is_some()
             || self.sidebar.filter_open
+            || self.sidebar.more_open
             || self.sidebar.drawer
             || self.accounts.open
     }
@@ -6175,7 +6264,11 @@ impl Root {
         }
         match keystroke.key.as_str() {
             // Esc puts the order dragged back, and does nothing else meanwhile, as gasho-web's.
-            "escape" if self.cancel_sorted(cx) || self.cancel_tab_drag(cx) || self.cancel_home_tile_drag(cx) => {}
+            "escape"
+                if self.cancel_sorted(cx)
+                    || self.cancel_tab_drag(cx)
+                    || self.cancel_home_tile_drag(cx)
+                    || self.cancel_sidebar_item_drag(cx) => {}
             "tab" if self.tab_dialog(m.shift, window, cx) || self.tab_questions(m.shift, window, cx) => {}
             "escape" if self.palette.is_some() => self.close_palette(cx),
             "escape" if self.menu.is_some() => self.close_menu(cx),
@@ -6183,6 +6276,8 @@ impl Root {
                 if self.menu.is_some() && !m.modified() && self.menu_key(&keystroke.key, window, cx) => {}
             "up" | "down" | "home" | "end" | "enter" | "space"
                 if self.sidebar.filter_open && !m.modified() && self.filter_key(&keystroke.key, window, cx) => {}
+            "up" | "down" | "home" | "end" | "enter" | "space"
+                if self.sidebar.more_open && !m.modified() && self.more_key(&keystroke.key, window, cx) => {}
             "escape" if self.modal_open() => self.close_modal(cx),
             "escape" if viewing => self.close_viewer(cx),
             "left" if viewing => self.step_viewer(-1, cx),
@@ -6262,10 +6357,12 @@ impl Root {
                     && self.menu.is_none()
                     && self.popover.is_none()
                     && !self.sidebar.filter_open
+                    && !self.sidebar.more_open
                     && !self.accounts.open
                     && self.step_sorted(sorting.unwrap_or_default(), cx) => {}
             "up" | "down" if self.palette.is_some() && !m.modified() => self.step_palette(if up { -1 } else { 1 }, cx),
             "escape" if self.sidebar.filter_open => self.toggle_filter(cx),
+            "escape" if self.sidebar.more_open => self.close_more(cx),
             "escape" if !self.sidebar.selection.is_empty() && self.focus.is_focused(window) => {
                 self.clear_worktree_selection(cx)
             }
@@ -6329,6 +6426,7 @@ impl Root {
         self.menu = None;
         self.popover = None;
         self.sidebar.filter_open = false;
+        self.sidebar.more_open = false;
         self.palette_opener = window.focused(cx);
         self.palette = Some(0);
         self.palette_scroll = palette::scroll();
@@ -6469,19 +6567,13 @@ impl Root {
             operation("新しいセッション…", "plus", Command::Launch),
             operation("リポジトリを登録・解除…", "folder-git-2", Command::Repos),
             operation("リポジトリを clone…", "book-open", Command::CloneRepo),
-            page("ホーム", "home", Route::Home),
         ];
-        // The sidebar's pages, in its order.
-        #[cfg(feature = "just-chat")]
-        if live.has_chat() {
-            items.push(entry("ページ", "Chat", String::new(), "message-circle", Command::Chat));
-        }
-        items.push(page("端末", "key-round", Route::Devices));
-        items.push(page("プラグイン", "puzzle", Route::Plugins));
-        items.push(page("自動処理", "bot", Route::Automations));
-        if live.machines.beta_features().is_some() {
-            items.push(page("Beta 機能", "flask-conical", Route::Beta));
-        }
+        // The sidebar's pages, in its order, those hidden in 「その他のツール」 too.
+        items.extend(
+            sidebar::items::ordered(live)
+                .into_iter()
+                .map(|item| entry("ページ", item.label, String::new(), item.icon, item.open)),
+        );
         items.push(page("設定", "settings", Route::Settings));
 
         let all = live.machines.list.shared_worktrees();
@@ -8544,6 +8636,12 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx).max_chars(dialogs::session_fork::MAX_SESSION_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).palette_box()),
+            cx.new(|cx| TextInput::new(false, "", "コード", cx).small_code()),
+            cx.new(|cx| TextInput::new(false, "", "", cx).form()),
+            cx.new(|cx| TextInput::new(false, "", "", cx).form().mono()),
+            cx.new(|cx| TextInput::new(false, "", "", cx).form().mono()),
+            cx.new(|cx| TextInput::new(false, "", "", cx).form().mono()),
+            cx.new(|cx| TextInput::new(false, "", "", cx).form().mono().right_room(36.)),
         ];
         let connected = Connected {
             server: "http://127.0.0.1:0".into(),

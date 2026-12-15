@@ -1,3 +1,9 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+// SPDX-FileCopyrightText: 2026 Suraj Maurya
+//
+// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
+
 //! A card of an agent's reply, a turn to a card (4rtofl/Gasho.Epic#361), as
 //! gasho-web's `ReplyCard` and `TurnCard` (`components/transcript.tsx`) draw it in easyui's AIResponse
 //! (`components/ui/ai-response.tsx`): a header with the agent's mark, its name, the session's model and how the

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Above a session, as on gasho-web (`components/session-tabs.tsx`, `views/session.tsx`): the tabs of the sessions in
 //! the same worktree, with the worktree's past conversations before them, "+" after them and the header's toggle at the
 //! right end; then the header, which can be hidden.
@@ -926,14 +930,23 @@ pub(super) fn agent_mark(id: impl Into<gpui::ElementId>, agent: &str) -> Option<
 
 /// The agent's mark, `size` px wide and high (a reply card's header has it at `size-[18px]`).
 pub(super) fn agent_mark_sized(id: impl Into<gpui::ElementId>, agent: &str, size: f32) -> Option<Stateful<gpui::Div>> {
+    Some(
+        mark_of(agent, size)?
+            .id(id)
+            .tooltip(super::tooltip::text(agent_name(agent))),
+    )
+}
+
+/// The agent's mark alone, `size` px square: its icon in its color, Antigravity's stand-in with its "A" in white over
+/// it, or, with the Beta feature unified-accounts, Antigravity's own mark in its colors.
+pub(super) fn mark_of(agent: &str, size: f32) -> Option<gpui::Div> {
+    let mark = div().relative().flex_none().size(px(size));
+    if agent == ANTIGRAVITY && super::accounts::unified() {
+        return Some(mark.child(gpui::img(super::icons::ANTIGRAVITY_COLOR).size(px(size))));
+    }
     let (name, color) = agent_icon(agent)?;
     Some(
-        div()
-            .id(id)
-            .relative()
-            .flex_none()
-            .size(px(size))
-            .child(icon(name, size, rgb(color)))
+        mark.child(icon(name, size, rgb(color)))
             .when(agent == ANTIGRAVITY, |b| {
                 b.child(
                     icon("agent-antigravity-a", size, rgb(0xffffff))
@@ -941,8 +954,7 @@ pub(super) fn agent_mark_sized(id: impl Into<gpui::ElementId>, agent: &str, size
                         .top_0()
                         .left_0(),
                 )
-            })
-            .tooltip(super::tooltip::text(agent_name(agent))),
+            }),
     )
 }
 

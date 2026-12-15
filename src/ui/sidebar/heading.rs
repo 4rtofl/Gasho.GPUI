@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The heading of a category of the worktrees, as gasho-web's (`renderGroup` of `components/ui/sidebar.tsx`, and
 //! `worktreeGroups` of `App.tsx`). Open, it folds and unfolds the category, tells what it gathers under the pointer, how
 //! many of its worktrees wait for an answer while it is folded, and has a 「＋」 that starts a session at once in its

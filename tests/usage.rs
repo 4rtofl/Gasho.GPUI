@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 use gasho_gpui::state::{
     CodexLimitWindow, CodexLimits, DbWriteFailure, MachineInfo, MachineMemory, MachineUsage, PlanLimits, PlanUsage,
     PlanUsageWindow, SessionInfo, UsageWindow,

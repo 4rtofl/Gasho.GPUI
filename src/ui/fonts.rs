@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The fonts of gasho-web (`--font-sans` and `--font-mono` of `packages/plugin-sdk/theme.css`): the UI in Gen Interface
 //! JP (Inter with Noto Sans JP; SIL OFL 1.1, `assets/licenses/gen-interface-jp-OFL.txt`), shipped in the program in the
 //! weights the UI uses, and code in [`MONO`](super::theme::MONO) with its Japanese in Gen Interface JP.

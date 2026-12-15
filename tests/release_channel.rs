@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 use gasho_gpui::release_channel::{BETA, STABLE, channel_of, daemon_ahead, hub_ahead, latest_on_stable};
 use gasho_gpui::state::{ClientToHub, HubToClient, LatestVersions, MachineInfo, Machines, ServerInfo};
 use serde_json::json;

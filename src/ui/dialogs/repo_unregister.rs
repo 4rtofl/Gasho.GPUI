@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Taking a repository off its working server (`repo.unregister`) from the menu of its category's heading, as
 //! gasho-web's `UnregisterDialog` (`components/repo-menu.tsx`): what stays in the list (its worktrees with sessions)
 //! and what leaves it (those without), as they were when it opened. Its folders and files stay.

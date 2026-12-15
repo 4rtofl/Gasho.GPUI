@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! What the agent does in a turn while it works on it, in the conversation itself with no card
 //! (4rtofl/Gasho.Epic#548), as gasho-web's `WorkingTurn` and `WorkingActivity`
 //! (`components/transcript.tsx`) draw it: 「いまの様子」 (what it waits for, or what it said last), its steps on an

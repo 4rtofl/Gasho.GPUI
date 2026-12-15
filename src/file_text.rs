@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Session-relative file paths and the text representation used in the editor.
 
 use std::borrow::Cow;

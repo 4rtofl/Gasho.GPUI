@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The dialogs of the plugins screen, as gasho-web's (`views/plugins.tsx`, `views/plugins-common.tsx`,
 //! `components/update-all.tsx`, `views/plugins-grid.tsx`): 「すべて更新」's (`ConfirmUpdateAll`), which lists what it
 //! updates and closes as the run starts; and, on the grid of cards, what a plugin asks Gasho to do before it is added

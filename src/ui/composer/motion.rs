@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! How gasho-web's message box moves (`ui/prompt-input.tsx`), and the panels over it (`components/panel.tsx`).
 //!
 //! gpui scales no div. What gasho-web scales is drawn as a face (its background, border, corners and shadow) behind

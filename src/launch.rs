@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Starting a session: `session.launch`, and when Claude Code asks whether to trust the folder, the same launch again
 //! with `trust` only once the person agrees.
 

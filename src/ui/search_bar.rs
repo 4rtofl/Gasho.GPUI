@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! gasho-web's search box (`IOSSearchBar`, `components/ui/ios-search-bar.tsx`): a round box whose border lights while
 //! it has the focus, with a magnifier that lights with it, and a clear button that comes in once something is typed.
 //! Esc clears what was typed, then leaves the box: the screen that holds the field does so, as it takes the window's

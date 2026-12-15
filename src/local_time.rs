@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The time of day where the app runs, as gasho-web's `clockTime` shows it in the browser's time zone. GPUI knows no
 //! time zones: only the offset from UTC is asked of the system, once a drawing, which follows a change to summer time.
 

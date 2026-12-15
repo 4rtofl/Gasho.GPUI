@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! What the home screen's tiles show, worked out from the machines as gasho-web's `views/home.tsx`,
 //! `components/memory-meters.tsx`, `components/ui/activity-heatmap.tsx` and `lib/token-days.ts` work it out: the
 //! sessions by state, the instructions sent and the tokens used in the last 24 hours, a year of tokens per day, the

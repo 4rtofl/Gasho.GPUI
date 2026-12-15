@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Messages sent from here that the conversation does not show yet, as gasho-web's `lib/pending.ts` tells when it does.
 
 use crate::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The connection to gasho-hub's `/ws/client`, kept open on a thread of its own: it connects again after a cut, and
 //! stops for good once gasho-hub no longer knows the token.
 

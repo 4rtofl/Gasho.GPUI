@@ -1,2 +1,6 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
 # PR のレビューを、GPUI の担当（yu1sh）と 4rna-y に頼む。main のルールセットは Approve を求めない（Gasho.Daemon と同じ）
 * @yu1sh @4rna-y

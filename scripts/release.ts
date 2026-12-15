@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // Publishes gasho-gpui to the GitHub Releases of this repository, as 4rtofl/Gasho.Daemon's scripts/release.ts does for
 // gasho-daemon: the workflow .github/workflows/release.yml runs it (started every 15 minutes by the Worker of 4rtofl/Gasho,
 // or by hand). A release is made only from the commit 4rtofl/Gasho.Epic's main points this repository to (its gitlink,

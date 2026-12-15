@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // How release.ts decides the next version from the gitlink of 4rtofl/Gasho.Epic's main and the series of its
 // versions.json, in a git repository of its own with both in file: URLs, and what the release says:
 // node --test scripts/*.test.ts

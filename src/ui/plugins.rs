@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The plugins screen, as gasho-web's `views/plugins.tsx`: the plugins installed on gasho-hub (to turn on and off, update,
 //! remove and set), and the plugins of GashoPlugins' catalog by genre (to search and add). What a plugin's web part and
 //! daemon part do is not run here: this app only manages them (4rtofl/Gasho.GPUI#53).

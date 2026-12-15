@@ -1,3 +1,9 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+// SPDX-FileCopyrightText: 2026 Suraj Maurya
+//
+// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
+
 //! gasho-web's `UndoToast` (`components/ui/undo-toast.tsx`, EasyUI's): a notice at the bottom of the window with
 //! 「元に戻す」 and a bar that counts down. What was done is done by the caller once the count ends (`on_expire`, also
 //! as × is pressed), or never where 「元に戻す」 is pressed (`on_undo`, after which the caller says so with

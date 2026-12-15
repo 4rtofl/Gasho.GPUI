@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 use gasho_gpui_just_chat::JustChat;
 
 use crate::plugin::{PluginDaemonState, PluginInfo, installed_builtin};

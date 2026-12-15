@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The time a screen is drawn at, and when the first of the times it shows reads otherwise: the screen is drawn again
 //! then, rather than at each tick.
 

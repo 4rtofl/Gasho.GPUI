@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // Builds gasho-gpui into native/<platform>/ (platform as RELEASE_TARGETS names it), where pack.ts takes it into the
 // archive of each machine. Beside it goes the hash of the source it was built from, so that pack.ts never puts a program
 // of another source into a release. Needs cargo (and rustup, for a release target).

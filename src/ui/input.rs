@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! A text field the platform's IME writes into: each field is an entity that takes keys while focused, and hands
 //! the IME its text, selection and where to show its window through `gpui::EntityInputHandler`.
 
@@ -165,6 +169,14 @@ pub struct TextInput {
     search: bool,
     /// gasho-web's `FIELD` of the settings: `rounded-lg border border-border px-2.5 py-1.5`.
     field: bool,
+    /// The `INPUT` of gasho-web's dialogs that add an account: `rounded-lg border border-border px-3 py-2`.
+    form: bool,
+    /// `font-mono text-xs`.
+    mono: bool,
+    /// Room kept at its right for a button over it (`pr-9`).
+    right_room: f32,
+    /// Its text is drawn as dots, and not copied (`type="password"`).
+    masked: bool,
     /// The message box: drawn without a box of its own, a little larger.
     prompt: bool,
     /// A file editor, with the chosen line wrapping.
@@ -819,6 +831,10 @@ impl TextInput {
             bare: false,
             search: false,
             field: false,
+            form: false,
+            mono: false,
+            right_room: 0.,
+            masked: false,
             prompt: false,
             editor_wrap: None,
             send_with_modifier: false,
@@ -933,6 +949,35 @@ impl TextInput {
     pub fn field(mut self) -> Self {
         self.field = true;
         self
+    }
+
+    /// The `INPUT` of gasho-web's dialogs that add an account (`rounded-lg border border-border bg-background px-3 py-2
+    /// text-sm focus:border-border-hover`).
+    pub fn form(mut self) -> Self {
+        self.form = true;
+        self
+    }
+
+    /// In monospace, `text-xs` (`font-mono text-xs`).
+    pub fn mono(mut self) -> Self {
+        self.mono = true;
+        self
+    }
+
+    /// `room` px kept at its right, under a button laid over it.
+    pub fn right_room(mut self, room: f32) -> Self {
+        self.right_room = room;
+        self
+    }
+
+    /// Whether its text is drawn as dots, and kept from the clipboard (`type="password"`, or `"text"` once shown).
+    pub fn set_masked(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.masked != on {
+            self.masked = on;
+            *self.shapes.get_mut() = Shapes::default();
+            self.layout = None;
+            cx.notify();
+        }
     }
 
     /// Typing and pasting make it no longer than `max` UTF-16 units (an input's `maxLength`).
@@ -1336,6 +1381,8 @@ impl TextInput {
                 self.buffer.redo();
             }
             "a" if secondary => self.buffer.select_all(),
+            // A password's text is not copied, as a browser keeps it.
+            "c" | "x" if secondary && self.masked => {}
             "c" if secondary => {
                 if let Some(text) = self.buffer.selected_text() {
                     cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
@@ -1574,7 +1621,11 @@ impl TextInput {
             .windows(2)
             .map(|cut| {
                 let (start, end) = (cut[0], cut[1]);
+                // A password's text keeps its place, unseen: its dots are drawn over it.
                 let mut run = run(end - start, FOREGROUND());
+                if self.masked {
+                    run.color = gpui::transparent_black();
+                }
                 if selected.start <= start && end <= selected.end {
                     run.background_color = Some(rgba(0xffffff33).into());
                 }
@@ -1784,6 +1835,12 @@ impl Render for TextInput {
                     .rounded(px(RADIUS_LG))
                     .border_color(if focused { border_hover() } else { border() })
             })
+            .when(self.form, |b| {
+                b.rounded(px(RADIUS_LG))
+                    .border_color(if focused { border_hover() } else { border() })
+            })
+            .when(self.mono, |b| b.font_family(MONO).tw_text_xs())
+            .when(self.right_room > 0., |b| b.pr(px(self.right_room)))
             // The field of a question's own answer (`min-h-8 rounded-lg bg-black/30 px-2.5 py-1.5 text-[13.5px]
             // ring-1 ring-white/[0.08] focus:ring-white/20`).
             .when(self.question, |b| {
@@ -1971,6 +2028,9 @@ impl Element for TextElement {
                 .ok();
             line.paint(origin, line_height, TextAlign::Left, None, window, cx).ok();
         }
+        if self.input.read(cx).masked && !placeholder {
+            paint_dots(&layout, self.input.read(cx).buffer.text(), line_height, window);
+        }
         if focus.is_focused(window)
             && let Some(cursor) = prepaint.cursor.take()
         {
@@ -1992,6 +2052,25 @@ impl Element for TextElement {
             input.layout = Some(layout);
             input.last_paint = Some(metrics);
         });
+    }
+}
+
+/// A password's dots: one for each character, where the character is (`type="password"`).
+fn paint_dots(layout: &Layout, text: &str, line_height: Pixels, window: &mut Window) {
+    let size = (line_height * 0.3).max(px(4.));
+    for (at, c) in text.char_indices() {
+        let from = layout.position_with_row(at, None).0;
+        let to = layout.position_with_row(at + c.len_utf8(), None).0;
+        // The end of a character wrapped to the next row is where that row starts.
+        let width = if to.y == from.y { to.x - from.x } else { size * 2. };
+        let center = layout.origin + from + point(width / 2., line_height / 2.);
+        window.paint_quad(
+            fill(
+                Bounds::new(center - point(size / 2., size / 2.), gpui::size(size, size)),
+                FOREGROUND(),
+            )
+            .corner_radii(size / 2.),
+        );
     }
 }
 

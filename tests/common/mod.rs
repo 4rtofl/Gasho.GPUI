@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! A gasho-hub (or gasho-web) stand-in on 127.0.0.1, answering each request with a handler, one per connection.
 
 #![allow(dead_code)]

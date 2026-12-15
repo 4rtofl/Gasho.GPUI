@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The left pane, as gasho-web's sidebar: the logo, the pages, the worktrees of all working servers (nested under the
 //! worktree they were started from, narrowed to some repositories), and the button that folds it to its icons.
 
@@ -34,6 +38,8 @@ use sorting::SortList;
 
 mod filter;
 pub(super) mod heading;
+pub(super) mod items;
+pub(super) mod more;
 
 pub(super) use heading::{Launching, launch_menu_items};
 pub(super) mod motion;
@@ -253,24 +259,44 @@ fn render_list(
         .when(!collapsed, |b| {
             b.child(div().tw_text_base().font_weight(FontWeight::SEMIBOLD).child("Gasho"))
         });
-    let unread = live.machines.unread();
-    let page = |id: &'static str, label: &'static str, name: &'static str, route: Route, badge: Option<String>| {
-        let active = route_page(&live.route) == Some(id);
-        item_row(
-            SharedString::from(format!("nav-{id}")),
-            Part::Fixed,
-            active,
-            collapsed.then(|| label.into()),
+    let open_page = route_page(&live.route);
+    let row = |id: SharedString, label: &'static str, name: &'static str, active: bool, badge: Option<String>| {
+        item_row(id, Part::Fixed, active, collapsed.then(|| label.into()), motion, cx)
+            .child(slot(row_icon(name, active)))
+            .when(labelled, |b| {
+                b.child(div().flex_1().min_w_0().truncate().opacity(labels).child(label))
+            })
+            .when(!collapsed, |b| b.when_some(badge, |b, badge| b.child(count(badge))))
+    };
+    // In the order set, without those hidden in 「その他のツール」 (the Beta feature `sidebar-items`).
+    let items = items::items(live);
+    let page = |item: &items::Item| {
+        let open = item.open.clone();
+        row(
+            format!("nav-{}", item.page).into(),
+            item.label,
+            item.icon,
+            open_page == Some(item.page),
+            item.badge.clone(),
+        )
+        .on_click(cx.listener(move |this, _, _, cx| this.open_sidebar_item(open.clone(), cx)))
+    };
+    let more = (!items.hidden.is_empty()).then(|| {
+        more::render(
+            more::More {
+                items: &items,
+                picked: items.hides(open_page),
+                open: state.more_open,
+                below: state.narrow,
+                highlight: state.more_highlight,
+                collapsed,
+                labelled,
+                labels,
+            },
             motion,
             cx,
         )
-        .child(slot(row_icon(name, active)))
-        .when(labelled, |b| {
-            b.child(div().flex_1().min_w_0().truncate().opacity(labels).child(label))
-        })
-        .when(!collapsed, |b| b.when_some(badge, |b, badge| b.child(count(badge))))
-        .on_click(cx.listener(move |this, _, _, cx| this.pick_page(route.clone(), cx)))
-    };
+    });
     let pages = div()
         .flex()
         .flex_col()
@@ -278,53 +304,18 @@ fn render_list(
         .px_2()
         .pt_2()
         .child(motion.marks(Part::Fixed))
-        .child(page(
-            "home",
-            "ホーム",
-            "home",
-            Route::Home,
-            (unread > 0).then(|| unread.to_string()),
-        ));
-    #[cfg(feature = "just-chat")]
-    let pages = pages.when(live.has_chat(), |b| {
-        let active = route_page(&live.route) == Some("chat");
-        b.child(
-            item_row(
-                "nav-chat",
-                Part::Fixed,
-                active,
-                collapsed.then(|| "Chat".into()),
-                motion,
-                cx,
+        .children(items.shown.iter().map(page))
+        .children(more)
+        .child(
+            row(
+                "nav-settings".into(),
+                "設定",
+                "settings",
+                open_page == Some("settings"),
+                None,
             )
-            .child(slot(row_icon("message-circle", active)))
-            .when(labelled, |b| {
-                b.child(div().flex_1().min_w_0().truncate().opacity(labels).child("Chat"))
-            })
-            .on_click(cx.listener(|this, _, _, cx| this.open_chat(cx))),
-        )
-    });
-    let pages = pages
-        .child(page(
-            "devices",
-            "端末",
-            "key-round",
-            Route::Devices,
-            devices_badge(live),
-        ))
-        .child(page(
-            "plugins",
-            "プラグイン",
-            "puzzle",
-            Route::Plugins,
-            plugins_badge(live),
-        ))
-        // 4rtofl/Gasho.Epic#251.
-        .child(page("automations", "自動処理", "bot", Route::Automations, None))
-        .when(live.machines.beta_features().is_some(), |b| {
-            b.child(page("beta", "Beta 機能", "flask-conical", Route::Beta, None))
-        })
-        .child(page("settings", "設定", "settings", Route::Settings, None));
+            .on_click(cx.listener(|this, _, _, cx| this.pick_page(Route::Settings, cx))),
+        );
     let heading = if collapsed {
         // gasho-web's `mx-2.5` in the list's `px-2`, which this lies out of.
         div()
@@ -766,21 +757,24 @@ pub fn render(
                         .items_center()
                         .justify_center()
                         .child(row_icon("circle-user-round", accounts_open))
-                        .when(super::accounts::needs_login(&live.machines.list), |b| {
-                            // At the slot's corner (`-top-0.5 -right-0.5`), in a ring of the sidebar's ground
-                            // (`ring-2`).
-                            b.child(
-                                div()
-                                    .debug_selector(|| "accounts-dot".into())
-                                    .absolute()
-                                    .top(px(-2. - 2.))
-                                    .right(px(-2. - 2.))
-                                    .p(px(2.))
-                                    .rounded_full()
-                                    .bg(SIDEBAR_BG())
-                                    .child(dot(AMBER)),
-                            )
-                        }),
+                        .when(
+                            super::accounts::needs_login(&live.machines.list, super::accounts::unified()),
+                            |b| {
+                                // At the slot's corner (`-top-0.5 -right-0.5`), in a ring of the sidebar's ground
+                                // (`ring-2`).
+                                b.child(
+                                    div()
+                                        .debug_selector(|| "accounts-dot".into())
+                                        .absolute()
+                                        .top(px(-2. - 2.))
+                                        .right(px(-2. - 2.))
+                                        .p(px(2.))
+                                        .rounded_full()
+                                        .bg(SIDEBAR_BG())
+                                        .child(dot(AMBER)),
+                                )
+                            },
+                        ),
                 )
                 .when(!collapsed, |b| b.child("アカウント"))
                 .on_click(cx.listener(|this, _, _, cx| {

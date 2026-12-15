@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 use gasho_gpui::folders::{
     PickedRepo, PlaceChoice, PlaceWhy, child_path, clone_path, clone_problem, daemon_at_least, folder_choices,
     folder_name_problem, place_choices, repo_folder_name, repo_problem, typed_repo,

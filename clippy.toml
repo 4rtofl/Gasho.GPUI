@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
 # gpui's text sizes set the size alone and leave the line at 1.618 times it; gasho-web's Tailwind sizes come with
 # their line heights. `TwText` in src/ui/theme.rs gives both.
 disallowed-methods = [

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The plugins screen as a grid of cards, as gasho-web's
 //! `views/plugins-grid.tsx` (4rtofl/Gasho.Epic#331): every plugin, installed or in the catalog of GashoPlugins, as a
 //! card, narrowed down by the tabs (入れているもの・探す・更新), a genre and the search box. A card adds or updates its

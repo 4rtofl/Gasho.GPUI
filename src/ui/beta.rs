@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The 「Beta 機能」 screen, opened from the sidebar on the Beta channel: what each Beta feature is, its state, a switch
 //! to turn it On or Off for every device, the parts it needs and those that are not there, and its Issues. gasho-hub
 //! keeps the list and the On/Off, and decides whether each is enabled. The features are a list beside the detail of

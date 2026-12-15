@@ -1,6 +1,11 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Gasho's native app. It is to talk to gasho-hub as the screens do (`/api/`, `/ws/client`, a device's token from pairing),
 //! never to gasho-daemon (4rtofl/Gasho.GPUI#1).
 
+pub mod api_account;
 pub mod attachment;
 pub mod automation;
 pub mod bulk_update;
@@ -36,6 +41,7 @@ pub mod reply_image;
 pub mod reply_turns;
 pub mod reply_visual;
 pub mod session;
+pub mod sidebar_items;
 pub mod slash;
 pub mod state;
 pub mod terminal;

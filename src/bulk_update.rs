@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! 「すべて更新」 of the 端末 screen, as gasho-web's `update-all` has it: the working servers whose gasho-daemon can be
 //! updated now, one after another, each once its update is done, and the Gasho server last (its restart drops this
 //! app's connection, which the app makes again by itself, and the run waits until it is past its trial). A failure

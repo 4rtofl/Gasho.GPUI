@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! framer-motion's moves of what is laid out: a height moving to the height of what it holds (`height` animated to
 //! what it measures, or to `"auto"`), and something moving to where it is laid out anew (`layout`).
 //!

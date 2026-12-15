@@ -1,3 +1,9 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+// SPDX-FileCopyrightText: 2026 Suraj Maurya
+//
+// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
+
 //! gasho-web's `StretchSwitch` (`components/ui/stretch-switch.tsx`, EasyUI's): a switch whose thumb stretches while it
 //! is pressed, then springs to its place, in two sizes (a list's row and a detail's heading). The switch is the area
 //! that takes a press, which the caller may make bigger than its track (`className`): the track keeps its size in its

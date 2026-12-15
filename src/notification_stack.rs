@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The home's notifications as gasho-web's `components/ui/notification-stack.tsx` shows them: the first three stacked,
 //! each behind the one before it a little lower and narrower, or all of them one under another once 「すべて表示」 is
 //! pressed. A card dragged to the right is read; one pressed without moving opens its session. Tab and Shift+Tab go

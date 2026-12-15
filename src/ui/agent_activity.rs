@@ -1,3 +1,9 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+// SPDX-FileCopyrightText: 2026 Suraj Maurya
+//
+// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
+
 //! easyui's AI Agent Activity, as gasho-web's `components/ui/ai-agent-activity.tsx` draws it: what an agent does in a
 //! turn, its steps oldest first on a timeline (4rtofl/Gasho.Epic#471). While the agent works on a turn
 //! (4rtofl/Gasho.Epic#548), it sits in the conversation itself with no frame (`bare`), and does not open: it shows its
