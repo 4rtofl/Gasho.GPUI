@@ -22,16 +22,30 @@ main のルールセットは、PR に次のチェックを求めます。すべ
 
 ## 手元で確かめる
 
-PR を出す前に、次を流します。
-
-Linux では、先に `sudo apt-get install libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev` が要ります。
+PR を出す前に、次だけを流します。
 
 ```sh
 cargo fmt --all --check
 pipx run reuse==6.3.0 lint
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
 ```
+
+`cargo build`・`cargo clippy`・`cargo test` は手元で流しません。clippy と test は PR の CI（`ci.yml`）に任せ、落ちたら `gh run view <run> --log-failed` で読んで直します。試す前にマージされたくないときは、Draft の PR で CI を回します。sub PR の自動マージは Draft を対象にせず、CI は Draft でも走ります。
+
+### バイナリを受け取る
+
+できたバイナリが要るとき（画面を撮る、動きを確かめる）は、手元でビルドせず、GitHub Actions の `build.yml` にブランチの linux-x64 の release ビルドを作らせ、Artifact `build-linux-x64` を受け取ります。Artifact には `gasho-gpui` だけが入り、7 日で消えます。ブランチは push してから流します。
+
+```sh
+branch=feat/123-example
+gh workflow run build.yml -R 4rtofl/Gasho.GPUI --ref "$branch"
+sleep 5  # 流した run が一覧に出るまで待つ
+run=$(gh run list -R 4rtofl/Gasho.GPUI -w build.yml -b "$branch" -e workflow_dispatch -L 1 --json databaseId -q '.[0].databaseId')
+gh run watch "$run" -R 4rtofl/Gasho.GPUI --exit-status
+gh run download "$run" -R 4rtofl/Gasho.GPUI -n build-linux-x64 -D build-linux-x64
+chmod +x build-linux-x64/gasho-gpui  # Artifact では実行の権限が落ちる
+```
+
+`build.yml` を変えた PR では、`pull_request` でも走ります（その PR の run から同じように受け取れます）。動かすには、Ubuntu なら `libxkbcommon-x11-0`・`libwayland-client0`・`libfontconfig1`・`libfreetype6` などの実行時のライブラリが要ります。
 
 ### 前の会話を読み込んだときの表示位置
 
