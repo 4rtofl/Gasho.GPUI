@@ -41,13 +41,14 @@ use super::scrollbar::ScrollbarsExt;
 use super::session_tabs::{pings, session_dot};
 use super::theme::*;
 use super::{
-    CLONE_QUERY, DEVICE_NAME, FORK_NAME, LaunchPlacement, Live, NAMES_REPLACE, NAMES_SEARCH, REPO_PATH, Root, Route,
-    SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed,
+    CLONE_QUERY, DEVICE_NAME, FORK_NAME, LaunchPlacement, Live, NAMES_REPLACE, NAMES_SEARCH, REACTION_NAME, REPO_PATH,
+    Root, Route, SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed,
 };
 
 pub(super) mod account_add;
 mod bulk_remove;
 mod plugin_confirm;
+mod reaction;
 mod repo_unregister;
 mod screen_grant;
 pub(super) mod session_fork;
@@ -58,6 +59,7 @@ use super::accounts::unified::{self, Provider};
 pub use account_add::AccountAdd;
 use bulk_remove::BulkRemove;
 pub use plugin_confirm::{PluginAsk, PluginConfirm};
+pub use reaction::ReactionDialog;
 pub use repo_unregister::RepoUnregister;
 pub use screen_grant::ScreenGrant;
 pub use session_fork::SessionFork;
@@ -110,6 +112,8 @@ pub enum Dialog {
     PluginDetail(String),
     /// 「画面を許す」 of a session's card on the home (the Beta feature senju).
     ScreenGrant(ScreenGrant),
+    /// Making a Reaction, and changing its name and emoji (4rtofl/Gasho.Epic#823).
+    Reaction(ReactionDialog),
 }
 
 /// Registering repositories with each working server and taking them off.
@@ -334,6 +338,7 @@ impl Dialog {
             Self::WorktreeName(_) => &[WORKTREE_NAME],
             Self::DeviceRename(_) => &[DEVICE_NAME],
             Self::SessionRename(d) if d.notice.is_none() => &[SESSION_NAME],
+            Self::Reaction(_) => &[REACTION_NAME],
             Self::WorktreeNames(_) => &[NAMES_SEARCH, NAMES_REPLACE],
             Self::SessionFork(d) if d.notice.is_none() => &[FORK_NAME],
             Self::AccountAdd(d) => d.fields(),
@@ -358,6 +363,7 @@ impl Dialog {
             Self::RepoUnregister(d) => d.busy.is_some(),
             Self::SessionRemove(d) => d.busy.is_some(),
             Self::SessionRename(d) => d.busy.is_some(),
+            Self::Reaction(d) => d.busy.is_some(),
             Self::StableConfirm(d) => d.busy.is_some(),
             Self::ScreenGrant(d) => d.busy.is_some(),
             Self::Plugin(_) | Self::PluginDetail(_) => false,
@@ -408,6 +414,7 @@ impl Dialog {
             Self::SessionFork(d) => d.connection_lost(),
             Self::AccountAdd(d) => d.connection_lost(),
             Self::SessionRename(d) => d.connection_lost(),
+            Self::Reaction(d) => d.connection_lost(),
             Self::StableConfirm(d) => d.connection_lost(),
             Self::ScreenGrant(d) => d.connection_lost(),
             Self::Plugin(_) | Self::PluginDetail(_) => {}
@@ -693,6 +700,17 @@ impl Dialog {
                 let free = d.busy.is_none();
                 stops.push(control(Control::Cancel, free));
                 stops.push(control(Control::Confirm, free));
+            }
+            Self::Reaction(d) => {
+                let field = inputs[REACTION_NAME].read(cx);
+                let free = d.busy.is_none();
+                stops.push(control(Control::Close, free));
+                stops.push((Stop::Field(REACTION_NAME), true));
+                stops.push(control(Control::Cancel, free));
+                stops.push(control(
+                    Control::Confirm,
+                    d.ready(field.text()) && !field.is_composing(),
+                ));
             }
             Self::Plugin(_) => {
                 stops.push(control(Control::Cancel, true));
@@ -1175,6 +1193,13 @@ pub fn render(
             "session-rename",
             448.,
             session_rename::render(d, inputs, focus, cx),
+            None,
+            cx,
+        ),
+        Dialog::Reaction(d) => modal(
+            "reaction-dialog",
+            448.,
+            reaction::render(live, d, inputs, focus, cx),
             None,
             cx,
         ),
@@ -1959,6 +1984,7 @@ pub(super) fn menu_backdrop(window: &mut Window, cx: &mut Context<Root>) -> impl
             .on_any_mouse_down(cx.listener(|this, _, _, cx| {
                 this.sidebar.filter_open = false;
                 this.sidebar.more_open = false;
+                this.reactions.more_open = false;
                 this.close_menu(cx);
             })),
     )
@@ -2736,7 +2762,7 @@ impl Root {
         matches!(&self.screen, Screen::Connected(live)
             if live.dialog.as_ref().is_some_and(|d| matches!(d,
                 Dialog::Repos(_) | Dialog::ClonePalette(_) | Dialog::WorktreeName(_)
-                    | Dialog::DeviceRename(_) | Dialog::SessionRename(_))
+                    | Dialog::DeviceRename(_) | Dialog::SessionRename(_) | Dialog::Reaction(_))
                 || d.confirms()))
     }
 
@@ -3758,6 +3784,18 @@ impl Root {
             },
             // Answered in `plugins`, which waits for every plugin's command.
             Dialog::Plugin(_) | Dialog::PluginDetail(_) => return,
+            Dialog::Reaction(d) => match d.answered(request_id, result) {
+                None => return,
+                Some(Ok(made)) => {
+                    live.dialog = None;
+                    if made.made
+                        && let Some(id) = made.id
+                    {
+                        self.reaction_made(&made.machine, &id, made.session.as_deref(), cx);
+                    }
+                }
+                Some(Err(())) => {}
+            },
         }
         cx.notify();
     }

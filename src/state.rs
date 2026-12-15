@@ -226,12 +226,59 @@ pub enum ClientToHub {
         id: String,
         enabled: bool,
     },
-    /// What the automations started or let pass, the latest first: at most `limit`.
+    /// What the automations started or let pass, the latest first: of the automation `id`, or of all; at most
+    /// `limit`.
     #[serde(rename = "automation.runs", rename_all = "camelCase")]
     AutomationRuns {
         request_id: String,
         machine: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
         limit: u32,
+    },
+    /// Makes a Reaction as a draft, with the session of its conversation (where [`MachineInfo::can_reactions`]):
+    /// answered with its id ([`CommandResult::automation_id`]) and that session's ([`CommandResult::session_id`]).
+    /// `name`: 1 to 80 characters, one of a kind on its working server.
+    #[serde(rename = "automation.create", rename_all = "camelCase")]
+    AutomationCreate {
+        request_id: String,
+        machine: String,
+        name: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        emoji: Option<String>,
+    },
+    /// Changes a Reaction's name or its emoji: `emoji` absent leaves it, `Some(None)` (`null`) takes it off.
+    #[serde(rename = "automation.edit", rename_all = "camelCase")]
+    AutomationEdit {
+        request_id: String,
+        machine: String,
+        id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        emoji: Option<Option<String>>,
+    },
+    /// Removes a Reaction, and ends the session of its conversation.
+    #[serde(rename = "automation.remove", rename_all = "camelCase")]
+    AutomationRemove {
+        request_id: String,
+        machine: String,
+        id: String,
+    },
+    /// Runs a Reaction now (▷): its event is `manual`, and `{number}` and the others are filled in with nothing.
+    #[serde(rename = "automation.run", rename_all = "camelCase")]
+    AutomationRun {
+        request_id: String,
+        machine: String,
+        id: String,
+    },
+    /// Starts the session of a Reaction's conversation, or brings it back from where it was left: answered with its id
+    /// ([`CommandResult::session_id`]), which [`crate::automation::Automation::chat_session_id`] then tells.
+    #[serde(rename = "automation.chat", rename_all = "camelCase")]
+    AutomationChat {
+        request_id: String,
+        machine: String,
+        id: String,
     },
     /// Answered with the new session's `sessionId`, or with `needsTrust` when Claude Code asks whether to trust the
     /// folder and `trust` was not given.
@@ -591,8 +638,9 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// The Beta features this app has followed, which it says to gasho-hub (`features`'s `beta`): the sidebar's items in
 /// the order set and some of them in 「その他のツール」 with [`SIDEBAR_ITEMS`]; the accounts of each working server in
 /// one list, added from its 「＋」, with [`UNIFIED_ACCOUNTS`]; the button of the tools by the message box's effort
-/// level, with Ultracode and Fast, with [`PROMPT_TOOLS`]; the screens of Senjus, with [`SENJU`].
-pub const BETA_FEATURES: &[&str] = &[SIDEBAR_ITEMS, UNIFIED_ACCOUNTS, PROMPT_TOOLS, SENJU];
+/// level, with Ultracode and Fast, with [`PROMPT_TOOLS`]; the screens of Senjus, with [`SENJU`]; the automations as
+/// Reactions, each with its conversation, with [`REACTIONS`].
+pub const BETA_FEATURES: &[&str] = &[SIDEBAR_ITEMS, UNIFIED_ACCOUNTS, PROMPT_TOOLS, SENJU, REACTIONS];
 
 /// The sidebar's items in the order the settings set, the same for every client, and those of plugins hidden in
 /// 「その他のツール」 above 「設定」 (4rtofl/Gasho.Epic#768, 4rtofl/Gasho.GPUI#451): [`crate::sidebar_items`].
@@ -611,6 +659,10 @@ pub const PROMPT_TOOLS: &str = "prompt-tools";
 /// ([`SessionInfo::screen_grants`]), and each Senju on the 端末 screen with its policy ([`Machines::senju`]). Off: none
 /// of them is shown, and a question with `screen` is shown as any other permission.
 pub const SENJU: &str = "senju";
+/// The Beta feature that shows the automations as Reactions (4rtofl/Gasho.Epic#823): an emoji's stack of them in the
+/// sidebar in the place of 「自動処理」, and a screen of two columns where each has its conversation, which defines it
+/// and where its runs are posted. Only with a gasho-daemon that says [`MachineInfo::can_reactions`].
+pub const REACTIONS: &str = "reactions";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {
@@ -924,6 +976,9 @@ pub enum HubToClient {
         #[serde(default)]
         error: Option<String>,
     },
+    /// A run of an automation, as it was added or as its summary came (where [`MachineInfo::can_reactions`]).
+    #[serde(rename = "automationRun")]
+    AutomationRun { machine: String, run: Box<AutomationRun> },
     #[serde(other)]
     Unrecognized,
 }
@@ -1030,6 +1085,10 @@ pub struct MachineInfo {
     /// Whether gasho-daemon answers `automation.set` and `automation.runs`.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_automations: bool,
+    /// Whether gasho-daemon answers `automation.create`, `.edit`, `.remove`, `.run` and `.chat`, and tells the runs
+    /// as they come (`automationRun`): the screens show its automations as Reactions ([`REACTIONS`]).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_reactions: bool,
     /// Its automations, in the order they were added: absent until its gasho-daemon tells them, and from an older one.
     #[serde(default, deserialize_with = "crate::automation::readable")]
     pub automations: Option<Vec<Automation>>,
@@ -2009,13 +2068,16 @@ pub struct SessionInfo {
     /// gasho-daemon before them; a grant this app cannot read is left out.
     #[serde(default, deserialize_with = "readable_list")]
     pub screen_grants: Vec<ScreenGrant>,
+    /// The automation whose conversation it is ([`crate::automation::Automation::chat_session_id`]).
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub automation_id: Option<String>,
 }
 
 impl SessionInfo {
-    /// Whether the lists and notifications show it. A session with a profile (a chat) has a screen of its own, and
-    /// shows in none of them.
+    /// Whether the lists and notifications show it. A session with a profile (a chat), and a Reaction's
+    /// conversation, have a screen of their own, and show in none of them.
     pub fn is_listed(&self) -> bool {
-        self.profile.is_none()
+        self.profile.is_none() && self.automation_id.is_none()
     }
 
     pub fn allows_shell(&self, machine: &MachineInfo) -> bool {
@@ -2265,7 +2327,7 @@ where
 }
 
 /// A blank string read as none, as `null` is.
-fn empty_as_none<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+pub(crate) fn empty_as_none<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -2512,6 +2574,9 @@ pub struct CommandResult {
     /// `automation.runs`: the records, the latest first.
     #[serde(default, deserialize_with = "crate::automation::readable")]
     pub automation_runs: Option<Vec<AutomationRun>>,
+    /// `automation.create`: the id of the Reaction made.
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub automation_id: Option<String>,
     /// `repo.cloneable`: the repositories, the latest pushed first.
     #[serde(default)]
     pub cloneable: Option<Vec<CloneableRepo>>,
@@ -2973,6 +3038,7 @@ impl Machines {
             | HubToClient::ServerResult { .. }
             | HubToClient::PluginResult { .. }
             | HubToClient::PluginResponse { .. }
+            | HubToClient::AutomationRun { .. }
             | HubToClient::Unrecognized => return Some(message),
         }
         None

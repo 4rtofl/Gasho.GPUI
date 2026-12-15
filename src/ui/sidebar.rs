@@ -43,6 +43,7 @@ pub(super) mod more;
 
 pub(super) use heading::{Launching, launch_menu_items};
 pub(super) mod motion;
+pub(super) mod reactions;
 pub(super) mod sorting;
 
 pub const WIDTH: f32 = 248.;
@@ -222,6 +223,7 @@ impl Look<'_> {
 fn render_list(
     live: &Live,
     state: &SidebarState,
+    shown_reactions: Option<&super::reactions::Reactions>,
     list: List,
     look: Look,
     cx: &Context<Root>,
@@ -315,7 +317,21 @@ fn render_list(
                 None,
             )
             .on_click(cx.listener(|this, _, _, cx| this.pick_page(Route::Settings, cx))),
-        );
+        )
+        // Folded, the Reactions are a row of their own under the pages (4rtofl/Gasho.Epic#823).
+        .when_some(shown_reactions.filter(|_| collapsed), |b, r| {
+            b.child(reactions::folded_row(
+                live,
+                r,
+                open_page == Some("automations"),
+                motion,
+                cx,
+            ))
+        });
+    // The heading 「Reactions」 and its stack, between the pages and the list's heading.
+    let reaction_section = shown_reactions
+        .filter(|_| !collapsed)
+        .map(|r| reactions::section(live, r, open_page == Some("automations"), cx));
     let heading = if collapsed {
         // gasho-web's `mx-2.5` in the list's `px-2`, which this lies out of.
         div()
@@ -482,6 +498,7 @@ fn render_list(
         .flex()
         .flex_col()
         .child(pages)
+        .children(reaction_section)
         .child(heading)
         .children(notice)
         .child(
@@ -691,9 +708,11 @@ fn sortable(
 
 /// The sidebar, drawn at `place`. `settings`, while the settings are open in categories, takes the place of the logo,
 /// the pages and the worktrees.
+#[allow(clippy::too_many_arguments)]
 pub fn render(
     live: &Live,
     state: &SidebarState,
+    reactions: &super::reactions::Reactions,
     list: List,
     place: Place,
     accounts_open: bool,
@@ -718,7 +737,8 @@ pub fn render(
                 motion: &state.motion,
                 over: place.over(),
             };
-            render_list(live, state, list, look, cx).into_any_element()
+            let shown = super::reactions::shown(live).then_some(reactions);
+            render_list(live, state, shown, list, look, cx).into_any_element()
         }
     };
     // gasho-web's foot holds the アカウント button alone: the sidebar folds with ⌘B and ⌘K's palette.

@@ -17,7 +17,8 @@ use crate::state::{
 use crate::usage::parse_iso;
 
 /// What a turn's tick and page show. `Work`: the latest turn, while Claude works on it. `Wait`: the latest turn,
-/// while Claude waits for the person's answer. `None`: one without a title.
+/// while Claude waits for the person's answer. `None`: one without a title. `Post`: a Reaction's post among the pages
+/// of its conversation (4rtofl/Gasho.Epic#823); `Posting`, while the session it started is at work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TurnState {
     Done,
@@ -26,6 +27,8 @@ pub enum TurnState {
     Work,
     Wait,
     None,
+    Post,
+    Posting,
 }
 
 impl TurnState {
@@ -33,8 +36,9 @@ impl TurnState {
         match self {
             Self::Done => 0x56d364,
             Self::Ask | Self::Wait => 0x79b8ff,
-            Self::Work | Self::Progress => 0xe3b341,
+            Self::Work | Self::Progress | Self::Posting => 0xe3b341,
             Self::None => 0x8a8a93,
+            Self::Post => 0x79c0ff,
         }
     }
 
@@ -42,9 +46,10 @@ impl TurnState {
         match self {
             Self::Done => "完了",
             Self::Ask | Self::Wait => "確認",
-            Self::Work => "作業中",
+            Self::Work | Self::Posting => "作業中",
             Self::Progress => "途中",
             Self::None => "",
+            Self::Post => "投稿",
         }
     }
 

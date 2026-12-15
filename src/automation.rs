@@ -5,7 +5,8 @@
 //! The automations of a working server (4rtofl/Gasho.Epic#251; docs/automations.md
 //! of 4rtofl/Gasho.Hub): what gasho-daemon tells of them ([`crate::state::MachineInfo::automations`]), what each run
 //! started or let pass (`automation.runs`), and what the 「自動処理」 screen says of them, as gasho-web's
-//! `lib/automations.ts`.
+//! `lib/automations.ts`. With the Beta feature [`crate::state::REACTIONS`] (4rtofl/Gasho.Epic#823), the screens call
+//! them Reactions: each has a name and an emoji, its own conversation, and its runs posted in it.
 
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
@@ -70,10 +71,21 @@ pub enum AutomationFolder {
 pub struct Automation {
     pub id: String,
     pub name: String,
-    pub trigger: AutomationTrigger,
-    pub folder: AutomationFolder,
+    /// One emoji the Reaction is shown by; none shows the initials of its name ([`glyph`]).
+    #[serde(default, deserialize_with = "crate::state::empty_as_none")]
+    pub emoji: Option<String>,
+    /// Made on the screen and not defined yet: it has no trigger, folder nor prompt, and is not enabled until its
+    /// conversation defines them (`gasho-daemon automation edit`).
+    #[serde(default, deserialize_with = "crate::state::null_as_default")]
+    pub draft: bool,
+    /// None while it is a draft.
+    #[serde(default)]
+    pub trigger: Option<AutomationTrigger>,
+    #[serde(default)]
+    pub folder: Option<AutomationFolder>,
     /// The text sent, with `{number}` and the others filled in with the event's.
-    pub prompt: String,
+    #[serde(default)]
+    pub prompt: Option<String>,
     /// false: paused.
     pub enabled: bool,
     /// When it last started a session or let an event pass (ms since the epoch).
@@ -85,6 +97,67 @@ pub struct Automation {
     /// Its sessions start with Claude in Chrome.
     #[serde(default)]
     pub chrome: bool,
+    /// The session of its conversation, which gasho-daemon starts (`automation.create`, `automation.chat`): its
+    /// [`crate::state::SessionInfo::automation_id`] is this one's id. None for one made before Reactions, until its
+    /// conversation is opened.
+    #[serde(default)]
+    pub chat_session_id: Option<String>,
+}
+
+impl Automation {
+    /// What runs it: its trigger, or none while it is a draft.
+    pub fn defined(&self) -> Option<(&AutomationTrigger, &AutomationFolder, &str)> {
+        match (&self.trigger, &self.folder, &self.prompt) {
+            (Some(trigger), Some(folder), Some(prompt)) if !self.draft => Some((trigger, folder, prompt)),
+            _ => None,
+        }
+    }
+
+    /// Whether ▷ can run it now: defined, and in a folder of its own (the worktree of a pull request's branch needs
+    /// one, which ▷ has none of). A paused one runs too.
+    pub fn runs_by_hand(&self) -> bool {
+        self.defined()
+            .is_some_and(|(_, folder, _)| matches!(folder, AutomationFolder::Path { .. }))
+    }
+}
+
+/// The initials of `name` (EasyUI's AvatarStack's `getInitials`): the first character of each of its first two words,
+/// in upper case; 「?」 for a name of none.
+pub fn initials(name: &str) -> String {
+    let initials: String = name
+        .split_whitespace()
+        .take(2)
+        .filter_map(|word| word.chars().next())
+        .flat_map(char::to_uppercase)
+        .collect();
+    if initials.is_empty() { "?".into() } else { initials }
+}
+
+/// What a Reaction is shown by: its emoji (true), or the initials of its name (false).
+pub fn glyph(automation: &Automation) -> (String, bool) {
+    match &automation.emoji {
+        Some(emoji) => (emoji.clone(), true),
+        None => (initials(&automation.name), false),
+    }
+}
+
+/// The Reactions `items` (by the index given with each, and when each last ran) in the order they ran: the one that
+/// began last first, those that never ran at the end, each in the order given where they are the same.
+pub fn by_run<T>(mut items: Vec<(Option<f64>, T)>) -> Vec<T> {
+    // Stable: those of the same time keep the order given.
+    items.sort_by(|(a, _), (b, _)| {
+        let key = |at: &Option<f64>| at.filter(|at| *at > 0.).unwrap_or(f64::NEG_INFINITY);
+        key(b).total_cmp(&key(a))
+    });
+    items.into_iter().map(|(_, item)| item).collect()
+}
+
+/// `at` (ms since the epoch) as the month, day and time of day `offset` seconds east of UTC: 「12/05 14:04」, as the
+/// sidebar's tooltip of a Reaction tells when it last ran.
+pub fn month_day_time(at: f64, offset: i64) -> String {
+    let seconds = (at / 1000.).floor() as i64 + offset;
+    let (_, month, day) = crate::dashboard::civil_from_days(seconds.div_euclid(86_400));
+    format!("{month}/{day:02} {}", local_time::clock_time(at, offset))
 }
 
 /// The event that ran an automation.
@@ -113,6 +186,9 @@ pub struct AutomationEvent {
 #[serde(rename_all = "camelCase")]
 pub struct AutomationRun {
     pub id: String,
+    /// The automation it is of.
+    #[serde(default)]
+    pub automation_id: String,
     /// The automation's name then.
     pub name: String,
     pub at: f64,
@@ -126,6 +202,20 @@ pub struct AutomationRun {
     /// What went wrong, or why there is no worktree.
     #[serde(default)]
     pub error: Option<String>,
+    /// The last answer of the session it started (at most 4000 characters), once it answered its first prompt: what
+    /// the Reaction's conversation posts.
+    #[serde(default, deserialize_with = "crate::state::empty_as_none")]
+    pub summary: Option<String>,
+    /// When the session it started answered its first prompt, or ended before it did (with no summary).
+    #[serde(default)]
+    pub finished_at: Option<f64>,
+}
+
+impl AutomationRun {
+    /// Whether the session it started still works on its prompt: one started and not finished.
+    pub fn working(&self) -> bool {
+        self.session_id.is_some() && self.skipped.is_none() && self.finished_at.is_none()
+    }
 }
 
 /// A list of what gasho-daemon told, without the items this app cannot read (of a later gasho-daemon): one of them
@@ -257,15 +347,22 @@ fn kind(kind: &str) -> &str {
         "comment" => "コメント",
         "schedule" => "時刻",
         "reviewRequest" => "レビューの依頼",
+        "manual" => MANUAL,
         other => other,
     }
 }
+
+/// A run by ▷ (`manual`): it has no event of its own.
+const MANUAL: &str = "今すぐ動かした";
 
 /// The event a run was for (gasho-web's `eventText`): 「レビュー #12 直す（approver・変更の要求）」, 「時刻 09:00」 (in
 /// the time `offset` seconds east of UTC), 「レビューの依頼 #12 直す（alice への依頼・bob の PR）」.
 pub fn event_text(event: &AutomationEvent, offset: i64) -> String {
     if event.kind == "schedule" {
         return format!("{} {}", kind("schedule"), local_time::clock_time(event.at, offset));
+    }
+    if event.kind == "manual" {
+        return MANUAL.into();
     }
     let what = [
         Some(kind(&event.kind).to_owned()),
@@ -420,8 +517,82 @@ mod tests {
         let automations = told.automations.unwrap();
         assert_eq!(automations.len(), 1);
         assert!(automations[0].chrome);
-        assert_eq!(folder_text(&automations[0].folder), "PR のブランチの worktree");
+        assert_eq!(
+            folder_text(automations[0].folder.as_ref().unwrap()),
+            "PR のブランチの worktree"
+        );
         let absent: Told = serde_json::from_str("{}").unwrap();
         assert!(absent.automations.is_none());
+    }
+
+    fn automation(json: serde_json::Value) -> Automation {
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn a_draft_has_no_trigger_and_runs_by_hand_only_once_defined_in_a_folder_of_its_own() {
+        let draft = automation(serde_json::json!({
+            "id": "a", "name": "epic review", "emoji": "👀", "draft": true, "enabled": false,
+            "createdAt": 0, "activeSince": 0, "chatSessionId": "s",
+        }));
+        assert!(draft.defined().is_none());
+        assert!(!draft.runs_by_hand());
+        assert_eq!(draft.chat_session_id.as_deref(), Some("s"));
+        assert_eq!(glyph(&draft), ("👀".into(), true));
+        let defined = |folder: serde_json::Value, enabled: bool| {
+            automation(serde_json::json!({
+                "id": "a", "name": "ci-fix", "trigger": {"type": "checks", "repo": "o/r"}, "folder": folder,
+                "prompt": "/x", "enabled": enabled, "createdAt": 0, "activeSince": 0, "emoji": "",
+            }))
+        };
+        let paused = defined(serde_json::json!({"type": "path", "path": "/r"}), false);
+        assert!(paused.defined().is_some());
+        // Paused, ▷ runs it all the same.
+        assert!(paused.runs_by_hand());
+        // An empty emoji is none: the initials show.
+        assert_eq!(glyph(&paused), ("C".into(), false));
+        assert!(!defined(serde_json::json!({"type": "worktree"}), true).runs_by_hand());
+    }
+
+    #[test]
+    fn the_initials_are_of_the_first_two_words_as_easyuis_avatar_stack_takes_them() {
+        assert_eq!(initials("ci-fix"), "C");
+        assert_eq!(initials("auto review triage"), "AR");
+        assert_eq!(initials("  朝の まとめ "), "朝ま");
+        assert_eq!(initials(""), "?");
+    }
+
+    #[test]
+    fn the_reactions_go_in_the_order_they_ran_and_those_that_never_ran_last() {
+        let order = by_run(vec![
+            (None, "a"),
+            (Some(10.), "b"),
+            (Some(30.), "c"),
+            (Some(0.), "d"),
+            (Some(10.), "e"),
+        ]);
+        assert_eq!(order, ["c", "b", "e", "a", "d"]);
+    }
+
+    #[test]
+    fn a_run_by_hand_says_so_and_a_run_works_until_it_finishes() {
+        // 2026-12-05 05:04 UTC, 14:04 in Japan.
+        assert_eq!(month_day_time(1_796_447_040_000., 9 * 3600), "12/05 14:04");
+        let event: AutomationEvent = serde_json::from_str(r#"{"kind":"manual","at":0}"#).unwrap();
+        assert_eq!(event_text(&event, 0), "今すぐ動かした");
+        let run = |json: &str| -> AutomationRun { serde_json::from_str(json).unwrap() };
+        let working =
+            run(r#"{"id":"r","automationId":"a","name":"n","at":0,"event":{"kind":"manual","at":0},"sessionId":"s"}"#);
+        assert_eq!(working.automation_id, "a");
+        assert!(working.working());
+        let done = run(
+            r#"{"id":"r","automationId":"a","name":"n","at":0,"event":{"kind":"manual","at":0},"sessionId":"s","finishedAt":5,"summary":"直しました"}"#,
+        );
+        assert!(!done.working());
+        assert_eq!(done.summary.as_deref(), Some("直しました"));
+        let skipped = run(
+            r#"{"id":"r","automationId":"a","name":"n","at":0,"event":{"kind":"schedule","at":0},"skipped":"noWorktree"}"#,
+        );
+        assert!(!skipped.working());
     }
 }

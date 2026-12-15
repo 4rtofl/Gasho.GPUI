@@ -694,6 +694,7 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
             sidebar::render(
                 live,
                 &root.sidebar,
+                &root.reactions,
                 list,
                 sidebar::Place::Drawer {
                     width,

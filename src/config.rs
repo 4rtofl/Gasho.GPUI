@@ -70,6 +70,15 @@ pub struct Config {
     /// The plugins gasho-hub sends replace them. Kept through a logout, as gasho-web's localStorage is.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub theme: BTreeMap<String, String>,
+    /// When the conversation of each Reaction was last opened on this machine, in ms since the epoch, by
+    /// `<working server>/<automation>` (gasho-web's `gasho.reactions.opened`, 4rtofl/Gasho.Epic#823): what it posted
+    /// after then is not read. One seen for the first time is put in as read then. Kept through a logout, as gasho-web's
+    /// localStorage is.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reactions_opened: BTreeMap<String, f64>,
+    /// The Reaction whose conversation was opened last, by the same key (`gasho.reactions.last`): 「Reactions」 opens it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reactions_last: Option<String>,
 }
 
 /// How the panels beside a session were left showing what they show; absent, as a computer's gasho-web shows it first.

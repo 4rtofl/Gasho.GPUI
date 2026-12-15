@@ -52,6 +52,7 @@ mod pickers;
 mod plugins;
 mod plugins_grid;
 mod range;
+mod reactions;
 mod reply_card;
 mod resize_edge;
 mod rich_text;
@@ -496,6 +497,8 @@ struct Live {
     connected: Connected,
     link: Link,
     machines: Machines,
+    /// The runs of the Reactions, by working server: their posts and the records (4rtofl/Gasho.Epic#823).
+    reaction_records: reactions::Records,
     beta_changes: HashMap<String, beta::Change>,
     /// What was sent of the Senjus and is not answered yet (the Beta feature senju).
     senju: screens::SenjuOps,
@@ -2054,6 +2057,8 @@ const API_URL: usize = 26;
 const API_MODEL: usize = 27;
 const API_TOKENS: usize = 28;
 const API_KEY: usize = 29;
+/// A Reaction's name, in the dialog that makes it and changes it (4rtofl/Gasho.Epic#823).
+pub(crate) const REACTION_NAME: usize = 30;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SidePanel {
@@ -2073,8 +2078,8 @@ pub struct Root {
     /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`REPO_PATH`], [`WORKTREE_NAME`], [`HEADING_NEW`],
     /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`DEVICE_NAME`], [`PAGE_QUERY`], [`SETTINGS_QUERY`], [`BETA_QUERY`],
     /// [`FORK_NAME`], [`SESSION_NAME`], [`CLONE_QUERY`], [`ACCOUNT_CODE`], [`API_NAME`], [`API_URL`], [`API_MODEL`],
-    /// [`API_TOKENS`] and [`API_KEY`].
-    inputs: [Entity<TextInput>; 30],
+    /// [`API_TOKENS`], [`API_KEY`] and [`REACTION_NAME`].
+    inputs: [Entity<TextInput>; 31],
     /// The fields of [`LAUNCH_FIELDS`] not in [`Self::inputs`] now: the home's form's while a dialog is open over it,
     /// else spares for that dialog.
     home_inputs: [Entity<TextInput>; 5],
@@ -2193,6 +2198,7 @@ pub struct Root {
     settings: settings::Settings,
     accounts: accounts::Accounts,
     automations: automations::Automations,
+    reactions: reactions::Reactions,
     chat_text_size: u16,
     notify: config::Notify,
     window_active: bool,
@@ -2218,6 +2224,9 @@ impl Root {
         let background_open = !saved.as_ref().is_some_and(|c| c.background_hidden);
         let panel_flags = saved.as_ref().map(|c| c.panel_flags.clone()).unwrap_or_default();
         let outside_dismissed = saved.as_ref().map(|c| c.outside_dismissed.clone()).unwrap_or_default();
+        let reactions = saved.as_ref().map_or_else(reactions::Reactions::default, |c| {
+            reactions::Reactions::new(c.reactions_opened.clone(), c.reactions_last.clone())
+        });
         let panel_width = saved
             .as_ref()
             .and_then(|c| c.panel_width)
@@ -2270,6 +2279,11 @@ impl Root {
             }),
             cx.new(|cx| TextInput::new(false, "", "200000", cx).form().mono()),
             cx.new(|cx| TextInput::new(false, "", "", cx).form().mono().right_room(36.)),
+            cx.new(|cx| {
+                TextInput::new(false, "", "例：epic-review", cx)
+                    .form()
+                    .max_chars(reactions::MAX_NAME)
+            }),
         ];
         for (index, input) in inputs.iter().enumerate() {
             cx.subscribe_in(input, window, move |this, _, event, window, cx| {
@@ -2383,6 +2397,7 @@ impl Root {
             settings,
             accounts: accounts::Accounts::default(),
             automations: automations::Automations::new(cx),
+            reactions,
             chat_text_size,
             notify,
             window_active: window.is_window_active(),
@@ -2565,6 +2580,7 @@ impl Root {
         self.settings.connection_lost();
         self.accounts.connection_lost();
         self.automations.connection_lost();
+        self.reactions_connection_lost();
         self.sidebar.placing.clear();
         self.run(cx, logout, move |this, result, cx| match result {
             Ok(()) => {
@@ -2608,6 +2624,7 @@ impl Root {
             connected,
             link: Link::Stopped,
             machines: Machines::default(),
+            reaction_records: reactions::Records::default(),
             beta_changes: HashMap::new(),
             senju: screens::SenjuOps::default(),
             route: Route::Home,
@@ -2796,6 +2813,7 @@ impl Root {
                 self.settings.connection_lost();
                 self.accounts.connection_lost();
                 self.automations.connection_lost();
+                self.reactions_connection_lost();
                 #[cfg(feature = "just-chat")]
                 self.chat_disconnected(cx);
                 self.sidebar.placing.clear();
@@ -2850,12 +2868,21 @@ impl Root {
                     notify::show(notification.title.clone(), clicked);
                 }
                 after.plugins_changed |= matches!(message, HubToClient::Plugins { .. } | HubToClient::Snapshot { .. });
+                // The Reactions are synced again as the Beta features change, as they are as the machines do.
+                after.machines_changed |= matches!(message, HubToClient::Beta { .. });
                 // What the machines did not take: of the open session, and the answers.
                 let version = live.machines.list.version();
                 let message = live.machines.apply(message);
                 after.machines_changed |= live.machines.list.version() != version;
                 if let Some(HubToClient::ServerResult { request_id, result }) = &message {
                     live.beta_result(request_id, result);
+                }
+                // A Reaction's run, as it starts and as it ends: kept while the Reactions are shown, else left as the
+                // 「自動処理」 screen reads its records itself (4rtofl/Gasho.Epic#823).
+                if let Some(HubToClient::AutomationRun { machine, run }) = &message
+                    && reactions::shown(live)
+                {
+                    live.reaction_records.told(machine, (**run).clone());
                 }
                 if machines_changed {
                     let unified = live.machines.beta_enabled(UNIFIED_ACCOUNTS);
@@ -2965,6 +2992,7 @@ impl Root {
                 // The runs are read again as an automation runs, or a working server comes or goes.
                 if after.machines_changed {
                     self.sync_automation_runs(cx);
+                    self.sync_reactions(cx);
                 }
                 if let Some(key) = removed_session {
                     self.drafts.remove(&key);
@@ -3040,6 +3068,7 @@ impl Root {
                     self.settings_result(&request_id, &result, cx);
                     self.place_result(&request_id, &result, cx);
                     self.worktree_history_result(&request_id, &result, cx);
+                    self.reactions_result(&request_id, &result, cx);
                     #[cfg(feature = "just-chat")]
                     self.chat_command_result(&request_id, &result, cx);
                 }
@@ -3269,6 +3298,8 @@ impl Root {
             }
             InputEvent::Edited if index == DEVICE_NAME => self.device_name_edited(cx),
             InputEvent::Edited if index == SESSION_NAME => self.session_name_edited(cx),
+            // The glyph follows the name written.
+            InputEvent::Edited if index == REACTION_NAME => cx.notify(),
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
             InputEvent::Edited if matches!(index, PAGE_QUERY | SETTINGS_QUERY | BETA_QUERY) => cx.notify(),
             // A code typed: the page was gone to (gasho-web's `setOpened(true)`).
@@ -3347,6 +3378,7 @@ impl Root {
                 API_NAME | API_URL | API_MODEL | API_TOKENS | API_KEY => self.send_api_account(cx),
                 DEVICE_NAME => self.save_device_name(cx),
                 SESSION_NAME => self.save_session_name(cx),
+                REACTION_NAME => self.send_reaction_dialog(cx),
                 NAMES_SEARCH | NAMES_REPLACE => self.rename_worktrees(cx),
                 PAGE_QUERY => {
                     if self.pick_listed(cx) {
@@ -5043,6 +5075,10 @@ impl Render for Root {
             (Route::Plugins, _, _) => {
                 plugins::render(live, &self.plugins, main_width, &self.parts.root_motion, window, cx).into_any_element()
             }
+            // The list of the Reactions and a conversation, in place of the 「自動処理」 screen (4rtofl/Gasho.Epic#823).
+            (Route::Automations, _, _) if reactions::shown(live) => {
+                reactions::render(self, live, f32::from(window.viewport_size().width), main_width, cx)
+            }
             (Route::Automations, _, _) => {
                 automations::render(live, &self.automations, main_width, cx).into_any_element()
             }
@@ -5148,7 +5184,7 @@ impl Render for Root {
         let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));
         // Before the sidebar, whose filter menu is deferred after it.
         let page = page.when(
-            menu.is_some() || self.sidebar.filter_open || self.sidebar.more_open,
+            menu.is_some() || self.sidebar.filter_open || self.sidebar.more_open || self.reactions.more_open,
             |b| b.child(dialogs::menu_backdrop(window, cx)),
         );
         // The drawer, the viewers and the accounts lie over the conversation: `Shell` draws them after it.
@@ -5158,6 +5194,7 @@ impl Render for Root {
                 sidebar::render(
                     live,
                     &self.sidebar,
+                    &self.reactions,
                     self.shown_list(live, &lists),
                     sidebar::Place::Beside {
                         over: &self.parts.root_motion,
@@ -5809,6 +5846,8 @@ impl Root {
         let entering_beta = route == Route::Beta && live.route != Route::Beta;
         // The 「自動処理」 screen reads its record again, and forgets what it showed, as it is opened from another.
         let entering_automations = route == Route::Automations && live.route != Route::Automations;
+        let reactions_shown = reactions::shown(live);
+        let to_automations = route == Route::Automations;
         if route == Route::Beta {
             self.beta_page.open();
         }
@@ -5844,8 +5883,12 @@ impl Root {
             self.set_value(BETA_QUERY, "", cx);
         }
         if entering_automations {
-            self.automations.enter(cx);
+            self.automations.enter(reactions_shown, cx);
             self.sync_automation_runs(cx);
+        }
+        // The Reactions' screen opens the conversation it shows, which went as the route changed.
+        if to_automations {
+            self.sync_reactions(cx);
         }
         if self.select_open() {
             self.keep_sidebar();
@@ -6234,6 +6277,7 @@ impl Root {
             || self.popover.is_some()
             || self.sidebar.filter_open
             || self.sidebar.more_open
+            || self.reactions.more_open
             || self.sidebar.drawer
             || self.accounts.open
     }
@@ -6370,6 +6414,7 @@ impl Root {
             "up" | "down" if self.palette.is_some() && !m.modified() => self.step_palette(if up { -1 } else { 1 }, cx),
             "escape" if self.sidebar.filter_open => self.toggle_filter(cx),
             "escape" if self.sidebar.more_open => self.close_more(cx),
+            "escape" if self.reactions.more_open => self.close_reactions_more(cx),
             "escape" if !self.sidebar.selection.is_empty() && self.focus.is_focused(window) => {
                 self.clear_worktree_selection(cx)
             }
@@ -8471,6 +8516,8 @@ mod tests {
                             panel_flags: Default::default(),
                             outside_dismissed: Default::default(),
                             theme: Default::default(),
+                            reactions_opened: Default::default(),
+                            reactions_last: None,
                         },
                     )
                     .unwrap();
@@ -8672,6 +8719,7 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx).form().mono()),
             cx.new(|cx| TextInput::new(false, "", "", cx).form().mono()),
             cx.new(|cx| TextInput::new(false, "", "", cx).form().mono().right_room(36.)),
+            cx.new(|cx| TextInput::new(false, "", "", cx).form().max_chars(reactions::MAX_NAME)),
         ];
         let connected = Connected {
             server: "http://127.0.0.1:0".into(),
@@ -8689,6 +8737,7 @@ mod tests {
             connected,
             link: Link::Online,
             machines: Machines::default(),
+            reaction_records: reactions::Records::default(),
             beta_changes: HashMap::new(),
             senju: screens::SenjuOps::default(),
             route: Route::Session {
@@ -8794,6 +8843,7 @@ mod tests {
             settings: settings::Settings::default(),
             accounts: accounts::Accounts::default(),
             automations: automations::Automations::new(cx),
+            reactions: reactions::Reactions::default(),
             chat_text_size: config::CHAT_TEXT_DEFAULT,
             notify: config::Notify::default(),
             window_active: false,
