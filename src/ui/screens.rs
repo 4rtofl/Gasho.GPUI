@@ -457,6 +457,8 @@ fn senju_card(live: &Live, s: &SenjuInfo, cx: &Context<Root>) -> AnyElement {
             b.child(
                 div()
                     .debug_selector(|| "senju-operator".into())
+                    .flex()
+                    .flex_wrap()
                     .border_t_1()
                     .border_color(border())
                     .px_4()
