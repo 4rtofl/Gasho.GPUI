@@ -3228,6 +3228,28 @@ fn a_session_with_a_profile_is_not_listed() {
     assert!(!chat.is_listed());
 }
 
+// gasho-daemon may tell a Reaction's conversation by the Reaction's chatSessionId before the session has its
+// automationId (just after automation.create): no list shows it, nor keeps its folder as a worktree.
+#[test]
+fn a_reactions_conversation_is_not_listed_before_it_has_its_automation_id() {
+    let machine: MachineInfo = serde_json::from_value(json!({
+        "id": "m", "name": "box", "connected": true,
+        "sessions": [
+            {"sessionId": "c", "cwd": "/chat", "status": "idle", "managed": true},
+            {"sessionId": "s", "cwd": "/repo", "status": "idle", "managed": true}
+        ],
+        "automations": [{"id": "a", "name": "ci-fix", "enabled": false, "draft": true, "chatSessionId": "c"}]
+    }))
+    .unwrap();
+    let (chat, other) = (&machine.sessions[0], &machine.sessions[1]);
+    assert!(chat.is_listed(), "by itself it looks like any session");
+    assert!(!machine.lists(chat));
+    assert!(machine.lists(other));
+    let listed = gasho_gpui::worktree::worktrees_with(std::slice::from_ref(&machine), &Default::default());
+    let paths: Vec<&str> = listed.iter().map(|w| w.path.as_str()).collect();
+    assert_eq!(paths, ["/repo"]);
+}
+
 #[test]
 fn the_reactions_commands_are_sent_as_gasho_daemon_reads_them() {
     let sent = |message: ClientToHub| serde_json::to_value(&message).unwrap();

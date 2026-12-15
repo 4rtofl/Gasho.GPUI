@@ -16,7 +16,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::automation::{
-    Automation, AutomationFolder, AutomationRun, condition_texts, event_text, folder_text, skip_text, trigger_text,
+    Automation, AutomationFolder, AutomationRun, condition_texts, event_text, folder_text, result_text, skip_text,
+    trigger_text,
 };
 use gasho_gpui::motion::{DurationSpring, Tween};
 use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo};
@@ -655,7 +656,8 @@ fn runs_section(live: &Live, page: &Automations, cards: bool, clock: &Clock, cx:
 pub(super) type OpenPost = fn(&mut Root, &RunRow, &mut Context<Root>);
 
 /// The records `runs` (none until they are read), with why they could not all be read: the table, or 「読み込み中…」.
-/// `open_post`: they are the Reactions' (4rtofl/Gasho.Epic#823), called so, and a row's name and event open its post.
+/// `open_post`: they are the Reactions' (4rtofl/Gasho.Epic#823), called so: a row's event opens its post, its name the
+/// Reaction's conversation.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn records(
     live: &Live,
@@ -846,6 +848,12 @@ fn table(
     div().w_full().flex().flex_col().child(toolbar).child(frame)
 }
 
+/// The shares of the name, the event and the result: the Reactions' record's are gasho-web's `RunsPane`'s
+/// (`minmax(0, 1.2fr)`, `minmax(0, 2fr)`, `minmax(0, 1.6fr)`).
+fn grows(reactions: bool) -> [f32; 3] {
+    if reactions { [1.2, 2., 1.6] } else { [1., 2., 2.] }
+}
+
 /// The share of the row each column takes (`110px`, `minmax(0, 1fr)`, `minmax(0, 2fr)`, `minmax(0, 2fr)`), its
 /// content `px-3` in it: the padding is in the share, as a grid's track has it.
 fn cell(grow: Option<f32>, content: impl IntoElement) -> Div {
@@ -913,9 +921,9 @@ fn table_header(page: &Automations, scrolled: bool, reactions: bool, cx: &Contex
             }])
         })
         .child(cell(None, sortable(Column::At)).h_full())
-        .child(cell(Some(1.), sortable(Column::Name)).h_full())
-        .child(cell(Some(2.), plain("出来事")).h_full())
-        .child(cell(Some(2.), plain("結果")).h_full())
+        .child(cell(Some(grows(reactions)[0]), sortable(Column::Name)).h_full())
+        .child(cell(Some(grows(reactions)[1]), plain("出来事")).h_full())
+        .child(cell(Some(grows(reactions)[2]), plain("結果")).h_full())
 }
 
 /// The cards' header: the column to sort by, and which way (`DataTable`'s `select` and its button).
@@ -1016,9 +1024,21 @@ fn event_cell(row: &RunRow, offset: i64, open_post: Option<OpenPost>, cx: &Conte
     }
 }
 
-/// The session a run started (a link while it is there), or why it started none (gasho-web's `RunResult`).
-fn result_cell(live: &Live, row: &RunRow, cx: &Context<Root>) -> Div {
+/// The session a run started (a link while it is there), or why it started none (gasho-web's `RunResult`); in the
+/// Reactions' record, what came of it ([`result_text`]), as its post has the session.
+fn result_cell(live: &Live, row: &RunRow, reactions: bool, cx: &Context<Root>) -> Div {
     let r = &row.run;
+    if reactions {
+        return div()
+            .min_w_0()
+            .tw_text_xs()
+            .text_color(if r.skipped.is_some() {
+                rgb(AMBER_400)
+            } else {
+                alpha(FOREGROUND(), 0xcc)
+            })
+            .child(result_text(r));
+    }
     let there = r.session_id.as_ref().filter(|id| {
         (live.machines.list.iter())
             .find(|m| m.id == row.machine)
@@ -1052,35 +1072,45 @@ fn result_cell(live: &Live, row: &RunRow, cx: &Context<Root>) -> Div {
         .when_some(r.error.clone(), |b, e| b.child(div().text_color(MUTED_FG()).child(e)))
 }
 
-/// The name of a run's automation; a Reaction's, with its emoji or initials, opens its post.
+/// The name of a run's automation; a Reaction's, with its emoji or initials, opens its conversation (gasho-web's
+/// `RunsPane`), or says it was removed.
 fn name_cell(live: &Live, row: &RunRow, open_post: Option<OpenPost>, cx: &Context<Root>) -> AnyElement {
-    let Some(open) = open_post else {
+    if open_post.is_none() {
         return div().min_w_0().child(row.run.name.clone()).into_any_element();
-    };
+    }
     let automation = (live.machines.list.iter())
         .find(|m| m.id == row.machine)
         .and_then(|m| m.automations.iter().flatten().find(|a| a.id == row.run.automation_id));
-    let shown = row.clone();
+    let Some(a) = automation else {
+        return div()
+            .min_w_0()
+            .truncate()
+            .font_weight(FontWeight::NORMAL)
+            .text_color(MUTED_FG())
+            .child(format!("{}（削除済み）", row.run.name))
+            .into_any_element();
+    };
+    let (text, emoji) = gasho_gpui::automation::glyph(a);
+    let (machine, id) = (row.machine.clone(), a.id.clone());
+    let name = format!("automation-name-{}-{}", row.machine, row.run.id);
     div()
-        .id(SharedString::from(format!(
-            "automation-name-{}-{}",
-            row.machine, row.run.id
-        )))
+        .id(SharedString::from(name.clone()))
+        .debug_selector(move || name)
         .min_w_0()
         .flex()
         .items_center()
         .gap(px(6.))
         .cursor_pointer()
-        .children(automation.map(|a| {
-            let (text, emoji) = gasho_gpui::automation::glyph(a);
+        .hover_now(|s| s.underline())
+        .child(
             div()
                 .flex_none()
                 .text_size(px(if emoji { 14. } else { 12. }))
                 .text_color(MUTED_FG())
-                .child(text)
-        }))
-        .child(div().min_w_0().truncate().child(row.run.name.clone()))
-        .on_click(cx.listener(move |this, _, _, cx| open(this, &shown, cx)))
+                .child(text),
+        )
+        .child(div().min_w_0().truncate().child(a.name.clone()))
+        .on_click(cx.listener(move |this, _, _, cx| this.open_reaction(&machine, &id, cx)))
         .into_any_element()
 }
 
@@ -1094,6 +1124,8 @@ fn run_row(
     cx: &Context<Root>,
 ) -> impl IntoElement {
     let pad = |grow, content: AnyElement| cell(grow, div().py(px(14.)).min_w_0().child(content));
+    let reactions = open_post.is_some();
+    let grow = grows(reactions);
     div()
         .id(SharedString::from(format!(
             "automation-row-{}-{}",
@@ -1109,12 +1141,15 @@ fn run_row(
         .text_color(NEUTRAL_300())
         .child(pad(None, clock.relative(row.run.at).into_any_element()))
         .child(
-            pad(Some(1.), name_cell(live, row, open_post, cx))
+            pad(Some(grow[0]), name_cell(live, row, open_post, cx))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(NEUTRAL_100()),
         )
-        .child(pad(Some(2.), event_cell(row, offset, open_post, cx)))
-        .child(pad(Some(2.), result_cell(live, row, cx).into_any_element()))
+        .child(pad(Some(grow[1]), event_cell(row, offset, open_post, cx)))
+        .child(pad(
+            Some(grow[2]),
+            result_cell(live, row, reactions, cx).into_any_element(),
+        ))
 }
 
 /// A run as a card, on a narrow screen: its automation's name, then the other columns two to a line.
@@ -1150,7 +1185,10 @@ fn run_card(
                 [
                     field("時刻", div().child(clock.relative(row.run.at)).into_any_element()),
                     field("出来事", event_cell(row, offset, open_post, cx)),
-                    field("結果", result_cell(live, row, cx).into_any_element()),
+                    field(
+                        "結果",
+                        result_cell(live, row, open_post.is_some(), cx).into_any_element(),
+                    ),
                 ]
                 .into_iter()
                 .map(|f| f.w(gpui::relative(0.5)).pr_2()),

@@ -10,7 +10,7 @@
 //! `components/skill-tags.tsx` shows them (4rtofl/Gasho.Epic#322, #405).
 
 use crate::ui::theme::rgb;
-use gasho_gpui::automation::{Automation, AutomationRun, event_text};
+use gasho_gpui::automation::{Automation, AutomationRun, event_text, month_day_time};
 use gasho_gpui::motion::{Spring, SpringRun, Tween};
 use gasho_gpui::reply_turns;
 use gasho_gpui::senju;
@@ -1089,7 +1089,7 @@ pub(super) fn render(
         let page = match (pages.sent.filter(|_| latest), pages.post(cur).zip(pages.reaction)) {
             (Some(sent), _) => sent_page_view(cur + 1, sent, layer, scale, clock),
             (None, Some((run, (machine, a)))) => {
-                let at = clock.time_of_day(run.at);
+                let at = month_day_time(run.at, clock.offset());
                 let post = reactions::Post {
                     run,
                     machine,

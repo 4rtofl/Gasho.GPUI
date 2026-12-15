@@ -1248,6 +1248,15 @@ pub struct AgentStateLine {
 }
 
 impl MachineInfo {
+    /// Whether the lists and notifications show `session` of this working server ([`SessionInfo::is_listed`]): a
+    /// Reaction's conversation is also told by the Reaction's `chatSessionId`, which gasho-daemon may tell before the
+    /// session has its `automationId` (as gasho-web's, 4rtofl/Gasho.Epic#823).
+    pub fn lists(&self, session: &SessionInfo) -> bool {
+        session.is_listed()
+            && !(self.automations.iter().flatten())
+                .any(|a| a.chat_session_id.as_deref() == Some(session.session_id.as_str()))
+    }
+
     /// Why it has no Antigravity though its gasho-daemon knows it (an older one lists none, which is told apart by its
     /// version). None where it has Antigravity, or while the Gasho server's version is not known.
     pub fn antigravity_absence(&self, hub_version: Option<&str>) -> Option<AntigravityAbsence> {
@@ -2074,8 +2083,9 @@ pub struct SessionInfo {
 }
 
 impl SessionInfo {
-    /// Whether the lists and notifications show it. A session with a profile (a chat), and a Reaction's
-    /// conversation, have a screen of their own, and show in none of them.
+    /// Whether the lists and notifications show it, as it tells of itself ([`MachineInfo::lists`] also asks its
+    /// working server's Reactions). A session with a profile (a chat), and a Reaction's conversation, have a screen of
+    /// their own, and show in none of them.
     pub fn is_listed(&self) -> bool {
         self.profile.is_none() && self.automation_id.is_none()
     }
@@ -3113,7 +3123,7 @@ impl Machines {
     /// Whether `notification` is shown: not of a session with a profile.
     pub fn notification_is_listed(&self, notification: &GashoNotification) -> bool {
         self.session(&notification.machine, &notification.session_id)
-            .is_none_or(|(_, s)| s.is_listed())
+            .is_none_or(|(m, s)| m.lists(s))
     }
 
     /// Whether `notification` is of a kind the home shows (`ServerInfo::home_notification_kinds`; none: all).
@@ -3142,8 +3152,8 @@ impl Machines {
         self.list
             .iter()
             .filter(|m| m.connected)
-            .flat_map(|m| &m.sessions)
-            .filter(|s| !s.is_listed() && (s.status == SessionStatus::Waiting || !s.permission_requests.is_empty()))
+            .flat_map(|m| m.sessions.iter().map(move |s| (m, s)))
+            .filter(|(m, s)| !m.lists(s) && (s.status == SessionStatus::Waiting || !s.permission_requests.is_empty()))
             .count()
     }
 

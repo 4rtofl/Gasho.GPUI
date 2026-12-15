@@ -209,6 +209,32 @@ fn the_screen_lists_the_reactions_beside_the_conversation_of_the_one_that_ran_la
     root.update(cx, |root, _| {
         assert!(root.detail_ref().is_none(), "no conversation beside the records")
     });
+
+    // As gasho-web's records: a row's name opens its Reaction's conversation; a removed one's is only named.
+    root.update(cx, |root, _| {
+        let records = &mut live(root).reaction_records;
+        records.told("m1", run("p1", T, Some("## CI を直しました")));
+        let mut gone = run("p2", T - HOUR, None);
+        gone.automation_id = "removed".into();
+        records.told("m1", gone);
+        records.machines.get_mut("m1").expect("told").read = true;
+    });
+    redraw(&root, cx);
+    assert!(
+        at(cx, "automation-name-m1-p2").is_none(),
+        "a removed Reaction's is not a link"
+    );
+    let name = at(cx, "automation-name-m1-p1").expect("its name is drawn");
+    cx.simulate_click(name.center(), gpui::Modifiers::none());
+    root.update(cx, |root, _| {
+        assert_eq!(
+            root.reactions.pane,
+            Pane::Chat {
+                machine: "m1".into(),
+                id: "a1".into()
+            }
+        )
+    });
 }
 
 // A conversation opened reads its posts up to its last run, where the working server's clock is ahead of this one's
@@ -299,6 +325,16 @@ fn a_run_is_a_post_among_the_pages_of_its_conversation(app: &mut TestAppContext)
     assert!(at(cx, "post-working").is_none());
     assert!(at(cx, "post-answer").is_some());
     assert!(at(cx, "post-status").is_some());
+    // Its session gone, it says so (gasho-web's 「終了したセッション」); there, 「セッションを開く」.
+    assert!(at(cx, "post-ended").is_some());
+    assert!(at(cx, "post-session").is_none());
+    root.update(cx, |root, _| {
+        let session = serde_json::from_value(json!({"sessionId": "r1", "cwd": "/repo", "status": "idle"})).unwrap();
+        live(root).machines.list[0].sessions.push(session);
+    });
+    redraw(&root, cx);
+    assert!(at(cx, "post-session").is_some());
+    assert!(at(cx, "post-ended").is_none());
 
     // Off, the conversation shows no post, as the 「自動処理」 screen shows none.
     root.update(cx, |root, _| {

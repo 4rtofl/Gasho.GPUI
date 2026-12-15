@@ -412,12 +412,60 @@ pub fn skip_text(run: &AutomationRun) -> Option<&'static str> {
     })
 }
 
+/// What the Reactions' record says came of a run (gasho-web's `resultText`): why it started nothing, that it works, the
+/// first line of the session's last reply (without a heading's `#`), or that it replied nothing.
+pub fn result_text(run: &AutomationRun) -> String {
+    if let Some(skipped) = skip_text(run) {
+        return skipped.into();
+    }
+    if run.working() {
+        return "動いています".into();
+    }
+    let first = (run.summary.as_deref().unwrap_or_default().trim().lines())
+        .find(|line| !line.trim().is_empty())
+        .map(|line| line.trim_start_matches('#').trim_start().to_owned());
+    match first {
+        Some(first) => first,
+        None if run.finished_at.is_some() => "返答の文はありません".into(),
+        None => "-".into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn trigger(json: &str) -> AutomationTrigger {
         serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn a_reactions_record_says_what_came_of_a_run_as_gasho_web_does() {
+        let run = |extra: serde_json::Value| -> AutomationRun {
+            let mut run = serde_json::json!({"id": "r", "automationId": "a", "name": "ci-fix", "at": 1.,
+                "event": {"kind": "manual", "at": 1.}});
+            run.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            serde_json::from_value(run).unwrap()
+        };
+        let cases = [
+            (
+                serde_json::json!({"skipped": "noWorktree"}),
+                "worktree が無いので見送りました",
+            ),
+            (serde_json::json!({"sessionId": "s"}), "動いています"),
+            (
+                serde_json::json!({"sessionId": "s", "finishedAt": 2., "summary": "\n## CI を直しました\n\n詳しく"}),
+                "CI を直しました",
+            ),
+            (
+                serde_json::json!({"sessionId": "s", "finishedAt": 2.}),
+                "返答の文はありません",
+            ),
+            (serde_json::json!({}), "-"),
+        ];
+        for (extra, said) in cases {
+            assert_eq!(result_text(&run(extra)), said);
+        }
     }
 
     #[test]

@@ -2115,7 +2115,7 @@ fn render_machines(machines: &[MachineInfo], latest: Option<&LatestVersions>, no
         .flex_col()
         .gap(px(10.))
         .children(machines.iter().map(|m| {
-            let shown = m.sessions.iter().filter(|s| s.managed && s.is_listed()).count();
+            let shown = m.sessions.iter().filter(|s| s.managed && m.lists(s)).count();
             let facts = if m.connected {
                 format!(
                     "接続中・セッション {shown}{}{}",
