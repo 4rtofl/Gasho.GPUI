@@ -584,18 +584,126 @@ pub const OPERATION_ICONS: &[(&str, &str)] = &[
     ("Gasho:terminal.end", "square-terminal"),
 ];
 
-/// The icon of an operation the home screen lists; `None` for one it does not.
+/// The calls of a session's screen tools gasho-daemon records (`Gasho:screen.<command>`, the Beta feature
+/// [`SENJU`](crate::state::SENJU)), with the icon each shows.
+pub const SCREEN_OPERATION_ICONS: &[(&str, &str)] = &[
+    ("Gasho:screen.screenshot", "camera"),
+    ("Gasho:screen.zoom", "zoom-in"),
+    ("Gasho:screen.click", "mouse-pointer-click"),
+    ("Gasho:screen.type_text", "keyboard"),
+    ("Gasho:screen.key", "command"),
+    ("Gasho:screen.scroll", "mouse"),
+    ("Gasho:screen.move", "mouse-pointer-2"),
+    ("Gasho:screen.drag", "grab"),
+    ("Gasho:screen.devices", "monitor-smartphone"),
+    ("Gasho:screen.wait", "hourglass"),
+];
+
+/// The icon of the row of a session's screen operations in a row.
+pub const SCREEN_OPERATIONS_ICON: &str = "monitor";
+
+/// The icon of an operation the home screen lists; `None` for one it does not. The screen operations are among them.
 pub fn operation_icon(event: &str) -> Option<&'static str> {
-    OPERATION_ICONS.iter().find(|(e, _)| *e == event).map(|(_, icon)| *icon)
+    OPERATION_ICONS
+        .iter()
+        .chain(SCREEN_OPERATION_ICONS)
+        .find(|(e, _)| *e == event)
+        .map(|(_, icon)| *icon)
 }
 
-/// The latest `n` operations the home screen lists, the latest first.
-pub fn recent_operations(operations: &[MachineHookEvent], n: usize) -> Vec<&MachineHookEvent> {
-    let listed: Vec<&MachineHookEvent> = operations
-        .iter()
-        .filter(|e| operation_icon(&e.event).is_some())
-        .collect();
-    listed.into_iter().rev().take(n).collect()
+/// Whether an operation is a call of a screen tool.
+pub fn is_screen_operation(event: &str) -> bool {
+    SCREEN_OPERATION_ICONS.iter().any(|(e, _)| *e == event)
+}
+
+/// A row of the home screen's operations.
+#[derive(Debug, Clone, PartialEq)]
+pub enum OperationRow<'a> {
+    One(&'a MachineHookEvent),
+    /// Two or more screen operations of one session with no other operation listed between them, the latest first.
+    Screen(Vec<&'a MachineHookEvent>),
+}
+
+impl<'a> OperationRow<'a> {
+    /// The latest operation of the row: its session, and its time.
+    pub fn latest(&self) -> &'a MachineHookEvent {
+        match self {
+            Self::One(e) => e,
+            Self::Screen(calls) => calls[0],
+        }
+    }
+
+    pub fn icon(&self) -> &'static str {
+        match self {
+            Self::One(e) => operation_icon(&e.event).unwrap_or("send"),
+            Self::Screen(_) => SCREEN_OPERATIONS_ICON,
+        }
+    }
+
+    pub fn text(&self) -> String {
+        match self {
+            Self::One(e) => operation_text(e),
+            Self::Screen(calls) => screen_operations_text(calls),
+        }
+    }
+}
+
+/// The latest `n` rows of the operations the home screen lists, the latest first. With `screens` (the Beta feature
+/// senju enabled), the screen operations are listed too, those of a session in a row as one row.
+pub fn recent_operations(operations: &[MachineHookEvent], n: usize, screens: bool) -> Vec<OperationRow<'_>> {
+    let mut rows: Vec<OperationRow> = Vec::new();
+    let listed = operations.iter().rev().filter(|e| {
+        if is_screen_operation(&e.event) {
+            screens
+        } else {
+            operation_icon(&e.event).is_some()
+        }
+    });
+    for e in listed {
+        if is_screen_operation(&e.event)
+            && let Some(last) = rows.last_mut()
+        {
+            let latest = last.latest();
+            let joined =
+                is_screen_operation(&latest.event) && latest.machine == e.machine && latest.session_id == e.session_id;
+            if joined {
+                match last {
+                    OperationRow::One(one) => *last = OperationRow::Screen(vec![one, e]),
+                    OperationRow::Screen(calls) => calls.push(e),
+                }
+                continue;
+            }
+        }
+        if rows.len() == n {
+            break;
+        }
+        rows.push(OperationRow::One(e));
+    }
+    rows
+}
+
+/// The Senju a screen operation used, by its name: before the first ": " of its summary. None for a command that
+/// uses none (`devices`, `wait`).
+pub fn screen_device(e: &MachineHookEvent) -> Option<&str> {
+    if matches!(e.event.as_str(), "Gasho:screen.devices" | "Gasho:screen.wait") {
+        return None;
+    }
+    let summary = e.summary.as_deref()?;
+    summary.split_once(": ").map(|(name, _)| name).filter(|n| !n.is_empty())
+}
+
+/// 「画面の操作 N 回・<the latest call's Senju>」, with 「ほか」 where the calls used more Senjus than it.
+pub fn screen_operations_text(calls: &[&MachineHookEvent]) -> String {
+    let count = format!("画面の操作 {} 回", calls.len());
+    let mut devices = calls.iter().filter_map(|e| screen_device(e));
+    let Some(latest) = devices.next() else {
+        return count;
+    };
+    if devices.any(|d| d != latest) {
+        format!("{count}・{latest} ほか")
+    } else {
+        format!("{count}・{latest}")
+    }
 }
 
 /// The last part of a folder's path, or the path.
@@ -620,6 +728,13 @@ fn strip_marks(mut text: &str, is_mark: impl Fn(&str) -> bool) -> &str {
 /// One operation in words: the instruction's text, or what was done. The device that asked is left out.
 pub fn operation_text(e: &MachineHookEvent) -> String {
     let raw = e.summary.as_deref().unwrap_or("");
+    // A call of a screen tool: its summary as gasho-daemon wrote it.
+    if is_screen_operation(&e.event) {
+        return match raw.trim() {
+            "" => "画面の操作".into(),
+            summary => summary.to_owned(),
+        };
+    }
     // " (by device)" at the end.
     let summary = match raw.rfind(" (by ") {
         Some(at) if raw.trim_end().ends_with(')') => raw[..at].trim_end(),

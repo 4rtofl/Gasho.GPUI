@@ -10,7 +10,7 @@
 use crate::ui::theme::rgb;
 use crate::ui::theme::{NEUTRAL_100, NEUTRAL_700, Tint};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -18,16 +18,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use gasho_gpui::bulk_update::daemon_update_to;
 use gasho_gpui::config;
 use gasho_gpui::dashboard::{
-    self, Heatmap, MemoryLevel, StatusSummary, TokenTrend, Trend, compact, home_order, memory_meter, operation_icon,
-    operation_text, recent_operations, sent_trend, session_label, share, summary_of, token_day_of, token_trend_of,
-    usage_total, waiting_text,
+    self, Heatmap, MemoryLevel, OperationRow, SCREEN_OPERATIONS_ICON, StatusSummary, TokenTrend, Trend, compact,
+    home_order, memory_meter, operation_icon, operation_text, recent_operations, sent_trend, session_label, share,
+    summary_of, token_day_of, token_trend_of, usage_total, waiting_text,
 };
 use gasho_gpui::local_time;
 use gasho_gpui::motion::Tween;
 use gasho_gpui::notification_stack::{self, Drag, STACK_OFFSET, Target, step, targets};
 use gasho_gpui::state::{
-    GashoNotification, LatestVersions, MachineInfo, MachineList, Machines, PROMPT_TOOLS, SENJU, SessionInfo,
-    SessionStatus, TokenDay,
+    GashoNotification, LatestVersions, MachineHookEvent, MachineInfo, MachineList, Machines, PROMPT_TOOLS, SENJU,
+    SessionInfo, SessionStatus, TokenDay,
 };
 use gasho_gpui::usage::relative_time;
 use gasho_gpui::worktree::basename;
@@ -66,6 +66,8 @@ const PADDING: f32 = 24.;
 /// Sessions shown before "すべて表示".
 const SESSIONS_SHOWN: usize = 9;
 const OPERATIONS_SHOWN: usize = 6;
+/// The most an open row of screen operations lists before it scrolls: about six calls.
+const SCREEN_CALLS_HEIGHT: f32 = 288.;
 
 /// The kinds of tokens, in the order and colors of gasho-web's validated palette.
 const TOKEN_KINDS: [(&str, u32); 4] = [
@@ -115,6 +117,8 @@ pub(super) struct TileOrder {
     buttons: RefCell<Buttons>,
     /// 「すべて表示（N）」 was pressed in the sessions' tile: every card is shown, until 「少なく表示」.
     all_sessions: bool,
+    /// The rows of screen operations opened in the operations' tile, by [`screen_row_key`].
+    screen_open: HashSet<String>,
 }
 
 /// The buttons of the home Tab reaches, as drawn: each keeps its focus by its key while it is drawn frame after frame.
@@ -192,6 +196,7 @@ impl TileOrder {
             _blurs: Vec::new(),
             buttons: RefCell::default(),
             all_sessions: false,
+            screen_open: HashSet::new(),
         }
     }
 
@@ -718,7 +723,7 @@ pub fn render_home(
         false,
         "operations",
         tile(Some(("circle-dot", "最近の操作")))
-            .child(render_operations(live, now, buttons, cx))
+            .child(render_operations(live, &root.home_tiles.screen_open, now, buttons, cx))
             .into_any_element(),
     ));
     tiles.push((
@@ -2023,81 +2028,154 @@ fn render_heatmap(
         .into_any_element()
 }
 
-fn render_operations(live: &Live, now: f64, buttons: &RefCell<Buttons>, cx: &Context<Root>) -> AnyElement {
-    let items = recent_operations(&live.machines.operations, OPERATIONS_SHOWN);
-    if items.is_empty() {
+/// The key a row of a session's screen operations in a row is kept open by: its first call, which stays as later ones
+/// join it.
+fn screen_row_key(calls: &[&MachineHookEvent]) -> String {
+    let first = calls[calls.len() - 1];
+    format!("{}/{}/{}", first.machine, first.session_id, first.at)
+}
+
+/// The latest operations (gasho-web's `OperationsList`): a session's screen operations in a row (the Beta feature
+/// senju) as one row, which `open` keeps open, listing each call under it.
+fn render_operations(
+    live: &Live,
+    open: &HashSet<String>,
+    now: f64,
+    buttons: &RefCell<Buttons>,
+    cx: &Context<Root>,
+) -> AnyElement {
+    let rows = recent_operations(
+        &live.machines.operations,
+        OPERATIONS_SHOWN,
+        live.machines.beta_enabled(SENJU),
+    );
+    if rows.is_empty() {
         return div()
             .tw_text_sm()
             .text_color(MUTED_FG())
             .child("まだ操作はありません。")
             .into_any_element();
     }
+    let place_of = |e: &MachineHookEvent| {
+        let machine = live.machines.list.iter().find(|m| m.id == e.machine);
+        let session = machine.and_then(|m| m.sessions.iter().find(|s| s.session_id == e.session_id));
+        let place = match session {
+            Some(s) => session_label(s),
+            None if e.session_id.is_empty() || e.event == "Gasho:session.remove" => {
+                machine.map(|m| m.name.clone()).unwrap_or_else(|| {
+                    if e.event.starts_with("Gasho:plugin.") {
+                        "プラグイン".into()
+                    } else {
+                        String::new()
+                    }
+                })
+            }
+            None => "終了したセッション".into(),
+        };
+        let opens = machine.zip(session).map(|(m, s)| (m.id.clone(), s.session_id.clone()));
+        (place, opens)
+    };
+    // An operation's row: its icon, its words and what is under them; one that opens its session when pressed.
+    let line = |id: SharedString, name: &'static str, text: String, under: String| {
+        div()
+            .id(id)
+            .flex()
+            .items_start()
+            .gap(px(10.))
+            .px_2()
+            .py(px(6.))
+            .rounded(px(RADIUS_LG))
+            .child(div().mt(px(2.)).child(icon(name, 14., NEUTRAL_500())))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().tw_text_sm().text_color(FOREGROUND()).child(text))
+                    .child(div().truncate().tw_text_xs().text_color(MUTED_FG()).child(under)),
+            )
+    };
+    let opening = |row: gpui::Stateful<gpui::Div>, key: String, opens: Option<(String, String)>| match opens {
+        Some((machine_id, session_id)) => {
+            let focus = buttons.borrow_mut().button("operations", key, cx);
+            focusable_button(
+                row.cursor_pointer().hover_now(|b| b.bg(white(0x0a))),
+                &focus,
+                move |this, _, cx| this.open_session(&machine_id, &session_id, cx),
+                cx,
+            )
+            .into_any_element()
+        }
+        None => row.into_any_element(),
+    };
     div()
         .flex()
         .flex_col()
         .gap(px(2.))
-        .children(items.into_iter().enumerate().map(|(i, e)| {
-            let machine = live.machines.list.iter().find(|m| m.id == e.machine);
-            let session = machine.and_then(|m| m.sessions.iter().find(|s| s.session_id == e.session_id));
-            let place = match session {
-                Some(s) => session_label(s),
-                None if e.session_id.is_empty() || e.event == "Gasho:session.remove" => {
-                    machine.map(|m| m.name.clone()).unwrap_or_else(|| {
-                        if e.event.starts_with("Gasho:plugin.") {
-                            "プラグイン".into()
-                        } else {
-                            String::new()
-                        }
-                    })
-                }
-                None => "終了したセッション".into(),
-            };
-            let row = div()
-                .id(("operation", i))
-                .flex()
-                .items_start()
-                .gap(px(10.))
-                .px_2()
-                .py(px(6.))
-                .rounded(px(RADIUS_LG))
-                .child(
-                    div()
-                        .mt(px(2.))
-                        .child(icon(operation_icon(&e.event).unwrap_or("send"), 14., NEUTRAL_500())),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .truncate()
-                                .tw_text_sm()
-                                .text_color(FOREGROUND())
-                                .child(operation_text(e)),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .tw_text_xs()
-                                .text_color(MUTED_FG())
-                                .child(format!("{place} · {}", relative_time(e.at, now))),
-                        ),
+        .children(rows.into_iter().enumerate().map(|(i, row)| {
+            let latest = row.latest();
+            let (place, opens) = place_of(latest);
+            let under = format!("{place} · {}", relative_time(latest.at, now));
+            let OperationRow::Screen(calls) = &row else {
+                return opening(
+                    line(format!("operation-{i}").into(), row.icon(), row.text(), under),
+                    format!("operation-{i}"),
+                    opens,
                 );
-            match (machine, session) {
-                (Some(m), Some(s)) => {
-                    let (machine_id, session_id) = (m.id.clone(), s.session_id.clone());
-                    let focus = buttons.borrow_mut().button("operations", format!("operation-{i}"), cx);
-                    focusable_button(
-                        row.cursor_pointer().hover_now(|b| b.bg(white(0x0a))),
-                        &focus,
-                        move |this, _, cx| this.open_session(&machine_id, &session_id, cx),
-                        cx,
+            };
+            let key = screen_row_key(calls);
+            let shown = open.contains(&key);
+            let focus = buttons.borrow_mut().button("operations", format!("operation-{i}"), cx);
+            let toggle = focusable_button(
+                line(format!("operation-{i}").into(), row.icon(), row.text(), under)
+                    .debug_selector(|| "screen-operations".into())
+                    .cursor_pointer()
+                    .hover_now(|b| b.bg(white(0x0a)))
+                    .child(div().mt(px(2.)).child(icon(
+                        if shown { "chevron-up" } else { "chevron-down" },
+                        14.,
+                        MUTED_FG(),
+                    ))),
+                &focus,
+                move |this, _, cx| {
+                    if !this.home_tiles.screen_open.remove(&key) {
+                        this.home_tiles.screen_open.insert(key.clone());
+                    }
+                    cx.notify();
+                },
+                cx,
+            );
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(toggle)
+                .when(shown, |b| {
+                    // Each call, the latest first, a little in; scrolled in the tile however many there are.
+                    b.child(
+                        div()
+                            .id(("screen-calls", i))
+                            .debug_selector(|| "screen-calls".into())
+                            .max_h(px(SCREEN_CALLS_HEIGHT))
+                            .overflow_y_scroll()
+                            .pl(px(24.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .children(calls.iter().enumerate().map(|(j, e)| {
+                                opening(
+                                    line(
+                                        format!("operation-{i}-{j}").into(),
+                                        operation_icon(&e.event).unwrap_or(SCREEN_OPERATIONS_ICON),
+                                        operation_text(e),
+                                        relative_time(e.at, now),
+                                    ),
+                                    format!("operation-{i}-{j}"),
+                                    opens.clone(),
+                                )
+                            })),
                     )
-                    .into_any_element()
-                }
-                _ => row.into_any_element(),
-            }
+                })
+                .into_any_element()
         }))
         .into_any_element()
 }
