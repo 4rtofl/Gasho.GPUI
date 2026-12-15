@@ -1446,7 +1446,7 @@ fn says_the_features_it_takes_and_asks_for_a_machine_again() {
         })
         .unwrap(),
         json!({"type":"features","features":["machine.sessions"],
-            "beta":["sidebar-items","unified-accounts","prompt-tools","senju"]})
+            "beta":["sidebar-items","unified-accounts","prompt-tools","senju","reactions"]})
     );
     assert_eq!(
         serde_json::to_value(ClientToHub::MachineGet { machine: "m1".into() }).unwrap(),
@@ -3221,6 +3221,128 @@ fn a_session_with_a_profile_is_not_listed() {
         .is_listed()
     );
     assert!(session("/a").is_listed());
+    // A Reaction's conversation has its screen (4rtofl/Gasho.Epic#823).
+    let chat: SessionInfo =
+        serde_json::from_value(json!({"sessionId": "s", "cwd": "/a", "automationId": "a1"})).unwrap();
+    assert_eq!(chat.automation_id.as_deref(), Some("a1"));
+    assert!(!chat.is_listed());
+}
+
+// gasho-daemon may tell a Reaction's conversation by the Reaction's chatSessionId before the session has its
+// automationId (just after automation.create): no list shows it, nor keeps its folder as a worktree.
+#[test]
+fn a_reactions_conversation_is_not_listed_before_it_has_its_automation_id() {
+    let machine: MachineInfo = serde_json::from_value(json!({
+        "id": "m", "name": "box", "connected": true,
+        "sessions": [
+            {"sessionId": "c", "cwd": "/chat", "status": "idle", "managed": true},
+            {"sessionId": "s", "cwd": "/repo", "status": "idle", "managed": true}
+        ],
+        "automations": [{"id": "a", "name": "ci-fix", "enabled": false, "draft": true, "chatSessionId": "c"}]
+    }))
+    .unwrap();
+    let (chat, other) = (&machine.sessions[0], &machine.sessions[1]);
+    assert!(chat.is_listed(), "by itself it looks like any session");
+    assert!(!machine.lists(chat));
+    assert!(machine.lists(other));
+    let listed = gasho_gpui::worktree::worktrees_with(std::slice::from_ref(&machine), &Default::default());
+    let paths: Vec<&str> = listed.iter().map(|w| w.path.as_str()).collect();
+    assert_eq!(paths, ["/repo"]);
+}
+
+#[test]
+fn the_reactions_commands_are_sent_as_gasho_daemon_reads_them() {
+    let sent = |message: ClientToHub| serde_json::to_value(&message).unwrap();
+    assert_eq!(
+        sent(ClientToHub::AutomationCreate {
+            request_id: "r".into(),
+            machine: "m".into(),
+            name: "ci-fix".into(),
+            emoji: None,
+        }),
+        json!({"type": "automation.create", "requestId": "r", "machine": "m", "name": "ci-fix"})
+    );
+    // An emoji absent stays as it is; null takes it off.
+    assert_eq!(
+        sent(ClientToHub::AutomationEdit {
+            request_id: "r".into(),
+            machine: "m".into(),
+            id: "a".into(),
+            name: Some("n".into()),
+            emoji: None,
+        }),
+        json!({"type": "automation.edit", "requestId": "r", "machine": "m", "id": "a", "name": "n"})
+    );
+    assert_eq!(
+        sent(ClientToHub::AutomationEdit {
+            request_id: "r".into(),
+            machine: "m".into(),
+            id: "a".into(),
+            name: None,
+            emoji: Some(None),
+        }),
+        json!({"type": "automation.edit", "requestId": "r", "machine": "m", "id": "a", "emoji": null})
+    );
+    for (message, kind) in [
+        (
+            ClientToHub::AutomationRemove {
+                request_id: "r".into(),
+                machine: "m".into(),
+                id: "a".into(),
+            },
+            "automation.remove",
+        ),
+        (
+            ClientToHub::AutomationRun {
+                request_id: "r".into(),
+                machine: "m".into(),
+                id: "a".into(),
+            },
+            "automation.run",
+        ),
+        (
+            ClientToHub::AutomationChat {
+                request_id: "r".into(),
+                machine: "m".into(),
+                id: "a".into(),
+            },
+            "automation.chat",
+        ),
+    ] {
+        assert_eq!(
+            sent(message),
+            json!({"type": kind, "requestId": "r", "machine": "m", "id": "a"})
+        );
+    }
+    assert_eq!(
+        sent(ClientToHub::AutomationRuns {
+            request_id: "r".into(),
+            machine: "m".into(),
+            id: Some("a".into()),
+            limit: 500,
+        }),
+        json!({"type": "automation.runs", "requestId": "r", "machine": "m", "id": "a", "limit": 500})
+    );
+}
+
+#[test]
+fn a_run_told_as_it_comes_and_the_id_of_a_reaction_made_are_read() {
+    let HubToClient::AutomationRun { machine, run } = read(
+        r#"{"type":"automationRun","machine":"m","run":{"id":"r","automationId":"a","name":"n","at":1,
+            "event":{"kind":"manual","at":1},"sessionId":"s","summary":"終わりました","finishedAt":2}}"#,
+    ) else {
+        panic!("not a run");
+    };
+    assert_eq!(machine, "m");
+    assert_eq!(run.automation_id, "a");
+    assert_eq!(run.finished_at, Some(2.));
+    let result: CommandResult =
+        serde_json::from_value(json!({"ok": true, "automationId": "a", "sessionId": "s"})).unwrap();
+    assert_eq!(result.automation_id.as_deref(), Some("a"));
+    assert_eq!(result.session_id.as_deref(), Some("s"));
+    let machine: MachineInfo =
+        serde_json::from_value(json!({"id": "m", "name": "m", "connected": true, "canReactions": true})).unwrap();
+    assert!(machine.can_reactions);
 }
 
 #[test]

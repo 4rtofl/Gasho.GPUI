@@ -130,8 +130,12 @@ pub(in crate::ui) fn first(live: &Live) -> Vec<Item> {
         Route::Plugins,
         super::plugins_badge(live),
     ));
-    // 4rtofl/Gasho.Epic#251.
-    items.push(page("automations", "自動処理", "bot", Route::Automations, None));
+    // 4rtofl/Gasho.Epic#251. While the Reactions are shown, they have their own heading in its place (4rtofl/Gasho.Epic#823):
+    // the item is not among those shown nor among those ordered in the settings, and the order kept keeps it where it
+    // was ([`sidebar_items::full_order`]), for when they are not.
+    if !super::super::reactions::shown(live) {
+        items.push(page("automations", "自動処理", "bot", Route::Automations, None));
+    }
     if live.machines.beta_features().is_some() {
         items.push(page("beta", "Beta 機能", "flask-conical", Route::Beta, None));
     }

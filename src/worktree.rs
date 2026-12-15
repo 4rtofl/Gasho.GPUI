@@ -469,7 +469,7 @@ pub fn worktrees_with(machines: &[MachineInfo], kept: &Kept) -> Vec<WorktreeEntr
     for machine in machines {
         // Those Gasho started, as gasho-web's `shownSessions`: one started outside it is told of only in a worktree
         // listed otherwise (`outside`).
-        for s in machine.sessions.iter().filter(|s| s.managed && s.is_listed()) {
+        for s in machine.sessions.iter().filter(|s| s.managed && machine.lists(s)) {
             let path = s.worktree.as_ref().map_or(s.cwd.as_str(), |w| w.path.as_str());
             let k = (machine.id.as_str(), path);
             let session = WorktreeSession {

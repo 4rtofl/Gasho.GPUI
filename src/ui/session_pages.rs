@@ -10,12 +10,13 @@
 //! `components/skill-tags.tsx` shows them (4rtofl/Gasho.Epic#322, #405).
 
 use crate::ui::theme::rgb;
+use gasho_gpui::automation::{Automation, AutomationRun, event_text, month_day_time};
 use gasho_gpui::motion::{Spring, SpringRun, Tween};
 use gasho_gpui::reply_turns;
 use gasho_gpui::senju;
 use gasho_gpui::state::{
-    CLAUDE, MachineHookEvent, PermissionDecision, PermissionRequestInfo, SENJU, SessionProfile, SessionStatus,
-    SkillInfo, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn,
+    CLAUDE, MachineHookEvent, MachineInfo, PermissionDecision, PermissionRequestInfo, SENJU, SessionProfile,
+    SessionStatus, SkillInfo, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
@@ -39,6 +40,7 @@ use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
 use super::markdown_view::{self, Look};
+use super::reactions;
 use super::reply_card::{self, CardsOf};
 use super::theme::*;
 use super::{Detail, INPUT, Live, PAGE_QUERY, Pending, PendingState, Root, Route, Screen};
@@ -230,24 +232,66 @@ fn sent_page(pending: &[Pending], turns: &[TranscriptTurn]) -> Option<SentPage> 
     })
 }
 
-/// The turns the pages show: those gasho-daemon listed, then the page of an instruction just sent.
+/// The turns the pages show: those gasho-daemon listed, then the page of an instruction just sent. In a Reaction's
+/// conversation (4rtofl/Gasho.Epic#823), its posts are pages among them, in the order of time.
 pub(super) struct Pages<'a> {
     pub(super) turns: Cow<'a, [TranscriptTurn]>,
     sent: Option<&'a SentPage>,
+    /// The run each page posts, by its place: none for a turn's; none at all out of a Reaction's conversation.
+    posts: Vec<Option<&'a AutomationRun>>,
+    /// The Reaction whose conversation it is, with its working server.
+    reaction: Option<(&'a MachineInfo, &'a Automation)>,
 }
 
-impl Pages<'_> {
-    /// The turns' states, while the session is `status`: an instruction just sent is at work from the start.
+impl<'a> Pages<'a> {
+    /// The turns' states, while the session is `status`: an instruction just sent is at work from the start; a post is
+    /// one, at work while the session it started is.
     fn states(&self, status: SessionStatus) -> Vec<TurnState> {
-        let last = self.turns.len().saturating_sub(1);
+        let last = self.latest_turn();
         self.turns
             .iter()
             .enumerate()
-            .map(|(i, turn)| match self.sent {
-                Some(_) if i == last => TurnState::Work,
-                _ => turns::turn_state(turn, i == last, status),
+            .map(|(i, turn)| match (self.post(i), self.sent) {
+                (Some(run), _) if run.working() => TurnState::Posting,
+                (Some(_), _) => TurnState::Post,
+                (None, Some(_)) if Some(i) == last => TurnState::Work,
+                _ => turns::turn_state(turn, Some(i) == last, status),
             })
             .collect()
+    }
+
+    /// The run page `i` posts.
+    pub(super) fn post(&self, i: usize) -> Option<&'a AutomationRun> {
+        self.posts.get(i).copied().flatten()
+    }
+
+    /// The place of the latest page that is a turn's, not a post's.
+    fn latest_turn(&self) -> Option<usize> {
+        (0..self.turns.len()).rev().find(|&i| self.post(i).is_none())
+    }
+
+    /// The place of the post of `run`.
+    pub(super) fn post_place(&self, run: &str) -> Option<usize> {
+        self.posts.iter().position(|p| p.is_some_and(|p| p.id == run))
+    }
+
+    /// The Reaction whose conversation it is.
+    pub(super) fn reaction(&self) -> Option<&'a Automation> {
+        self.reaction.map(|(_, a)| a)
+    }
+}
+
+/// A post as the pages take it: a turn that begins where the next turn does (`index`), so that the turn before it
+/// ends there; its time, the event as what it was asked, and the session's last reply as its answer.
+fn post_turn(run: &AutomationRun, index: u64, offset: i64) -> TranscriptTurn {
+    TranscriptTurn {
+        index,
+        uuid: format!("post:{}", run.id),
+        ts: Some(iso_time(run.at)),
+        prompt: event_text(&run.event, offset),
+        end_ts: run.finished_at.map(iso_time),
+        answer: run.summary.clone(),
+        title: None,
     }
 }
 
@@ -348,6 +392,9 @@ pub(super) struct ComposerPages<'a> {
     pub next_number: usize,
 }
 
+/// What the message box says in the conversation of a Reaction not decided yet, before it begins (the prototype's).
+const REACTION_PLACEHOLDER: &str = "いつ何をするかを書く";
+
 /// What the message box says on the pages, among `total` turns: on the latest page or another, while the latest turn
 /// works (or waits) or not.
 fn page_placeholder(total: usize, latest: bool, working: bool) -> String {
@@ -364,7 +411,9 @@ impl Live {
     /// conversation read with them asked for that came without (gasho-daemon lists none for another agent's) is shown
     /// as a whole (gasho-web's `fallback`).
     pub(super) fn shown_turns(&self) -> Option<&[TranscriptTurn]> {
-        if !matches!(self.route, Route::Session { .. }) {
+        // A Reaction's conversation is too, on the Reactions screen (4rtofl/Gasho.Epic#823).
+        let reaction = self.route == Route::Automations && reactions::shown(self);
+        if !matches!(self.route, Route::Session { .. }) && !reaction {
             return None;
         }
         let (_, session) = self.open_session()?;
@@ -379,17 +428,67 @@ impl Live {
         }
     }
 
-    /// The turns the pages show, with the page of an instruction just sent until its turn comes.
+    /// The turns the pages show, with the page of an instruction just sent until its turn comes, and in a Reaction's
+    /// conversation, its posts among them.
     pub(super) fn pages(&self) -> Option<Pages<'_>> {
         let turns = self.shown_turns()?;
         let sent = self.sent_page(turns);
+        let reaction = self.open_reaction();
+        let posts = reaction.map_or_else(Vec::new, |(m, a)| self.reaction_records.posts(&m.id, &a.id));
+        if posts.is_empty() {
+            return Some(Pages {
+                turns: match sent {
+                    Some(sent) => turns.iter().chain([&sent.turn]).cloned().collect(),
+                    None => Cow::Borrowed(turns),
+                },
+                sent,
+                posts: Vec::new(),
+                reaction,
+            });
+        }
+        let at: Vec<Option<f64>> = turns.iter().map(|t| t.ts.as_deref().and_then(parse_iso)).collect();
+        let order = reactions::interleave(&at, &posts.iter().map(|r| r.at).collect::<Vec<_>>());
+        let offset = gasho_gpui::local_time::offset_seconds((now_ms() / 1000.) as i64);
+        let mut pages = Vec::with_capacity(order.len() + 1);
+        let mut places = Vec::with_capacity(order.len() + 1);
+        for (k, item) in order.iter().enumerate() {
+            match *item {
+                reactions::Item::Turn(i) => {
+                    pages.push(turns[i].clone());
+                    places.push(None);
+                }
+                reactions::Item::Post(p) => {
+                    let next = order[k + 1..].iter().find_map(|item| match *item {
+                        reactions::Item::Turn(j) => Some(turns[j].index),
+                        reactions::Item::Post(_) => None,
+                    });
+                    pages.push(post_turn(posts[p], next.unwrap_or(u64::MAX), offset));
+                    places.push(Some(posts[p]));
+                }
+            }
+        }
+        if let Some(sent) = sent {
+            pages.push(sent.turn.clone());
+            places.push(None);
+        }
         Some(Pages {
-            turns: match sent {
-                Some(sent) => turns.iter().chain([&sent.turn]).cloned().collect(),
-                None => Cow::Borrowed(turns),
-            },
+            turns: Cow::Owned(pages),
             sent,
+            posts: places,
+            reaction,
         })
+    }
+
+    /// The Reaction whose conversation is open, on the Reactions screen.
+    pub(super) fn open_reaction(&self) -> Option<(&MachineInfo, &Automation)> {
+        if self.route != Route::Automations || !reactions::shown(self) {
+            return None;
+        }
+        let detail = self.detail.as_ref()?;
+        let machine = self.machines.list.iter().find(|m| m.id == detail.transcript.machine)?;
+        let a = (machine.automations.iter().flatten())
+            .find(|a| a.chat_session_id.as_deref() == Some(detail.transcript.session_id.as_str()))?;
+        Some((machine, a))
     }
 
     /// The page of an instruction just sent among `turns`, the turns shown: none once its turn is among them, as it
@@ -402,17 +501,18 @@ impl Live {
     /// Whether the page shown is the latest turn's, its answer in a card (or what Claude does on it) where the Beta
     /// feature ai-response-cards has them: not a slash or shell command's, its entries loaded.
     pub(super) fn latest_page_in_card(&self) -> bool {
-        let (Some(turns), Some(detail)) = (self.shown_turns(), self.detail.as_ref()) else {
+        let (Some(pages), Some(detail)) = (self.pages(), self.detail.as_ref()) else {
             return false;
         };
-        // The page of an instruction just sent is the latest, as it is (gasho-web's `SentPage`).
-        if self.sent_page(turns).is_some() {
+        // The page of an instruction just sent is the latest, as it is (gasho-web's `SentPage`); a post is not a turn.
+        if pages.sent.is_some() {
             return false;
         }
+        let turns = &*pages.turns;
         let Some(i) = turns
             .len()
             .checked_sub(1)
-            .filter(|&i| detail.paging.current(turns.len()) == i)
+            .filter(|&i| detail.paging.current(turns.len()) == i && pages.post(i).is_none())
         else {
             return false;
         };
@@ -461,14 +561,19 @@ impl Live {
             return PROMPT_PLACEHOLDER.into();
         };
         let total = pages.turns.len();
+        // A Reaction not decided yet, its conversation not begun: what to write in it.
+        if total == 0 && pages.reaction().is_some_and(|a| a.draft) {
+            return REACTION_PLACEHOLDER.into();
+        }
         let latest = total == 0 || detail.paging.current(total) == total - 1;
         page_placeholder(total, latest, self.latest_works(&pages)).into()
     }
 
     /// Whether the latest turn works or waits (gasho-web's `working`): a message sent then goes to it.
     fn latest_works(&self, pages: &Pages<'_>) -> bool {
+        let states = pages.states(self.open_status());
         matches!(
-            pages.states(self.open_status()).last(),
+            pages.latest_turn().map(|i| states[i]),
             Some(TurnState::Work | TurnState::Wait)
         )
     }
@@ -960,9 +1065,13 @@ pub(super) fn render(
     let skills = detail.skills.as_deref();
     let body = if turns.is_empty() {
         let none = no_page(detail, files.online);
-        note(none.text())
-            .when(matches!(none, NoPage::Failed(_)), |b| b.text_color(DESTRUCTIVE()))
-            .into_any_element()
+        match pages.reaction() {
+            // A Reaction's conversation not begun: what to write in it.
+            Some(a) if none == NoPage::Empty => reactions::intro(a),
+            _ => note(none.text())
+                .when(matches!(none, NoPage::Failed(_)), |b| b.text_color(DESTRUCTIVE()))
+                .into_any_element(),
+        }
     } else {
         let shown = Shown {
             files,
@@ -977,9 +1086,20 @@ pub(super) fn render(
             scale,
             clock,
         };
-        let page = match pages.sent.filter(|_| latest) {
-            Some(sent) => sent_page_view(cur + 1, sent, layer, scale, clock),
-            None => page_view(detail, turns, cur, &states, skills, &shown, cx),
+        let page = match (pages.sent.filter(|_| latest), pages.post(cur).zip(pages.reaction)) {
+            (Some(sent), _) => sent_page_view(cur + 1, sent, layer, scale, clock),
+            (None, Some((run, (machine, a)))) => {
+                let at = month_day_time(run.at, clock.offset());
+                let post = reactions::Post {
+                    run,
+                    machine,
+                    head: format!("{} 件目 · {} が動いた · {at}", cur + 1, a.name),
+                    replied: end_time(&turns[cur], clock),
+                    offset: clock.offset(),
+                };
+                reactions::post_page(&post, detail, scale, layer, cx)
+            }
+            (None, None) => page_view(detail, turns, cur, &states, skills, &shown, cx),
         };
         page_turn(
             page,
@@ -2224,7 +2344,7 @@ const RING: f32 = 3.;
 
 /// Whether a turn's tick pulses (`animate-pulse`): while the turn works or waits, but for the page shown.
 fn tick_pulses(state: TurnState, current: bool) -> bool {
-    matches!(state, TurnState::Work | TurnState::Wait) && !current
+    matches!(state, TurnState::Work | TurnState::Wait | TurnState::Posting) && !current
 }
 
 fn arrow(id: &'static str, name: &'static str, to: Option<usize>, cx: &Context<Root>) -> impl IntoElement + use<> {
@@ -2991,11 +3111,18 @@ mod tests {
 
     #[test]
     fn the_tick_of_a_turn_that_works_or_waits_pulses_but_for_the_page_shown() {
-        for state in [TurnState::Work, TurnState::Wait] {
+        // A Reaction's post pulses while the session it started is at work (4rtofl/Gasho.Epic#823).
+        for state in [TurnState::Work, TurnState::Wait, TurnState::Posting] {
             assert!(tick_pulses(state, false), "{state:?}");
             assert!(!tick_pulses(state, true), "{state:?}");
         }
-        for state in [TurnState::Done, TurnState::Ask, TurnState::Progress, TurnState::None] {
+        for state in [
+            TurnState::Done,
+            TurnState::Ask,
+            TurnState::Progress,
+            TurnState::None,
+            TurnState::Post,
+        ] {
             assert!(!tick_pulses(state, false), "{state:?}");
         }
     }

@@ -16,7 +16,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::automation::{
-    Automation, AutomationFolder, AutomationRun, condition_texts, event_text, folder_text, skip_text, trigger_text,
+    Automation, AutomationFolder, AutomationRun, condition_texts, event_text, folder_text, result_text, skip_text,
+    trigger_text,
 };
 use gasho_gpui::motion::{DurationSpring, Tween};
 use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo};
@@ -70,10 +71,12 @@ pub(super) enum Column {
 }
 
 impl Column {
-    fn header(self) -> &'static str {
-        match self {
-            Self::At => "時刻",
-            Self::Name => "自動処理",
+    /// What its heading says: the automations are called Reactions while the Beta feature `reactions` shows them so.
+    fn header(self, reactions: bool) -> &'static str {
+        match (self, reactions) {
+            (Self::At, _) => "時刻",
+            (Self::Name, false) => "自動処理",
+            (Self::Name, true) => "Reaction",
         }
     }
 }
@@ -134,9 +137,18 @@ impl Automations {
         }
     }
 
-    /// Opened from another screen: read again from the start, as gasho-web's view mounts anew.
-    pub(super) fn enter(&mut self, cx: &mut Context<Root>) {
-        self.search.update(cx, |search, cx| search.set_text("", cx));
+    /// Opened from another screen: read again from the start, as gasho-web's view mounts anew. The search names what
+    /// the screen calls the automations (`reactions`: Reactions).
+    pub(super) fn enter(&mut self, reactions: bool, cx: &mut Context<Root>) {
+        let placeholder = if reactions {
+            "Reaction の名前や出来事で絞る"
+        } else {
+            "自動処理の名前や出来事で絞る"
+        };
+        self.search.update(cx, |search, cx| {
+            search.set_text("", cx);
+            search.set_placeholder(placeholder, cx);
+        });
         self.errors.clear();
         self.runs = None;
         self.runs_error = None;
@@ -210,13 +222,11 @@ impl Automations {
         );
     }
 
-    /// The rows shown: those the search finds, in the order picked.
-    fn rows(&self, typed: &str, offset: i64) -> Vec<&RunRow> {
+    /// The rows shown of `runs`: those the search finds, in the order picked.
+    fn rows<'a>(&self, runs: Vec<&'a RunRow>, typed: &str, offset: i64) -> Vec<&'a RunRow> {
         let query = typed.trim().to_lowercase();
-        let mut rows: Vec<&RunRow> = self
-            .runs
-            .iter()
-            .flatten()
+        let mut rows: Vec<&RunRow> = runs
+            .into_iter()
             .filter(|r| {
                 query.is_empty()
                     || format!("{} {}", r.run.name, event_text(&r.run.event, offset))
@@ -277,7 +287,8 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        if live.route != Route::Automations || !matches!(live.link, Link::Online) {
+        // The Reactions read their own records ([`super::reactions`]).
+        if live.route != Route::Automations || !matches!(live.link, Link::Online) || super::reactions::shown(live) {
             return;
         }
         let (key, machines) = runs_key(live);
@@ -300,6 +311,7 @@ impl Root {
             let sent = live.send(&ClientToHub::AutomationRuns {
                 request_id: request_id.clone(),
                 machine: machine.clone(),
+                id: None,
                 limit: RUNS,
             });
             self.automations.waiting.insert(request_id.clone(), machine.clone());
@@ -384,7 +396,7 @@ pub(super) fn render(live: &Live, page: &Automations, width: f32, cx: &Context<R
     let content = if !live.machines.received {
         content.child(note_box("読み込み中…"))
     } else {
-        let none = machines.iter().all(|(_, a)| a.is_empty());
+        let none = machines.iter().all(|(_, a)| a.iter().all(|a| a.defined().is_none()));
         let list = div()
             .flex()
             .flex_col()
@@ -399,7 +411,8 @@ pub(super) fn render(live: &Live, page: &Automations, width: f32, cx: &Context<R
                 b.children(machines.iter().flat_map(|(m, automations)| {
                     automations
                         .iter()
-                        .map(move |a| automation_card(m, a, many, page, clock, cx).into_any_element())
+                        .filter_map(move |a| automation_card(m, a, many, page, clock, cx))
+                        .map(IntoElement::into_any_element)
                 }))
             });
         content
@@ -453,7 +466,7 @@ fn outline_badge(mark: &'static str, words: &'static str) -> Div {
         .child(words)
 }
 
-/// An automation's card (gasho-web's `AutomationCard`).
+/// An automation's card (gasho-web's `AutomationCard`): none for a Reaction's draft, which this screen does not show.
 fn automation_card(
     m: &MachineInfo,
     a: &Automation,
@@ -461,10 +474,11 @@ fn automation_card(
     page: &Automations,
     clock: &Clock,
     cx: &Context<Root>,
-) -> Div {
+) -> Option<Div> {
     let busy = (page.switching.values()).any(|(machine, id)| *machine == m.id && *id == a.id);
     let error = page.errors.get(&(m.id.clone(), a.id.clone())).cloned();
-    let conditions = condition_texts(&a.trigger);
+    let (trigger, folder, prompt) = a.defined()?;
+    let conditions = condition_texts(trigger);
     let can = !busy && m.connected;
     let (machine, id, on) = (m.id.clone(), a.id.clone(), a.enabled);
     let toggle = switch(
@@ -481,14 +495,12 @@ fn automation_card(
             term("フォルダー"),
             div()
                 .min_w_0()
-                .when(matches!(a.folder, AutomationFolder::Path { .. }), |b| {
-                    b.font_family(MONO)
-                })
-                .child(folder_text(&a.folder).to_owned()),
+                .when(matches!(folder, AutomationFolder::Path { .. }), |b| b.font_family(MONO))
+                .child(folder_text(folder).to_owned()),
         ),
         (
             term("送る文"),
-            div().min_w_0().font_family(MONO).child(a.prompt.clone()),
+            div().min_w_0().font_family(MONO).child(prompt.to_owned()),
         ),
     ];
     if show_server {
@@ -502,7 +514,7 @@ fn automation_card(
         }),
     ));
     let term_width = if show_server { TERM_WIDE } else { TERM_WIDTH };
-    div()
+    let card = div()
         .flex()
         .flex_col()
         .gap_2()
@@ -556,7 +568,7 @@ fn automation_card(
                                 .mt_1()
                                 .tw_text_xs()
                                 .text_color(MUTED_FG())
-                                .child(trigger_text(&a.trigger)),
+                                .child(trigger_text(trigger)),
                         )
                         .when(!conditions.is_empty(), |b| {
                             b.child(
@@ -588,7 +600,8 @@ fn automation_card(
         })
         .when_some(error, |b, e| {
             b.child(div().tw_text_xs().text_color(rgb(RED_400)).child(e))
-        })
+        });
+    Some(card)
 }
 
 /// The width of the first column of a card's `dl` (`grid-cols-[auto_minmax(0,1fr)]`): its widest term in
@@ -625,25 +638,64 @@ fn sort_icon(state: Option<bool>, color: impl Tint) -> Div {
 
 /// The record: what the automations started or let pass, the latest first (gasho-web's `Runs`).
 fn runs_section(live: &Live, page: &Automations, cards: bool, clock: &Clock, cx: &Context<Root>) -> Div {
+    let section = div().flex().flex_col().gap_3().child(heading("記録"));
+    let runs = page.runs.as_ref().map(|runs| runs.iter().collect());
+    section.child(records(
+        live,
+        page,
+        runs,
+        page.runs_error.as_deref(),
+        cards,
+        clock,
+        None,
+        cx,
+    ))
+}
+
+/// What a row of the Reactions' records opens: the post of its run in its Reaction's conversation.
+pub(super) type OpenPost = fn(&mut Root, &RunRow, &mut Context<Root>);
+
+/// The records `runs` (none until they are read), with why they could not all be read: the table, or 「読み込み中…」.
+/// `open_post`: they are the Reactions' (4rtofl/Gasho.Epic#823), called so: a row's event opens its post, its name the
+/// Reaction's conversation.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn records(
+    live: &Live,
+    page: &Automations,
+    runs: Option<Vec<&RunRow>>,
+    error: Option<&str>,
+    cards: bool,
+    clock: &Clock,
+    open_post: Option<OpenPost>,
+    cx: &Context<Root>,
+) -> Div {
     let section = div()
         .flex()
         .flex_col()
         .gap_3()
-        .child(heading("記録"))
-        .when_some(page.runs_error.clone(), |b, e| {
+        .when_some(error.map(str::to_owned), |b, e| {
             b.child(div().tw_text_xs().text_color(rgb(RED_400)).child(e))
         });
-    if page.runs.is_none() {
-        return section.child(div().tw_text_sm().text_color(MUTED_FG()).child("読み込み中…"));
+    match runs {
+        None => section.child(div().tw_text_sm().text_color(MUTED_FG()).child("読み込み中…")),
+        Some(runs) => section.child(table(live, page, runs, cards, clock, open_post, cx)),
     }
-    section.child(table(live, page, cards, clock, cx))
 }
 
 /// gasho-web's `DataTable` as the record uses it: searched, sorted, 20 rows at a time, cards on a narrow screen.
-fn table(live: &Live, page: &Automations, cards: bool, clock: &Clock, cx: &Context<Root>) -> Div {
+fn table(
+    live: &Live,
+    page: &Automations,
+    runs: Vec<&RunRow>,
+    cards: bool,
+    clock: &Clock,
+    open_post: Option<OpenPost>,
+    cx: &Context<Root>,
+) -> Div {
     let offset = clock.offset();
     let typed = page.search.read(cx).text().to_owned();
-    let rows = page.rows(&typed, offset);
+    let rows = page.rows(runs, &typed, offset);
+    let reactions = open_post.is_some();
     let count = rows.len();
     let shown: Vec<&RunRow> = rows.into_iter().take(page.limit).collect();
     let order = {
@@ -694,9 +746,9 @@ fn table(live: &Live, page: &Automations, cards: bool, clock: &Clock, cx: &Conte
         .map(|(i, row)| {
             let id = SharedString::from(format!("automation-run-{}-{}", row.machine, row.run.id));
             let drawn = if cards {
-                run_card(live, row, clock, offset, cx).into_any_element()
+                run_card(live, row, clock, offset, open_post, cx).into_any_element()
             } else {
-                run_row(live, row, i + 1 == shown.len(), clock, offset, cx).into_any_element()
+                run_row(live, row, i + 1 == shown.len(), clock, offset, open_post, cx).into_any_element()
             };
             anim::Slide::new(id, order, slide, drawn).into_any_element()
         })
@@ -754,7 +806,7 @@ fn table(live: &Live, page: &Automations, cards: bool, clock: &Clock, cx: &Conte
         div()
             .flex()
             .flex_col()
-            .child(card_header(page, cx))
+            .child(card_header(page, reactions, cx))
             .child(div().flex().flex_col().gap(px(10.)).children(body).children(empty))
             .children(more)
     } else {
@@ -782,7 +834,7 @@ fn table(live: &Live, page: &Automations, cards: bool, clock: &Clock, cx: &Conte
                     inset: false,
                 },
             ])
-            .child(table_header(page, scrolled, cx))
+            .child(table_header(page, scrolled, reactions, cx))
             .child(
                 div()
                     .id("automation-runs-scroll")
@@ -794,6 +846,12 @@ fn table(live: &Live, page: &Automations, cards: bool, clock: &Clock, cx: &Conte
             .children(more)
     };
     div().w_full().flex().flex_col().child(toolbar).child(frame)
+}
+
+/// The shares of the name, the event and the result: the Reactions' record's are gasho-web's `RunsPane`'s
+/// (`minmax(0, 1.2fr)`, `minmax(0, 2fr)`, `minmax(0, 1.6fr)`).
+fn grows(reactions: bool) -> [f32; 3] {
+    if reactions { [1.2, 2., 1.6] } else { [1., 2., 2.] }
 }
 
 /// The share of the row each column takes (`110px`, `minmax(0, 1fr)`, `minmax(0, 2fr)`, `minmax(0, 2fr)`), its
@@ -812,11 +870,11 @@ fn cell(grow: Option<f32>, content: impl IntoElement) -> Div {
     track.child(div().w_full().min_w_0().px_3().flex().items_center().child(content))
 }
 
-fn table_header(page: &Automations, scrolled: bool, cx: &Context<Root>) -> Div {
+fn table_header(page: &Automations, scrolled: bool, reactions: bool, cx: &Context<Root>) -> Div {
     let sortable = |column: Column| {
         let state = page.sort.filter(|(c, _)| *c == column).map(|(_, d)| d);
         div()
-            .id(SharedString::from(format!("automation-sort-{}", column.header())))
+            .id(SharedString::from(format!("automation-sort-{}", column.header(false))))
             .h_8()
             .ml(px(-8.))
             .px_2()
@@ -833,7 +891,7 @@ fn table_header(page: &Automations, scrolled: bool, cx: &Context<Root>) -> Div {
                     s
                 }
             })
-            .child(div().truncate().child(column.header()))
+            .child(div().truncate().child(column.header(reactions)))
             .child(sort_icon(
                 state,
                 if state.is_some() { NEUTRAL_100() } else { SUBTLE_FG() },
@@ -863,17 +921,21 @@ fn table_header(page: &Automations, scrolled: bool, cx: &Context<Root>) -> Div {
             }])
         })
         .child(cell(None, sortable(Column::At)).h_full())
-        .child(cell(Some(1.), sortable(Column::Name)).h_full())
-        .child(cell(Some(2.), plain("出来事")).h_full())
-        .child(cell(Some(2.), plain("結果")).h_full())
+        .child(cell(Some(grows(reactions)[0]), sortable(Column::Name)).h_full())
+        .child(cell(Some(grows(reactions)[1]), plain("出来事")).h_full())
+        .child(cell(Some(grows(reactions)[2]), plain("結果")).h_full())
 }
 
 /// The cards' header: the column to sort by, and which way (`DataTable`'s `select` and its button).
-fn card_header(page: &Automations, cx: &Context<Root>) -> Div {
+fn card_header(page: &Automations, reactions: bool, cx: &Context<Root>) -> Div {
     let options = vec![
         SelectOption::new("並べ替え：既定の順"),
         SelectOption::new("並べ替え：時刻"),
-        SelectOption::new("並べ替え：自動処理"),
+        SelectOption::new(if reactions {
+            "並べ替え：Reaction"
+        } else {
+            "並べ替え：自動処理"
+        }),
     ];
     let selected = match page.sort {
         None => 0,
@@ -927,9 +989,24 @@ fn card_header(page: &Automations, cx: &Context<Root>) -> Div {
         )
 }
 
-/// The event a run was for, a link to its page on GitHub where it has one.
-fn event_cell(row: &RunRow, offset: i64, cx: &Context<Root>) -> AnyElement {
+/// The event a run was for, a link to its page on GitHub where it has one; of a Reaction's, to its post.
+fn event_cell(row: &RunRow, offset: i64, open_post: Option<OpenPost>, cx: &Context<Root>) -> AnyElement {
     let text = event_text(&row.run.event, offset);
+    if let Some(open) = open_post {
+        let shown = row.clone();
+        return div()
+            .id(SharedString::from(format!(
+                "automation-event-{}-{}",
+                row.machine, row.run.id
+            )))
+            .min_w_0()
+            .underline()
+            .cursor_pointer()
+            .hover_now(|s| s.text_color(FOREGROUND()))
+            .child(text)
+            .on_click(cx.listener(move |this, _, _, cx| open(this, &shown, cx)))
+            .into_any_element();
+    }
     match row.run.event.url.clone() {
         Some(url) => div()
             .id(SharedString::from(format!(
@@ -947,9 +1024,21 @@ fn event_cell(row: &RunRow, offset: i64, cx: &Context<Root>) -> AnyElement {
     }
 }
 
-/// The session a run started (a link while it is there), or why it started none (gasho-web's `RunResult`).
-fn result_cell(live: &Live, row: &RunRow, cx: &Context<Root>) -> Div {
+/// The session a run started (a link while it is there), or why it started none (gasho-web's `RunResult`); in the
+/// Reactions' record, what came of it ([`result_text`]), as its post has the session.
+fn result_cell(live: &Live, row: &RunRow, reactions: bool, cx: &Context<Root>) -> Div {
     let r = &row.run;
+    if reactions {
+        return div()
+            .min_w_0()
+            .tw_text_xs()
+            .text_color(if r.skipped.is_some() {
+                rgb(AMBER_400)
+            } else {
+                alpha(FOREGROUND(), 0xcc)
+            })
+            .child(result_text(r));
+    }
     let there = r.session_id.as_ref().filter(|id| {
         (live.machines.list.iter())
             .find(|m| m.id == row.machine)
@@ -983,8 +1072,60 @@ fn result_cell(live: &Live, row: &RunRow, cx: &Context<Root>) -> Div {
         .when_some(r.error.clone(), |b, e| b.child(div().text_color(MUTED_FG()).child(e)))
 }
 
-fn run_row(live: &Live, row: &RunRow, last: bool, clock: &Clock, offset: i64, cx: &Context<Root>) -> impl IntoElement {
+/// The name of a run's automation; a Reaction's, with its emoji or initials, opens its conversation (gasho-web's
+/// `RunsPane`), or says it was removed.
+fn name_cell(live: &Live, row: &RunRow, open_post: Option<OpenPost>, cx: &Context<Root>) -> AnyElement {
+    if open_post.is_none() {
+        return div().min_w_0().child(row.run.name.clone()).into_any_element();
+    }
+    let automation = (live.machines.list.iter())
+        .find(|m| m.id == row.machine)
+        .and_then(|m| m.automations.iter().flatten().find(|a| a.id == row.run.automation_id));
+    let Some(a) = automation else {
+        return div()
+            .min_w_0()
+            .truncate()
+            .font_weight(FontWeight::NORMAL)
+            .text_color(MUTED_FG())
+            .child(format!("{}（削除済み）", row.run.name))
+            .into_any_element();
+    };
+    let (text, emoji) = gasho_gpui::automation::glyph(a);
+    let (machine, id) = (row.machine.clone(), a.id.clone());
+    let name = format!("automation-name-{}-{}", row.machine, row.run.id);
+    div()
+        .id(SharedString::from(name.clone()))
+        .debug_selector(move || name)
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .cursor_pointer()
+        .hover_now(|s| s.underline())
+        .child(
+            div()
+                .flex_none()
+                .text_size(px(if emoji { 14. } else { 12. }))
+                .text_color(MUTED_FG())
+                .child(text),
+        )
+        .child(div().min_w_0().truncate().child(a.name.clone()))
+        .on_click(cx.listener(move |this, _, _, cx| this.open_reaction(&machine, &id, cx)))
+        .into_any_element()
+}
+
+fn run_row(
+    live: &Live,
+    row: &RunRow,
+    last: bool,
+    clock: &Clock,
+    offset: i64,
+    open_post: Option<OpenPost>,
+    cx: &Context<Root>,
+) -> impl IntoElement {
     let pad = |grow, content: AnyElement| cell(grow, div().py(px(14.)).min_w_0().child(content));
+    let reactions = open_post.is_some();
+    let grow = grows(reactions);
     div()
         .id(SharedString::from(format!(
             "automation-row-{}-{}",
@@ -1000,16 +1141,26 @@ fn run_row(live: &Live, row: &RunRow, last: bool, clock: &Clock, offset: i64, cx
         .text_color(NEUTRAL_300())
         .child(pad(None, clock.relative(row.run.at).into_any_element()))
         .child(
-            pad(Some(1.), div().min_w_0().child(row.run.name.clone()).into_any_element())
+            pad(Some(grow[0]), name_cell(live, row, open_post, cx))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(NEUTRAL_100()),
         )
-        .child(pad(Some(2.), event_cell(row, offset, cx)))
-        .child(pad(Some(2.), result_cell(live, row, cx).into_any_element()))
+        .child(pad(Some(grow[1]), event_cell(row, offset, open_post, cx)))
+        .child(pad(
+            Some(grow[2]),
+            result_cell(live, row, reactions, cx).into_any_element(),
+        ))
 }
 
 /// A run as a card, on a narrow screen: its automation's name, then the other columns two to a line.
-fn run_card(live: &Live, row: &RunRow, clock: &Clock, offset: i64, cx: &Context<Root>) -> impl IntoElement {
+fn run_card(
+    live: &Live,
+    row: &RunRow,
+    clock: &Clock,
+    offset: i64,
+    open_post: Option<OpenPost>,
+    cx: &Context<Root>,
+) -> impl IntoElement {
     let field = |label: &'static str, value: AnyElement| {
         div()
             .min_w_0()
@@ -1027,14 +1178,17 @@ fn run_card(live: &Live, row: &RunRow, clock: &Clock, offset: i64, cx: &Context<
                 .text_size(px(14.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(NEUTRAL_100())
-                .child(row.run.name.clone()),
+                .child(name_cell(live, row, open_post, cx)),
         )
         .child(
             div().mt(px(14.)).flex().flex_wrap().gap_y(px(14.)).children(
                 [
                     field("時刻", div().child(clock.relative(row.run.at)).into_any_element()),
-                    field("出来事", event_cell(row, offset, cx)),
-                    field("結果", result_cell(live, row, cx).into_any_element()),
+                    field("出来事", event_cell(row, offset, open_post, cx)),
+                    field(
+                        "結果",
+                        result_cell(live, row, open_post.is_some(), cx).into_any_element(),
+                    ),
                 ]
                 .into_iter()
                 .map(|f| f.w(gpui::relative(0.5)).pr_2()),
@@ -1070,8 +1224,11 @@ mod tests {
     fn the_record_is_the_latest_first_and_a_heading_sorts_it_then_the_other_way_then_not() {
         with_page(|page| {
             page.runs = Some(vec![run("1", "b", 1.), run("2", "a", 3.), run("3", "c", 2.)]);
-            let ids =
-                |page: &Automations| -> Vec<String> { page.rows("", 0).iter().map(|r| r.run.id.clone()).collect() };
+            let rows = |page: &Automations, typed: &str| -> Vec<String> {
+                let runs = page.runs.iter().flatten().collect();
+                page.rows(runs, typed, 0).iter().map(|r| r.run.id.clone()).collect()
+            };
+            let ids = |page: &Automations| rows(page, "");
             assert_eq!(ids(page), ["2", "3", "1"]);
             page.change_sort(Column::Name);
             assert_eq!(ids(page), ["2", "1", "3"]);
@@ -1080,8 +1237,8 @@ mod tests {
             page.change_sort(Column::Name);
             assert_eq!(ids(page), ["1", "2", "3"]);
             // The search finds the name and the event.
-            assert_eq!(page.rows("A", 0).len(), 1);
-            assert_eq!(page.rows("CI の終了", 0).len(), 3);
+            assert_eq!(rows(page, "A").len(), 1);
+            assert_eq!(rows(page, "CI の終了").len(), 3);
         });
     }
 

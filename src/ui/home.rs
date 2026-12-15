@@ -2115,7 +2115,7 @@ fn render_machines(machines: &[MachineInfo], latest: Option<&LatestVersions>, no
         .flex_col()
         .gap(px(10.))
         .children(machines.iter().map(|m| {
-            let shown = m.sessions.iter().filter(|s| s.managed && s.is_listed()).count();
+            let shown = m.sessions.iter().filter(|s| s.managed && m.lists(s)).count();
             let facts = if m.connected {
                 format!(
                     "接続中・セッション {shown}{}{}",
@@ -3566,6 +3566,8 @@ mod tile_sort_tests {
             panel_flags: Default::default(),
             outside_dismissed: Default::default(),
             theme: Default::default(),
+            reactions_opened: Default::default(),
+            reactions_last: None,
         };
         config::save(&path, &config).unwrap();
         path

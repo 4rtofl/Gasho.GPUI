@@ -44,7 +44,7 @@ pub fn home_order(machines: &[MachineInfo]) -> Vec<(usize, usize)> {
                 .sessions
                 .iter()
                 .enumerate()
-                .filter(|(_, s)| s.managed && s.is_listed())
+                .filter(|(_, s)| s.managed && machine.lists(s))
                 .map(move |(s, _)| (m, s))
         })
         .collect();

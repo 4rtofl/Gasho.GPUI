@@ -86,7 +86,7 @@ fn worktree_sessions<'a>(machine: &'a MachineInfo, session: &'a SessionInfo) -> 
         .sessions
         .iter()
         .filter(|s| {
-            s.is_listed()
+            machine.lists(s)
                 && (s.managed || s.session_id == session.session_id)
                 && s.worktree.as_ref().map_or(&s.cwd, |w| &w.path) == folder
         })
@@ -1812,6 +1812,8 @@ mod dragging {
             panel_flags: Default::default(),
             outside_dismissed: Default::default(),
             theme: Default::default(),
+            reactions_opened: Default::default(),
+            reactions_last: None,
         };
         config::save(&path, &config).unwrap();
         path

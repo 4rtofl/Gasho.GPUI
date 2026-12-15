@@ -24,6 +24,8 @@ fn paired() -> Config {
         background_hidden: false,
         outside_dismissed: Default::default(),
         theme: Default::default(),
+        reactions_opened: Default::default(),
+        reactions_last: None,
         notify: None,
         panel_flags: Default::default(),
         server: "http://127.0.0.1:7742".into(),
@@ -355,4 +357,30 @@ fn saves_the_panel_flags_and_reads_old_configs() {
         serde_json::json!({"filesWrap": true, "branchesFolded": true})
     );
     assert_eq!(config::load(&path).unwrap(), Some(flagged));
+}
+
+// gasho-web's `gasho.reactions.opened` and `gasho.reactions.last` (4rtofl/Gasho.Epic#823): written only once a Reaction
+// was seen, and read back as they were.
+#[test]
+fn saves_when_the_reactions_were_opened_and_the_one_opened_last() {
+    let dir = common::temp_dir("reactions-opened");
+    let path = dir.join("gpui.json");
+    config::save(&path, &paired()).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(json.get("reactionsOpened").is_none());
+    assert!(json.get("reactionsLast").is_none());
+
+    let opened = Config {
+        reactions_opened: [("m1/a1".to_owned(), 1_765_800_000_000.)].into(),
+        reactions_last: Some("m1/a1".into()),
+        ..paired()
+    };
+    config::save(&path, &opened).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        json["reactionsOpened"],
+        serde_json::json!({"m1/a1": 1_765_800_000_000.0})
+    );
+    assert_eq!(json["reactionsLast"], "m1/a1");
+    assert_eq!(config::load(&path).unwrap(), Some(opened));
 }
