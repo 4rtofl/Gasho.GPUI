@@ -171,7 +171,7 @@ fn the_changes_of_a_typescript_version_to_a_rust_one_are_the_newer_ones_release(
     );
     assert_eq!(
         changes_url(true, "0.9.0", "0.10.0"),
-        "https://github.com/4rtofl/Gasho/compare/hub-v0.9.0...hub-v0.10.0"
+        "https://github.com/4rtofl/Gasho.Legacy/compare/hub-v0.9.0...hub-v0.10.0"
     );
 }
 

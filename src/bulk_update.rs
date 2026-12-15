@@ -109,21 +109,21 @@ pub fn pending_work(machine: &MachineInfo) -> (u32, usize) {
     (inputs, requests)
 }
 
-/// Whether `version` is of a Rust program (1.x and later); 0.x were TypeScript, released in 4rtofl/Gasho.
+/// Whether `version` is of a Rust program (1.x and later); 0.x were TypeScript, released in 4rtofl/Gasho.Legacy.
 fn is_rust(version: &str) -> bool {
     version_key(version)[0] >= 1
 }
 
 /// The changes between two versions of gasho-daemon (`hub` false) or of the Gasho server, on GitHub (gasho-web's
-/// `releaseChangesUrl`): each release is tagged <program>-v<version>, the TypeScript ones (0.x) in 4rtofl/Gasho and the
-/// Rust ones in the program's own repository. Between a TypeScript and a Rust version, the newer one's release.
+/// `releaseChangesUrl`): each release is tagged <program>-v<version>, the TypeScript ones (0.x) in 4rtofl/Gasho.Legacy
+/// and the Rust ones in the program's own repository. Between a TypeScript and a Rust version, the newer one's release.
 pub fn changes_url(hub: bool, from: &str, to: &str) -> String {
     let (program, rust) = if hub {
         ("hub", "4rtofl/Gasho.Hub")
     } else {
         ("daemon", "4rtofl/Gasho.Daemon")
     };
-    let repository = |v: &str| if is_rust(v) { rust } else { "4rtofl/Gasho" };
+    let repository = |v: &str| if is_rust(v) { rust } else { "4rtofl/Gasho.Legacy" };
     let tag = |v: &str| format!("{program}-v{v}");
     if is_rust(from) != is_rust(to) {
         let newer = if version_key(from) > version_key(to) { from } else { to };
