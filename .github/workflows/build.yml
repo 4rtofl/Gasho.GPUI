@@ -13,6 +13,9 @@
 # machine and the container that take the shots are Linux. A pull request that changes this file runs it too, since a
 # workflow_dispatch workflow can be started only once it is on the default branch; it is not a required check.
 #
+# On Ubuntu 24.04, not ubuntu-latest: a program built on a newer Ubuntu (26.04 has glibc 2.43) does not start on the
+# machine and the container (Ubuntu 24.04, glibc 2.39), since glibc runs only what was built against it or an older one.
+#
 # No Swatinem/rust-cache: the caches of ci.yml already fill the repository's 10 GB, and a cache of the release build
 # would push them out.
 name: Build
@@ -33,7 +36,7 @@ concurrency:
 jobs:
   build:
     name: build (linux-x64)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       # The same libraries as CI (.github/workflows/ci.yml).
