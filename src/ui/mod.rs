@@ -55,6 +55,7 @@ mod range;
 mod reply_card;
 mod resize_edge;
 mod rich_text;
+mod screens;
 mod scrollbar;
 mod search_bar;
 mod select;
@@ -115,8 +116,9 @@ use gasho_gpui::slash;
 use gasho_gpui::state::{
     BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, GashoNotification, HiddenTranscripts,
     HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PROMPT_TOOLS, PastConversation, PermissionDecision, PlanMode,
-    QuestionAnswer, SentFileKind, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
-    TranscriptEntry, TranscriptRole, UNIFIED_ACCOUNTS, Watching, WorktreeHeading, agent_of, display_name,
+    QuestionAnswer, SENJU, SentFileKind, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript,
+    TranscriptBlock, TranscriptEntry, TranscriptRole, UNIFIED_ACCOUNTS, Watching, WorktreeHeading, agent_of,
+    agent_speaker, display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::turns;
@@ -495,6 +497,8 @@ struct Live {
     link: Link,
     machines: Machines,
     beta_changes: HashMap<String, beta::Change>,
+    /// What was sent of the Senjus and is not answered yet (the Beta feature senju).
+    senju: screens::SenjuOps,
     route: Route,
     #[cfg(feature = "just-chat")]
     chat: just_chat::ChatPage,
@@ -2605,6 +2609,7 @@ impl Root {
             link: Link::Stopped,
             machines: Machines::default(),
             beta_changes: HashMap::new(),
+            senju: screens::SenjuOps::default(),
             route: Route::Home,
             #[cfg(feature = "just-chat")]
             chat: just_chat::ChatPage::default(),
@@ -2781,6 +2786,7 @@ impl Root {
             ws::Event::Reconnecting { .. } => {
                 live.link = Link::Reconnecting;
                 live.beta_disconnected();
+                live.senju.connection_lost();
                 live.connection_lost();
                 self.clear_inflight_inputs();
                 self.resends_lost(cx);
@@ -3026,6 +3032,7 @@ impl Root {
                     self.resend_result(&request_id, &result, cx);
                     self.tool_result(&request_id, &result, cx);
                     self.dialog_result(&request_id, &result, cx);
+                    self.senju_result(&request_id, &result, cx);
                     self.clone_palette_result(&request_id, &result, cx);
                     self.panel_file_result(&request_id, &result, cx);
                     self.devices_result(&request_id, &result, cx);
@@ -7143,20 +7150,22 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
+        let screens = live.machines.beta_enabled(SENJU);
         let requests: Vec<_> = match live.open_session() {
             Some((_, session)) => session
                 .permission_requests
                 .iter()
                 .filter(|r| {
                     matches!(
-                        permission_card(r),
-                        PermissionCard::Questions(_) | PermissionCard::Plan(_)
+                        permission_card(r, screens),
+                        PermissionCard::Questions(_) | PermissionCard::Plan(_) | PermissionCard::Screen(_)
                     )
                 })
                 .cloned()
                 .collect(),
             None => vec![],
         };
+        let speaker = agent_speaker(live.open_session().map_or(CLAUDE, |(_, session)| session.agent())).to_owned();
         let Some(detail) = &mut live.detail else {
             return;
         };
@@ -7167,7 +7176,7 @@ impl Root {
             if detail.forms.iter().any(|f| f.permission_id == request.id) {
                 continue;
             }
-            let form = match permission_card(&request) {
+            let form = match permission_card(&request, screens) {
                 PermissionCard::Questions(questions) => {
                     let fields: Vec<_> = (0..questions.len())
                         .map(|q| {
@@ -7220,6 +7229,26 @@ impl Root {
                         )
                         .send_with_modifier()
                     });
+                    let permission = request.id.clone();
+                    cx.subscribe(&field, move |this, _, event, cx| {
+                        if matches!(event, InputEvent::Submit) {
+                            this.send_back_plan(&permission, cx);
+                        }
+                    })
+                    .detach();
+                    PermissionForm {
+                        permission_id: request.id.clone(),
+                        draft: QuestionDraft::default(),
+                        fields: vec![field],
+                        question: None,
+                        revise: Some(cx.focus_handle()),
+                    }
+                }
+                PermissionCard::Screen(_) => {
+                    // 断る opens it; Ctrl+Enter (⌘+Enter) refuses with what was written, as 断る does.
+                    let placeholder =
+                        format!("断る理由や、代わりにしてほしいことを {speaker} に伝えます（書かなくても断れます）");
+                    let field = cx.new(|cx| TextInput::new(true, "", placeholder, cx).send_with_modifier());
                     let permission = request.id.clone();
                     cx.subscribe(&field, move |this, _, event, cx| {
                         if matches!(event, InputEvent::Submit) {
@@ -7388,7 +7417,8 @@ impl Root {
         cx.notify();
     }
 
-    /// Sends the plan back with what was written, or declines it when nothing was.
+    /// Sends the plan back with what was written, or declines it when nothing was; refuses a question of a screen tool
+    /// with what was written for the agent, or without it.
     fn send_back_plan(&mut self, permission_id: &str, cx: &mut Context<Self>) {
         if self.form_composing(permission_id, cx) {
             return;
@@ -8660,6 +8690,7 @@ mod tests {
             link: Link::Online,
             machines: Machines::default(),
             beta_changes: HashMap::new(),
+            senju: screens::SenjuOps::default(),
             route: Route::Session {
                 machine: open_machine.into(),
                 session_id: open_session.into(),
@@ -9566,14 +9597,17 @@ mod tests {
                 .unwrap();
                 let requests = &machine.sessions[0].permission_requests;
                 assert!(matches!(
-                    permission_card(&requests[0]),
+                    permission_card(&requests[0], false),
                     PermissionCard::Terminal("expired")
                 ));
                 assert!(matches!(
-                    permission_card(&requests[1]),
+                    permission_card(&requests[1], false),
                     PermissionCard::Terminal("undelivered")
                 ));
-                assert!(matches!(permission_card(&requests[2]), PermissionCard::Questions(_)));
+                assert!(matches!(
+                    permission_card(&requests[2], false),
+                    PermissionCard::Questions(_)
+                ));
 
                 let Screen::Connected(live) = &mut root.screen else {
                     panic!("expected connected screen");

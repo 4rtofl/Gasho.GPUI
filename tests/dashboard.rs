@@ -327,6 +327,7 @@ fn says_what_a_session_waits_for() {
         plan: None,
         answer_as_message: false,
         unanswerable: None,
+        screen: None,
     };
     let waiting = |requests: Vec<PermissionRequestInfo>, waiting_for: Option<&str>| SessionInfo {
         permission_requests: requests,

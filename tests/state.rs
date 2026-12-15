@@ -52,6 +52,7 @@ fn snapshot(machines: Vec<MachineInfo>) -> HubToClient {
         latest: None,
         plugins: vec![],
         catalog: None,
+        senju: None,
     }
 }
 
@@ -1198,6 +1199,7 @@ fn reads_managed_and_permission_requests_of_a_session() {
                 plan: None,
                 answer_as_message: false,
                 unanswerable: None,
+                screen: None,
             },
             PermissionRequestInfo {
                 id: "p2".into(),
@@ -1210,6 +1212,7 @@ fn reads_managed_and_permission_requests_of_a_session() {
                 plan: None,
                 answer_as_message: false,
                 unanswerable: None,
+                screen: None,
             },
         ]
     );
@@ -1443,7 +1446,7 @@ fn says_the_features_it_takes_and_asks_for_a_machine_again() {
         })
         .unwrap(),
         json!({"type":"features","features":["machine.sessions"],
-            "beta":["sidebar-items","unified-accounts","prompt-tools"]})
+            "beta":["sidebar-items","unified-accounts","prompt-tools","senju"]})
     );
     assert_eq!(
         serde_json::to_value(ClientToHub::MachineGet { machine: "m1".into() }).unwrap(),

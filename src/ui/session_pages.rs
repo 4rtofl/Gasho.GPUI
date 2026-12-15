@@ -12,9 +12,10 @@
 use crate::ui::theme::rgb;
 use gasho_gpui::motion::{Spring, SpringRun, Tween};
 use gasho_gpui::reply_turns;
+use gasho_gpui::senju;
 use gasho_gpui::state::{
-    CLAUDE, MachineHookEvent, PermissionDecision, PermissionRequestInfo, SessionProfile, SessionStatus, SkillInfo,
-    TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn,
+    CLAUDE, MachineHookEvent, PermissionDecision, PermissionRequestInfo, SENJU, SessionProfile, SessionStatus,
+    SkillInfo, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
@@ -750,8 +751,14 @@ impl Root {
             return false;
         };
         let id = request.id.clone();
-        let decision = match permission_card(request) {
+        let decision = match permission_card(request, live.machines.beta_enabled(SENJU)) {
             PermissionCard::Terminal(_) => return false,
+            // Not while what to tell the agent is being written.
+            PermissionCard::Screen(_) if self.revising(&id) => return false,
+            PermissionCard::Screen(ask) => match senju::screen_key(ask, key) {
+                Some(decision) => decision,
+                None => return false,
+            },
             PermissionCard::Permission => {
                 // A question or a plan from a gasho-daemon that cannot pass the answer on: "allow" would spend it.
                 let unanswerable = matches!(request.tool_name.as_str(), "AskUserQuestion" | "ExitPlanMode");
@@ -781,10 +788,12 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        let Some((id, question)) = live
-            .keyed_card()
-            .map(|r| (r.id.clone(), matches!(permission_card(r), PermissionCard::Questions(_))))
-        else {
+        let Some((id, question)) = live.keyed_card().map(|r| {
+            (
+                r.id.clone(),
+                matches!(permission_card(r, false), PermissionCard::Questions(_)),
+            )
+        }) else {
             return;
         };
         let Some(detail) = &mut live.detail else {
