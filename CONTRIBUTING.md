@@ -45,7 +45,7 @@ gh run download "$run" -R 4rtofl/Gasho.GPUI -n build-linux-x64 -D build-linux-x6
 chmod +x build-linux-x64/gasho-gpui  # Artifact では実行の権限が落ちる
 ```
 
-`build.yml` を変えた PR では、`pull_request` でも走ります（その PR の run から同じように受け取れます）。動かすには、Ubuntu なら `libxkbcommon-x11-0`・`libwayland-client0`・`libfontconfig1`・`libfreetype6` などの実行時のライブラリが要ります。
+`build.yml` を変えた PR では、`pull_request` でも走ります（その PR の run から同じように受け取れます）。Artifact は Ubuntu 24.04（glibc 2.39）で作るので、それより古い glibc の機械では動きません。動かすには、Ubuntu なら `libxkbcommon-x11-0` が要ります（`sudo apt-get install libxkbcommon-x11-0`）。画面を撮るコンテナ `gasho-senju-spike:xvfb` には、もう入っています。
 
 ### 前の会話を読み込んだときの表示位置
 
