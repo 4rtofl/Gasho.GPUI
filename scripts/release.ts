@@ -3,16 +3,17 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Publishes gasho-gpui to the GitHub Releases of this repository, as 4rtofl/Gasho.Daemon's scripts/release.ts does for
-// gasho-daemon: the workflow .github/workflows/release.yml runs it (started every 15 minutes by the Worker of 4rtofl/Gasho,
-// or by hand). A release is made only from the commit 4rtofl/Gasho.Epic's main points this repository to (its gitlink,
-// the submodule Gasho.GPUI): a pull request merged into main here is released once the pull request of Gasho.Epic that
-// moves the gitlink is merged (4rtofl/Gasho.Epic#232). The gitlink is read from the contents API of Gasho.Epic
-// ($GASHO_GITLINK_URL reads another: an http(s) URL answering {"sha": ...}, or a file: URL of a file with the sha or that
-// JSON); when it cannot be read, the plan stops. gasho-gpui is released when what goes into it changed between its last
-// tag (gpui-v<version>) and the gitlink, or when the series went up (below). When the last tag is not an ancestor of the
-// gitlink (the gitlink is behind it, as while moving to this way of releasing), or when the gitlink's commit is from before
-// this way of releasing (the jobs after plan run its scripts, whose release.ts would commit the version to main: it is
-// told by its scripts/release.ts not reading GASHO_GITLINK_URL), nothing is released, and the run succeeds.
+// gasho-daemon: the workflow .github/workflows/release.yml runs it (started every 15 minutes by the Worker of
+// 4rtofl/Gasho.Epic (infra/release-trigger), or by hand). A release is made only from the commit 4rtofl/Gasho.Epic's
+// main points this repository to (its gitlink, the submodule Gasho.GPUI): a pull request merged into main here is
+// released once the pull request of Gasho.Epic that moves the gitlink is merged (4rtofl/Gasho.Epic#232). The gitlink is
+// read from the contents API of Gasho.Epic ($GASHO_GITLINK_URL reads another: an http(s) URL answering {"sha": ...}, or
+// a file: URL of a file with the sha or that JSON); when it cannot be read, the plan stops. gasho-gpui is released when
+// what goes into it changed between its last tag (gpui-v<version>) and the gitlink, or when the series went up (below).
+// When the last tag is not an ancestor of the gitlink (the gitlink is behind it, as while moving to this way of
+// releasing), or when the gitlink's commit is from before this way of releasing (the jobs after plan run its scripts,
+// whose release.ts would commit the version to main: it is told by its scripts/release.ts not reading
+// GASHO_GITLINK_URL), nothing is released, and the run succeeds.
 //
 // Versions are x.y.z. x.y is the series the apps of Gasho share (4rtofl/Gasho.Epic#6): it is read from versions.json
 // of 4rtofl/Gasho.Epic ({"series": "x.y", "issue": <the Gasho.Epic issue that made it so>}; $GASHO_VERSIONS_URL reads
