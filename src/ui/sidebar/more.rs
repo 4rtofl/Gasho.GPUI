@@ -356,7 +356,7 @@ mod tests {
     const CHAT: &str = "plugin:just-chat:chat";
 
     /// Just Chat installed, on the Beta channel with `sidebar-items` turned `on`, and gasho-hub keeping `kept`
-    /// (`None`: an older one).
+    /// (`None`: it sends none, as before they are first set).
     fn set_up(live: &mut Live, on: bool, kept: Option<Value>) {
         live.machines.plugins = vec![
             serde_json::from_value(json!({
@@ -413,9 +413,9 @@ mod tests {
 
     // gasho-web's: in the order kept, those not in it after the one before them at first, those this app does not show
     // skipped, and the plugins' hidden ones in 「その他のツール」; the palette lists them all in that order. Off, or with
-    // an older gasho-hub, as it was.
+    // none sent (none set yet, 4rtofl/Gasho.GPUI#464), as at first.
     #[test]
-    fn the_items_show_in_the_order_set_without_those_hidden_only_while_on_with_a_gasho_hub_that_keeps_them() {
+    fn the_items_show_in_the_order_set_without_those_hidden_only_while_on() {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, _| {
@@ -442,11 +442,11 @@ mod tests {
                 let off = items::items(live(root));
                 assert_eq!((pages(&off.shown), off.hidden.len()), (first.to_vec(), 0), "off");
                 set_up(live(root), true, None);
-                let older = items::items(live(root));
+                let none = items::items(live(root));
                 assert_eq!(
-                    (pages(&older.shown), older.hidden.len()),
+                    (pages(&none.shown), none.hidden.len()),
                     (first.to_vec(), 0),
-                    "an older gasho-hub"
+                    "none sent"
                 );
                 assert_eq!(
                     palette_pages(root),

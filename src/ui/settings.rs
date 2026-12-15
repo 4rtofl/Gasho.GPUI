@@ -956,7 +956,7 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
             || text_size(size, settings, cx).children(error(settings.text_error.as_ref())),
         ));
     }
-    // Above the headings, while the Beta feature `sidebar-items` is on with a gasho-hub that keeps them.
+    // Above the headings, while the Beta feature `sidebar-items` is on, gasho-hub's items set or not.
     if wanted(Category::Sidebar) && super::sidebar::items::kept(live).is_some() {
         shown.push(accordion_described(
             Section::SidebarItems,

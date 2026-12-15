@@ -1177,4 +1177,48 @@ mod tests {
         assert_eq!(defaults_text(CODEX, Some("GPT-5"), None), "GPT-5・既定");
         assert_eq!(defaults_text(CLAUDE, None, Some("High")), "既定・High");
     }
+
+    // 4rtofl/Gasho.GPUI#464: gasho-hub sends no `sidebarItems` until they are first set, and none again once they are
+    // put back, yet keeps them while the Beta feature is on: the category 「サイドバー」 is listed then, with no
+    // headings too, as they are at first; off, it is not.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_sidebar_is_listed_while_its_items_are_on_though_gasho_hub_sends_none() {
+        use serde_json::json;
+
+        use super::super::super::sidebar::items;
+        use super::super::super::{Screen, tests::root_for_test};
+
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, _| {
+                let (size, notify) = (root.chat_text_size, root.notify.clone());
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                let sidebar = |live: &Live| {
+                    categories(live, size, &notify)
+                        .into_iter()
+                        .find(|row| row.id == Category::Sidebar)
+                        .map(|row| row.value)
+                };
+                live.machines.server = Some(serde_json::from_value(json!({"version": "1.30.0"})).unwrap());
+                for on in [true, false] {
+                    live.machines.beta = serde_json::from_value(json!({"channel": "beta", "features": [{
+                        "id": "sidebar-items", "name": "サイドバーの項目の並べ替えとその他のツール",
+                        "description": "説明", "epic": "4rtofl/Gasho.Epic#768", "status": "trial", "default": true,
+                        "on": on, "chosen": false, "enabled": on
+                    }]}))
+                    .unwrap();
+                    if on {
+                        let count = items::first(live).len();
+                        assert_eq!(sidebar(live), Some(format!("項目 {count} 個・隠した 0 個")), "on");
+                    } else {
+                        assert_eq!(sidebar(live), None, "off");
+                    }
+                }
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
 }

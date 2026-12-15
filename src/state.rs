@@ -1830,7 +1830,9 @@ pub struct ServerInfo {
     #[serde(default)]
     pub release_channel: Option<String>,
     /// The order of the sidebar's items and those hidden in 「その他のツール」, the same for every client (the Beta
-    /// feature [`SIDEBAR_ITEMS`]). Absent from an older gasho-hub, which keeps none: the sidebar is as it was.
+    /// feature [`SIDEBAR_ITEMS`]). Absent until they are first set and once they are put back as they were at first,
+    /// as from an older gasho-hub, which keeps none; while the Beta feature is on, gasho-hub keeps them, and absent is
+    /// the first order, none hidden.
     #[serde(default)]
     pub sidebar_items: Option<SidebarItems>,
 }

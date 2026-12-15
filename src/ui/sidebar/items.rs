@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The sidebar's items above 「設定」, in the order set on gasho-hub and with those of plugins hidden in 「その他のツール」
-//! (the Beta feature [`SIDEBAR_ITEMS`], 4rtofl/Gasho.Epic#768), as gasho-web shows them. Off, or with an older
-//! gasho-hub that keeps no order, they are in their first order and none is hidden.
+//! (the Beta feature [`SIDEBAR_ITEMS`], 4rtofl/Gasho.Epic#768), as gasho-web shows them. Off, they are in their first
+//! order and none is hidden.
 
 use gasho_gpui::sidebar_items;
 use gasho_gpui::state::{SIDEBAR_ITEMS, SidebarItems};
@@ -71,11 +71,26 @@ pub(in crate::ui) fn ordered_with(live: &Live, kept: Option<&SidebarItems>) -> V
     }
 }
 
-/// What gasho-hub keeps of the items, while the Beta feature is on: `None` off, or from an older gasho-hub, and the
-/// sidebar is as it was.
+/// What gasho-hub keeps of the items, while the Beta feature is on: `None` off, and the sidebar is as it was.
+///
+/// On, gasho-hub keeps them: the Beta features are its features.json's, and only a gasho-hub that keeps them
+/// (4rtofl/Gasho.Hub#199) knows `sidebar-items`. It sends none until they are first set, and none again once they are
+/// put back as they were at first (its `docs/sidebar-items.md`): they are the first order, none hidden, then
+/// (4rtofl/Gasho.GPUI#464).
 pub(in crate::ui) fn kept(live: &Live) -> Option<&SidebarItems> {
+    /// The first order, none hidden: what gasho-hub keeps while it sends none.
+    static FIRST: SidebarItems = SidebarItems {
+        order: Vec::new(),
+        hidden: Vec::new(),
+    };
     live.machines.beta_enabled(SIDEBAR_ITEMS).then_some(())?;
-    live.machines.server.as_ref()?.sidebar_items.as_ref()
+    Some(
+        live.machines
+            .server
+            .as_ref()
+            .and_then(|server| server.sidebar_items.as_ref())
+            .unwrap_or(&FIRST),
+    )
 }
 
 /// The items this app shows, in their first order (gasho-web's: ホーム, the plugins' items, 端末, プラグイン,

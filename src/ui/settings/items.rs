@@ -444,6 +444,11 @@ mod tests {
     const CHAT: &str = "plugin:just-chat:chat";
 
     fn set_up(live: &mut Live, kept: Value) {
+        set_up_with(live, true, json!({ "sidebarItems": kept, "headings": [] }));
+    }
+
+    /// Just Chat installed, on the Beta channel with `sidebar-items` turned `on`, and gasho-hub's `server`.
+    fn set_up_with(live: &mut Live, on: bool, server: Value) {
         live.machines.plugins = vec![
             serde_json::from_value(json!({
                 "id": "just-chat", "enabled": true, "manifest": { "api": "1.30", "name": "Just Chat" }
@@ -452,11 +457,15 @@ mod tests {
         ];
         live.machines.beta = serde_json::from_value(json!({"channel": "beta", "features": [{
             "id": "sidebar-items", "name": "サイドバーの項目の並べ替えとその他のツール", "description": "説明",
-            "epic": "4rtofl/Gasho.Epic#768", "status": "trial", "default": true, "on": true, "chosen": false,
-            "enabled": true
+            "epic": "4rtofl/Gasho.Epic#768", "status": "trial", "default": true, "on": on, "chosen": false,
+            "enabled": on
         }]}))
         .unwrap();
-        live.machines.server = Some(serde_json::from_value(json!({ "sidebarItems": kept, "headings": [] })).unwrap());
+        live.machines.server = Some(serde_json::from_value(server).unwrap());
+    }
+
+    fn sidebar_pages(root: &mut Root) -> Vec<&'static str> {
+        items::items(live(root)).shown.iter().map(|item| item.page).collect()
     }
 
     fn live(root: &mut Root) -> &mut Live {
@@ -626,5 +635,117 @@ mod tests {
             items::first(live).iter().map(|item| item.id).collect::<Vec<_>>()
         });
         assert!(!sidebar_items::changed(&first, &SidebarItems::default()));
+    }
+
+    // 4rtofl/Gasho.GPUI#464: gasho-hub sends no `sidebarItems` until they are first set, and none again once they are
+    // put back. The first change from there is sent and shown at once, the sidebar follows gasho-hub's once it sends
+    // it, and once put back the card stays, gasho-hub sending none again.
+    #[test]
+    fn the_items_are_set_from_the_first_order_gasho_hub_sends_none_of_and_put_back_to_it() {
+        use std::{net::TcpListener, sync::mpsc, thread};
+
+        gpui_platform::headless().run(|cx| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (sent_tx, sent_rx) = mpsc::channel();
+            let server = thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut socket = tungstenite::accept(stream).unwrap();
+                for _ in 0..2 {
+                    let wire: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+                    sent_tx.send(wire).unwrap();
+                }
+            });
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                set_up_with(live(root), true, json!({}));
+                let first = ["home", "chat", "devices", "plugins", "automations", "beta"];
+                assert_eq!(shown(root), SidebarItems::default(), "none sent: the first order");
+                assert_eq!(sidebar_pages(root), first);
+                let link = live(root);
+                let (connected_tx, connected_rx) = mpsc::channel();
+                let client = ws::Client::start(
+                    &format!("http://{addr}"),
+                    &link.connected.device,
+                    ws::Options::default(),
+                    move |event| {
+                        if event == ws::Event::Connected {
+                            let _ = connected_tx.send(());
+                        }
+                    },
+                )
+                .unwrap();
+                connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                link.ws = Some((client, cx.spawn(async |_, _| {})));
+                let next = || -> Value { sent_rx.recv_timeout(Duration::from_secs(5)).unwrap() };
+
+                // 端末 up to the top.
+                root.move_sidebar_item("devices", 0, cx);
+                let wire = next();
+                assert_eq!(wire["type"], "sidebarItems.set");
+                let order = json!(["devices", "home", CHAT, "plugins", "automations", "beta"]);
+                assert_eq!((&wire["order"], &wire["hidden"]), (&order, &json!([])));
+                assert_eq!(json!(shown(root).order), order, "shown so at once");
+                // gasho-hub sends what it keeps now: the sidebar shows it.
+                live(root).machines.server =
+                    Some(serde_json::from_value(json!({ "sidebarItems": { "order": order, "hidden": [] } })).unwrap());
+                assert_eq!(
+                    sidebar_pages(root),
+                    ["devices", "home", "chat", "plugins", "automations", "beta"]
+                );
+
+                // Put back: gasho-hub sends none again, and the card stays.
+                root.reset_sidebar_items(cx);
+                let wire = next();
+                assert_eq!((&wire["order"], &wire["hidden"]), (&json!([]), &json!([])));
+                assert_eq!(shown(root), SidebarItems::default(), "shown so at once");
+                live(root).machines.server = Some(serde_json::from_value(json!({})).unwrap());
+                assert_eq!(shown(root), SidebarItems::default());
+                assert_eq!(sidebar_pages(root), first);
+                assert!(
+                    super::summary(live(root)).is_some(),
+                    "the category says its items still"
+                );
+
+                if let Some((client, _)) = live(root).ws.take() {
+                    client.join();
+                }
+            });
+            server.join().unwrap();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // 4rtofl/Gasho.GPUI#464: 設定 › サイドバー has the card while the Beta feature is on, though gasho-hub sends no
+    // `sidebarItems` (none set yet, or put back) and keeps no headings; off, the card is not drawn.
+    #[test]
+    fn the_card_shows_while_on_though_gasho_hub_sends_no_items() {
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| {
+            let mut root = root_for_test("", "", cx);
+            set_up_with(live(&mut root), true, json!({}));
+            root
+        });
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        root.update(cx, |root, cx| {
+            root.go(Route::Settings, cx);
+            root.settings.show_sidebar();
+        });
+        let redraw = |cx: &mut VisualTestContext| {
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        };
+        redraw(cx);
+        assert!(cx.debug_bounds("sidebar-items").is_some(), "the card's items");
+        assert!(cx.debug_bounds(format!("sidebar-item-switch-{CHAT}").leak()).is_some());
+        assert!(
+            cx.debug_bounds("sidebar-items-reset").is_none(),
+            "as at first: nothing to put back"
+        );
+
+        root.update(cx, |root, _| set_up_with(live(root), false, json!({})));
+        redraw(cx);
+        assert!(cx.debug_bounds("sidebar-items").is_none(), "off");
     }
 }
