@@ -998,8 +998,8 @@ fn pending_dot() -> impl IntoElement {
         .bg(rgb(AMBER_400))
 }
 
-/// The Beta feature prompt-tools enabled, and no other.
-#[cfg(test)]
+/// The Beta feature prompt-tools enabled, and no other: for the window tests, which run on Linux only.
+#[cfg(all(test, target_os = "linux"))]
 pub(super) fn enable_prompt_tools(machines: &mut gasho_gpui::state::Machines) {
     machines.beta = serde_json::from_value(serde_json::json!({
         "channel": "beta",
