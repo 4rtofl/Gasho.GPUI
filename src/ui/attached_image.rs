@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! An image the user sent, opened from its chip in the conversation over the whole window, where the wheel zooms it and
 //! a drag moves it: gasho-web's `AttachmentDialog` with its `AttachedImage` (components/attachments.tsx,
 //! image-preview.tsx). It is read through gasho-hub's `/media/` and kept with the images Claude sent, so that once read

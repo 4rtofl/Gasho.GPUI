@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The edge of a pane dragged to change its width, as gasho-web's `ResizeHandle` (`components/resize-handle.tsx`): the
 //! right edge of the sidebar and the left edge of the panel beside the conversation. Pressed twice, it takes the pane
 //! back to its own width; with the focus, ←/→ move it by 8. A width it is let go at, or moved to by a key, is kept.

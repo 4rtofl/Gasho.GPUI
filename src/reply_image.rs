@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The images of Claude's Markdown in the conversation (`![説明](…)`), shown as pictures
 //! (4rtofl/Gasho.Epic#576): where each is read from, as gasho-web's `lib/reply-images.ts` and
 //! `webImageSrc` (`lib/github-html.ts`) tell it. One on the web is read from its address; one inside the session's folder

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 use crate::ui::theme::Tint;
 use crate::ui::theme::rgb;
 use std::{

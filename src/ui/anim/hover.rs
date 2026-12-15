@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Colors that change as the pointer comes over an element and leaves it, as gasho-web's `transition-colors` changes
 //! them: over 150ms by Tailwind's curve ([`Tween::TRANSITION`]), mixed in Oklab as Chromium mixes gasho-web's oklch
 //! colors. gpui's `hover` changes them at once.

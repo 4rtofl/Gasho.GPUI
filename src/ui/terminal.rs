@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The terminal component of built-in plugins, as the `Terminal` of gasho-web's plugin SDK (`plugins/terminal.tsx`):
 //! the shell of the session's folder in the side panel, drawn from [`Terminal`]'s screen. Keys go to the shell as they
 //! are typed (IME commits through the platform's input handler); those with ⌘ (the platform key) stay the window's.

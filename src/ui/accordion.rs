@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! gasho-web's folds: a section that unfolds under its title (`AccordionSection`, `components/ui/unfold-accordion.tsx`),
 //! as the settings' sections do, and a fold of its own (`SmoothAccordionItem`, `components/ui/smooth-accordion.tsx`).
 //! Each opens and folds its height and opacity by springGentle, and turns its chevron by springSnappy; where the OS asks

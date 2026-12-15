@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Per-session sent-prompt history with ↑/↓ recall and draft restoration,
 //! matching gasho-web's `ui/prompt-input.tsx`.
 

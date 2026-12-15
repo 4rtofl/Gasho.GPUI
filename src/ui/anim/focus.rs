@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! What changes as a field takes the focus and loses it, as gasho-web's `transition-colors` changes it when the field's
 //! focus changes the classes it has. A focus that changes draws the window again (`Window::focus`, `Window::blur`), so
 //! whether the field has it is read as this is laid out.

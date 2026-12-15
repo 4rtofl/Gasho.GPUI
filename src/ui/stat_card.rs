@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! gasho-web's Stat Card (`components/ui/stat-card.tsx`): a number tile. Its number counts up as it is first drawn,
 //! a pill tells its change from the period before, and its trend is a smooth line that draws itself, with a fill under
 //! it that fades in. The pointer over the tile, or the arrow keys once it has the focus, scrub along the trend: a

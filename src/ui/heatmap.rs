@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! gasho-web's Activity Heatmap (`components/ui/activity-heatmap.tsx`): a calendar with a cell for each day, colored
 //! by the quarter of the days with use it is in. Its cells grow in as it is first drawn, later down each week and along
 //! the weeks. The pointer over a day, or the arrow keys once it has the focus, put a frame round the day and a tooltip

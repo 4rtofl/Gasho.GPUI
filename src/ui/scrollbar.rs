@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! gasho-web's scrollbars (`packages/plugin-sdk/theme.css`, `::-webkit-scrollbar`), which gpui does not draw: a round
 //! thumb 6px thick in the color of the borders, lighter under the pointer or while held, on no track. They are laid out
 //! and moved as Chromium does them: the content gives up the bar's 6px only while it overflows, and a press on the

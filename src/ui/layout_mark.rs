@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! framer-motion's `layoutId` on a mark under the one picked of several parts, as a tab's pill (`AnimatedTabs`) or the
 //! lit row of a list (`beta-columns.tsx`): there at once at first, and each time the one picked is laid out elsewhere in
 //! their parent, sliding there from where it is drawn, by a spring set off from rest over framer-motion's progress of

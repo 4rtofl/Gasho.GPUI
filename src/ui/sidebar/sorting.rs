@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The worktrees and their categories put in another order by dragging them (gasho-web's `SortableItems`,
 //! `SortableGroups` and `MovableGroupItems`) or with Alt+↑↓, and the list held in the order it shows while the pointer
 //! is over it, or the drawer is open (gasho-web's `holdList`).

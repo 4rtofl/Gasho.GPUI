@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The Chat page, as gasho-web's Just Chat draws it (Gasho.Plugins' `just-chat/src/web`, 4b57207): the chats of every
 //! working server on the left, by the day they were last used (`page.tsx`), and on the right the one open
 //! (`chat-view.tsx`) or the first screen of a new one (`new-chat.tsx`). While the window is narrower than `md`

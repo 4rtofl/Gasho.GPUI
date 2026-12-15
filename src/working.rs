@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The work shown at the end of a conversation, using the same sources as gasho-web's Pondering.
 
 pub mod phrase;

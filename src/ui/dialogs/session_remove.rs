@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Removing a session (`session.remove`), as gasho-web does: its tab's "×" removes it at once and spins until it is
 //! gone (`CloseTabButton`, `components/session-tabs.tsx`), unless that stops its work or drops its inputs waiting to be
 //! sent. Then, and from its menu, the palette and Ctrl+Alt+W, the dialog 「セッションを削除しますか？」 asks first

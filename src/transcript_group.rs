@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! What the transcript shows, in order, as gasho-web's `lib/transcript-items.ts` puts it: Claude Code records each
 //! tool call and each result as an entry of its own, so tool calls that come in a row (entries of nothing but calls,
 //! the results between them included) are shown together, as one item. A shell-mode command and what it printed, and

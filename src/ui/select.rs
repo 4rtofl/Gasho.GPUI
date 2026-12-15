@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! A field to pick one of a few options, as a browser's `<select>` is: it shows the option picked, and opens the list of
 //! them under it when pressed, or with Enter, Space or Alt+↓. Closed, ↑/↓ pick the option before or after the one picked,
 //! and Home and End the first and the last; open, they move the highlight, Enter or Space picks it, and Esc or a press

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 use gasho_gpui::markdown::{
     Alignment, Block, Html, Inline, List, ListItem, Table, image_label, opens, parse, safe_href,
 };

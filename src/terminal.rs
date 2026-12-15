@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! One terminal a built-in plugin opens: the login shell of a session's folder, which gasho-daemon keeps running and
 //! gasho-hub relays to this connection only (`terminal.*`, Gasho.Hub's `docs/terminal.md`). As gasho-web's
 //! `lib/terminals.ts`: opened at the size it is drawn at, keys typed while it opens sent once it is open, and opened

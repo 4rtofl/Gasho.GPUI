@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The order of the sidebar's items and those hidden in 「その他のツール」 (the Beta feature
 //! [`crate::state::SIDEBAR_ITEMS`], 4rtofl/Gasho.Epic#768), as gasho-web arranges them: what gasho-hub keeps
 //! ([`SidebarItems`]) read against the items this app shows, and what is sent back as they are moved or hidden.

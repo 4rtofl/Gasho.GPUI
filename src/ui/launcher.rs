@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The form that starts a session on a working server, as in gasho-web's `views/launch.tsx`: the working server, the
 //! name, the agent, the account and the folder, picked in fields as a browser's `<select>` is, with the tools that make
 //! a folder or clone a repository into the chosen one first, and Claude Code's question whether to trust the folder.

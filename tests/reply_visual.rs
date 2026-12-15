@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The `gasho-ui` blocks of a reply as tables (4rtofl/Gasho.GPUI#257).
 //!
 //! `fixtures/reply_visuals.json` holds the blocks of the prototype's `common/fixtures.json` (4rtofl/Gasho.Epic#647),

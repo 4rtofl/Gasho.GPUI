@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The sidebar's list: the sessions of all working servers by the worktree they are in, and the worktrees of the
 //! repositories registered with each, as gasho-web's `lib/sessions.ts` and `lib/worktree-nesting.ts` make it.
 

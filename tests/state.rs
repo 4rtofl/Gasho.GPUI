@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 use gasho_gpui::state::{
     AgentDefaultField, AgentStateLine, AntigravityAbsence, AskedOption, AskedQuestion, BETA_FEATURES, BetaConcluded,
     CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MAX_EVENTS,

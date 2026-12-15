@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The home screen as gasho-web's `views/home.tsx` draws it: a bento grid of tiles. The sessions by state and the
 //! instructions sent lately as number tiles, the sessions as the largest tile, the notifications beside it, the tokens
 //! used (the last 24 hours, by kind, and a year of days as a heatmap), then the latest operations, the working servers

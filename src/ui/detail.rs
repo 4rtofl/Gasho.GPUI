@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The session screen, as gasho-web's `views/session.tsx` lays it out: the tabs and the header, the transcript in a
 //! column in the middle, the message box floating under it, and the footer.
 

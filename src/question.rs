@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The answers to an AskUserQuestion as they are being written, apart from the screen that shows them: for each
 //! question, the options chosen and the answer written in one's own words (gasho-web's `Choice`), and whether that one
 //! is chosen. A question that takes one answer takes an option or the words, not both.

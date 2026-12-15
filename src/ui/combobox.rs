@@ -1,3 +1,9 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+// SPDX-FileCopyrightText: 2026 Suraj Maurya
+//
+// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
+
 //! gasho-web's combobox (`ComboboxList`, `components/ui/combobox-list.tsx`, after EasyUI's Combobox): a search box over
 //! a list of options, whose one highlight glides to the option ↑/↓ or the pointer moves to, with what was typed
 //! underlined where an option's name holds it. Picking an option runs an action, which one option at a time may be busy

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 use gasho_gpui::emoji::{Query, complete, matches, query};
 
 fn names(typed: &str) -> Vec<&'static str> {

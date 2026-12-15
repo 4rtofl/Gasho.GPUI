@@ -1,3 +1,9 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+// SPDX-FileCopyrightText: 2026 Suraj Maurya
+//
+// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
+
 //! gasho-web's `SplitButton` (`components/ui/split-button.tsx`, EasyUI's): one pill holding the main action and, past
 //! a line, a ▾ that opens the other actions in a menu over it. It is bordered, or in the accent for an update; an
 //! action of the menu can be shown as dangerous. The ▾ turns by springSnappy while the menu is open.

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The dialogs besides the launcher's and the menus a right click opens, as gasho-web has them: registering
 //! repositories with each working server (`components/repos-dialog.tsx`), cloning one and registering it
 //! (`components/clone-repo-dialog.tsx`), naming and removing worktrees

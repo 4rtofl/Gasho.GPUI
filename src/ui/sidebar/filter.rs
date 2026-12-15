@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The menu at the right of the worktrees' title, as gasho-web's `repo-filter.tsx`: it narrows the list to some
 //! repositories, groups it, nests it, and opens the dialog that registers repositories. It opens at the right of its
 //! button beside the page, and below it in the drawer, moved up over it as far as it needs to fit; the repositories'

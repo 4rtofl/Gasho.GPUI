@@ -1,3 +1,9 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+// SPDX-FileCopyrightText: 2026 Suraj Maurya
+//
+// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
+
 //! easyui's Stepper, as gasho-web's `components/ui/stepper.tsx` draws it (4rtofl/Gasho.Epic#702): the steps an agent wrote for its work, a circle for each (done, the one now, one to come)
 //! on a line down the left, the line filled under the steps done. The ring of the step now moves to the next one, a
 //! step done draws its check, the line fills, and a step's row opens and closes what is under it (its tool calls);

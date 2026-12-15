@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Under the transcript, in its column, as on gasho-web: the permission requests (`components/permission-card.tsx`),
 //! the work running in the background (`background-tasks.tsx`), a hibernated session coming back
 //! (`hibernation-notice.tsx`), and the floating message box (`ui/prompt-input.tsx`) with its "/" and ":" lists, its

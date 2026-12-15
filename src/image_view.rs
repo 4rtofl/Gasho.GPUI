@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The image of the file panel: where it lies in the stage (the box it is shown in), how the wheel and a drag zoom and
 //! move it, and the images of its folder, which the arrows go between. In the stage's pixels: the image's top left corner
 //! (x, y), and how many of them one pixel of the image takes (scale). As gasho-web's `lib/image-preview` (zoom.ts,

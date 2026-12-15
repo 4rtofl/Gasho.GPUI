@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The settings screen (4rtofl/Gasho.Epic#320, #401), as gasho-web's
 //! `views/settings-nav.tsx`: the settings in categories, each with what it is set to now. On a wide window the sidebar
 //! lists the categories while the settings are open, with 「戻る」 at its top and 「設定を探す」 under it, and the page

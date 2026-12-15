@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 use gasho_gpui::launch::{
     Launch, LaunchFlow, LaunchOutcome, account_choices, agent_choices, launch_account, launch_agent, launch_menu,
     launch_title, offers_agent_choice,

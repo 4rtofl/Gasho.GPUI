@@ -1,3 +1,9 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+// SPDX-FileCopyrightText: 2026 Suraj Maurya
+//
+// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
+
 //! gasho-web's `SpotlightCard` (`components/ui/spotlight-card.tsx`, EasyUI's): a card whose 1px border and face light
 //! up around the pointer, in the plugins screen's accent (emerald-400). The card sits in a frame 1px larger, whose
 //! background (`bg-border`) is its border; under the pointer, `radial-gradient(260px circle at x y, rgba(52, 211, 153,

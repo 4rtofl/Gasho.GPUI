@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! What comes and goes as framer-motion's `AnimatePresence` lets it: each of its values moves in from where it enters
 //! (`initial`) to where it shows (`animate`) as it is shown, and on to where it goes (`exit`) once it no longer is. What
 //! goes is drawn from what it last showed until it has gone, as `AnimatePresence` keeps what it last rendered.

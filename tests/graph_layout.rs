@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 use gasho_gpui::file_text::{
     EditableText, base_name, decode_base64, format_bytes, is_markdown, is_svg, join_path, line_count,
     new_file_name_problem, parent_path, path_steps,

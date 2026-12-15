@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 use gasho_gpui::model::{
     Choice, Current, KEEP, Next, OwnSwitch, adjusts_effort, claude_choices, current, next_model, own_choices,
     session_choices, switches,

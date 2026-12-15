@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Settings shared with gasho-hub and the conversation text size for this device.
 
 use crate::ui::theme::rgb;

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 use gasho_gpui::pending::{PendingRef, match_recorded, recorded, recorded_with_files, saved_name};
 use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
 

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The effort level picked on a slider that opens over its button, as gasho-web's `EffortSlider`
 //! (`components/session-controls.tsx`, the SDK's MessageInput, 4rtofl/Gasho.Epic#649): the levels lowest first, from
 //! left to right, with the name of each under them. It takes the keys as Radix's slider does (←→↑↓, Home, End, Page Up

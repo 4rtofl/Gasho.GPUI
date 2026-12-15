@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The conversation a turn at a time, for the session screen (4rtofl/Gasho.Epic#312, #402), as gasho-web's `lib/turns.ts` reads it. gasho-daemon lists the turns of the whole conversation
 //! ([`TranscriptTurn`]): where each starts, its instruction, and its title once its work is done. The entries loaded
 //! are cut where the turns start. The skills used in a turn are found in its entries, for their tags

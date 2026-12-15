@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Calling a method of a plugin's daemon part on a working server (`plugin.request`, answered with `plugin.response`),
 //! as gasho-web's `plugins/requests.ts` does for a plugin's web part. The methods are what this app's screens and a
 //! plugin's daemon part agree on (4rtofl/Gasho.Epic#177).

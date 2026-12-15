@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The ring gasho-web draws around a control the focus came to by the keyboard (`focus-visible:ring-2
 //! focus-visible:ring-ring/50`): 2px wide, outside the control's border and round with its corners, in `--ring`
 //! (#737373) at 50%. gpui's `focus` style shows whenever the control has the focus, and a click gives it the focus:

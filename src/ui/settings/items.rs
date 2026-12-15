@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The card 「サイドバーの項目」 of 設定 › サイドバー (the Beta feature `sidebar-items`, 4rtofl/Gasho.Epic#768), as
 //! gasho-web's: the sidebar's items in their order, each moved by dragging its handle or by its ↑↓, a switch on those of
 //! plugins that hides them in 「その他のツール」, 「その他のツール」 and 「設定」 under them as rows that do not move, and

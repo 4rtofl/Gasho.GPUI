@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! gasho-web's `Badge` in its soft look (`components/ui/badge.tsx`), and the `StatusBadge` of a session's state that
 //! the home's cards and a session's header show (`components/status-badge.tsx`).
 

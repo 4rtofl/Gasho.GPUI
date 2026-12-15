@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! How gasho-web's sidebar moves (`sidebar.tsx`), worked out from the time of each frame: its width and its drawer by
 //! its spring, its labels fading as it folds and unfolds, and its marks gliding from row to row: the highlight under
 //! the hovered row of each part, and the ground of the picked row (`layoutId`). A value sent elsewhere on its way sets

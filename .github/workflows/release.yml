@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
 # Publishes gasho-gpui to the GitHub Releases of this repository from the commit 4rtofl/Gasho.Epic's main points to (its
 # gitlink of the submodule Gasho.GPUI), when what goes into it changed since its last release or the series of
 # 4rtofl/Gasho.Epic's versions.json went up: a pull request merged into main is released only once the pull request of

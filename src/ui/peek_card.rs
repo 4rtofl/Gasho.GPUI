@@ -1,3 +1,9 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+// SPDX-FileCopyrightText: 2026 Suraj Maurya
+//
+// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
+
 //! gasho-web's `PeekCard` (`components/ui/peek-card.tsx`, EasyUI's): a small card that opens from the button it is
 //! about, with the pointer on the button after 200ms, with the focus on it, or as it is pressed, and closes as they
 //! leave, or as the pointer is pressed outside the button and the card. It opens below the button, unless it would run

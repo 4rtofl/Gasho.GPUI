@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! 「Beta を Off にしますか？」, asked before gasho-hub is put on Stable, as gasho-web's `ConfirmStable`
 //! (`components/release-channel-settings.tsx`): what turning Beta off changes; 「Off にする」 says 「切り替えています…」 and
 //! the dialog stays until gasho-hub answers, saying in it why it did not.

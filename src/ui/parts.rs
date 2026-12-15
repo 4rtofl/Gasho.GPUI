@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The parts of the window drawn as views of their own, so that what changes in one part does not lay out the others
 //! again. [`Root`] keeps the state, and each part draws from it. GPUI draws a view again when it is notified, and its
 //! parent views with it; a cached view, only then. A part is notified by what changes in it (a hover, a scroll, its

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Markdown as gasho-web draws it with react-markdown (`components/markdown.tsx`): CommonMark with GitHub's extensions
 //! (remark-gfm) and a single newline as a line break (remark-breaks). markdown-rs builds the same syntax tree as remark
 //! (both are micromark's), which [`parse`] reads into the blocks and spans `ui::markdown_view` draws.

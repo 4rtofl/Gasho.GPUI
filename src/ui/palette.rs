@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The command palette (Ctrl+K / ⌘K), as gasho-web's `command-palette.tsx`: a search box over the pages, the
 //! worktrees, the sessions and what can be done, ↑↓ to pick a row and Enter to run it. Its one highlight glides to the
 //! row picked, by framer-motion's spring 520/40/0.6 ([`Spring::GLIDE`]); a row that cannot be used now is dimmed, with

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Tooltips, as gasho-web's sidebar draws them (`components/ui/sidebar.tsx`): white, with the text dark, small and of
 //! medium weight. [`text`] is gasho-web's `title` of a button or a mark, which the browser draws: here it has the
 //! sidebar's look, and shows under the pointer once it has rested there (gpui's `tooltip`, after its 500ms), on any

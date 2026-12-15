@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! The sidebar's items above 「設定」, in the order set on gasho-hub and with those of plugins hidden in 「その他のツール」
 //! (the Beta feature [`SIDEBAR_ITEMS`], 4rtofl/Gasho.Epic#768), as gasho-web shows them. Off, or with an older
 //! gasho-hub that keeps no order, they are in their first order and none is hidden.
