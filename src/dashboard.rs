@@ -718,7 +718,7 @@ pub fn operation_text(e: &MachineHookEvent) -> String {
             let mut rest = summary;
             while let Some(open) = rest.find('[') {
                 let mark = &rest[open + 1..];
-                let kind = ["model: ", "effort: ", "ultracode: ", "file: ", "via: "]
+                let kind = ["model: ", "effort: ", "ultracode: ", "fast: ", "file: ", "via: "]
                     .iter()
                     .find(|k| mark.starts_with(**k));
                 match (kind, mark.find(']')) {

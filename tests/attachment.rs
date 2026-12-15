@@ -265,6 +265,7 @@ fn to_input_files_and_session_input_serialization() {
         model: None,
         effort: None,
         ultracode: None,
+        fast: None,
         agent_model: None,
         agent_effort: None,
         files: Some(files),

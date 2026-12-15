@@ -980,6 +980,7 @@ impl Root {
             model: None,
             effort: None,
             ultracode: None,
+            fast: None,
             agent_model: None,
             agent_effort: None,
             files: None,

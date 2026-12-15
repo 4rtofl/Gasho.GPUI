@@ -12,8 +12,8 @@ use gasho_gpui::attachment;
 use gasho_gpui::emoji;
 use gasho_gpui::motion::{DurationSpring, Spring, Tween};
 use gasho_gpui::state::{
-    AskedQuestion, BackgroundTask, CLAUDE, MachineInfo, PermissionDecision, PermissionRequestInfo, PlanMode,
-    SessionInfo, SessionProfile, SessionStatus, WaitingInput, agent_name, agent_speaker,
+    AskedQuestion, BackgroundTask, CLAUDE, MachineInfo, PROMPT_TOOLS, PermissionDecision, PermissionRequestInfo,
+    PlanMode, SessionInfo, SessionProfile, SessionStatus, WaitingInput, agent_name, agent_speaker,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::now_ms;
@@ -88,7 +88,7 @@ pub fn render(
             )
             .into_any_element(),
         Some((machine, session)) => {
-            let buttons = Buttons::of(machine, session, detail);
+            let buttons = Buttons::of(machine, session, detail, live.machines.beta_enabled(PROMPT_TOOLS));
             let note = buttons.note();
             // The box offers the work in the background: not while the conversation shows it, nor in a chat's box.
             let background = !chat && !in_conversation;
@@ -2013,17 +2013,23 @@ fn render_hibernation(
     )
 }
 
-/// The model and effort buttons of a message box: the session screen's, or a chat's (gasho-web's MessageInput,
-/// `pickers`).
+/// The model and effort buttons of a message box: the session screen's, with the button of the `tools` while the
+/// Beta feature prompt-tools is enabled, or a chat's (gasho-web's MessageInput, `pickers`).
 pub(super) enum Buttons {
     Session(Option<Pickers>),
     Chat(Option<Pickers>),
 }
 
 impl Buttons {
-    pub(super) fn of(machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> Self {
+    pub(super) fn of(machine: &MachineInfo, session: &SessionInfo, detail: &Detail, tools: bool) -> Self {
         if session.profile != Some(SessionProfile::Chat) {
-            return Self::Session(pickers::session_pickers(machine, session, &detail.picks, now_ms()));
+            return Self::Session(pickers::session_pickers(
+                machine,
+                session,
+                &detail.picks,
+                now_ms(),
+                tools,
+            ));
         }
         Self::Chat(pickers::pickers(machine, session, &detail.picks))
     }

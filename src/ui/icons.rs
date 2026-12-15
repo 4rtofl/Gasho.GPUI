@@ -478,6 +478,10 @@ const ICONS: &[(&str, &str)] = &[
         r#"<path d="M14 17H5"/><path d="M19 7h-9"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>"#,
     ),
     (
+        "sliders-horizontal",
+        r#"<path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/>"#,
+    ),
+    (
         "smartphone",
         r#"<rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>"#,
     ),
@@ -674,6 +678,7 @@ mod tests {
         "settings-2",
         "shield-alert",
         "shield-check",
+        "sliders-horizontal",
         "smartphone",
         "square",
         "square-terminal",
