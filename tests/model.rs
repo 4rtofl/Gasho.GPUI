@@ -48,15 +48,35 @@ fn a_model_the_picker_does_not_list_is_kept_and_an_unknown_one_switches() {
 }
 
 #[test]
-fn an_older_daemon_switches_the_model_but_not_the_effort_or_ultracode() {
+fn an_older_daemon_switches_the_model_but_not_the_effort_ultracode_or_fast() {
     use gasho_gpui::model::supports;
     assert!(supports(&[], "model"));
     assert!(supports(&[], "files"));
     assert!(!supports(&[], "effort"));
     assert!(!supports(&[], "ultracode"));
+    assert!(!supports(&[], "fast"));
     let features = vec!["model".to_owned(), "effort".to_owned()];
     assert!(supports(&features, "effort"));
     assert!(!supports(&features, "ultracode"));
+}
+
+// Fast is Fable 5.2's, Opus 5.5's and Opus 5's: not Sonnet's or Haiku's, the default by the model it stands for.
+#[test]
+fn fast_works_on_neither_sonnet_nor_haiku() {
+    use gasho_gpui::model::fast_works;
+    let m = models();
+    assert!(fast_works(&m, "opus", None));
+    assert!(fast_works(&m, "fable", Some("Opus 5.5")));
+    assert!(!fast_works(&m, "sonnet", Some("Opus 5.5")));
+    assert!(!fast_works(&m, "haiku", None));
+    // The default: the session's own name for it, else the picker's.
+    assert!(!fast_works(&m, "default", Some("Opus 5.5")));
+    assert!(fast_works(&m, "default", Some("Opus 5.5 (default)")));
+    assert!(!fast_works(&m, "default", Some("Sonnet 5.5 (default)")));
+    assert!(fast_works(&[], "default", None));
+    // A model the list does not have: by the session's name.
+    assert!(fast_works(&m, KEEP, Some("Opus 4.6")));
+    assert!(!fast_works(&m, KEEP, Some("Sonnet 4.6")));
 }
 
 /// The ids of `choices`, the one marked as used now with a "*".

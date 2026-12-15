@@ -26,7 +26,8 @@ use gasho_gpui::local_time;
 use gasho_gpui::motion::Tween;
 use gasho_gpui::notification_stack::{self, Drag, STACK_OFFSET, Target, step, targets};
 use gasho_gpui::state::{
-    GashoNotification, LatestVersions, MachineInfo, MachineList, Machines, SessionInfo, SessionStatus, TokenDay,
+    GashoNotification, LatestVersions, MachineInfo, MachineList, Machines, PROMPT_TOOLS, SessionInfo, SessionStatus,
+    TokenDay,
 };
 use gasho_gpui::usage::relative_time;
 use gasho_gpui::worktree::basename;
@@ -48,7 +49,7 @@ use super::theme::{
     AMBER, AMBER_300, AMBER_400, EMERALD, FOREGROUND, MUTED_FG, NEUTRAL_400, PRIMARY, PRIMARY_FG, RADIUS_2XL,
     RADIUS_LG, RADIUS_XL, RING, SURFACE, TwShadow, TwText, VIOLET, VIOLET_200, alpha, with_ring,
 };
-use super::theme::{NEUTRAL_200, NEUTRAL_500, NEUTRAL_600, NEUTRAL_800};
+use super::theme::{CYAN, CYAN_200, NEUTRAL_200, NEUTRAL_500, NEUTRAL_600, NEUTRAL_800};
 use super::tooltip;
 use super::{LaunchPlacement, Live, Root, Route, Screen, ScrollFocus, launcher};
 
@@ -631,6 +632,7 @@ pub fn render_home(
                 live.machines.received,
                 &root.parts.root_motion,
                 root.home_tiles.all_sessions,
+                live.machines.beta_enabled(PROMPT_TOOLS),
                 buttons,
                 cx,
             ))
@@ -977,6 +979,7 @@ fn render_sessions<'a>(
     received: bool,
     over: &Slots,
     all: bool,
+    fast: bool,
     buttons: &RefCell<Buttons>,
     cx: &Context<Root>,
 ) -> AnyElement {
@@ -1036,7 +1039,7 @@ fn render_sessions<'a>(
                 let focus = buttons
                     .borrow_mut()
                     .button("sessions", format!("card-{}-{}", m.id, s.session_id), cx);
-                session_card(m, s, now, card_width, over, &focus, cx)
+                session_card(m, s, now, card_width, over, fast, &focus, cx)
             }),
         ))
         // `mt-3 text-xs text-muted-foreground hover:text-foreground`.
@@ -1068,12 +1071,16 @@ fn render_sessions<'a>(
         .into_any_element()
 }
 
+/// A session's card, with the Fast chip while the session uses it and `fast` (the Beta feature prompt-tools) is
+/// enabled.
+#[allow(clippy::too_many_arguments)]
 fn session_card(
     machine: &MachineInfo,
     s: &SessionInfo,
     now: f64,
     width: f32,
     over: &Slots,
+    fast: bool,
     focus: &ScrollFocus,
     cx: &Context<Root>,
 ) -> AnyElement {
@@ -1169,6 +1176,7 @@ fn session_card(
                 .when(s.ultracode, |b| {
                     b.child(chip("Ultracode", alpha(VIOLET, 0x26), VIOLET_200))
                 })
+                .when(fast && s.fast, |b| b.child(chip("Fast", alpha(CYAN, 0x26), CYAN_200)))
                 .when(s.pending_inputs > 0, |b| {
                     b.child(chip(
                         format!("送信待ち {}", s.pending_inputs),

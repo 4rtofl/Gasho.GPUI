@@ -52,13 +52,31 @@ pub fn switches(models: &[ModelOption], label: Option<&str>, id: &str) -> bool {
 }
 
 /// Whether gasho-daemon switches or carries `feature` with an input. One older than 0.6.0 does not tell (no
-/// `features`): it switches the model and carries files, but not the effort level or ultracode.
+/// `features`): it switches the model and carries files, but not the effort level, ultracode or Fast.
 pub fn supports(features: &[String], feature: &str) -> bool {
     if features.is_empty() {
         matches!(feature, "model" | "files")
     } else {
         features.iter().any(|f| f == feature)
     }
+}
+
+/// Whether Claude Code's Fast works on the model `id` of the session screen's list, the one picked or the one the
+/// session uses: not on Sonnet or Haiku (only Fable 5.2, Opus 5.5 and Opus 5 have it, and `/fast on` on another
+/// switches to Opus). The default is the model it stands for, by the session's name for it ("Sonnet 5.5 (default)")
+/// or the picker's; [`KEEP`] is the session's `label`. A model not known by its name is taken to have it: gasho-daemon
+/// says so (`unapplied`) where it does not.
+pub fn fast_works(models: &[ModelOption], id: &str, label: Option<&str>) -> bool {
+    let label = label.map(str::trim).filter(|l| !l.is_empty());
+    let name = match id {
+        "default" => label
+            .filter(|l| l.to_lowercase().contains("(default)"))
+            .or_else(|| models.iter().find(|m| m.id == "default").map(|m| m.name.as_str())),
+        KEEP => label,
+        id => Some(id),
+    };
+    let name = name.unwrap_or_default().to_lowercase();
+    !(name.contains("sonnet") || name.contains("haiku"))
 }
 
 /// The models of Claude Code's /model picker, with what each is for (gasho-web's `MODELS`,

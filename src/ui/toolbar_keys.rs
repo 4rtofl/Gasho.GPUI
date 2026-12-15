@@ -12,6 +12,8 @@
 //!   ↑↓ stop at the ends, Home and End go to them, Enter and Space pick a level (closing it) or turn ultracode on or off
 //!   (keeping it open), Esc closes it back to the button, Tab does nothing, and letters typed within a second find an
 //!   item by the start of its name.
+//! - The button of the tools (gasho-web's `ToolsPicker`) opens its menu as the effort button does. In the menu, the
+//!   keys are the effort menu's, but Enter and Space turn the tool lit on or off, keeping the menu open.
 //!
 //! Opened with the pointer, the model list lights the model picked, and the effort menu nothing; the pointer lights the
 //! row it comes onto, the model list's staying lit once it leaves.
@@ -22,7 +24,7 @@ use gasho_gpui::attachment;
 use gasho_gpui::transcript_group::is_shell_input;
 use gpui::{App, FocusHandle, Keystroke, Window};
 
-use super::pickers::Pickers;
+use super::pickers::{Pickers, Tool};
 use super::{INPUT, Popover, Root, Screen};
 
 /// The buttons of the toolbar that take the focus.
@@ -30,6 +32,7 @@ pub(super) struct ToolbarFocus {
     pub(super) attach: FocusHandle,
     pub(super) model: FocusHandle,
     pub(super) effort: FocusHandle,
+    pub(super) tools: FocusHandle,
 }
 
 impl ToolbarFocus {
@@ -38,12 +41,13 @@ impl ToolbarFocus {
             attach: cx.focus_handle(),
             model: cx.focus_handle(),
             effort: cx.focus_handle(),
+            tools: cx.focus_handle(),
         }
     }
 
     /// One of the buttons has the focus.
     pub(super) fn has(&self, window: &Window) -> bool {
-        [&self.attach, &self.model, &self.effort]
+        [&self.attach, &self.model, &self.effort, &self.tools]
             .into_iter()
             .any(|focus| focus.is_focused(window))
     }
@@ -55,6 +59,7 @@ pub(super) enum Stop {
     Attach,
     Model,
     Effort,
+    Tools,
 }
 
 /// The row of the open model list or effort menu that the keys or the pointer light, and the letters typed in it.
@@ -108,7 +113,8 @@ impl Root {
         };
         let (machine, session) = live.open_session()?;
         let detail = live.detail.as_ref()?;
-        super::composer::Buttons::of(machine, session, detail).pickers()
+        let tools = live.machines.beta_enabled(gasho_gpui::state::PROMPT_TOOLS);
+        super::composer::Buttons::of(machine, session, detail, tools).pickers()
     }
 
     /// The buttons of the toolbar that the focus can come to, in their order: those drawn and not disabled.
@@ -137,6 +143,9 @@ impl Root {
             if pickers.efforts.is_some() {
                 stops.push(Stop::Effort);
             }
+            if pickers.tools.is_some() {
+                stops.push(Stop::Tools);
+            }
         }
         stops
     }
@@ -146,12 +155,13 @@ impl Root {
             Stop::Attach => &self.toolbar_focus.attach,
             Stop::Model => &self.toolbar_focus.model,
             Stop::Effort => &self.toolbar_focus.effort,
+            Stop::Tools => &self.toolbar_focus.tools,
         }
     }
 
     /// The button of the toolbar that has the focus.
     fn focused_stop(&self, window: &Window) -> Option<Stop> {
-        [Stop::Attach, Stop::Model, Stop::Effort]
+        [Stop::Attach, Stop::Model, Stop::Effort, Stop::Tools]
             .into_iter()
             .find(|&stop| self.stop_focus(stop).is_focused(window))
     }
@@ -210,7 +220,7 @@ impl Root {
         let before = self.list_keys.active;
         if on {
             self.list_keys.active = Some(row);
-        } else if self.popover == Some(Popover::Effort) && before == Some(row) {
+        } else if matches!(self.popover, Some(Popover::Effort | Popover::Tools)) && before == Some(row) {
             // Radix's menu lights nothing once the pointer leaves its item; the model list keeps it lit.
             self.list_keys.active = None;
         }
@@ -249,6 +259,7 @@ impl Root {
         match self.popover {
             Some(Popover::Model) => return self.model_list_key(key, keystroke, m.shift, window, cx),
             Some(Popover::Effort) => return self.effort_menu_key(key, keystroke, window, cx),
+            Some(Popover::Tools) => return self.tools_menu_key(key, keystroke, window, cx),
             _ => {}
         }
         let Some(stop) = self.focused_stop(window) else {
@@ -265,6 +276,7 @@ impl Root {
             (Stop::Effort, "enter" | "space" | "down") if !m.shift && !slider() => {
                 self.toggle_list(Popover::Effort, true, window, cx)
             }
+            (Stop::Tools, "enter" | "space" | "down") if !m.shift => self.toggle_list(Popover::Tools, true, window, cx),
             _ => return false,
         }
         true
@@ -356,7 +368,7 @@ impl Root {
                     }
                     Some(_) => {
                         let now = pickers.ultracode.is_some_and(|u| u.current);
-                        self.toggle_ultracode(now, cx);
+                        self.toggle_prompt_tool(Tool::Ultracode, now, cx);
                     }
                     None => {}
                 }
@@ -378,6 +390,56 @@ impl Root {
                     .iter()
                     .map(|l| l.name.as_str())
                     .chain(pickers.ultracode.map(|_| "Ultracode"));
+                match self.list_keys.typeahead(letter, names, MENU_TYPEAHEAD) {
+                    Some(hit) => hit,
+                    None => return true,
+                }
+            }
+        };
+        self.list_keys.active = Some(to);
+        cx.notify();
+        true
+    }
+
+    /// The keys of the open menu of the tools: the effort menu's, Enter and Space turning the tool lit on or off.
+    fn tools_menu_key(
+        &mut self,
+        key: &str,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let Some(tools) = self.box_pickers().and_then(|p| p.tools) else {
+            return false;
+        };
+        let rows: Vec<_> = tools.rows().collect();
+        let n = rows.len();
+        if n == 0 {
+            return false;
+        }
+        let active = self.list_keys.active.filter(|&a| a < n);
+        let to = match key {
+            "down" => active.map_or(0, |a| (a + 1).min(n - 1)),
+            "up" => active.map_or(n - 1, |a| a.saturating_sub(1)),
+            "home" => 0,
+            "end" => n - 1,
+            "enter" | "space" => {
+                if let Some(&(tool, switch)) = active.and_then(|a| rows.get(a)) {
+                    self.toggle_prompt_tool(tool, switch.current, cx);
+                }
+                return true;
+            }
+            "escape" => {
+                self.close_popover(cx);
+                window.focus(&self.toolbar_focus.tools, cx);
+                return true;
+            }
+            "tab" => return true,
+            _ => {
+                let Some(letter) = typed(keystroke) else {
+                    return false;
+                };
+                let names = rows.iter().map(|(tool, _)| tool.name());
                 match self.list_keys.typeahead(letter, names, MENU_TYPEAHEAD) {
                     Some(hit) => hit,
                     None => return true,

@@ -7,7 +7,9 @@
 //! model list of the session screen's message box, and the effort level
 //! on a slider ([`effort_slider`]). What is picked is kept in the session's [`Picks`] with the session screen's, and
 //! switched to when the next message is sent: Claude Code's `model` and `effort`, or the `agentModel` and `agentEffort`
-//! of an agent that lists its own models (Codex, Antigravity).
+//! of an agent that lists its own models (Codex, Antigravity). The session screen's box also has the button of the
+//! tools right of its effort level, with Ultracode and Fast (gasho-web's `ToolsPicker`, the Beta feature
+//! [`PROMPT_TOOLS`](gasho_gpui::state::PROMPT_TOOLS)); without it, Ultracode is in the effort menu.
 
 use crate::ui::theme::rgb;
 use gasho_gpui::model::{self, Choice, Current, KEEP, OwnSwitch};
@@ -66,24 +68,103 @@ pub(super) struct Pickers {
     own: bool,
     /// The id of the model the session uses, as the list has it: picking it keeps the session's.
     current: Option<String>,
-    /// Ultracode in the effort menu, where the session screen's box switches it.
-    pub(super) ultracode: Option<Ultracode>,
+    /// Ultracode in the effort menu, where the session screen's box switches it without the button of the tools.
+    pub(super) ultracode: Option<Switch>,
+    /// The button of the tools, where the session screen's box switches any of them with it.
+    pub(super) tools: Option<Tools>,
     /// The effort level is picked from a menu (the session screen's `EffortPicker`), not on a slider (a chat's).
     pub(super) menu: bool,
 }
 
-/// Ultracode in the session screen's effort menu (gasho-web's `UltracodeChoice`).
+/// Ultracode or Fast, turned on or off for the next message (gasho-web's `UltracodeChoice`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Ultracode {
+pub(super) struct Switch {
     /// What is picked for the next message, or the session's.
     pub(super) value: bool,
     /// What the session uses now.
     pub(super) current: bool,
 }
 
-impl Ultracode {
+impl Switch {
     pub(super) fn pending(self) -> bool {
         self.value != self.current
+    }
+}
+
+/// One of the tools of the session screen's message box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Tool {
+    Ultracode,
+    Fast,
+}
+
+impl Tool {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Ultracode => "Ultracode",
+            Self::Fast => "Fast",
+        }
+    }
+
+    /// Its icon, also on the button while it is on: Ultracode's Workflow, Fast's Zap.
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Ultracode => "workflow",
+            Self::Fast => "zap",
+        }
+    }
+
+    /// The color of its icon and its switch while it is on.
+    fn colors(self) -> (u32, u32) {
+        match self {
+            Self::Ultracode => (VIOLET_300, VIOLET),
+            Self::Fast => (CYAN_300, CYAN),
+        }
+    }
+
+    fn description(self) -> &'static str {
+        match self {
+            Self::Ultracode => "どの作業も複数のエージェントで進める（このセッションだけ）",
+            Self::Fast => "出力を速くする（このセッションだけ。使用量のクレジットを使う）",
+        }
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Ultracode => "ultracode",
+            Self::Fast => "fast",
+        }
+    }
+}
+
+/// The tools the session screen's box switches with their button (gasho-web's `ToolsPicker`): Ultracode and Fast,
+/// each where the working server and the agent switch it, and Fast not on a model that does not have it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Tools {
+    pub(super) ultracode: Option<Switch>,
+    pub(super) fast: Option<Switch>,
+}
+
+impl Tools {
+    /// The menu's rows, in its order.
+    pub(super) fn rows(self) -> impl Iterator<Item = (Tool, Switch)> {
+        [(Tool::Ultracode, self.ultracode), (Tool::Fast, self.fast)]
+            .into_iter()
+            .filter_map(|(tool, switch)| Some((tool, switch?)))
+    }
+
+    pub(super) fn pending(self) -> bool {
+        self.rows().any(|(_, switch)| switch.pending())
+    }
+
+    /// The button's tooltip (gasho-web's `title`): 送るときに切り替えます while any is pending, else the tools offered
+    /// ("Ultracode と Fast").
+    pub(super) fn title(self) -> String {
+        if self.pending() {
+            return "送るときに切り替えます".into();
+        }
+        let names: Vec<&str> = self.rows().map(|(tool, _)| tool.name()).collect();
+        names.join(" と ")
     }
 }
 
@@ -185,19 +266,22 @@ pub(super) fn pickers(machine: &MachineInfo, session: &SessionInfo, picks: &Pick
         own: false,
         current: current_id,
         ultracode: None,
+        tools: None,
         menu: false,
     })
 }
 
 /// The buttons of the session screen's message box (gasho-web's `Composer`, `views/session.tsx`): for Claude Code, its
 /// models with the default among them ([`model::session_choices`]), the one picked or used shown (the default while
-/// that is not known), and its effort levels with ultracode in their menu; for an agent that lists its own models, as
-/// in a chat. None for another agent, or one whose list did not come through.
+/// that is not known), its effort levels, and Ultracode and Fast on the button of the `tools` (the Beta feature
+/// [`PROMPT_TOOLS`](gasho_gpui::state::PROMPT_TOOLS)), or else Ultracode in the effort menu; for an agent that lists
+/// its own models, as in a chat. None for another agent, or one whose list did not come through.
 pub(super) fn session_pickers(
     machine: &MachineInfo,
     session: &SessionInfo,
     picks: &Picks,
     now: f64,
+    tools: bool,
 ) -> Option<Pickers> {
     let agent = session.agent();
     let offers = |feature: &str| model::supports(&machine.features, feature) && machine.can_do(agent, feature);
@@ -260,10 +344,23 @@ pub(super) fn session_pickers(
         value: effort,
         current: session.effort.clone(),
     });
-    let ultracode = (efforts.is_some() && offers("ultracode")).then(|| Ultracode {
+    let ultracode = Switch {
         value: picks.ultracode.unwrap_or(session.ultracode),
         current: session.ultracode,
-    });
+    };
+    let (ultracode, tools) = if tools {
+        let fast = Switch {
+            value: picks.fast.unwrap_or(session.fast),
+            current: session.fast,
+        };
+        let tools = Tools {
+            ultracode: offers("ultracode").then_some(ultracode),
+            fast: fast_offered(machine, session, &shown).then_some(fast),
+        };
+        (None, (tools.rows().next().is_some()).then_some(tools))
+    } else {
+        ((efforts.is_some() && offers("ultracode")).then_some(ultracode), None)
+    };
     Some(Pickers {
         // No dot on the session screen's model button (gasho-web's `Composer` gives no `modelPending`).
         model_pending: false,
@@ -274,8 +371,33 @@ pub(super) fn session_pickers(
         own: false,
         current: current_id,
         ultracode,
+        tools,
         menu: true,
     })
+}
+
+/// The id of the model of the session screen's list that the next message runs on: the one picked, else the one the
+/// session uses ([`KEEP`] where the list does not have it), else the default.
+pub(super) fn next_claude_model(machine: &MachineInfo, session: &SessionInfo, picks: &Picks) -> String {
+    picks
+        .model
+        .clone()
+        .unwrap_or_else(|| match model::current(&machine.models, session.model.as_deref()) {
+            Some(Current::Model(id)) => id,
+            Some(Current::Keep) => KEEP.into(),
+            None => "default".into(),
+        })
+}
+
+/// Whether the session screen's box offers Claude Code's Fast for `session`, the model `shown` picked or used: where
+/// the working server switches it and not on Sonnet or Haiku ([`model::fast_works`]). What is picked is sent only
+/// then.
+pub(super) fn fast_offered(machine: &MachineInfo, session: &SessionInfo, shown: &str) -> bool {
+    let agent = session.agent();
+    agent == CLAUDE
+        && model::supports(&machine.features, "fast")
+        && machine.can_do(agent, "fast")
+        && model::fast_works(&machine.models, shown, session.model.as_deref())
 }
 
 /// The buttons of a session of an agent that lists its own models (Codex's, Antigravity's): those models, and the
@@ -331,6 +453,7 @@ fn own_pickers(
         own: true,
         current: session.model.clone(),
         ultracode: None,
+        tools: None,
         menu: false,
     }
 }
@@ -456,7 +579,136 @@ pub(super) fn render(
                 .into_any_element(),
         );
     }
+    if let Some(tools) = pickers.tools {
+        buttons.push(tools_button(
+            tools,
+            enabled,
+            popover == Some(Popover::Tools),
+            wide,
+            keys,
+            on,
+        ));
+    }
     buttons
+}
+
+/// The button of the tools right of the effort level, and its menu (gasho-web's `ToolsPicker`): the sliders, with the
+/// icon of each tool that is on, and the dot while any differs from what the session uses.
+fn tools_button(
+    tools: Tools,
+    enabled: bool,
+    open: bool,
+    wide: bool,
+    keys: Keys<'_>,
+    on: &Listeners<Root>,
+) -> AnyElement {
+    let title = tools.title();
+    let lit: Vec<_> = tools
+        .rows()
+        .filter(|(_, switch)| switch.value)
+        .map(|(tool, _)| icon(tool.icon(), 14., rgb(tool.colors().0)))
+        .collect();
+    div()
+        .relative()
+        .child(
+            button("pick-tools", enabled, open, wide, false, &keys.focus.tools)
+                .px(px(if wide { 10. } else { 8. }))
+                .tooltip(super::tooltip::text(title))
+                .child(lit_icon("sliders-horizontal", 16., "pick-tools", open))
+                .children(lit)
+                .when(wide, |b| b.child(lit_icon("chevron-down", 14., "pick-tools", open)))
+                .when(tools.pending(), |b| b.child(pending_dot()))
+                .when(enabled, |b| {
+                    b.on_click(on.listener(|this: &mut Root, _: &ClickEvent, window: &mut Window, cx| {
+                        this.toggle_list(Popover::Tools, false, window, cx)
+                    }))
+                })
+                .focus_ring(enabled.then_some(&keys.focus.tools))
+                .ring_color(RING_WHITE),
+        )
+        .when(open, |b| b.child(tools_menu(tools, keys.active, on)))
+        .into_any_element()
+}
+
+/// The menu of the tools over its button, as the effort menu but wider (`w-72 p-1.5 text-sm`): the title ツール, and
+/// a switch of each tool, which keeps the menu open.
+fn tools_menu(tools: Tools, active: Option<usize>, on: &Listeners<Root>) -> impl IntoElement + use<> {
+    let rows = tools
+        .rows()
+        .enumerate()
+        .map(|(i, (tool, switch))| tool_row(tool, switch, i, active == Some(i), on));
+    deferred(
+        picker_face()
+            .id("tools-picker")
+            .debug_selector(|| "tools-picker".into())
+            .absolute()
+            .bottom_full()
+            .left_0()
+            .mb_2()
+            // `w-72` inside its ring, drawn outside it: the border here is inside.
+            .w(px(288. + 2.))
+            .p(px(6.))
+            .flex()
+            .flex_col()
+            .rounded(px(16.))
+            .text_size(px(14.))
+            .line_height(px(20.))
+            .occlude()
+            .on_mouse_down_out(on.listener(|this: &mut Root, _, _, cx| this.dismiss_popover(cx)))
+            .child(menu_title("ツール"))
+            .children(rows),
+    )
+    .with_priority(1)
+}
+
+/// The title of a menu of the toolbar (`text-[12px] text-neutral-500`).
+fn menu_title(title: &'static str) -> impl IntoElement {
+    div()
+        .px(px(10.))
+        .pt_1()
+        .pb(px(6.))
+        .text_size(px(12.))
+        .line_height(px(16.))
+        .text_color(SUBTLE_FG())
+        .child(title)
+}
+
+/// The item of `tool`, the `row`th of its menu, which itself is the checkbox (gasho-web's `DropdownMenu.CheckboxItem`):
+/// its icon, its name with いまオン while the session uses it, what it does or 送るときに切り替えます while what is
+/// picked differs, and the switch. It keeps the menu open.
+fn tool_row(tool: Tool, switch: Switch, row: usize, lit: bool, on: &Listeners<Root>) -> gpui::Stateful<gpui::Div> {
+    let description = if switch.pending() {
+        "送るときに切り替えます"
+    } else {
+        tool.description()
+    };
+    let now = switch.current;
+    let icon_color = tool.colors().0;
+    menu_item((tool.id(), row), lit, on)
+        .debug_selector(move || format!("{}-row", tool.id()))
+        .child(icon(
+            tool.icon(),
+            16.,
+            if switch.value { rgb(icon_color) } else { SUBTLE_FG() },
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(menu_name(tool.name().into()))
+                        .when(now, |b| b.child(now_badge("いまオン"))),
+                )
+                .child(menu_description(description.into())),
+        )
+        .child(switch_look(tool, switch.value))
+        .on_click(on.listener(move |this: &mut Root, _: &ClickEvent, _, cx| this.toggle_prompt_tool(tool, now, cx)))
 }
 
 /// The session screen's effort button and its menu (gasho-web's `EffortPicker`): the level picked, with the Workflow
@@ -471,7 +723,7 @@ fn effort_menu_button(
     on: &Listeners<Root>,
 ) -> AnyElement {
     let ultra_on = pickers.ultracode.is_some_and(|u| u.value);
-    let pending = slider.pending() || pickers.ultracode.is_some_and(Ultracode::pending);
+    let pending = slider.pending() || pickers.ultracode.is_some_and(Switch::pending);
     let title = if pending {
         "送るときに切り替えます"
     } else if pickers.ultracode.is_some() {
@@ -547,44 +799,16 @@ fn effort_menu(
     });
     let ultracode_row = slider.levels.len();
     let ultracode = pickers.ultracode.map(|u| {
-        let description = if u.pending() {
-            "送るときに切り替えます"
-        } else {
-            "どの作業も複数のエージェントで進める（このセッションだけ）"
-        };
-        let now = u.current;
         div()
             .child(div().mx_1().my(px(6.)).h(px(1.)).bg(rgba(0xffffff14)))
-            .child(
-                menu_item(("ultracode", ultracode_row), active == Some(ultracode_row), on)
-                    .debug_selector(|| "ultracode-row".into())
-                    .child(icon(
-                        "workflow",
-                        16.,
-                        rgb(if u.value { rgb(VIOLET_300) } else { SUBTLE_FG() }),
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(menu_name("Ultracode".into()))
-                                    .when(u.current, |b| b.child(now_badge("いまオン"))),
-                            )
-                            .child(menu_description(description.into())),
-                    )
-                    .child(switch_look(u.value))
-                    // Stays open: the effort level can be picked after it.
-                    .on_click(
-                        on.listener(move |this: &mut Root, _: &ClickEvent, _, cx| this.toggle_ultracode(now, cx)),
-                    ),
-            )
+            // Stays open: the effort level can be picked after it.
+            .child(tool_row(
+                Tool::Ultracode,
+                u,
+                ultracode_row,
+                active == Some(ultracode_row),
+                on,
+            ))
     });
     deferred(
         picker_face()
@@ -604,16 +828,7 @@ fn effort_menu(
             .line_height(px(20.))
             .occlude()
             .on_mouse_down_out(on.listener(|this: &mut Root, _, _, cx| this.dismiss_popover(cx)))
-            .child(
-                div()
-                    .px(px(10.))
-                    .pt_1()
-                    .pb(px(6.))
-                    .text_size(px(12.))
-                    .line_height(px(16.))
-                    .text_color(SUBTLE_FG())
-                    .child("Effort"),
-            )
+            .child(menu_title("Effort"))
             .children(levels)
             .children(ultracode),
     )
@@ -681,22 +896,27 @@ fn now_badge(text: &'static str) -> impl IntoElement {
         .child(text)
 }
 
-/// A switch drawn in ultracode's item, which itself is the checkbox (gasho-web's `SwitchLook`): a track 36 by 20 with
-/// 2 inside it, violet while on, and a knob 16 across that slides 16 to the right (both `duration-150`).
-fn switch_look(on: bool) -> impl IntoElement {
+/// A switch drawn in a tool's item, which itself is the checkbox (gasho-web's `SwitchLook`): a track 36 by 20 with 2
+/// inside it, of the tool's `color` while on, and a knob 16 across that slides 16 to the right (both `duration-150`).
+/// Each tool's switch moves on its own.
+fn switch_look(tool: Tool, on: bool) -> impl IntoElement {
+    let color = tool.colors().1;
     div()
         .flex_none()
         .w(px(36.))
         .h(px(20.))
         .child(div().size_full().relative().rounded_full().with_transition(
-            "ultracode-switch",
+            match tool {
+                Tool::Ultracode => "ultracode-switch",
+                Tool::Fast => "fast-switch",
+            },
             if on { 1. } else { 0. },
             Tween::TRANSITION,
-            |track, along| {
+            move |track, along| {
                 track
                     .bg(super::anim::mix_oklab(
                         rgba(0xffffff1f).into(),
-                        rgb(VIOLET).into(),
+                        rgb(color).into(),
                         along,
                     ))
                     .child(
@@ -778,6 +998,20 @@ fn pending_dot() -> impl IntoElement {
         .bg(rgb(AMBER_400))
 }
 
+/// The Beta feature prompt-tools enabled, and no other: for the window tests, which run on Linux only.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn enable_prompt_tools(machines: &mut gasho_gpui::state::Machines) {
+    machines.beta = serde_json::from_value(serde_json::json!({
+        "channel": "beta",
+        "features": [{
+            "id": gasho_gpui::state::PROMPT_TOOLS, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#780",
+            "status": "trial", "default": false, "requires": {}, "on": true, "chosen": true, "enabled": true,
+            "missing": []
+        }]
+    }))
+    .expect("the Beta features");
+}
+
 #[cfg(test)]
 mod tests {
     use gasho_gpui::state::{ModelOption, SessionProfile};
@@ -785,11 +1019,11 @@ mod tests {
 
     use super::*;
 
-    /// A working server whose Claude Code switches the model, the effort level and ultracode, with /model's names.
+    /// A working server whose Claude Code switches the model, the effort level, ultracode and Fast, with /model's names.
     fn machine() -> MachineInfo {
         serde_json::from_value(json!({
             "id": "m1", "name": "box", "connected": true,
-            "features": ["model", "effort", "ultracode", "files"],
+            "features": ["model", "effort", "ultracode", "fast", "files"],
             "models": [
                 {"id": "default", "name": "Sonnet 5.5"}, {"id": "opus", "name": "Opus 5.5"},
                 {"id": "sonnet", "name": "Sonnet 5.5"}, {"id": "haiku", "name": "Haiku 4.5"}
@@ -967,18 +1201,27 @@ mod tests {
     fn the_session_screen_lists_the_default_and_shows_what_is_picked_or_used_without_a_dot() {
         let m = machine();
         let now = gasho_gpui::usage::now_ms();
-        let p = session_pickers(&m, &session(Some("Opus 5.5"), Some("high")), &Picks::default(), now).unwrap();
+        let p = session_pickers(
+            &m,
+            &session(Some("Opus 5.5"), Some("high")),
+            &Picks::default(),
+            now,
+            false,
+        )
+        .unwrap();
         assert_eq!(ids(&p.models), ["default", "opus*", "sonnet", "haiku"]);
         assert_eq!(p.models[0].name, "既定");
         assert_eq!(p.model, "opus");
         assert!(p.menu);
         assert_eq!(
             p.ultracode,
-            Some(Ultracode {
+            Some(Switch {
                 value: false,
                 current: false
             })
         );
+        // Without the Beta feature prompt-tools, no button of the tools.
+        assert_eq!(p.tools, None);
         assert_eq!(
             names(p.efforts.as_ref().unwrap()),
             ["Low", "Medium", "High", "xHigh", "Max"]
@@ -990,15 +1233,22 @@ mod tests {
             ultracode: Some(true),
             ..Picks::default()
         };
-        let p = session_pickers(&m, &session(Some("Opus 5.5"), Some("high")), &picks, now).unwrap();
+        let p = session_pickers(&m, &session(Some("Opus 5.5"), Some("high")), &picks, now, false).unwrap();
         assert_eq!((p.model.as_str(), p.model_pending), ("sonnet", false));
         assert!(p.efforts.as_ref().unwrap().pending());
         assert!(p.ultracode.unwrap().pending());
         // Not known yet: the default.
-        let p = session_pickers(&m, &session(None, None), &Picks::default(), now).unwrap();
+        let p = session_pickers(&m, &session(None, None), &Picks::default(), now, false).unwrap();
         assert_eq!(p.model, "default");
         // The session's own name for the default names it.
-        let p = session_pickers(&m, &session(Some("Sonnet 5.5 (default)"), None), &Picks::default(), now).unwrap();
+        let p = session_pickers(
+            &m,
+            &session(Some("Sonnet 5.5 (default)"), None),
+            &Picks::default(),
+            now,
+            false,
+        )
+        .unwrap();
         assert_eq!(
             (p.models[0].name.as_str(), p.models[0].now),
             ("既定（Sonnet 5.5）", true)
@@ -1010,7 +1260,7 @@ mod tests {
             name: "Fable 5.2".into(),
         });
         pro.claude_subscription_type = Some("pro".into());
-        let p = session_pickers(&pro, &session(Some("Fable 5.2"), None), &Picks::default(), now).unwrap();
+        let p = session_pickers(&pro, &session(Some("Fable 5.2"), None), &Picks::default(), now, false).unwrap();
         assert_eq!(
             ids(&p.models),
             [
@@ -1025,7 +1275,7 @@ mod tests {
         // Without "model" among what the working server switches, no model button; without "ultracode", no ultracode.
         let mut old = m.clone();
         old.features = vec!["effort".into()];
-        let p = session_pickers(&old, &session(Some("Opus 5.5"), None), &Picks::default(), now).unwrap();
+        let p = session_pickers(&old, &session(Some("Opus 5.5"), None), &Picks::default(), now, false).unwrap();
         assert!(p.models.is_empty());
         assert_eq!(p.ultracode, None);
     }
@@ -1052,7 +1302,7 @@ mod tests {
             ..session(Some("a"), None)
         };
         let now = gasho_gpui::usage::now_ms();
-        let p = session_pickers(&m, &s, &Picks::default(), now).unwrap();
+        let p = session_pickers(&m, &s, &Picks::default(), now, false).unwrap();
         assert_eq!(ids(&p.models), ["a*", "b"]);
         assert!(p.menu);
         assert_eq!(p.ultracode, None);
@@ -1061,7 +1311,7 @@ mod tests {
             agent_model: Some("b".into()),
             ..Picks::default()
         };
-        let p = session_pickers(&m, &s, &b, now).unwrap();
+        let p = session_pickers(&m, &s, &b, now, false).unwrap();
         assert_eq!(
             (p.model.as_str(), p.model_pending, p.note.as_deref()),
             ("b", false, None)
@@ -1075,7 +1325,141 @@ mod tests {
             agent: Some("antigravity".into()),
             ..session(Some("x"), None)
         };
-        assert_eq!(session_pickers(&m, &agy, &Picks::default(), now), None);
+        assert_eq!(session_pickers(&m, &agy, &Picks::default(), now, false), None);
+    }
+
+    fn tools(p: &Pickers) -> (Option<Switch>, Option<Switch>) {
+        let tools = p.tools.expect("the button of the tools");
+        (tools.ultracode, tools.fast)
+    }
+
+    const OFF: Switch = Switch {
+        value: false,
+        current: false,
+    };
+
+    // gasho-web's `ToolsPicker` (the Beta feature prompt-tools): Ultracode and Fast on the button of the tools, which
+    // shows what is picked, the session's otherwise, and the dot while they differ; the effort menu has no ultracode.
+    #[test]
+    fn with_prompt_tools_ultracode_and_fast_are_on_the_button_of_the_tools_rather_than_in_the_effort_menu() {
+        let m = machine();
+        let now = gasho_gpui::usage::now_ms();
+        let opus = session(Some("Opus 5.5"), Some("high"));
+        let p = session_pickers(&m, &opus, &Picks::default(), now, true).unwrap();
+        assert_eq!(p.ultracode, None);
+        assert!(p.efforts.is_some());
+        assert_eq!(tools(&p), (Some(OFF), Some(OFF)));
+        assert!(!p.tools.unwrap().pending());
+        assert_eq!(p.tools.unwrap().title(), "Ultracode と Fast");
+        // Fast picked: pending.
+        let fast = Picks {
+            fast: Some(true),
+            ..Picks::default()
+        };
+        let p = session_pickers(&m, &opus, &fast, now, true).unwrap();
+        let on = Switch {
+            value: true,
+            current: false,
+        };
+        assert_eq!(tools(&p), (Some(OFF), Some(on)));
+        assert!(p.tools.unwrap().pending());
+        assert_eq!(p.tools.unwrap().title(), "送るときに切り替えます");
+        // The session uses Fast: いまオン, and the button's icon, without a dot.
+        let s = SessionInfo {
+            fast: true,
+            ..opus.clone()
+        };
+        let p = session_pickers(&m, &s, &Picks::default(), now, true).unwrap();
+        let used = Switch {
+            value: true,
+            current: true,
+        };
+        assert_eq!(tools(&p), (Some(OFF), Some(used)));
+        assert!(!p.tools.unwrap().pending());
+        let rows: Vec<_> = p.tools.unwrap().rows().map(|(tool, _)| tool).collect();
+        assert_eq!(rows, [Tool::Ultracode, Tool::Fast]);
+    }
+
+    // Fast is only Fable 5.2's, Opus 5.5's and Opus 5's: its switch is not drawn on Sonnet or Haiku, the one picked
+    // or else the one the session uses, the default by the model it stands for.
+    #[test]
+    fn fast_is_not_offered_on_sonnet_or_haiku() {
+        let m = machine();
+        let now = gasho_gpui::usage::now_ms();
+        let fast =
+            |s: &SessionInfo, picks: &Picks| session_pickers(&m, s, picks, now, true).unwrap().tools.unwrap().fast;
+        let opus = session(Some("Opus 5.5"), None);
+        let picked = |id: &str| Picks {
+            model: Some(id.into()),
+            ..Picks::default()
+        };
+        assert!(fast(&opus, &Picks::default()).is_some());
+        assert_eq!(fast(&opus, &picked("sonnet")), None);
+        assert_eq!(fast(&opus, &picked("haiku")), None);
+        // The default here is Sonnet 5.5.
+        assert_eq!(fast(&opus, &picked("default")), None);
+        assert_eq!(fast(&session(Some("Sonnet 5.5"), None), &Picks::default()), None);
+        assert_eq!(fast(&session(Some("Haiku 4.5"), None), &Picks::default()), None);
+        assert_eq!(
+            fast(&session(Some("Sonnet 5.5 (default)"), None), &Picks::default()),
+            None
+        );
+        assert!(fast(&session(Some("Sonnet 5.5"), None), &picked("opus")).is_some());
+        assert!(fast(&session(Some("Opus 5.5 (default)"), None), &Picks::default()).is_some());
+        // Ultracode stays.
+        let p = session_pickers(&m, &opus, &picked("sonnet"), now, true).unwrap();
+        assert_eq!(tools(&p), (Some(OFF), None));
+        assert_eq!(p.tools.unwrap().title(), "Ultracode");
+    }
+
+    // The button of the tools has what the working server's `features` and the agent's `operations` switch: no Fast
+    // from a gasho-daemon that does not know it, and no button with neither; none for Codex.
+    #[test]
+    fn the_tools_are_those_the_working_server_and_the_agent_switch() {
+        let now = gasho_gpui::usage::now_ms();
+        let opus = session(Some("Opus 5.5"), Some("high"));
+        let mut old = machine();
+        old.features.retain(|f| f != "fast");
+        let p = session_pickers(&old, &opus, &Picks::default(), now, true).unwrap();
+        assert_eq!(tools(&p), (Some(OFF), None));
+        let mut ops = machine();
+        ops.agents = serde_json::from_value(json!({
+            "claude": {"status": "available", "canLaunch": true, "operations": ["model", "effort", "ultracode"]}
+        }))
+        .unwrap();
+        let p = session_pickers(&ops, &opus, &Picks::default(), now, true).unwrap();
+        assert_eq!(tools(&p), (Some(OFF), None));
+        let mut neither = machine();
+        neither.features = vec!["model".into(), "effort".into()];
+        let p = session_pickers(&neither, &opus, &Picks::default(), now, true).unwrap();
+        assert_eq!(p.tools, None);
+        assert_eq!(p.ultracode, None);
+        // An older gasho-daemon (no `features`): neither.
+        let mut oldest = machine();
+        oldest.features.clear();
+        assert_eq!(
+            session_pickers(&oldest, &opus, &Picks::default(), now, true)
+                .unwrap()
+                .tools,
+            None
+        );
+        // Codex: none.
+        let mut m = machine();
+        m.agents = serde_json::from_value(json!({
+            "codex": {
+                "status": "available", "canLaunch": true, "operations": ["model", "effort", "ultracode", "fast"],
+                "models": [{"id": "a", "name": "A", "efforts": ["low"]}]
+            }
+        }))
+        .unwrap();
+        let codex = SessionInfo {
+            agent: Some("codex".into()),
+            ..session(Some("a"), None)
+        };
+        assert_eq!(
+            session_pickers(&m, &codex, &Picks::default(), now, true).unwrap().tools,
+            None
+        );
     }
 }
 
@@ -1113,7 +1497,7 @@ mod window_tests {
             live.machines.list = vec![
                 serde_json::from_value(json!({
                     "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0",
-                    "features": ["model", "effort", "ultracode", "files"],
+                    "features": ["model", "effort", "ultracode", "fast", "files"],
                     "models": [
                         {"id": "default", "name": "Sonnet 5.5"}, {"id": "opus", "name": "Opus 5.5"},
                         {"id": "sonnet", "name": "Sonnet 5.5"}, {"id": "haiku", "name": "Haiku 4.5"}
@@ -1299,6 +1683,9 @@ mod window_tests {
         assert_eq!((menu.left(), menu.bottom()), (effort.left(), effort.top() - px(8.)));
         assert!(cx.debug_bounds("effort-slider").is_none());
         let ultracode = cx.debug_bounds("ultracode-row").expect("ultracode is in the menu");
+        // Without the Beta feature prompt-tools: no button of the tools, and no Fast.
+        assert!(cx.debug_bounds("pick-tools").is_none());
+        assert!(cx.debug_bounds("fast-row").is_none());
         click(ultracode, cx);
         assert_eq!(picks(&root, cx).ultracode, Some(true));
         let max = bounds(&root, "effort-row-4", cx).expect("the menu stays open");
@@ -1353,6 +1740,7 @@ mod window_tests {
                 Stop::Attach => focus.attach.is_focused(window),
                 Stop::Model => focus.model.is_focused(window),
                 Stop::Effort => focus.effort.is_focused(window),
+                Stop::Tools => focus.tools.is_focused(window),
             }
         })
     }
@@ -1461,6 +1849,100 @@ mod window_tests {
         assert!(bounds(&root, "effort-picker", cx).is_none());
         assert!(focused(&root, Stop::Effort, cx));
     }
+
+    /// [`window`], with the Beta feature prompt-tools enabled.
+    fn tools_window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx) = window(app, None);
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            enable_prompt_tools(&mut live.machines);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        (root, cx)
+    }
+
+    // gasho-web's `ToolsPicker`: right of the effort button, a menu 288px wide 8px over it, titled ツール, with
+    // Ultracode and Fast, whose switches keep it open; the effort menu has no ultracode.
+    #[test]
+    fn with_prompt_tools_the_button_of_the_tools_is_right_of_the_effort_level_and_its_switches_keep_it_open() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = tools_window(&mut app);
+        let effort = bounds(&root, "pick-effort", cx).expect("the effort button is drawn");
+        let tools = cx.debug_bounds("pick-tools").expect("the button of the tools is drawn");
+        assert!(tools.left() >= effort.right(), "{effort:?} {tools:?}");
+        assert_eq!(tools.top(), effort.top());
+        click(effort, cx);
+        assert!(bounds(&root, "effort-picker", cx).is_some());
+        assert!(cx.debug_bounds("ultracode-row").is_none());
+        cx.simulate_keystrokes("escape");
+        assert!(bounds(&root, "effort-picker", cx).is_none());
+
+        click(tools, cx);
+        let menu = bounds(&root, "tools-picker", cx).expect("the menu is open");
+        assert_eq!(menu.size.width, px(290.));
+        assert_eq!((menu.left(), menu.bottom()), (tools.left(), tools.top() - px(8.)));
+        let ultracode = cx.debug_bounds("ultracode-row").expect("Ultracode is in the menu");
+        let fast = cx.debug_bounds("fast-row").expect("Fast is in the menu");
+        assert!(fast.top() >= ultracode.bottom());
+        click(fast, cx);
+        assert_eq!(picks(&root, cx).fast, Some(true));
+        let ultracode = bounds(&root, "ultracode-row", cx).expect("the menu stays open");
+        click(ultracode, cx);
+        assert_eq!(picks(&root, cx).ultracode, Some(true));
+        let fast = bounds(&root, "fast-row", cx).expect("the menu stays open");
+        click(fast, cx);
+        assert_eq!(picks(&root, cx).fast, Some(false));
+    }
+
+    // On Sonnet, the menu has no Fast.
+    #[test]
+    fn the_menu_of_the_tools_has_no_fast_on_sonnet() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = tools_window(&mut app);
+        root.update(cx, |root, cx| root.pick(Pick::Model(Some("sonnet".into())), true, cx));
+        let tools = bounds(&root, "pick-tools", cx).expect("the button of the tools is drawn");
+        click(tools, cx);
+        assert!(bounds(&root, "tools-picker", cx).is_some());
+        assert!(cx.debug_bounds("ultracode-row").is_some());
+        assert!(cx.debug_bounds("fast-row").is_none());
+    }
+
+    // Tab goes on from the effort level to the tools; their menu takes the keys as the effort menu, but Enter and
+    // Space turn the tool lit on or off and keep it open.
+    #[test]
+    fn the_menu_of_the_tools_takes_the_keys_as_radix_s() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = tools_window(&mut app);
+        bounds(&root, "pick-tools", cx).expect("the button of the tools is drawn");
+        cx.update(|window, cx| {
+            let effort = root.read(cx).toolbar_focus.effort.clone();
+            window.focus(&effort, cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("tab");
+        assert!(focused(&root, Stop::Tools, cx));
+        cx.simulate_keystrokes("shift-tab");
+        assert!(focused(&root, Stop::Effort, cx));
+        cx.simulate_keystrokes("tab enter");
+        assert!(bounds(&root, "tools-picker", cx).is_some());
+        assert_eq!(active(&root, cx), Some(0));
+        cx.simulate_keystrokes("down down");
+        assert_eq!(active(&root, cx), Some(1));
+        cx.simulate_keystrokes("enter");
+        assert_eq!(picks(&root, cx).fast, Some(true));
+        assert!(bounds(&root, "tools-picker", cx).is_some());
+        cx.simulate_keystrokes("u");
+        assert_eq!(active(&root, cx), Some(0));
+        cx.simulate_keystrokes("space tab");
+        assert_eq!(picks(&root, cx).ultracode, Some(true));
+        assert!(bounds(&root, "tools-picker", cx).is_some());
+        cx.simulate_keystrokes("escape");
+        assert!(bounds(&root, "tools-picker", cx).is_none());
+        assert!(focused(&root, Stop::Tools, cx));
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -1475,6 +1957,15 @@ mod send_tests {
     /// What is sent with "hi" from the message box of a chat on `session`, of a working server with `agents`, with
     /// `picks`.
     fn sent(agents: Value, session: Value, picks: Picks) -> Value {
+        sent_from("chat", false, agents, session, picks)
+    }
+
+    /// What is sent from the session screen's message box, with the Beta feature prompt-tools enabled or not.
+    fn sent_with_tools(tools: bool, session: Value, picks: Picks) -> Value {
+        sent_from("default", tools, json!({}), session, picks)
+    }
+
+    fn sent_from(profile: &'static str, tools: bool, agents: Value, session: Value, picks: Picks) -> Value {
         let (url, next) = ws_hub(&["session.input"]);
         let (sent_tx, sent_rx) = std::sync::mpsc::channel();
         gpui_platform::headless().run(move |cx| {
@@ -1483,7 +1974,7 @@ mod send_tests {
                 connect_for_test(root, &url, cx);
                 let mut session = session.clone();
                 session.as_object_mut().unwrap().extend(
-                    json!({"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle", "profile": "chat"})
+                    json!({"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle", "profile": profile})
                         .as_object()
                         .unwrap()
                         .clone(),
@@ -1494,13 +1985,16 @@ mod send_tests {
                 live.machines.list = vec![
                     serde_json::from_value(json!({
                         "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0",
-                        "features": ["model", "effort", "ultracode", "files"],
+                        "features": ["model", "effort", "ultracode", "fast", "files"],
                         "models": [{"id": "opus", "name": "Opus 5.5"}, {"id": "sonnet", "name": "Sonnet 5.5"}],
                         "agents": agents, "sessions": [session]
                     }))
                     .expect("a machine"),
                 ]
                 .into();
+                if tools {
+                    enable_prompt_tools(&mut live.machines);
+                }
                 live.follow_open_session();
                 root.detail_mut().expect("the session is open").picks = picks.clone();
                 root.inputs[INPUT].update(cx, |input, cx| input.set_text("hi", cx));
@@ -1555,5 +2049,31 @@ mod send_tests {
             ..Picks::default()
         };
         assert_eq!(sent(agents, session, not_a_s), json!({}));
+    }
+
+    // `session.input`'s `fast`: sent where it differs from what the session uses, with the button of the tools only,
+    // and not for Sonnet.
+    #[test]
+    fn fast_is_sent_with_the_button_of_the_tools_where_it_differs_from_the_session_s() {
+        let on = Picks {
+            fast: Some(true),
+            ..Picks::default()
+        };
+        let opus = json!({"model": "Opus 5.5", "effort": "high"});
+        assert_eq!(sent_with_tools(true, opus.clone(), on.clone()), json!({"fast": true}));
+        assert_eq!(sent_with_tools(false, opus.clone(), on.clone()), json!({}));
+        let fast = json!({"model": "Opus 5.5", "effort": "high", "fast": true});
+        assert_eq!(sent_with_tools(true, fast.clone(), on.clone()), json!({}));
+        let off = Picks {
+            fast: Some(false),
+            ..Picks::default()
+        };
+        assert_eq!(sent_with_tools(true, fast, off), json!({"fast": false}));
+        let to_sonnet = Picks {
+            model: Some("sonnet".into()),
+            ..on.clone()
+        };
+        assert_eq!(sent_with_tools(true, opus, to_sonnet), json!({"model": "sonnet"}));
+        assert_eq!(sent_with_tools(true, json!({"model": "Sonnet 5.5"}), on), json!({}));
     }
 }

@@ -118,6 +118,10 @@ pub enum ClientToHub {
         effort: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         ultracode: Option<bool>,
+        /// Claude Code's Fast (`/fast on|off`), for this session only. Sent only where the working server's
+        /// [`MachineInfo::features`] has "fast": an older gasho-daemon refuses what it does not know.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        fast: Option<bool>,
         /// For a session of an agent that lists its models ([`AgentInfo::models`]): one of them (its `id`), and one of
         /// that model's `efforts`, for this reply and the next ones.
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -557,8 +561,9 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 
 /// The Beta features this app has followed, which it says to gasho-hub (`features`'s `beta`): the sidebar's items in
 /// the order set and some of them in 「その他のツール」 with [`SIDEBAR_ITEMS`]; the accounts of each working server in
-/// one list, added from its 「＋」, with [`UNIFIED_ACCOUNTS`].
-pub const BETA_FEATURES: &[&str] = &[SIDEBAR_ITEMS, UNIFIED_ACCOUNTS];
+/// one list, added from its 「＋」, with [`UNIFIED_ACCOUNTS`]; the button of the tools by the message box's effort
+/// level, with Ultracode and Fast, with [`PROMPT_TOOLS`].
+pub const BETA_FEATURES: &[&str] = &[SIDEBAR_ITEMS, UNIFIED_ACCOUNTS, PROMPT_TOOLS];
 
 /// The sidebar's items in the order the settings set, the same for every client, and those of plugins hidden in
 /// 「その他のツール」 above 「設定」 (4rtofl/Gasho.Epic#768, 4rtofl/Gasho.GPUI#451): [`crate::sidebar_items`].
@@ -567,6 +572,10 @@ pub const SIDEBAR_ITEMS: &str = "sidebar-items";
 /// The Beta feature that lists the accounts of a working server in one list, adds them from its 「＋」 and draws
 /// Antigravity's mark in its colors (4rtofl/Gasho.Epic#777).
 pub const UNIFIED_ACCOUNTS: &str = "unified-accounts";
+
+/// The Beta feature that has the session screen's message box switch Ultracode and Fast with a button of the tools by
+/// the effort level, rather than Ultracode in the effort menu (4rtofl/Gasho.Epic#780).
+pub const PROMPT_TOOLS: &str = "prompt-tools";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {
@@ -924,7 +933,7 @@ pub struct MachineInfo {
     pub models_at: Option<f64>,
     #[serde(default)]
     pub claude_subscription_type: Option<String>,
-    /// What gasho-daemon can switch or carry with an input ("model", "effort", "ultracode", "files").
+    /// What gasho-daemon can switch or carry with an input ("model", "effort", "ultracode", "fast", "files").
     #[serde(default, deserialize_with = "null_as_default")]
     pub features: Vec<String>,
     /// Whether it ends the Claude Codes started outside Gasho (`session.end`).
@@ -1041,7 +1050,8 @@ pub struct AgentInfo {
     /// gasho-daemon starts sessions of this agent. Absent from one that only reports the agent.
     #[serde(default)]
     pub can_launch: bool,
-    /// What its sessions can do ("model", "effort", "ultracode", "files", "fork", "background", "skills", "shell").
+    /// What its sessions can do ("model", "effort", "ultracode", "fast", "files", "fork", "background", "skills",
+    /// "shell").
     /// Absent from a gasho-daemon that does not tell.
     #[serde(default)]
     pub operations: Option<Vec<String>>,
@@ -1900,6 +1910,9 @@ pub struct SessionInfo {
     pub effort: Option<String>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub ultracode: bool,
+    /// Claude Code's Fast is on, for this session.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub fast: bool,
     /// A session of an agent that lists its models ([`AgentInfo::models`]): the effort level it uses, as the agent
     /// names it. Its `model` is then the model's id.
     #[serde(default)]
@@ -2252,7 +2265,7 @@ pub struct CommandResult {
     /// Done, but something asked for did not happen (e.g. the model could not be switched).
     #[serde(default, deserialize_with = "empty_as_none")]
     pub warning: Option<String>,
-    /// `session.input`: what it was asked to switch and did not ("model", "effort", "ultracode").
+    /// `session.input`: what it was asked to switch and did not ("model", "effort", "ultracode", "fast").
     #[serde(default, deserialize_with = "null_as_default")]
     pub unapplied: Vec<String>,
     /// `session.launch`, `session.resume`: the new session.

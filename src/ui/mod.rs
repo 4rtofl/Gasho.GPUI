@@ -114,9 +114,9 @@ use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
     BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, GashoNotification, HiddenTranscripts,
-    HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode, QuestionAnswer,
-    SentFileKind, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry,
-    TranscriptRole, UNIFIED_ACCOUNTS, Watching, WorktreeHeading, agent_of, display_name,
+    HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PROMPT_TOOLS, PastConversation, PermissionDecision, PlanMode,
+    QuestionAnswer, SentFileKind, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
+    TranscriptEntry, TranscriptRole, UNIFIED_ACCOUNTS, Watching, WorktreeHeading, agent_of, display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::turns;
@@ -781,6 +781,8 @@ pub enum Popover {
     History,
     Model,
     Effort,
+    /// The tools right of the effort level, in the session screen's message box.
+    Tools,
     /// The effort level on a slider, in a chat's message box.
     EffortSlider,
     SentPrompts,
@@ -795,6 +797,8 @@ pub struct Picks {
     model: Option<String>,
     effort: Option<String>,
     ultracode: Option<bool>,
+    /// Claude Code's Fast.
+    fast: Option<bool>,
     /// For a session of an agent that lists its own models: one of them, and one of its effort levels.
     agent_model: Option<String>,
     agent_effort: Option<String>,
@@ -818,6 +822,9 @@ impl Picks {
         if self.ultracode == Some(session.ultracode) {
             self.ultracode = None;
         }
+        if self.fast == Some(session.fast) {
+            self.fast = None;
+        }
         if self.agent_model.is_some() && self.agent_model == session.model {
             self.agent_model = None;
         }
@@ -834,9 +841,48 @@ impl Picks {
                 "model" if self.model == sent.model => self.model = None,
                 "effort" if self.effort == sent.effort => self.effort = None,
                 "ultracode" if self.ultracode == sent.ultracode => self.ultracode = None,
+                "fast" if self.fast == sent.fast => self.fast = None,
                 _ => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod picks_tests {
+    use super::*;
+
+    // gasho-web's `Composer`: `unapplied`'s "fast" drops only the Fast picked, and what the session runs with is no
+    // longer picked.
+    #[test]
+    fn fast_that_was_not_switched_or_that_the_session_uses_is_no_longer_picked() {
+        let sent = Picks {
+            ultracode: Some(true),
+            fast: Some(true),
+            ..Picks::default()
+        };
+        let mut picks = sent.clone();
+        picks.unapplied(&sent, &["fast".into()]);
+        assert_eq!((picks.ultracode, picks.fast), (Some(true), None));
+        let mut picks = sent.clone();
+        picks.unapplied(&sent, &["ultracode".into()]);
+        assert_eq!((picks.ultracode, picks.fast), (None, Some(true)));
+        // Picked again since: it stays.
+        let mut picks = Picks {
+            fast: Some(false),
+            ..sent.clone()
+        };
+        picks.unapplied(&sent, &["fast".into()]);
+        assert_eq!(picks.fast, Some(false));
+
+        let machine = MachineInfo::default();
+        let session = SessionInfo {
+            fast: true,
+            ..SessionInfo::default()
+        };
+        let mut picks = sent.clone();
+        picks.settle(&machine, &session);
+        assert_eq!((picks.ultracode, picks.fast), (Some(true), None));
     }
 }
 
@@ -3824,6 +3870,12 @@ impl Root {
         let ultracode = picks
             .ultracode
             .filter(|u| model::supports(&machine.features, "ultracode") && *u != session.ultracode);
+        // Fast only where its switch is drawn: with the button of the tools, and not on Sonnet or Haiku.
+        let fast = picks.fast.filter(|f| {
+            *f != session.fast
+                && live.machines.beta_enabled(PROMPT_TOOLS)
+                && pickers::fast_offered(machine, session, &pickers::next_claude_model(machine, session, picks))
+        });
         // An agent that lists its own models switches among them instead.
         let own = machine
             .agents
@@ -3856,6 +3908,7 @@ impl Root {
             model,
             effort,
             ultracode,
+            fast,
             agent_model: own.model,
             agent_effort: own.effort,
             files: attachments.map(|a| a.to_input_files()),
@@ -4862,7 +4915,9 @@ impl Render for Root {
             // from the field as it opened.
             && !(matches!(
                 self.popover,
-                Some(Popover::SentPrompts | Popover::EffortSlider | Popover::Model | Popover::Effort)
+                Some(
+                    Popover::SentPrompts | Popover::EffortSlider | Popover::Model | Popover::Effort | Popover::Tools
+                )
             ) && self.focus.is_focused(window))
             && !self.toolbar_focus.has(window)
         {
@@ -7381,7 +7436,7 @@ impl Root {
                         live.read_extras(USAGE_DETAILS_MAX_AGE_MS);
                     }
                 }
-                Popover::Model | Popover::Effort | Popover::EffortSlider | Popover::SentPrompts => {}
+                Popover::Model | Popover::Effort | Popover::Tools | Popover::EffortSlider | Popover::SentPrompts => {}
             }
         }
         cx.notify();
@@ -7723,9 +7778,14 @@ impl Root {
         true
     }
 
-    fn toggle_ultracode(&mut self, now: bool, cx: &mut Context<Self>) {
+    /// Turns `tool` on or off for the next message, from what is picked or what the session uses `now`.
+    fn toggle_prompt_tool(&mut self, tool: pickers::Tool, now: bool, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
-            detail.picks.ultracode = Some(!detail.picks.ultracode.unwrap_or(now));
+            let pick = match tool {
+                pickers::Tool::Ultracode => &mut detail.picks.ultracode,
+                pickers::Tool::Fast => &mut detail.picks.fast,
+            };
+            *pick = Some(!pick.unwrap_or(now));
         }
         cx.notify();
     }
