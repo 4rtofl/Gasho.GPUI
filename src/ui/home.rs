@@ -66,7 +66,7 @@ const PADDING: f32 = 24.;
 /// Sessions shown before "すべて表示".
 const SESSIONS_SHOWN: usize = 9;
 const OPERATIONS_SHOWN: usize = 6;
-/// The most an open row of screen operations lists before it scrolls: about six calls.
+/// The most an open row of screen operations lists before it scrolls (`max-h-72`).
 const SCREEN_CALLS_HEIGHT: f32 = 288.;
 
 /// The kinds of tokens, in the order and colors of gasho-web's validated palette.
@@ -2075,22 +2075,29 @@ fn render_operations(
         let opens = machine.zip(session).map(|(m, s)| (m.id.clone(), s.session_id.clone()));
         (place, opens)
     };
-    // An operation's row: its icon, its words and what is under them; one that opens its session when pressed.
-    let line = |id: SharedString, name: &'static str, text: String, under: String| {
+    // An operation's row: its icon, its words and what is under them; one that opens its session when pressed. A call
+    // in an open row is a little tighter, its words wrapped rather than cut, for what came of it is at their end.
+    let line = |id: SharedString, name: &'static str, text: String, under: String, call: bool| {
         div()
             .id(id)
             .flex()
             .items_start()
             .gap(px(10.))
             .px_2()
-            .py(px(6.))
+            .py(px(if call { 4. } else { 6. }))
             .rounded(px(RADIUS_LG))
             .child(div().mt(px(2.)).child(icon(name, 14., NEUTRAL_500())))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().truncate().tw_text_sm().text_color(FOREGROUND()).child(text))
+                    .child(
+                        div()
+                            .when(!call, |b| b.truncate())
+                            .tw_text_sm()
+                            .text_color(FOREGROUND())
+                            .child(text),
+                    )
                     .child(div().truncate().tw_text_xs().text_color(MUTED_FG()).child(under)),
             )
     };
@@ -2117,7 +2124,7 @@ fn render_operations(
             let under = format!("{place} · {}", relative_time(latest.at, now));
             let OperationRow::Screen(calls) = &row else {
                 return opening(
-                    line(format!("operation-{i}").into(), row.icon(), row.text(), under),
+                    line(format!("operation-{i}").into(), row.icon(), row.text(), under, false),
                     format!("operation-{i}"),
                     opens,
                 );
@@ -2126,14 +2133,14 @@ fn render_operations(
             let shown = open.contains(&key);
             let focus = buttons.borrow_mut().button("operations", format!("operation-{i}"), cx);
             let toggle = focusable_button(
-                line(format!("operation-{i}").into(), row.icon(), row.text(), under)
+                line(format!("operation-{i}").into(), row.icon(), row.text(), under, false)
                     .debug_selector(|| "screen-operations".into())
                     .cursor_pointer()
                     .hover_now(|b| b.bg(white(0x0a)))
                     .child(div().mt(px(2.)).child(icon(
-                        if shown { "chevron-up" } else { "chevron-down" },
+                        if shown { "chevron-down" } else { "chevron-right" },
                         14.,
-                        MUTED_FG(),
+                        NEUTRAL_500(),
                     ))),
                 &focus,
                 move |this, _, cx| {
@@ -2150,14 +2157,17 @@ fn render_operations(
                 .gap(px(2.))
                 .child(toggle)
                 .when(shown, |b| {
-                    // Each call, the latest first, a little in; scrolled in the tile however many there are.
+                    // Each call, the latest first, a little in by a line; scrolled in the tile however many there are.
                     b.child(
                         div()
                             .id(("screen-calls", i))
                             .debug_selector(|| "screen-calls".into())
                             .max_h(px(SCREEN_CALLS_HEIGHT))
                             .overflow_y_scroll()
-                            .pl(px(24.))
+                            .ml_6()
+                            .pl_1()
+                            .border_l_1()
+                            .border_color(white(0x0f))
                             .flex()
                             .flex_col()
                             .gap(px(2.))
@@ -2168,11 +2178,13 @@ fn render_operations(
                                         operation_icon(&e.event).unwrap_or(SCREEN_OPERATIONS_ICON),
                                         operation_text(e),
                                         relative_time(e.at, now),
+                                        true,
                                     ),
                                     format!("operation-{i}-{j}"),
                                     opens.clone(),
                                 )
-                            })),
+                            }))
+                            .scrollbars(),
                     )
                 })
                 .into_any_element()
@@ -3289,6 +3301,87 @@ mod stat_card_tests {
             Route::Session {
                 machine: "m1".into(),
                 session_id: "s8".into()
+            }
+        );
+        cx.update(|_, cx| cx.quit());
+    }
+
+    // A session's screen operations in a row (the Beta feature senju) are one row, which opens and closes; each call in
+    // it opens the session.
+    #[test]
+    fn a_row_of_screen_operations_opens_and_its_calls_open_the_session() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.beta = serde_json::from_value(json!({
+                "channel": "beta",
+                "features": [{
+                    "id": SENJU, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#782",
+                    "status": "trial", "default": false, "requires": {}, "on": true, "chosen": true,
+                    "enabled": true, "missing": []
+                }]
+            }))
+            .unwrap();
+            live.machines.list = vec![
+                serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true, "sessions": [
+                    {"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}
+                ]}))
+                .unwrap(),
+            ]
+            .into();
+            live.machines.operations = [
+                ("screenshot", 3., "A: 撮る → 済み"),
+                ("click", 2., "A: 押す (1, 2) → 済み"),
+                ("key", 1., "A: キー ctrl+s → 済み"),
+            ]
+            .map(|(command, at, summary)| MachineHookEvent {
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                event: format!("Gasho:screen.{command}"),
+                at: now() - at * 60_000.,
+                summary: Some(summary.into()),
+                ..Default::default()
+            })
+            .into();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let stops = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| root.home_tiles.buttons.borrow().of("operations").to_vec())
+        };
+        let press = |root: &Entity<Root>, cx: &mut VisualTestContext, at: usize| {
+            let focus = stops(root, cx)[at].clone();
+            root.update_in(cx, |_, window, cx| window.focus(&focus.handle, cx));
+            cx.run_until_parked();
+            cx.simulate_keystrokes("enter");
+            cx.run_until_parked();
+        };
+        // One row, closed.
+        assert_eq!(stops(&root, cx).len(), 1);
+        assert!(cx.debug_bounds("screen-calls").is_none());
+
+        // Pressed, it lists the 3 calls under it, each a button; pressed again, it closes.
+        press(&root, cx, 0);
+        assert_eq!(stops(&root, cx).len(), 4);
+        assert!(cx.debug_bounds("screen-calls").is_some());
+        press(&root, cx, 0);
+        assert_eq!(stops(&root, cx).len(), 1);
+        assert!(cx.debug_bounds("screen-calls").is_none());
+
+        // A call opens the session.
+        press(&root, cx, 0);
+        press(&root, cx, 2);
+        assert_eq!(
+            root.read_with(cx, |root, _| match &root.screen {
+                Screen::Connected(live) => live.route.clone(),
+                _ => panic!("expected connected screen"),
+            }),
+            Route::Session {
+                machine: "m1".into(),
+                session_id: "s1".into()
             }
         );
         cx.update(|_, cx| cx.quit());

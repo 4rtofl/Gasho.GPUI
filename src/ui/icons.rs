@@ -799,7 +799,7 @@ mod tests {
             .iter()
             .chain(SCREEN_OPERATION_ICONS)
             .map(|(_, icon)| *icon)
-            .chain([SCREEN_OPERATIONS_ICON, "chevron-up", "chevron-down"])
+            .chain([SCREEN_OPERATIONS_ICON, "chevron-right", "chevron-down"])
             .filter(|name| !ICONS.iter().any(|(n, _)| n == name))
             .collect();
         assert!(missing.is_empty(), "icons of operations missing here: {missing:?}");
