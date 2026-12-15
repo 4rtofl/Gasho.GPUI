@@ -42,6 +42,7 @@ use super::theme::*;
 use super::tooltip;
 use super::{Detail, HEADING_NEW, HEADING_TITLE, Link, Live, Root, Screen, failed, headings};
 
+mod items;
 mod nav;
 
 use nav::Category;
@@ -69,6 +70,7 @@ enum Section {
     Home,
     Antigravity,
     Channel,
+    SidebarItems,
 }
 
 impl Section {
@@ -139,6 +141,14 @@ impl Section {
                 "tag",
                 "worktree の見出し",
                 "サイドバーの worktree の分け方「手で決めた状態」の見出しです。どの端末でも同じです。",
+            ),
+            Self::SidebarItems => (
+                "list",
+                "サイドバーの項目",
+                concat!(
+                    "ドラッグか ↑↓ で並べ替えます。プラグインが足した項目は、スイッチを切るとサイドバーから隠れ、",
+                    "「設定」の上の「その他のツール」から開けます。"
+                ),
             ),
             Self::Channel => (
                 "flask-conical",
@@ -261,6 +271,8 @@ pub(super) struct Settings {
     headings: HeadingChanges,
     channel: Change,
     home_kinds: HomeKinds,
+    /// The changes of the sidebar's items (the Beta feature `sidebar-items`).
+    items: items::ItemChanges,
     /// The id of the heading whose name is being changed in [`HEADING_TITLE`].
     pub(super) renaming: Option<String>,
     copied: Option<gpui::Task<()>>,
@@ -318,6 +330,11 @@ impl Settings {
         self.nav.show(Category::Plugins);
     }
 
+    /// Shows the category 「サイドバー」, at its items (「サイドバーの項目を設定する」 of 「その他のツール」).
+    pub(super) fn show_sidebar(&mut self) {
+        self.nav.show(Category::Sidebar);
+    }
+
     /// The conversation the size of its text is seen by.
     fn sample(&self) -> &Detail {
         self.sample.get_or_init(|| {
@@ -357,7 +374,7 @@ impl Settings {
             return false;
         }
         let error = (!result.ok).then(|| failed("設定を変更できませんでした", result));
-        if self.home_kinds.answered(id, error.clone()) {
+        if self.home_kinds.answered(id, error.clone()) || self.items.answered(id, error.clone()) {
             return false;
         }
         self.finish(id, error)
@@ -368,6 +385,7 @@ impl Settings {
         let error = Some(SharedString::from("設定の変更がタイムアウトしました。"));
         self.headings.answered(id, Some("答えが来ませんでした。"))
             || self.home_kinds.answered(id, error.clone())
+            || self.items.answered(id, error.clone())
             || self.finish(id, error).is_some()
     }
 
@@ -407,6 +425,7 @@ impl Settings {
             headings.renamed = None;
             headings.error = Some("保存できませんでした：Gasho サーバーとの接続が切れました。".into());
         }
+        self.items.connection_lost();
         let home = &mut self.home_kinds;
         if !home.pending.is_empty() {
             home.pending.clear();
@@ -931,6 +950,16 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
                 .when(size != CHAT_TEXT_DEFAULT, |b| b.child(text_size_reset(settings, cx)))
                 .into_any_element(),
             || text_size(size, settings, cx).children(error(settings.text_error.as_ref())),
+        ));
+    }
+    // Above the headings, while the Beta feature `sidebar-items` is on with a gasho-hub that keeps them.
+    if wanted(Category::Sidebar) && super::sidebar::items::kept(live).is_some() {
+        shown.push(accordion_described(
+            Section::SidebarItems,
+            Section::SidebarItems.heading().2.into(),
+            items::reset_action(live, settings, cx),
+            None,
+            || items::body(live, settings, cx),
         ));
     }
     // Not shown with an older gasho-hub, which keeps no headings.

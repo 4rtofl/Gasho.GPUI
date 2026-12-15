@@ -250,6 +250,11 @@ pub struct SidebarState {
     filter_highlight: Option<usize>,
     /// The press under way began on the filter's button: it is not one outside its menu.
     filter_pressed: bool,
+    /// 「その他のツール」's dropdown is open, the item of it highlighted, and the press under way began on its button
+    /// (the Beta feature `sidebar-items`).
+    more_open: bool,
+    more_highlight: Option<usize>,
+    more_pressed: bool,
     /// The repositories picked to narrow the list to, by [`worktree::RepoChoice::key`]: it is narrowed to those of them
     /// a worktree is in ([`worktree::narrowed`]); none narrows nothing.
     repos: HashSet<String>,
@@ -332,6 +337,9 @@ impl SidebarState {
             filter_open: false,
             filter_highlight: None,
             filter_pressed: false,
+            more_open: false,
+            more_highlight: None,
+            more_pressed: false,
             repos: kept.repos.iter().cloned().collect(),
             unnested: kept.unnested,
             window_height: 0.,
@@ -4841,6 +4849,7 @@ impl Render for Root {
         }
         self.tab_sorting_frame(window, cx);
         self.home_sorting_frame(window, cx);
+        self.sidebar_items_sorting_frame(window, cx);
         let page = div().id("root").relative().size_full().flex();
         let follow = std::mem::take(&mut self.palette_follow);
         let Screen::Connected(live) = &self.screen else {
@@ -5022,9 +5031,10 @@ impl Render for Root {
         };
         let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));
         // Before the sidebar, whose filter menu is deferred after it.
-        let page = page.when(menu.is_some() || self.sidebar.filter_open, |b| {
-            b.child(dialogs::menu_backdrop(window, cx))
-        });
+        let page = page.when(
+            menu.is_some() || self.sidebar.filter_open || self.sidebar.more_open,
+            |b| b.child(dialogs::menu_backdrop(window, cx)),
+        );
         // The drawer, the viewers and the accounts lie over the conversation: `Shell` draws them after it.
         let page = if !self.sidebar.narrow {
             let settings = settings::sidebar(&self.settings_page(live), &self.sidebar, cx);
@@ -5099,6 +5109,7 @@ impl Root {
             self.release_sorted(cx);
             self.release_tab(cx);
             self.release_home_tile(cx);
+            self.release_sidebar_item(cx);
         }
         self.mark_open_session_read(cx);
     }
@@ -5188,6 +5199,8 @@ struct ListInputs {
     unread: Vec<(String, String)>,
     /// On the Beta channel: the palette has the page of the Beta features.
     beta: bool,
+    /// The order of the sidebar's items the palette lists its pages in, while the Beta feature `sidebar-items` is on.
+    sidebar_items: Option<gasho_gpui::state::SidebarItems>,
 }
 
 impl ListInputs {
@@ -5219,6 +5232,7 @@ impl ListInputs {
                 .map(|(machine, session_id)| (machine.to_owned(), session_id.to_owned()))
                 .collect(),
             beta: live.machines.beta_features().is_some(),
+            sidebar_items: sidebar::items::kept(live).cloned(),
         }
     }
 
@@ -5245,10 +5259,12 @@ impl ListInputs {
             held,
             unread,
             beta,
+            sidebar_items,
         } = self;
         let sidebar = &root.sidebar;
         *machines == live.machines.list.version()
             && *beta == live.machines.beta_features().is_some()
+            && sidebar_items.as_ref() == sidebar::items::kept(live)
             && kept_headings.as_deref() == headings(live)
             && *plugins == live.machines.plugins
             && *online == matches!(live.link, Link::Online)
@@ -5836,6 +5852,7 @@ impl Root {
     /// Folds the sidebar to its icons or unfolds it; while the window is narrow, opens or closes the drawer instead.
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar.filter_open = false;
+        self.sidebar.more_open = false;
         if self.sidebar.narrow {
             self.sidebar.drawer = !self.sidebar.drawer;
         } else {
@@ -5865,6 +5882,7 @@ impl Root {
         if self.sidebar.drawer {
             self.sidebar.drawer = false;
             self.sidebar.filter_open = false;
+            self.sidebar.more_open = false;
             cx.notify();
         }
     }
@@ -5873,6 +5891,20 @@ impl Root {
     fn pick_page(&mut self, route: Route, cx: &mut Context<Self>) {
         self.close_drawer(cx);
         self.go(route, cx);
+    }
+
+    /// An item of the sidebar, or of 「その他のツール」, was picked: its page opens, and the drawer it was picked in
+    /// closes.
+    fn open_sidebar_item(&mut self, open: Command, cx: &mut Context<Self>) {
+        match open {
+            Command::Go(route) => self.pick_page(route, cx),
+            #[cfg(feature = "just-chat")]
+            Command::Chat => {
+                self.close_drawer(cx);
+                self.open_chat(cx);
+            }
+            _ => {}
+        }
     }
 
     /// A worktree of the sidebar was picked: it opens, and the drawer it was picked in closes.
@@ -5897,6 +5929,7 @@ impl Root {
     fn pick_grouping(&mut self, grouping: Grouping, cx: &mut Context<Self>) {
         self.sidebar.grouping = grouping;
         self.sidebar.filter_open = false;
+        self.sidebar.more_open = false;
         self.keep_sidebar();
         cx.notify();
     }
@@ -6016,6 +6049,7 @@ impl Root {
         }
         let machine = machine.map(|m| m.id.clone()).unwrap_or_default();
         self.sidebar.filter_open = false;
+        self.sidebar.more_open = false;
         self.open_launcher(&machine, "", placement, cx);
     }
 
@@ -6083,6 +6117,7 @@ impl Root {
             || self.menu.is_some()
             || self.popover.is_some()
             || self.sidebar.filter_open
+            || self.sidebar.more_open
             || self.sidebar.drawer
             || self.accounts.open
     }
@@ -6120,7 +6155,11 @@ impl Root {
         }
         match keystroke.key.as_str() {
             // Esc puts the order dragged back, and does nothing else meanwhile, as gasho-web's.
-            "escape" if self.cancel_sorted(cx) || self.cancel_tab_drag(cx) || self.cancel_home_tile_drag(cx) => {}
+            "escape"
+                if self.cancel_sorted(cx)
+                    || self.cancel_tab_drag(cx)
+                    || self.cancel_home_tile_drag(cx)
+                    || self.cancel_sidebar_item_drag(cx) => {}
             "tab" if self.tab_dialog(m.shift, window, cx) || self.tab_questions(m.shift, window, cx) => {}
             "escape" if self.palette.is_some() => self.close_palette(cx),
             "escape" if self.menu.is_some() => self.close_menu(cx),
@@ -6128,6 +6167,8 @@ impl Root {
                 if self.menu.is_some() && !m.modified() && self.menu_key(&keystroke.key, window, cx) => {}
             "up" | "down" | "home" | "end" | "enter" | "space"
                 if self.sidebar.filter_open && !m.modified() && self.filter_key(&keystroke.key, window, cx) => {}
+            "up" | "down" | "home" | "end" | "enter" | "space"
+                if self.sidebar.more_open && !m.modified() && self.more_key(&keystroke.key, window, cx) => {}
             "escape" if self.modal_open() => self.close_modal(cx),
             "escape" if viewing => self.close_viewer(cx),
             "left" if viewing => self.step_viewer(-1, cx),
@@ -6207,10 +6248,12 @@ impl Root {
                     && self.menu.is_none()
                     && self.popover.is_none()
                     && !self.sidebar.filter_open
+                    && !self.sidebar.more_open
                     && !self.accounts.open
                     && self.step_sorted(sorting.unwrap_or_default(), cx) => {}
             "up" | "down" if self.palette.is_some() && !m.modified() => self.step_palette(if up { -1 } else { 1 }, cx),
             "escape" if self.sidebar.filter_open => self.toggle_filter(cx),
+            "escape" if self.sidebar.more_open => self.close_more(cx),
             "escape" if !self.sidebar.selection.is_empty() && self.focus.is_focused(window) => {
                 self.clear_worktree_selection(cx)
             }
@@ -6274,6 +6317,7 @@ impl Root {
         self.menu = None;
         self.popover = None;
         self.sidebar.filter_open = false;
+        self.sidebar.more_open = false;
         self.palette_opener = window.focused(cx);
         self.palette = Some(0);
         self.palette_scroll = palette::scroll();
@@ -6414,19 +6458,13 @@ impl Root {
             operation("新しいセッション…", "plus", Command::Launch),
             operation("リポジトリを登録・解除…", "folder-git-2", Command::Repos),
             operation("リポジトリを clone…", "book-open", Command::CloneRepo),
-            page("ホーム", "home", Route::Home),
         ];
-        // The sidebar's pages, in its order.
-        #[cfg(feature = "just-chat")]
-        if live.has_chat() {
-            items.push(entry("ページ", "Chat", String::new(), "message-circle", Command::Chat));
-        }
-        items.push(page("端末", "key-round", Route::Devices));
-        items.push(page("プラグイン", "puzzle", Route::Plugins));
-        items.push(page("自動処理", "bot", Route::Automations));
-        if live.machines.beta_features().is_some() {
-            items.push(page("Beta 機能", "flask-conical", Route::Beta));
-        }
+        // The sidebar's pages, in its order, those hidden in 「その他のツール」 too.
+        items.extend(
+            sidebar::items::ordered(live)
+                .into_iter()
+                .map(|item| entry("ページ", item.label, String::new(), item.icon, item.open)),
+        );
         items.push(page("設定", "settings", Route::Settings));
 
         let all = live.machines.list.shared_worktrees();

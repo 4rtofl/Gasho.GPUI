@@ -1898,6 +1898,7 @@ pub(super) fn menu_backdrop(window: &mut Window, cx: &mut Context<Root>) -> impl
             .occlude()
             .on_any_mouse_down(cx.listener(|this, _, _, cx| {
                 this.sidebar.filter_open = false;
+                this.sidebar.more_open = false;
                 this.close_menu(cx);
             })),
     )
@@ -2410,7 +2411,7 @@ impl Root {
     /// it closes (Radix's `ContextMenu` and `DropdownMenu`). A dialog opened from it gives them back there too as it
     /// closes.
     pub(super) fn sync_menu_focus(&mut self, window: &mut Window, cx: &mut App) {
-        let open = self.menu.is_some() || self.sidebar.filter_open;
+        let open = self.menu.is_some() || self.sidebar.filter_open || self.sidebar.more_open;
         if open && !self.menu_keys {
             self.menu_keys = true;
             self.menu_opener = window.focused(cx).filter(|f| *f != self.focus);
@@ -2486,6 +2487,7 @@ impl Root {
         self.menu = None;
         self.palette = None;
         self.sidebar.filter_open = false;
+        self.sidebar.more_open = false;
         cx.notify();
     }
 
@@ -2670,6 +2672,7 @@ impl Root {
 
     pub(super) fn open_menu(&mut self, menu: Menu, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.sidebar.filter_open = false;
+        self.sidebar.more_open = false;
         self.menu = Some(OpenMenu {
             menu,
             at,

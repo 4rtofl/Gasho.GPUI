@@ -1438,7 +1438,7 @@ fn says_the_features_it_takes_and_asks_for_a_machine_again() {
         })
         .unwrap(),
         json!({"type":"features","features":["machine.sessions"],
-            "beta":[]})
+            "beta":["sidebar-items"]})
     );
     assert_eq!(
         serde_json::to_value(ClientToHub::MachineGet { machine: "m1".into() }).unwrap(),
@@ -3644,4 +3644,29 @@ fn batches_reuse_the_session_list_and_changes_win_over_old_positions() {
     assert_eq!(session_ids(&machines, "m"), ["a:/a2", "d:/d"]);
     assert_eq!(machines.list[0].sessions_seq, Some(5));
     assert_eq!(machines.take_stale(), ["m"]);
+}
+
+// 4rtofl/Gasho.Epic#768: the order of the sidebar's items, the same for every client, and the change of it.
+#[test]
+fn reads_the_sidebar_s_items_and_sends_their_change() {
+    let server: gasho_gpui::state::ServerInfo = serde_json::from_value(json!({
+        "sidebarItems": {"order": ["devices", "plugin:just-chat:chat"], "hidden": ["plugin:just-chat:chat"]}
+    }))
+    .unwrap();
+    let items = server.sidebar_items.unwrap();
+    assert_eq!(items.order, ["devices", "plugin:just-chat:chat"]);
+    assert_eq!(items.hidden, ["plugin:just-chat:chat"]);
+    // An older gasho-hub keeps none.
+    let older: gasho_gpui::state::ServerInfo = serde_json::from_value(json!({"version": "older"})).unwrap();
+    assert_eq!(older.sidebar_items, None);
+    // Back to the first order: empty both.
+    assert_eq!(
+        serde_json::to_value(ClientToHub::SidebarItemsSet {
+            request_id: "r1".into(),
+            order: vec![],
+            hidden: vec![],
+        })
+        .unwrap(),
+        json!({"type":"sidebarItems.set","requestId":"r1","order":[],"hidden":[]})
+    );
 }
