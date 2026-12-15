@@ -60,6 +60,8 @@ pub(super) struct Md<'a> {
     pub(super) look: Look,
     /// An agent's reply, whose `gasho-ui` blocks are figures.
     pub(super) reply: bool,
+    /// A reply's `data-table` is a figure too (the Beta feature `reply-data-table`).
+    pub(super) data_table: bool,
     /// Claude's reply in the conversation: its images are pictures.
     pub(super) pictures: Option<Pictures<'a>>,
     pub(super) cx: &'a Context<'a, Root>,
@@ -250,7 +252,7 @@ impl Md<'_> {
             }
             Block::CodeBlock { lang, code } => {
                 if self.reply
-                    && let Some(visual) = self.detail.transcript_cache.visual(lang, code)
+                    && let Some(visual) = self.detail.transcript_cache.visual(lang, code, self.data_table)
                 {
                     return Flowed::new(
                         render_visual(key, &visual, code, self.detail, self.scale, self.cx),

@@ -7,9 +7,12 @@
 //! `fixtures/reply_visuals.json` holds the blocks of the prototype's `common/fixtures.json` (4rtofl/Gasho.Epic#647),
 //! each with whether the check passes it, and, for those it passes, the table the prototype's `toTable` makes of it.
 //! `fixtures/reply_visuals_format.json` holds what the prototype's `formatters(format).full` writes of numbers.
+//! `fixtures/reply_visuals_table.json` holds the `data-table` blocks of gasho-web's `test/fixtures/reply-visuals.json`
+//! (4rtofl/Gasho.Epic#851), each with whether its `check.ts` passes it, and, for those it passes, the block it makes of
+//! it.
 
 use gasho_gpui::markdown::{Block, Html, parse};
-use gasho_gpui::reply_visual::{self, Format, Table, Visual, WEB_NOTICE};
+use gasho_gpui::reply_visual::{self, Format, TABLE_NOTICE, Table, Visual, WEB_NOTICE};
 use serde_json::{Value, json};
 
 fn fixtures() -> Vec<Value> {
@@ -144,9 +147,9 @@ fn a_block_is_read_as_its_title_caption_and_source() {
 #[test]
 fn only_a_code_block_of_gasho_ui_is_read() {
     let block = fixture("ok:stat-card-minimal");
-    assert!(reply_visual::of_code_block(Some("gasho-ui"), &block).is_some());
-    assert_eq!(reply_visual::of_code_block(Some("json"), &block), None);
-    assert_eq!(reply_visual::of_code_block(None, &block), None);
+    assert!(reply_visual::of_code_block(Some("gasho-ui"), &block, false).is_some());
+    assert_eq!(reply_visual::of_code_block(Some("json"), &block, true), None);
+    assert_eq!(reply_visual::of_code_block(None, &block, true), None);
 
     // As the reply's Markdown reads it.
     let reply = format!("今週のまとめです。\n\n```gasho-ui\n{block}\n```\n\n以上です。");
@@ -154,7 +157,7 @@ fn only_a_code_block_of_gasho_ui_is_read() {
     let [_, Block::CodeBlock { lang, code }, _] = blocks.as_slice() else {
         panic!("{blocks:?}");
     };
-    let Visual { component, table, .. } = reply_visual::of_code_block(Some(lang), code).unwrap();
+    let Visual { component, table, .. } = reply_visual::of_code_block(Some(lang), code, false).unwrap();
     assert_eq!(component, "stat-card");
     assert_eq!(table.rows, [["マージした PR", "12", "9", ""]]);
 }
@@ -274,4 +277,263 @@ fn numbers_are_written_as_the_prototype_s_format_writes_them() {
             case["format"]
         );
     }
+}
+
+/// The block of the parent issue (4rtofl/Gasho.Epic#851), with more rows.
+fn data_table() -> Value {
+    json!({ "component": "data-table", "title": "売れ筋の商品", "source": "売上の集計",
+        "columns": [
+            { "key": "name",    "label": "商品",  "type": "text", "primary": true },
+            { "key": "revenue", "label": "売上",  "type": "number", "format": { "style": "currency" } },
+            { "key": "trend",   "label": "14 日", "type": "sparkline" },
+            { "key": "change",  "label": "増減",  "type": "delta", "goodWhen": "up" }
+        ],
+        "rows": [
+            { "name": "A", "revenue": 1200, "trend": [3, 5, 4], "change": 3.2 },
+            { "name": "B", "revenue": 98000, "trend": [12.25], "change": -0.45 },
+            { "name": "C", "trend": [], "change": 0 },
+            { "name": "D", "revenue": 5400, "change": null }
+        ],
+        "defaultSort": { "key": "revenue", "dir": "desc" } })
+}
+
+#[test]
+fn a_data_table_is_read_only_with_the_beta_feature() {
+    let block = data_table().to_string();
+    assert_eq!(reply_visual::read(&block), None);
+    assert_eq!(reply_visual::read_with(&block, false), None);
+    assert_eq!(reply_visual::of_code_block(Some("gasho-ui"), &block, false), None);
+    let visual = reply_visual::of_code_block(Some("gasho-ui"), &block, true).unwrap();
+    assert_eq!(visual.component, "data-table");
+    assert_eq!(visual.title, "売れ筋の商品");
+    assert_eq!(visual.source.as_deref(), Some("売上の集計"));
+    assert_eq!(visual.notice(), TABLE_NOTICE);
+    assert_eq!(TABLE_NOTICE, "並べ替えと検索は Web の画面でできます");
+    // The other components say the chart is the Web screen's, with the feature or without it.
+    let donut = reply_visual::read_with(&fixture("warn:no-title-no-source"), true).unwrap();
+    assert_eq!(donut.notice(), WEB_NOTICE);
+    // With no title, the component's name.
+    let mut untitled = data_table();
+    untitled.as_object_mut().unwrap().remove("title");
+    assert_eq!(
+        reply_visual::read_with(&untitled.to_string(), true).unwrap().title,
+        "Data Table"
+    );
+}
+
+#[test]
+fn a_data_table_s_columns_are_the_head_and_its_rows_in_the_order_of_default_sort() {
+    let table = reply_visual::read_with(&data_table().to_string(), true).unwrap().table;
+    assert_eq!(table.head, ["商品", "売上", "14 日", "増減"]);
+    assert_eq!(table.numeric, [false, true, true, true]);
+    // A number by its format, a sparkline as its first and last, a delta in percentage points; nothing in a cell
+    // goes last.
+    assert_eq!(
+        table.rows,
+        [
+            ["B", "￥98,000", "12.3", "-0.5%"],
+            ["D", "￥5,400", "", ""],
+            ["A", "￥1,200", "3 → 4", "+3.2%"],
+            ["C", "", "", "0%"],
+        ]
+    );
+    assert_eq!(table.note, None);
+
+    let sorted = |key: &str, dir: Option<&str>| -> Vec<String> {
+        let mut block = data_table();
+        block["defaultSort"] = match dir {
+            Some(dir) => json!({ "key": key, "dir": dir }),
+            None => json!({ "key": key }),
+        };
+        let table = reply_visual::read_with(&block.to_string(), true).unwrap().table;
+        table.rows.into_iter().map(|row| row[0].clone()).collect()
+    };
+    // Ascending when no direction is given.
+    assert_eq!(sorted("revenue", None), ["A", "D", "B", "C"]);
+    assert_eq!(sorted("name", Some("desc")), ["D", "C", "B", "A"]);
+    assert_eq!(sorted("change", Some("desc")), ["A", "C", "B", "D"]);
+    // Not by a sparkline, nor by a column there is not: as written.
+    assert_eq!(sorted("trend", Some("desc")), ["A", "B", "C", "D"]);
+    assert_eq!(sorted("price", Some("desc")), ["A", "B", "C", "D"]);
+
+    // With no defaultSort, as written; the block's format when the column has none.
+    let mut block = data_table();
+    block.as_object_mut().unwrap().remove("defaultSort");
+    block["format"] = json!({ "unit": "件" });
+    block["columns"][1].as_object_mut().unwrap().remove("format");
+    let table = reply_visual::read_with(&block.to_string(), true).unwrap().table;
+    assert_eq!(table.rows[0], ["A", "1,200 件", "3 件 → 4 件", "+3.2%"]);
+    assert_eq!(
+        table.rows.iter().map(|r| r[0].as_str()).collect::<Vec<_>>(),
+        ["A", "B", "C", "D"]
+    );
+
+    // A text column takes numbers, written as JavaScript's `String` writes them (names, as a PR's number), and is
+    // sorted in the natural order of its texts.
+    let files = json!({ "component": "data-table",
+        "columns": [{ "key": "f", "label": "ファイル", "type": "text" }, { "key": "d", "label": "増減", "type": "delta" }],
+        "rows": [{ "f": "file10.rs", "d": -0.04 }, { "f": 1234.5, "d": -1.5 }, { "f": "file9.rs", "d": 0.05 }, { "f": 98 }],
+        "defaultSort": { "key": "f" } });
+    let table = reply_visual::read_with(&files.to_string(), true).unwrap().table;
+    assert_eq!(
+        table.rows,
+        [
+            ["98", ""],
+            ["1234.5", "-1.5%"],
+            ["file9.rs", "+0.1%"],
+            ["file10.rs", "0%"]
+        ]
+    );
+}
+
+#[test]
+fn a_data_table_of_another_shape_or_past_its_limits_is_not_read() {
+    let changed = |change: &dyn Fn(&mut Value)| {
+        let mut block = data_table();
+        change(&mut block);
+        block
+    };
+    let column = |i: usize| json!({ "key": format!("c{i}"), "label": format!("C{i}"), "type": "number" });
+    let rows = |n: usize| -> Vec<Value> { (0..n).map(|i| json!({ "c0": i })).collect() };
+    let wrong = [
+        changed(&|b| b["columns"] = json!([])),
+        changed(&|b| drop(b.as_object_mut().unwrap().remove("columns"))),
+        changed(&|b| drop(b.as_object_mut().unwrap().remove("rows"))),
+        changed(&|b| b["rows"] = json!([])),
+        changed(&|b| b["rows"] = json!({ "name": "A" })),
+        changed(&|b| b["rows"][0] = json!(["A"])),
+        changed(&|b| b["columns"][0]["type"] = json!("image")),
+        changed(&|b| b["columns"][0]["key"] = json!("")),
+        changed(&|b| b["columns"][0]["label"] = json!(3)),
+        changed(&|b| b["columns"][0]["label"] = json!("")),
+        changed(&|b| b["columns"][0]["primary"] = json!("yes")),
+        changed(&|b| b["columns"][1]["key"] = json!("name")),
+        changed(&|b| b["columns"][1]["format"] = json!({ "style": "money" })),
+        changed(&|b| b["columns"][3]["goodWhen"] = json!("high")),
+        // Of another shape, on a column that does not use it too.
+        changed(&|b| b["columns"][0]["format"] = json!({ "style": "money" })),
+        changed(&|b| b["columns"][1]["goodWhen"] = json!("sideways")),
+        // A cell of another type than its column's.
+        changed(&|b| b["rows"][0]["name"] = json!(true)),
+        changed(&|b| b["rows"][0]["revenue"] = json!("1200")),
+        changed(&|b| b["rows"][0]["trend"] = json!([1, "2"])),
+        changed(&|b| b["rows"][0]["trend"] = json!(3)),
+        changed(&|b| b["rows"][0]["change"] = json!("+3.2%")),
+        changed(&|b| b["defaultSort"] = json!({ "key": 3 })),
+        changed(&|b| b["defaultSort"] = json!({ "key": "" })),
+        changed(&|b| b["defaultSort"] = json!({ "dir": "asc" })),
+        changed(&|b| b["defaultSort"] = json!({ "key": "revenue", "dir": "down" })),
+        changed(&|b| b["defaultSort"] = json!("revenue")),
+        // Past 8 columns, 500 rows or 2000 cells.
+        json!({ "component": "data-table", "columns": (0..9).map(column).collect::<Vec<_>>(), "rows": rows(1) }),
+        json!({ "component": "data-table", "columns": [column(0)], "rows": rows(501) }),
+        json!({ "component": "data-table", "columns": (0..5).map(column).collect::<Vec<_>>(), "rows": rows(401) }),
+    ];
+    for block in wrong {
+        assert_eq!(reply_visual::read_with(&block.to_string(), true), None, "{block}");
+    }
+    // At the limits, it is read.
+    let at = [
+        json!({ "component": "data-table", "columns": (0..8).map(column).collect::<Vec<_>>(), "rows": rows(250) }),
+        json!({ "component": "data-table", "columns": [column(0)], "rows": rows(500) }),
+        changed(&|b| b["columns"][3]["goodWhen"] = json!("neither")),
+        changed(&|b| b["columns"][3]["goodWhen"] = json!("down")),
+        // A format or goodWhen of the right shape where the column does not use it is passed over, as the check
+        // drops it.
+        changed(&|b| b["columns"][0]["format"] = json!({ "style": "percent" })),
+        changed(&|b| b["columns"][1]["goodWhen"] = json!("down")),
+    ];
+    for block in at {
+        assert!(reply_visual::read_with(&block.to_string(), true).is_some(), "{block}");
+    }
+}
+
+fn table_fixtures() -> Vec<Value> {
+    serde_json::from_str(include_str!("fixtures/reply_visuals_table.json")).unwrap()
+}
+
+fn table_fixture(name: &str) -> String {
+    let all = table_fixtures();
+    let f = all.iter().find(|f| f["name"] == name).unwrap();
+    f["json"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn a_data_table_reads_where_gasho_web_s_check_passes_it_and_as_the_block_it_makes() {
+    let all = table_fixtures();
+    assert_eq!(all.len(), 19);
+    for f in &all {
+        let name = f["name"].as_str().unwrap();
+        let json = f["json"].as_str().unwrap();
+        // The check passes what it only warns of.
+        let on = f["off"]
+            .as_array()
+            .is_none_or(|off| !off.contains(&json!("reply-data-table")));
+        let visual = reply_visual::read_with(json, on);
+        if f["ok"] != true {
+            assert_eq!(visual, None, "{name}");
+            continue;
+        }
+        let visual = visual.unwrap_or_else(|| panic!("{name} not read"));
+        assert_eq!(visual.component, "data-table", "{name}");
+        // The block the check makes of it is the same table.
+        let block = f["block"].as_str().unwrap();
+        let code = block
+            .strip_prefix("```gasho-ui\n")
+            .and_then(|b| b.trim_end().strip_suffix("```"))
+            .unwrap_or_else(|| panic!("{name}: {block}"));
+        assert_eq!(reply_visual::read_with(code, true), Some(visual.clone()), "{name}");
+        let block: Value = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            visual.table.rows.len(),
+            block["rows"].as_array().unwrap().len(),
+            "{name}"
+        );
+    }
+    // Off, not even the blocks it passes are read.
+    for f in all.iter().filter(|f| f["ok"] == true) {
+        assert_eq!(reply_visual::read_with(f["json"].as_str().unwrap(), false), None);
+    }
+}
+
+#[test]
+fn gasho_web_s_data_tables_are_written_as_it_writes_them() {
+    let read = |name: &str| reply_visual::read_with(&table_fixture(name), true).unwrap();
+
+    let tests = read("ok:table-four-types");
+    assert_eq!(tests.title, "リポジトリごとの試験");
+    assert_eq!(tests.caption.as_deref(), Some("直近 14 日"));
+    assert_eq!(
+        tests.table.head,
+        ["リポジトリ", "試験の数", "所要時間", "14 日の失敗", "失敗の増減"]
+    );
+    // By the number of tests, the most first.
+    assert_eq!(tests.table.rows[0][0], "Legacy");
+    let daemon = tests.table.rows.iter().find(|r| r[0] == "Daemon").unwrap();
+    assert_eq!(daemon, &["Daemon", "40 件", "1 分", "2 → 7", "-14%"]);
+    let protocol = tests.table.rows.iter().find(|r| r[0] == "Protocol").unwrap();
+    assert_eq!(protocol[4], "0%");
+
+    let deps = read("ok:table-minimal");
+    assert_eq!(
+        deps.table.rows,
+        [
+            ["react", "19.2.0", "7.4 KB"],
+            ["framer-motion", "12.4.1", "118 KB"],
+            ["lucide-react", "0.511.0", ""],
+        ]
+    );
+
+    // A sparkline of one number, a cell of null, a defaultSort with no direction: ascending.
+    let costs = read("warn:table-delta-goodwhen");
+    assert_eq!(
+        costs.table.rows,
+        [["b", "-1.5%", "1 → 3"], ["a", "+3.2%", "1"], ["c", "", ""]]
+    );
+    // Not by a sparkline: as written. A number in a text column as JavaScript's `String` writes it.
+    let sparkline = read("warn:table-sort-sparkline");
+    assert_eq!(sparkline.table.rows, [["a", "1 件 → 2 件"], ["2", "3 件 → 1 件"]]);
+    // By a column there is not: as written.
+    let unused = read("warn:table-unused");
+    assert_eq!(unused.table.rows, [["a", "1"], ["b", "2"]]);
 }
