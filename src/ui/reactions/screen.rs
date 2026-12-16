@@ -5,9 +5,9 @@
 //! The Reactions screen (4rtofl/Gasho.Epic#823), as the prototype lays it out and gasho-web's Just Chat does its two
 //! columns: on the left the list (「新しい Reaction」, 「記録」, and the Reactions under 作りかけ, 有効 and 停止中, each
 //! with its blue dot while it has posts not read and a green one while it is at work); on the right the conversation
-//! of the one picked (its heading with the switch, ▷ 「今すぐ動かす」, 「名前と絵文字を変える」 and 「削除」, the band
-//! of what was decided, and the conversation, its posts among its pages), the records of the runs, or the screen with
-//! none. While the window is narrow, the list and the right take the whole width in turn, as Just Chat's do.
+//! of the one picked (its heading with the switch, ▷ 「今すぐ動かす」, 「名前と絵文字を変える」 and 「削除」, and right
+//! under it the conversation, its posts among its pages), the records of the runs, or the screen with none. While the
+//! window is narrow, the list and the right take the whole width in turn, as Just Chat's do.
 
 use gasho_gpui::automation::glyph;
 use gasho_gpui::state::CLAUDE;
@@ -18,7 +18,6 @@ use super::super::anim::{self, GroupHoverExt, HoverColorsExt};
 use super::super::automations::{self, RunRow};
 use super::super::clock::Clock;
 use super::super::detail;
-use super::super::fonts::mono_text;
 use super::super::icons::icon;
 use super::super::reply_card;
 use super::super::session_tabs::mark_of;
@@ -29,7 +28,7 @@ use super::super::theme::{
     SURFACE_HOVER, TwText, alpha, border, rgb, switch,
 };
 use super::super::{Detail, INPUT, Link, Live, PAGE_QUERY, Root};
-use super::{Listed, Pane, cannot_run, decided, groups, key, listed};
+use super::{Listed, Pane, cannot_run, groups, key, listed};
 
 /// The list's width (`flex: 0 0 288px`).
 const LIST_WIDTH: f32 = 288.;
@@ -517,30 +516,6 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
             .child(remove)
             .into_any_element()
     };
-    let band = div()
-        .debug_selector(|| "reaction-band".into())
-        .flex_none()
-        .flex()
-        .flex_wrap()
-        .gap_x_3()
-        .gap_y(px(2.))
-        .border_b_1()
-        .border_color(border())
-        .px_3()
-        .py(px(6.))
-        .tw_text_xs()
-        .text_color(MUTED_FG())
-        .children(decided(a).into_iter().map(|d| {
-            div()
-                .flex()
-                .min_w_0()
-                .children(d.label.map(|label| format!("{label}：")))
-                .child(if d.mono {
-                    div().min_w_0().child(mono_text(d.text)).into_any_element()
-                } else {
-                    div().min_w_0().child(d.text).into_any_element()
-                })
-        }));
     let error = reactions.error(&key).map(|e| {
         div()
             .debug_selector(|| "reaction-error".into())
@@ -561,16 +536,26 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
         .flex_col()
         .size_full()
         .min_h_0()
-        .child(pane_header(
-            title.into_any_element(),
-            under.into_any_element(),
-            Some(buttons),
-            narrow,
-            cx,
-        ))
-        .child(band)
+        .child(
+            pane_header(
+                title.into_any_element(),
+                under.into_any_element(),
+                Some(buttons),
+                narrow,
+                cx,
+            )
+            .debug_selector(|| "reaction-chat-heading".into()),
+        )
         .children(error)
-        .child(div().flex().flex_col().flex_1().min_h_0().child(conversation))
+        .child(
+            div()
+                .debug_selector(|| "reaction-conversation".into())
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(conversation),
+        )
         .into_any_element()
 }
 

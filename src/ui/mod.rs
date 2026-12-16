@@ -270,6 +270,8 @@ pub struct SidebarState {
     window_height: f32,
     /// The worktrees whose nested worktrees are folded, by key.
     folded: HashSet<String>,
+    /// The Reactions' stack is folded under their heading ([`config::Sidebar::reactions_folded`]).
+    reactions_folded: bool,
     /// The keys of the worktrees in the order they were dragged into; empty until one is.
     order: Vec<String>,
     grouping: Grouping,
@@ -350,6 +352,7 @@ impl SidebarState {
             unnested: kept.unnested,
             window_height: 0.,
             folded: kept.folded.iter().cloned().collect(),
+            reactions_folded: kept.reactions_folded,
             order: kept.order.clone(),
             grouping: kept.grouping,
             folded_groups: kept.folded_groups.clone(),
@@ -5750,6 +5753,7 @@ impl Root {
             unnested: self.sidebar.unnested,
             order: self.sidebar.order.clone(),
             folded: sorted(&self.sidebar.folded),
+            reactions_folded: self.sidebar.reactions_folded,
             grouping: self.sidebar.grouping,
             folded_groups: self.sidebar.folded_groups.clone(),
             group_order: self.sidebar.group_order.clone(),

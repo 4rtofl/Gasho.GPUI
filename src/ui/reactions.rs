@@ -27,9 +27,7 @@ pub(super) use screen::{intro, render};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
-use gasho_gpui::automation::{
-    Automation, AutomationFolder, AutomationRun, by_run, condition_texts, folder_text, month_day_time, trigger_text,
-};
+use gasho_gpui::automation::{Automation, AutomationFolder, AutomationRun, by_run, month_day_time};
 use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, REACTIONS, SessionInfo, SessionStatus};
 use gasho_gpui::usage::now_ms;
 use gpui::Context;
@@ -179,55 +177,6 @@ pub(super) fn cannot_run(a: &Automation) -> Option<&'static str> {
         return Some("PR のブランチの worktree で動く Reaction は、動かす PR が決まらないので、今すぐは動かせません");
     }
     None
-}
-
-/// A line of the band under a conversation's heading: what it says, after a label where it has one, in the monospace
-/// font where it is a path or the prompt.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct Decided {
-    pub(super) label: Option<&'static str>,
-    pub(super) text: String,
-    pub(super) mono: bool,
-}
-
-/// What the band under a conversation's heading says of what was decided: the event, its conditions, folder and prompt
-/// (gasho-web's `decidedTexts`).
-pub(super) fn decided(a: &Automation) -> Vec<Decided> {
-    let Some((trigger, folder, prompt)) = a.defined() else {
-        return vec![Decided {
-            label: None,
-            text: "いつ何をするかは、まだ決まっていません。下の会話で決めます。".into(),
-            mono: false,
-        }];
-    };
-    let conditions = condition_texts(trigger);
-    let mut out = vec![Decided {
-        label: None,
-        text: trigger_text(trigger),
-        mono: false,
-    }];
-    if !conditions.is_empty() {
-        out.push(Decided {
-            label: Some("条件"),
-            text: conditions.join("、"),
-            mono: false,
-        });
-    }
-    out.push(Decided {
-        label: Some("フォルダー"),
-        text: format!(
-            "{}{}",
-            folder_text(folder),
-            if a.chrome { "（Chrome つき）" } else { "" }
-        ),
-        mono: matches!(folder, AutomationFolder::Path { .. }),
-    });
-    out.push(Decided {
-        label: Some("送る文"),
-        text: prompt.to_owned(),
-        mono: true,
-    });
-    out
 }
 
 /// Why a name cannot be given to a Reaction of `automations` (that of `except` being renamed); none when it can
@@ -592,6 +541,13 @@ impl Root {
         self.reactions.confirm_remove = None;
         self.reactions.pane = Pane::Latest;
         self.show_reactions(cx);
+    }
+
+    /// The ▸／▾ beside 「Reactions」: folds their stack, or unfolds it, as the app opens it next time too.
+    pub(super) fn toggle_fold_reactions(&mut self, cx: &mut Context<Self>) {
+        self.sidebar.reactions_folded = !self.sidebar.reactions_folded;
+        self.keep_sidebar();
+        cx.notify();
     }
 
     /// The records of the runs.
@@ -1072,7 +1028,7 @@ mod tests {
     }
 
     #[test]
-    fn the_tooltip_says_when_it_last_ran_and_the_band_what_was_decided() {
+    fn the_tooltip_says_when_it_last_ran_and_why_it_cannot_run_now() {
         let mut a = automation("a", "ci-fix");
         assert_eq!(stack_tip(&a, 9 * 3600), "ci-fix");
         a.last_run_at = Some(1_796_447_040_000.);
@@ -1080,7 +1036,6 @@ mod tests {
 
         a.draft = true;
         assert_eq!(cannot_run(&a), Some("いつ何をするかが決まると動かせます"));
-        assert_eq!(decided(&a).len(), 1);
         a.draft = false;
         a.trigger = Some(
             serde_json::from_value::<AutomationTrigger>(serde_json::json!({"type": "schedule", "at": "09:00"}))
@@ -1090,15 +1045,6 @@ mod tests {
         a.prompt = Some("/sum".into());
         a.chrome = true;
         assert_eq!(cannot_run(&a), None);
-        let band = decided(&a);
-        assert_eq!(
-            band.last().map(|d| (d.label, d.text.as_str(), d.mono)),
-            Some((Some("送る文"), "/sum", true))
-        );
-        assert!(
-            band.iter()
-                .any(|d| d.label == Some("フォルダー") && d.text == "/w（Chrome つき）" && d.mono)
-        );
         a.folder = Some(AutomationFolder::Worktree);
         assert!(cannot_run(&a).is_some_and(|why| why.contains("worktree")));
     }

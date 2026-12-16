@@ -138,6 +138,36 @@ fn while_on_the_sidebar_has_the_reactions_in_place_of_the_automations(app: &mut 
     }
 }
 
+// 4rtofl/Gasho.Epic#950: the ▸／▾ beside 「Reactions」 folds their stack and unfolds it; the heading still opens the
+// Reactions screen.
+#[gpui::test]
+fn the_chevron_folds_the_stack_and_the_heading_opens_the_screen(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, true, Route::Home);
+    let fold = at(cx, "reactions-fold").expect("the chevron is drawn");
+    let title = at(cx, "reactions-title").expect("the heading is drawn");
+    assert!(fold.left() >= title.right(), "on the heading's right");
+    assert!(at(cx, "reactions-stack").is_some());
+
+    cx.simulate_click(fold.center(), gpui::Modifiers::none());
+    redraw(&root, cx);
+    assert!(at(cx, "reactions-stack").is_none(), "folded");
+    assert!(at(cx, "reactions-heading").is_some(), "its heading stays");
+    root.update(cx, |root, _| {
+        assert!(root.sidebar.reactions_folded);
+        assert_eq!(live(root).route, Route::Home, "folding opens nothing");
+    });
+
+    let fold = at(cx, "reactions-fold").expect("the chevron is drawn");
+    cx.simulate_click(fold.center(), gpui::Modifiers::none());
+    redraw(&root, cx);
+    assert!(at(cx, "reactions-stack").is_some(), "unfolded");
+
+    let title = at(cx, "reactions-title").expect("the heading is drawn");
+    cx.simulate_click(title.center(), gpui::Modifiers::none());
+    redraw(&root, cx);
+    root.update(cx, |root, _| assert_eq!(live(root).route, Route::Automations));
+}
+
 // Folded, the Reactions are the smile's row, with the blue dot while one has posts not read.
 #[gpui::test]
 fn folded_the_reactions_are_a_row_with_the_dot_of_posts_not_read(app: &mut TestAppContext) {
@@ -189,8 +219,16 @@ fn the_screen_lists_the_reactions_beside_the_conversation_of_the_one_that_ran_la
         );
     });
 
+    let starts_under_its_heading = |cx: &mut VisualTestContext| {
+        let heading = at(cx, "reaction-chat-heading").expect("its heading is drawn");
+        let conversation = at(cx, "reaction-conversation").expect("its conversation is drawn");
+        assert_eq!(conversation.top(), heading.bottom(), "nothing between them");
+    };
+    starts_under_its_heading(cx);
+
     root.update(cx, |root, cx| root.open_reaction("m1", "a2", cx));
     redraw(&root, cx);
+    starts_under_its_heading(cx);
     root.update(cx, |root, _| {
         assert_eq!(root.detail_ref().map(|d| d.transcript.session_id.as_str()), Some("c2"));
         let live = live(root);

@@ -141,6 +141,9 @@ pub struct Sidebar {
     pub order: Vec<String>,
     /// The worktrees whose nested worktrees are folded, by key.
     pub folded: Vec<String>,
+    /// The Reactions' stack is folded under their heading (4rtofl/Gasho.Epic#950).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reactions_folded: bool,
     #[serde(skip_serializing_if = "Grouping::is_default")]
     pub grouping: Grouping,
     /// Category IDs are scoped to the grouping that produced them.

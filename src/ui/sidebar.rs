@@ -331,7 +331,7 @@ fn render_list(
     // The heading 「Reactions」 and its stack, between the pages and the list's heading.
     let reaction_section = shown_reactions
         .filter(|_| !collapsed)
-        .map(|r| reactions::section(live, r, open_page == Some("automations"), cx));
+        .map(|r| reactions::section(live, r, open_page == Some("automations"), state.reactions_folded, cx));
     let heading = if collapsed {
         // gasho-web's `mx-2.5` in the list's `px-2`, which this lies out of.
         div()
@@ -3435,6 +3435,30 @@ pub(super) mod tests {
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
             server.join().unwrap();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // 4rtofl/Gasho.Epic#950: the Reactions' stack folded is kept in the file, and opens so again; unfolded, the file
+    // says nothing of it, as before.
+    #[test]
+    fn the_reactions_folded_survive_a_restart() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                assert!(!root.sidebar.reactions_folded);
+                root.toggle_fold_reactions(cx);
+                assert!(saved(&path).reactions_folded);
+                assert_eq!(written(&path)["reactionsFolded"], true);
+
+                root.restore_sidebar(saved(&path));
+                assert!(root.sidebar.reactions_folded, "folded when the app opens again");
+                root.toggle_fold_reactions(cx);
+                assert!(!saved(&path).reactions_folded);
+                assert!(written(&path).get("reactionsFolded").is_none());
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
