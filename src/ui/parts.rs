@@ -1577,7 +1577,7 @@ mod tests {
         root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
         let row = cx.debug_bounds(row).expect("drawn");
-        (row, super::super::palette::tests::HIGHLIGHT.get().expect("painted"))
+        (row, cx.debug_bounds("spotlight-search-highlight").expect("painted"))
     }
 
     // gasho-web's palette: `w-[min(36rem,calc(100vw-2rem))]`, `top-[3rem] sm:top-24`.
@@ -1608,7 +1608,7 @@ mod tests {
             root.palette = Some(0);
         });
         cx.run_until_parked();
-        let esc = cx.debug_bounds("palette-esc").expect("drawn");
+        let esc = cx.debug_bounds("spotlight-search-close").expect("drawn");
         cx.simulate_click(esc.center(), gpui::Modifiers::none());
         assert_eq!(root.read_with(cx, |root, _| root.palette), None);
     }
