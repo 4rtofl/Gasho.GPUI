@@ -10,6 +10,7 @@
 //! [`UndoToast::restore`]).
 //!
 //! It is a view of its own, so that the count draws it alone, and the caller drops it as soon as the count ends.
+//! The count lasts only while the toast is drawn: a caller that stops drawing it does at once what waits.
 
 use std::rc::Rc;
 use std::time::Duration;
