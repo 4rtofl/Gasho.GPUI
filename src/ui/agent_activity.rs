@@ -171,7 +171,8 @@ pub(super) fn render(activity: Activity, layer: Option<&Slots>, cx: &Context<Roo
         .animated(!reduced)
         .metrics(move |m| {
             m.title_size = 13. * scale;
-            m.title_line_height = 19.5 * scale;
+            // The page's line height, 1.8, which a step's title takes from around it.
+            m.title_line_height = 13. * 1.8 * scale;
             m.title_tracking = 0.;
             m.empty_text_size = 12. * scale;
         })
