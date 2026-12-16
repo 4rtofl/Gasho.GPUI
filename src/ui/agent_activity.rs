@@ -153,7 +153,11 @@ pub(super) fn render(activity: Activity, layer: Option<&Slots>, cx: &Context<Roo
             // The card is gone with the window: nothing to open.
             root.update(cx, |root, cx| root.toggle_step(&toggled, step, cx)).ok();
         })
-        .title_element(move |step, _, _| titles.get(step).map(|step| title(&step.title).into_any_element()))
+        // 2px past egpui's 12px gap to the chevron, which leaves gasho-web's 10px.
+        .title_element(move |step, _, _| {
+            let step = titles.get(step)?;
+            Some(div().mr(px(-2.)).child(title(&step.title)).into_any_element())
+        })
         .detail_element(move |step, _, _| {
             let parts = parts.get(step)?.parts.as_ref()?;
             Some(step_parts(&format!("{parts_key}-{step}"), parts, scale).into_any_element())

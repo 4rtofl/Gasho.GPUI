@@ -11,6 +11,7 @@
 //! out the gasho-web that gasho-hub always lists as missing for this app.
 
 use crate::ui::theme::rgb;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::motion::Spring;
@@ -28,7 +29,7 @@ use super::layout_mark::Mark;
 use super::scrollbar::ScrollbarsExt;
 use super::search_bar::{BarShape, shaped_search_bar};
 use super::stretch_switch::{SwitchSize, stretch_switch};
-use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stops, act, pressable};
+use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stops, act, act_on_key_down, pressable};
 use super::theme::{AMBER_400, DESTRUCTIVE, FOREGROUND, MONO, MUTED_FG, RADIUS_LG, RADIUS_MD, TwText, border_hover};
 use super::{BETA_QUERY, Link, Live, Root, Route, Screen};
 
@@ -587,7 +588,8 @@ fn row(
     let switch_id = SharedString::from(format!("beta-row-switch-{id}"));
     let switch_focus = page.stop(&switch_id, cx);
     let on = feature.on;
-    let toggle = act(cx, move |root, _, cx| root.toggle_beta(&id, !on, cx));
+    let toggle = Rc::new(act(cx, move |root, _, cx| root.toggle_beta(&id, !on, cx)));
+    let by_key = toggle.clone();
     let switch = stretch_switch(switch_id.clone(), on, SwitchSize::Sm, controls.enabled, move |button| {
         let button = button
             .relative()
@@ -603,7 +605,10 @@ fn row(
         .flex()
         .flex_none()
         .self_stretch()
-        .child(switch);
+        .child(switch)
+        .when(controls.enabled, |holder| {
+            act_on_key_down(holder, &switch_focus, move |window, cx| by_key(window, cx))
+        });
     let row = div()
         .relative()
         .flex()
@@ -670,10 +675,11 @@ fn detail(f: &Shown, phone: bool, controls: &Controls, page: &Page, cx: &Context
     let switch_id = SharedString::from("beta-detail-switch");
     let switch_focus = page.stop(&switch_id, cx);
     let on = feature.on;
-    let toggle = {
+    let toggle = Rc::new({
         let id = id.clone();
         act(cx, move |root, _, cx| root.toggle_beta(&id, !on, cx))
-    };
+    });
+    let by_key = toggle.clone();
     let switch = stretch_switch(switch_id.clone(), on, SwitchSize::Md, controls.enabled, |button| {
         button.h(px(44.)).px_1()
     })
@@ -684,7 +690,10 @@ fn detail(f: &Shown, phone: bool, controls: &Controls, page: &Page, cx: &Context
         .debug_selector(move || switch_id.to_string())
         .flex()
         .flex_none()
-        .child(switch);
+        .child(switch)
+        .when(controls.enabled, |holder| {
+            act_on_key_down(holder, &switch_focus, move |window, cx| by_key(window, cx))
+        });
     let cell = || div().py_2().border_t_1().border_color(white(8.));
     let label_width = px(if phone { 92. } else { 120. });
     let info_row = |label: &'static str, value: Div, last: bool| {

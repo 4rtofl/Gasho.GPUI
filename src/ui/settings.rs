@@ -40,7 +40,7 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::range::{OnChange, range};
 use super::scrollbar::ScrollbarsExt;
-use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stops, act, pressable};
+use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stops, act, act_on_key_down, pressable};
 use super::tabs::animated_tabs;
 use super::theme::*;
 use super::tooltip;
@@ -1030,7 +1030,9 @@ fn plugin_section(info: &PluginInfo, page: &Page, cx: &Context<Root>) -> Div {
     let drawn = open || settings.plugin_drawn.contains(&info.id);
     let key = SharedString::from(format!("plugin-settings-{}", info.id));
     let id = info.id.clone();
-    let toggle = act(cx, move |this, _, cx| this.toggle_plugin_section(&id, cx));
+    let toggle = Rc::new(act(cx, move |this, _, cx| this.toggle_plugin_section(&id, cx)));
+    let by_key = toggle.clone();
+    let focus = settings.stops.get(key.clone(), cx);
     let body = if drawn {
         let body = super::plugins::settings_body(info, page.live, page.plugins, &settings.stops, cx);
         div().flex().flex_col().child(body).into_any_element()
@@ -1039,7 +1041,7 @@ fn plugin_section(info: &PluginInfo, page: &Page, cx: &Context<Root>) -> Div {
     };
     let item = UnfoldAccordionItem::new(info.id.clone(), info.name().to_owned(), body)
         .subtitle("プラグインの設定です。")
-        .focus_handle(&settings.stops.get(key.clone(), cx));
+        .focus_handle(&focus);
     let accordion = UnfoldAccordion::new(gpui::ElementId::Name(format!("plugin-fold-{}", info.id).into()))
         .variant(UnfoldAccordionVariant::Section)
         .items([item])
@@ -1055,7 +1057,7 @@ fn plugin_section(info: &PluginInfo, page: &Page, cx: &Context<Root>) -> Div {
             m.focus_ring_offset = 0.;
         })
         .animated(!motion_reduced(cx));
-    div()
+    let section = div()
         .flex()
         .flex_col()
         .rounded(px(RADIUS_2XL))
@@ -1063,7 +1065,8 @@ fn plugin_section(info: &PluginInfo, page: &Page, cx: &Context<Root>) -> Div {
         .border_1()
         .border_color(border())
         .debug_selector(move || key.to_string())
-        .child(accordion)
+        .child(accordion);
+    act_on_key_down(section, &focus, move |window, cx| by_key(window, cx))
 }
 
 /// A card always open under the heading of its category on the settings screen (gasho-web's `SettingsCard`):
@@ -3768,6 +3771,31 @@ mod screen_tests {
         redraw(&root, cx);
         redraw(&root, cx);
         assert_eq!(at(cx, "plugin-settings-github").size.height, folded.size.height);
+
+        // Enter and Space act as they go down, and nothing more as they are let go.
+        let stop = root.read_with(cx, |root, cx| root.settings.stops.get("plugin-settings-github", cx));
+        cx.update(|window, cx| window.focus(&stop, cx));
+        for (key, opens) in [("enter", true), ("space", false)] {
+            // The key down alone.
+            cx.simulate_keystrokes(key);
+            redraw(&root, cx);
+            redraw(&root, cx);
+            assert_eq!(
+                at(cx, "plugin-settings-github").size.height > folded.size.height,
+                opens,
+                "{key} down"
+            );
+            cx.simulate_event(gpui::KeyUpEvent {
+                keystroke: gpui::Keystroke::parse(key).unwrap(),
+            });
+            redraw(&root, cx);
+            redraw(&root, cx);
+            assert_eq!(
+                at(cx, "plugin-settings-github").size.height > folded.size.height,
+                opens,
+                "{key} up"
+            );
+        }
     }
 
     // gasho-web's `versionRows` and `versionsText`.

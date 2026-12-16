@@ -11,8 +11,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, FocusHandle, KeyDownEvent, Keystroke, SharedString, StatefulInteractiveElement, Styled,
-    Window, prelude::*,
+    AnyElement, App, Context, FocusHandle, InteractiveElement, KeyDownEvent, Keystroke, SharedString,
+    StatefulInteractiveElement, Styled, Window, prelude::*,
 };
 
 use super::focus_ring::FocusRingExt;
@@ -90,6 +90,27 @@ pub(super) fn pressable<E: StatefulInteractiveElement + Styled + IntoElement + '
         None => control,
     };
     control.focus_ring(Some(focus)).into_any_element()
+}
+
+/// `holder` of a button of egpui's which `focus` has the keys of, doing `act` as Enter or Space goes down, as
+/// [`pressable`] does: egpui's button would act as the key is let go, by the click GPUI sends then.
+pub(super) fn act_on_key_down<E: InteractiveElement>(
+    holder: E,
+    focus: &FocusHandle,
+    act: impl Fn(&mut Window, &mut App) + 'static,
+) -> E {
+    let focus = focus.clone();
+    holder.capture_key_down(move |event: &KeyDownEvent, window, cx| {
+        let key = &event.keystroke;
+        if !focus.is_focused(window) || key.modifiers.modified() || !BUTTON_KEYS.contains(&key.key.as_str()) {
+            return;
+        }
+        if !event.is_held {
+            act(window, cx);
+        }
+        // Kept from the button, which would click for it.
+        cx.stop_propagation();
+    })
 }
 
 impl Root {
