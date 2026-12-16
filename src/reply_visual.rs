@@ -8,11 +8,6 @@
 //!
 //! What it reads, and the table of each component, follow the prototype's `common/visuals/table.ts` (`toTable`), and
 //! its numbers `common/visuals/format.ts` (`formatters`), which writes them as `Intl.NumberFormat("ja-JP")` does.
-//!
-//! With the Beta feature `reply-data-table` (4rtofl/Gasho.Epic#851), a reply's `data-table` is its table too: its
-//! columns are the head, its rows in the order of its `defaultSort`. Off, it is not read, and stays the code block.
-
-use std::cmp::Ordering;
 
 use serde::Deserialize;
 use serde::de::{IgnoredAny, MapAccess, Visitor};
@@ -26,17 +21,6 @@ pub const MAX_JSON_BYTES: usize = 64 * 1024;
 
 /// Under the table: GPUI draws no charts.
 pub const WEB_NOTICE: &str = "図は Web の画面で表示されます";
-
-/// Under a `data-table`'s table, which is the table itself: only sorting and searching it are the Web screen's.
-pub const TABLE_NOTICE: &str = "並べ替えと検索は Web の画面でできます";
-
-/// The component of a table (the Beta feature `reply-data-table`).
-pub const DATA_TABLE: (&str, &str) = ("data-table", "Data Table");
-
-/// The most columns, rows and cells a `data-table` has, as on the Web screen: one past them is not read.
-pub const MAX_COLUMNS: usize = 8;
-pub const MAX_TABLE_ROWS: usize = 500;
-pub const MAX_CELLS: usize = 2000;
 
 /// The components a reply can use, with their names.
 pub const COMPONENTS: [(&str, &str); 9] = [
@@ -65,17 +49,6 @@ pub struct Visual {
     pub table: Table,
 }
 
-impl Visual {
-    /// What is said under the table.
-    pub fn notice(&self) -> &'static str {
-        if self.component == DATA_TABLE.0 {
-            TABLE_NOTICE
-        } else {
-            WEB_NOTICE
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Table {
     pub head: Vec<String>,
@@ -86,23 +59,17 @@ pub struct Table {
     pub note: Option<String>,
 }
 
-/// The code block of `lang` as a visual: when it is `gasho-ui` and [`read_with`] reads it.
-pub fn of_code_block(lang: Option<&str>, code: &str, data_table: bool) -> Option<Visual> {
+/// The code block of `lang` as a visual: when it is `gasho-ui` and [`read`] reads it.
+pub fn of_code_block(lang: Option<&str>, code: &str) -> Option<Visual> {
     if lang? != LANG {
         return None;
     }
-    read_with(code, data_table)
-}
-
-/// A block's JSON as a visual, the Beta feature `reply-data-table` Off: a `data-table` is not read.
-pub fn read(code: &str) -> Option<Visual> {
-    read_with(code, false)
+    read(code)
 }
 
 /// A block's JSON as a visual. None when it is not JSON, names no component a reply can use, or lacks what its
-/// table needs or has it of another type. `data_table`: the Beta feature `reply-data-table` is enabled, and a
-/// `data-table` is read too.
-pub fn read_with(code: &str, data_table: bool) -> Option<Visual> {
+/// table needs or has it of another type.
+pub fn read(code: &str) -> Option<Visual> {
     if code.len() > MAX_JSON_BYTES {
         return None;
     }
@@ -112,11 +79,7 @@ pub fn read_with(code: &str, data_table: bool) -> Option<Visual> {
         return None;
     }
     let component = o.get("component")?.as_str()?;
-    let name = COMPONENTS
-        .iter()
-        .chain(data_table.then_some(&DATA_TABLE))
-        .find(|(id, _)| *id == component)?
-        .1;
+    let name = COMPONENTS.iter().find(|(id, _)| *id == component)?.1;
     let title = opt_text(o, "title")?;
     let caption = opt_text(o, "caption")?;
     let source = opt_text(o, "source")?;
@@ -130,7 +93,6 @@ pub fn read_with(code: &str, data_table: bool) -> Option<Visual> {
         "activity-heatmap" => heatmap(o, &format),
         "traffic-card" => traffic_card(o, &format),
         "earnings" => earnings(o),
-        "data-table" => table(o, &format),
         _ => candlestick(o),
     }?;
     Some(Visual {
@@ -591,206 +553,6 @@ fn candlestick(o: &Obj) -> Option<Table> {
         numeric: vec![false, true, true, true, true, true],
         note: (bars.len() > 10).then(|| format!("直近の 10 本を表にしています（全 {} 本）", bars.len())),
     })
-}
-
-/// A column of a `data-table`.
-struct Column {
-    key: String,
-    label: String,
-    kind: Kind,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Kind {
-    Text,
-    /// Written by the column's `format`, or the block's.
-    Number(usize),
-    /// Its first and last numbers, written as a number's; the rows are not sorted by it.
-    Sparkline(usize),
-    /// A change in percentage points: 「+3.2%」.
-    Delta,
-}
-
-/// A cell of a `data-table`.
-enum Cell {
-    Empty,
-    /// A text column's: as written, or a number as JavaScript's `String` writes it (a name, as a PR's number).
-    Text(String),
-    Number(f64),
-    Numbers(Vec<f64>),
-}
-
-/// A `data-table` (4rtofl/Gasho.Epic#851), as gasho-web's `check.ts` reads it: 1 to 8 columns, 1 to 500 rows and
-/// 2000 cells at most. What the check only warns of and drops (a `format` or `goodWhen` of the right shape where the
-/// column does not use it, a `defaultSort` by a column there is not or a sparkline's) is passed over.
-fn table(o: &Obj, format: &Format) -> Option<Table> {
-    let mut formats: Vec<Format> = vec![];
-    let columns = objects(o, "columns")?
-        .into_iter()
-        .map(|c| {
-            let key = text(c, "key")?;
-            let label = text(c, "label")?;
-            if key.is_empty() || label.is_empty() {
-                return None;
-            }
-            if let Some(primary) = c.get("primary") {
-                primary.as_bool()?;
-            }
-            // Checked on every column; used only where it writes numbers.
-            let own = Format::read(c.get("format"))?;
-            opt_one_of(c, "goodWhen", &["up", "down", "neither"])?;
-            let mut formatted = || {
-                formats.push(if c.contains_key("format") {
-                    own.clone()
-                } else {
-                    format.clone()
-                });
-                formats.len() - 1
-            };
-            let kind = match text(c, "type")?.as_str() {
-                "text" => Kind::Text,
-                "number" => Kind::Number(formatted()),
-                "sparkline" => Kind::Sparkline(formatted()),
-                "delta" => Kind::Delta,
-                _ => return None,
-            };
-            Some(Column { key, label, kind })
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let keys: Vec<&str> = columns.iter().map(|c| c.key.as_str()).collect();
-    if columns.len() > MAX_COLUMNS || (1..keys.len()).any(|i| keys[..i].contains(&keys[i])) {
-        return None;
-    }
-    let rows = objects(o, "rows")?;
-    if rows.len() > MAX_TABLE_ROWS || rows.len() * columns.len() > MAX_CELLS {
-        return None;
-    }
-    let mut rows = rows
-        .into_iter()
-        .map(|r| {
-            columns
-                .iter()
-                .map(|c| {
-                    let value = match r.get(&c.key) {
-                        None | Some(Value::Null) => return Some(Cell::Empty),
-                        Some(v) => v,
-                    };
-                    Some(match c.kind {
-                        Kind::Text => match value {
-                            Value::String(t) => Cell::Text(t.clone()),
-                            v => {
-                                let n = js_string(v.as_f64()?);
-                                Cell::Text(n)
-                            }
-                        },
-                        Kind::Number(_) | Kind::Delta => Cell::Number(value.as_f64()?),
-                        Kind::Sparkline(_) => {
-                            Cell::Numbers(value.as_array()?.iter().map(Value::as_f64).collect::<Option<_>>()?)
-                        }
-                    })
-                })
-                .collect::<Option<Vec<_>>>()
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let sort = match o.get("defaultSort") {
-        None => None,
-        Some(s) => {
-            let s = s.as_object()?;
-            let key = text(s, "key").filter(|k| !k.is_empty())?;
-            let desc = opt_one_of(s, "dir", &["asc", "desc"])?.as_deref() == Some("desc");
-            keys.iter()
-                .position(|k| *k == key)
-                .filter(|&i| !matches!(columns[i].kind, Kind::Sparkline(_)))
-                .map(|i| (i, desc))
-        }
-    };
-    if let Some((column, desc)) = sort {
-        // Stable: the rows of a value keep their order. A cell with nothing in it goes last, either way.
-        rows.sort_by(|a, b| {
-            let order = match (&a[column], &b[column]) {
-                (Cell::Empty, Cell::Empty) => return Ordering::Equal,
-                (Cell::Empty, _) => return Ordering::Greater,
-                (_, Cell::Empty) => return Ordering::Less,
-                (Cell::Text(x), Cell::Text(y)) => natural(x, y),
-                (Cell::Number(x), Cell::Number(y)) => x.total_cmp(y),
-                _ => Ordering::Equal,
-            };
-            if desc { order.reverse() } else { order }
-        });
-    }
-    Some(Table {
-        head: columns.iter().map(|c| c.label.clone()).collect(),
-        rows: rows
-            .iter()
-            .map(|row| {
-                row.iter()
-                    .zip(&columns)
-                    .map(|(cell, column)| match (cell, column.kind) {
-                        (Cell::Text(t), _) => t.clone(),
-                        (Cell::Number(n), Kind::Delta) => delta(*n),
-                        (Cell::Number(n), Kind::Number(f)) => formats[f].full(*n),
-                        (Cell::Numbers(ns), Kind::Sparkline(f)) => match ns.as_slice() {
-                            [] => String::new(),
-                            [one] => formats[f].full(*one),
-                            [first, .., last] => format!("{} → {}", formats[f].full(*first), formats[f].full(*last)),
-                        },
-                        _ => String::new(),
-                    })
-                    .collect()
-            })
-            .collect(),
-        numeric: columns.iter().map(|c| c.kind != Kind::Text).collect(),
-        note: None,
-    })
-}
-
-/// A change in percentage points, signed, to one decimal place: 「+3.2%」「-1.5%」「0%」, and 「0%」 for one that
-/// rounds to it.
-fn delta(n: f64) -> String {
-    let abs = plain(n.abs());
-    match abs.as_str() {
-        "0" => "0%".into(),
-        _ if n > 0. => format!("+{abs}%"),
-        _ => format!("-{abs}%"),
-    }
-}
-
-/// `n` as JavaScript's `String` writes it, for the numbers a block has: 1200 as 「1200」.
-fn js_string(n: f64) -> String {
-    if n == n.trunc() && n.abs() < 1e21 {
-        format!("{}", n as i128)
-    } else {
-        format!("{n}")
-    }
-}
-
-/// Texts in their natural order (`localeCompare` with `numeric`): the runs of digits by their values.
-fn natural(a: &str, b: &str) -> Ordering {
-    let runs = |s: &str| -> Vec<(bool, String)> {
-        let mut out: Vec<(bool, String)> = vec![];
-        for c in s.chars() {
-            let digit = c.is_ascii_digit();
-            match out.last_mut() {
-                Some((d, run)) if *d == digit => run.push(c),
-                _ => out.push((digit, c.to_string())),
-            }
-        }
-        out
-    };
-    let (a, b) = (runs(a), runs(b));
-    for (x, y) in a.iter().zip(&b) {
-        let order = match (x, y) {
-            ((true, x), (true, y)) => {
-                let (x, y) = (x.trim_start_matches('0'), y.trim_start_matches('0'));
-                x.len().cmp(&y.len()).then_with(|| x.cmp(y))
-            }
-            ((_, x), (_, y)) => x.cmp(y),
-        };
-        if order != Ordering::Equal {
-            return order;
-        }
-    }
-    a.len().cmp(&b.len())
 }
 
 fn strings(items: &[&str]) -> Vec<String> {

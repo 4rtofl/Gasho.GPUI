@@ -639,16 +639,8 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// the order set and some of them in 「その他のツール」 with [`SIDEBAR_ITEMS`]; the accounts of each working server in
 /// one list, added from its 「＋」, with [`UNIFIED_ACCOUNTS`]; the button of the tools by the message box's effort
 /// level, with Ultracode and Fast, with [`PROMPT_TOOLS`]; the screens of Senjus, with [`SENJU`]; the automations as
-/// Reactions, each with its conversation, with [`REACTIONS`]; a reply's `data-table` as its title and table, with
-/// [`REPLY_DATA_TABLE`].
-pub const BETA_FEATURES: &[&str] = &[
-    SIDEBAR_ITEMS,
-    UNIFIED_ACCOUNTS,
-    PROMPT_TOOLS,
-    SENJU,
-    REACTIONS,
-    REPLY_DATA_TABLE,
-];
+/// Reactions, each with its conversation, with [`REACTIONS`].
+pub const BETA_FEATURES: &[&str] = &[SIDEBAR_ITEMS, UNIFIED_ACCOUNTS, PROMPT_TOOLS, SENJU, REACTIONS];
 
 /// The sidebar's items in the order the settings set, the same for every client, and those of plugins hidden in
 /// 「その他のツール」 above 「設定」 (4rtofl/Gasho.Epic#768, 4rtofl/Gasho.GPUI#451): [`crate::sidebar_items`].
@@ -671,10 +663,6 @@ pub const SENJU: &str = "senju";
 /// sidebar in the place of 「自動処理」, and a screen of two columns where each has its conversation, which defines it
 /// and where its runs are posted. Only with a gasho-daemon that says [`MachineInfo::can_reactions`].
 pub const REACTIONS: &str = "reactions";
-
-/// The Beta feature that has a reply's `gasho-ui` block of a `data-table` (4rtofl/Gasho.Epic#851) read as its title
-/// and table ([`crate::reply_visual::read_with`]). Off, it stays the code block it was.
-pub const REPLY_DATA_TABLE: &str = "reply-data-table";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {
