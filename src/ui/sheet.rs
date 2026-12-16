@@ -26,6 +26,7 @@ pub(super) fn sheet(id: &'static str, body: impl IntoElement, on_dismiss: Dismis
         .side(SheetSide::Bottom)
         .show_close(false)
         .dismiss_on_press(true)
+        .drag_threshold(3.)
         .priority(MODAL_PRIORITY)
         .colors(colors)
         .motion(|m| {

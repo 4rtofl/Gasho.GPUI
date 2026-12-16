@@ -89,6 +89,7 @@ pub(super) fn stat_card(card: StatCard, wide: bool, reduced: bool) -> AnyElement
         .delta_pill(false)
         .pulse(false)
         .dashed_cursor(false)
+        .keep_on_press_outside(true)
         .metrics(move |m| {
             m.value_size = value_size;
             m.wrap_header = true;

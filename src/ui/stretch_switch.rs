@@ -31,6 +31,7 @@ pub(super) fn stretch_switch(
     StretchSwitch::new(id)
         .checked(on)
         .disabled(!enabled)
+        .focusable_when_disabled(true)
         .button_style(move |style| {
             let style = button(style);
             if enabled { style } else { style.cursor_not_allowed() }

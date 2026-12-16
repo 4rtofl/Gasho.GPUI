@@ -4,8 +4,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-License-Identifier: MPL-2.0
 
-//! gasho-web's `SpotlightCard` (`components/ui/spotlight-card.tsx`): egpui's, with a card whose 1px border and face
-//! light up around the pointer in the plugins screen's accent (emerald-400).
+//! gasho-web's `SpotlightCard` (`components/ui/spotlight-card.tsx`): egpui's, with a card whose 1px border lights up
+//! around the pointer in the plugins screen's accent (emerald-400).
 
 use egpui::SpotlightCard;
 use gpui::{ElementId, Hsla, IntoElement, ParentElement, Styled, px};
@@ -24,8 +24,8 @@ fn accent(alpha: f32) -> Hsla {
 pub(super) fn spotlight_card(id: impl Into<ElementId>, content: impl IntoElement) -> SpotlightCard {
     SpotlightCard::new(id)
         .light_on_border(true)
-        .spotlight_color(accent(0.07))
-        .spotlight_size(320.)
+        // No light on the face, unlike gasho-web's (the accent at 0.07): the app has not shown one.
+        .spotlight_color(accent(0.))
         .metrics(|m| {
             m.radius = px(RADIUS_2XL);
             m.face_radius = px(FACE_RADIUS);

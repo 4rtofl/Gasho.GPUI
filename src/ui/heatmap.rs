@@ -6,13 +6,16 @@
 //! colored by the quarter of the days with use it is in, which the pointer or the arrow keys point at.
 
 use crate::ui::theme::rgb;
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Instant;
 
 use egpui::motion::{Easing, Tween};
 use egpui::{ActivityHeatmapColors, HeatDay};
 use gasho_gpui::dashboard::compact;
 use gasho_gpui::state::TokenDay;
-use gpui::{AnyElement, Hsla, div, prelude::*};
+use gpui::{AnyElement, App, Hsla, Window, div, prelude::*};
 
 use super::ScrollFocus;
 use super::theme::{NEUTRAL_100, NEUTRAL_500, alpha};
@@ -54,6 +57,7 @@ pub(super) fn activity_heatmap(
         .skip_short_first_month(true)
         .cursor_motion(Tween::new(if reduced { 0. } else { 0.12 }, Easing::EASE_OUT))
         .animated(!reduced)
+        .tooltip_in_window(false)
         .focus_handle(&focus.handle)
         .colors(colors);
     div()
@@ -62,8 +66,28 @@ pub(super) fn activity_heatmap(
         .w_full()
         .min_w_0()
         .track_scroll(&focus.layout)
-        .child(heatmap)
+        .child(GrowingCells(heatmap))
         .into_any_element()
+}
+
+/// The heatmap, the cell of each day growing in from when it was first drawn: a new day grows alone.
+#[derive(IntoElement)]
+struct GrowingCells(egpui::ActivityHeatmap);
+
+impl RenderOnce for GrowingCells {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // Kept while the heatmap is drawn, for the days drawn the last time.
+        let born = window.use_keyed_state("token-heatmap-born", cx, |_, _| {
+            Rc::new(RefCell::new(HashMap::<String, Instant>::new()))
+        });
+        let born = born.read(cx).clone();
+        let before = born.take();
+        self.0.appeared_at(move |date| {
+            let at = before.get(date).copied().unwrap_or_else(Instant::now);
+            born.borrow_mut().insert(date.to_owned(), at);
+            at
+        })
+    }
 }
 
 /// What the line over the cells says of `total` in `weeks`.

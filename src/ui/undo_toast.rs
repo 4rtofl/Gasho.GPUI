@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-License-Identifier: MPL-2.0
 
-//! gasho-web's `UndoToast` (`components/ui/undo-toast.tsx`): egpui's, a notice at the bottom of the window with
+//! gasho-web's `UndoToast` (`components/ui/undo-toast.tsx`): egpui's, a notice at the bottom of the page with
 //! 「元に戻す」 and a bar that counts down. What was done is done by the caller once the count ends (`on_expire`, also
 //! as × is pressed), or never where 「元に戻す」 is pressed (`on_undo`, after which the caller says so with
 //! [`UndoToast::restore`]).
@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use egpui::motion::Tween;
 use egpui::undo_toast::{UndoToast as EgpuiUndoToast, UndoToastColors, UndoToastMetrics};
-use gpui::{App, Context, IntoElement, Render, SharedString, Window};
+use gpui::{App, Context, IntoElement, Render, SharedString, Styled, Window, px};
 
 use super::dialogs::MODAL_PRIORITY;
 use super::theme::{BACKGROUND, EMERALD_400, FOREGROUND, MUTED_FG, RING, SURFACE_RAISED, alpha, rgb};
@@ -32,6 +32,9 @@ pub(super) struct UndoToast {
     /// 「元に戻す」 was pressed: it says `restored_message`, and counts no more.
     restored: bool,
     duration: Duration,
+    /// What lies left of the page, such as the sidebar: egpui centers the toast in the window, this moves it to the
+    /// middle of the page.
+    beside: f32,
     on_undo: Act,
     on_expire: Act,
 }
@@ -50,8 +53,17 @@ impl UndoToast {
             restored_message: restored_message.into(),
             restored: false,
             duration,
+            beside: 0.,
             on_undo,
             on_expire,
+        }
+    }
+
+    /// The page starts `beside` from the window's left.
+    pub(super) fn set_beside(&mut self, beside: f32, cx: &mut Context<Self>) {
+        if self.beside != beside {
+            self.beside = beside;
+            cx.notify();
         }
     }
 
@@ -66,6 +78,7 @@ impl Render for UndoToast {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let (on_undo, on_expire, restored) = (self.on_undo.clone(), self.on_expire.clone(), self.restored);
         EgpuiUndoToast::new("undo-toast")
+            .left(px(self.beside / 2.))
             .title(self.title.clone())
             .description("")
             .undo_label("元に戻す")
@@ -73,6 +86,7 @@ impl Render for UndoToast {
             .restored(restored)
             .duration(self.duration)
             .pause_on_focus(true)
+            .act_on_key_down(true)
             .priority(MODAL_PRIORITY)
             .metrics(metrics)
             .colors(colors)

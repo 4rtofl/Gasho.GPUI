@@ -1047,6 +1047,7 @@ fn plugin_section(info: &PluginInfo, page: &Page, cx: &Context<Root>) -> Div {
         .items([item])
         .open(open.then(|| info.id.clone()))
         .on_toggle(move |_, window, cx| toggle(window, cx))
+        .clip_open_content(false)
         // 16px around the title, which reaches 6px beyond it, and around what it holds.
         .metrics(|m| {
             m.trigger_margin = 10.;

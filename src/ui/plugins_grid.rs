@@ -341,6 +341,10 @@ pub(super) fn render(
         .map(|e| plugin_card(e, catalog, card_state(e, live, plugins), online, layer, cx))
         .collect()
     };
+    if let Some(toast) = &plugins.grid.removal.toast {
+        let beside = f32::from(window.viewport_size().width) - width;
+        toast.update(cx, |toast, cx| toast.set_beside(beside, cx));
+    }
     let cx: &Context<Root> = cx;
     let grid = &plugins.grid;
     let online = matches!(live.link, Link::Online);

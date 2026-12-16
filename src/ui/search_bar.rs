@@ -8,6 +8,7 @@
 
 use std::rc::Rc;
 
+use egpui::motion::{Easing, Tween};
 use egpui::{IOSSearchBar, IOSSearchBarColors};
 use gpui::{App, Context, ElementId, Entity, Focusable, Window, div, prelude::*, relative, transparent_black};
 
@@ -134,6 +135,7 @@ fn bar(
             m.focus_shadow = false;
         })
         .colors(colors)
+        .motion(|m| m.clear_scale = Tween::new(0.15, Easing::EASE_IN_OUT))
 }
 
 fn colors(c: &mut IOSSearchBarColors) {

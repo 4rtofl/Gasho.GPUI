@@ -547,7 +547,12 @@ fn offer_combobox(machine: String, window: &mut Window, cx: &mut Context<Root>) 
                     .ok();
             })
             .animated(animated)
+            .keep_active_index(true)
+            .scrollbar_min_thumb(17.)
             .colors(|c| {
+                c.scrollbar_track = gpui::transparent_black();
+                c.scrollbar_thumb = border_hover().into();
+                c.scrollbar_thumb_hover = MUTED_FG().into();
                 c.panel_background = BACKGROUND().into();
                 c.panel_border = border().into();
                 c.search_icon = MUTED_FG().into();

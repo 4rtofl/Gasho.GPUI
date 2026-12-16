@@ -29,6 +29,7 @@ pub(super) fn peek_card(
         .placement(PeekPlacement::PreferBottom)
         .align(PeekAlign::Start)
         .toggle_on_click(false)
+        .hover_on_card(false)
         .metrics(|m| {
             m.width = Some(WIDTH);
             // `p-3 rounded-xl`, at 96% from 6px towards the button.

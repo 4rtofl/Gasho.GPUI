@@ -145,6 +145,7 @@ pub(super) fn render(activity: Activity, layer: Option<&Slots>, cx: &Context<Roo
         .variant(AIAgentActivityVariant::Bare)
         .activities(items)
         .is_running(activity.running)
+        .focusable(false)
         .separator(activity.wide)
         .header_status(status)
         .empty_text("まだ何もしていません")
