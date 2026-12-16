@@ -107,7 +107,6 @@ fn colors(c: &mut ActivityHeatmapColors) {
     c.summary = NEUTRAL_100().into();
     c.muted = NEUTRAL_500().into();
     c.cursor = Hsla::from(rgb(0xffffff));
-    c.tooltip_ring = alpha(0xffffff, 0x12).into();
     c.focus_ring = alpha(0xffffff, 0x4d).into();
     c.focus_outline = gpui::transparent_black();
 }
