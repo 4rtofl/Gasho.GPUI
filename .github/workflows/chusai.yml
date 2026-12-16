@@ -11,9 +11,11 @@ on:
   # Every merge to main can make open pull requests conflict, or break them without a conflict.
   push:
     branches: [main]
-  # A branch made from an old main may conflict as soon as it is opened or pushed to.
+  # A branch made from an old main may conflict as soon as it is opened or pushed to. A stacked sub PR waits on the
+  # branch of the one below it, which Chusai skips because its base is not main, until GitHub retargets it to main once
+  # the one below is merged (edited; 4rtofl/Gasho.Epic#894).
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
+    types: [opened, reopened, synchronize, ready_for_review, edited]
 
 permissions:
   contents: read
