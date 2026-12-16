@@ -68,7 +68,6 @@ pub(super) fn render(
         let activity = match &plan {
             Some(plan) => work_steps_view(&turn.key, plan, &mut state.stepper, drawn, now, cx),
             None => {
-                state.stepper.forget();
                 let activity = activity_of(turn, &steps, state, generating, awaiting.is_some(), drawn, now);
                 agent_activity::render(activity, drawn.layer, cx).into_any_element()
             }
@@ -365,7 +364,6 @@ fn work_steps_view(
                 }
             });
             stepper::Step {
-                key,
                 title: SharedString::from(s.title.clone()),
                 state: shown,
                 description,
@@ -414,7 +412,6 @@ fn work_steps_view(
         .child(div().px(px(2.)).child(stepper::stepper(
             &format!("work-steps-{turn_key}"),
             items,
-            state,
             anim::motion_reduced(cx),
             drawn.scale,
         )))
@@ -778,7 +775,7 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod window_tests {
-    use gpui::{Entity, Pixels, TestAppContext, VisualTestContext, size};
+    use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, size};
     use serde_json::{Value, json};
 
     use super::super::super::anim;
@@ -1045,88 +1042,11 @@ mod window_tests {
         let mut app = TestAppContext::single();
         let (_, cx) = window(&mut app, session("busy", false, false), Value::Array(working()));
         assert!(drawn(cx, "work-steps"));
-        for step in ["step-0-complete", "step-1-current", "step-2-upcoming"] {
-            assert!(drawn(cx, step), "{step}");
-        }
         assert!(drawn(cx, "work-steps-errors"));
         assert!(drawn(cx, "step-count"), "the step done says how many calls it made");
+        assert!(drawn(cx, "step-now"), "the step now says its latest call");
         assert!(!drawn(cx, "activity"));
         assert!(!drawn(cx, "working-now"), "no 「いまの様子」 while it works");
-        // A step to come with no call does not open; the ring is around the step now.
-        assert!(drawn(cx, "step-row-0") && drawn(cx, "step-row-1") && !drawn(cx, "step-row-2"));
-        let ring = cx.debug_bounds("step-ring").expect("the ring");
-        assert_eq!(ring.center(), cx.debug_bounds("step-indicator-1").unwrap().center());
-        // `-inset-[5px]` from inside its border, as CSS places what is absolute.
-        assert_eq!(ring.size.width, px(36.));
-        // The line under the step done is filled; the one under the step now is not.
-        let line = cx.debug_bounds("step-line-0").unwrap();
-        assert_eq!(
-            cx.debug_bounds("step-line-fill-0").unwrap().size.height,
-            line.size.height
-        );
-        assert_eq!(cx.debug_bounds("step-line-fill-1").unwrap().size.height, px(0.));
-        assert_eq!(line.top() - cx.debug_bounds("step-0-complete").unwrap().top(), px(34.));
-    }
-
-    // As the step now goes on to the next, the ring moves to it from where it was (`layoutId`, the spring of 420), the
-    // step done draws its check (after 80ms, in 300ms) and the line under it fills (in 350ms); a step done as the
-    // Stepper is first drawn has its check whole. Where the OS asks for less motion, at once.
-    #[test]
-    fn as_a_step_is_done_the_ring_moves_on_its_check_draws_itself_and_its_line_fills() {
-        for reduce in [false, true] {
-            let mut app = TestAppContext::single();
-            app.update(|cx| anim::set_motion_reduced(cx, reduce));
-            let (root, cx) = window(&mut app, session("busy", false, false), Value::Array(working()));
-            let whole = px(14. * 20.5 / 24.);
-            let near = |a: Pixels, b: Pixels| (a - b).abs() < px(0.5);
-            assert!(
-                near(cx.debug_bounds("step-check-0").unwrap().size.width, whole),
-                "done at first"
-            );
-            let was = cx.debug_bounds("step-indicator-1").unwrap().center();
-            let mut next = working();
-            next.extend([
-                result("r3", "c3", false),
-                set_steps(
-                    "s3",
-                    "s3",
-                    &[
-                        ("読む", "completed"),
-                        ("書く", "completed"),
-                        ("確かめる", "in_progress"),
-                    ],
-                ),
-                result("rs3", "s3", false),
-            ]);
-            change_steps(&root, cx, session("busy", false, false), next);
-            let ring = cx.debug_bounds("step-ring").unwrap().center();
-            let now = cx.debug_bounds("step-indicator-2").unwrap().center();
-            let check = cx.debug_bounds("step-check-1").unwrap().size.width;
-            let fill = cx.debug_bounds("step-line-fill-1").unwrap().size.height;
-            if reduce {
-                assert_eq!(ring, now, "at once");
-                assert!(near(check, whole));
-                assert_eq!(fill, cx.debug_bounds("step-line-1").unwrap().size.height);
-            } else {
-                // From where it was, as the steps were last laid out.
-                assert!((ring.y - was.y).abs() < px(8.), "{ring:?} {was:?}");
-                assert_eq!(check, px(0.));
-                assert_eq!(fill, px(0.));
-                cx.executor().advance_clock(std::time::Duration::from_millis(200));
-                redraw(&root, cx);
-                let check = cx.debug_bounds("step-check-1").unwrap().size.width;
-                assert!(px(0.) < check && check < whole - px(1.), "{check:?}");
-                cx.executor().advance_clock(stepper::closing_time());
-                redraw(&root, cx);
-                let now = cx.debug_bounds("step-indicator-2").unwrap().center();
-                assert_eq!(cx.debug_bounds("step-ring").unwrap().center(), now);
-                assert!(near(cx.debug_bounds("step-check-1").unwrap().size.width, whole));
-                assert_eq!(
-                    cx.debug_bounds("step-line-fill-1").unwrap().size.height,
-                    cx.debug_bounds("step-line-1").unwrap().size.height
-                );
-            }
-        }
     }
 
     // A step's calls are closed at first, and open and close on a press of its row; the step now says the ring, how
@@ -1138,7 +1058,7 @@ mod window_tests {
         assert!(!drawn(cx, "work-calls"));
         assert!(drawn(cx, "step-now"));
         assert!(drawn(cx, "progress-ring"), "its latest call runs");
-        click(cx, "step-row-1");
+        click(cx, "step-now");
         cx.executor().advance_clock(stepper::closing_time());
         redraw(&root, cx);
         assert_eq!(work_open(&root, cx), ["1:書く"]);
@@ -1161,11 +1081,13 @@ mod window_tests {
             result("rs3", "s3", false),
         ]);
         change_steps(&root, cx, session("busy", false, false), next);
-        assert!(drawn(cx, "step-1-complete"));
         assert_eq!(work_open(&root, cx), ["1:書く"], "done, it stays open");
         assert!(drawn(cx, "work-calls"));
         assert!(!drawn(cx, "step-now"), "the step now has no call yet");
-        click(cx, "step-row-1");
+        // Its row, over its calls.
+        let calls = cx.debug_bounds("work-calls").expect("open");
+        cx.simulate_click(point(calls.left() + px(10.), calls.top() - px(18.)), Modifiers::none());
+        cx.run_until_parked();
         cx.executor().advance_clock(stepper::closing_time());
         redraw(&root, cx);
         assert!(work_open(&root, cx).is_empty());
@@ -1224,9 +1146,8 @@ mod window_tests {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, session("busy", false, false), Value::Array(after));
         assert!(drawn(cx, "work-steps"));
-        assert!(drawn(cx, "step-0-complete") && drawn(cx, "step-1-current") && drawn(cx, "step-2-upcoming"));
         // Its calls are those of the turn before and its own, the latest of them running.
-        click(cx, "step-row-1");
+        click(cx, "step-now");
         cx.executor().advance_clock(stepper::closing_time());
         redraw(&root, cx);
         assert!(drawn(cx, "work-call"));

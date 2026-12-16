@@ -11,7 +11,7 @@ use std::sync::{Arc, LazyLock};
 
 use gasho_gpui::motion::Tween;
 use gpui::{
-    AnyElement, BoxShadow, ClipboardItem, ElementId, FontFeatures, Hsla, IntoElement, ParentElement, Rgba,
+    AnyElement, App, BoxShadow, ClipboardItem, ElementId, FontFeatures, Hsla, IntoElement, ParentElement, Rgba,
     SharedString, Styled, div, hsla, point, prelude::*, px, relative, rems,
 };
 
@@ -146,6 +146,41 @@ pub trait TwText: Styled + Sized {
 }
 
 impl<E: Styled> TwText for E {}
+
+/// Sets egpui's theme, which its components draw with, in the colors in use: run it again as [`set`] changes them.
+pub(super) fn set_egpui_theme(cx: &mut App) {
+    cx.set_global(egpui_theme());
+}
+
+fn egpui_theme() -> egpui::Theme {
+    let ring = alpha(RING(), 0x80).into();
+    let primary = Hsla::from(PRIMARY());
+    egpui::Theme {
+        bg: BACKGROUND().into(),
+        surface: SURFACE().into(),
+        surface_hover: SURFACE_HOVER().into(),
+        surface_raised: SURFACE_RAISED().into(),
+        border: border().into(),
+        border_hover: border_hover().into(),
+        border_subtle: border().into(),
+        text_primary: FOREGROUND().into(),
+        text_secondary: MUTED_FG().into(),
+        text_subtle: MUTED_FG().into(),
+        text_muted: SUBTLE_FG().into(),
+        text_disabled: SUBTLE_FG().into(),
+        accent: primary,
+        accent_subtle: primary.opacity(0.06),
+        accent_glow: primary.opacity(0.08),
+        accent_ring: ring,
+        indicator_active: ring,
+        destructive: DESTRUCTIVE().into(),
+        font_sans: super::fonts::sans().into(),
+        font_mono: MONO.into(),
+        // egpui's `rounded_sm` to `rounded_2xl` are then Gasho's `RADIUS_SM` to `RADIUS_2XL`.
+        radius: px(RADIUS_LG),
+        ..egpui::Theme::dark()
+    }
+}
 
 /// `color` at `alpha` of 255, as Tailwind's `/10` … (`bg-amber-500/30` is `alpha(AMBER, 0x4d)`).
 pub fn alpha(color: impl Tint, alpha: u8) -> Rgba {

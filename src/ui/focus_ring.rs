@@ -39,8 +39,21 @@ impl Global for LastInput {}
 /// `root`, keeping what is pressed in the window before anything in it handles it: the element the window draws
 /// first, which all it holds is in.
 pub(super) fn watch_input<E: InteractiveElement>(root: E) -> E {
-    root.capture_any_mouse_down(|_, _, cx| cx.set_global(LastInput::Pointer))
-        .capture_key_down(|_, _, cx| cx.set_global(LastInput::Keyboard))
+    root.capture_any_mouse_down(|_, _, cx| {
+        cx.set_global(LastInput::Pointer);
+        egpui::focus::note_mouse_down(cx);
+    })
+    .capture_key_down(|_, _, cx| cx.set_global(LastInput::Keyboard))
+    // egpui's components keep this for themselves, to draw their outlines.
+    .capture_key_down(egpui::focus::note_key_down)
+}
+
+/// Tells egpui that a key has moved the focus where Gasho moved it (Tab), so that its components draw their outline
+/// there.
+pub(super) fn moved_by_key(window: &mut Window, cx: &mut App) {
+    if let Some(focus) = window.focused(cx) {
+        egpui::focus::focus_from_key(&focus, window, cx);
+    }
 }
 
 /// Whether the focus that `focus` has came by the keyboard, as `:focus-visible` finds it of a button.

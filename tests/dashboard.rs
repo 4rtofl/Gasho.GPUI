@@ -2,16 +2,14 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-use std::collections::HashMap;
-
 use gasho_gpui::dashboard::{
-    MemoryLevel, OperationRow, compact, heatmap, heatmap_note, home_sessions, memory_meter, operation_icon,
-    operation_text, recent_operations, sent_trend, session_tokens_title, share, status_summary, token_day_of,
-    token_trend, tokens_period, waiting_text,
+    MemoryLevel, OperationRow, compact, heatmap_note, home_sessions, memory_meter, operation_icon, operation_text,
+    recent_operations, sent_trend, session_tokens_title, share, status_summary, token_day_of, token_trend,
+    tokens_period, waiting_text,
 };
 use gasho_gpui::state::{
     BackgroundTask, MAX_OPERATIONS, MachineHookEvent, MachineInfo, MachineMemory, PermissionRequestInfo, SessionInfo,
-    SessionProfile, SessionStatus, TokenDay, TokenUsage,
+    SessionProfile, SessionStatus, TokenUsage,
 };
 
 const HOUR: f64 = 3_600_000.;
@@ -238,59 +236,6 @@ fn the_day_of_a_moment_is_that_of_japan() {
     assert_eq!(token_day_of(NOW), "2026-12-08");
     // 2026-12-08 23:30 UTC is already the 9th in Japan.
     assert_eq!(token_day_of(1_796_772_600_000.), "2026-12-09");
-}
-
-#[test]
-fn a_heatmap_adds_the_working_servers_and_puts_each_day_in_one_of_five_levels() {
-    let days = HashMap::from([
-        (
-            "m1".to_owned(),
-            vec![
-                TokenDay("2026-12-01".into(), 10),
-                TokenDay("2026-12-02".into(), 20),
-                TokenDay("2026-12-03".into(), 30),
-                TokenDay("2026-12-04".into(), 40),
-                // Before the map: left out.
-                TokenDay("2025-01-01".into(), 999),
-            ],
-        ),
-        (
-            "m2".to_owned(),
-            vec![TokenDay("2026-12-04".into(), 60), TokenDay("2026-12-05".into(), 50)],
-        ),
-    ]);
-    // 2026-12-08 is a Tuesday: the last column holds Sunday to Tuesday.
-    let map = heatmap(&days, "2026-12-08", 52);
-    assert_eq!(map.columns, 52);
-    assert_eq!(map.cells.len(), 51 * 7 + 3);
-    let last = map.cells.last().unwrap();
-    assert_eq!((last.column, last.row, last.date.as_str()), (51, 2, "2026-12-08"));
-    let first = &map.cells[0];
-    assert_eq!((first.row, first.date.as_str()), (0, "2025-12-14"));
-    let level = |date: &str| map.cells.iter().find(|c| c.date == date).unwrap().level;
-    assert_eq!(
-        [
-            level("2026-12-01"),
-            level("2026-12-02"),
-            level("2026-12-03"),
-            level("2026-12-04"),
-            level("2026-12-05"),
-            level("2026-12-06")
-        ],
-        // Split at the quarters of the days with any: 20, 30 and 50.
-        [1, 1, 2, 4, 3, 0]
-    );
-    assert_eq!(map.total, 210);
-    assert_eq!(map.best, Some(("2026-12-04".into(), 100)));
-    assert!(map.months.iter().any(|(_, m)| m == "12月"));
-    assert!(map.months.windows(2).all(|w| w[1].0 - w[0].0 >= 3));
-}
-
-#[test]
-fn an_empty_heatmap_has_no_best_day() {
-    let map = heatmap(&HashMap::new(), "2026-12-08", 26);
-    assert_eq!((map.total, map.best.clone()), (0, None));
-    assert!(map.cells.iter().all(|c| c.level == 0));
 }
 
 #[test]

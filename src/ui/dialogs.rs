@@ -13,6 +13,8 @@ use crate::ui::theme::rgb;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use egpui::motion::{Easing, Tween};
+use egpui::{Combobox, ComboboxOption};
 use gasho_gpui::folders::daemon_at_least;
 use gasho_gpui::outside;
 use gasho_gpui::state::{
@@ -22,20 +24,19 @@ use gasho_gpui::state::{
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, Renamed, basename, is_inside, remove_problem, rename_by_replacing, shown_status};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, FontWeight, HighlightStyle, KeyDownEvent, MouseButton,
-    MouseMoveEvent, Pixels, PlatformInput, Point, ScrollHandle, SharedString, StyledText, Subscription, Window,
-    anchored, deferred, div, prelude::*, px, rgba,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyDownEvent, MouseButton,
+    MouseMoveEvent, Pixels, PlatformInput, Point, ScrollHandle, SharedString, StyledText, Window, anchored, deferred,
+    div, prelude::*, px, rgba,
 };
 
 use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots};
 use super::clone_palette::ClonePalette;
-use super::combobox::{ComboOption, combobox_list};
 use super::devices::{self, DeviceDialog};
 use super::enter;
 use super::focus_ring::{FocusRingExt, Ringed};
 use super::fonts::mono_text;
 use super::icons::icon;
-use super::input::{InputEvent, TextInput};
+use super::input::TextInput;
 use super::launcher;
 use super::scrollbar::ScrollbarsExt;
 use super::session_tabs::{pings, session_dot};
@@ -513,19 +514,68 @@ impl DialogFocus {
     }
 
     /// The search boxes of the lists of the repositories offered.
-    pub(super) fn searches(&self) -> impl Iterator<Item = &Entity<TextInput>> {
-        self.lists.values().map(|list| &list.search)
+    pub(super) fn searches<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a Entity<egpui::TextInput>> {
+        self.lists.values().map(|list| list.combobox.read(cx).search_input())
     }
 }
 
-/// A working server's list of the repositories offered to register (gasho-web's `ComboboxList`): its search box, its
-/// scrolling, and the option highlighted.
+/// A working server's list of the repositories offered to register, and what it was last told.
 pub(super) struct OfferList {
-    search: Entity<TextInput>,
-    scroll: ScrollHandle,
-    /// The option highlighted among those found: the first again each time what is typed changes.
-    active: usize,
-    _edited: Subscription,
+    combobox: Entity<Combobox>,
+    /// The repositories it lists, each with the words on its right.
+    offered: Vec<(String, String)>,
+    /// The folder its working server is busy with: none can be picked meanwhile.
+    busy: Option<String>,
+}
+
+/// The list of the repositories offered to register with `machine` (gasho-web's `ComboboxList`): egpui's combobox,
+/// drawn in place.
+fn offer_combobox(machine: String, window: &mut Window, cx: &mut Context<Root>) -> Entity<Combobox> {
+    let root = cx.entity().downgrade();
+    let animated = !anim::motion_reduced(cx);
+    cx.new(|cx| {
+        let spin = SharedString::from(format!("offer-spin-{machine}"));
+        Combobox::new(window, cx)
+            .inline(true)
+            .check(false)
+            .label_weight(FontWeight::MEDIUM)
+            .description_font(MONO)
+            .search_placeholder("リポジトリの名前やパスで絞り込む")
+            .empty_text("一致するリポジトリはありません。")
+            .busy_indicator(move |_, _| anim::spinner(spin.clone(), "loader-circle", 16., MUTED_FG()))
+            .on_value_change(move |path, _, cx| {
+                root.update(cx, |this, cx| this.register_repo(&machine, path, false, cx))
+                    .ok();
+            })
+            .animated(animated)
+            .keep_active_index(true)
+            .scrollbar_min_thumb(17.)
+            // A page glides as Chromium's eased scrolls: 200ms up to 120px, 100ms from 480px.
+            .scrollbar_page_motion(move |distance| {
+                let frames = (14. - distance / 60.).clamp(6., 12.);
+                let lasting = if animated { frames / 60. } else { 0. };
+                Tween::new(lasting, Easing::EASE_IN_OUT)
+            })
+            .colors(|c| {
+                c.scrollbar_track = gpui::transparent_black();
+                c.scrollbar_thumb = border_hover().into();
+                c.scrollbar_thumb_hover = MUTED_FG().into();
+                c.panel_background = BACKGROUND().into();
+                c.panel_border = border().into();
+                c.search_icon = MUTED_FG().into();
+                c.search_text = FOREGROUND().into();
+                c.placeholder = MUTED_FG().into();
+                c.field_outline = gpui::transparent_black();
+                c.highlight = SURFACE_RAISED().into();
+                c.option_text = FOREGROUND().into();
+                c.option_text_active = FOREGROUND().into();
+                c.match_text = FOREGROUND().into();
+                c.match_underline = MUTED_FG().into();
+                c.description = MUTED_FG().into();
+                c.aside = MUTED_FG().into();
+                c.empty = MUTED_FG().into();
+            })
+    })
 }
 
 /// The stop Tab goes to from the one at `at` (Shift+Tab: back), round the ends and past those that cannot be used now:
@@ -1360,59 +1410,9 @@ fn render_repos(
                     .text_color(MUTED_FG())
                     .child(none_offered(found))
                     .into_any_element(),
-                // Its search box is made as the dialog's focus is kept in step, before it is drawn.
+                // Its combobox is made as the dialog is kept in step, before it is drawn.
                 (Some(_), None) => div().into_any_element(),
                 (Some(_), Some(list)) => {
-                    let options = offered
-                        .into_iter()
-                        .map(|r| ComboOption {
-                            value: r.path.clone().into(),
-                            label: folder_repo_name(&r.path).into(),
-                            description: Some(r.path.clone().into()),
-                            aside: Some(format!("worktree {}", r.worktree_count).into()),
-                        })
-                        .collect();
-                    let (machine, mover) = (m.id.clone(), m.id.clone());
-                    let root = cx.entity().downgrade();
-                    let picker = root.clone();
-                    let combobox = combobox_list(
-                        SharedString::from(format!("repo-candidates-{}", m.id)),
-                        &list.search,
-                        options,
-                        "一致するリポジトリはありません。",
-                        &list.scroll,
-                        move |i, _, cx| {
-                            root.update(cx, |this, cx| {
-                                if let Some(list) = this.dialog_focus.lists.get_mut(&mover) {
-                                    list.active = i;
-                                    cx.notify();
-                                }
-                            })
-                            .ok();
-                        },
-                        move |path, _, cx| {
-                            picker
-                                .update(cx, |this, cx| this.register_repo(&machine, path, false, cx))
-                                .ok();
-                        },
-                    )
-                    .active(list.active);
-                    let combobox = match busy {
-                        true => combobox
-                            .busy(d.busy_with(&m.id).map(|path| {
-                                let spinner = anim::spinner(
-                                    SharedString::from(format!("offer-spin-{}", m.id)),
-                                    "loader-circle",
-                                    16.,
-                                    MUTED_FG(),
-                                )
-                                .over(layer)
-                                .into_any_element();
-                                (SharedString::from(path.to_owned()), spinner)
-                            }))
-                            .into_any_element(),
-                        false => combobox.into_any_element(),
-                    };
                     // Tab goes on through the dialog from the search box, which keeps the keys it is given.
                     div()
                         .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -1422,7 +1422,7 @@ fn render_repos(
                                 cx.stop_propagation();
                             }
                         }))
-                        .child(combobox)
+                        .child(list.combobox.clone())
                         .into_any_element()
                 }
             };
@@ -2806,7 +2806,7 @@ impl Root {
     }
 
     /// Gives each control of the registering or the clone dialog open its focus, keeping the focus of those it shows
-    /// still, and each list of the repositories offered its scrolling.
+    /// still.
     pub(super) fn sync_dialog_focus(&mut self, cx: &mut Context<Self>) {
         let Some(stops) = self.dialog_stops(cx) else {
             if !self.dialog_focus.controls.is_empty() {
@@ -2814,50 +2814,72 @@ impl Root {
             }
             return;
         };
-        let (mut controls, mut lists) = (vec![], HashSet::new());
-        for (stop, _) in stops {
-            match stop {
-                Stop::Control(control) => controls.push(control),
-                Stop::Search(machine) => {
-                    lists.insert(machine);
-                }
-                Stop::Field(_) => {}
-            }
-        }
+        let controls: Vec<Control> = stops
+            .into_iter()
+            .filter_map(|(stop, _)| match stop {
+                Stop::Control(control) => Some(control),
+                Stop::Search(_) | Stop::Field(_) => None,
+            })
+            .collect();
         let focus = &mut self.dialog_focus;
-        focus.lists.retain(|machine, _| lists.contains(machine));
-        for machine in lists {
-            if focus.lists.contains_key(&machine) {
-                continue;
-            }
-            let search = cx.new(|cx| TextInput::new(false, "", "リポジトリの名前やパスで絞り込む", cx).search());
-            let edited = cx.subscribe(&search, {
-                let machine = machine.clone();
-                move |this, _, event, cx| {
-                    if let InputEvent::Edited = event
-                        && let Some(list) = this.dialog_focus.lists.get_mut(&machine)
-                    {
-                        list.active = 0;
-                        cx.notify();
-                    }
-                }
-            });
-            focus.lists.insert(
-                machine,
-                OfferList {
-                    search,
-                    scroll: ScrollHandle::new(),
-                    active: 0,
-                    _edited: edited,
-                },
-            );
-        }
         focus.controls.retain(|control, _| controls.contains(control));
         for control in controls {
             focus
                 .controls
                 .entry(control)
                 .or_insert_with(|| ScrollFocus::new(cx.focus_handle()));
+        }
+    }
+
+    /// Gives each working server's list of the registering dialog its combobox, keeping it while it shows, and tells
+    /// it the repositories offered and what its server is busy with.
+    pub(super) fn sync_offer_lists(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut wanted = vec![];
+        if let Screen::Connected(live) = &self.screen
+            && let Some(Dialog::Repos(d)) = &live.dialog
+        {
+            for m in live.machines.list.iter().filter(|m| m.connected) {
+                let offered: Vec<(String, String)> = offered_repos(m)
+                    .into_iter()
+                    .map(|r| (r.path.clone(), format!("worktree {}", r.worktree_count)))
+                    .collect();
+                if !offered.is_empty() {
+                    wanted.push((m.id.clone(), offered, d.busy_with(&m.id).map(str::to_owned)));
+                }
+            }
+        }
+        let lists = &mut self.dialog_focus.lists;
+        lists.retain(|machine, _| wanted.iter().any(|(wanted, ..)| wanted == machine));
+        for (machine, offered, busy) in wanted {
+            let list = lists.entry(machine.clone()).or_insert_with(|| OfferList {
+                combobox: offer_combobox(machine, window, cx),
+                offered: Vec::new(),
+                busy: None,
+            });
+            if list.offered != offered {
+                let options: Vec<ComboboxOption> = offered
+                    .iter()
+                    .map(|(path, aside)| {
+                        ComboboxOption::new(path.clone(), folder_repo_name(path).to_owned())
+                            // The text is what the search looks in; the element draws its CJK in the sans font.
+                            .description(path.clone())
+                            .description_element({
+                                let path = SharedString::from(path.clone());
+                                move |_, _| mono_text(path.clone())
+                            })
+                            .aside(aside.clone())
+                    })
+                    .collect();
+                list.combobox
+                    .update(cx, |combobox, cx| combobox.set_options(options, cx));
+                list.offered = offered;
+            }
+            if list.busy != busy {
+                let path = busy.clone().map(SharedString::from);
+                list.combobox
+                    .update(cx, |combobox, cx| combobox.set_busy(path.is_some(), path, cx));
+                list.busy = busy;
+            }
         }
     }
 
@@ -2888,9 +2910,13 @@ impl Root {
         window.focus(&cancel, cx);
     }
 
-    /// Whether the focus is on a control of a dialog.
-    pub(super) fn dialog_control_focused(&self, window: &Window) -> bool {
+    /// Whether the focus is on a control of a dialog, or on the search box of a list of it.
+    pub(super) fn dialog_control_focused(&self, window: &Window, cx: &App) -> bool {
         self.dialog_focus.controls.values().any(|f| f.handle.is_focused(window))
+            || self
+                .dialog_focus
+                .searches(cx)
+                .any(|search| search.focus_handle(cx).is_focused(window))
     }
 
     /// Tab and Shift+Tab in the registering or the clone dialog: they go through its fields and its controls in the
@@ -2906,7 +2932,7 @@ impl Root {
             self.dialog_focus
                 .lists
                 .get(machine)
-                .map(|list| gpui::Focusable::focus_handle(list.search.read(cx), cx))
+                .map(|list| list.combobox.read(cx).focus_handle(cx))
         };
         let at = stops.iter().position(|(stop, _)| match stop {
             Stop::Field(i) => self.focus(*i, cx).is_focused(window),
@@ -4006,29 +4032,25 @@ mod root_tests {
                 let stops = root.dialog_stops(cx).unwrap();
                 assert_eq!(stops[4], control(Control::Register, true));
 
-                // Each control gets its focus, and each list offered its search box, kept while they show.
+                // Each control gets its focus, kept while it shows.
                 root.sync_dialog_focus(cx);
                 assert_eq!(root.dialog_focus.controls.len(), 5);
-                assert_eq!(root.dialog_focus.lists.keys().collect::<Vec<_>>(), [&m("m1")]);
                 let close = root.dialog_focus.controls[&Control::Close].handle.clone();
-                let search = root.dialog_focus.lists[&m("m1")].search.entity_id();
                 root.sync_dialog_focus(cx);
                 assert_eq!(root.dialog_focus.controls[&Control::Close].handle, close);
-                assert_eq!(root.dialog_focus.lists[&m("m1")].search.entity_id(), search);
 
                 // Closed, they go.
                 root.close_modal(cx);
                 root.sync_dialog_focus(cx);
                 assert!(root.dialog_focus.controls.is_empty());
-                assert!(root.dialog_focus.lists.is_empty());
                 assert!(root.dialog_stops(cx).is_none());
             });
             quit(cx);
         });
     }
 
-    // gasho-web's `ComboboxList` in the registering dialog: Tab comes to its search box and goes on from it, ↓ moves the
-    // highlight, and what is typed finds the options again from the first.
+    // gasho-web's `ComboboxList` in the registering dialog: Tab comes to its search box and goes on from it, and ↓ and
+    // Enter in it register the repository picked.
     #[gpui::test]
     fn tab_comes_to_the_search_box_of_the_repositories_offered_and_goes_on_from_it(app: &mut gpui::TestAppContext) {
         use gpui::Focusable;
@@ -4067,24 +4089,26 @@ mod root_tests {
         cx.run_until_parked();
         cx.simulate_keystrokes("tab");
         cx.run_until_parked();
-        let search = root.read_with(cx, |root, cx| root.dialog_focus.lists[&m("m1")].search.focus_handle(cx));
+        let combobox = root.read_with(cx, |root, _| root.dialog_focus.lists[&m("m1")].combobox.clone());
+        let search = combobox.read_with(cx, |combobox, cx| combobox.focus_handle(cx));
         assert!(
             cx.update(|window, _| search.is_focused(window)),
             "Tab comes to the search box"
         );
-        cx.simulate_keystrokes("down");
+        cx.simulate_keystrokes("down enter");
         cx.run_until_parked();
         assert_eq!(
-            root.read_with(cx, |root, _| root.dialog_focus.lists[&m("m1")].active),
-            1
+            combobox.read_with(cx, |combobox, _| combobox.value().cloned()),
+            Some("/r/web".into())
         );
-        cx.simulate_input("e");
-        cx.run_until_parked();
-        let typed = root.read_with(cx, |root, cx| {
-            let list = &root.dialog_focus.lists[&m("m1")];
-            (list.search.read(cx).text().to_owned(), list.active)
+        // No gasho-hub in a test: what was to be sent is said not to have been.
+        let said = root.read_with(cx, |root, _| {
+            let Screen::Connected(live) = &root.screen else {
+                panic!("expected connected screen");
+            };
+            matches!(&live.dialog, Some(Dialog::Repos(d)) if d.errors.contains_key("m1"))
         });
-        assert_eq!(typed, (m("e"), 0), "typed, it finds them again from the first");
+        assert!(said, "picking it registers it");
         assert!(
             cx.update(|window, _| search.is_focused(window)),
             "the box keeps the keys"

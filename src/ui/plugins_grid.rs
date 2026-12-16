@@ -69,8 +69,6 @@ pub(super) struct Grid {
     /// 「入れました」 (`true`) or 「更新しました」, by plugin id, until its time is up.
     pub(super) done: HashMap<String, (bool, Task<()>)>,
     pub(super) removal: Removal,
-    /// Whether the detail's ▾ menu is open.
-    pub(super) menu_open: bool,
     /// The focus of the tab picked.
     pub(super) tab_focus: Option<FocusHandle>,
 }
@@ -108,10 +106,10 @@ impl Root {
 
     /// 「入れる」: a plugin being removed (「元に戻す」 still offered) is kept; one that asks Gasho to do something is added
     /// after the dialog says what (`asked`: it has, or the detail shows it already).
-    pub(super) fn grid_install(&mut self, id: &str, asked: bool, window: Option<&mut Window>, cx: &mut Context<Self>) {
+    pub(super) fn grid_install(&mut self, id: &str, asked: bool, undo: bool, cx: &mut Context<Self>) {
         if self.plugins.grid.removal.waiting.as_ref().is_some_and(|(w, _)| w == id) {
-            if let Some(window) = window {
-                self.grid_undo(window, cx);
+            if undo {
+                self.grid_undo(cx);
             }
             return;
         }
@@ -175,30 +173,27 @@ impl Root {
 
     /// 「外す」 of the detail: it closes, the plugin is hidden, and 「元に戻す」 offered for 5 seconds; another plugin
     /// waiting to be removed is removed now.
-    fn grid_remove(&mut self, id: &str, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn grid_remove(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
         if let Some(live) = self.live_mut() {
             live.dialog = None;
         }
-        self.plugins.grid.menu_open = false;
         self.plugins.errors.remove(id);
         if let Some((waiting, _)) = self.plugins.grid.removal.waiting.take() {
             self.grid_send_removal(&waiting, cx);
         }
         self.plugins.grid.removal.waiting = Some((id.to_owned(), name.to_owned()));
         let (undo, expire) = (cx.weak_entity(), cx.weak_entity());
-        let toast = cx.new(|cx| {
+        let toast = cx.new(|_| {
             UndoToast::new(
                 format!("{name} を外しました"),
                 format!("{name} を元に戻しました"),
                 UNDO,
-                Rc::new(move |window, cx| {
-                    undo.update(cx, |this, cx| this.grid_undo(window, cx)).ok();
+                Rc::new(move |_, cx| {
+                    undo.update(cx, |this, cx| this.grid_undo(cx)).ok();
                 }),
                 Rc::new(move |_, cx| {
                     expire.update(cx, |this, cx| this.grid_expire(cx)).ok();
                 }),
-                window,
-                cx,
             )
         });
         self.plugins.grid.removal.toast = Some(toast);
@@ -206,14 +201,14 @@ impl Root {
     }
 
     /// 「元に戻す」: the plugin stays, and the toast says so for a while.
-    fn grid_undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn grid_undo(&mut self, cx: &mut Context<Self>) {
         if self.plugins.grid.removal.waiting.take().is_none() {
             return;
         }
         let Some(toast) = self.plugins.grid.removal.toast.clone() else {
             return;
         };
-        toast.update(cx, |toast, cx| toast.restore(window, cx));
+        toast.update(cx, |toast, cx| toast.restore(cx));
         let shown = toast.downgrade();
         let timer = cx.background_executor().timer(RESTORED);
         cx.spawn(async move |this, cx| {
@@ -265,14 +260,12 @@ impl Root {
     /// Leaving the screen: what waits to be removed is removed now (「元に戻す」 can no longer be pressed).
     pub(super) fn grid_leave(&mut self, cx: &mut Context<Self>) {
         self.plugins.grid.removal.toast = None;
-        self.plugins.grid.menu_open = false;
         if let Some((id, _)) = self.plugins.grid.removal.waiting.take() {
             self.grid_send_removal(&id, cx);
         }
     }
 
     fn open_plugin_detail(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.plugins.grid.menu_open = false;
         self.open_dialog(Dialog::PluginDetail(id.to_owned()), cx);
     }
 }
@@ -345,9 +338,13 @@ pub(super) fn render(
             catalog,
         )
         .into_iter()
-        .map(|e| plugin_card(e, catalog, card_state(e, live, plugins), online, layer, window, cx))
+        .map(|e| plugin_card(e, catalog, card_state(e, live, plugins), online, layer, cx))
         .collect()
     };
+    if let Some(toast) = &plugins.grid.removal.toast {
+        let beside = f32::from(window.viewport_size().width) - width;
+        toast.update(cx, |toast, cx| toast.set_beside(beside, cx));
+    }
     let cx: &Context<Root> = cx;
     let grid = &plugins.grid;
     let online = matches!(live.link, Link::Online);
@@ -426,19 +423,13 @@ pub(super) fn render(
                                 .when_some(catalog, |b, catalog| b.child(reload_button(catalog, online, layer, cx))),
                         )
                         .child(div().map(|b| if desktop { b.w(px(300.)) } else { b.w_full() }).child(
-                            shaped_search_bar(
-                                "plugins-search",
-                                &plugins.search,
-                                BarShape::PLUGINS,
-                                {
-                                    let search = plugins.search.clone();
-                                    move |_, window, cx| {
-                                        search.update(cx, |input, cx| input.set_text("", cx));
-                                        window.focus(&search.read(cx).focus_handle(cx), cx);
-                                    }
-                                },
-                                cx,
-                            ),
+                            shaped_search_bar("plugins-search", &plugins.search, BarShape::PLUGINS, {
+                                let search = plugins.search.clone();
+                                move |_, window, cx| {
+                                    search.update(cx, |input, cx| input.set_text("", cx));
+                                    window.focus(&search.read(cx).focus_handle(cx), cx);
+                                }
+                            }),
                         )),
                 )
                 .child(
@@ -618,7 +609,6 @@ fn plugin_card(
     state: CardState,
     online: bool,
     layer: &Slots,
-    window: &mut Window,
     cx: &mut Context<Root>,
 ) -> AnyElement {
     let genre = plugin::genre_name(catalog, e.genre.as_deref()).map(str::to_owned);
@@ -688,31 +678,25 @@ fn plugin_card(
             .cursor_pointer()
             .child(icon("lock", 12., MUTED_FG()))
             .child(format!("操作 {count}"));
-        peek_card(
-            SharedString::from(format!("plugin-peek-{}", e.id)),
-            chip,
-            move || {
-                div()
-                    .child(
-                        div()
-                            .mb_1()
-                            .tw_text_xs()
-                            .text_color(MUTED_FG())
-                            .child("Gasho に頼む操作"),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_0p5()
-                            .text_size(px(13.))
-                            .children(permissions.iter().map(|p| div().child(p.clone()))),
-                    )
-                    .into_any_element()
-            },
-            window,
-            cx,
-        )
+        peek_card(SharedString::from(format!("plugin-peek-{}", e.id)), chip, move || {
+            div()
+                .child(
+                    div()
+                        .mb_1()
+                        .tw_text_xs()
+                        .text_color(MUTED_FG())
+                        .child("Gasho に頼む操作"),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .text_size(px(13.))
+                        .children(permissions.iter().map(|p| div().child(p.clone()))),
+                )
+                .into_any_element()
+        })
     });
     let bottom = row()
         .flex_wrap()
@@ -869,9 +853,9 @@ fn card_button(
         .child(content)
         .when(enabled, |b| {
             b.cursor_pointer()
-                .on_click(cx.listener(move |this, _, window, cx| match press {
+                .on_click(cx.listener(move |this, _, _, cx| match press {
                     Press::Open => this.open_plugin_detail(&id, cx),
-                    Press::Install => this.grid_install(&id, false, Some(window), cx),
+                    Press::Install => this.grid_install(&id, false, true, cx),
                     Press::Update => this.update_plugin(&id, cx),
                 }))
         })
@@ -893,15 +877,7 @@ pub(super) fn detail(live: &Live, plugins: &Plugins, id: &str, desktop: bool, cx
     };
     let state = card_state(e, live, plugins);
     let online = matches!(live.link, Link::Online);
-    let body = detail_body(
-        e,
-        catalog,
-        &live.machines.list,
-        &state,
-        online,
-        plugins.grid.menu_open,
-        cx,
-    );
+    let body = detail_body(e, catalog, &live.machines.list, &state, online, cx);
     if desktop {
         modal("plugin-detail", 560., body, None, cx)
     } else {
@@ -923,7 +899,6 @@ fn detail_body(
     machines: &[MachineInfo],
     state: &CardState,
     online: bool,
-    menu_open: bool,
     cx: &Context<Root>,
 ) -> Div {
     let info = e.info;
@@ -1087,28 +1062,20 @@ fn detail_body(
                         })
                         .when(enabled, |b| {
                             let id = id.clone();
-                            b.cursor_pointer().on_click(
-                                cx.listener(move |this, _, window, cx| this.grid_install(&id, true, Some(window), cx)),
-                            )
+                            b.cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| this.grid_install(&id, true, true, cx)))
                         })
                         .when(!enabled, |b| b.opacity(0.5))
                         .hover_now(move |b| if enabled { b.opacity(0.9) } else { b }),
                 )
             }
-            Some(info) => b.child(detail_actions(e, info, state, online, menu_open, cx)),
+            Some(info) => b.child(detail_actions(e, info, state, online, cx)),
         }))
 }
 
 /// The detail's one button: 「v… に更新」 when there is a newer version, else 「無効にする」「有効にする」; ▾ offers the other
 /// one and 「外す」.
-fn detail_actions(
-    e: &PluginEntry,
-    info: &PluginInfo,
-    state: &CardState,
-    online: bool,
-    open: bool,
-    cx: &Context<Root>,
-) -> Div {
+fn detail_actions(e: &PluginEntry, info: &PluginInfo, state: &CardState, online: bool, cx: &Context<Root>) -> Div {
     let update = e.update.filter(|_| e.can_update());
     let toggle_label = if info.enabled {
         "無効にする"
@@ -1140,9 +1107,7 @@ fn detail_actions(
     } else {
         toggle.clone()
     };
-    let remove = act(Rc::new(move |this, window, cx| {
-        this.grid_remove(&id, &name, window, cx)
-    }));
+    let remove = act(Rc::new(move |this, _, cx| this.grid_remove(&id, &name, cx)));
     let mut options = Vec::new();
     if update.is_some() {
         options.push(SplitOption {
@@ -1161,15 +1126,6 @@ fn detail_actions(
         on_select: remove,
         danger: true,
     });
-    let on_open = {
-        let entity = entity.clone();
-        Rc::new(move |open: bool, _: &mut Window, cx: &mut App| {
-            entity.update(cx, |this, cx| {
-                this.plugins.grid.menu_open = open;
-                cx.notify();
-            })
-        })
-    };
     SplitButton {
         label: label.into(),
         on_click: main,
@@ -1180,8 +1136,6 @@ fn detail_actions(
             SplitLook::Plain
         },
         enabled: online && state.busy.is_none() && !(update.is_some() && state.updating_all),
-        open,
-        on_open,
     }
     .render("plugin-detail-actions")
 }

@@ -8,7 +8,6 @@
 //! whose key is sent once, to the working server, and not kept here once it is added.
 
 use crate::ui::theme::rgb;
-use std::cell::RefCell;
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -21,7 +20,7 @@ use super::super::accounts::{account_name, primary_button, small_button, spaced}
 use super::super::anim::{self, HoverColors, HoverColorsExt, Slots};
 use super::super::icons::icon;
 use super::super::input::TextInput;
-use super::super::stepper::{self, Step, StepState, StepperState};
+use super::super::stepper::{self, Step, StepState};
 use super::super::theme::*;
 use super::super::{ACCOUNT_CODE, API_KEY, API_MODEL, API_NAME, API_TOKENS, API_URL};
 use super::{Dialog, LOST, Root, Screen, primary, secondary};
@@ -91,7 +90,6 @@ pub struct AccountAdd {
     pub added: Option<Added>,
     /// What was added was said under the working server's rows.
     reported: bool,
-    stepper: RefCell<StepperState>,
 }
 
 impl AccountAdd {
@@ -124,7 +122,6 @@ impl AccountAdd {
             key_shown: false,
             added: None,
             reported: false,
-            stepper: RefCell::default(),
         }
     }
 
@@ -458,7 +455,6 @@ fn render_login(
             .child("ログインを始めています…")
     };
     let page = Step {
-        key: "page".into(),
         title: if antigravity {
             "Google アカウントでログインする"
         } else {
@@ -482,7 +478,6 @@ fn render_login(
         Some(l) if !l.needs_code => vec![
             page,
             Step {
-                key: "device".into(),
                 title: "ページで次のコードを入れる".into(),
                 state: next,
                 description: l.user_code.clone().map(|user_code| {
@@ -513,7 +508,6 @@ fn render_login(
                 opens: None,
             },
             Step {
-                key: "wait".into(),
                 title: "ログインが終わるのを待つ".into(),
                 state: StepState::Upcoming,
                 description: Some(
@@ -539,7 +533,6 @@ fn render_login(
             vec![
                 page,
                 Step {
-                    key: "code".into(),
                     title: if antigravity {
                         "ページに出た認可コードを貼り付ける"
                     } else {
@@ -582,13 +575,7 @@ fn render_login(
         }
     };
     let problem = login.and_then(|l| l.error.clone()).or_else(|| d.code_error.clone());
-    let stepper = stepper::stepper(
-        "account-add-steps",
-        steps,
-        &mut d.stepper.borrow_mut(),
-        anim::motion_reduced(cx),
-        1.,
-    );
+    let stepper = stepper::stepper("account-add-steps", steps, anim::motion_reduced(cx), 1.);
     div()
         .child(stepper)
         .when_some(problem, |b, problem| {

@@ -14,11 +14,11 @@ use gasho_gpui::config;
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, OTHER_AGENTS, agent_name};
 use gpui::{AnyElement, App, Context, Div, Entity, FontWeight, SharedString, div, prelude::*, px};
 
-use super::super::anim::{FocusAlong, HoverColorsExt};
+use super::super::anim::HoverColorsExt;
 use super::super::icons::icon;
 use super::super::input::TextInput;
 use super::super::scrollbar::ScrollbarsExt;
-use super::super::search_bar::search_bar;
+use super::super::search_bar::{SearchBar, search_bar};
 use super::super::sidebar::motion::{Drawn, Motion, Part};
 use super::super::sidebar::{button_row, item_row, list_area, slot};
 use super::super::tab_stops::{BUTTON_KEYS, act, pressable};
@@ -685,7 +685,7 @@ fn tile(row: &Row, size: f32, glyph: f32) -> Div {
         .child(icon(row.icon, glyph, rgb(0xffffff)))
 }
 
-fn search_field(inputs: &[Entity<TextInput>], cx: &Context<Root>) -> FocusAlong {
+fn search_field(inputs: &[Entity<TextInput>], cx: &Context<Root>) -> SearchBar {
     search_bar(
         "settings-search",
         &inputs[SETTINGS_QUERY],
@@ -694,7 +694,6 @@ fn search_field(inputs: &[Entity<TextInput>], cx: &Context<Root>) -> FocusAlong 
             window.focus(&this.focus(SETTINGS_QUERY, cx), cx);
             cx.notify();
         }),
-        cx,
     )
 }
 
