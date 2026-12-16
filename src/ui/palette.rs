@@ -294,6 +294,7 @@ pub fn render(
             m.padding_y = px(0.);
             m.field_height = Some(px(48.));
             m.close_mono = false;
+            m.close_pointer = false;
         });
     let card = div()
         .id("palette")
