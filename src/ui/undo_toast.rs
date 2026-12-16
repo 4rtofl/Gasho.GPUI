@@ -84,6 +84,7 @@ impl Render for UndoToast {
             .undo_label("元に戻す")
             .restored_message(self.restored_message.clone())
             .restored(restored)
+            .show_close_when_restored(false)
             .duration(self.duration)
             .pause_on_focus(true)
             .act_on_key_down(true)

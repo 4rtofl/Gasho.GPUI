@@ -13,6 +13,7 @@ use crate::ui::theme::rgb;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use egpui::motion::{Easing, Tween};
 use egpui::{Combobox, ComboboxOption};
 use gasho_gpui::folders::daemon_at_least;
 use gasho_gpui::outside;
@@ -549,6 +550,12 @@ fn offer_combobox(machine: String, window: &mut Window, cx: &mut Context<Root>) 
             .animated(animated)
             .keep_active_index(true)
             .scrollbar_min_thumb(17.)
+            // A page glides as Chromium's eased scrolls: 200ms up to 120px, 100ms from 480px.
+            .scrollbar_page_motion(move |distance| {
+                let frames = (14. - distance / 60.).clamp(6., 12.);
+                let lasting = if animated { frames / 60. } else { 0. };
+                Tween::new(lasting, Easing::EASE_IN_OUT)
+            })
             .colors(|c| {
                 c.scrollbar_track = gpui::transparent_black();
                 c.scrollbar_thumb = border_hover().into();

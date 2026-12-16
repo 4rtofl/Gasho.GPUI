@@ -90,6 +90,8 @@ pub(super) fn stat_card(card: StatCard, wide: bool, reduced: bool) -> AnyElement
         .pulse(false)
         .dashed_cursor(false)
         .keep_on_press_outside(true)
+        .tabular_value(false)
+        .corner_ground(ground)
         .metrics(move |m| {
             m.value_size = value_size;
             m.wrap_header = true;
