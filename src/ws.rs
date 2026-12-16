@@ -442,8 +442,6 @@ impl Worker {
         // Set once a snapshot says gasho-hub answers ping: when to send the next one, and when the last was sent.
         let mut heartbeat: Option<Instant> = None;
         let mut ping_sent: Option<Instant> = None;
-        // Whether tungstenite holds frames the socket would not take yet: the thread then waits to write as well.
-        let mut unwritten = false;
         loop {
             if self.stopped() {
                 conn.socket.close(None).ok();
@@ -462,9 +460,10 @@ impl Worker {
                 && now >= next
             {
                 match socket.send(Message::text(r#"{"type":"ping"}"#)) {
+                    // Buffered by tungstenite when the socket would not take it all: the flush before the wait writes
+                    // what is left, or says that the thread is to wait to write it.
                     Ok(()) => {}
-                    // Buffered by tungstenite: it goes out once the socket takes it.
-                    Err(e) if would_block(&e) => unwritten = true,
+                    Err(e) if would_block(&e) => {}
                     Err(e) => return End::Lost(e.to_string(), settled),
                 }
                 ping_sent = Some(now);
@@ -479,7 +478,7 @@ impl Worker {
                 };
                 match socket.send(Message::text(text)) {
                     Ok(()) => {}
-                    Err(e) if would_block(&e) => unwritten = true,
+                    Err(e) if would_block(&e) => {}
                     Err(e) => return End::Lost(e.to_string(), settled),
                 }
             }
@@ -524,7 +523,10 @@ impl Worker {
                 // Nothing more to read, neither on the socket nor buffered in rustls or tungstenite: only now does the
                 // thread wait, after writing what it can.
                 Err(e) if would_block(&e) => {
-                    unwritten = match socket.flush() {
+                    // Whether tungstenite still holds frames the socket would not take, from a send above, an answer
+                    // it queued, or an earlier flush: the flush is Ok only once it wrote all of them, so its result
+                    // alone says whether to wait to write as well.
+                    let unwritten = match socket.flush() {
                         Ok(()) => false,
                         Err(e) if would_block(&e) => true,
                         Err(e) => return End::Lost(e.to_string(), settled),

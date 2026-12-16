@@ -617,6 +617,30 @@ fn what_is_queued_is_written_at_once_while_the_thread_sleeps() {
 }
 
 #[test]
+fn what_the_socket_does_not_take_at_once_goes_out_once_it_can() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    // More than the socket's buffers take while gasho-hub reads nothing: the sends and the flush come back with
+    // WouldBlock, and the thread, with no heartbeat to wake it, writes the rest only when the socket can be written.
+    let big = "x".repeat(12 << 20);
+    for i in 0..4 {
+        client.send(&input(&format!("big{i}"), &big)).unwrap();
+    }
+    thread::sleep(Duration::from_millis(300));
+    for i in 0..4 {
+        let sent = json_of(&conn.text());
+        assert_eq!(sent["requestId"], format!("big{i}"));
+        assert_eq!(sent["text"].as_str().map(str::len), Some(big.len()));
+    }
+    // And what is queued after them still goes out.
+    client.send(&input("after", "small")).unwrap();
+    assert_eq!(json_of(&conn.text())["requestId"], "after");
+    client.join();
+}
+
+#[test]
 fn the_thread_sleeps_while_nothing_comes() {
     let (url, conns) = hub();
     let (client, events) = start(&url, options());
