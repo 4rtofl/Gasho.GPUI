@@ -18,6 +18,9 @@ gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["x11", "wayland", "font-kit"] }
 markdown = "1.0.0"
 notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
+# The WebSocket thread waits on its socket and on what is queued to send at once (src/ws.rs): the version gpui 0.3.0
+# already brings in Cargo.lock.
+polling = "3.12"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
