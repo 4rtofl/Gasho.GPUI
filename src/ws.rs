@@ -8,11 +8,12 @@
 use std::io;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use polling::Poller;
 use tungstenite::client::IntoClientRequest;
 use tungstenite::handshake::HandshakeError;
 use tungstenite::http::{HeaderValue, Uri};
@@ -41,9 +42,6 @@ pub struct Options {
     pub connect_timeout: Duration,
     /// How often the thread looks whether it is to stop, while it waits to reconnect.
     pub poll: Duration,
-    /// How long a read waits for a message before the thread looks at what is queued to send, the stop flag and the
-    /// heartbeat: what is sent waits at most this long.
-    pub read: Duration,
 }
 
 impl Default for Options {
@@ -55,7 +53,6 @@ impl Default for Options {
             max_backoff: Duration::from_secs(30),
             connect_timeout: Duration::from_secs(10),
             poll: Duration::from_millis(200),
-            read: Duration::from_millis(10),
         }
     }
 }
@@ -93,6 +90,9 @@ pub struct Client {
     /// Between [`Event::Connected`] and the connection's end: [`Client::send`] fails outside it.
     online: Arc<AtomicBool>,
     outbox: Sender<Outgoing>,
+    /// What the thread waits on while connected: the socket, and [`Poller::notify`] for what is queued and the stop.
+    poller: Arc<Poller>,
+    wakes: Arc<AtomicU64>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -138,6 +138,9 @@ impl Client {
         let stop = Arc::new(AtomicBool::new(false));
         let online = Arc::new(AtomicBool::new(false));
         let (outbox, queued) = mpsc::channel();
+        let poller =
+            Arc::new(Poller::new().map_err(|e| Error::Other(format!("WebSocket を待つ仕組みを作れません: {e}")))?);
+        let wakes = Arc::new(AtomicU64::new(0));
         let worker = Worker {
             request,
             options,
@@ -147,6 +150,8 @@ impl Client {
             outbox: queued,
             emit: Box::new(emit),
             tls: Arc::new(tls_config()),
+            poller: poller.clone(),
+            wakes: wakes.clone(),
         };
         let thread = thread::Builder::new()
             .name("gasho-ws".into())
@@ -156,11 +161,13 @@ impl Client {
             stop,
             online,
             outbox,
+            poller,
+            wakes,
             thread: Some(thread),
         })
     }
 
-    /// Sends `message` on the connection open now, within [`Options::read`]. A message the connection ends before
+    /// Sends `message` on the connection open now, at once. A message the connection ends before
     /// sending is dropped, not sent on the next one: gasho-hub does not answer it, as for one lost on the way.
     pub fn send(&self, message: &ClientToHub) -> Result<(), Error> {
         self.check_online()?;
@@ -188,12 +195,27 @@ impl Client {
     fn queue(&self, outgoing: Outgoing) -> Result<(), Error> {
         self.outbox
             .send(outgoing)
-            .map_err(|_| Error::Other("gasho-hub との接続は閉じています".into()))
+            .map_err(|_| Error::Other("gasho-hub との接続は閉じています".into()))?;
+        self.wake();
+        Ok(())
     }
 
     /// Asks the thread to close the connection and end, without waiting for it.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
+        self.wake();
+    }
+
+    /// Wakes the thread from its wait on the connection, or makes its next wait end at once.
+    fn wake(&self) {
+        self.poller.notify().ok();
+    }
+
+    /// How many times the thread has come back from its wait on a connection, for any reason: for tests, which look
+    /// that it sleeps while nothing comes.
+    #[doc(hidden)]
+    pub fn wakes(&self) -> u64 {
+        self.wakes.load(Ordering::SeqCst)
     }
 
     /// Stops the thread and waits for it to end.
@@ -241,6 +263,57 @@ struct Worker {
     outbox: Receiver<Outgoing>,
     emit: Box<dyn FnMut(Event) + Send>,
     tls: Arc<rustls::ClientConfig>,
+    poller: Arc<Poller>,
+    wakes: Arc<AtomicU64>,
+}
+
+/// The key of the socket in the poller, the only source registered in it.
+const SOCKET: usize = 0;
+
+/// A connection's socket, registered in the poller from [`Registered::new`] until it is dropped: polling requires it to
+/// be deleted from the poller before it is closed.
+struct Registered {
+    socket: WebSocket<MaybeTlsStream<TcpStream>>,
+    poller: Arc<Poller>,
+}
+
+impl Registered {
+    /// Makes the socket non-blocking, so that a read or a write that would wait returns WouldBlock, and registers it.
+    fn new(socket: WebSocket<MaybeTlsStream<TcpStream>>, poller: Arc<Poller>) -> io::Result<Self> {
+        let tcp = tcp_of(socket.get_ref())?;
+        tcp.set_nonblocking(true)?;
+        // SAFETY: deleted in Drop, before the socket is dropped (fields drop after it).
+        unsafe { poller.add(tcp, polling::Event::none(SOCKET))? };
+        Ok(Self { socket, poller })
+    }
+
+    /// Waits until the socket can be read, or written when `write`, until `deadline`, or until [`Poller::notify`].
+    /// Interest is one-shot: it is set again before each wait.
+    fn wait(&self, write: bool, deadline: Option<Instant>, events: &mut polling::Events) -> io::Result<()> {
+        let tcp = tcp_of(self.socket.get_ref())?;
+        self.poller.modify(tcp, polling::Event::new(SOCKET, true, write))?;
+        events.clear();
+        let timeout = deadline.map(|d| d.saturating_duration_since(Instant::now()));
+        self.poller.wait(events, timeout)?;
+        Ok(())
+    }
+
+    /// Back to a blocking socket (with the write timeout of [`Worker::open`]), then writes what is buffered: for the
+    /// last frames, the close, which would be lost if the socket would not take them yet.
+    fn flush_blocking(&mut self) {
+        if let Ok(tcp) = tcp_of(self.socket.get_ref()) {
+            tcp.set_nonblocking(false).ok();
+        }
+        self.socket.flush().ok();
+    }
+}
+
+impl Drop for Registered {
+    fn drop(&mut self) {
+        if let Ok(tcp) = tcp_of(self.socket.get_ref()) {
+            self.poller.delete(tcp).ok();
+        }
+    }
 }
 
 impl Worker {
@@ -344,18 +417,20 @@ impl Worker {
             Ok(mismatch) => mismatch,
             Err(end) => return end,
         };
-        let mut socket = match self.open() {
+        let socket = match self.open() {
             Ok(opened) => opened,
             Err(end) => return end,
         };
         if self.stopped() {
             return End::Stopped;
         }
-        // A short read timeout, so that the loop sends what is queued, and looks at the stop flag and the heartbeat,
-        // between messages.
-        if let Err(e) = set_read_timeout(socket.get_ref(), Some(self.options.read)) {
-            return End::Lost(e.to_string(), false);
-        }
+        // Non-blocking, waited on with the poller: the thread sleeps until the socket can be read, something is
+        // queued to send, it is asked to stop, or the heartbeat is due.
+        let mut conn = match Registered::new(socket, self.poller.clone()) {
+            Ok(conn) => conn,
+            Err(e) => return End::Lost(e.to_string(), false),
+        };
+        let mut events = polling::Events::new();
         // Queued by a sender that saw the last connection open just before it ended.
         self.discard_outbox();
         self.online.store(true, Ordering::SeqCst);
@@ -369,10 +444,11 @@ impl Worker {
         let mut ping_sent: Option<Instant> = None;
         loop {
             if self.stopped() {
-                socket.close(None).ok();
-                socket.flush().ok();
+                conn.socket.close(None).ok();
+                conn.flush_blocking();
                 return End::Stopped;
             }
+            let socket = &mut conn.socket;
             let now = Instant::now();
             if let Some(sent) = ping_sent
                 && now.duration_since(sent) >= self.options.pong_timeout
@@ -383,10 +459,12 @@ impl Worker {
                 && let Some(next) = heartbeat
                 && now >= next
             {
-                if let Err(e) = socket.send(Message::text(r#"{"type":"ping"}"#))
-                    && !would_block(&e)
-                {
-                    return End::Lost(e.to_string(), settled);
+                match socket.send(Message::text(r#"{"type":"ping"}"#)) {
+                    // Buffered by tungstenite when the socket would not take it all: the flush before the wait writes
+                    // what is left, or says that the thread is to wait to write it.
+                    Ok(()) => {}
+                    Err(e) if would_block(&e) => {}
+                    Err(e) => return End::Lost(e.to_string(), settled),
                 }
                 ping_sent = Some(now);
             }
@@ -398,10 +476,10 @@ impl Worker {
                         Err(_) => continue,
                     },
                 };
-                if let Err(e) = socket.send(Message::text(text))
-                    && !would_block(&e)
-                {
-                    return End::Lost(e.to_string(), settled);
+                match socket.send(Message::text(text)) {
+                    Ok(()) => {}
+                    Err(e) if would_block(&e) => {}
+                    Err(e) => return End::Lost(e.to_string(), settled),
                 }
             }
             match socket.read() {
@@ -426,7 +504,7 @@ impl Worker {
                 }
                 Ok(Message::Close(frame)) => {
                     // tungstenite has queued the answering close: without it gasho-hub sees the socket reset.
-                    socket.flush().ok();
+                    conn.flush_blocking();
                     let code = frame.as_ref().map(|f| u16::from(f.code));
                     if code == Some(CLOSE_UNAUTHORIZED) {
                         return End::Unauthorized;
@@ -440,10 +518,29 @@ impl Worker {
                     };
                     return End::Lost(error, settled);
                 }
-                // tungstenite queues the answer to a WebSocket Ping itself; it goes out with the next read or write.
+                // tungstenite queues the answer to a WebSocket Ping itself; it goes out with the flush below.
                 Ok(_) => {}
+                // Nothing more to read, neither on the socket nor buffered in rustls or tungstenite: only now does the
+                // thread wait, after writing what it can.
                 Err(e) if would_block(&e) => {
-                    socket.flush().ok();
+                    // Whether tungstenite still holds frames the socket would not take, from a send above, an answer
+                    // it queued, or an earlier flush: the flush is Ok only once it wrote all of them, so its result
+                    // alone says whether to wait to write as well.
+                    let unwritten = match socket.flush() {
+                        Ok(()) => false,
+                        Err(e) if would_block(&e) => true,
+                        Err(e) => return End::Lost(e.to_string(), settled),
+                    };
+                    // The next ping, or the end of the wait for its pong; none before a snapshot asks for the
+                    // heartbeat, and then only the socket, a queued message or the stop wake the thread.
+                    let deadline = match ping_sent {
+                        Some(sent) => Some(sent + self.options.pong_timeout),
+                        None => heartbeat,
+                    };
+                    if let Err(e) = conn.wait(unwritten, deadline, &mut events) {
+                        return End::Lost(e.to_string(), settled);
+                    }
+                    self.wakes.fetch_add(1, Ordering::SeqCst);
                 }
                 Err(e) => return End::Lost(e.to_string(), settled),
             }
@@ -451,18 +548,19 @@ impl Worker {
     }
 }
 
-// On the socket itself: Windows does not carry a timeout set on a clone (try_clone) over to the original.
-fn set_read_timeout(stream: &MaybeTlsStream<TcpStream>, timeout: Option<Duration>) -> io::Result<()> {
+/// The TCP socket under the TLS, if any.
+fn tcp_of(stream: &MaybeTlsStream<TcpStream>) -> io::Result<&TcpStream> {
     match stream {
-        MaybeTlsStream::Plain(tcp) => tcp.set_read_timeout(timeout),
-        MaybeTlsStream::Rustls(tls) => tls.get_ref().set_read_timeout(timeout),
-        _ => Ok(()),
+        MaybeTlsStream::Plain(tcp) => Ok(tcp),
+        MaybeTlsStream::Rustls(tls) => Ok(tls.get_ref()),
+        _ => Err(io::Error::other("この種類の接続は待てません")),
     }
 }
 
-/// A read timeout: WouldBlock on Unix, TimedOut on Windows. tungstenite keeps what it read so far for the next read.
+/// A read or a write the non-blocking socket could not do yet. tungstenite keeps what it read so far for the next read,
+/// and what it could not write for the next write or flush.
 fn would_block(e: &tungstenite::Error) -> bool {
-    matches!(e, tungstenite::Error::Io(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut))
+    matches!(e, tungstenite::Error::Io(e) if e.kind() == io::ErrorKind::WouldBlock)
 }
 
 fn tcp_connect(uri: &Uri, timeout: Duration) -> io::Result<TcpStream> {

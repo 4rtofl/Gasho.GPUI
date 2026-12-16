@@ -1851,6 +1851,7 @@ dependencies = [
  "markdown",
  "notify-rust",
  "objc",
+ "polling",
  "rustls",
  "serde",
  "serde_json",
