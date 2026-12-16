@@ -18,7 +18,6 @@ mod builtin_plugins;
 mod cleared;
 mod clock;
 mod clone_palette;
-mod combobox;
 mod composer;
 mod detail;
 mod devices;
@@ -2211,6 +2210,7 @@ impl Root {
         let saved = path.as_deref().ok().and_then(|path| config::load(path).ok().flatten());
         // The theme in use when the app was left, from the first frame on (gasho-web's index.html).
         theme::set(saved.as_ref().map_or(&BTreeMap::new(), |c| &c.theme));
+        theme::set_egpui_theme(cx);
         let chat_text_size = saved
             .as_ref()
             .and_then(|c| c.chat_text_size)
@@ -2218,8 +2218,7 @@ impl Root {
             .clamp(config::CHAT_TEXT_MIN, config::CHAT_TEXT_MAX);
         let notify = saved.as_ref().and_then(|c| c.notify.clone()).unwrap_or_default();
         let settings = settings::Settings::opened(saved.as_ref().map_or(&[], |c| &c.settings_open));
-        let mut home_tiles = home::TileOrder::new(saved.as_ref().map_or(&[], |c| &c.home_tile_order), cx);
-        home_tiles.let_go_on_blur(window, cx);
+        let home_tiles = home::TileOrder::new(saved.as_ref().map_or(&[], |c| &c.home_tile_order), cx);
         let tab_sort = session_tabs::TabSort::new(saved.as_ref().map(|c| c.tab_order.clone()).unwrap_or_default());
         let background_open = !saved.as_ref().is_some_and(|c| c.background_hidden);
         let panel_flags = saved.as_ref().map(|c| c.panel_flags.clone()).unwrap_or_default();
@@ -3336,6 +3335,7 @@ impl Root {
                     } else {
                         window.focus_next(cx);
                     }
+                    focus_ring::moved_by_key(window, cx);
                     return;
                 }
                 let next = if *back {
@@ -4909,6 +4909,7 @@ impl Render for Root {
         self.working = self.sync_working(cx);
         self.sync_sent_page();
         self.sync_dialog_focus(cx);
+        self.sync_offer_lists(window, cx);
         self.sync_menu_focus(window, cx);
         self.focus_opened_dialog(window, cx);
         if let Some(opener) = self.closed_opener() {
@@ -4943,7 +4944,7 @@ impl Render for Root {
             && !self.panel_image_focused(window)
             && !self.revise_focused(window)
             && !self.terminal_focused(window)
-            && !self.dialog_control_focused(window)
+            && !self.dialog_control_focused(window, cx)
             && !self.clone_palette_focused(window, cx)
             && !self.home_tiles.focused(window)
             && !self.beta_page.focused(window)
@@ -6244,13 +6245,6 @@ impl Root {
                     .into_iter()
                     .flatten(),
             )
-            .chain(
-                self.palette
-                    .is_none()
-                    .then(|| self.dialog_focus.searches())
-                    .into_iter()
-                    .flatten(),
-            )
     }
 
     /// Esc once nothing before it in [`Self::key_down`] took it, `in_prompt` when the message box has the keys; whether
@@ -6294,6 +6288,10 @@ impl Root {
             || self.additional_fields().any(|field| {
                 let field = field.read(cx);
                 field.focus_handle(cx).is_focused(window) && field.is_composing()
+            })
+            || self.dialog_focus.searches(cx).any(|search| {
+                let search = search.read(cx);
+                search.focus_handle(cx).is_focused(window) && search.is_composing()
             })
         {
             return;

@@ -95,7 +95,6 @@ const ICONS: &[(&str, &str)] = &[
     // `<Check className="stroke-[3]">`: the steps done under the clone palette.
     ("check-bold", r#"<path d="M20 6 9 17l-5-5" stroke-width="3"/>"#),
     // easyui's Stepper's check of a step done (`M5 12.5l4.5 4.5L19 7.5`, `strokeWidth={3}`).
-    ("step-check", r#"<path stroke-width="3" d="M5 12.5 9.5 17 19 7.5"/>"#),
     // gasho-web's `ProgressRing` (`r=6` 2 wide in 16, in Lucide's 24): its circle, and the arc that turns on it
     // (`strokeDasharray="10 27.7"`).
     ("progress-ring", r#"<circle cx="12" cy="12" r="9" stroke-width="3"/>"#),
@@ -622,6 +621,10 @@ pub struct Icons;
 
 impl AssetSource for Icons {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        // egpui's components draw their own icons.
+        if let Some(file) = egpui::Assets::load_egpui(path) {
+            return Ok(Some(file));
+        }
         if path == ANTIGRAVITY_COLOR {
             return Ok(Some(Cow::Borrowed(include_bytes!(
                 "../../assets/marks/antigravity-color.svg"

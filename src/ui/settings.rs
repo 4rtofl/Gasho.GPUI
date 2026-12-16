@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
+use egpui::{UnfoldAccordion, UnfoldAccordionItem, UnfoldAccordionVariant};
 use gasho_gpui::bulk_update;
 use gasho_gpui::config::{self, CHAT_TEXT_DEFAULT, CHAT_TEXT_MAX, CHAT_TEXT_MIN};
 use gasho_gpui::model;
@@ -24,12 +25,11 @@ use gasho_gpui::state::{
 use gasho_gpui::transcript_group;
 use gasho_gpui::usage::now_ms;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Div, Entity, FontWeight, ScrollHandle, SharedString, Window, div,
+    AnyElement, App, ClipboardItem, Context, Div, Empty, Entity, FontWeight, ScrollHandle, SharedString, Window, div,
     prelude::*, px,
 };
 
-use super::accordion::{unfold_body, unfold_title};
-use super::anim::{HoverColors, HoverColorsExt, PressExt, TransitionExt};
+use super::anim::{HoverColors, HoverColorsExt, PressExt, TransitionExt, motion_reduced};
 use super::badge::{Tone, badge};
 use super::clock::Clock;
 use super::composer::EFFORTS;
@@ -1030,35 +1030,28 @@ fn plugin_section(info: &PluginInfo, page: &Page, cx: &Context<Root>) -> Div {
     let drawn = open || settings.plugin_drawn.contains(&info.id);
     let key = SharedString::from(format!("plugin-settings-{}", info.id));
     let id = info.id.clone();
-    let title = pressable(
-        unfold_title(
-            gpui::ElementId::Name(key.clone()),
-            open,
-            None,
-            info.name().to_owned().into(),
-            "プラグインの設定です。".into(),
-            cx,
-        ),
-        &settings.stops.get(key.clone(), cx),
-        BUTTON_KEYS,
-        Some(act(cx, move |this, _, cx| this.toggle_plugin_section(&id, cx))),
-    );
-    let body = drawn.then(|| {
-        div()
-            .flex()
-            .flex_col()
-            .px_4()
-            .pb_4()
-            .child(super::plugins::settings_body(
-                info,
-                page.live,
-                page.plugins,
-                &settings.stops,
-                cx,
-            ))
-            .into_any_element()
-    });
-    let fold = gpui::ElementId::Name(format!("plugin-fold-{}", info.id).into());
+    let toggle = act(cx, move |this, _, cx| this.toggle_plugin_section(&id, cx));
+    let body = if drawn {
+        let body = super::plugins::settings_body(info, page.live, page.plugins, &settings.stops, cx);
+        div().flex().flex_col().child(body).into_any_element()
+    } else {
+        Empty.into_any_element()
+    };
+    let item = UnfoldAccordionItem::new(info.id.clone(), info.name().to_owned(), body)
+        .subtitle("プラグインの設定です。")
+        .focus_handle(&settings.stops.get(key.clone(), cx));
+    let accordion = UnfoldAccordion::new(gpui::ElementId::Name(format!("plugin-fold-{}", info.id).into()))
+        .variant(UnfoldAccordionVariant::Section)
+        .items([item])
+        .open(open.then(|| info.id.clone()))
+        .on_toggle(move |_, window, cx| toggle(window, cx))
+        // 16px around the title, which reaches 6px beyond it, and around what it holds.
+        .metrics(|m| {
+            m.trigger_margin = 10.;
+            m.content_padding_x = 16.;
+            m.content_padding_bottom = 16.;
+        })
+        .animated(!motion_reduced(cx));
     div()
         .flex()
         .flex_col()
@@ -1067,8 +1060,7 @@ fn plugin_section(info: &PluginInfo, page: &Page, cx: &Context<Root>) -> Div {
         .border_1()
         .border_color(border())
         .debug_selector(move || key.to_string())
-        .child(div().p_4().child(title))
-        .child(unfold_body(fold, open, body, cx))
+        .child(accordion)
 }
 
 /// A card always open under the heading of its category on the settings screen (gasho-web's `SettingsCard`):
@@ -2352,12 +2344,12 @@ fn effort_tabs(
         .flex()
         .flex_col()
         .gap_2()
-        // gasho-web's are in a block (`space-y-2`), where the bar's `self-start` does nothing: it takes the whole width.
-        .child(
-            animated_tabs(id, tabs, Some(at.map_or(0, |at| at + 1)), pick)
-                .self_stretch()
-                .debug_selector(move || format!("{id}-bar")),
-        )
+        .child(div().debug_selector(move || format!("{id}-bar")).child(animated_tabs(
+            id,
+            tabs,
+            Some(at.map_or(0, |at| at + 1)),
+            pick,
+        )))
         .child(div().tw_text_xs().text_color(MUTED_FG()).child(description))
 }
 
@@ -3747,6 +3739,32 @@ mod screen_tests {
         settings.show_plugin("theme");
         assert!(settings.plugin_open.contains("theme"));
         assert_eq!(settings.to_plugin.borrow().as_deref(), Some("theme"));
+    }
+
+    #[gpui::test]
+    fn a_plugin_s_section_opens_and_folds_as_its_title_is_pressed(app: &mut TestAppContext) {
+        let (root, cx) = screen(app, json!({"version": "1.0.0"}), machine(&[], &json!([])));
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.plugins = serde_json::from_value(json!([{"id": "github", "enabled": true, "manifest": {
+                "name": "GitHub", "version": "1.0.0",
+                "settings": {"notify": {"label": "通知", "scope": "server", "type": "boolean"}}}}]))
+            .unwrap();
+        });
+        show(&root, cx, Category::Plugins);
+        let folded = at(cx, "plugin-settings-github");
+        let title = folded.center();
+        cx.simulate_click(title, gpui::Modifiers::none());
+        // What it holds is measured as it is first drawn.
+        redraw(&root, cx);
+        redraw(&root, cx);
+        assert!(at(cx, "plugin-settings-github").size.height > folded.size.height);
+        cx.simulate_click(title, gpui::Modifiers::none());
+        redraw(&root, cx);
+        redraw(&root, cx);
+        assert_eq!(at(cx, "plugin-settings-github").size.height, folded.size.height);
     }
 
     // gasho-web's `versionRows` and `versionsText`.

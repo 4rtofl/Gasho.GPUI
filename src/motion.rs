@@ -148,9 +148,6 @@ impl Tween {
     pub const PAGE_TURN: Self = Self::new(200, ease::FRAMER_EASE_OUT);
     /// One icon turning into another (`MorphingIcon`'s `TRANSITION`, `components/ui/morphing-icon.tsx`).
     pub const MORPHING_ICON: Self = Self::new(300, ease::TAILWIND);
-    /// What a settings section holds sliding in as it unfolds and out as it folds, a little quicker than its height
-    /// (`components/ui/unfold-accordion.tsx`).
-    pub const UNFOLD_CONTENT: Self = Self::new(280, ease::EASYUI_OUT);
     /// The name and description of the step a gauge has picked giving way to another's (`components/ui/semi-gauge.tsx`).
     pub const GAUGE_FADE: Self = Self::new(160, ease::EASYUI_OUT);
 
@@ -946,8 +943,6 @@ mod tests {
             (Tween::PAGE_TURN, 200, (0., 0., 0.58, 1.)),
             // components/ui/morphing-icon.tsx: `{ duration: 0.3, ease: [0.4, 0, 0.2, 1] }`.
             (Tween::MORPHING_ICON, 300, (0.4, 0., 0.2, 1.)),
-            // components/ui/unfold-accordion.tsx: the content's `{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }`.
-            (Tween::UNFOLD_CONTENT, 280, (0.16, 1., 0.3, 1.)),
             // components/ui/semi-gauge.tsx: FADE, `{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }`.
             (Tween::GAUGE_FADE, 160, (0.16, 1., 0.3, 1.)),
         ];

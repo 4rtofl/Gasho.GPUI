@@ -12,8 +12,8 @@
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, Point,
-    Position, Style, WeakEntity, Window, div, prelude::*,
+    AnyElement, App, Bounds, Context, Div, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, Position,
+    Style, WeakEntity, Window, div, prelude::*,
 };
 
 use super::{Course, Timing, layout::Slide};
@@ -425,7 +425,6 @@ pub(in crate::ui) fn presence_list<T: 'static, const N: usize>(
         ways,
         enters: true,
         slide: None,
-        pop: None,
         draw: Box::new(draw),
     }
 }
@@ -438,7 +437,6 @@ pub(in crate::ui) struct PresenceList<T, const N: usize> {
     ways: [Way; N],
     enters: bool,
     slide: Option<Timing>,
-    pop: Option<Point<Pixels>>,
     draw: Draw<T, N>,
 }
 
@@ -453,13 +451,6 @@ impl<T, const N: usize> PresenceList<T, N> {
     /// `layout`).
     pub(in crate::ui) fn sliding(mut self, timing: impl Into<Timing>) -> Self {
         self.slide = Some(timing.into());
-        self
-    }
-
-    /// What goes is drawn out of the list's layout, at `at` in the frame, so that what comes takes its room at once
-    /// (framer-motion's `mode="popLayout"`): for a list that shows one at a time, laid out at `at`.
-    pub(in crate::ui) fn popping(mut self, at: Point<Pixels>) -> Self {
-        self.pop = Some(at);
         self
     }
 }
@@ -506,12 +497,6 @@ impl<T: 'static, const N: usize> Element for PresenceList<T, N> {
                 .iter()
                 .map(|item| {
                     let drawn = (self.draw)(&item.present.last, item.present.at(now));
-                    let drawn = match self.pop {
-                        Some(at) if item.present.leaving => {
-                            div().absolute().left(at.x).top(at.y).child(drawn).into_any_element()
-                        }
-                        _ => drawn,
-                    };
                     match self.slide {
                         Some(timing) => Slide::new(item.key, generation, timing, drawn).into_any_element(),
                         None => drawn,
@@ -703,42 +688,6 @@ mod tests {
         // Going before all the rest, it stays first.
         let list = step_list(Some(list), vec![(4, 'd')], &fade(), false, later + 200 * MS);
         assert_eq!(keys(&list), [3, 4]);
-    }
-
-    /// One box at a time, as wide as its key, in a frame with a padding of 4 that pops what goes.
-    struct Popped(usize);
-
-    impl Render for Popped {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let frame = div().flex().p(px(4.)).debug_selector(|| "frame".into());
-            let list = presence_list("boxes", frame, vec![(self.0, self.0)], fade(), |&wide, _| {
-                div()
-                    .debug_selector(move || format!("box-{wide}"))
-                    .w(px(wide as f32))
-                    .h(px(10.))
-                    .into_any_element()
-            });
-            div()
-                .flex()
-                .child(list.still_at_first().popping(gpui::point(px(4.), px(4.))))
-        }
-    }
-
-    #[test]
-    fn a_list_that_pops_draws_what_goes_where_it_was_and_out_of_its_layout() {
-        let mut app = gpui::TestAppContext::single();
-        let (view, cx) = app.add_window_view(|_, _| Popped(30));
-        view.update(cx, |view, cx| {
-            view.0 = 50;
-            cx.notify();
-        });
-        cx.run_until_parked();
-        let frame = cx.debug_bounds("frame").expect("the frame is drawn");
-        let going = cx.debug_bounds("box-30").expect("what goes is drawn as it goes");
-        let coming = cx.debug_bounds("box-50").expect("what comes is drawn");
-        let at = gpui::point(px(4.), px(4.));
-        assert_eq!((going.origin - frame.origin, coming.origin - frame.origin), (at, at));
-        assert_eq!(frame.size.width, px(58.), "what goes takes no room");
     }
 
     // framer-motion's `AnimatePresence mode="wait"`, as semi-gauge.tsx's names give way: 4px up and out, then 4px

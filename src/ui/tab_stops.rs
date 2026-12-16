@@ -114,6 +114,7 @@ impl Root {
         } else {
             window.focus_next(cx);
         }
+        super::focus_ring::moved_by_key(window, cx);
         true
     }
 }

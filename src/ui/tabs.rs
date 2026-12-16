@@ -2,87 +2,66 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! gasho-web's tabs (`AnimatedTabs`, `components/ui/animated-tabs.tsx`): a bar of tabs that picks one, with a pill
-//! under the one picked that slides to the next one picked by springMorph (framer-motion's `layoutId`). gasho-web sets
-//! no `MotionConfig`, so the pill slides where the OS asks for less motion too.
+//! gasho-web's tabs (`AnimatedTabs`, `components/ui/animated-tabs.tsx`): egpui's, a bar of tabs that picks one, with a
+//! pill under the one picked that slides to the next one picked.
 //!
 //! Its pill look as tabs that switch a panel (`AnimatedTabList`, `components/ui/animated-tab-list.tsx`) is
 //! [`animated_tab_list`]: round tabs with a count beside their names, which ← → Home End move between.
 
 use crate::ui::theme::rgb;
-use gasho_gpui::motion::{Spring, Tween};
-use gpui::{Div, FocusHandle, FontWeight, KeyDownEvent, SharedString, div, prelude::*, px};
+use egpui::{AnimatedTabs, AnimatedTabsVariant, TabItem};
+use gpui::{FocusHandle, SharedString, div, prelude::*, px, transparent_black};
 
-use super::anim::{HoverColorsExt, TransitionExt, mix_oklab};
-use super::focus_ring::FocusRingExt;
 use super::gauge::Pick;
-use super::layout_mark::Mark;
 use super::theme::{
-    EMERALD_400, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, SURFACE, SURFACE_RAISED, TwText,
-    border,
+    EMERALD_400, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, RING, SURFACE, SURFACE_RAISED,
+    TwText, alpha, border,
 };
 
-/// A bar of `tabs`, `at` the one picked (none of them where none is), `pick` picking another (none while it cannot be
-/// changed).
-pub(super) fn animated_tabs(id: &'static str, tabs: Vec<SharedString>, at: Option<usize>, pick: Option<Pick>) -> Div {
-    let mark = Mark::default();
-    let pill = mark.drawn((id, usize::MAX), PRIMARY(), Some(RADIUS_LG), Spring::MORPH);
-    let tabs = tabs.into_iter().enumerate().map(move |(i, label)| {
-        let active = at == Some(i);
-        // `transition-colors`: muted, the foreground under the pointer, and the primary's foreground picked.
-        let label = move |hovered: f32| {
-            div()
-                .debug_selector(move || format!("{id}-{i}-label"))
-                .child(label.clone())
-                .with_transition(
-                    "color",
-                    if active { 1. } else { 0. },
-                    Tween::TRANSITION,
-                    move |label, picked| {
-                        let rest = mix_oklab(MUTED_FG().into(), FOREGROUND().into(), hovered);
-                        let color = mix_oklab(rest, PRIMARY_FG().into(), picked);
-                        #[cfg(test)]
-                        tests::COLORS.with_borrow_mut(|colors| colors.push((i, color)));
-                        label.text_color(color)
-                    },
-                )
-        };
-        let tab = div()
-            .id((id, i))
-            .debug_selector(move || format!("{id}-{i}"))
-            .relative()
-            .flex()
-            .h_8()
-            .items_center()
-            .px(px(14.))
-            .rounded(px(RADIUS_LG))
-            .tw_text_sm()
-            .font_weight(FontWeight::MEDIUM)
-            .cursor_pointer()
-            .when_some(pick.clone().filter(|_| !active), |tab, pick| {
-                tab.on_click(move |_, window, cx| pick(&i, window, cx))
-            })
-            .hover_along(move |tab, hovered| tab.child(label(hovered)));
-        if active {
-            mark.under(tab)
-        } else {
-            tab.into_any_element()
-        }
-    });
-    div()
-        .flex()
-        .max_w_full()
-        .flex_wrap()
-        .items_center()
-        .gap_1()
-        .self_start()
-        .rounded(px(RADIUS_XL))
-        .border_1()
-        .border_color(border())
-        .bg(SURFACE())
-        .p_1()
-        .child(pill)
-        .children(tabs)
+/// A bar of `tabs` over the whole width (gasho-web's are in a block, where the bar's `self-start` does nothing), `at` the one picked (none of them where none is), `pick` picking another (none
+/// while it cannot be changed). Its tabs take no focus.
+pub(super) fn animated_tabs(
+    id: &'static str,
+    tabs: Vec<SharedString>,
+    at: Option<usize>,
+    pick: Option<Pick>,
+) -> AnimatedTabs {
+    let items = (tabs.into_iter().enumerate()).map(|(i, label)| TabItem::new(i.to_string(), label));
+    AnimatedTabs::new(id)
+        .tabs(items)
+        // An id no tab has, where none is picked.
+        .active_tab(at.map_or_else(|| "none".to_owned(), |at| at.to_string()))
+        .on_change(move |tab, window, cx| {
+            if let (Some(pick), Ok(i)) = (&pick, tab.parse::<usize>())
+                && at != Some(i)
+            {
+                pick(&i, window, cx);
+            }
+        })
+        .render_content(false)
+        .focusable(false)
+        .wrap(true)
+        .bar_style(|bar| bar.self_stretch())
+        .metrics(|m| {
+            m.bar_radius = px(RADIUS_XL);
+            m.bar_padding = 4.;
+            m.bar_gap = 4.;
+            m.tab_radius = px(RADIUS_LG);
+            m.tab_height = Some(32.);
+            m.tab_padding_x = 14.;
+            m.text_size = Some(14.);
+            m.line_height = Some(20.);
+        })
+        .colors(|c| {
+            c.bar_background = SURFACE().into();
+            c.bar_border = border().into();
+            c.indicator = PRIMARY().into();
+            c.indicator_border = transparent_black();
+            c.indicator_shadow = Vec::new();
+            c.text = MUTED_FG().into();
+            c.text_hover = FOREGROUND().into();
+            c.text_active = PRIMARY_FG().into();
+        })
 }
 
 /// A tab of [`animated_tab_list`]: its name, and a count beside it, in the accent while it is not 0 where `accent`.
@@ -102,96 +81,58 @@ pub(super) fn animated_tab_list(
     at: usize,
     pick: Pick,
     focus: Option<&FocusHandle>,
-) -> Div {
-    let mark = Mark::default();
-    let pill = mark.drawn((id, usize::MAX), SURFACE_RAISED(), None, Spring::MORPH);
-    let count = tabs.len();
-    let focus = focus.cloned();
-    let tabs = tabs.into_iter().enumerate().map(move |(i, tab)| {
-        let active = at == i;
-        // `transition-colors`: muted, and the foreground under the pointer or picked.
-        let label = move |hovered: f32| {
-            let ListTab { label, count, accent } = tab.clone();
-            div()
-                .debug_selector(move || format!("{id}-{i}-label"))
-                .relative()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .child(label)
-                .when_some(count, |label, count| {
-                    label.child(
-                        div()
-                            .debug_selector(move || format!("{id}-{i}-count"))
-                            .tw_text_xs()
-                            .tabular_nums()
-                            .text_color(rgb(count_color(count, accent)))
-                            .child(count.to_string()),
-                    )
-                })
-                .with_transition(
-                    "color",
-                    if active { 1. } else { 0. },
-                    Tween::TRANSITION,
-                    move |label, picked| {
-                        let rest = mix_oklab(MUTED_FG().into(), FOREGROUND().into(), hovered);
-                        let color = mix_oklab(rest, FOREGROUND().into(), picked);
-                        #[cfg(test)]
-                        tests::COLORS.with_borrow_mut(|colors| colors.push((i, color)));
-                        label.text_color(color)
-                    },
-                )
-        };
-        let pick = pick.clone();
-        let by_key = pick.clone();
-        // `relative flex h-[30px] items-center rounded-full px-3.5 text-[13px] font-medium whitespace-nowrap`.
-        let tab = div()
-            .id((id, i))
-            .debug_selector(move || format!("{id}-{i}"))
-            .relative()
-            .flex()
-            .flex_none()
-            .h(px(30.))
-            .items_center()
-            .px(px(14.))
-            .rounded_full()
-            .text_size(px(13.))
-            .font_weight(FontWeight::MEDIUM)
-            .whitespace_nowrap()
-            .cursor_pointer()
-            .on_click(move |_, window, cx| pick(&i, window, cx))
-            .when_some(focus.clone().filter(|_| active), |tab, focus| {
-                tab.track_focus(&focus)
-                    .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                        let Some(next) = next_tab(i, count, event) else {
-                            return;
-                        };
-                        cx.stop_propagation();
-                        by_key(&next, window, cx);
-                    })
-            })
-            .hover_along(move |tab, hovered| tab.child(label(hovered)))
-            .focus_ring(focus.as_ref().filter(|_| active));
-        if active {
-            mark.under(tab)
-        } else {
-            tab.into_any_element()
+) -> AnimatedTabs {
+    let items = (tabs.into_iter().enumerate()).map(|(i, tab)| {
+        let item = TabItem::new(i.to_string(), tab.label);
+        match tab.count {
+            Some(count) => item.trailing(
+                div()
+                    .tw_text_xs()
+                    .tabular_nums()
+                    .text_color(rgb(count_color(count, tab.accent)))
+                    .child(count.to_string()),
+            ),
+            None => item,
         }
     });
-    // `flex shrink-0 items-center gap-0.5 self-start rounded-full border border-border bg-surface p-[3px]`.
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(2.))
-        .self_start()
-        .rounded_full()
-        .border_1()
-        .border_color(border())
-        .bg(SURFACE())
-        .p(px(3.))
-        .child(pill)
-        .children(tabs)
+    // `relative flex h-[30px] items-center rounded-full px-3.5 text-[13px]` tabs in a `gap-0.5 rounded-full p-[3px]` bar.
+    let bar = AnimatedTabs::new(id)
+        .variant(AnimatedTabsVariant::Pill)
+        .tabs(items)
+        .active_tab(at.to_string())
+        .on_change(move |tab, window, cx| {
+            if let Ok(i) = tab.parse::<usize>() {
+                pick(&i, window, cx);
+            }
+        })
+        .render_content(false)
+        .metrics(|m| {
+            m.bar_radius = px(9999.);
+            m.bar_padding = 3.;
+            m.bar_gap = 2.;
+            m.tab_radius = px(9999.);
+            m.tab_height = Some(30.);
+            m.tab_padding_x = 14.;
+            m.text_size = Some(13.);
+            // gasho-web's `focus-visible:ring-2 ring-ring/50`.
+            m.focus_ring_width = 2.;
+            m.focus_ring_offset = 0.;
+        })
+        .colors(|c| {
+            c.bar_background = SURFACE().into();
+            c.bar_border = border().into();
+            c.indicator = SURFACE_RAISED().into();
+            c.indicator_border = transparent_black();
+            c.indicator_shadow = Vec::new();
+            c.text = MUTED_FG().into();
+            c.text_hover = FOREGROUND().into();
+            c.text_active = FOREGROUND().into();
+            c.focus_ring = alpha(RING(), 0x80).into();
+        });
+    match focus {
+        Some(focus) => bar.focus_handle(focus),
+        None => bar.focusable(false),
+    }
 }
 
 /// A tab's count's color: the accent while it is not 0 where `accent`, muted otherwise.
@@ -203,297 +144,98 @@ fn count_color(count: usize, accent: bool) -> gpui::Rgba {
     }
 }
 
-/// The tab a key on the tab `at` of `count` goes to: ← and → the one before and after it, round the ends, Home the
-/// first, End the last; none for another key, or one held with a modifier.
-fn next_tab(at: usize, count: usize, event: &KeyDownEvent) -> Option<usize> {
-    if count == 0 || event.keystroke.modifiers.modified() {
-        return None;
-    }
-    match event.keystroke.key.as_str() {
-        "right" => Some((at + 1) % count),
-        "left" => Some((at + count - 1) % count),
-        "home" => Some(0),
-        "end" => Some(count - 1),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
-    use std::time::Duration;
 
-    use gpui::{Bounds, Context, Entity, Hsla, Modifiers, Pixels, Render, TestAppContext, VisualTestContext, Window};
+    use gpui::{Context, Entity, Modifiers, Render, TestAppContext, VisualTestContext, Window, point};
 
-    use super::super::layout_mark::{PROGRESS, tests::MARK};
     use super::*;
 
-    thread_local! {
-        /// Each tab's text color as drawn, in order.
-        pub(super) static COLORS: RefCell<Vec<(usize, Hsla)>> = const { RefCell::new(Vec::new()) };
-    }
-
-    const MS: Duration = Duration::from_millis(1);
-
-    /// Three tabs, `at` the one picked.
+    /// Three tabs, the second picked, and what was picked of them; with `focus`, the round tabs that switch a panel.
     struct Bar {
-        at: Option<usize>,
+        at: usize,
+        picked: Rc<RefCell<Vec<usize>>>,
+        focus: Option<FocusHandle>,
     }
 
     impl Render for Bar {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let pick = Rc::new(cx.listener(|this, &i: &usize, _, cx| {
-                this.at = Some(i);
-                cx.notify();
-            })) as Pick;
-            let tabs = ["既定", "Low", "Medium"].map(SharedString::from).to_vec();
+            let picked = self.picked.clone();
+            let me = cx.weak_entity();
+            let pick: Pick = Rc::new(move |&i, _, cx| {
+                picked.borrow_mut().push(i);
+                me.update(cx, |bar, cx| {
+                    bar.at = i;
+                    cx.notify();
+                })
+                .ok();
+            });
+            let tabs = ["標準", "低い", "高い"];
+            let bar = match &self.focus {
+                Some(focus) => {
+                    let tabs = tabs.map(|label| ListTab {
+                        label: label.into(),
+                        count: Some(1),
+                        accent: false,
+                    });
+                    animated_tab_list("tabs", tabs.to_vec(), self.at, pick, Some(focus))
+                }
+                None => animated_tabs("tabs", tabs.map(Into::into).to_vec(), Some(self.at), Some(pick)),
+            };
             div()
-                .size_full()
                 .p_10()
-                .flex()
-                .flex_col()
-                .child(animated_tabs("tabs", tabs, self.at, Some(pick)).debug_selector(|| "bar".into()))
+                .w(px(400.))
+                .child(div().debug_selector(|| "bar".into()).child(bar))
         }
     }
 
-    fn bar(app: &mut TestAppContext, at: Option<usize>) -> (Entity<Bar>, &mut VisualTestContext) {
-        let (bar, cx) = app.add_window_view(|_, _| Bar { at });
-        redraw(&bar, cx);
+    fn bar(focused: bool, app: &mut TestAppContext) -> (Entity<Bar>, &mut VisualTestContext) {
+        let (bar, cx) = app.add_window_view(|_, cx| Bar {
+            at: 1,
+            picked: Rc::default(),
+            focus: focused.then(|| cx.focus_handle().tab_stop(true)),
+        });
+        cx.run_until_parked();
         (bar, cx)
     }
 
-    fn redraw(bar: &Entity<Bar>, cx: &mut VisualTestContext) {
-        MARK.set(None);
-        COLORS.with_borrow_mut(Vec::clear);
-        bar.update(cx, |_, cx| cx.notify());
+    fn picked(bar: &Entity<Bar>, cx: &mut VisualTestContext) -> Vec<usize> {
+        bar.read_with(cx, |bar, _| bar.picked.borrow().clone())
+    }
+
+    #[gpui::test]
+    fn a_click_picks_a_tab_by_its_place_and_not_the_one_picked_already(app: &mut TestAppContext) {
+        let (bar, cx) = bar(false, app);
+        // Inside the bar's border and padding.
+        let bounds = cx.debug_bounds("bar").expect("the bar");
+        let first = point(bounds.left() + px(1. + 4. + 10.), bounds.center().y);
+        cx.simulate_click(first, Modifiers::none());
         cx.run_until_parked();
-    }
-
-    fn tab(cx: &mut VisualTestContext, i: usize) -> Bounds<Pixels> {
-        cx.debug_bounds(["tabs-0", "tabs-1", "tabs-2"][i]).expect("drawn")
-    }
-
-    /// Each tab's text color drawn last.
-    fn colors() -> Vec<Hsla> {
-        COLORS.with_borrow(|colors| {
-            (0..3)
-                .map(|i| colors.iter().rev().find(|(tab, _)| *tab == i).expect("drawn").1)
-                .collect()
-        })
-    }
-
-    // `components/ui/animated-tabs.tsx`: `rounded-xl border p-1 gap-1` round `h-8 px-3.5 text-sm` tabs, the pill
-    // `inset-0` in the one picked.
-    #[gpui::test]
-    fn tabs_sit_in_a_bar_and_the_pill_lies_under_the_one_picked(app: &mut TestAppContext) {
-        let (_, cx) = bar(app, Some(1));
-        let (bar, first, second) = (cx.debug_bounds("bar").expect("drawn"), tab(cx, 0), tab(cx, 1));
-        assert_eq!(bar.size.height, px(1. + 4. + 32. + 4. + 1.));
-        assert_eq!(first.origin, bar.origin + gpui::point(px(5.), px(5.)));
-        assert_eq!(second.left() - first.right(), px(4.));
-        let label = cx.debug_bounds("tabs-1-label").expect("drawn");
-        assert_eq!(
-            (label.left() - second.left(), second.right() - label.right()),
-            (px(14.), px(14.))
-        );
-        assert_eq!(MARK.get(), Some(second), "under the one picked");
-        assert_eq!(
-            colors(),
-            [MUTED_FG(), PRIMARY_FG(), MUTED_FG()].map(|color| Hsla::from(rgb(color)))
-        );
-    }
-
-    #[gpui::test]
-    fn with_none_picked_there_is_no_pill_and_the_first_one_picked_has_it_at_once(app: &mut TestAppContext) {
-        let (bar, cx) = bar(app, None);
-        assert_eq!(MARK.get(), None);
-        bar.update(cx, |bar, _| bar.at = Some(2));
-        redraw(&bar, cx);
-        assert_eq!(MARK.get(), Some(tab(cx, 2)));
-    }
-
-    #[gpui::test]
-    fn a_click_on_a_tab_picks_it_and_the_pill_slides_to_it(app: &mut TestAppContext) {
-        let (bar, cx) = bar(app, Some(0));
-        let (first, third) = (tab(cx, 0), tab(cx, 2));
-        cx.simulate_click(third.center(), Modifiers::none());
-        redraw(&bar, cx);
-        assert_eq!(bar.read_with(cx, |bar, _| bar.at), Some(2));
-        cx.executor().advance_clock(MS * 40);
-        redraw(&bar, cx);
-        let sliding = MARK.get().expect("drawn");
-        assert!(
-            first.left() < sliding.left() && sliding.left() < third.left(),
-            "{sliding:?}"
-        );
-        cx.executor()
-            .advance_clock(Spring::MORPH.set_off(0., PROGRESS, 0.).duration());
-        redraw(&bar, cx);
-        assert_eq!(MARK.get(), Some(third));
-        assert_eq!(
-            colors(),
-            [MUTED_FG(), MUTED_FG(), PRIMARY_FG()].map(|color| Hsla::from(rgb(color)))
-        );
-    }
-
-    // `hover:text-foreground` on a tab not picked, over `transition-colors`.
-    #[gpui::test]
-    fn a_tab_not_picked_lights_under_the_pointer(app: &mut TestAppContext) {
-        let (bar, cx) = bar(app, Some(0));
-        for i in [1, 0] {
-            let over = tab(cx, i).center();
-            cx.simulate_mouse_move(over, None, Modifiers::none());
-            redraw(&bar, cx);
-            cx.executor().advance_clock(Tween::TRANSITION.duration);
-            redraw(&bar, cx);
-            let want = if i == 0 { PRIMARY_FG() } else { FOREGROUND() };
-            assert_eq!(colors()[i], Hsla::from(rgb(want)), "tab {i}");
-        }
-    }
-
-    /// Three round tabs that switch a panel, `at` the one picked, holding the focus for the keys.
-    struct List {
-        at: usize,
-        focus: FocusHandle,
-    }
-
-    impl Render for List {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let pick = Rc::new(cx.listener(|this, &i: &usize, _, cx| {
-                this.at = i;
-                cx.notify();
-            })) as Pick;
-            let tab = |label: &'static str, count: Option<usize>, accent: bool| ListTab {
-                label: label.into(),
-                count,
-                accent,
-            };
-            let tabs = vec![
-                tab("すべて", Some(20), false),
-                tab("オン", Some(3), true),
-                tab("オフ", None, false),
-            ];
-            div().size_full().p_10().flex().flex_col().child(
-                animated_tab_list("list", tabs, self.at, pick, Some(&self.focus)).debug_selector(|| "list".into()),
-            )
-        }
-    }
-
-    fn list(app: &mut TestAppContext, at: usize) -> (Entity<List>, &mut VisualTestContext) {
-        let (list, cx) = app.add_window_view(|_, cx| List {
-            at,
-            focus: cx.focus_handle(),
-        });
-        redraw_list(&list, cx);
-        (list, cx)
-    }
-
-    fn redraw_list(list: &Entity<List>, cx: &mut VisualTestContext) {
-        MARK.set(None);
-        COLORS.with_borrow_mut(Vec::clear);
-        list.update(cx, |_, cx| cx.notify());
+        cx.simulate_click(first, Modifiers::none());
         cx.run_until_parked();
+        assert_eq!(picked(&bar, cx), [0]);
     }
 
-    fn list_tab(cx: &mut VisualTestContext, i: usize) -> Bounds<Pixels> {
-        cx.debug_bounds(["list-0", "list-1", "list-2"][i]).expect("drawn")
-    }
-
-    // `components/ui/animated-tab-list.tsx`: `rounded-full border p-[3px] gap-0.5` round `h-[30px] px-3.5` tabs, a
-    // count `gap-1.5` after a tab's name, the pill `inset-0 rounded-full bg-surface-raised` in the one picked.
-    #[gpui::test]
-    fn round_tabs_sit_in_a_round_bar_with_their_counts_beside_their_names(app: &mut TestAppContext) {
-        let (_, cx) = list(app, 1);
-        let (bar, first, second) = (
-            cx.debug_bounds("list").expect("drawn"),
-            list_tab(cx, 0),
-            list_tab(cx, 1),
-        );
-        assert_eq!(bar.size.height, px(1. + 3. + 30. + 3. + 1.));
-        assert_eq!(first.origin, bar.origin + gpui::point(px(4.), px(4.)));
-        assert_eq!(second.left() - first.right(), px(2.));
-        let label = cx.debug_bounds("list-1-label").expect("drawn");
-        assert_eq!(
-            (label.left() - second.left(), second.right() - label.right()),
-            (px(14.), px(14.))
-        );
-        let count = cx.debug_bounds("list-1-count").expect("drawn");
-        assert_eq!(count.right(), label.right(), "after the name");
-        assert!(
-            cx.debug_bounds("list-2-count").is_none(),
-            "a tab with no count has none"
-        );
-        assert_eq!(MARK.get(), Some(second), "under the one picked");
-        // `text-foreground` picked, `text-muted-foreground` not.
-        assert_eq!(
-            colors_of(3),
-            [MUTED_FG(), FOREGROUND(), MUTED_FG()].map(|color| Hsla::from(rgb(color)))
-        );
-    }
-
-    // `tab.accent && tab.count > 0 ? "text-emerald-400" : "text-muted-foreground"`.
-    #[test]
-    fn a_count_is_in_the_accent_only_where_it_is_not_0_and_the_tab_asks_for_it() {
-        assert_eq!(count_color(3, true), rgb(EMERALD_400));
-        assert_eq!(count_color(0, true), MUTED_FG());
-        assert_eq!(count_color(3, false), MUTED_FG());
-    }
-
-    // `onKeyDown`: ← → round the ends, Home End; the tab picked takes the focus.
     #[gpui::test]
     fn the_keys_pick_the_next_tab_round_the_ends_and_the_focus_goes_with_it(app: &mut TestAppContext) {
-        let (list, cx) = list(app, 0);
-        let focus = list.read_with(cx, |list, _| list.focus.clone());
-        cx.update(|window, cx| focus.focus(window, cx));
-        let at = |cx: &mut VisualTestContext| list.read_with(cx, |list, _| list.at);
-        for (key, want) in [
-            ("right", 1),
-            ("right", 2),
-            ("right", 0),
-            ("left", 2),
-            ("home", 0),
-            ("end", 2),
-        ] {
-            cx.simulate_keystrokes(key);
-            redraw_list(&list, cx);
-            assert_eq!(at(cx), want, "after {key}");
-            assert!(
-                cx.update(|window, _| focus.is_focused(window)),
-                "the tab picked keeps the focus"
-            );
+        let (bar, cx) = bar(true, app);
+        let focus = bar.read_with(cx, |bar, _| bar.focus.clone().expect("given"));
+        cx.update(|window, cx| window.focus(&focus, cx));
+        cx.run_until_parked();
+        for keys in ["right", "right", "left", "home", "end"] {
+            cx.simulate_keystrokes(keys);
+            cx.run_until_parked();
+            assert!(cx.update(|window, _| focus.is_focused(window)), "{keys}");
         }
-        cx.simulate_keystrokes("shift-right");
-        redraw_list(&list, cx);
-        assert_eq!(at(cx), 2, "not with a modifier");
+        assert_eq!(picked(&bar, cx), [2, 0, 2, 0, 2]);
     }
 
-    #[gpui::test]
-    fn a_click_picks_a_round_tab_and_the_pill_slides_to_it(app: &mut TestAppContext) {
-        let (list, cx) = list(app, 0);
-        let (first, third) = (list_tab(cx, 0), list_tab(cx, 2));
-        cx.simulate_click(third.center(), Modifiers::none());
-        redraw_list(&list, cx);
-        assert_eq!(list.read_with(cx, |list, _| list.at), 2);
-        cx.executor().advance_clock(MS * 40);
-        redraw_list(&list, cx);
-        let sliding = MARK.get().expect("drawn");
-        assert!(
-            first.left() < sliding.left() && sliding.left() < third.left(),
-            "{sliding:?}"
-        );
-        cx.executor()
-            .advance_clock(Spring::MORPH.set_off(0., PROGRESS, 0.).duration());
-        redraw_list(&list, cx);
-        assert_eq!(MARK.get(), Some(third));
-    }
-
-    /// The text colors of the first `count` tabs drawn last.
-    fn colors_of(count: usize) -> Vec<Hsla> {
-        COLORS.with_borrow(|colors| {
-            (0..count)
-                .map(|i| colors.iter().rev().find(|(tab, _)| *tab == i).expect("drawn").1)
-                .collect()
-        })
+    #[test]
+    fn a_count_is_in_the_accent_only_where_it_is_not_0_and_the_tab_asks_for_it() {
+        assert_eq!(count_color(2, true), rgb(EMERALD_400));
+        assert_eq!(count_color(0, true), MUTED_FG());
+        assert_eq!(count_color(2, false), MUTED_FG());
     }
 }

@@ -448,6 +448,7 @@ impl Root {
         };
         let values = super::theme::of_plugins(&live.machines.plugins);
         if super::theme::set(&values) {
+            super::theme::set_egpui_theme(cx);
             cx.refresh_windows();
             self.save_config(|saved| saved.theme = values).ok();
         }
@@ -530,7 +531,7 @@ impl Root {
         };
         match d.ask {
             PluginAsk::UpdateAll(targets) => self.start_plugin_update_all(targets, cx),
-            PluginAsk::InstallFromGrid(p) => self.grid_install(&p.id, true, None, cx),
+            PluginAsk::InstallFromGrid(p) => self.grid_install(&p.id, true, false, cx),
         }
         cx.notify();
     }

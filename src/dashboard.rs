@@ -3,15 +3,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! What the home screen's tiles show, worked out from the machines as gasho-web's `views/home.tsx`,
-//! `components/memory-meters.tsx`, `components/ui/activity-heatmap.tsx` and `lib/token-days.ts` work it out: the
-//! sessions by state, the instructions sent and the tokens used in the last 24 hours, a year of tokens per day, the
-//! latest operations and the memory of each working server.
+//! `components/memory-meters.tsx` and `lib/token-days.ts` work it out: the sessions by state, the instructions sent
+//! and the tokens used in the last 24 hours, the latest operations and the memory of each working server.
 
-use std::collections::HashMap;
-
-use crate::state::{
-    CODEX, MachineHookEvent, MachineInfo, MachineMemory, SessionInfo, SessionStatus, TokenDay, TokenUsage,
-};
+use crate::state::{CODEX, MachineHookEvent, MachineInfo, MachineMemory, SessionInfo, SessionStatus, TokenUsage};
 use crate::worktree::{basename, shown_status};
 
 const HOUR: f64 = 3_600_000.;
@@ -341,16 +336,6 @@ pub fn share(part: u64, whole: u64) -> String {
     }
 }
 
-/// Days since 1970-01-01 of a date (Howard Hinnant's `days_from_civil`).
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
 /// The date of a number of days since 1970-01-01.
 pub(crate) fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let z = z + 719_468;
@@ -364,14 +349,6 @@ pub(crate) fn civil_from_days(z: i64) -> (i64, i64, i64) {
     (if m <= 2 { yoe + era * 400 + 1 } else { yoe + era * 400 }, m, d)
 }
 
-/// "2026-12-08" as days since 1970-01-01.
-pub fn day_number(date: &str) -> Option<i64> {
-    let mut parts = date.get(..10)?.split('-');
-    let (y, m, d) = (parts.next()?, parts.next()?, parts.next()?);
-    let [y, m, d] = [y, m, d].map(|p| p.parse::<i64>().ok());
-    Some(days_from_civil(y?, m?, d?))
-}
-
 fn date_of(day: i64) -> String {
     let (y, m, d) = civil_from_days(day);
     format!("{y:04}-{m:02}-{d:02}")
@@ -380,113 +357,6 @@ fn date_of(day: i64) -> String {
 /// The day (YYYY-MM-DD, Japan Standard Time) a moment (ms since the epoch) falls on.
 pub fn token_day_of(at: f64) -> String {
     date_of(((at + JST) / DAY_MS).floor() as i64)
-}
-
-/// 0 for Sunday.
-fn weekday(day: i64) -> i64 {
-    (day + 4).rem_euclid(7)
-}
-
-/// A day of the heatmap: its column (week) and row (weekday, Sunday first).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HeatCell {
-    pub column: usize,
-    pub row: usize,
-    pub date: String,
-    pub value: u64,
-    /// 0 for none, then 1 to 4 by the quarter of the days with any that it is in.
-    pub level: u8,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Heatmap {
-    pub columns: usize,
-    /// Column by column, Sunday first, up to the last day.
-    pub cells: Vec<HeatCell>,
-    pub total: u64,
-    /// The day that had the most, when any had some.
-    pub best: Option<(String, u64)>,
-    /// Where a month starts, by column, with its name ("3月").
-    pub months: Vec<(usize, String)>,
-}
-
-/// The tokens per day of all working servers together in `columns` weeks up to `end` (YYYY-MM-DD), the last column
-/// ending with it.
-pub fn heatmap(days: &HashMap<String, Vec<TokenDay>>, end: &str, columns: usize) -> Heatmap {
-    let mut values: HashMap<i64, u64> = HashMap::new();
-    for TokenDay(date, tokens) in days.values().flatten() {
-        if let Some(day) = day_number(date) {
-            *values.entry(day).or_default() += tokens;
-        }
-    }
-    let Some(end_day) = day_number(end) else {
-        return Heatmap::default();
-    };
-    let first = end_day - weekday(end_day) - (columns as i64 - 1) * 7;
-    let mut cells = Vec::new();
-    for column in 0..columns {
-        for row in 0..7 {
-            let day = first + (column * 7 + row) as i64;
-            if day <= end_day {
-                cells.push(HeatCell {
-                    column,
-                    row,
-                    date: date_of(day),
-                    value: values.get(&day).copied().unwrap_or(0),
-                    level: 0,
-                });
-            }
-        }
-    }
-    let mut used: Vec<u64> = cells.iter().map(|c| c.value).filter(|&v| v > 0).collect();
-    used.sort_unstable();
-    let quantile = |p: f64| {
-        used.get(((p * used.len() as f64).floor() as usize).min(used.len().saturating_sub(1)))
-            .copied()
-            .unwrap_or(0)
-    };
-    let (t1, t2, t3) = (quantile(0.25), quantile(0.5), quantile(0.75));
-    for cell in &mut cells {
-        cell.level = match cell.value {
-            0 => 0,
-            v if v <= t1 => 1,
-            v if v <= t2 => 2,
-            v if v <= t3 => 3,
-            _ => 4,
-        };
-    }
-    let mut best: Option<&HeatCell> = None;
-    for cell in &cells {
-        if best.is_none_or(|b| cell.value > b.value) {
-            best = Some(cell);
-        }
-    }
-    let month = |day: i64| civil_from_days(day).1;
-    let mut months = Vec::new();
-    let (mut previous, mut last_labelled) = (-1, -9_i64);
-    for column in 0..columns {
-        let m = month(first + column as i64 * 7);
-        if m == previous {
-            continue;
-        }
-        let labelled = if previous == -1 {
-            columns > 6 && month(first + 14) == m
-        } else {
-            column as i64 - last_labelled >= 3 && column + 2 <= columns
-        };
-        if labelled {
-            months.push((column, format!("{m}月")));
-            last_labelled = column as i64;
-        }
-        previous = m;
-    }
-    Heatmap {
-        columns,
-        total: cells.iter().map(|c| c.value).sum(),
-        best: best.filter(|b| b.value > 0).map(|b| (b.date.clone(), b.value)),
-        cells,
-        months,
-    }
 }
 
 /// How far a working server's memory is used.

@@ -4091,25 +4091,11 @@ mod card_tests {
         });
         cx.run_until_parked();
         assert!(drawn(cx, "work-steps"));
-        assert!(drawn(cx, "step-1-current"));
         assert!(drawn(cx, "work-steps-errors"), "the call of the page before failed");
 
-        // Back from an older page, the steps done have their checks whole, as gasho-web's Stepper is drawn anew.
-        let whole = cx.debug_bounds("step-check-0").expect("its check").size.width;
-        let redraw = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            root.update(cx, |root, cx| {
-                root.parts.conversation.update(cx, |_, cx| cx.notify());
-                cx.notify();
-            });
-            cx.run_until_parked();
-        };
         root.update(cx, |root, cx| root.go_page(0, cx));
-        cx.executor().advance_clock(std::time::Duration::from_secs(2));
-        redraw(&root, cx);
+        cx.run_until_parked();
         assert!(!drawn(cx, "work-steps"), "on the page before");
-        root.update(cx, |root, cx| root.go_page(1, cx));
-        redraw(&root, cx);
-        assert_eq!(cx.debug_bounds("step-check-0").expect("its check").size.width, whole);
     }
 
     // gasho-web's `TurnPage`: the answer in a `PageReplyCard`, under its heading in bold, with when it ended at the

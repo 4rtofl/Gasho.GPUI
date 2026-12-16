@@ -403,7 +403,6 @@ fn columns(live: &Live, page: &Page, query: &Entity<TextInput>, narrow: bool, cx
                             window.focus(&root.focus(BETA_QUERY, cx), cx);
                             cx.notify();
                         }),
-                        cx,
                     )),
             )
             .child(
@@ -588,21 +587,23 @@ fn row(
     let switch_id = SharedString::from(format!("beta-row-switch-{id}"));
     let switch_focus = page.stop(&switch_id, cx);
     let on = feature.on;
-    let switch = stretch_switch(switch_id.clone(), on, SwitchSize::Sm, controls.enabled)
+    let toggle = act(cx, move |root, _, cx| root.toggle_beta(&id, !on, cx));
+    let switch = stretch_switch(switch_id.clone(), on, SwitchSize::Sm, controls.enabled, move |button| {
+        let button = button
+            .relative()
+            .w(px(52.))
+            .self_stretch()
+            .min_h(px(if desktop { ROW } else { PHONE_ROW }));
+        if desktop { button } else { button.justify_end() }
+    })
+    .focus_handle(&switch_focus)
+    .on_change(move |_, window, cx| toggle(window, cx));
+    let switch = div()
         .debug_selector(move || switch_id.to_string())
-        .relative()
-        .w(px(52.))
+        .flex()
+        .flex_none()
         .self_stretch()
-        .min_h(px(if desktop { ROW } else { PHONE_ROW }))
-        .when(!desktop, |switch| switch.justify_end());
-    let switch = pressable(
-        switch,
-        &switch_focus,
-        BUTTON_KEYS,
-        controls
-            .enabled
-            .then(|| act(cx, move |root, _, cx| root.toggle_beta(&id, !on, cx))),
-    );
+        .child(switch);
     let row = div()
         .relative()
         .flex()
@@ -669,15 +670,21 @@ fn detail(f: &Shown, phone: bool, controls: &Controls, page: &Page, cx: &Context
     let switch_id = SharedString::from("beta-detail-switch");
     let switch_focus = page.stop(&switch_id, cx);
     let on = feature.on;
-    let toggle = controls.enabled.then(|| {
+    let toggle = {
         let id = id.clone();
         act(cx, move |root, _, cx| root.toggle_beta(&id, !on, cx))
-    });
-    let switch = stretch_switch(switch_id.clone(), on, SwitchSize::Md, controls.enabled)
+    };
+    let switch = stretch_switch(switch_id.clone(), on, SwitchSize::Md, controls.enabled, |button| {
+        button.h(px(44.)).px_1()
+    })
+    .focus_handle(&switch_focus)
+    .leading(div().tw_text_xs().text_color(MUTED_FG()).child(on_off(on)))
+    .on_change(move |_, window, cx| toggle(window, cx));
+    let switch = div()
         .debug_selector(move || switch_id.to_string())
-        .h(px(44.))
-        .px_1()
-        .child(div().tw_text_xs().text_color(MUTED_FG()).child(on_off(on)));
+        .flex()
+        .flex_none()
+        .child(switch);
     let cell = || div().py_2().border_t_1().border_color(white(8.));
     let label_width = px(if phone { 92. } else { 120. });
     let info_row = |label: &'static str, value: Div, last: bool| {
@@ -779,7 +786,7 @@ fn detail(f: &Shown, phone: bool, controls: &Controls, page: &Page, cx: &Context
                                 }),
                         ),
                 )
-                .child(pressable(switch, &switch_focus, BUTTON_KEYS, toggle)),
+                .child(switch),
         )
         .child(
             div()

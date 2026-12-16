@@ -1354,6 +1354,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
+name = "egpui"
+version = "0.2.1"
+source = "git+https://github.com/4rtofl/EGPUI?branch=feat%2Fgasho-options#092a66d4798a04f057a5268ca3c017e4794c9eb3"
+dependencies = [
+ "gpui",
+ "image",
+]
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1833,6 +1842,7 @@ version = "0.1.0"
 dependencies = [
  "ashpd 0.13.13",
  "async-channel",
+ "egpui",
  "gasho-gpui-just-chat",
  "gpui",
  "gpui_platform",
@@ -2747,6 +2757,7 @@ dependencies = [
  "qoi",
  "ravif",
  "rayon",
+ "rgb",
  "tiff",
  "zune-core",
  "zune-jpeg",
