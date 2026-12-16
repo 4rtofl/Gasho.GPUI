@@ -23,7 +23,7 @@ use gasho_gpui::state::{
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, Renamed, basename, is_inside, remove_problem, rename_by_replacing, shown_status};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, FontWeight, HighlightStyle, KeyDownEvent, MouseButton,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyDownEvent, MouseButton,
     MouseMoveEvent, Pixels, PlatformInput, Point, ScrollHandle, SharedString, StyledText, Window, anchored, deferred,
     div, prelude::*, px, rgba,
 };
@@ -2849,7 +2849,12 @@ impl Root {
                     .iter()
                     .map(|(path, aside)| {
                         ComboboxOption::new(path.clone(), folder_repo_name(path).to_owned())
+                            // The text is what the search looks in; the element draws its CJK in the sans font.
                             .description(path.clone())
+                            .description_element({
+                                let path = SharedString::from(path.clone());
+                                move |_, _| mono_text(path.clone())
+                            })
                             .aside(aside.clone())
                     })
                     .collect();
@@ -2915,7 +2920,7 @@ impl Root {
             self.dialog_focus
                 .lists
                 .get(machine)
-                .map(|list| gpui::Focusable::focus_handle(list.combobox.read(cx), cx))
+                .map(|list| list.combobox.read(cx).focus_handle(cx))
         };
         let at = stops.iter().position(|(stop, _)| match stop {
             Stop::Field(i) => self.focus(*i, cx).is_focused(window),

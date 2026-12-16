@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, App, Bounds, Context, Div, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, Position,
-    Style, WeakEntity, Window, div, prelude::*,
+    Style, WeakEntity, Window, prelude::*,
 };
 
 use super::{Course, Timing, layout::Slide};
@@ -545,7 +545,6 @@ mod tests {
     use std::time::Duration;
 
     use gasho_gpui::motion::{Tween, ease};
-    use gpui::px;
 
     use super::*;
 

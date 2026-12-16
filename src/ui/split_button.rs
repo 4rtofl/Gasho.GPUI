@@ -278,7 +278,10 @@ mod tests {
         cx.run_until_parked();
         let press = |cx: &mut gpui::VisualTestContext| {
             let bounds = cx.debug_bounds("split").expect("drawn");
-            cx.simulate_click(point(bounds.left() + px(12.), bounds.center().y), Modifiers::default());
+            cx.simulate_click(
+                point(bounds.left() + px(12.), bounds.top() + px(12.)),
+                Modifiers::default(),
+            );
         };
         press(cx);
         card.update(cx, |card, cx| {

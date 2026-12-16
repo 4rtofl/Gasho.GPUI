@@ -1050,6 +1050,9 @@ fn plugin_section(info: &PluginInfo, page: &Page, cx: &Context<Root>) -> Div {
             m.trigger_margin = 10.;
             m.content_padding_x = 16.;
             m.content_padding_bottom = 16.;
+            m.subtitle_weight = FontWeight::NORMAL;
+            m.focus_ring_width = 2.;
+            m.focus_ring_offset = 0.;
         })
         .animated(!motion_reduced(cx));
     div()
