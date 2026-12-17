@@ -10,17 +10,18 @@
 
 use crate::ui::theme::NEUTRAL_300;
 use crate::ui::theme::rgb;
+use egpui::{SidebarLook, SidebarRow};
 use gasho_gpui::config;
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, OTHER_AGENTS, agent_name};
 use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, SharedString, Window, div, prelude::*, px};
+use std::rc::Rc;
 
 use super::super::anim::HoverColorsExt;
 use super::super::icons::icon;
 use super::super::input::TextInput;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::search_bar::{SearchBar, search_bar};
-use super::super::sidebar::motion::{Drawn, Motion, Part};
-use super::super::sidebar::{button_row, item_row, list_area, slot};
+use super::super::sidebar::{button_row, item_row, slot};
 use super::super::tab_stops::{BUTTON_KEYS, act, pressable};
 use super::super::theme::{
     EMERALD_700, FOREGROUND, INDIGO_600, MUTED_FG, ORANGE_700, RADIUS_MD, RADIUS_XL, ROSE_600, SECONDARY, SKY_600,
@@ -548,16 +549,23 @@ fn category_stop(id: Category) -> String {
     format!("settings-category-{}", id as usize)
 }
 
-/// The sidebar's content while the settings are open on a wide window: 「戻る」 at its top, the
-/// title and 「設定を探す」 under it (not while folded to its icons), and the categories as searched for, which move as
-/// the sidebar's rows do.
-pub(super) fn render_sidebar(page: &Page, collapsed: bool, motion: &Motion, cx: &Context<Root>) -> AnyElement {
-    motion.draw(Drawn::Settings);
-    let labels = motion.labels();
+/// The category row of the sidebar open: the one shown, whose ground glides to it.
+pub(super) fn open_row(page: &Page) -> Option<SharedString> {
+    let rows = categories(page.live, page.size, page.notify);
+    page.settings
+        .nav
+        .shown(&rows, false)
+        .map(|row| SharedString::from(category_stop(row.id)))
+}
+
+/// The top of the sidebar's content while the settings are open on a wide window: 「戻る」, and, not while folded to its
+/// icons, the title and 「設定を探す」. The part of the sidebar that stays has 8 of room around its content, which this has
+/// in its own.
+pub(super) fn render_sidebar_top(page: &Page, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
+    let collapsed = look.collapsed;
     let rows = categories(page.live, page.size, page.notify);
     let query = query(page.inputs, cx);
     let found = search(&rows, &query);
-    let shown = page.settings.nav.shown(&rows, false).map(|row| row.id);
     // The narrow window's list has its own 「戻る」 in place of this one: the two are not drawn at once.
     let header = div()
         .h(px(56.))
@@ -574,45 +582,9 @@ pub(super) fn render_sidebar(page: &Page, collapsed: bool, motion: &Motion, cx: 
             BUTTON_KEYS,
             Some(act(cx, |this, _, cx| this.leave_settings(cx))),
         ));
-    let item = |row: &Row| {
-        let id = row.id;
-        let active = shown == Some(id);
-        // gasho-web's sidebar item with a description (`min-h-9 py-1`), its badge at its right end.
-        let row = item_row(("settings-category", id as usize), Part::List, active, None, motion, cx)
-            .debug_selector(move || category_stop(id))
-            .py_1()
-            // Into the row's padding, as gasho-web's tile (`-mx-1`): folded, it stays where the row's icons are.
-            .child(tile(row, 28., 16.).mx(px(-4.)))
-            .when(!collapsed || labels > 0., |b| {
-                b.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .opacity(labels)
-                        .child(div().truncate().child(row.name))
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(11.))
-                                .line_height(px(16.))
-                                .text_color(SUBTLE_FG())
-                                .child(row.value.clone()),
-                        ),
-                )
-                .when(row.default, |b| b.child(default_badge().opacity(labels)))
-            });
-        pressable(
-            row,
-            &page.settings.stops.get(category_stop(id), cx),
-            BUTTON_KEYS,
-            Some(act(cx, move |this, _, cx| this.pick_settings_category(id, cx))),
-        )
-    };
     div()
-        .flex_1()
-        .min_h_0()
-        .flex()
-        .flex_col()
+        .mx(px(-8.))
+        .mt(px(-8.))
         .child(header)
         .when(!collapsed, |b| {
             b.child(
@@ -635,39 +607,95 @@ pub(super) fn render_sidebar(page: &Page, collapsed: bool, motion: &Motion, cx: 
                     .when(found.is_empty(), |b| b.child(none_found().px(px(10.)))),
             )
         })
-        .child(
-            list_area("settings-categories", false, cx)
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .px_2()
-                .pb_2()
-                .child(motion.marks(Part::List))
-                .children(
-                    groups(&found, !query.trim().is_empty())
-                        .into_iter()
-                        .map(|(title, rows)| {
+        .into_any_element()
+}
+
+/// `row`, which the keys come to by `focus`, doing `act` when pressed or when one of [`BUTTON_KEYS`] goes down, as
+/// [`pressable`] does a button: the click GPUI sends as Enter or Space is let go is left alone, the key having acted as
+/// it went down.
+fn pressed_row(row: SidebarRow, focus: &FocusHandle, act: impl Fn(&mut Window, &mut App) + 'static) -> SidebarRow {
+    let act = Rc::new(act);
+    let by_key = act.clone();
+    row.focus_handle(focus)
+        .on_click(move |event, window, cx| {
+            if !event.is_keyboard() {
+                act(window, cx);
+            }
+        })
+        .on_key_down(move |event, window, cx| {
+            if !event.is_held
+                && !event.keystroke.modifiers.modified()
+                && BUTTON_KEYS.contains(&event.keystroke.key.as_str())
+            {
+                by_key(window, cx);
+                cx.stop_propagation();
+            }
+        })
+}
+
+/// The categories as searched for, in the list of the sidebar while the settings are open on a wide window; they move
+/// as the sidebar's rows do.
+pub(super) fn render_sidebar_list(page: &Page, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
+    let (collapsed, labels) = (look.collapsed, look.labels);
+    let rows = categories(page.live, page.size, page.notify);
+    let query = query(page.inputs, cx);
+    let found = search(&rows, &query);
+    let item = |row: &Row| {
+        let id = row.id;
+        // gasho-web's sidebar item with a description (`min-h-9 py-1`), its badge at its right end.
+        let row = item_row(look, category_stop(id), None)
+            .py_1()
+            // Into the row's padding, as gasho-web's tile (`-mx-1`): folded, it stays where the row's icons are.
+            .child(tile(row, 28., 16.).mx(px(-4.)))
+            .when(!collapsed || labels > 0., |b| {
+                b.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .opacity(labels)
+                        .child(div().truncate().child(row.name))
+                        .child(
                             div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.))
-                                .when_some(title.filter(|_| !collapsed), |b, title| {
-                                    b.child(
-                                        div()
-                                            .px(px(10.))
-                                            .pt_4()
-                                            .pb_1()
-                                            .tw_text_xs()
-                                            .text_color(SUBTLE_FG())
-                                            .child(title),
-                                    )
-                                })
-                                .children(rows.into_iter().map(item))
-                        }),
-                ),
+                                .truncate()
+                                .text_size(px(11.))
+                                .line_height(px(16.))
+                                .text_color(SUBTLE_FG())
+                                .child(row.value.clone()),
+                        ),
+                )
+                .when(row.default, |b| b.child(default_badge().opacity(labels)))
+            });
+        pressed_row(
+            row,
+            &page.settings.stops.get(category_stop(id), cx),
+            act(cx, move |this, _, cx| this.pick_settings_category(id, cx)),
+        )
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .children(
+            groups(&found, !query.trim().is_empty())
+                .into_iter()
+                .map(|(title, rows)| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .when_some(title.filter(|_| !collapsed), |b, title| {
+                            b.child(
+                                div()
+                                    .px(px(10.))
+                                    .pt_4()
+                                    .pb_1()
+                                    .tw_text_xs()
+                                    .text_color(SUBTLE_FG())
+                                    .child(title),
+                            )
+                        })
+                        .children(rows.into_iter().map(item))
+                }),
         )
         .into_any_element()
 }
@@ -871,7 +899,7 @@ mod tests {
         use serde_json::json;
 
         use super::super::super::{Screen, tests::root_for_test};
-        use super::super::{render as render_page, sidebar};
+        use super::super::{render as render_page, replaces_list};
 
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
@@ -896,7 +924,7 @@ mod tests {
                     };
                     let page = root.settings_page(live);
                     render_page(&page, cx);
-                    sidebar(&page, &root.sidebar, cx).is_some()
+                    replaces_list(&page)
                 };
 
                 root.set_value(SETTINGS_QUERY, "前に探したもの", cx);

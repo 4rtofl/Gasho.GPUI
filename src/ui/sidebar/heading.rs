@@ -26,7 +26,7 @@ use super::super::icons::icon;
 use super::super::theme::{FOREGROUND, RADIUS_MD, SECONDARY, SIDEBAR_BORDER, SUBTLE_FG, TwText, alpha};
 use super::super::{LaunchPlacement, Live, Root, Screen, tooltip};
 use super::sorting::SortList;
-use super::{Look, Part, ROW, item_row, row_text, slot};
+use super::{Look, item_row, slot};
 
 /// gasho-web's `text-neutral-300` of a heading's count.
 const COUNT_TEXT: u32 = 0xd4d4d4;
@@ -83,8 +83,8 @@ pub(super) fn render(
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" · ");
-        return item_row(row, Part::List, false, Some(tip.into()), look.motion, cx)
-            .child(slot(lit_icon("folder-git-2", 18.)))
+        return item_row(look.row, row, Some(tip.into()))
+            .content(|color| slot(icon("folder-git-2", 18., color)).into_any_element())
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.toggle_fold_group(&id, cx);
                 this.toggle_sidebar(cx);
@@ -92,64 +92,78 @@ pub(super) fn render(
             .into_any_element();
     }
     let (fold, press) = (id.clone(), id.clone());
-    let selector = |part: &'static str| {
-        let id = id.clone();
-        move || format!("heading-{part}{id}")
-    };
-    let button = item_row(row, Part::List, false, None, look.motion, cx)
-        .debug_selector(selector(""))
+    let selector = |part: &'static str| format!("heading-{part}{id}");
+    let (title, description, hint) = (group.title.clone(), group.description.clone(), group.hint.clone());
+    let (open, selectors) = (
+        !group.folded,
+        [selector("title-"), selector("description-"), selector("badge-")],
+    );
+    let hinted = SharedString::from(format!("heading-hint-{id}"));
+    let button = item_row(look.row, row, None)
+        .selector(selector(""))
         .flex_1()
         .min_w_0()
         .h(px(28.))
         .min_h(px(28.))
-        .gap_1()
         .px(px(6.))
         .rounded(px(RADIUS_MD))
         .tw_text_xs()
-        .child(anim::chevron_lit(
-            "chevron",
-            Turn::Quarter,
-            !group.folded,
-            14.,
-            row_text(),
-            ROW,
-            Tween::TRANSITION.lasting(200),
-        ))
-        .child(
+        // Its text's color in the chevron, and the hint in a tooltip of the whole line.
+        .content(move |color| {
+            let [title_at, description_at, badge_at] = selectors;
             div()
-                .debug_selector(selector("title-"))
+                .id(hinted)
+                .flex()
+                .flex_1()
                 .min_w_0()
-                .truncate()
-                .font_weight(FontWeight::MEDIUM)
-                .child(group.title.clone()),
-        )
-        .when(!group.description.is_empty(), |b| {
-            b.child(
-                div()
-                    .debug_selector(selector("description-"))
-                    .min_w_0()
-                    .flex_shrink(2.)
-                    .truncate()
-                    .text_color(SUBTLE_FG())
-                    .child(group.description.clone()),
-            )
+                .h_full()
+                .items_center()
+                .gap_1()
+                .child(anim::chevron(
+                    "chevron",
+                    Turn::Quarter,
+                    open,
+                    14.,
+                    color,
+                    Tween::TRANSITION.lasting(200),
+                ))
+                .child(
+                    div()
+                        .debug_selector(move || title_at)
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(title),
+                )
+                .when(!description.is_empty(), |b| {
+                    b.child(
+                        div()
+                            .debug_selector(move || description_at)
+                            .min_w_0()
+                            .flex_shrink(2.)
+                            .truncate()
+                            .text_color(SUBTLE_FG())
+                            .child(description),
+                    )
+                })
+                .when_some(badge, |b, badge| {
+                    b.child(
+                        div()
+                            .debug_selector(move || badge_at)
+                            .ml_auto()
+                            .flex_none()
+                            .px(px(6.))
+                            .rounded(px(RADIUS_MD))
+                            .bg(SECONDARY())
+                            .text_size(px(11.))
+                            .tabular_nums()
+                            .text_color(rgb(COUNT_TEXT))
+                            .child(badge),
+                    )
+                })
+                .when(!hint.is_empty(), |b| b.tooltip(tooltip::text(hint)))
+                .into_any_element()
         })
-        .when_some(badge, |b, badge| {
-            b.child(
-                div()
-                    .debug_selector(selector("badge-"))
-                    .ml_auto()
-                    .flex_none()
-                    .px(px(6.))
-                    .rounded(px(RADIUS_MD))
-                    .bg(SECONDARY())
-                    .text_size(px(11.))
-                    .tabular_nums()
-                    .text_color(rgb(COUNT_TEXT))
-                    .child(badge),
-            )
-        })
-        .when(!group.hint.is_empty(), |b| b.tooltip(tooltip::text(group.hint.clone())))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, event: &MouseDownEvent, _, _| {
@@ -183,11 +197,6 @@ pub(super) fn render(
         .child(button)
         .children(launch_button(group, entries, live, look, cx))
         .into_any_element()
-}
-
-/// An icon of a heading, lit with its text under the pointer.
-fn lit_icon(name: &'static str, size: f32) -> impl IntoElement {
-    icon(name, size, row_text()).group_hover_now(ROW, |icon| icon.text_color(FOREGROUND()))
 }
 
 /// The 「＋」 of a category whose worktree to start in is on a working server that can start sessions now (gasho-web's
