@@ -1157,10 +1157,6 @@ struct Detail {
     permission_scroll: ScrollHandle,
     /// The `requestId` of the `session.interrupt` not answered yet.
     interrupting: Option<String>,
-    /// Whether the name is being edited, in the header.
-    editing_name: bool,
-    /// The `requestId` of the `session.rename` not answered yet.
-    renaming: Option<String>,
     /// Opened as soon as it was started, before gasho-hub lists it: its transcript is asked for once it is listed.
     awaiting: bool,
     /// What became of the last input or answer.
@@ -1225,8 +1221,6 @@ struct Detail {
     viewer: Option<Viewer>,
     /// An image the user sent, open over the whole window.
     attached: Option<attached_image::AttachedViewer>,
-    /// The `requestId` of the `session.fork` not answered yet.
-    forking: Option<String>,
     /// The `requestId` of the `session.stopTask` not answered yet, with the task (none: all of them).
     stopping: Option<(String, Option<String>)>,
     /// What the last `session.stopTask` said, and whether it failed (`useStopTasks`' `message`): under the list of the
@@ -1291,8 +1285,6 @@ impl Detail {
             forms: vec![],
             permission_scroll: ScrollHandle::new(),
             interrupting: None,
-            editing_name: false,
-            renaming: None,
             awaiting,
             notice: None,
             error: None,
@@ -1326,7 +1318,6 @@ impl Detail {
             emoji_closed: None,
             viewer: None,
             attached: None,
-            forking: None,
             stopping: None,
             stop_said: None,
             background_open: true,
@@ -1418,8 +1409,6 @@ impl Detail {
         let waited = self.loading == Some(Loading::Last)
             || self.answers.values().any(|a| matches!(a, Answer::Sending { .. }))
             || self.interrupting.is_some()
-            || self.renaming.is_some()
-            || self.forking.is_some()
             || self.stopping.is_some()
             || self.waking.is_some()
             || self.cancelling.is_some()
@@ -1427,8 +1416,6 @@ impl Detail {
         self.loading = None;
         self.answers.retain(|_, a| !matches!(a, Answer::Sending { .. }));
         self.interrupting = None;
-        self.renaming = None;
-        self.forking = None;
         self.stopping = None;
         self.waking = None;
         self.cancelling = None;
@@ -1891,13 +1878,6 @@ impl Live {
                     detail.skills_at = result.ok.then(Instant::now);
                     detail.skills_error =
                         (!result.ok).then(|| result.error.clone().unwrap_or_else(|| "読み込めませんでした。".into()));
-                } else if detail.forking.take_if(|r| *r == request_id).is_some() {
-                    detail.result(&result, "");
-                    if let (true, Some(session_id)) = (result.ok, &result.session_id) {
-                        detail.open_next = Some((detail.transcript.machine.clone(), session_id.clone()));
-                    } else if result.ok && detail.notice.is_none() {
-                        detail.notice = Some("フォークしました".into());
-                    }
                 } else if detail.stopping.take_if(|(r, _)| *r == request_id).is_some() {
                     detail.stop_said = if result.ok {
                         result.warning.clone().map(|warning| (warning.into(), false))
@@ -1944,11 +1924,6 @@ impl Live {
                         if result.ok && detail.notice.is_none() {
                             detail.notice = Some("中断しました".into());
                         }
-                    }
-                } else if detail.renaming.take_if(|r| *r == request_id).is_some() {
-                    detail.result(&result, "");
-                    if result.ok {
-                        detail.editing_name = false;
                     }
                 }
             }
@@ -2031,6 +2006,7 @@ const CODE: usize = 2;
 const INPUT: usize = 3;
 const FOLDER: usize = 4;
 const LAUNCH_NAME: usize = 5;
+/// The title of the chat open, being renamed on the screen of just-chat.
 const RENAME: usize = 6;
 const PALETTE: usize = 7;
 /// The new folder's name, in the launcher.
@@ -3171,18 +3147,14 @@ impl Root {
                     Some(detail) if detail.viewing() => &[],
                     // The conversation is hidden behind the panel that takes its place.
                     Some(_) if self.panel_alone() => &[],
-                    Some(detail) if live.open_session().is_some_and(|(_, s)| s.managed) => {
+                    Some(_) if live.open_session().is_some_and(|(_, s)| s.managed) => {
                         // On the pages, the card of what Claude asks takes the place of the message box.
                         let carded = live.keyed_card().is_some();
-                        match (self.header_open() && detail.editing_name, listing, carded) {
-                            (true, true, false) => &[RENAME, PAGE_QUERY, INPUT],
-                            (true, false, false) => &[RENAME, INPUT],
-                            (false, true, false) => &[PAGE_QUERY, INPUT],
-                            (false, false, false) => &[INPUT],
-                            (true, true, true) => &[RENAME, PAGE_QUERY],
-                            (true, false, true) => &[RENAME],
-                            (false, true, true) => &[PAGE_QUERY],
-                            (false, false, true) => &[],
+                        match (listing, carded) {
+                            (true, false) => &[PAGE_QUERY, INPUT],
+                            (false, false) => &[INPUT],
+                            (true, true) => &[PAGE_QUERY],
+                            (false, true) => &[],
                         }
                     }
                     Some(_) if listing => &[PAGE_QUERY],
@@ -3410,7 +3382,6 @@ impl Root {
                 BETA_QUERY => {}
                 HEADING_NEW => self.add_heading(cx),
                 HEADING_TITLE => self.submit_heading_title(window, cx),
-                RENAME => self.save_rename(cx),
                 _ => self.send_input(cx),
             },
             Screen::Connecting => {}
@@ -3540,9 +3511,6 @@ impl Root {
             detail.picks = picks;
         }
         self.set_value(INPUT, &draft_text, cx);
-        if ordinary {
-            self.set_value(RENAME, "", cx);
-        }
         self.sync_forms(cx);
         if ordinary && (self.select_open() || remembered) {
             self.keep_sidebar();
@@ -7143,56 +7111,6 @@ impl Root {
         }
     }
 
-    fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Screen::Connected(live) = &mut self.screen else {
-            return;
-        };
-        let Some(name) = live.open_session().map(|(_, s)| display_name(s)) else {
-            return;
-        };
-        let Some(detail) = &mut live.detail else {
-            return;
-        };
-        detail.editing_name = true;
-        self.set_value(RENAME, &name, cx);
-        window.focus(&self.focus(RENAME, cx), cx);
-        cx.notify();
-    }
-
-    fn cancel_rename(&mut self, cx: &mut Context<Self>) {
-        if let Some(detail) = self.detail_mut() {
-            detail.editing_name = false;
-        }
-        cx.notify();
-    }
-
-    fn save_rename(&mut self, cx: &mut Context<Self>) {
-        if self.composing(&[RENAME], cx) {
-            return;
-        }
-        let name = self.value(RENAME, cx);
-        if name.is_empty()
-            || self
-                .detail_mut()
-                .is_none_or(|d| !d.editing_name || d.renaming.is_some())
-        {
-            return;
-        }
-        let sent = self.send_for_session(
-            "名前を変えられませんでした",
-            |request_id, machine, session_id| ClientToHub::SessionRename {
-                request_id,
-                machine,
-                session_id,
-                name,
-            },
-            cx,
-        );
-        if let (Some(request_id), Some(detail)) = (sent, self.detail_mut()) {
-            detail.renaming = Some(request_id);
-        }
-    }
-
     /// Ctrl+Alt+W and the palette's 「セッションを削除」: the dialog asks whether to remove the open session.
     fn ask_remove_open(&mut self, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
@@ -9619,20 +9537,13 @@ mod tests {
                     ]}
                 ]))]
                 .into();
-                root.header = SessionHeader {
-                    roomy: true,
-                    small: true,
-                };
-                root.detail_mut().unwrap().editing_name = true;
                 root.sync_forms(cx);
                 root.toggle_option("p1", 0, 0, cx);
 
-                let rename = root.focus(RENAME, cx);
                 let prompt = root.focus(INPUT, cx);
                 let controls = root.form("p1").unwrap().question.as_ref().unwrap();
                 // The radio buttons are one stop, at the one chosen; then 答えずに止める and 回答する.
                 let targets = [
-                    &rename,
                     &controls.options[0][0].handle,
                     &controls.text[0].handle,
                     &controls.stop.handle,
@@ -9649,8 +9560,8 @@ mod tests {
                 };
                 live.machines.list = vec![question_session(json!([]))].into();
                 root.sync_forms(cx);
-                assert_eq!(root.visible_fields(cx), &[RENAME, INPUT]);
-                assert!(root.question_tab_target(false, Some(&rename), cx).is_none());
+                assert_eq!(root.visible_fields(cx), &[INPUT]);
+                assert!(root.question_tab_target(false, Some(&prompt), cx).is_none());
                 assert!(root.question_tab_target(true, Some(&prompt), cx).is_none());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();

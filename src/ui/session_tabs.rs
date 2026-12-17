@@ -24,8 +24,8 @@ use gasho_gpui::state::{
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, basename, shown_status};
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, ScrollEvent,
-    ScrollHandle, SharedString, Stateful, Window, deferred, div, point, prelude::*, px,
+    AnyElement, App, Context, Div, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, ScrollEvent, ScrollHandle,
+    SharedString, Stateful, Window, deferred, div, point, prelude::*, px,
 };
 
 use super::accounts::account_name;
@@ -37,7 +37,6 @@ use super::builtin_plugins::TERMINAL_TEST;
 use super::detail::View;
 use super::dialogs::Menu;
 use super::icons::icon;
-use super::input::TextInput;
 use super::parts::RootLayers;
 use super::scrollbar::ScrollbarsExt;
 use super::select::{OnPick, Select, SelectOption};
@@ -1241,13 +1240,7 @@ fn render_history(
     .with_priority(1)
 }
 
-pub fn render_header(
-    live: &Live,
-    detail: &Detail,
-    rename: Entity<TextInput>,
-    view: &View<'_>,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
+pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context<Root>) -> impl IntoElement + use<> {
     let over = view.layers.root;
     // The window is narrow: the top bar has the session's name and state.
     let narrow = view.narrow;
@@ -1346,9 +1339,6 @@ pub fn render_header(
                             .flex()
                             .items_center()
                             .gap_1()
-                            .when(session.managed && !detail.editing_name, |b| {
-                                b.child(render_actions(machine, session, detail, cx))
-                            })
                             .when(super::terminal::added(TERMINAL_TEST, &live.machines.plugins), |b| {
                                 b.child(icon_button("header-terminal-test", "terminal", 28., 14.).on_click(
                                     cx.listener(|root, _, window, cx| root.open_terminal(TERMINAL_TEST, window, cx)),
@@ -1369,9 +1359,6 @@ pub fn render_header(
                 cx,
             ))
         })
-        .when(open.is_some_and(|(_, s)| s.managed), |b| {
-            b.when(detail.editing_name, |b| b.child(render_rename(detail, rename, cx)))
-        })
 }
 
 /// The state of the session (gasho-web's `SessionState`): its `StatusBadge`, or "オフライン" while its working server is
@@ -1387,38 +1374,6 @@ pub(super) fn status_badge(id: &'static str, machine: &MachineInfo, session: &Se
             .into_any_element();
     }
     badge::status_badge(id, session, over)
-}
-
-/// Renaming, forking and removing a session started from Gasho.
-fn render_actions(
-    machine: &MachineInfo,
-    session: &SessionInfo,
-    detail: &Detail,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    let online = machine.connected;
-    let can_fork = machine.can_do(session.agent(), "fork");
-    let (remove_m, remove_s) = (machine.id.clone(), session.session_id.clone());
-    let (fork_m, fork_s) = (machine.id.clone(), session.session_id.clone());
-    let forking = detail.forking.is_some();
-    div()
-        .flex()
-        .items_center()
-        .child(
-            icon_button("header-rename", "pencil", 28., 14.)
-                .on_click(cx.listener(|this, _, window, cx| this.start_rename(window, cx))),
-        )
-        .children(can_fork.then(|| {
-            icon_button("header-fork", "git-fork", 28., 14.)
-                .when(!online || forking, |b| b.opacity(0.4))
-                .when(online && !forking, |b| {
-                    b.on_click(cx.listener(move |this, _, window, cx| this.ask_fork(&fork_m, &fork_s, window, cx)))
-                })
-        }))
-        .child(
-            icon_button("header-remove", "trash-2", 28., 14.)
-                .on_click(cx.listener(move |this, _, _, cx| this.ask_remove(&remove_m, &remove_s, cx))),
-        )
 }
 
 /// What the session is in, under its name (gasho-web's line of the header): why it waits, its repositories, or its
@@ -1710,25 +1665,6 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
         })
 }
 
-fn render_rename(detail: &Detail, field: Entity<TextInput>, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let saving = detail.renaming.is_some();
-    let ready = !saving && !field.read(cx).is_composing() && !field.read(cx).text().trim().is_empty();
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(div().flex_1().min_w_0().child(field))
-        .child(
-            button("rename-save", if saving { "保存中…" } else { "保存" }, ready).when(ready, |b| {
-                b.on_click(cx.listener(|this, _, _, cx| this.save_rename(cx)))
-            }),
-        )
-        .child(
-            quiet_button("rename-cancel", "キャンセル", true)
-                .on_click(cx.listener(|this, _, _, cx| this.cancel_rename(cx))),
-        )
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
@@ -1986,7 +1922,7 @@ mod dragging {
     use std::path::{Path, PathBuf};
 
     use gasho_gpui::config::{self, Config};
-    use gpui::{Bounds, Modifiers, ScrollDelta, TestAppContext, VisualTestContext, point, size};
+    use gpui::{Bounds, Entity, Modifiers, ScrollDelta, TestAppContext, VisualTestContext, point, size};
     use serde_json::json;
 
     use super::super::parts::window_for_test;
@@ -2450,7 +2386,7 @@ mod header_tests {
     use std::time::Duration;
 
     use gasho_gpui::config::{self, Config};
-    use gpui::{Modifiers, TestAppContext, VisualTestContext, point, size};
+    use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, size};
     use serde_json::{Value, json};
 
     use super::super::parts::window_for_test;
