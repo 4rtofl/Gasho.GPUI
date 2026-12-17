@@ -17,7 +17,7 @@ use gpui::{
 
 use super::dialogs::Dialog;
 use super::focus_ring::FocusRingExt;
-use super::{Root, Route, Screen};
+use super::{Popover, Root, Route, Screen};
 
 /// Enter and Space, as a `button` takes them.
 pub(super) const BUTTON_KEYS: &[&str] = &["enter", "space"];
@@ -472,6 +472,8 @@ impl Root {
             || live.detail.as_ref().is_none_or(|detail| detail.viewing())
             || self.palette.is_some()
             || self.menu.is_some()
+            // A list open over it has the keys, as Radix's menu keeps Tab; the usage details only show.
+            || self.popover.is_some_and(|popover| popover != Popover::Usage)
             || self.modal_open()
             || self.sidebar.drawer
             || self.panel_alone()
@@ -964,5 +966,75 @@ mod session_tests {
         assert!(root.read_with(cx, |root, _| root.panel_alone()));
         root.update(cx, |root, cx| root.close_panel(cx));
         assert!(tab(&root, cx, true), "closed");
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod presses_tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use gpui::{
+        Context, FocusHandle, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext, Window, div,
+        prelude::*, px,
+    };
+
+    use super::{BUTTON_KEYS, LINK_KEYS, presses};
+
+    /// A control made by [`presses`], counting how many times it acts.
+    struct Pressed {
+        focus: FocusHandle,
+        keys: &'static [&'static str],
+        times: Rc<Cell<usize>>,
+    }
+
+    impl Render for Pressed {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let times = self.times.clone();
+            let control = div().id("control").debug_selector(|| "control".into()).size(px(40.));
+            div()
+                .p_10()
+                .child(presses(control, &self.focus, self.keys, move |_, _| {
+                    times.set(times.get() + 1)
+                }))
+        }
+    }
+
+    fn press_and_let_go(cx: &mut VisualTestContext, key: &str) {
+        cx.simulate_keystrokes(key);
+        cx.simulate_event(KeyUpEvent {
+            keystroke: Keystroke::parse(key).unwrap(),
+        });
+        cx.run_until_parked();
+    }
+
+    // A `button` acts once as Enter or Space goes down, and not again as gpui clicks it as the key is let go; a link
+    // takes Enter alone. A click acts once. The controls of 「Beta 機能」, the settings and the conversation
+    // (`pressable` and `Stop::presses`) are made so.
+    #[gpui::test]
+    fn a_control_acts_once_by_each_key_it_takes_and_once_by_a_click(app: &mut TestAppContext) {
+        for (keys, by_space) in [(BUTTON_KEYS, 1), (LINK_KEYS, 0)] {
+            let times = Rc::new(Cell::new(0));
+            let (view, cx) = app.add_window_view(|_, cx| Pressed {
+                focus: cx.focus_handle(),
+                keys,
+                times: times.clone(),
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.activate_window();
+                let focus = view.read(cx).focus.clone();
+                window.focus(&focus, cx);
+            });
+            cx.run_until_parked();
+
+            press_and_let_go(cx, "enter");
+            assert_eq!(times.get(), 1, "Enter, {keys:?}");
+            press_and_let_go(cx, "space");
+            assert_eq!(times.get(), 1 + by_space, "Space, {keys:?}");
+            let at = cx.debug_bounds("control").expect("drawn").center();
+            cx.simulate_click(at, Modifiers::none());
+            assert_eq!(times.get(), 2 + by_space, "a click, {keys:?}");
+        }
     }
 }
