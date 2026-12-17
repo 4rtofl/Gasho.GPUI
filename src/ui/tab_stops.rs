@@ -414,6 +414,8 @@ impl Root {
             ("model", &toolbar.model),
             ("effort", &toolbar.effort),
             ("tools", &toolbar.tools),
+            ("background", &toolbar.background),
+            ("send", &toolbar.send),
         ];
         if let Some((name, _)) = buttons.into_iter().find(|(_, handle)| **handle == focused) {
             return format!("toolbar:{name}");
@@ -686,7 +688,8 @@ mod session_tests {
     use super::super::focus_ring::{drawn, focus_visible};
     use super::super::input::InputEvent;
     use super::super::parts::window_for_test;
-    use super::super::tests::root_for_test;
+    use super::super::test_hub::ws_hub;
+    use super::super::tests::{connect_for_test, root_for_test};
     use super::super::theme::{RING, alpha};
     use super::super::{INPUT, Root, Screen, SidePanel};
 
@@ -864,6 +867,130 @@ mod session_tests {
         let mut back = round_from_the_box(&root, cx, true);
         back.reverse();
         assert_eq!(back, gone);
+    }
+
+    /// The session s1 at `status`, working on a task in the background, with `text` in its message box.
+    fn with_background(root: &Entity<Root>, cx: &mut VisualTestContext, status: &str, text: &str) {
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.list = serde_json::from_value(json!([{"id": "m1", "name": "box", "connected": true,
+            "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": status, "managed": true, "background": [
+                {"id": "b1", "kind": "shell", "title": "試験を見張る", "command": "npm test"}
+            ]}]}]))
+            .unwrap();
+            root.inputs[INPUT].update(cx, |input, cx| input.set_text(text, cx));
+        });
+        redraw(root, cx);
+    }
+
+    /// The buttons under the message box among where Tab went.
+    fn buttons(gone: &[String]) -> Vec<&str> {
+        gone.iter()
+            .filter(|at| at.starts_with("toolbar:"))
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// Tab pressed from the message box until the focus comes to `to`.
+    fn tab_to(root: &Entity<Root>, cx: &mut VisualTestContext, to: &str) {
+        let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+        cx.update(|window, cx| window.focus(&message, cx));
+        redraw(root, cx);
+        for _ in 0..20 {
+            tab(root, cx, false);
+            if at(root, cx) == to {
+                return;
+            }
+        }
+        panic!("Tab did not come to {to}");
+    }
+
+    fn box_lit(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| root.read(cx).focus_within_box(window, cx))
+    }
+
+    // gasho-web's `BackgroundToggle` and send button are `button`s after the box's other buttons: Tab comes to the
+    // send button only while it can be pressed (`disabled={!sendReady}`), to send or to stop. Either lights the box's
+    // ring (`focus-within`), and is ringed in white at 40% (`focus-visible:ring-white/40`) as the keys bring the focus.
+    #[gpui::test]
+    fn tab_comes_to_the_background_tasks_and_the_send_buttons_while_they_can_be_pressed(app: &mut TestAppContext) {
+        let (root, cx) = session(app, true, json!([]), json!([]));
+        with_background(&root, cx, "idle", "");
+        let gone = round_from_the_box(&root, cx, false);
+        assert_eq!(
+            buttons(&gone).last(),
+            Some(&"toolbar:background"),
+            "nothing to send: {gone:?}"
+        );
+
+        with_background(&root, cx, "idle", "直して");
+        let gone = round_from_the_box(&root, cx, false);
+        assert!(
+            buttons(&gone).ends_with(&["toolbar:background", "toolbar:send"]),
+            "{gone:?}"
+        );
+        let mut back = round_from_the_box(&root, cx, true);
+        back.reverse();
+        assert_eq!(back, gone);
+
+        with_background(&root, cx, "busy", "");
+        let gone = round_from_the_box(&root, cx, false);
+        assert_eq!(buttons(&gone).last(), Some(&"toolbar:send"), "to stop: {gone:?}");
+
+        let white: Hsla = alpha(0xffffff, 0x66).into();
+        for button in ["toolbar:send", "toolbar:background"] {
+            tab_to(&root, cx, "toolbar:send");
+            if button == "toolbar:background" {
+                tab(&root, cx, true);
+            }
+            assert_eq!(at(&root, cx), button);
+            assert!(box_lit(&root, cx), "the box's ring lights on {button}");
+            let (times, color, _) = rings(&root, cx);
+            assert!(times > 0, "{button} is ringed");
+            assert_eq!(color, Some(white), "{button}");
+        }
+    }
+
+    // A browser's `button` acts as Enter goes down, and gives up the focus as it can no longer be pressed or goes (its
+    // focus fixup rule), the box's field taking the keys as with nothing focused: the send button sends, and as the box
+    // empties, Enter does not come to the stop button it turns into. The background tasks' button opens and closes its
+    // list, and gives up the focus as the tasks end.
+    #[gpui::test]
+    fn the_box_s_buttons_act_by_the_keys_and_give_up_the_focus_as_they_go(app: &mut TestAppContext) {
+        let (url, next) = ws_hub(&["session.input"]);
+        let (root, cx) = session(app, true, json!([]), json!([]));
+        root.update(cx, |root, cx| connect_for_test(root, &url, cx));
+        with_background(&root, cx, "idle", "直して");
+        let message_box = format!("input {INPUT}");
+
+        tab_to(&root, cx, "toolbar:send");
+        press_and_let_go(&root, cx, "enter");
+        assert_eq!(next()["text"], "直して");
+        // The frame the button's giving up asks for.
+        redraw(&root, cx);
+        assert_eq!(at(&root, cx), message_box, "given up as the box emptied");
+        with_background(&root, cx, "busy", "");
+        assert_eq!(at(&root, cx), message_box, "not back on the stop button");
+
+        with_background(&root, cx, "idle", "");
+        let open = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.background_open);
+        let was = open(cx);
+        tab_to(&root, cx, "toolbar:background");
+        press_and_let_go(&root, cx, "enter");
+        assert_eq!(open(cx), !was, "Enter");
+        press_and_let_go(&root, cx, "space");
+        assert_eq!(open(cx), was, "Space");
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.list[0].sessions[0].background.clear();
+        });
+        redraw(&root, cx);
+        redraw(&root, cx);
+        assert_eq!(at(&root, cx), message_box, "given up as the tasks ended");
     }
 
     /// A conversation without cards of a tool's call and its result, `times` times, each after a message: each call in a
