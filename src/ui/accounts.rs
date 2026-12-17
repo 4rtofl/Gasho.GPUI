@@ -122,6 +122,13 @@ impl Operation {
 }
 
 impl AgentUi {
+    /// What the list said and asked, which it does not keep while closed: gasho-web's go with its popover.
+    fn forget_said(&mut self) {
+        self.notice = None;
+        self.code_error = None;
+        self.confirm = None;
+    }
+
     fn clear_login(&mut self) {
         self.login = None;
         self.code = None;
@@ -261,8 +268,21 @@ impl Accounts {
                     } else if agent != ANTIGRAVITY {
                         row.sync(known);
                     }
+                    if !self.open {
+                        row.forget_said();
+                    }
                 }
             }
+        }
+    }
+
+    /// Closes the list: what it said and asked goes, as gasho-web's goes with its popover.
+    fn close(&mut self) {
+        self.open = false;
+        self.usage_read = None;
+        for row in self.machines.values_mut().flat_map(|agents| agents.values_mut()) {
+            row.code = None;
+            row.forget_said();
         }
     }
 
@@ -307,6 +327,9 @@ impl Accounts {
                     .and_then(|m| m.agent_accounts(agent))
                     .map_or(0, |a| a.accounts.len());
                 row.finish(operation, result, count);
+                if !self.open {
+                    row.forget_said();
+                }
                 break;
             }
         }
@@ -457,17 +480,7 @@ impl Root {
     }
 
     pub(super) fn close_accounts(&mut self, cx: &mut Context<Self>) {
-        self.accounts.open = false;
-        self.accounts.usage_read = None;
-        for row in self
-            .accounts
-            .machines
-            .values_mut()
-            .flat_map(|agents| agents.values_mut())
-        {
-            row.code = None;
-            row.confirm = None;
-        }
+        self.accounts.close();
         cx.notify();
     }
 
@@ -1410,7 +1423,10 @@ mod tests {
     #[test]
     fn command_result_is_for_one_server_and_request() {
         let machines = [machine("first", &["home"], None), machine("second", &["home"], None)];
-        let mut accounts = Accounts::default();
+        let mut accounts = Accounts {
+            open: true,
+            ..Default::default()
+        };
         accounts.sync(&machines, false);
         accounts
             .machines
@@ -1562,6 +1578,41 @@ mod tests {
         row.sync(machine("server", &["home", "new"], None).agent_accounts(CODEX));
         assert!(row.finished_login.is_none());
         assert_eq!(row.notice, Some(Ok("ログインしました。".into())));
+    }
+
+    // gasho-web's list goes with its popover: nothing it said or asked is kept closed, nor what is answered then.
+    #[test]
+    fn the_list_keeps_nothing_it_said_while_closed() {
+        fn codex(accounts: &mut Accounts) -> &mut AgentUi {
+            accounts.machines.get_mut("server").unwrap().get_mut(CODEX).unwrap()
+        }
+        let machines = [machine("server", &["home"], None)];
+        let mut accounts = Accounts {
+            open: true,
+            ..Default::default()
+        };
+        accounts.sync(&machines, false);
+        let denied = CommandResult {
+            error: Some("できませんでした。".into()),
+            ..Default::default()
+        };
+        codex(&mut accounts).pending = Some(("switch".into(), switch()));
+        accounts.result(&machines, "server", "switch", &denied);
+        codex(&mut accounts).code_error = Some("コードが違います。".into());
+        codex(&mut accounts).confirm = Some(switch());
+        assert_eq!(codex(&mut accounts).notice, Some(Err("できませんでした。".into())));
+
+        accounts.close();
+        let row = codex(&mut accounts);
+        assert_eq!((&row.notice, &row.code_error), (&None, &None));
+        assert!(row.confirm.is_none());
+
+        row.pending = Some(("again".into(), switch()));
+        accounts.result(&machines, "server", "again", &denied);
+        assert_eq!(codex(&mut accounts).notice, None, "answered while closed");
+        codex(&mut accounts).notice = Some(Ok("ログインしました。".into()));
+        accounts.sync(&machines, false);
+        assert_eq!(codex(&mut accounts).notice, None, "a login that ended while closed");
     }
 
     #[test]
