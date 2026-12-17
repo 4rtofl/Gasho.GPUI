@@ -233,13 +233,16 @@ pub(super) fn figure(key: &str, visual: &Visual, md: &Md) -> AnyElement {
 /// says (`h-7 gap-1 rounded-md px-2 text-[11.5px]`), muted, lit under the pointer (`hover:bg-surface-hover
 /// hover:text-foreground`, `transition-colors`), ringed while the keys brought the focus to it (`focus-visible:ring-2
 /// focus-visible:ring-ring`); pressed with a click, Enter or Space.
-fn action(
+fn action<F>(
     (id, selector): (String, &'static str),
     (mark, mark_color): (&'static str, Option<Hsla>),
     label: &'static str,
     md: &Md,
-    press: impl Fn(&mut super::Root, &mut Window, &mut gpui::Context<super::Root>) + 'static,
-) -> impl IntoElement + use<> {
+    press: F,
+) -> impl IntoElement + use<F>
+where
+    F: Fn(&mut super::Root, &mut Window, &mut gpui::Context<super::Root>) + 'static,
+{
     let stop = md.detail.stops.stop(id.clone(), md.cx);
     stop.presses(
         div()

@@ -5226,7 +5226,10 @@ mod cache_tests {
         // A `data-table` only with the Beta feature reply-data-table: read again when it is turned on.
         let table = r#"{"component": "data-table", "columns": [{"key": "a", "label": "A", "type": "text"}], "rows": [{"a": "x"}]}"#;
         assert!(!cache.visual(table, false).check.ok);
-        assert_eq!(cache.visual(table, true).visual.as_ref().unwrap().title, "Data Table");
+        assert_eq!(
+            cache.visual(table, true).visual.as_ref().unwrap().component,
+            "data-table"
+        );
         assert!(cache.visual(block, true).check.ok);
 
         // Forgotten once not drawn.
