@@ -1238,10 +1238,11 @@ mod tests {
                 let live = prepare(root);
                 live.chat.select(Page::New);
                 let (mut info, machines) = (live.machines.plugins[0].clone(), live.machines.list.clone());
-                assert!(settings(&info, &machines, true, cx).is_some());
+                let (errors, stops) = (HashMap::new(), super::super::tab_stops::Stops::default());
+                assert!(settings(&info, &machines, true, &errors, &stops, cx).is_some());
                 // An older Just Chat's first screen has no such setting.
                 info.manifest.api = "1.24".into();
-                assert!(settings(&info, &machines, true, cx).is_none());
+                assert!(settings(&info, &machines, true, &errors, &stops, cx).is_none());
 
                 root.chat_settings(cx);
                 assert_eq!(root.chat_live().unwrap().route, Route::Settings);

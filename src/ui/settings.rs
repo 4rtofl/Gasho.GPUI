@@ -3999,7 +3999,8 @@ mod screen_tests {
         redraw(&root, cx);
         redraw(&root, cx);
         let click = |cx: &mut VisualTestContext, selector: &str| {
-            cx.simulate_click(at(cx, selector).center(), gpui::Modifiers::none());
+            let center = at(cx, selector).center();
+            cx.simulate_click(center, gpui::Modifiers::none());
             redraw(&root, cx);
         };
         let key = ("just-chat".to_owned(), "workingServer".to_owned());
