@@ -15,13 +15,14 @@
 //! The window learns which was pressed last from [`watch_input`], on the element its window draws first.
 
 use gpui::{
-    AbsoluteLength, AnyElement, App, Bounds, Corners, CornersRefinement, Element, ElementId, FocusHandle, Global,
-    GlobalElementId, Hsla, InspectorElementId, InteractiveElement, Interactivity, IntoElement, LayoutId, ParentElement,
-    Pixels, StatefulInteractiveElement, StyleRefinement, Styled, Window, px, quad, transparent_black,
+    AbsoluteLength, AnyElement, App, BorderStyle, Bounds, Corners, CornersRefinement, Edges, Element, ElementId,
+    FocusHandle, Global, GlobalElementId, Hsla, InspectorElementId, InteractiveElement, Interactivity, IntoElement,
+    LayoutId, PaintQuad, ParentElement, Pixels, StatefulInteractiveElement, StyleRefinement, Styled, Window, point, px,
+    quad, transparent_black,
 };
 
-use super::theme::RING;
 use super::theme::alpha;
+use super::theme::{RADIUS_SM, RING};
 
 /// How wide the ring is, outside the border (`ring-2`).
 const RING_WIDTH: f32 = 2.;
@@ -99,6 +100,68 @@ fn browser_outline(
 
 /// How far Chromium's ring is off a checkbox.
 const CHECKBOX_OFFSET: f32 = 2.;
+
+/// The ring around a link the keys brought the focus to, as drawn on `lines`: the box of its text on each line it is
+/// on, in order. In gasho-web's card (`focus-visible:ring-2 focus-visible:ring-ring rounded-sm`), around the link as
+/// one box cut where its lines break (`box-decoration-break: slice`): open at the end of a line it goes on from and at
+/// the start of the line it goes on to. Elsewhere (`outline`), Chromium's ring for an `<a>` with no ring of its own,
+/// right on its edge, around each line.
+pub(super) fn link_ring(lines: &[Bounds<Pixels>], outline: bool) -> Vec<PaintQuad> {
+    if outline {
+        let color = alpha(RING(), 0x80).into();
+        return (lines.iter())
+            .flat_map(|line| browser_outline(*line, Corners::default(), color, 0.))
+            .map(|(edge, corners, color)| {
+                quad(
+                    edge,
+                    corners,
+                    transparent_black(),
+                    px(RING_WIDTH),
+                    color,
+                    BorderStyle::Solid,
+                )
+            })
+            .collect();
+    }
+    let width = px(RING_WIDTH);
+    let last = lines.len().saturating_sub(1);
+    (lines.iter().enumerate())
+        .map(|(i, line)| {
+            let (starts, ends) = (i == 0, i == last);
+            let side = |closed: bool| if closed { width } else { px(0.) };
+            let corner = |closed: bool| if closed { px(RADIUS_SM + RING_WIDTH) } else { px(0.) };
+            let edge = Bounds::from_corners(
+                point(line.left() - side(starts), line.top() - width),
+                point(line.right() + side(ends), line.bottom() + width),
+            );
+            let corners = Corners {
+                top_left: corner(starts),
+                top_right: corner(ends),
+                bottom_right: corner(ends),
+                bottom_left: corner(starts),
+            };
+            let sides = Edges {
+                top: width,
+                right: side(ends),
+                bottom: width,
+                left: side(starts),
+            };
+            quad(edge, corners, transparent_black(), sides, RING(), BorderStyle::Solid)
+        })
+        .collect()
+}
+
+/// Draws [`link_ring`].
+pub(super) fn paint_link_ring(lines: &[Bounds<Pixels>], outline: bool, window: &mut Window) {
+    let rings = link_ring(lines, outline);
+    #[cfg(test)]
+    if let Some(ring) = rings.last() {
+        drawn::count(ring.border_color, outline);
+    }
+    for ring in rings {
+        window.paint_quad(ring);
+    }
+}
 
 /// A control with the ring around it while the keyboard brought it the focus ([`FocusRingExt::focus_ring`]).
 pub(super) struct Ringed<E> {
@@ -258,7 +321,7 @@ impl<E: Styled + IntoElement + 'static> Element for Ringed<E> {
                     transparent_black(),
                     px(RING_WIDTH),
                     color,
-                    gpui::BorderStyle::Solid,
+                    BorderStyle::Solid,
                 ));
             }
         }
@@ -352,6 +415,81 @@ mod tests {
         assert_eq!(white.1, Corners::all(px(14.)));
         assert_eq!(ring.0, Bounds::new(point(px(9.), px(19.)), size(px(102.), px(42.))));
         assert_eq!(ring.1, Corners::all(px(13.)));
+    }
+
+    // gasho-web's card's link, broken over two lines: its ring (`ring-2`, 2px out, round as `rounded-sm` and the ring)
+    // goes round it as one box cut at the break, closed at its start on the first line and at its end on the last.
+    #[test]
+    fn a_link_broken_over_lines_is_ringed_as_one_box_cut_at_the_break() {
+        let lines = [
+            Bounds::from_corners(point(px(300.), px(10.)), point(px(400.), px(27.))),
+            Bounds::from_corners(point(px(0.), px(34.)), point(px(50.), px(51.))),
+        ];
+        let rings = link_ring(&lines, false);
+        let [first, last] = rings.as_slice() else {
+            panic!("a ring on each line: {}", rings.len());
+        };
+        let (width, round) = (px(2.), px(8.));
+        assert_eq!(
+            first.bounds,
+            Bounds::from_corners(point(px(298.), px(8.)), point(px(400.), px(29.)))
+        );
+        assert_eq!(
+            first.border_widths,
+            Edges {
+                top: width,
+                right: px(0.),
+                bottom: width,
+                left: width
+            }
+        );
+        assert_eq!(
+            (first.corner_radii.top_left, first.corner_radii.top_right),
+            (round, px(0.))
+        );
+        assert_eq!(
+            last.bounds,
+            Bounds::from_corners(point(px(0.), px(32.)), point(px(52.), px(53.)))
+        );
+        assert_eq!(
+            last.border_widths,
+            Edges {
+                top: width,
+                right: width,
+                bottom: width,
+                left: px(0.)
+            }
+        );
+        assert_eq!(
+            (last.corner_radii.bottom_left, last.corner_radii.bottom_right),
+            (px(0.), round)
+        );
+        assert_eq!(first.border_color, Hsla::from(RING()));
+
+        let one = link_ring(&lines[..1], false);
+        assert_eq!(one[0].border_widths, Edges::all(width), "closed all round on one line");
+        assert_eq!(one[0].corner_radii, Corners::all(round));
+    }
+
+    // Chromium's ring for an `<a>` with no ring of its own: as a `<button>`'s, right on its edge, around each line.
+    #[test]
+    fn a_link_of_plain_text_has_chromiums_ring_around_each_line() {
+        let lines = [
+            Bounds::from_corners(point(px(300.), px(10.)), point(px(400.), px(27.))),
+            Bounds::from_corners(point(px(0.), px(34.)), point(px(50.), px(51.))),
+        ];
+        let rings = link_ring(&lines, true);
+        let color: Hsla = alpha(RING(), 0x80).into();
+        let edges: Vec<_> = rings.iter().map(|ring| (ring.bounds, ring.border_color)).collect();
+        assert_eq!(
+            edges,
+            [
+                (lines[0].dilate(px(2.)), gpui::white()),
+                (lines[0].dilate(px(1.)), color),
+                (lines[1].dilate(px(2.)), gpui::white()),
+                (lines[1].dilate(px(1.)), color),
+            ]
+        );
     }
 
     struct Button {
