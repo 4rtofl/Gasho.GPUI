@@ -74,6 +74,7 @@ mod stretch_switch;
 mod tab_stops;
 mod tabs;
 mod terminal;
+mod terminal_scrollbar;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "../../tests/common/mod.rs"]
 mod test_hub;
