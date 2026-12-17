@@ -2188,7 +2188,7 @@ mod dialog_tests {
                 let first = next();
                 assert_eq!(first["machine"], "m1");
                 root.ws_event(
-                    event(json!({"type": "command.result", "requestId": first["requestId"], "result": {"ok": true}})),
+                    event(json!({"type": "command.result", "requestId": first["requestId"], "machine": "m1", "result": {"ok": true}})),
                     cx,
                 );
 
