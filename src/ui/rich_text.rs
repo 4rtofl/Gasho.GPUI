@@ -96,6 +96,11 @@ pub struct RichText {
 }
 
 impl RichText {
+    /// Where its text was laid out, once it is prepainted.
+    pub(super) fn layout(&self) -> &TextLayout {
+        self.styled.layout()
+    }
+
     /// Its links as controls the keys come to, as a browser's `<a>`, `stops` each of [`Inlines::links`] in turn: Tab
     /// brings the focus to them in the order of the text, and a click on one gives it the focus; Enter opens it, Space
     /// does not; it is ringed ([`paint_link_ring`]) while the keys brought it there, as Chromium rings an `<a>` with
@@ -496,16 +501,18 @@ impl Element for RichText {
 }
 
 /// A stretch of a laid out text on one of its lines.
-struct LineStretch {
-    left: Pixels,
-    right: Pixels,
+pub(super) struct LineStretch {
+    pub(super) left: Pixels,
+    pub(super) right: Pixels,
+    /// The top of its line, as high as the text's line height.
+    pub(super) top: Pixels,
     baseline: Pixels,
     /// The line's descent, under its baseline.
     descent: Pixels,
 }
 
 /// Where `range` of `text` is drawn: a stretch for each line it is on, as GPUI's text paints its lines.
-fn lines_of(
+pub(super) fn lines_of(
     layout: &TextLayout,
     text: &str,
     range: Range<usize>,
@@ -543,16 +550,14 @@ fn lines_of(
             }
             let first_x = if row == 0 { px(0.) } else { laid.x_for_index(start) };
             let width = next.map_or(laid.width, |next| laid.x_for_index(next)) - first_x;
-            let shift = match align {
-                TextAlign::Left => px(0.),
-                TextAlign::Center => (bounds.size.width - width) / 2.,
-                TextAlign::Right => bounds.size.width - width,
-            };
+            let shift = shift(align, bounds.size.width, width);
             let x = |i: usize| bounds.left() + shift + laid.x_for_index(i) - first_x;
+            let top = origin.y + line_height * row as f32;
             stretches.push(LineStretch {
                 left: x(a),
                 right: x(b),
-                baseline: origin.y + line_height * row as f32 + baseline,
+                top,
+                baseline: top + baseline,
                 descent: laid.descent,
             });
         }
@@ -562,4 +567,51 @@ fn lines_of(
         line_start = line_end + 1;
     }
     stretches
+}
+
+/// How far right of its box a line `width` wide starts, in a box `room` wide.
+fn shift(align: TextAlign, room: Pixels, width: Pixels) -> Pixels {
+    match align {
+        TextAlign::Left => px(0.),
+        TextAlign::Center => (room - width) / 2.,
+        TextAlign::Right => room - width,
+    }
+}
+
+/// The place in `text`, laid out in `bounds` as `layout`, nearest to `position`: on the line at its height, or on the
+/// first or last line above or under them, the nearest across, as GPUI's text paints its lines.
+pub(super) fn index_at(
+    layout: &TextLayout,
+    align: TextAlign,
+    bounds: Bounds<Pixels>,
+    position: Point<Pixels>,
+) -> usize {
+    let line_height = layout.line_height();
+    let lines = layout.line_layouts();
+    let last = lines.len().saturating_sub(1);
+    let (mut top, mut line_start) = (bounds.top(), 0);
+    for (n, line) in lines.iter().enumerate() {
+        let laid = &line.unwrapped_layout;
+        let starts: Vec<usize> = std::iter::once(0)
+            .chain(
+                line.wrap_boundaries
+                    .iter()
+                    .map(|b| laid.runs[b.run_ix].glyphs[b.glyph_ix].index),
+            )
+            .collect();
+        let height = line_height * starts.len() as f32;
+        if position.y >= top + height && n < last {
+            top += height;
+            line_start += line.len() + 1;
+            continue;
+        }
+        let row = (((position.y - top) / line_height).floor().max(0.) as usize).min(starts.len() - 1);
+        let start = starts[row];
+        let next = starts.get(row + 1).copied();
+        let first_x = if row == 0 { px(0.) } else { laid.x_for_index(start) };
+        let width = next.map_or(laid.width, |next| laid.x_for_index(next)) - first_x;
+        let x = (position.x - bounds.left() - shift(align, bounds.size.width, width)).clamp(px(0.), width) + first_x;
+        return line_start + laid.closest_index_for_x(x).clamp(start, next.unwrap_or(line.len()));
+    }
+    0
 }

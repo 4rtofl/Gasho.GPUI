@@ -17,11 +17,12 @@ use gasho_gpui::markdown::{self, Alignment, Block, Inline, List, Table};
 use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gpui::{
     AnyElement, App, Context, Div, Element, ElementId, FontStyle, FontWeight, Global, GlobalElementId, HighlightStyle,
-    InspectorElementId, LayoutId, Pixels, Point, RenderImage, ScrollEvent, SharedString, StrikethroughStyle, TextAlign,
-    UnderlineStyle, Window, canvas, div, img, prelude::*, px, relative,
+    InspectorElementId, LayoutId, Pixels, Point, RenderImage, ScrollEvent, SharedString, StrikethroughStyle,
+    StyledText, TextAlign, UnderlineStyle, Window, canvas, div, img, prelude::*, px, relative,
 };
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
+use super::conversation_pick::{Copied, Kind, Laid, Mark, Path, TextPicks};
 use super::detail::{place, render_visual};
 use super::focus_ring::FocusRingExt;
 use super::fonts::{is_cjk, mono_text};
@@ -66,6 +67,8 @@ pub(super) struct Md<'a> {
     pub(super) data_table: bool,
     /// Claude's reply in the conversation: its images are pictures.
     pub(super) pictures: Option<Pictures<'a>>,
+    /// In the conversation, whose text is picked out with the mouse: where its pieces of text say they are drawn.
+    pub(super) picks: Option<&'a TextPicks>,
     pub(super) cx: &'a Context<'a, Root>,
 }
 
@@ -92,11 +95,12 @@ struct Picture {
 
 /// The blocks of a text (`BODY`): 14px, the first one's top margin and the last one's bottom margin left out.
 pub(super) fn body(key: &str, blocks: &[Block], md: &Md) -> AnyElement {
+    let path = Path::new(key.to_owned(), Kind::Block);
     stack(
         blocks
             .iter()
             .enumerate()
-            .map(|(i, block)| md.block(&format!("{key}-{i}"), block, Place::Flow, false)),
+            .map(|(i, block)| md.block(&format!("{key}-{i}"), block, Place::Flow, false, &path)),
     )
     .0
     .text_size(px(14. * md.scale))
@@ -176,6 +180,18 @@ impl Place {
         }
     }
 
+    /// How a paragraph's text is set apart in the copied text ([`Kind`]) where it is: as a paragraph's (`p`), or in
+    /// none of its own, as the text right in an item of a list with no blank line in it (gasho-web's `MarkdownText`)
+    /// or in an item's `div` (a card's `MarkdownBlocks`, whose items are `tight`), which both set it on lines of its
+    /// own as the item does.
+    fn paragraph(self, look: Look) -> Option<Kind> {
+        match self {
+            Self::Flow => Some(Kind::Paragraph),
+            Self::Item { loose: true, .. } if look == Look::Text => Some(Kind::Paragraph),
+            Self::Item { .. } => None,
+        }
+    }
+
     fn list_margin(self, look: Look) -> f32 {
         match self {
             Self::Item { task: false, .. } => 4.,
@@ -232,12 +248,16 @@ fn marker(list: &List, item: usize, numbered: bool) -> Option<(String, Option<gp
 }
 
 impl Md<'_> {
-    /// `numbered`: the block is in an ordered list.
-    fn block(&self, key: &str, block: &Block, place: Place, numbered: bool) -> Flowed {
+    /// `numbered`: the block is in an ordered list. `path`: the blocks it is in.
+    fn block(&self, key: &str, block: &Block, place: Place, numbered: bool, path: &Path) -> Flowed {
         match block {
             Block::Paragraph(spans) => {
                 let margin = place.paragraph_margin();
-                Flowed::new(self.text(key, spans), margin, margin)
+                let path = match place.paragraph(self.look) {
+                    Some(kind) => path.inside(key.to_owned(), kind),
+                    None => path.clone(),
+                };
+                Flowed::new(self.text(key, spans, &path), margin, margin)
             }
             Block::Heading { level, spans } => {
                 let look = heading(*level);
@@ -249,7 +269,7 @@ impl Md<'_> {
                     .line_height(relative(look.leading))
                     .font_weight(look.weight)
                     .when(look.muted, |h| h.text_color(MUTED_FG()))
-                    .child(self.text(key, spans));
+                    .child(self.text(key, spans, &path.inside(key.to_owned(), Kind::Block)));
                 Flowed::new(heading, look.top, look.bottom)
             }
             Block::CodeBlock { lang, code } => {
@@ -262,15 +282,16 @@ impl Md<'_> {
                         16.,
                     );
                 }
-                Flowed::new(self.code_block(key, lang, code), 16., 16.)
+                Flowed::new(self.code_block(key, lang, code, path), 16., 16.)
             }
-            Block::List(list) => self.list(key, list, place, numbered),
+            Block::List(list) => self.list(key, list, place, numbered, path),
             Block::Quote(blocks) => {
+                let path = path.inside(key.to_owned(), Kind::Block);
                 let (quote, top, bottom) = stack(
                     blocks
                         .iter()
                         .enumerate()
-                        .map(|(i, block)| self.block(&format!("{key}-{i}"), block, Place::Flow, numbered)),
+                        .map(|(i, block)| self.block(&format!("{key}-{i}"), block, Place::Flow, numbered, &path)),
                 );
                 let quote = quote
                     .border_l_2()
@@ -279,7 +300,7 @@ impl Md<'_> {
                     .text_color(MUTED_FG());
                 Flowed::new(quote, top.max(8.), bottom.max(8.))
             }
-            Block::Table(table) => Flowed::new(self.table(key, table), 12., 12.),
+            Block::Table(table) => Flowed::new(self.table(key, table, path), 12., 12.),
             Block::Rule => Flowed::new(div().h(px(1.)).bg(border()), 16., 16.),
             Block::Html(text) => Flowed::new(div().min_w_0().child(text.clone()), 0., 0.),
         }
@@ -292,6 +313,23 @@ impl Md<'_> {
         rich_text(id, Rc::new(inlines)).keys(stops, self.look == Look::Text)
     }
 
+    /// `inlines` drawn as `id`, a piece of the conversation's text in `path`.
+    fn rich_piece(&self, id: SharedString, inlines: Inlines, path: &Path) -> AnyElement {
+        if self.picks.is_none() {
+            return self.rich(id, inlines).into_any_element();
+        }
+        let mark = Mark::new(id.clone(), inlines.text.clone(), path.clone(), Copied::of(&inlines));
+        self.piece(self.rich(id, inlines), mark)
+    }
+
+    /// `element`, a piece of the conversation's text, `mark`.
+    fn piece(&self, element: impl Laid, mark: Mark) -> AnyElement {
+        match self.picks {
+            Some(picks) => picks.piece(element, mark).into_any_element(),
+            None => element.into_any_element(),
+        }
+    }
+
     /// The focus of each of the links of `inlines`, drawn as `id`.
     fn link_stops(&self, id: &str, inlines: &Inlines) -> Vec<Stop> {
         (0..inlines.links.len())
@@ -301,7 +339,7 @@ impl Md<'_> {
 
     /// The text of a paragraph or a heading. With [`Pictures`], the images that are pictures are cut out of it, each on a
     /// line of its own, or beside the pictures right before it: gasho-web's are in the line of text (`inline-block`).
-    fn text(&self, key: &str, spans: &[Inline]) -> AnyElement {
+    fn text(&self, key: &str, spans: &[Inline], path: &Path) -> AnyElement {
         let id = |i: usize| {
             SharedString::from(if i == 0 {
                 format!("{key}-text")
@@ -310,20 +348,20 @@ impl Md<'_> {
             })
         };
         let Some(pictures) = self.pictures else {
-            return self.rich(id(0), inlines_in(spans, self.look)).into_any_element();
+            return self.rich_piece(id(0), inlines_in(spans, self.look), path);
         };
         let mut cuts = cut_at_pictures(spans, self.look, &|url| self.picture(url, pictures.online).is_some());
         if let [Cut::Text(_)] = cuts.as_slice()
             && let Some(Cut::Text(text)) = cuts.pop()
         {
-            return self.rich(id(0), text).into_any_element();
+            return self.rich_piece(id(0), text, path);
         }
         let mut column = div().min_w_0().flex().flex_col();
         let mut row: Option<Div> = None;
         for (i, cut) in cuts.into_iter().enumerate() {
             match cut {
                 Cut::Text(text) => {
-                    column = column.children(row.take()).child(self.rich(id(i), text));
+                    column = column.children(row.take()).child(self.rich_piece(id(i), text, path));
                 }
                 Cut::Break => column = column.children(row.take()),
                 Cut::Picture(url) => {
@@ -413,10 +451,14 @@ impl Md<'_> {
             .into_any_element()
     }
 
-    /// `CodeBlock`: its language and a copy button over it, its lines never wrapped.
-    fn code_block(&self, key: &str, lang: &str, code: &str) -> impl IntoElement + use<> {
+    /// `CodeBlock`: its language and a copy button over it, its lines never wrapped. In the copied text, a `figure`
+    /// with a `figcaption` of its language and its button, each a flex item, over its `pre`, all blocks.
+    fn code_block(&self, key: &str, lang: &str, code: &str, path: &Path) -> impl IntoElement + use<> {
+        let figure = path.inside(key.to_owned(), Kind::Block);
+        let caption = figure.inside(format!("{key}-caption"), Kind::Block);
         let scale = self.scale;
         let copied = self.detail.copied.as_deref() == Some(key);
+        let label = if copied { "コピーしました" } else { "コピー" };
         let (copy_key, copy_code) = (key.to_owned(), code.to_owned());
         let group = SharedString::from(format!("{key}-copy"));
         let color = if copied { rgb(EMERALD) } else { MUTED_FG() };
@@ -450,7 +492,18 @@ impl Md<'_> {
                 icon(if copied { "code-check" } else { "code-copy" }, 12., rgb(color))
                     .group_hover_now(group, move |i| if copied { i } else { i.text_color(FOREGROUND()) }),
             )
-            .child(if copied { "コピーしました" } else { "コピー" })
+            .child(
+                self.piece(
+                    StyledText::new(label),
+                    Mark::new(
+                        format!("{key}-copy-label"),
+                        label.into(),
+                        caption.inside(format!("{key}-copy"), Kind::Block),
+                        Copied::Drawn,
+                    )
+                    .in_button(),
+                ),
+            )
             // `focus-visible:ring-2 focus-visible:ring-ring`.
             .focus_ring(Some(&copy_stop.focus))
             .ring_color(RING());
@@ -489,7 +542,15 @@ impl Md<'_> {
                             .font_family(MONO)
                             .text_size(px(11. * scale))
                             .text_color(MUTED_FG())
-                            .child(mono_text(lang.to_owned())),
+                            .child(self.piece(
+                                mono_text(lang.to_owned()),
+                                Mark::new(
+                                    format!("{key}-lang"),
+                                    lang.to_owned().into(),
+                                    caption.inside(format!("{key}-lang"), Kind::Block),
+                                    Copied::Drawn,
+                                ),
+                            )),
                     )
                     .child(button),
             )
@@ -516,7 +577,13 @@ impl Md<'_> {
                             .text_size(px(12.5 * scale))
                             .line_height(relative(1.7))
                             .text_color(alpha(FOREGROUND(), 0xe6))
-                            .child(mono_text(expand_tabs(code))),
+                            .child({
+                                let drawn = SharedString::from(expand_tabs(code));
+                                let path = figure.inside(format!("{key}-pre"), Kind::Block);
+                                let mark =
+                                    Mark::new(format!("{key}-code-text"), drawn.clone(), path, Copied::code(code));
+                                self.piece(mono_text(drawn), mark)
+                            }),
                     )
                     .focus_ring(Some(&code_stop.focus))
                     .ring_color(RING())
@@ -524,8 +591,9 @@ impl Md<'_> {
             )
     }
 
-    fn list(&self, key: &str, list: &List, place: Place, numbered: bool) -> Flowed {
+    fn list(&self, key: &str, list: &List, place: Place, numbered: bool, path: &Path) -> Flowed {
         let numbered_in = numbered || list.ordered;
+        let path = path.inside(key.to_owned(), Kind::Block);
         let count = list.items.len();
         let items = list.items.iter().enumerate().map(|(i, item)| {
             let task = item.checked.is_some();
@@ -533,12 +601,11 @@ impl Md<'_> {
                 task,
                 loose: list.loose,
             };
-            let (content, top, bottom) = stack(
-                item.blocks
-                    .iter()
-                    .enumerate()
-                    .map(|(j, block)| self.block(&format!("{key}-{i}-{j}"), block, inside, numbered_in)),
-            );
+            let item_path = path.inside(format!("{key}-{i}"), Kind::Block);
+            let (content, top, bottom) = stack(item.blocks.iter().enumerate().map(|(j, block)| {
+                let key = format!("{key}-{i}-{j}");
+                self.block(&key, block, inside, numbered_in, &item_path)
+            }));
             // An item's marker sits left of it (`list-style-position: outside`); a task's box starts its first line.
             let marker = marker(list, i, numbered);
             let row = div()
@@ -567,7 +634,7 @@ impl Md<'_> {
         Flowed::new(column.pl(px(indent)), top.max(margin), bottom.max(margin))
     }
 
-    fn table(&self, key: &str, table: &Table) -> impl IntoElement + use<> {
+    fn table(&self, key: &str, table: &Table, path: &Path) -> impl IntoElement + use<> {
         let cells = |row: &[Vec<Inline>], r: usize| {
             (row.iter().enumerate())
                 .map(|(c, cell)| {
@@ -597,6 +664,7 @@ impl Md<'_> {
                     .map(|(r, row)| cells(row, r + 1))
                     .collect(),
                 outline: self.look == Look::Text,
+                picks: (self.picks).map(|picks| (picks.clone(), path.inside(key.to_owned(), Kind::Block))),
             })
     }
 }
@@ -677,6 +745,9 @@ struct TableFit {
     rows: Vec<Vec<TableCell>>,
     /// Its links are ringed as Chromium rings an `<a>` ([`RichText::keys`]).
     outline: bool,
+    /// In the conversation: where its cells say they are drawn, and where it is (a `table`, whose rows are `tr`s and
+    /// cells `th`s and `td`s).
+    picks: Option<(TextPicks, Path)>,
 }
 
 /// A cell of a table: its text, and the focus of each of its links.
@@ -723,6 +794,20 @@ impl TableFit {
         fits
     }
 
+    /// The text of the cell `c` of the row `r`.
+    fn cell(&self, cell: &TableCell, r: usize, c: usize) -> AnyElement {
+        let key = SharedString::from(format!("{}-{r}-{c}", self.key));
+        let text = rich_text(key.clone(), cell.inlines.clone()).keys(cell.stops.clone(), self.outline);
+        let Some((picks, path)) = &self.picks else {
+            return text.into_any_element();
+        };
+        let path = path
+            .inside(format!("{}-r{r}", self.key), Kind::Block)
+            .inside(key.clone(), Kind::Cell);
+        let mark = Mark::new(key, cell.inlines.text.clone(), path, Copied::of(&cell.inlines));
+        picks.piece(text, mark).into_any_element()
+    }
+
     fn build(&self, fits: &[Fit]) -> AnyElement {
         let narrowest: f32 = fits.iter().map(|fit| fit.min).sum();
         let row = |cells: &[TableCell], head: bool, r: usize| {
@@ -755,13 +840,7 @@ impl TableFit {
                                         Alignment::Right => TextAlign::Right,
                                     })
                                 })
-                                .child(
-                                    rich_text(
-                                        SharedString::from(format!("{}-{r}-{c}", self.key)),
-                                        cell.inlines.clone(),
-                                    )
-                                    .keys(cell.stops.clone(), self.outline),
-                                );
+                                .child(self.cell(cell, r, c));
                             cell_box.style().flex_grow = Some(fit.max);
                             cell_box.style().flex_shrink = Some((fit.max - fit.min) / fit.max);
                             cell_box
