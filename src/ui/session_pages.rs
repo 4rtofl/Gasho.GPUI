@@ -1116,6 +1116,8 @@ pub(super) fn render(
         .min_h_0()
         .flex()
         .flex_col()
+        // Before the page: its prepaint scrolls the page before the page is placed in the frame.
+        .child(detail.text_picks.autoscroll_frames(paging.scroll.clone()))
         .child(
             div()
                 .id("session-page")
