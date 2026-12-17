@@ -3867,9 +3867,9 @@ mod layer_tests {
         );
         let message_box = cx.debug_bounds("message-box").expect("the message box");
         let row = cx.debug_bounds("page-controls").expect("the pages' row");
-        // In its border of 1px.
-        assert_eq!(row.origin, message_box.origin + point(px(1.), px(1.)));
-        assert_eq!(row.size.width, message_box.size.width - px(2.));
+        // To its edges: its ring is drawn out from them (4rtofl/Gasho.Web#336).
+        assert_eq!(row.origin, message_box.origin);
+        assert_eq!(row.size.width, message_box.size.width);
         assert_eq!(row.size.height, px(45.), "44px, and the line under it");
         let waiting = cx.debug_bounds("waiting-inputs").expect("what was sent and waits");
         assert_eq!(waiting.origin, row.bottom_left());
