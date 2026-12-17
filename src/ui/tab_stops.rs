@@ -1069,9 +1069,8 @@ mod session_tests {
         )
     }
 
-    /// The focus as GPUI's own Shift+Tab moves it from the model's button, once `redraw` has drawn the window again.
-    fn diag_back(app: &mut TestAppContext, redraw: impl Fn(&Entity<Root>, &mut VisualTestContext)) -> Vec<String> {
-        let figure = r#"{"component":"stat-card","stats":[{"label":"件数","value":9,"trend":[4,9]}]}"#;
+    /// The focus as GPUI's own Shift+Tab moves it from the model's button, with `figure` in a reply.
+    fn diag_back(app: &mut TestAppContext, figure: &str) -> Vec<String> {
         let (root, cx) = session(
             app,
             true,
@@ -1082,7 +1081,7 @@ mod session_tests {
         let model = root.read_with(cx, |root, _| root.toolbar_focus.model.clone());
         cx.update(|window, cx| window.focus(&model, cx));
         let mut back = Vec::new();
-        for _ in 0..8 {
+        for _ in 0..9 {
             cx.update(|window, cx| step(true, window, cx));
             back.push(at(&root, cx));
         }
@@ -1090,37 +1089,27 @@ mod session_tests {
     }
 
     #[gpui::test]
-    fn diag_back_conversation_redrawn(app: &mut TestAppContext) {
-        let back = diag_back(app, |root, cx| {
-            root.update(cx, |root, cx| root.parts.conversation.update(cx, |_, cx| cx.notify()));
-            cx.run_until_parked();
-        });
-        panic!("DIAG conversation: {back:?}");
+    fn diag_back_table(app: &mut TestAppContext) {
+        let figure = r#"{"component":"bar-chart","series":[{"key":"a","label":"A"}],"data":[{"label":"月","a":1}]}"#;
+        panic!("DIAG table: {:?}", diag_back(app, figure));
     }
 
     #[gpui::test]
-    fn diag_back_both_redrawn(app: &mut TestAppContext) {
-        let back = diag_back(app, |root, cx| {
-            for _ in 0..3 {
-                root.update(cx, |root, cx| {
-                    root.parts.conversation.update(cx, |_, cx| cx.notify());
-                    cx.notify();
-                });
-                cx.run_until_parked();
-            }
-        });
-        panic!("DIAG both: {back:?}");
+    fn diag_back_heatmap(app: &mut TestAppContext) {
+        let figure = r#"{"component":"activity-heatmap","days":[{"date":"2026-11-12","value":1},{"date":"2026-12-12","value":8}]}"#;
+        panic!("DIAG heatmap: {:?}", diag_back(app, figure));
     }
 
     #[gpui::test]
-    fn diag_back_root_redrawn(app: &mut TestAppContext) {
-        let back = diag_back(app, |root, cx| {
-            for _ in 0..3 {
-                root.update(cx, |_, cx| cx.notify());
-                cx.run_until_parked();
-            }
-        });
-        panic!("DIAG root: {back:?}");
+    fn diag_back_two_tiles(app: &mut TestAppContext) {
+        let figure = r#"{"component":"stat-card","stats":[{"label":"件数","value":9},{"label":"人","value":3}]}"#;
+        panic!("DIAG two: {:?}", diag_back(app, figure));
+    }
+
+    #[gpui::test]
+    fn diag_back_donut(app: &mut TestAppContext) {
+        let figure = r#"{"component":"donut-chart","data":[{"label":"A","value":3},{"label":"B","value":1}]}"#;
+        panic!("DIAG donut: {:?}", diag_back(app, figure));
     }
 
     #[gpui::test]
