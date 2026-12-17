@@ -1223,12 +1223,13 @@ pub(super) fn home_shown(live: &Live) -> bool {
 }
 
 impl Root {
-    /// The tiles of [`FOCUSED_TILES`] that a key gave the focus to: egpui rings a number tile then
-    /// (`focus-visible:ring-2`), in place of its frame.
+    /// The tiles of [`FOCUSED_TILES`] that a key gave the focus to (`:focus-visible`, as their handles find it): a
+    /// number tile's frame is the focus's ring then (`focus-visible:ring-2`). Not egpui's: Gasho moves the focus to
+    /// them itself.
     fn keyed_tiles(&self, window: &Window, cx: &App) -> Vec<&'static str> {
         FOCUSED_TILES
             .into_iter()
-            .filter(|id| egpui::focus::is_focus_visible(&self.home_tiles.cards[id].handle, window, cx))
+            .filter(|id| focus_ring::focus_visible(&self.home_tiles.cards[id].handle, window, cx))
             .collect()
     }
 
@@ -2926,12 +2927,17 @@ mod home_window_tests {
             root.update_in(cx, |root, window, cx| root.keyed_tiles(window, cx))
         };
         assert!(keyed(cx).is_empty());
+        // Tab from the handle of the tile before.
         root.update_in(cx, |root, window, cx| {
-            egpui::focus::focus_from_key(&root.home_tiles.cards["sent"].handle, window, cx);
+            window.focus(&root.home_tiles.focus["idle"].handle, cx);
         });
+        cx.simulate_keystrokes("tab");
         assert_eq!(keyed(cx), ["sent"]);
+        // Given the focus after a click.
+        let tokens = cx.debug_bounds("stat-card-トークン").expect("the tile is drawn");
+        cx.simulate_mouse_down(tokens.center(), MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_up(tokens.center(), MouseButton::Left, gpui::Modifiers::none());
         root.update_in(cx, |root, window, cx| {
-            egpui::focus::note_mouse_down(cx);
             window.focus(&root.home_tiles.cards["tokens"].handle, cx);
         });
         assert!(keyed(cx).is_empty(), "a click gave it the focus");
