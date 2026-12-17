@@ -48,7 +48,7 @@ use super::detail::{self, Files, Layout, chat_px, place, pretty, result_label, t
 use super::icons::icon;
 use super::session_tabs::agent_mark_sized;
 use super::stepper::StepperState;
-use super::tab_stops::{Stop, act};
+use super::tab_stops::act;
 use super::theme::*;
 use super::tooltip;
 use super::{Detail, Live, Pending, PendingState, Root, Screen};
@@ -297,6 +297,20 @@ impl Turn<'_> {
             ReplyStatus::Cancelled | ReplyStatus::Error => false,
         }
     }
+    /// The entries it copies Claude's texts of (`entriesOf`, a page's entries), by their numbers in the whole
+    /// conversation.
+    fn numbers(&self) -> Vec<u64> {
+        match self.of {
+            Of::Items(items) => items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Entry { entry, .. } => Some(self.start + *entry as u64),
+                    _ => None,
+                })
+                .collect(),
+            Of::Page { .. } => (self.start..).take(self.entries.len()).collect(),
+        }
+    }
 }
 
 /// What a card is drawn with besides its turn.
@@ -354,12 +368,13 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
         None => header.without_icon(),
     };
 
-    let text = copy_text(turn);
+    let numbers = turn.numbers();
+    let root = cx.entity();
     let mut card = AIResponse::new(SharedString::from(format!("reply-card-{key}")))
         .status(ai_status)
         .model_name(drawn.cards.model.clone().unwrap_or_default())
         .animated(!motion_reduced(cx))
-        .copy_text_with(move || text.clone())
+        .copy_text_with(move |cx| root.read(cx).reply_text(&numbers))
         .selectors(|s| {
             s.root = Some("reply-card".into());
             s.title = Some("reply-card-speaker".into());
@@ -424,26 +439,17 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
     let regenerate_stop = stops.stop(format!("reply-regenerate-{key}"), cx);
     let layer = drawn.layer.cloned();
     let spinner_id = SharedString::from(format!("reply-retry-{key}"));
-    // egpui draws its buttons itself, so they are not where a stop keeps its place (`Stop::drawn`), the place Tab brings
-    // into view: the row the buttons are in is, under a marker for each stop.
-    let button = if drawn.wide { 32. } else { 40. };
-    card = card.child(place_of(&copy_stop, format!("reply-copy-place-{key}"), button));
-    if prompt.is_some() {
-        card = card.child(place_of(
-            &regenerate_stop,
-            format!("reply-regenerate-place-{key}"),
-            button,
-        ));
-    }
     card = card.child(
         AIResponseActions::new()
             .feedback(false)
             .copy_focus_handle(&copy_stop.focus)
+            .copy_scroll_handle(copy_stop.scroll())
             .copy_tooltip(tooltip::text("コピー"))
             .copy_icon(|copied, size, color| {
                 icon(if copied { "code-check" } else { "code-copy" }, size, color).into_any_element()
             })
             .regenerate_focus_handle(&regenerate_stop.focus)
+            .regenerate_scroll_handle(regenerate_stop.scroll())
             .regenerate_tooltip(tooltip::text("再生成"))
             .regenerate_icon(move |busy, size, color| {
                 if busy {
@@ -682,24 +688,6 @@ fn state(turn: &Turn<'_>, status: ReplyStatus, drawn: &Drawn<'_>, cx: &Context<R
     words.debug_selector(|| "reply-card-status".into()).into_any_element()
 }
 
-/// What its copy button copies (`replyMarkdown`): Claude's texts of the turn, a blank line apart.
-fn copy_text(turn: &Turn<'_>) -> String {
-    match turn.of {
-        Of::Items(items) => reply_turns::reply_markdown(reply_turns::turn_entries(items, turn.entries)),
-        Of::Page { .. } => reply_turns::reply_markdown(turn.entries),
-    }
-}
-
-/// A marker for `stop` where the row of buttons a card ends with is, `button` px high under `pt-3`: it takes no room,
-/// and Tab brings the row into view where the focus is on one of its buttons.
-fn place_of(stop: &Stop, id: String, button: f32) -> AnyElement {
-    let height = px(12. + button);
-    stop.drawn(div().id(SharedString::from(id)))
-        .h(height)
-        .mb(-height)
-        .into_any_element()
-}
-
 /// What the header says of how the turn goes (`STATUS_LABELS`).
 /// A page's heading in its card (`CardHeading`, `mt-2.5 text-[18px] leading-snug font-semibold`): ✦ before a heading
 /// Haiku made (`mr-1.5 text-[0.7em]`).
@@ -886,6 +874,19 @@ impl Root {
                 .change(key, |state| state.told_open = !state.told_open);
         }
         cx.notify();
+    }
+
+    /// The Markdown of the agent's texts in the entries `numbers` (`replyMarkdown`), which a card's copy button copies.
+    fn reply_text(&self, numbers: &[u64]) -> String {
+        let Some(detail) = self.detail_ref() else {
+            return String::new();
+        };
+        let transcript = &detail.transcript;
+        let entries = numbers
+            .iter()
+            .filter_map(|n| n.checked_sub(transcript.start))
+            .filter_map(|at| transcript.entries.get(at as usize));
+        reply_turns::reply_markdown(entries)
     }
 
     /// Sends `text` to the open session again for the card `key` (`resend`): as a message sent from here, which the

@@ -45,6 +45,11 @@ impl Stop {
         control.track_scroll(&self.layout)
     }
 
+    /// The scroll handle `drawn` follows the control with, for an egpui control that follows it itself.
+    pub(super) fn scroll(&self) -> &ScrollHandle {
+        &self.layout
+    }
+
     /// Where the control was drawn last.
     pub(super) fn bounds(&self) -> Bounds<Pixels> {
         self.layout.bounds()
