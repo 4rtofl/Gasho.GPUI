@@ -1026,6 +1026,49 @@ mod session_tests {
         assert_eq!(back, gone);
     }
 
+    fn diag_round(app: &mut TestAppContext, text: &str) -> Vec<String> {
+        let (root, cx) = session(app, true, reply(text), json!([]));
+        round_from_the_box(&root, cx, false)
+    }
+
+    #[gpui::test]
+    fn diag_round_plain(app: &mut TestAppContext) {
+        panic!(
+            "DIAG plain: {:?}",
+            diag_round(app, "まとめです。\n\n```rust\nfn main() {}\n```")
+        );
+    }
+
+    #[gpui::test]
+    fn diag_round_donut(app: &mut TestAppContext) {
+        let figure = r#"{"component":"donut-chart","data":[{"label":"A","value":3},{"label":"B","value":1}]}"#;
+        panic!(
+            "DIAG donut: {:?}",
+            diag_round(app, &format!("```gasho-ui\n{figure}\n```"))
+        );
+    }
+
+    #[gpui::test]
+    fn diag_round_stat(app: &mut TestAppContext) {
+        let figure = r#"{"component":"stat-card","stats":[{"label":"件数","value":9,"trend":[4,9]}]}"#;
+        panic!(
+            "DIAG stat: {:?}",
+            diag_round(app, &format!("```gasho-ui\n{figure}\n```"))
+        );
+    }
+
+    #[gpui::test]
+    fn diag_round_stat_after_text(app: &mut TestAppContext) {
+        let figure = r#"{"component":"stat-card","stats":[{"label":"件数","value":9,"trend":[4,9]}]}"#;
+        panic!(
+            "DIAG stat-text: {:?}",
+            diag_round(
+                app,
+                &format!("まとめです。\n\n```gasho-ui\n{figure}\n```\n\n以上です。")
+            )
+        );
+    }
+
     // gasho-web's StatCard: `TILE`'s ring, which `focus-visible:ring-2` takes the place of only where a key gave the
     // tile the focus.
     #[gpui::test]
