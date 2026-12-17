@@ -37,8 +37,8 @@ use gasho_gpui::turns;
 use gasho_gpui::usage::now_ms;
 use gasho_gpui::work_steps::{self, StepCall, WorkStep};
 use gpui::{
-    Animation, AnyElement, App, Bounds, ContentMask, Context, FontWeight, Hsla, Pixels, SharedString, TextRun, Window,
-    canvas, div, point, prelude::*, px,
+    Animation, AnyElement, App, Bounds, ContentMask, Context, FontWeight, Hsla, Pixels, SharedString, TextRun,
+    Transformation, Window, canvas, div, point, prelude::*, px, size,
 };
 
 use super::agent_activity::{self, Part, Status, Title};
@@ -447,22 +447,28 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
             .copy_focus_handle(&copy_stop.focus)
             .copy_scroll_handle(copy_stop.scroll())
             .copy_tooltip(tooltip::text("コピー"))
-            .copy_icon(|copied, size, color| {
-                icon(if copied { "code-check" } else { "code-copy" }, size, color).into_any_element()
+            .copy_icon(|copied, side, press, color| {
+                // Drawn whole and shrunk by a transformation, as `pressed_icon` does: drawn smaller, its lines would
+                // be thinner.
+                icon(if copied { "code-check" } else { "code-copy" }, f32::from(side), color)
+                    .with_transformation(Transformation::scale(size(press, press)))
+                    .into_any_element()
             })
             .regenerate_focus_handle(&regenerate_stop.focus)
             .regenerate_scroll_handle(regenerate_stop.scroll())
             .regenerate_tooltip(tooltip::text("再生成"))
-            .regenerate_icon(move |busy, size, color| {
+            .regenerate_icon(move |busy, side, press, color| {
                 if busy {
                     // egpui dims the button as a whole while it is busy, which is the `alpha(MUTED_FG(), 0x4d)` the
                     // spinner was drawn in.
                     place(
-                        anim::spinner(spinner_id.clone(), "reply-retry", size, color),
+                        anim::spinner(spinner_id.clone(), "reply-retry", f32::from(side), color),
                         layer.as_ref(),
                     )
                 } else {
-                    icon("reply-retry", size, color).into_any_element()
+                    icon("reply-retry", f32::from(side), color)
+                        .with_transformation(Transformation::scale(size(press, press)))
+                        .into_any_element()
                 }
             }),
     );
