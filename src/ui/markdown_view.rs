@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use gasho_gpui::markdown::{self, Alignment, Block, Inline, List, Table};
 use gasho_gpui::reply_image::{ReplyImage, reply_image};
+use gasho_gpui::reply_visual;
 use gpui::{
     AnyElement, App, Context, Div, Element, ElementId, FontStyle, FontWeight, Global, GlobalElementId, HighlightStyle,
     InspectorElementId, LayoutId, Pixels, Point, RenderImage, ScrollEvent, SharedString, StrikethroughStyle,
@@ -27,6 +28,7 @@ use super::detail::{place, render_visual};
 use super::focus_ring::FocusRingExt;
 use super::fonts::{is_cjk, mono_text};
 use super::icons::icon;
+use super::reply_visuals;
 use super::rich_text::{CODE_ROOM, Inlines, Link, Piece, RichText, Title, rich_text, runs_of};
 use super::tab_stops::{BUTTON_KEYS, Stop, act};
 use super::theme::*;
@@ -65,8 +67,14 @@ pub(super) struct Md<'a> {
     pub(super) reply: bool,
     /// A reply's `data-table` is a figure too (the Beta feature `reply-data-table`).
     pub(super) data_table: bool,
+    /// The reply may still be being written (gasho-web's `VisualEnv`'s `streaming`): a `gasho-ui` block that cannot be
+    /// read yet shows as one being made while its closing fence is not known to be there.
+    pub(super) streaming: bool,
     /// Claude's reply in the conversation: its images are pictures.
-    pub(super) pictures: Option<Pictures<'a>>,
+    pub(super) pictures: Option<Pictures>,
+    /// Where its moving parts move, as [`place`] takes it: the box that stands for a picture being read pulses, a
+    /// figure being made turns and pulses.
+    pub(super) layer: Option<&'a Slots>,
     /// In the conversation, whose text is picked out with the mouse: where its pieces of text say they are drawn.
     pub(super) picks: Option<&'a TextPicks>,
     pub(super) cx: &'a Context<'a, Root>,
@@ -74,13 +82,11 @@ pub(super) struct Md<'a> {
 
 /// Where Claude's images are drawn as pictures (gasho-web's `ReplyImage`).
 #[derive(Clone, Copy)]
-pub(super) struct Pictures<'a> {
+pub(super) struct Pictures {
     /// The session's working server is connected: the images on it can be read. Those on the web are read without it.
     pub(super) online: bool,
     /// A picture is at most 70 % of it high (`max-h-[70vh]`).
     pub(super) window_height: Pixels,
-    /// Where the box that stands for a picture read from the session's folder pulses, as [`place`] takes it.
-    pub(super) layer: Option<&'a Slots>,
 }
 
 /// What an image of Claude's Markdown shows as a picture, for now.
@@ -272,15 +278,20 @@ impl Md<'_> {
                     .child(self.text(key, spans, &path.inside(key.to_owned(), Kind::Block)));
                 Flowed::new(heading, look.top, look.bottom)
             }
-            Block::CodeBlock { lang, code } => {
-                if self.reply
-                    && let Some(visual) = self.detail.transcript_cache.visual(lang, code, self.data_table)
-                {
-                    return Flowed::new(
-                        render_visual(key, &visual, code, self.detail, self.scale, self.cx),
-                        16.,
-                        16.,
-                    );
+            Block::CodeBlock { lang, code, open } => {
+                if self.reply && lang == reply_visual::LANG {
+                    // gasho-web's `FenceView` and `ReplyVisual` (`my-4`).
+                    let read = self.detail.transcript_cache.visual(code, self.data_table);
+                    let drawn = match &read.visual {
+                        Some(visual) => render_visual(key, visual, code, self.detail, self.scale, self.cx),
+                        // Passed, but not read as a table yet (4rtofl/Gasho.GPUI#277 draws it).
+                        None if read.check.ok => self.code_block(key, lang, code, path).into_any_element(),
+                        None if self.streaming && *open != Some(false) => {
+                            reply_visuals::being_made(key, read.named, self.layer)
+                        }
+                        None => reply_visuals::not_drawn(key, &read, code, self, path),
+                    };
+                    return Flowed::new(drawn, 16., 16.);
                 }
                 Flowed::new(self.code_block(key, lang, code, path), 16., 16.)
             }
@@ -435,7 +446,7 @@ impl Md<'_> {
                         .rounded(px(RADIUS_MD))
                         .bg(alpha(FOREGROUND(), 0x0d))
                 }),
-                pictures.layer,
+                self.layer,
             ),
             None => div().into_any_element(),
         };
@@ -453,7 +464,7 @@ impl Md<'_> {
 
     /// `CodeBlock`: its language and a copy button over it, its lines never wrapped. In the copied text, a `figure`
     /// with a `figcaption` of its language and its button, each a flex item, over its `pre`, all blocks.
-    fn code_block(&self, key: &str, lang: &str, code: &str, path: &Path) -> impl IntoElement + use<> {
+    pub(super) fn code_block(&self, key: &str, lang: &str, code: &str, path: &Path) -> impl IntoElement + use<> {
         let figure = path.inside(key.to_owned(), Kind::Block);
         let caption = figure.inside(format!("{key}-caption"), Kind::Block);
         let scale = self.scale;
@@ -658,6 +669,7 @@ impl Md<'_> {
             .text_size(px(13. * self.scale))
             .child(TableFit {
                 key: SharedString::from(key.to_owned()),
+                look: TableLook::Markdown,
                 aligns: table.aligns.clone(),
                 head: cells(&table.head, 0),
                 rows: (table.rows.iter().enumerate())
@@ -667,6 +679,66 @@ impl Md<'_> {
                 picks: (self.picks).map(|picks| (picks.clone(), path.inside(key.to_owned(), Kind::Block))),
             })
     }
+}
+
+/// The room on each side of a figure's table's cell (`px-3`).
+const FIGURE_CELL_X: f32 = 12.;
+
+/// A figure's table, as gasho-web's `TableView` draws it: in a rounded frame, 12.5px, its columns of numbers aligned
+/// to the right; the line under it (`note`) in 11.5px.
+pub(super) fn figure_table(key: &str, table: &reply_visual::Table) -> Div {
+    let cells = |row: &[String]| {
+        row.iter()
+            .map(|cell| TableCell {
+                inlines: Rc::new(Inlines {
+                    text: SharedString::from(cell.clone()),
+                    ..Inlines::default()
+                }),
+                stops: Vec::new(),
+            })
+            .collect()
+    };
+    let aligns = (table.numeric.iter())
+        .map(|&numeric| Some(if numeric { Alignment::Right } else { Alignment::Left }))
+        .collect();
+    div()
+        .debug_selector(|| "figure-table".to_owned())
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .rounded(px(RADIUS_LG))
+        .border_1()
+        .border_color(border())
+        .child(
+            div()
+                .id(SharedString::from(format!("{key}-table")))
+                .min_w_0()
+                .flex()
+                .overflow_x_scroll()
+                .map(sideways_only)
+                .text_size(px(12.5))
+                .child(TableFit {
+                    key: SharedString::from(key.to_owned()),
+                    look: TableLook::Figure,
+                    aligns,
+                    head: cells(&table.head),
+                    rows: table.rows.iter().map(|row| cells(row)).collect(),
+                    outline: false,
+                    picks: None,
+                }),
+        )
+        .when_some(table.note.clone(), |frame, note| {
+            frame.child(
+                div()
+                    .border_t_1()
+                    .border_color(border())
+                    .px(px(FIGURE_CELL_X))
+                    .py(px(6.))
+                    .text_size(px(11.5))
+                    .text_color(MUTED_FG())
+                    .child(note),
+            )
+        })
 }
 
 /// A box that scrolls sideways (`overflow-x-auto`) only for a sideways scroll: the wheel scrolls what it is in. It
@@ -740,6 +812,7 @@ fn task_box(checked: bool, scale: f32) -> impl IntoElement {
 /// them taken from the columns by how much they can shrink. Its cells are measured as it is laid out.
 struct TableFit {
     key: SharedString,
+    look: TableLook,
     aligns: Vec<Option<Alignment>>,
     head: Vec<TableCell>,
     rows: Vec<Vec<TableCell>>,
@@ -748,6 +821,25 @@ struct TableFit {
     /// In the conversation: where its cells say they are drawn, and where it is (a `table`, whose rows are `tr`s and
     /// cells `th`s and `td`s).
     picks: Option<(TextPicks, Path)>,
+}
+
+/// How a table's cells look.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TableLook {
+    /// A Markdown table's (`markdown.tsx`).
+    Markdown,
+    /// A figure's (`TableView`): the head on `bg-surface` in the muted color, the cells `px-3`, a column aligned to
+    /// the right one of numbers, unwrapped and in tabular figures, no line under the last row (`last:border-0`).
+    Figure,
+}
+
+impl TableLook {
+    fn cell_x(self) -> f32 {
+        match self {
+            Self::Markdown => CELL_X,
+            Self::Figure => FIGURE_CELL_X,
+        }
+    }
 }
 
 /// A cell of a table: its text, and the focus of each of its links.
@@ -770,16 +862,17 @@ impl TableFit {
         let mut head_style = style.clone();
         head_style.font_weight = FontWeight::MEDIUM;
         let mut fits = vec![Fit::default(); self.aligns.len()];
+        let cell_x = self.look.cell_x();
         let rows = std::iter::once((&self.head, true)).chain(self.rows.iter().map(|row| (row, false)));
         for (row, head) in rows {
-            for (fit, cell) in fits.iter_mut().zip(row) {
+            for ((fit, cell), c) in fits.iter_mut().zip(row).zip(0..) {
                 let runs = runs_of(&cell.inlines, if head { &head_style } else { &style }, None);
                 let line = window
                     .text_system()
                     .layout_line(&cell.inlines.text, font_size, &runs, None);
                 let max = f32::from(line.width);
-                // `whitespace-nowrap` for the heads.
-                let min = if head {
+                // `whitespace-nowrap` for the heads, and for a figure's numbers.
+                let min = if head || self.numeric(c) {
                     max
                 } else {
                     words(&cell.inlines.text)
@@ -787,11 +880,16 @@ impl TableFit {
                         .map(|word| f32::from(line.x_for_index(word.end) - line.x_for_index(word.start)))
                         .fold(0., f32::max)
                 };
-                fit.min = fit.min.max(min + 2. * CELL_X);
-                fit.max = fit.max.max(max + 2. * CELL_X);
+                fit.min = fit.min.max(min + 2. * cell_x);
+                fit.max = fit.max.max(max + 2. * cell_x);
             }
         }
         fits
+    }
+
+    /// Whether the column `c` is a figure's of numbers.
+    fn numeric(&self, c: usize) -> bool {
+        self.look == TableLook::Figure && self.aligns.get(c) == Some(&Some(Alignment::Right))
     }
 
     /// The text of the cell `c` of the row `r`.
@@ -810,11 +908,14 @@ impl TableFit {
 
     fn build(&self, fits: &[Fit]) -> AnyElement {
         let narrowest: f32 = fits.iter().map(|fit| fit.min).sum();
+        let figure = self.look == TableLook::Figure;
         let row = |cells: &[TableCell], head: bool, r: usize| {
+            let last = !head && r == self.rows.len();
             div()
                 .flex()
                 .when(head, |row| {
-                    row.bg(SURFACE_RAISED())
+                    row.bg(if figure { SURFACE() } else { SURFACE_RAISED() })
+                        .when(figure, |row| row.text_color(MUTED_FG()))
                         .rounded_t(px(RADIUS_LG - 1.))
                         .font_weight(FontWeight::MEDIUM)
                         .whitespace_nowrap()
@@ -829,10 +930,11 @@ impl TableFit {
                             let mut cell_box = div()
                                 .min_w(px(fit.min))
                                 .flex_basis(px(fit.max))
-                                .px(px(CELL_X))
+                                .px(px(self.look.cell_x()))
                                 .py(px(6.))
-                                .border_b_1()
+                                .when(!(figure && last), |b| b.border_b_1())
                                 .border_color(if head { border() } else { border_60() })
+                                .when(!head && self.numeric(c), |b| b.whitespace_nowrap().tabular_nums())
                                 .when_some(*align, |b, align| {
                                     b.text_align(match align {
                                         Alignment::Left => TextAlign::Left,

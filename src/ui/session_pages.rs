@@ -1344,6 +1344,14 @@ fn page_view(
     shown: &Shown<'_>,
     cx: &Context<Root>,
 ) -> AnyElement {
+    // The page of a turn the agent is at (gasho-web's `VisualTurnOf`): its replies may still be being written.
+    let shown = &Shown {
+        files: detail::Files {
+            streaming: matches!(states[i], TurnState::Work | TurnState::Wait),
+            ..shown.files
+        },
+        ..*shown
+    };
     let Shown {
         files,
         layer,

@@ -1848,6 +1848,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "icu_segmenter",
+ "indexmap",
  "libc",
  "markdown",
  "notify-rust",

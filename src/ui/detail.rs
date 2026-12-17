@@ -77,6 +77,9 @@ pub(super) struct Files {
     pub(super) in_card: bool,
     /// A reply's `data-table` is its title and table (the Beta feature `reply-data-table`).
     pub(super) data_table: bool,
+    /// What is drawn is of the turn the agent is at (gasho-web's `VisualTurn`'s `streaming`): a reply's `gasho-ui`
+    /// block that cannot be read yet shows as one being made.
+    pub(super) streaming: bool,
 }
 
 impl Files {
@@ -91,6 +94,7 @@ impl Files {
             window_height: Pixels::ZERO,
             in_card: false,
             data_table: live.machines.beta_enabled(REPLY_DATA_TABLE),
+            streaming: false,
         }
     }
 }
@@ -257,8 +261,7 @@ struct MarkdownCache {
     /// The frame the conversation was last drawn in: what it drew then is drawn again from GPUI's cache while it is
     /// not drawn anew.
     held: u64,
-    /// The `gasho-ui` blocks of the replies read, by whether a `data-table` is read, the code's length and its hash:
-    /// none for one not read.
+    /// The `gasho-ui` blocks of the replies read, by whether a `data-table` is read, the code's length and its hash.
     visuals: HashMap<(bool, usize, u64), ReadVisual>,
 }
 
@@ -269,8 +272,8 @@ enum Reading {
     Card,
 }
 
-/// A `gasho-ui` block read (none when it does not read), and the frame it was last drawn in.
-type ReadVisual = (Option<Rc<Visual>>, u64);
+/// A `gasho-ui` block read, and the frame it was last drawn in.
+type ReadVisual = (Rc<reply_visual::Read>, u64);
 
 struct Parsed {
     blocks: Rc<[Block]>,
@@ -310,21 +313,18 @@ impl TranscriptCache {
         parsed.blocks.clone()
     }
 
-    /// The `gasho-ui` block `code` of a reply as a title and a table, when it reads; a `data-table` only with
-    /// `data_table` (the Beta feature `reply-data-table`).
-    pub(super) fn visual(&self, lang: &str, code: &str, data_table: bool) -> Option<Rc<Visual>> {
-        if lang != reply_visual::LANG {
-            return None;
-        }
+    /// The `gasho-ui` block `code` of a reply, read as gasho-web's `ReplyVisual` reads it; a `data-table` is a part
+    /// only with `data_table` (the Beta feature `reply-data-table`).
+    pub(super) fn visual(&self, code: &str, data_table: bool) -> Rc<reply_visual::Read> {
         let mut cache = self.markdown.borrow_mut();
         let key = (data_table, code.len(), cache.hasher.hash_one(code));
         let frame = cache.frame;
-        let (visual, drawn) = cache
+        let (read, drawn) = cache
             .visuals
             .entry(key)
-            .or_insert_with(|| (reply_visual::read_with(code, data_table).map(Rc::new), frame));
+            .or_insert_with(|| (Rc::new(reply_visual::read_block(code, data_table)), frame));
         *drawn = frame;
-        visual.clone()
+        read.clone()
     }
 
     /// Forgets the Markdown not drawn in the last frame, nor, while `conversation` is shown, in its last drawing: a text
@@ -927,6 +927,12 @@ fn render_transcript(
     };
     let grouped = detail.transcript_cache.rows(transcript, layout);
     let items = &grouped.items;
+    // Where the latest turn starts, after the last instruction sent (gasho-web's `latestTurnFrom`): its replies may
+    // still be being written while the agent works.
+    let live_from = items
+        .iter()
+        .rposition(|item| sent_entry(item, entries))
+        .map_or(0, |i| i + 1);
     let item_row = |item: &Item, files: Files| {
         render_item(
             item,
@@ -976,6 +982,10 @@ fn render_transcript(
                     },
                     Some(cards),
                 ) => {
+                    let files = Files {
+                        streaming: *latest && files.at_work,
+                        ..files
+                    };
                     let turn_items = &items[range.clone()];
                     let first = prompt.or_else(|| turn_items.first().map(Item::entry)).unwrap_or(0);
                     let mut turn = reply_card::Turn {
@@ -1034,7 +1044,13 @@ fn render_transcript(
                     };
                     reply_card::render(&turn, body, &drawn, cx)
                 }
-                (Row::Item(i), _) => item_row(&items[*i], files),
+                (Row::Item(i), _) => item_row(
+                    &items[*i],
+                    Files {
+                        streaming: files.at_work && *i >= live_from,
+                        ..files
+                    },
+                ),
                 // Not laid out in cards without them.
                 (Row::Card { .. }, None) => div().into_any_element(),
             });
@@ -1108,6 +1124,15 @@ struct SentPrompt {
     at: Option<f64>,
 }
 
+/// Whether `item` is an instruction the person sent (gasho-web's `sentEntry`).
+fn sent_entry(item: &Item, entries: &[TranscriptEntry]) -> bool {
+    let Item::Entry { entry, .. } = item else {
+        return false;
+    };
+    let entry = &entries[*entry];
+    !entry.unreadable && !entry.interrupted && sent_by_person(entry)
+}
+
 fn sent_prompts(items: &[Item], rows: &[Row], entries: &[TranscriptEntry]) -> Vec<SentPrompt> {
     rows.iter()
         .enumerate()
@@ -1115,13 +1140,13 @@ fn sent_prompts(items: &[Item], rows: &[Row], entries: &[TranscriptEntry]) -> Ve
             let Row::Item(item) = row else {
                 return None;
             };
+            if !sent_entry(&items[*item], entries) {
+                return None;
+            }
             let Item::Entry { entry, .. } = &items[*item] else {
                 return None;
             };
             let entry = &entries[*entry];
-            if entry.unreadable || entry.interrupted || !sent_by_person(entry) {
-                return None;
-            }
             let label = entry
                 .blocks
                 .iter()
@@ -3119,7 +3144,9 @@ fn markdown_in(
             look: Look::Text,
             reply: false,
             data_table: false,
+            streaming: false,
             pictures: None,
+            layer: None,
             picks,
             cx,
         },
@@ -3147,11 +3174,12 @@ pub(super) fn reply_body(
             look,
             reply: true,
             data_table: files.data_table,
+            streaming: files.streaming,
             pictures: files.pictures.then_some(Pictures {
                 online: files.online,
                 window_height: files.window_height,
-                layer,
             }),
+            layer,
             picks: Some(&detail.text_picks),
             cx,
         },
@@ -4759,6 +4787,45 @@ mod layer_tests {
         root.read_with(cx, |root, _| assert!(root.detail_ref().unwrap().asked_files.is_empty()));
     }
 
+    // As gasho-web's `VisualError`: a reply's gasho-ui block that cannot be drawn says why on amber (`p-3.5`), with a
+    // table of what of it can be read, and 「元のブロックを見る」 (`mt-2`, a line of 11.5px) opens the block as code.
+    #[test]
+    fn a_gasho_ui_block_that_cannot_be_drawn_says_why_and_opens_the_block_itself() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let block = r#"{"component": "bar-chart", "title": "週", "data": [{"label": "月", "a": "x"}]}"#;
+        root.update(cx, |root, _| {
+            sending(root, true, &[], vec![]);
+            replied(
+                root,
+                &format!("まとめです。\n\n```gasho-ui\n{block}\n```\n\n以上です。"),
+            );
+            follow(root);
+        });
+        redraw(&root, cx);
+        let error = cx
+            .debug_bounds("visual-not-drawn")
+            .expect("a block that cannot be drawn");
+        let table = cx.debug_bounds("figure-table").expect("what of it can be read");
+        // Its line (`border`) and `p-3.5`.
+        assert_eq!(table.left() - error.left(), px(1. + 14.));
+        let summary = cx.debug_bounds("visual-source").expect("「元のブロックを見る」");
+        // A line of 11.5px (`leading-relaxed`), its edges laid out to the window's pixels (half of one here).
+        assert!((summary.size.height - px(11.5 * 1.625)).abs() <= px(0.5));
+        assert_eq!(summary.top() - table.bottom(), px(8.));
+        assert_eq!(error.bottom() - summary.bottom(), px(14. + 1.));
+        assert!(cx.debug_bounds("code-scroll").is_none(), "closed");
+
+        cx.simulate_click(summary.center(), Modifiers::none());
+        redraw(&root, cx);
+        let code = cx.debug_bounds("code-scroll").expect("the block, open");
+        assert!(code.top() > summary.bottom() + px(8.) - px(0.01));
+        cx.simulate_click(summary.center(), Modifiers::none());
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("code-scroll").is_none(), "closed again");
+    }
+
     // As gasho-web's `max-w-[85%]`: a bubble as wide as what it says, and no wider than 85% of the column, where a long
     // message wraps.
     #[test]
@@ -5215,32 +5282,25 @@ mod cache_tests {
     }
 
     #[test]
-    fn a_reply_s_gasho_ui_block_is_a_table_only_where_it_reads() {
+    fn a_reply_s_gasho_ui_block_is_read_once_while_it_is_drawn() {
         let cache = TranscriptCache::default();
         let block = r#"{"component": "donut-chart", "title": "内訳", "data": [{"label": "a", "value": 1}]}"#;
-        let visual = cache.visual("gasho-ui", block, false).unwrap();
-        assert_eq!(visual.title, "内訳");
-        // Read once while it is drawn.
-        assert!(Rc::ptr_eq(&visual, &cache.visual("gasho-ui", block, false).unwrap()));
-        // Another language, a block not JSON, a component a reply cannot use: the code block they were.
-        assert!(cache.visual("json", block, false).is_none());
-        assert!(cache.visual("text", block, false).is_none());
-        assert!(
-            cache
-                .visual("gasho-ui", r#"{"component": "donut-chart", "data": ["#, false)
-                .is_none()
-        );
-        assert!(
-            cache
-                .visual("gasho-ui", r#"{"component": "live-line-chart", "points": []}"#, false)
-                .is_none()
-        );
+        let read = cache.visual(block, false);
+        assert_eq!(read.visual.as_ref().unwrap().title, "内訳");
+        assert!(Rc::ptr_eq(&read, &cache.visual(block, false)));
+        // A block not JSON, a component a reply cannot use: not drawn, and why.
+        let cut = cache.visual(r#"{"component": "donut-chart", "data": ["#, false);
+        assert!(!cut.check.ok && cut.visual.is_none());
+        assert_eq!(cut.named, Some("Donut Chart"));
+        let other = cache.visual(r#"{"component": "live-line-chart", "points": []}"#, false);
+        assert_eq!(other.check.component.as_deref(), Some("live-line-chart"));
+        assert_eq!(other.named, None);
 
         // A `data-table` only with the Beta feature reply-data-table: read again when it is turned on.
         let table = r#"{"component": "data-table", "columns": [{"key": "a", "label": "A", "type": "text"}], "rows": [{"a": "x"}]}"#;
-        assert!(cache.visual("gasho-ui", table, false).is_none());
-        assert_eq!(cache.visual("gasho-ui", table, true).unwrap().title, "Data Table");
-        assert!(cache.visual("gasho-ui", block, true).is_some());
+        assert!(!cache.visual(table, false).check.ok);
+        assert_eq!(cache.visual(table, true).visual.as_ref().unwrap().title, "Data Table");
+        assert!(cache.visual(block, true).check.ok);
 
         // Forgotten once not drawn.
         cache.sweep(false);
@@ -5461,6 +5521,7 @@ mod attachment_tests {
                 window_height: Pixels::ZERO,
                 in_card: false,
                 data_table: false,
+                streaming: false,
             };
             let off = Files {
                 thumbnails: false,
@@ -5564,6 +5625,7 @@ mod attachment_tests {
                     window_height: Pixels::ZERO,
                     in_card: false,
                     data_table: false,
+                    streaming: false,
                 };
                 let image = Image::from_bytes(ImageFormat::Bmp, bmp(4, 3))
                     .to_image_data(cx.svg_renderer())

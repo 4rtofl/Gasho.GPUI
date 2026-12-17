@@ -54,6 +54,7 @@ mod plugins_grid;
 mod range;
 mod reactions;
 mod reply_card;
+mod reply_visuals;
 mod resize_edge;
 mod rich_text;
 mod screens;

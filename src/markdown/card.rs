@@ -270,10 +270,12 @@ fn parse_lines(lines: &[String]) -> Vec<Block> {
                 code.push(after_chars(l, indent.min(indent_of(l))));
                 i += 1;
             }
+            let open = i == lines.len();
             i += 1;
             out.push(Block::CodeBlock {
                 lang: fence.lang,
                 code: code.join("\n"),
+                open: Some(open),
             });
             continue;
         }
@@ -753,6 +755,7 @@ mod tests {
                 Block::CodeBlock {
                     lang: "ts".to_owned(),
                     code: "const a = 1;".to_owned(),
+                    open: Some(false),
                 },
                 Block::Quote(vec![para(vec![text("引用の "), Inline::Strong(vec![text("太字")])])]),
                 para(vec![
@@ -899,18 +902,19 @@ mod tests {
     fn rules_fences_and_quotes_are_read_as_gasho_web_s_card_reads_them() {
         assert_eq!(parse("***\n- - -\n___"), vec![Block::Rule, Block::Rule, Block::Rule]);
         assert_eq!(parse("**"), vec![para(vec![text("**")])]);
-        let code = |lang: &str, code: &str| Block::CodeBlock {
+        let code = |lang: &str, code: &str, open: bool| Block::CodeBlock {
             lang: lang.to_owned(),
             code: code.to_owned(),
+            open: Some(open),
         };
         assert_eq!(
             parse("~~~\nx\n~~~~\nafter"),
-            vec![code("text", "x"), para(vec![text("after")])]
+            vec![code("text", "x", false), para(vec![text("after")])]
         );
-        // A fence closes only with its own character, as long as it; the text may end inside one.
-        assert_eq!(parse("````rs\n```\n~~~~"), vec![code("rs", "```\n~~~~")]);
+        // A fence closes only with its own character, as long as it; the text may end inside one, which is open.
+        assert_eq!(parse("````rs\n```\n~~~~"), vec![code("rs", "```\n~~~~", true)]);
         // The indent of the fence is taken off its lines, as far as they have it.
-        assert_eq!(parse("  ```\n    x\n y\n  ```"), vec![code("text", "  x\ny")]);
+        assert_eq!(parse("  ```\n    x\n y\n  ```"), vec![code("text", "  x\ny", false)]);
         // Not a fence: a backtick follows it. In the line, the runs of three and two close nothing; the one after them does.
         assert_eq!(
             parse("```a`b"),
