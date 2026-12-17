@@ -1317,7 +1317,7 @@ mod tests {
             ("b", false, None)
         );
         let efforts = p.efforts.as_ref().unwrap();
-        assert_eq!(names(efforts), ["None", "Minimal", "Ultra"]);
+        assert_eq!(names(efforts), ["思考なし", "Minimal", "Ultra"]);
         assert_eq!(efforts.value.as_deref(), Some("minimal"));
         assert_eq!(p.pick_effort("ultra".into()), Pick::AgentEffort("ultra".into()));
         // Antigravity without its list: neither Claude Code's nor its own.
@@ -1326,6 +1326,26 @@ mod tests {
             ..session(Some("x"), None)
         };
         assert_eq!(session_pickers(&m, &agy, &Picks::default(), now, false), None);
+    }
+
+    #[test]
+    fn qwen_code_offers_no_thinking_and_the_models_effort_levels() {
+        let mut m = machine();
+        m.agents = serde_json::from_value(json!({
+            "qwen": {
+                "status": "available", "canLaunch": true, "operations": ["model", "effort"],
+                "models": [{"id": "plus", "name": "Plus", "efforts": ["none", "low", "high"]}]
+            }
+        }))
+        .unwrap();
+        let s = SessionInfo {
+            agent: Some("qwen".into()),
+            agent_effort: Some("high".into()),
+            ..session(Some("plus"), None)
+        };
+        let p = session_pickers(&m, &s, &Picks::default(), 0., false).unwrap();
+        assert_eq!(names(p.efforts.as_ref().unwrap()), ["思考なし", "Low", "High"]);
+        assert_eq!(p.pick_effort("none".into()), Pick::AgentEffort("none".into()));
     }
 
     fn tools(p: &Pickers) -> (Option<Switch>, Option<Switch>) {
@@ -1741,6 +1761,8 @@ mod window_tests {
                 Stop::Model => focus.model.is_focused(window),
                 Stop::Effort => focus.effort.is_focused(window),
                 Stop::Tools => focus.tools.is_focused(window),
+                Stop::Background => focus.background.is_focused(window),
+                Stop::Send => focus.send.is_focused(window),
             }
         })
     }

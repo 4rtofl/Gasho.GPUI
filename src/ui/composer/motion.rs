@@ -23,8 +23,9 @@ use gpui::{
 };
 
 use super::super::anim::{Motion, Slots, Timing, Way, presence};
+use super::super::focus_ring::{FocusRingExt, Ringed};
 use super::super::icons::icon;
-use super::super::theme::NEUTRAL_400;
+use super::super::theme::{NEUTRAL_400, alpha};
 use super::NEUTRAL_500;
 
 /// framer-motion's `{ duration }` without an `ease`, for opacity: easeOut, by which the browser runs it.
@@ -340,8 +341,10 @@ pub(super) struct SendLook {
     pub square: f32,
 }
 
-/// The send button's face, as large as the button, at `look`: its arrow and the stop button's square in it.
-pub(super) fn send_face(look: SendLook) -> Div {
+/// The send button's face, as large as the button, at `look`: its arrow and the stop button's square in it. While
+/// `ring` has the focus by the keys, the ring round it (`focus-visible:ring-2 dark:focus-visible:ring-white/40`), drawn
+/// as a box-shadow is: round its corners, and its size.
+pub(super) fn send_face(look: SendLook, ring: Option<&gpui::FocusHandle>) -> Ringed<Div> {
     let bg = mix(mix(rgba(0xffffff14), rgb(0xffffff), look.lit), NEUTRAL_200(), look.hot);
     let ink = mix(NEUTRAL_500(), NEUTRAL_900(), look.lit);
     let (arrow_opacity, arrow_scale, down) = arrow_at(look.arrow);
@@ -383,6 +386,8 @@ pub(super) fn send_face(look: SendLook) -> Div {
                     .bg(ink),
             ),
     )
+    .focus_ring(ring)
+    .ring_color(alpha(0xffffff, 0x66))
 }
 
 /// How far the ring round the send button stands out from it, each side (`-inset-[3px]`).
@@ -407,8 +412,13 @@ pub(super) fn send_ring(opacity: f32, scale: f32, turn: f32) -> Svg {
 
 /// The ring turning round the send button, at `opacity` and `scale`, and the button's face at `look` over it, as
 /// gasho-web draws the button after the ring: laid out where the ring goes, for the window's layer to draw over the
-/// message box.
-pub(super) fn turning_ring(id: impl Into<ElementId>, (opacity, scale): (f32, f32), look: SendLook) -> Motion {
+/// message box. The face is ringed as [`send_face`]'s, by `ring`.
+pub(super) fn turning_ring(
+    id: impl Into<ElementId>,
+    (opacity, scale): (f32, f32),
+    look: SendLook,
+    ring: Option<gpui::FocusHandle>,
+) -> Motion {
     Motion::new(id, Animation::new(RING_ROUND).repeat(), move |turn| {
         div()
             .relative()
@@ -420,7 +430,7 @@ pub(super) fn turning_ring(id: impl Into<ElementId>, (opacity, scale): (f32, f32
                     .left(px(RING_OUT))
                     .top(px(RING_OUT))
                     .size(px(40.))
-                    .child(send_face(look)),
+                    .child(send_face(look, ring.as_ref())),
             )
             .into_any_element()
     })
