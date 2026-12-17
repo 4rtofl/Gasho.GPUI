@@ -221,6 +221,8 @@ fn switching_antigravity_s_model_leaves_an_effort_level_it_has_not_to_gasho_daem
         }
     );
     assert!(adjusts_effort("antigravity"));
+    // Qwen Code's gasho-daemon moves it too (gasho-web's `adjustsEffort`).
+    assert!(adjusts_effort("qwen"));
     assert!(!adjusts_effort("codex"));
 }
 

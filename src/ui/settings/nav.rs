@@ -11,7 +11,7 @@
 use crate::ui::theme::NEUTRAL_300;
 use crate::ui::theme::rgb;
 use gasho_gpui::config;
-use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, OTHER_AGENTS, agent_name};
+use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, OTHER_AGENTS, QWEN, agent_name};
 use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, SharedString, Window, div, prelude::*, px};
 
 use super::super::anim::HoverColorsExt;
@@ -39,6 +39,7 @@ pub(in crate::ui) enum Category {
     Claude,
     Codex,
     Antigravity,
+    Qwen,
     Sidebar,
     Plugins,
     About,
@@ -47,7 +48,11 @@ pub(in crate::ui) enum Category {
 impl Category {
     /// The category of the defaults of `agent`, one of [`OTHER_AGENTS`].
     pub(super) fn of_agent(agent: &str) -> Self {
-        if agent == CODEX { Self::Codex } else { Self::Antigravity }
+        match agent {
+            CODEX => Self::Codex,
+            QWEN => Self::Qwen,
+            _ => Self::Antigravity,
+        }
     }
 
     /// The names of its settings, which it is found by besides its own name and what its row says, as gasho-web's
@@ -59,6 +64,7 @@ impl Category {
             Self::Claude => "既定のエージェント 既定のモデル 既定の Effort Opus Fable Sonnet Haiku",
             Self::Codex => "既定のエージェント モデル Effort",
             Self::Antigravity => "既定のエージェント モデル Effort",
+            Self::Qwen => "既定のエージェント モデル Effort 思考なし",
             Self::Sidebar => {
                 "worktree の見出し 手で決めた状態 サイドバーの項目 並べ替え その他のツール はじめの並びに戻す"
             }
@@ -75,6 +81,8 @@ pub(super) const EVERY_DEVICE: &str = "どの端末でも同じ";
 
 /// fuchsia-700: the tile of 「プラグイン」.
 const FUCHSIA_700: u32 = 0xa800b7;
+/// violet-700: the tile of Qwen Code's defaults.
+const VIOLET_700: u32 = 0x7008e7;
 
 /// The heading over the agents' categories, while nothing is searched for.
 const AGENTS_HEADING: &str = "新しいセッションの既定";
@@ -84,7 +92,7 @@ const GROUPS: [(Option<&str>, &[Category]); 4] = [
     (None, &[Category::Display, Category::Notify]),
     (
         Some(AGENTS_HEADING),
-        &[Category::Claude, Category::Codex, Category::Antigravity],
+        &[Category::Claude, Category::Codex, Category::Antigravity, Category::Qwen],
     ),
     (None, &[Category::Sidebar, Category::Plugins]),
     (None, &[Category::About]),
@@ -209,7 +217,11 @@ fn categories(live: &Live, size: u16, notify: &config::Notify) -> Vec<Row> {
                         id: Category::of_agent(agent),
                         name: agent_name(agent),
                         icon: "code-xml",
-                        tile: if agent == ANTIGRAVITY { INDIGO_600 } else { EMERALD_700 },
+                        tile: match agent {
+                            ANTIGRAVITY => INDIGO_600,
+                            QWEN => VIOLET_700,
+                            _ => EMERALD_700,
+                        },
                         value: defaults_text(agent, listed.map(|m| m.name.as_str()).or(model), effort),
                         default: default_agent == Some(agent),
                         scope: Some(EVERY_DEVICE),
@@ -977,7 +989,8 @@ mod tests {
             live.machines.list = serde_json::from_value(json!([{
                 "id": "m1", "name": "作業用のとても長い名前のマシン", "connected": true, "agents": {
                     "codex": {"canLaunch": true, "models": models},
-                    "antigravity": {"canLaunch": true, "models": models}
+                    "antigravity": {"canLaunch": true, "models": models},
+                    "qwen": {"canLaunch": true, "models": models}
                 }
             }]))
             .unwrap();
@@ -986,7 +999,7 @@ mod tests {
         });
         let key = |section: Section| (section as usize).to_string();
         // The cards of each category, by what names them: a section's number, or the card's own name.
-        let shown: [(Category, Vec<String>); 7] = [
+        let shown: [(Category, Vec<String>); 8] = [
             (Category::Display, vec![key(Section::Text)]),
             (Category::Notify, vec![key(Section::Notify), key(Section::Home)]),
             (
@@ -1004,6 +1017,10 @@ mod tests {
                     key(Section::Antigravity),
                     "antigravity-effort".into(),
                 ],
+            ),
+            (
+                Category::Qwen,
+                vec!["default-agent-qwen".into(), key(Section::Qwen), "qwen-effort".into()],
             ),
             (Category::Sidebar, vec![key(Section::Headings)]),
             (Category::About, vec![key(Section::Versions), key(Section::Channel)]),
@@ -1041,6 +1058,7 @@ mod tests {
                     Category::Claude => Some(("effort-bar", key(Section::Effort))),
                     Category::Codex => Some(("agent-effort-bar", "codex-effort".to_owned())),
                     Category::Antigravity => Some(("agent-effort-bar", "antigravity-effort".to_owned())),
+                    Category::Qwen => Some(("agent-effort-bar", "qwen-effort".to_owned())),
                     _ => None,
                 };
                 if let Some((bar, name)) = tabs {
@@ -1076,21 +1094,14 @@ mod tests {
                         );
                         assert!(new.right() <= body.right(), "the new heading's field in {at}: {new:?}");
                     }
-                    Category::Codex | Category::Antigravity => {
-                        let agent = if category == Category::Codex {
-                            CODEX
-                        } else {
-                            ANTIGRAVITY
+                    Category::Codex | Category::Antigravity | Category::Qwen => {
+                        let (agent, section) = match category {
+                            Category::Codex => (CODEX, Section::Codex),
+                            Category::Qwen => (QWEN, Section::Qwen),
+                            _ => (ANTIGRAVITY, Section::Antigravity),
                         };
                         let models = bounds(cx, format!("{agent}-model-field"));
-                        let model_body = body(
-                            cx,
-                            &key(if agent == CODEX {
-                                Section::Codex
-                            } else {
-                                Section::Antigravity
-                            }),
-                        );
+                        let model_body = body(cx, &key(section));
                         assert!(
                             models.right() <= model_body.right(),
                             "{agent}'s models run out in {at}: {models:?}"
@@ -1319,6 +1330,36 @@ mod tests {
                         .map(|row| row.value);
                     assert_eq!(row.as_deref(), Some(value), "{saved}");
                 }
+                assert!(
+                    categories(live, size, &notify)
+                        .iter()
+                        .all(|row| row.id != Category::Qwen)
+                );
+                // Qwen Code's row comes last of the agents' (here after Codex's), on gasho-web's violet-700 tile.
+                live.machines.list[0].agents.insert(
+                    QWEN.to_owned(),
+                    serde_json::from_value(json!({"canLaunch": true, "models": [
+                        {"id": "qwen3-coder-plus", "name": "Qwen3 Coder Plus", "efforts": ["none", "high"]}
+                    ]}))
+                    .unwrap(),
+                );
+                live.machines.server = Some(
+                    serde_json::from_value(json!({"version": "1.0.0", "agentDefaults": {
+                        "qwen": {"model": "qwen3-coder-plus", "effort": "none"}
+                    }}))
+                    .unwrap(),
+                );
+                let rows = categories(live, size, &notify);
+                let qwen = rows
+                    .iter()
+                    .find(|row| row.id == Category::Qwen)
+                    .expect("Qwen Code's row");
+                assert_eq!(
+                    (qwen.name, qwen.tile, qwen.value.as_str()),
+                    ("Qwen Code", 0x7008e7, "Qwen3 Coder Plus・思考なし")
+                );
+                let at = |id| rows.iter().position(|row| row.id == id);
+                assert_eq!(at(Category::Qwen), at(Category::Codex).map(|codex| codex + 1));
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
