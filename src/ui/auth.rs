@@ -104,7 +104,7 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                 "サーバーの URL を確かめて、もう一度接続してください。",
             ))
             .children(error)
-            .child(field("サーバー URL", &root.inputs[URL]))
+            .child(field("サーバー URL", root.inputs[URL].clone()))
             .child(
                 div()
                     .flex()
