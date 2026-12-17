@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The accounts of the agents on each working server, beside the sidebar's アカウント button (gasho-web's
-//! `components/accounts.tsx`): by agent, each with its own login. With the Beta feature unified-accounts
+//! `components/accounts.tsx`), or on a screen of their own, which a narrow window's drawer opens (gasho-web's
+//! `views/accounts.tsx`): by agent, each with its own login. With the Beta feature unified-accounts
 //! (4rtofl/Gasho.Epic#777), one list for each working server, added to from its 「＋」 ([`unified`]).
 
 use crate::ui::theme::Tint;
@@ -31,7 +32,7 @@ use super::theme::{
     AMBER, AMBER_400, BACKGROUND, EMERALD, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL,
     RED_400, SURFACE, SURFACE_RAISED, TwShadow, TwText, alpha, border, border_hover, command_line,
 };
-use super::{Link, Live, Root, Screen, sidebar};
+use super::{Link, Live, Root, Route, Screen, sidebar};
 
 pub(super) mod unified;
 
@@ -57,7 +58,10 @@ pub(super) fn set_unified(on: bool) {
 
 #[derive(Default)]
 pub(super) struct Accounts {
+    /// Whether the list is open beside the sidebar's アカウント button.
     pub open: bool,
+    /// Whether the accounts' screen is shown ([`Root::sync_accounts_page`]): the list is on it, as in the popover.
+    page: bool,
     machines: HashMap<String, HashMap<&'static str, AgentUi>>,
     /// The accounts whose usage was last asked for while the list is open: asked again once they change.
     usage_read: Option<Vec<(String, &'static str, String)>>,
@@ -251,7 +255,12 @@ impl Accounts {
             .values()
             .flat_map(|agents| agents.values())
             .filter_map(|row| row.code.as_ref().map(|code| &code.field))
-            .filter(|_| self.open)
+            .filter(|_| self.shown())
+    }
+
+    /// Whether the list is shown: beside the button, or on its screen.
+    pub(super) fn shown(&self) -> bool {
+        self.open || self.page
     }
 
     /// The machines changed. With unified-accounts (`unified`), a login is followed by the dialog that started it
@@ -273,7 +282,7 @@ impl Accounts {
                     } else if agent != ANTIGRAVITY {
                         row.sync(known);
                     }
-                    if !self.open {
+                    if !self.shown() {
                         row.forget_said();
                     }
                 }
@@ -289,9 +298,17 @@ impl Accounts {
                 .any(|field| field.read(cx).focus_handle(cx).is_focused(window))
     }
 
-    /// Closes the list: what it said and asked goes, as gasho-web's goes with its popover.
+    /// Closes the list beside the button.
     fn close(&mut self) {
         self.open = false;
+        self.leave();
+    }
+
+    /// Once the list is shown nowhere, what it said and asked goes, as gasho-web's goes with its popover or screen.
+    fn leave(&mut self) {
+        if self.shown() {
+            return;
+        }
         self.usage_read = None;
         for row in self.machines.values_mut().flat_map(|agents| agents.values_mut()) {
             row.code = None;
@@ -302,7 +319,7 @@ impl Accounts {
     /// Whether the usage of the accounts is to be asked for again: the list is open, and the logged-in accounts that
     /// read it are not those last asked for (gasho-web's `useAccountUsageReads`).
     pub fn usage_to_read(&mut self, machines: &Machines) -> bool {
-        if !self.open {
+        if !self.shown() {
             self.usage_read = None;
             return false;
         }
@@ -340,7 +357,7 @@ impl Accounts {
                     .and_then(|m| m.agent_accounts(agent))
                     .map_or(0, |a| a.accounts.len());
                 row.finish(operation, result, count);
-                if !self.open {
+                if !self.shown() {
                     row.forget_said();
                 }
                 break;
@@ -349,7 +366,7 @@ impl Accounts {
     }
 
     pub fn prepare_inputs(&mut self, cx: &mut Context<Root>) {
-        if !self.open {
+        if !self.shown() {
             return;
         }
         for (machine, agents) in &mut self.machines {
@@ -480,7 +497,7 @@ impl Root {
     pub(super) fn toggle_accounts(&mut self, cx: &mut Context<Self>) {
         if self.accounts.open {
             self.close_accounts(cx);
-        } else {
+        } else if !self.accounts.page {
             self.accounts.open = true;
             if let Screen::Connected(live) = &mut self.screen {
                 self.accounts.usage_read = None;
@@ -495,6 +512,30 @@ impl Root {
     pub(super) fn close_accounts(&mut self, cx: &mut Context<Self>) {
         self.accounts.close();
         cx.notify();
+    }
+
+    /// Follows whether the accounts' screen is shown, as the window is drawn: shown, the usage of the accounts is read,
+    /// as it is as the list opens beside the button; left, what it said and asked goes.
+    pub(super) fn sync_accounts_page(&mut self) {
+        let live = match &mut self.screen {
+            Screen::Connected(live) => Some(live),
+            _ => None,
+        };
+        let page = live.as_ref().is_some_and(|live| live.route == Route::Accounts);
+        if self.accounts.page == page {
+            return;
+        }
+        self.accounts.page = page;
+        match live {
+            Some(live) if page => {
+                // The list beside the button closes: the screen has it.
+                self.accounts.open = false;
+                if self.accounts.usage_to_read(&live.machines) {
+                    live.read_account_usage(None);
+                }
+            }
+            _ => self.accounts.leave(),
+        }
     }
 
     fn confirm_account(&mut self, machine: &str, agent: &'static str, operation: Operation, cx: &mut Context<Self>) {
@@ -713,10 +754,6 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
     // with the button's but 12 from the window's (`align="end" collisionPadding={12}`).
     let left = (sidebar_width + px(2.)).min(window_size.width - width - px(12.));
     let height = px(576.).min((window_size.height - px(24.)).max(px(0.)));
-    let mut machines: Vec<_> = live.machines.list.iter().collect();
-    machines.sort_by_key(|m| !m.connected);
-    let layer = &root.parts.overlays_motion;
-    let online = matches!(live.link, Link::Online);
     div()
         .id("accounts-overlay")
         .absolute()
@@ -757,35 +794,80 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
-                        .flex()
-                        .flex_col()
-                        .gap_3()
                         .px_3()
                         .pb_3()
-                        .when(machines.is_empty(), |b| {
-                            b.child(
-                                div()
-                                    .px_1()
-                                    .py_2()
-                                    .text_color(MUTED_FG())
-                                    .child(if live.machines.received {
-                                        "working server がまだありません。"
-                                    } else {
-                                        "working server の一覧を待っています…"
-                                    }),
-                            )
-                        })
-                        .children(machines.into_iter().map(|m| {
-                            if unified() {
-                                unified::render_machine(root, live, m, online, layer, cx)
-                            } else {
-                                render_machine(root, live, m, online, layer, cx).into_any_element()
-                            }
-                        }))
+                        .child(panel(root, live, &root.parts.overlays_motion, cx))
                         .scrollbars(),
                 ),
         )
         .into_any_element()
+}
+
+/// The accounts' screen (gasho-web's `AccountsView`, `#/accounts`): the list of the popover, under its title, as a
+/// narrow window's drawer opens it. `narrow`: gasho-web's below `md`, with less room round it.
+pub(super) fn render_page(root: &Root, live: &Live, narrow: bool, cx: &Context<Root>) -> AnyElement {
+    let note = if unified() {
+        "working server ごとの、Claude Code・Codex・Antigravity・API 接続のアカウントです。"
+    } else {
+        "working server ごとの Claude Code と Codex のアカウントです。"
+    };
+    div()
+        .id("accounts-page")
+        .size_full()
+        .overflow_y_scroll()
+        .child(
+            // `mx-auto flex max-w-2xl flex-col gap-4 p-4 md:p-6`.
+            div()
+                .debug_selector(|| "accounts-page".into())
+                .mx_auto()
+                .w_full()
+                .max_w(px(672.))
+                .flex()
+                .flex_col()
+                .gap_4()
+                .p(px(if narrow { 16. } else { 24. }))
+                .tw_text_sm()
+                .child(
+                    div()
+                        .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("アカウント"))
+                        .child(div().text_color(MUTED_FG()).child(note)),
+                )
+                .child(panel(root, live, &root.parts.root_motion, cx)),
+        )
+        .scrollbars()
+        .into_any_element()
+}
+
+/// The working servers' accounts, those connected first, or why there are none (gasho-web's `AccountsPanel`): their
+/// moving parts are laid out over `layer`.
+fn panel(root: &Root, live: &Live, layer: &Slots, cx: &Context<Root>) -> Div {
+    let mut machines: Vec<_> = live.machines.list.iter().collect();
+    machines.sort_by_key(|m| !m.connected);
+    let online = matches!(live.link, Link::Online);
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .when(machines.is_empty(), |b| {
+            b.child(
+                div()
+                    .px_1()
+                    .py_2()
+                    .text_color(MUTED_FG())
+                    .child(if live.machines.received {
+                        "working server がまだありません。"
+                    } else {
+                        "working server の一覧を待っています…"
+                    }),
+            )
+        })
+        .children(machines.into_iter().map(|m| {
+            if unified() {
+                unified::render_machine(root, live, m, online, layer, cx)
+            } else {
+                render_machine(root, live, m, online, layer, cx).into_any_element()
+            }
+        }))
 }
 
 /// A working server's accounts, by agent: each with its accounts and its own login.
@@ -1747,5 +1829,30 @@ mod tests {
         assert!(accounts.usage_to_read(&machines), "connected again");
         accounts.open = false;
         assert!(!accounts.usage_to_read(&machines));
+        // On their screen, as beside the button.
+        accounts.page = true;
+        assert!(accounts.usage_to_read(&machines));
+    }
+
+    // Shown nowhere, what the list said and asked goes; closed beside the button while its screen is shown, it stays.
+    #[test]
+    fn what_the_list_said_goes_once_it_is_shown_nowhere() {
+        let machines = [machine("server", &["home"], None)];
+        let mut accounts = Accounts {
+            page: true,
+            ..Default::default()
+        };
+        accounts.sync(&machines, false);
+        let said = |accounts: &mut Accounts| {
+            let row = accounts.machines.get_mut("server").unwrap().get_mut(CODEX).unwrap();
+            row.notice = Some(Ok("切り替えました。".into()));
+        };
+        let kept = |accounts: &Accounts| accounts.machines["server"][CODEX].notice.is_some();
+        said(&mut accounts);
+        accounts.close();
+        assert!(kept(&accounts), "its screen is shown");
+        accounts.page = false;
+        accounts.leave();
+        assert!(!kept(&accounts));
     }
 }

@@ -237,6 +237,8 @@ pub enum Route {
     #[cfg(feature = "just-chat")]
     JustChat,
     Settings,
+    /// The accounts on a screen of their own, which a narrow window's drawer opens (gasho-web's `#/accounts`).
+    Accounts,
 }
 
 impl Route {
@@ -5040,6 +5042,10 @@ impl Render for Root {
         let window_width = f32::from(window.viewport_size().width);
         self.sidebar.window_height = f32::from(window.viewport_size().height);
         self.sidebar.fit(window_width);
+        // The list beside the アカウント button goes with it as the window narrows: the drawer has none.
+        if self.sidebar.narrow && self.accounts.open {
+            self.close_accounts(cx);
+        }
         self.sidebar.follow(window_width, cx.background_executor().now());
         self.sync_turn_sheet(cx.background_executor().now());
         if let Screen::Connected(live) = &self.screen
@@ -5048,6 +5054,7 @@ impl Render for Root {
             let conversation = matches!(live.route, Route::Session { .. }) && !self.panel_alone();
             detail.transcript_cache.sweep(conversation);
         }
+        self.sync_accounts_page();
         self.accounts.prepare_inputs(cx);
         if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing()) {
             self.focus_panel_file_input(window, cx);
@@ -5221,6 +5228,7 @@ impl Render for Root {
             #[cfg(feature = "just-chat")]
             (Route::JustChat, _, _) => just_chat::render(self, live, f32::from(window.viewport_size().width), cx),
             (Route::Settings, _, _) => settings::render(&self.settings_page(live), cx),
+            (Route::Accounts, _, _) => accounts::render_page(self, live, self.sidebar.narrow, cx),
             (Route::Home | Route::Session { .. }, _, _) => {
                 home::render_home(live, self, main_width, window, cx).into_any_element()
             }
@@ -5334,7 +5342,7 @@ impl Render for Root {
                     sidebar::Place::Beside {
                         over: &self.parts.root_motion,
                     },
-                    self.accounts.open,
+                    self.accounts.shown(),
                     settings,
                     cx,
                 )
@@ -5378,9 +5386,13 @@ fn route_worktree_key(live: &Live) -> Option<Option<String>> {
             let path = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
             Some(Some(worktree::key(machine, path)))
         }
-        Route::Home | Route::Devices | Route::Plugins | Route::Automations | Route::Beta | Route::Settings => {
-            Some(None)
-        }
+        Route::Home
+        | Route::Devices
+        | Route::Plugins
+        | Route::Automations
+        | Route::Beta
+        | Route::Settings
+        | Route::Accounts => Some(None),
         #[cfg(feature = "just-chat")]
         Route::JustChat => Some(None),
     }
