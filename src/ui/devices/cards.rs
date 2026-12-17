@@ -123,7 +123,6 @@ pub(in crate::ui) fn render(
         card_menu(live, devices, None, cx),
         wide,
         over,
-        cx,
     );
     // This app, where gasho-web's page has gasho-web's card: its version only, as it is not updated from Gasho.
     let app_card = part_card(
@@ -136,7 +135,6 @@ pub(in crate::ui) fn render(
         None,
         wide,
         over,
-        cx,
     );
     let server_cards = if wide {
         div()
@@ -478,8 +476,8 @@ fn summary_panel(
         .child(
             div()
                 .min_w_0()
-                .flex_grow()
-                .flex_shrink()
+                .flex_grow(1.)
+                .flex_shrink(1.)
                 .flex_basis(px(260.))
                 .flex()
                 .flex_col()
@@ -700,7 +698,6 @@ fn part_card(
     menu: Option<AnyElement>,
     wide: bool,
     over: &Slots,
-    cx: &Context<Root>,
 ) -> AnyElement {
     card()
         .debug_selector(move || format!("devices-card-{id}"))
@@ -959,10 +956,10 @@ pub(in crate::ui) fn card_items(live: &Live, card: Option<&str>, running: bool) 
         one.into_iter().chain(back).collect::<Vec<_>>()
     };
     // The version it came from, while it can be updated and is not under way (a trial is over once it is kept).
-    let previous = |u: Option<&gasho_gpui::state::UpdateInfo>| {
+    fn previous(u: Option<&gasho_gpui::state::UpdateInfo>) -> Option<&str> {
         u.filter(|u| u.can_update && u.progress.as_ref().is_none_or(|p| p.step == "trial"))
             .and_then(|u| u.previous.as_deref())
-    };
+    }
     let Some(id) = card else {
         let server = live.machines.server.as_ref().filter(|_| connected);
         let to = bulk_update::hub_update_to(server, latest);

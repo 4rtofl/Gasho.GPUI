@@ -143,7 +143,7 @@ impl Root {
     }
 
     /// Copies the code, and shows a check on its button a while.
-    fn copy_code(&mut self, cx: &mut Context<Self>) {
+    fn copy_register_code(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.register_dialog() else {
             return;
         };
@@ -313,7 +313,7 @@ fn code_line(
                     focus.get(&Control::Code),
                     true,
                     cx,
-                    |this, _, cx| this.copy_code(cx),
+                    |this, _, cx| this.copy_register_code(cx),
                 ))
                 .child(pressable_button(
                     icon_button("register-copy")
@@ -322,7 +322,7 @@ fn code_line(
                     focus.get(&Control::CopyCode),
                     true,
                     cx,
-                    |this, _, cx| this.copy_code(cx),
+                    |this, _, cx| this.copy_register_code(cx),
                 )),
         )
         .child(if left > 0 {
