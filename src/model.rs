@@ -5,7 +5,7 @@
 //! Which of the /model picker's models a session uses, as gasho-web's `views/session.tsx` (`currentModel`) tells, and
 //! what a message box offers to switch it to (`lib/session-models.ts`, `lib/agents.ts`).
 
-use crate::state::{ANTIGRAVITY, AgentModel, ModelOption, SessionInfo};
+use crate::state::{ANTIGRAVITY, AgentModel, ModelOption, QWEN, SessionInfo};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Current {
@@ -280,9 +280,9 @@ pub struct Next {
 }
 
 /// Whether the agent's gasho-daemon moves an effort level that a model does not have to a near one the model has,
-/// rather than leaving it out: Antigravity's does (4rtofl/Gasho.Daemon#147).
+/// rather than leaving it out: as for Antigravity and Qwen Code (4rtofl/Gasho.Daemon#147).
 pub fn adjusts_effort(agent: &str) -> bool {
-    agent == ANTIGRAVITY
+    matches!(agent, ANTIGRAVITY | QWEN)
 }
 
 /// The model and effort level the next reply runs on: those picked, or the session's (gasho-web's `nextModel`). A

@@ -7,7 +7,7 @@
 
 use crate::ui::theme::rgb;
 use gasho_gpui::dashboard::session_label;
-use gasho_gpui::state::{ANTIGRAVITY, CODEX, ClientToHub, CommandResult};
+use gasho_gpui::state::{ANTIGRAVITY, CODEX, ClientToHub, CommandResult, QWEN};
 use gasho_gpui::worktree::name_problem;
 use gpui::{Context, Entity, FontWeight, SharedString, Window, div, prelude::*};
 
@@ -68,6 +68,7 @@ pub fn rename_says(agent: &str) -> &'static str {
     match agent {
         CODEX => "Gasho と Codex での名前を変えます。",
         ANTIGRAVITY => "Gasho での名前を変えます。Antigravity の会話の題名は、そのまま残ります。",
+        QWEN => "Gasho での名前を変えます。Qwen Code の会話の題名は、そのまま残ります。",
         _ => {
             "Gasho と公式アプリでの名前を変えます。Claude Code には /rename で伝えます（作業中なら、作業が終わってから）。"
         }
@@ -308,5 +309,9 @@ mod tests {
         assert!(rename_says("claude").contains("/rename"));
         assert_eq!(rename_says(CODEX), "Gasho と Codex での名前を変えます。");
         assert!(rename_says(ANTIGRAVITY).contains("Antigravity"));
+        assert_eq!(
+            rename_says(QWEN),
+            "Gasho での名前を変えます。Qwen Code の会話の題名は、そのまま残ります。"
+        );
     }
 }
