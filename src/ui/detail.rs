@@ -1024,7 +1024,6 @@ fn render_transcript(
                     let drawn = reply_card::Drawn {
                         cards,
                         state: &detail.reply_cards,
-                        copied: detail.copied.as_deref(),
                         wide: view.wide,
                         layer: view.layer,
                         scale,

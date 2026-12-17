@@ -25,8 +25,8 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
+use egpui::ai_response::{AIResponse, AIResponseActions, AIResponseHeader, AIResponseStatus};
 use gasho_gpui::markdown::js_space;
-use gasho_gpui::motion::Tween;
 use gasho_gpui::reply_turns::{self, ReplyStatus, Step as TurnStep};
 use gasho_gpui::state::{
     BackgroundTask, ClientToHub, CommandResult, SessionAwaiting, SessionStatus, TranscriptBlock, TranscriptEntry,
@@ -42,15 +42,13 @@ use gpui::{
 };
 
 use super::agent_activity::{self, Part, Status, Title};
-use super::anim::{self, HoverColorsExt, Motion, PressExt, Slots, mix_oklab, motion_reduced, pressed_icon};
+use super::anim::{self, Motion, Slots, mix_oklab, motion_reduced};
 use super::clock::Clock;
 use super::detail::{self, Files, Layout, chat_px, place, pretty, result_label, tool_summary};
-use super::focus_ring::FocusRingExt;
 use super::icons::icon;
-use super::markdown_view::COPIED_FOR;
 use super::session_tabs::agent_mark_sized;
 use super::stepper::StepperState;
-use super::tab_stops::{BUTTON_KEYS, act};
+use super::tab_stops::{Stop, act};
 use super::theme::*;
 use super::tooltip;
 use super::{Detail, Live, Pending, PendingState, Root, Screen};
@@ -299,29 +297,12 @@ impl Turn<'_> {
             ReplyStatus::Cancelled | ReplyStatus::Error => false,
         }
     }
-
-    /// The entries it copies Claude's texts of (`entriesOf`, a page's entries), by their numbers in the whole
-    /// conversation.
-    fn numbers(&self) -> Vec<u64> {
-        match self.of {
-            Of::Items(items) => items
-                .iter()
-                .filter_map(|item| match item {
-                    Item::Entry { entry, .. } => Some(self.start + *entry as u64),
-                    _ => None,
-                })
-                .collect(),
-            Of::Page { .. } => (self.start..).take(self.entries.len()).collect(),
-        }
-    }
 }
 
 /// What a card is drawn with besides its turn.
 pub(super) struct Drawn<'a> {
     pub(super) cards: &'a CardsOf,
     pub(super) state: &'a Cards,
-    /// The code block or the reply copied last, by its key, while its button says so.
-    pub(super) copied: Option<&'a str>,
     /// The window is at least 640px wide (`sm:`).
     pub(super) wide: bool,
     pub(super) layer: Option<&'a Slots>,
@@ -350,59 +331,150 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
     let prompt = (turn.latest && drawn.cards.can_send && status != ReplyStatus::Generating)
         .then(|| turn.prompt.and_then(reply_turns::prompt_text))
         .flatten();
-    let padding = if drawn.wide { 24. } else { 16. };
-    div()
-        .debug_selector(|| "reply-card".into())
-        .relative()
-        .w_full()
-        .flex()
-        .flex_col()
-        .p(px(padding))
-        .rounded(px(CARD_RADIUS))
-        .bg(SURFACE())
-        .text_color(alpha(FOREGROUND(), 0xe6))
-        // `ring-1 ring-border`: a line outside it, which takes no room.
-        .child(
-            div()
-                .absolute()
-                .top(px(-1.))
-                .left(px(-1.))
-                .right(px(-1.))
-                .bottom(px(-1.))
-                .rounded(px(CARD_RADIUS + 1.))
-                .border_1()
-                .border_color(border()),
-        )
-        .child(header(turn, shown, drawn, cx))
-        .children(turn.title.map(|title| heading(key, title, drawn.scale)))
-        .when(!body.is_empty(), |card| {
-            card.child(
-                div()
-                    .debug_selector(|| "reply-card-body".into())
-                    .mt_3()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .children(body),
-            )
+    let scale = drawn.scale;
+    let ai_status = match shown {
+        ReplyStatus::Generating => AIResponseStatus::Generating,
+        ReplyStatus::Complete => AIResponseStatus::Complete,
+        ReplyStatus::Error => AIResponseStatus::Error,
+        ReplyStatus::Cancelled => AIResponseStatus::Cancelled,
+    };
+    let mut header = AIResponseHeader::new()
+        .title(drawn.cards.speaker.clone())
+        .state(state(turn, shown, drawn, cx));
+    if let Some(at) = turn.timestamp.clone() {
+        header = header.timestamp(at).timestamp_always(true);
+    }
+    // `icon ?? <Orb />`: the agent's mark (`size-[18px]`). An agent this app has no mark for has none.
+    let header = match agent_mark_sized(
+        SharedString::from(format!("reply-agent-{key}")),
+        &drawn.cards.agent,
+        ORB,
+    ) {
+        Some(mark) => header.icon(mark.debug_selector(|| "reply-agent".into())),
+        None => header.without_icon(),
+    };
+
+    let text = copy_text(turn);
+    let mut card = AIResponse::new(SharedString::from(format!("reply-card-{key}")))
+        .status(ai_status)
+        .model_name(drawn.cards.model.clone().unwrap_or_default())
+        .animated(!motion_reduced(cx))
+        .copy_text_with(move || text.clone())
+        .selectors(|s| {
+            s.root = Some("reply-card".into());
+            s.title = Some("reply-card-speaker".into());
+            s.model = Some("reply-card-model".into());
+            s.timestamp = Some("reply-card-time".into());
+            s.copy = Some("reply-copy".into());
+            s.regenerate = Some("reply-regenerate".into());
         })
-        // The work that runs on once the turn is done, in the latest card (`still`).
-        .children(
-            (turn.latest && status != ReplyStatus::Generating)
-                .then(|| working::background_list(&turn.key, &drawn.cards.live, "動き続けているもの", drawn, cx))
-                .flatten()
-                .map(|list| div().mt_3().child(list)),
-        )
-        .child(actions(turn, shown, prompt, drawn, cx))
-        .children(error.map(|error| {
+        .colors(|c| {
+            c.background = SURFACE().into();
+            c.text = alpha(FOREGROUND(), 0xe6).into();
+            c.strong = FOREGROUND().into();
+            c.muted = MUTED_FG().into();
+            // `ring-1 ring-border`.
+            c.ring = border().into();
+            c.shadow = Vec::new();
+            c.copied = rgb(EMERALD).into();
+            c.button_hover_background = SURFACE_HOVER().into();
+            c.button_text = MUTED_FG().into();
+            c.button_hover_text = FOREGROUND().into();
+            c.button_active_text = FOREGROUND().into();
+            c.focus_ring = RING().into();
+        })
+        .metrics(move |m| {
+            m.radius = CARD_RADIUS;
+            m.padding = 24.;
+            m.padding_narrow = 16.;
+            m.wide_from = WIDE;
+            m.line_height = None;
+            m.title_size = 13. * scale;
+            m.title_tracking = 0.;
+            m.badge_size = 12. * scale;
+            m.state_size = 12. * scale;
+            m.button_radius = Some(RADIUS_LG);
+        })
+        .child(header);
+    if let Some(title) = turn.title {
+        card = card.child(heading(key, title, scale).into_any_element());
+    }
+    if !body.is_empty() {
+        card = card.child(
+            div()
+                .debug_selector(|| "reply-card-body".into())
+                .mt_3()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .children(body)
+                .into_any_element(),
+        );
+    }
+    // The work that runs on once the turn is done, in the latest card (`still`).
+    let still = (turn.latest && status != ReplyStatus::Generating)
+        .then(|| working::background_list(&turn.key, &drawn.cards.live, "動き続けているもの", drawn, cx))
+        .flatten();
+    if let Some(list) = still {
+        card = card.child(div().mt_3().child(list).into_any_element());
+    }
+
+    let stops = &drawn.detail.stops;
+    let copy_stop = stops.stop(format!("reply-copy-{key}"), cx);
+    let regenerate_stop = stops.stop(format!("reply-regenerate-{key}"), cx);
+    let layer = drawn.layer.cloned();
+    let spinner_id = SharedString::from(format!("reply-retry-{key}"));
+    // egpui draws its buttons itself, so they are not where a stop keeps its place (`Stop::drawn`), the place Tab brings
+    // into view: the row the buttons are in is, under a marker for each stop.
+    let button = if drawn.wide { 32. } else { 40. };
+    card = card.child(place_of(&copy_stop, format!("reply-copy-place-{key}"), button));
+    if prompt.is_some() {
+        card = card.child(place_of(
+            &regenerate_stop,
+            format!("reply-regenerate-place-{key}"),
+            button,
+        ));
+    }
+    card = card.child(
+        AIResponseActions::new()
+            .feedback(false)
+            .copy_focus_handle(&copy_stop.focus)
+            .copy_tooltip(tooltip::text("コピー"))
+            .copy_icon(|copied, size, color| {
+                icon(if copied { "code-check" } else { "code-copy" }, size, color).into_any_element()
+            })
+            .regenerate_focus_handle(&regenerate_stop.focus)
+            .regenerate_tooltip(tooltip::text("再生成"))
+            .regenerate_icon(move |busy, size, color| {
+                if busy {
+                    // egpui dims the button as a whole while it is busy, which is the `alpha(MUTED_FG(), 0x4d)` the
+                    // spinner was drawn in.
+                    place(
+                        anim::spinner(spinner_id.clone(), "reply-retry", size, color),
+                        layer.as_ref(),
+                    )
+                } else {
+                    icon("reply-retry", size, color).into_any_element()
+                }
+            }),
+    );
+    if let Some(text) = prompt {
+        let card_key = key.clone();
+        card = card.on_regenerate(act(cx, move |this, _, cx| this.regenerate(&card_key, text.clone(), cx)));
+    }
+    // Why the message could not be sent again, under the buttons.
+    if let Some(error) = error {
+        card = card.child(
             div()
                 .debug_selector(|| "reply-card-error".into())
                 .mt_1()
-                .tw_text_xs_by(drawn.scale)
+                .tw_text_xs_by(scale)
                 .text_color(DESTRUCTIVE())
                 .child(format!("再生成できませんでした：{error}"))
-        }))
-        .into_any_element()
+                .into_any_element(),
+        );
+    }
+    card.into_any_element()
 }
 
 /// `rounded-[20px]`.
@@ -578,91 +650,53 @@ fn step_parts(step: &TurnStep, entries: &[TranscriptEntry]) -> Vec<Part> {
     ]
 }
 
-/// The header (`AIResponseHeader`): the orb, who answers and the model; how the turn goes.
-fn header(turn: &Turn<'_>, status: ReplyStatus, drawn: &Drawn<'_>, cx: &Context<Root>) -> AnyElement {
+/// What the header says of how the turn goes, at its right before the time: the pulse and the shimmer while it is
+/// generated, or its state in words.
+fn state(turn: &Turn<'_>, status: ReplyStatus, drawn: &Drawn<'_>, cx: &Context<Root>) -> AnyElement {
     let key = turn.key.as_str();
-    let scale = drawn.scale;
     let reduced = motion_reduced(cx);
     // `statusLabel ?? STATUS_LABELS[status]`.
     let label = turn.label.unwrap_or_else(|| status_label(status));
-    let state = div()
-        .debug_selector(|| "reply-card-status".into())
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_3()
-        .text_size(chat_px(12., scale))
-        .text_color(MUTED_FG())
-        .child(match status {
-            ReplyStatus::Generating => div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .child(place(
-                    // `animate-pulse`, which goes on where the OS asks for less motion.
-                    anim::pulse(SharedString::from(format!("reply-pulse-{key}")), 1., || {
-                        div().size(px(6.)).rounded_full().bg(rgb(EMERALD))
-                    }),
-                    drawn.layer,
-                ))
-                .child(shimmer(
-                    SharedString::from(format!("reply-shimmer-{key}")),
-                    label,
-                    reduced,
-                    drawn.layer,
-                )),
-            ReplyStatus::Error => div().text_color(DESTRUCTIVE()).child(label),
-            ReplyStatus::Cancelled => div().text_color(rgb(AMBER)).child(label),
-            ReplyStatus::Complete => div().child(label),
-        })
-        .children(turn.timestamp.clone().map(|at| {
-            div()
-                .debug_selector(|| "reply-card-time".into())
-                .whitespace_nowrap()
-                .tabular_nums()
-                .child(at)
-        }));
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .child(
-            div()
-                .flex()
-                .min_w_0()
-                .items_center()
-                .gap(px(10.))
-                // `icon ?? <Orb />`: the agent's mark (`size-[18px]`). An agent this app has no mark for has none.
-                .children(
-                    agent_mark_sized(
-                        SharedString::from(format!("reply-agent-{key}")),
-                        &drawn.cards.agent,
-                        ORB,
-                    )
-                    .map(|mark| mark.debug_selector(|| "reply-agent".into()).into_any_element()),
-                )
-                .child(
-                    div()
-                        .debug_selector(|| "reply-card-speaker".into())
-                        .min_w_0()
-                        .truncate()
-                        .text_size(chat_px(13., scale))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(FOREGROUND())
-                        .child(drawn.cards.speaker.clone()),
-                )
-                .children(drawn.cards.model.clone().map(|model| {
-                    div()
-                        .debug_selector(|| "reply-card-model".into())
-                        .min_w_0()
-                        .truncate()
-                        .text_size(chat_px(12., scale))
-                        .text_color(MUTED_FG())
-                        .child(model)
-                })),
-        )
-        .child(state)
+    let words = match status {
+        ReplyStatus::Generating => div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(place(
+                // `animate-pulse`, which goes on where the OS asks for less motion.
+                anim::pulse(SharedString::from(format!("reply-pulse-{key}")), 1., || {
+                    div().size(px(6.)).rounded_full().bg(rgb(EMERALD))
+                }),
+                drawn.layer,
+            ))
+            .child(shimmer(
+                SharedString::from(format!("reply-shimmer-{key}")),
+                label,
+                reduced,
+                drawn.layer,
+            )),
+        ReplyStatus::Error => div().text_color(DESTRUCTIVE()).child(label),
+        ReplyStatus::Cancelled => div().text_color(rgb(AMBER)).child(label),
+        ReplyStatus::Complete => div().child(label),
+    };
+    words.debug_selector(|| "reply-card-status".into()).into_any_element()
+}
+
+/// What its copy button copies (`replyMarkdown`): Claude's texts of the turn, a blank line apart.
+fn copy_text(turn: &Turn<'_>) -> String {
+    match turn.of {
+        Of::Items(items) => reply_turns::reply_markdown(reply_turns::turn_entries(items, turn.entries)),
+        Of::Page { .. } => reply_turns::reply_markdown(turn.entries),
+    }
+}
+
+/// A marker for `stop` where the row of buttons a card ends with is, `button` px high under `pt-3`: it takes no room,
+/// and Tab brings the row into view where the focus is on one of its buttons.
+fn place_of(stop: &Stop, id: String, button: f32) -> AnyElement {
+    let height = px(12. + button);
+    stop.drawn(div().id(SharedString::from(id)))
+        .h(height)
+        .mb(-height)
         .into_any_element()
 }
 
@@ -810,111 +844,6 @@ fn paint_shimmer(word: &SharedString, bounds: Bounds<Pixels>, position: f32, win
     }
 }
 
-/// The buttons under the card (`AIResponseActions`): copy, and send the message again (only the latest card's, and not
-/// while its turn is generated).
-fn actions(
-    turn: &Turn<'_>,
-    status: ReplyStatus,
-    prompt: Option<String>,
-    drawn: &Drawn<'_>,
-    cx: &Context<Root>,
-) -> AnyElement {
-    let key = turn.key.clone();
-    let copied_key = format!("reply-{key}");
-    let copied = drawn.copied == Some(copied_key.as_str());
-    let busy = status == ReplyStatus::Generating;
-    let size = if drawn.wide { 32. } else { 40. };
-    let button = |id: String| {
-        div()
-            .id(SharedString::from(id))
-            .h(px(size))
-            .min_w(px(size))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(RADIUS_LG))
-    };
-    let numbers = turn.numbers();
-    let stops = &drawn.detail.stops;
-    let copy_stop = stops.stop(format!("reply-copy-{key}"), cx);
-    let copy = copy_stop
-        .presses(
-            button(format!("reply-copy-{key}")),
-            BUTTON_KEYS,
-            act(cx, move |this, _, cx| this.copy_reply(&copied_key, &numbers, cx)),
-        )
-        .debug_selector(|| "reply-copy".into())
-        .cursor_pointer()
-        .tooltip(tooltip::text("コピー"))
-        // `iconBtn`'s `active:scale-[0.94]`, over its `duration-150`.
-        .press(0.94, Tween::TRANSITION)
-        .hover_along(move |b, along| {
-            let color = if copied {
-                rgb(EMERALD).into()
-            } else {
-                mix_oklab(MUTED_FG().into(), FOREGROUND().into(), along)
-            };
-            b.bg(mix_oklab(Hsla::transparent_black(), SURFACE_HOVER().into(), along))
-                .child(pressed_icon(icon(
-                    if copied { "code-check" } else { "code-copy" },
-                    15.,
-                    color,
-                )))
-        })
-        // `iconBtn`'s `focus-visible:ring-2 focus-visible:ring-ring`.
-        .focus_ring(Some(&copy_stop.focus))
-        .ring_color(RING());
-    let regenerate_stop = stops.stop(format!("reply-regenerate-{key}"), cx);
-    let regenerate = prompt.map(|text| {
-        let card = key.clone();
-        let spinner = (busy).then(|| {
-            place(
-                anim::spinner(
-                    SharedString::from(format!("reply-retry-{key}")),
-                    "reply-retry",
-                    15.,
-                    alpha(MUTED_FG(), 0x4d),
-                ),
-                drawn.layer,
-            )
-        });
-        button(format!("reply-regenerate-{key}"))
-            .debug_selector(|| "reply-regenerate".into())
-            .tooltip(tooltip::text("再生成"))
-            // Not while it is disabled, which takes it from the keys too.
-            .when(!busy, |b| {
-                regenerate_stop
-                    .presses(
-                        b,
-                        BUTTON_KEYS,
-                        act(cx, move |this, _, cx| this.regenerate(&card, text.clone(), cx)),
-                    )
-                    .cursor_pointer()
-            })
-            // Not while it is disabled (`disabled:pointer-events-none`).
-            .press(if busy { 1. } else { 0.94 }, Tween::TRANSITION)
-            .hover_along(move |b, along| {
-                if busy {
-                    return b.children(spinner);
-                }
-                let color = mix_oklab(MUTED_FG().into(), FOREGROUND().into(), along);
-                b.bg(mix_oklab(Hsla::transparent_black(), SURFACE_HOVER().into(), along))
-                    .child(pressed_icon(icon("reply-retry", 15., color)))
-            })
-            .focus_ring((!busy).then_some(&regenerate_stop.focus))
-            .ring_color(RING())
-    });
-    div()
-        .ml(px(-8.))
-        .pt_3()
-        .flex()
-        .items_center()
-        .gap(px(2.))
-        .child(copy)
-        .children(regenerate)
-        .into_any_element()
-}
-
 impl Root {
     /// Opens or closes a step of the activity of the card `key`.
     pub(super) fn toggle_step(&mut self, key: &str, step: &str, cx: &mut Context<Self>) {
@@ -957,21 +886,6 @@ impl Root {
                 .change(key, |state| state.told_open = !state.told_open);
         }
         cx.notify();
-    }
-
-    /// Copies the Markdown of the agent's texts in the entries `numbers` (`replyMarkdown`), and has the button of the
-    /// card `key` say so.
-    fn copy_reply(&mut self, key: &str, numbers: &[u64], cx: &mut Context<Self>) {
-        let Some(detail) = self.detail_ref() else {
-            return;
-        };
-        let transcript = &detail.transcript;
-        let entries = numbers
-            .iter()
-            .filter_map(|n| n.checked_sub(transcript.start))
-            .filter_map(|at| transcript.entries.get(at as usize));
-        let text = reply_turns::reply_markdown(entries);
-        self.copy_code(key, &text, COPIED_FOR, cx);
     }
 
     /// Sends `text` to the open session again for the card `key` (`resend`): as a message sent from here, which the
@@ -1379,18 +1293,16 @@ mod window_tests {
         }
     }
 
-    // `useCopy`: the reply's Markdown, Claude's texts a blank line apart, and the button says so for 1.8 seconds.
+    // `useCopy`: the reply's Markdown, Claude's texts a blank line apart.
     #[test]
     fn the_copy_button_copies_claude_s_texts_of_the_turn() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 1400., "idle", conversation(true));
+        let (_, cx) = window(&mut app, 1400., "idle", conversation(true));
         click(cx, "reply-copy");
         assert_eq!(
             cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
             Some("調べます。\n\n答えです。")
         );
-        let copied = root.read_with(cx, |root, _| root.detail_ref().and_then(|d| d.copied.clone()));
-        assert_eq!(copied.as_deref(), Some("reply-0"));
     }
 
     // Only the latest card sends its message again, and not while it is generated.
