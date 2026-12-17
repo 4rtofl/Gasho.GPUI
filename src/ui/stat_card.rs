@@ -10,11 +10,11 @@ use crate::ui::theme::rgb;
 
 use egpui::motion::{Easing, Tween};
 use gasho_gpui::dashboard::{compact, grouped};
-use gpui::{AnyElement, Div, Hsla, SharedString, div, hsla, prelude::*, px};
+use gpui::{AnyElement, BoxShadow, Div, Hsla, SharedString, div, hsla, prelude::*, px};
 
 use super::ScrollFocus;
 use super::icons::icon;
-use super::theme::{BACKGROUND, RADIUS_2XL, SUBTLE_FG, alpha, css_shadow};
+use super::theme::{BACKGROUND, RADIUS_2XL, SUBTLE_FG, alpha, css_shadow, with_ring};
 use super::tooltip;
 
 /// The accent of a single series (`CHART_BLUE`).
@@ -25,7 +25,21 @@ const NARROW_VALUE_SIZE: f32 = 28.;
 /// The window narrower than which the number is smaller (Tailwind's `sm`, 40rem).
 pub(super) const NARROW: f32 = 640.;
 
-/// The surface of every tile on the home screen (the Stat Card's, `TILE`): as the page's ground, with a shadow only.
+/// `TILE_SHADOW`, `0 1px 2px rgba(0,0,0,0.04), 0 18px 36px -28px rgba(0,0,0,0.2)`, the first drawn over the other.
+fn tile_shadow() -> Vec<BoxShadow> {
+    vec![
+        css_shadow(0., 18., 36., -28., hsla(0., 0., 0., 0.2)),
+        css_shadow(0., 1., 2., 0., hsla(0., 0., 0., 0.04)),
+    ]
+}
+
+/// A tile's frame and shadow, both box-shadows as gasho-web draws them (4rtofl/Gasho.Web#348): `TILE`'s `ring-1
+/// dark:ring-white/[0.07]`, out from its edge, over [`tile_shadow`].
+pub(super) fn tile_frame() -> Vec<BoxShadow> {
+    with_ring(tile_shadow(), 1., alpha(0xffffff, 0x12))
+}
+
+/// The surface of every tile on the home screen (the Stat Card's, `TILE`): as the page's ground, in [`tile_frame`].
 pub(super) fn tile_surface() -> Div {
     div()
         // Let intrinsic content size the grid tracks before stretching the tile to fill its cell.
@@ -37,12 +51,7 @@ pub(super) fn tile_surface() -> Div {
         .rounded(px(RADIUS_2XL))
         .bg(BACKGROUND())
         .text_color(NEUTRAL_300())
-        // `TILE_SHADOW`, `0 1px 2px rgba(0,0,0,0.04), 0 18px 36px -28px rgba(0,0,0,0.2)`, the first drawn over the other;
-        // the tile's own `boxShadow`, in place of `TILE`'s ring.
-        .shadow(vec![
-            css_shadow(0., 18., 36., -28., hsla(0., 0., 0., 0.2)),
-            css_shadow(0., 1., 2., 0., hsla(0., 0., 0., 0.04)),
-        ])
+        .shadow(tile_frame())
 }
 
 /// A number tile.
@@ -71,6 +80,8 @@ pub(super) struct CardTrend {
     pub(super) previous_label: &'static str,
     /// Gives the tile the keys, and keeps it in view as they come to it.
     pub(super) focus: ScrollFocus,
+    /// A key gave it the focus: egpui rings it then (`focus-visible:ring-2`), in place of its frame.
+    pub(super) keyed: bool,
 }
 
 /// The tile of `card`, its number smaller on a narrow window; still where the OS asks for less motion.
@@ -79,6 +90,11 @@ pub(super) fn stat_card(card: StatCard, wide: bool, reduced: bool) -> AnyElement
     let value_size = if wide { VALUE_SIZE } else { NARROW_VALUE_SIZE };
     let (ground, text, subtle) = (BACKGROUND(), NEUTRAL_300(), SUBTLE_FG());
     let value_color = rgb(card.value_color.unwrap_or(0xfafafa));
+    let shadow = if card.trend.as_ref().is_some_and(|trend| trend.keyed) {
+        tile_shadow()
+    } else {
+        tile_frame()
+    };
     let mut tile = egpui::StatCard::new(SharedString::from(format!("stat-{label}")), label, card.value as f64)
         .color(Hsla::from(rgb(CHART_BLUE)))
         .format(card.format)
@@ -115,6 +131,8 @@ pub(super) fn stat_card(card: StatCard, wide: bool, reduced: bool) -> AnyElement
             c.bad_background = alpha(0xffffff, 0x0f).into();
             c.flat_background = alpha(0xffffff, 0x0f).into();
             c.cursor_line = Hsla::from(rgb(0xffffff)).opacity(0.2);
+            c.shadow = shadow.clone();
+            // `dark:focus-visible:ring-white/40`.
             c.focus_ring = alpha(0xffffff, 0x66).into();
         })
         .motion(|m| {
@@ -188,6 +206,17 @@ pub(super) fn tokens(value: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // 4rtofl/Gasho.Web#348: `TILE`'s `ring-1 dark:ring-white/[0.07]` over `TILE_SHADOW`, all box-shadows: the ring 1px
+    // out from the edge, unblurred, drawn over the shadow (last here, as gpui paints).
+    #[test]
+    fn a_tile_draws_its_ring_over_its_shadow() {
+        let [far, near, ring] = <[BoxShadow; 3]>::try_from(tile_frame()).unwrap();
+        assert_eq!(far, css_shadow(0., 18., 36., -28., hsla(0., 0., 0., 0.2)));
+        assert_eq!(near, css_shadow(0., 1., 2., 0., hsla(0., 0., 0., 0.04)));
+        assert_eq!(ring, css_shadow(0., 0., 0., 1., alpha(0xffffff, 0x12)));
+        assert_eq!(tile_shadow(), [far, near]);
+    }
 
     #[test]
     fn numbers_count_as_gasho_web_writes_them() {

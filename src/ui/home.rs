@@ -513,12 +513,14 @@ pub fn render_home(
         )
     };
     let offset = local_time::offset_seconds((now / 1000.) as i64);
+    let keyed = root.keyed_tiles(window, cx);
     let card_trend = |id: &'static str, steps: Vec<u64>, labels: Vec<String>, previous: Option<u64>| CardTrend {
         steps,
         labels,
         previous,
         previous_label: "前の24時間と比べて",
         focus: root.home_tiles.cards[id].clone(),
+        keyed: keyed.contains(&id),
     };
     // Each 2 hours of the last 24, to the minute; of the tokens', from the hour 23 hours before this one.
     let sent_from = now - 24. * HOUR;
@@ -1221,6 +1223,15 @@ pub(super) fn home_shown(live: &Live) -> bool {
 }
 
 impl Root {
+    /// The tiles of [`FOCUSED_TILES`] that a key gave the focus to: egpui rings a number tile then
+    /// (`focus-visible:ring-2`), in place of its frame.
+    fn keyed_tiles(&self, window: &Window, cx: &App) -> Vec<&'static str> {
+        FOCUSED_TILES
+            .into_iter()
+            .filter(|id| egpui::focus::is_focus_visible(&self.home_tiles.cards[id].handle, window, cx))
+            .collect()
+    }
+
     pub(super) fn tab_home_tiles(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let m = key.modifiers;
         if m.control
@@ -2903,6 +2914,27 @@ mod home_window_tests {
     fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
         root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
+    }
+
+    // gasho-web's `focus-visible:ring-2` on a number tile, in place of `TILE`'s ring: only where a key gave it the focus.
+    #[test]
+    fn a_number_tile_is_keyed_only_by_a_key_s_focus() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, false);
+        let keyed = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            root.update_in(cx, |root, window, cx| root.keyed_tiles(window, cx))
+        };
+        assert!(keyed(cx).is_empty());
+        root.update_in(cx, |root, window, cx| {
+            egpui::focus::focus_from_key(&root.home_tiles.cards["sent"].handle, window, cx);
+        });
+        assert_eq!(keyed(cx), ["sent"]);
+        root.update_in(cx, |root, window, cx| {
+            egpui::focus::note_mouse_down(cx);
+            window.focus(&root.home_tiles.cards["tokens"].handle, cx);
+        });
+        assert!(keyed(cx).is_empty(), "a click gave it the focus");
     }
 
     #[test]
