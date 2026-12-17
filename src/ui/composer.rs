@@ -2003,7 +2003,9 @@ fn render_background(
     let enabled = machine.connected && detail.stopping.is_none();
     let stopping_all = matches!(&detail.stopping, Some((_, None)));
     let now = now_ms();
-    let stop_button = |id: gpui::ElementId, label: &'static str| {
+    // `STOP` (`panel.tsx`): quiet until pointed at, then red over `duration-150`. While it cannot be pressed
+    // (`disabled:pointer-events-none`), the pointer finds nothing: no red, and nothing said of it.
+    let stop_button = |id: gpui::ElementId, label: &'static str, color: gpui::Rgba, title: &'static str| {
         div()
             .id(id)
             .flex_none()
@@ -2015,9 +2017,21 @@ fn render_background(
             .rounded(px(RADIUS_LG))
             .text_size(px(12.5))
             .font_weight(FontWeight::MEDIUM)
-            .when(enabled, |b| b.cursor_pointer())
-            .hover_now(move |b| if enabled { b.bg(rgba(0xffffff14)) } else { b })
-            .when(!enabled, |b| b.opacity(0.4))
+            .text_color(color)
+            .map(|b| {
+                if enabled {
+                    b.cursor_pointer().tooltip(tooltip::text(title))
+                } else {
+                    b.opacity(0.4)
+                }
+            })
+            .hover_colors(if enabled {
+                HoverColors::default()
+                    .bg(gpui::transparent_black(), alpha(RED_500, 0x1a))
+                    .text(color, rgb(RED_300))
+            } else {
+                HoverColors::default()
+            })
             .child(label)
     };
     let body = div()
@@ -2064,8 +2078,10 @@ fn render_background(
                             } else {
                                 "すべて止める"
                             },
+                            NEUTRAL_500(),
+                            "バックグラウンドで動いているものを、すべて止めます",
                         )
-                        .text_color(NEUTRAL_500())
+                        .debug_selector(|| "stop-all".into())
                         .when(enabled, |b| {
                             b.on_click(cx.listener(|this, _, _, cx| this.stop_task(None, cx)))
                         }),
@@ -2085,7 +2101,10 @@ fn render_background(
                 .children(tasks.iter().enumerate().map(|(i, task)| {
                     let stopping = matches!(&detail.stopping, Some((_, Some(t))) if *t == task.id);
                     let id = task.id.clone();
+                    let command = task.command.clone().filter(|c| *c != task.title);
                     div()
+                        .id(("background-task", i))
+                        .debug_selector(move || format!("background-task-{i}"))
                         .min_h(px(48.))
                         .flex()
                         .items_center()
@@ -2093,6 +2112,8 @@ fn render_background(
                         .px_2()
                         .py(px(6.))
                         .rounded(px(RADIUS_XL))
+                        // `hover:bg-white/[0.04]`, at once: `PANEL_ROW` has no transition.
+                        .hover_now(|b| b.bg(rgba(0xffffff0a)))
                         .child(
                             div()
                                 .flex_none()
@@ -2114,20 +2135,30 @@ fn render_background(
                                 .flex_col()
                                 .child(
                                     div()
+                                        .id(("background-task-title", i))
                                         .truncate()
                                         .text_size(px(13.5))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(NEUTRAL_100())
+                                        .tooltip(tooltip::text(task.title.clone()))
                                         .child(task.title.clone()),
                                 )
-                                .child(task_line(task, now).tw_text_xs().text_color(NEUTRAL_500())),
+                                .child(
+                                    task_line(task, now)
+                                        .id(("background-task-note", i))
+                                        .tw_text_xs()
+                                        .text_color(NEUTRAL_500())
+                                        .when_some(command, |b, command| b.tooltip(tooltip::text(command))),
+                                ),
                         )
                         .child(
                             stop_button(
                                 ("stop-task", i).into(),
                                 if stopping { "止めています…" } else { "止める" },
+                                NEUTRAL_300(),
+                                "Claude Code のタスクの一覧で止めます。止めたことは Claude に伝わります",
                             )
-                            .text_color(NEUTRAL_300())
+                            .debug_selector(move || format!("stop-task-{i}"))
                             .border_1()
                             .border_color(rgba(0xffffff14))
                             .when(enabled, |b| {
@@ -2144,7 +2175,7 @@ fn render_background(
                 .px(px(14.))
                 .py_2()
                 .tw_text_xs()
-                .text_color(rgb(if *error { DESTRUCTIVE() } else { rgb(AMBER_400) }))
+                .text_color(rgb(if *error { RED_400 } else { AMBER_400 }))
                 .child(said.clone())
         }));
     motion::panel(
@@ -2516,6 +2547,11 @@ fn render_prompt(
                                         }),
                                     )
                                     .debug_selector(|| "toggle-background".into())
+                                    .tooltip(tooltip::text(if detail.background_open {
+                                        "バックグラウンドで実行中の一覧を隠す"
+                                    } else {
+                                        "バックグラウンドで実行中の一覧を出す"
+                                    }))
                                     .tabular_nums()
                                     .on_click(cx.listener(|this, _, _, cx| this.toggle_background(cx))),
                                 )
@@ -3607,6 +3643,7 @@ mod chat_box_tests {
     use super::super::test_hub::ws_hub;
     use super::super::tests::{connect_for_test, root_for_test};
     use super::super::{INPUT, SEND_FAILED_FOR, Screen, Sending};
+    use super::answer_tests::titled;
     use super::*;
 
     /// A window 1200px wide on the session s1, idle, with what `session` says of it besides.
@@ -3989,6 +4026,31 @@ mod chat_box_tests {
             assert_eq!(bounds(&root, "toggle-background", cx).is_some(), offered, "{profile}");
             assert_eq!(cx.debug_bounds("background-tasks").is_some(), offered, "{profile}");
         }
+    }
+
+    // gasho-web's `BackgroundTasks` and `BackgroundToggle`: each stop button says what it does by its `title`, and says
+    // nothing while it cannot be pressed (`disabled:pointer-events-none`); the toggle says what it does next.
+    #[test]
+    fn the_work_in_the_background_says_how_it_is_stopped() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(
+            &mut app,
+            json!({"background": [
+                {"id": "b1", "kind": "shell", "title": "テスト", "command": "npm test"},
+                {"id": "b2", "kind": "monitor", "title": "ログを見る"},
+            ]}),
+        );
+        bounds(&root, "background-tasks", cx).expect("the list is open");
+        assert!(titled(cx, "stop-task-0"));
+        assert!(titled(cx, "stop-all"));
+        assert!(titled(cx, "toggle-background"));
+        root.update(cx, |root, cx| {
+            root.detail_mut().expect("the session is open").stopping = Some(("r1".into(), None));
+            cx.notify();
+        });
+        bounds(&root, "background-tasks", cx).expect("the list is open");
+        assert!(!titled(cx, "stop-task-0"), "while all are being stopped");
+        assert!(!titled(cx, "stop-all"));
     }
 
     // gasho-web's MessageInput takes no `commands`.
@@ -4497,7 +4559,7 @@ mod answer_tests {
     const TITLE_WAIT: Duration = Duration::from_millis(600);
 
     /// Whether `selector` says something of itself once the pointer rests on it.
-    fn titled(cx: &mut VisualTestContext, selector: &'static str) -> bool {
+    pub(super) fn titled(cx: &mut VisualTestContext, selector: &'static str) -> bool {
         let at = cx
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} is drawn"))
