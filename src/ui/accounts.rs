@@ -18,14 +18,15 @@ use gasho_gpui::state::{
 };
 use gasho_gpui::usage::{account_usage_line, now_ms};
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, ElementId, Entity, FontWeight, SharedString, Stateful, Subscription,
-    Window, div, prelude::*, px,
+    AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight, SharedString,
+    Stateful, Subscription, Window, div, prelude::*, px,
 };
 
 use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots};
 use super::icons::icon;
 use super::input::{InputEvent, TextInput};
 use super::scrollbar::ScrollbarsExt;
+use super::tab_stops::{Stops, focusable};
 use super::theme::{
     AMBER, AMBER_400, BACKGROUND, EMERALD, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL,
     RED_400, SURFACE, SURFACE_RAISED, TwShadow, TwText, alpha, border, border_hover, command_line,
@@ -62,6 +63,10 @@ pub(super) struct Accounts {
     usage_read: Option<Vec<(String, &'static str, String)>>,
     /// Where the one list's 「＋」s and 「…」s were laid out (unified-accounts).
     triggers: unified::Triggers,
+    /// The focus of the list's controls Tab goes among.
+    pub(super) stops: Stops,
+    /// What had the focus as the list opened, given back as it closes ([`Root::sync_accounts_focus`]).
+    pub(super) opener: Option<FocusHandle>,
 }
 
 #[derive(Default)]
@@ -122,6 +127,13 @@ impl Operation {
 }
 
 impl AgentUi {
+    /// What the list said and asked, which it does not keep while closed: gasho-web's go with its popover.
+    fn forget_said(&mut self) {
+        self.notice = None;
+        self.code_error = None;
+        self.confirm = None;
+    }
+
     fn clear_login(&mut self) {
         self.login = None;
         self.code = None;
@@ -261,8 +273,29 @@ impl Accounts {
                     } else if agent != ANTIGRAVITY {
                         row.sync(known);
                     }
+                    if !self.open {
+                        row.forget_said();
+                    }
                 }
             }
+        }
+    }
+
+    /// Whether one of the list's controls or fields has the focus.
+    pub(super) fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.stops.focused(window)
+            || self
+                .inputs()
+                .any(|field| field.read(cx).focus_handle(cx).is_focused(window))
+    }
+
+    /// Closes the list: what it said and asked goes, as gasho-web's goes with its popover.
+    fn close(&mut self) {
+        self.open = false;
+        self.usage_read = None;
+        for row in self.machines.values_mut().flat_map(|agents| agents.values_mut()) {
+            row.code = None;
+            row.forget_said();
         }
     }
 
@@ -307,6 +340,9 @@ impl Accounts {
                     .and_then(|m| m.agent_accounts(agent))
                     .map_or(0, |a| a.accounts.len());
                 row.finish(operation, result, count);
+                if !self.open {
+                    row.forget_said();
+                }
                 break;
             }
         }
@@ -322,7 +358,7 @@ impl Accounts {
                     && login.info.needs_code
                     && row.code.is_none()
                 {
-                    let field = cx.new(|cx| TextInput::new(false, "", "コード", cx).small_code());
+                    let field = cx.new(|cx| TextInput::new(false, "", "コード", cx).small_code().pass_tab());
                     let machine = machine.clone();
                     let id = login.info.login_id.clone();
                     let submit = cx.subscribe(&field, move |root, _, event, cx| {
@@ -457,17 +493,7 @@ impl Root {
     }
 
     pub(super) fn close_accounts(&mut self, cx: &mut Context<Self>) {
-        self.accounts.open = false;
-        self.accounts.usage_read = None;
-        for row in self
-            .accounts
-            .machines
-            .values_mut()
-            .flat_map(|agents| agents.values_mut())
-        {
-            row.code = None;
-            row.confirm = None;
-        }
+        self.accounts.close();
         cx.notify();
     }
 
@@ -837,6 +863,7 @@ fn render_machine(
                                 root.accounts.machines.get(&m.id).and_then(|a| a.get(agent)),
                                 m.connected && online,
                                 m.can_read_account_usage,
+                                &root.accounts.stops,
                                 layer,
                                 cx,
                             )
@@ -905,6 +932,7 @@ fn render_agent(
     ui: Option<&AgentUi>,
     online: bool,
     usage: bool,
+    stops: &Stops,
     layer: &Slots,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -927,6 +955,7 @@ fn render_agent(
     };
     let starting = doing(|op| matches!(op, Operation::Start(_)));
     let switching = doing(|op| matches!(op, Operation::Switch { .. }));
+    let stop = |control: &str| stops.get(format!("{}/{agent}/{control}", machine.id), cx);
     div()
         .id(agent)
         .flex()
@@ -951,7 +980,7 @@ fn render_agent(
                     } else {
                         "ログイン"
                     };
-                    b.child(
+                    b.child(focusable(
                         small_button(
                             "start",
                             label,
@@ -959,7 +988,8 @@ fn render_agent(
                             enabled,
                         )
                         .when(enabled, |b| b.on_click(send(Operation::Start(accounts.len())))),
-                    )
+                        &stop("start"),
+                    ))
                 }),
         )
         .when(accounts.is_empty() && login.is_none(), |b| {
@@ -1026,16 +1056,20 @@ fn render_agent(
                                     .over(layer)
                                     .into_any_element()
                             });
-                            b.child(small_button("default", "既定にする", spinner, enabled).when(enabled, |b| {
-                                if codex_turns(machine, agent) > 0 {
-                                    b.on_click(ask(switch))
-                                } else {
-                                    b.on_click(send(switch))
-                                }
-                            }))
+                            b.child(focusable(
+                                small_button("default", "既定にする", spinner, enabled).when(enabled, |b| {
+                                    if codex_turns(machine, agent) > 0 {
+                                        b.on_click(ask(switch))
+                                    } else {
+                                        b.on_click(send(switch))
+                                    }
+                                }),
+                                &stop(&format!("{}/default", a.id)),
+                            ))
                         })
                         .when(a.status != "loginRequired", |b| {
-                            b.child(
+                            let focus = stop(&format!("{}/logout", a.id));
+                            b.child(focusable(
                                 small_button("logout", "ログアウト", Some(mark("log-out", None, FOREGROUND())), enabled)
                                     .when(enabled, |b| {
                                         b.on_click(ask(Operation::Logout {
@@ -1045,14 +1079,15 @@ fn render_agent(
                                             api: false,
                                         }))
                                     }),
-                            )
+                                &focus,
+                            ))
                         })
                 })),
         )
         .when_some(login, |b, l| {
             let code = ui.and_then(|r| r.code.as_ref()).map(|code| code.field.clone());
             let code_error = ui.and_then(|r| r.code_error.clone());
-            b.child(login_steps(l, code, code_error, online, &doing, layer, cx, &send))
+            b.child(login_steps(l, code, code_error, online, &doing, &stop, layer, cx, &send))
         })
         .when_some(confirm, |b, operation| {
             let id = machine.id.clone();
@@ -1123,13 +1158,15 @@ fn render_agent(
                             .flex()
                             .justify_end()
                             .gap(px(6.))
-                            .child(small_button("dismiss", "やめる", None, true).on_click(cx.listener(
-                                move |this, _, _, cx| this.dismiss_account(&id, agent, cx),
-                            )))
-                            .child(
-                                primary_button("confirm", label, None, true)
-                                    .on_click(send(operation.clone())),
-                            ),
+                            .child(focusable(
+                                small_button("dismiss", "やめる", None, true)
+                                    .on_click(cx.listener(move |this, _, _, cx| this.dismiss_account(&id, agent, cx))),
+                                &stop("dismiss"),
+                            ))
+                            .child(focusable(
+                                primary_button("confirm", label, None, true).on_click(send(operation.clone())),
+                                &stop("confirm"),
+                            )),
                     ),
             )
         })
@@ -1191,6 +1228,7 @@ fn login_steps<F>(
     code_error: Option<String>,
     online: bool,
     doing: &dyn Fn(fn(&Operation) -> bool) -> bool,
+    stop: &dyn Fn(&str) -> FocusHandle,
     layer: &Slots,
     cx: &Context<Root>,
     send: &impl Fn(Operation) -> F,
@@ -1235,7 +1273,7 @@ where
                 .items_center()
                 .gap(px(6.))
                 .when(link, |b| {
-                    b.child(
+                    b.child(focusable(
                         primary_button(
                             "auth-page",
                             "認証のページを開く",
@@ -1244,7 +1282,8 @@ where
                         )
                         .min_w_0()
                         .on_click(move |_, _, cx| cx.open_url(&url)),
-                    )
+                        &stop("auth-page"),
+                    ))
                 })
                 .when(!link, |b| {
                     b.child(
@@ -1256,7 +1295,7 @@ where
                             .child(l.url.clone()),
                     )
                 })
-                .child(
+                .child(focusable(
                     small_button(
                         "copy-url",
                         "URL をコピー",
@@ -1264,7 +1303,8 @@ where
                         true,
                     )
                     .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))),
-                ),
+                    &stop("copy-url"),
+                )),
         )
         .when_some(l.user_code.clone(), |b, user_code| {
             let copied = user_code.clone();
@@ -1275,7 +1315,7 @@ where
                             .text_color(MUTED_FG())
                             .child("2. ページで次のコードを入れてください。"),
                     )
-                    .child(
+                    .child(focusable(
                         // `mt-1 rounded-md border bg-background px-2 py-1 font-mono text-base tracking-[0.15em]`.
                         div()
                             .id("device-code")
@@ -1297,7 +1337,8 @@ where
                             .child(spaced(&user_code))
                             .child(icon("copy", 14., MUTED_FG()))
                             .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))),
-                    ),
+                        &stop("device-code"),
+                    )),
             )
         })
         .when_some(code.filter(|_| l.needs_code), |b, field| {
@@ -1316,7 +1357,7 @@ where
                             .flex()
                             .gap(px(6.))
                             .child(div().flex_1().min_w_0().child(field))
-                            .child(
+                            .child(focusable(
                                 primary_button(
                                     "send-code",
                                     "送る",
@@ -1328,7 +1369,8 @@ where
                                     can_send,
                                 )
                                 .when(can_send, |b| b.on_click(send(Operation::Code(l.login_id.clone())))),
-                            ),
+                                &stop("send-code"),
+                            )),
                     ),
             )
         })
@@ -1345,7 +1387,7 @@ where
         })
         .when_some(error, |b, error| b.child(div().text_color(rgb(RED_400)).child(error)))
         .child(
-            div().flex().justify_end().child(
+            div().flex().justify_end().child(focusable(
                 small_button(
                     "cancel-login",
                     "取り消す",
@@ -1359,7 +1401,8 @@ where
                 .when(online && !cancelling, |b| {
                     b.on_click(send(Operation::Cancel(l.login_id.clone())))
                 }),
-            ),
+                &stop("cancel-login"),
+            )),
         )
 }
 
@@ -1410,7 +1453,10 @@ mod tests {
     #[test]
     fn command_result_is_for_one_server_and_request() {
         let machines = [machine("first", &["home"], None), machine("second", &["home"], None)];
-        let mut accounts = Accounts::default();
+        let mut accounts = Accounts {
+            open: true,
+            ..Default::default()
+        };
         accounts.sync(&machines, false);
         accounts
             .machines
@@ -1562,6 +1608,41 @@ mod tests {
         row.sync(machine("server", &["home", "new"], None).agent_accounts(CODEX));
         assert!(row.finished_login.is_none());
         assert_eq!(row.notice, Some(Ok("ログインしました。".into())));
+    }
+
+    // gasho-web's list goes with its popover: nothing it said or asked is kept closed, nor what is answered then.
+    #[test]
+    fn the_list_keeps_nothing_it_said_while_closed() {
+        fn codex(accounts: &mut Accounts) -> &mut AgentUi {
+            accounts.machines.get_mut("server").unwrap().get_mut(CODEX).unwrap()
+        }
+        let machines = [machine("server", &["home"], None)];
+        let mut accounts = Accounts {
+            open: true,
+            ..Default::default()
+        };
+        accounts.sync(&machines, false);
+        let denied = CommandResult {
+            error: Some("できませんでした。".into()),
+            ..Default::default()
+        };
+        codex(&mut accounts).pending = Some(("switch".into(), switch()));
+        accounts.result(&machines, "server", "switch", &denied);
+        codex(&mut accounts).code_error = Some("コードが違います。".into());
+        codex(&mut accounts).confirm = Some(switch());
+        assert_eq!(codex(&mut accounts).notice, Some(Err("できませんでした。".into())));
+
+        accounts.close();
+        let row = codex(&mut accounts);
+        assert_eq!((&row.notice, &row.code_error), (&None, &None));
+        assert!(row.confirm.is_none());
+
+        row.pending = Some(("again".into(), switch()));
+        accounts.result(&machines, "server", "again", &denied);
+        assert_eq!(codex(&mut accounts).notice, None, "answered while closed");
+        codex(&mut accounts).notice = Some(Ok("ログインしました。".into()));
+        accounts.sync(&machines, false);
+        assert_eq!(codex(&mut accounts).notice, None, "a login that ended while closed");
     }
 
     #[test]

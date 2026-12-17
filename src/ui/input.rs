@@ -191,6 +191,8 @@ pub struct TextInput {
     read_only: bool,
     // The question card owns the Tab order because it also contains buttons and choices.
     question: bool,
+    /// Tab in it is left to the window ([`Self::pass_tab`]).
+    pass_tab: bool,
     /// The screen shows a list over the field: ↑↓, Tab, Enter and Esc go to it.
     intercept: bool,
     /// The message box shows its Markdown formatted (gasho-web's `markdownLooks`), but for a shell command.
@@ -841,6 +843,7 @@ impl TextInput {
             enter_sends: false,
             read_only: false,
             question: false,
+            pass_tab: false,
             intercept: false,
             markdown: false,
             focused: false,
@@ -991,6 +994,13 @@ impl TextInput {
     pub fn tab_stop(mut self) -> Self {
         self.focus = self.focus.clone().tab_stop(true);
         self
+    }
+
+    /// [`Self::tab_stop`] whose Tab is left to the window, which takes it as it takes it from the screen's other
+    /// controls, instead of saying it as [`InputEvent::Tab`].
+    pub fn pass_tab(mut self) -> Self {
+        self.pass_tab = true;
+        self.tab_stop()
     }
 
     /// The field of a code to type exactly: larger, in monospace.
@@ -1301,7 +1311,7 @@ impl TextInput {
             "enter" if self.send_with_modifier && self.buffer.is_multiline() => self.buffer.insert("\n"),
             "enter" => cx.emit(InputEvent::Submit),
             "tab" if editor && plain => self.buffer.insert("\t"),
-            "tab" if self.question => return,
+            "tab" if self.question || self.pass_tab => return,
             "tab" => cx.emit(InputEvent::Tab { back: shift }),
             "escape" if editor => {
                 cx.stop_propagation();

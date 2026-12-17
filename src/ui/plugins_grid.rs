@@ -37,6 +37,7 @@ use super::search_bar::{BarShape, shaped_search_bar};
 use super::sheet::sheet;
 use super::split_button::{SplitButton, SplitLook, SplitOption};
 use super::spotlight_card::spotlight_card;
+use super::tab_stops::{Stops, focusable};
 use super::tabs::{ListTab, animated_tab_list};
 use super::theme::{
     AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, RED_400,
@@ -71,6 +72,10 @@ pub(super) struct Grid {
     pub(super) removal: Removal,
     /// The focus of the tab picked.
     pub(super) tab_focus: Option<FocusHandle>,
+    /// The focus of the screen's and the detail's controls Tab goes among.
+    pub(super) stops: Stops,
+    /// The focus of the detail, which holds Tab among its controls while it is open.
+    pub(super) detail_focus: Option<FocusHandle>,
 }
 
 /// Removing with 「元に戻す」: the plugin is hidden and 「元に戻す」 offered; once that is no longer offered (its time is
@@ -338,7 +343,17 @@ pub(super) fn render(
             catalog,
         )
         .into_iter()
-        .map(|e| plugin_card(e, catalog, card_state(e, live, plugins), online, layer, cx))
+        .map(|e| {
+            plugin_card(
+                e,
+                catalog,
+                card_state(e, live, plugins),
+                online,
+                &plugins.grid.stops,
+                layer,
+                cx,
+            )
+        })
         .collect()
     };
     if let Some(toast) = &plugins.grid.removal.toast {
@@ -406,21 +421,29 @@ pub(super) fn render(
                                 .flex_none()
                                 .gap_2()
                                 .when(running || !targets.is_empty(), |b| {
-                                    b.child(update_all_button(all_label, running, all_enabled, layer).when(
-                                        all_enabled,
-                                        |b| {
-                                            b.on_click(cx.listener(move |this, _, _, cx| {
-                                                this.open_dialog(
-                                                    Dialog::Plugin(super::dialogs::PluginConfirm::new(
-                                                        PluginAsk::UpdateAll(targets.clone()),
-                                                    )),
-                                                    cx,
-                                                )
-                                            }))
-                                        },
+                                    b.child(focusable(
+                                        update_all_button(all_label, running, all_enabled, layer).when(
+                                            all_enabled,
+                                            |b| {
+                                                b.on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.open_dialog(
+                                                        Dialog::Plugin(super::dialogs::PluginConfirm::new(
+                                                            PluginAsk::UpdateAll(targets.clone()),
+                                                        )),
+                                                        cx,
+                                                    )
+                                                }))
+                                            },
+                                        ),
+                                        &grid.stops.get("update-all", cx),
                                     ))
                                 })
-                                .when_some(catalog, |b, catalog| b.child(reload_button(catalog, online, layer, cx))),
+                                .when_some(catalog, |b, catalog| {
+                                    b.child(focusable(
+                                        reload_button(catalog, online, layer, cx),
+                                        &grid.stops.get("reload", cx),
+                                    ))
+                                }),
                         )
                         .child(div().map(|b| if desktop { b.w(px(300.)) } else { b.w_full() }).child(
                             shaped_search_bar("plugins-search", &plugins.search, BarShape::PLUGINS, {
@@ -447,10 +470,15 @@ pub(super) fn render(
                             let all = std::iter::once((None, "すべて".to_owned()))
                                 .chain(genres.iter().map(|g| (Some(g.id.clone()), g.name.clone())));
                             b.child(
-                                row().flex_wrap().gap(px(6.)).children(
-                                    all.enumerate()
-                                        .map(|(i, (id, name))| genre_button(i, name, grid.genre == id, id, cx)),
-                                ),
+                                row()
+                                    .flex_wrap()
+                                    .gap(px(6.))
+                                    .children(all.enumerate().map(|(i, (id, name))| {
+                                        focusable(
+                                            genre_button(i, name, grid.genre == id, id, cx),
+                                            &grid.stops.get(format!("genre-{i}"), cx),
+                                        )
+                                    })),
                             )
                         }),
                 )
@@ -608,6 +636,7 @@ fn plugin_card(
     catalog: Option<&PluginCatalog>,
     state: CardState,
     online: bool,
+    stops: &Stops,
     layer: &Slots,
     cx: &mut Context<Root>,
 ) -> AnyElement {
@@ -631,8 +660,9 @@ fn plugin_card(
         .pt_4()
         .pb_2()
         .cursor_pointer()
-        .on_click(open)
-        .child(
+        .on_click(open);
+    let top = focusable(
+        top.child(
             row().min_w_0().gap_3().child(tile(&e.name, false)).child(
                 div()
                     .min_w_0()
@@ -660,7 +690,9 @@ fn plugin_card(
         )
         .when_some(first, |b, (text, t)| {
             b.child(div().truncate().tw_text_xs().text_color(rgb(tone(t))).child(text))
-        });
+        }),
+        &stops.get(format!("card-{}", e.id), cx),
+    );
     let permissions = permission_names(&e.permissions);
     let count = permissions.len();
     let peek = (count > 0).then(|| {
@@ -715,7 +747,10 @@ fn plugin_card(
             )
         })
         .children(peek)
-        .child(card_button(e, &state, online, layer, cx));
+        .child(focusable(
+            card_button(e, &state, online, layer, cx),
+            &stops.get(format!("card-button-{}", e.id), cx),
+        ));
     spotlight_card(
         SharedString::from(format!("plugin-card-{id}")),
         div().flex().flex_1().flex_col().child(top).child(bottom),
@@ -877,7 +912,12 @@ pub(super) fn detail(live: &Live, plugins: &Plugins, id: &str, desktop: bool, cx
     };
     let state = card_state(e, live, plugins);
     let online = matches!(live.link, Link::Online);
-    let body = detail_body(e, catalog, &live.machines.list, &state, online, cx);
+    let body = detail_body(e, catalog, &live.machines.list, &state, online, &plugins.grid.stops, cx);
+    // Tab goes round the detail's controls alone, held by its focus.
+    let body = match &plugins.grid.detail_focus {
+        Some(focus) => body.track_focus(focus),
+        None => body,
+    };
     if desktop {
         modal("plugin-detail", 560., body, None, cx)
     } else {
@@ -899,6 +939,7 @@ fn detail_body(
     machines: &[MachineInfo],
     state: &CardState,
     online: bool,
+    stops: &Stops,
     cx: &Context<Root>,
 ) -> Div {
     let info = e.info;
@@ -937,7 +978,7 @@ fn detail_body(
                         )
                         .child(div().tw_text_xs().tabular_nums().text_color(MUTED_FG()).child(subtitle)),
                 )
-                .child(
+                .child(focusable(
                     div()
                         .id("plugin-detail-close")
                         .flex_none()
@@ -950,7 +991,8 @@ fn detail_body(
                         .hover_now(|b| b.bg(SURFACE_RAISED()))
                         .child(icon("x", 18., MUTED_FG()))
                         .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
-                ),
+                    &stops.get("detail-close", cx),
+                )),
         )
         .when_some(e.description.clone(), |b, d| {
             b.child(div().tw_text_sm().text_color(alpha_hsla(FOREGROUND(), 0.85)).child(d))
@@ -1015,7 +1057,7 @@ fn detail_body(
         )
         .when(has_settings, |b| {
             let id = id.clone();
-            b.child(
+            b.child(focusable(
                 row()
                     .id("plugin-detail-settings")
                     .self_start()
@@ -1032,7 +1074,8 @@ fn detail_body(
                         }
                         this.open_plugin_settings(&id, cx)
                     })),
-            )
+                &stops.get("detail-settings", cx),
+            ))
         })
         .child(row().flex_wrap().justify_end().gap_2().map(|b| match info {
             None => {
@@ -1045,7 +1088,7 @@ fn detail_body(
                         .text_color(MUTED_FG())
                         .child("入れると、すぐに有効になります。"),
                 )
-                .child(
+                .child(focusable(
                     row()
                         .id("plugin-detail-install")
                         .h_9()
@@ -1067,7 +1110,8 @@ fn detail_body(
                         })
                         .when(!enabled, |b| b.opacity(0.5))
                         .hover_now(move |b| if enabled { b.opacity(0.9) } else { b }),
-                )
+                    &stops.get("detail-install", cx),
+                ))
             }
             Some(info) => b.child(detail_actions(e, info, state, online, cx)),
         }))

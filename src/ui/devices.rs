@@ -26,6 +26,7 @@ use gpui::{
 
 use super::anim::{HoverColorsExt, Hovered};
 use super::scrollbar::ScrollbarsExt;
+use super::tab_stops::{Stops, focusable};
 use super::theme::TwText;
 use super::{
     DEVICE_NAME, Link, Live, Root, Route, Screen,
@@ -156,11 +157,13 @@ pub(super) struct Devices {
     scroll: ScrollHandle,
     /// The page is to be scrolled to the updates as it is next drawn (gasho-web's `#/devices` with `section: "updates"`).
     to_updates: Cell<bool>,
+    /// The focus of the screen's controls Tab goes among.
+    pub(super) stops: Stops,
 }
 
 impl Devices {
     pub(super) fn new(cx: &mut Context<Root>) -> Self {
-        let search = cx.new(|cx| TextInput::new(false, "", "検索…", cx).bare());
+        let search = cx.new(|cx| TextInput::new(false, "", "検索…", cx).bare().pass_tab());
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         Self {
             search,
@@ -178,6 +181,7 @@ impl Devices {
             all: None,
             scroll: ScrollHandle::new(),
             to_updates: Cell::new(false),
+            stops: Stops::default(),
         }
     }
 
@@ -401,11 +405,12 @@ impl Root {
         true
     }
 
-    fn open_device_revoke(&mut self, device: &DeviceInfo, cx: &mut Context<Self>) {
+    fn open_device_revoke(&mut self, device: &DeviceInfo, cx: &mut Context<Self>) -> bool {
         if !matches!(&self.screen, Screen::Connected(live) if !live.modal_busy()) {
-            return;
+            return false;
         }
         self.open_dialog(Dialog::DeviceRevoke(DeviceDialog::new(device)), cx);
+        true
     }
 
     /// Renames the device to the name written, unless it is empty or the same.
@@ -720,11 +725,12 @@ pub(super) fn render(
                                 .child("Gasho サーバーに登録したブラウザと working server です。"),
                         ),
                 )
-                .child(
+                .child(focusable(
                     small_button("devices-reload", "更新", Some("refresh-cw"), false, http_idle).when(http_idle, |b| {
                         b.on_click(cx.listener(|this, _, _, cx| this.devices_reload(cx)))
                     }),
-                )
+                    &devices.stops.get("reload", cx),
+                ))
                 .into_any_element(),
         ))
         .child(item(pairing_card(live, devices, enabled, clock, cx).into_any_element()))
@@ -1184,7 +1190,7 @@ fn pairing_card(live: &Live, devices: &Devices, enabled: bool, clock: &Clock, cx
                             "新しいブラウザや working server を登録するときに使います。10分間有効で、1回だけ使えます。",
                         )),
                 )
-                .child(
+                .child(focusable(
                     button(
                         "devices-code",
                         if devices.code.is_some() {
@@ -1199,7 +1205,8 @@ fn pairing_card(live: &Live, devices: &Devices, enabled: bool, clock: &Clock, cx
                             this.device_request(DeviceRequest::Pairing, cx);
                         }))
                     }),
-                ),
+                    &devices.stops.get("code", cx),
+                )),
         )
         .when_some(devices.code.as_ref(), |b, code| {
             let seconds = clock.seconds_until(code.expires_at);
@@ -1235,7 +1242,10 @@ fn pairing_card(live: &Live, devices: &Devices, enabled: bool, clock: &Clock, cx
                     )
                     .child(note("• ブラウザ：新しい端末で Gasho を開き、このコードを入力する").leading_relaxed())
                     .child(note("• working server：そのマシンで次を実行する").leading_relaxed())
-                    .child(command_line("pairing-command", command)),
+                    .child(focusable(
+                        command_line("pairing-command", command),
+                        &devices.stops.get("pairing-command", cx),
+                    )),
             )
         })
 }
@@ -1297,7 +1307,7 @@ fn updates_card(live: &Live, devices: &Devices, clock: &Clock, over: &Slots, cx:
                                     .over(over)
                                     .into_any_element()
                             });
-                            b.child(
+                            b.child(focusable(
                                 button_marked("devices-update-all", all_label, mark, all_enabled)
                                     .tw_text_xs()
                                     .when(all_enabled, |b| {
@@ -1305,9 +1315,10 @@ fn updates_card(live: &Live, devices: &Devices, clock: &Clock, over: &Slots, cx:
                                             this.confirm_device_action(UpdateAsk::All(targets.clone()), window, cx)
                                         }))
                                     }),
-                            )
+                                &devices.stops.get("update-all", cx),
+                            ))
                         })
-                        .child(
+                        .child(focusable(
                             small_button_marked(
                                 "devices-latest",
                                 if checking {
@@ -1327,7 +1338,8 @@ fn updates_card(live: &Live, devices: &Devices, clock: &Clock, over: &Slots, cx:
                             .when(checkable, |b| {
                                 b.on_click(cx.listener(|this, _, _, cx| this.check_latest(cx)))
                             }),
-                        ),
+                            &devices.stops.get("latest", cx),
+                        )),
                 ),
         )
         .child(update_row(0, hub, devices, clock, over, cx))
@@ -1571,7 +1583,10 @@ fn update_row(
                     b.child(
                         div()
                             .mt_1()
-                            .child(command_line(("update-command", i), command.to_owned())),
+                            .child(focusable(
+                                command_line(("update-command", i), command.to_owned()),
+                                &devices.stops.get(format!("update-command-{i}"), cx),
+                            )),
                     )
                 })
                 .children(item.agents.iter().enumerate().map(|(j, agent)| {
@@ -1585,9 +1600,9 @@ fn update_row(
                         )
                         .when_some(agent.login, |b, command| {
                             b.child(note("working server でこのコマンドを実行して、ログインしてください。").mt_1())
-                                .child(div().mt_1().child(command_line(
-                                    SharedString::from(format!("agent-login-{i}-{j}")),
-                                    command.to_owned(),
+                                .child(div().mt_1().child(focusable(
+                                    command_line(SharedString::from(format!("agent-login-{i}-{j}")), command.to_owned()),
+                                    &devices.stops.get(format!("agent-login-{i}-{j}"), cx),
                                 )))
                         })
                 }))
@@ -1625,21 +1640,27 @@ fn update_row(
         )
         .children(previous.map(|v| {
             let target = item.target(v, true);
-            small_button(("update-back", i), format!("{v} に戻す"), None, false, !busy).when(!busy, |b| {
-                b.on_click(cx.listener(move |this, _, window, cx| {
-                    this.confirm_device_action(UpdateAsk::One(target.clone()), window, cx)
-                }))
-            })
-        }))
-        .children(newer.filter(|_| can_start).map(|v| {
-            let target = item.target(v, false);
-            button(("update-start", i), format!("{v} に更新"), !busy)
-                .tw_text_xs()
-                .when(!busy, |b| {
+            focusable(
+                small_button(("update-back", i), format!("{v} に戻す"), None, false, !busy).when(!busy, |b| {
                     b.on_click(cx.listener(move |this, _, window, cx| {
                         this.confirm_device_action(UpdateAsk::One(target.clone()), window, cx)
                     }))
-                })
+                }),
+                &devices.stops.get(format!("update-back-{i}"), cx),
+            )
+        }))
+        .children(newer.filter(|_| can_start).map(|v| {
+            let target = item.target(v, false);
+            focusable(
+                button(("update-start", i), format!("{v} に更新"), !busy)
+                    .tw_text_xs()
+                    .when(!busy, |b| {
+                        b.on_click(cx.listener(move |this, _, window, cx| {
+                            this.confirm_device_action(UpdateAsk::One(target.clone()), window, cx)
+                        }))
+                    }),
+                &devices.stops.get(format!("update-start-{i}"), cx),
+            )
         }))
 }
 
@@ -1740,9 +1761,9 @@ fn device_table(
     } else {
         ROW_SLIDE.into()
     };
-    let sort_header = |sort, label, width: Option<f32>| {
+    let sort_header = |sort, label: &'static str, width: Option<f32>| {
         let active = devices.sort == Some(sort);
-        row()
+        let header = row()
             .id(label)
             .gap_1()
             .cursor_pointer()
@@ -1763,7 +1784,8 @@ fn device_table(
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.devices.change_sort(sort);
                 cx.notify();
-            }))
+            }));
+        focusable(header, &devices.stops.get(format!("sort-{label}"), cx))
     };
     div()
         .flex()
@@ -1828,7 +1850,7 @@ fn device_table(
                             SharedString::from(format!("device-{}", device.id)),
                             order,
                             slide,
-                            device_row(i, device, live, enabled, narrow, clock, cx),
+                            device_row(i, device, live, &devices.stops, enabled, narrow, clock, cx),
                         )
                     })),
             )
@@ -1839,10 +1861,12 @@ fn device_table(
 /// How a row of the table slides to where it is laid out anew (gasho-web's `DataTable`).
 const ROW_SLIDE: DurationSpring = DurationSpring::new(0.55, 0.04);
 
+#[allow(clippy::too_many_arguments)]
 fn device_row(
     i: usize,
     device: &DeviceInfo,
     live: &Live,
+    stops: &Stops,
     enabled: bool,
     narrow: bool,
     clock: &Clock,
@@ -1896,7 +1920,7 @@ fn device_row(
         .gap_2()
         .flex_none()
         .when(!narrow, |b| b.w(px(198.)))
-        .child(
+        .child(focusable(
             small_button(("device-rename", i), "名前を変更", None, false, enabled).when(enabled, |b| {
                 let device = device.clone();
                 b.on_click(cx.listener(move |this, _, window, cx| {
@@ -1907,13 +1931,21 @@ fn device_row(
                     }
                 }))
             }),
-        )
-        .child(
+            &stops.get(format!("rename-{}", device.id), cx),
+        ))
+        .child(focusable(
             small_button(("device-revoke", i), "取り消す", None, true, enabled).when(enabled, |b| {
                 let device = device.clone();
-                b.on_click(cx.listener(move |this, _, _, cx| this.open_device_revoke(&device, cx)))
+                b.on_click(cx.listener(move |this, _, window, cx| {
+                    // Closed, the dialog gives the focus back to the button, as the rename's does.
+                    let opener = this.dialog_opener_now(window, cx);
+                    if this.open_device_revoke(&device, cx) {
+                        this.dialog_opener = opener;
+                    }
+                }))
             }),
-        );
+            &stops.get(format!("revoke-{}", device.id), cx),
+        ));
     let id = device.id.clone();
     let base = div()
         .debug_selector(move || format!("device-row-{id}"))
@@ -2489,6 +2521,50 @@ mod dialog_tests {
         redraw(&root, cx);
         assert_eq!((top(cx, "alpha"), top(cx, "gamma")), (last, first));
         assert_eq!(ROW_SLIDE, DurationSpring::new(0.55, 0.04));
+    }
+
+    // gasho-web's buttons: Tab goes from the search box through the screen's controls, as a browser's; Enter on
+    // 「取り消す」 asks, and the dialog closed gives the focus back to the button.
+    #[gpui::test]
+    fn tab_goes_through_the_controls_and_the_dialog_gives_the_focus_back(app: &mut gpui::TestAppContext) {
+        let (root, cx) = table(app);
+        cx.update(|window, _| window.activate_window());
+        let on = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| root.read(cx).devices.stops.focused_id(window).map(|id| id.to_string()))
+        };
+        let search = root.read_with(cx, |root, cx| {
+            gpui::Focusable::focus_handle(root.devices.search.read(cx), cx)
+        });
+        cx.update(|window, cx| window.focus(&search, cx));
+        let mut gone = Vec::new();
+        for _ in 0..40 {
+            cx.simulate_keystrokes("tab");
+            redraw(&root, cx);
+            match on(&root, cx) {
+                Some(at) if gone.contains(&at) => break,
+                Some(at) => gone.push(at),
+                None => {}
+            }
+        }
+        let described = cx.update(|window, cx| root.read(cx).focus_described(window, cx));
+        for control in ["reload", "rename-beta", "revoke-beta"] {
+            assert!(
+                gone.iter().any(|at| at == control),
+                "{control} in {gone:?}, now on {described}"
+            );
+        }
+        let revoke = root.read_with(cx, |root, cx| root.devices.stops.get("revoke-beta", cx));
+        cx.update(|window, cx| window.focus(&revoke, cx));
+        cx.simulate_keystrokes("enter");
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        });
+        redraw(&root, cx);
+        assert_eq!(root.read_with(cx, |root, _| open_revoke(root).id.clone()), "beta");
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(root.read_with(cx, |root, _| dialog(root).is_none()));
+        assert_eq!(on(&root, cx).as_deref(), Some("revoke-beta"));
     }
 
     // `layout={reduce ? false : "position"}`.
