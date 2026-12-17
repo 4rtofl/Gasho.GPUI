@@ -81,6 +81,8 @@ struct Field {
     input: Entity<TextInput>,
     /// The text as it was last saved or shown: losing the focus saves only what was typed since.
     saved: String,
+    /// The value gasho-hub keeps, as it was last shown: a field shows it again only as it changes.
+    kept: String,
     _submit: Subscription,
 }
 
@@ -91,6 +93,10 @@ pub(super) struct Plugins {
     pub(super) pending: HashMap<String, Pending>,
     /// By plugin id: why the last command failed.
     pub(super) errors: HashMap<String, SharedString>,
+    /// By plugin id and setting key: why a setting could not be changed, said under it (gasho-web's `SettingRow`).
+    pub(super) setting_errors: HashMap<(String, String), SharedString>,
+    /// By plugin id: the setting its command waited for changes.
+    setting_sent: HashMap<String, String>,
     /// The plugins whose settings are open.
     open: HashSet<String>,
     /// By plugin id and setting key.
@@ -113,6 +119,8 @@ impl Plugins {
             search,
             pending: HashMap::new(),
             errors: HashMap::new(),
+            setting_errors: HashMap::new(),
+            setting_sent: HashMap::new(),
             open: HashSet::new(),
             fields: HashMap::new(),
             all: None,
@@ -164,14 +172,25 @@ impl Plugins {
             .is_some_and(|all| all.answered(request_id, ok, why.as_deref()));
         if !ok && !in_all {
             let error = why.unwrap_or_else(|| pending.op.failure().to_owned());
-            self.errors.insert(plugin.clone(), error.into());
+            self.fail(&plugin, pending.op, error.into());
+        } else {
+            self.setting_sent.remove(&plugin);
         }
         Some((plugin, pending.op))
+    }
+
+    /// Says why `op` failed: under the setting it changed, else on the plugin's card.
+    fn fail(&mut self, plugin: &str, op: Op, error: SharedString) {
+        match self.setting_sent.remove(plugin).filter(|_| op == Op::Setting) {
+            Some(key) => self.setting_errors.insert((plugin.to_owned(), key), error),
+            None => self.errors.insert(plugin.to_owned(), error),
+        };
     }
 
     fn forget(&mut self, plugin: &str) {
         self.open.remove(plugin);
         self.fields.retain(|(id, _), _| id != plugin);
+        self.setting_errors.retain(|(id, _), _| id != plugin);
     }
 }
 
@@ -256,9 +275,7 @@ impl Root {
         }
         self.plugins.errors.remove(plugin);
         if let Some(Err(e)) = self.send_plugin_command(plugin, op, build, cx) {
-            self.plugins
-                .errors
-                .insert(plugin.to_owned(), format!("{}{e}", op.failure()).into());
+            self.plugins.fail(plugin, op, format!("{}{e}", op.failure()).into());
         }
         cx.notify();
     }
@@ -363,7 +380,12 @@ impl Root {
     }
 
     fn set_plugin_setting(&mut self, plugin: &str, key: &str, value: Value, cx: &mut Context<Self>) {
+        if self.plugins.pending.contains_key(plugin) {
+            return;
+        }
         let (id, key) = (plugin.to_owned(), key.to_owned());
+        self.plugins.setting_errors.remove(&(id.clone(), key.clone()));
+        self.plugins.setting_sent.insert(id.clone(), key.clone());
         self.plugin_command(
             plugin,
             Op::Setting,
@@ -380,7 +402,13 @@ impl Root {
     /// Stores a value shared by the clients of a plugin (its web part's `useSharedState`), as its settings are stored.
     #[cfg(feature = "just-chat")]
     pub(super) fn set_plugin_shared(&mut self, plugin: &str, key: &str, value: Value, cx: &mut Context<Self>) {
+        if self.plugins.pending.contains_key(plugin) {
+            return;
+        }
         let (id, key) = (plugin.to_owned(), key.to_owned());
+        // Said under its control in the settings, as a setting's failure is.
+        self.plugins.setting_errors.remove(&(id.clone(), key.clone()));
+        self.plugins.setting_sent.insert(id.clone(), key.clone());
         self.plugin_command(
             plugin,
             Op::Setting,
@@ -422,7 +450,7 @@ impl Root {
             Some(SettingKind::Number { .. }) => match plugin::parse_number(&text) {
                 Ok(value) => value,
                 Err(why) => {
-                    self.plugins.errors.insert(plugin.to_owned(), why.into());
+                    (self.plugins.setting_errors).insert((plugin.to_owned(), key.to_owned()), why.into());
                     cx.notify();
                     return;
                 }
@@ -480,12 +508,13 @@ impl Root {
             self.plugins.forget(&plugin);
         }
         for plugin in shown {
-            if !self.plugins.open.contains(&plugin) {
-                self.make_plugin_fields(&plugin, cx);
-            }
+            self.make_plugin_fields(&plugin, cx);
         }
     }
 
+    /// Gives each text or number setting of `plugin` its field, with the value now: a field already made shows the value
+    /// as gasho-hub's changes (from another device), unless what is typed in it is not saved yet; a value it refused is
+    /// left in it, with why under it.
     fn make_plugin_fields(&mut self, plugin: &str, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
@@ -493,19 +522,37 @@ impl Root {
         let Some(info) = live.machines.plugins.iter().find(|i| i.id == plugin) else {
             return;
         };
-        let texts: Vec<(String, String)> = info
+        let texts: Vec<(String, String, Option<usize>)> = info
             .server_settings()
-            .filter(|(_, s)| matches!(s.kind, SettingKind::String { .. } | SettingKind::Number { .. }))
-            .map(|(key, s)| {
-                (
-                    key.clone(),
-                    plugin::setting_text(plugin::setting_value(info, key, s).as_ref()),
-                )
+            .filter_map(|(key, s)| {
+                let max = match &s.kind {
+                    SettingKind::String { max_length, .. } => *max_length,
+                    SettingKind::Number { .. } => None,
+                    _ => return None,
+                };
+                let text = plugin::setting_text(plugin::setting_value(info, key, s).as_ref());
+                Some((key.clone(), text, max))
             })
             .collect();
         self.plugins.open.insert(plugin.to_owned());
-        for (key, text) in texts {
-            let input = cx.new(|cx| TextInput::new(false, &text, "", cx).field().tab_stop());
+        (self.plugins.fields).retain(|(id, key), _| id != plugin || texts.iter().any(|(k, ..)| k == key));
+        for (key, text, max) in texts {
+            if let Some(field) = self.plugins.fields.get_mut(&(plugin.to_owned(), key.clone())) {
+                if field.kept != text && field.input.read(cx).text() == field.saved {
+                    field.input.update(cx, |input, cx| input.set_text(&text, cx));
+                    field.saved.clone_from(&text);
+                }
+                field.kept = text;
+                continue;
+            }
+            // `<input maxLength>`: no longer than the setting's `maxLength` as it is typed.
+            let input = cx.new(|cx| {
+                let input = TextInput::new(false, &text, "", cx).field().tab_stop();
+                match max {
+                    Some(max) => input.max_len(max),
+                    None => input,
+                }
+            });
             let (id, setting) = (plugin.to_owned(), key.clone());
             let submit = cx.subscribe(&input, move |this, _, event, cx| match event {
                 InputEvent::Submit => this.save_plugin_text(&id, &setting, false, cx),
@@ -516,7 +563,8 @@ impl Root {
                 (plugin.to_owned(), key),
                 Field {
                     input,
-                    saved: text,
+                    saved: text.clone(),
+                    kept: text,
                     _submit: submit,
                 },
             );
@@ -654,12 +702,19 @@ pub(super) fn state_look(state: Option<PluginDaemonState>) -> (Option<&'static s
 }
 
 /// The settings a plugin built into this app keeps itself, above those of its manifest: Just Chat's working server.
-fn own_settings(info: &PluginInfo, machines: &[MachineInfo], enabled: bool, cx: &Context<Root>) -> Option<AnyElement> {
+fn own_settings(
+    info: &PluginInfo,
+    machines: &[MachineInfo],
+    enabled: bool,
+    plugins: &Plugins,
+    stops: &Stops,
+    cx: &Context<Root>,
+) -> Option<AnyElement> {
     #[cfg(feature = "just-chat")]
-    return super::just_chat::settings(info, machines, enabled, cx);
+    return super::just_chat::settings(info, machines, enabled, &plugins.setting_errors, stops, cx);
     #[cfg(not(feature = "just-chat"))]
     {
-        let _ = (info, machines, enabled, cx);
+        let _ = (info, machines, enabled, plugins, stops, cx);
         None
     }
 }
@@ -700,7 +755,7 @@ pub(super) fn settings_body(
         .flex()
         .flex_col()
         .gap_4()
-        .children(own_settings(info, &live.machines.list, enabled, cx))
+        .children(own_settings(info, &live.machines.list, enabled, plugins, stops, cx))
         .children(
             info.server_settings()
                 .map(|(key, setting)| setting_row(info, key, setting, plugins, enabled, stops, cx)),
@@ -825,12 +880,17 @@ fn setting_row(
                     setting.label.clone()
                 }))
                 .when_some(setting.description.as_ref(), |b, d| b.child(note(d.clone())))
-                // Those kept by gasho-hub are the only ones changed here: a browser's are kept by that browser.
+                // Those kept by gasho-hub are the only ones shown here: a browser's are read by the plugin's web part,
+                // which this app does not run (4rtofl/Gasho.Epic#177).
                 .child(
                     div()
                         .text_size(px(11.))
                         .text_color(MUTED_FG())
-                        .child("すべてのブラウザーで共通の設定"),
+                        .child("すべての端末で共通の設定"),
+                )
+                .children(
+                    (plugins.setting_errors.get(&(info.id.clone(), key.to_owned())))
+                        .map(|error| div().tw_text_xs().text_color(rgb(RED_400)).child(error.clone())),
                 ),
         )
         .child(control)
@@ -930,6 +990,35 @@ mod tests {
         });
     }
 
+    // gasho-web's `SettingRow` says why a setting could not be changed under it, not on the plugin's card.
+    #[test]
+    fn a_setting_that_could_not_be_changed_is_said_under_it() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let key = ("github".to_owned(), "limit".to_owned());
+                root.set_plugin_setting("github", "limit", json!(30), cx);
+                assert!(root.plugins.setting_errors[&key].starts_with("変えられませんでした。"));
+                assert!(root.plugins.errors.is_empty());
+
+                // gasho-hub's why, as it checks the manifest's `max`.
+                root.plugins.setting_errors.clear();
+                waiting(root, "github", "r1", Op::Setting, cx);
+                root.plugins
+                    .setting_sent
+                    .insert("github".to_owned(), "limit".to_owned());
+                root.plugins_result(
+                    "r1",
+                    &result(json!({"ok": false, "error": "10 以下にしてください。"})),
+                    cx,
+                );
+                assert_eq!(root.plugins.setting_errors[&key], "10 以下にしてください。");
+                assert!(root.plugins.errors.is_empty());
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
     #[test]
     fn a_plugin_waits_for_one_command_at_a_time() {
         gpui_platform::headless().run(|cx| {
@@ -963,10 +1052,35 @@ mod tests {
                 let limit = &root.plugins.fields[&("github".to_owned(), "limit".to_owned())];
                 assert_eq!(limit.input.read(cx).text(), "8");
 
-                // Not a number: nothing is sent, and it is said.
+                // Changed on another device: shown, but not over what is typed and not saved yet.
+                let field = |root: &Root, key: &str| {
+                    root.plugins.fields[&("github".to_owned(), key.to_owned())]
+                        .input
+                        .clone()
+                };
+                field(root, "token").update(cx, |input, cx| input.set_text("typed", cx));
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.machines.plugins[0].values =
+                        serde_json::from_value(json!({"limit": 9, "token": "remote"})).unwrap();
+                }
+                root.plugin_fields(cx);
+                assert_eq!(field(root, "limit").read(cx).text(), "9");
+                assert_eq!(field(root, "token").read(cx).text(), "typed");
+                // Saved but refused, it is left as typed while gasho-hub keeps the value it had.
+                field(root, "limit").update(cx, |input, cx| input.set_text("30", cx));
+                root.save_plugin_text("github", "limit", false, cx);
+                root.plugins.pending.clear();
+                root.plugin_fields(cx);
+                assert_eq!(field(root, "limit").read(cx).text(), "30");
+                let limit = &root.plugins.fields[&("github".to_owned(), "limit".to_owned())];
+
+                // Not a number: nothing is sent, and it is said under it.
                 limit.input.clone().update(cx, |input, cx| input.set_text("many", cx));
                 root.save_plugin_text("github", "limit", false, cx);
-                assert_eq!(root.plugins.errors["github"], "数を入れてください。");
+                assert_eq!(
+                    root.plugins.setting_errors[&("github".to_owned(), "limit".to_owned())],
+                    "数を入れてください。"
+                );
                 assert!(root.plugins.pending.is_empty());
 
                 // Turned off, it has no section, and its fields go.

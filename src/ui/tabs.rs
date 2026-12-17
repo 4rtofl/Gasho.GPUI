@@ -18,16 +18,19 @@ use super::theme::{
     TwText, alpha, border,
 };
 
-/// A bar of `tabs` over the whole width (gasho-web's are in a block, where the bar's `self-start` does nothing), `at` the one picked (none of them where none is), `pick` picking another (none
-/// while it cannot be changed). Its tabs take no focus.
+/// A bar of `tabs` over the whole width (gasho-web's are in a block, where the bar's `self-start` does nothing), `at`
+/// the one picked (none of them where none is), `pick` picking another (none while it cannot be changed). With `focus`,
+/// the tab picked takes it (gasho-web's radios, `tabIndex` 0 on the one picked), and ← → Home End pick another, which
+/// takes it then; without, its tabs take no focus.
 pub(super) fn animated_tabs(
     id: &'static str,
     tabs: Vec<SharedString>,
     at: Option<usize>,
     pick: Option<Pick>,
+    focus: Option<&FocusHandle>,
 ) -> AnimatedTabs {
     let items = (tabs.into_iter().enumerate()).map(|(i, label)| TabItem::new(i.to_string(), label));
-    AnimatedTabs::new(id)
+    let bar = AnimatedTabs::new(id)
         .tabs(items)
         // An id no tab has, where none is picked.
         .active_tab(at.map_or_else(|| "none".to_owned(), |at| at.to_string()))
@@ -39,7 +42,6 @@ pub(super) fn animated_tabs(
             }
         })
         .render_content(false)
-        .focusable(false)
         .wrap(true)
         .bar_style(|bar| bar.self_stretch())
         .metrics(|m| {
@@ -51,6 +53,9 @@ pub(super) fn animated_tabs(
             m.tab_padding_x = 14.;
             m.text_size = Some(14.);
             m.line_height = Some(20.);
+            // gasho-web's `focus-visible:ring-2 ring-ring/50`.
+            m.focus_ring_width = 2.;
+            m.focus_ring_offset = 0.;
         })
         .colors(|c| {
             c.bar_background = SURFACE().into();
@@ -61,7 +66,12 @@ pub(super) fn animated_tabs(
             c.text = MUTED_FG().into();
             c.text_hover = FOREGROUND().into();
             c.text_active = PRIMARY_FG().into();
-        })
+            c.focus_ring = alpha(RING(), 0x80).into();
+        });
+    match focus {
+        Some(focus) => bar.focus_handle(focus),
+        None => bar.focusable(false),
+    }
 }
 
 /// A tab of [`animated_tab_list`]: its name, and a count beside it, in the accent while it is not 0 where `accent`.
@@ -182,7 +192,7 @@ mod tests {
                     });
                     animated_tab_list("tabs", tabs.to_vec(), self.at, pick, Some(focus))
                 }
-                None => animated_tabs("tabs", tabs.map(Into::into).to_vec(), Some(self.at), Some(pick)),
+                None => animated_tabs("tabs", tabs.map(Into::into).to_vec(), Some(self.at), Some(pick), None),
             };
             div()
                 .p_10()

@@ -12,7 +12,7 @@ use crate::ui::theme::NEUTRAL_300;
 use crate::ui::theme::rgb;
 use gasho_gpui::config;
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, OTHER_AGENTS, agent_name};
-use gpui::{AnyElement, App, Context, Div, Entity, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, SharedString, Window, div, prelude::*, px};
 
 use super::super::anim::HoverColorsExt;
 use super::super::icons::icon;
@@ -58,12 +58,12 @@ impl Category {
             Self::Notify => "デスクトップ通知 この端末に通知する ホームに出す通知 完了 確認待ち 入力待ち エラー",
             Self::Claude => "既定のエージェント 既定のモデル 既定の Effort Opus Fable Sonnet Haiku",
             Self::Codex => "既定のエージェント モデル Effort",
-            Self::Antigravity => "モデル Effort",
+            Self::Antigravity => "既定のエージェント モデル Effort",
             Self::Sidebar => {
                 "worktree の見出し 手で決めた状態 サイドバーの項目 並べ替え その他のツール はじめの並びに戻す"
             }
-            // Found by the plugins' names and their settings' (`Row::words`).
-            Self::Plugins => "",
+            // Found by the plugins' names and their settings' too (`Row::words`).
+            Self::Plugins => "プラグインの設定",
             Self::About => "バージョン gasho-hub gasho-daemon gasho-gpui コピー Beta を有効にする Stable チャネル 更新",
         }
     }
@@ -432,7 +432,8 @@ pub(super) fn render(page: &Page, cx: &Context<Root>) -> AnyElement {
         items.push(div().child(back(
             "settings-to-list",
             "設定",
-            cx.listener(|this, _, _, cx| this.settings_list(cx)),
+            &page.settings.stops.get("settings-to-list", cx),
+            act(cx, |this, _, cx| this.settings_list(cx)),
         )));
     }
     items.push(
@@ -474,7 +475,8 @@ fn list(page: &Page, rows: &[Row], cx: &Context<Root>) -> AnyElement {
                 .child(back(
                     "settings-back",
                     "戻る",
-                    cx.listener(|this, _, _, cx| this.leave_settings(cx)),
+                    &page.settings.stops.get("settings-back", cx),
+                    act(cx, |this, _, cx| this.leave_settings(cx)),
                 ))
                 .child(
                     div()
@@ -556,30 +558,48 @@ pub(super) fn render_sidebar(page: &Page, collapsed: bool, motion: &Motion, cx: 
     let query = query(page.inputs, cx);
     let found = search(&rows, &query);
     let shown = page.settings.nav.shown(&rows, false).map(|row| row.id);
-    let header = div().h(px(56.)).flex_none().flex().items_center().px_2().child(
-        button_row("settings-back", false)
-            .flex_1()
-            .child(slot(icon("chevron-left", 18., MUTED_FG())))
-            .when(!collapsed, |b| b.child("戻る"))
-            .on_click(cx.listener(|this, _, _, cx| this.leave_settings(cx))),
-    );
+    // The narrow window's list has its own 「戻る」 in place of this one: the two are not drawn at once.
+    let header = div()
+        .h(px(56.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .px_2()
+        .child(pressable(
+            button_row("settings-back", false)
+                .flex_1()
+                .child(slot(icon("chevron-left", 18., MUTED_FG())))
+                .when(!collapsed, |b| b.child("戻る")),
+            &page.settings.stops.get("settings-back", cx),
+            BUTTON_KEYS,
+            Some(act(cx, |this, _, cx| this.leave_settings(cx))),
+        ));
     let item = |row: &Row| {
         let id = row.id;
         let active = shown == Some(id);
+        // gasho-web's sidebar item with a description (`min-h-9 py-1`), its badge at its right end.
         let row = item_row(("settings-category", id as usize), Part::List, active, None, motion, cx)
-            .py(px(6.))
+            .debug_selector(move || category_stop(id))
+            .py_1()
             // Into the row's padding, as gasho-web's tile (`-mx-1`): folded, it stays where the row's icons are.
             .child(tile(row, 28., 16.).mx(px(-4.)))
             .when(!collapsed || labels > 0., |b| {
                 b.child(
-                    div().flex_1().min_w_0().opacity(labels).child(name(row)).child(
-                        div()
-                            .truncate()
-                            .tw_text_xs()
-                            .text_color(SUBTLE_FG())
-                            .child(row.value.clone()),
-                    ),
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .opacity(labels)
+                        .child(div().truncate().child(row.name))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(11.))
+                                .line_height(px(16.))
+                                .text_color(SUBTLE_FG())
+                                .child(row.value.clone()),
+                        ),
                 )
+                .when(row.default, |b| b.child(default_badge().opacity(labels)))
             });
         pressable(
             row,
@@ -622,7 +642,7 @@ pub(super) fn render_sidebar(page: &Page, collapsed: bool, motion: &Motion, cx: 
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
-                .gap_3()
+                .gap_1()
                 .px_2()
                 .pb_2()
                 .child(motion.marks(Part::List))
@@ -638,7 +658,8 @@ pub(super) fn render_sidebar(page: &Page, collapsed: bool, motion: &Motion, cx: 
                                     b.child(
                                         div()
                                             .px(px(10.))
-                                            .py_1()
+                                            .pt_4()
+                                            .pb_1()
                                             .tw_text_xs()
                                             .text_color(SUBTLE_FG())
                                             .child(title),
@@ -658,18 +679,19 @@ fn name(row: &Row) -> Div {
         .items_center()
         .gap(px(6.))
         .child(div().truncate().child(row.name))
-        .when(row.default, |b| {
-            b.child(
-                div()
-                    .flex_none()
-                    .px(px(6.))
-                    .rounded(px(RADIUS_MD))
-                    .bg(SECONDARY())
-                    .text_size(px(11.))
-                    .text_color(NEUTRAL_300())
-                    .child("既定"),
-            )
-        })
+        .when(row.default, |b| b.child(default_badge()))
+}
+
+/// 「既定」 on the default agent's category (`rounded-md bg-neutral-800 px-1.5 text-[11px] text-neutral-300`).
+fn default_badge() -> Div {
+    div()
+        .flex_none()
+        .px(px(6.))
+        .rounded(px(RADIUS_MD))
+        .bg(SECONDARY())
+        .text_size(px(11.))
+        .text_color(NEUTRAL_300())
+        .child("既定")
 }
 
 /// A category's icon on its tile.
@@ -720,14 +742,16 @@ pub(super) fn scope_chip(scope: &'static str) -> Div {
         .child(scope)
 }
 
-/// A link back, over a page: to the list (「設定」) or to the screen the settings were opened from (「戻る」).
+/// A link back, over a page: to the list (「設定」) or to the screen the settings were opened from (「戻る」), a button
+/// the keys come to by `focus` that does `back` (gasho-web's `button`).
 fn back(
     id: &'static str,
     label: &'static str,
-    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static,
+    focus: &FocusHandle,
+    back: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     // In a row of its own, so that it is as wide as its label.
-    div().flex().child(
+    div().flex().child(pressable(
         div()
             .id(id)
             .flex()
@@ -742,9 +766,11 @@ fn back(
             .text_color(MUTED_FG())
             .hover_now(|b| b.text_color(FOREGROUND()))
             .child(icon("chevron-left", 18., MUTED_FG()))
-            .child(SharedString::from(label))
-            .on_click(on_click),
-    )
+            .child(SharedString::from(label)),
+        focus,
+        BUTTON_KEYS,
+        Some(back),
+    ))
 }
 
 #[cfg(test)]
@@ -1128,6 +1154,40 @@ mod tests {
         cx.simulate_keystrokes("a");
         assert!(cx.update(|window, _| window.last_input_was_keyboard()));
         assert!(lit(&root, cx).0, "a key leaves it lit");
+    }
+
+    // gasho-web's sidebar items with a description (`min-h-9 py-1` and `text-[11px] leading-4`, `space-y-0.5` apart):
+    // a category every 46px.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_sidebar_s_categories_are_46px_apart() {
+        use gpui::{TestAppContext, size};
+        use serde_json::json;
+
+        use super::super::super::{Screen, parts::window_for_test, tests::root_for_test};
+
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.server =
+                Some(serde_json::from_value(json!({"headings": [], "defaultAgent": "claude"})).unwrap());
+            root.go(Route::Settings, cx);
+            root
+        });
+        cx.simulate_resize(size(px(1280.), px(900.)));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let at = |cx: &mut gpui::VisualTestContext, category: Category| {
+            let selector = category_stop(category).leak();
+            cx.debug_bounds(selector)
+                .unwrap_or_else(|| panic!("{selector} is in the sidebar"))
+        };
+        let (display, notify) = (at(cx, Category::Display), at(cx, Category::Notify));
+        assert_eq!(display.size.height, px(44.));
+        assert_eq!(notify.top() - display.top(), px(46.));
     }
 
     // gasho-web's `IOSSearchBar`: Esc clears what was typed, then leaves the box.
