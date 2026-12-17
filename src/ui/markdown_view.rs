@@ -24,7 +24,7 @@ use gpui::{
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
 use super::conversation_pick::{Copied, Kind, Laid, Mark, Path, TextPicks};
-use super::detail::{place, render_visual};
+use super::detail::place;
 use super::focus_ring::FocusRingExt;
 use super::fonts::{is_cjk, mono_text};
 use super::icons::icon;
@@ -70,6 +70,8 @@ pub(super) struct Md<'a> {
     /// The reply may still be being written (gasho-web's `VisualEnv`'s `streaming`): a `gasho-ui` block that cannot be
     /// read yet shows as one being made while its closing fence is not known to be there.
     pub(super) streaming: bool,
+    /// The window is at least 640px wide (Tailwind's `sm:`): a figure's tile has `sm:p-5`.
+    pub(super) wide: bool,
     /// Claude's reply in the conversation: its images are pictures.
     pub(super) pictures: Option<Pictures>,
     /// Where its moving parts move, as [`place`] takes it: the box that stands for a picture being read pulses, a
@@ -283,9 +285,7 @@ impl Md<'_> {
                     // gasho-web's `FenceView` and `ReplyVisual` (`my-4`).
                     let read = self.detail.transcript_cache.visual(code, self.data_table);
                     let drawn = match &read.visual {
-                        Some(visual) => render_visual(key, visual, code, self.detail, self.scale, self.cx),
-                        // Passed, but not read as a table yet (4rtofl/Gasho.GPUI#277 draws it).
-                        None if read.check.ok => self.code_block(key, lang, code, path).into_any_element(),
+                        Some(visual) => reply_visuals::figure(key, visual, self),
                         None if self.streaming && *open != Some(false) => {
                             reply_visuals::being_made(key, read.named, self.layer)
                         }

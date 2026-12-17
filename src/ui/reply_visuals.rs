@@ -2,17 +2,20 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! A reply's `gasho-ui` block that is not drawn as a figure, as gasho-web's `components/reply-visuals/reply-visual.tsx`
-//! shows it (4rtofl/Gasho.GPUI#528): one still being written as one being made (`VisualSkeleton`), one that cannot be
-//! drawn with why, what of it can be read, and the block itself to open (`VisualError`).
+//! A reply's `gasho-ui` block, as gasho-web's `components/reply-visuals/reply-visual.tsx` shows it: one its check
+//! passes as a figure, its title, caption and source, 「表で見る」 and 「JSON をコピー」 (`VisualFrame`,
+//! 4rtofl/Gasho.GPUI#536); one still being written as one being made (`VisualSkeleton`); one that cannot be drawn with
+//! why, what of it can be read, and the block itself to open (`VisualError`, 4rtofl/Gasho.GPUI#528).
 
-use gasho_gpui::reply_visual::{LANG, Read};
+use std::time::Duration;
+
+use gasho_gpui::reply_visual::{LANG, Read, Visual};
 use gpui::{
     AnyElement, Bounds, BoxShadow, FontWeight, Hsla, PathBuilder, Pixels, SharedString, Window, canvas, div, font,
-    point, prelude::*, px,
+    point, prelude::*, px, relative,
 };
 
-use super::anim::{self, HoverColorsExt, Slots};
+use super::anim::{self, HoverColorsExt, Slots, mix_oklab};
 use super::conversation_pick::Path;
 use super::detail::place;
 use super::focus_ring::FocusRingExt;
@@ -25,10 +28,252 @@ use super::theme::*;
 /// The reasons a block cannot be drawn shown, at most (`ERRORS_SHOWN`); the rest are counted.
 const ERRORS_SHOWN: usize = 3;
 
-/// A tile's ring (`TILE`'s `ring-1 ring-white/[0.07]`), where nothing else sets the tile's shadow: a figure's frame sets
-/// `TILE_SHADOW` in its place, which leaves it out (4rtofl/Gasho.Web#348 draws it there too).
+/// A tile's ring (`TILE`'s `ring-1 ring-white/[0.07]`), where nothing else sets the tile's shadow.
 pub(super) fn tile_ring() -> Vec<BoxShadow> {
     with_ring(Vec::new(), 1., alpha(0xffffff, 0x12))
+}
+
+/// A figure's tile: `TILE`'s ring over `TILE_SHADOW`, `0 1px 2px rgba(0,0,0,0.04), 0 18px 36px -28px rgba(0,0,0,0.2)`,
+/// the first of them drawn over the other, as 4rtofl/Gasho.Web#348 draws them.
+pub(super) fn tile_shadow() -> Vec<BoxShadow> {
+    with_ring(
+        vec![
+            css_shadow(0., 18., 36., -28., gpui::hsla(0., 0., 0., 0.2)),
+            css_shadow(0., 1., 2., 0., gpui::hsla(0., 0., 0., 0.04)),
+        ],
+        1.,
+        alpha(0xffffff, 0x12),
+    )
+}
+
+/// How a part sits in its figure (`LAYOUT`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Layout {
+    /// It has no surface of its own, and goes on a tile as the home screen's.
+    pub(super) surface: bool,
+    /// It shows the title itself.
+    pub(super) self_titled: bool,
+    /// It is a table already, with no 「表で見る」.
+    pub(super) no_table: bool,
+}
+
+pub(super) fn layout(component: &str) -> Layout {
+    let (surface, self_titled) = match component {
+        "bar-chart" | "donut-chart" | "funnel-chart" | "activity-heatmap" => (true, false),
+        "interactive-area-chart" => (true, true),
+        "traffic-card" | "earnings" => (false, true),
+        // stat-card, candlestick-chart, data-table.
+        _ => (false, false),
+    };
+    Layout {
+        surface,
+        self_titled,
+        no_table: component == "data-table",
+    }
+}
+
+/// How long 「JSON をコピー」 says it copied (`setTimeout(…, 1600)`).
+pub(super) const JSON_COPIED_FOR: Duration = Duration::from_millis(1600);
+
+/// What 「表で見る」 says: 「表を閉じる」 once the table is open.
+pub(super) fn table_label(open: bool) -> &'static str {
+    if open { "表を閉じる" } else { "表で見る" }
+}
+
+/// What 「JSON をコピー」 says: 「コピーしました」 for a while once it copied.
+pub(super) fn copy_label(copied: bool) -> &'static str {
+    if copied {
+        "コピーしました"
+    } else {
+        "JSON をコピー"
+    }
+}
+
+/// The key under which the figure of `key` keeps its table open.
+pub(super) fn table_key(key: &str) -> String {
+    format!("{key}-table-open")
+}
+
+/// A figure (`VisualFrame`, `my-4`): its title and caption over its part (`mb-4` on a tile, `mb-2 px-1` off one;
+/// none where the part shows the title), the part on a tile (`p-4 sm:p-5`) where it has no surface of its own; under
+/// it (`mt-1.5 gap-x-3 gap-y-1 px-1 text-[11.5px]`), where its numbers come from, 「表で見る」 and 「JSON をコピー」; the
+/// table, once it is opened (`mt-2`).
+///
+/// Until its part is drawn (4rtofl/Gasho.GPUI#277), the part is its table, as when a part throws (`ErrorBoundary`'s
+/// `fallback`).
+pub(super) fn figure(key: &str, visual: &Visual, md: &Md) -> AnyElement {
+    let layout = layout(&visual.component);
+    let header = (!layout.self_titled && (visual.title.is_some() || visual.caption.is_some())).then(|| {
+        div()
+            .debug_selector(|| "figure-header".to_owned())
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .map(|header| {
+                if layout.surface {
+                    header.mb(px(16.))
+                } else {
+                    header.mb(px(8.)).px(px(4.))
+                }
+            })
+            .children(visual.title.clone().map(|title| {
+                div()
+                    .debug_selector(|| "figure-title".to_owned())
+                    .text_size(px(13.5))
+                    .line_height(relative(1.375))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(FOREGROUND())
+                    .child(title)
+            }))
+            .children(visual.caption.clone().map(|caption| {
+                div()
+                    .debug_selector(|| "figure-caption".to_owned())
+                    .mt(px(2.))
+                    .text_size(px(12.))
+                    .line_height(px(16.))
+                    .text_color(MUTED_FG())
+                    .child(caption)
+            }))
+    });
+    let body = figure_table(&format!("{key}-part"), &visual.table);
+    let part = div().min_w_0().flex().flex_col().children(header).child(body);
+    let part = if layout.surface {
+        part.debug_selector(|| "figure-tile".to_owned())
+            .p(px(if md.wide { 20. } else { 16. }))
+            .rounded(px(RADIUS_2XL))
+            .bg(BACKGROUND())
+            .text_color(NEUTRAL_300())
+            .shadow(tile_shadow())
+    } else {
+        part
+    };
+    let open = md.detail.toggled.contains(&table_key(key));
+    let caption = div()
+        .debug_selector(|| "figure-under".to_owned())
+        .mt(px(6.))
+        .px(px(4.))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(px(12.))
+        .gap_y(px(4.))
+        .text_size(px(11.5))
+        .text_color(MUTED_FG())
+        .when(layout.self_titled, |under| under.children(visual.caption.clone()))
+        .children(visual.source.clone().map(|source| {
+            // A text keeps one size in GPUI: the source is a box of its own beside 「出どころ：」, set down to its
+            // baseline.
+            let (said, code) = (px(11.5), px(SOURCE_SIZE));
+            let shift = baseline(md, sans(), said, said * LEADING) - baseline(md, MONO, code, code * LEADING);
+            div()
+                .debug_selector(|| "figure-source".to_owned())
+                .min_w_0()
+                .flex()
+                .items_start()
+                .child(div().flex_none().child("出どころ："))
+                .child(
+                    div()
+                        .debug_selector(|| "figure-source-code".to_owned())
+                        .min_w_0()
+                        .mt(shift)
+                        .font_family(MONO)
+                        .text_size(code)
+                        .child(mono_text(source)),
+                )
+        }))
+        .child(
+            div()
+                .ml_auto()
+                .flex()
+                .items_center()
+                .when(!layout.no_table, |actions| {
+                    let toggle = table_key(key);
+                    actions.child(action(
+                        (format!("{key}-show-table"), "figure-show-table"),
+                        ("table-2", None),
+                        table_label(open),
+                        md,
+                        move |root, _, cx| root.toggle_fold(&toggle, cx),
+                    ))
+                })
+                .child({
+                    let copied = md.detail.copied.as_deref() == Some(key);
+                    let (copy_key, json) = (key.to_owned(), visual.json.clone());
+                    action(
+                        (format!("{key}-copy-json"), "figure-copy-json"),
+                        if copied {
+                            ("check", Some(rgb(EMERALD).into()))
+                        } else {
+                            ("copy", None)
+                        },
+                        copy_label(copied),
+                        md,
+                        move |root, _, cx| root.copy_code(&copy_key, &json, JSON_COPIED_FOR, cx),
+                    )
+                }),
+        );
+    div()
+        .debug_selector(|| "figure".to_owned())
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(part)
+        .child(caption)
+        .when(open, |figure| {
+            figure.child(
+                figure_table(&format!("{key}-shown"), &visual.table)
+                    .debug_selector(|| "figure-shown-table".to_owned())
+                    .mt(px(8.)),
+            )
+        })
+        .into_any_element()
+}
+
+/// A button under a figure (`ACTION`): its mark (`h-3.5 w-3.5`), in the text's color unless given its own, and what it
+/// says (`h-7 gap-1 rounded-md px-2 text-[11.5px]`), muted, lit under the pointer (`hover:bg-surface-hover
+/// hover:text-foreground`, `transition-colors`), ringed while the keys brought the focus to it (`focus-visible:ring-2
+/// focus-visible:ring-ring`); pressed with a click, Enter or Space.
+fn action<F>(
+    (id, selector): (String, &'static str),
+    (mark, mark_color): (&'static str, Option<Hsla>),
+    label: &'static str,
+    md: &Md,
+    press: F,
+) -> impl IntoElement + use<F>
+where
+    F: Fn(&mut super::Root, &mut Window, &mut gpui::Context<super::Root>) + 'static,
+{
+    let stop = md.detail.stops.stop(id.clone(), md.cx);
+    stop.presses(
+        div()
+            .id(SharedString::from(id))
+            .debug_selector(move || selector.to_owned())
+            .flex_none()
+            .h(px(28.))
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .rounded(px(RADIUS_MD))
+            .whitespace_nowrap()
+            .cursor_pointer(),
+        BUTTON_KEYS,
+        act(md.cx, press),
+    )
+    .hover_along(move |button, along| {
+        let text = mix_oklab(MUTED_FG().into(), FOREGROUND().into(), along);
+        button
+            .bg(mix_oklab(
+                alpha(SURFACE_HOVER(), 0).into(),
+                SURFACE_HOVER().into(),
+                along,
+            ))
+            .text_color(text)
+            .child(icon(mark, 14., mark_color.unwrap_or(text)))
+            .child(label)
+    })
+    .focus_ring(Some(&stop.focus))
+    .ring_color(RING())
 }
 
 /// What a block being made says, with the name of the part it is for, as far as it is written.
@@ -157,11 +402,8 @@ fn reason(at: &str, message: &str, md: &Md) -> AnyElement {
         let mono = system.resolve_font(&font(MONO));
         let (size, text) = (px(CODE_SIZE), px(12.5));
         let (ascent, descent) = (system.ascent(mono, size).abs(), system.descent(mono, size).abs());
-        // The reason's baseline in its line (`leading-relaxed`), as GPUI sets it, less the code's own over its box.
-        let line = text * LEADING;
-        let face = system.resolve_font(&font(sans()));
-        let (text_ascent, text_descent) = (system.ascent(face, text).abs(), system.descent(face, text).abs());
-        let baseline = (line - text_ascent - text_descent) / 2. + text_ascent;
+        // The reason's baseline in its line (`leading-relaxed`), less the code's own over its box.
+        let baseline = baseline(md, sans(), text, text * LEADING);
         div()
             .flex_none()
             .mt(baseline - ascent - px(CODE_Y))
@@ -183,6 +425,18 @@ fn reason(at: &str, message: &str, md: &Md) -> AnyElement {
         .child(div().flex_1().min_w_0().child(message.to_owned()))
         .into_any_element()
 }
+
+/// Where the baseline of a line `line` high, of `face` at `size`, is from its top, as GPUI sets the text in it: the
+/// room the text leaves split above and under it.
+fn baseline(md: &Md, face: &'static str, size: Pixels, line: Pixels) -> Pixels {
+    let system = md.cx.text_system();
+    let id = system.resolve_font(&font(face));
+    let (ascent, descent) = (system.ascent(id, size).abs(), system.descent(id, size).abs());
+    (line - ascent - descent) / 2. + ascent
+}
+
+/// The size of a figure's source (`font-mono text-[11px]`).
+const SOURCE_SIZE: f32 = 11.;
 
 /// The size of a reason's code, and the room above and under it (`text-[11px]`, `py-0.5`).
 const CODE_SIZE: f32 = 11.;
@@ -299,6 +553,61 @@ mod tests {
         // Three reasons at most; the rest counted.
         assert_eq!(more_reasons(3), None);
         assert_eq!(more_reasons(5).as_deref(), Some("ほかに 2 件"));
+    }
+
+    // `LAYOUT`: the parts with no surface of their own go on a tile; those that show the title themselves have no
+    // heading over them; the table has no 「表で見る」.
+    #[test]
+    fn each_part_sits_in_its_figure_as_gasho_web_s_layout_says() {
+        let at = |component| {
+            let Layout {
+                surface,
+                self_titled,
+                no_table,
+            } = layout(component);
+            (surface, self_titled, no_table)
+        };
+        assert_eq!(at("stat-card"), (false, false, false));
+        assert_eq!(at("bar-chart"), (true, false, false));
+        assert_eq!(at("donut-chart"), (true, false, false));
+        assert_eq!(at("funnel-chart"), (true, false, false));
+        assert_eq!(at("interactive-area-chart"), (true, true, false));
+        assert_eq!(at("activity-heatmap"), (true, false, false));
+        assert_eq!(at("traffic-card"), (false, true, false));
+        assert_eq!(at("earnings"), (false, true, false));
+        assert_eq!(at("candlestick-chart"), (false, false, false));
+        assert_eq!(at("data-table"), (false, false, true));
+    }
+
+    #[test]
+    fn what_the_buttons_under_a_figure_say_is_gasho_web_s() {
+        assert_eq!((table_label(false), table_label(true)), ("表で見る", "表を閉じる"));
+        assert_eq!(
+            (copy_label(false), copy_label(true)),
+            ("JSON をコピー", "コピーしました")
+        );
+        assert_eq!(JSON_COPIED_FOR, Duration::from_millis(1600));
+    }
+
+    // 4rtofl/Gasho.Web#348's `TILE` and `TILE_SHADOW`: the ring (`ring-1 ring-white/[0.07]`) drawn over the shadows,
+    // the first of them over the other.
+    #[test]
+    fn a_figure_s_tile_has_the_ring_over_the_shadow_of_the_tiles() {
+        let shadows = tile_shadow();
+        assert_eq!(shadows.len(), 3);
+        let [far, near, ring] = [&shadows[0], &shadows[1], &shadows[2]];
+        assert_eq!(
+            (far.offset, far.blur_radius, far.spread_radius),
+            (point(px(0.), px(18.)), px(18.), px(-28.))
+        );
+        assert_eq!(far.color, gpui::hsla(0., 0., 0., 0.2));
+        assert_eq!(
+            (near.offset, near.blur_radius, near.spread_radius),
+            (point(px(0.), px(1.)), px(1.), px(0.))
+        );
+        assert_eq!(near.color, gpui::hsla(0., 0., 0., 0.04));
+        assert_eq!(ring, &tile_ring()[0]);
+        assert_eq!((ring.blur_radius, ring.spread_radius), (px(0.), px(1.)));
     }
 
     #[test]
