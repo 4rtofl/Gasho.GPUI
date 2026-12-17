@@ -23,6 +23,17 @@ pub fn home_sessions(machines: &[MachineInfo]) -> Vec<(&MachineInfo, &SessionInf
         .collect()
 }
 
+/// How many of the sessions the home screen shows wait for a confirmation on a connected working server: the app icon's
+/// badge (gasho-web's `waitingCount`, `lib/push.ts`).
+pub fn waiting_count(machines: &[MachineInfo]) -> usize {
+    machines
+        .iter()
+        .filter(|m| m.connected)
+        .flat_map(|m| m.sessions.iter().filter(move |s| s.managed && m.lists(s)))
+        .filter(|s| s.status == SessionStatus::Waiting)
+        .count()
+}
+
 /// Positions of [`home_sessions`] for the home screen to keep while the list stays unchanged.
 pub fn home_order(machines: &[MachineInfo]) -> Vec<(usize, usize)> {
     let order = |m: &MachineInfo, s: &SessionInfo| match (m.connected, shown_status(s)) {
