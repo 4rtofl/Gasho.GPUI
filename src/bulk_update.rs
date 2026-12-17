@@ -327,7 +327,7 @@ impl UpdateAll {
     }
 
     /// Takes the next target off the queue once none is being updated, to send its command; skips those updated or
-    /// gone meanwhile.
+    /// gone meanwhile, the Gasho server's too (gasho-web's `updateHub`).
     pub fn begin_next(&mut self, machines: &Machines, now: Instant) -> Option<UpdateTarget> {
         if self.running.is_some() {
             return None;
@@ -343,6 +343,7 @@ impl UpdateAll {
                     }
                     machine.update.as_ref().and_then(|u| u.failed.as_ref()).map(|f| f.at)
                 }
+                None if hub_update_to(machines.server.as_ref(), machines.latest.as_ref()).is_none() => continue,
                 None => None,
             };
             let hub = machines.server.as_ref().and_then(|s| s.update.as_ref());
@@ -390,6 +391,15 @@ impl UpdateAll {
             self.fail_to_start(error.unwrap_or_default());
         }
         true
+    }
+
+    /// The connection was lost: the answer to the command sent is not coming, as gasho-hub answers on the connection it
+    /// came on (gasho-web's `endWaits`). The update waited for is waited for on, and the rest go on once this app is
+    /// connected again.
+    pub fn connection_lost(&mut self) {
+        if self.running.as_ref().is_some_and(|r| r.request.is_some()) {
+            self.fail_to_start("Gasho サーバーとの接続が切れたので、結果が分かりません。");
+        }
     }
 
     /// Whether it waits for the Gasho server's update to be done, which drops this app's connection as it restarts:
