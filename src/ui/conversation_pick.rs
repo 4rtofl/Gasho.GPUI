@@ -11,6 +11,10 @@
 //! What is picked is drawn over the conversation by a view of its own ([`Layer`]), so that a drag does not draw the
 //! conversation again: its ground is drawn over the text, where the browser draws it under it.
 //!
+//! As in Chromium, a double click picks a word and a triple click a paragraph, and a drag from them goes on by words
+//! or paragraphs ([`Unit`]); a drag near or past the conversation's top or bottom edge scrolls it
+//! ([`autoscroll_step`]).
+//!
 //! What is copied is what Chromium copies (`FrameSelection::SelectedTextForClipboard`, which `TextIterator` writes):
 //! a block's text is on lines of its own, a paragraph is followed by an empty line, a table's cells are apart by a tab,
 //! and what is not drawn as text (a list's markers, a task's box, the room around inline code) is not copied.
@@ -21,11 +25,13 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Element, ElementId, GlobalElementId, Hitbox,
-    HitboxBehavior, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, Render, SharedString, Styled, StyledText, TextAlign, TextLayout, WeakEntity, Window, canvas, fill, point,
-    px, rgba, size,
+    App, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Element, ElementId, EntityId, GlobalElementId,
+    Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, Render, ScrollHandle, SharedString, Styled, StyledText, TextAlign, TextLayout, WeakEntity, Window,
+    canvas, fill, point, px, rgba, size,
 };
+use icu_segmenter::WordSegmenter;
+use icu_segmenter::options::WordBreakInvariantOptions;
 
 use super::Root;
 use super::fonts::MonoText;
@@ -63,6 +69,11 @@ impl Path {
         let mut path = self.clone();
         path.0.push((key.into(), kind));
         path
+    }
+
+    /// How many of the outermost boxes these share with `other`'s.
+    fn shared(&self, other: &Path) -> usize {
+        (self.0.iter().zip(&other.0)).take_while(|(a, b)| a == b).count()
     }
 }
 
@@ -152,9 +163,9 @@ impl Writer {
     }
 
     /// Out of the boxes `from` is in and `to` is not, then into those `to` is in, and past what starts them before
-    /// their text.
-    fn between(&mut self, from: &Path, to: &Path) {
-        let shared = (from.0.iter().zip(&to.0)).take_while(|(a, b)| a == b).count();
+    /// their text, and with `text`, the text that starts it too (a task's space).
+    fn between(&mut self, from: &Path, to: &Path, text: bool) {
+        let shared = from.shared(to);
         for &(_, kind) in from.0[shared..].iter().rev() {
             self.leave(kind);
         }
@@ -162,7 +173,7 @@ impl Writer {
             self.enter(kind);
         }
         for &(_, kind) in &to.0[shared..] {
-            self.pass_start(kind);
+            self.pass_start(kind, text);
         }
     }
 
@@ -181,18 +192,24 @@ impl Writer {
         }
     }
 
-    /// `RepresentNodeOffsetZero`: a block starts a line, and a cell is a tab after the text on its line.
+    /// `RepresentNodeOffsetZero`: a block starts a line, and a cell is a tab after the text on its line; before anything
+    /// is written too, as what is picked started out of it, in the text before (`ShouldRepresentNodeOffsetZero`).
     fn enter(&mut self, kind: Kind) {
-        self.end_line(if kind == Kind::Cell { '\t' } else { '\n' });
+        let separator = if kind == Kind::Cell { '\t' } else { '\n' };
+        if self.last != Some('\n') {
+            self.write(separator.encode_utf8(&mut [0; 4]));
+        }
     }
 
-    /// What starts a box before its text: a task's box, which leaves the space after it; an icon, a block, whose end
-    /// ends a line again (`HandleReplacedElement` forgets the last character).
-    fn pass_start(&mut self, kind: Kind) {
+    /// What starts a box before its text: a task's box, and with `text`, the space after it, which is the text's; an
+    /// icon, a block, whose end ends a line again (`HandleReplacedElement` forgets the last character).
+    fn pass_start(&mut self, kind: Kind, text: bool) {
         match kind {
             Kind::TaskItem => {
                 self.replaced();
-                self.write(" ");
+                if text {
+                    self.write(" ");
+                }
             }
             Kind::IconButton => {
                 self.replaced();
@@ -221,6 +238,36 @@ impl Writer {
 pub(super) struct Spot {
     key: SharedString,
     at: usize,
+    /// At the start of its piece, out of the text that starts its boxes before it (a task's space): where a paragraph
+    /// picked by a triple click starts, and where it ends, in the next.
+    outside: bool,
+}
+
+impl Spot {
+    fn new(key: &SharedString, at: usize) -> Self {
+        Self {
+            key: key.clone(),
+            at,
+            outside: false,
+        }
+    }
+
+    /// The start of the piece of `key`, out of the text that starts its boxes.
+    fn outside(key: &SharedString) -> Self {
+        Self {
+            outside: true,
+            ..Self::new(key, 0)
+        }
+    }
+}
+
+/// What a press picks, by how many clicks it is (Chromium's `TextGranularity`), and a drag from it goes on by.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Unit {
+    #[default]
+    Character,
+    Word,
+    Paragraph,
 }
 
 /// A piece of text where the conversation drew it.
@@ -233,6 +280,8 @@ struct Drawn {
     align: TextAlign,
     /// What it is cut to: what it is in scrolls.
     clip: Bounds<Pixels>,
+    /// A button's text, which a double or a triple click does not pick (Chromium's `HandleDoubleClick` on a button).
+    in_button: bool,
 }
 
 impl Drawn {
@@ -274,6 +323,50 @@ fn boundary(text: &str, at: usize) -> usize {
     at
 }
 
+/// Where the words of `text` start and end, as Chromium's ICU breaks them: by its dictionary in Chinese and Japanese,
+/// and apart at a colon, or at a full stop not between digits (where ICU4X's rules keep `a:b` and `a.b` together).
+fn words(text: &str) -> Vec<usize> {
+    let mut bounds: Vec<usize> = (WordSegmenter::new_dictionary(WordBreakInvariantOptions::default()))
+        .segment_str(text)
+        .collect();
+    let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    let apart = (text.char_indices()).filter(|&(i, c)| match c {
+        ':' => true,
+        '.' => !(digit(text[..i].chars().next_back()) && digit(text[i + 1..].chars().next())),
+        _ => false,
+    });
+    bounds.extend(apart.flat_map(|(i, _)| [i, i + 1]));
+    bounds.sort_unstable();
+    bounds.dedup();
+    bounds
+}
+
+/// How far into a box from its edges a pick's end dragged scrolls it (`kAutoscrollBeltSize`).
+const BELT: f32 = 20.;
+
+/// How far Chromium scrolls a box at each frame while a pick's end is dragged at `y` (`AutoscrollController::Animate`
+/// with `LayoutBox::CalculateAutoscrollDirection` and `Autoscroll`): as far as it takes to show a pixel at `y`, taken
+/// [`BELT`] further out once within it of the box's `top` or `bottom`. Down while positive.
+pub(super) fn autoscroll_step(top: Pixels, bottom: Pixels, y: Pixels) -> Pixels {
+    let y = y.round();
+    if y > bottom - px(BELT) {
+        y + px(BELT + 1.) - bottom
+    } else if y < top + px(BELT) {
+        y - px(BELT) - top
+    } else {
+        px(0.)
+    }
+}
+
+/// Where `scroll` is scrolled to after a frame's step for a pick's end dragged at `pointer`, if it moves.
+fn autoscrolled_to(scroll: &ScrollHandle, pointer: Point<Pixels>) -> Option<Pixels> {
+    let bounds = scroll.bounds();
+    let step = autoscroll_step(bounds.top(), bounds.bottom(), pointer.y);
+    let y = scroll.offset().y;
+    let to = (y - step).clamp(-scroll.max_offset().y, px(0.));
+    (to != y).then_some(to)
+}
+
 /// How far `bounds` is from `position`: down, then across.
 fn distance(bounds: Bounds<Pixels>, position: Point<Pixels>) -> (f32, f32) {
     let apart = |at: Pixels, from: Pixels, to: Pixels| {
@@ -300,7 +393,14 @@ struct State {
     places: HashMap<SharedString, usize>,
     /// Where the pick started, and where it goes to.
     ends: Option<(Spot, Spot)>,
+    /// What a drag from the press goes on by, and the word or paragraph it picked first.
+    unit: Unit,
+    base: Option<(Spot, Spot)>,
     dragging: bool,
+    /// Where the pointer was last while it drags.
+    pointer: Option<Point<Pixels>>,
+    /// What the conversation scrolls in, and the view that draws it, as it was drawn last.
+    scroller: Option<(ScrollHandle, EntityId)>,
 }
 
 /// The ends of a pick in the pieces drawn, in the order of the text: a piece and a byte of it.
@@ -319,6 +419,93 @@ impl State {
         (start != end).then_some((start, end))
     }
 
+    /// Whether the pick starts, and whether it ends, out of the text that starts the boxes of their pieces
+    /// ([`Spot::outside`]).
+    fn outside(&self) -> (bool, bool) {
+        let Some((a, b)) = self.ends.as_ref() else {
+            return (false, false);
+        };
+        if self.place(a) <= self.place(b) {
+            (a.outside, b.outside)
+        } else {
+            (b.outside, a.outside)
+        }
+    }
+
+    /// The word at `spot`, as Chromium's `ExpandWithGranularity` takes it (`kWord`, `ChooseWordSide`): the one after a
+    /// place between two, but the one before at the end of a line that wraps (`upstream`) or of the conversation's
+    /// text; at the end of a paragraph, its break, to the start of the next. None in a button.
+    fn word_at(&self, spot: &Spot, upstream: bool) -> Option<(Spot, Spot)> {
+        let i = *self.places.get(&spot.key)?;
+        let piece = &self.drawn[i];
+        if piece.in_button {
+            return None;
+        }
+        let text = &piece.text;
+        let at = boundary(text, spot.at);
+        let next = self.drawn.get(i + 1);
+        if let Some(next) = next.filter(|_| at == text.len()) {
+            return Some((Spot::new(&piece.key, at), Spot::outside(&next.key)));
+        }
+        let bounds = words(text);
+        let before = (upstream || at == text.len()) && at > 0;
+        let k = if before {
+            bounds.iter().rposition(|&b| b < at)?
+        } else {
+            bounds.iter().rposition(|&b| b <= at)?
+        };
+        let to = bounds.get(k + 1).copied().unwrap_or(text.len());
+        Some((Spot::new(&piece.key, bounds[k]), Spot::new(&piece.key, to)))
+    }
+
+    /// The paragraph at `spot`, as Chromium's `ExpandWithGranularity` takes it (`kParagraph`): from after the line break
+    /// before it, or before what starts its piece's boxes, to the start of the next (`NextPositionOf(EndOfParagraph)`),
+    /// or the end of a table's cell. None in a button.
+    fn paragraph_at(&self, spot: &Spot) -> Option<(Spot, Spot)> {
+        let i = *self.places.get(&spot.key)?;
+        let piece = &self.drawn[i];
+        if piece.in_button {
+            return None;
+        }
+        let text = &piece.text;
+        let at = boundary(text, spot.at);
+        let start = match text[..at].rfind('\n') {
+            Some(n) => Spot::new(&piece.key, n + 1),
+            None => Spot::outside(&piece.key),
+        };
+        let in_cell = piece.path.0.last().is_some_and(|&(_, kind)| kind == Kind::Cell);
+        let end = match (text[at..].find('\n'), self.drawn.get(i + 1)) {
+            (Some(n), _) => Spot::new(&piece.key, at + n + 1),
+            (None, Some(next)) if !in_cell => Spot::outside(&next.key),
+            (None, _) => Spot::new(&piece.key, text.len()),
+        };
+        Some((start, end))
+    }
+
+    /// What `unit` picks at `spot`: a place, or a word or a paragraph.
+    fn unit_at(&self, unit: Unit, spot: &Spot, upstream: bool) -> Option<(Spot, Spot)> {
+        match unit {
+            Unit::Character => None,
+            Unit::Word => self.word_at(spot, upstream),
+            Unit::Paragraph => self.paragraph_at(spot),
+        }
+    }
+
+    /// Moves the pick's end to `spot`, by the unit it was picked by (`ExtendSelectionAsDirectional`): from the start of
+    /// the word or paragraph first picked to the end of the one at `spot`, or from its end to the start of that one.
+    fn extend_to(&mut self, spot: Spot, upstream: bool) {
+        let unit = self.unit_at(self.unit, &spot, upstream);
+        self.ends = match (self.base.clone(), unit, self.ends.take()) {
+            (Some((first, last)), Some((from, to)), _) => Some(if self.place(&spot) < self.place(&first) {
+                (last, from)
+            } else {
+                (first, to)
+            }),
+            (_, _, Some((start, _))) => Some((start, spot)),
+            (_, _, None) => Some((spot.clone(), spot)),
+        };
+    }
+
     /// The bytes picked of piece `i`, which is in `range`, and whether the pick goes on past its end.
     fn in_piece(&self, ((first, from), (last, to)): Ends, i: usize) -> (usize, usize, bool) {
         let text = &self.drawn[i].text;
@@ -327,8 +514,8 @@ impl State {
         (from, to.max(from), i < last)
     }
 
-    /// The place nearest to `position` in the pieces that can be seen.
-    fn spot_at(&self, position: Point<Pixels>) -> Option<Spot> {
+    /// The place nearest to `position` in the pieces that can be seen, and whether it ends a line that wraps.
+    fn spot_at(&self, position: Point<Pixels>) -> Option<(Spot, bool)> {
         let piece = (self.drawn.iter())
             .filter(|piece| {
                 let shown = piece.shown();
@@ -338,11 +525,8 @@ impl State {
                 let (a, b) = (distance(a.shown(), position), distance(b.shown(), position));
                 a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
             })?;
-        let at = index_at(&piece.layout, piece.align, piece.layout.bounds(), position);
-        Some(Spot {
-            key: piece.key.clone(),
-            at: at.min(piece.text.len()),
-        })
+        let (at, upstream) = index_at(&piece.layout, piece.align, piece.layout.bounds(), position);
+        Some((Spot::new(&piece.key, at.min(piece.text.len())), upstream))
     }
 }
 
@@ -379,17 +563,29 @@ impl TextPicks {
         }
     }
 
-    /// Starts a pick at `position`, or with `extend`, moves the pick's end there. Whether what is picked changed.
-    pub(super) fn press(&self, position: Point<Pixels>, extend: bool) -> bool {
+    /// Starts a pick at `position`: a place, or with two clicks a word, with three or more a paragraph; or with
+    /// `extend`, moves the pick's end there. Whether what is picked changed.
+    pub(super) fn press(&self, position: Point<Pixels>, extend: bool, clicks: usize) -> bool {
         let mut state = self.0.borrow_mut();
         let before = state.range();
-        let spot = state.spot_at(position);
-        state.ends = match (spot, state.ends.take()) {
-            (Some(spot), Some((start, _))) if extend => Some((start, spot)),
-            (Some(spot), _) => Some((spot.clone(), spot)),
-            (None, _) => None,
-        };
+        match state.spot_at(position) {
+            Some((spot, upstream)) if extend && state.ends.is_some() => state.extend_to(spot, upstream),
+            Some((spot, upstream)) => {
+                state.unit = match clicks {
+                    0 | 1 => Unit::Character,
+                    2 => Unit::Word,
+                    _ => Unit::Paragraph,
+                };
+                state.base = state.unit_at(state.unit, &spot, upstream);
+                state.ends = Some(state.base.clone().unwrap_or_else(|| (spot.clone(), spot)));
+            }
+            None => {
+                state.ends = None;
+                state.base = None;
+            }
+        }
         state.dragging = state.ends.is_some();
+        state.pointer = state.dragging.then_some(position);
         state.range() != before
     }
 
@@ -399,30 +595,71 @@ impl TextPicks {
         if !state.dragging {
             return false;
         }
+        state.pointer = Some(position);
         let before = state.range();
-        let spot = state.spot_at(position);
-        if let (Some(spot), Some((_, end))) = (spot, state.ends.as_mut()) {
-            *end = spot;
+        if let Some((spot, upstream)) = state.spot_at(position) {
+            state.extend_to(spot, upstream);
         }
         state.range() != before
     }
 
     /// The pick is let go of: the pointer moves it no more.
     pub(super) fn release(&self) {
-        self.0.borrow_mut().dragging = false;
+        let mut state = self.0.borrow_mut();
+        state.dragging = false;
+        state.pointer = None;
     }
 
     pub(super) fn dragging(&self) -> bool {
         self.0.borrow().dragging
     }
 
-    /// TextPicks nothing. Whether something was picked.
+    /// Picks nothing. Whether something was picked.
     pub(super) fn clear(&self) -> bool {
         let mut state = self.0.borrow_mut();
         let picked = state.range().is_some();
         state.ends = None;
+        state.base = None;
         state.dragging = false;
+        state.pointer = None;
         picked
+    }
+
+    /// Scrolls the conversation at each frame while a pick's end is dragged near or past its top or bottom edge, as
+    /// Chromium's: drawn in the conversation before the box it scrolls (`scroll`), as its glide is.
+    pub(super) fn autoscroll_frames(&self, scroll: ScrollHandle) -> impl IntoElement + use<> {
+        let picks = self.clone();
+        canvas(
+            move |_, window, _| {
+                if picks.autoscroll(&scroll, window.current_view()) {
+                    #[cfg(all(test, target_os = "linux"))]
+                    AUTOSCROLLED.set(AUTOSCROLLED.get() + 1);
+                    window.request_animation_frame();
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+    }
+
+    /// Scrolls `scroll`, the box `view` draws, by a frame's step under the pointer dragging. Whether it scrolled.
+    fn autoscroll(&self, scroll: &ScrollHandle, view: EntityId) -> bool {
+        let mut state = self.0.borrow_mut();
+        state.scroller = Some((scroll.clone(), view));
+        let Some(to) = (state.pointer.filter(|_| state.dragging)).and_then(|pointer| autoscrolled_to(scroll, pointer))
+        else {
+            return false;
+        };
+        scroll.set_offset(point(scroll.offset().x, to));
+        true
+    }
+
+    /// The view that draws the box the conversation scrolls in, while the pointer dragging would scroll it.
+    fn to_autoscroll(&self) -> Option<EntityId> {
+        let state = self.0.borrow();
+        let pointer = state.pointer.filter(|_| state.dragging)?;
+        let (scroll, view) = state.scroller.as_ref()?;
+        autoscrolled_to(scroll, pointer).map(|_| *view)
     }
 
     /// The text picked, as Chromium copies it.
@@ -430,10 +667,18 @@ impl TextPicks {
         let state = self.0.borrow();
         let range @ ((first, _), (last, _)) = state.range()?;
         let mut writer = Writer::default();
+        let (starts_outside, ends_outside) = state.outside();
+        if starts_outside {
+            let path = &state.drawn[first].path;
+            let shared = first.checked_sub(1).map_or(0, |i| path.shared(&state.drawn[i].path));
+            for &(_, kind) in &path.0[shared..] {
+                writer.pass_start(kind, true);
+            }
+        }
         for i in first..=last {
             let piece = &state.drawn[i];
             if i > first {
-                writer.between(&state.drawn[i - 1].path, &piece.path);
+                writer.between(&state.drawn[i - 1].path, &piece.path, i < last || !ends_outside);
             }
             let (from, to, _) = state.in_piece(range, i);
             writer.write(&piece.copied.text(&piece.text, from, to));
@@ -441,8 +686,13 @@ impl TextPicks {
         Some(writer.text)
     }
 
-    /// Draws the grounds of what is picked, each cut to what its piece is cut to.
+    /// Draws the grounds of what is picked, each cut to what its piece is cut to; while it is dragged, its end moved
+    /// first to the pointer in the text as the conversation was drawn (scrolled under it).
     fn paint(&self, window: &mut Window) {
+        let pointer = self.0.borrow().pointer;
+        if let Some(pointer) = pointer {
+            self.drag(pointer);
+        }
         let state = self.0.borrow();
         let Some(range @ ((first, _), (last, _))) = state.range() else {
             return;
@@ -476,8 +726,13 @@ impl TextPicks {
                 }
                 if event.pressed_button != Some(MouseButton::Left) {
                     picks.release();
-                } else if picks.drag(event.position) {
+                    return;
+                }
+                if picks.drag(event.position) {
                     cx.notify(view);
+                }
+                if let Some(conversation) = picks.to_autoscroll() {
+                    cx.notify(conversation);
                 }
             }
         });
@@ -507,6 +762,8 @@ impl TextPicks {
 thread_local! {
     /// The grounds the layer drew last.
     pub(super) static PAINTED: std::cell::Cell<Vec<Bounds<Pixels>>> = const { std::cell::Cell::new(Vec::new()) };
+    /// How many frames the conversation was scrolled under a pick's end dragged, asking for the next.
+    pub(super) static AUTOSCROLLED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// An element that lays out a text, which can be picked from.
@@ -625,6 +882,7 @@ impl<E: Laid> Element for Picked<E> {
             layout,
             align,
             clip: window.content_mask().bounds,
+            in_button: !self.mark.text_cursor,
         });
         (prepainted, hitboxes)
     }
@@ -698,7 +956,7 @@ mod tests {
         let mut writer = Writer::default();
         for (i, (text, at)) in pieces.iter().enumerate() {
             if i > 0 {
-                writer.between(&pieces[i - 1].1, at);
+                writer.between(&pieces[i - 1].1, at, true);
             }
             writer.write(text);
         }
@@ -809,15 +1067,22 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_written_before_the_text_picked_starts() {
+    fn a_pick_from_the_end_of_a_paragraph_starts_with_the_line_break_into_what_follows() {
         let body = ("md", Block);
-        // Picked from the end of the paragraph: no line break before what follows.
+        // Not the paragraph's empty line, which ends what was written in it.
         assert_eq!(
             copied(&[
                 ("", path(&[body, ("md-0", Paragraph)])),
                 ("a", path(&[body, ("md-1", Block), ("md-1-0", Block)])),
             ]),
-            "a"
+            "\na"
+        );
+        assert_eq!(
+            copied(&[
+                ("", path(&[body, ("md-0", Block), ("r0", Block), ("c00", Cell)])),
+                ("値", path(&[body, ("md-0", Block), ("r0", Block), ("c01", Cell)])),
+            ]),
+            "\t値"
         );
         // Two bodies, one after the other.
         assert_eq!(
@@ -871,6 +1136,183 @@ mod tests {
         assert_eq!(boundary("日本", 4), 3);
         assert_eq!(boundary("日本", 3), 3);
         assert_eq!(boundary("日本", 9), 6);
+    }
+
+    /// The words of `text`, apart by `|`.
+    fn words_of(text: &str) -> String {
+        let bounds = words(text);
+        let words: Vec<&str> = bounds.windows(2).map(|w| &text[w[0]..w[1]]).collect();
+        words.join("|")
+    }
+
+    // As a double click on each character of gasho-web's reply picks in Chromium on Linux.
+    #[test]
+    fn the_words_are_those_chromium_s_double_click_picks() {
+        assert_eq!(
+            words_of("Hello, world! foo_bar baz.qux 3.14 1,000 don't a:b a-b"),
+            "Hello|,| |world|!| |foo_bar| |baz|.|qux| |3.14| |1,000| |don't| |a|:|b| |a|-|b"
+        );
+        assert_eq!(
+            words_of("全角ＡＢＣ１２３と半角abc、ｶﾀｶﾅ。「かぎ」…終わり"),
+            "全角|ＡＢＣ１２３|と|半角|abc|、|ｶﾀｶﾅ|。|「|かぎ|」|…|終|わり"
+        );
+        assert_eq!(words_of("一行め\n二行め"), "一行|め|\n|二|行|め");
+        // But for runs of hiragana, which Chromium's dictionary (ICU4C's) breaks otherwise: ひ|ら|が|な, い|ます.
+        assert_eq!(
+            words_of("日本語の文章を選ぶ。カタカナとひらがなが混ざるテキストです。"),
+            "日本語|の|文章|を|選ぶ|。|カタカナ|と|ひらが|な|が|混ざる|テキスト|です|。"
+        );
+        assert_eq!(
+            words_of("GPUIで描くReactのコンポーネント（部品）を確かめる。東京都に住んでいます"),
+            "GPUI|で|描く|React|の|コンポーネント|（|部品|）|を|確かめる|。|東京|都|に|住|んで|いま|す"
+        );
+    }
+
+    /// Pieces drawn, each its key, its text and where it is; the keys in `buttons` a button's.
+    fn drawn(pieces: &[(&'static str, &str, Path)], buttons: &[&str]) -> TextPicks {
+        let picks = TextPicks::default();
+        for (key, text, path) in pieces {
+            picks.drawn(Drawn {
+                key: SharedString::from(*key),
+                path: path.clone(),
+                text: SharedString::from(text.to_string()),
+                copied: Copied::Drawn,
+                layout: TextLayout::default(),
+                align: TextAlign::Left,
+                clip: Bounds::default(),
+                in_button: buttons.contains(key),
+            });
+        }
+        picks
+    }
+
+    /// What `unit` picks at the byte `at` of the piece of `key`, as copied; at the end of a line that wraps there, with
+    /// `upstream`.
+    fn picked(picks: &TextPicks, unit: Unit, (key, at): (&'static str, usize), upstream: bool) -> String {
+        {
+            let mut state = picks.0.borrow_mut();
+            let ends = state.unit_at(unit, &Spot::new(&SharedString::from(key), at), upstream);
+            state.ends = ends;
+        }
+        picks.text().unwrap_or_default()
+    }
+
+    #[test]
+    fn a_double_click_picks_the_word_after_a_place_between_two_and_a_paragraph_s_line_break_at_its_end() {
+        let body = ("md", Block);
+        let picks = drawn(
+            &[
+                ("copy", "コピー", path(&[body, ("md-0", IconButton)])),
+                ("p0", "Hello, world", path(&[body, ("md-1", Paragraph)])),
+                ("p1", "後の段落。", path(&[body, ("md-2", Paragraph)])),
+            ],
+            &["copy"],
+        );
+        let word = |at, upstream| picked(&picks, Unit::Word, at, upstream);
+        assert_eq!(word(("p0", 1), false), "Hello");
+        assert_eq!(word(("p0", 5), false), ",");
+        // At the end of a line that wraps, the one before it.
+        assert_eq!(word(("p0", 5), true), "Hello");
+        // At the end of a paragraph, its line break; at the end of the text, its last word.
+        assert_eq!(word(("p0", 12), false), "\n");
+        assert_eq!(word(("p1", "後の".len()), false), "段落");
+        assert_eq!(word(("p1", "後の段落。".len()), false), "。");
+        // Not a button's.
+        assert_eq!(word(("copy", 3), false), "");
+    }
+
+    // As a triple click on each paragraph of gasho-web's replies picks in Chromium on Linux.
+    #[test]
+    fn a_triple_click_picks_a_paragraph_to_the_start_of_the_next_or_a_cell_s_end() {
+        let body = ("md", Block);
+        let list = ("md-2", Block);
+        let (table, row) = (("md-3", Block), ("md-3-r0", Block));
+        let (figure, caption) = (("md-4", Block), ("md-4-caption", Block));
+        let picks = drawn(
+            &[
+                ("h", "見出し", path(&[body, ("md-0", Block)])),
+                ("p", "本文の段落", path(&[body, ("md-1", Paragraph)])),
+                ("i0", "一つめ", path(&[body, list, ("md-2-0", Block)])),
+                ("i1", "二つめ", path(&[body, list, ("md-2-1", Block)])),
+                ("c0", "名前", path(&[body, table, row, ("c0", Cell)])),
+                ("c1", "値", path(&[body, table, row, ("c1", Cell)])),
+                ("lang", "text", path(&[body, figure, caption, ("md-4-lang", Block)])),
+                (
+                    "copy",
+                    "コピー",
+                    path(&[body, figure, caption, ("md-4-copy", IconButton)]),
+                ),
+                (
+                    "code",
+                    "fn a() {}\nfn b() {}\n",
+                    path(&[body, figure, ("md-4-pre", Block)]),
+                ),
+                ("q", "引用", path(&[body, ("md-5", Block), ("md-5-0", Paragraph)])),
+                ("t", "箱", path(&[body, ("md-6", Block), ("md-6-0", TaskItem)])),
+                ("o", "番号", path(&[body, ("md-7", Block), ("md-7-0", Block)])),
+                ("z", "後", path(&[body, ("md-8", Paragraph)])),
+            ],
+            &["copy"],
+        );
+        let paragraph = |at| picked(&picks, Unit::Paragraph, at, false);
+        assert_eq!(paragraph(("h", 3)), "見出し\n");
+        assert_eq!(paragraph(("p", 0)), "本文の段落\n\n");
+        assert_eq!(paragraph(("i0", 0)), "一つめ\n");
+        assert_eq!(paragraph(("i1", 3)), "二つめ\n");
+        assert_eq!(paragraph(("c0", 0)), "名前");
+        assert_eq!(paragraph(("c1", 0)), "値");
+        assert_eq!(paragraph(("lang", 0)), "text\n\n");
+        assert_eq!(paragraph(("copy", 0)), "");
+        assert_eq!(paragraph(("code", 0)), "fn a() {}\n");
+        assert_eq!(paragraph(("code", "fn a() {}\nfn".len())), "fn b() {}\n");
+        assert_eq!(paragraph(("q", 0)), "引用\n\n");
+        // From before a task's box: the space after it, which is its text's, but not the next one's.
+        assert_eq!(paragraph(("t", 0)), " 箱\n");
+        assert_eq!(paragraph(("z", 0)), "後");
+    }
+
+    #[test]
+    fn a_drag_from_a_word_or_a_paragraph_goes_on_by_words_or_paragraphs_from_it() {
+        let body = ("md", Block);
+        let text = "日本語の文章を選ぶ。";
+        let picks = drawn(
+            &[
+                ("p0", text, path(&[body, ("md-0", Paragraph)])),
+                ("t", "箱", path(&[body, ("md-1", Block), ("md-1-0", TaskItem)])),
+            ],
+            &[],
+        );
+        let drag = |unit, (key, at): (&'static str, usize), (to_key, to): (&'static str, usize)| {
+            {
+                let mut state = picks.0.borrow_mut();
+                state.unit = unit;
+                state.base = state.unit_at(unit, &Spot::new(&SharedString::from(key), at), false);
+                state.ends = state.base.clone();
+                state.extend_to(Spot::new(&SharedString::from(to_key), to), false);
+            }
+            picks.text().unwrap_or_default()
+        };
+        let p0 = |word: &str| ("p0", text.find(word).expect("in the paragraph"));
+        // On from 文章 to the end of 選ぶ, and back to the start of 日本語.
+        assert_eq!(drag(Unit::Word, p0("文"), p0("選")), "文章を選ぶ");
+        assert_eq!(drag(Unit::Word, p0("章"), p0("本")), "日本語の文章");
+        assert_eq!(drag(Unit::Word, p0("文"), p0("章")), "文章");
+        // Each way, the paragraphs whole.
+        assert_eq!(drag(Unit::Paragraph, p0("文"), ("t", 0)), "日本語の文章を選ぶ。\n\n 箱");
+        assert_eq!(drag(Unit::Paragraph, ("t", 0), p0("文")), "日本語の文章を選ぶ。\n\n 箱");
+    }
+
+    #[test]
+    fn a_drag_within_20px_of_an_edge_or_past_it_scrolls_as_far_as_shows_a_pixel_20px_further_out() {
+        let (top, bottom) = (px(100.), px(500.));
+        let step = |y: f32| autoscroll_step(top, bottom, px(y));
+        assert_eq!(step(300.), px(0.));
+        assert_eq!(step(480.), px(0.));
+        assert_eq!(step(481.), px(2.));
+        assert_eq!(step(600.), px(121.));
+        assert_eq!(step(120.), px(0.));
+        assert_eq!(step(119.), px(-1.));
+        assert_eq!(step(40.), px(-80.));
     }
 
     #[test]

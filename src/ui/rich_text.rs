@@ -579,13 +579,14 @@ fn shift(align: TextAlign, room: Pixels, width: Pixels) -> Pixels {
 }
 
 /// The place in `text`, laid out in `bounds` as `layout`, nearest to `position`: on the line at its height, or on the
-/// first or last line above or under them, the nearest across, as GPUI's text paints its lines.
+/// first or last line above or under them, the nearest across, as GPUI's text paints its lines. With it, whether it is
+/// the end of a line that wraps, before the start of the next (where a browser's caret is upstream).
 pub(super) fn index_at(
     layout: &TextLayout,
     align: TextAlign,
     bounds: Bounds<Pixels>,
     position: Point<Pixels>,
-) -> usize {
+) -> (usize, bool) {
     let line_height = layout.line_height();
     let lines = layout.line_layouts();
     let last = lines.len().saturating_sub(1);
@@ -611,7 +612,8 @@ pub(super) fn index_at(
         let first_x = if row == 0 { px(0.) } else { laid.x_for_index(start) };
         let width = next.map_or(laid.width, |next| laid.x_for_index(next)) - first_x;
         let x = (position.x - bounds.left() - shift(align, bounds.size.width, width)).clamp(px(0.), width) + first_x;
-        return line_start + laid.closest_index_for_x(x).clamp(start, next.unwrap_or(line.len()));
+        let at = laid.closest_index_for_x(x).clamp(start, next.unwrap_or(line.len()));
+        return (line_start + at, next == Some(at));
     }
-    0
+    (0, false)
 }

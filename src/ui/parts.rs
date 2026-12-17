@@ -2018,6 +2018,101 @@ mod tests {
         assert_eq!(picks.text(), None);
     }
 
+    /// A press of `clicks` clicks at `at`.
+    fn click(cx: &mut VisualTestContext, at: Point<Pixels>, clicks: usize) {
+        cx.simulate_event(gpui::MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: gpui::Modifiers::none(),
+            click_count: clicks,
+            first_mouse: false,
+        });
+    }
+
+    #[test]
+    fn a_double_click_picks_a_word_a_triple_click_a_paragraph_and_a_drag_from_it_goes_on_by_paragraphs() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
+        let said = hub_event(json!({
+            "type": "transcript.append", "machine": "m1", "sessionId": "s1",
+            "entries": [{"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": BLOCKS}]}]
+        }));
+        root.update(cx, |root, cx| root.ws_event(said, cx));
+        cx.run_until_parked();
+        let picks = root.read_with(cx, |root, _| root.detail_ref().unwrap().text_picks.clone());
+        let place = |text: &str, at: usize| picks.place_in(text, at).expect("the paragraph is drawn");
+        let at = place("前の段落。", "前の".len());
+
+        click(cx, at, 1);
+        cx.simulate_mouse_up(at, MouseButton::Left, gpui::Modifiers::none());
+        click(cx, at, 2);
+        cx.simulate_mouse_up(at, MouseButton::Left, gpui::Modifiers::none());
+        assert_eq!(picks.text().as_deref(), Some("段落"));
+
+        click(cx, at, 3);
+        assert_eq!(picks.text().as_deref(), Some("前の段落。\n\n"));
+        let heading = place("見出し", 0);
+        cx.simulate_mouse_move(heading, Some(MouseButton::Left), gpui::Modifiers::none());
+        cx.simulate_mouse_up(heading, MouseButton::Left, gpui::Modifiers::none());
+        let copied = "前の段落。\n\n見出し\n";
+        assert_eq!(picks.text().as_deref(), Some(copied));
+        cx.simulate_keystrokes("ctrl-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some(copied)
+        );
+    }
+
+    #[test]
+    fn a_drag_above_the_conversation_scrolls_it_up_at_each_frame_until_the_button_is_let_go() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
+        let reply: Vec<String> = (0..80).map(|i| format!("段落 {i}。")).collect();
+        let said = hub_event(json!({
+            "type": "transcript.append", "machine": "m1", "sessionId": "s1",
+            "entries": [{"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": reply.join("\n\n")}]}]
+        }));
+        root.update(cx, |root, cx| root.ws_event(said, cx));
+        cx.run_until_parked();
+        root.update(cx, |root, cx| {
+            root.detail_mut().expect("the session is open").scroll_to_bottom();
+            root.parts.conversation.update(cx, |_, cx| cx.notify());
+        });
+        cx.run_until_parked();
+        let (picks, scroll) = root.read_with(cx, |root, _| {
+            let detail = root.detail_ref().expect("the session is open");
+            (detail.text_picks.clone(), detail.scroll.clone())
+        });
+        let conversation = root.read_with(cx, |root, _| root.parts.conversation.entity_id());
+        let from = picks.place_in("段落 79。", 0).expect("the last paragraph is drawn");
+
+        cx.simulate_mouse_down(from, MouseButton::Left, gpui::Modifiers::none());
+        let (top, bottom) = (scroll.bounds().top(), scroll.bounds().bottom());
+        let above = point(from.x, top - px(30.));
+        let step = conversation_pick::autoscroll_step(top, bottom, above.y);
+        assert!(step < px(0.), "up");
+        let (at, frames) = (scroll.offset().y, conversation_pick::AUTOSCROLLED.get());
+        cx.simulate_mouse_move(above, Some(MouseButton::Left), gpui::Modifiers::none());
+        assert_eq!(scroll.offset().y, at - step);
+        assert_eq!(
+            conversation_pick::AUTOSCROLLED.get(),
+            frames + 1,
+            "asks for the next frame"
+        );
+        let picked = picks.text().expect("picked up to the top").len();
+
+        // The next frame it asked for, as it tells the view it is drawn in: on up, and the pick on to what is shown.
+        cx.update(|_, cx| cx.notify(conversation));
+        assert_eq!(scroll.offset().y, at - step - step);
+        assert!(picks.text().expect("picked").len() > picked);
+
+        cx.simulate_mouse_up(above, MouseButton::Left, gpui::Modifiers::none());
+        let frames = conversation_pick::AUTOSCROLLED.get();
+        cx.update(|_, cx| cx.notify(conversation));
+        assert_eq!(scroll.offset().y, at - step - step);
+        assert_eq!(conversation_pick::AUTOSCROLLED.get(), frames, "no frame asked for");
+    }
+
     #[test]
     fn the_conversation_is_drawn_where_the_window_lays_it_out() {
         let mut app = TestAppContext::single();
