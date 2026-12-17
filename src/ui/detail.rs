@@ -4787,54 +4787,6 @@ mod layer_tests {
         root.read_with(cx, |root, _| assert!(root.detail_ref().unwrap().asked_files.is_empty()));
     }
 
-    /// The session at its work (`busy`) or done (`idle`), its working server connected.
-    fn at_work(root: &mut Root, busy: bool) {
-        let Screen::Connected(live) = &mut root.screen else {
-            unreachable!("the tests' window is connected")
-        };
-        live.machines.list = vec![
-            serde_json::from_value(serde_json::json!({
-                "id": "m1", "name": "box", "connected": true,
-                "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": if busy { "busy" } else { "idle" }}]
-            }))
-            .expect("a machine"),
-        ]
-        .into();
-    }
-
-    // As gasho-web's `VisualSkeleton`: while the session is at its work, a reply's gasho-ui block that cannot be read
-    // yet, its closing fence not known to be there, is one being made (`p-4`; a line of `text-xs`, then `mt-3` and a
-    // pulsing box 150px high). Once the session is done, it is one that cannot be drawn.
-    #[test]
-    fn a_gasho_ui_block_being_written_is_one_being_made_and_once_done_one_that_cannot_be_drawn() {
-        let mut cx = TestAppContext::single();
-        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
-        cx.simulate_resize(size(px(1400.), px(900.)));
-        root.update(cx, |root, _| {
-            sending(root, true, &[], vec![]);
-            at_work(root, true);
-            replied(
-                root,
-                "途中です。\n\n```gasho-ui\n{\"component\": \"bar-chart\", \"data\": [",
-            );
-            follow(root);
-        });
-        redraw(&root, cx);
-        let made = cx.debug_bounds("visual-being-made").expect("a figure being made");
-        let pulse = cx.debug_bounds("visual-pulse").expect("its pulsing box");
-        assert_eq!(pulse.size.height, px(150.));
-        assert_eq!(pulse.left() - made.left(), px(16.));
-        assert_eq!(made.right() - pulse.right(), px(16.));
-        assert_eq!(pulse.top() - made.top(), px(16. + 16. + 12.));
-        assert_eq!(made.bottom() - pulse.bottom(), px(16.));
-        assert!(cx.debug_bounds("visual-not-drawn").is_none());
-
-        root.update(cx, |root, _| at_work(root, false));
-        redraw(&root, cx);
-        assert!(cx.debug_bounds("visual-being-made").is_none());
-        assert!(cx.debug_bounds("visual-not-drawn").is_some());
-    }
-
     // As gasho-web's `VisualError`: a reply's gasho-ui block that cannot be drawn says why on amber (`p-3.5`), with a
     // table of what of it can be read, and 「元のブロックを見る」 (`mt-2`, a line of 11.5px) opens the block as code.
     #[test]
@@ -4859,7 +4811,8 @@ mod layer_tests {
         // Its line (`border`) and `p-3.5`.
         assert_eq!(table.left() - error.left(), px(1. + 14.));
         let summary = cx.debug_bounds("visual-source").expect("「元のブロックを見る」");
-        assert_eq!(summary.size.height, px(11.5 * 1.625));
+        // A line of 11.5px (`leading-relaxed`), its edges laid out to the window's pixels (half of one here).
+        assert!((summary.size.height - px(11.5 * 1.625)).abs() <= px(0.5));
         assert_eq!(summary.top() - table.bottom(), px(8.));
         assert_eq!(error.bottom() - summary.bottom(), px(14. + 1.));
         assert!(cx.debug_bounds("code-scroll").is_none(), "closed");

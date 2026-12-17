@@ -915,6 +915,32 @@ mod window_tests {
         assert!(drawn(cx, "reply-card"), "a turn before the latest");
     }
 
+    // gasho-web's `VisualSkeleton` in what the agent wrote while it waits (`ReplyVisuals` under `VisualTurnOf`): while
+    // the session is at its work, a gasho-ui block not closed yet is one being made (`p-4`; a line of `text-xs`, then
+    // `mt-3` and a pulsing box 150px high); once it is done, one that cannot be drawn.
+    #[test]
+    fn a_gasho_ui_block_being_written_is_one_being_made_and_once_done_one_that_cannot_be_drawn() {
+        let mut entries = conversation(false);
+        entries[7]["blocks"][0]["text"] =
+            json!("## 試験を待ちます\n\n```gasho-ui\n{\"component\": \"bar-chart\", \"data\": [");
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, session("busy", true, false), entries.clone());
+        click(cx, "accordion-button");
+        redraw(&root, cx);
+        let made = cx.debug_bounds("visual-being-made").expect("a figure being made");
+        let pulse = cx.debug_bounds("visual-pulse").expect("its pulsing box");
+        assert_eq!(pulse.size.height, px(150.));
+        assert_eq!(pulse.left() - made.left(), px(16.));
+        assert_eq!(made.right() - pulse.right(), px(16.));
+        assert_eq!(pulse.top() - made.top(), px(16. + 16. + 12.));
+        assert_eq!(made.bottom() - pulse.bottom(), px(16.));
+        assert!(!drawn(cx, "visual-not-drawn"));
+
+        change(&root, cx, session("idle", true, false), entries);
+        assert!(!drawn(cx, "visual-being-made"));
+        assert!(drawn(cx, "visual-not-drawn"));
+    }
+
     // `AIAgentActivity peek={2}`: the latest two steps, under a line that shows the ones before and takes them away.
     // The call of `gasho-daemon session wait` is not one of them.
     #[test]
