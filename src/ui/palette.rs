@@ -3,32 +3,33 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The command palette (Ctrl+K / ⌘K), as gasho-web's `command-palette.tsx`: a search box over the pages, the
-//! worktrees, the sessions and what can be done, ↑↓ to pick a row and Enter to run it. Its one highlight glides to the
-//! row picked, by framer-motion's spring 520/40/0.6 ([`Spring::GLIDE`]); a row that cannot be used now is dimmed, with
-//! why under it.
+//! worktrees, the sessions and what can be done, ↑↓ to pick a row and Enter to run it. It is drawn of egpui's parts of
+//! EasyUI's Spotlight Search. Its one highlight glides to the row picked, by framer-motion's spring 520/40/0.6
+//! ([`highlight`]); a row that cannot be used now is dimmed, with why under it.
 //!
 //! Only the rows in view are made. Where each row lies follows from what it shows, as gasho-web's CSS lays it out
 //! ([`Rows`]): the highlight goes there, and ↑↓ scroll the list there, without the rows out of view being made.
 
 use std::rc::Rc;
-use std::time::Instant;
 
-use gasho_gpui::motion::{Spring, Tween};
+use egpui::motion::Spring;
+use egpui::{
+    SpotlightSearchBar, SpotlightSearchHeading, SpotlightSearchHighlight, SpotlightSearchKeys, SpotlightSearchRow,
+    SpotlightSearchSpot,
+};
 use gpui::{
-    AnyElement, App, Bounds, ContentMask, Context, Element, ElementId, Entity, GlobalElementId, InspectorElementId,
-    LayoutId, ListAlignment, ListOffset, ListState, MouseButton, Pixels, SharedString, Size, Window, deferred, div,
-    fill, point, prelude::*, px, rgba, size,
+    AnyElement, App, Context, Entity, FontWeight, ListAlignment, ListOffset, ListState, MouseButton, Pixels,
+    SharedString, Size, deferred, div, prelude::*, px, rgba,
 };
 
-use super::anim::{Course, HoverColors, HoverColorsExt, Slots, Timing, motion_reduced};
+use super::anim::{Slots, motion_reduced};
 use super::dialogs::BACKDROP;
 use super::enter;
 use super::icons::icon;
 use super::input::TextInput;
 use super::scrollbar::{ListScroll, list_scrollbars};
 use super::theme::{
-    BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_2XL, RADIUS_LG, SURFACE, SURFACE_RAISED, TwShadow, TwText, border,
-    status_dot,
+    FOREGROUND, MUTED_FG, RADIUS_2XL, RADIUS_LG, SURFACE, SURFACE_RAISED, TwShadow, TwText, border, status_dot,
 };
 use super::{PaletteEntry, Root};
 
@@ -174,6 +175,19 @@ impl<'a> Rows<'a> {
     }
 }
 
+/// The highlight of the palettes' lists (`bg-surface-raised`, no border, its corners `radius`), egpui's: it goes to the
+/// row picked by framer-motion's spring 520/40/0.6, there at once with less motion.
+pub(super) fn highlight(id: &'static str, list: impl IntoElement, radius: f32, cx: &App) -> SpotlightSearchHighlight {
+    SpotlightSearchHighlight::new(id, list)
+        .spring(Spring::new(520., 40., 0.6))
+        .animated(!motion_reduced(cx))
+        .colors(|c| {
+            c.background = SURFACE_RAISED().into();
+            c.border = None;
+        })
+        .metrics(move |m| m.radius = px(radius))
+}
+
 /// The palette, its rows' moving parts laid out `over` the layer deferred after it, in a window `viewport` in size.
 #[allow(clippy::too_many_arguments)]
 pub fn render(
@@ -221,7 +235,7 @@ pub fn render(
             let view = f32::from(scroll.viewport_bounds().size.height);
             rows.reveal(active, scroll, if view > 0. { view } else { height });
         }
-        let highlight = rows.bounds(active);
+        let (at, row_height) = rows.bounds(active);
         let over = over.clone();
         let list = gpui::list(
             scroll.clone(),
@@ -252,16 +266,36 @@ pub fn render(
             entries: entries.clone(),
             shown: shown.clone(),
         };
-        let highlighted = Highlighted {
-            list: list.into_any_element(),
-            scrolled: scrolled.clone(),
-            to: [highlight.0, highlight.1],
-            reduced: motion_reduced(cx),
-        };
+        let highlighted = highlight("palette-highlight", list, RADIUS_LG, cx).spot({
+            let scrolled = scrolled.clone();
+            // It is asked once the list is laid out, which puts its scroll where it can be.
+            move |_, _| {
+                let spot = SpotlightSearchSpot::new(px(at), px(row_height));
+                Some(spot.inset(px(PADDING)).scrolled(px(scrolled.scrolled())))
+            }
+        });
         // The list scrolls inside the frame (`overflow-y-auto`), which the bar is on.
         let frame = div().min_h_0().w_full().flex().flex_col().child(highlighted);
         list_scrollbars("palette-scrollbar", frame, scrolled).into_any_element()
     };
+    let root = cx.entity().downgrade();
+    let search = SpotlightSearchBar::new("palette-esc", input)
+        .close_label("esc")
+        .on_close(move |_, cx| {
+            root.update(cx, |this, cx| this.close_palette(cx)).ok();
+        })
+        .colors(|c| {
+            c.icon = MUTED_FG().into();
+            c.close_background = None;
+            c.close_text = MUTED_FG().into();
+        })
+        .metrics(|m| {
+            // The field without its own box (`h-12`): the palette's top is the box.
+            m.padding_y = px(0.);
+            m.field_height = Some(px(48.));
+            m.close_mono = false;
+            m.close_pointer = false;
+        });
     let card = div()
         .id("palette")
         .debug_selector(|| "palette".into())
@@ -279,18 +313,7 @@ pub fn render(
             div()
                 .debug_selector(|| "palette-search".into())
                 .flex_none()
-                .flex()
-                .items_center()
-                .gap_3()
-                .px_4()
-                .border_b_1()
-                .border_color(border())
-                .child(icon("search", 16., MUTED_FG()))
-                .child(
-                    // The field without its own box (`h-12`): the palette's top is the box.
-                    div().flex_1().min_w_0().h(px(48.)).flex().items_center().child(input),
-                )
-                .child(close_button(cx)),
+                .child(search),
         )
         .child(list)
         .child(
@@ -305,10 +328,10 @@ pub fn render(
                 .border_color(border())
                 .tw_text_xs()
                 .text_color(MUTED_FG())
-                .child(hint(&["↑", "↓"], "移動"))
-                .child(hint(&["↵"], "実行"))
+                .child(keycaps(["↑", "↓"]).label("移動"))
+                .child(keycaps(["↵"]).label("実行"))
                 .child(div().flex_1())
-                .child(hint(&shortcut_keys(false, "K"), "開く・閉じる")),
+                .child(keycaps(shortcut_keys(false, "K")).label("開く・閉じる")),
         );
     let width = f32::from(viewport.width);
     let overlay = div()
@@ -343,45 +366,8 @@ pub fn render(
     deferred(enter::backdrop("palette-backdrop", overlay, rgba(BACKDROP))).with_priority(PRIORITY)
 }
 
-/// 「esc」, which closes the palette (Radix's `Dialog.Close`): `text-[10px]` in a box of the borders' colour, lit under
-/// the pointer.
-fn close_button(cx: &Context<Root>) -> impl IntoElement + use<> {
-    div()
-        .id("palette-esc")
-        .debug_selector(|| "palette-esc".into())
-        .flex_none()
-        .px(px(6.))
-        .py(px(2.))
-        .rounded(px(4.))
-        .border_1()
-        .border_color(border())
-        .text_size(px(10.))
-        .line_height(px(15.))
-        .text_color(MUTED_FG())
-        .hover_colors(HoverColors::default().text(MUTED_FG(), FOREGROUND()))
-        .on_click(cx.listener(|this, _, _, cx| this.close_palette(cx)))
-        .child("esc")
-}
-
-/// What a line of keys under the list says: `keys`, then `label`.
-fn hint(keys: &[&'static str], label: &'static str) -> impl IntoElement + use<> {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .child(keycaps(keys))
-        .child(label)
-}
-
 fn heading(group: String) -> impl IntoElement {
-    div()
-        .px(px(10.))
-        .pt_2()
-        .pb_1()
-        .tw_text_xs()
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(MUTED_FG())
-        .child(group)
+    SpotlightSearchHeading::new(group).colors(|c| c.text = MUTED_FG().into())
 }
 
 fn description(entry: &PaletteEntry) -> &str {
@@ -394,95 +380,40 @@ fn render_row(entry: &PaletteEntry, row: usize, over: &Slots, cx: &Context<Root>
         None => icon(entry.icon, 16., MUTED_FG()).into_any_element(),
     };
     let description = description(entry);
-    let usable = entry.unavailable.is_none();
-    div()
-        .id(("palette-row", row))
-        .debug_selector(move || format!("palette-row-{row}"))
-        .flex()
-        .items_center()
-        .gap_3()
-        .px(px(10.))
-        .py_2()
-        .when(usable, |b| b.cursor_pointer())
-        .on_mouse_move(cx.listener(move |this, _, _, cx| this.hover_palette(row, cx)))
-        .when(usable, |b| {
-            b.on_click(cx.listener(move |this, _, window, cx| this.run_palette_row(row, window, cx)))
+    let root = cx.entity().downgrade();
+    let mut line = SpotlightSearchRow::new(("palette-row", row), entry.item.label.clone())
+        .leading(mark)
+        // Its mark and its text are dimmed; the keys stay as they are.
+        .disabled(entry.unavailable.is_some())
+        .on_click(move |window, cx| {
+            root.update(cx, |this, cx| this.run_palette_row(row, window, cx)).ok();
         })
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap_3()
-                // The keys stay as they are.
-                .when(!usable, |b| b.opacity(0.5))
-                .child(
-                    div()
-                        .size(px(20.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(mark),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(div().truncate().tw_text_sm().child(entry.item.label.clone()))
-                        .when(!description.is_empty(), |b| {
-                            b.child(
-                                div()
-                                    .truncate()
-                                    .tw_text_xs()
-                                    .text_color(MUTED_FG())
-                                    .child(description.to_owned()),
-                            )
-                        }),
-                ),
-        )
-        .when(!entry.keys.is_empty(), |b| b.child(keycaps(&entry.keys)))
+        .colors(|c| {
+            c.title = FOREGROUND().into();
+            c.title_selected = FOREGROUND().into();
+            c.description = MUTED_FG().into();
+        })
+        .metrics(|m| {
+            m.padding_x = px(10.);
+            m.padding_y = px(8.);
+            m.title_weight = FontWeight::NORMAL;
+        });
+    if !description.is_empty() {
+        line = line.description(description.to_owned());
+    }
+    if !entry.keys.is_empty() {
+        line = line.trailing(keycaps(entry.keys.iter().copied()));
+    }
+    div()
+        .debug_selector(move || format!("palette-row-{row}"))
+        .on_mouse_move(cx.listener(move |this, _, _, cx| this.hover_palette(row, cx)))
+        .child(line)
         .into_any_element()
 }
 
 /// gasho-web's `Keys`: each key a chip.
-fn keycaps(keys: &[&'static str]) -> impl IntoElement + use<> {
-    div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap_1()
-        .children(keys.iter().map(|&key| {
-            div()
-                .h(px(20.))
-                .min_w(px(20.))
-                .px_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(4.))
-                .border_1()
-                .border_color(border())
-                .bg(BACKGROUND())
-                .text_size(px(11.))
-                .line_height(px(11.))
-                .text_color(MUTED_FG())
-                .child(key)
-        }))
-}
-
-/// The list, with its one highlight (`rounded-lg bg-surface-raised`, `inset-x-1.5`) under its rows: its top and its
-/// height go to the active row's `to` by [`Spring::GLIDE`], from where they are and as fast as they go, there at once
-/// as it is first drawn (`initial={false}`) or with less motion. They are kept where they are in the list, which
-/// scrolls under them, as gasho-web's highlight lies in the list it scrolls with.
-struct Highlighted {
-    list: AnyElement,
-    scrolled: Scrolled,
-    to: [f32; 2],
-    reduced: bool,
+fn keycaps(keys: impl IntoIterator<Item = &'static str>) -> SpotlightSearchKeys {
+    SpotlightSearchKeys::new(keys).colors(|c| c.text = MUTED_FG().into())
 }
 
 /// The list `scroll` of the rows `shown` of `entries`, scrolled in px of its rows as they lie ([`Rows`]).
@@ -514,103 +445,5 @@ impl ListScroll for Scrolled {
 
     fn scroll_to(&self, to: f32) {
         self.scroll.scroll_to(self.rows().offset(to));
-    }
-}
-
-/// The highlight's top and height as the active row lies at `to`, by `timing` from where they were going: there at
-/// once as it is first drawn.
-fn glide(was: Option<[Course; 2]>, to: [f32; 2], timing: Timing, now: Instant) -> [Course; 2] {
-    match was {
-        Some(mut courses) => {
-            for (course, to) in courses.iter_mut().zip(to) {
-                course.set(to, timing, now);
-            }
-            courses
-        }
-        None => to.map(Course::at),
-    }
-}
-
-impl Element for Highlighted {
-    type RequestLayoutState = ();
-    type PrepaintState = Bounds<Pixels>;
-
-    fn id(&self) -> Option<ElementId> {
-        Some("palette-highlight".into())
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.list.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        id: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Bounds<Pixels> {
-        // The list puts its scroll where it can be as it lays its rows out.
-        self.list.prepaint(window, cx);
-        let scrolled = self.scrolled.scrolled();
-        let now = cx.background_executor().now();
-        let timing: Timing = if self.reduced {
-            Tween::TRANSITION.lasting(0).into()
-        } else {
-            Spring::GLIDE.into()
-        };
-        let [y, height] = window.with_element_state(id.expect("the highlight has an id"), |was, _| {
-            let courses = glide(was, self.to, timing, now);
-            (courses, courses)
-        });
-        if y.moving(now) || height.moving(now) {
-            window.request_animation_frame();
-        }
-        Bounds::new(
-            point(bounds.left() + px(PADDING), bounds.top() + px(y.value(now) - scrolled)),
-            size(bounds.size.width - px(2. * PADDING), px(height.value(now))),
-        )
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        highlight: &mut Bounds<Pixels>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        #[cfg(test)]
-        tests::HIGHLIGHT.set(Some(*highlight));
-        window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            window.paint_quad(fill(*highlight, SURFACE_RAISED()).corner_radii(px(RADIUS_LG)));
-        });
-        self.list.paint(window, cx);
-    }
-}
-
-#[cfg(test)]
-pub(super) mod tests {
-    use std::cell::Cell;
-
-    use gpui::Bounds;
-
-    thread_local! {
-        /// The highlight as painted last.
-        pub(in crate::ui) static HIGHLIGHT: Cell<Option<Bounds<gpui::Pixels>>> = const { Cell::new(None) };
     }
 }
