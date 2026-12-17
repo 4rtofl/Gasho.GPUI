@@ -34,7 +34,6 @@ use super::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::ui) enum Category {
-    General,
     Display,
     Notify,
     Claude,
@@ -44,6 +43,8 @@ pub(in crate::ui) enum Category {
     Sidebar,
     Plugins,
     About,
+    /// Last, though listed first: a category's controls are known by its number here.
+    General,
 }
 
 impl Category {
