@@ -307,12 +307,13 @@ impl Root {
             cx.notify();
             return;
         };
-        let sent = live.send(&ClientToHub::ScheduleEdit {
+        let edit = ClientToHub::ScheduleEdit {
             request_id: request_id.clone(),
             machine: d.machine.clone(),
             id,
             send_at: d.at,
-        });
+        };
+        let sent = live.send(&edit);
         let Some(Dialog::Schedule(d)) = &mut live.dialog else {
             return;
         };

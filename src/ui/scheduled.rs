@@ -13,7 +13,7 @@ use gasho_gpui::local_time::offset_seconds;
 use gasho_gpui::schedule::{default_send_at, next_slot, send_at_label};
 use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, ScheduledMessage, SessionInfo};
 use gasho_gpui::usage::now_ms;
-use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*, px, rgba};
 
 use super::dialogs::{Dialog, SchedulePick};
 use super::icons::icon;
