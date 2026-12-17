@@ -4797,6 +4797,13 @@ impl Root {
         }
     }
 
+    /// The focus is within the message box as gasho-web's `focus-within` takes it, in its field or on a button of its
+    /// toolbar, and the box was not left for the conversation since.
+    fn focus_within_box(&self, window: &Window, cx: &App) -> bool {
+        (self.focus(INPUT, cx).is_focused(window) || self.toolbar_focus.has(window))
+            && self.detail_ref().is_some_and(|detail| !detail.left_box)
+    }
+
     /// The message box was clicked or typed in again: what was picked of the conversation is let go of, as a page's
     /// text is once the focus goes to a field.
     fn back_in_box(&mut self, cx: &mut Context<Self>) {
@@ -5228,6 +5235,7 @@ impl Render for Root {
                     self.outside_banner_for(live, &m.id, folder)
                 });
                 let typing = self.focus(INPUT, cx).is_focused(window) && !detail.left_box;
+                let focus_within = self.focus_within_box(window, cx);
                 let view = detail::View {
                     header_open: self.header_open(),
                     narrow: self.sidebar.narrow,
@@ -5248,7 +5256,7 @@ impl Render for Root {
                     tall: window.viewport_size().height,
                     toolbar: &self.toolbar_focus,
                     list_active: self.list_keys.active,
-                    typing,
+                    focus_within,
                     panel: &self.panel,
                 };
                 let transcript = self.parts.transcript();
