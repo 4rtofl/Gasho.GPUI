@@ -130,20 +130,21 @@ pub fn render(
                             background,
                             top,
                         };
-                        b.child(render_prompt(
-                            machine,
-                            session,
-                            detail,
-                            input.clone(),
-                            view,
-                            toolbar,
-                            cx,
-                        ))
-                        .when(!chat, |b| {
-                            b.child(render_hints(machine, session, detail, input, cx))
-                                .children(render_status(machine, session, detail, pages.is_some()))
-                                .children(view.unsent.map(|unsent| render_unsent(unsent, cx)))
-                        })
+                        b.children(super::scheduled::render(machine, session, detail, cx))
+                            .child(render_prompt(
+                                machine,
+                                session,
+                                detail,
+                                input.clone(),
+                                view,
+                                toolbar,
+                                cx,
+                            ))
+                            .when(!chat, |b| {
+                                b.child(render_hints(machine, session, detail, input, cx))
+                                    .children(render_status(machine, session, detail, pages.is_some()))
+                                    .children(view.unsent.map(|unsent| render_unsent(unsent, cx)))
+                            })
                     }
                 })
                 .when(chat, |b| {

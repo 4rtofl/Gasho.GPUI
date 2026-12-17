@@ -177,7 +177,12 @@ impl Root {
         if !self.plus_for_test.is_empty() {
             return self.plus_for_test.clone();
         }
-        Vec::new()
+        let beta = live.machines.beta_enabled(gasho_gpui::state::SCHEDULED_MESSAGES);
+        (live
+            .open_session()
+            .and_then(|(machine, _)| super::scheduled::plus_item(machine, beta)))
+        .into_iter()
+        .collect()
     }
 
     /// The rows of the open session's "＋" menu, as drawn: none while it shows the attach button.

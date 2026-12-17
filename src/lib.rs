@@ -42,6 +42,7 @@ pub mod release_channel;
 pub mod reply_image;
 pub mod reply_turns;
 pub mod reply_visual;
+pub mod schedule;
 pub mod senju;
 pub mod session;
 pub mod sidebar_items;
