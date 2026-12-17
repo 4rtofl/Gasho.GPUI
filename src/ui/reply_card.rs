@@ -407,6 +407,7 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
             m.title_size = 13. * scale;
             m.title_tracking = 0.;
             m.badge_size = 12. * scale;
+            m.badge_gpui_text = true;
             m.state_size = 12. * scale;
             m.button_radius = Some(RADIUS_LG);
         })
@@ -442,6 +443,7 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
     card = card.child(
         AIResponseActions::new()
             .feedback(false)
+            .focus_outline(false)
             .copy_focus_handle(&copy_stop.focus)
             .copy_scroll_handle(copy_stop.scroll())
             .copy_tooltip(tooltip::text("コピー"))
