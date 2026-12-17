@@ -424,6 +424,7 @@ impl Root {
     /// them.
     fn terminal_scrolled(&mut self, lines: Lines, cx: &mut Context<Self>) {
         let Some(panel) = &mut self.terminal else { return };
+        let shown = panel.scrollbar.shows();
         if panel.scrollbar.scrolled(lines, cx.background_executor().now()) {
             panel.scrollbar_hiding = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(scrollbar::HIDE_AFTER).await;
@@ -436,7 +437,10 @@ impl Root {
                 .ok();
             }));
         }
-        self.terminal_changed(cx);
+        // What was drawn has these lines already: it is drawn again only for the bar to come in or go.
+        if panel.scrollbar.shows() != shown {
+            self.terminal_changed(cx);
+        }
     }
 
     /// `act` done to the scrollbar now: the lines scroll to the row it gives (`ydisp`).
