@@ -1187,6 +1187,11 @@ impl Notifications {
             stops: NotificationFocus::new(),
         }
     }
+
+    /// Whether the keys are in the stack: one of its buttons or cards has the focus.
+    pub(super) fn focused(&self, window: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(window, cx)
+    }
 }
 
 /// The unread notifications the home shows, newest first: those of a working server no longer registered too, as

@@ -5087,6 +5087,7 @@ impl Render for Root {
             && !self.dialog_control_focused(window, cx)
             && !self.clone_palette_focused(window, cx)
             && !self.home_tiles.focused(window)
+            && !self.notifications.focused(window, cx)
             && !self.beta_page.focused(window)
             && !self.settings.focused(window)
             && !self.screen_control_focused(window, cx)
