@@ -1058,7 +1058,15 @@ mod session_tests {
                 from_copy.push(at(&root, cx));
             }
         }
-        format!("gpui {gone:?} | tab_session from model {took} -> {after} | from copy {from_copy:?}")
+        cx.update(|window, cx| window.focus(&model, cx));
+        let mut back = Vec::new();
+        for _ in 0..10 {
+            cx.update(|window, cx| step(true, window, cx));
+            back.push(at(&root, cx));
+        }
+        format!(
+            "gpui {gone:?} | tab_session from model {took} -> {after} | from copy {from_copy:?} | back from model {back:?}"
+        )
     }
 
     #[gpui::test]
