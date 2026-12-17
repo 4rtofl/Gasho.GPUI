@@ -7,7 +7,7 @@
 //! are typed (IME commits through the platform's input handler); those with ⌘ (the platform key) stay the window's.
 
 use crate::ui::theme::rgb;
-use std::{ops::Range, time::Duration};
+use std::{cell::Cell, cmp::Ordering, ops::Range, rc::Rc, time::Duration};
 
 use gasho_gpui::{
     plugin::{PluginInfo, installed_builtin},
@@ -15,9 +15,10 @@ use gasho_gpui::{
     terminal::{REQUEST_PREFIX, Size, Status, Terminal},
 };
 use gpui::{
-    AnyElement, App, Bounds, Context, CursorStyle, ElementInputHandler, EntityInputHandler, FontStyle, FontWeight,
-    KeyDownEvent, Keystroke, MouseButton, Pixels, Point, TextRun, UTF16Selection, UnderlineStyle, Window, canvas, div,
-    fill, font, point, prelude::*, px, size,
+    AnyElement, App, BorderStyle, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, ElementInputHandler,
+    EntityInputHandler, FontStyle, FontWeight, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Subscription, Task, TextRun, UTF16Selection, UnderlineStyle, Window, canvas, div,
+    fill, font, point, prelude::*, px, quad, size, transparent_black,
 };
 
 use super::theme::TwText;
@@ -26,13 +27,37 @@ use super::{
     builtin_plugins::Plugin,
     dock_panel::Heading,
     fonts::cjk_in_sans,
-    theme::{MONO, MUTED_FG, border, quiet_button},
+    theme::{MONO, NEUTRAL_100, NEUTRAL_400, RADIUS_LG, RADIUS_MD, alpha, border, quiet_button},
 };
 
+// gasho-web's terminal's colors (`plugins/terminal-view.ts`'s `THEME`): dark, as terminals are, in the light theme too.
 const BG: u32 = 0x16171b;
-const FG: u32 = 0xe5e5e5;
+const FG: u32 = 0xe6e6e6;
+/// The 16 colors, the bright ones from `brightBlack` on.
+const ANSI: [u32; 16] = [
+    0x1f2229, 0xf0716b, 0x86d18b, 0xe8c46a, 0x6aa8f0, 0xc792ea, 0x5fd1d8, 0xd4d4d8, 0x6b7280, 0xff8d87, 0xa3e4a7,
+    0xf5d78c, 0x8cbcf7, 0xdab2f2, 0x86e1e6, 0xffffff,
+];
+/// The selected cells: `selectionBackground` at xterm's 0.3 opacity on the background.
+const SELECTION: u32 = 0x262a31;
+/// The cursor, and the text under it while it shows (`cursor`, `cursorAccent`).
+const CURSOR: u32 = 0xe6e6e6;
+const CURSOR_ACCENT: u32 = 0x16171b;
+/// The size of the text, as on a desktop (`fontSize: desktop ? 13 : 12`).
 const FONT_SIZE: Pixels = px(13.);
-const ROW_HEIGHT: Pixels = px(18.);
+/// The room around the terminal in its frame (`p-1`), which FitAddon counts in the height and width it fits it to.
+const ROOM: f32 = 4.;
+/// The room xterm leaves beside the lines for its scrollbar (`ViewportConstants.DEFAULT_SCROLL_BAR_WIDTH`), which
+/// FitAddon takes off the width.
+const SCROLLBAR_WIDTH: f32 = 14.;
+/// The frame's least height (`min-h-48`).
+const FRAME_MIN_HEIGHT: f32 = 192.;
+/// How long the cursor shows, then does not, as it blinks (xterm's `1s step-end` animation).
+const BLINK: Duration = Duration::from_millis(500);
+/// How often a drag past the screen scrolls it (xterm's `DRAG_SCROLL_INTERVAL`).
+const DRAG_SCROLL: Duration = Duration::from_millis(50);
+/// What the terminal says while the connection to gasho-hub comes back.
+const RECONNECTING: &str = "Gasho サーバーにつなぎ直しています…";
 
 pub(super) struct Panel {
     /// The built-in plugin that opened it: gasho-hub checks its permission `terminal`.
@@ -44,6 +69,24 @@ pub(super) struct Panel {
     awaiting_snapshot: bool,
     /// What the IME is converting, drawn at the cursor.
     composing: String,
+    /// The cursor shows, as it blinks while the terminal has the focus: from when what is drawn changes, half of each
+    /// second.
+    cursor_on: bool,
+    /// Turns [`Panel::cursor_on`] while the terminal has the focus.
+    blinking: Option<Task<()>>,
+    /// Hear the focus come to the terminal and leave it.
+    focus_heard: Vec<Subscription>,
+    /// Where the cells were drawn last, for the pointer to tell which it is on.
+    geometry: Rc<Cell<Geometry>>,
+    /// While text is selected by a drag: where the pointer is, and what scrolls the screen while it is past it.
+    drag: Option<(Point<Pixels>, Task<()>)>,
+}
+
+/// Where the cells are drawn.
+#[derive(Clone, Copy, Default)]
+struct Geometry {
+    origin: Point<Pixels>,
+    cell: gpui::Size<Pixels>,
 }
 
 impl Panel {
@@ -54,6 +97,11 @@ impl Panel {
             measured: false,
             awaiting_snapshot: false,
             composing: String::new(),
+            cursor_on: true,
+            blinking: None,
+            focus_heard: Vec::new(),
+            geometry: Rc::default(),
+            drag: None,
         }
     }
 }
@@ -74,18 +122,63 @@ impl Root {
             .is_none_or(|panel| panel.plugin.id() != plugin.id())
         {
             self.close_panel(cx);
-            self.terminal = Some(Panel::new(plugin));
+            let mut panel = Panel::new(plugin);
+            panel.focus_heard = vec![
+                cx.on_focus_in(&self.terminal_focus, window, |root, _, cx| root.blink(true, cx)),
+                cx.on_focus_out(&self.terminal_focus, window, |root, _, _, cx| root.blink(false, cx)),
+                // As in a browser, the terminal does not have the focus while its window is not the active one.
+                cx.observe_window_activation(window, |root, window, cx| {
+                    let on = window.is_window_active() && root.terminal_focus.is_focused(window);
+                    root.blink(on, cx);
+                }),
+            ];
+            self.terminal = Some(panel);
             self.open_panel(SidePanel::Terminal, cx);
         }
         window.focus(&self.terminal_focus, cx);
+    }
+
+    /// The cursor blinks from now, shown first, while the terminal has the focus (`on`); not while it has not.
+    fn blink(&mut self, on: bool, cx: &mut Context<Self>) {
+        let Some(panel) = &mut self.terminal else { return };
+        panel.cursor_on = true;
+        panel.blinking = on.then(|| {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(BLINK).await;
+                    let turned = this.update(cx, |root, cx| {
+                        if let Some(panel) = &mut root.terminal {
+                            panel.cursor_on = !panel.cursor_on;
+                        }
+                        root.terminal_changed(cx);
+                    });
+                    if turned.is_err() {
+                        break;
+                    }
+                }
+            })
+        });
+        self.terminal_changed(cx);
+    }
+
+    /// The cursor blinks again from now, as xterm's starts again as its row is drawn again.
+    fn blink_again(&mut self, cx: &mut Context<Self>) {
+        if self.terminal.as_ref().is_some_and(|panel| panel.blinking.is_some()) {
+            self.blink(true, cx);
+        }
+    }
+
+    /// The connection to gasho-hub is coming back, and the terminal with it.
+    fn terminal_reconnecting(&self, panel: &Panel) -> bool {
+        matches!(&self.screen, Screen::Connected(live) if !matches!(live.link, Link::Online)) || panel.awaiting_snapshot
     }
 
     fn terminal_problem(&self, panel: &Panel) -> Option<String> {
         let Screen::Connected(live) = &self.screen else {
             return Some("Gasho サーバーにつながっていません。".into());
         };
-        if !matches!(live.link, Link::Online) || panel.awaiting_snapshot {
-            return Some("Gasho サーバーにつなぎ直しています…".into());
+        if self.terminal_reconnecting(panel) {
+            return Some(RECONNECTING.into());
         }
         let hub_supports_terminal = live
             .machines
@@ -209,6 +302,7 @@ impl Root {
                 }
             }
             self.terminal_changed(cx);
+            self.blink_again(cx);
         }
     }
 
@@ -256,7 +350,78 @@ impl Root {
                 }
             }
             self.terminal_changed(cx);
+            self.blink_again(cx);
         }
+    }
+
+    /// The button pressed on the terminal: a selection starts there (one is taken there with ⇧), and goes as the pointer
+    /// is dragged.
+    fn terminal_press(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        let Some(panel) = &mut self.terminal else { return };
+        let (row, col, _) = spot(event.position, panel.geometry.get(), panel.terminal.screen());
+        if event.modifiers.shift {
+            panel.terminal.extend_selection(row, col);
+        } else {
+            panel.terminal.select(row, col, event.click_count);
+        }
+        let scrolling = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(DRAG_SCROLL).await;
+                if this.update(cx, |root, cx| root.terminal_drag_scroll(cx)).is_err() {
+                    break;
+                }
+            }
+        });
+        panel.drag = Some((event.position, scrolling));
+        self.terminal_changed(cx);
+    }
+
+    fn terminal_drag(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(panel) = &mut self.terminal else { return };
+        let Some((pointer, _)) = &mut panel.drag else { return };
+        *pointer = position;
+        let (row, col, beyond) = spot(position, panel.geometry.get(), panel.terminal.screen());
+        panel.terminal.drag_selection(row, col, beyond);
+        self.terminal_changed(cx);
+    }
+
+    fn terminal_drag_scroll(&mut self, cx: &mut Context<Self>) {
+        let Some(panel) = &mut self.terminal else { return };
+        let Some((pointer, _)) = panel.drag else { return };
+        let at = panel.geometry.get();
+        let height = at.cell.height * f32::from(panel.terminal.screen().size().0.get());
+        let rows = drag_scroll_rows(f32::from(pointer.y - at.origin.y), f32::from(height));
+        if rows != 0 {
+            panel.terminal.drag_scroll(rows);
+            self.terminal_changed(cx);
+        }
+    }
+
+    /// The button let go of: on Linux, what it selected is the primary selection, as gasho-web's terminal puts it
+    /// there.
+    fn terminal_release(&mut self, cx: &mut Context<Self>) {
+        let Some(panel) = &mut self.terminal else { return };
+        if panel.drag.take().is_none() {
+            return;
+        }
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        if let Some(text) = panel.terminal.selected_text() {
+            cx.write_to_primary(ClipboardItem::new_string(text));
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+        let _ = cx;
+    }
+
+    /// Text pasted: as the shell takes it, and in brackets when it asked for them (`bracketedPasteMode`).
+    fn terminal_paste(&mut self, text: &str, cx: &mut Context<Self>) {
+        let Some(panel) = &self.terminal else { return };
+        let text = text.replace('\x1b', "").replace("\r\n", "\r").replace('\n', "\r");
+        let text = if panel.terminal.screen().bracketed_paste() {
+            format!("\x1b[200~{text}\x1b[201~")
+        } else {
+            text
+        };
+        self.terminal_input(&text, cx);
     }
 
     pub(super) fn terminal_focused(&self, window: &Window) -> bool {
@@ -305,133 +470,270 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
     let Some(panel) = &root.terminal else {
         return div().into_any_element();
     };
-    let problem = root.terminal_problem(panel);
-    let status = problem.or_else(|| match &panel.terminal.status {
-        Status::Waiting | Status::Opening { .. } => Some("開いています…".into()),
+    // As gasho-web's `Terminal`: a problem hides the terminal and says why; the shell's end, or the connection coming
+    // back, is said over its bottom, and while it opens, so is that.
+    let reconnecting = root.terminal_reconnecting(panel);
+    let problem = (!reconnecting).then(|| root.terminal_problem(panel)).flatten();
+    let ended = problem.is_none() && matches!(panel.terminal.status, Status::Failed(_) | Status::Exited(_));
+    let message = problem.clone().or_else(|| match &panel.terminal.status {
         Status::Failed(error) | Status::Exited(error) => Some(error.clone()),
-        Status::Open(_) => None,
+        _ => None,
     });
-    let retry = matches!(panel.terminal.status, Status::Failed(_) | Status::Exited(_));
-    let open = panel.terminal.id().is_some();
-    let previous_size = panel.measured.then(|| panel.terminal.size());
-    let weak = cx.weak_entity();
-    let entity = cx.entity();
-    let surface = canvas(
-        move |bounds, window, cx| {
-            let font_id = window.text_system().resolve_font(&font(MONO));
-            let cell_width = window.text_system().em_width(font_id, FONT_SIZE).unwrap_or(px(8.));
-            let size = Size::new(
-                (bounds.size.width / cell_width).floor() as u16,
-                (bounds.size.height / ROW_HEIGHT).floor() as u16,
-            );
-            if previous_size != Some(size) && bounds.size.width > px(0.) && bounds.size.height > px(0.) {
-                cx.defer(move |cx| {
-                    weak.update(cx, |root, cx| root.terminal_resize(size, cx)).ok();
-                });
-            }
-            cell_width
-        },
-        move |bounds, cell_width, window, cx| {
-            let root = entity.read(cx);
-            let Some(panel) = &root.terminal else { return };
-            let focus = root.terminal_focus.clone();
-            let focused = root.terminal_focused(window);
-            let screen = panel.terminal.screen();
-            let cursor = cursor_bounds(screen, bounds, cell_width);
-            let spans = screen_spans(screen, bounds, cell_width);
-            let show_cursor = focused && !screen.hide_cursor() && screen.scrollback() == 0 && open;
-            let composing = show_cursor
-                .then(|| panel.composing.clone())
-                .filter(|text| !text.is_empty());
-            for span in spans {
-                if span.style.bg != BG {
-                    window.paint_quad(fill(span.bounds, rgb(span.style.bg)));
+    let opening =
+        message.is_none() && !reconnecting && matches!(panel.terminal.status, Status::Waiting | Status::Opening { .. });
+    let said = message.or_else(|| reconnecting.then(|| RECONNECTING.into()));
+    let shown = problem.is_none().then(|| {
+        div()
+            .id("terminal-surface")
+            .debug_selector(|| "terminal-host".into())
+            .absolute()
+            .inset_0()
+            .p_1()
+            .track_focus(&root.terminal_focus)
+            .cursor(CursorStyle::IBeam)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|root, event: &MouseDownEvent, window, cx| {
+                    window.focus(&root.terminal_focus, cx);
+                    cx.stop_propagation();
+                    root.terminal_press(event, cx);
+                }),
+            )
+            // On Linux, the middle button pastes the primary selection.
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|root, _, window, cx| {
+                    window.focus(&root.terminal_focus, cx);
+                    cx.stop_propagation();
+                    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+                    if let Some(text) = cx.read_from_primary().and_then(|item| item.text()) {
+                        root.terminal_paste(&text, cx);
+                    }
+                }),
+            )
+            .on_key_down(cx.listener(key_down))
+            .on_scroll(cx.listener(|root, event: &gpui::ScrollEvent, window, cx| {
+                if let Some(panel) = &mut root.terminal {
+                    let height = cell_size(window).height;
+                    let rows = event.delta.pixel_delta(height).y / height;
+                    panel.terminal.scroll(rows.round() as isize);
+                    cx.stop_propagation();
+                    root.terminal_changed(cx);
                 }
-                paint_text(&span.text, span.bounds.origin, span.style, window, cx);
-            }
-            if focused {
-                window.handle_input(&focus, ElementInputHandler::new(cursor, entity.clone()), cx);
-            }
-            if let Some(text) = composing {
-                window.paint_quad(fill(cursor, rgb(BG)));
-                paint_text(&text, cursor.origin, CellStyle::default(), window, cx);
-            } else if show_cursor {
-                let underline = Bounds::new(
-                    point(cursor.origin.x, cursor.bottom() - px(2.)),
-                    size(cell_width, px(2.)),
-                );
-                window.paint_quad(fill(underline, rgb(FG)));
-            }
-        },
-    )
-    .size_full();
+            }))
+            .child(surface(panel, cx))
+    });
+    let frame = div()
+        .debug_selector(|| "terminal-frame".into())
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h(px(FRAME_MIN_HEIGHT))
+        .overflow_hidden()
+        .rounded(px(RADIUS_LG))
+        .border_1()
+        .border_color(border())
+        .bg(rgb(BG))
+        .child(
+            div()
+                .relative()
+                .min_h_0()
+                .flex_1()
+                .children(shown)
+                .when_some(said, |b, said| {
+                    b.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom_0()
+                            .occlude()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .px_3()
+                            .py_2()
+                            .bg(alpha(0x000000, 0xbf))
+                            .tw_text_xs()
+                            .text_color(NEUTRAL_100())
+                            .child(said)
+                            .when(ended, |b| b.child(retry_button(cx))),
+                    )
+                })
+                .when(opening, |b| {
+                    b.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom_0()
+                            .px_3()
+                            .py_2()
+                            .tw_text_xs()
+                            .text_color(NEUTRAL_400())
+                            .child("開いています…"),
+                    )
+                }),
+        );
     div()
         .flex()
         .flex_col()
         .min_h_0()
         .h_full()
-        .relative()
         .when(!alone, |b| b.child(heading(root, cx).beside(cx)))
-        .child(
-            div()
-                .id("terminal-surface")
-                .track_focus(&root.terminal_focus)
-                .cursor(CursorStyle::IBeam)
-                .flex_1()
-                .min_h_0()
-                .overflow_hidden()
-                .p_2()
-                .bg(rgb(BG))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|root, _, window, cx| {
-                        window.focus(&root.terminal_focus, cx);
-                        cx.stop_propagation();
-                    }),
-                )
-                .on_key_down(cx.listener(key_down))
-                .on_scroll(cx.listener(|root, event: &gpui::ScrollEvent, _, cx| {
-                    if let Some(panel) = &mut root.terminal {
-                        let rows = event.delta.pixel_delta(ROW_HEIGHT).y / ROW_HEIGHT;
-                        panel.terminal.scroll(rows.round() as isize);
-                        cx.stop_propagation();
-                        root.terminal_changed(cx);
-                    }
-                }))
-                .child(surface),
-        )
-        .when_some(status, |b, status| {
-            b.child(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .right_0()
-                    .bg(rgb(BG))
-                    .occlude()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .p_2()
-                    .border_t_1()
-                    .border_color(border())
-                    .child(div().tw_text_sm().text_color(MUTED_FG()).child(status))
-                    .when(retry, |b| {
-                        b.child(quiet_button("terminal-retry", "開き直す", true).on_click(cx.listener(
-                            |root, _, window, cx| {
-                                if let Some(panel) = &mut root.terminal {
-                                    panel.terminal.retry();
-                                    window.focus(&root.terminal_focus, cx);
-                                    root.sync_terminal(cx);
-                                    root.terminal_changed(cx);
-                                }
-                            },
-                        )))
-                    }),
-            )
-        })
+        // The panel's body (`px-4 py-4`).
+        .child(div().flex().flex_col().flex_1().min_h_0().p_4().child(frame))
         .into_any_element()
+}
+
+/// "開き直す", after the shell ended (`rounded-md border border-white/30 px-2 py-0.5 hover:bg-white/10`).
+fn retry_button(cx: &Context<Root>) -> impl IntoElement + use<> {
+    div()
+        .id("terminal-retry")
+        .rounded(px(RADIUS_MD))
+        .border_1()
+        .border_color(alpha(0xffffff, 0x4d))
+        .px_2()
+        .py(px(2.))
+        .hover(|b| b.bg(alpha(0xffffff, 0x1a)))
+        .child("開き直す")
+        .on_click(cx.listener(|root, _, window, cx| {
+            if let Some(panel) = &mut root.terminal {
+                panel.terminal.retry();
+                window.focus(&root.terminal_focus, cx);
+                root.sync_terminal(cx);
+                root.terminal_changed(cx);
+            }
+        }))
+}
+
+/// The screen of the terminal, which opens at the size it is first drawn at and is told each size it is drawn at
+/// after that.
+fn surface(panel: &Panel, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let previous_size = panel.measured.then(|| panel.terminal.size());
+    let geometry = panel.geometry.clone();
+    let weak = cx.weak_entity();
+    let entity = cx.entity();
+    canvas(
+        move |bounds, window, cx| {
+            let cell = cell_size(window);
+            geometry.set(Geometry {
+                origin: bounds.origin,
+                cell,
+            });
+            let inside = size(bounds.size.width + px(2. * ROOM), bounds.size.height + px(2. * ROOM));
+            let size = fit(inside, cell);
+            if previous_size != Some(size) && bounds.size.width > px(0.) && bounds.size.height > px(0.) {
+                cx.defer(move |cx| {
+                    weak.update(cx, |root, cx| root.terminal_resize(size, cx)).ok();
+                });
+            }
+            cell
+        },
+        move |bounds, cell, window, cx| {
+            listen_to_drags(&entity, window);
+            let root = entity.read(cx);
+            let Some(panel) = &root.terminal else { return };
+            let focus = root.terminal_focus.clone();
+            let focused = root.terminal_focused(window);
+            let screen = panel.terminal.screen();
+            let spans = screen_spans(screen, bounds, cell);
+            let (cursor, under) = cursor_at(screen, bounds, cell);
+            let under = under.filter(|_| !screen.hide_cursor());
+            let composing = Some(panel.composing.clone()).filter(|text| focused && !text.is_empty());
+            let look =
+                (focused && window.is_window_active()).then(|| cursor_look(screen.cursor_style(), panel.cursor_on));
+            let selected: Vec<_> = (0..screen.size().0.get())
+                .filter_map(|row| {
+                    let cols = panel.terminal.selected_cols(row)?;
+                    Some(Bounds::new(
+                        point(
+                            bounds.origin.x + cell.width * f32::from(cols.start),
+                            bounds.origin.y + cell.height * f32::from(row),
+                        ),
+                        size(cell.width * f32::from(cols.end - cols.start), cell.height),
+                    ))
+                })
+                .collect();
+            for span in &spans {
+                if span.style.bg != BG {
+                    window.paint_quad(fill(span.bounds, rgb(span.style.bg)));
+                }
+            }
+            for cells in selected {
+                window.paint_quad(fill(cells, rgb(SELECTION)));
+            }
+            for span in &spans {
+                paint_text(&span.text, span.bounds.origin, span.style, cell.height, window, cx);
+            }
+            if focused {
+                window.handle_input(&focus, ElementInputHandler::new(cursor, entity.clone()), cx);
+            }
+            let Some(under) = under else { return };
+            if let Some(text) = composing {
+                window.paint_quad(fill(cursor, rgb(BG)));
+                paint_text(&text, cursor.origin, CellStyle::default(), cell.height, window, cx);
+            } else {
+                paint_cursor(cursor, under, look, cell.height, window, cx);
+            }
+        },
+    )
+    .size_full()
+}
+
+/// A drag that started on the terminal goes on past it, and ends wherever the button is let go of.
+fn listen_to_drags(root: &gpui::Entity<Root>, window: &mut Window) {
+    let moved = root.clone();
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+        if phase != DispatchPhase::Bubble {
+            return;
+        }
+        match event.pressed_button {
+            Some(MouseButton::Left) => moved.update(cx, |root, cx| root.terminal_drag(event.position, cx)),
+            // Let go of where the window did not hear it.
+            None => moved.update(cx, |root, cx| root.terminal_release(cx)),
+            Some(_) => {}
+        }
+    });
+    let released = root.clone();
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+        if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
+            released.update(cx, |root, cx| root.terminal_release(cx));
+        }
+    });
+}
+
+/// The edge between cells at `position`, as xterm's `getCoords` takes it for a selection: the row it is in, the
+/// nearer edge of the cell it is on; past the screen above or below (`Ordering`), in the row nearest it.
+fn spot(position: Point<Pixels>, at: Geometry, screen: &vt100::Screen) -> (u16, u16, Ordering) {
+    let (rows, cols) = screen.size();
+    let (rows, cols) = (f32::from(rows.get()), f32::from(cols.get()));
+    let (width, height) = (f32::from(at.cell.width), f32::from(at.cell.height));
+    let x = f32::from(position.x - at.origin.x);
+    let y = f32::from(position.y - at.origin.y);
+    let col = (((x + width / 2.) / width).ceil() - 1.).clamp(0., cols);
+    let row = ((y / height).ceil() - 1.).clamp(0., rows - 1.);
+    let beyond = if y < 0. {
+        Ordering::Less
+    } else if y > height * rows {
+        Ordering::Greater
+    } else {
+        Ordering::Equal
+    };
+    (row as u16, col as u16, beyond)
+}
+
+/// How many lines a drag `y` below the screen's top scrolls each [`DRAG_SCROLL`] while past the screen, `height`
+/// high (xterm's `_getMouseEventScrollAmount`): more the further past it, up to 15 lines at 50 px; toward the newest
+/// line below it, back above it.
+fn drag_scroll_rows(y: f32, height: f32) -> isize {
+    if (0. ..=height).contains(&y) {
+        return 0;
+    }
+    let past = (if y > height { y - height } else { y }).clamp(-50., 50.) / 50.;
+    // JavaScript's `Math.round`, which rounds a half up.
+    (past.signum() + (past * 14. + 0.5).floor()) as isize
 }
 
 fn key_down(root: &mut Root, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Root>) {
@@ -440,20 +742,29 @@ fn key_down(root: &mut Root, event: &KeyDownEvent, window: &mut Window, cx: &mut
     }
     let key = &event.keystroke;
     let modifiers = key.modifiers;
-    let panel = root.terminal.as_ref().unwrap();
-    let screen = panel.terminal.screen();
-    if key.key == "v" && modifiers.secondary(cx) && !modifiers.alt && (modifiers.platform || modifiers.shift) {
+    let panel = root.terminal.as_mut().unwrap();
+    let only = |shift: bool, control: bool| {
+        modifiers.shift == shift && modifiers.control == control && !modifiers.alt && !modifiers.platform
+    };
+    // ⌘C on a Mac, Ctrl+Shift+C elsewhere, and Ctrl+Insert, which the browser copies gasho-web's terminal's selection on.
+    let copy = (key.key == "c" && modifiers.secondary(cx) && !modifiers.alt && (modifiers.platform || modifiers.shift))
+        || (key.key == "insert" && only(false, true));
+    // And Shift+Insert, which it pastes on.
+    let paste =
+        (key.key == "v" && modifiers.secondary(cx) && !modifiers.alt && (modifiers.platform || modifiers.shift))
+            || (key.key == "insert" && only(true, false));
+    if copy {
+        if let Some(text) = panel.terminal.selected_text() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+        cx.stop_propagation();
+    } else if paste {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            let text = text.replace('\x1b', "").replace("\r\n", "\r").replace('\n', "\r");
-            let text = if screen.bracketed_paste() {
-                format!("\x1b[200~{text}\x1b[201~")
-            } else {
-                text
-            };
-            root.terminal_input(&text, cx);
+            root.terminal_paste(&text, cx);
         }
         cx.stop_propagation();
     } else if !modifiers.platform && panel.composing.is_empty() {
+        let screen = panel.terminal.screen();
         if let Some(data) = key_sequence(key, screen.application_cursor()) {
             root.terminal_input(&data, cx);
         } else if key.key_char.is_some() {
@@ -567,14 +878,20 @@ impl Default for CellStyle {
 
 impl From<&vt100::Cell> for CellStyle {
     fn from(cell: &vt100::Cell) -> Self {
-        let mut fg = color(cell.fgcolor(), FG);
-        let mut bg = color(cell.bgcolor(), BG);
+        let mut fg = (cell.fgcolor(), FG);
+        let mut bg = (cell.bgcolor(), BG);
         if cell.inverse() {
             std::mem::swap(&mut fg, &mut bg);
         }
+        // xterm's `drawBoldTextInBrightColors`: bold text in one of the first 8 colors is in its bright one.
+        if cell.bold()
+            && let vt100::Color::Idx(i @ 0..=7) = fg.0
+        {
+            fg.0 = vt100::Color::Idx(i + 8);
+        }
         Self {
-            fg,
-            bg,
+            fg: color(fg.0, fg.1),
+            bg: color(bg.0, bg.1),
             bold: cell.bold(),
             dim: cell.dim(),
             italic: cell.italic(),
@@ -584,10 +901,6 @@ impl From<&vt100::Cell> for CellStyle {
 }
 
 fn color(color: vt100::Color, default: u32) -> u32 {
-    const ANSI: [u32; 16] = [
-        0x000000, 0xcd3131, 0x0dbc79, 0xe5b93c, 0x4779d1, 0xbc3fbc, 0x11a8cd, 0xe5e5e5, 0x666666, 0xf14c4c, 0x23d18b,
-        0xf5e052, 0x77aaff, 0xd670d6, 0x29b8db, 0xffffff,
-    ];
     let pack = |r: u32, g: u32, b: u32| (r << 16) | (g << 8) | b;
     match color {
         vt100::Color::Default => default,
@@ -605,15 +918,145 @@ fn color(color: vt100::Color, default: u32) -> u32 {
     }
 }
 
-fn cursor_bounds(screen: &vt100::Screen, bounds: Bounds<Pixels>, cell_width: Pixels) -> Bounds<Pixels> {
-    let (row, col) = screen.cursor_position();
-    Bounds::new(
-        point(
-            bounds.origin.x + cell_width * f32::from(col.min(screen.size().1.get() - 1)),
-            bounds.origin.y + ROW_HEIGHT * f32::from(row),
-        ),
-        size(cell_width, ROW_HEIGHT),
+/// A cell, as xterm measures one (`CharSizeService`, `DomRenderer`): as wide as a `W`, as high as the font from its
+/// ascent to its descent, in whole pixels of the screen.
+fn cell_size(window: &Window) -> gpui::Size<Pixels> {
+    let system = window.text_system();
+    let font_id = system.resolve_font(&font(MONO));
+    let width = system
+        .advance(font_id, FONT_SIZE, 'W')
+        .map_or(px(8.), |advance| advance.width);
+    let height = row_height(
+        system.ascent(font_id, FONT_SIZE),
+        system.descent(font_id, FONT_SIZE),
+        window.scale_factor(),
+    );
+    size(width, height)
+}
+
+/// A row's height, from the font's `ascent` and `descent`, in whole pixels of a screen of `scale`.
+fn row_height(ascent: Pixels, descent: Pixels, scale: f32) -> Pixels {
+    px(((f32::from(ascent.abs()) + f32::from(descent.abs())) * scale).ceil() / scale)
+}
+
+/// The size xterm's FitAddon gives a terminal drawn in an element of size `inside`, its room included (in whole
+/// pixels, as `getComputedStyle` gives them): as many `cell`s as it holds, less the scrollbar's room beside them.
+fn fit(inside: gpui::Size<Pixels>, cell: gpui::Size<Pixels>) -> Size {
+    let width = f32::from(inside.width).trunc().max(0.) - SCROLLBAR_WIDTH;
+    let height = f32::from(inside.height).trunc();
+    Size::new(
+        (width / f32::from(cell.width)).floor().max(2.) as u16,
+        (height / f32::from(cell.height)).floor().max(1.) as u16,
     )
+}
+
+/// What is under the cursor.
+#[derive(Default)]
+struct Under {
+    style: CellStyle,
+    text: String,
+}
+
+/// Where the cursor is drawn: on its row of the screen, lower as the lines above it are scrolled back (where the IME
+/// converts); and what is under it while it is in view.
+fn cursor_at(
+    screen: &vt100::Screen,
+    bounds: Bounds<Pixels>,
+    cell: gpui::Size<Pixels>,
+) -> (Bounds<Pixels>, Option<Under>) {
+    let (rows, cols) = screen.size();
+    let (row, col) = screen.cursor_position();
+    let col = col.min(cols.get() - 1);
+    let shown = usize::from(row) + screen.scrollback();
+    let under = u16::try_from(shown)
+        .ok()
+        .filter(|&shown| shown < rows.get())
+        .map(|shown| screen.cell(shown, col));
+    let wide = under.flatten().is_some_and(vt100::Cell::is_wide);
+    let cursor = Bounds::new(
+        point(
+            bounds.origin.x + cell.width * f32::from(col),
+            bounds.origin.y + cell.height * shown as f32,
+        ),
+        size(cell.width * if wide { 2. } else { 1. }, cell.height),
+    );
+    let under = under.map(|cell| {
+        cell.map(|cell| Under {
+            style: CellStyle::from(cell),
+            text: cell.contents().to_owned(),
+        })
+        .unwrap_or_default()
+    });
+    (cursor, under)
+}
+
+/// The cursor's shape, while the terminal has the focus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shape {
+    Block,
+    Underline,
+    Bar,
+}
+
+/// The cursor's shape while the terminal has the focus, and whether it shows: as the shell asked (`DECSCUSR`), else
+/// gasho-web's blinking block (`cursorBlink: true`); one that blinks shows while it is `on`.
+fn cursor_look(style: vt100::CursorStyle, on: bool) -> (Shape, bool) {
+    use vt100::CursorStyle as Style;
+    let (shape, blinks) = match style {
+        Style::Default | Style::BlinkBlock => (Shape::Block, true),
+        Style::SteadyBlock => (Shape::Block, false),
+        Style::BlinkUnderline => (Shape::Underline, true),
+        Style::SteadyUnderline => (Shape::Underline, false),
+        Style::BlinkVerticalBar => (Shape::Bar, true),
+        Style::SteadyVerticalBar => (Shape::Bar, false),
+    };
+    (shape, on || !blinks)
+}
+
+/// The cursor at `cursor`, as xterm draws it: without the focus (`look`), a line just inside its cell
+/// (`cursorInactiveStyle: 'outline'`); a block in the cursor's color with the text in `cursorAccent`, which blinks off
+/// to the text in the cursor's color on the background (its animation's `background-color: inherit`); a line under
+/// the cell, or one at its left.
+fn paint_cursor(
+    cursor: Bounds<Pixels>,
+    under: Under,
+    look: Option<(Shape, bool)>,
+    height: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let line = |bounds: Bounds<Pixels>, window: &mut Window| window.paint_quad(fill(bounds, rgb(CURSOR)));
+    match look {
+        None => window.paint_quad(quad(
+            cursor,
+            px(0.),
+            transparent_black(),
+            px(1.),
+            rgb(CURSOR),
+            BorderStyle::Solid,
+        )),
+        Some((Shape::Block, on)) => {
+            let (ground, color) = if on { (CURSOR, CURSOR_ACCENT) } else { (BG, CURSOR) };
+            window.paint_quad(fill(cursor, rgb(ground)));
+            if !under.text.is_empty() {
+                let style = CellStyle {
+                    fg: color,
+                    dim: false,
+                    ..under.style
+                };
+                paint_text(&under.text, cursor.origin, style, height, window, cx);
+            }
+        }
+        Some((Shape::Underline, true)) => line(
+            Bounds::new(
+                point(cursor.left(), cursor.bottom() - px(1.)),
+                size(cursor.size.width, px(1.)),
+            ),
+            window,
+        ),
+        Some((Shape::Bar, true)) => line(Bounds::new(cursor.origin, size(px(1.), cursor.size.height)), window),
+        Some(_) => {}
+    }
 }
 
 struct Span {
@@ -622,11 +1065,12 @@ struct Span {
     text: String,
 }
 
-fn screen_spans(screen: &vt100::Screen, bounds: Bounds<Pixels>, width: Pixels) -> Vec<Span> {
+fn screen_spans(screen: &vt100::Screen, bounds: Bounds<Pixels>, cell: gpui::Size<Pixels>) -> Vec<Span> {
     let (rows, cols) = screen.size();
+    let (width, height) = (cell.width, cell.height);
     let mut spans: Vec<Span> = Vec::new();
     for row in 0..rows.get() {
-        let y = bounds.origin.y + ROW_HEIGHT * f32::from(row);
+        let y = bounds.origin.y + height * f32::from(row);
         let row_start = spans.len();
         for col in 0..cols.get() {
             let Some(cell) = screen.cell(row, col) else { continue };
@@ -652,7 +1096,7 @@ fn screen_spans(screen: &vt100::Screen, bounds: Bounds<Pixels>, width: Pixels) -
             } else {
                 let width = if cell.is_wide() { width * 2. } else { width };
                 spans.push(Span {
-                    bounds: Bounds::new(point(x, y), size(width, ROW_HEIGHT)),
+                    bounds: Bounds::new(point(x, y), size(width, height)),
                     style,
                     text: text.into(),
                 });
@@ -662,7 +1106,7 @@ fn screen_spans(screen: &vt100::Screen, bounds: Bounds<Pixels>, width: Pixels) -
     spans
 }
 
-fn paint_text(text: &str, origin: Point<Pixels>, style: CellStyle, window: &mut Window, cx: &mut App) {
+fn paint_text(text: &str, origin: Point<Pixels>, style: CellStyle, height: Pixels, window: &mut Window, cx: &mut App) {
     let mut font = font(MONO);
     if style.bold {
         font.weight = FontWeight::BOLD;
@@ -670,7 +1114,8 @@ fn paint_text(text: &str, origin: Point<Pixels>, style: CellStyle, window: &mut 
     if style.italic {
         font.style = FontStyle::Italic;
     }
-    let opacity = if style.dim { 0.65 } else { 1. };
+    // xterm's dim text: its color at half its opacity.
+    let opacity = if style.dim { 0.5 } else { 1. };
     let color = gpui::Hsla::from(rgb(style.fg)).opacity(opacity);
     let run = TextRun {
         len: text.len(),
@@ -687,7 +1132,7 @@ fn paint_text(text: &str, origin: Point<Pixels>, style: CellStyle, window: &mut 
     window
         .text_system()
         .shape_line(text.to_owned().into(), FONT_SIZE, &runs, None)
-        .paint(origin, ROW_HEIGHT, gpui::TextAlign::Left, None, window, cx)
+        .paint(origin, height, gpui::TextAlign::Left, None, window, cx)
         .ok();
 }
 
@@ -767,15 +1212,25 @@ impl EntityInputHandler for Root {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use std::cell::Cell;
+    use std::cmp::Ordering;
+    use std::num::NonZeroU16;
     use std::rc::Rc;
 
-    use gasho_gpui::terminal::Status;
-    use gpui::{App, AppContext, Entity, Subscription};
+    use gasho_gpui::{
+        state::HubToClient,
+        terminal::{Size, Status},
+    };
+    use gpui::{
+        App, AppContext, Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, Pixels, Subscription, TestAppContext,
+        VisualTestContext, point, px, size,
+    };
     use serde_json::json;
 
     use super::super::builtin_plugins::TERMINAL_TEST;
+    use super::super::parts::window_for_test;
     use super::super::tests::{hub_event, root_for_test};
-    use super::Panel;
+    use super::super::{Root, Screen};
+    use super::{BLINK, Geometry, Panel, Shape, cell_size, cursor_look, drag_scroll_rows, fit, row_height, spot};
 
     fn notified<T: 'static>(entity: &Entity<T>, cx: &mut App) -> (Rc<Cell<u32>>, Subscription) {
         let count = Rc::new(Cell::new(0));
@@ -807,6 +1262,210 @@ mod tests {
             assert_eq!(conversation.get(), 0);
             assert_eq!(window_state.get(), 0, "the window's state is not looked over");
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    fn output(data: &str) -> HubToClient {
+        HubToClient::TerminalOutput {
+            terminal: "t1".into(),
+            data: data.into(),
+            reset: false,
+        }
+    }
+
+    /// A window drawing s1 on m1 with its terminal beside it, open as t1, the shell having written `data`: drawn while
+    /// the connection to gasho-hub comes back, which gasho-web's terminal is drawn in (it hides it for a problem).
+    fn terminal_window<'a>(app: &'a mut TestAppContext, data: &str) -> (Entity<Root>, &'a mut VisualTestContext) {
+        let (root, cx) = window_for_test(app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            live.machines.list = vec![
+                serde_json::from_value(json!({
+                    "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0",
+                    "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}]
+                }))
+                .unwrap(),
+            ]
+            .into();
+            root
+        });
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        root.update_in(cx, |root, window, cx| {
+            root.open_terminal(TERMINAL_TEST, window, cx);
+            let panel = root.terminal.as_mut().unwrap();
+            panel.awaiting_snapshot = true;
+            panel.terminal.status = Status::Open("t1".into());
+        });
+        cx.run_until_parked();
+        root.update(cx, |root, cx| root.terminal_message(output(data), cx));
+        drawn(&root, cx);
+        (root, cx)
+    }
+
+    /// The terminal drawn again, for what it draws to be read.
+    fn drawn(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        root.update(cx, |root, cx| {
+            cx.notify();
+            root.parts.terminal.update(cx, |_, cx| cx.notify());
+        });
+        cx.run_until_parked();
+    }
+
+    fn at(name: &'static str, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+        cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is drawn"))
+    }
+
+    // gasho-web's `Terminal` in the panel's body (`px-4 py-4`): a frame with a border (`rounded-lg border`), the
+    // terminal's element in it (`absolute inset-0 p-1`). FitAddon fits the terminal to that element's width and height
+    // in whole pixels, its room included, less 14 px beside it for the scrollbar: the size the shell is opened at.
+    #[gpui::test]
+    fn the_terminal_is_framed_and_sized_as_gasho_web_s(app: &mut TestAppContext) {
+        let (root, cx) = terminal_window(app, "");
+        let (body, heading) = (at("dock-body", cx), at("panel-heading", cx));
+        let (frame, host) = (at("terminal-frame", cx), at("terminal-host", cx));
+        assert_eq!(frame.left() - body.left(), px(16.));
+        assert_eq!(body.right() - frame.right(), px(16.));
+        assert_eq!(frame.top() - heading.bottom(), px(16.));
+        assert_eq!(body.bottom() - frame.bottom(), px(16.));
+        assert_eq!(host.origin, frame.origin + point(px(1.), px(1.)));
+        assert_eq!(host.size.width, frame.size.width - px(2.));
+        assert_eq!(host.size.height, frame.size.height - px(2.));
+        let cell = cx.update(|window, _| cell_size(window));
+        let fitted = Size::new(
+            ((f32::from(host.size.width).trunc() - 14.) / f32::from(cell.width)).floor() as u16,
+            (f32::from(host.size.height).trunc() / f32::from(cell.height)).floor() as u16,
+        );
+        root.read_with(cx, |root, _| {
+            assert_eq!(root.terminal.as_ref().unwrap().terminal.size(), fitted);
+        });
+    }
+
+    // FitAddon's `proposeDimensions`, from the width and height in whole pixels: 2 columns and a row at least.
+    #[test]
+    fn fitaddon_fits_as_many_cells_as_go_in() {
+        let cell = size(px(7.8), px(15.));
+        assert_eq!(fit(size(px(500.9), px(300.9)), cell), Size::new(62, 20));
+        assert_eq!(fit(size(px(20.), px(10.)), cell), Size::new(2, 1));
+    }
+
+    // xterm's row: as high as the font from its ascent to its descent, in whole pixels of the screen.
+    #[test]
+    fn a_row_is_as_high_as_the_font_in_whole_pixels_of_the_screen() {
+        assert_eq!(row_height(px(12.1), px(-3.2), 1.), px(16.));
+        assert_eq!(row_height(px(12.1), px(-3.2), 2.), px(15.5));
+    }
+
+    // xterm's `getCoords` for a selection: the nearer edge of the cell; past the screen, the row nearest it.
+    #[test]
+    fn the_pointer_is_at_the_nearer_edge_of_a_cell() {
+        let parser = vt100::Parser::new(NonZeroU16::new(2).unwrap(), NonZeroU16::new(10).unwrap(), 0);
+        let at = Geometry {
+            origin: point(px(100.), px(50.)),
+            cell: size(px(8.), px(16.)),
+        };
+        let screen = parser.screen();
+        assert_eq!(spot(point(px(103.), px(51.)), at, screen), (0, 0, Ordering::Equal));
+        assert_eq!(spot(point(px(105.), px(70.)), at, screen), (1, 1, Ordering::Equal));
+        assert_eq!(spot(point(px(300.), px(90.)), at, screen), (1, 10, Ordering::Greater));
+        assert_eq!(spot(point(px(90.), px(40.)), at, screen), (0, 0, Ordering::Less));
+    }
+
+    // xterm's `_getMouseEventScrollAmount`: a line past the screen, more the further, 15 from 50 px.
+    #[test]
+    fn a_drag_past_the_screen_scrolls_faster_the_further_past() {
+        assert_eq!(drag_scroll_rows(100., 300.), 0);
+        assert_eq!(drag_scroll_rows(301., 300.), 1);
+        assert_eq!(drag_scroll_rows(350., 300.), 15);
+        assert_eq!(drag_scroll_rows(400., 300.), 15);
+        assert_eq!(drag_scroll_rows(-25., 300.), -8);
+    }
+
+    // The shapes a shell asks for (`DECSCUSR`), gasho-web's blinking block else.
+    #[test]
+    fn the_cursor_is_as_the_shell_asks() {
+        use vt100::CursorStyle as Style;
+        assert_eq!(cursor_look(Style::Default, true), (Shape::Block, true));
+        assert_eq!(cursor_look(Style::Default, false), (Shape::Block, false));
+        assert_eq!(cursor_look(Style::SteadyBlock, false), (Shape::Block, true));
+        assert_eq!(cursor_look(Style::BlinkUnderline, false), (Shape::Underline, false));
+        assert_eq!(cursor_look(Style::SteadyVerticalBar, false), (Shape::Bar, true));
+    }
+
+    // gasho-web's cursor (`cursorBlink: true`): it shows half of each second while the terminal has the focus, from
+    // when what it draws changes; without the focus, it does not blink.
+    #[gpui::test]
+    fn the_cursor_blinks_while_the_terminal_has_the_focus(app: &mut TestAppContext) {
+        let (root, cx) = terminal_window(app, "$ ");
+        let on = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.terminal.as_ref().unwrap().cursor_on);
+        let wait = |cx: &mut VisualTestContext, time| {
+            cx.executor().advance_clock(time);
+            cx.run_until_parked();
+        };
+        assert!(on(cx));
+        wait(cx, BLINK);
+        assert!(!on(cx));
+        wait(cx, BLINK);
+        assert!(on(cx));
+        wait(cx, BLINK);
+        assert!(!on(cx));
+        root.update(cx, |root, cx| root.terminal_message(output("x"), cx));
+        assert!(on(cx), "what the shell writes shows it");
+        wait(cx, BLINK / 2);
+        assert!(on(cx));
+        wait(cx, BLINK / 2);
+        assert!(!on(cx));
+        cx.update(|window, cx| window.blur(cx));
+        cx.run_until_parked();
+        assert!(on(cx));
+        wait(cx, BLINK * 3);
+        assert!(on(cx));
+    }
+
+    // gasho-web's terminal: a drag selects text, Ctrl+Shift+C (and Ctrl+Insert) copy it, a double-click selects a word;
+    // on Linux, what is selected is the primary selection.
+    #[gpui::test]
+    fn a_drag_selects_the_terminal_s_text_and_ctrl_shift_c_copies_it(app: &mut TestAppContext) {
+        let (root, cx) = terminal_window(app, "hello world\r\nsecond line");
+        let host = at("terminal-host", cx);
+        let cell = cx.update(|window, _| cell_size(window));
+        // In the left half of a cell: at its left edge.
+        let cell_at = |row: f32, col: f32| {
+            host.origin + point(px(4.) + cell.width * (col + 0.25), px(4.) + cell.height * (row + 0.5))
+        };
+        let none = Modifiers::none();
+        cx.simulate_mouse_down(cell_at(0., 6.), MouseButton::Left, none);
+        cx.simulate_mouse_move(cell_at(1., 6.), MouseButton::Left, none);
+        cx.simulate_mouse_up(cell_at(1., 6.), MouseButton::Left, none);
+        cx.simulate_keystrokes("ctrl-shift-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some("world\nsecond")
+        );
+        assert_eq!(
+            cx.update(|_, cx| cx.read_from_primary())
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("world\nsecond")
+        );
+
+        cx.simulate_event(MouseDownEvent {
+            position: cell_at(1., 2.),
+            modifiers: none,
+            button: MouseButton::Left,
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(cell_at(1., 2.), MouseButton::Left, none);
+        cx.simulate_keystrokes("ctrl-insert");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some("second")
+        );
+        root.read_with(cx, |root, _| {
+            let terminal = &root.terminal.as_ref().unwrap().terminal;
+            assert_eq!(terminal.selected_cols(1), Some(0..6));
         });
     }
 }
