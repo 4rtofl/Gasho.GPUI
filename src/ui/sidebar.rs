@@ -739,9 +739,6 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
             }
         }))
         .width_follows(state.edge.dragged().is_some())
-        // egpui's motion runs on the real clock, which a test window's `advance_clock` does not move: a test waits for a
-        // fold, a drawer or a shadow to settle, and gets none of them.
-        .animated(!cfg!(all(test, target_os = "linux")))
         .scroll_handle(&state.list_scroll)
         .sections(sections)
         .active_id(active)
