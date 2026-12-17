@@ -306,8 +306,7 @@ fn code_line(
                         .id("register-code")
                         .debug_selector(|| "register-code".into())
                         .font_family(MONO)
-                        .text_size(px(30.))
-                        .line_height(px(36.))
+                        .tw_text_3xl()
                         .cursor_pointer()
                         .child(spaced),
                     focus.get(&Control::Code),
@@ -345,7 +344,7 @@ fn code_line(
                         .id("register-again")
                         .cursor_pointer()
                         .text_color(FOREGROUND())
-                        .hover(|s| s.underline())
+                        .hover_now(|s| s.underline())
                         .child("新しいコードを発行"),
                     focus.get(&Control::Issue),
                     true,
