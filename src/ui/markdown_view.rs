@@ -71,7 +71,7 @@ pub(super) struct Md<'a> {
     /// read yet shows as one being made while its closing fence is not known to be there.
     pub(super) streaming: bool,
     /// Claude's reply in the conversation: its images are pictures.
-    pub(super) pictures: Option<Pictures<'a>>,
+    pub(super) pictures: Option<Pictures>,
     /// Where its moving parts move, as [`place`] takes it: the box that stands for a picture being read pulses, a
     /// figure being made turns and pulses.
     pub(super) layer: Option<&'a Slots>,
@@ -82,7 +82,7 @@ pub(super) struct Md<'a> {
 
 /// Where Claude's images are drawn as pictures (gasho-web's `ReplyImage`).
 #[derive(Clone, Copy)]
-pub(super) struct Pictures<'a> {
+pub(super) struct Pictures {
     /// The session's working server is connected: the images on it can be read. Those on the web are read without it.
     pub(super) online: bool,
     /// A picture is at most 70 % of it high (`max-h-[70vh]`).
