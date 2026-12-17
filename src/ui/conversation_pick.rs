@@ -42,6 +42,11 @@ pub(super) enum Kind {
     Paragraph,
     /// A table's cell (`th`, `td`): a tab before it, unless it starts a line (`ShouldEmitTabBeforeNode`).
     Cell,
+    /// A task's item (`li`), a block whose text starts after its box (`input`, a replaced element) and a space.
+    TaskItem,
+    /// A block that an icon starts (`svg`, a block of its own and a replaced element) before its text: the copy button
+    /// of a code block.
+    IconButton,
 }
 
 /// The boxes a piece of text is in, the outermost first, each by a key of its own.
@@ -131,10 +136,23 @@ fn written_at(code: &str, drawn: usize) -> usize {
 #[derive(Default)]
 struct Writer {
     text: String,
+    /// Whether anything was written, a replaced element too (`has_emitted_`).
+    emitted: bool,
+    /// The last character written; none after a replaced element (`last_character_`).
+    last: Option<char>,
 }
 
 impl Writer {
-    /// Out of the boxes `from` is in and `to` is not, then into those `to` is in.
+    fn write(&mut self, text: &str) {
+        if let Some(last) = text.chars().next_back() {
+            self.text.push_str(text);
+            self.emitted = true;
+            self.last = Some(last);
+        }
+    }
+
+    /// Out of the boxes `from` is in and `to` is not, then into those `to` is in, and past what starts them before
+    /// their text.
     fn between(&mut self, from: &Path, to: &Path) {
         let shared = (from.0.iter().zip(&to.0)).take_while(|(a, b)| a == b).count();
         for &(_, kind) in from.0[shared..].iter().rev() {
@@ -143,19 +161,22 @@ impl Writer {
         for &(_, kind) in &to.0[shared..] {
             self.enter(kind);
         }
+        for &(_, kind) in &to.0[shared..] {
+            self.pass_start(kind);
+        }
     }
 
     /// `ExitNode`: a block ends its line, and a paragraph leaves an empty one; not before anything is written.
     fn leave(&mut self, kind: Kind) {
-        if self.text.is_empty() {
+        if !self.emitted {
             return;
         }
         match kind {
             Kind::Cell => {}
-            Kind::Block => self.end_line('\n'),
+            Kind::Block | Kind::TaskItem | Kind::IconButton => self.end_line('\n'),
             Kind::Paragraph => {
                 self.end_line('\n');
-                self.text.push('\n');
+                self.write("\n");
             }
         }
     }
@@ -165,10 +186,32 @@ impl Writer {
         self.end_line(if kind == Kind::Cell { '\t' } else { '\n' });
     }
 
+    /// What starts a box before its text: a task's box, which leaves the space after it; an icon, a block, whose end
+    /// ends a line again (`HandleReplacedElement` forgets the last character).
+    fn pass_start(&mut self, kind: Kind) {
+        match kind {
+            Kind::TaskItem => {
+                self.replaced();
+                self.write(" ");
+            }
+            Kind::IconButton => {
+                self.replaced();
+                self.end_line('\n');
+            }
+            Kind::Block | Kind::Paragraph | Kind::Cell => {}
+        }
+    }
+
+    /// `UpdateForReplacedElement`: a replaced element is written as nothing, and forgets the last character.
+    fn replaced(&mut self) {
+        self.emitted = true;
+        self.last = None;
+    }
+
     /// `separator`, unless nothing is written yet or a line was just ended.
     fn end_line(&mut self, separator: char) {
-        if !self.text.is_empty() && !self.text.ends_with('\n') {
-            self.text.push(separator);
+        if self.emitted && self.last != Some('\n') {
+            self.write(separator.encode_utf8(&mut [0; 4]));
         }
     }
 }
@@ -393,7 +436,7 @@ impl TextPicks {
                 writer.between(&state.drawn[i - 1].path, &piece.path);
             }
             let (from, to, _) = state.in_piece(range, i);
-            writer.text.push_str(&piece.copied.text(&piece.text, from, to));
+            writer.write(&piece.copied.text(&piece.text, from, to));
         }
         Some(writer.text)
     }
@@ -657,12 +700,12 @@ mod tests {
             if i > 0 {
                 writer.between(&pieces[i - 1].1, at);
             }
-            writer.text.push_str(text);
+            writer.write(text);
         }
         writer.text
     }
 
-    use Kind::{Block, Cell, Paragraph};
+    use Kind::{Block, Cell, IconButton, Paragraph, TaskItem};
 
     #[test]
     fn a_paragraph_leaves_an_empty_line_and_a_heading_or_an_item_a_line_break() {
@@ -722,18 +765,46 @@ mod tests {
     }
 
     #[test]
-    fn a_code_block_gives_its_language_its_button_s_word_and_its_code_each_a_line() {
+    fn a_code_block_gives_its_language_its_button_s_word_after_an_empty_line_and_its_code_each_a_line() {
         let (body, code) = (("md", Block), ("md-1", Block));
         let caption = ("md-1-caption", Block);
+        let button = path(&[body, code, caption, ("md-1-copy", IconButton)]);
         assert_eq!(
             copied(&[
                 ("前", path(&[body, ("md-0", Paragraph)])),
                 ("rust", path(&[body, code, caption, ("md-1-lang", Block)])),
-                ("コピー", path(&[body, code, caption, ("md-1-copy", Block)])),
+                ("コピー", button.clone()),
                 ("fn main() {}\n", path(&[body, code, ("md-1-pre", Block)])),
                 ("後", path(&[body, ("md-2", Paragraph)])),
             ]),
-            "前\n\nrust\nコピー\nfn main() {}\n後"
+            "前\n\nrust\n\nコピー\nfn main() {}\n後"
+        );
+        // Picked from its word: no icon before it.
+        assert_eq!(
+            copied(&[("ー", button), ("fn", path(&[body, code, ("md-1-pre", Block)]))]),
+            "ー\nfn"
+        );
+    }
+
+    #[test]
+    fn a_task_s_text_reached_from_before_starts_with_the_space_after_its_box() {
+        let (body, list) = (("md", Block), ("md-0", Block));
+        assert_eq!(
+            copied(&[
+                ("前", path(&[("md-p", Paragraph)])),
+                ("やること", path(&[body, list, ("md-0-0", TaskItem)])),
+                ("済み", path(&[body, list, ("md-0-1", TaskItem)])),
+                ("後", path(&[body, ("md-1", Paragraph)])),
+            ]),
+            "前\n\n やること\n 済み\n後"
+        );
+        // Picked from its text: not the space before it.
+        assert_eq!(
+            copied(&[
+                ("やること", path(&[body, list, ("md-0-0", TaskItem)])),
+                ("済み", path(&[body, list, ("md-0-1", TaskItem)])),
+            ]),
+            "やること\n 済み"
         );
     }
 

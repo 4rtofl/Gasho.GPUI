@@ -1998,7 +1998,7 @@ mod tests {
         assert!(grounds.len() >= 11, "a ground for each piece picked: {grounds:?}");
         assert!(grounds.iter().all(|ground| ground.size.height > px(0.)));
 
-        let copied = "前の段落。\n\n見出し\n一つめ\n二つめ\n名前\t値\na\tb\nrust\nコピー\nfn main() {}\n後の段落。";
+        let copied = "前の段落。\n\n見出し\n一つめ\n二つめ\n名前\t値\na\tb\nrust\n\nコピー\nfn main() {}\n後の段落。";
         assert_eq!(picks.text().as_deref(), Some(copied));
         cx.simulate_keystrokes("ctrl-c");
         assert_eq!(
