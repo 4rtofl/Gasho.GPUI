@@ -19,6 +19,7 @@ mod cleared;
 mod clock;
 mod clone_palette;
 mod composer;
+mod conversation_pick;
 mod detail;
 mod devices;
 mod dialogs;
@@ -1261,6 +1262,8 @@ struct Detail {
     transcript_cache: detail::TranscriptCache,
     /// What the reply cards of the conversation keep of their own.
     reply_cards: reply_card::Cards,
+    /// What is picked of the conversation's text, to be copied.
+    picks: conversation_pick::Picks,
 }
 
 /// An image Claude sent, read through gasho-hub's `/media/` once it is shown.
@@ -1367,6 +1370,7 @@ impl Detail {
             cancelling: None,
             transcript_cache: detail::TranscriptCache::default(),
             reply_cards: reply_card::Cards::default(),
+            picks: conversation_pick::Picks::default(),
         }
     }
 
@@ -4793,14 +4797,66 @@ impl Root {
         }
     }
 
-    /// The message box was clicked or typed in again.
+    /// The message box was clicked or typed in again: what was picked of the conversation is let go of, as a page's
+    /// text is once the focus goes to a field.
     fn back_in_box(&mut self, cx: &mut Context<Self>) {
+        self.let_go_of_text(cx);
         if let Some(detail) = self.detail_mut()
             && detail.left_box
         {
             detail.left_box = false;
             cx.notify();
         }
+    }
+
+    /// A press in the conversation starts picking its text there, or with Shift, moves the pick's end there. Unless
+    /// what was pressed takes the focus (a link), the focus leaves what had it (the terminal, the text of a file) for
+    /// the window, as a press on a page's text takes it to the page; the message box keeps it, left
+    /// ([`Self::leave_box`]).
+    fn press_text(&mut self, event: &gpui::MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(detail) = self.detail_ref() else {
+            return;
+        };
+        if detail.picks.press(event.position, event.modifiers.shift) {
+            self.parts.picked.update(cx, |_, cx| cx.notify());
+        }
+        if !window.default_prevented() && !self.focus.is_focused(window) && !self.focus(INPUT, cx).is_focused(window) {
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    /// A press out of the conversation lets go of what was picked of it, as a press elsewhere in a page does.
+    fn press_out_of_text(&mut self, event: &gpui::MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if event.button == gpui::MouseButton::Left {
+            self.let_go_of_text(cx);
+        }
+    }
+
+    fn let_go_of_text(&mut self, cx: &mut Context<Self>) {
+        if self.detail_ref().is_some_and(|detail| detail.picks.clear()) {
+            self.parts.picked.update(cx, |_, cx| cx.notify());
+        }
+    }
+
+    /// Ctrl+C (⌘C) copies what is picked of the conversation, before what has the keys takes them: the page's
+    /// selection is the one copied, once the conversation was pressed. The terminal keeps its Ctrl+C, an interrupt.
+    fn copy_picked(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        let modifiers = keystroke.modifiers;
+        if keystroke.key != "c"
+            || !modifiers.secondary(cx)
+            || modifiers.alt
+            || modifiers.shift
+            || self.keys_owned()
+            || self.terminal_focused(window)
+        {
+            return;
+        }
+        let Some(text) = self.detail_ref().and_then(|detail| detail.picks.text()) else {
+            return;
+        };
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        cx.stop_propagation();
     }
 
     /// Says why files were not attached (`None`: all were), for 5 seconds unless something says otherwise meanwhile

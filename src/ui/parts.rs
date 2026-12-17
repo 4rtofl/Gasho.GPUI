@@ -40,8 +40,8 @@ use super::reply_card;
 use super::theme::{BACKGROUND, FOREGROUND, TwText};
 use super::trail::Way;
 use super::{
-    Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, dialogs, fonts, palette,
-    sidebar, terminal,
+    Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, conversation_pick,
+    dialogs, fonts, palette, sidebar, terminal,
 };
 
 /// A value with how many times it was taken to be changed, for what is drawn from it to tell whether it changed.
@@ -124,6 +124,8 @@ pub(super) struct Parts {
     /// The open session's transcript, or the page of its turns.
     pub(super) conversation: Entity<Part>,
     conversation_spot: Spot,
+    /// What is picked of the conversation's text, drawn over it: a drag draws it, and not the conversation.
+    pub(super) picked: Entity<conversation_pick::Layer>,
     /// The parts of the conversation that go on moving, drawn over it: their frames draw it, and not the conversation.
     pub(super) over_conversation: Entity<Layer>,
     conversation_motion: Slots,
@@ -194,6 +196,7 @@ impl Parts {
         Self {
             conversation: part(draw_conversation, cx),
             conversation_spot: Spot::default(),
+            picked: cx.new(|_| conversation_pick::Layer::new(root.clone())),
             over_conversation: cx.new(|_| Layer::new(conversation_motion.clone())),
             conversation_motion,
             conversation_key: None,
@@ -266,6 +269,7 @@ impl Parts {
     fn under_root(&self) -> impl IntoElement + use<> {
         let spot = self.conversation_spot.clone();
         let conversation = self.conversation.clone();
+        let picked = (self.conversation_spot.clone(), self.picked.clone());
         let over_conversation = (self.conversation_spot.clone(), self.over_conversation.clone());
         let working = (
             self.conversation_spot.clone(),
@@ -279,6 +283,11 @@ impl Parts {
                 let place = spot.get()?;
                 let view = AnyView::from(conversation).cached(StyleRefinement::default().size_full());
                 Some((view.into_any_element(), place.bounds, place.mask))
+            }))
+            .child(drawn_at(move || {
+                let (spot, layer) = picked;
+                let place = spot.get()?;
+                Some((AnyView::from(layer).into_any_element(), place.bounds, place.mask))
             }))
             .child(drawn_at(move || {
                 let (spot, layer) = over_conversation;
@@ -369,6 +378,7 @@ impl Render for Shell {
         focus_ring::watch_input(div())
             .key_context("Gasho")
             .track_focus(&root.focus)
+            .capture_key_down(window.listener_for(&self.root, Root::copy_picked))
             .on_key_down(window.listener_for(&self.root, Root::key_down))
             .on_mouse_move(window.listener_for(&self.root, |this, event: &MouseMoveEvent, _, cx| {
                 this.drag_edges(event, cx);
@@ -618,6 +628,7 @@ fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root
         return Empty.into_any_element();
     };
     detail.transcript_cache.hold();
+    detail.picks.forget_drawn();
     root.parts.working_slot.set(None);
     let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
     let view = detail::TranscriptView {
@@ -643,6 +654,8 @@ fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root
         .size_full()
         .flex()
         .flex_col()
+        .on_mouse_down(MouseButton::Left, cx.listener(Root::press_text))
+        .on_mouse_down_out(cx.listener(Root::press_out_of_text))
         .child(area)
         .into_any_element()
 }
@@ -1942,6 +1955,61 @@ mod tests {
         }));
         root.update(cx, |root, cx| root.ws_event(said, cx));
         assert_eq!(drawn_times(&root, cx).1, conversation + 1, "said in the conversation");
+    }
+
+    /// A reply of a paragraph, a heading, a list, a table, a code block and a paragraph.
+    const BLOCKS: &str = "前の段落。\n\n## 見出し\n\n- 一つめ\n- 二つめ\n\n| 名前 | 値 |\n| --- | --- |\n| a | `b` |\n\n```rust\nfn main() {}\n```\n\n後の段落。";
+
+    #[test]
+    fn a_drag_picks_a_reply_across_its_blocks_drawing_it_over_the_conversation_and_ctrl_c_copies_it_as_chromium_does() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
+        let said = hub_event(json!({
+            "type": "transcript.append", "machine": "m1", "sessionId": "s1",
+            "entries": [{"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": BLOCKS}]}]
+        }));
+        root.update(cx, |root, cx| root.ws_event(said, cx));
+        cx.run_until_parked();
+        let picks = root.read_with(cx, |root, _| root.detail_ref().unwrap().picks.clone());
+        let picked = root.read_with(cx, |root, _| root.parts.picked.entity_id());
+        let place = |text: &str, at: usize| picks.place_in(text, at).expect("the paragraph is drawn");
+        // Over the reply first, which may show what it shows under the pointer.
+        cx.simulate_mouse_move(place("前の段落。", 0), None, gpui::Modifiers::none());
+        let (from, to) = (place("前の段落。", 0), place("後の段落。", "後の段落。".len()));
+
+        cx.simulate_mouse_down(from, MouseButton::Left, gpui::Modifiers::none());
+        let (_, conversation) = drawn_times(&root, cx);
+        let layer = drawn::times(picked);
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), gpui::Modifiers::none());
+        cx.simulate_mouse_up(to, MouseButton::Left, gpui::Modifiers::none());
+        assert_eq!(
+            drawn_times(&root, cx).1,
+            conversation,
+            "the conversation is not drawn again"
+        );
+        assert!(drawn::times(picked) > layer, "what is picked is drawn over it");
+        let grounds = conversation_pick::PAINTED.take();
+        assert!(grounds.len() >= 11, "a ground for each piece picked: {grounds:?}");
+        assert!(grounds.iter().all(|ground| ground.size.height > px(0.)));
+
+        let copied = "前の段落。\n\n見出し\n一つめ\n二つめ\n名前\t値\na\tb\nrust\nコピー\nfn main() {}\n後の段落。";
+        assert_eq!(picks.text().as_deref(), Some(copied));
+        cx.simulate_keystrokes("ctrl-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some(copied)
+        );
+
+        // A click picks nothing; a press out of the conversation lets go of what was picked.
+        cx.simulate_mouse_down(to, MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_up(to, MouseButton::Left, gpui::Modifiers::none());
+        assert_eq!(picks.text(), None);
+        cx.simulate_mouse_down(from, MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), gpui::Modifiers::none());
+        cx.simulate_mouse_up(to, MouseButton::Left, gpui::Modifiers::none());
+        assert!(picks.text().is_some());
+        cx.simulate_mouse_down(point(px(4.), px(4.)), MouseButton::Left, gpui::Modifiers::none());
+        assert_eq!(picks.text(), None);
     }
 
     #[test]

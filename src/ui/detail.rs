@@ -37,6 +37,7 @@ use std::time::{Duration, Instant};
 
 use super::anim::{self, GroupHoverExt, GroupLit, HoverColors, HoverColorsExt, Motion, Slots, TransitionExt, Turn};
 use super::clock::Clock;
+use super::conversation_pick::Picks;
 use super::enter;
 use super::focus_ring::{FocusRingExt, focus_visible};
 use super::fonts::mono_text;
@@ -2095,11 +2096,12 @@ pub(super) fn user_text(
                     .debug_selector(|| "user-said".into())
                     .flex()
                     .flex_col()
-                    .child(markdown_body(
+                    .child(markdown_in(
                         &key,
                         &detail.transcript_cache.user_markdown(&typed),
                         detail,
                         scale,
+                        Some(&detail.picks),
                         cx,
                     ))
                     .into_any_element(),
@@ -3095,6 +3097,18 @@ pub(super) fn markdown_body(
     scale: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
+    markdown_in(key, blocks, detail, scale, None, cx)
+}
+
+/// Markdown as gasho-web's `MarkdownText` draws it; in the conversation, its text picked out with the mouse (`picks`).
+fn markdown_in(
+    key: &str,
+    blocks: &[Block],
+    detail: &Detail,
+    scale: f32,
+    picks: Option<&Picks>,
+    cx: &Context<Root>,
+) -> AnyElement {
     markdown_view::body(
         key,
         blocks,
@@ -3105,6 +3119,7 @@ pub(super) fn markdown_body(
             reply: false,
             data_table: false,
             pictures: None,
+            picks,
             cx,
         },
     )
@@ -3136,6 +3151,7 @@ pub(super) fn reply_body(
                 window_height: files.window_height,
                 layer,
             }),
+            picks: Some(&detail.picks),
             cx,
         },
     )
