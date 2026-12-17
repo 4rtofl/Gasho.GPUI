@@ -218,8 +218,9 @@ pub(in crate::ui) fn render(
                                 focus.get(&Control::Command),
                                 true,
                                 cx,
-                                // The line copies it by its own click, which Enter and Space send.
-                                |_, _, _| {},
+                                // The line copies it by its own click; Enter and Space copy it as they go down, and the
+                                // click GPUI sends as they are let go is not sent then.
+                                move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.clone())),
                             ))),
                     }),
             )
