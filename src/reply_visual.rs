@@ -287,7 +287,8 @@ impl Format {
         };
         let digits = match f.get("digits") {
             None => None,
-            Some(d) => Some(d.as_u64().filter(|&d| d <= 6)? as u32),
+            // The check writes its numbers as f64s: `0.0`, which `as_u64` does not read.
+            Some(d) => Some(d.as_f64().filter(|d| d.fract() == 0.0 && (0.0..=6.0).contains(d))? as u32),
         };
         let compact = match f.get("compact") {
             None => false,
