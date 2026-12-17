@@ -442,6 +442,8 @@ pub struct View<'a> {
     pub(super) toolbar: &'a super::toolbar_keys::ToolbarFocus,
     /// The row of the open model list or effort menu that is lit.
     pub(super) list_active: Option<usize>,
+    /// The items other features add to the "＋" menu ([`super::Root::plus_items`]).
+    pub(super) plus: Vec<super::plus_menu::PlusItem>,
     /// The message box has the focus and was not left for the conversation: its lists show, and its border is lit.
     pub typing: bool,
     /// The panel beside the session (the header lights what opens it).

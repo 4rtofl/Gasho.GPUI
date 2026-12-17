@@ -840,7 +840,7 @@ const MENU_FG: u32 = 0xf5f5f5;
 
 /// The ring of a button of the toolbar that the keyboard brought the focus to (`focusRing`, the effort button's
 /// `focus-visible:ring-white/40`).
-const RING_WHITE: gpui::Rgba = gpui::Rgba {
+pub(super) const RING_WHITE: gpui::Rgba = gpui::Rgba {
     r: 1.,
     g: 1.,
     b: 1.,
@@ -849,7 +849,7 @@ const RING_WHITE: gpui::Rgba = gpui::Rgba {
 
 /// An item of the effort menu (gasho-web's `ITEM`): lit while the keys or the pointer are on it
 /// (`data-[highlighted]:bg-white/[0.06]`). Its id's number is its row among the menu's items.
-fn menu_item(id: (&'static str, usize), lit: bool, on: &Listeners<Root>) -> gpui::Stateful<gpui::Div> {
+pub(super) fn menu_item(id: (&'static str, usize), lit: bool, on: &Listeners<Root>) -> gpui::Stateful<gpui::Div> {
     let row = id.1;
     div()
         .id(id)
@@ -864,7 +864,7 @@ fn menu_item(id: (&'static str, usize), lit: bool, on: &Listeners<Root>) -> gpui
         .on_hover(on.listener(move |this: &mut Root, hovered: &bool, _, cx| this.hover_list_row(row, *hovered, cx)))
 }
 
-fn menu_name(name: String) -> impl IntoElement {
+pub(super) fn menu_name(name: String) -> impl IntoElement {
     div()
         .min_w_0()
         .truncate()
@@ -874,7 +874,7 @@ fn menu_name(name: String) -> impl IntoElement {
 }
 
 /// What an item does (`text-[12px] text-neutral-500`, at the menu's line height for `text-sm`).
-fn menu_description(text: SharedString) -> impl IntoElement {
+pub(super) fn menu_description(text: SharedString) -> impl IntoElement {
     div()
         .text_size(px(12.))
         .line_height(px(12. * 20. / 14.))

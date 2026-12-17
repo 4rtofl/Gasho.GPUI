@@ -50,6 +50,7 @@ mod pick_text;
 mod pickers;
 mod plugins;
 mod plugins_grid;
+mod plus_menu;
 mod range;
 mod reactions;
 mod reply_card;
@@ -805,6 +806,8 @@ pub enum Popover {
     Usage,
     /// The repositories in the session's folder, from the header's "複数のリポジトリ…".
     Repos,
+    /// The "＋" menu at the left of the message box's toolbar (4rtofl/Gasho.Epic#849).
+    Plus,
 }
 
 /// Whether the session screen shows its full header, as gasho-web's `lib/session-header` keeps it: in a roomy window
@@ -2170,6 +2173,9 @@ pub struct Root {
     toolbar_focus: toolbar_keys::ToolbarFocus,
     /// The open model list's or effort menu's row lit, and the letters typed in it.
     list_keys: toolbar_keys::ListKeys,
+    /// The items the tests put in the "＋" menu ([`Root::plus_items`]).
+    #[cfg(test)]
+    plus_for_test: Vec<plus_menu::PlusItem>,
     sidebar: SidebarState,
     /// The sidebar's rows and the palette's commands, with what they were worked out from ([`Self::lists`]).
     lists: RefCell<Option<(ListInputs, Rc<Lists>)>>,
@@ -2431,6 +2437,8 @@ impl Root {
             focus: cx.focus_handle(),
             toolbar_focus: toolbar_keys::ToolbarFocus::new(cx),
             list_keys: toolbar_keys::ListKeys::default(),
+            #[cfg(test)]
+            plus_for_test: Vec::new(),
             sidebar: SidebarState::restore(&kept),
             lists: RefCell::new(None),
             palette: None,
@@ -5084,7 +5092,12 @@ impl Render for Root {
             && !(matches!(
                 self.popover,
                 Some(
-                    Popover::SentPrompts | Popover::EffortSlider | Popover::Model | Popover::Effort | Popover::Tools
+                    Popover::SentPrompts
+                        | Popover::EffortSlider
+                        | Popover::Model
+                        | Popover::Effort
+                        | Popover::Tools
+                        | Popover::Plus
                 )
             ) && self.focus.is_focused(window))
             && !self.toolbar_focus.has(window)
@@ -5189,6 +5202,7 @@ impl Render for Root {
                     tall: window.viewport_size().height,
                     toolbar: &self.toolbar_focus,
                     list_active: self.list_keys.active,
+                    plus: self.plus_items(),
                     typing,
                     panel: &self.panel,
                 };
@@ -7632,7 +7646,8 @@ impl Root {
                 | Popover::Tools
                 | Popover::EffortSlider
                 | Popover::SentPrompts
-                | Popover::Repos => {}
+                | Popover::Repos
+                | Popover::Plus => {}
             }
         }
         cx.notify();
@@ -8903,6 +8918,7 @@ mod tests {
             focus: cx.focus_handle(),
             toolbar_focus: toolbar_keys::ToolbarFocus::new(cx),
             list_keys: toolbar_keys::ListKeys::default(),
+            plus_for_test: Vec::new(),
             sidebar: SidebarState::restore(&config::Sidebar::default()),
             lists: RefCell::new(None),
             palette: None,

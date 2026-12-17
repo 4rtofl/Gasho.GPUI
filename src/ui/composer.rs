@@ -40,14 +40,15 @@ use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
 use super::pickers::{self, Pick, Pickers};
+use super::plus_menu;
 use super::reply_card;
 use super::rich_text::{Inlines, Piece, rich_text};
 use super::session_pages::{self, ComposerPages};
 use super::theme::*;
 use super::tooltip;
 use super::{
-    Answer, Detail, Live, MAX_INPUT, Pending, PendingState, PermissionForm, Pressed, QuestionControls, Root, input_len,
-    over_limit,
+    Answer, Detail, Live, MAX_INPUT, Pending, PendingState, PermissionForm, Popover, Pressed, QuestionControls, Root,
+    input_len, over_limit,
 };
 
 mod motion;
@@ -2504,10 +2505,21 @@ fn render_prompt(
                                     .child("シェル"),
                             )
                         })
-                        .when(allow_attachments, |b| {
+                        .when(!view.plus.is_empty(), |b| {
+                            b.child(plus_menu::render(
+                                plus_menu::rows(allow_attachments, shell, attachments_len, &view.plus),
+                                managed && machine.connected,
+                                view.popover == Some(Popover::Plus),
+                                view.list_active,
+                                &view.toolbar.attach,
+                                &on,
+                            ))
+                        })
+                        .when(allow_attachments && view.plus.is_empty(), |b| {
                             b.child(
                                 div()
                                     .id("attach-files")
+                                    .debug_selector(|| "attach-files".into())
                                     .when(can_attach, |b| b.track_focus(&view.toolbar.attach))
                                     .flex_none()
                                     .size(px(36.))
@@ -2628,7 +2640,7 @@ fn box_border(shell: bool, along: f32) -> Hsla {
 /// The background and the color of a button of the toolbar (`softBtn`, and `BUTTON` of `session-controls.tsx`),
 /// `hovered` of the way to theirs under the pointer: `text-neutral-500 hover:bg-white/[0.07] hover:text-neutral-100`,
 /// over `duration-150`. `lit`: in those while open. A disabled one does not change.
-fn soft_button(enabled: bool, lit: bool, hovered: f32) -> (Hsla, Hsla) {
+pub(super) fn soft_button(enabled: bool, lit: bool, hovered: f32) -> (Hsla, Hsla) {
     let along = if !enabled {
         0.
     } else if lit {
