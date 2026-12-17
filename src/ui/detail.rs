@@ -80,9 +80,22 @@ pub(super) struct Files {
     pub(super) in_card: bool,
     /// A reply's `data-table` is a figure (the Beta feature `reply-data-table`).
     pub(super) data_table: bool,
-    /// What is drawn is of the turn the agent is at (gasho-web's `VisualTurn`'s `streaming`): a reply's `gasho-ui`
-    /// block that cannot be read yet shows as one being made.
-    pub(super) streaming: bool,
+    pub(super) visual_turn: VisualTurn,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum VisualTurn {
+    #[default]
+    Past,
+    Streaming,
+    Seen,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum VisualScope {
+    Rows,
+    Card(u64),
+    Page(usize),
 }
 
 impl Files {
@@ -98,7 +111,7 @@ impl Files {
             window_height: Pixels::ZERO,
             in_card: false,
             data_table: live.machines.beta_enabled(REPLY_DATA_TABLE),
-            streaming: false,
+            visual_turn: VisualTurn::Past,
         }
     }
 }
@@ -267,6 +280,8 @@ struct MarkdownCache {
     held: u64,
     /// The `gasho-ui` blocks of the replies read, by whether a `data-table` is read, the code's length and its hash.
     visuals: HashMap<(bool, usize, u64), ReadVisual>,
+    // Like Web's useSeenGenerating, remember a turn only while its card, page or list stays mounted.
+    seen: HashMap<VisualScope, u64>,
 }
 
 /// How a text was read: as Markdown, with what becomes of its HTML, or by a card's parser.
@@ -331,6 +346,20 @@ impl TranscriptCache {
         read.clone()
     }
 
+    pub(super) fn visual_turn(&self, scope: VisualScope, streaming: bool) -> VisualTurn {
+        let mut cache = self.markdown.borrow_mut();
+        let frame = cache.frame;
+        if streaming {
+            cache.seen.insert(scope, frame);
+            VisualTurn::Streaming
+        } else if let Some(drawn) = cache.seen.get_mut(&scope) {
+            *drawn = frame;
+            VisualTurn::Seen
+        } else {
+            VisualTurn::Past
+        }
+    }
+
     /// Forgets the Markdown not drawn in the last frame, nor, while `conversation` is shown, in its last drawing: a text
     /// that grew, an entry no longer shown. Once a frame, before anything is drawn in it.
     pub(super) fn sweep(&self, conversation: bool) {
@@ -342,6 +371,7 @@ impl TranscriptCache {
         };
         cache.parsed.retain(|_, parsed| parsed.drawn >= kept_from);
         cache.visuals.retain(|_, (_, drawn)| *drawn >= kept_from);
+        cache.seen.retain(|_, drawn| conversation && *drawn >= kept_from);
         cache.frame += 1;
     }
 
@@ -938,6 +968,7 @@ fn render_transcript(
         .iter()
         .rposition(|item| sent_entry(item, entries))
         .map_or(0, |i| i + 1);
+    let live_turn = detail.transcript_cache.visual_turn(VisualScope::Rows, files.at_work);
     let item_row = |item: &Item, files: Files| {
         render_item(
             item,
@@ -987,14 +1018,17 @@ fn render_transcript(
                     },
                     Some(cards),
                 ) => {
-                    let files = Files {
-                        streaming: *latest && files.at_work,
-                        ..files
-                    };
                     let turn_items = &items[range.clone()];
                     let first = prompt.or_else(|| turn_items.first().map(Item::entry)).unwrap_or(0);
+                    let start = transcript.start + first as u64;
+                    let files = Files {
+                        visual_turn: detail
+                            .transcript_cache
+                            .visual_turn(VisualScope::Card(start), *latest && files.at_work),
+                        ..files
+                    };
                     let mut turn = reply_card::Turn {
-                        key: (transcript.start + first as u64).to_string(),
+                        key: start.to_string(),
                         of: reply_card::Of::Items(turn_items),
                         entries,
                         start: transcript.start,
@@ -1052,7 +1086,7 @@ fn render_transcript(
                 (Row::Item(i), _) => item_row(
                     &items[*i],
                     Files {
-                        streaming: files.at_work && *i >= live_from,
+                        visual_turn: if *i >= live_from { live_turn } else { VisualTurn::Past },
                         ..files
                     },
                 ),
@@ -3149,7 +3183,7 @@ fn markdown_in(
             look: Look::Text,
             reply: false,
             data_table: false,
-            streaming: false,
+            visual_turn: VisualTurn::Past,
             wide: false,
             pictures: None,
             layer: None,
@@ -3180,7 +3214,7 @@ pub(super) fn reply_body(
             look,
             reply: true,
             data_table: files.data_table,
-            streaming: files.streaming,
+            visual_turn: files.visual_turn,
             wide: files.wide,
             pictures: files.pictures.then_some(Pictures {
                 online: files.online,
@@ -4753,6 +4787,43 @@ mod layer_tests {
         assert!(copied(&root, cx).is_none(), "and no longer");
     }
 
+    #[test]
+    fn the_three_figures_replace_their_tables_in_a_reply() {
+        for (selector, fields) in [
+            (
+                "figure-stat-card",
+                r#""stats":[{"label":"件数","value":9,"previous":6,"trend":[4,9]}]"#,
+            ),
+            (
+                "figure-donut-chart",
+                r#""data":[{"label":"A","value":3},{"label":"B","value":1}]"#,
+            ),
+            (
+                "figure-activity-heatmap",
+                r#""days":[{"date":"2026-11-12","value":1},{"date":"2026-12-12","value":8}]"#,
+            ),
+        ] {
+            let component = selector.strip_prefix("figure-").unwrap();
+            let mut cx = TestAppContext::single();
+            let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+            cx.simulate_resize(size(px(1400.), px(900.)));
+            root.update(cx, |root, _| {
+                sending(root, true, &[], vec![]);
+                let code = format!(r#"{{"component":"{component}","title":"見本",{fields}}}"#);
+                replied(root, &format!("```gasho-ui\n{code}\n```"));
+                follow(root);
+            });
+            redraw(&root, cx);
+            let part = cx.debug_bounds(selector).expect(component);
+            assert!(part.size.height > px(0.));
+            assert!(cx.debug_bounds("figure-table").is_none());
+            let show = cx.debug_bounds("figure-show-table").expect("表で見る");
+            cx.simulate_click(show.center(), Modifiers::none());
+            redraw(&root, cx);
+            assert!(cx.debug_bounds("figure-shown-table").is_some(), "{component}");
+        }
+    }
+
     // As gasho-web's `max-w-[85%]`: a bubble as wide as what it says, and no wider than 85% of the column, where a long
     // message wraps.
     #[test]
@@ -5182,6 +5253,37 @@ mod tests {
 mod cache_tests {
     use super::*;
 
+    #[test]
+    fn only_a_turn_that_stayed_mounted_remembers_being_at_work() {
+        let cache = TranscriptCache::default();
+        let frame = || {
+            cache.sweep(true);
+            cache.hold();
+        };
+        let page = VisualScope::Page(2);
+        frame();
+        assert_eq!(cache.visual_turn(page, false), VisualTurn::Past);
+        frame();
+        assert_eq!(cache.visual_turn(page, true), VisualTurn::Streaming);
+        cache.sweep(true);
+        cache.sweep(true);
+        frame();
+        assert_eq!(cache.visual_turn(page, false), VisualTurn::Seen);
+        frame();
+        assert_eq!(cache.visual_turn(VisualScope::Page(1), false), VisualTurn::Past);
+        frame();
+        assert_eq!(cache.visual_turn(page, false), VisualTurn::Past);
+        let card = VisualScope::Card(10);
+        assert_eq!(cache.visual_turn(card, true), VisualTurn::Streaming);
+        frame();
+        assert_eq!(cache.visual_turn(card, false), VisualTurn::Seen);
+        assert_eq!(cache.visual_turn(VisualScope::Card(12), false), VisualTurn::Past);
+        assert_eq!(cache.visual_turn(VisualScope::Rows, false), VisualTurn::Past);
+        cache.sweep(false);
+        frame();
+        assert_eq!(cache.visual_turn(card, false), VisualTurn::Past);
+    }
+
     fn said(uuid: &str, role: TranscriptRole, text: &str) -> TranscriptEntry {
         TranscriptEntry {
             uuid: uuid.into(),
@@ -5452,7 +5554,7 @@ mod attachment_tests {
                 window_height: Pixels::ZERO,
                 in_card: false,
                 data_table: false,
-                streaming: false,
+                visual_turn: VisualTurn::Past,
             };
             let off = Files {
                 thumbnails: false,
@@ -5557,7 +5659,7 @@ mod attachment_tests {
                     window_height: Pixels::ZERO,
                     in_card: false,
                     data_table: false,
-                    streaming: false,
+                    visual_turn: VisualTurn::Past,
                 };
                 let image = Image::from_bytes(ImageFormat::Bmp, bmp(4, 3))
                     .to_image_data(cx.svg_renderer())

@@ -65,6 +65,12 @@ impl Stop {
             .track_focus(&self.focus.clone().tab_stop(false))
     }
 
+    /// `part`, drawn where the stop keeps it, around controls of egpui's, which have a focus of their own: the one with
+    /// the focus is inside it ([`Stops::holding`]). Tab does not come to it.
+    pub(super) fn around<E: StatefulInteractiveElement>(&self, part: E) -> E {
+        self.drawn(part).track_focus(&self.focus.clone().tab_stop(false))
+    }
+
     /// `control`, drawn where the stop keeps it, as [`presses`] makes it.
     pub(super) fn presses<E: StatefulInteractiveElement>(
         &self,
@@ -106,6 +112,15 @@ impl Stops {
             .borrow()
             .values()
             .find(|stop| stop.focus != *focused && focused.contains(&stop.focus, window))
+            .cloned()
+    }
+
+    /// The part whose [`Stop::around`] holds `focused`, an element of a control inside it (not the part itself).
+    pub(super) fn holding(&self, focused: &FocusHandle, window: &Window) -> Option<Stop> {
+        self.0
+            .borrow()
+            .values()
+            .find(|stop| stop.focus != *focused && stop.focus.contains(focused, window))
             .cloned()
     }
 
@@ -386,6 +401,12 @@ impl Root {
             });
             if let Some((id, _)) = marked {
                 return format!("step:{id}");
+            }
+            let figures = detail.figures.0.borrow();
+            let held =
+                (figures.iter()).find(|(_, part)| part.focus != focused && part.focus.contains(&focused, window));
+            if let Some((id, _)) = held {
+                return format!("figure:{id}");
             }
             for controls in detail.forms.iter().filter_map(|form| form.question.as_ref()) {
                 let options = controls.options.iter().enumerate().flat_map(|(q, options)| {
@@ -1151,6 +1172,69 @@ mod session_tests {
         let mut back = round_from_the_box(&root, cx, true);
         back.reverse();
         assert_eq!(back, gone);
+    }
+
+    // gasho-web's figures: Tab comes to the controls of each in the order they are drawn (its number tiles, the rows of
+    // a donut's legend), which egpui's take the focus themselves, keeps the focus on them, and goes on to the buttons
+    // under it. Shift+Tab goes the other way.
+    #[gpui::test]
+    fn tab_goes_through_the_controls_of_a_reply_s_figures_before_the_buttons_under_each(app: &mut TestAppContext) {
+        let tiles = r#"{"component":"stat-card","stats":[{"label":"件数","value":9},{"label":"時間","value":3}]}"#;
+        let donut = r#"{"component":"donut-chart","data":[{"label":"東","value":2},{"label":"西","value":1}]}"#;
+        let text = format!("まとめです。\n\n```gasho-ui\n{tiles}\n```\n\n```gasho-ui\n{donut}\n```");
+        let (root, cx) = session(app, true, reply(&text), json!([]));
+        let gone = round_from_the_box(&root, cx, false);
+        let keys: Vec<&str> = (gone.iter())
+            .filter_map(|at| at.strip_prefix("session:")?.strip_suffix("-show-table"))
+            .collect();
+        assert_eq!(keys.len(), 2, "{gone:?}");
+        let figures: Vec<String> = (keys.iter())
+            .flat_map(|key| {
+                let held = format!("figure:{key}-figure");
+                [
+                    held.clone(),
+                    held,
+                    format!("session:{key}-show-table"),
+                    format!("session:{key}-copy-json"),
+                ]
+            })
+            .collect();
+        let first = place(&gone, |at| at.starts_with("figure:"));
+        assert_eq!(gone.get(first..first + figures.len()), Some(&figures[..]), "{gone:?}");
+        assert!(gone[..first].iter().all(|at| at.starts_with("toolbar:")), "{gone:?}");
+
+        let mut back = round_from_the_box(&root, cx, true);
+        back.reverse();
+        assert_eq!(back, gone);
+    }
+
+    // gasho-web's StatCard: `TILE`'s ring, which `focus-visible:ring-2` takes the place of only where a key gave the
+    // tile the focus.
+    #[gpui::test]
+    fn a_number_tile_of_a_reply_rings_only_where_a_key_gave_it_the_focus(app: &mut TestAppContext) {
+        let figure = r#"{"component":"stat-card","stats":[{"label":"件数","value":9,"trend":[4,9]}]}"#;
+        let (root, cx) = session(app, true, reply(&format!("```gasho-ui\n{figure}\n```")), json!([]));
+        assert!(cx.debug_bounds("figure-stat-rest").is_some());
+        let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+        cx.update(|window, cx| window.focus(&message, cx));
+        let mut gone = Vec::new();
+        for _ in 0..30 {
+            tab(&root, cx, false);
+            gone.push(at(&root, cx));
+            if cx.debug_bounds("figure-stat-keyed").is_some() {
+                break;
+            }
+        }
+        let tile = cx
+            .debug_bounds("figure-stat-keyed")
+            .unwrap_or_else(|| panic!("Tab comes to the tile, and rings it: {gone:?}"));
+        cx.simulate_click(tile.center(), Modifiers::none());
+        redraw(&root, cx);
+        assert!(
+            cx.debug_bounds("figure-stat-keyed").is_none(),
+            "a click gave it the focus"
+        );
+        assert!(cx.debug_bounds("figure-stat-rest").is_some());
     }
 
     // A link the keys came to, as gasho-web's `<a>`: ringed (`ring-2 ring-ring`), opened by Enter and not by Space,

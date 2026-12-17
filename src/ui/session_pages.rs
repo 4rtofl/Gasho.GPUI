@@ -1347,7 +1347,10 @@ fn page_view(
     // The page of a turn the agent is at (gasho-web's `VisualTurnOf`): its replies may still be being written.
     let shown = &Shown {
         files: detail::Files {
-            streaming: matches!(states[i], TurnState::Work | TurnState::Wait),
+            visual_turn: detail.transcript_cache.visual_turn(
+                detail::VisualScope::Page(i),
+                matches!(states[i], TurnState::Work | TurnState::Wait),
+            ),
             ..shown.files
         },
         ..*shown

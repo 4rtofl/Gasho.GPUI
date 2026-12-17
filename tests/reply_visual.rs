@@ -380,3 +380,15 @@ fn what_of_a_block_can_be_read_is_a_table_of_its_first_list_of_objects() {
     assert_eq!(loose(r#"{"data": [], "rows": [1]}"#), None);
     assert_eq!(loose(r#"{"data": [{"a": 1}, null]}"#), None);
 }
+
+#[test]
+fn ticks_omit_units_compact_currency_and_keep_seconds() {
+    let tick = |format: Value, n| Format::read(Some(&format)).unwrap().tick(n);
+    assert_eq!(tick(json!({"unit":"件","digits":0}), 12_345.), "1.2万");
+    assert_eq!(tick(json!({"style":"currency"}), 12_345.), "￥1.2万");
+    assert_eq!(tick(json!({"style":"percent","digits":2}), 12.345), "12.35%");
+    let time = |n| tick(json!({"style":"duration"}), n);
+    assert_eq!(time(59.5), "1:00");
+    assert_eq!(time(500.), "8:20");
+    assert_eq!(time(3601.), "1:00:01");
+}

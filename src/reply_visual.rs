@@ -303,6 +303,25 @@ impl Format {
         })
     }
 
+    /// Axis labels omit the unit and use compact notation (Web's `formatters.tick`).
+    pub fn tick(&self, n: f64) -> String {
+        match self.style {
+            Style::Number => compact(n),
+            Style::Currency => money(n, self.currency.as_deref().unwrap_or("JPY"), compact),
+            Style::Percent => self.full(n),
+            Style::Duration => {
+                let s = rounded_seconds(n);
+                let m = s.div_euclid(60);
+                let ss = s % 60;
+                if m < 60 {
+                    format!("{m}:{ss:02}")
+                } else {
+                    format!("{}:{:02}:{ss:02}", m / 60, m % 60)
+                }
+            }
+        }
+    }
+
     /// `n` as a heading, a table's cell or a tooltip writes it.
     pub fn full(&self, n: f64) -> String {
         match self.style {
@@ -383,11 +402,15 @@ fn currency_digits(currency: &str) -> u32 {
     }
 }
 
-/// 「8 分 20 秒」.
-fn duration(sec: f64) -> String {
+fn rounded_seconds(sec: f64) -> i64 {
     // Math.round: the nearer whole number, and the larger at a half.
     let floor = sec.floor();
-    let s = (if sec - floor >= 0.5 { floor + 1. } else { floor }) as i64;
+    (if sec - floor >= 0.5 { floor + 1. } else { floor }) as i64
+}
+
+/// 「8 分 20 秒」.
+fn duration(sec: f64) -> String {
+    let s = rounded_seconds(sec);
     if s < 60 {
         return format!("{s} 秒");
     }

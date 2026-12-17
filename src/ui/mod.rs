@@ -1172,6 +1172,8 @@ struct Detail {
     /// The marks of the controls of egpui's in the conversation, which have a focus of their own: the steps of its
     /// activities.
     marks: tab_stops::Stops,
+    /// The figures of the replies drawn by egpui, around its controls that have a focus of their own.
+    figures: tab_stops::Stops,
     /// The `requestId` of the `session.interrupt` not answered yet.
     interrupting: Option<String>,
     /// Opened as soon as it was started, before gasho-hub lists it: its transcript is asked for once it is listed.
@@ -1325,6 +1327,7 @@ impl Detail {
             permission_scroll: ScrollHandle::new(),
             stops: tab_stops::Stops::default(),
             marks: tab_stops::Stops::default(),
+            figures: tab_stops::Stops::default(),
             interrupting: None,
             awaiting,
             notice: None,
@@ -3326,11 +3329,12 @@ impl Root {
             .flat_map(|d| d.forms.iter().flat_map(|f| f.fields.iter()))
     }
 
-    /// The step of an activity of the conversation that has the focus: egpui's, which takes it itself, found by its mark
-    /// inside it. The window's own focus, around them all, is none.
+    /// The step of an activity of the conversation that has the focus, or the figure of a reply with the control that
+    /// has it: egpui's, which take it themselves, found by the step's mark inside it or the figure around it. The
+    /// window's own focus, around them all, is none.
     fn marked_focused(&self, detail: &Detail, window: &Window, cx: &App) -> Option<tab_stops::Stop> {
         let focused = window.focused(cx).filter(|focused| *focused != self.focus)?;
-        detail.marks.marked_inside(&focused, window)
+        (detail.marks.marked_inside(&focused, window)).or_else(|| detail.figures.holding(&focused, window))
     }
 
     /// Brings the control of the open session's screen that has the focus into view, as a browser does as Tab brings it

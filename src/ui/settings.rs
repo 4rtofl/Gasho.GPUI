@@ -2232,7 +2232,7 @@ fn sample(detail: &Detail, size: u16, cx: &Context<Root>) -> Div {
         window_height: px(0.),
         in_card: false,
         data_table: false,
-        streaming: false,
+        visual_turn: super::detail::VisualTurn::Past,
     };
     let clock = Clock::new(now_ms());
     let scale = chat_scale(size);
