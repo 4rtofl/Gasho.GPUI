@@ -134,8 +134,15 @@ pub(super) fn figure(key: &str, visual: &Visual, spec: &serde_json::Value, md: &
                     .child(caption)
             }))
     });
-    let body = body::draw(key, spec, md)
-        .unwrap_or_else(|| figure_table(&format!("{key}-part"), &visual.table).into_any_element());
+    let body = match body::draw(key, spec, md) {
+        // Its controls take the focus themselves: the keys stay on them, and Tab brings the figure into view.
+        Some(body) => {
+            let id = SharedString::from(format!("{key}-figure"));
+            let figure = md.detail.figures.stop(id.clone(), md.cx);
+            (figure.around(div().id(id)).min_w_0().flex().flex_col().child(body)).into_any_element()
+        }
+        None => figure_table(&format!("{key}-part"), &visual.table).into_any_element(),
+    };
     let part = div().min_w_0().flex().flex_col().children(header).child(body);
     let part = if layout.surface {
         part.debug_selector(|| "figure-tile".to_owned())
