@@ -23,6 +23,17 @@ pub fn home_sessions(machines: &[MachineInfo]) -> Vec<(&MachineInfo, &SessionInf
         .collect()
 }
 
+/// How many of the sessions the home screen shows wait for a confirmation on a connected working server: the app icon's
+/// badge (gasho-web's `waitingCount`, `lib/push.ts`).
+pub fn waiting_count(machines: &[MachineInfo]) -> usize {
+    machines
+        .iter()
+        .filter(|m| m.connected)
+        .flat_map(|m| m.sessions.iter().filter(move |s| s.managed && m.lists(s)))
+        .filter(|s| s.status == SessionStatus::Waiting)
+        .count()
+}
+
 /// Positions of [`home_sessions`] for the home screen to keep while the list stays unchanged.
 pub fn home_order(machines: &[MachineInfo]) -> Vec<(usize, usize)> {
     let order = |m: &MachineInfo, s: &SessionInfo| match (m.connected, shown_status(s)) {
@@ -409,6 +420,16 @@ pub fn memory_meter(memory: &MachineMemory) -> MemoryMeter {
     }
 }
 
+/// What a waiting session waits for, from what `claude agents` says ("input needed": Claude's question, for one).
+pub fn waiting_label(waiting_for: Option<&str>) -> Option<String> {
+    match waiting_for? {
+        "" => None,
+        "permission prompt" => Some("権限の確認".into()),
+        "input needed" => Some("回答待ち".into()),
+        other => Some(other.into()),
+    }
+}
+
 /// What a session waits for, on its card.
 pub fn waiting_text(s: &SessionInfo) -> String {
     match s.permission_requests.last().map(|r| r.tool_name.as_str()) {
@@ -416,12 +437,7 @@ pub fn waiting_text(s: &SessionInfo) -> String {
         Some("ExitPlanMode") => return "計画の承認を待っています".into(),
         _ => {}
     }
-    match s.waiting_for.as_deref() {
-        Some("permission prompt") => "権限の確認".into(),
-        Some("input needed") => "回答待ち".into(),
-        Some(other) if !other.is_empty() => other.into(),
-        _ => "確認を待っています".into(),
-    }
+    waiting_label(s.waiting_for.as_deref()).unwrap_or_else(|| "確認を待っています".into())
 }
 
 /// The operations the home screen lists, by the event gasho-hub records, with the icon each shows.

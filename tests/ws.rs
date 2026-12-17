@@ -43,7 +43,6 @@ fn options() -> Options {
         max_backoff: Duration::from_millis(100),
         connect_timeout: Duration::from_secs(2),
         poll: Duration::from_millis(10),
-        read: Duration::from_millis(10),
     }
 }
 
@@ -596,6 +595,69 @@ fn what_is_sent_goes_out_without_waiting_for_a_message_or_the_poll() {
 }
 
 #[test]
+fn what_is_queued_is_written_at_once_while_the_thread_sleeps() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    let mut took = vec![];
+    for i in 0..5 {
+        // Long enough for the thread to be asleep, waiting on the socket.
+        thread::sleep(Duration::from_millis(50));
+        let id = format!("r{i}");
+        let at = Instant::now();
+        client.send(&input(&id, "now")).unwrap();
+        assert_eq!(json_of(&conn.text())["requestId"], id);
+        took.push(at.elapsed());
+    }
+    took.sort();
+    // The middle one: a busy machine may hold up one or two.
+    assert!(took[2] < Duration::from_millis(10), "{took:?}");
+    client.join();
+}
+
+#[test]
+fn what_the_socket_does_not_take_at_once_goes_out_once_it_can() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    // More than the socket's buffers take while gasho-hub reads nothing: the sends and the flush come back with
+    // WouldBlock, and the thread, with no heartbeat to wake it, writes the rest only when the socket can be written.
+    let big = "x".repeat(12 << 20);
+    for i in 0..4 {
+        client.send(&input(&format!("big{i}"), &big)).unwrap();
+    }
+    thread::sleep(Duration::from_millis(300));
+    for i in 0..4 {
+        let sent = json_of(&conn.text());
+        assert_eq!(sent["requestId"], format!("big{i}"));
+        assert_eq!(sent["text"].as_str().map(str::len), Some(big.len()));
+    }
+    // And what is queued after them still goes out.
+    client.send(&input("after", "small")).unwrap();
+    assert_eq!(json_of(&conn.text())["requestId"], "after");
+    client.join();
+}
+
+#[test]
+fn the_thread_sleeps_while_nothing_comes() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    // A gasho-hub without heartbeat: nothing is due on the connection.
+    conn.send(r#"{"type":"snapshot","machines":[]}"#);
+    message(&events);
+    thread::sleep(Duration::from_millis(50));
+    let before = client.wakes();
+    thread::sleep(Duration::from_secs(1));
+    let woken = client.wakes() - before;
+    // A few at most, where a read timeout of 10 ms woke it 100 times.
+    assert!(woken <= 2, "woken {woken} times in a second");
+    client.join();
+}
+
+#[test]
 fn a_message_made_on_the_thread_is_sent_in_its_turn() {
     let (url, conns) = hub();
     let (client, events) = start(&url, options());
@@ -625,19 +687,34 @@ fn sending_after_stopping_fails() {
 #[test]
 fn a_command_queued_on_a_lost_connection_is_not_sent_on_the_next() {
     let (url, conns) = hub();
-    // The connection is lost at the first read timeout after a ping, without sending what is queued meanwhile.
+    // The thread is held, still online, in the event of a message that comes after a ping, until the wait for the pong
+    // is over: it then gives the connection up before it sends what was queued meanwhile.
     let lost = Options {
         heartbeat: Duration::from_millis(10),
-        pong_timeout: Duration::from_millis(50),
-        read: Duration::from_millis(400),
+        pong_timeout: Duration::from_millis(300),
         ..options()
     };
-    let (client, events) = start(&url, lost);
+    let (held_tx, held) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let (tx, events) = mpsc::channel();
+    let client = Client::start(&url, &device(), lost, move |event| {
+        let hold = event == Event::Message(HubToClient::Unrecognized);
+        tx.send(event).ok();
+        if hold {
+            held_tx.send(()).ok();
+            released.recv_timeout(WAIT).ok();
+        }
+    })
+    .unwrap();
     let mut first = accept(&conns);
     first.send(r#"{"type":"snapshot","machines":[],"heartbeat":true}"#);
     assert_eq!(first.text(), r#"{"type":"ping"}"#);
-    thread::sleep(Duration::from_millis(100));
+    let pinged = Instant::now();
+    first.send(r#"{"type":"future.message"}"#);
+    held.recv_timeout(WAIT).expect("the thread takes the message");
+    thread::sleep(Duration::from_millis(400).saturating_sub(pinged.elapsed()));
     client.send(&input("stale", "old")).unwrap();
+    release.send(()).unwrap();
     until(&events, |e| matches!(e, Event::Reconnecting { .. }).then_some(()));
     assert!(client.send(&input("offline", "none")).is_err());
     let unsent = loop {

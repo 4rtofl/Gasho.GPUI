@@ -7,7 +7,7 @@
 
 use crate::state::{
     CLAUDE, CODEX, CodexLimits, DbWriteFailure, MachineInfo, MachineMemory, MachineUsage, PlanLimits, PlanUsage,
-    PlanUsageWindow, SessionInfo,
+    PlanUsageWindow, SessionInfo, UsageWindow,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,82 +85,170 @@ pub enum LimitKind {
     Window,
 }
 
-/// A limit of the Claude.ai plan, as the footer and the details show it.
+/// A limit of the plan, as the footer and the details show it (gasho-web's `LimitRow`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct LimitRow {
     pub kind: LimitKind,
+    /// The details' name of it ("週の上限（Fable）").
     pub label: String,
-    /// In the footer.
-    pub short: String,
+    /// The model's name, for a model's weekly limit.
+    pub model: Option<String>,
+    /// The length of its window as the footer names it ("30日"), for a limit of Codex.
+    pub span: Option<String>,
     pub percent: f64,
     pub resets_at: Option<f64>,
+    /// When it was read from Claude.ai, for a row older than the rest ([`LimitsView::Shown`]).
+    pub at: Option<f64>,
 }
 
-/// The limits to show, from what was read from Claude.ai (`usage`) or what the latest reply of a session reported
-/// (`reported`), whichever is newer for the limits both have. `None` when neither tells anything.
-pub fn limit_rows(read: Option<&PlanUsage>, reported: Option<&PlanLimits>) -> Option<Vec<LimitRow>> {
-    let usage = read.filter(|u| u.available);
-    if usage.is_none() && reported.is_none() {
-        return read.map(|_| vec![]);
-    }
-    let line = reported.filter(|r| usage.is_none_or(|u| u.at < r.at));
-    let mut rows = Vec::new();
-    let mut add = |kind, label: &str, short: &str, window: Option<PlanUsageWindow>| {
-        if let Some(w) = window {
-            rows.push(LimitRow {
-                kind,
-                label: label.into(),
-                short: short.into(),
-                percent: w.percent,
-                resets_at: w.resets_at,
-            });
+impl LimitRow {
+    /// The footer's name of it (gasho-web's `shortLabel`): "5時間", "週", "Fable 週", "30日", and on a phone "5h", "週",
+    /// "Fable", "30日".
+    pub fn short_label(&self, phone: bool) -> String {
+        let model = self.model.as_deref().unwrap_or_default();
+        match self.kind {
+            LimitKind::FiveHour if phone => "5h".into(),
+            LimitKind::FiveHour => "5時間".into(),
+            LimitKind::SevenDay => "週".into(),
+            LimitKind::SevenDaySonnet if phone => "Sonnet".into(),
+            LimitKind::SevenDaySonnet => "Sonnet 週".into(),
+            LimitKind::Model if phone => model.into(),
+            LimitKind::Model => format!("{model} 週"),
+            LimitKind::Window => self.span.clone().unwrap_or_else(|| "上限".into()),
         }
+    }
+
+    /// The share to show: none once its window has been reset, when the share read before no longer holds (gasho-web's
+    /// `shownPercent`).
+    pub fn shown_percent(&self, now: f64) -> Option<u32> {
+        self.resets_at
+            .is_none_or(|at| at > now)
+            .then(|| clamp_percent(self.percent))
+    }
+}
+
+/// Where the limits shown come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LimitSource {
+    /// Read from Claude.ai with get_usage.
+    Usage,
+    /// Reported through the status line, with a session's reply.
+    StatusLine,
+}
+
+/// The limits to show (gasho-web's `LimitsView`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum LimitsView {
+    /// No Claude.ai plan, so no limits.
+    NoPlan,
+    /// As of `at`, from `source`; the rows read from Claude.ai before then have their own time.
+    Shown {
+        source: LimitSource,
+        at: f64,
+        rows: Vec<LimitRow>,
+    },
+}
+
+impl LimitsView {
+    pub fn rows(&self) -> &[LimitRow] {
+        match self {
+            Self::NoPlan => &[],
+            Self::Shown { rows, .. } => rows,
+        }
+    }
+}
+
+/// The limits to show, from what was read from Claude.ai (`read`) or what the latest reply of a session reported
+/// (`reported`), whichever is newer: the status line has no limits of single models, so those read before stay, with
+/// when they were read. `None` while neither tells anything.
+pub fn limits_view(read: Option<&PlanUsage>, reported: Option<&PlanLimits>) -> Option<LimitsView> {
+    // Not available to get_usage: no plan, or a login whose token may not read the usage (setup-token), whose replies
+    // still bring the limits to the status line.
+    let usage = read.filter(|u| u.available);
+    let line = reported.filter(|r| usage.is_none_or(|u| u.at < r.at));
+    let (source, at) = match (line, usage) {
+        (Some(line), _) => (LimitSource::StatusLine, line.at),
+        (None, Some(usage)) => (LimitSource::Usage, usage.at),
+        (None, None) => return read.map(|_| LimitsView::NoPlan),
     };
-    let from_line = |w: &Option<crate::state::UsageWindow>| {
-        w.as_ref().map(|w| PlanUsageWindow {
+    // What was read is older than the rest while the status line is newer.
+    let older = line.and(usage).map(|u| u.at);
+    let from_line = |w: Option<&UsageWindow>| {
+        w.map(|w| PlanUsageWindow {
             percent: w.percent,
             resets_at: (w.resets_at > 0.).then_some(w.resets_at),
         })
     };
+    let mut rows = Vec::new();
+    let mut add = |kind, label: String, model: Option<&str>, window: Option<PlanUsageWindow>, from_usage: bool| {
+        if let Some(w) = window {
+            rows.push(LimitRow {
+                kind,
+                label,
+                model: model.map(str::to_owned),
+                span: None,
+                percent: w.percent,
+                resets_at: w.resets_at,
+                at: older.filter(|_| from_usage),
+            });
+        }
+    };
+    let five_hour = line.and_then(|l| from_line(l.five_hour.as_ref()));
+    let seven_day = line.and_then(|l| from_line(l.seven_day.as_ref()));
+    let (five_read, seven_read) = (five_hour.is_none(), seven_day.is_none());
     add(
         LimitKind::FiveHour,
-        "5時間の上限",
-        "5時間",
-        line.and_then(|l| from_line(&l.five_hour))
-            .or_else(|| usage.and_then(|u| u.five_hour.clone())),
+        "5時間の上限".into(),
+        None,
+        five_hour.or_else(|| usage.and_then(|u| u.five_hour.clone())),
+        five_read,
     );
     add(
         LimitKind::SevenDay,
-        "週の上限（すべてのモデル）",
-        "週",
-        line.and_then(|l| from_line(&l.seven_day))
-            .or_else(|| usage.and_then(|u| u.seven_day.clone())),
+        "週の上限（すべてのモデル）".into(),
+        None,
+        seven_day.or_else(|| usage.and_then(|u| u.seven_day.clone())),
+        seven_read,
     );
     add(
         LimitKind::SevenDaySonnet,
-        "週の上限（Sonnet）",
-        "Sonnet 週",
+        "週の上限（Sonnet）".into(),
+        None,
         usage.and_then(|u| u.seven_day_sonnet.clone()),
+        true,
     );
     for m in usage.map_or(&[][..], |u| u.models.as_slice()) {
         add(
             LimitKind::Model,
-            &format!("週の上限（{}）", m.name),
-            &format!("{} 週", m.name),
+            format!("週の上限（{}）", m.name),
+            Some(m.name.as_str()),
             Some(PlanUsageWindow {
                 percent: m.percent,
                 resets_at: m.resets_at,
             }),
+            true,
         );
     }
-    Some(rows)
+    Some(LimitsView::Shown { source, at, rows })
 }
 
-/// The limits the session's footer shows: those of the plan its own agent uses (Claude.ai's for Claude Code, ChatGPT's
-/// for Codex), with its own account. A session never shows another agent's, nor another account's.
+/// Whether the session shows the limits of a Claude.ai plan: one of Claude Code, unless it runs with an API connection
+/// (4rtofl/Gasho.Epic#715), which has none.
+pub fn on_claude_plan(machine: &MachineInfo, session: &SessionInfo) -> bool {
+    session.agent() == CLAUDE
+        && !machine
+            .session_account(session)
+            .filter(|_| machine.can_pick(CLAUDE))
+            .is_some_and(|a| a.api.is_some())
+}
+
+/// The limits the session shows: those of the plan its own agent uses (Claude.ai's for Claude Code, ChatGPT's for
+/// Codex), with its own account. A session never shows another agent's, nor another account's.
 pub fn session_limit_rows(machine: &MachineInfo, session: &SessionInfo, read: Option<&PlanUsage>) -> Vec<LimitRow> {
+    if on_claude_plan(machine, session) {
+        return limits_view(read, latest_reported(machine, session)).map_or_else(Vec::new, |v| v.rows().to_vec());
+    }
     match session.agent() {
-        CLAUDE => limit_rows(read, latest_reported(machine, session)).unwrap_or_default(),
         CODEX => codex_limit_rows(session.codex_limits.as_ref()),
         _ => vec![],
     }
@@ -172,9 +260,11 @@ pub fn session_limit_rows(machine: &MachineInfo, session: &SessionInfo, read: Op
 pub fn account_usage_line(known: Option<&MachineUsage>, agent: &str, now: f64) -> Option<String> {
     let known = known?;
     let rows = match agent {
-        CLAUDE => limit_rows(known.usage.as_ref(), None)?
-            .into_iter()
+        CLAUDE => limits_view(known.usage.as_ref(), None)?
+            .rows()
+            .iter()
             .filter(|r| matches!(r.kind, LimitKind::FiveHour | LimitKind::SevenDay))
+            .cloned()
             .collect(),
         CODEX => codex_limit_rows(known.codex.as_ref()),
         _ => vec![],
@@ -182,7 +272,7 @@ pub fn account_usage_line(known: Option<&MachineUsage>, agent: &str, now: f64) -
     let rows: Vec<_> = rows.iter().filter(|r| r.resets_at.is_none_or(|at| at > now)).collect();
     (!rows.is_empty()).then(|| {
         rows.iter()
-            .map(|r| format!("{} {}%", r.short, clamp_percent(r.percent)))
+            .map(|r| format!("{} {}%", r.short_label(false), clamp_percent(r.percent)))
             .collect::<Vec<_>>()
             .join(" · ")
     })
@@ -219,9 +309,11 @@ pub fn codex_limit_rows(limits: Option<&CodexLimits>) -> Vec<LimitRow> {
                 label: span
                     .as_ref()
                     .map_or_else(|| "使用量の上限".into(), |s| format!("{s}の上限")),
-                short: span.unwrap_or_else(|| "上限".into()),
+                model: None,
+                span,
                 percent: w.percent,
                 resets_at: w.resets_at,
+                at: None,
             }
         })
         .collect()
@@ -247,10 +339,12 @@ pub fn codex_plan_name(plan: Option<&str>) -> Option<String> {
     )
 }
 
-/// The limits the footer shows: all but Sonnet's week, and none whose window has been reset since.
-pub fn footer_rows(rows: &[LimitRow], now: f64) -> Vec<&LimitRow> {
+/// The limits the footer shows, with their shares: all but Sonnet's week (gasho-web's `footerRows`), and none whose
+/// window has been reset since.
+pub fn footer_rows(rows: &[LimitRow], now: f64) -> Vec<(&LimitRow, u32)> {
     rows.iter()
-        .filter(|r| r.kind != LimitKind::SevenDaySonnet && r.resets_at.is_none_or(|at| at > now))
+        .filter(|r| r.kind != LimitKind::SevenDaySonnet)
+        .filter_map(|r| Some((r, r.shown_percent(now)?)))
         .collect()
 }
 
@@ -386,17 +480,67 @@ pub fn db_write_warning(failure: &DbWriteFailure, now: f64) -> String {
     )
 }
 
-/// How long until a limit is reset ("2 時間 13 分後にリセット"), or that it has been.
+/// When a limit starts again, here (gasho-web's `resetLabel`): "17:00 にリセット" today, "11月18日（水）17:00 にリセット"
+/// after; or that it has.
 pub fn reset_label(resets_at: f64, now: f64) -> String {
+    reset_label_in(
+        resets_at,
+        now,
+        crate::local_time::offset_seconds((resets_at / 1000.) as i64),
+    )
+}
+
+/// [`reset_label`] in the time `offset` seconds east of UTC.
+pub fn reset_label_in(resets_at: f64, now: f64, offset: i64) -> String {
     if resets_at <= now {
         return "リセット済み".into();
     }
-    let minutes = ((resets_at - now) / 60_000.).round() as u64;
-    match minutes {
-        0..60 => format!("{minutes} 分後にリセット"),
-        60..1440 => format!("{} 時間 {} 分後にリセット", minutes / 60, minutes % 60),
-        _ => format!("{} 日 {} 時間後にリセット", minutes / 1440, minutes % 1440 / 60),
+    let (day, minute) = local_minute(to_minute(resets_at), offset);
+    let time = format!("{}:{:02}", minute / 60, minute % 60);
+    if day == local_minute(now, offset).0 {
+        return format!("{time} にリセット");
     }
+    let (_, month, date) = crate::dashboard::civil_from_days(day);
+    // 1970-01-01 was a Thursday.
+    let weekday = ["日", "月", "火", "水", "木", "金", "土"][(day + 4).rem_euclid(7) as usize];
+    format!("{month}月{date}日（{weekday}）{time} にリセット")
+}
+
+/// The footer's short word on a reset (gasho-web's `shortReset`): how long until it for the 5-hour limit ("2:00 後"),
+/// the day of it for the others ("11/29 まで"; the time, "17:00 まで", when it is today).
+pub fn short_reset(kind: LimitKind, resets_at: f64, now: f64) -> String {
+    short_reset_in(
+        kind,
+        resets_at,
+        now,
+        crate::local_time::offset_seconds((resets_at / 1000.) as i64),
+    )
+}
+
+/// [`short_reset`] in the time `offset` seconds east of UTC.
+pub fn short_reset_in(kind: LimitKind, resets_at: f64, now: f64, offset: i64) -> String {
+    if kind == LimitKind::FiveHour {
+        let minutes = ((resets_at - now) / MINUTE_MS).round().max(0.) as i64;
+        return format!("{}:{:02} 後", minutes / 60, minutes % 60);
+    }
+    let (day, minute) = local_minute(to_minute(resets_at), offset);
+    if day == local_minute(now, offset).0 {
+        return format!("{}:{:02} まで", minute / 60, minute % 60);
+    }
+    let (_, month, date) = crate::dashboard::civil_from_days(day);
+    format!("{month}/{date} まで")
+}
+
+/// A reset time to the nearest minute (gasho-web's `toMinute`): Claude.ai gives one limit 13:59:59.7 and the next
+/// 14:00:00, which are the same.
+fn to_minute(at: f64) -> f64 {
+    (at / MINUTE_MS).round() * MINUTE_MS
+}
+
+/// The day (since 1970-01-01) and the minute of it of `at`, `offset` seconds east of UTC.
+fn local_minute(at: f64, offset: i64) -> (i64, i64) {
+    let minutes = (at / MINUTE_MS).floor() as i64 + offset.div_euclid(60);
+    (minutes.div_euclid(1440), minutes.rem_euclid(1440))
 }
 
 /// An ISO 8601 time in UTC or with an offset ("2026-01-02T03:04:05.678Z"), as ms since the epoch.

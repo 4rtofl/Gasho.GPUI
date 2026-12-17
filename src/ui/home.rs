@@ -3104,6 +3104,7 @@ mod tile_sort_tests {
             theme: Default::default(),
             reactions_opened: Default::default(),
             reactions_last: None,
+            session_header_hidden: false,
         };
         config::save(&path, &config).unwrap();
         path

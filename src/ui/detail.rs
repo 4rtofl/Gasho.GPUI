@@ -14,8 +14,8 @@ use gasho_gpui::motion::{CubicBezier, Tween, ease};
 use gasho_gpui::reply_turns::{self, Segment};
 use gasho_gpui::reply_visual::{self, Visual};
 use gasho_gpui::state::{
-    REPLY_DATA_TABLE, SentFile, SentFileKind, SentFiles, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
-    TranscriptEntry, TranscriptRole,
+    SentFile, SentFileKind, SentFiles, SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry,
+    TranscriptRole,
 };
 use gasho_gpui::transcript_group::{self, Call, CallState, Item, Part, ShellOutput};
 use gasho_gpui::usage::parse_iso;
@@ -48,7 +48,7 @@ use super::parts::RootLayers;
 use super::theme::*;
 use super::tooltip;
 use super::{
-    Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, RENAME, Root, Viewer,
+    Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, Root, SidePanel, Viewer,
     composer, footer, reply_card, session_pages, session_tabs,
 };
 
@@ -74,8 +74,6 @@ pub(super) struct Files {
     /// What is drawn is in a card of Claude's reply (`InCard`): its own tool calls are in the card's activity, and its
     /// texts are read by the card's parser.
     pub(super) in_card: bool,
-    /// A reply's `data-table` is its title and table (the Beta feature `reply-data-table`).
-    pub(super) data_table: bool,
 }
 
 impl Files {
@@ -89,7 +87,6 @@ impl Files {
             pictures: true,
             window_height: Pixels::ZERO,
             in_card: false,
-            data_table: live.machines.beta_enabled(REPLY_DATA_TABLE),
         }
     }
 }
@@ -256,9 +253,8 @@ struct MarkdownCache {
     /// The frame the conversation was last drawn in: what it drew then is drawn again from GPUI's cache while it is
     /// not drawn anew.
     held: u64,
-    /// The `gasho-ui` blocks of the replies read, by whether a `data-table` is read, the code's length and its hash:
-    /// none for one not read.
-    visuals: HashMap<(bool, usize, u64), ReadVisual>,
+    /// The `gasho-ui` blocks of the replies read, by the code's length and its hash: none for one not read.
+    visuals: HashMap<(usize, u64), ReadVisual>,
 }
 
 /// How a text was read: as Markdown, with what becomes of its HTML, or by a card's parser.
@@ -309,19 +305,18 @@ impl TranscriptCache {
         parsed.blocks.clone()
     }
 
-    /// The `gasho-ui` block `code` of a reply as a title and a table, when it reads; a `data-table` only with
-    /// `data_table` (the Beta feature `reply-data-table`).
-    pub(super) fn visual(&self, lang: &str, code: &str, data_table: bool) -> Option<Rc<Visual>> {
+    /// The `gasho-ui` block `code` of a reply as a title and a table, when it reads.
+    pub(super) fn visual(&self, lang: &str, code: &str) -> Option<Rc<Visual>> {
         if lang != reply_visual::LANG {
             return None;
         }
         let mut cache = self.markdown.borrow_mut();
-        let key = (data_table, code.len(), cache.hasher.hash_one(code));
+        let key = (code.len(), cache.hasher.hash_one(code));
         let frame = cache.frame;
         let (visual, drawn) = cache
             .visuals
             .entry(key)
-            .or_insert_with(|| (reply_visual::read_with(code, data_table).map(Rc::new), frame));
+            .or_insert_with(|| (reply_visual::read(code).map(Rc::new), frame));
         *drawn = frame;
         visual.clone()
     }
@@ -444,6 +439,8 @@ pub struct View<'a> {
     pub(super) list_active: Option<usize>,
     /// The message box has the focus and was not left for the conversation: its lists show, and its border is lit.
     pub typing: bool,
+    /// The panel beside the session (the header lights what opens it).
+    pub(super) panel: &'a SidePanel,
 }
 
 /// Where the transcript last laid out the work going on, which is drawn over it as a view of its own: its clock does
@@ -506,6 +503,7 @@ pub fn render(
     inputs: &[Entity<TextInput>],
     view: View<'_>,
     transcript: AnyElement,
+    footer_room: footer::Room,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let open = live.open_session();
@@ -528,14 +526,7 @@ pub fn render(
             cx,
         ))
         .when(view.header_open, |b| {
-            b.child(session_tabs::render_header(
-                live,
-                detail,
-                inputs[RENAME].clone(),
-                view.layers.root,
-                view.narrow,
-                cx,
-            ))
+            b.child(session_tabs::render_header(live, detail, &view, cx))
         })
         .child(render_conversation(
             live,
@@ -546,7 +537,12 @@ pub fn render(
             cx,
         ))
         .when_some(open, |b, (machine, session)| {
-            b.child(footer::render(live, machine, session, view.popover, cx))
+            let footer = footer::FooterView {
+                popover: view.popover,
+                phone: view.narrow,
+                room: footer_room,
+            };
+            b.child(footer::render(live, machine, session, &footer, cx))
         })
 }
 
@@ -3029,7 +3025,6 @@ pub(super) fn markdown_body(
             scale,
             look: Look::Text,
             reply: false,
-            data_table: false,
             pictures: None,
             cx,
         },
@@ -3056,7 +3051,6 @@ pub(super) fn reply_body(
             scale,
             look,
             reply: true,
-            data_table: files.data_table,
             pictures: files.pictures.then_some(Pictures {
                 online: files.online,
                 window_height: files.window_height,
@@ -3175,7 +3169,7 @@ pub(super) fn render_visual(
                         .items_center()
                         .justify_between()
                         .gap_2()
-                        .child(div().flex_1().min_w_0().child(visual.notice()))
+                        .child(div().flex_1().min_w_0().child(reply_visual::WEB_NOTICE))
                         .child(
                             div()
                                 .id(SharedString::from(format!("copy-{key}")))
@@ -5040,29 +5034,23 @@ mod cache_tests {
     fn a_reply_s_gasho_ui_block_is_a_table_only_where_it_reads() {
         let cache = TranscriptCache::default();
         let block = r#"{"component": "donut-chart", "title": "内訳", "data": [{"label": "a", "value": 1}]}"#;
-        let visual = cache.visual("gasho-ui", block, false).unwrap();
+        let visual = cache.visual("gasho-ui", block).unwrap();
         assert_eq!(visual.title, "内訳");
         // Read once while it is drawn.
-        assert!(Rc::ptr_eq(&visual, &cache.visual("gasho-ui", block, false).unwrap()));
+        assert!(Rc::ptr_eq(&visual, &cache.visual("gasho-ui", block).unwrap()));
         // Another language, a block not JSON, a component a reply cannot use: the code block they were.
-        assert!(cache.visual("json", block, false).is_none());
-        assert!(cache.visual("text", block, false).is_none());
+        assert!(cache.visual("json", block).is_none());
+        assert!(cache.visual("text", block).is_none());
         assert!(
             cache
-                .visual("gasho-ui", r#"{"component": "donut-chart", "data": ["#, false)
+                .visual("gasho-ui", r#"{"component": "donut-chart", "data": ["#)
                 .is_none()
         );
         assert!(
             cache
-                .visual("gasho-ui", r#"{"component": "live-line-chart", "points": []}"#, false)
+                .visual("gasho-ui", r#"{"component": "live-line-chart", "points": []}"#)
                 .is_none()
         );
-
-        // A `data-table` only with the Beta feature reply-data-table: read again when it is turned on.
-        let table = r#"{"component": "data-table", "columns": [{"key": "a", "label": "A", "type": "text"}], "rows": [{"a": "x"}]}"#;
-        assert!(cache.visual("gasho-ui", table, false).is_none());
-        assert_eq!(cache.visual("gasho-ui", table, true).unwrap().title, "Data Table");
-        assert!(cache.visual("gasho-ui", block, true).is_some());
 
         // Forgotten once not drawn.
         cache.sweep(false);
@@ -5282,7 +5270,6 @@ mod attachment_tests {
                 pictures: false,
                 window_height: Pixels::ZERO,
                 in_card: false,
-                data_table: false,
             };
             let off = Files {
                 thumbnails: false,
@@ -5385,7 +5372,6 @@ mod attachment_tests {
                     pictures: false,
                     window_height: Pixels::ZERO,
                     in_card: false,
-                    data_table: false,
                 };
                 let image = Image::from_bytes(ImageFormat::Bmp, bmp(4, 3))
                     .to_image_data(cx.svg_renderer())
