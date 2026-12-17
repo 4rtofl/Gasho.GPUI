@@ -2649,6 +2649,7 @@ mod tile_sort_tests {
             reactions_opened: Default::default(),
             reactions_last: None,
             session_header_hidden: false,
+            ctrl_enter_send: false,
         };
         config::save(&path, &config).unwrap();
         path

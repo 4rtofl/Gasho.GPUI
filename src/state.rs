@@ -640,7 +640,8 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// one list, added from its 「＋」, with [`UNIFIED_ACCOUNTS`]; the button of the tools by the message box's effort
 /// level, with Ultracode and Fast, with [`PROMPT_TOOLS`]; the screens of Senjus, with [`SENJU`]; the automations as
 /// Reactions, each with its conversation, with [`REACTIONS`]; a reply's `data-table` as a figure, with
-/// [`REPLY_DATA_TABLE`]; Qwen Code's sessions, with [`QWEN_CODE`].
+/// [`REPLY_DATA_TABLE`]; Qwen Code's sessions, with [`QWEN_CODE`]; 「Ctrl+Enter で送信する」 in the settings'
+/// 「一般」, with [`CTRL_ENTER_SEND`].
 pub const BETA_FEATURES: &[&str] = &[
     SIDEBAR_ITEMS,
     UNIFIED_ACCOUNTS,
@@ -649,6 +650,7 @@ pub const BETA_FEATURES: &[&str] = &[
     REACTIONS,
     REPLY_DATA_TABLE,
     QWEN_CODE,
+    CTRL_ENTER_SEND,
 ];
 
 /// The sidebar's items in the order the settings set, the same for every client, and those of plugins hidden in
@@ -680,6 +682,11 @@ pub const REPLY_DATA_TABLE: &str = "reply-data-table";
 /// The server needs to know this app supports Qwen Code before it enables the feature. As in gasho-web, the
 /// daemon only reports the agent while the feature is enabled (4rtofl/Gasho.Epic#826).
 pub const QWEN_CODE: &str = "qwen-code";
+
+/// The Beta feature of the settings' 「一般」 and its 「Ctrl+Enter で送信する」 (4rtofl/Gasho.Epic#1035): on there, the
+/// message box puts in a line break with Enter and sends with Ctrl+Enter (⌘+Enter). Off, neither the category nor the
+/// choice saved is seen, and Enter sends.
+pub const CTRL_ENTER_SEND: &str = "ctrl-enter-send";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {
