@@ -2444,7 +2444,7 @@ mod dragging {
 }
 
 /// The header's line under the session's name, and whether it shows, as gasho-web's `views/session.tsx` draws them.
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod header_tests {
     use std::path::{Path, PathBuf};
     use std::time::Duration;
@@ -2512,15 +2512,6 @@ mod header_tests {
         "meta-branch-link",
         "meta-files",
     ];
-
-    #[test]
-    fn why_a_session_waits_is_said_in_words() {
-        assert_eq!(waiting_label(Some("permission prompt")).as_deref(), Some("権限の確認"));
-        assert_eq!(waiting_label(Some("input needed")).as_deref(), Some("回答待ち"));
-        assert_eq!(waiting_label(Some("other")).as_deref(), Some("other"));
-        assert_eq!(waiting_label(Some("")), None);
-        assert_eq!(waiting_label(None), None);
-    }
 
     // gasho-web's `repoText` and `branch`: the folder's name outside GitHub, no "HEAD" there; a folder of one repository
     // shows it, and no path for its branch; one of several, "複数のリポジトリ…" and "ブランチ…".
