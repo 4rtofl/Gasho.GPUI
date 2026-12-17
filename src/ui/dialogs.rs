@@ -2816,7 +2816,8 @@ impl Root {
         matches!(&self.screen, Screen::Connected(live)
             if live.dialog.as_ref().is_some_and(|d| matches!(d,
                 Dialog::Repos(_) | Dialog::ClonePalette(_) | Dialog::WorktreeName(_)
-                    | Dialog::DeviceRename(_) | Dialog::SessionRename(_) | Dialog::Reaction(_))
+                    | Dialog::DeviceRename(_) | Dialog::DeviceRegister(_) | Dialog::SessionRename(_)
+                    | Dialog::Reaction(_))
                 || d.confirms()))
     }
 
@@ -2961,7 +2962,10 @@ impl Root {
         let Some(cancel) = first.map(|f| f.handle.clone()) else {
             return;
         };
-        self.dialog_opener = window.focused(cx);
+        // One opened from a menu keeps the menu's opener, which [`Self::sync_menu_focus`] gave it before.
+        if self.dialog_opener.is_none() {
+            self.dialog_opener = window.focused(cx);
+        }
         window.focus(&cancel, cx);
     }
 

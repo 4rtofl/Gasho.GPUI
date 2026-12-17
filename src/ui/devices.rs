@@ -1152,7 +1152,7 @@ mod dialog_tests {
                     ..LatestVersions::default()
                 });
                 // The sentence at the top tells of the update under way, and offers no check meanwhile.
-                assert_eq!(moving(root, cx), ["devices-summary-busy", "card-busy-m1"]);
+                assert_eq!(moving(root, cx), ["card-busy-m1", "devices-summary-busy"]);
 
                 let Screen::Connected(live) = &mut root.screen else {
                     unreachable!();
