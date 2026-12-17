@@ -201,30 +201,34 @@ pub(super) fn render_machine(
         let enabled = !offline;
         let key = trigger_key(&m.id, None);
         let machine = m.id.clone();
+        let focus = root.accounts.stops.get(format!("{}/add", m.id), cx);
         laid_out(
-            small_button(
-                "account-add",
-                "",
-                Some(icon("plus", 14., FOREGROUND()).into_any_element()),
-                enabled,
-            )
-            .w_7()
-            .px_0()
-            .gap_0()
-            .justify_center()
-            .tooltip(super::super::tooltip::text("アカウントを追加"))
-            .when(enabled, |b| {
-                b.on_click(cx.listener(move |this, _, _, cx| {
-                    this.open_account_menu(
-                        super::super::dialogs::Menu::AccountAdd {
-                            machine: machine.clone(),
-                        },
-                        &key,
-                        6.,
-                        cx,
-                    )
-                }))
-            }),
+            focusable(
+                small_button(
+                    "account-add",
+                    "",
+                    Some(icon("plus", 14., FOREGROUND()).into_any_element()),
+                    enabled,
+                )
+                .w_7()
+                .px_0()
+                .gap_0()
+                .justify_center()
+                .tooltip(super::super::tooltip::text("アカウントを追加"))
+                .when(enabled, |b| {
+                    b.on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_account_menu(
+                            super::super::dialogs::Menu::AccountAdd {
+                                machine: machine.clone(),
+                            },
+                            &key,
+                            6.,
+                            cx,
+                        )
+                    }))
+                }),
+                &focus,
+            ),
             triggers,
             trigger_key(&m.id, None),
         )
@@ -250,7 +254,7 @@ pub(super) fn render_machine(
                         .then(|| usage_note(live.machines.usage_of(&m.id, l.agent, Some(&l.account.id)), l.agent))
                         .flatten();
                 let busy = busy_row == Some((l.agent, l.account.id.as_str()));
-                render_row(m, l, usage, disabled, busy, triggers, layer, cx)
+                render_row(m, l, usage, disabled, busy, triggers, &root.accounts.stops, layer, cx)
             }))
             .into_any_element()
     };
@@ -295,7 +299,7 @@ pub(super) fn render_machine(
         )
         .child(body)
         .when_some(asking, |b, (agent, op)| {
-            b.child(render_asking(m, &machine_id, agent, op, cx))
+            b.child(render_asking(m, &machine_id, agent, op, &root.accounts.stops, cx))
         })
         .children(notices.into_iter().map(|notice| {
             let (text, color) = match notice {
@@ -357,10 +361,12 @@ fn render_row(
     disabled: bool,
     busy: bool,
     triggers: &Triggers,
+    stops: &Stops,
     layer: &Slots,
     cx: &Context<Root>,
 ) -> AnyElement {
     let a = l.account;
+    let stop = |control: &str| stops.get(format!("{}/{}/{}/{control}", m.id, l.agent, a.id), cx);
     let name = account_name(a).to_owned();
     let logged_out = a.status == "loginRequired";
     // A logged-in account shows its plan alone: 「使えます」 tells nothing here.
@@ -382,15 +388,20 @@ fn render_row(
     let login = (logged_out && adds(m, l.provider)).then(|| {
         let machine = m.id.clone();
         let provider = l.provider;
-        primary_button(
-            "row-login",
-            "ログイン",
-            Some(icon("log-in", 12., PRIMARY_FG()).into_any_element()),
-            !disabled,
+        focusable(
+            primary_button(
+                "row-login",
+                "ログイン",
+                Some(icon("log-in", 12., PRIMARY_FG()).into_any_element()),
+                !disabled,
+            )
+            .when(!disabled, |b| {
+                b.on_click(
+                    cx.listener(move |this, _, window, cx| this.open_account_add(&machine, provider, window, cx)),
+                )
+            }),
+            &stop("login"),
         )
-        .when(!disabled, |b| {
-            b.on_click(cx.listener(move |this, _, window, cx| this.open_account_add(&machine, provider, window, cx)))
-        })
     });
     let key = trigger_key(&m.id, Some((l.agent, &a.id)));
     let menu = {
@@ -406,38 +417,42 @@ fn render_row(
         } else {
             icon("ellipsis", 16., MUTED_FG()).into_any_element()
         };
+        let focus = stop("menu");
         laid_out(
-            div()
-                .id("row-menu")
-                .size_7()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(RADIUS_MD))
-                .child(glyph)
-                .when(!enabled, |b| b.opacity(0.5))
-                .hover_colors(HoverColors::default().bg(
-                    alpha(SURFACE_HOVER(), 0),
-                    if enabled {
-                        SURFACE_HOVER()
-                    } else {
-                        alpha(SURFACE_HOVER(), 0)
-                    },
-                ))
-                .when(enabled, |b| {
-                    b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_account_menu(
-                            super::super::dialogs::Menu::Account {
-                                machine: machine.clone(),
-                                agent,
-                                account: account.clone(),
-                            },
-                            &opens,
-                            4.,
-                            cx,
-                        )
-                    }))
-                }),
+            focusable(
+                div()
+                    .id("row-menu")
+                    .size_7()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(RADIUS_MD))
+                    .child(glyph)
+                    .when(!enabled, |b| b.opacity(0.5))
+                    .hover_colors(HoverColors::default().bg(
+                        alpha(SURFACE_HOVER(), 0),
+                        if enabled {
+                            SURFACE_HOVER()
+                        } else {
+                            alpha(SURFACE_HOVER(), 0)
+                        },
+                    ))
+                    .when(enabled, |b| {
+                        b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_account_menu(
+                                super::super::dialogs::Menu::Account {
+                                    machine: machine.clone(),
+                                    agent,
+                                    account: account.clone(),
+                                },
+                                &opens,
+                                4.,
+                                cx,
+                            )
+                        }))
+                    }),
+                &focus,
+            ),
             triggers,
             key,
         )
@@ -481,7 +496,15 @@ fn render_row(
 
 /// What is asked before it is done, in amber under the rows: a logout (an API connection's removal), the sessions that
 /// still use it, or the turns of Codex that switching its default stops.
-fn render_asking(m: &MachineInfo, machine: &str, agent: &'static str, op: &Operation, cx: &Context<Root>) -> Div {
+fn render_asking(
+    m: &MachineInfo,
+    machine: &str,
+    agent: &'static str,
+    op: &Operation,
+    stops: &Stops,
+    cx: &Context<Root>,
+) -> Div {
+    let stop = |control: &str| stops.get(format!("{machine}/{agent}/{control}"), cx);
     let (text, label, sessions) = match op {
         Operation::Switch { .. } => (
             format!(
@@ -550,12 +573,16 @@ fn render_asking(m: &MachineInfo, machine: &str, agent: &'static str, op: &Opera
                 .flex()
                 .justify_end()
                 .gap(px(6.))
-                .child(
+                .child(focusable(
                     small_button("dismiss", "やめる", None, true)
                         .on_click(cx.listener(move |this, _, _, cx| this.dismiss_account(&dismiss, agent, cx))),
-                )
-                .child(primary_button("confirm", label, None, true).on_click(
-                    cx.listener(move |this, _, _, cx| this.send_account(&confirm, agent, operation.clone(), cx)),
+                    &stop("dismiss"),
+                ))
+                .child(focusable(
+                    primary_button("confirm", label, None, true).on_click(
+                        cx.listener(move |this, _, _, cx| this.send_account(&confirm, agent, operation.clone(), cx)),
+                    ),
+                    &stop("confirm"),
                 )),
         )
 }

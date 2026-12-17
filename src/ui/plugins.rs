@@ -103,7 +103,11 @@ pub(super) struct Plugins {
 
 impl Plugins {
     pub(super) fn new(cx: &mut Context<Root>) -> Self {
-        let search = cx.new(|cx| TextInput::new(false, "", "名前・できることで探す", cx).search());
+        let search = cx.new(|cx| {
+            TextInput::new(false, "", "名前・できることで探す", cx)
+                .search()
+                .pass_tab()
+        });
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         Self {
             search,
@@ -114,6 +118,7 @@ impl Plugins {
             all: None,
             grid: super::plugins_grid::Grid {
                 tab_focus: Some(cx.focus_handle().tab_stop(true)),
+                detail_focus: Some(cx.focus_handle()),
                 ..Default::default()
             },
         }

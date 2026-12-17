@@ -34,6 +34,7 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::scrollbar::ScrollbarsExt;
 use super::select::{OnPick, SelectOption, select};
+use super::tab_stops::{Stops, focusable};
 use super::theme::{
     AMBER_400, BACKGROUND, FOREGROUND, MONO, MUTED_FG, NEUTRAL_300, NEUTRAL_800, Ping, RADIUS_2XL, RADIUS_XL, RED_400,
     SUBTLE_FG, TwText, border, switch,
@@ -110,11 +111,17 @@ pub(super) struct Automations {
     limit: usize,
     /// The table's own scroll, whose header casts a shadow once it has scrolled.
     table_scroll: ScrollHandle,
+    /// The focus of the screen's controls Tab goes among.
+    pub(super) stops: Stops,
 }
 
 impl Automations {
     pub(super) fn new(cx: &mut Context<Root>) -> Self {
-        let search = cx.new(|cx| TextInput::new(false, "", "自動処理の名前や出来事で絞る", cx).search());
+        let search = cx.new(|cx| {
+            TextInput::new(false, "", "自動処理の名前や出来事で絞る", cx)
+                .search()
+                .pass_tab()
+        });
         cx.observe(&search, |this, _, cx| {
             // A new search shows the first page again (`setLimit(pageSize)`).
             this.automations.limit = PAGE;
@@ -123,7 +130,7 @@ impl Automations {
         .detach();
         Self {
             search,
-            sort_focus: cx.focus_handle(),
+            sort_focus: cx.focus_handle().tab_stop(true),
             switching: HashMap::new(),
             errors: HashMap::new(),
             runs: None,
@@ -134,6 +141,7 @@ impl Automations {
             sort: Some((Column::At, true)),
             limit: PAGE,
             table_scroll: ScrollHandle::new(),
+            stops: Stops::default(),
         }
     }
 
@@ -481,14 +489,17 @@ fn automation_card(
     let conditions = condition_texts(trigger);
     let can = !busy && m.connected;
     let (machine, id, on) = (m.id.clone(), a.id.clone(), a.enabled);
-    let toggle = switch(
-        SharedString::from(format!("automation-switch-{}-{}", m.id, a.id)),
-        a.enabled,
-        can,
-    )
-    .when(can, |b| {
-        b.on_click(cx.listener(move |this, _, _, cx| this.set_automation(&machine, &id, !on, cx)))
-    });
+    let toggle = focusable(
+        switch(
+            SharedString::from(format!("automation-switch-{}-{}", m.id, a.id)),
+            a.enabled,
+            can,
+        )
+        .when(can, |b| {
+            b.on_click(cx.listener(move |this, _, _, cx| this.set_automation(&machine, &id, !on, cx)))
+        }),
+        &page.stops.get(format!("switch-{}-{}", m.id, a.id), cx),
+    );
     let term = |text: &'static str| div().text_color(MUTED_FG()).child(text);
     let mut terms: Vec<(Div, Div)> = vec![
         (
@@ -746,9 +757,19 @@ fn table(
         .map(|(i, row)| {
             let id = SharedString::from(format!("automation-run-{}-{}", row.machine, row.run.id));
             let drawn = if cards {
-                run_card(live, row, clock, offset, open_post, cx).into_any_element()
+                run_card(live, row, clock, offset, open_post, &page.stops, cx).into_any_element()
             } else {
-                run_row(live, row, i + 1 == shown.len(), clock, offset, open_post, cx).into_any_element()
+                run_row(
+                    live,
+                    row,
+                    i + 1 == shown.len(),
+                    clock,
+                    offset,
+                    open_post,
+                    &page.stops,
+                    cx,
+                )
+                .into_any_element()
             };
             anim::Slide::new(id, order, slide, drawn).into_any_element()
         })
@@ -782,7 +803,7 @@ fn table(
                     .text_color(SUBTLE_FG())
                     .child(format!("{count} 件中 {} 件を表示", shown.len())),
             )
-            .child(
+            .child(focusable(
                 div()
                     .id("automation-runs-more")
                     .h_9()
@@ -800,7 +821,8 @@ fn table(
                         this.automations.limit += PAGE;
                         cx.notify();
                     })),
-            )
+                &page.stops.get("more", cx),
+            ))
     });
     let frame = if cards {
         div()
@@ -873,7 +895,7 @@ fn cell(grow: Option<f32>, content: impl IntoElement) -> Div {
 fn table_header(page: &Automations, scrolled: bool, reactions: bool, cx: &Context<Root>) -> Div {
     let sortable = |column: Column| {
         let state = page.sort.filter(|(c, _)| *c == column).map(|(_, d)| d);
-        div()
+        let header = div()
             .id(SharedString::from(format!("automation-sort-{}", column.header(false))))
             .h_8()
             .ml(px(-8.))
@@ -899,7 +921,8 @@ fn table_header(page: &Automations, scrolled: bool, reactions: bool, cx: &Contex
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.automations.change_sort(column);
                 cx.notify();
-            }))
+            }));
+        focusable(header, &page.stops.get(format!("sort-{}", column.header(false)), cx))
     };
     let plain = |text: &'static str| div().truncate().text_color(SUBTLE_FG()).child(text);
     div()
@@ -966,7 +989,7 @@ fn card_header(page: &Automations, reactions: bool, cx: &Context<Root>) -> Div {
             Some(selected),
             Some(pick),
         )))
-        .child(
+        .child(focusable(
             div()
                 .id("automation-runs-way")
                 .size_10()
@@ -986,15 +1009,17 @@ fn card_header(page: &Automations, reactions: bool, cx: &Context<Root>) -> Div {
                     }))
                 })
                 .child(sort_icon(page.sort.map(|(_, d)| d), 0xd4d4d4)),
-        )
+            &page.stops.get("sort-way", cx),
+        ))
 }
 
 /// The event a run was for, a link to its page on GitHub where it has one; of a Reaction's, to its post.
-fn event_cell(row: &RunRow, offset: i64, open_post: Option<OpenPost>, cx: &Context<Root>) -> AnyElement {
+fn event_cell(row: &RunRow, offset: i64, open_post: Option<OpenPost>, stops: &Stops, cx: &Context<Root>) -> AnyElement {
     let text = event_text(&row.run.event, offset);
+    let focus = stops.get(format!("event-{}-{}", row.machine, row.run.id), cx);
     if let Some(open) = open_post {
         let shown = row.clone();
-        return div()
+        let link = div()
             .id(SharedString::from(format!(
                 "automation-event-{}-{}",
                 row.machine, row.run.id
@@ -1004,29 +1029,31 @@ fn event_cell(row: &RunRow, offset: i64, open_post: Option<OpenPost>, cx: &Conte
             .cursor_pointer()
             .hover_now(|s| s.text_color(FOREGROUND()))
             .child(text)
-            .on_click(cx.listener(move |this, _, _, cx| open(this, &shown, cx)))
-            .into_any_element();
+            .on_click(cx.listener(move |this, _, _, cx| open(this, &shown, cx)));
+        return focusable(link, &focus);
     }
     match row.run.event.url.clone() {
-        Some(url) => div()
-            .id(SharedString::from(format!(
-                "automation-event-{}-{}",
-                row.machine, row.run.id
-            )))
-            .min_w_0()
-            .underline()
-            .cursor_pointer()
-            .hover_now(|s| s.text_color(FOREGROUND()))
-            .child(text)
-            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
-            .into_any_element(),
+        Some(url) => focusable(
+            div()
+                .id(SharedString::from(format!(
+                    "automation-event-{}-{}",
+                    row.machine, row.run.id
+                )))
+                .min_w_0()
+                .underline()
+                .cursor_pointer()
+                .hover_now(|s| s.text_color(FOREGROUND()))
+                .child(text)
+                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))),
+            &focus,
+        ),
         None => div().min_w_0().child(text).into_any_element(),
     }
 }
 
 /// The session a run started (a link while it is there), or why it started none (gasho-web's `RunResult`); in the
 /// Reactions' record, what came of it ([`result_text`]), as its post has the session.
-fn result_cell(live: &Live, row: &RunRow, reactions: bool, cx: &Context<Root>) -> Div {
+fn result_cell(live: &Live, row: &RunRow, reactions: bool, stops: &Stops, cx: &Context<Root>) -> Div {
     let r = &row.run;
     if reactions {
         return div()
@@ -1048,14 +1075,16 @@ fn result_cell(live: &Live, row: &RunRow, reactions: bool, cx: &Context<Root>) -
         div().text_color(rgb(AMBER_400)).child(skipped).into_any_element()
     } else if let Some(session) = there.cloned() {
         let machine = row.machine.clone();
-        div()
-            .id(SharedString::from(format!("automation-open-{}-{}", row.machine, r.id)))
-            .underline()
-            .cursor_pointer()
-            .hover_now(|s| s.text_color(FOREGROUND()))
-            .child("セッションを開く")
-            .on_click(cx.listener(move |this, _, _, cx| this.open_session(&machine, &session, cx)))
-            .into_any_element()
+        focusable(
+            div()
+                .id(SharedString::from(format!("automation-open-{}-{}", row.machine, r.id)))
+                .underline()
+                .cursor_pointer()
+                .hover_now(|s| s.text_color(FOREGROUND()))
+                .child("セッションを開く")
+                .on_click(cx.listener(move |this, _, _, cx| this.open_session(&machine, &session, cx))),
+            &stops.get(format!("open-{}-{}", row.machine, r.id), cx),
+        )
     } else {
         div()
             .text_color(MUTED_FG())
@@ -1074,7 +1103,7 @@ fn result_cell(live: &Live, row: &RunRow, reactions: bool, cx: &Context<Root>) -
 
 /// The name of a run's automation; a Reaction's, with its emoji or initials, opens its conversation (gasho-web's
 /// `RunsPane`), or says it was removed.
-fn name_cell(live: &Live, row: &RunRow, open_post: Option<OpenPost>, cx: &Context<Root>) -> AnyElement {
+fn name_cell(live: &Live, row: &RunRow, open_post: Option<OpenPost>, stops: &Stops, cx: &Context<Root>) -> AnyElement {
     if open_post.is_none() {
         return div().min_w_0().child(row.run.name.clone()).into_any_element();
     }
@@ -1093,7 +1122,8 @@ fn name_cell(live: &Live, row: &RunRow, open_post: Option<OpenPost>, cx: &Contex
     let (text, emoji) = gasho_gpui::automation::glyph(a);
     let (machine, id) = (row.machine.clone(), a.id.clone());
     let name = format!("automation-name-{}-{}", row.machine, row.run.id);
-    div()
+    let focus = stops.get(format!("name-{}-{}", row.machine, row.run.id), cx);
+    let link = div()
         .id(SharedString::from(name.clone()))
         .debug_selector(move || name)
         .min_w_0()
@@ -1110,10 +1140,11 @@ fn name_cell(live: &Live, row: &RunRow, open_post: Option<OpenPost>, cx: &Contex
                 .child(text),
         )
         .child(div().min_w_0().truncate().child(a.name.clone()))
-        .on_click(cx.listener(move |this, _, _, cx| this.open_reaction(&machine, &id, cx)))
-        .into_any_element()
+        .on_click(cx.listener(move |this, _, _, cx| this.open_reaction(&machine, &id, cx)));
+    focusable(link, &focus)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_row(
     live: &Live,
     row: &RunRow,
@@ -1121,6 +1152,7 @@ fn run_row(
     clock: &Clock,
     offset: i64,
     open_post: Option<OpenPost>,
+    stops: &Stops,
     cx: &Context<Root>,
 ) -> impl IntoElement {
     let pad = |grow, content: AnyElement| cell(grow, div().py(px(14.)).min_w_0().child(content));
@@ -1141,14 +1173,14 @@ fn run_row(
         .text_color(NEUTRAL_300())
         .child(pad(None, clock.relative(row.run.at).into_any_element()))
         .child(
-            pad(Some(grow[0]), name_cell(live, row, open_post, cx))
+            pad(Some(grow[0]), name_cell(live, row, open_post, stops, cx))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(NEUTRAL_100()),
         )
-        .child(pad(Some(grow[1]), event_cell(row, offset, open_post, cx)))
+        .child(pad(Some(grow[1]), event_cell(row, offset, open_post, stops, cx)))
         .child(pad(
             Some(grow[2]),
-            result_cell(live, row, reactions, cx).into_any_element(),
+            result_cell(live, row, reactions, stops, cx).into_any_element(),
         ))
 }
 
@@ -1159,6 +1191,7 @@ fn run_card(
     clock: &Clock,
     offset: i64,
     open_post: Option<OpenPost>,
+    stops: &Stops,
     cx: &Context<Root>,
 ) -> impl IntoElement {
     let field = |label: &'static str, value: AnyElement| {
@@ -1178,16 +1211,16 @@ fn run_card(
                 .text_size(px(14.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(NEUTRAL_100())
-                .child(name_cell(live, row, open_post, cx)),
+                .child(name_cell(live, row, open_post, stops, cx)),
         )
         .child(
             div().mt(px(14.)).flex().flex_wrap().gap_y(px(14.)).children(
                 [
                     field("時刻", div().child(clock.relative(row.run.at)).into_any_element()),
-                    field("出来事", event_cell(row, offset, open_post, cx)),
+                    field("出来事", event_cell(row, offset, open_post, stops, cx)),
                     field(
                         "結果",
-                        result_cell(live, row, open_post.is_some(), cx).into_any_element(),
+                        result_cell(live, row, open_post.is_some(), stops, cx).into_any_element(),
                     ),
                 ]
                 .into_iter()

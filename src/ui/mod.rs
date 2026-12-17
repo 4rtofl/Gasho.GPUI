@@ -3340,7 +3340,10 @@ impl Root {
             InputEvent::PastePaths(paths) if index == INPUT => self.drop_paths(paths.take(), cx),
             InputEvent::PastePaths(_) | InputEvent::Blur => {}
             InputEvent::Tab { back } => {
-                if self.tab_dialog(*back, window, cx) || self.tab_questions(*back, window, cx) {
+                if self.tab_dialog(*back, window, cx)
+                    || self.tab_held(*back, window, cx)
+                    || self.tab_questions(*back, window, cx)
+                {
                     return;
                 }
                 // From the message box, to the buttons under it (gasho-web's order).
@@ -6340,6 +6343,7 @@ impl Root {
                     || self.cancel_tab_drag(cx)
                     || self.cancel_home_tile_drag(cx)
                     || self.cancel_sidebar_item_drag(cx) => {}
+            "tab" if !m.control && !m.alt && !m.platform && !m.function && self.tab_held(m.shift, window, cx) => {}
             "tab" if self.tab_dialog(m.shift, window, cx) || self.tab_questions(m.shift, window, cx) => {}
             "escape" if self.palette.is_some() => self.close_palette(cx),
             "escape" if self.menu.is_some() => self.close_menu(cx),
