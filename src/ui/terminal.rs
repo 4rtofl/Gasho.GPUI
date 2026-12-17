@@ -21,6 +21,7 @@ use gpui::{
     fill, font, point, prelude::*, px, quad, size, transparent_black,
 };
 
+use super::anim::HoverColorsExt;
 use super::theme::TwText;
 use super::{
     Link, Root, Screen, SidePanel,
@@ -125,12 +126,8 @@ impl Root {
             let mut panel = Panel::new(plugin);
             panel.focus_heard = vec![
                 cx.on_focus_in(&self.terminal_focus, window, |root, _, cx| root.blink(true, cx)),
+                // gpui tells these as the window stops being the active one and is again, as a browser tells xterm.
                 cx.on_focus_out(&self.terminal_focus, window, |root, _, _, cx| root.blink(false, cx)),
-                // As in a browser, the terminal does not have the focus while its window is not the active one.
-                cx.observe_window_activation(window, |root, window, cx| {
-                    let on = window.is_window_active() && root.terminal_focus.is_focused(window);
-                    root.blink(on, cx);
-                }),
             ];
             self.terminal = Some(panel);
             self.open_panel(SidePanel::Terminal, cx);
@@ -596,7 +593,6 @@ fn retry_button(cx: &Context<Root>) -> impl IntoElement + use<> {
         .border_color(alpha(0xffffff, 0x4d))
         .px_2()
         .py(px(2.))
-        .hover(|b| b.bg(alpha(0xffffff, 0x1a)))
         .child("開き直す")
         .on_click(cx.listener(|root, _, window, cx| {
             if let Some(panel) = &mut root.terminal {
@@ -606,6 +602,7 @@ fn retry_button(cx: &Context<Root>) -> impl IntoElement + use<> {
                 root.terminal_changed(cx);
             }
         }))
+        .hover_now(|b| b.bg(alpha(0xffffff, 0x1a)))
 }
 
 /// The screen of the terminal, which opens at the size it is first drawn at and is told each size it is drawn at
@@ -1292,6 +1289,7 @@ mod tests {
             root
         });
         cx.simulate_resize(size(px(1400.), px(900.)));
+        cx.update(|window, _| window.activate_window());
         root.update_in(cx, |root, window, cx| {
             root.open_terminal(TERMINAL_TEST, window, cx);
             let panel = root.terminal.as_mut().unwrap();
