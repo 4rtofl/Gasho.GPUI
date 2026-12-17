@@ -415,8 +415,7 @@ impl Root {
         if let Some(i) = (0..self.inputs.len()).find(|&i| self.focus(i, cx) == focused) {
             return format!("input {i}");
         }
-        if (self.devices.inputs())
-            .chain(self.automations.inputs())
+        if (self.automations.inputs())
             .chain(self.plugins.inputs())
             .any(|field| field.read(cx).focus_handle(cx) == focused)
         {

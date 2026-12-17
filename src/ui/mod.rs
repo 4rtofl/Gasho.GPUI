@@ -2488,7 +2488,7 @@ impl Root {
             tab_sort,
             graph: graph_panel::GraphPanel::new(!panel_flags.branches_folded),
             files: files_panel::Files::new(&panel_flags),
-            devices: devices::Devices::new(cx),
+            devices: devices::Devices::new(),
             plugins: plugins::Plugins::new(cx),
             beta_page: beta::Page::new(),
             app_badge: AppBadge::default(),
@@ -2697,7 +2697,7 @@ impl Root {
                 this.outside_notices.clear();
                 this.close_panel(cx);
                 this.panel_file_logout(cx);
-                this.devices_reset(cx);
+                this.devices_reset();
                 this.plugins_reset(cx);
                 this.accounts = accounts::Accounts::default();
                 this.screen = Screen::Pair;
@@ -2717,7 +2717,7 @@ impl Root {
 
     fn connected(&mut self, connected: Connected, cx: &mut Context<Self>) {
         self.set_value(URL, &connected.server, cx);
-        self.devices_reset(cx);
+        self.devices_reset();
         self.plugins_reset(cx);
         self.settings.reset();
         self.accounts = accounts::Accounts::default();
@@ -3216,7 +3216,7 @@ impl Root {
                 self.outside_notices.clear();
                 self.close_panel(cx);
                 self.panel_file_logout(cx);
-                self.devices_reset(cx);
+                self.devices_reset();
                 self.plugins_reset(cx);
                 self.accounts = accounts::Accounts::default();
                 self.screen = Screen::Pair;
@@ -5202,7 +5202,8 @@ impl Render for Root {
                     .into_any_element()
             }
             (Route::Devices, _, _) => {
-                devices::render(live, &self.devices, idle, main_width, &self.parts.root_motion, cx).into_any_element()
+                let viewport = f32::from(window.viewport_size().width);
+                devices::render(live, &self.devices, viewport, &self.parts.root_motion, cx).into_any_element()
             }
             (Route::Plugins, _, _) => {
                 plugins::render(live, &self.plugins, main_width, &self.parts.root_motion, window, cx).into_any_element()
@@ -6361,12 +6362,6 @@ impl Root {
         self.form_fields()
             .chain(self.accounts.inputs().filter(move |_| unobscured))
             .chain(unobscured.then(|| self.panel_file_input()).flatten())
-            .chain(
-                (unobscured && self.devices_open())
-                    .then(|| self.devices.inputs())
-                    .into_iter()
-                    .flatten(),
-            )
             .chain(
                 (unobscured && self.plugins_open())
                     .then(|| self.plugins.inputs())
@@ -8958,7 +8953,7 @@ mod tests {
             tab_sort: session_tabs::TabSort::new(BTreeMap::new()),
             graph: graph_panel::GraphPanel::default(),
             files: files_panel::Files::default(),
-            devices: devices::Devices::new(cx),
+            devices: devices::Devices::new(),
             plugins: plugins::Plugins::new(cx),
             beta_page: beta::Page::new(),
             app_badge: AppBadge::default(),
