@@ -639,7 +639,7 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// the order set and some of them in 「その他のツール」 with [`SIDEBAR_ITEMS`]; the accounts of each working server in
 /// one list, added from its 「＋」, with [`UNIFIED_ACCOUNTS`]; the button of the tools by the message box's effort
 /// level, with Ultracode and Fast, with [`PROMPT_TOOLS`]; the screens of Senjus, with [`SENJU`]; the automations as
-/// Reactions, each with its conversation, with [`REACTIONS`]; a reply's `data-table` as its title and table, with
+/// Reactions, each with its conversation, with [`REACTIONS`]; a reply's `data-table` as a figure, with
 /// [`REPLY_DATA_TABLE`].
 pub const BETA_FEATURES: &[&str] = &[
     SIDEBAR_ITEMS,
@@ -672,8 +672,8 @@ pub const SENJU: &str = "senju";
 /// and where its runs are posted. Only with a gasho-daemon that says [`MachineInfo::can_reactions`].
 pub const REACTIONS: &str = "reactions";
 
-/// The Beta feature that has a reply's `gasho-ui` block of a `data-table` (4rtofl/Gasho.Epic#851) read as its title
-/// and table ([`crate::reply_visual::read_with`]). Off, it stays the code block it was.
+/// The Beta feature that has a reply's `gasho-ui` block of a `data-table` (4rtofl/Gasho.Epic#851) a figure
+/// ([`crate::reply_visual::read_block`]). Off, its check does not pass it.
 pub const REPLY_DATA_TABLE: &str = "reply-data-table";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

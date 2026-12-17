@@ -2214,6 +2214,7 @@ fn sample(detail: &Detail, size: u16, cx: &Context<Root>) -> Div {
         thumbnails: false,
         at_work: false,
         narrow: false,
+        wide: false,
         pictures: false,
         window_height: px(0.),
         in_card: false,
