@@ -4669,11 +4669,6 @@ mod details_tests {
             root.inputs[INPUT].update(cx, |input, cx| input.set_text("/", cx));
         });
         let shown = |cx: &mut VisualTestContext| {
-            // egpui's list moves by the real clock, which `advance_clock` does not move: its longest move is 0.14s, which
-            // starts at the first frame drawn after it is asked for.
-            root.update(cx, |_, cx| cx.notify());
-            cx.run_until_parked();
-            std::thread::sleep(Duration::from_millis(250));
             cx.executor().advance_clock(Duration::from_secs(1));
             root.update(cx, |_, cx| cx.notify());
             cx.run_until_parked();

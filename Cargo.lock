@@ -1356,7 +1356,7 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 [[package]]
 name = "egpui"
 version = "0.3.2"
-source = "git+https://github.com/4rtofl/EGPUI?branch=feat%2Fgasho-composer#d468c5ef35d1d8da9ab37e5d66ce37084dea71ca"
+source = "git+https://github.com/4rtofl/EGPUI?branch=feat%2Fgasho-composer#a6782307f4cdf746f92707a27a2da99b10b05931"
 dependencies = [
  "gpui",
  "image",

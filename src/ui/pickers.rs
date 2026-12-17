@@ -1652,16 +1652,6 @@ mod window_tests {
         cx.debug_bounds(selector)
     }
 
-    /// [`bounds`] of what egpui draws, which moves by the real clock (`Instant::now()`), and not by the one
-    /// `advance_clock` moves: the real time the longest of its moves takes (the model list's, 0.16s) is let pass first.
-    fn rested(root: &Entity<Root>, selector: &'static str, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
-        // Drawn once first, for a move that has just been asked for to start.
-        root.update(cx, |_, cx| cx.notify());
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(250));
-        bounds(root, selector, cx)
-    }
-
     fn picks(root: &Entity<Root>, cx: &mut VisualTestContext) -> Picks {
         root.read_with(cx, |root, _| {
             root.detail_ref().expect("the session is open").picks.clone()
@@ -1686,14 +1676,14 @@ mod window_tests {
         assert!(cx.debug_bounds("chat-said").is_none());
 
         click(model, cx);
-        let list = rested(&root, "model-picker", cx).expect("the list is open");
+        let list = bounds(&root, "model-picker", cx).expect("the list is open");
         assert_eq!(list.size.width, px(320.));
         assert_eq!((list.left(), list.bottom()), (model.left(), model.top() - px(8.)));
         let sonnet = cx.debug_bounds("model-row-1").expect("Sonnet is listed");
         assert!(sonnet.size.height >= px(48.), "{sonnet:?}");
         click(sonnet, cx);
         assert_eq!(picks(&root, cx).model.as_deref(), Some("sonnet"));
-        assert!(rested(&root, "model-picker", cx).is_none());
+        assert!(bounds(&root, "model-picker", cx).is_none());
         let note = cx.debug_bounds("chat-said").expect("the note is drawn");
         assert_eq!(
             root.read_with(cx, |root, _| {
@@ -1715,7 +1705,7 @@ mod window_tests {
         assert!(note.top() > model.bottom());
         // Picking what the session uses picks nothing.
         click(model, cx);
-        let opus = rested(&root, "model-row-0", cx).expect("Opus is listed");
+        let opus = bounds(&root, "model-row-0", cx).expect("Opus is listed");
         click(opus, cx);
         assert_eq!(picks(&root, cx), Picks::default());
         assert!(bounds(&root, "chat-said", cx).is_none());
@@ -1801,7 +1791,7 @@ mod window_tests {
         let (root, cx) = window(&mut app, None);
         let model = bounds(&root, "pick-model", cx).expect("the model button is drawn");
         click(model, cx);
-        let list = rested(&root, "model-picker", cx).expect("the list is open");
+        let list = bounds(&root, "model-picker", cx).expect("the list is open");
         assert_eq!(list.size.width, px(320.));
         assert_eq!((list.left(), list.bottom()), (model.left(), model.top() - px(8.)));
         let row = cx.debug_bounds("model-row-0").expect("the default is listed");
@@ -1809,7 +1799,7 @@ mod window_tests {
         let sonnet = cx.debug_bounds("model-row-2").expect("Sonnet is listed");
         click(sonnet, cx);
         assert_eq!(picks(&root, cx).model.as_deref(), Some("sonnet"));
-        assert!(rested(&root, "model-picker", cx).is_none());
+        assert!(bounds(&root, "model-picker", cx).is_none());
         assert!(cx.debug_bounds("chat-said").is_none());
 
         let effort = cx.debug_bounds("pick-effort").expect("the effort button is drawn");
@@ -1949,7 +1939,7 @@ mod window_tests {
         cx.run_until_parked();
         assert!(focused(&root, Stop::Model, cx));
         cx.simulate_keystrokes("down");
-        assert!(rested(&root, "model-picker", cx).is_some());
+        assert!(bounds(&root, "model-picker", cx).is_some());
         // 既定, Opus (used now), Sonnet, Haiku.
         assert_eq!(active(&root, cx), Some(1));
         cx.simulate_keystrokes("up up");
@@ -1960,18 +1950,18 @@ mod window_tests {
         assert_eq!(active(&root, cx), Some(2));
         cx.simulate_keystrokes("enter");
         assert_eq!(picks(&root, cx).model.as_deref(), Some("sonnet"));
-        assert!(rested(&root, "model-picker", cx).is_none());
+        assert!(bounds(&root, "model-picker", cx).is_none());
         assert!(focused(&root, Stop::Model, cx));
         cx.simulate_keystrokes("space");
         // Opened on the model picked.
         assert_eq!(active(&root, cx), Some(2));
         cx.simulate_keystrokes("escape");
-        assert!(rested(&root, "model-picker", cx).is_none());
+        assert!(bounds(&root, "model-picker", cx).is_none());
         assert!(focused(&root, Stop::Model, cx));
         assert_eq!(picks(&root, cx).model.as_deref(), Some("sonnet"));
         // Tab closes it and goes on.
         cx.simulate_keystrokes("enter tab");
-        assert!(rested(&root, "model-picker", cx).is_none());
+        assert!(bounds(&root, "model-picker", cx).is_none());
         assert!(focused(&root, Stop::Effort, cx));
     }
 
