@@ -2560,7 +2560,8 @@ pub(super) mod tests {
                 cx.notify();
             });
             cx.run_until_parked();
-            cx.executor().advance_clock(Duration::from_millis(150));
+            // egpui's shadow runs its 150ms on the real clock, `animated` off or not.
+            std::thread::sleep(Duration::from_millis(200));
             root.update(cx, |_, cx| cx.notify());
             cx.run_until_parked();
             cx.debug_bounds("sidebar-scrolled")
