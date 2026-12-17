@@ -41,16 +41,16 @@ use super::{
     Detail, Link, Root, Screen, SidePanel,
     anim::{self, Slots},
     detail::markdown_body,
-    dock_panel::Heading,
+    dock_panel::{Heading, panel_button},
     fonts::cjk_in_sans,
     icons::icon,
     input::{InputEvent, TextInput},
     lazy_rows::lazy_rows,
     pick_text::Pick,
     theme::{
-        AMBER, AMBER_200, AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, RADIUS_LG, RADIUS_SM,
-        RADIUS_XL, RED_400, SKY_400, SURFACE, SURFACE_RAISED, alpha, border, border_hover, button, edge, quiet_button,
-        soft,
+        AMBER, AMBER_200, AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG,
+        RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, SURFACE_RAISED, alpha, border, border_hover,
+        button, edge, quiet_button, soft,
     },
     tooltip,
 };
@@ -1130,28 +1130,6 @@ struct Shows {
     now: f64,
 }
 
-/// gasho-web's `PANEL_BUTTON` (`inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-xs
-/// hover:border-border-hover disabled:opacity-50`).
-fn panel_button(id: &'static str, enabled: bool) -> Hovered<gpui::Stateful<gpui::Div>> {
-    div()
-        .id(id)
-        .px(px(10.))
-        .py_1()
-        .flex()
-        .flex_none()
-        .whitespace_nowrap()
-        .items_center()
-        .justify_center()
-        .gap(px(6.))
-        .rounded(px(RADIUS_LG))
-        .border_1()
-        .border_color(border())
-        .tw_text_xs()
-        .hover_now(move |b| if enabled { b.border_color(border_hover()) } else { b })
-        .when(enabled, |b| b.cursor_pointer())
-        .when(!enabled, |b| b.opacity(0.5))
-}
-
 fn folder_actions(root: &Root, online: bool, layer: &Slots, cx: &Context<Root>) -> Vec<AnyElement> {
     let can_create = online && root.files.create.is_none();
     vec![
@@ -1185,10 +1163,19 @@ fn file_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) 
                     b.on_click(cx.listener(|this, _, window, cx| this.discard_panel_draft(false, window, cx)))
                 })
                 .into_any_element(),
-            button("save-panel-file", if saving { "保存中…" } else { "保存" }, can_save)
-                .h(px(28.))
-                .px(px(10.))
-                .tw_text_xs()
+            // gasho-web's `cn(PANEL_BUTTON, "border-transparent bg-primary font-medium text-primary-foreground
+            // hover:opacity-90")`, whose border still takes `border-hover` under the pointer; one that cannot be
+            // pressed stays at half (`disabled:opacity-50`, which Tailwind puts after `hover:`).
+            panel_button("save-panel-file", can_save)
+                .border_color(gpui::transparent_black())
+                .bg(PRIMARY())
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(PRIMARY_FG())
+                .hover_now(move |b| {
+                    let b = b.border_color(border_hover());
+                    if can_save { b.opacity(0.9) } else { b }
+                })
+                .child(if saving { "保存中…" } else { "保存" })
                 .tooltip(tooltip::text("保存する（Ctrl+S・⌘S）"))
                 .when(can_save, |b| {
                     b.on_click(cx.listener(|this, _, _, cx| this.save_panel_file(cx)))
@@ -1221,6 +1208,7 @@ fn file_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) 
 fn reload_button(online: bool, loading: bool, layer: &Slots, cx: &Context<Root>) -> Hovered<gpui::Stateful<gpui::Div>> {
     let enabled = online && !loading;
     panel_button("reload-files-panel", enabled)
+        .debug_selector(|| "reload-files-panel".into())
         .tooltip(tooltip::text("再読み込み"))
         .child(if loading {
             anim::spinner("reload-files-panel-spin", "refresh-cw", 14., anim::dimmed(FOREGROUND()))

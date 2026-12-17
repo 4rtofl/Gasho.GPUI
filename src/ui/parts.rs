@@ -2861,6 +2861,101 @@ mod tests {
         assert_eq!(content.top(), heading.bottom());
     }
 
+    /// The graph of s1's folder read, 60 commits long, with its page on GitHub.
+    fn graph_read(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        use gasho_gpui::state::{GitCommit, GitGraph, GitHubRepo};
+
+        let commits = (0..60)
+            .map(|i| GitCommit {
+                hash: format!("c{i}"),
+                parents: if i < 59 {
+                    vec![format!("c{}", i + 1)]
+                } else {
+                    Vec::new()
+                },
+                subject: format!("件名 {i}"),
+                author: "author".into(),
+                at: 0.,
+                refs: Vec::new(),
+            })
+            .collect();
+        root.update(cx, |root, cx| {
+            root.graph.loading = false;
+            root.graph.error = None;
+            root.graph.show(GitGraph {
+                root: "/repo".into(),
+                head: Some("main".into()),
+                head_hash: None,
+                branches: Vec::new(),
+                commits,
+                truncated: false,
+                changes: None,
+                github: Some(GitHubRepo {
+                    owner: "o".into(),
+                    name: "r".into(),
+                    url: "https://github.com/o/r".into(),
+                }),
+            });
+            cx.notify();
+        });
+        dock_drawn(root, cx);
+    }
+
+    // gasho-web's `PANEL_BUTTON` heads the graph and the files alike: 26px high with its words (a line of `text-xs` and
+    // `py-1` in its border), 10px at its sides (`px-2.5`), 6px apart (`gap-1.5`). Reloading shows its arrows
+    // (`size-3.5`) alone, with no line of text: 24px high, as gasho-web's `inline-flex` is, and centered beside the rest.
+    #[test]
+    fn the_panels_buttons_are_gasho_web_s_panel_button() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
+        root.update(cx, |root, cx| root.open_panel(SidePanel::Graph { repo: None }, cx));
+        graph_read(&root, cx);
+        let (github, reload) = (drawn("graph-github", cx), drawn("graph-reload", cx));
+        let arrows_alone = size(px(1. + 10. + 14. + 10. + 1.), px(1. + 4. + 14. + 4. + 1.));
+        assert_eq!(reload.size, arrows_alone);
+        assert_eq!(github.size.height, px(26.));
+        assert_eq!(reload.left() - github.right(), px(6.));
+        assert_eq!(reload.center().y, github.center().y);
+
+        root.update(cx, |root, cx| {
+            root.open_panel(SidePanel::Folder { path: "/repo".into() }, cx)
+        });
+        dock_drawn(&root, cx);
+        assert_eq!(drawn("reload-files-panel", cx).size, arrows_alone);
+    }
+
+    // gasho-web's `RepoTabs` lead what the graph shows (`-mx-4 mb-4`): under the body's padding, their line out to the
+    // panel's edges, and scrolled with what follows them, under the heading, which stays.
+    #[test]
+    fn the_repositories_tabs_lead_the_graph_and_scroll_with_it() {
+        let mut app = TestAppContext::single();
+        let session = json!({
+            "sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle",
+            "repos": [{"path": "a"}, {"path": "b"}]
+        });
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, session));
+        root.update(cx, |root, cx| root.open_graph(None, cx));
+        graph_read(&root, cx);
+        let (dock, heading) = (drawn("dock-body", cx), drawn("panel-heading", cx));
+        let (tabs, content) = (drawn("graph-repos", cx), drawn("graph-content", cx));
+        assert_eq!((tabs.left(), tabs.size.width), (dock.left(), dock.size.width));
+        assert_eq!(tabs.top() - heading.bottom(), px(16.));
+        // A tab's line of text-sm and `py-2`, and its underline lying on the tabs' line (`-mb-px border-b-2`).
+        assert_eq!(tabs.size.height, px(20. + 16. + 2.));
+        assert_eq!(content.top() - tabs.bottom(), px(16.));
+
+        // The wheel turned over the tabs scrolls the panel.
+        cx.simulate_event(ScrollEvent {
+            position: tabs.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-200.))),
+            ..Default::default()
+        });
+        dock_drawn(&root, cx);
+        assert_eq!(drawn("panel-heading", cx), heading);
+        assert_eq!(drawn("graph-repos", cx).top(), tabs.top() - px(200.));
+        assert_eq!(drawn("graph-content", cx).top(), content.top() - px(200.));
+    }
+
     // gasho-web's `SidePanel` closes on the Esc pressed in it while it sits beside the conversation (`docked`): not on
     // one pressed in the message box or elsewhere in the window, nor once it takes the conversation's place.
     #[test]

@@ -6,11 +6,16 @@ use gasho_gpui::{
     file_text::parent_path,
     state::{ClientToHub, HubToClient},
 };
-use gpui::{AnyElement, AnyView, App, BoxShadow, Context, FontWeight, SharedString, Window, div, hsla, prelude::*, px};
+use gpui::{
+    AnyElement, AnyView, App, BoxShadow, Context, Div, ElementId, FontWeight, SharedString, Stateful, Window, div,
+    hsla, prelude::*, px,
+};
 
-use super::anim::{GroupHoverExt, HoverColorsExt};
+use super::anim::{GroupHoverExt, HoverColorsExt, Hovered};
 use super::icons::icon;
-use super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, SURFACE_RAISED, TwShadow, TwText, border};
+use super::theme::{
+    BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, SURFACE_RAISED, TwShadow, TwText, border, border_hover,
+};
 use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel, resize_edge, terminal, tooltip};
 
 pub(super) const MIN_WIDTH: f32 = 380.;
@@ -426,6 +431,31 @@ impl Root {
     }
 }
 
+/// A small bordered button of a panel's heading, and of what a panel or an image's viewer shows, as gasho-web's
+/// `PANEL_BUTTON` (`inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-xs
+/// hover:border-border-hover disabled:opacity-50`): 26px high, a line of `text-xs` in its border. Its border takes
+/// `border-hover` under the pointer even where it cannot be pressed, as gasho-web's `hover:` does on a disabled button.
+/// Its text takes the color of what it is in, as gasho-web's does, unless it is given one.
+pub(super) fn panel_button(id: impl Into<ElementId>, enabled: bool) -> Hovered<Stateful<Div>> {
+    div()
+        .id(id)
+        .px(px(10.))
+        .py_1()
+        .flex()
+        .flex_none()
+        .whitespace_nowrap()
+        .items_center()
+        .justify_center()
+        .gap(px(6.))
+        .rounded(px(RADIUS_LG))
+        .border_1()
+        .border_color(border())
+        .tw_text_xs()
+        .hover_now(|b| b.border_color(border_hover()))
+        .when(enabled, |b| b.cursor_pointer())
+        .when(!enabled, |b| b.opacity(0.5))
+}
+
 /// What heads a panel (gasho-web's `SidePanel`'s `title`, `subtitle` and `actions`): beside the conversation, atop the
 /// panel ([`Heading::beside`]); in its place, in the top bar ([`Heading::in_top_bar`]).
 pub(super) struct Heading {
@@ -607,6 +637,18 @@ impl Root {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // gasho-web's `PANEL_BUTTON` is `rounded-lg`. Its height and its sides are measured where the panels draw it.
+    #[test]
+    fn a_panel_button_is_rounded_lg() {
+        let mut button = panel_button("button", false);
+        let radii = &button.style().corner_radii;
+        let lg = Some(px(RADIUS_LG).into());
+        assert_eq!(
+            [radii.top_left, radii.top_right, radii.bottom_right, radii.bottom_left],
+            [lg; 4]
+        );
+    }
 
     #[test]
     fn panel_width_fits_the_room_in_both_layouts() {

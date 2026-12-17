@@ -14,7 +14,8 @@ use gpui::{
 };
 
 use super::anim::HoverColorsExt;
-use super::theme::{MUTED_FG, RADIUS_LG, RADIUS_XL, TwText, border, border_hover};
+use super::dock_panel::panel_button;
+use super::theme::{MUTED_FG, RADIUS_XL, TwText, border};
 use super::{MediaEntry, Root, Screen, enter, icons::icon, tooltip};
 
 /// What is said when the image cannot be shown (gasho-web's `AttachedImage`).
@@ -320,21 +321,10 @@ pub(super) fn render(
                             .child(format!("{}%", (view.scale * 100.).round())),
                     )
                     .child(
-                        div()
-                            .id("attached-viewer-fit")
+                        // In the colour of the line it is in.
+                        panel_button("attached-viewer-fit", true)
                             .debug_selector(|| "attached-viewer-fit".into())
                             .tooltip(tooltip::text("画像の全体が収まる大きさに戻す"))
-                            // gasho-web's `PANEL_BUTTON`, in the colour of the line it is in.
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .px(px(10.))
-                            .py_1()
-                            .rounded(px(RADIUS_LG))
-                            .border_1()
-                            .border_color(border())
-                            .cursor_pointer()
-                            .hover_now(|b| b.border_color(border_hover()))
                             .child(icon("maximize", 14., MUTED_FG()))
                             .child("全体を表示")
                             .on_click(cx.listener(|this, _, _, cx| this.fit_attached_image(cx))),
