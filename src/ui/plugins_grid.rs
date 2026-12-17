@@ -817,6 +817,7 @@ fn card_button(
         Look::Primary => (FOREGROUND().into(), FOREGROUND().into(), BACKGROUND()),
     };
     let spin_id = SharedString::from(format!("plugin-card-spin-{}", e.id));
+    let label_id = format!("plugin-card-label-{}", e.id);
     let layer = layer.clone();
     let snappy = Timing::Spring(Spring::SNAPPY);
     // `initial={{ opacity: 0, y: -6 }}`, `exit={{ opacity: 0, y: 6 }}`, springSnappy.
@@ -858,6 +859,10 @@ fn card_button(
                 _ => None,
             };
             row()
+                .debug_selector({
+                    let label_id = label_id.clone();
+                    move || label_id
+                })
                 .relative()
                 .top(px(y))
                 .opacity(opacity)
@@ -1221,4 +1226,132 @@ fn machine_states(info: &PluginInfo, machines: &[MachineInfo]) -> Div {
                 b.child(div().mt_0p5().tw_text_xs().text_color(rgb(RED_400)).child(error))
             })
     }))
+}
+
+// Linux only, as `ui::tests`, whose Root these use.
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use gpui::{TestAppContext, VisualTestContext, size};
+    use serde_json::json;
+
+    use super::super::Route;
+    use super::super::parts::window_for_test;
+    use super::super::tests::root_for_test;
+    use super::*;
+
+    /// The plugins screen, 1400 wide: gasho-hub keeps the plugin a at 1.0.0, which the catalog has at 1.1.0.
+    fn window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx) = window_for_test(app, |cx| {
+            let mut root = root_for_test("", "", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.plugins = serde_json::from_value(json!([
+                {"id": "a", "enabled": true, "manifest": {"name": "a", "version": "1.0.0"}}
+            ]))
+            .unwrap();
+            live.machines.catalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+                {"id": "a", "version": "1.1.0", "api": "1.0"}]}))
+            .unwrap();
+            root.go(Route::Plugins, cx);
+            root
+        });
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        redraw(&root, cx);
+        (root, cx)
+    }
+
+    fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+
+    fn advance(root: &Entity<Root>, cx: &mut VisualTestContext, by: Duration) {
+        cx.executor().advance_clock(by);
+        redraw(root, cx);
+    }
+
+    // gasho-web's `PluginsGrid`: 「外す」 hides the plugin and offers 「元に戻す」 for 5 seconds (`UNDO_MS`), and only
+    // then sends the removal; 「元に戻す」 within them sends nothing, and the toast says the plugin was kept for 1.4
+    // seconds (`RESTORED_MS`).
+    #[gpui::test]
+    fn a_removal_waits_5_seconds_while_undo_is_offered(app: &mut TestAppContext) {
+        let (root, cx) = window(app);
+        let ms = Duration::from_millis;
+        // What waits to be removed, whether the toast is there, and why the plugin could not be removed.
+        let state = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| {
+                let removal = &root.plugins.grid.removal;
+                (
+                    removal.waiting.as_ref().map(|(id, _)| id.clone()),
+                    removal.toast.is_some(),
+                    root.plugins.errors.get("a").map(|e| e.to_string()),
+                )
+            })
+        };
+        root.update(cx, |root, cx| root.grid_remove("a", "a", cx));
+        redraw(&root, cx);
+        advance(&root, cx, UNDO - ms(100));
+        assert_eq!(state(cx), (Some("a".into()), true, None), "still offered");
+        root.update(cx, |root, cx| root.grid_undo(cx));
+        redraw(&root, cx);
+        advance(&root, cx, ms(200));
+        assert_eq!(state(cx), (None, true, None), "kept, and said so");
+        advance(&root, cx, RESTORED);
+        assert_eq!(state(cx), (None, false, None), "said for a while");
+
+        // Left alone, it is removed once the 5 seconds are up (here the removal cannot be sent, which is said).
+        root.update(cx, |root, cx| root.grid_remove("a", "a", cx));
+        redraw(&root, cx);
+        advance(&root, cx, UNDO - ms(100));
+        assert_eq!(state(cx).0.as_deref(), Some("a"), "still offered");
+        advance(&root, cx, ms(200));
+        let (waiting, toast, error) = state(cx);
+        assert_eq!((waiting, toast), (None, false));
+        assert!(error.is_some_and(|e| e.starts_with("外せませんでした。")), "sent");
+    }
+
+    // gasho-web's 「入れました」「更新しました」 stay on a card's button for 2 seconds (`DONE_MS`).
+    #[gpui::test]
+    fn what_was_done_stays_on_a_card_2_seconds(app: &mut TestAppContext) {
+        let (root, cx) = window(app);
+        let done = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.plugins.grid.done.contains_key("a"));
+        root.update(cx, |root, cx| root.grid_done("a", false, cx));
+        advance(&root, cx, DONE - Duration::from_millis(100));
+        assert!(done(cx));
+        advance(&root, cx, Duration::from_millis(200));
+        assert!(!done(cx));
+    }
+
+    // gasho-web's label of a card's button (`AnimatePresence mode="wait"`): the one shown goes 6 down
+    // (`exit={{ y: 6 }}`), and only then does the next come from 6 above (`initial={{ y: -6 }}`), both by
+    // `springSnappy`.
+    #[gpui::test]
+    fn a_card_s_button_label_goes_down_and_the_next_comes_from_above_by_spring_snappy(app: &mut TestAppContext) {
+        let (root, cx) = window(app);
+        let ms = Duration::from_millis;
+        let top = |cx: &mut VisualTestContext| f32::from(cx.debug_bounds("plugin-card-label-a").expect("drawn").top());
+        let near =
+            |drawn: f32, want: f32, what: &str| assert!((drawn - want).abs() < 0.5, "{what}: {drawn}, not {want}");
+        let rest = top(cx);
+        // 「更新」 gives way to 「更新しました」 in the frame drawn now.
+        root.update(cx, |root, cx| root.grid_done("a", false, cx));
+        redraw(&root, cx);
+        advance(&root, cx, ms(50));
+        let going = Spring::SNAPPY.set_off(0., 6., 0.);
+        near(top(cx) - rest, going.value(0.05), "going, 50ms in");
+        let gone = going.duration().max(Spring::SNAPPY.set_off(1., 0., 0.).duration());
+        advance(&root, cx, gone - ms(50));
+        let coming = top(cx);
+        advance(&root, cx, ms(50));
+        let coming_50 = top(cx);
+        advance(&root, cx, ms(1000));
+        let shown = top(cx);
+        near(coming - shown, -6., "coming");
+        near(
+            coming_50 - shown,
+            Spring::SNAPPY.set_off(-6., 0., 0.).value(0.05),
+            "coming, 50ms in",
+        );
+    }
 }
