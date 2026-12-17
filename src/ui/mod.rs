@@ -196,6 +196,10 @@ pub fn over_limit(text: &str) -> bool {
 /// How old the plan usage gasho-hub knows may be: for the footer, and while its details are open.
 const USAGE_MAX_AGE_MS: u64 = 5 * 60_000;
 const USAGE_DETAILS_MAX_AGE_MS: u64 = 60_000;
+/// How long a session just started may be missing from its working server's list before its page says it is not found
+/// (gasho-web's `STARTING_MS`): an older gasho-daemon answers before it sends the list that has the session.
+const STARTING_FOR: Duration = Duration::from_secs(30);
+
 /// How often the footer asks for the plan usage (gasho-web's `ASK_EVERY_MS`): gasho-hub reads it anew only once it is
 /// older than the footer or its details may show, and answers from what it knows till then.
 const USAGE_ASK_EVERY: Duration = Duration::from_secs(60);
@@ -526,6 +530,9 @@ struct Live {
     /// The `requestId` of the `session.launch` the tabs' "+" sent, and what it starts: sent again with `trust` from
     /// the launcher, should Claude Code ask whether to trust the folder.
     tab_launch: Option<(String, Launch)>,
+    /// The sessions a start from here answered with (`session.launch`, `session.fork`, `session.resume`) that their
+    /// working server has not listed yet, and when they were answered (gasho-web's `rememberStarting`).
+    starting: HashMap<(String, String), Instant>,
     /// The session a category's 「＋」 started, until its answer comes.
     heading_launch: Option<sidebar::Launching>,
     /// Why the tabs' "+" could not start a session: told among the tabs until it is pressed again, or another session
@@ -1675,6 +1682,47 @@ impl Live {
         self.read_skills();
     }
 
+    /// A session a start answered with, before its working server lists it (gasho-web's `rememberStarting`): only the
+    /// starts' results tell a session.
+    fn remember_starting(&mut self, machine: &str, result: &CommandResult, now: Instant) {
+        let Some(session_id) = result.session_id.as_ref().filter(|_| result.ok) else {
+            return;
+        };
+        if self.machines.session(machine, session_id).is_some() {
+            return;
+        }
+        self.starting.retain(|_, at| now.duration_since(*at) < STARTING_FOR);
+        self.starting.insert((machine.to_owned(), session_id.clone()), now);
+    }
+
+    /// The sessions the working servers list are started: one of them missing later has ended (gasho-web's
+    /// `forgetStarting`).
+    fn forget_listed_starting(&mut self) {
+        let machines = &self.machines;
+        self.starting
+            .retain(|(machine, session_id), _| machines.session(machine, session_id).is_none());
+    }
+
+    /// Why the open session's page does not show it, if it does not (gasho-web's `SessionNotShown`): it is not listed, or
+    /// Gasho did not start it. Before the first list of the working servers, nothing is known to be missing.
+    fn not_shown(&self, now: Instant) -> Option<pages::NotShown> {
+        let detail = self.detail.as_ref().filter(|_| self.machines.received)?;
+        let (machine_id, session_id) = (&detail.transcript.machine, &detail.transcript.session_id);
+        let machine = self.machines.list.iter().find(|m| m.id == *machine_id);
+        let session = machine.and_then(|m| m.sessions.iter().find(|s| s.session_id == *session_id));
+        let starting = self
+            .starting
+            .get(&(machine_id.clone(), session_id.clone()))
+            .and_then(|at| STARTING_FOR.checked_sub(now.duration_since(*at)))
+            .filter(|left| !left.is_zero() && machine.is_some_and(|m| m.connected));
+        match (session, starting) {
+            (Some(session), _) if session.managed => None,
+            (Some(_), _) => Some(pages::NotShown::NotGasho),
+            (None, Some(left)) => Some(pages::NotShown::Starting(left)),
+            (None, None) => Some(pages::NotShown::Missing(machine.map(|m| m.name.clone()))),
+        }
+    }
+
     /// Whether the open session's footer shows the limits of a Claude.ai plan that its machine can read: what gasho-web
     /// asks for the usage on.
     fn reads_usage(&self) -> bool {
@@ -2131,6 +2179,8 @@ pub struct Root {
     working_tick: Option<Task<()>>,
     /// Waits for the next minute's read of the plan usage the open session's footer shows.
     usage_tick: Option<Task<()>>,
+    /// Waits for the open session's page to say that it is no longer starting ([`STARTING_FOR`]).
+    starting_tick: Option<Task<()>>,
     /// For the next `requestId` sent on `/ws/client`.
     next_request: u64,
     /// For the generation of the next image asked for.
@@ -2368,6 +2418,7 @@ impl Root {
             working: None,
             working_tick: None,
             usage_tick: None,
+            starting_tick: None,
             next_request: 0,
             next_media: 0,
             next_file_op: 0,
@@ -2654,6 +2705,7 @@ impl Root {
             home_kept: None,
             removing: Vec::new(),
             tab_launch: None,
+            starting: HashMap::new(),
             heading_launch: None,
             tab_launch_error: None,
             protocol: None,
@@ -2918,6 +2970,9 @@ impl Root {
                 if machines_changed && self.accounts.usage_to_read(&live.machines) {
                     live.read_account_usage(None);
                 }
+                if machines_changed {
+                    live.forget_listed_starting();
+                }
                 if let Some(HubToClient::CommandResult {
                     machine,
                     request_id,
@@ -2926,6 +2981,7 @@ impl Root {
                 {
                     self.accounts.result(&live.machines.list, machine, request_id, result);
                     self.automations.result(machine, request_id, result);
+                    live.remember_starting(machine, result, cx.background_executor().now());
                 }
                 for machine in live.machines.take_stale() {
                     live.send(&ClientToHub::MachineGet { machine }).ok();
@@ -4338,6 +4394,33 @@ impl Root {
         working
     }
 
+    /// Why the open session's page does not show it, if it does not; while it says the session is starting, it is drawn
+    /// again once that is no longer so, as gasho-web's `useNow(1_000)` draws it again.
+    fn session_not_shown(&mut self, cx: &mut Context<Self>) -> Option<pages::NotShown> {
+        let now = cx.background_executor().now();
+        let why = match &self.screen {
+            Screen::Connected(live) if matches!(live.route, Route::Session { .. }) => live.not_shown(now),
+            _ => None,
+        };
+        match &why {
+            Some(pages::NotShown::Starting(left)) => {
+                let left = *left;
+                self.starting_tick.get_or_insert_with(|| {
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(left).await;
+                        this.update(cx, |this, cx| {
+                            this.starting_tick = None;
+                            cx.notify();
+                        })
+                        .ok();
+                    })
+                });
+            }
+            _ => self.starting_tick = None,
+        }
+        why
+    }
+
     /// While the open session's footer shows the limits of a Claude.ai plan, asks for them each [`USAGE_ASK_EVERY`]
     /// (gasho-web's `useUsageReads`), for them to stay as new as the footer, or its details while open, may show them.
     fn ask_usage_each_minute(&mut self, cx: &mut Context<Self>) {
@@ -5050,6 +5133,7 @@ impl Render for Root {
         self.sidebar_items_sorting_frame(window, cx);
         let page = div().id("root").relative().size_full().flex();
         let follow = std::mem::take(&mut self.palette_follow);
+        let not_shown = self.session_not_shown(cx);
         let Screen::Connected(live) = &self.screen else {
             return page.child(auth::render(self, &self.screen, idle, cx));
         };
@@ -5066,6 +5150,10 @@ impl Render for Root {
         // While the window is narrow, the files or the Git graph take the conversation's place, as on gasho-web.
         let alone = self.alone_panel(main_width, cx);
         let main = match (&live.route, &live.detail, alone) {
+            // gasho-web's `SessionNotShown`, in place of all of the session's screen.
+            (Route::Session { .. }, Some(_), _) if let Some(why) = &not_shown => {
+                pages::render_session_not_shown(why, &self.parts.layers(), cx)
+            }
             (Route::Session { .. }, Some(_), Some(alone)) => alone,
             (Route::Session { .. }, Some(detail), None) => {
                 let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
@@ -5151,8 +5239,10 @@ impl Render for Root {
         if !home::home_shown(live) {
             self.notifications.forget();
         }
+        // The page of a session not shown has no panel beside it (gasho-web's `SessionNotShown` takes the session's place).
         let dock = self
             .dock_layout(main_width)
+            .filter(|_| not_shown.is_none())
             .map(|layout| self.parts.docked(layout, main_width));
         let main = div()
             .flex_1()
@@ -8790,6 +8880,7 @@ mod tests {
             home_kept: None,
             removing: Vec::new(),
             tab_launch: None,
+            starting: HashMap::new(),
             heading_launch: None,
             tab_launch_error: None,
             protocol: None,
@@ -8829,6 +8920,7 @@ mod tests {
             working: None,
             working_tick: None,
             usage_tick: None,
+            starting_tick: None,
             next_request: 0,
             next_media: 0,
             next_file_op: 0,

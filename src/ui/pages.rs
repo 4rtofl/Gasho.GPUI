@@ -2,14 +2,15 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The worktree landing page and the bands above the page.
+//! The worktree landing page, the page of a session that is not shown, and the bands above the page.
 
 use crate::ui::theme::rgb;
 use gasho_gpui::hub::ProtocolMismatch;
 use gasho_gpui::worktree::WorktreeEntry;
-use gpui::{Context, Div, FontWeight, SharedString, div, prelude::*, px, rgba};
+use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px, rgba};
+use std::time::Duration;
 
-use super::anim::HoverColorsExt;
+use super::anim::{HoverColorsExt, spinner};
 use super::icons::icon;
 use super::parts::RootLayers;
 use super::scrollbar::ScrollbarsExt;
@@ -54,7 +55,7 @@ pub(super) fn render_worktree(
                             .gap_4()
                             .tw_text_sm()
                             .text_color(MUTED_FG())
-                            .child(home_link(cx))
+                            .child(home_link("worktree-home", cx))
                             .child(if live.machines.received {
                                 "この worktree はサイドバーにありません。"
                             } else {
@@ -77,7 +78,7 @@ pub(super) fn render_worktree(
         .when_some(machine, |b, machine| b.child(session_tabs::render_worktree_tabs(live, machine, popover, layers, cx)))
         .child(div().id("worktree-page").flex_1().min_h_0().overflow_y_scroll().child(
             div().mx_auto().w_full().max_w(px(768.)).p_6().flex().flex_col().gap_4().tw_text_sm().text_color(MUTED_FG())
-                .child(home_link(cx))
+                .child(home_link("worktree-home", cx))
                 .child(div().min_w_0()
                     .child(div().truncate().tw_text_lg().font_weight(FontWeight::SEMIBOLD).text_color(FOREGROUND()).child(entry.title().to_owned()))
                     .child(div().truncate().tw_text_xs().child(worktree_place(entry))))
@@ -98,11 +99,71 @@ pub(super) fn render_worktree(
         .into_any_element()
 }
 
-/// 「ホーム」 above the page (gasho-web's `HomeLink`).
-fn home_link(cx: &Context<Root>) -> impl IntoElement + use<> {
+/// Why a session's page does not show it (gasho-web's `SessionNotShown`).
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum NotShown {
+    /// Started from here, and not listed by its working server yet: for the time left.
+    Starting(Duration),
+    /// Listed by its working server, which Gasho did not start.
+    NotGasho,
+    /// Not listed: it ended, or its working server's gasho-daemon is not connected. The working server's name, when it
+    /// is known.
+    Missing(Option<String>),
+}
+
+/// The page of a session that is not shown (gasho-web's `SessionNotShown`): 「ホーム」, and why.
+pub(super) fn render_session_not_shown(why: &NotShown, layers: &RootLayers<'_>, cx: &Context<Root>) -> AnyElement {
+    let said = match why {
+        NotShown::Starting(_) => div()
+            .debug_selector(|| "session-starting".into())
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(spinner("session-starting", "loader-circle", 16., MUTED_FG()).over(layers.root))
+            .child("セッションを起動しています。まもなく表示されます。"),
+        NotShown::NotGasho => div()
+            .debug_selector(|| "session-not-gasho".into())
+            .child("このセッションは Gasho から起動したものではないので、表示しません。"),
+        NotShown::Missing(name) => div().debug_selector(|| "session-missing".into()).child(format!(
+            "このセッションは見つかりません。終了したか、{} の gasho-daemon が接続していません。",
+            name.as_deref().unwrap_or("この working server")
+        )),
+    };
+    div()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .id("session-not-shown")
+                .debug_selector(|| "session-not-shown".into())
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(
+                    div()
+                        .mx_auto()
+                        .w_full()
+                        .max_w(px(768.))
+                        .p_6()
+                        .tw_text_sm()
+                        .text_color(MUTED_FG())
+                        .child(home_link("session-home", cx))
+                        .child(said.mt_4()),
+                )
+                .scrollbars(),
+        )
+        .into_any_element()
+}
+
+/// 「ホーム」 above the page (gasho-web's `HomeLink` and `BackLink`).
+fn home_link(id: &'static str, cx: &Context<Root>) -> impl IntoElement + use<> {
     div().flex().child(
         div()
-            .id("worktree-home")
+            .id(id)
+            .debug_selector(move || id.into())
             .flex()
             .items_center()
             .gap_1()
@@ -270,5 +331,125 @@ mod tests {
 
         entry.name = None;
         assert_eq!(worktree_place(&entry), "build · /work/tree");
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod not_shown_tests {
+    use std::time::Duration;
+
+    use gasho_gpui::state::CommandResult;
+    use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, size};
+    use serde_json::{Value, json};
+
+    use super::super::parts::window_for_test;
+    use super::super::tests::root_for_test;
+    use super::super::{STARTING_FOR, Screen};
+    use super::*;
+
+    /// A window on the session s1 of the working server "box", which lists `sessions`.
+    fn window(app: &mut TestAppContext, connected: bool, sessions: Value) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx) = window_for_test(app, move |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            list(&mut root, connected, sessions);
+            root
+        });
+        cx.simulate_resize(size(px(1200.), px(900.)));
+        cx.run_until_parked();
+        (root, cx)
+    }
+
+    fn list(root: &mut Root, connected: bool, sessions: Value) {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.machines.list = vec![
+            serde_json::from_value(json!({
+                "id": "m1", "name": "box", "connected": connected, "daemonVersion": "1.60.0", "sessions": sessions,
+            }))
+            .expect("a machine"),
+        ]
+        .into();
+        live.machines.received = true;
+        live.forget_listed_starting();
+    }
+
+    /// What the page shows: that the session is starting, that Gasho did not start it, that it is not found, or the
+    /// session's screen.
+    fn shown(root: &Entity<Root>, cx: &mut VisualTestContext) -> [bool; 4] {
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        [
+            "session-starting",
+            "session-not-gasho",
+            "session-missing",
+            "message-box",
+        ]
+        .map(|s| cx.debug_bounds(s).is_some())
+    }
+
+    // gasho-web's `SessionNotShown`: one the working server does not list is not found, one Gasho did not start is
+    // not shown, and 「ホーム」 goes home.
+    #[test]
+    fn a_session_not_listed_or_not_started_from_gasho_is_not_shown() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, true, json!([]));
+        assert_eq!(shown(&root, cx), [false, false, true, false]);
+        let now = cx.executor().now();
+        root.read_with(cx, |root, _| {
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            assert_eq!(live.not_shown(now), Some(NotShown::Missing(Some("box".into()))));
+        });
+        let session =
+            |managed: bool| json!([{"sessionId": "s1", "cwd": "/repo", "managed": managed, "status": "idle"}]);
+        root.update(cx, |root, _| list(root, true, session(false)));
+        assert_eq!(shown(&root, cx), [false, true, false, false]);
+        root.update(cx, |root, _| list(root, true, session(true)));
+        assert_eq!(shown(&root, cx), [false, false, false, true]);
+
+        root.update(cx, |root, _| list(root, true, json!([])));
+        assert_eq!(shown(&root, cx), [false, false, true, false]);
+        let home = cx.debug_bounds("session-home").expect("「ホーム」 is drawn");
+        cx.simulate_click(home.center(), Modifiers::none());
+        root.read_with(cx, |root, _| {
+            assert!(matches!(&root.screen, Screen::Connected(live) if live.route == Route::Home));
+        });
+    }
+
+    // gasho-web's `startingSession`: a session a start from here answered with says it is starting for 30 seconds
+    // while its working server does not list it, and then that it is not found; an offline one's is not found at once.
+    #[test]
+    fn a_session_started_from_here_is_starting_for_30_seconds() {
+        let started: CommandResult = serde_json::from_value(json!({"ok": true, "sessionId": "s1"})).expect("a result");
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, true, json!([]));
+        root.update(cx, |root, cx| {
+            let now = cx.background_executor().now();
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.remember_starting("m1", &started, now);
+        });
+        assert_eq!(shown(&root, cx), [true, false, false, false]);
+        cx.executor().advance_clock(STARTING_FOR - Duration::from_secs(1));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("session-starting").is_some());
+        // Drawn again as the 30 seconds end, with nothing else to draw it.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("session-missing").is_some());
+
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, false, json!([]));
+        root.update(cx, |root, cx| {
+            let now = cx.background_executor().now();
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.remember_starting("m1", &started, now);
+        });
+        assert_eq!(shown(&root, cx), [false, false, true, false], "offline");
     }
 }
