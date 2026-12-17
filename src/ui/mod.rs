@@ -123,7 +123,7 @@ use gasho_gpui::state::{
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::turns;
-use gasho_gpui::usage::now_ms;
+use gasho_gpui::usage::{self, now_ms};
 use gasho_gpui::working::{self, Working};
 use gasho_gpui::worktree::grouping::{self, Group, Grouping};
 use gasho_gpui::worktree::{self, Row, WorktreeEntry};
@@ -196,6 +196,9 @@ pub fn over_limit(text: &str) -> bool {
 /// How old the plan usage gasho-hub knows may be: for the footer, and while its details are open.
 const USAGE_MAX_AGE_MS: u64 = 5 * 60_000;
 const USAGE_DETAILS_MAX_AGE_MS: u64 = 60_000;
+/// How often the footer asks for the plan usage (gasho-web's `ASK_EVERY_MS`): gasho-hub reads it anew only once it is
+/// older than the footer or its details may show, and answers from what it knows till then.
+const USAGE_ASK_EVERY: Duration = Duration::from_secs(60);
 
 /// How long the skills read are not read again, as gasho-web keeps them.
 const SKILLS_FRESH: Duration = Duration::from_secs(60);
@@ -1668,25 +1671,37 @@ impl Live {
     /// Asks for what the open session's screen shows besides its transcript: the skills of its Claude Code (unless
     /// read within [`SKILLS_FRESH`]) and the plan usage of its machine, when the machine can tell them.
     fn read_extras(&mut self, max_age_ms: u64) {
+        self.read_usage(max_age_ms);
+        self.read_skills();
+    }
+
+    /// Whether the open session's footer shows the limits of a Claude.ai plan that its machine can read: what gasho-web
+    /// asks for the usage on.
+    fn reads_usage(&self) -> bool {
+        self.open_session().is_some_and(|(machine, session)| {
+            machine.connected && machine.can_read_usage && usage::on_claude_plan(machine, session)
+        })
+    }
+
+    /// Asks for the plan usage the open session's footer shows, unless gasho-hub knows it from within `max_age_ms`.
+    fn read_usage(&mut self, max_age_ms: u64) {
+        if !self.reads_usage() {
+            return;
+        }
         let Some((machine, session)) = self.open_session() else {
             return;
         };
-        // The plan usage is Claude Code's, as the skills are: a session of another agent shows neither.
         let id = machine.id.clone();
-        let usage = machine.connected && machine.can_read_usage && session.agent() == CLAUDE;
         // The usage of the account the session runs with, where it can be read; else the default account's.
         // gasho-web's `readsAccountUsage`.
         let account = session.account.clone().filter(|_| machine.can_read_account_usage);
-        if usage {
-            self.send(&ClientToHub::UsageGet {
-                machine: id.clone(),
-                max_age_ms,
-                agent: account.is_some().then_some(CLAUDE),
-                account,
-            })
-            .ok();
-        }
-        self.read_skills();
+        self.send(&ClientToHub::UsageGet {
+            machine: id,
+            max_age_ms,
+            agent: account.is_some().then_some(CLAUDE),
+            account,
+        })
+        .ok();
     }
 
     /// Asks for the skills of the open session's Claude Code, unless they are being read or were read within
@@ -2114,6 +2129,8 @@ pub struct Root {
     /// The work going on in the open session, as the window was last drawn.
     working: Option<Working>,
     working_tick: Option<Task<()>>,
+    /// Waits for the next minute's read of the plan usage the open session's footer shows.
+    usage_tick: Option<Task<()>>,
     /// For the next `requestId` sent on `/ws/client`.
     next_request: u64,
     /// For the generation of the next image asked for.
@@ -2350,6 +2367,7 @@ impl Root {
             task: None,
             working: None,
             working_tick: None,
+            usage_tick: None,
             next_request: 0,
             next_media: 0,
             next_file_op: 0,
@@ -4320,6 +4338,36 @@ impl Root {
         working
     }
 
+    /// While the open session's footer shows the limits of a Claude.ai plan, asks for them each [`USAGE_ASK_EVERY`]
+    /// (gasho-web's `useUsageReads`), for them to stay as new as the footer, or its details while open, may show them.
+    fn ask_usage_each_minute(&mut self, cx: &mut Context<Self>) {
+        let reads = matches!(&self.screen, Screen::Connected(live)
+            if matches!(live.route, Route::Session { .. }) && live.reads_usage());
+        if !reads {
+            self.usage_tick = None;
+            return;
+        }
+        self.usage_tick.get_or_insert_with(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(USAGE_ASK_EVERY).await;
+                this.update(cx, |this, cx| {
+                    this.usage_tick = None;
+                    let max_age_ms = if this.popover == Some(Popover::Usage) {
+                        USAGE_DETAILS_MAX_AGE_MS
+                    } else {
+                        USAGE_MAX_AGE_MS
+                    };
+                    if let Screen::Connected(live) = &mut this.screen {
+                        live.read_usage(max_age_ms);
+                    }
+                    // Drawn again, to wait for the next minute.
+                    cx.notify();
+                })
+                .ok();
+            })
+        });
+    }
+
     /// Waits for the next second of the work going on, while it says how long it has been going on (`timed`).
     fn tick_each_second(&mut self, timed: bool, cx: &mut Context<Self>) {
         if timed {
@@ -4907,6 +4955,7 @@ impl Render for Root {
         self.release_images(cx);
         self.restore_home_launcher(cx);
         self.working = self.sync_working(cx);
+        self.ask_usage_each_minute(cx);
         self.sync_sent_page();
         self.sync_dialog_focus(cx);
         self.sync_offer_lists(window, cx);
@@ -5060,7 +5109,12 @@ impl Render for Root {
                     panel: &self.panel,
                 };
                 let transcript = self.parts.transcript();
-                detail::render(live, detail, &self.inputs, view, transcript, cx).into_any_element()
+                let beside = self.dock_layout(main_width).filter(|dock| !dock.overlay);
+                let footer_room = footer::Room {
+                    width: main_width - beside.map_or(0., |dock| dock.width),
+                    at_edge: beside.is_none(),
+                };
+                detail::render(live, detail, &self.inputs, view, transcript, footer_room, cx).into_any_element()
             }
             (Route::Worktree { machine, path }, _, _) => {
                 // From all of them: narrowing the sidebar leaves the page open as it is.
@@ -8774,6 +8828,7 @@ mod tests {
             task: None,
             working: None,
             working_tick: None,
+            usage_tick: None,
             next_request: 0,
             next_media: 0,
             next_file_op: 0,
