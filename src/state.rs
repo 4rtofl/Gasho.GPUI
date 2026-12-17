@@ -640,7 +640,7 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// one list, added from its 「＋」, with [`UNIFIED_ACCOUNTS`]; the button of the tools by the message box's effort
 /// level, with Ultracode and Fast, with [`PROMPT_TOOLS`]; the screens of Senjus, with [`SENJU`]; the automations as
 /// Reactions, each with its conversation, with [`REACTIONS`]; a reply's `data-table` as a figure, with
-/// [`REPLY_DATA_TABLE`].
+/// [`REPLY_DATA_TABLE`]; Qwen Code's sessions, with [`QWEN_CODE`].
 pub const BETA_FEATURES: &[&str] = &[
     SIDEBAR_ITEMS,
     UNIFIED_ACCOUNTS,
@@ -648,6 +648,7 @@ pub const BETA_FEATURES: &[&str] = &[
     SENJU,
     REACTIONS,
     REPLY_DATA_TABLE,
+    QWEN_CODE,
 ];
 
 /// The sidebar's items in the order the settings set, the same for every client, and those of plugins hidden in
@@ -675,6 +676,10 @@ pub const REACTIONS: &str = "reactions";
 /// The Beta feature that has a reply's `gasho-ui` block of a `data-table` (4rtofl/Gasho.Epic#851) a figure
 /// ([`crate::reply_visual::read_block`]). Off, its check does not pass it.
 pub const REPLY_DATA_TABLE: &str = "reply-data-table";
+
+/// The server needs to know this app supports Qwen Code before it enables the feature. As in gasho-web, the
+/// daemon only reports the agent while the feature is enabled (4rtofl/Gasho.Epic#826).
+pub const QWEN_CODE: &str = "qwen-code";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {
@@ -1191,9 +1196,11 @@ pub struct AgentModel {
 pub const CLAUDE: &str = "claude";
 pub const CODEX: &str = "codex";
 pub const ANTIGRAVITY: &str = "antigravity";
+/// Qwen Code (`qwen --acp`), told only while the Beta feature [`QWEN_CODE`] is on.
+pub const QWEN: &str = "qwen";
 
 /// The agents besides Claude Code, which every gasho-daemon starts, in the order the screen offers them.
-pub const OTHER_AGENTS: [&str; 2] = [CODEX, ANTIGRAVITY];
+pub const OTHER_AGENTS: [&str; 3] = [CODEX, ANTIGRAVITY, QWEN];
 
 /// The first gasho-daemon that knows Antigravity (4rtofl/Gasho.Daemon#130): an older one never lists it.
 pub const ANTIGRAVITY_DAEMON_VERSION: &str = "1.23.2";
@@ -1206,6 +1213,7 @@ pub const ANTIGRAVITY_HUB_VERSION: &str = "1.27.2";
 pub fn agent_speaker(agent: &str) -> &str {
     match agent {
         CLAUDE => "Claude",
+        QWEN => "Qwen",
         other => agent_name(other),
     }
 }
@@ -1216,16 +1224,18 @@ pub fn agent_name(agent: &str) -> &str {
         CLAUDE => "Claude Code",
         CODEX => "Codex",
         ANTIGRAVITY => "Antigravity",
+        QWEN => "Qwen Code",
         other => other,
     }
 }
 
-/// What to run on the working server to log in to the agent.
+/// What to run on the working server to log in to the agent. Qwen Code's asks for the model to use (/auth).
 pub fn agent_login_command(agent: &str) -> Option<&'static str> {
     match agent {
         CLAUDE => Some("claude auth login"),
         CODEX => Some("codex login"),
         ANTIGRAVITY => Some("agy acp --login"),
+        QWEN => Some("qwen"),
         _ => None,
     }
 }
