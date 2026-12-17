@@ -763,7 +763,7 @@ mod tests {
         let drawn = format!("a{CODE_ROOM}x{CODE_ROOM}b");
         let inlines = Inlines {
             text: drawn.clone().into(),
-            grounds: vec![1..drawn.len() - 1],
+            grounds: std::iter::once(1..drawn.len() - 1).collect(),
             ..Inlines::default()
         };
         let copied = Copied::of(&inlines);

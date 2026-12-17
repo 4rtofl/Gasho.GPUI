@@ -1978,16 +1978,22 @@ mod tests {
         let (from, to) = (place("前の段落。", 0), place("後の段落。", "後の段落。".len()));
 
         cx.simulate_mouse_down(from, MouseButton::Left, gpui::Modifiers::none());
-        let (_, conversation) = drawn_times(&root, cx);
-        let layer = drawn::times(picked);
         cx.simulate_mouse_move(to, Some(MouseButton::Left), gpui::Modifiers::none());
+        // On along the last paragraph, over which what is shown under the pointer stays (GPUI draws the window again
+        // as the button goes down or up over what can be clicked).
+        let along = place("後の段落。", "後の".len());
+        for at in [along, to] {
+            let (_, conversation) = drawn_times(&root, cx);
+            let layer = drawn::times(picked);
+            cx.simulate_mouse_move(at, Some(MouseButton::Left), gpui::Modifiers::none());
+            assert_eq!(
+                drawn_times(&root, cx).1,
+                conversation,
+                "the conversation is not drawn again"
+            );
+            assert!(drawn::times(picked) > layer, "what is picked is drawn over it");
+        }
         cx.simulate_mouse_up(to, MouseButton::Left, gpui::Modifiers::none());
-        assert_eq!(
-            drawn_times(&root, cx).1,
-            conversation,
-            "the conversation is not drawn again"
-        );
-        assert!(drawn::times(picked) > layer, "what is picked is drawn over it");
         let grounds = conversation_pick::PAINTED.take();
         assert!(grounds.len() >= 11, "a ground for each piece picked: {grounds:?}");
         assert!(grounds.iter().all(|ground| ground.size.height > px(0.)));

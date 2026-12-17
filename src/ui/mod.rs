@@ -4809,10 +4809,9 @@ impl Root {
         }
     }
 
-    /// A press in the conversation starts picking its text there, or with Shift, moves the pick's end there. Unless
-    /// what was pressed takes the focus (a link), the focus leaves what had it (the terminal, the text of a file) for
-    /// the window, as a press on a page's text takes it to the page; the message box keeps it, left
-    /// ([`Self::leave_box`]).
+    /// A press in the conversation starts picking its text there, or with Shift, moves the pick's end there. The
+    /// terminal gives up the focus to the window, as to a page's text pressed, for Ctrl+C to copy what is picked and
+    /// not to interrupt; what else has it keeps it, as what is pressed may have just taken it (a field, a link).
     fn press_text(&mut self, event: &gpui::MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(detail) = self.detail_ref() else {
             return;
@@ -4820,7 +4819,7 @@ impl Root {
         if detail.text_picks.press(event.position, event.modifiers.shift) {
             self.parts.picked.update(cx, |_, cx| cx.notify());
         }
-        if !window.default_prevented() && !self.focus.is_focused(window) && !self.focus(INPUT, cx).is_focused(window) {
+        if self.terminal_focused(window) {
             window.focus(&self.focus, cx);
         }
     }
