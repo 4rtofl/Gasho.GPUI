@@ -21,14 +21,14 @@ use gpui::{
 use gasho_gpui::motion::Tween;
 
 use super::Root;
-use super::anim::{self, GroupHoverExt, HoverColorsExt, Hovered, Slots, Turn};
-use super::dock_panel::Heading;
+use super::anim::{self, GroupHoverExt, HoverColors, HoverColorsExt, Hovered, Slots, Turn};
+use super::dock_panel::{Heading, panel_button};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::lazy_rows::lazy_rows;
 use super::theme::{
     AMBER, AMBER_300, BACKGROUND, EMERALD, EMERALD_300, EMERALD_400, EMERALD_950, FOREGROUND, MONO, MUTED_FG,
-    RADIUS_MD, RADIUS_SM, RADIUS_XL, RED_400, SKY, SKY_300, SURFACE_RAISED, TwText, alpha, border,
+    RADIUS_SM, RADIUS_XL, RED_400, SKY, SKY_300, SURFACE_RAISED, TwText, alpha, border,
 };
 use super::tooltip;
 
@@ -162,25 +162,24 @@ pub(super) fn heading(
         .unwrap_or_else(|| session.cwd.clone());
     let github = graph.and_then(github_url).map(|url| {
         let url = url.to_owned();
-        header_button("graph-github", true)
+        panel_button("graph-github", true)
+            .debug_selector(|| "graph-github".into())
+            .text_color(FOREGROUND())
             .child("GitHub")
-            .child(icon("external-link", 14., MUTED_FG()))
+            .child(icon("external-link", 14., FOREGROUND()))
             .on_click(move |_, _, cx| cx.open_url(&url))
             .into_any_element()
     });
-    let reload = header_button("graph-reload", can_reload)
+    // Its arrows alone, as gasho-web's (`aria-label` and `title` 「再読み込み」), turning while it is read.
+    let reload = panel_button("graph-reload", can_reload)
+        .debug_selector(|| "graph-reload".into())
         .tooltip(tooltip::text("再読み込み"))
         .child(if panel.loading {
-            anim::spinner("graph-reload-spin", "refresh-cw", 14., anim::dimmed(MUTED_FG()))
+            anim::spinner("graph-reload-spin", "refresh-cw", 14., anim::dimmed(FOREGROUND()))
                 .over(layer)
                 .into_any_element()
         } else {
-            icon("refresh-cw", 14., MUTED_FG()).into_any_element()
-        })
-        .child(if panel.loading {
-            "読み込み中…"
-        } else {
-            "再読み込み"
+            icon("refresh-cw", 14., FOREGROUND()).into_any_element()
         })
         .when(can_reload, |button| {
             button.on_click(cx.listener(move |this, _, _, cx| this.open_graph(reload_repo.clone(), cx)))
@@ -215,9 +214,6 @@ pub(super) fn render(
         .size_full()
         .min_h_0()
         .children(heading.map(|heading| heading.beside(cx)))
-        .when(session.repos.len() > 1, |panel| {
-            panel.child(repo_tabs(session, selected, cx))
-        })
         .child(
             div()
                 .id("graph-body")
@@ -229,18 +225,27 @@ pub(super) fn render(
                     div()
                         .flex()
                         .flex_col()
-                        .gap_5()
                         .p_4()
-                        .when_some(graph, |body, graph| body.child(summary(graph, panel.at)))
-                        .when_some(offline, |body, offline| body.child(status(&offline, MUTED_FG())))
-                        .when_some(panel.error.as_ref(), |body, error| body.child(status(error, RED_400)))
-                        .when(graph.is_none() && panel.loading, |body| {
-                            body.child(status("読み込み中…", MUTED_FG()))
+                        .when(session.repos.len() > 1, |body| {
+                            body.child(repo_tabs(session, selected, cx))
                         })
-                        .when_some(panel.shown.as_ref(), |body, shown| {
-                            body.child(branch_list(&shown.graph, panel.branches_open, cx))
-                                .child(commits(&shown.graph, columns, cx))
-                        }),
+                        .child(
+                            div()
+                                .debug_selector(|| "graph-content".into())
+                                .flex()
+                                .flex_col()
+                                .gap_5()
+                                .when_some(graph, |body, graph| body.child(summary(graph, panel.at)))
+                                .when_some(offline, |body, offline| body.child(status(&offline, MUTED_FG())))
+                                .when_some(panel.error.as_ref(), |body, error| body.child(status(error, RED_400)))
+                                .when(graph.is_none() && panel.loading, |body| {
+                                    body.child(status("読み込み中…", MUTED_FG()))
+                                })
+                                .when_some(panel.shown.as_ref(), |body, shown| {
+                                    body.child(branch_list(&shown.graph, panel.branches_open, cx))
+                                        .child(commits(&shown.graph, columns, cx))
+                                }),
+                        ),
                 ),
         )
 }
@@ -249,54 +254,55 @@ fn status(message: &str, color: impl Tint) -> Div {
     div().tw_text_sm().text_color(color.tint()).child(message.to_owned())
 }
 
-fn header_button(id: &'static str, enabled: bool) -> Hovered<Stateful<Div>> {
+/// One tab per repository in the session's folder, atop what the panel shows and scrolled with it, as gasho-web's
+/// `RepoTabs` (`-mx-4 mb-4 flex gap-1 overflow-x-auto border-b px-4`): its line runs out to the panel's edges, under the
+/// body's padding. A tab's underline lies on that line (`-mb-px border-b-2`); gpui draws a border over what its element
+/// holds, so the line is drawn under the tabs rather than as their row's border.
+fn repo_tabs(session: &SessionInfo, selected: Option<&str>, cx: &Context<Root>) -> Div {
     div()
-        .id(id)
-        .flex_none()
-        .h(px(28.))
+        .debug_selector(|| "graph-repos".into())
+        .relative()
         .flex()
-        .items_center()
-        .gap_1()
-        .px_2()
-        .border_1()
-        .border_color(border())
-        .rounded(px(RADIUS_MD))
-        .tw_text_xs()
-        .when(!enabled, |button| button.opacity(0.5))
-        .hover_now(move |button| if enabled { button.bg(SURFACE_RAISED()) } else { button })
-        .when(enabled, |button| button.cursor_pointer())
-}
-
-fn repo_tabs(session: &SessionInfo, selected: Option<&str>, cx: &Context<Root>) -> Stateful<Div> {
-    div()
-        .id("graph-repos")
-        .flex_none()
-        .flex()
-        .gap_1()
-        .overflow_x_scroll()
-        .border_b_1()
-        .border_color(border())
-        .px_4()
-        .children(session.repos.iter().enumerate().map(|(index, repo)| {
-            let path = repo.path.clone();
-            let active = selected == Some(path.as_str());
+        .flex_col()
+        .mx(px(-BODY_PADDING))
+        .mb_4()
+        .child(div().absolute().left_0().right_0().bottom_0().h(px(1.)).bg(border()))
+        .child(
             div()
-                .id(("graph-repo", index))
-                .flex_none()
-                .px_3()
-                .py_2()
-                .border_b_2()
-                .border_color(rgb(if active { FOREGROUND() } else { BACKGROUND() }))
-                .tw_text_sm()
-                .text_color(rgb(if active { FOREGROUND() } else { MUTED_FG() }))
-                .cursor_pointer()
-                .hover_now(|button| button.text_color(FOREGROUND()))
-                .child(path.clone())
-                // As gasho-web's: another repository replaces the place.
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.replacing(cx, |this, cx| this.open_graph(Some(path.clone()), cx))
-                }))
-        }))
+                .id("graph-repos")
+                .flex()
+                .gap_1()
+                .px_4()
+                .overflow_x_scroll()
+                // The wheel turned over the tabs scrolls the panel, as over gasho-web's.
+                .restrict_scroll_to_axis()
+                .children(session.repos.iter().enumerate().map(|(index, repo)| {
+                    let path = repo.path.clone();
+                    let active = selected == Some(path.as_str());
+                    let text = if active { FOREGROUND() } else { MUTED_FG() };
+                    div()
+                        .id(("graph-repo", index))
+                        .flex_none()
+                        .px_3()
+                        .py_2()
+                        .border_b_2()
+                        .border_color(if active {
+                            rgb(FOREGROUND()).into()
+                        } else {
+                            gpui::transparent_black()
+                        })
+                        .tw_text_sm()
+                        .whitespace_nowrap()
+                        .text_color(rgb(text))
+                        .cursor_pointer()
+                        .hover_colors(HoverColors::default().text(rgb(text), rgb(FOREGROUND())))
+                        .child(path.clone())
+                        // As gasho-web's: another repository replaces the place.
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.replacing(cx, |this, cx| this.open_graph(Some(path.clone()), cx))
+                        }))
+                })),
+        )
 }
 
 fn summary(graph: &GitGraph, at: Option<f64>) -> Div {
