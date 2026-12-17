@@ -24,9 +24,11 @@ use super::super::accordion::smooth_accordion;
 use super::super::agent_activity::{self, Activity, Look, Status};
 use super::super::anim::{self, HoverColorsExt, mix_oklab};
 use super::super::detail::{chat_px, place, reply_body, tool_summary};
+use super::super::focus_ring::FocusRingExt;
 use super::super::fonts::mono_text;
 use super::super::markdown_view::Look as MarkdownLook;
 use super::super::stepper::{self, Opens, StepState, StepperState};
+use super::super::tab_stops::{BUTTON_KEYS, act};
 use super::super::theme::*;
 use super::super::tooltip;
 use super::{CardState, Drawn, LiveTurn, Root, Turn, WorkCall, activity_steps, call_of, closing_time, step_status};
@@ -69,7 +71,8 @@ pub(super) fn render(
             Some(plan) => work_steps_view(&turn.key, plan, &mut state.stepper, drawn, now, cx),
             None => {
                 let activity = activity_of(turn, &steps, state, generating, awaiting.is_some(), drawn, now);
-                agent_activity::render(activity, drawn.layer, cx).into_any_element()
+                agent_activity::render(activity, (&drawn.detail.stops, &drawn.detail.marks, drawn.layer), cx)
+                    .into_any_element()
             }
         };
         (activity, state.told_open)
@@ -610,7 +613,7 @@ pub(super) fn background_list(
                     )
                     .child(task_line(task, drawn).tw_text_xs_by(scale).text_color(MUTED_FG())),
             )
-            .child(stop_button(key, task, stopping, enabled, cx))
+            .child(stop_button(key, task, (stopping, enabled), drawn, cx))
     });
     let said = live.stop_said.as_ref().map(|(words, error)| {
         div()
@@ -644,13 +647,15 @@ pub(super) fn background_list(
 fn stop_button(
     key: &str,
     task: &BackgroundTask,
-    stopping: bool,
-    enabled: bool,
+    (stopping, enabled): (bool, bool),
+    drawn: &Drawn<'_>,
     cx: &Context<Root>,
 ) -> impl IntoElement {
     let id = task.id.clone();
+    let name = format!("background-list-stop-{key}-{}", task.id);
+    let stop = drawn.detail.stops.stop(name.clone(), cx);
     div()
-        .id(SharedString::from(format!("background-list-stop-{key}-{}", task.id)))
+        .id(SharedString::from(name))
         .debug_selector(|| "background-list-stop".into())
         .relative()
         .flex_none()
@@ -677,10 +682,15 @@ fn stop_button(
                 .border_1()
                 .border_color(border()),
         )
+        // A `<button disabled>` is not tabbable.
         .map(|b| {
             if enabled {
-                b.cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| this.stop_task(Some(id.clone()), cx)))
+                stop.presses(
+                    b,
+                    BUTTON_KEYS,
+                    act(cx, move |this, _, cx| this.stop_task(Some(id.clone()), cx)),
+                )
+                .cursor_pointer()
             } else {
                 b.opacity(0.4)
             }
@@ -691,6 +701,9 @@ fn stop_button(
                 .text_color(mix_oklab(FOREGROUND().into(), DESTRUCTIVE().into(), along))
                 .child(if stopping { "止めています…" } else { "止める" })
         })
+        // `focus-visible:ring-2 focus-visible:ring-ring`.
+        .focus_ring(enabled.then_some(&stop.focus))
+        .ring_color(RING())
 }
 
 /// What a task's second line says (`TaskLine`): its kind and since when it runs, then its command when that is not its

@@ -24,7 +24,7 @@ use gpui::{
     Animation, AnyElement, App, AvailableSpace, BorderStyle, Bounds, ContentMask, Context, Corners, Div, Element,
     ElementId, Entity, FontWeight, GlobalElementId, HighlightStyle, HoverListenerMode, Hsla, InspectorElementId,
     LayoutId, MouseButton, ObjectFit, Pixels, Rgba, ScrollHandle, SharedString, StyledText, TextAlign, TextRun, Window,
-    canvas, checkerboard, div, fill, img, outline, point, prelude::*, px, relative, rgba, size,
+    canvas, checkerboard, div, fill, img, outline, point, prelude::*, px, quad, relative, rgba, size,
 };
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -35,16 +35,16 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::anim::{
-    self, GroupHoverExt, GroupLit, HoverColors, HoverColorsExt, Hovered, Motion, Slots, TransitionExt, Turn,
-};
+use super::anim::{self, GroupHoverExt, GroupLit, HoverColors, HoverColorsExt, Motion, Slots, TransitionExt, Turn};
 use super::clock::Clock;
 use super::enter;
+use super::focus_ring::{FocusRingExt, focus_visible};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
 use super::markdown_view::{self, Look, Md, Pictures};
 use super::parts::RootLayers;
+use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, act};
 use super::theme::*;
 use super::tooltip;
 use super::{
@@ -878,10 +878,13 @@ fn render_transcript(
         if let Some(error) = failed {
             row.child(div().min_w_0().truncate().text_color(DESTRUCTIVE()).child(error))
                 .when(transcript.start > 0, |row| {
-                    row.child(
-                        pill_button("retry-older", "もう一度", scale)
-                            .on_click(cx.listener(|this, _, _, cx| this.retry_older(cx))),
-                    )
+                    row.child(pill_button(
+                        ("retry-older", "もう一度"),
+                        scale,
+                        detail,
+                        cx,
+                        |this, _, cx| this.retry_older(cx),
+                    ))
                 })
         } else if detail.loading == Some(Loading::Older) {
             row.child(place(
@@ -905,9 +908,13 @@ fn render_transcript(
                 .tw_text_sm_by(scale)
                 .text_color(DESTRUCTIVE())
                 .child(said)
-                .child(
-                    pill_button("reload", "もう一度", scale).on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
-                ),
+                .child(pill_button(
+                    ("reload", "もう一度"),
+                    scale,
+                    detail,
+                    cx,
+                    |this, _, cx| this.reload(cx),
+                )),
             Some(InPlace::Note(said)) => note(said),
             None => div(),
         }
@@ -1780,9 +1787,17 @@ fn centered_column(content: gpui::Div) -> gpui::Div {
 }
 
 /// A small round button of words, for loading the transcript.
-fn pill_button(id: &'static str, label: &'static str, scale: f32) -> Hovered<gpui::Stateful<gpui::Div>> {
-    div()
-        .id(id)
+/// A `button` of the conversation (`rounded-full border px-2.5 py-0.5`), which the keys come to, with the browser's
+/// ring.
+fn pill_button(
+    (id, label): (&'static str, &'static str),
+    scale: f32,
+    detail: &Detail,
+    cx: &Context<Root>,
+    f: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static,
+) -> AnyElement {
+    let stop = detail.stops.stop(id, cx);
+    stop.presses(div().id(id), BUTTON_KEYS, act(cx, f))
         .flex_none()
         .whitespace_nowrap()
         .px(px(10.))
@@ -1795,6 +1810,9 @@ fn pill_button(id: &'static str, label: &'static str, scale: f32) -> Hovered<gpu
         .cursor_pointer()
         .hover_now(|b| b.text_color(FOREGROUND()))
         .child(label)
+        .focus_ring(Some(&stop.focus))
+        .button_outline()
+        .into_any_element()
 }
 
 /// What a block is known by among the folds the user opened or closed: its place in the whole transcript, which
@@ -2100,11 +2118,13 @@ pub(super) fn user_text(
                     .mb(px(4.) - gap)
                     .children(sent.into_iter().enumerate().map(|(j, file)| {
                         let id = format!("attachment-{key}-{j}");
+                        let stop = detail.stops.stop(id.clone(), cx);
                         match attachment_shown(file.name, detail.media.get(file.path), files) {
                             AttachmentShown::Chip => {
-                                attachment_chip(&id, file.path, file.name, files.online, scale, cx).into_any_element()
+                                attachment_chip((&id, &stop), file.path, file.name, files.online, scale, cx)
+                                    .into_any_element()
                             }
-                            shown => attachment_thumbnail(&id, file.path, file.name, shown, cx),
+                            shown => attachment_thumbnail((&id, &stop), file.path, file.name, shown, cx),
                         }
                     }))
                     .into_any_element(),
@@ -2138,40 +2158,50 @@ fn attachment_shown(name: &str, entry: Option<&MediaEntry>, files: Files) -> Att
 
 /// An image the user sent as a small picture (gasho-web's `h-24 w-32`), cut to its box. It opens over the whole window,
 /// to be zoomed, as its chip does.
-fn attachment_thumbnail(id: &str, path: &str, name: &str, shown: AttachmentShown, cx: &Context<Root>) -> AnyElement {
+fn attachment_thumbnail(
+    (id, stop): (&str, &Stop),
+    path: &str,
+    name: &str,
+    shown: AttachmentShown,
+    cx: &Context<Root>,
+) -> AnyElement {
     let open = open_attachment(path, name);
-    div()
-        .id(SharedString::from(id.to_owned()))
-        .debug_selector(|| "attachment-thumbnail".into())
-        .tooltip(tooltip::text(format!("{path}（押すと表示）")))
-        // A flex box, for the picture to be as high as it: in a block, gpui sizes an image by its own shape.
-        .flex()
-        .flex_none()
-        .w(px(128.))
-        .h(px(96.))
-        .overflow_hidden()
-        .rounded(px(RADIUS_LG))
-        .border_1()
-        .border_color(fold_border())
-        .bg(rgba(0xffffff0f))
-        .cursor_pointer()
-        .hover_now(|b| b.border_color(border()))
-        .when_some(
-            match shown {
-                AttachmentShown::Picture(image) => Some(image),
-                _ => None,
-            },
-            |b, image| {
-                b.child(
-                    img(image)
-                        .debug_selector(|| "attachment-thumbnail-image".into())
-                        .size_full()
-                        .object_fit(ObjectFit::Cover),
-                )
-            },
-        )
-        .on_click(cx.listener(move |this, _, _, cx| open(this, cx)))
-        .into_any_element()
+    stop.presses(
+        div().id(SharedString::from(id.to_owned())),
+        BUTTON_KEYS,
+        act(cx, move |this, _, cx| open(this, cx)),
+    )
+    .debug_selector(|| "attachment-thumbnail".into())
+    .tooltip(tooltip::text(format!("{path}（押すと表示）")))
+    // A flex box, for the picture to be as high as it: in a block, gpui sizes an image by its own shape.
+    .flex()
+    .flex_none()
+    .w(px(128.))
+    .h(px(96.))
+    .overflow_hidden()
+    .rounded(px(RADIUS_LG))
+    .border_1()
+    .border_color(fold_border())
+    .bg(rgba(0xffffff0f))
+    .cursor_pointer()
+    .hover_now(|b| b.border_color(border()))
+    .when_some(
+        match shown {
+            AttachmentShown::Picture(image) => Some(image),
+            _ => None,
+        },
+        |b, image| {
+            b.child(
+                img(image)
+                    .debug_selector(|| "attachment-thumbnail-image".into())
+                    .size_full()
+                    .object_fit(ObjectFit::Cover),
+            )
+        },
+    )
+    // `focus-visible:ring-2 focus-visible:ring-ring/50`.
+    .focus_ring(Some(&stop.focus))
+    .into_any_element()
 }
 
 /// What a click on an image the user sent does, from its picture or its chip: it opens over the whole window. Apart
@@ -2184,7 +2214,7 @@ fn open_attachment(path: &str, name: &str) -> impl Fn(&mut Root, &mut Context<Ro
 /// A file the user sent, by its name (gasho-web's `AttachmentChip`). An image opens over the whole window, to be zoomed,
 /// while the working server is connected (`online`); the other files do nothing.
 fn attachment_chip(
-    id: &str,
+    (id, stop): (&str, &Stop),
     path: &str,
     name: &str,
     online: bool,
@@ -2193,8 +2223,13 @@ fn attachment_chip(
 ) -> impl IntoElement + use<> {
     let image = online && is_attached_image(name);
     let open = open_attachment(path, name);
+    // A `<button>` while it opens the image: the keys come to it.
     div()
         .id(SharedString::from(id.to_owned()))
+        .when(image, |b| {
+            stop.presses(b, BUTTON_KEYS, act(cx, move |this, _, cx| open(this, cx)))
+                .cursor_pointer()
+        })
         .debug_selector(|| "attachment-chip".into())
         .tooltip(tooltip::text(if image {
             format!("{path}（押すと表示）")
@@ -2214,10 +2249,7 @@ fn attachment_chip(
         .child(icon("paperclip", 14., FOREGROUND()))
         .child(div().min_w_0().truncate().child(name.to_owned()))
         .hover_now(move |b| if image { b.bg(rgba(0xffffff1a)) } else { b })
-        .when(image, |b| {
-            b.cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| open(this, cx)))
-        })
+        .focus_ring(image.then_some(&stop.focus))
 }
 
 /// How far an input sent has got, under it (gasho-web's `PendingView`).
@@ -2413,6 +2445,8 @@ fn render_compaction(
     let toggle = key.clone();
     let summary = summary.filter(|s| !s.trim().is_empty());
     let folds = summary.is_some();
+    // A `<summary>` while it folds: the keys come to it.
+    let stop = folds.then(|| detail.stops.stop(key.clone(), cx));
     div()
         .flex()
         .flex_col()
@@ -2427,11 +2461,17 @@ fn render_compaction(
                 .tw_text_xs_by(scale)
                 .text_color(MUTED_FG())
                 .hover_now(move |b| if folds { b.text_color(FOREGROUND()) } else { b })
-                .when(folds, |b| {
-                    b.hover_group(FOLD_LINE)
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
+                .when_some(stop.clone(), |b, stop| {
+                    stop.presses(
+                        b,
+                        BUTTON_KEYS,
+                        act(cx, move |this, _, cx| this.toggle_fold(&toggle, cx)),
+                    )
+                    .hover_group(FOLD_LINE)
+                    .cursor_pointer()
                 })
+                .focus_ring(stop.as_ref().map(|stop| &stop.focus))
+                .button_outline()
                 .child(line())
                 .child(
                     div()
@@ -2634,7 +2674,7 @@ fn tool_fold(
         detail.toggled.contains(key),
         title,
         shown.parts().into(),
-        scale,
+        (detail, scale),
         cx,
     )
 }
@@ -2663,7 +2703,14 @@ fn orphan_result(
                 .when(is_error, |b| b.text_color(DESTRUCTIVE()))
                 .child(part.label.clone()),
         );
-    fold_box(key, detail.toggled.contains(key), title, vec![part], scale, cx)
+    fold_box(
+        key,
+        detail.toggled.contains(key),
+        title,
+        vec![part],
+        (detail, scale),
+        cx,
+    )
 }
 
 /// Tool calls in a row: how many, with the latest while it is closed, opening on a timeline of them.
@@ -2684,6 +2731,7 @@ fn tools_fold(
     let open = detail.toggled.contains(&key);
     let latest = calls.last().map(|c| CallShown::of(c, entries));
     let toggle = key.clone();
+    let stop = detail.stops.stop(key.clone(), cx);
     div()
         .flex()
         .flex_col()
@@ -2696,6 +2744,13 @@ fn tools_fold(
             div()
                 .debug_selector(|| "tools-line".into())
                 .id(SharedString::from(key.clone()))
+                .map(|b| {
+                    stop.presses(
+                        b,
+                        BUTTON_KEYS,
+                        act(cx, move |this, _, cx| this.toggle_fold(&toggle, cx)),
+                    )
+                })
                 .hover_group(FOLD_LINE)
                 .flex()
                 .items_center()
@@ -2705,7 +2760,8 @@ fn tools_fold(
                 .text_color(MUTED_FG())
                 .cursor_pointer()
                 .hover_now(|b| b.text_color(FOREGROUND()))
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
+                .focus_ring(Some(&stop.focus))
+                .button_outline()
                 .child(fold_chevron(open))
                 .child(line_icon("wrench", if errors > 0 { DESTRUCTIVE() } else { MUTED_FG() }))
                 .child(
@@ -2829,12 +2885,20 @@ fn timeline_step(
     let shown = CallShown::of(call, entries);
     let open = detail.toggled.contains(key);
     let toggle = key.to_owned();
+    let stop = detail.stops.stop(format!("step-{key}"), cx);
     div()
         .flex()
         .flex_col()
         .child(
             div()
                 .id(SharedString::from(format!("step-{key}")))
+                .map(|b| {
+                    stop.presses(
+                        b,
+                        BUTTON_KEYS,
+                        act(cx, move |this, _, cx| this.toggle_fold(&toggle, cx)),
+                    )
+                })
                 .hover_group(FOLD_LINE)
                 .relative()
                 .flex()
@@ -2845,7 +2909,8 @@ fn timeline_step(
                 .text_color(MUTED_FG())
                 .cursor_pointer()
                 .hover_now(|b| b.text_color(FOREGROUND()))
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
+                .focus_ring(Some(&stop.focus))
+                .button_outline()
                 .when(after, |b| b.child(timeline_line().top_0().bottom(relative(0.5))))
                 .when(before, |b| b.child(timeline_line().top(relative(0.5)).bottom_0()))
                 .child(status_icon(state, key, layer))
@@ -2958,10 +3023,11 @@ fn fold_box(
     open: bool,
     title: gpui::Div,
     parts: Vec<FoldPart<'_>>,
-    scale: f32,
+    (detail, scale): (&Detail, f32),
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let toggle = key.to_owned();
+    let stop = detail.stops.stop(format!("fold-{key}"), cx);
     let key = key.to_owned();
     div()
         .flex()
@@ -2974,6 +3040,13 @@ fn fold_box(
         .child(
             div()
                 .id(SharedString::from(format!("fold-{key}")))
+                .map(|b| {
+                    stop.presses(
+                        b,
+                        BUTTON_KEYS,
+                        act(cx, move |this, _, cx| this.toggle_fold(&toggle, cx)),
+                    )
+                })
                 .hover_group(FOLD_LINE)
                 .flex()
                 .items_center()
@@ -2983,7 +3056,8 @@ fn fold_box(
                 .text_color(MUTED_FG())
                 .cursor_pointer()
                 .hover_now(|b| b.text_color(FOREGROUND()))
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&toggle, cx)))
+                .focus_ring(Some(&stop.focus))
+                .button_outline()
                 .child(fold_chevron(open))
                 .child(title),
         )
@@ -3082,6 +3156,7 @@ pub(super) fn render_visual(
 ) -> AnyElement {
     let copied = detail.copied.as_deref() == Some(key);
     let (copy_key, copy_code) = (key.to_owned(), code.to_owned());
+    let copy_stop = detail.stops.stop(format!("copy-{key}"), cx);
     let table = &visual.table;
     let columns = table.head.len().max(1);
     let row = |cells: &[String], head: bool, last: bool| {
@@ -3178,8 +3253,14 @@ pub(super) fn render_visual(
                         .gap_2()
                         .child(div().flex_1().min_w_0().child(visual.notice()))
                         .child(
-                            div()
-                                .id(SharedString::from(format!("copy-{key}")))
+                            copy_stop
+                                .presses(
+                                    div().id(SharedString::from(format!("copy-{key}"))),
+                                    BUTTON_KEYS,
+                                    act(cx, move |this, _, cx| {
+                                        this.copy_code(&copy_key, &copy_code, JSON_COPIED_FOR, cx);
+                                    }),
+                                )
                                 .flex_none()
                                 .whitespace_nowrap()
                                 .flex()
@@ -3190,15 +3271,15 @@ pub(super) fn render_visual(
                                 .rounded(px(RADIUS_SM))
                                 .cursor_pointer()
                                 .hover_now(|b| b.bg(SURFACE_HOVER()).text_color(FOREGROUND()))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.copy_code(&copy_key, &copy_code, JSON_COPIED_FOR, cx);
-                                }))
                                 .child(icon(if copied { "check" } else { "copy" }, 12., MUTED_FG()))
                                 .child(if copied {
                                     "コピーしました"
                                 } else {
                                     "JSON をコピー"
-                                }),
+                                })
+                                // `ACTION`'s `focus-visible:ring-2 focus-visible:ring-ring`.
+                                .focus_ring(Some(&copy_stop.focus))
+                                .ring_color(RING()),
                         ),
                 ),
         )
@@ -3261,8 +3342,9 @@ pub(super) fn render_sent(
     let downloadable = sent.files.iter().any(|f| f.kind == SentFileKind::File);
     let open = |path: &str| viewable.iter().position(|v| v == path).map(|i| (viewable.clone(), i));
     let picture = |i: usize, file: &SentFile, cell: bool| {
+        let id = format!("{key}-{i}");
         sent_picture(
-            &format!("{key}-{i}"),
+            (&id, &detail.stops.stop(format!("picture-{id}"), cx)),
             &file.path,
             detail.media.get(file.path.as_str()),
             cell,
@@ -3317,7 +3399,9 @@ pub(super) fn render_sent(
                                     .map(|(_, p)| p.as_str() == file.path.as_str()),
                             }),
                         };
-                        file_chip(&format!("{key}-file-{i}"), file, press, scale, cx)
+                        let id = format!("{key}-file-{i}");
+                        let stop = detail.stops.stop(id.clone(), cx);
+                        file_chip((&id, &stop), file, press, scale, cx)
                     })),
             )
         })
@@ -3354,7 +3438,7 @@ enum ChipPress {
 
 /// A file Claude sent, by its name (gasho-web's `FileChip`). It is pressed only while the working server is online.
 fn file_chip(
-    id: &str,
+    (id, stop): (&str, &Stop),
     file: &SentFile,
     press: Option<ChipPress>,
     scale: f32,
@@ -3366,6 +3450,7 @@ fn file_chip(
         SentFileKind::File => "file-text",
     };
     let saving = matches!(press, Some(ChipPress::Save { saving: Some(true) }));
+    let pressed = matches!(press, Some(ChipPress::Open(_) | ChipPress::Save { saving: None }));
     let target = file.path.clone();
     div()
         .id(SharedString::from(id.to_owned()))
@@ -3379,24 +3464,32 @@ fn file_chip(
         .rounded(px(RADIUS_LG))
         .bg(rgba(0xffffff0f))
         .tw_text_xs_by(scale)
-        .hover_now({
-            let pressable = matches!(press, Some(ChipPress::Open(_) | ChipPress::Save { saving: None }));
-            move |b| if pressable { b.bg(rgba(0xffffff1a)) } else { b }
-        })
+        .hover_now(move |b| if pressed { b.bg(rgba(0xffffff1a)) } else { b })
+        // A `<button>` that opens it, or an `<a download>` that saves it: the keys come to it (Enter alone, to a link).
         .map(|b| match press {
-            Some(ChipPress::Open((paths, index))) => b
+            Some(ChipPress::Open((paths, index))) => stop
+                .presses(
+                    b,
+                    BUTTON_KEYS,
+                    act(cx, move |this, _, cx| this.open_viewer(paths.clone(), index, cx)),
+                )
                 .tooltip(tooltip::text(format!("{}（押すと表示）", file.path)))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| this.open_viewer(paths.clone(), index, cx))),
-            Some(ChipPress::Save { saving: None }) => b
+                .cursor_pointer(),
+            Some(ChipPress::Save { saving: None }) => stop
+                .presses(
+                    b,
+                    LINK_KEYS,
+                    act(cx, move |this, _, cx| this.save_sent_file(target.clone(), cx)),
+                )
                 .tooltip(tooltip::text(format!("{}（押すと保存）", file.path)))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| this.save_sent_file(target.clone(), cx))),
+                .cursor_pointer(),
             Some(ChipPress::Save { .. }) | None => b.tooltip(tooltip::text(file.path.clone())),
         })
         .when(saving, |b| b.opacity(0.6))
         .child(icon(kind_icon, 14., FOREGROUND()))
         .child(div().min_w_0().truncate().child(file_name(&file.path).to_owned()))
+        // `pressable`'s `focus-visible:ring-2 focus-visible:ring-ring/50`.
+        .focus_ring(pressed.then_some(&stop.focus))
         .when(saving, |b| {
             b.child(
                 div()
@@ -3441,7 +3534,7 @@ fn picture_bounds(natural: image_view::Size, slot: Bounds<Pixels>, cell: bool) -
 /// come, the slot is as high, and empty. When it cannot be shown, the slot says so instead (gasho-web's `Unavailable`).
 #[allow(clippy::too_many_arguments)]
 fn sent_picture(
-    id: &str,
+    (id, stop): (&str, &Stop),
     path: &str,
     entry: Option<&MediaEntry>,
     cell: bool,
@@ -3459,16 +3552,22 @@ fn sent_picture(
         None | Some(MediaEntry::Loading(_)) => slot.into_any_element(),
         Some(MediaEntry::Loaded(image)) => {
             let image = image.clone();
+            // The slot is a `<button>`, ringed at its picture (`[&:focus-visible>img]:ring-2 ring-ring/60`).
+            let ringed = open.is_some().then(|| stop.focus.clone());
             slot.id(SharedString::from(format!("picture-{id}")))
                 .tooltip(tooltip::text(format!("{}（押すと大きく表示）", file_name(path))))
                 .cursor_pointer()
                 .when_some(open, |b, (paths, index)| {
-                    b.on_click(cx.listener(move |this, _, _, cx| this.open_viewer(paths.clone(), index, cx)))
+                    stop.presses(
+                        b,
+                        BUTTON_KEYS,
+                        act(cx, move |this, _, cx| this.open_viewer(paths.clone(), index, cx)),
+                    )
                 })
                 .child(
                     canvas(
                         |_, _, _| {},
-                        move |slot, _, window, _| {
+                        move |slot, _, window, cx| {
                             let natural = image.size(0);
                             let natural = image_view::Size {
                                 width: natural.width.0 as f32,
@@ -3493,6 +3592,16 @@ fn sent_picture(
                             window.paint_quad(
                                 outline(frame, fold_border(), BorderStyle::Solid).corner_radii(px(RADIUS_LG)),
                             );
+                            if ringed.as_ref().is_some_and(|focus| focus_visible(focus, window, cx)) {
+                                window.paint_quad(quad(
+                                    frame.dilate(px(2.)),
+                                    Corners::all(px(RADIUS_LG + 2.)),
+                                    gpui::transparent_black(),
+                                    px(2.),
+                                    alpha(RING(), 0x99),
+                                    BorderStyle::Solid,
+                                ));
+                            }
                         },
                     )
                     .size_full(),

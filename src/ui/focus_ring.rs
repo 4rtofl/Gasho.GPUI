@@ -107,6 +107,8 @@ pub(super) struct Ringed<E> {
     color: Hsla,
     /// Chromium's own ring ([`browser_outline`]) in place of gasho-web's, this far off the control.
     outline: Option<f32>,
+    /// Inside the control's edge (`ring-inset`), not outside it.
+    inset: bool,
 }
 
 /// gasho-web's `focus-visible:ring-2 focus-visible:ring-ring/50`.
@@ -119,6 +121,7 @@ pub(super) trait FocusRingExt: Styled + IntoElement + Sized {
             focus: focus.cloned(),
             color: alpha(RING(), 0x80).into(),
             outline: None,
+            inset: false,
         }
     }
 }
@@ -135,6 +138,12 @@ impl<E> Ringed<E> {
     /// Chromium's ring for the outline of a control the browser draws itself (a checkbox), in place of the ring.
     pub(super) fn browser_outline(mut self) -> Self {
         self.outline = Some(CHECKBOX_OFFSET);
+        self
+    }
+
+    /// The ring inside the control's edge (`focus-visible:ring-inset`).
+    pub(super) fn inset(mut self) -> Self {
+        self.inset = true;
         self
     }
 
@@ -236,6 +245,8 @@ impl<E: Styled + IntoElement + 'static> Element for Ringed<E> {
             drawn::count(self.color, self.outline.is_some());
             let rings = if let Some(offset) = self.outline {
                 browser_outline(bounds, radii, self.color, offset).to_vec()
+            } else if self.inset {
+                vec![(bounds, radii, self.color)]
             } else {
                 let (outer, corners) = ring(bounds, radii);
                 vec![(outer, corners, self.color)]
