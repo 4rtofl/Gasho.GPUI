@@ -43,6 +43,7 @@ use super::pickers::{self, Pick, Pickers};
 use super::reply_card;
 use super::rich_text::{Inlines, Piece, rich_text};
 use super::session_pages::{self, ComposerPages};
+use super::tab_stops::{BUTTON_KEYS, act, presses};
 use super::theme::*;
 use super::tooltip;
 use super::{
@@ -76,7 +77,6 @@ pub fn render(
     let carded = pages.is_some_and(|p| p.card.is_some());
     // Not over the message box while the latest turn shows it.
     let paged = view.page_query.is_some() && live.shown_turns().is_some();
-    let in_conversation = reply_card::background_in_conversation(live, paged);
     // Just Chat's box is gasho-web's MessageInput.
     let chat = live
         .open_session()
@@ -96,8 +96,7 @@ pub fn render(
         Some((machine, session)) => {
             let buttons = Buttons::of(machine, session, detail, live.machines.beta_enabled(PROMPT_TOOLS));
             let note = buttons.note();
-            // The box offers the work in the background: not while the conversation shows it, nor in a chat's box.
-            let background = !chat && !in_conversation;
+            let background = offers_background(live, paged);
             let top = pages.map(|pages| page_top(live, machine, session, detail, view, pages.next_number, cx));
             div()
                 .min_h_0()
@@ -2339,6 +2338,33 @@ fn top_edge(top: AnyElement) -> Div {
     div().mx(px(-8.)).mt(px(-8.)).flex().flex_col().child(top)
 }
 
+/// Whether the message box offers the work in the background: not while the conversation shows it (drawn in pages,
+/// `paged`), nor in a chat's box.
+pub(super) fn offers_background(live: &Live, paged: bool) -> bool {
+    let chat = live
+        .open_session()
+        .is_some_and(|(_, session)| session.profile == Some(SessionProfile::Chat));
+    !chat && !reply_card::background_in_conversation(live, paged)
+}
+
+/// Whether the box has the background tasks' button (`views/session.tsx`), where it `offers` the work in the background.
+pub(super) fn background_toggle(machine: &MachineInfo, session: &SessionInfo, offers: bool) -> bool {
+    session.managed && machine.can_do(session.agent(), "background") && !session.background.is_empty() && offers
+}
+
+/// Whether the send button stops the agent's work (`stopShown`), and whether it sends what the box holds, `text`
+/// (`canSend`): it is disabled while it does neither (`disabled={!sendReady}`).
+pub(super) fn send_ready(machine: &MachineInfo, session: &SessionInfo, detail: &Detail, text: &str) -> (bool, bool) {
+    let managed = session.managed;
+    let attachments = detail.attachments.len();
+    let stop = attachment::is_stop_shown(session.status == SessionStatus::Busy, managed, text, attachments);
+    let ready = managed
+        && machine.connected
+        && (attachments == 0 || attachment::allows_attachments(machine, session))
+        && attachment::can_send(text, attachments, over_limit(text));
+    (stop, ready)
+}
+
 fn render_prompt(
     machine: &MachineInfo,
     session: &SessionInfo,
@@ -2349,19 +2375,14 @@ fn render_prompt(
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let text = input.read(cx).text().to_owned();
-    let agent = session.agent();
     let shell = session.allows_shell(machine) && is_shell_input(&text);
     let managed = session.managed;
     let busy = session.status == SessionStatus::Busy;
     let attachments_len = detail.attachments.len();
-    let stop = attachment::is_stop_shown(busy, managed, &text, attachments_len);
+    let (stop, ready) = send_ready(machine, session, detail, &text);
     // gasho-web tells the message box of a session it did not start nothing of its work.
     let streaming = managed && busy;
     let allow_attachments = attachment::allows_attachments(machine, session);
-    let ready = managed
-        && machine.connected
-        && (attachments_len == 0 || allow_attachments)
-        && attachment::can_send(&text, attachments_len, over_limit(&text));
     let can_attach =
         managed && machine.connected && allow_attachments && !shell && attachments_len < attachment::MAX_FILES;
     let session_buttons = matches!(toolbar.buttons, Buttons::Session(_));
@@ -2525,39 +2546,35 @@ fn render_prompt(
                             )
                         })
                         .children(pickers)
-                        .when(
-                            managed
-                                && machine.can_do(agent, "background")
-                                && !session.background.is_empty()
-                                && toolbar.background,
-                            |b| {
-                                let background_spinner =
-                                    spinner("background-spinner", "loader-circle", 16., rgb(SKY_400))
-                                        .over(view.layers.root);
-                                let background_count = session.background.len();
-                                b.child(
-                                    // The background tasks' button (`views/session.tsx`): it does not shrink. Lit
-                                    // while its list is open.
-                                    tool(
-                                        "toggle-background",
-                                        true,
-                                        false,
-                                        detail.background_open,
-                                        Box::new(move |b, _| {
-                                            b.child(background_spinner).child(format!("{background_count}"))
-                                        }),
-                                    )
-                                    .debug_selector(|| "toggle-background".into())
-                                    .tooltip(tooltip::text(if detail.background_open {
-                                        "バックグラウンドで実行中の一覧を隠す"
-                                    } else {
-                                        "バックグラウンドで実行中の一覧を出す"
-                                    }))
-                                    .tabular_nums()
-                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_background(cx))),
-                                )
-                            },
-                        ),
+                        .when(background_toggle(machine, session, toolbar.background), |b| {
+                            let background_spinner = spinner("background-spinner", "loader-circle", 16., rgb(SKY_400))
+                                .over(view.layers.root);
+                            let background_count = session.background.len();
+                            let focus = &view.toolbar.background;
+                            // The background tasks' button (`views/session.tsx`): it does not shrink. Lit while
+                            // its list is open.
+                            let toggle = tool(
+                                "toggle-background",
+                                true,
+                                false,
+                                detail.background_open,
+                                Box::new(move |b, _| b.child(background_spinner).child(format!("{background_count}"))),
+                            )
+                            .debug_selector(|| "toggle-background".into())
+                            .tooltip(tooltip::text(if detail.background_open {
+                                "バックグラウンドで実行中の一覧を隠す"
+                            } else {
+                                "バックグラウンドで実行中の一覧を出す"
+                            }))
+                            .tabular_nums();
+                            let toggled = act(cx, |this, _, cx| this.toggle_background(cx));
+                            b.child(
+                                presses(toggle, focus, BUTTON_KEYS, toggled)
+                                    // `BUTTON`'s `focus-visible:ring-2 focus-visible:ring-white/40`.
+                                    .focus_ring(Some(focus))
+                                    .ring_color(alpha(0xffffff, 0x66)),
+                            )
+                        }),
                 )
                 .child(
                     div()
@@ -2580,7 +2597,7 @@ fn render_prompt(
                                     .child(format!("{count}/{MAX_INPUT}")),
                             )
                         })
-                        .child(send_button(stop, ready, streaming, detail, view.layers.root, cx)),
+                        .child(send_button(stop, ready, streaming, detail, view, cx)),
                 ),
         );
     div()
@@ -2652,21 +2669,25 @@ fn soft_button(enabled: bool, lit: bool, hovered: f32) -> (Hsla, Hsla) {
 
 /// The send button, and the stop button it turns into while the agent works, with the ring that turns round it then
 /// (`prompt-input.tsx`): it grows under the pointer while it stops (`whileHover`), and shrinks while held down
-/// (`whileTap`). While the ring turns, the window's layer draws it with the button's face over it.
+/// (`whileTap`). While the ring turns, the window's layer draws it with the button's face over it. Tab comes to it
+/// while it can be pressed (`disabled={!sendReady}`), and Enter and Space press it.
 fn send_button(
     stop: bool,
     ready: bool,
     streaming: bool,
     detail: &Detail,
-    layer: &Slots,
+    view: &View<'_>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let lit = stop || ready;
+    // `focusRing`'s `focus-visible:ring-2 dark:focus-visible:ring-white/40`, round the face as it rounds and shrinks.
+    let focus = view.toolbar.send.clone();
+    let ringed = lit.then(|| focus.clone());
     let hovered = stop && detail.send_hovered;
     // Neither grows nor shrinks where the OS asks for less motion (`!reduce`).
     let still = motion_reduced(cx);
     let pressed = lit && detail.send_pressed && !still;
-    let layer = layer.clone();
+    let layer = view.layers.root.clone();
     let colors = Timing::from(Tween::TRANSITION.lasting(200));
     div()
         .id("send")
@@ -2675,8 +2696,8 @@ fn send_button(
         .flex_none()
         .size(px(40.))
         .when(lit, |b| {
-            b.cursor_pointer()
-                .on_click(cx.listener(|this, _, _, cx| this.send_or_stop(cx)))
+            let send_or_stop = act(cx, |this, _, cx| this.send_or_stop(cx));
+            presses(b.cursor_pointer(), &focus, BUTTON_KEYS, send_or_stop)
         })
         .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
         .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
@@ -2730,12 +2751,13 @@ fn send_button(
                 let ring = (ring_opacity, ring_scale * hover);
                 let place = div().absolute().left(px(-motion::RING_OUT)).top(px(-motion::RING_OUT));
                 if streaming {
-                    b.child(place.child(motion::turning_ring("send-ring", ring, look).over(&layer)))
+                    let turning = motion::turning_ring("send-ring", ring, look, ringed.clone());
+                    b.child(place.child(turning.over(&layer)))
                 } else {
                     b.when(ring_opacity > 0., |b| {
                         b.child(place.child(motion::send_ring(ring.0, ring.1, 0.)))
                     })
-                    .child(motion::send_face(look))
+                    .child(motion::send_face(look, ringed.as_ref()))
                 }
             },
         )

@@ -772,6 +772,8 @@ pub(super) fn window_for_test(
 ) -> (Entity<Root>, &mut gpui::VisualTestContext) {
     let (shell, cx) = app.add_window_view(|_, cx| Shell { root: cx.new(root) });
     let root = shell.read_with(cx, |shell, _| shell.root.clone());
+    // What `Root::new` listens to of its window.
+    cx.update(|window, cx| root.update(cx, |_, cx| cx.on_focus_lost(window, Root::focus_lost).detach()));
     (root, cx)
 }
 

@@ -1761,6 +1761,8 @@ mod window_tests {
                 Stop::Model => focus.model.is_focused(window),
                 Stop::Effort => focus.effort.is_focused(window),
                 Stop::Tools => focus.tools.is_focused(window),
+                Stop::Background => focus.background.is_focused(window),
+                Stop::Send => focus.send.is_focused(window),
             }
         })
     }
