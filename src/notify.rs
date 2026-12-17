@@ -24,9 +24,9 @@ pub fn should_show(settings: &Notify, notification: &GashoNotification, window_a
     settings.enabled && !notification.read && settings.kinds.contains(&notification.kind) && !window_active
 }
 
-/// Shows `title` on a thread of its own, since the OS call can wait for the notification service, and calls `clicked`
-/// once it is clicked (gasho-web's `gasho.open`, which opens its session), where the OS tells of it: on Linux and
-/// Windows. A failure is only logged: no notification must stop the app.
+/// Shows `title` on a thread of its own, since the OS call waits for the notification service, and calls `clicked` once
+/// it is clicked (gasho-web's `gasho.open`, which opens its session). A failure is only logged: no notification must
+/// stop the app.
 pub fn show(title: String, clicked: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || {
         let mut notification = notify_rust::Notification::new();
@@ -44,18 +44,14 @@ pub fn show(title: String, clicked: impl FnOnce() + Send + 'static) {
                 clicked();
             }
         });
-        #[cfg(target_os = "windows")]
+        // macOS's is sent here, not as the handle is dropped, and its click comes through the app's main run loop,
+        // which gpui runs.
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
         let _ = handle.wait_for_response(|response: &notify_rust::NotificationResponse| {
             if response.is_default_action() {
                 clicked();
             }
         });
-        // macOS's is sent as the handle is dropped; what it tells of a click needs a run loop of its own.
-        #[cfg(target_os = "macos")]
-        {
-            drop(handle);
-            drop(clicked);
-        }
     });
 }
 

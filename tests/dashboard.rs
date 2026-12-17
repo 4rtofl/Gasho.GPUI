@@ -5,7 +5,7 @@
 use gasho_gpui::dashboard::{
     MemoryLevel, OperationRow, compact, heatmap_note, home_sessions, memory_meter, operation_icon, operation_text,
     recent_operations, sent_trend, session_tokens_title, share, status_summary, token_day_of, token_trend,
-    tokens_period, waiting_label, waiting_text,
+    tokens_period, waiting_count, waiting_label, waiting_text,
 };
 use gasho_gpui::state::{
     BackgroundTask, MAX_OPERATIONS, MachineHookEvent, MachineInfo, MachineMemory, PermissionRequestInfo, SessionInfo,
@@ -84,6 +84,37 @@ fn counts_the_sessions_online_by_state_with_their_names() {
     assert_eq!(summary.busy.names, "bg、b ほか 1 件");
     assert_eq!((summary.waiting.count, summary.waiting.names.as_str()), (1, "w"));
     assert_eq!((summary.idle.count, summary.idle.names.as_str()), (0, "なし"));
+}
+
+// gasho-web's `waitingCount`: the sessions the home shows waiting, of the connected working servers only.
+#[test]
+fn counts_the_sessions_waiting_on_the_connected_working_servers_for_the_app_icon() {
+    let chat = SessionInfo {
+        profile: Some(SessionProfile::Chat),
+        ..session("chat", SessionStatus::Waiting, 0.)
+    };
+    let outside = SessionInfo {
+        managed: false,
+        ..session("outside", SessionStatus::Waiting, 0.)
+    };
+    let mut machines = [
+        machine("m2", false, vec![session("off", SessionStatus::Waiting, 0.)]),
+        machine(
+            "m1",
+            true,
+            vec![
+                session("a", SessionStatus::Waiting, 0.),
+                session("b", SessionStatus::Busy, 0.),
+                chat,
+                outside,
+            ],
+        ),
+    ];
+    assert_eq!(waiting_count(&machines), 1);
+    machines[0].connected = true;
+    machines[1].sessions[1].status = SessionStatus::Waiting;
+    assert_eq!(waiting_count(&machines), 3);
+    assert_eq!(waiting_count(&[]), 0);
 }
 
 #[test]

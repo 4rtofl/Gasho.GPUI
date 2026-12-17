@@ -93,6 +93,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use gasho_gpui::app_badge::AppBadge;
 use gasho_gpui::attachment::{self, AttachmentQueue, IncomingFile};
 use gasho_gpui::cloneable::Cloneable;
 use gasho_gpui::config;
@@ -2185,6 +2186,8 @@ pub struct Root {
     devices: devices::Devices,
     plugins: plugins::Plugins,
     beta_page: beta::Page,
+    /// How many sessions wait for a confirmation, on the app icon.
+    app_badge: AppBadge,
     settings: settings::Settings,
     accounts: accounts::Accounts,
     automations: automations::Automations,
@@ -2388,6 +2391,7 @@ impl Root {
             devices: devices::Devices::new(cx),
             plugins: plugins::Plugins::new(cx),
             beta_page: beta::Page::new(),
+            app_badge: AppBadge::default(),
             settings,
             accounts: accounts::Accounts::default(),
             automations: automations::Automations::new(cx),
@@ -2709,6 +2713,13 @@ impl Root {
             self.forget_stop_said();
             self.settle_picks();
             self.account_add_changed(cx);
+            // Unknown until the first snapshot: the badge is left as it was (gasho-web's `watchBadge`).
+            if let Screen::Connected(live) = &self.screen
+                && live.machines.received
+            {
+                self.app_badge
+                    .show(gasho_gpui::dashboard::waiting_count(&live.machines.list), cx);
+            }
         }
         #[cfg(feature = "just-chat")]
         self.chat_sync(cx);
@@ -8807,6 +8818,7 @@ mod tests {
             devices: devices::Devices::new(cx),
             plugins: plugins::Plugins::new(cx),
             beta_page: beta::Page::new(),
+            app_badge: AppBadge::default(),
             settings: settings::Settings::default(),
             accounts: accounts::Accounts::default(),
             automations: automations::Automations::new(cx),
@@ -11061,6 +11073,32 @@ mod tests {
                 root.open_session("m1", "s2", cx);
                 assert_eq!(root.selected.as_deref(), Some(key.as_str()));
                 assert_eq!(root.last_opened.get(&key).map(String::as_str), Some("s2"));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // gasho-web's `watchBadge`: the app icon's badge is left as it was until the first snapshot, then follows the
+    // sessions waiting for a confirmation.
+    #[test]
+    fn the_app_icon_shows_the_sessions_waiting_from_the_first_snapshot() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let m1_with_s1 = |status: &str| {
+                    hub_event(serde_json::json!({
+                        "type": "machine",
+                        "machine": {"id": "m1", "name": "box", "connected": true, "sessions": [
+                            {"sessionId": "s1", "managed": true, "cwd": "/repo", "status": status}
+                        ]}
+                    }))
+                };
+                root.ws_event(m1_with_s1("waiting"), cx);
+                assert_eq!(root.app_badge.shown(), None);
+                root.ws_event(snapshot_of_m1(true), cx);
+                assert_eq!(root.app_badge.shown(), Some(0));
+                root.ws_event(m1_with_s1("waiting"), cx);
+                assert_eq!(root.app_badge.shown(), Some(1));
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
