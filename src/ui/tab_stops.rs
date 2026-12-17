@@ -1089,6 +1089,40 @@ mod session_tests {
     }
 
     #[gpui::test]
+    fn diag_tile_handle(app: &mut TestAppContext) {
+        let figure = r#"{"component":"stat-card","stats":[{"label":"件数","value":9,"trend":[4,9]}]}"#;
+        let (root, cx) = session(
+            app,
+            true,
+            reply(&format!("まとめです。\n\n```gasho-ui\n{figure}\n```")),
+            json!([]),
+        );
+        redraw(&root, cx);
+        let tile = super::super::reply_visuals::body::LAST_TILE
+            .with(|last| last.borrow().clone())
+            .expect("drawn");
+        let input = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+        let same = tile == input;
+        cx.update(|window, cx| window.focus(&tile, cx));
+        let on_tile = at(&root, cx);
+        let focused_is_tile = cx.update(|window, _| tile.is_focused(window));
+        let mut next = Vec::new();
+        for _ in 0..4 {
+            cx.update(|window, cx| step(false, window, cx));
+            next.push(at(&root, cx));
+        }
+        cx.update(|window, cx| window.focus(&tile, cx));
+        let mut back = Vec::new();
+        for _ in 0..4 {
+            cx.update(|window, cx| step(true, window, cx));
+            back.push(at(&root, cx));
+        }
+        panic!(
+            "DIAG tile: {tile:?} input {input:?} same {same} | on tile: {on_tile} focused {focused_is_tile} | next {next:?} | back {back:?}"
+        );
+    }
+
+    #[gpui::test]
     fn diag_back_table(app: &mut TestAppContext) {
         let figure = r#"{"component":"bar-chart","series":[{"key":"a","label":"A"}],"data":[{"label":"月","a":1}]}"#;
         panic!("DIAG table: {:?}", diag_back(app, figure));
