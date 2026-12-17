@@ -1035,15 +1035,17 @@ mod session_tests {
         assert!(cx.debug_bounds("figure-stat-rest").is_some());
         let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
         cx.update(|window, cx| window.focus(&message, cx));
+        let mut gone = Vec::new();
         for _ in 0..30 {
             tab(&root, cx, false);
+            gone.push(at(&root, cx));
             if cx.debug_bounds("figure-stat-keyed").is_some() {
                 break;
             }
         }
         let tile = cx
             .debug_bounds("figure-stat-keyed")
-            .expect("Tab comes to the tile, and rings it");
+            .unwrap_or_else(|| panic!("Tab comes to the tile, and rings it: {gone:?}"));
         cx.simulate_click(tile.center(), Modifiers::none());
         redraw(&root, cx);
         assert!(
