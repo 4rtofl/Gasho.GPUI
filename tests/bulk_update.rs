@@ -335,6 +335,60 @@ fn goes_on_after_ten_minutes_and_skips_what_changed_meanwhile() {
     assert!(run.is_finished());
 }
 
+// gasho-web's `updateHub`: the Gasho server updated by its own row meanwhile is not updated again as its turn comes.
+#[test]
+fn the_hub_is_left_when_it_needs_no_update_as_its_turn_comes() {
+    let t0 = Instant::now();
+    let start = machines(
+        vec![machine("m1", "1.0.0")],
+        Some(hub("1.3.0")),
+        Some(latest("1.5.0", "1.4.0")),
+    );
+    let mut run = UpdateAll::new(targets(&start));
+    run.begin_next(&start, t0).unwrap();
+    run.sent("r1".into());
+    run.answered("r1", true, None);
+    let mut done = with_machine(&start, "m1", |m| m.daemon_version = Some("1.5.0".into()));
+    done.server = Some(hub("1.4.0"));
+    run.observe(&done, true, at(t0, 20));
+    assert!(run.begin_next(&done, at(t0, 20)).is_none());
+    assert!(run.is_finished());
+    assert!(run.failures.is_empty());
+}
+
+// gasho-web's `endWaits`: a lost connection fails the command whose answer it waited for, as it may have run, and
+// leaves the rest of the run, the update waited for included, to go on.
+#[test]
+fn a_lost_connection_ends_only_the_wait_for_an_answer() {
+    let t0 = Instant::now();
+    let start = machines(
+        vec![machine("m1", "1.0.0"), machine("m2", "1.0.0"), machine("m3", "1.0.0")],
+        None,
+        Some(latest("1.5.0", "1.4.0")),
+    );
+    let mut run = UpdateAll::new(targets(&start));
+    run.begin_next(&start, t0).unwrap();
+    run.sent("r1".into());
+    run.connection_lost();
+    assert_eq!(
+        run.failures[&Some("m1".to_owned())],
+        "1.5.0 への更新を始められませんでした。Gasho サーバーとの接続が切れたので、結果が分かりません。"
+    );
+    assert!(!run.answered("r1", true, None));
+
+    let second = run.begin_next(&start, t0).unwrap();
+    assert_eq!(second.machine.as_deref(), Some("m2"));
+    run.sent("r2".into());
+    run.answered("r2", true, None);
+    run.connection_lost();
+    assert_eq!(run.failures.len(), 1);
+    assert_eq!(run.progress(), Some((2, 3, "m2-name")));
+    let done = with_machine(&start, "m2", |m| m.daemon_version = Some("1.5.0".into()));
+    run.observe(&done, true, at(t0, 30));
+    let third = run.begin_next(&done, at(t0, 30)).unwrap();
+    assert_eq!(third.machine.as_deref(), Some("m3"));
+}
+
 #[test]
 fn leaving_the_screen_leaves_the_rest() {
     let t0 = Instant::now();

@@ -186,12 +186,12 @@ impl Devices {
         self.to_updates.set(true);
     }
 
-    /// The connection was lost: 「すべて更新」 is left, unless it waits for the Gasho server's update, whose restart drops
-    /// it: the run goes on once this app is connected again (gasho-web's `waitForUpdate`).
+    /// The connection was lost: 「すべて更新」 keeps what it did, and goes on once this app is connected again (gasho-web's
+    /// run, which the connection does not end).
     pub(super) fn connection_lost(&mut self) {
         self.pending.clear();
-        if !self.all.as_ref().is_some_and(UpdateAll::waits_for_hub) {
-            self.all = None;
+        if let Some(all) = &mut self.all {
+            all.connection_lost();
         }
     }
 
@@ -593,7 +593,12 @@ impl Root {
                 return;
             };
             let now = Instant::now();
-            all.observe(&live.machines, matches!(live.link, Link::Online), now);
+            let online = matches!(live.link, Link::Online);
+            all.observe(&live.machines, online, now);
+            // The next waits for the connection.
+            if !online {
+                break;
+            }
             let Some(target) = all.begin_next(&live.machines, now) else {
                 break;
             };
@@ -2104,9 +2109,21 @@ mod dialog_tests {
                     let _ = render(live, &root.devices, true, 800., &over, cx);
                     Layer::new(over).laid_out_ids()
                 };
-                let Screen::Connected(live) = &root.screen else {
+                let Screen::Connected(live) = &mut root.screen else {
                     unreachable!();
                 };
+                live.machines.server = Some(gasho_gpui::state::ServerInfo {
+                    version: "1.60.0".into(),
+                    update: Some(UpdateInfo {
+                        can_update: true,
+                        ..UpdateInfo::default()
+                    }),
+                    ..Default::default()
+                });
+                live.machines.latest = Some(LatestVersions {
+                    hub: Some("1.61.0".into()),
+                    ..LatestVersions::default()
+                });
                 let mut all = UpdateAll::new(vec![UpdateTarget {
                     machine: None,
                     name: "Gasho サーバー".into(),
@@ -2136,6 +2153,62 @@ mod dialog_tests {
                 let all = root.devices.all.as_mut().expect("the run goes on");
                 all.observe(&live.machines, true, Instant::now());
                 assert_eq!(moving(root, cx), Vec::<String>::new());
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // gasho-web's run of 「すべて更新」 is not ended by a lost connection: the update waited for is waited for on, and the
+    // next is sent once this app is connected again.
+    #[test]
+    fn the_update_of_all_goes_on_once_connected_again() {
+        use crate::ui::{test_hub::ws_hub, tests::connect_for_test};
+        use gasho_gpui::ws;
+        use serde_json::json;
+
+        let (url, next) = ws_hub(&["daemon.update"]);
+        let event = |message| ws::Event::Message(serde_json::from_value(message).unwrap());
+        let snapshot = |m1: &str| {
+            let machine = |id: &str, version: &str| json!({"id": id, "name": id, "connected": true, "daemonVersion": version, "update": {"canUpdate": true}});
+            json!({
+                "type": "snapshot", "machines": [machine("m1", m1), machine("m2", "1.0.0")], "latest": {"daemon": "1.5.0"}
+            })
+        };
+        gpui_platform::headless().run(move |cx| {
+            let root = cx.new(devices_root);
+            root.update(cx, |root, cx| {
+                connect_for_test(root, &url, cx);
+                root.ws_event(event(snapshot("1.0.0")), cx);
+                let Screen::Connected(live) = &root.screen else {
+                    unreachable!();
+                };
+                let targets = bulk_update::targets(&live.machines);
+                assert_eq!(targets.len(), 2);
+                root.start_update_all(targets, cx);
+                let first = next();
+                assert_eq!(first["machine"], "m1");
+                root.ws_event(
+                    event(json!({"type": "command.result", "requestId": first["requestId"], "result": {"ok": true}})),
+                    cx,
+                );
+
+                // The connection is lost while m1 updates; it is seen on the new version meanwhile.
+                root.ws_event(ws::Event::Reconnecting { error: "lost".into() }, cx);
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!();
+                };
+                live.machines.list[0].daemon_version = Some("1.5.0".into());
+                root.update_all_step(cx);
+                let all = root.devices.all.as_ref().expect("the run is kept");
+                assert_eq!(all.progress(), None, "m2 waits for the connection");
+                assert!(!all.is_finished());
+
+                root.ws_event(ws::Event::Connected, cx);
+                root.ws_event(event(snapshot("1.5.0")), cx);
+                assert_eq!(next()["machine"], "m2");
+                let all = root.devices.all.as_ref().expect("the run goes on");
+                assert_eq!(all.progress().map(|p| p.0), Some(2));
+                assert!(all.failures.is_empty());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
