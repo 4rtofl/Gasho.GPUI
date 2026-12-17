@@ -9,36 +9,35 @@
 //! goes back to it, as Backspace in the empty box does); then the clone and the registration as they go, with the time
 //! they have taken, and what can be done next.
 //!
-//! Built as gasho-web builds it on EasyUI's Spotlight Search: a box over a list whose one highlight glides to the row
-//! picked with ↑↓ or the mouse by framer-motion's spring 520/40/0.6 ([`Spring::GLIDE`]), Enter running it; EasyUI's
-//! Skeleton while the repositories are read. The repositories are those each working server's `gh` can clone
-//! (`repo.cloneable`), kept a minute ([`gasho_gpui::cloneable`]).
+//! Built as gasho-web builds it on EasyUI's Spotlight Search, of egpui's parts of it: a box over a list whose one
+//! highlight glides to the row picked with ↑↓ or the mouse by framer-motion's spring 520/40/0.6
+//! ([`palette::highlight`]), Enter running it; EasyUI's Skeleton while the repositories are read. The repositories are
+//! those each working server's `gh` can clone (`repo.cloneable`), kept a minute ([`gasho_gpui::cloneable`]).
 
 use crate::ui::theme::rgb;
 use crate::ui::theme::{NEUTRAL_600, NEUTRAL_700};
 use std::cell::Cell;
-use std::rc::Rc;
 use std::time::{Duration, Instant};
+
+use egpui::{SpotlightSearchHeading, SpotlightSearchMark, SpotlightSearchRow};
 
 use gasho_gpui::cloneable::{CloneableRepos, matching_repos};
 use gasho_gpui::folders::{
     PickedRepo, PlaceWhy, child_path, daemon_at_least, folder_name_problem, place_choices, typed_repo,
 };
-use gasho_gpui::motion::{Spring, Tween, ease};
+use gasho_gpui::motion::{Tween, ease};
 use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo};
 use gpui::{
-    AnyElement, App, Bounds, ContentMask, Context, Element, ElementId, Entity, FocusHandle, GlobalElementId,
-    InspectorElementId, KeyDownEvent, LayoutId, MouseButton, Pixels, ScrollHandle, SharedString, Size, Task, Window,
-    canvas, deferred, div, fill, point, prelude::*, px, rgba, size,
+    AnyElement, App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels, ScrollHandle,
+    SharedString, Size, Task, Window, deferred, div, point, prelude::*, px, rgba,
 };
 
-use super::anim::{
-    self, Course, GroupHoverExt, HoverColors, HoverColorsExt, Slots, Timing, TransitionExt, motion_reduced,
-};
+use super::anim::{self, GroupHoverExt, HoverColors, HoverColorsExt, Slots, Timing, TransitionExt};
 use super::dialogs::{BACKDROP, Dialog, MODAL_PRIORITY};
 use super::enter;
 use super::icons::icon;
 use super::input::TextInput;
+use super::palette;
 use super::skeleton::{Round, skeleton};
 use super::theme::{
     AMBER, AMBER_300, AMBER_400, EMERALD_400, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_LG, RED_300, RED_400,
@@ -66,8 +65,6 @@ pub(super) const LIST_HEIGHT: f32 = 380.;
 pub(super) const STEPS_HEIGHT: f32 = 40.;
 /// The list's `p-1.5` around its rows, which the highlight keeps from its sides too (`inset-x-1.5`).
 pub(super) const PADDING: f32 = 6.;
-/// How far from the list's edge ↑↓ leave the row they scroll to (`offsetTop - 4`).
-const KEPT_IN: f32 = 4.;
 /// The rows' and the highlight's `rounded-[10px]`.
 pub(super) const ROW_RADIUS: f32 = 10.;
 /// `text-[13px]`, on lines of `text-sm`'s ratio (`calc(1.25 / 0.875)`), which it takes from the dialog.
@@ -1318,7 +1315,7 @@ pub(super) fn render(
     let active = d.active.min(n.saturating_sub(1));
     let in_input = d.step.in_input();
     let offline = !live.machines.list.iter().any(can_clone);
-    let highlight = Rc::new(Cell::new(None));
+    let mark = SpotlightSearchMark::new();
 
     let repo_chip = d.step.repo().cloned();
     let place_chip = d.step.place().cloned();
@@ -1376,7 +1373,7 @@ pub(super) fn render(
                 action_index += 1;
                 action_index - 1
             });
-            render_row(row, index, index == Some(active), &highlight, over, cx)
+            render_row(row, index, index == Some(active), &mark, over, cx)
         })
         .collect();
     let list = div()
@@ -1388,13 +1385,9 @@ pub(super) fn render(
         .gap(px(2.))
         .p(px(PADDING))
         .children(list_rows);
-    let glide = Glide {
-        list: list.into_any_element(),
-        active: highlight,
-        scroll: d.scroll.clone(),
-        follow: d.follow.replace(false),
-        reduced: motion_reduced(cx),
-    };
+    let highlighted = palette::highlight("clone-palette-highlight", list, ROW_RADIUS, cx)
+        .mark(&mark)
+        .when(d.follow.replace(false), |highlight| highlight.follow(&d.scroll));
     let scroller = div()
         .id("clone-palette-scroll")
         .debug_selector(|| "clone-palette-scroll".into())
@@ -1405,7 +1398,7 @@ pub(super) fn render(
         .track_scroll(&d.scroll)
         .border_t_1()
         .border_color(border())
-        .child(glide);
+        .child(highlighted);
 
     let current = d.step.current();
     let done_all = matches!(d.step, Step::Done { .. });
@@ -1593,7 +1586,7 @@ fn render_row(
     row: &Row,
     index: Option<usize>,
     on: bool,
-    highlight: &Rc<Cell<Option<Bounds<Pixels>>>>,
+    mark: &SpotlightSearchMark,
     over: &Slots,
     cx: &Context<Root>,
 ) -> AnyElement {
@@ -1606,23 +1599,22 @@ fn render_row(
             dim,
         } => {
             let key = key.clone();
+            let dim = *dim;
+            let mut heading = SpotlightSearchHeading::new(label.clone())
+                .colors(move |c| c.text = rgb(if dim { NEUTRAL_600() } else { MUTED_FG() }).into())
+                .metrics(|m| {
+                    m.padding_x = px(12.);
+                    m.weight = FontWeight::NORMAL;
+                });
+            if *server {
+                heading = heading.leading(icon("server", 13., rgb(if dim { NEUTRAL_600() } else { MUTED_FG() })));
+            }
+            if let Some(right) = right {
+                heading = heading.trailing(div().text_color(MUTED_FG()).child(right.clone()));
+            }
             div()
                 .debug_selector(move || format!("clone-palette-head-{key}"))
-                .mx_3()
-                .mt_2()
-                .mb_1()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .tw_text_xs()
-                .text_color(rgb(if *dim { NEUTRAL_600() } else { MUTED_FG() }))
-                .when(*server, |b| {
-                    b.child(icon("server", 13., rgb(if *dim { NEUTRAL_600() } else { MUTED_FG() })))
-                })
-                .child(div().min_w_0().truncate().child(label.clone()))
-                .when_some(right.clone(), |b, right| {
-                    b.child(div().ml_auto().flex_none().text_color(MUTED_FG()).child(right))
-                })
+                .child(heading)
                 .into_any_element()
         }
         Row::Item(item) => {
@@ -1639,62 +1631,57 @@ fn render_row(
             } = &**item;
             let usable = action.is_some();
             let selector = format!("clone-palette-row-{key}");
-            let measure = on.then(|| {
-                let highlight = highlight.clone();
-                canvas(move |bounds, _, _| highlight.set(Some(bounds)), |_, (), _, _| {})
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-            });
+            // A long path loses the folders it is in first: the folder's own name stays.
+            let title = text_13(div().flex().min_w_0().text_color(FOREGROUND()), *mono)
+                .when_some(pre.clone(), |b, pre| {
+                    b.child(div().min_w_0().truncate().text_color(MUTED_FG()).child(pre))
+                })
+                .child(
+                    div()
+                        .truncate()
+                        .when(pre.is_some(), |b| b.flex_none().max_w_full())
+                        .child(main.clone()),
+                );
+            let mut line = SpotlightSearchRow::new(SharedString::from(selector.clone()), title)
+                .leading(row_icon(kind.name(), *accent, on && usable, key))
+                .selected(on)
+                // A row that cannot be used is dimmed as a whole, below: egpui's own dimming leaves its end as it is.
+                .disabled(!usable)
+                .mark(mark)
+                .colors(|c| {
+                    c.title = FOREGROUND().into();
+                    c.title_selected = FOREGROUND().into();
+                    c.description = MUTED_FG().into();
+                })
+                .metrics(|m| {
+                    m.padding_x = px(12.);
+                    m.padding_y = px(8.);
+                    m.leading_size = px(30.);
+                    m.disabled_opacity = 1.;
+                    m.title_weight = FontWeight::NORMAL;
+                });
+            if let Some(sub) = sub {
+                line = line.description(sub.clone());
+            }
+            if let Some(right) = right {
+                line = line.trailing(div().tw_text_xs().text_color(MUTED_FG()).child(right.clone()));
+            }
+            if let Some(action) = action.clone() {
+                let root = cx.entity().downgrade();
+                line = line.on_click(move |window, cx| {
+                    root.update(cx, |this, cx| this.clone_palette_run(action.clone(), window, cx))
+                        .ok();
+                });
+            }
             div()
-                .id(SharedString::from(selector.clone()))
                 .debug_selector(move || selector.clone())
-                .relative()
-                .flex()
-                .items_center()
-                .gap_3()
-                .rounded(px(ROW_RADIUS))
-                .px_3()
-                .py_2()
-                .when(usable, |b| b.cursor_pointer())
                 .when(!usable, |b| b.opacity(0.5))
-                .children(measure)
-                .when_some(index.zip(action.clone()), |b, (index, action)| {
+                .when_some(index, |b, index| {
                     b.on_mouse_move(cx.listener(move |this, _, _, cx| this.clone_palette_hover(index, cx)))
                         // The box keeps the focus, and with it the keys.
                         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                        .on_click(
-                            cx.listener(move |this, _, window, cx| this.clone_palette_run(action.clone(), window, cx)),
-                        )
                 })
-                .child(row_icon(kind.name(), *accent, on && usable, key))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            // A long path loses the folders it is in first: the folder's own name stays.
-                            text_13(div().flex().min_w_0().text_color(FOREGROUND()), *mono)
-                                .when_some(pre.clone(), |b, pre| {
-                                    b.child(div().min_w_0().truncate().text_color(MUTED_FG()).child(pre))
-                                })
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .when(pre.is_some(), |b| b.flex_none().max_w_full())
-                                        .child(main.clone()),
-                                ),
-                        )
-                        .when_some(sub.clone(), |b, sub| {
-                            b.child(div().truncate().tw_text_xs().text_color(MUTED_FG()).child(sub))
-                        }),
-                )
-                .when_some(right.clone(), |b, right| {
-                    b.child(div().flex_none().tw_text_xs().text_color(MUTED_FG()).child(right))
-                })
+                .child(line)
                 .into_any_element()
         }
         Row::Skeleton { key, widths } => {
@@ -1848,141 +1835,12 @@ pub(super) fn elapsed(took: Duration) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-/// The list, with its one highlight (`rounded-[10px] bg-surface-raised`, `inset-x-1.5`) under its rows: its top and its
-/// height go to the active row's by [`Spring::GLIDE`], from where they are and as fast as they go, there at once as it
-/// is first drawn (`initial={false}`) or with less motion. They are kept where they are in the list, which scrolls under
-/// them. Where the active row lies is measured as the rows are laid out (`offsetTop`, `offsetHeight`).
-struct Glide {
-    list: AnyElement,
-    active: Rc<Cell<Option<Bounds<Pixels>>>>,
-    scroll: ScrollHandle,
-    follow: bool,
-    reduced: bool,
-}
-
-impl Element for Glide {
-    type RequestLayoutState = ();
-    type PrepaintState = Option<Bounds<Pixels>>;
-
-    fn id(&self) -> Option<ElementId> {
-        Some("clone-palette-highlight".into())
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.list.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        id: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<Bounds<Pixels>> {
-        self.active.set(None);
-        self.list.prepaint(window, cx);
-        let row = self.active.get();
-        let to = row.map(|row| [f32::from(row.top() - bounds.top()), f32::from(row.size.height)]);
-        if let (Some([top, height]), true) = (to, self.follow) {
-            // As gasho-web's: as little as brings the row into view, 4px from the list's edge.
-            let view = f32::from(self.scroll.bounds().size.height);
-            let scrolled = -f32::from(self.scroll.offset().y);
-            let most = f32::from(self.scroll.max_offset().y);
-            let next = if top < scrolled {
-                Some(top - KEPT_IN)
-            } else if top + height > scrolled + view {
-                Some(top + height - view + KEPT_IN)
-            } else {
-                None
-            };
-            if let Some(next) = next {
-                self.scroll.set_offset(point(px(0.), px(-next.clamp(0., most))));
-                window.refresh();
-            }
-        }
-        let now = cx.background_executor().now();
-        let timing: Timing = if self.reduced {
-            Tween::TRANSITION.lasting(0).into()
-        } else {
-            Spring::GLIDE.into()
-        };
-        let courses = window.with_element_state(
-            id.expect("the highlight has an id"),
-            |was: Option<Option<[Course; 2]>>, _| {
-                let courses = to.map(|to| match was.flatten() {
-                    Some(mut courses) => {
-                        for (course, to) in courses.iter_mut().zip(to) {
-                            course.set(to, timing, now);
-                        }
-                        courses
-                    }
-                    None => to.map(Course::at),
-                });
-                (courses, courses)
-            },
-        );
-        let [y, height] = courses?;
-        if y.moving(now) || height.moving(now) {
-            window.request_animation_frame();
-        }
-        Some(Bounds::new(
-            point(bounds.left() + px(PADDING), bounds.top() + px(y.value(now))),
-            size(bounds.size.width - px(2. * PADDING), px(height.value(now))),
-        ))
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        highlight: &mut Option<Bounds<Pixels>>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        #[cfg(test)]
-        tests::HIGHLIGHT.set(*highlight);
-        if let Some(highlight) = *highlight {
-            window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                window.paint_quad(fill(highlight, SURFACE_RAISED()).corner_radii(px(ROW_RADIUS)));
-            });
-        }
-        self.list.paint(window, cx);
-    }
-}
-
-#[cfg(test)]
-pub(super) mod tests {
-    use std::cell::Cell;
-
-    use gpui::Bounds;
-
-    thread_local! {
-        /// The highlight as painted last.
-        pub(in crate::ui) static HIGHLIGHT: Cell<Option<Bounds<gpui::Pixels>>> = const { Cell::new(None) };
-    }
-}
-
 #[cfg(all(test, target_os = "linux"))]
 mod root_tests {
     use std::time::{Duration, Instant};
 
     use gasho_gpui::cloneable::CloneableRepos;
     use gasho_gpui::folders::PickedRepo;
-    use gasho_gpui::motion::Spring;
     use gasho_gpui::state::{CloneableRepo, CommandResult, MachineInfo};
     use gpui::{Entity, VisualTestContext, px};
     use serde_json::json;
@@ -1990,7 +1848,7 @@ mod root_tests {
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
     use super::super::{CLONE_QUERY, Root, Screen};
-    use super::{Action, Dialog, Place, Row, SKELETON_WIDTHS, Step, Tone, actions, elapsed, rows, tests::HIGHLIGHT};
+    use super::{Action, Dialog, Place, Row, SKELETON_WIDTHS, Step, Tone, actions, elapsed, rows};
 
     fn machine(value: serde_json::Value) -> MachineInfo {
         serde_json::from_value(value).unwrap()
@@ -2277,10 +2135,8 @@ mod root_tests {
         let row = cx.debug_bounds("clone-palette-row-repo:me/web").expect("drawn");
         // `py-2` round the 30px of its icon.
         assert_eq!(row.size.height, px(46.));
-        assert_eq!(
-            HIGHLIGHT.get().map(|h| (h.top(), h.size.height)),
-            Some((row.top(), row.size.height))
-        );
+        let highlight = cx.debug_bounds("spotlight-search-highlight").expect("drawn");
+        assert_eq!((highlight.top(), highlight.size.height), (row.top(), row.size.height));
         assert_eq!((row.left() - list.left(), list.right() - row.right()), (px(6.), px(6.)));
     }
 
@@ -2408,8 +2264,6 @@ mod root_tests {
                 if unfinished.title == "clone できたか分かりません" && unfinished.path == "/home/me/work/web")
             );
             assert!(!palette.busy());
-            // framer-motion's spring of the highlight.
-            assert_eq!(Spring::GLIDE, Spring::new(520., 40., 0.6));
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }

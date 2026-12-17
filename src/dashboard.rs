@@ -420,6 +420,16 @@ pub fn memory_meter(memory: &MachineMemory) -> MemoryMeter {
     }
 }
 
+/// What a waiting session waits for, from what `claude agents` says ("input needed": Claude's question, for one).
+pub fn waiting_label(waiting_for: Option<&str>) -> Option<String> {
+    match waiting_for? {
+        "" => None,
+        "permission prompt" => Some("権限の確認".into()),
+        "input needed" => Some("回答待ち".into()),
+        other => Some(other.into()),
+    }
+}
+
 /// What a session waits for, on its card.
 pub fn waiting_text(s: &SessionInfo) -> String {
     match s.permission_requests.last().map(|r| r.tool_name.as_str()) {
@@ -427,12 +437,7 @@ pub fn waiting_text(s: &SessionInfo) -> String {
         Some("ExitPlanMode") => return "計画の承認を待っています".into(),
         _ => {}
     }
-    match s.waiting_for.as_deref() {
-        Some("permission prompt") => "権限の確認".into(),
-        Some("input needed") => "回答待ち".into(),
-        Some(other) if !other.is_empty() => other.into(),
-        _ => "確認を待っています".into(),
-    }
+    waiting_label(s.waiting_for.as_deref()).unwrap_or_else(|| "確認を待っています".into())
 }
 
 /// The operations the home screen lists, by the event gasho-hub records, with the icon each shows.

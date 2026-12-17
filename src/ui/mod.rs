@@ -795,7 +795,22 @@ pub enum Popover {
     SentPrompts,
     /// The usage details, over the footer.
     Usage,
+    /// The repositories in the session's folder, from the header's "複数のリポジトリ…".
+    Repos,
 }
+
+/// Whether the session screen shows its full header, as gasho-web's `lib/session-header` keeps it: in a roomy window
+/// ([`Root::roomy`]) as last chosen there, kept in `gpui.json`; elsewhere as chosen since the session opened, closed at
+/// first, so that the conversation has the room.
+#[derive(Debug, Clone, Copy)]
+struct SessionHeader {
+    roomy: bool,
+    small: bool,
+}
+
+/// How high a roomy window is at least (gasho-web's `ROOMY`): lower, the header and the message box left the
+/// conversation about 30px.
+const ROOMY_HEIGHT: f32 = 500.;
 
 /// The model and effort picked for the next input, sent with it when they differ from the session's.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -2131,8 +2146,8 @@ pub struct Root {
     next_file_op: u64,
     /// The images read and drawn, until [`Self::release_images`] drops them.
     images: Vec<Arc<gpui::RenderImage>>,
-    /// Whether the session screen shows its header, kept while the app runs.
-    header_open: bool,
+    /// Whether the session screen shows its header ([`Self::header_open`]).
+    header: SessionHeader,
     popover: Option<Popover>,
     /// The popover a press outside closed, and when: the press on its own button then does not open it again.
     dismissed: Option<(Popover, Instant)>,
@@ -2233,6 +2248,10 @@ impl Root {
             .as_ref()
             .and_then(|c| c.panel_width)
             .map(|w| dock_panel::clamp_panel_width(f32::from(w), f32::INFINITY));
+        let header = SessionHeader {
+            roomy: !saved.as_ref().is_some_and(|c| c.session_header_hidden),
+            small: false,
+        };
         let (server, kept) = saved.map_or_else(
             || (DEFAULT_SERVER.into(), config::Sidebar::default()),
             |c| (c.server, c.sidebar),
@@ -2359,7 +2378,7 @@ impl Root {
             next_media: 0,
             next_file_op: 0,
             images: vec![],
-            header_open: true,
+            header,
             popover: None,
             dismissed: None,
             slash_query: None,
@@ -3166,7 +3185,7 @@ impl Root {
                     Some(detail) if live.open_session().is_some_and(|(_, s)| s.managed) => {
                         // On the pages, the card of what Claude asks takes the place of the message box.
                         let carded = live.keyed_card().is_some();
-                        match (self.header_open && detail.editing_name, listing, carded) {
+                        match (self.header_open() && detail.editing_name, listing, carded) {
                             (true, true, false) => &[RENAME, PAGE_QUERY, INPUT],
                             (true, false, false) => &[RENAME, INPUT],
                             (false, true, false) => &[PAGE_QUERY, INPUT],
@@ -3474,6 +3493,8 @@ impl Root {
             self.plugins_leave(cx);
             self.keep_draft(cx);
             self.close_panel(cx);
+            // gasho-web's `closeSmallSessionHeader`.
+            self.header.small = false;
         }
         let Screen::Connected(live) = &mut self.screen else {
             return;
@@ -5048,7 +5069,7 @@ impl Render for Root {
                 });
                 let typing = self.focus(INPUT, cx).is_focused(window) && !detail.left_box;
                 let view = detail::View {
-                    header_open: self.header_open,
+                    header_open: self.header_open(),
                     narrow: self.sidebar.narrow,
                     popover: self.popover,
                     // The lists show while the box has the focus: a click elsewhere puts them away until it is back.
@@ -5068,6 +5089,7 @@ impl Render for Root {
                     toolbar: &self.toolbar_focus,
                     list_active: self.list_keys.active,
                     typing,
+                    panel: &self.panel,
                 };
                 let transcript = self.parts.transcript();
                 detail::render(live, detail, &self.inputs, view, transcript, cx).into_any_element()
@@ -6177,7 +6199,7 @@ impl Root {
                 sidebar::TopBar::Session {
                     name: gasho_gpui::state::display_name(session).into(),
                     state: session_tabs::status_badge("top-bar-ping", machine, session, &self.parts.root_motion),
-                    toggle: session_tabs::header_toggle("top-bar-header", self.header_open, cx).into_any_element(),
+                    toggle: session_tabs::header_toggle("top-bar-header", self.header_open(), cx).into_any_element(),
                 }
             }
             _ => sidebar::TopBar::Logo,
@@ -7498,8 +7520,28 @@ impl Root {
         }
     }
 
+    /// A window of a computer's width, high enough for the header and the conversation (gasho-web's `ROOMY`).
+    fn roomy(&self) -> bool {
+        !self.sidebar.narrow && self.sidebar.window_height >= ROOMY_HEIGHT
+    }
+
+    fn header_open(&self) -> bool {
+        if self.roomy() {
+            self.header.roomy
+        } else {
+            self.header.small
+        }
+    }
+
     fn toggle_header(&mut self, cx: &mut Context<Self>) {
-        self.header_open = !self.header_open;
+        if self.roomy() {
+            self.header.roomy = !self.header.roomy;
+            let hidden = !self.header.roomy;
+            // As gasho-web's, where the choice cannot be kept: for as long as the app runs, saying nothing.
+            let _ = self.save_config(|saved| saved.session_header_hidden = hidden);
+        } else {
+            self.header.small = !self.header.small;
+        }
         cx.notify();
     }
 
@@ -7520,7 +7562,12 @@ impl Root {
                         live.read_extras(USAGE_DETAILS_MAX_AGE_MS);
                     }
                 }
-                Popover::Model | Popover::Effort | Popover::Tools | Popover::EffortSlider | Popover::SentPrompts => {}
+                Popover::Model
+                | Popover::Effort
+                | Popover::Tools
+                | Popover::EffortSlider
+                | Popover::SentPrompts
+                | Popover::Repos => {}
             }
         }
         cx.notify();
@@ -8527,6 +8574,7 @@ mod tests {
                             theme: Default::default(),
                             reactions_opened: Default::default(),
                             reactions_last: None,
+                            session_header_hidden: false,
                         },
                     )
                     .unwrap();
@@ -8812,7 +8860,10 @@ mod tests {
             next_media: 0,
             next_file_op: 0,
             images: vec![],
-            header_open: true,
+            header: SessionHeader {
+                roomy: true,
+                small: false,
+            },
             popover: None,
             dismissed: None,
             slash_query: None,
@@ -9580,7 +9631,10 @@ mod tests {
                     ]}
                 ]))]
                 .into();
-                root.header_open = true;
+                root.header = SessionHeader {
+                    roomy: true,
+                    small: true,
+                };
                 root.detail_mut().unwrap().editing_name = true;
                 root.sync_forms(cx);
                 root.toggle_option("p1", 0, 0, cx);
