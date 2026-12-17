@@ -266,6 +266,7 @@ impl Accounts {
     /// The machines changed. With unified-accounts (`unified`), a login is followed by the dialog that started it
     /// ([`super::dialogs::account_add`]): the rows keep none of their own.
     pub fn sync(&mut self, machines: &[MachineInfo], unified: bool) {
+        let shown = self.shown();
         self.machines.retain(|id, _| machines.iter().any(|m| m.id == *id));
         for machine in machines.iter().filter(|m| m.connected && m.can_manage_accounts) {
             for agent in unified::AGENTS {
@@ -282,7 +283,7 @@ impl Accounts {
                     } else if agent != ANTIGRAVITY {
                         row.sync(known);
                     }
-                    if !self.shown() {
+                    if !shown {
                         row.forget_said();
                     }
                 }
@@ -345,6 +346,7 @@ impl Accounts {
     }
 
     pub fn result(&mut self, machines: &[MachineInfo], machine: &str, id: &str, result: &CommandResult) {
+        let shown = self.shown();
         let Some(agents) = self.machines.get_mut(machine) else {
             return;
         };
@@ -357,7 +359,7 @@ impl Accounts {
                     .and_then(|m| m.agent_accounts(agent))
                     .map_or(0, |a| a.accounts.len());
                 row.finish(operation, result, count);
-                if !self.shown() {
+                if !shown {
                     row.forget_said();
                 }
                 break;
