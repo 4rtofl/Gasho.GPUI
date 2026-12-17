@@ -1475,6 +1475,15 @@ fn render_notifications(
         .notifications(items)
         .stops(&state.stops)
         .simulate(false)
+        // lucide-react 1.72's shapes, as gasho-web draws them (Gasho's own `icons.rs`); egpui's are EasyUI's 1.31.
+        .kind_icon(|kind, size, color| {
+            let name = match kind {
+                NotificationKind::Success => "circle-check",
+                NotificationKind::Warning => "circle-alert",
+                _ => "info",
+            };
+            icon(name, f32::from(size), color).into_any_element()
+        })
         .on_dismiss(move |id, _, cx| {
             dismissed
                 .update(cx, |this, cx| {
