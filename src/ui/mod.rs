@@ -11051,28 +11051,24 @@ mod tests {
         let (window_keys, message_box, never_drawn) = root.update(cx, |root, cx| {
             (root.focus.clone(), root.focus(INPUT, cx), cx.focus_handle())
         });
-        let focused =
-            |cx: &mut gpui::VisualTestContext, handle: &FocusHandle| cx.update(|window, _| handle.is_focused(window));
+        // The keys on the window, then given back to `opener`: whether `opener` has them, and whether the window still
+        // does, before anything is drawn again (a frame drawn puts them in the first field shown).
         let back = |cx: &mut gpui::VisualTestContext, opener: &FocusHandle| {
             cx.update(|window, cx| {
                 window.focus(&window_keys, cx);
                 root.update(cx, |root, cx| root.focus_back(opener, window, cx));
-            });
+                (opener.is_focused(window), window_keys.is_focused(window))
+            })
         };
 
         // The message box, drawn in the conversation.
-        back(cx, &message_box);
-        assert!(focused(cx, &message_box));
-        back(cx, &never_drawn);
-        assert!(!focused(cx, &never_drawn));
-        assert!(focused(cx, &window_keys), "the keys stay where they were");
+        assert_eq!(back(cx, &message_box), (true, false));
+        assert_eq!(back(cx, &never_drawn), (false, true), "never drawn");
 
         // Gone with the conversation, as the home is drawn.
         root.update(cx, |root, cx| root.go(Route::Home, cx));
         cx.run_until_parked();
-        back(cx, &message_box);
-        assert!(!focused(cx, &message_box));
-        assert!(focused(cx, &window_keys));
+        assert_eq!(back(cx, &message_box), (false, true), "gone with its screen");
     }
 
     #[test]
