@@ -41,8 +41,15 @@ ashpd = { version = "0.13", default-features = false, features = ["async-io", "s
 [target.'cfg(target_os = "macos")'.dependencies]
 objc = "0.2"
 
+# On Windows, also the app icon's badge (src/app_badge.rs), the taskbar's overlay icon: `Win32_UI_Shell` and
+# `Win32_System_Com`, features of the same `windows`, which bring no crate to Cargo.lock.
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.61", features = ["Win32_System_Time", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.61", features = [
+    "Win32_System_Com",
+    "Win32_System_Time",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 # The offset from UTC for the time of day (src/local_time.rs), asked of the OS with the crates already in Cargo.lock: on
 # Windows, `windows` above with `Win32_System_Time`.
