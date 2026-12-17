@@ -38,6 +38,7 @@ pub const AMBER_200: u32 = 0xfee685;
 pub const AMBER_300: u32 = 0xffd230;
 pub const AMBER_400: u32 = 0xffb900;
 pub const AMBER_900: u32 = 0x7b3306;
+pub const AMBER_950: u32 = 0x461901;
 pub const CYAN: u32 = 0x00b8db;
 pub const CYAN_200: u32 = 0xa2f4fd;
 pub const CYAN_300: u32 = 0x53eafd;
@@ -628,6 +629,7 @@ mod tests {
             ("amber-400", AMBER_400, (0.828, 0.189, 84.429)),
             ("amber-500", AMBER, (0.769, 0.188, 70.08)),
             ("amber-900", AMBER_900, (0.414, 0.112, 45.904)),
+            ("amber-950", AMBER_950, (0.279, 0.077, 45.635)),
             ("emerald-300", EMERALD_300, (0.845, 0.143, 164.978)),
             ("emerald-400", EMERALD_400, (0.765, 0.177, 163.223)),
             ("emerald-500", EMERALD, (0.696, 0.17, 162.48)),

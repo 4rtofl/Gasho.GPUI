@@ -5,6 +5,7 @@
 //! A text of Markdown wrapped as one, as gasho-web draws the inline parts of `components/markdown.tsx` in its lines:
 //! inline code in the monospaced font on a rounded ground, and links that open, underlined until the pointer is over
 //! them, or underlined in dots when they must not open. Parts with a `title` say it once the pointer rests on them.
+//! Its links can be controls the keys come to, as a browser's `<a>` ([`RichText::keys`]).
 
 use crate::ui::theme::rgb;
 use std::cell::{Cell, RefCell};
@@ -13,13 +14,16 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyTooltip, AnyView, App, Bounds, CursorStyle, DispatchPhase, Element, ElementId, GlobalElementId, HighlightStyle,
-    Hitbox, HitboxBehavior, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, ScrollEvent, SharedString, StyledText, Task, TextAlign, TextLayout, TextRun, TextStyle, Window,
-    fill, font, point, px, size,
+    AnyElement, AnyTooltip, AnyView, App, Bounds, ContentMask, CursorStyle, DispatchPhase, Element, ElementId,
+    FocusHandle, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, InteractiveElement,
+    IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent,
+    SharedString, Styled, StyledText, Task, TextAlign, TextLayout, TextRun, TextStyle, Window, div, fill, font, point,
+    px, size,
 };
 
+use super::focus_ring::{focus_visible, paint_link_ring};
 use super::fonts::cjk_in_sans;
+use super::tab_stops::{LINK_KEYS, Stop};
 use super::theme::{MONO, MUTED_FG, RADIUS_MD, SUBTLE_FG, SURFACE_RAISED};
 use super::tooltip;
 
@@ -76,6 +80,8 @@ pub fn rich_text(id: impl Into<ElementId>, inlines: Rc<Inlines>) -> RichText {
         id: id.into(),
         styled: StyledText::new(inlines.text.clone()),
         inlines,
+        stops: Vec::new(),
+        outline: false,
     }
 }
 
@@ -83,6 +89,98 @@ pub struct RichText {
     id: ElementId,
     inlines: Rc<Inlines>,
     styled: StyledText,
+    /// Each of [`Inlines::links`] in turn as a control the keys come to ([`RichText::keys`]).
+    stops: Vec<Stop>,
+    /// The links are ringed as Chromium rings an `<a>` ([`paint_link_ring`]).
+    outline: bool,
+}
+
+impl RichText {
+    /// Its links as controls the keys come to, as a browser's `<a>`, `stops` each of [`Inlines::links`] in turn: Tab
+    /// brings the focus to them in the order of the text, and a click on one gives it the focus; Enter opens it, Space
+    /// does not; it is ringed ([`paint_link_ring`]) while the keys brought it there, as Chromium rings an `<a>` with
+    /// `outline`.
+    pub(super) fn keys(mut self, stops: Vec<Stop>, outline: bool) -> Self {
+        self.stops = stops;
+        self.outline = outline;
+        self
+    }
+
+    /// Each of the links the keys come to, laid out in `bounds`: the boxes of its text on its lines, and the control
+    /// its focus is drawn in, over them all.
+    fn link_controls(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Vec<LinkControl> {
+        if self.stops.is_empty() {
+            return Vec::new();
+        }
+        let layout = self.styled.layout().clone();
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let system = window.text_system().clone();
+        let face = system.resolve_font(&style.font());
+        // An `<a>`'s box on a line is as high as its font: from its ascent above the baseline to its descent under it.
+        let (ascent, descent) = (
+            system.ascent(face, font_size).abs(),
+            system.descent(face, font_size).abs(),
+        );
+        let links = self.inlines.links.iter().zip(&self.stops).enumerate();
+        links
+            .filter_map(|(i, (link, stop))| {
+                let lines: Vec<_> = lines_of(
+                    &layout,
+                    &self.inlines.text,
+                    link.range.clone(),
+                    style.text_align,
+                    bounds,
+                )
+                .into_iter()
+                .map(|line| {
+                    Bounds::from_corners(
+                        point(line.left, line.baseline - ascent),
+                        point(line.right, line.baseline + descent),
+                    )
+                })
+                .collect();
+                let area = lines.iter().copied().reduce(|a, b| a.union(&b))?;
+                let href = link.href.clone();
+                let control = div().id(("link", i)).w(area.size.width).h(area.size.height);
+                let mut control = stop
+                    .presses(control, LINK_KEYS, move |_, cx| {
+                        if let Some(href) = &href {
+                            cx.open_url(href);
+                        }
+                    })
+                    .into_any_element();
+                // No click comes to it, whose box takes in what is beside the link's lines: a click on them gives it
+                // the focus ([`RichText::paint`]).
+                let no_clicks = ContentMask {
+                    bounds: Bounds::default(),
+                };
+                window.with_content_mask(Some(no_clicks), |window| {
+                    control.layout_as_root(area.size.into(), window, cx);
+                    control.prepaint_at(area.origin, window, cx);
+                });
+                Some(LinkControl {
+                    lines,
+                    focus: stop.focus.clone(),
+                    control,
+                })
+            })
+            .collect()
+    }
+}
+
+/// A link the keys come to, as [`RichText::link_controls`] lays it out.
+struct LinkControl {
+    lines: Vec<Bounds<Pixels>>,
+    focus: FocusHandle,
+    control: AnyElement,
+}
+
+/// What [`RichText`] takes the pointer and the keys with, where they come to it.
+#[derive(Default)]
+pub struct Prepainted {
+    hitbox: Option<Hitbox>,
+    links: Vec<LinkControl>,
 }
 
 /// The link the pointer is over, the one a button was pressed on, and the `title` it rests on.
@@ -154,7 +252,7 @@ pub fn runs_of(inlines: &Inlines, base: &TextStyle, over: Option<usize>) -> Vec<
 
 impl Element for RichText {
     type RequestLayoutState = ();
-    type PrepaintState = Option<Hitbox>;
+    type PrepaintState = Prepainted;
 
     fn id(&self) -> Option<ElementId> {
         Some(self.id.clone())
@@ -188,10 +286,10 @@ impl Element for RichText {
         state: &mut (),
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<Hitbox> {
+    ) -> Prepainted {
         self.styled.prepaint(None, inspector_id, bounds, state, window, cx);
         if self.inlines.links.is_empty() && self.inlines.titles.is_empty() {
-            return None;
+            return Prepainted::default();
         }
         let shown = window.with_element_state::<Pointer, _>(id.expect("an id"), |pointer, _| {
             let pointer = pointer.unwrap_or_default();
@@ -208,7 +306,10 @@ impl Element for RichText {
                 check_visible_and_update: Rc::new(|_, _, _| true),
             });
         }
-        Some(window.insert_hitbox(bounds, HitboxBehavior::Normal))
+        Prepainted {
+            hitbox: Some(window.insert_hitbox(bounds, HitboxBehavior::Normal)),
+            links: self.link_controls(bounds, window, cx),
+        }
     }
 
     fn paint(
@@ -217,7 +318,7 @@ impl Element for RichText {
         inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         state: &mut (),
-        hitbox: &mut Option<Hitbox>,
+        prepainted: &mut Prepainted,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -261,7 +362,14 @@ impl Element for RichText {
             }
         }
 
-        let Some(hitbox) = hitbox.clone() else {
+        for link in &mut prepainted.links {
+            if focus_visible(&link.focus, window, cx) {
+                paint_link_ring(&link.lines, self.outline, window);
+            }
+            link.control.paint(window, cx);
+        }
+
+        let Some(hitbox) = prepainted.hitbox.clone() else {
             return;
         };
         let pointer = window.with_element_state::<Pointer, _>(id.expect("an id"), |pointer, _| {
@@ -357,9 +465,16 @@ impl Element for RichText {
         }
         window.on_mouse_event({
             let (hitbox, link_at, pressed) = (hitbox.clone(), link_at.clone(), pointer.pressed.clone());
-            move |event: &MouseDownEvent, phase, window, _| {
+            let focuses: Vec<FocusHandle> = self.stops.iter().map(|stop| stop.focus.clone()).collect();
+            move |event: &MouseDownEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble && event.button == MouseButton::Left && hitbox.is_hovered(window) {
-                    pressed.set(link_at(event.position));
+                    let link = link_at(event.position);
+                    pressed.set(link);
+                    // As Chromium gives a link the focus as it is pressed.
+                    if let Some(focus) = link.and_then(|i| focuses.get(i)) {
+                        window.focus(focus, cx);
+                        window.prevent_default();
+                    }
                 }
             }
         });
