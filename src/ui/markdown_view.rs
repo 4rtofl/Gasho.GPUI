@@ -23,9 +23,11 @@ use gpui::{
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
 use super::detail::{place, render_visual};
+use super::focus_ring::FocusRingExt;
 use super::fonts::{is_cjk, mono_text};
 use super::icons::icon;
 use super::rich_text::{CODE_ROOM, Inlines, Link, Piece, Title, rich_text, runs_of};
+use super::tab_stops::{BUTTON_KEYS, act};
 use super::theme::*;
 use super::{Detail, MediaEntry, Root};
 
@@ -404,8 +406,19 @@ impl Md<'_> {
         let (copy_key, copy_code) = (key.to_owned(), code.to_owned());
         let group = SharedString::from(format!("{key}-copy"));
         let color = if copied { rgb(EMERALD) } else { MUTED_FG() };
-        let button = div()
-            .id(SharedString::from(format!("copy-{key}")))
+        let stops = &self.detail.stops;
+        let (copy_stop, code_stop) = (
+            stops.stop(format!("copy-{key}"), self.cx),
+            stops.stop(format!("{key}-code"), self.cx),
+        );
+        let button = copy_stop
+            .presses(
+                div().id(SharedString::from(format!("copy-{key}"))),
+                BUTTON_KEYS,
+                act(self.cx, move |this, _, cx| {
+                    this.copy_code(&copy_key, &copy_code, COPIED_FOR, cx);
+                }),
+            )
             .debug_selector(|| "code-copy".into())
             .hover_group(group.clone())
             .flex_none()
@@ -419,14 +432,14 @@ impl Md<'_> {
             .text_size(px(11.5 * scale))
             .text_color(rgb(color))
             .when(!copied, |b| b.hover_now(|b| b.text_color(FOREGROUND())))
-            .on_click(self.cx.listener(move |this, _, _, cx| {
-                this.copy_code(&copy_key, &copy_code, COPIED_FOR, cx);
-            }))
             .child(
                 icon(if copied { "code-check" } else { "code-copy" }, 12., rgb(color))
                     .group_hover_now(group, move |i| if copied { i } else { i.text_color(FOREGROUND()) }),
             )
-            .child(if copied { "コピーしました" } else { "コピー" });
+            .child(if copied { "コピーしました" } else { "コピー" })
+            // `focus-visible:ring-2 focus-visible:ring-ring`.
+            .focus_ring(Some(&copy_stop.focus))
+            .ring_color(RING());
         div()
             .relative()
             .min_w_0()
@@ -466,10 +479,14 @@ impl Md<'_> {
                     )
                     .child(button),
             )
+            // `<pre tabIndex={0}>`: the keys come to it, ringed inside it (`ring-inset ring-ring`), where the block's
+            // round corners cut it (`overflow-hidden rounded-xl`).
             .child(
-                div()
-                    .id(SharedString::from(format!("{key}-code")))
+                code_stop
+                    .drawn(div().id(SharedString::from(format!("{key}-code"))))
+                    .track_focus(&code_stop.focus)
                     .debug_selector(|| "code-scroll".into())
+                    .rounded_b(px(RADIUS_XL))
                     .flex()
                     .overflow_x_scroll()
                     .map(sideways_only)
@@ -486,7 +503,10 @@ impl Md<'_> {
                             .line_height(relative(1.7))
                             .text_color(alpha(FOREGROUND(), 0xe6))
                             .child(mono_text(expand_tabs(code))),
-                    ),
+                    )
+                    .focus_ring(Some(&code_stop.focus))
+                    .ring_color(RING())
+                    .inset(),
             )
     }
 

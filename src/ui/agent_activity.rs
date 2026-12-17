@@ -27,8 +27,10 @@ use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, 
 use super::Root;
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots, motion_reduced};
 use super::detail::{chat_px, fold_text, place, tool_label};
+use super::focus_ring::FocusRingExt;
 use super::fonts::mono_text;
 use super::icons::icon;
+use super::tab_stops::{BUTTON_KEYS, Stop, Stops, act};
 use super::theme::*;
 
 /// The spring by which a step's parts open and close (egpui's own, `SPRING_PHYSICS`): how long a card keeps the parts of
@@ -114,12 +116,28 @@ fn line() -> gpui::Rgba {
 }
 
 /// The activity, with no frame (`bare`): its header and the timeline. The header does not open (`toggles={false}`).
-pub(super) fn render(activity: Activity, layer: Option<&Slots>, cx: &Context<Root>) -> AnyElement {
+/// Tab comes to each step (`role="button"` with `tabIndex={0}`), marked among the `marks` of the conversation, and to
+/// the line over them, among its `stops`.
+pub(super) fn render(
+    activity: Activity,
+    (stops, marks, layer): (&Stops, &Stops, Option<&Slots>),
+    cx: &Context<Root>,
+) -> AnyElement {
     let reduced = motion_reduced(cx);
     let scale = activity.scale;
     let status = header_status(&activity, layer);
     let Look::Peek { all, .. } = activity.look;
-    let before = (activity.hidden > 0).then(|| peek_line(&activity.key, activity.hidden, all, scale, cx));
+    let before = (activity.hidden > 0).then(|| {
+        let stop = stops.stop(format!("activity-peek-{}", activity.key), cx);
+        peek_line((&activity.key, &stop), activity.hidden, all, scale, cx)
+    });
+    // egpui's steps take the focus themselves: each is marked inside it, for Tab to bring it into view.
+    let marks: HashMap<SharedString, Stop> = (activity.steps.iter())
+        .map(|step| {
+            let id = format!("activity-step-{}-{}", activity.key, step.key);
+            (step.key.clone().into(), marks.stop(id, cx))
+        })
+        .collect();
     let items: Vec<AgentActivityItemData> = activity
         .steps
         .iter()
@@ -145,7 +163,7 @@ pub(super) fn render(activity: Activity, layer: Option<&Slots>, cx: &Context<Roo
         .variant(AIAgentActivityVariant::Bare)
         .activities(items)
         .is_running(activity.running)
-        .focusable(false)
+        .focusable(true)
         .separator(activity.wide)
         .header_status(status)
         .empty_text("まだ何もしていません")
@@ -156,8 +174,16 @@ pub(super) fn render(activity: Activity, layer: Option<&Slots>, cx: &Context<Roo
         })
         // 2px past egpui's 12px gap to the chevron, which leaves gasho-web's 10px.
         .title_element(move |step, _, _| {
+            let mark = marks.get(step)?;
             let step = titles.get(step)?;
-            Some(div().mr(px(-2.)).child(title(&step.title)).into_any_element())
+            Some(
+                mark.drawn(div().id(SharedString::from(format!("activity-title-{}", step.key))))
+                    .relative()
+                    .mr(px(-2.))
+                    .child(title(&step.title))
+                    .child(mark.mark(SharedString::from(format!("activity-mark-{}", step.key))))
+                    .into_any_element(),
+            )
         })
         .detail_element(move |step, _, _| {
             let parts = parts.get(step)?.parts.as_ref()?;
@@ -234,41 +260,45 @@ fn header_status(activity: &Activity, layer: Option<&Slots>) -> Div {
 /// The line over the steps of an activity that peeks: 「ほか N 件の作業」 under ⋮, which shows the `before` steps before
 /// the latest; once they show, 「たたむ」 under a chevron, which takes them away (`min-h-8 gap-2.5 text-xs`). It stays
 /// where it is, over the steps.
-fn peek_line(key: &str, before: usize, all: bool, scale: f32, cx: &Context<Root>) -> Div {
+fn peek_line((key, stop): (&str, &Stop), before: usize, all: bool, scale: f32, cx: &Context<Root>) -> Div {
     let toggle = key.to_owned();
     div().flex().child(
-        div()
-            .id(SharedString::from(format!("activity-peek-{key}")))
-            .debug_selector(|| "activity-peek".into())
-            .min_h(px(32.))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .cursor_pointer()
-            .tw_text_xs_by(scale)
-            .text_color(MUTED_FG())
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_peek(&toggle, cx)))
-            // `hover:text-foreground`, at once, the chevron's `currentColor` too.
-            .child(
-                // `w-5 justify-center tracking-[2px]`.
-                div().w(px(20.)).flex_none().flex().justify_center().map(|mark| {
-                    if all {
-                        mark.child(
-                            icon("chevron-up", 14., MUTED_FG())
-                                .group_hover_now(PEEK_GROUP, |s| s.text_color(FOREGROUND())),
-                        )
-                    } else {
-                        mark.child(div().mr(px(2.)).child("⋮"))
-                    }
-                }),
-            )
-            .child(if all {
-                "たたむ".to_owned()
-            } else {
-                format!("ほか {before} 件の作業")
-            })
-            .hover_group(PEEK_GROUP)
-            .hover_now(|s| s.text_color(FOREGROUND())),
+        stop.presses(
+            div().id(SharedString::from(format!("activity-peek-{key}"))),
+            BUTTON_KEYS,
+            act(cx, move |this, _, cx| this.toggle_peek(&toggle, cx)),
+        )
+        .debug_selector(|| "activity-peek".into())
+        .min_h(px(32.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .cursor_pointer()
+        .tw_text_xs_by(scale)
+        .text_color(MUTED_FG())
+        // `hover:text-foreground`, at once, the chevron's `currentColor` too.
+        .child(
+            // `w-5 justify-center tracking-[2px]`.
+            div().w(px(20.)).flex_none().flex().justify_center().map(|mark| {
+                if all {
+                    mark.child(
+                        icon("chevron-up", 14., MUTED_FG()).group_hover_now(PEEK_GROUP, |s| s.text_color(FOREGROUND())),
+                    )
+                } else {
+                    mark.child(div().mr(px(2.)).child("⋮"))
+                }
+            }),
+        )
+        .child(if all {
+            "たたむ".to_owned()
+        } else {
+            format!("ほか {before} 件の作業")
+        })
+        .hover_group(PEEK_GROUP)
+        .hover_now(|s| s.text_color(FOREGROUND()))
+        // A `<button>` with the browser's ring.
+        .focus_ring(Some(&stop.focus))
+        .button_outline(),
     )
 }
 

@@ -19,6 +19,8 @@ use gpui::{
     relative, rgba, size,
 };
 
+mod boxes;
+
 use super::fonts::cjk_in_sans;
 use super::md_input::{self, DisplayLine};
 use super::theme::NEUTRAL_500;
@@ -156,8 +158,6 @@ pub struct TextInput {
     outer_scroll: Option<ScrollHandle>,
     /// Whether the cursor moved or the text changed since the last paint: the field then scrolls to the cursor.
     follow_cursor: bool,
-    /// A code to type exactly: larger, in monospace.
-    code: bool,
     /// A code in a small field ([`Self::small_code`]).
     small_code: bool,
     /// The clone palette's box ([`Self::palette_box`]).
@@ -193,6 +193,8 @@ pub struct TextInput {
     question: bool,
     /// Tab in it is left to the window ([`Self::pass_tab`]).
     pass_tab: bool,
+    /// How many boxes of a registration code each group has, drawn in place of its line ([`Self::boxes`]).
+    boxes: Option<&'static [usize]>,
     /// The screen shows a list over the field: ↑↓, Tab, Enter and Esc go to it.
     intercept: bool,
     /// The message box shows its Markdown formatted (gasho-web's `markdownLooks`), but for a shell command.
@@ -827,7 +829,6 @@ impl TextInput {
             scroll: ScrollHandle::new(),
             outer_scroll: None,
             follow_cursor: false,
-            code: false,
             small_code: false,
             palette_box: false,
             bare: false,
@@ -844,6 +845,7 @@ impl TextInput {
             read_only: false,
             question: false,
             pass_tab: false,
+            boxes: None,
             intercept: false,
             markdown: false,
             focused: false,
@@ -1001,18 +1003,6 @@ impl TextInput {
     pub fn pass_tab(mut self) -> Self {
         self.pass_tab = true;
         self.tab_stop()
-    }
-
-    /// The field of a code to type exactly: larger, in monospace.
-    pub fn code(mut self) -> Self {
-        self.code = true;
-        self
-    }
-
-    /// A code typed in capitals, as gasho-web turns it as it is typed.
-    pub fn upper(mut self) -> Self {
-        self.buffer.set_upper(true);
-        self
     }
 
     /// At most `max` characters typed or pasted in (HTML's `maxLength`).
@@ -1251,7 +1241,7 @@ impl TextInput {
         cx: &mut Context<Self>,
         shape: impl FnMut(SharedString, Pixels, &[TextRun], Option<Pixels>) -> Vec<LayoutLine>,
     ) {
-        if self.read_only {
+        if self.read_only || self.boxes.is_some() && self.box_key(event, cx) {
             return;
         }
         self.ensure_layout_with(shape);
@@ -1661,6 +1651,9 @@ impl TextInput {
         if self.read_only {
             return;
         }
+        if self.boxes.is_some() {
+            return self.type_in_boxes(text, cx);
+        }
         let before = self.buffer.version();
         self.buffer.replace_text_in_range(range_utf16, text);
         if self.buffer.version() != before {
@@ -1678,7 +1671,9 @@ impl TextInput {
         new_selected_range_utf16: Option<Range<usize>>,
         cx: &mut Context<Self>,
     ) {
-        if self.read_only {
+        // The boxes take only what the IME commits: gasho-web's box shows what is composed until then, and keeps none
+        // of it unless the code has its characters.
+        if self.read_only || self.boxes.is_some() {
             return;
         }
         let before = self.buffer.version();
@@ -1802,6 +1797,9 @@ impl Render for TextInput {
         if self.blur.is_none() {
             self.blur = Some(cx.on_blur(&self.focus, window, |_, _, cx| cx.emit(InputEvent::Blur)));
         }
+        if let Some(groups) = self.boxes {
+            return self.render_boxes(groups, window, cx);
+        }
         let multiline = self.buffer.is_multiline();
         div()
             .id(ElementId::from(("text-input", cx.entity_id().as_u64() as usize)))
@@ -1823,7 +1821,6 @@ impl Render for TextInput {
             .bg(BACKGROUND())
             .text_color(FOREGROUND())
             .tw_text_sm()
-            .when(self.code, |b| b.tw_text_lg().font_family(MONO))
             // `h-7 px-2 text-xs`: 28 high, its 16 of a line in the middle of its border.
             .when(self.small_code, |b| {
                 b.h(px(28.)).px_2().py(px(5.)).font_family(MONO).tw_text_xs()
@@ -1889,6 +1886,7 @@ impl Render for TextInput {
                     .when(!wrap, |b| b.overflow_x_scroll())
             })
             .child(TextElement { input: cx.entity() })
+            .into_any_element()
     }
 }
 

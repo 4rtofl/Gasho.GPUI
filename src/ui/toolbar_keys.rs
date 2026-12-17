@@ -36,12 +36,13 @@ pub(super) struct ToolbarFocus {
 }
 
 impl ToolbarFocus {
+    /// Tab comes to each of them while it can be pressed, as to a browser's `button`.
     pub(super) fn new(cx: &mut App) -> Self {
         Self {
-            attach: cx.focus_handle(),
-            model: cx.focus_handle(),
-            effort: cx.focus_handle(),
-            tools: cx.focus_handle(),
+            attach: cx.focus_handle().tab_stop(true),
+            model: cx.focus_handle().tab_stop(true),
+            effort: cx.focus_handle().tab_stop(true),
+            tools: cx.focus_handle().tab_stop(true),
         }
     }
 
@@ -178,6 +179,11 @@ impl Root {
     /// Tab from the button `from`: to the next one, or back to the box before the first; after the last, to where Tab
     /// from the box went before the toolbar took it.
     fn tab_from_stop(&mut self, from: Stop, back: bool, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        // On the session's screen, on from the button as through the rest of it (an open list has the keys meanwhile).
+        window.focus(self.stop_focus(from), cx);
+        if self.tab_session(back, window, cx) {
+            return;
+        }
         let stops = self.toolbar_stops(cx);
         let at = stops.iter().position(|&s| s == from);
         let next = match (at, back) {

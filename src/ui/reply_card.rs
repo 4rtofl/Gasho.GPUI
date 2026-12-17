@@ -45,10 +45,12 @@ use super::agent_activity::{self, Part, Status, Title};
 use super::anim::{self, HoverColorsExt, Motion, PressExt, Slots, mix_oklab, motion_reduced, pressed_icon};
 use super::clock::Clock;
 use super::detail::{self, Files, Layout, chat_px, place, pretty, result_label, tool_summary};
+use super::focus_ring::FocusRingExt;
 use super::icons::icon;
 use super::markdown_view::COPIED_FOR;
 use super::session_tabs::agent_mark_sized;
 use super::stepper::StepperState;
+use super::tab_stops::{BUTTON_KEYS, act};
 use super::theme::*;
 use super::tooltip;
 use super::{Detail, Live, Pending, PendingState, Root, Screen};
@@ -833,11 +835,17 @@ fn actions(
             .rounded(px(RADIUS_LG))
     };
     let numbers = turn.numbers();
-    let copy = button(format!("reply-copy-{key}"))
+    let stops = &drawn.detail.stops;
+    let copy_stop = stops.stop(format!("reply-copy-{key}"), cx);
+    let copy = copy_stop
+        .presses(
+            button(format!("reply-copy-{key}")),
+            BUTTON_KEYS,
+            act(cx, move |this, _, cx| this.copy_reply(&copied_key, &numbers, cx)),
+        )
         .debug_selector(|| "reply-copy".into())
         .cursor_pointer()
         .tooltip(tooltip::text("コピー"))
-        .on_click(cx.listener(move |this, _, _, cx| this.copy_reply(&copied_key, &numbers, cx)))
         // `iconBtn`'s `active:scale-[0.94]`, over its `duration-150`.
         .press(0.94, Tween::TRANSITION)
         .hover_along(move |b, along| {
@@ -852,7 +860,11 @@ fn actions(
                     15.,
                     color,
                 )))
-        });
+        })
+        // `iconBtn`'s `focus-visible:ring-2 focus-visible:ring-ring`.
+        .focus_ring(Some(&copy_stop.focus))
+        .ring_color(RING());
+    let regenerate_stop = stops.stop(format!("reply-regenerate-{key}"), cx);
     let regenerate = prompt.map(|text| {
         let card = key.clone();
         let spinner = (busy).then(|| {
@@ -869,9 +881,15 @@ fn actions(
         button(format!("reply-regenerate-{key}"))
             .debug_selector(|| "reply-regenerate".into())
             .tooltip(tooltip::text("再生成"))
+            // Not while it is disabled, which takes it from the keys too.
             .when(!busy, |b| {
-                b.cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| this.regenerate(&card, text.clone(), cx)))
+                regenerate_stop
+                    .presses(
+                        b,
+                        BUTTON_KEYS,
+                        act(cx, move |this, _, cx| this.regenerate(&card, text.clone(), cx)),
+                    )
+                    .cursor_pointer()
             })
             // Not while it is disabled (`disabled:pointer-events-none`).
             .press(if busy { 1. } else { 0.94 }, Tween::TRANSITION)
@@ -883,6 +901,8 @@ fn actions(
                 b.bg(mix_oklab(Hsla::transparent_black(), SURFACE_HOVER().into(), along))
                     .child(pressed_icon(icon("reply-retry", 15., color)))
             })
+            .focus_ring((!busy).then_some(&regenerate_stop.focus))
+            .ring_color(RING())
     });
     div()
         .ml(px(-8.))

@@ -727,22 +727,14 @@ impl ScrollFocus {
         }
     }
 
+    /// A control Tab comes to (a choice, or a button of the card), as a browser's.
+    fn stop(cx: &App) -> Self {
+        Self::new(cx.focus_handle().tab_stop(true))
+    }
+
     fn focus(&self, inner: Option<&ScrollHandle>, outer: &ScrollHandle, window: &mut Window, cx: &mut App) {
-        let mut bounds = self.layout.bounds();
         // Reveal the control in the question list first, then in the list of cards.
-        for scroll in inner.into_iter().chain([outer]) {
-            let viewport = scroll.bounds();
-            let mut offset = scroll.offset();
-            let delta = if bounds.top() < viewport.top() || bounds.size.height > viewport.size.height {
-                viewport.top() - bounds.top()
-            } else {
-                (viewport.bottom() - bounds.bottom()).min(px(0.))
-            };
-            let y = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
-            bounds.origin.y += y - offset.y;
-            offset.y = y;
-            scroll.set_offset(offset);
-        }
+        tab_stops::reveal(self.layout.bounds(), inner.into_iter().chain([outer]));
         window.focus(&self.handle, cx);
     }
 }
@@ -1169,6 +1161,11 @@ struct Detail {
     /// The forms of the permission requests that ask questions or a plan, kept in step with the session's.
     forms: Vec<PermissionForm>,
     permission_scroll: ScrollHandle,
+    /// The controls of the conversation the keys come to, by their id (gasho-web's buttons and links in it).
+    stops: tab_stops::Stops,
+    /// The marks of the controls of egpui's in the conversation, which have a focus of their own: the steps of its
+    /// activities.
+    marks: tab_stops::Stops,
     /// The `requestId` of the `session.interrupt` not answered yet.
     interrupting: Option<String>,
     /// Opened as soon as it was started, before gasho-hub lists it: its transcript is asked for once it is listed.
@@ -1282,6 +1279,26 @@ enum Loading {
 }
 
 impl Detail {
+    /// The control of a card of questions that has the focus, and the list of its questions when it is in it.
+    fn focused_question(&self, window: &Window) -> Option<QuestionFocus<'_>> {
+        self.forms
+            .iter()
+            .filter_map(|form| form.question.as_ref())
+            .find_map(|controls| {
+                let in_list = (controls.options.iter().flatten())
+                    .chain(&controls.others)
+                    .chain(&controls.text)
+                    .find(|focus| focus.handle.is_focused(window))
+                    .map(|focus| (focus, Some(&controls.scroll)));
+                in_list.or_else(|| {
+                    [&controls.stop, &controls.answer]
+                        .into_iter()
+                        .find(|focus| focus.handle.is_focused(window))
+                        .map(|focus| (focus, None))
+                })
+            })
+    }
+
     /// Forgets what is waiting for an answer the lost connection will not bring, saying so when there was any.
     fn new(machine: &str, session_id: &str, awaiting: bool) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -1298,6 +1315,8 @@ impl Detail {
             answers: HashMap::new(),
             forms: vec![],
             permission_scroll: ScrollHandle::new(),
+            stops: tab_stops::Stops::default(),
+            marks: tab_stops::Stops::default(),
             interrupting: None,
             awaiting,
             notice: None,
@@ -2070,6 +2089,8 @@ enum Link {
 const URL: usize = 0;
 const NAME: usize = 1;
 const CODE: usize = 2;
+/// The boxes of a registration code ([`CODE`]): `ABCD-EF23`.
+const CODE_GROUPS: [usize; 2] = [4, 4];
 const INPUT: usize = 3;
 const FOLDER: usize = 4;
 const LAUNCH_NAME: usize = 5;
@@ -2245,6 +2266,8 @@ pub struct Root {
     /// The panel's left edge, dragged to change its width.
     panel_edge: resize_edge::Edge,
     edge_focus: resize_edge::EdgeFocus,
+    /// The buttons of the screens before the connection Tab comes to, with their fields.
+    auth_stops: tab_stops::Stops,
     /// The moves made now replace the place rather than leave it on the trail ([`Self::replacing`]).
     replace_moves: bool,
     notifications: home::Notifications,
@@ -2303,10 +2326,14 @@ impl Root {
             |c| (c.server, c.sidebar),
         );
         let inputs = [
-            cx.new(|cx| TextInput::new(false, &server, DEFAULT_SERVER, cx)),
-            cx.new(|cx| TextInput::new(false, &default_name(), "", cx).max_chars(60)),
-            cx.new(|cx| TextInput::new(false, "", "ABCD-2345", cx).code().upper()),
-            cx.new(|cx| TextInput::new(true, "", composer::PROMPT_PLACEHOLDER, cx).prompt()),
+            cx.new(|cx| TextInput::new(false, &server, DEFAULT_SERVER, cx).tab_stop()),
+            cx.new(|cx| TextInput::new(false, &default_name(), "", cx).max_len(60).tab_stop()),
+            cx.new(|cx| TextInput::new(false, "", "", cx).boxes(&CODE_GROUPS).tab_stop()),
+            cx.new(|cx| {
+                TextInput::new(true, "", composer::PROMPT_PLACEHOLDER, cx)
+                    .prompt()
+                    .tab_stop()
+            }),
             cx.new(|cx| launch_field(FOLDER, cx)),
             cx.new(|cx| launch_field(LAUNCH_NAME, cx)),
             cx.new(|cx| TextInput::new(false, "", "新しい名前", cx)),
@@ -2321,7 +2348,7 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "feat/", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
-            cx.new(|cx| TextInput::new(false, "", "指示と 1 行目から絞り込む", cx)),
+            cx.new(|cx| TextInput::new(false, "", "指示と 1 行目から絞り込む", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "設定を探す", cx).search().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "名前や ID で探す", cx).search().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_chars(dialogs::session_fork::MAX_SESSION_NAME)),
@@ -2453,6 +2480,7 @@ impl Root {
             background_open,
             panel_edge: resize_edge::Edge::default(),
             edge_focus: resize_edge::EdgeFocus::new(cx),
+            auth_stops: tab_stops::Stops::default(),
             replace_moves: false,
             notifications: home::Notifications::default(),
             home_scroll: ScrollHandle::new(),
@@ -2594,13 +2622,12 @@ impl Root {
         if self.composing(&[URL, NAME, CODE], cx) {
             return;
         }
-        let [url, name, code] = [URL, NAME, CODE].map(|i| self.value(i, cx));
-        let code = code.to_uppercase();
-        if code.is_empty() || name.is_empty() {
-            self.message = Some("登録コードと端末の名前を入力してください".into());
-            cx.notify();
+        // gasho-web's 「登録する」 is not pressed until every box and the name are filled.
+        if !self.pair_ready(cx) {
             return;
         }
+        let [url, name, code] = [URL, NAME, CODE].map(|i| self.value(i, cx));
+        let code = auth::dashed(&code);
         self.message = None;
         self.run(
             cx,
@@ -2617,6 +2644,11 @@ impl Root {
                 }
             },
         );
+    }
+
+    /// Whether every box of the code and the name are filled, for 「登録する」.
+    fn pair_ready(&self, cx: &App) -> bool {
+        self.value(CODE, cx).len() == CODE_GROUPS.iter().sum::<usize>() && !self.value(NAME, cx).is_empty()
     }
 
     /// Opens the server's URL on the pairing form, to change it.
@@ -3266,97 +3298,37 @@ impl Root {
             .flat_map(|d| d.forms.iter().flat_map(|f| f.fields.iter()))
     }
 
-    fn question_focus_order(&self, cx: &App) -> impl Iterator<Item = QuestionFocus<'_>> {
-        let session = match &self.screen {
-            Screen::Connected(live)
-                if self.palette.is_none() && !self.modal_open() && matches!(live.route, Route::Session { .. }) =>
-            {
-                live.detail.as_ref().filter(|d| !d.viewing()).zip(live.open_session())
-            }
-            _ => None,
-        };
-        session.into_iter().flat_map(|(detail, (machine, session))| {
-            session
-                .permission_requests
-                .iter()
-                .filter_map(|request| {
-                    let form = detail.forms.iter().find(|form| form.permission_id == request.id)?;
-                    let controls = form.question.as_ref()?;
-                    let stops = machine.connected && !detail.answer_held(&form.permission_id);
-                    let ready = machine.connected && form.question_ready(detail, cx);
-                    // A question that takes one answer is one stop, at its choice (gasho-web's radio buttons, with
-                    // その他): the arrows move in it. One that takes several stops at each.
-                    let fields = (0..controls.options.len()).flat_map(move |q| {
-                        let draft = &form.draft;
-                        let choices: Vec<&ScrollFocus> = if draft.takes_several(q) {
-                            controls.options[q].iter().chain([&controls.others[q]]).collect()
-                        } else {
-                            let at = (draft.picked(q).first().copied())
-                                .or_else(|| draft.is_other(q).then_some(controls.options[q].len()))
-                                .unwrap_or(0);
-                            vec![controls.choice(q, at)]
-                        };
-                        choices
-                            .into_iter()
-                            .chain([&controls.text[q]])
-                            .map(|focus| (focus, Some(&controls.scroll)))
-                    });
-                    Some(
-                        fields
-                            .chain(stops.then_some((&controls.stop, None)))
-                            .chain(ready.then_some((&controls.answer, None))),
-                    )
-                })
-                .flatten()
-        })
+    /// The step of an activity of the conversation that has the focus: egpui's, which takes it itself, found by its mark
+    /// inside it. The window's own focus, around them all, is none.
+    fn marked_focused(&self, detail: &Detail, window: &Window, cx: &App) -> Option<tab_stops::Stop> {
+        let focused = window.focused(cx).filter(|focused| *focused != self.focus)?;
+        detail.marks.marked_inside(&focused, window)
     }
 
-    /// Where Tab goes from what is `focused` when the conversation asks questions: through its fields and the
-    /// questions. Nowhere behind a panel that took the conversation's place, which keeps the focus the message box had.
-    fn question_tab_target(
-        &self,
-        back: bool,
-        focused: Option<&FocusHandle>,
-        cx: &App,
-    ) -> Option<(FocusHandle, Option<QuestionFocus<'_>>)> {
-        if self.panel_alone() {
-            return None;
-        }
-        let mut questions = self.question_focus_order(cx).peekable();
-        questions.peek()?;
-        let visible = self.visible_fields(cx);
-        let fields = visible.iter().map(|&i| (self.focus(i, cx), None));
-        let at_prompt = visible.iter().position(|&i| i == INPUT).unwrap_or(visible.len());
-        let targets: Vec<_> = fields
-            .clone()
-            .take(at_prompt)
-            .chain(questions.map(|(focus, scroll)| (focus.handle.clone(), Some((focus, scroll)))))
-            .chain(fields.skip(at_prompt))
-            .collect();
-        let at = targets.iter().position(|(handle, _)| Some(handle) == focused);
-        let next = match (at, back) {
-            (Some(at), false) => (at + 1) % targets.len(),
-            (Some(at), true) => (at + targets.len() - 1) % targets.len(),
-            (None, true) if Some(&self.focus) == focused => targets.len() - 1,
-            (None, false) if Some(&self.focus) == focused => 0,
-            _ => return None,
+    /// Brings the control of the open session's screen that has the focus into view, as a browser does as Tab brings it
+    /// there: one of the conversation in it, one of a card of questions in its list of questions and in the list of
+    /// the cards.
+    fn reveal_focused(&self, window: &Window, cx: &App) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
         };
-        targets.into_iter().nth(next)
-    }
-
-    fn tab_questions(&self, back: bool, window: &mut Window, cx: &mut App) -> bool {
-        let focused = window.focused(cx);
-        let Some((handle, question)) = self.question_tab_target(back, focused.as_ref(), cx) else {
-            return false;
+        let Some(detail) = &live.detail else {
+            return;
         };
-        if let Some((focus, scroll)) = question
-            && let Some(detail) = self.detail_ref()
-        {
-            focus.focus(scroll, &detail.permission_scroll, window, cx);
-        } else {
-            window.focus(&handle, cx);
+        let stop = (detail.stops.focused_stop(window)).or_else(|| self.marked_focused(detail, window, cx));
+        if let Some(stop) = stop {
+            let scroll = if live.shown_turns().is_some() {
+                &detail.paging.scroll
+            } else {
+                &detail.scroll
+            };
+            tab_stops::reveal(stop.bounds(), [scroll]);
+        } else if let Some((focus, inner)) = detail.focused_question(window) {
+            tab_stops::reveal(
+                focus.layout.bounds(),
+                inner.into_iter().chain([&detail.permission_scroll]),
+            );
         }
-        true
     }
 
     fn input_event(&mut self, index: usize, event: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -3375,6 +3347,13 @@ impl Root {
                 self.back_in_box(cx);
             }
             InputEvent::Edited if index == DEVICE_NAME => self.device_name_edited(cx),
+            // Every box filled: on to the name (gasho-web's `onComplete`).
+            InputEvent::Edited if index == CODE => {
+                if self.value(CODE, cx).len() == CODE_GROUPS.iter().sum::<usize>() {
+                    window.focus(&self.focus(NAME, cx), cx);
+                }
+                cx.notify();
+            }
             InputEvent::Edited if index == SESSION_NAME => self.session_name_edited(cx),
             // The glyph follows the name written.
             InputEvent::Edited if index == REACTION_NAME => cx.notify(),
@@ -3400,18 +3379,22 @@ impl Root {
             InputEvent::PastePaths(paths) if index == INPUT => self.drop_paths(paths.take(), cx),
             InputEvent::PastePaths(_) | InputEvent::Blur => {}
             InputEvent::Tab { back } => {
-                if self.tab_dialog(*back, window, cx)
-                    || self.tab_held(*back, window, cx)
-                    || self.tab_questions(*back, window, cx)
-                {
+                if self.tab_dialog(*back, window, cx) || self.tab_held(*back, window, cx) {
+                    return;
+                }
+                // Through the open session's screen, as a browser's Tab goes through its page.
+                if matches!(index, INPUT | PAGE_QUERY) && self.tab_session(*back, window, cx) {
                     return;
                 }
                 // From the message box, to the buttons under it (gasho-web's order).
                 if index == INPUT && !*back && self.tab_into_toolbar(window, cx) {
                     return;
                 }
-                // Among the controls of the 「Beta 機能」 and settings screens, as a browser's.
-                if matches!(index, BETA_QUERY | SETTINGS_QUERY | HEADING_NEW | HEADING_TITLE) {
+                // Among the controls of the 「Beta 機能」 and settings screens, and of those before the connection, as a
+                // browser's.
+                if matches!(index, BETA_QUERY | SETTINGS_QUERY | HEADING_NEW | HEADING_TITLE)
+                    || matches!(self.screen, Screen::Pair | Screen::Retry)
+                {
                     if *back {
                         window.focus_prev(cx);
                     } else {
@@ -5075,9 +5058,6 @@ impl Render for Root {
         let visible = self.visible_fields(cx);
         if !visible.iter().any(|&i| self.focus(i, cx).is_focused(window))
             && !self
-                .question_focus_order(cx)
-                .any(|(focus, _)| focus.handle.is_focused(window))
-            && !self
                 .additional_fields()
                 .any(|f| f.read(cx).focus_handle(cx).is_focused(window))
             && !self.panel_image_focused(window)
@@ -6446,6 +6426,7 @@ impl Root {
             return;
         }
         if !matches!(self.screen, Screen::Connected(_)) {
+            self.tab_auth(&event.keystroke, window, cx);
             return;
         }
         let keystroke = &event.keystroke;
@@ -6468,7 +6449,7 @@ impl Root {
                     || self.cancel_home_tile_drag(cx)
                     || self.cancel_sidebar_item_drag(cx) => {}
             "tab" if !m.control && !m.alt && !m.platform && !m.function && self.tab_held(m.shift, window, cx) => {}
-            "tab" if self.tab_dialog(m.shift, window, cx) || self.tab_questions(m.shift, window, cx) => {}
+            "tab" if self.tab_dialog(m.shift, window, cx) => {}
             "escape" if self.palette.is_some() => self.close_palette(cx),
             "escape" if self.menu.is_some() => self.close_menu(cx),
             "up" | "down" | "home" | "end" | "enter" | "space"
@@ -6491,6 +6472,7 @@ impl Root {
                     && self.step_panel_image(if keystroke.key == "left" { -1 } else { 1 }, cx) => {}
             // The buttons under the message box and their lists (gasho-web's `ModelPicker`, Radix's menu).
             _ if self.toolbar_key(keystroke, window, cx) => {}
+            "tab" if !m.control && !m.alt && !m.platform && !m.function && self.tab_session(m.shift, window, cx) => {}
             "escape" if self.popover.is_some() => self.close_popover(cx),
             "up" | "down" | "home" | "end" | "pageup" | "pagedown" | "enter" | "space"
                 if !m.modified()
@@ -7323,8 +7305,11 @@ impl Root {
                 PermissionCard::Questions(questions) => {
                     let fields: Vec<_> = (0..questions.len())
                         .map(|q| {
-                            let field =
-                                cx.new(|cx| TextInput::new(true, "", "その他（自分の言葉で答える）", cx).question());
+                            let field = cx.new(|cx| {
+                                TextInput::new(true, "", "その他（自分の言葉で答える）", cx)
+                                    .question()
+                                    .tab_stop()
+                            });
                             let permission = request.id.clone();
                             cx.subscribe(&field, move |this, field, event, cx| match event {
                                 InputEvent::Submit => this.answer_questions(&permission, cx),
@@ -7342,15 +7327,15 @@ impl Root {
                     let question = QuestionControls {
                         options: questions
                             .iter()
-                            .map(|q| q.options.iter().map(|_| ScrollFocus::new(cx.focus_handle())).collect())
+                            .map(|q| q.options.iter().map(|_| ScrollFocus::stop(cx)).collect())
                             .collect(),
-                        others: questions.iter().map(|_| ScrollFocus::new(cx.focus_handle())).collect(),
+                        others: questions.iter().map(|_| ScrollFocus::stop(cx)).collect(),
                         text: fields
                             .iter()
                             .map(|field| ScrollFocus::new(field.read(cx).focus_handle(cx)))
                             .collect(),
-                        stop: ScrollFocus::new(cx.focus_handle()),
-                        answer: ScrollFocus::new(cx.focus_handle()),
+                        stop: ScrollFocus::stop(cx),
+                        answer: ScrollFocus::stop(cx),
                         scroll: ScrollHandle::new(),
                     };
                     PermissionForm {
@@ -8816,7 +8801,7 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(true, "", "", cx).prompt()),
+            cx.new(|cx| TextInput::new(true, "", "", cx).prompt().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
@@ -8831,7 +8816,7 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx).search().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_chars(dialogs::session_fork::MAX_SESSION_NAME)),
@@ -8960,6 +8945,7 @@ mod tests {
             background_open: true,
             panel_edge: resize_edge::Edge::default(),
             edge_focus: resize_edge::EdgeFocus::new(cx),
+            auth_stops: tab_stops::Stops::default(),
             replace_moves: false,
             notifications: home::Notifications::default(),
             home_scroll: ScrollHandle::new(),
@@ -9686,53 +9672,6 @@ mod tests {
     }
 
     #[test]
-    fn question_tab_cycles_in_both_directions_and_leaves_other_tabs_alone() {
-        use serde_json::json;
-
-        gpui_platform::headless().run(|cx| {
-            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
-            root.update(cx, |root, cx| {
-                let Screen::Connected(live) = &mut root.screen else {
-                    panic!("expected connected screen");
-                };
-                live.machines.list = vec![question_session(json!([
-                    {"id": "p1", "toolName": "AskUserQuestion", "input": "{}", "questions": [
-                        {"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]}
-                    ]}
-                ]))]
-                .into();
-                root.sync_forms(cx);
-                root.toggle_option("p1", 0, 0, cx);
-
-                let prompt = root.focus(INPUT, cx);
-                let controls = root.form("p1").unwrap().question.as_ref().unwrap();
-                // The radio buttons are one stop, at the one chosen; then 答えずに止める and 回答する.
-                let targets = [
-                    &controls.options[0][0].handle,
-                    &controls.text[0].handle,
-                    &controls.stop.handle,
-                    &controls.answer.handle,
-                    &prompt,
-                ];
-                for (from, to) in targets.into_iter().zip(targets.into_iter().cycle().skip(1)) {
-                    assert_eq!(&root.question_tab_target(false, Some(from), cx).unwrap().0, to);
-                    assert_eq!(&root.question_tab_target(true, Some(to), cx).unwrap().0, from);
-                }
-
-                let Screen::Connected(live) = &mut root.screen else {
-                    panic!("expected connected screen");
-                };
-                live.machines.list = vec![question_session(json!([]))].into();
-                root.sync_forms(cx);
-                assert_eq!(root.visible_fields(cx), &[INPUT]);
-                assert!(root.question_tab_target(false, Some(&prompt), cx).is_none());
-                assert!(root.question_tab_target(true, Some(&prompt), cx).is_none());
-            });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
-        });
-    }
-
-    #[test]
     fn only_the_answerable_question_sends_a_reply_by_enter_or_space() {
         for key in ["enter", "space"] {
             check_question_answer_key(key);
@@ -9808,30 +9747,13 @@ mod tests {
 
                 assert!(root.form("p1").is_none());
                 assert!(root.form("p2").is_none());
-                let controls = root.form("p3").unwrap().question.as_ref().unwrap();
-                let focus_order = || {
-                    root.question_focus_order(cx)
-                        .map(|(focus, _)| &focus.handle)
-                        .collect::<Vec<_>>()
-                };
-                // A question that takes one answer is one stop (the first option, while none is chosen); then 答えずに
-                // 止める.
-                assert_eq!(
-                    focus_order(),
-                    [
-                        &controls.options[0][0].handle,
-                        &controls.text[0].handle,
-                        &controls.stop.handle
-                    ],
-                );
+                let ready =
+                    |root: &Root, cx: &App| root.form("p3").unwrap().question_ready(root.detail_ref().unwrap(), cx);
+                assert!(!ready(root, cx), "nothing chosen");
                 root.answer("p1", PermissionDecision::Deny, cx);
                 root.answer("p2", PermissionDecision::Allow, cx);
                 root.toggle_option("p3", 0, 1, cx);
-                let controls = root.form("p3").unwrap().question.as_ref().unwrap();
-                assert_eq!(
-                    root.question_focus_order(cx).last().map(|(focus, _)| &focus.handle),
-                    Some(&controls.answer.handle)
-                );
+                assert!(ready(root, cx), "回答する can be pressed");
                 for event in [
                     question_key("tab"),
                     question_key("shift-enter"),
@@ -11145,52 +11067,6 @@ mod tests {
                 root.close_panel(cx);
                 assert!(root.escape_last(root.in_prompt(true), cx));
                 assert!(stop_asked(root));
-            });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
-        });
-    }
-
-    #[test]
-    fn tab_does_not_go_to_the_questions_hidden_behind_the_panel_in_the_conversation_s_place() {
-        gpui_platform::headless().run(|cx| {
-            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
-            root.update(cx, |root, cx| {
-                let Screen::Connected(live) = &mut root.screen else {
-                    panic!("expected a connected screen");
-                };
-                let question =
-                    serde_json::json!({"question": "どの方式にしますか？", "options": [{"label": "A 案"}, {"label": "B 案"}]});
-                live.machines.list.push(machine_with_s1(
-                    "waiting",
-                    serde_json::json!([{"id": "p1", "toolName": "AskUserQuestion", "input": "{}", "questions": [question]}]),
-                ));
-                root.sync_forms(cx);
-                let first = root.form("p1").unwrap().question.as_ref().unwrap().options[0][0].handle.clone();
-                let prompt = root.focus(INPUT, cx);
-                let window_keys = root.focus.clone();
-                let tab = |root: &Root, from: &FocusHandle, back: bool, cx: &App| {
-                    root.question_tab_target(back, Some(from), cx)
-                        .map(|(handle, _)| handle)
-                };
-
-                // Beside the conversation: Tab goes from the message box and the window's keys to the questions.
-                root.open_panel(SidePanel::Folder { path: "/repo".into() }, cx);
-                assert!(!root.panel_alone());
-                assert_eq!(tab(root, &prompt, false, cx), Some(first.clone()));
-                assert_eq!(tab(root, &window_keys, false, cx), Some(first.clone()));
-
-                // In the conversation's place: the questions are hidden with the conversation, so Tab stays.
-                root.sidebar.narrow = true;
-                assert!(root.panel_alone());
-                for back in [false, true] {
-                    assert_eq!(tab(root, &prompt, back, cx), None);
-                    assert_eq!(tab(root, &window_keys, back, cx), None);
-                    assert_eq!(tab(root, &first, back, cx), None);
-                }
-
-                // Closed: the questions again.
-                root.close_panel(cx);
-                assert_eq!(tab(root, &prompt, false, cx), Some(first.clone()));
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
