@@ -12,23 +12,29 @@ use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
+use gasho_gpui::dashboard::waiting_label;
+use gasho_gpui::folders::daemon_at_least;
 use gasho_gpui::hub;
 use gasho_gpui::launch::{account_choices, launch_menu, launch_title};
 use gasho_gpui::motion::Tween;
 use gasho_gpui::state::{
-    ANTIGRAVITY, CLAUDE, CODEX, MachineInfo, Machines, SessionInfo, SessionStatus, agent_name, agent_of, display_name,
+    ANTIGRAVITY, AgentAccount, CLAUDE, CODEX, MachineInfo, Machines, SessionInfo, SessionRepo, SessionStatus,
+    agent_name, agent_of, display_name,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
-use gasho_gpui::worktree::{self, shown_status};
+use gasho_gpui::worktree::{self, basename, shown_status};
 use gpui::{
     AnyElement, App, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, ScrollEvent,
     ScrollHandle, SharedString, Stateful, Window, deferred, div, point, prelude::*, px,
 };
 
 use super::accounts::account_name;
-use super::anim::{self, HoverColors, HoverColorsExt, Hovered, PressExt, Pressed, Slots, mix_oklab, pressed_icon};
+use super::anim::{
+    self, GroupHoverExt, HoverColors, HoverColorsExt, Hovered, PressExt, Pressed, Slots, mix_oklab, pressed_icon,
+};
 use super::badge;
 use super::builtin_plugins::TERMINAL_TEST;
+use super::detail::View;
 use super::dialogs::Menu;
 use super::icons::icon;
 use super::input::TextInput;
@@ -37,7 +43,8 @@ use super::scrollbar::ScrollbarsExt;
 use super::select::{OnPick, Select, SelectOption};
 use super::sortable::{Mode, Sorter};
 use super::theme::*;
-use super::{Detail, History, Live, OutsideBanner, Popover, Root, Route, Screen};
+use super::tooltip;
+use super::{Detail, History, Live, OutsideBanner, Popover, Root, Route, Screen, SidePanel};
 
 /// The tabs put in another order by dragging them, as gasho-web's (`useSortable` with `mode: "row"`), and the order
 /// each worktree's were left in.
@@ -777,11 +784,7 @@ fn render_tab(
         }
         .to_owned()
     });
-    // The account it runs with, when it is not its agent's default.
-    let account = machine
-        .session_account(session)
-        .filter(|_| machine.can_pick(session.agent()))
-        .map(account_name);
+    let account = other_account(machine, session).map(account_name);
     let label = display_name(session);
     let title = match account {
         Some(account) => format!("{label}（{account}）"),
@@ -920,6 +923,14 @@ fn render_tab(
                     .bg(FOREGROUND()),
             )
         })
+}
+
+/// The account a session runs with, when it is not its agent's default and the agent's accounts are picked here
+/// (gasho-web's `otherAccount`).
+fn other_account<'a>(machine: &'a MachineInfo, session: &SessionInfo) -> Option<&'a AgentAccount> {
+    machine
+        .session_account(session)
+        .filter(|_| machine.can_pick(session.agent()))
 }
 
 /// The mark of the agent that runs a session or kept a conversation, as gasho-web's `AgentMark`: the agent's icon in
@@ -1234,11 +1245,12 @@ pub fn render_header(
     live: &Live,
     detail: &Detail,
     rename: Entity<TextInput>,
-    over: &Slots,
-    // The window is narrow: the top bar has the session's name and state.
-    narrow: bool,
+    view: &View<'_>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
+    let over = view.layers.root;
+    // The window is narrow: the top bar has the session's name and state.
+    let narrow = view.narrow;
     let open = live.open_session();
     let name = open.map_or_else(|| detail.transcript.session_id.clone(), |(_, s)| display_name(s));
     let machine_name = open.map_or_else(|| detail.transcript.machine.clone(), |(m, _)| m.name.clone());
@@ -1250,7 +1262,7 @@ pub fn render_header(
         .filter(|_| live.machines.shows_agents())
         .and_then(|(_, s)| agent_mark("header-agent", s.agent()));
     let account = open
-        .and_then(|(m, s)| m.session_account(s))
+        .and_then(|(m, s)| other_account(m, s))
         .map(|a| account_name(a).to_owned());
     div()
         .flex_none()
@@ -1305,15 +1317,26 @@ pub fn render_header(
                                 .tw_text_xs()
                                 .text_color(MUTED_FG())
                                 .children(mark)
+                                .child(
+                                    div()
+                                        .debug_selector(|| "header-place".into())
+                                        .min_w_0()
+                                        .truncate()
+                                        .child(place),
+                                )
                                 .children(account.map(|name| {
                                     div()
+                                        .id("header-account")
+                                        .debug_selector(|| "header-account".into())
                                         .flex_none()
-                                        .max_w(px(240.))
-                                        .truncate()
-                                        .text_color(FOREGROUND())
-                                        .child(name)
-                                }))
-                                .child(div().min_w_0().truncate().child(place)),
+                                        .min_w_0()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .tooltip(tooltip::text("このセッションのアカウント（既定でないもの）"))
+                                        .child(icon("circle-user-round", 12., MUTED_FG()))
+                                        .child(div().max_w(px(224.)).truncate().child(name))
+                                })),
                         ),
                 )
                 .when_some(open, |b, (machine, session)| {
@@ -1337,7 +1360,15 @@ pub fn render_header(
                     )
                 }),
         )
-        .when_some(open, |b, (_, session)| b.child(render_meta(session, cx)))
+        .when_some(open, |b, (machine, session)| {
+            b.child(render_meta(
+                machine,
+                session,
+                view.panel,
+                view.popover == Some(Popover::Repos),
+                cx,
+            ))
+        })
         .when(open.is_some_and(|(_, s)| s.managed), |b| {
             b.when(detail.editing_name, |b| b.child(render_rename(detail, rename, cx)))
         })
@@ -1390,29 +1421,49 @@ fn render_actions(
         )
 }
 
-/// What the session is in: why it waits, its repository, branch and pull requests, when it was last used, its cost.
-fn render_meta(session: &SessionInfo, cx: &Context<Root>) -> impl IntoElement + use<> {
+/// What the session is in, under its name (gasho-web's line of the header): why it waits, its repositories, or its
+/// repository and branch, its files, its pull requests, when it was last used, its cost.
+fn render_meta(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    panel: &SidePanel,
+    repos_open: bool,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let item = || div().flex().items_center().gap_1().flex_none();
-    let (github, branch) = match session.repos.as_slice() {
-        [] => (
-            session.github.clone(),
-            session
-                .worktree
-                .as_ref()
-                .and_then(|worktree| worktree.branch.clone())
-                .or_else(|| session.git_branch.clone())
-                .or_else(|| session.worktree.as_ref().map(|_| "HEAD".into())),
-        ),
-        [repo] => (
-            repo.github.clone(),
-            Some(repo.branch.clone().unwrap_or_else(|| repo.path.clone())),
-        ),
-        _ => (None, Some("ブランチ…".into())),
+    // `underline-offset-2 hover:text-foreground hover:underline`, in the foreground while what it opens is open.
+    let link = |id: &'static str, lit: bool| {
+        item()
+            .id(id)
+            .debug_selector(move || id.into())
+            .cursor_pointer()
+            .when(lit, |b| b.text_color(FOREGROUND()))
+            .hover_group(id)
+            .hover_now(|b| b.text_color(FOREGROUND()).underline())
     };
-    let branch_url = match (&github, &branch) {
-        (Some(g), Some(b)) if !g.url.is_empty() && b != "HEAD" => Some(hub::branch_url(&g.url, b)),
+    // A folder of several repositories shows "複数のリポジトリ…" and "ブランチ…"; one that holds exactly one shows it as
+    // if the session worked in it.
+    let several = session.repos.len() >= 2;
+    let only = match session.repos.as_slice() {
+        [repo] => Some(repo),
         _ => None,
     };
+    let github = only.map_or_else(|| session.github.clone(), |repo| repo.github.clone());
+    let branch = match only {
+        Some(repo) => repo.branch.clone(),
+        // `branchLabel`: Claude Code records "HEAD" outside git repositories.
+        None => session
+            .git_branch
+            .clone()
+            .filter(|branch| branch != "HEAD" || session.github.is_some()),
+    };
+    let repo_text = match (&github, only) {
+        (Some(g), _) => format!("{}/{}", g.owner, g.name),
+        (None, Some(repo)) => repo.path.clone(),
+        (None, None) => basename(&session.cwd).to_owned(),
+    };
+    let graph_open = matches!(panel, SidePanel::Graph { .. });
+    let files_open = matches!(panel, SidePanel::Folder { .. } | SidePanel::File { .. });
     div()
         .flex()
         .flex_wrap()
@@ -1425,76 +1476,106 @@ fn render_meta(session: &SessionInfo, cx: &Context<Root>) -> impl IntoElement + 
             b.child(
                 div()
                     .text_color(rgb(AMBER_400))
-                    .child(session.waiting_for.clone().unwrap_or_else(|| "確認待ち".into())),
+                    .child(waiting_label(session.waiting_for.as_deref()).unwrap_or_else(|| "確認待ち".into())),
             )
         })
-        .when_some(github.clone(), |b, g| {
-            let url = g.url.clone();
-            b.child(
-                item()
-                    .id("meta-repo")
-                    .hover_now({
-                        let opens = !url.is_empty();
-                        move |b| if opens { b.text_color(FOREGROUND()) } else { b }
-                    })
-                    .when(!url.is_empty(), |b| {
-                        b.cursor_pointer()
-                            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
-                    })
-                    .child(format!("{}/{}", g.owner, g.name)),
-            )
+        .map(|b| {
+            if several {
+                b.child(repo_picker(&session.repos, repos_open, cx)).child(
+                    item().child(icon("git-branch", 14., MUTED_FG())).child(
+                        link("meta-branches", graph_open)
+                            .tooltip(tooltip::text("ブランチグラフを開き、リポジトリを切り替えて見る"))
+                            .on_click(cx.listener(|this, _, _, cx| this.open_graph(None, cx)))
+                            .child("ブランチ…"),
+                    ),
+                )
+            } else if let Some(url) = github.as_ref().map(|g| g.url.clone()).filter(|url| !url.is_empty()) {
+                b.child(
+                    item()
+                        .id("meta-repo")
+                        .debug_selector(|| "meta-repo".into())
+                        .cursor_pointer()
+                        .hover_now(|b| b.text_color(FOREGROUND()))
+                        .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+                        .child(repo_text),
+                )
+            } else {
+                b.child(item().debug_selector(|| "meta-repo".into()).child(repo_text))
+            }
         })
-        .when_some(branch, |b, branch| {
+        .when_some(branch.filter(|_| !several), |b, branch| {
+            let tree = github
+                .as_ref()
+                .filter(|g| !g.url.is_empty())
+                .map(|g| hub::branch_url(&g.url, &branch));
+            let repo = only.map(|repo| repo.path.clone());
             b.child(
                 item()
+                    .child(icon("git-branch", 14., MUTED_FG()))
                     .child(
-                        item()
-                            .id("meta-branch-graph")
-                            .cursor_pointer()
-                            .hover_now(|b| b.text_color(FOREGROUND()))
-                            .child(icon("git-branch", 14., MUTED_FG()))
-                            .child(branch)
-                            .on_click(cx.listener(|this, _, _, cx| this.open_graph(None, cx))),
+                        link("meta-branch-graph", graph_open)
+                            .tooltip(tooltip::text("ブランチグラフを開く"))
+                            .on_click(cx.listener(move |this, _, _, cx| this.open_graph(repo.clone(), cx)))
+                            .child(branch),
                     )
-                    .when_some(branch_url, |b, url| {
+                    .when_some(tree, |b, url| {
                         b.child(
                             div()
                                 .id("meta-branch-link")
+                                .debug_selector(|| "meta-branch-link".into())
                                 .size(px(20.))
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .rounded(px(4.))
                                 .cursor_pointer()
-                                .hover_now(|b| b.bg(SURFACE_RAISED()))
+                                .tooltip(tooltip::text("GitHub で開く"))
                                 .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
-                                .child(icon("external-link", 12., MUTED_FG())),
+                                .hover_group("meta-branch-link")
+                                .hover_now(|b| b.bg(SURFACE_RAISED()))
+                                .child(
+                                    icon("external-link", 12., MUTED_FG())
+                                        .group_hover_now("meta-branch-link", |icon| icon.text_color(FOREGROUND())),
+                                ),
                         )
                     }),
             )
         })
-        .child(
-            item()
-                .id("meta-files")
-                .cursor_pointer()
-                .hover_now(|b| b.text_color(FOREGROUND()))
-                .on_click(cx.listener(|this, _, _, cx| this.open_folder(String::new(), cx)))
-                .child(icon("folder-open", 14., MUTED_FG()))
-                .child("ファイル"),
-        )
+        // gasho-daemon 0.11 reads and writes the files of the session's folder.
+        .when(daemon_at_least(machine.daemon_version.as_deref(), 0, 11), |b| {
+            b.child(
+                link("meta-files", files_open)
+                    .tooltip(tooltip::text("このセッションのフォルダーのファイルを開く"))
+                    .on_click(cx.listener(|this, _, _, cx| this.open_folder(String::new(), cx)))
+                    .child(
+                        icon("folder-open", 14., if files_open { FOREGROUND() } else { MUTED_FG() })
+                            .group_hover_now("meta-files", |icon| icon.text_color(FOREGROUND())),
+                    )
+                    .child("ファイル"),
+            )
+        })
         .children(session.pr_links.iter().enumerate().map(|(i, pr)| {
             let url = pr.url.clone();
+            let group = SharedString::from(format!("meta-pr-{i}"));
             item()
                 .id(("meta-pr", i))
-                .hover_now({
-                    let opens = !url.is_empty();
-                    move |b| if opens { b.text_color(FOREGROUND()) } else { b }
+                .debug_selector({
+                    let group = group.clone();
+                    move || group.to_string()
+                })
+                .when(!pr.repository.is_empty(), |b| {
+                    b.tooltip(tooltip::text(pr.repository.clone()))
                 })
                 .when(!url.is_empty(), |b| {
                     b.cursor_pointer()
                         .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
                 })
-                .child(icon("git-pull-request", 14., MUTED_FG()))
+                .hover_group(group.clone())
+                .hover_now(|b| b.text_color(FOREGROUND()))
+                .child(
+                    icon("git-pull-request", 14., MUTED_FG())
+                        .group_hover_now(group, |icon| icon.text_color(FOREGROUND())),
+                )
                 .child(format!("#{}", pr.number))
         }))
         .when_some(session.last_activity_at, |b, at| {
@@ -1502,6 +1583,130 @@ fn render_meta(session: &SessionInfo, cx: &Context<Root>) -> impl IntoElement + 
         })
         .when_some(session.cost_usd, |b, cost| {
             b.child(item().child(format!("費用 ${cost:.2}")))
+        })
+}
+
+/// "複数のリポジトリ…" (gasho-web's `RepoPicker`), and while it is open, the repositories in the session's folder:
+/// picking one opens it on GitHub.
+fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let text = |repo: &SessionRepo, muted: bool| {
+        let detail = [
+            repo.github.as_ref().map(|g| format!("{}/{}", g.owner, g.name)),
+            repo.branch.clone(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if muted { MUTED_FG() } else { FOREGROUND() })
+                    .child(repo.path.clone()),
+            )
+            .when(!detail.is_empty(), |b| {
+                b.child(div().truncate().tw_text_xs().text_color(MUTED_FG()).child(detail))
+            })
+    };
+    let rows = repos.iter().enumerate().map(|(i, repo)| {
+        let row = div().flex().items_center().gap_2().px_2().py(px(6.));
+        match repo
+            .github
+            .as_ref()
+            .map(|g| g.url.clone())
+            .filter(|url| !url.is_empty())
+        {
+            Some(url) => row
+                .id(("repo-pick", i))
+                .debug_selector(move || format!("repo-pick-{i}"))
+                .rounded(px(RADIUS_LG))
+                .cursor_pointer()
+                .hover_now(|b| b.bg(SURFACE_RAISED()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.open_url(&url);
+                    this.close_popover(cx);
+                }))
+                .child(text(repo, false))
+                .child(icon("external-link", 14., MUTED_FG()))
+                .into_any_element(),
+            None => row
+                .id(("repo-pick", i))
+                .debug_selector(move || format!("repo-pick-{i}"))
+                .tooltip(tooltip::text("GitHub のリモート（origin）がありません"))
+                .child(text(repo, true))
+                .child(
+                    div()
+                        .flex_none()
+                        .tw_text_xs()
+                        .text_color(MUTED_FG())
+                        .child("GitHub なし"),
+                )
+                .into_any_element(),
+        }
+    });
+    div()
+        .relative()
+        .flex_none()
+        .child(
+            div()
+                .id("meta-repos")
+                .debug_selector(|| "meta-repos".into())
+                .cursor_pointer()
+                .when(open, |b| b.text_color(FOREGROUND()))
+                .tooltip(tooltip::text("リポジトリを選んで GitHub で開く"))
+                .hover_now(|b| b.text_color(FOREGROUND()).underline())
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::Repos, cx)))
+                .child("複数のリポジトリ…"),
+        )
+        .when(open, |b| {
+            b.child(
+                deferred(
+                    div()
+                        .id("repos-popover")
+                        .debug_selector(|| "repos-popover".into())
+                        .absolute()
+                        .top(px(16. + 6.))
+                        .left_0()
+                        .w(px(320.))
+                        .flex()
+                        .flex_col()
+                        .p(px(6.))
+                        .rounded(px(RADIUS_XL))
+                        .border_1()
+                        .border_color(border())
+                        .bg(SURFACE())
+                        .shadow(TwShadow::Xl.layers())
+                        .tw_text_sm()
+                        .text_color(FOREGROUND())
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))
+                        .child(
+                            div()
+                                .px_2()
+                                .pt_1()
+                                .pb(px(6.))
+                                .tw_text_xs()
+                                .text_color(MUTED_FG())
+                                .child(format!("リポジトリ（{}）", repos.len())),
+                        )
+                        .child(
+                            div()
+                                .id("repos-list")
+                                .max_h(px(320.))
+                                .overflow_y_scroll()
+                                .flex()
+                                .flex_col()
+                                .children(rows),
+                        ),
+                )
+                .with_priority(1),
+            )
         })
 }
 
@@ -1814,6 +2019,7 @@ mod dragging {
             theme: Default::default(),
             reactions_opened: Default::default(),
             reactions_last: None,
+            session_header_hidden: false,
         };
         config::save(&path, &config).unwrap();
         path
@@ -2234,5 +2440,281 @@ mod dragging {
         assert_eq!(by(0., -10., -98.5, 100.), px(-10.));
         assert_eq!(by(0., 10., -1., 100.), px(0.), "a pixel short of the left end");
         assert_eq!(by(0., 10., -1.5, 100.), px(10.));
+    }
+}
+
+/// The header's line under the session's name, and whether it shows, as gasho-web's `views/session.tsx` draws them.
+#[cfg(all(test, target_os = "linux"))]
+mod header_tests {
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    use gasho_gpui::config::{self, Config};
+    use gpui::{Modifiers, TestAppContext, VisualTestContext, point, size};
+    use serde_json::{Value, json};
+
+    use super::super::parts::window_for_test;
+    use super::super::test_hub::temp_dir;
+    use super::super::tests::root_for_test;
+    use super::*;
+
+    /// A window `width` by `height` on s1 of the working server `machine` (m1), keeping its settings in `path`.
+    fn on<'a>(
+        app: &'a mut TestAppContext,
+        (width, height): (f32, f32),
+        machine: Value,
+        path: Option<&Path>,
+    ) -> (Entity<Root>, &'a mut VisualTestContext) {
+        let path = path.map(Path::to_owned);
+        let (root, cx) = window_for_test(app, move |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            if let Some(path) = path {
+                root.path = Ok(path);
+            }
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            live.machines.list = vec![serde_json::from_value(machine).unwrap()].into();
+            root
+        });
+        cx.simulate_resize(size(px(width), px(height)));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        (root, cx)
+    }
+
+    const WIDE: (f32, f32) = (1400., 900.);
+
+    /// m1 (its gasho-daemon `daemon`) running s1, which is `session` besides.
+    fn machine(daemon: &str, session: Value) -> Value {
+        let mut s1 = json!({"sessionId": "s1", "cwd": "/home/a/repo", "managed": true, "status": "idle"});
+        s1.as_object_mut().unwrap().extend(session.as_object().unwrap().clone());
+        json!({"id": "m1", "name": "box", "connected": true, "daemonVersion": daemon, "sessions": [s1]})
+    }
+
+    fn github(name: &str) -> Value {
+        json!({"owner": "o", "name": name, "url": format!("https://github.com/o/{name}")})
+    }
+
+    fn drawn(cx: &mut VisualTestContext, selectors: &[&'static str]) -> Vec<&'static str> {
+        selectors
+            .iter()
+            .filter(|s| cx.debug_bounds(s).is_some())
+            .copied()
+            .collect()
+    }
+
+    const META: [&str; 6] = [
+        "meta-repo",
+        "meta-repos",
+        "meta-branches",
+        "meta-branch-graph",
+        "meta-branch-link",
+        "meta-files",
+    ];
+
+    // gasho-web's `repoText` and `branch`: the folder's name outside GitHub, no "HEAD" there; a folder of one repository
+    // shows it, and no path for its branch; one of several, "複数のリポジトリ…" and "ブランチ…".
+    #[test]
+    fn the_header_shows_the_repository_and_branch_as_gasho_web_does() {
+        for (session, shown) in [
+            (json!({}), vec!["meta-repo", "meta-files"]),
+            (json!({"gitBranch": "HEAD"}), vec!["meta-repo", "meta-files"]),
+            (
+                json!({"gitBranch": "HEAD", "github": github("repo")}),
+                vec!["meta-repo", "meta-branch-graph", "meta-branch-link", "meta-files"],
+            ),
+            (
+                json!({"gitBranch": "main"}),
+                vec!["meta-repo", "meta-branch-graph", "meta-files"],
+            ),
+            (
+                json!({"repos": [{"path": "/home/a/repo/a"}]}),
+                vec!["meta-repo", "meta-files"],
+            ),
+            (
+                json!({"repos": [{"path": "/home/a/repo/a", "branch": "dev", "github": github("a")}]}),
+                vec!["meta-repo", "meta-branch-graph", "meta-branch-link", "meta-files"],
+            ),
+            (
+                json!({"gitBranch": "main", "repos": [{"path": "/home/a/repo/a"}, {"path": "/home/a/repo/b"}]}),
+                vec!["meta-repos", "meta-branches", "meta-files"],
+            ),
+        ] {
+            let mut app = TestAppContext::single();
+            let (_, cx) = on(&mut app, WIDE, machine("0.11.0", session.clone()), None);
+            assert_eq!(drawn(cx, &META), shown, "{session}");
+        }
+    }
+
+    // gasho-daemon 0.11 reads and writes the session's files: an older one has no ファイル.
+    #[test]
+    fn files_are_offered_by_a_gasho_daemon_that_reads_them() {
+        let mut app = TestAppContext::single();
+        let (_, cx) = on(&mut app, WIDE, machine("0.10.9", json!({})), None);
+        assert!(cx.debug_bounds("meta-files").is_none());
+    }
+
+    // gasho-web's `RepoPicker`: the repositories in the folder, one to open on GitHub, the others marked GitHub なし.
+    #[test]
+    fn several_repositories_are_listed_to_open_on_github() {
+        let mut app = TestAppContext::single();
+        let repos = json!({"repos": [
+            {"path": "/home/a/repo/a", "branch": "dev", "github": github("a")},
+            {"path": "/home/a/repo/b"}
+        ]});
+        let (root, cx) = on(&mut app, WIDE, machine("0.11.0", repos), None);
+        assert!(cx.debug_bounds("repos-popover").is_none());
+        let button = cx.debug_bounds("meta-repos").unwrap();
+        cx.simulate_click(button.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(root.read_with(cx, |root, _| root.popover), Some(Popover::Repos));
+        let popover = cx.debug_bounds("repos-popover").expect("the list");
+        assert_eq!(popover.top(), button.bottom() + px(6.), "`sideOffset={{6}}`");
+        assert_eq!(popover.size.width, px(320.));
+        assert_eq!(drawn(cx, &["repo-pick-0", "repo-pick-1"]).len(), 2);
+
+        cx.simulate_click(point(px(1200.), px(800.)), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            root.read_with(cx, |root, _| root.popover),
+            None,
+            "closed by a press outside"
+        );
+    }
+
+    /// Longer than a `title` waits for the pointer to rest.
+    const TITLE_WAIT: Duration = Duration::from_millis(600);
+
+    fn titled(cx: &mut VisualTestContext, selector: &'static str) -> bool {
+        let at = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector}"))
+            .center();
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.executor().advance_clock(TITLE_WAIT);
+        cx.run_until_parked();
+        let shown = cx.debug_bounds("tooltip").is_some();
+        cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::none());
+        cx.run_until_parked();
+        shown
+    }
+
+    // gasho-web's `title`s on the header's line: the branch's graph, GitHub, the files, a pull request's repository, and
+    // the account; the account after the place, as gasho-web puts it.
+    #[test]
+    fn the_header_s_parts_say_what_they_are_under_the_pointer() {
+        let mut app = TestAppContext::single();
+        let mut m1 = machine(
+            "0.11.0",
+            json!({
+                "gitBranch": "main", "github": github("repo"), "account": "a1",
+                "prLinks": [{"number": 7, "url": "https://github.com/o/repo/pull/7", "repository": "o/repo"}]
+            }),
+        );
+        m1.as_object_mut().unwrap().extend(
+            json!({
+                "canPickAccount": true,
+                "accounts": {"claude": {"accounts": [
+                    {"id": "home", "status": "available", "default": true},
+                    {"id": "a1", "status": "available", "default": false, "email": "work@example.com"}
+                ]}}
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+        );
+        let (_, cx) = on(&mut app, WIDE, m1, None);
+        let place = cx.debug_bounds("header-place").unwrap();
+        let account = cx.debug_bounds("header-account").expect("not its agent's default");
+        assert_eq!(account.left(), place.right() + px(6.), "after the place, `gap-1.5`");
+        for selector in [
+            "meta-branch-graph",
+            "meta-branch-link",
+            "meta-files",
+            "meta-pr-0",
+            "header-account",
+        ] {
+            assert!(titled(cx, selector), "{selector}");
+        }
+        assert!(!titled(cx, "meta-repo"), "the repository has none");
+    }
+
+    fn config_file() -> PathBuf {
+        let path = temp_dir("session-header").join("gpui.json");
+        let config = Config {
+            server: "http://127.0.0.1:7742".into(),
+            device: None,
+            chat_text_size: None,
+            notify: None,
+            sidebar: Default::default(),
+            home_tile_order: Vec::new(),
+            tab_order: Default::default(),
+            panel_width: None,
+            settings_open: Vec::new(),
+            background_hidden: false,
+            panel_flags: Default::default(),
+            outside_dismissed: Default::default(),
+            theme: Default::default(),
+            reactions_opened: Default::default(),
+            reactions_last: None,
+            session_header_hidden: false,
+        };
+        config::save(&path, &config).unwrap();
+        path
+    }
+
+    fn header_shown(cx: &mut VisualTestContext) -> bool {
+        cx.debug_bounds("meta-repo").is_some()
+    }
+
+    fn toggle(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        root.update(cx, |root, cx| root.toggle_header(cx));
+        cx.run_until_parked();
+    }
+
+    // gasho-web's `lib/session-header`: in a roomy window, the header shows as last chosen there, kept for the next run.
+    #[test]
+    fn a_roomy_window_keeps_whether_the_header_shows() {
+        let path = config_file();
+        let mut app = TestAppContext::single();
+        let (root, cx) = on(&mut app, WIDE, machine("0.11.0", json!({})), Some(&path));
+        assert!(header_shown(cx));
+        toggle(&root, cx);
+        assert!(!header_shown(cx));
+        assert!(config::load(&path).unwrap().unwrap().session_header_hidden);
+        toggle(&root, cx);
+        assert!(header_shown(cx));
+        assert!(!config::load(&path).unwrap().unwrap().session_header_hidden);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // Narrow, or lower than 500px, the header starts closed whenever a session opens, so that the conversation has the
+    // room, and what is chosen there is not kept.
+    #[test]
+    fn a_small_window_opens_a_session_with_its_header_closed() {
+        for window in [(700., 900.), (1400., 499.)] {
+            let path = config_file();
+            let mut app = TestAppContext::single();
+            let mut m1 = machine("0.11.0", json!({}));
+            m1["sessions"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"sessionId": "s2", "cwd": "/home/a/repo", "managed": true, "status": "idle"}));
+            let (root, cx) = on(&mut app, window, m1, Some(&path));
+            assert!(!header_shown(cx), "{window:?}");
+            toggle(&root, cx);
+            assert!(header_shown(cx), "{window:?}");
+            assert!(!config::load(&path).unwrap().unwrap().session_header_hidden);
+
+            root.update(cx, |root, cx| root.open_session("m1", "s2", cx));
+            cx.run_until_parked();
+            assert!(!header_shown(cx), "{window:?}: closed again for another session");
+
+            cx.simulate_resize(size(px(1400.), px(900.)));
+            cx.run_until_parked();
+            assert!(header_shown(cx), "roomy, as chosen there");
+            std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        }
     }
 }

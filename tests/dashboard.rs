@@ -5,7 +5,7 @@
 use gasho_gpui::dashboard::{
     MemoryLevel, OperationRow, compact, heatmap_note, home_sessions, memory_meter, operation_icon, operation_text,
     recent_operations, sent_trend, session_tokens_title, share, status_summary, token_day_of, token_trend,
-    tokens_period, waiting_text,
+    tokens_period, waiting_label, waiting_text,
 };
 use gasho_gpui::state::{
     BackgroundTask, MAX_OPERATIONS, MachineHookEvent, MachineInfo, MachineMemory, PermissionRequestInfo, SessionInfo,
@@ -290,6 +290,16 @@ fn says_what_a_session_waits_for() {
     );
     assert_eq!(waiting_text(&waiting(vec![], Some("permission prompt"))), "権限の確認");
     assert_eq!(waiting_text(&waiting(vec![], None)), "確認を待っています");
+}
+
+// gasho-web's `waitingLabel`, which the session's header shows.
+#[test]
+fn says_why_a_session_waits_in_words() {
+    assert_eq!(waiting_label(Some("permission prompt")).as_deref(), Some("権限の確認"));
+    assert_eq!(waiting_label(Some("input needed")).as_deref(), Some("回答待ち"));
+    assert_eq!(waiting_label(Some("other")).as_deref(), Some("other"));
+    assert_eq!(waiting_label(Some("")), None);
+    assert_eq!(waiting_label(None), None);
 }
 
 #[test]

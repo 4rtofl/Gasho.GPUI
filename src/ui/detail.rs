@@ -48,8 +48,8 @@ use super::parts::RootLayers;
 use super::theme::*;
 use super::tooltip;
 use super::{
-    Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, RENAME, Root, Viewer,
-    composer, footer, reply_card, session_pages, session_tabs,
+    Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, RENAME, Root, SidePanel,
+    Viewer, composer, footer, reply_card, session_pages, session_tabs,
 };
 
 /// The width of the transcript's column and of the message box (`max-w-3xl`).
@@ -439,6 +439,8 @@ pub struct View<'a> {
     pub(super) list_active: Option<usize>,
     /// The message box has the focus and was not left for the conversation: its lists show, and its border is lit.
     pub typing: bool,
+    /// The panel beside the session (the header lights what opens it).
+    pub(super) panel: &'a SidePanel,
 }
 
 /// Where the transcript last laid out the work going on, which is drawn over it as a view of its own: its clock does
@@ -527,8 +529,7 @@ pub fn render(
                 live,
                 detail,
                 inputs[RENAME].clone(),
-                view.layers.root,
-                view.narrow,
+                &view,
                 cx,
             ))
         })

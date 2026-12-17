@@ -2637,8 +2637,10 @@ mod tests {
         assert!(at(cx, "top-bar-logo").is_none());
         assert!(at(cx, "tabs-header").is_none(), "not in the tabs");
 
+        // Narrow, the header starts closed (gasho-web's `closeSmallSessionHeader`).
+        assert!(!root.read_with(cx, |root, _| root.header_open()));
         cx.simulate_click(toggle.center(), gpui::Modifiers::none());
-        assert!(!root.read_with(cx, |root, _| root.header_open));
+        assert!(root.read_with(cx, |root, _| root.header_open()));
 
         cx.simulate_resize(size(px(1400.), px(900.)));
         cx.run_until_parked();
