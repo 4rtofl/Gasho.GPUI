@@ -24,9 +24,9 @@ use gasho_gpui::state::{
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, Renamed, basename, is_inside, remove_problem, rename_by_replacing, shown_status};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyDownEvent, MouseButton,
-    MouseMoveEvent, Pixels, PlatformInput, Point, ScrollHandle, SharedString, StyledText, Window, anchored, deferred,
-    div, prelude::*, px, rgba,
+    AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyDownEvent,
+    MouseButton, MouseMoveEvent, Pixels, PlatformInput, Point, ScrollHandle, SharedString, StyledText, Window,
+    anchored, deferred, div, prelude::*, px, rgba,
 };
 
 use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots};
@@ -1012,12 +1012,12 @@ fn checkbox(
 }
 
 /// `el` pressed as [`pressable`] tells, with nothing drawn for its focus.
-fn press_on<E: StatefulInteractiveElement + Styled + IntoElement>(
+fn press_on<V: 'static, E: StatefulInteractiveElement + Styled + IntoElement>(
     el: E,
     focus: Option<&ScrollFocus>,
     enabled: bool,
-    cx: &Context<Root>,
-    press: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static,
+    cx: &Context<V>,
+    press: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
 ) -> E {
     let press = Rc::new(press);
     let by_key = press.clone();
@@ -1025,16 +1025,21 @@ fn press_on<E: StatefulInteractiveElement + Styled + IntoElement>(
         b.track_focus(&focus.handle).track_scroll(&focus.layout)
     })
     .when(enabled, |b| {
-        b.on_click(cx.listener(move |this, _, window, cx| press(this, window, cx)))
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                if !event.is_held
-                    && !event.keystroke.modifiers.modified()
-                    && matches!(event.keystroke.key.as_str(), "enter" | "space")
-                {
-                    by_key(this, window, cx);
-                    cx.stop_propagation();
-                }
-            }))
+        // Enter and Space press it as they go down: the click gpui sends as they are let go does not press it again.
+        b.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+            if !event.is_keyboard() {
+                press(this, window, cx);
+            }
+        }))
+        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+            if !event.is_held
+                && !event.keystroke.modifiers.modified()
+                && matches!(event.keystroke.key.as_str(), "enter" | "space")
+            {
+                by_key(this, window, cx);
+                cx.stop_propagation();
+            }
+        }))
     })
 }
 
@@ -4447,5 +4452,67 @@ mod root_tests {
             });
             quit(cx);
         });
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod press_tests {
+    use gpui::{
+        Context, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext, Window, div, prelude::*, px,
+    };
+
+    use super::super::ScrollFocus;
+    use super::press_on;
+
+    /// A dialog's button that keeps the focus as it is pressed, counting how many times it is.
+    struct Button {
+        focus: ScrollFocus,
+        times: usize,
+    }
+
+    impl Render for Button {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let button = div().id("button").debug_selector(|| "button".into()).size(px(40.));
+            div()
+                .p_10()
+                .child(press_on(button, Some(&self.focus), true, cx, |this, _, cx| {
+                    this.times += 1;
+                    cx.notify();
+                }))
+        }
+    }
+
+    fn press_and_let_go(cx: &mut VisualTestContext, key: &str) {
+        cx.simulate_keystrokes(key);
+        cx.simulate_event(KeyUpEvent {
+            keystroke: Keystroke::parse(key).unwrap(),
+        });
+        cx.run_until_parked();
+    }
+
+    // A button of gasho-web's acts once as Enter or Space goes down, and not again as gpui clicks it as the key is let
+    // go (the focus stays on it); a click acts once.
+    #[gpui::test]
+    fn a_button_that_keeps_the_focus_is_pressed_once_by_each_key_and_by_a_click(app: &mut TestAppContext) {
+        let (button, cx) = app.add_window_view(|_, cx| Button {
+            focus: ScrollFocus::new(cx.focus_handle()),
+            times: 0,
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.activate_window();
+            let focus = button.read(cx).focus.handle.clone();
+            window.focus(&focus, cx);
+        });
+        cx.run_until_parked();
+        let times = |cx: &mut VisualTestContext| button.read_with(cx, |button, _| button.times);
+
+        press_and_let_go(cx, "enter");
+        assert_eq!(times(cx), 1, "Enter");
+        press_and_let_go(cx, "space");
+        assert_eq!(times(cx), 2, "Space");
+        let at = cx.debug_bounds("button").expect("drawn").center();
+        cx.simulate_click(at, Modifiers::none());
+        assert_eq!(times(cx), 3, "a click");
     }
 }
