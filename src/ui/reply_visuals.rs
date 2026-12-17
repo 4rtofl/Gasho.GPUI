@@ -7,7 +7,7 @@
 //! 4rtofl/Gasho.GPUI#536); one still being written as one being made (`VisualSkeleton`); one that cannot be drawn with
 //! why, what of it can be read, and the block itself to open (`VisualError`, 4rtofl/Gasho.GPUI#528).
 
-pub(super) mod body;
+mod body;
 
 use std::time::Duration;
 

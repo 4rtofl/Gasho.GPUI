@@ -98,12 +98,6 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
     )
 }
 
-#[cfg(all(test, target_os = "linux"))]
-thread_local! {
-    /// The focus of the last number tile drawn (a probe, to be removed).
-    pub(in crate::ui) static LAST_TILE: std::cell::RefCell<Option<gpui::FocusHandle>> = const { std::cell::RefCell::new(None) };
-}
-
 fn weeks(first: &str, last: &str) -> Option<usize> {
     let midnight = |date: &str| parse_iso(&format!("{date}T00:00:00Z"));
     let span = midnight(last)? - midnight(first)?;
@@ -224,8 +218,6 @@ impl RenderOnce for StatGrid {
                     .read(cx)
                     .clone();
                 let keyed = focus_ring::focus_visible(&focus, window, cx);
-                #[cfg(all(test, target_os = "linux"))]
-                LAST_TILE.with(|last| *last.borrow_mut() = Some(focus.clone()));
                 let tile = stat_card::framed_tile(
                     SharedString::from(format!("{id}-ring")),
                     keyed,
