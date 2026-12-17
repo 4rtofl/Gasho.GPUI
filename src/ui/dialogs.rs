@@ -4482,7 +4482,7 @@ mod press_tests {
         }
     }
 
-    fn press_and_let_go(cx: &mut VisualTestContext, key: &str) {
+    fn press_and_let_go(cx: &mut VisualTestContext, key: &'static str) {
         cx.simulate_keystrokes(key);
         cx.simulate_event(KeyUpEvent {
             keystroke: Keystroke::parse(key).unwrap(),

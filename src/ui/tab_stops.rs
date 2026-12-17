@@ -749,7 +749,7 @@ mod session_tests {
     }
 
     /// A key pressed and let go, as gpui clicks a focused control with it.
-    fn press_and_let_go(root: &Entity<Root>, cx: &mut VisualTestContext, key: &str) {
+    fn press_and_let_go(root: &Entity<Root>, cx: &mut VisualTestContext, key: &'static str) {
         cx.simulate_keystrokes(key);
         cx.simulate_event(KeyUpEvent {
             keystroke: Keystroke::parse(key).unwrap(),
@@ -1000,7 +1000,7 @@ mod presses_tests {
         }
     }
 
-    fn press_and_let_go(cx: &mut VisualTestContext, key: &str) {
+    fn press_and_let_go(cx: &mut VisualTestContext, key: &'static str) {
         cx.simulate_keystrokes(key);
         cx.simulate_event(KeyUpEvent {
             keystroke: Keystroke::parse(key).unwrap(),

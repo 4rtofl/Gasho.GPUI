@@ -1557,7 +1557,7 @@ fn render_question(
                 choice_tile(other, !multi)
                     .id(SharedString::from(format!("option-{index}-{q}-{at}")))
                     .debug_selector(move || format!("option-{q}-{at}"))
-                    .track_focus(&focus.tab_stop(stops_at(at)))
+                    .track_focus(&focus.clone().tab_stop(stops_at(at)))
                     .track_scroll(&controls.others[q].layout)
                     .on_key_down(cx.listener(move |this, event, window, cx| {
                         this.question_option_key(

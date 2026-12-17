@@ -2460,6 +2460,7 @@ fn render_compaction(
                 .py_1()
                 .tw_text_xs_by(scale)
                 .text_color(MUTED_FG())
+                .hover_now(move |b| if folds { b.text_color(FOREGROUND()) } else { b })
                 .when_some(stop.clone(), |b, stop| {
                     stop.presses(
                         b,
@@ -2469,7 +2470,6 @@ fn render_compaction(
                     .hover_group(FOLD_LINE)
                     .cursor_pointer()
                 })
-                .hover_now(move |b| if folds { b.text_color(FOREGROUND()) } else { b })
                 .focus_ring(stop.as_ref().map(|stop| &stop.focus))
                 .button_outline()
                 .child(line())
