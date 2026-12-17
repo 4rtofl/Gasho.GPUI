@@ -414,7 +414,7 @@ mod tests {
     }
 
     // Chromium's `DrawTaskbarDecorationString`: white text centred on a 16px circle of #26252D, in its 10px when the
-    // text fits them at 7px or more. "99+" does not, and is drawn at 7px across more, as Chromium draws it.
+    // text fits them at 7px or more. Else ("99+" in most fonts) it is drawn at 7px across more, as Chromium draws it.
     #[test]
     fn the_badge_is_the_count_in_white_centred_on_a_dark_circle() {
         let svg = SvgRenderer::new(Arc::new(()));
@@ -434,7 +434,11 @@ mod tests {
                 "the circle below the text"
             );
             let (left, right, top, bottom) = text_extent(&badge);
-            if count < 100 {
+            // Whether the text fits depends on the font (each OS's sans-serif here): it fits once a size of 7px or
+            // more is measured to, as Chromium's loop finds one.
+            let ink = badge::ink(&svg, &badge::text(count)).unwrap();
+            let size = badge::font_size(ink);
+            if ink.width * size <= 10. && ink.height * size <= 10. {
                 assert!(right - left < 11 && bottom - top < 11, "{count}: the text fits 10px");
             }
             // Within the half pixel the text is moved by to whole pixels, and its edges' blend.
