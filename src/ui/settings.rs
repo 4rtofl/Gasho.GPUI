@@ -3916,8 +3916,9 @@ mod screen_tests {
         redraw(&root, cx);
         assert_eq!(next()["effort"], EFFORTS[0].0, "the one after 既定");
         assert_eq!(focused_stop(&root, cx).as_deref(), Some("effort-tabs"));
-        // Still 既定 until gasho-hub's answer comes: ↑ goes round to the last.
+        // Still 既定 until gasho-hub's answer comes, which lets it be picked again: ↑ goes round to the last.
         root.update(cx, |root, _| root.settings.effort.pending = None);
+        redraw(&root, cx);
         cx.simulate_keystrokes("up");
         redraw(&root, cx);
         assert_eq!(next()["effort"], EFFORTS[EFFORTS.len() - 1].0);
