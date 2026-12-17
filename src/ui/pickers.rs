@@ -1776,6 +1776,29 @@ mod window_tests {
         assert!(cx.update(|window, cx| root.read(cx).focus(INPUT, cx).is_focused(window)));
     }
 
+    // gasho-web's `focus-within:ring-white/25` (4rtofl/Gasho.Web#336): the box's ring is lit while the focus is in its
+    // field or on a button of its toolbar, and at rest once the conversation is clicked.
+    #[test]
+    fn the_box_s_ring_is_lit_while_the_focus_is_within_it() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, None);
+        bounds(&root, "pick-model", cx).expect("the model button is drawn");
+        let within = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| root.read(cx).focus_within_box(window, cx))
+        };
+        cx.update(|window, cx| window.focus(&root.read(cx).focus(INPUT, cx), cx));
+        assert!(within(cx));
+        cx.update(|window, cx| {
+            let model = root.read(cx).toolbar_focus.model.clone();
+            window.focus(&model, cx);
+        });
+        assert!(focused(&root, Stop::Model, cx));
+        assert!(within(cx), "a button of the toolbar has it");
+        root.update(cx, |root, cx| root.leave_box(cx));
+        assert!(!within(cx), "the conversation was clicked");
+    }
+
     // gasho-web's `ModelPicker`: ↓ on the button opens the list on the model picked; ↑↓ go round, letters find a model,
     // Enter picks it and gives the focus back to the button; Esc closes the list back to the button.
     #[test]

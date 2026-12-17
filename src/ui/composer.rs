@@ -2588,10 +2588,10 @@ fn render_prompt(
         .flex()
         .flex_col()
         .child(motion::Glow::new(streaming, view.layers.beneath))
-        // Its ring lights as the box takes the focus, over `transition-[box-shadow] duration-200`.
+        // Its ring lights as the focus comes within the box, over `transition-[box-shadow] duration-200`.
         .child(lit_along(
             "message-box-focus",
-            view.typing,
+            view.focus_within,
             Tween::TRANSITION.lasting(200),
             move |_, along| {
                 let message_box = message_box.shadow(box_shadows(shell, along));

@@ -707,7 +707,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         toolbar: &root.toolbar_focus,
         list_active: root.list_keys.active,
         // The screen keeps the keys in the box: it is left only as the conversation is clicked.
-        typing: !detail.left_box,
+        focus_within: !detail.left_box,
         panel: &root.panel,
     };
     let transcript = detail::TranscriptView {
