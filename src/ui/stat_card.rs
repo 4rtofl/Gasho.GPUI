@@ -73,20 +73,21 @@ pub(super) struct CardTrend {
     pub(super) focus: ScrollFocus,
 }
 
-/// The tile of `card`, its number smaller on a narrow window; still where the OS asks for less motion.
-pub(super) fn stat_card(card: StatCard, wide: bool, reduced: bool) -> AnyElement {
-    let label = card.label;
+pub(super) fn neutral_delta(c: &mut egpui::StatCardColors) {
+    c.good = c.flat;
+    c.bad = c.flat;
+    c.good_background = c.flat_background;
+    c.bad_background = c.flat_background;
+}
+
+pub(super) fn styled_tile(
+    tile: egpui::StatCard,
+    wide: bool,
+    edit: impl Fn(&mut egpui::StatCardColors) + 'static,
+) -> egpui::StatCard {
     let value_size = if wide { VALUE_SIZE } else { NARROW_VALUE_SIZE };
     let (ground, text, subtle) = (BACKGROUND(), NEUTRAL_300(), SUBTLE_FG());
-    let value_color = rgb(card.value_color.unwrap_or(0xfafafa));
-    let mut tile = egpui::StatCard::new(SharedString::from(format!("stat-{label}")), label, card.value as f64)
-        .color(Hsla::from(rgb(CHART_BLUE)))
-        .format(card.format)
-        .period(card.period)
-        .animated(!reduced)
-        .leading(icon(card.icon, 14., subtle))
-        .fill(true)
-        .delta_pill(false)
+    tile.fill(true)
         .pulse(false)
         .dashed_cursor(false)
         .keep_on_press_outside(true)
@@ -106,21 +107,35 @@ pub(super) fn stat_card(card: StatCard, wide: bool, reduced: bool) -> AnyElement
             c.background = ground.into();
             c.text = text.into();
             c.label = subtle.into();
-            c.value = value_color.into();
+            c.value = rgb(0xfafafa).into();
             c.sub = subtle.into();
-            c.good = subtle.into();
-            c.bad = subtle.into();
             c.flat = subtle.into();
-            c.good_background = alpha(0xffffff, 0x0f).into();
-            c.bad_background = alpha(0xffffff, 0x0f).into();
             c.flat_background = alpha(0xffffff, 0x0f).into();
+            edit(c);
             c.cursor_line = Hsla::from(rgb(0xffffff)).opacity(0.2);
             c.focus_ring = alpha(0xffffff, 0x66).into();
         })
         .motion(|m| {
             m.area_ease = Easing::EASE_OUT;
             m.cursor_fade = Tween::new(0.12, Easing::EASE_OUT);
-        });
+        })
+}
+
+/// The tile of `card`, its number smaller on a narrow window; still where the OS asks for less motion.
+pub(super) fn stat_card(card: StatCard, wide: bool, reduced: bool) -> AnyElement {
+    let label = card.label;
+    let value_color = rgb(card.value_color.unwrap_or(0xfafafa));
+    let tile = egpui::StatCard::new(SharedString::from(format!("stat-{label}")), label, card.value as f64)
+        .color(Hsla::from(rgb(CHART_BLUE)))
+        .format(card.format)
+        .period(card.period)
+        .animated(!reduced)
+        .leading(icon(card.icon, 14., SUBTLE_FG()))
+        .delta_pill(false);
+    let mut tile = styled_tile(tile, wide, move |c| {
+        c.value = value_color.into();
+        neutral_delta(c);
+    });
     let mut scroll = None;
     if let Some(trend) = card.trend {
         let what = trend.previous_label;

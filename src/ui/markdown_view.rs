@@ -24,7 +24,7 @@ use gpui::{
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
 use super::conversation_pick::{Copied, Kind, Laid, Mark, Path, TextPicks};
-use super::detail::place;
+use super::detail::{VisualTurn, place};
 use super::focus_ring::FocusRingExt;
 use super::fonts::{is_cjk, mono_text};
 use super::icons::icon;
@@ -67,9 +67,7 @@ pub(super) struct Md<'a> {
     pub(super) reply: bool,
     /// A reply's `data-table` is a figure too (the Beta feature `reply-data-table`).
     pub(super) data_table: bool,
-    /// The reply may still be being written (gasho-web's `VisualEnv`'s `streaming`): a `gasho-ui` block that cannot be
-    /// read yet shows as one being made while its closing fence is not known to be there.
-    pub(super) streaming: bool,
+    pub(super) visual_turn: VisualTurn,
     /// The window is at least 640px wide (Tailwind's `sm:`): a figure's tile has `sm:p-5`.
     pub(super) wide: bool,
     /// Claude's reply in the conversation: its images are pictures.
@@ -284,12 +282,12 @@ impl Md<'_> {
                 if self.reply && lang == reply_visual::LANG {
                     // gasho-web's `FenceView` and `ReplyVisual` (`my-4`).
                     let read = self.detail.transcript_cache.visual(code, self.data_table);
-                    let drawn = match &read.visual {
-                        Some(visual) => reply_visuals::figure(key, visual, self),
-                        None if self.streaming && *open != Some(false) => {
+                    let drawn = match (&read.visual, &read.check.spec) {
+                        (Some(visual), Some(spec)) => reply_visuals::figure(key, visual, spec, self),
+                        _ if self.visual_turn == VisualTurn::Streaming && *open != Some(false) => {
                             reply_visuals::being_made(key, read.named, self.layer)
                         }
-                        None => reply_visuals::not_drawn(key, &read, code, self, path),
+                        _ => reply_visuals::not_drawn(key, &read, code, self, path),
                     };
                     return Flowed::new(drawn, 16., 16.);
                 }
