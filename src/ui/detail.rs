@@ -4816,6 +4816,18 @@ mod layer_tests {
                 r#""stages":[{"label":"訪問","value":100},{"label":"登録","value":40}]"#,
             ),
             (
+                "figure-interactive-area-chart",
+                r#""ranges":{"7日":[{"date":"2026-12-01","value":3},{"date":"2026-12-02","value":5}]}"#,
+            ),
+            (
+                "figure-earnings",
+                r#""periods":[{"id":"m","label":"月","trend":[1,2],"sources":[{"id":"a","label":"A","amount":3}]}]"#,
+            ),
+            (
+                "figure-candlestick-chart",
+                r#""symbol":"X","bars":[{"time":"2026-12-01","open":1,"high":2,"low":0.5,"close":1.5},{"time":"2026-12-02","open":1.5,"high":2,"low":1,"close":1.8}]"#,
+            ),
+            (
                 "figure-traffic-card",
                 r#""channels":[{"id":"web","label":"Web"}],"ranges":[{"id":"d","label":"日","points":[{"label":"1日","values":{"web":3}},{"label":"2日","values":{"web":5}}]}]"#,
             ),

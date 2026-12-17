@@ -5,10 +5,11 @@
 //! The parts of Web's `Body`, from the spec already normalized by `check_visual`.
 
 use egpui::{
-    BarChart, BarChartVariant, BarDatum, BarSeries, DonutChart, DonutChartVariant, DonutDatum, FunnelChart,
-    FunnelStage, GoodWhen, HeatDay, StatCard, TrafficCard, TrafficChannel, TrafficPoint, TrafficRange,
+    BarChart, BarChartVariant, BarDatum, BarSeries, CandlestickBar, CandlestickChart, CandlestickTimeframe, ChartPoint,
+    DonutChart, DonutChartVariant, DonutDatum, Earnings, EarningsPeriod, EarningsSource, FunnelChart, FunnelStage,
+    GoodWhen, HeatDay, InteractiveAreaChart, StatCard, TrafficCard, TrafficChannel, TrafficPoint, TrafficRange,
 };
-use gasho_gpui::reply_visual::{Format, MAX_SERIES};
+use gasho_gpui::reply_visual::{Format, MAX_SERIES, Style, currency_digits};
 use gasho_gpui::usage::parse_iso;
 use gpui::{AnyElement, App, SharedString, Window, canvas, div, prelude::*, px};
 use serde_json::Value;
@@ -187,6 +188,84 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
                 .animated(animate)
                 .into_any_element()
         }
+        "interactive-area-chart" => {
+            let data = spec["ranges"]
+                .as_object()?
+                .iter()
+                .map(|(range, points)| Some((SharedString::from(range.clone()), area_points(points)?)))
+                .collect::<Option<_>>()?;
+            let chart = InteractiveAreaChart::new(id)
+                .data(data)
+                .title(spec["title"].as_str().unwrap_or("推移").to_owned())
+                .height(220.);
+            match spec["defaultRange"].as_str() {
+                Some(range) => chart.default_range(range.to_owned()),
+                None => chart,
+            }
+            .into_any_element()
+        }
+        "earnings" => {
+            let periods = spec["periods"]
+                .as_array()?
+                .iter()
+                .map(earnings_period)
+                .collect::<Option<_>>()?;
+            Earnings::new(id)
+                .periods(periods)
+                .title(spec["title"].as_str().unwrap_or("収益").to_owned())
+                .currency(spec["currency"].as_str().unwrap_or("JPY").to_owned())
+                .animated(animate)
+                .into_any_element()
+        }
+        "candlestick-chart" => {
+            let bars: Vec<CandlestickBar> = spec["bars"]
+                .as_array()?
+                .iter()
+                .map(|b| {
+                    let bar = CandlestickBar::new(
+                        text(b, "time"),
+                        number(&b["open"]),
+                        number(&b["high"]),
+                        number(&b["low"]),
+                        number(&b["close"]),
+                    );
+                    match b["volume"].as_f64() {
+                        Some(volume) => bar.volume(volume),
+                        None => bar,
+                    }
+                })
+                .collect();
+            let currency = spec["currency"].as_str().unwrap_or("USD").to_owned();
+            let frames = candle_frames(bars.len());
+            let price = Format {
+                style: Style::Currency,
+                currency: Some(currency.clone()),
+                ..Format::default()
+            };
+            let volume = Format {
+                compact: true,
+                ..Format::default()
+            };
+            let chart = CandlestickChart::new(id)
+                .data(bars)
+                .symbol(text(spec, "symbol"))
+                // Web leaves EasyUI's 「NVIDIA Corporation」 and 「NASDAQ」 where the block has none.
+                .name(text(spec, "name"))
+                .exchange(text(spec, "exchange"))
+                .price_precision(currency_digits(&currency))
+                .currency(currency)
+                .height(280.)
+                .format_price(move |n| price.full(n))
+                .format_volume(move |n| volume.full(n));
+            let all = frames.iter().any(|(_, bars)| bars.is_none());
+            let chart = chart.timeframes(
+                frames
+                    .into_iter()
+                    .map(|(label, bars)| CandlestickTimeframe::new(label, bars))
+                    .collect(),
+            );
+            if all { chart.default_timeframe(ALL_BARS) } else { chart }.into_any_element()
+        }
         _ => return None,
     };
     let component = text(spec, "component");
@@ -243,6 +322,70 @@ fn traffic_range(r: &Value, ids: &[String]) -> Option<TrafficRange> {
 fn traffic_words(spec: &Value) -> (String, String) {
     let or = |field, default: &str| spec[field].as_str().unwrap_or(default).to_owned();
     (or("title", "流入"), or("unit", "件"))
+}
+
+fn area_points(points: &Value) -> Option<Vec<ChartPoint>> {
+    points
+        .as_array()?
+        .iter()
+        .map(|p| {
+            Some(ChartPoint {
+                date: parse_iso(&format!("{}T00:00:00Z", p["date"].as_str()?))?,
+                value: number(&p["value"]),
+            })
+        })
+        .collect()
+}
+
+fn earnings_period(p: &Value) -> Option<EarningsPeriod> {
+    let sources = p["sources"]
+        .as_array()?
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let source =
+                EarningsSource::new(text(s, "id"), text(s, "label"), number(&s["amount"])).color(rgb(SERIES[i]));
+            match s["change"].as_f64() {
+                Some(change) => source.change(change),
+                None => source,
+            }
+        })
+        .collect();
+    let mut period = EarningsPeriod::new(text(p, "id"), text(p, "label"))
+        .trend(p["trend"].as_array()?.iter().map(number).collect())
+        .sources(sources);
+    if let Some(comparison) = p["comparison"].as_str() {
+        period = period.comparison(comparison.to_owned());
+    }
+    if let Some(previous) = p["previous"].as_f64() {
+        period = period.previous(previous);
+    }
+    if let Some(labels) = p["trendLabels"].as_array() {
+        period = period.trend_labels(
+            labels
+                .iter()
+                .map(|l| SharedString::from(l.as_str().unwrap_or_default().to_owned()))
+                .collect(),
+        );
+    }
+    Some(period)
+}
+
+/// The range of all of a candlestick chart's bars.
+const ALL_BARS: &str = "全期間";
+
+/// A candlestick chart's ranges (Web's `CANDLE_FRAMES`, by bars of trading days): those shorter than its `bars`, and
+/// all of them; none when no range is shorter.
+fn candle_frames(bars: usize) -> Vec<(&'static str, Option<usize>)> {
+    let mut frames: Vec<_> = [("1M", 22), ("3M", 66), ("6M", 132)]
+        .into_iter()
+        .filter(|&(_, n)| n < bars)
+        .map(|(label, n)| (label, Some(n)))
+        .collect();
+    if !frames.is_empty() {
+        frames.push((ALL_BARS, None));
+    }
+    frames
 }
 
 fn weeks(first: &str, last: &str) -> Option<usize> {
@@ -437,6 +580,29 @@ mod tests {
         };
         assert_eq!(words(json!({})), ["流入", "件"]);
         assert_eq!(words(json!({"title": "訪問", "unit": "人"})), ["訪問", "人"]);
+    }
+
+    #[test]
+    fn area_points_are_days_at_midnight_utc() {
+        let points = area_points(&json!([{"date": "1970-01-02", "value": 3}])).expect("read");
+        assert_eq!(
+            points,
+            [ChartPoint {
+                date: 86_400_000.,
+                value: 3.
+            }]
+        );
+        assert_eq!(area_points(&json!([{"value": 3}])), None);
+    }
+
+    #[test]
+    fn candlesticks_offer_the_ranges_shorter_than_their_bars_and_all_of_them() {
+        assert_eq!(candle_frames(22), []);
+        assert_eq!(candle_frames(23), [("1M", Some(22)), (ALL_BARS, None)]);
+        assert_eq!(
+            candle_frames(200),
+            [("1M", Some(22)), ("3M", Some(66)), ("6M", Some(132)), (ALL_BARS, None)]
+        );
     }
 
     #[test]
