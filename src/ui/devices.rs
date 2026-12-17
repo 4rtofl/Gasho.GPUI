@@ -158,7 +158,7 @@ pub(super) struct Devices {
     /// The page is to be scrolled to the updates as it is next drawn (gasho-web's `#/devices` with `section: "updates"`).
     to_updates: Cell<bool>,
     /// The focus of the screen's controls Tab goes among.
-    stops: Stops,
+    pub(super) stops: Stops,
 }
 
 impl Devices {
@@ -2546,8 +2546,12 @@ mod dialog_tests {
                 None => {}
             }
         }
+        let described = cx.update(|window, cx| root.read(cx).focus_described(window, cx));
         for control in ["reload", "rename-beta", "revoke-beta"] {
-            assert!(gone.iter().any(|at| at == control), "{control} in {gone:?}");
+            assert!(
+                gone.iter().any(|at| at == control),
+                "{control} in {gone:?}, now on {described}"
+            );
         }
         let revoke = root.read_with(cx, |root, cx| root.devices.stops.get("revoke-beta", cx));
         cx.update(|window, cx| window.focus(&revoke, cx));

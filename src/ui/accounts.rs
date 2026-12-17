@@ -65,6 +65,8 @@ pub(super) struct Accounts {
     triggers: unified::Triggers,
     /// The focus of the list's controls Tab goes among.
     pub(super) stops: Stops,
+    /// What had the focus as the list opened, given back as it closes ([`Root::sync_accounts_focus`]).
+    pub(super) opener: Option<FocusHandle>,
 }
 
 #[derive(Default)]

@@ -4935,6 +4935,7 @@ impl Render for Root {
         self.sync_dialog_focus(cx);
         self.sync_offer_lists(window, cx);
         self.sync_menu_focus(window, cx);
+        self.sync_accounts_focus(window, cx);
         self.focus_opened_dialog(window, cx);
         if let Some(opener) = self.closed_opener() {
             self.focus_back(&opener, window, cx);

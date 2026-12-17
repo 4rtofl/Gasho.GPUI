@@ -161,22 +161,107 @@ impl Root {
         if !(accounts || detail.is_some()) || self.palette.is_some() || self.menu.is_some() || self.sidebar.drawer {
             return false;
         }
-        let held = |window: &Window, cx: &App| match detail {
+        round_until(back, window, cx, |window, cx| match detail {
             Some(detail) => detail.contains_focused(window, cx),
             None => self.accounts.has_focus(window, cx),
-        };
-        // On round the controls drawn until one of those held, or back at the first gone to, where none is.
-        let mut first = None;
-        loop {
-            step(back, window, cx);
-            let at = window.focused(cx);
-            if at.is_none() || at == first || held(window, cx) {
-                break;
-            }
-            first = first.or(at);
-        }
+        });
         super::focus_ring::moved_by_key(window, cx);
         true
+    }
+
+    /// Moves the focus to the accounts' first control as the list opens, and back to what had it as the list closes
+    /// with the focus in it, as gasho-web's popover does (Radix's `onOpenAutoFocus` and `onCloseAutoFocus`).
+    pub(super) fn sync_accounts_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.accounts.open && self.accounts.opener.is_none() {
+            self.accounts.opener = Some(window.focused(cx).unwrap_or_else(|| self.focus.clone()));
+            // Among the controls as the frame being drawn has them.
+            let root = cx.weak_entity();
+            window.defer(cx, move |window, cx| {
+                root.update(cx, |root, cx| root.focus_into_accounts(window, cx)).ok();
+            });
+        } else if !self.accounts.open
+            && let Some(opener) = self.accounts.opener.take()
+            && self.accounts.has_focus(window, cx)
+        {
+            window.focus(&opener, cx);
+        }
+    }
+
+    fn focus_into_accounts(&self, window: &mut Window, cx: &mut App) {
+        if !self.accounts.open || self.accounts.has_focus(window, cx) {
+            return;
+        }
+        let before = window.focused(cx);
+        window.blur(cx);
+        if !round_until(false, window, cx, |window, cx| self.accounts.has_focus(window, cx))
+            && let Some(before) = before
+        {
+            window.focus(&before, cx);
+        }
+    }
+}
+
+/// What has the focus, for a test to say where Tab went.
+#[cfg(all(test, target_os = "linux"))]
+impl Root {
+    pub(super) fn focus_described(&self, window: &Window, cx: &App) -> String {
+        use gpui::Focusable;
+
+        let Some(focused) = window.focused(cx) else {
+            return "none".into();
+        };
+        let Screen::Connected(live) = &self.screen else {
+            return "not connected".into();
+        };
+        let screens = [
+            ("accounts", &self.accounts.stops),
+            ("devices", &self.devices.stops),
+            ("automations", &self.automations.stops),
+            ("plugins", &self.plugins.grid.stops),
+            ("settings", &self.settings.stops),
+        ];
+        for (name, stops) in screens {
+            if let Some(id) = stops.focused_id(window) {
+                return format!("{name}:{id}");
+            }
+        }
+        if let Some(i) = (0..self.inputs.len()).find(|&i| self.focus(i, cx) == focused) {
+            return format!("input {i}");
+        }
+        if (self.devices.inputs())
+            .chain(self.automations.inputs())
+            .chain(self.plugins.inputs())
+            .any(|field| field.read(cx).focus_handle(cx) == focused)
+        {
+            return "a screen's search".into();
+        }
+        if focused == self.focus {
+            return "the window's".into();
+        }
+        format!(
+            "other (tab stop {}, route {:?}, drawer {}, modal {})",
+            focused.tab_stop,
+            live.route,
+            self.sidebar.drawer,
+            self.modal_open()
+        )
+    }
+}
+
+/// Steps the focus round the controls drawn (back, with `back`) until `held` says it is on one of those it holds, or it
+/// is back at the first it went to, where none is: whether it is.
+fn round_until(back: bool, window: &mut Window, cx: &mut App, held: impl Fn(&Window, &App) -> bool) -> bool {
+    let mut first = None;
+    loop {
+        step(back, window, cx);
+        if held(window, cx) {
+            return true;
+        }
+        let at = window.focused(cx);
+        if at.is_none() || at == first {
+            return false;
+        }
+        first = first.or(at);
     }
 }
 
@@ -204,7 +289,7 @@ mod tests {
     use super::super::dialogs::Dialog;
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
-    use super::super::{Root, Route, Screen};
+    use super::super::{INPUT, Root, Route, Screen};
     use super::Stops;
 
     /// A window on the session s1 or on `route`, its working server m1 with Codex's accounts home (the default) and
@@ -254,6 +339,7 @@ mod tests {
     /// Where Tab goes among `stops` (None: elsewhere, as a field), until one of them comes again.
     fn round(root: &Entity<Root>, cx: &mut VisualTestContext, stops: impl Fn(&Root) -> &Stops) -> Vec<Option<String>> {
         let mut gone = Vec::new();
+        let mut described = vec![cx.update(|window, cx| root.read(cx).focus_described(window, cx))];
         for _ in 0..40 {
             cx.simulate_keystrokes("tab");
             redraw(root, cx);
@@ -262,8 +348,9 @@ mod tests {
                 return gone;
             }
             gone.push(at);
+            described.push(cx.update(|window, cx| root.read(cx).focus_described(window, cx)));
         }
-        panic!("Tab came to none of them again: {gone:?}");
+        panic!("Tab came to none of them again: {described:?}");
     }
 
     fn has(gone: &[Option<String>], id: &str) -> bool {
@@ -285,16 +372,22 @@ mod tests {
         redraw(root, cx);
     }
 
-    // gasho-web's popover holds the focus while it is open: Tab goes round the accounts' controls alone, even over a
-    // session; closed, Tab on the session is left as it was.
+    // gasho-web's popover takes the focus as it opens and holds it while it is open: Tab goes round the accounts'
+    // controls alone, even over a session; closed, it gives the focus back, and Tab on the session is left as it was.
     #[gpui::test]
     fn tab_goes_round_the_open_accounts_alone_and_is_the_session_s_again_once_they_close(app: &mut TestAppContext) {
         let (root, cx) = window(app, None);
         assert!(root.read_with(cx, |root, _| {
             matches!(&root.screen, Screen::Connected(live) if matches!(live.route, Route::Session { .. }))
         }));
+        let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+        cx.update(|window, cx| window.focus(&message, cx));
         root.update(cx, |root, cx| root.toggle_accounts(cx));
         redraw(&root, cx);
+        assert!(
+            cx.update(|window, cx| root.read(cx).accounts.has_focus(window, cx)),
+            "on the list's first control"
+        );
         let gone = round(&root, cx, |root| &root.accounts.stops);
         assert!(gone.iter().all(Option::is_some), "{gone:?}");
         for control in ["m1/codex/home/logout", "m1/codex/work/default", "m1/codex/work/logout"] {
@@ -313,6 +406,10 @@ mod tests {
         cx.simulate_keystrokes("escape");
         redraw(&root, cx);
         assert!(!root.read_with(cx, |root, _| root.accounts.open));
+        assert!(
+            cx.update(|window, _| message.is_focused(window)),
+            "back on the message box"
+        );
         let tab = Keystroke::parse("tab").unwrap();
         let taken = cx.update(|window, cx| {
             root.update(cx, |root, cx| {
