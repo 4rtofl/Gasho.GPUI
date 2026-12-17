@@ -50,11 +50,13 @@ use gpui::{
 use super::icons::icon;
 use super::theme::{AMBER, FOREGROUND, Tint};
 
+mod focus;
 mod hover;
 mod layout;
 mod presence;
 mod press;
 
+pub(super) use focus::lit_along;
 #[cfg(all(test, target_os = "linux"))]
 pub(super) use hover::frames as hover_frames;
 #[cfg(all(test, target_os = "linux"))]

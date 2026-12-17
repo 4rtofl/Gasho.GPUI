@@ -28,8 +28,8 @@ use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::now_ms;
 use gpui::{
     AnyElement, ClickEvent, Context, Div, Entity, ExternalPaths, FontWeight, HighlightStyle, HoverListenerMode,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, ScrollHandle, SharedString, Stateful,
-    StyledText, UnderlineStyle, div, prelude::*, px, rgba,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, ScrollHandle, SharedString, StyledText,
+    UnderlineStyle, div, prelude::*, px, rgba,
 };
 
 use super::anim::{
@@ -3163,7 +3163,6 @@ mod tests {
 #[cfg(all(test, target_os = "linux"))]
 mod send_tests {
     use super::super::tests::root_for_test;
-    use super::*;
 
     // gasho-web's stop button keeps its `whileHover` as a message is written under it; gpui's `on_hover` let it go
     // from a key's press.
