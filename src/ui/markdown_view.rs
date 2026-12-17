@@ -498,7 +498,7 @@ impl Md<'_> {
                     Mark::new(
                         format!("{key}-copy-label"),
                         label.into(),
-                        caption.inside(format!("{key}-copy"), Kind::Block),
+                        caption.inside(format!("{key}-copy"), Kind::IconButton),
                         Copied::Drawn,
                     )
                     .in_button(),
@@ -601,7 +601,7 @@ impl Md<'_> {
                 task,
                 loose: list.loose,
             };
-            let item_path = path.inside(format!("{key}-{i}"), Kind::Block);
+            let item_path = path.inside(format!("{key}-{i}"), if task { Kind::TaskItem } else { Kind::Block });
             let (content, top, bottom) = stack(item.blocks.iter().enumerate().map(|(j, block)| {
                 let key = format!("{key}-{i}-{j}");
                 self.block(&key, block, inside, numbered_in, &item_path)
