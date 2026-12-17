@@ -102,7 +102,7 @@ pub(super) fn neutral_delta(c: &mut egpui::StatCardColors) {
     c.bad_background = c.flat_background;
 }
 
-pub(super) fn styled_tile(
+fn styled_tile(
     tile: egpui::StatCard,
     wide: bool,
     edit: impl Fn(&mut egpui::StatCardColors) + 'static,
@@ -114,7 +114,6 @@ pub(super) fn styled_tile(
         .dashed_cursor(false)
         .keep_on_press_outside(true)
         .tabular_value(false)
-        .corner_ground(ground)
         .metrics(move |m| {
             m.value_size = value_size;
             m.wrap_header = true;
@@ -142,6 +141,30 @@ pub(super) fn styled_tile(
         })
 }
 
+/// `tile` as [`styled_tile`] draws it, in its frame, which turns into the focus's ring as a key gives it the focus
+/// (`keyed`), over `transition-[box-shadow] duration-200`.
+pub(super) fn framed_tile(
+    id: SharedString,
+    keyed: bool,
+    tile: egpui::StatCard,
+    wide: bool,
+    edit: impl Fn(&mut egpui::StatCardColors) + 'static,
+) -> impl IntoElement {
+    lit_along(
+        id,
+        keyed,
+        gasho_gpui::motion::Tween::TRANSITION.lasting(200),
+        move |_, along| {
+            let frame = card_frame(along);
+            styled_tile(tile, wide, move |c| {
+                edit(c);
+                c.shadow = frame.clone();
+            })
+            .into_any_element()
+        },
+    )
+}
+
 /// The tile of `card`, its number smaller on a narrow window; still where the OS asks for less motion.
 pub(super) fn stat_card(card: StatCard, wide: bool, reduced: bool) -> AnyElement {
     let label = card.label;
@@ -153,7 +176,10 @@ pub(super) fn stat_card(card: StatCard, wide: bool, reduced: bool) -> AnyElement
         .period(card.period)
         .animated(!reduced)
         .leading(icon(card.icon, 14., SUBTLE_FG()))
-        .delta_pill(false);
+        .delta_pill(false)
+        // The page's ground, where the tile's round corners clip the sparkline: the area's gradient stays where
+        // `overflow-hidden` leaves it.
+        .corner_ground(BACKGROUND());
     let mut scroll = None;
     if let Some(trend) = card.trend {
         let what = trend.previous_label;
@@ -195,20 +221,14 @@ pub(super) fn stat_card(card: StatCard, wide: bool, reduced: bool) -> AnyElement
         .flex()
         .flex_col()
         .when_some(scroll, |wrapper, scroll| wrapper.track_scroll(&scroll))
-        // Its frame turns into the focus's ring as a key gives it the focus, over `transition-[box-shadow]
-        // duration-200`.
-        .child(lit_along(
+        .child(framed_tile(
             SharedString::from(format!("stat-ring-{label}")),
             keyed,
-            gasho_gpui::motion::Tween::TRANSITION.lasting(200),
-            move |_, along| {
-                let frame = card_frame(along);
-                styled_tile(tile, wide, move |c| {
-                    c.value = value_color.into();
-                    neutral_delta(c);
-                    c.shadow = frame.clone();
-                })
-                .into_any_element()
+            tile,
+            wide,
+            move |c| {
+                c.value = value_color.into();
+                neutral_delta(c);
             },
         ))
         .into_any_element()

@@ -1026,6 +1026,33 @@ mod session_tests {
         assert_eq!(back, gone);
     }
 
+    // gasho-web's StatCard: `TILE`'s ring, which `focus-visible:ring-2` takes the place of only where a key gave the
+    // tile the focus.
+    #[gpui::test]
+    fn a_number_tile_of_a_reply_rings_only_where_a_key_gave_it_the_focus(app: &mut TestAppContext) {
+        let figure = r#"{"component":"stat-card","stats":[{"label":"件数","value":9,"trend":[4,9]}]}"#;
+        let (root, cx) = session(app, true, reply(&format!("```gasho-ui\n{figure}\n```")), json!([]));
+        assert!(cx.debug_bounds("figure-stat-rest").is_some());
+        let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+        cx.update(|window, cx| window.focus(&message, cx));
+        for _ in 0..30 {
+            tab(&root, cx, false);
+            if cx.debug_bounds("figure-stat-keyed").is_some() {
+                break;
+            }
+        }
+        let tile = cx
+            .debug_bounds("figure-stat-keyed")
+            .expect("Tab comes to the tile, and rings it");
+        cx.simulate_click(tile.center(), Modifiers::none());
+        redraw(&root, cx);
+        assert!(
+            cx.debug_bounds("figure-stat-keyed").is_none(),
+            "a click gave it the focus"
+        );
+        assert!(cx.debug_bounds("figure-stat-rest").is_some());
+    }
+
     // A link the keys came to, as gasho-web's `<a>`: ringed (`ring-2 ring-ring`), opened by Enter and not by Space,
     // keeping the focus.
     #[gpui::test]

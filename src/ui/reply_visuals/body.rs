@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::ui::detail::VisualTurn;
 use crate::ui::markdown_view::Md;
 use crate::ui::theme::rgb;
-use crate::ui::{anim, heatmap, stat_card, tooltip};
+use crate::ui::{anim, focus_ring, heatmap, stat_card, tooltip};
 
 const SERIES: [u32; MAX_SERIES] = [
     0x338ced, 0xe76624, 0x00a888, 0xd28e05, 0xe24d8b, 0x0aac23, 0x9887ef, 0xeb6263,
@@ -32,9 +32,16 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
                 .as_array()?
                 .iter()
                 .enumerate()
-                .map(|(i, s)| stat(SharedString::from(format!("{key}-stat-{i}")), s, spec, md.wide, animate))
+                .map(|(i, s)| stat(SharedString::from(format!("{key}-stat-{i}")), s, spec, animate))
                 .collect();
-            return Some(StatGrid { id, cards }.into_any_element());
+            return Some(
+                StatGrid {
+                    id,
+                    cards,
+                    wide: md.wide,
+                }
+                .into_any_element(),
+            );
         }
         "donut-chart" => {
             let format = Format::read(spec.get("format"))?;
@@ -122,9 +129,16 @@ fn delta(s: &Value) -> Option<f64> {
     })
 }
 
-fn stat(id: SharedString, s: &Value, spec: &Value, wide: bool, animate: bool) -> StatCard {
+/// A number tile, and whether its change is neither good nor bad.
+struct Stat {
+    id: SharedString,
+    card: StatCard,
+    neutral: bool,
+}
+
+fn stat(id: SharedString, s: &Value, spec: &Value, animate: bool) -> Stat {
     let format = Format::read(s.get("format").or_else(|| spec.get("format"))).unwrap_or_default();
-    let mut card = StatCard::new(id, text(s, "label"), number(&s["value"]))
+    let mut card = StatCard::new(id.clone(), text(s, "label"), number(&s["value"]))
         .color(rgb(SERIES[0]))
         .format(move |n| format.full(n))
         .period(text(s, "period"))
@@ -149,12 +163,11 @@ fn stat(id: SharedString, s: &Value, spec: &Value, wide: bool, animate: bool) ->
         // Replace the empty sparkline and cancel the footer's pt-3.
         card = card.footer(div().mt(px(-12.)));
     }
-    let neutral = s["goodWhen"] == "neither";
-    stat_card::styled_tile(card, wide, move |c| {
-        if neutral {
-            stat_card::neutral_delta(c);
-        }
-    })
+    Stat {
+        id,
+        card,
+        neutral: s["goodWhen"] == "neither",
+    }
 }
 
 const GAP: f32 = 12.;
@@ -165,7 +178,8 @@ fn columns(width: f32, count: usize) -> u16 {
 #[derive(IntoElement)]
 struct StatGrid {
     id: SharedString,
-    cards: Vec<StatCard>,
+    cards: Vec<Stat>,
+    wide: bool,
 }
 
 impl RenderOnce for StatGrid {
@@ -197,11 +211,31 @@ impl RenderOnce for StatGrid {
             .grid_cols(cols)
             .gap(px(GAP))
             .child(measure)
-            .children(
-                self.cards
-                    .into_iter()
-                    .map(|card| div().min_w_0().flex().flex_col().child(card)),
-            )
+            .children(self.cards.into_iter().map(|Stat { id, card, neutral }| {
+                // Its own handle, to find whether a key gave it the focus.
+                let focus = window
+                    .use_keyed_state(SharedString::from(format!("{id}-focus")), cx, |_, cx| cx.focus_handle())
+                    .read(cx)
+                    .clone();
+                let keyed = focus_ring::focus_visible(&focus, window, cx);
+                let tile = stat_card::framed_tile(
+                    SharedString::from(format!("{id}-ring")),
+                    keyed,
+                    card.focus_handle(&focus),
+                    self.wide,
+                    move |c| {
+                        if neutral {
+                            stat_card::neutral_delta(c);
+                        }
+                    },
+                );
+                div()
+                    .debug_selector(move || format!("figure-stat-{}", if keyed { "keyed" } else { "rest" }))
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(tile)
+            }))
     }
 }
 
