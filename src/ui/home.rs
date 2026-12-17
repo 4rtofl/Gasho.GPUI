@@ -15,6 +15,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use egpui::notification_stack::{NotificationItem, NotificationKind, StackLayout};
+use egpui::{NotificationFocus, NotificationStack};
 use gasho_gpui::bulk_update::daemon_update_to;
 use gasho_gpui::config;
 use gasho_gpui::dashboard::{
@@ -24,7 +26,6 @@ use gasho_gpui::dashboard::{
 };
 use gasho_gpui::local_time;
 use gasho_gpui::motion::Tween;
-use gasho_gpui::notification_stack::{self, Drag, STACK_OFFSET, Target, step, targets};
 use gasho_gpui::state::{
     GashoNotification, LatestVersions, MachineHookEvent, MachineInfo, MachineList, Machines, PROMPT_TOOLS, SENJU,
     SessionInfo, SessionStatus, TokenDay,
@@ -32,12 +33,11 @@ use gasho_gpui::state::{
 use gasho_gpui::usage::relative_time;
 use gasho_gpui::worktree::basename;
 use gpui::{
-    AnimationExt, AnyElement, App, ClickEvent, Context, CursorStyle, FontWeight, Hsla, Keystroke, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, Point, Rgba, SharedString, Window, canvas, div, prelude::*, px, relative,
-    rgba,
+    AnyElement, App, Context, CursorStyle, FocusHandle, FontWeight, Hsla, Keystroke, MouseButton, MouseDownEvent,
+    Pixels, Point, Rgba, SharedString, Window, div, prelude::*, px, relative, rgba,
 };
 
-use super::anim::{self, GroupHoverExt, HoverColorsExt, Hovered, Slots, Transition, TransitionExt, mix_oklab};
+use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots, Transition, TransitionExt, mix_oklab};
 use super::badge;
 use super::focus_ring::{self, FocusRingExt};
 use super::heatmap::activity_heatmap;
@@ -46,6 +46,7 @@ use super::screens::{self, SenjuOps};
 use super::scrollbar::ScrollbarsExt;
 use super::sortable::{Mode, Sorter};
 use super::stat_card::{self, CHART_BLUE, CardTrend, StatCard, stat_card, tile_surface};
+use super::tab_stops;
 use super::theme::{
     AMBER, AMBER_300, AMBER_400, EMERALD, FOREGROUND, MUTED_FG, NEUTRAL_400, PRIMARY, PRIMARY_FG, RADIUS_2XL,
     RADIUS_LG, RADIUS_XL, RING, SURFACE, TwShadow, TwText, VIOLET, VIOLET_200, alpha, with_ring,
@@ -599,14 +600,7 @@ pub fn render_home(
         true,
         "notifications",
         tile(None)
-            .child(render_notifications(
-                &unread,
-                &root.notifications,
-                now,
-                tile_inner(Size::Small),
-                window,
-                cx,
-            ))
+            .child(render_notifications(&unread, &root.notifications, now, cx))
             .into_any_element(),
     ));
     tiles.push((
@@ -727,7 +721,6 @@ pub fn render_home(
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                        this.notifications.focused = None;
                         this.press_home_tile(id, event.position);
                         cx.notify();
                     }),
@@ -1179,29 +1172,25 @@ fn session_card(
 }
 
 /// What the home's notifications keep between frames.
-#[derive(Default)]
 pub struct Notifications {
-    /// 「すべて表示」 was pressed: every card is shown, one under another.
-    expanded: bool,
-    /// The card pressed, followed while the button is held.
-    drag: Option<Drag>,
-    /// What Tab reached.
-    focused: Option<Target>,
-    /// How the cards move: brought to the cards shown each time they are drawn.
-    motion: RefCell<notification_stack::Motion>,
-    /// Each card's height as tall as its content, once it was drawn so: for the places of those under it while spread.
-    heights: Rc<RefCell<HashMap<String, f32>>>,
-    /// Each card's height as last drawn, for it going out.
-    drawn: Rc<RefCell<HashMap<String, f32>>>,
+    /// The element that holds egpui's stack: the keys are in the stack while it contains the focus.
+    focus: FocusHandle,
+    /// The stops of the stack Tab goes through, which it fills as it is drawn: Tab and Shift+Tab come into the stack
+    /// at its first and last.
+    stops: NotificationFocus,
 }
 
 impl Notifications {
-    /// Forgets how the cards moved, as the home is left: shown again, they come in again, as gasho-web's do once the
-    /// home is mounted anew.
-    pub(super) fn forget(&self) {
-        self.motion.borrow_mut().forget();
-        self.heights.borrow_mut().clear();
-        self.drawn.borrow_mut().clear();
+    pub(super) fn new(cx: &App) -> Self {
+        Self {
+            focus: cx.focus_handle(),
+            stops: NotificationFocus::new(),
+        }
+    }
+
+    /// Whether the keys are in the stack: one of its buttons or cards has the focus.
+    pub(super) fn focused(&self, window: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(window, cx)
     }
 }
 
@@ -1259,6 +1248,22 @@ impl Root {
             .cloned()
             .collect();
         drop(buttons);
+        let edge = if m.shift {
+            stops[stops.len() - 1].clone()
+        } else {
+            stops[0].clone()
+        };
+        if self.notifications.focus.contains_focused(window, cx) {
+            // egpui's buttons and cards are stops of the window: Tab goes among them by its order, and leaves them for
+            // the tiles.
+            tab_stops::step(m.shift, window, cx);
+            if !self.notifications.focus.contains_focused(window, cx) {
+                edge.focus(None, &self.home_scroll, window, cx);
+            }
+            focus_ring::moved_by_key(window, cx);
+            return true;
+        }
+        let mut left_tiles = false;
         if let Some(at) = stops.iter().position(|focus| focus.handle.is_focused(window)) {
             let next = if m.shift { at.checked_sub(1) } else { Some(at + 1) };
             if let Some(focus) = next.and_then(|i| stops.get(i)) {
@@ -1266,16 +1271,18 @@ impl Root {
                 return true;
             }
             window.focus(&self.focus, cx);
+            left_tiles = true;
         }
 
-        let edge = if m.shift {
-            stops[stops.len() - 1].clone()
+        // The notifications come before the tiles: Tab comes into them first, at the first of their stops, and Shift+Tab
+        // from the first tile at the last.
+        let stops = &self.notifications.stops;
+        let entered = if !m.shift {
+            stops.focus_first(window, cx)
         } else {
-            stops[0].clone()
+            left_tiles && stops.focus_last(window, cx)
         };
-        // Continue into the tiles when the existing notification tab order runs out.
-        self.notification_key(key, false, cx);
-        if self.notifications.focused.is_none() {
+        if !entered {
             edge.focus(None, &self.home_scroll, window, cx);
         }
         true
@@ -1392,405 +1399,160 @@ impl Root {
     }
 }
 
-/// The notifications' state and what the mouse and the keys do to them.
+/// What the home's notifications do to the app, which egpui's stack tells it of.
 impl Root {
-    fn toggle_notifications(&mut self, cx: &mut Context<Self>) {
-        self.notifications.expanded = !self.notifications.expanded;
-        cx.notify();
-    }
-
-    /// A pressed card stops across where it is, and is followed from there.
-    fn press_notification(&mut self, id: &str, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let now = cx.background_executor().now();
-        let origin = self.notifications.motion.get_mut().hold(id, now).unwrap_or(0.);
-        self.notifications.drag = Some(Drag::new(id, (f32::from(at.x), f32::from(at.y)), origin, now));
-        cx.notify();
-    }
-
-    /// A card clicked opens its session, but not by the click that ends a drag.
-    fn click_notification(
-        &mut self,
-        event: &ClickEvent,
-        id: &str,
-        machine: &str,
-        session: &str,
-        cx: &mut Context<Self>,
-    ) {
-        if let ClickEvent::Mouse(click) = event {
-            let at = |p: Point<Pixels>| (f32::from(p.x), f32::from(p.y));
-            if notification_stack::moved(at(click.down.position), at(click.up.position)) {
-                return;
-            }
-        }
-        self.open_notification(id, machine, session, cx)
-    }
-
-    /// Its × reads it, and the card under it is not clicked.
-    fn dismiss_notification(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.mark_read(vec![id.to_owned()], cx);
-        cx.stop_propagation();
-    }
-
-    /// The pressed card follows the pointer to the right.
-    pub(super) fn drag_notification(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        let Some(drag) = self.notifications.drag.as_mut() else {
+    /// A notification selected opens its session, and is read.
+    fn open_unread_notification(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
             return;
         };
-        if event.pressed_button != Some(MouseButton::Left) {
-            self.release_notification(cx);
-            return;
-        }
-        let now = cx.background_executor().now();
-        drag.move_to((f32::from(event.position.x), f32::from(event.position.y)), now);
-        if drag.started {
-            self.notifications.motion.get_mut().drag(&drag.id, drag.offset(), now);
-            cx.notify();
-        }
-    }
-
-    /// The card let go is thrown by its drag's inertia, as gasho-web's: let go still, it stays where it was left, and
-    /// out of its constraints it is sprung back to their end. Let go far enough to the right, it is read, and goes out
-    /// once gasho-hub says it is.
-    pub(super) fn release_notification(&mut self, cx: &mut Context<Self>) {
-        let Some(drag) = self.notifications.drag.take() else {
+        let Some((machine, session)) = unread_notifications(live)
+            .into_iter()
+            .find(|n| n.id == id)
+            .map(|n| (n.machine.clone(), n.session_id.clone()))
+        else {
             return;
         };
-        let velocity = if drag.started { drag.velocity() } else { 0. };
-        self.notifications
-            .motion
-            .get_mut()
-            .throw(&drag.id, velocity, cx.background_executor().now());
-        if drag.started && drag.dismisses() {
-            self.mark_read(vec![drag.id], cx);
-        }
-        cx.notify();
+        self.open_notification(id, &machine, &session, cx);
     }
 
-    /// Tab and Shift+Tab go between the notifications' button, cards and ×, Enter and Space press the one reached and
-    /// Esc leaves them, while the home is shown and nothing else takes the keys (`typing`: a field has them). Whether the
-    /// key was taken.
-    pub(super) fn notification_key(&mut self, keystroke: &Keystroke, typing: bool, cx: &mut Context<Self>) -> bool {
+    /// 「すべて既読」.
+    fn read_all_notifications(&mut self, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let ids = unread_notifications(live).iter().map(|n| n.id.clone()).collect();
+        self.mark_read(ids, cx);
+    }
+
+    /// Esc in the notifications gives the keys back to the window, while the home is shown and nothing else has them.
+    /// Whether the key was taken.
+    pub(super) fn leave_notifications(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Screen::Connected(live) = &self.screen else {
             return false;
         };
-        let m = keystroke.modifiers;
-        let key = keystroke.key.as_str();
-        let pressed = matches!(key, "enter" | "space") && !m.modified();
-        let tab = key == "tab" && !m.control && !m.alt && !m.platform && !m.function;
-        if !(tab || pressed || key == "escape" && !m.modified())
-            || !home_shown(live)
+        if !home_shown(live)
             || self.palette.is_some()
             || self.menu.is_some()
             || self.modal_open()
-            || typing
+            || !self.notifications.focus.contains_focused(window, cx)
         {
             return false;
         }
-        let unread = unread_notifications(live);
-        let shown = notification_stack::shown(unread.len(), self.notifications.expanded);
-        let targets = targets(unread.iter().take(shown).map(|n| n.id.as_str()), unread.len());
-        let focused = self.notifications.focused.clone().filter(|t| targets.contains(t));
-        if tab {
-            self.notifications.focused = step(&targets, focused.as_ref(), m.shift);
-            cx.notify();
-            return self.notifications.focused.is_some() || focused.is_some();
-        }
-        if key == "escape" {
-            self.notifications.focused = None;
-            cx.notify();
-            return focused.is_some();
-        }
-        let open = |id: &str| {
-            unread
-                .iter()
-                .find(|n| n.id == id)
-                .map(|n| (n.machine.clone(), n.session_id.clone()))
-        };
-        match focused {
-            Some(Target::ReadAll) => {
-                let ids = unread.iter().map(|n| n.id.clone()).collect();
-                self.notifications.focused = None;
-                self.mark_read(ids, cx);
-            }
-            Some(Target::Toggle) => self.toggle_notifications(cx),
-            Some(Target::Open(id)) => {
-                if let Some((machine, session)) = open(&id) {
-                    self.notifications.focused = None;
-                    self.open_notification(&id, &machine, &session, cx);
-                }
-            }
-            Some(Target::Dismiss(id)) => {
-                self.mark_read(vec![id], cx);
-            }
-            None => return false,
-        }
+        window.focus(&self.focus, cx);
         true
     }
 }
 
-/// A button of the notifications' heading: `text-[11px] text-neutral-500 hover:text-neutral-400`.
-fn heading_button(id: &'static str) -> impl StatefulInteractiveElement + ParentElement + Styled + IntoElement + use<> {
-    div()
-        .id(id)
-        .px_1()
-        .rounded(px(4.))
-        .border_1()
-        .border_color(gpui::transparent_black())
-        .text_size(px(11.))
-        .text_color(NEUTRAL_500())
-        .cursor_pointer()
-        .hover_now(|b| b.text_color(NEUTRAL_400()))
-}
-
+/// The notifications' tile: egpui's stack of the unread ones, which draws them stacked or spread, moves them and takes
+/// the pointer's drag and the keys; what is read, opened and read all is the app's.
 fn render_notifications(
     unread: &[&GashoNotification],
     state: &Notifications,
     now: f64,
-    width: f32,
-    window: &mut Window,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let total = unread.len();
-    // A tile's toggle, card or ×, ringed while the keyboard has it.
-    fn ring<E: Styled>(b: E, on: bool) -> E {
-        if on { b.border_color(RING()) } else { b }
-    }
-    let focused = |target: &Target| state.focused.as_ref() == Some(target);
-    let header = div()
-        .px_1()
-        .flex()
-        .items_center()
-        .justify_between()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .tw_text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(NEUTRAL_400())
-                .child(icon("bell", 14., NEUTRAL_600()))
-                .child(format!("通知（{total}）")),
-        )
-        .child(
-            // `flex items-center gap-3`: 「すべて既読」 (with onDismissAll) before 「すべて表示」.
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .when(total > 0, |b| {
-                    let ids: Vec<String> = unread.iter().map(|n| n.id.clone()).collect();
-                    b.child(ring(
-                        heading_button("notifications-read-all")
-                            .child("すべて既読")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.mark_read(ids.clone(), cx);
-                            })),
-                        focused(&Target::ReadAll),
-                    ))
+    let items = unread
+        .iter()
+        .map(|n| {
+            let kind = match n.kind.as_str() {
+                // gasho-web's NotificationStack: CheckCircle2 in white, AlertCircle in amber-400, Info in neutral-200.
+                "done" => NotificationKind::Success,
+                "permission" | "error" => NotificationKind::Warning,
+                _ => NotificationKind::Info,
+            };
+            // As the browser lays out a paragraph (`white-space: normal`): its line breaks and runs of spaces are one
+            // space, so that two lines are cut of the whole.
+            let body = n.body.as_deref().map(collapse_spaces).unwrap_or_default();
+            NotificationItem::new(n.id.clone(), n.title.clone(), body)
+                .kind(kind)
+                .time(relative_time(n.at, now))
+        })
+        .collect();
+    let root = cx.entity().downgrade();
+    let (dismissed, selected, all) = (root.clone(), root.clone(), root);
+    let stack = NotificationStack::new("home-notifications")
+        .notifications(items)
+        .stops(&state.stops)
+        .simulate(false)
+        // lucide-react 1.72's shapes, as gasho-web draws them (Gasho's own `icons.rs`); egpui's are EasyUI's 1.31.
+        .kind_icon(|kind, size, color| {
+            let name = match kind {
+                NotificationKind::Success => "circle-check",
+                NotificationKind::Warning => "circle-alert",
+                _ => "info",
+            };
+            icon(name, f32::from(size), color).into_any_element()
+        })
+        .on_dismiss(move |id, _, cx| {
+            dismissed
+                .update(cx, |this, cx| {
+                    this.mark_read(vec![id.to_string()], cx);
                 })
-                .when(notification_stack::can_expand(total), |b| {
-                    b.child(ring(
-                        heading_button("notifications-toggle")
-                            .child(if state.expanded { "重ねる" } else { "すべて表示" })
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_notifications(cx))),
-                        focused(&Target::Toggle),
-                    ))
-                }),
-        );
-    let shown = notification_stack::shown(total, state.expanded);
-    let frame = cx.background_executor().now();
-    let mut motion = state.motion.borrow_mut();
-    motion.update(&unread[..shown], total, state.expanded, &state.heights.borrow(), frame);
-    state.heights.borrow_mut().retain(|id, _| motion.card(id).is_some());
-    state.drawn.borrow_mut().retain(|id, _| motion.card(id).is_some());
-    if motion.is_moving(frame) {
-        window.request_animation_frame();
-    }
-    let last = shown.saturating_sub(1);
-    let card = |card: &notification_stack::Card| {
-        let n = &card.notification;
-        let pose = card.pose(frame);
-        let (icon_name, color) = match n.kind.as_str() {
-            // gasho-web's NotificationStack: CheckCircle2 in white, AlertCircle in amber-400, Info in neutral-200.
-            "done" => ("circle-check", rgb(0xffffff)),
-            "permission" | "error" => ("circle-alert", rgb(AMBER_400)),
-            _ => ("info", NEUTRAL_200()),
-        };
-        let dragging = state.drag.as_ref().is_some_and(|d| d.id == n.id && d.started);
-        let base = div()
-            .id(SharedString::from(format!("notification-{}", n.id)))
-            .debug_selector(|| format!("notification-{}", n.id))
-            .flex()
-            .items_start()
-            .gap_2()
-            .p(px(14.))
-            .rounded(px(RADIUS_XL))
-            .border_1()
-            .border_color(NEUTRAL_800())
-            .bg(SURFACE())
-            .shadow(TwShadow::Md.layers())
-            .opacity(pose.opacity)
-            // Let the enclosing tile receive the drop when a tile is dragged over the cards.
-            .when(!cx.has_active_drag(), |card| card.block_mouse_except_scroll())
-            .cursor(if dragging {
-                CursorStyle::ClosedHand
-            } else {
-                CursorStyle::OpenHand
-            })
-            .hover_now(|b| b.border_color(NEUTRAL_700()));
-        // gpui cannot scale a div: a card is narrowed about its middle, and keeps its height.
-        let inset = width * (1. - pose.scale) / 2.;
-        let natural = !card.leaving && (state.expanded || card.index == 0);
-        let placed = if card.leaving || (state.expanded && !card.laid) {
-            // Gone from the list, it goes out over the others from where it showed, as tall (`popLayout`); not
-            // measured yet, it lies over the column at its place.
-            let height = card.leaving.then(|| state.drawn.borrow().get(&n.id).copied()).flatten();
-            base.absolute()
-                .overflow_hidden()
-                .top(px(card.place + pose.y))
-                .when_some(height, |b, height| b.h(px(height)))
-                .left(px(inset + pose.x))
-                .right(px(inset - pose.x))
-        } else if state.expanded || card.index == 0 {
-            // In the flow: stacked, the first sets the stack's height; spread, each lies under the one before.
-            base.relative().top(px(pose.y)).left(px(pose.x)).mx(px(inset))
-        } else {
-            // Behind the first, lower and narrower, as tall as the first and cut there.
-            base.absolute()
-                .overflow_hidden()
-                .top(px(pose.y))
-                .bottom(px(last as f32 * STACK_OFFSET - pose.y))
-                .left(px(inset + pose.x))
-                .right(px(inset - pose.x))
-        };
-        let measured = {
-            let (heights, drawn, id) = (state.heights.clone(), state.drawn.clone(), n.id.clone());
-            canvas(
-                move |bounds, _, _| {
-                    let height = f32::from(bounds.size.height);
-                    if natural {
-                        heights.borrow_mut().insert(id.clone(), height);
-                    }
-                    drawn.borrow_mut().insert(id, height);
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .size_full()
-        };
-        let read = div()
-            .id(SharedString::from(format!("notification-read-{}", n.id)))
-            .flex_none()
-            .p(px(1.))
-            .rounded(px(4.))
-            .border_1()
-            .border_color(gpui::transparent_black())
-            .cursor_pointer()
-            .child(icon("x", 14., NEUTRAL_600()));
-        let content = |placed: Hovered<gpui::Stateful<gpui::Div>>, read: gpui::Stateful<gpui::Div>| {
-            placed
-                .child(measured)
-                .child(div().flex_none().mt(px(2.)).child(icon(icon_name, 16., rgb(color))))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .tw_text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(FOREGROUND())
-                                        .child(n.title.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .text_size(px(10.))
-                                        .text_color(NEUTRAL_500())
-                                        .child(relative_time(n.at, now)),
-                                ),
-                        )
-                        .when_some(n.body.clone().filter(|b| !b.is_empty()), |b, body| {
-                            b.child(
-                                div()
-                                    .mt(px(2.))
-                                    .text_size(px(11.))
-                                    .text_color(NEUTRAL_400())
-                                    .line_clamp(2)
-                                    // As the browser lays out a paragraph (`white-space: normal`): its line breaks and
-                                    // runs of spaces are one space, so that two lines are cut of the whole.
-                                    .child(collapse_spaces(&body)),
-                            )
-                        }),
-                )
-                .child(read)
-        };
-        if card.leaving {
-            return content(placed, read).into_any_element();
-        }
-        let (id, machine, session) = (n.id.clone(), n.machine.clone(), n.session_id.clone());
-        let (pressed, dismiss) = (n.id.clone(), n.id.clone());
-        let placed = ring(placed, focused(&Target::Open(n.id.clone())))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    this.press_notification(&pressed, event.position, cx)
-                }),
-            )
-            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                this.click_notification(event, &id, &machine, &session, cx)
-            }));
-        let read = ring(
-            read.on_click(cx.listener(move |this, _, _, cx| this.dismiss_notification(&dismiss, cx))),
-            focused(&Target::Dismiss(n.id.clone())),
-        );
-        content(placed, read).into_any_element()
-    };
-    let cards = motion.cards().iter().map(card);
-    let body = if shown == 0 {
-        let empty = div()
-            .p_6()
-            .flex()
-            .justify_center()
-            .rounded(px(RADIUS_XL))
-            .border_1()
-            .border_color(NEUTRAL_800())
-            .bg(SURFACE())
-            .tw_text_xs()
-            .text_color(NEUTRAL_500())
-            .child("新しい通知はありません")
-            // It fades in each time it comes, by framer-motion's own transition for opacity.
-            .with_animation("notifications-empty", Tween::FRAMER_DEFAULT.animation(), |b, delta| {
-                b.opacity(delta)
-            });
-        div().relative().flex().flex_col().child(empty).children(cards)
-    } else if state.expanded {
-        // Painted from the last, which the column lays out from the bottom: the first is over the others.
-        div().relative().flex().flex_col_reverse().gap_2().children(cards)
-    } else {
-        // Painted from the last: the first, in front, sets the stack's height.
-        div()
-            .relative()
-            .flex()
-            .flex_col()
-            .pb(px(last as f32 * STACK_OFFSET))
-            .children(cards)
-    };
+                .ok();
+        })
+        .on_select(move |id, _, cx| {
+            selected
+                .update(cx, |this, cx| this.open_unread_notification(id, cx))
+                .ok();
+        })
+        .on_dismiss_all(move |_, cx| {
+            all.update(cx, |this, cx| this.read_all_notifications(cx)).ok();
+        })
+        .labels(|l| {
+            l.heading = "通知".into();
+            l.count_brackets = ("（".into(), "）".into());
+            l.expand = "すべて表示".into();
+            l.stack = "重ねる".into();
+            l.read_all = "すべて既読".into();
+            l.empty = "新しい通知はありません".into();
+        })
+        .metrics(|m| {
+            m.max_width = None;
+            m.list_min_height = 0.;
+            m.stack_layout = StackLayout::FirstCard;
+            m.spread_gap = Some(8.);
+            m.drag_elastic = 0.35;
+            m.drag_distance = 3.;
+            m.drag_throw = true;
+            m.icon_gap = 8.;
+            m.description_line_height = None;
+            m.description_lines = Some(2);
+            m.title_ellipsis = true;
+            m.focus_as_border = true;
+            m.actions_gap = 12.;
+            m.toggle_from = 2;
+        })
+        .colors(|c| {
+            c.card_background = SURFACE().into();
+            c.card_border = NEUTRAL_800().into();
+            c.card_border_hover = NEUTRAL_700().into();
+            c.title = FOREGROUND().into();
+            c.time = NEUTRAL_500().into();
+            c.description = NEUTRAL_400().into();
+            c.success_icon = gpui::rgb(0xffffff).into();
+            c.info_icon = NEUTRAL_200().into();
+            c.warning_icon = gpui::rgb(AMBER_400).into();
+            c.dismiss = NEUTRAL_600().into();
+            c.dismiss_hover = NEUTRAL_600().into();
+            c.heading = NEUTRAL_400().into();
+            c.heading_icon = NEUTRAL_600().into();
+            c.action = NEUTRAL_500().into();
+            c.action_hover = NEUTRAL_400().into();
+            c.empty = NEUTRAL_500().into();
+            c.focus_ring = RING().into();
+        })
+        .selectors(|s| {
+            s.card = Some("notification-".into());
+            s.dismiss = Some("notification-read-".into());
+            s.read_all = Some("notifications-read-all".into());
+            s.toggle = Some("notifications-toggle".into());
+        });
     div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .child(header)
-        .child(body)
+        .track_focus(&state.focus)
+        // Let the enclosing tile receive the drop when a tile is dragged over the cards.
+        .when(!cx.has_active_drag(), |b| b.block_mouse_except_scroll())
+        .child(stack)
         .into_any_element()
 }
 
@@ -2481,12 +2243,11 @@ mod meter_tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
     use std::{net::TcpListener, sync::mpsc, thread};
 
-    use gasho_gpui::notification_stack::DRAG_LIMIT;
     use gasho_gpui::ws;
-    use gpui::{AppContext, Entity, MouseClickEvent, MouseUpEvent, point};
+    use gpui::{AppContext, Entity};
     use serde_json::{Value, json};
 
     use super::super::tests::root_for_test;
@@ -2497,18 +2258,6 @@ mod tests {
             "id": id, "machine": "m1", "sessionId": session, "at": 0, "kind": "done", "title": id
         }))
         .unwrap()
-    }
-
-    fn key(source: &'static str) -> Keystroke {
-        Keystroke::parse(source).unwrap()
-    }
-
-    fn mouse_to(x: f32, pressed: bool) -> MouseMoveEvent {
-        MouseMoveEvent {
-            position: point(px(x), px(10.)),
-            pressed_button: pressed.then_some(MouseButton::Left),
-            modifiers: Default::default(),
-        }
     }
 
     /// The home showing `ids` of the session s1, connected to a gasho-hub, with what the app has sent it to mark read
@@ -2573,29 +2322,6 @@ mod tests {
         (root, read)
     }
 
-    /// Brings the cards' motion to the cards the home shows, as drawing them does.
-    fn draw_notifications(root: &Root) {
-        let Screen::Connected(live) = &root.screen else {
-            unreachable!()
-        };
-        let unread = unread_notifications(live);
-        let state = &root.notifications;
-        let shown = notification_stack::shown(unread.len(), state.expanded);
-        state.motion.borrow_mut().update(
-            &unread[..shown],
-            unread.len(),
-            state.expanded,
-            &HashMap::new(),
-            Instant::now(),
-        );
-    }
-
-    /// Where across the card `id` comes to rest.
-    fn rests_at(root: &Root, id: &str) -> f32 {
-        let motion = root.notifications.motion.borrow();
-        motion.card(id).expect("the card is drawn").rest().x
-    }
-
     fn route(root: &Root) -> &Route {
         let Screen::Connected(live) = &root.screen else {
             unreachable!()
@@ -2603,144 +2329,18 @@ mod tests {
         &live.route
     }
 
-    /// A left click from `from` to `to`, as GPUI gives it to `on_click`.
-    fn click(from: Point<Pixels>, to: Point<Pixels>) -> ClickEvent {
-        ClickEvent::Mouse(MouseClickEvent {
-            down: MouseDownEvent {
-                button: MouseButton::Left,
-                position: from,
-                click_count: 1,
-                ..Default::default()
-            },
-            up: MouseUpEvent {
-                button: MouseButton::Left,
-                position: to,
-                click_count: 1,
-                ..Default::default()
-            },
-        })
-    }
-
-    /// Draws the home's notifications in a window, come in long ago, stacked and then spread, and reads where each card
-    /// is drawn.
     #[test]
-    fn notification_cards_are_drawn_where_they_move() {
-        use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext};
-
-        fn bounds(cx: &mut VisualTestContext, id: &str) -> Bounds<Pixels> {
-            let leaked: &'static str = format!("notification-{id}").leak();
-            cx.debug_bounds(leaked)
-                .unwrap_or_else(|| panic!("{leaked} is not drawn"))
-        }
-        /// The same, but for the rounding to the device's pixels.
-        fn close(a: Pixels, b: Pixels) -> bool {
-            (f32::from(a) - f32::from(b)).abs() <= 1.
-        }
-        let ids = ["n1", "n2", "n3"];
-
-        let mut cx = TestAppContext::single();
-        let (root, cx) = cx.add_window_view(|_, cx| {
-            let mut root = root_for_test("m1", "s1", cx);
-            let Screen::Connected(live) = &mut root.screen else {
-                panic!("expected connected screen");
-            };
-            live.machines.list =
-                vec![serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true})).unwrap()].into();
-            live.machines.notifications = ids.iter().map(|id| notification(id, "s1")).collect();
-            live.route = Route::Home;
-            live.detail = None;
-            root
-        });
-        root.update(cx, |root, cx| {
-            let Screen::Connected(live) = &root.screen else {
-                unreachable!()
-            };
-            let unread = unread_notifications(live);
-            let long_ago = cx.background_executor().now() - Duration::from_secs(3);
-            let mut motion = root.notifications.motion.borrow_mut();
-            motion.forget();
-            motion.update(&unread, unread.len(), false, &HashMap::new(), long_ago);
-            cx.notify();
-        });
-
-        // Stacked, each behind the one before lies 12 lower, 4% narrower about the same middle, and as tall.
-        let stacked = ids.map(|id| bounds(cx, id));
-        let first = stacked[0];
-        for (index, card) in stacked.iter().enumerate().skip(1) {
-            let (offset, scale) = notification_stack::stacked(index);
-            assert!(close(card.top(), first.top() + px(offset)), "card {index}: {card:?}");
-            assert!(
-                close(card.size.width, first.size.width * scale),
-                "card {index}: {card:?}"
-            );
-            assert!(close(card.center().x, first.center().x), "card {index}: {card:?}");
-            assert_eq!(card.size.height, first.size.height, "card {index}");
-        }
-
-        // Spread, each shows first where it was stacked, and lies under the one before once it is measured.
-        root.update(cx, |root, cx| root.toggle_notifications(cx));
-        for (index, id) in ids.iter().enumerate() {
-            let card = bounds(cx, id);
-            assert!(close(card.top(), stacked[index].top()), "card {index}: {card:?}");
-            assert!(
-                close(card.size.width, stacked[index].size.width),
-                "card {index}: {card:?}"
-            );
-        }
-        // Laid by the heights measured in the frame before, not by those measured anew in this one: while the cards
-        // move, each frame draws them across other fractions of a device pixel, which rounds a height by half a pixel.
-        let measured = root.update(cx, |root, _| root.notifications.heights.borrow().clone());
-        root.update(cx, |_, cx| cx.notify());
-        root.update(cx, |root, _| {
-            let motion = root.notifications.motion.borrow();
-            let mut below = 0.;
-            for id in ids {
-                let card = motion.card(id).unwrap();
-                assert!(card.laid, "{id}");
-                assert_eq!(card.place, below, "{id}");
-                below += measured[id] + notification_stack::SPREAD_GAP;
-            }
-        });
-
-        // Left, the home forgets them: shown again, they come in again.
-        root.update(cx, |root, cx| root.go(Route::Settings, cx));
-        root.update(cx, |root, _| {
-            assert!(root.notifications.motion.borrow().cards().is_empty())
-        });
-        cx.update(|_, cx| cx.quit());
-    }
-
-    #[test]
-    fn a_notification_is_opened_by_a_click_but_not_by_a_drag_and_read_by_its_x() {
+    fn a_notification_selected_opens_its_session_and_every_one_is_read_at_once() {
         gpui_platform::headless().run(|cx| {
-            let (root, read) = home_with_notifications(&["n1", "n2"], cx);
+            let (root, read) = home_with_notifications(&["n1", "n2", "n3"], cx);
             root.update(cx, |root, cx| {
-                let from = point(px(10.), px(10.));
-                // A press moved 3px before it is let go is a drag: GPUI gives the card the move, the click that ends
-                // it, then the window the release. Nothing is opened or read.
-                let moved = point(px(13.), px(10.));
-                root.press_notification("n1", from, cx);
-                root.drag_notification(&mouse_to(13., true), cx);
-                root.click_notification(&click(from, moved), "n1", "m1", "s1", cx);
-                root.release_notification(cx);
+                // The card of a notification that is no longer unread is not found: nothing is opened or read.
+                root.open_unread_notification("gone", cx);
                 assert!(read().is_empty());
                 assert_eq!(route(root), &Route::Home);
-                assert!(root.notifications.drag.is_none());
 
-                // The press on the × reaches the card under it too, but the × takes the click: only that one is read,
-                // and the home stays.
-                let x = point(px(300.), px(10.));
-                root.press_notification("n1", x, cx);
-                root.dismiss_notification("n1", cx);
-                root.release_notification(cx);
-                assert_eq!(read(), [json!(["n1"])]);
-                assert_eq!(route(root), &Route::Home);
-                assert!(root.notifications.drag.is_none());
-
-                // Let go where it was pressed, the card opens its session, which is read.
-                root.press_notification("n2", from, cx);
-                root.click_notification(&click(from, from), "n2", "m1", "s1", cx);
-                root.release_notification(cx);
+                // Selected, the card opens its session, which is read.
+                root.open_unread_notification("n2", cx);
                 assert_eq!(read(), [json!(["n2"])]);
                 assert_eq!(
                     route(root),
@@ -2750,108 +2350,14 @@ mod tests {
                     }
                 );
             });
-            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
-        });
-    }
-
-    #[test]
-    fn notifications_are_spread_read_by_a_drag_or_their_x_and_opened_by_the_keys() {
-        gpui_platform::headless().run(|cx| {
-            let (root, read) = home_with_notifications(&["n1", "n2", "n3", "n4"], cx);
             root.update(cx, |root, cx| {
-                // Spread, then stacked again.
-                assert!(!root.notifications.expanded);
-                root.toggle_notifications(cx);
-                assert!(root.notifications.expanded);
-                root.toggle_notifications(cx);
-                assert!(!root.notifications.expanded);
-
-                // Dragged short of 60 and let go, the card stays unread, thrown on from where it was left.
-                draw_notifications(root);
-                root.press_notification("n1", point(px(10.), px(10.)), cx);
-                root.drag_notification(&mouse_to(60., true), cx);
-                assert_eq!(root.notifications.drag.as_ref().map(Drag::offset), Some(50.));
-                root.release_notification(cx);
-                assert!(root.notifications.drag.is_none());
-                assert!(read().is_empty());
-                let left = rests_at(root, "n1");
-                assert!((50. ..=DRAG_LIMIT).contains(&left), "{left}");
-
-                // Pressed again, it is held where it is and dragged on from there; let go past 60, it is read, and
-                // thrown out past the end of its constraints, it is sprung back to it, where it stays until it goes.
-                root.press_notification("n1", point(px(10.), px(10.)), cx);
-                let held = rests_at(root, "n1");
-                assert_eq!(root.notifications.drag.as_ref().map(|d| d.origin), Some(held));
-                root.drag_notification(&mouse_to(90., true), cx);
-                root.release_notification(cx);
-                assert_eq!(read(), [json!(["n1"])]);
-                let left = rests_at(root, "n1");
-                assert_eq!(left, DRAG_LIMIT);
-                // A move with no button held after it does not move it.
-                root.drag_notification(&mouse_to(10., false), cx);
-                assert_eq!(rests_at(root, "n1"), left);
-                // Nor does a click elsewhere.
-                root.release_notification(cx);
-                assert_eq!(rests_at(root, "n1"), left);
-
-                // gasho-hub says it is read: it leaves the list.
+                // 「すべて既読」 reads those unread, in the order shown.
                 let Screen::Connected(live) = &mut root.screen else {
                     unreachable!()
                 };
-                live.machines.notifications[0].read = true;
-                let ids = |root: &Root| {
-                    let Screen::Connected(live) = &root.screen else {
-                        unreachable!()
-                    };
-                    unread_notifications(live)
-                        .iter()
-                        .map(|n| n.id.clone())
-                        .collect::<Vec<_>>()
-                };
-                assert_eq!(ids(root), ["n2", "n3", "n4"]);
-
-                // Tab reaches 「すべて既読」 and the button, then the first card and its ×: Enter on the × reads it.
-                assert!(root.notification_key(&key("tab"), false, cx));
-                assert_eq!(root.notifications.focused, Some(Target::ReadAll));
-                assert!(root.notification_key(&key("tab"), false, cx));
-                assert_eq!(root.notifications.focused, Some(Target::Toggle));
-                assert!(root.notification_key(&key("enter"), false, cx));
-                assert!(root.notifications.expanded);
-                assert!(root.notification_key(&key("tab"), false, cx));
-                assert!(root.notification_key(&key("tab"), false, cx));
-                assert_eq!(root.notifications.focused, Some(Target::Dismiss("n2".into())));
-                assert!(root.notification_key(&key("space"), false, cx));
-                assert_eq!(read(), [json!(["n2"])]);
-
-                // Shift+Tab goes back to the card; Enter opens its session, which is read.
-                assert!(root.notification_key(&key("shift-tab"), false, cx));
-                assert_eq!(root.notifications.focused, Some(Target::Open("n2".into())));
-                // While a field has the keys, they are its own.
-                assert!(!root.notification_key(&key("enter"), true, cx));
-                // Esc leaves the cards, and Enter then does nothing.
-                assert!(root.notification_key(&key("escape"), false, cx));
-                assert!(!root.notification_key(&key("enter"), false, cx));
-                assert!(root.notification_key(&key("tab"), false, cx));
-                assert!(root.notification_key(&key("tab"), false, cx));
-                assert!(root.notification_key(&key("tab"), false, cx));
-                assert!(root.notification_key(&key("tab"), false, cx));
-                assert!(root.notification_key(&key("tab"), false, cx));
-                assert_eq!(root.notifications.focused, Some(Target::Open("n3".into())));
-                assert!(root.notification_key(&key("enter"), false, cx));
-                assert_eq!(read(), [json!(["n3"])]);
-                let Screen::Connected(live) = &root.screen else {
-                    unreachable!()
-                };
-                assert_eq!(
-                    live.route,
-                    Route::Session {
-                        machine: "m1".into(),
-                        session_id: "s1".into()
-                    }
-                );
-                assert_eq!(root.notifications.focused, None);
-                // Off the home, the keys are not the notifications'.
-                assert!(!root.notification_key(&key("tab"), false, cx));
+                live.machines.notifications[1].read = true;
+                root.read_all_notifications(cx);
+                assert_eq!(read(), [json!(["n1", "n3"])]);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });

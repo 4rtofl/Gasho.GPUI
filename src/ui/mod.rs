@@ -96,6 +96,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use egpui::OTPInput;
 use gasho_gpui::app_badge::AppBadge;
 use gasho_gpui::attachment::{self, AttachmentQueue, IncomingFile};
 use gasho_gpui::cloneable::Cloneable;
@@ -2096,55 +2097,54 @@ enum Link {
 
 const URL: usize = 0;
 const NAME: usize = 1;
-const CODE: usize = 2;
-/// The boxes of a registration code ([`CODE`]): `ABCD-EF23`.
+/// The boxes of a registration code: `ABCD-EF23`.
 const CODE_GROUPS: [usize; 2] = [4, 4];
-const INPUT: usize = 3;
-const FOLDER: usize = 4;
-const LAUNCH_NAME: usize = 5;
+const INPUT: usize = 2;
+const FOLDER: usize = 3;
+const LAUNCH_NAME: usize = 4;
 /// The title of the chat open, being renamed on the screen of just-chat.
-const RENAME: usize = 6;
-const PALETTE: usize = 7;
+const RENAME: usize = 5;
+const PALETTE: usize = 6;
 /// The new folder's name, in the launcher.
-const FOLDER_NAME: usize = 8;
+const FOLDER_NAME: usize = 7;
 /// The repository to clone and the folder to clone it as, in the launcher and the clone dialog.
-const CLONE_REPO: usize = 9;
-const CLONE_AS: usize = 10;
+const CLONE_REPO: usize = 8;
+const CLONE_AS: usize = 9;
 /// The fields of the launch form, which the home's form keeps while a dialog is open over it.
 const LAUNCH_FIELDS: [usize; 5] = [FOLDER, LAUNCH_NAME, FOLDER_NAME, CLONE_REPO, CLONE_AS];
 /// The folder to register a repository by, in the repositories' dialog.
-const REPO_PATH: usize = 11;
-const WORKTREE_NAME: usize = 12;
+const REPO_PATH: usize = 10;
+const WORKTREE_NAME: usize = 11;
 /// The name of a heading to add, and of the heading being renamed, on the settings screen.
-const HEADING_NEW: usize = 13;
-const HEADING_TITLE: usize = 14;
+const HEADING_NEW: usize = 12;
+const HEADING_TITLE: usize = 13;
 /// The text to replace in the names of the worktrees selected together, and what to replace it with.
-const NAMES_SEARCH: usize = 15;
-const NAMES_REPLACE: usize = 16;
+const NAMES_SEARCH: usize = 14;
+const NAMES_REPLACE: usize = 15;
 /// A registered device's new name, in its dialog on the devices' screen.
-const DEVICE_NAME: usize = 17;
+const DEVICE_NAME: usize = 16;
 /// What narrows the list of the turns, on the session's pages.
-const PAGE_QUERY: usize = 18;
+const PAGE_QUERY: usize = 17;
 /// 「設定を探す」, on the settings screen.
-const SETTINGS_QUERY: usize = 19;
+const SETTINGS_QUERY: usize = 18;
 /// 「名前や ID で探す」, on the 「Beta 機能」 screen.
-const BETA_QUERY: usize = 20;
+const BETA_QUERY: usize = 19;
 /// The name of a fork, in its dialog.
-const FORK_NAME: usize = 21;
+const FORK_NAME: usize = 20;
 /// The name of a session, in the dialog its menu opens.
-pub(crate) const SESSION_NAME: usize = 22;
+pub(crate) const SESSION_NAME: usize = 21;
 /// The one box of the clone palette: the repository, the place, then the name.
-const CLONE_QUERY: usize = 23;
+const CLONE_QUERY: usize = 22;
 /// The code a login shows, pasted in the dialog that adds an account (unified-accounts).
-const ACCOUNT_CODE: usize = 24;
+const ACCOUNT_CODE: usize = 23;
 /// An API connection's name, URL, model, context and key, in the dialog that registers it (unified-accounts).
-const API_NAME: usize = 25;
-const API_URL: usize = 26;
-const API_MODEL: usize = 27;
-const API_TOKENS: usize = 28;
-const API_KEY: usize = 29;
+const API_NAME: usize = 24;
+const API_URL: usize = 25;
+const API_MODEL: usize = 26;
+const API_TOKENS: usize = 27;
+const API_KEY: usize = 28;
 /// A Reaction's name, in the dialog that makes it and changes it (4rtofl/Gasho.Epic#823).
-pub(crate) const REACTION_NAME: usize = 30;
+pub(crate) const REACTION_NAME: usize = 29;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SidePanel {
@@ -2160,12 +2160,14 @@ pub struct Root {
     download_agent: ureq::Agent,
     path: Result<PathBuf, String>,
     screen: Screen,
-    /// The fields, by [`URL`], [`NAME`], [`CODE`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
+    /// The fields, by [`URL`], [`NAME`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
     /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`REPO_PATH`], [`WORKTREE_NAME`], [`HEADING_NEW`],
     /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`DEVICE_NAME`], [`PAGE_QUERY`], [`SETTINGS_QUERY`], [`BETA_QUERY`],
     /// [`FORK_NAME`], [`SESSION_NAME`], [`CLONE_QUERY`], [`ACCOUNT_CODE`], [`API_NAME`], [`API_URL`], [`API_MODEL`],
     /// [`API_TOKENS`], [`API_KEY`] and [`REACTION_NAME`].
-    inputs: [Entity<TextInput>; 31],
+    inputs: [Entity<TextInput>; 30],
+    /// The boxes of the registration code ([`CODE_GROUPS`]); the tests' roots have none unless they make it.
+    code: Option<Entity<OTPInput>>,
     /// The fields of [`LAUNCH_FIELDS`] not in [`Self::inputs`] now: the home's form's while a dialog is open over it,
     /// else spares for that dialog.
     home_inputs: [Entity<TextInput>; 5],
@@ -2336,7 +2338,6 @@ impl Root {
         let inputs = [
             cx.new(|cx| TextInput::new(false, &server, DEFAULT_SERVER, cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, &default_name(), "", cx).max_len(60).tab_stop()),
-            cx.new(|cx| TextInput::new(false, "", "", cx).boxes(&CODE_GROUPS).tab_stop()),
             cx.new(|cx| {
                 TextInput::new(true, "", composer::PROMPT_PLACEHOLDER, cx)
                     .prompt()
@@ -2387,6 +2388,7 @@ impl Root {
                     .max_chars(reactions::MAX_NAME)
             }),
         ];
+        let code = auth::code_input(window, cx);
         for (index, input) in inputs.iter().enumerate() {
             cx.subscribe_in(input, window, move |this, _, event, window, cx| {
                 this.input_event(index, event, window, cx)
@@ -2424,7 +2426,7 @@ impl Root {
             });
             false
         });
-        window.focus(&inputs[CODE].read(cx).focus_handle(cx), cx);
+        code.update(cx, |code, cx| code.focus(window, cx));
         cx.observe_self(Self::parts_changed).detach();
         let mut root = Self {
             agent: hub::agent(),
@@ -2432,6 +2434,7 @@ impl Root {
             path,
             screen: Screen::Connecting,
             inputs,
+            code: Some(code),
             home_inputs,
             focus: cx.focus_handle(),
             toolbar_focus: toolbar_keys::ToolbarFocus::new(cx),
@@ -2490,7 +2493,7 @@ impl Root {
             edge_focus: resize_edge::EdgeFocus::new(cx),
             auth_stops: tab_stops::Stops::default(),
             replace_moves: false,
-            notifications: home::Notifications::default(),
+            notifications: home::Notifications::new(cx),
             home_scroll: ScrollHandle::new(),
             home_tiles,
             tab_sort,
@@ -2538,6 +2541,20 @@ impl Root {
 
     fn focus(&self, index: usize, cx: &App) -> FocusHandle {
         self.inputs[index].read(cx).focus_handle(cx)
+    }
+
+    /// The characters typed in the boxes of the registration code.
+    fn code_value(&self, cx: &App) -> String {
+        self.code.as_ref().map(|code| code.read(cx).code()).unwrap_or_default()
+    }
+
+    /// Whether the keys are in a box of the registration code, which the pairing screen shows.
+    fn code_focused(&self, window: &Window, cx: &App) -> bool {
+        matches!(self.screen, Screen::Pair)
+            && self
+                .code
+                .as_ref()
+                .is_some_and(|code| code.read(cx).is_focused(window, cx))
     }
 
     /// Gives the focus back to `opener` if the frame drawn last still showed it. Otherwise it goes where a screen change
@@ -2627,22 +2644,24 @@ impl Root {
         if self.task.is_some() {
             return;
         }
-        if self.composing(&[URL, NAME, CODE], cx) {
+        if self.composing(&[URL, NAME], cx) {
             return;
         }
         // gasho-web's 「登録する」 is not pressed until every box and the name are filled.
         if !self.pair_ready(cx) {
             return;
         }
-        let [url, name, code] = [URL, NAME, CODE].map(|i| self.value(i, cx));
-        let code = auth::dashed(&code);
+        let [url, name] = [URL, NAME].map(|i| self.value(i, cx));
+        let code = auth::dashed(&self.code_value(cx));
         self.message = None;
         self.run(
             cx,
             move |agent, path| session::pair(agent, path, &url, &name, &code),
             |this, result, cx| match result {
                 Ok(connected) => {
-                    this.set_value(CODE, "", cx);
+                    if let Some(code) = &this.code {
+                        code.update(cx, |code, cx| code.set_value("", cx));
+                    }
                     this.connected(connected, cx);
                 }
                 Err(e) => {
@@ -2656,7 +2675,7 @@ impl Root {
 
     /// Whether every box of the code and the name are filled, for 「登録する」.
     fn pair_ready(&self, cx: &App) -> bool {
-        self.value(CODE, cx).len() == CODE_GROUPS.iter().sum::<usize>() && !self.value(NAME, cx).is_empty()
+        self.code_value(cx).len() == CODE_GROUPS.iter().sum::<usize>() && !self.value(NAME, cx).is_empty()
     }
 
     /// Opens the server's URL on the pairing form, to change it.
@@ -3239,8 +3258,8 @@ impl Root {
     fn visible_fields(&self, cx: &App) -> &'static [usize] {
         match &self.screen {
             _ if self.palette.is_some() => &[PALETTE],
-            Screen::Pair if self.show_server => &[CODE, NAME, URL],
-            Screen::Pair => &[CODE, NAME],
+            Screen::Pair if self.show_server => &[NAME, URL],
+            Screen::Pair => &[NAME],
             Screen::Retry => &[URL],
             Screen::Connected(live) => {
                 if let Some(dialog) = &live.dialog {
@@ -3355,13 +3374,6 @@ impl Root {
                 self.back_in_box(cx);
             }
             InputEvent::Edited if index == DEVICE_NAME => self.device_name_edited(cx),
-            // Every box filled: on to the name (gasho-web's `onComplete`).
-            InputEvent::Edited if index == CODE => {
-                if self.value(CODE, cx).len() == CODE_GROUPS.iter().sum::<usize>() {
-                    window.focus(&self.focus(NAME, cx), cx);
-                }
-                cx.notify();
-            }
             InputEvent::Edited if index == SESSION_NAME => self.session_name_edited(cx),
             // The glyph follows the name written.
             InputEvent::Edited if index == REACTION_NAME => cx.notify(),
@@ -5132,6 +5144,7 @@ impl Render for Root {
         // A screen change can hide the focused field, leaving the keys with nowhere to go.
         let visible = self.visible_fields(cx);
         if !visible.iter().any(|&i| self.focus(i, cx).is_focused(window))
+            && !self.code_focused(window, cx)
             && !self
                 .additional_fields()
                 .any(|f| f.read(cx).focus_handle(cx).is_focused(window))
@@ -5141,6 +5154,7 @@ impl Render for Root {
             && !self.dialog_control_focused(window, cx)
             && !self.clone_palette_focused(window, cx)
             && !self.home_tiles.focused(window)
+            && !self.notifications.focused(window, cx)
             && !self.beta_page.focused(window)
             && !self.settings.focused(window)
             && !self.screen_control_focused(window, cx)
@@ -5161,6 +5175,12 @@ impl Render for Root {
             let settings =
                 matches!(&self.screen, Screen::Connected(live) if matches!(live.route, Route::Settings | Route::Beta));
             match visible.first() {
+                // The registration code is the first field of the pairing screen.
+                _ if matches!(self.screen, Screen::Pair) && self.code.is_some() => {
+                    if let Some(code) = &self.code {
+                        code.update(cx, |code, cx| code.focus(window, cx));
+                    }
+                }
                 Some(&first) if !settings => window.focus(&self.focus(first, cx), cx),
                 // No field: the window's keys come here, for the shortcuts.
                 _ if !self.focus.is_focused(window) => window.focus(&self.focus, cx),
@@ -5302,9 +5322,6 @@ impl Render for Root {
                 home::render_home(live, self, main_width, window, cx).into_any_element()
             }
         };
-        if !home::home_shown(live) {
-            self.notifications.forget();
-        }
         // The page of a session not shown has no panel beside it (gasho-web's `SessionNotShown` takes the session's place).
         let dock = self
             .dock_layout(main_width)
@@ -6589,14 +6606,7 @@ impl Root {
                 }
             }
             "tab" if self.tab_home_tiles(keystroke, window, cx) || self.tab_controls(keystroke, window, cx) => {}
-            "tab" | "enter" | "space" | "escape"
-                if {
-                    let typing = self
-                        .visible_fields(cx)
-                        .iter()
-                        .any(|&i| self.focus(i, cx).is_focused(window));
-                    self.notification_key(keystroke, typing, cx)
-                } => {}
+            "escape" if self.leave_notifications(window, cx) => {}
             "b" if only_secondary => self.toggle_sidebar(cx),
             // The palette closes with it as it opened: it is the palette's own key.
             "k" if only_secondary && self.palette.is_some() => self.close_palette(cx),
@@ -8881,7 +8891,6 @@ mod tests {
         let inputs = [
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(true, "", "", cx).prompt().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
@@ -8967,6 +8976,7 @@ mod tests {
             path: Err("test".into()),
             screen: Screen::Connected(Box::new(live)),
             inputs,
+            code: None,
             home_inputs: LAUNCH_FIELDS.map(|index| cx.new(|cx| launch_field(index, cx))),
             focus: cx.focus_handle(),
             toolbar_focus: toolbar_keys::ToolbarFocus::new(cx),
@@ -9028,7 +9038,7 @@ mod tests {
             edge_focus: resize_edge::EdgeFocus::new(cx),
             auth_stops: tab_stops::Stops::default(),
             replace_moves: false,
-            notifications: home::Notifications::default(),
+            notifications: home::Notifications::new(cx),
             home_scroll: ScrollHandle::new(),
             home_tiles: home::TileOrder::new(&[], cx),
             tab_sort: session_tabs::TabSort::new(BTreeMap::new()),

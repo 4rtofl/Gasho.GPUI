@@ -457,7 +457,7 @@ fn round_until(back: bool, window: &mut Window, cx: &mut App, held: impl Fn(&Win
     }
 }
 
-fn step(back: bool, window: &mut Window, cx: &mut App) {
+pub(super) fn step(back: bool, window: &mut Window, cx: &mut App) {
     if back {
         window.focus_prev(cx);
     } else {
