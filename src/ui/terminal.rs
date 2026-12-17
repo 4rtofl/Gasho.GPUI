@@ -7,7 +7,13 @@
 //! are typed (IME commits through the platform's input handler); those with ⌘ (the platform key) stay the window's.
 
 use crate::ui::theme::rgb;
-use std::{cell::Cell, cmp::Ordering, ops::Range, rc::Rc, time::Duration};
+use std::{
+    cell::Cell,
+    cmp::Ordering,
+    ops::Range,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use gasho_gpui::{
     plugin::{PluginInfo, installed_builtin},
@@ -16,12 +22,14 @@ use gasho_gpui::{
 };
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, ElementInputHandler,
-    EntityInputHandler, FontStyle, FontWeight, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Subscription, Task, TextRun, UTF16Selection, UnderlineStyle, Window, canvas, div,
-    fill, font, point, prelude::*, px, quad, size, transparent_black,
+    Entity, EntityInputHandler, FontStyle, FontWeight, Hitbox, HitboxBehavior, KeyDownEvent, Keystroke, MouseButton,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Subscription, Task, TextRun,
+    UTF16Selection, UnderlineStyle, Window, canvas, div, fill, font, point, prelude::*, px, quad, size,
+    transparent_black,
 };
 
 use super::anim::HoverColorsExt;
+use super::terminal_scrollbar::{self as scrollbar, Lines, Scrollbar};
 use super::theme::TwText;
 use super::{
     Link, Root, Screen, SidePanel,
@@ -48,9 +56,6 @@ const CURSOR_ACCENT: u32 = 0x16171b;
 const FONT_SIZE: Pixels = px(13.);
 /// The room around the terminal in its frame (`p-1`), which FitAddon counts in the height and width it fits it to.
 const ROOM: f32 = 4.;
-/// The room xterm leaves beside the lines for its scrollbar (`ViewportConstants.DEFAULT_SCROLL_BAR_WIDTH`), which
-/// FitAddon takes off the width.
-const SCROLLBAR_WIDTH: f32 = 14.;
 /// The frame's least height (`min-h-48`).
 const FRAME_MIN_HEIGHT: f32 = 192.;
 /// How long the cursor shows, then does not, as it blinks (xterm's `1s step-end` animation).
@@ -81,6 +86,10 @@ pub(super) struct Panel {
     geometry: Rc<Cell<Geometry>>,
     /// While text is selected by a drag: where the pointer is, and what scrolls the screen while it is past it.
     drag: Option<(Point<Pixels>, Task<()>)>,
+    /// The scrollbar on the right of the rows.
+    scrollbar: Scrollbar,
+    /// Hides the scrollbar a while after the lines scroll.
+    scrollbar_hiding: Option<Task<()>>,
 }
 
 /// Where the cells are drawn.
@@ -103,6 +112,8 @@ impl Panel {
             focus_heard: Vec::new(),
             geometry: Rc::default(),
             drag: None,
+            scrollbar: Scrollbar::default(),
+            scrollbar_hiding: None,
         }
     }
 }
@@ -409,6 +420,45 @@ impl Root {
         let _ = cx;
     }
 
+    /// The lines as drawn scrolled or changed: the scrollbar shows, and goes a while after unless the pointer is over
+    /// them.
+    fn terminal_scrolled(&mut self, lines: Lines, cx: &mut Context<Self>) {
+        let Some(panel) = &mut self.terminal else { return };
+        let shown = panel.scrollbar.shows();
+        if panel.scrollbar.scrolled(lines, cx.background_executor().now()) {
+            panel.scrollbar_hiding = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(scrollbar::HIDE_AFTER).await;
+                this.update(cx, |root, cx| {
+                    root.terminal_scrollbar(cx, |bar, now| {
+                        bar.hide(now);
+                        None
+                    });
+                })
+                .ok();
+            }));
+        }
+        // What was drawn has these lines already: it is drawn again only for the bar to come in or go.
+        if panel.scrollbar.shows() != shown {
+            self.terminal_changed(cx);
+        }
+    }
+
+    /// `act` done to the scrollbar now: the lines scroll to the row it gives (`ydisp`).
+    fn terminal_scrollbar(
+        &mut self,
+        cx: &mut Context<Self>,
+        act: impl FnOnce(&mut Scrollbar, Instant) -> Option<usize>,
+    ) {
+        let Some(panel) = &mut self.terminal else { return };
+        if let Some(above) = act(&mut panel.scrollbar, cx.background_executor().now()) {
+            let screen = panel.terminal.screen();
+            let back = screen.scrollback_len().saturating_sub(above);
+            let rows = back as isize - screen.scrollback() as isize;
+            panel.terminal.scroll(rows);
+        }
+        self.terminal_changed(cx);
+    }
+
     /// Text pasted: as the shell takes it, and in brackets when it asked for them (`bracketedPasteMode`).
     fn terminal_paste(&mut self, text: &str, cx: &mut Context<Self>) {
         let Some(panel) = &self.terminal else { return };
@@ -610,6 +660,9 @@ fn retry_button(cx: &Context<Root>) -> impl IntoElement + use<> {
 fn surface(panel: &Panel, cx: &Context<Root>) -> impl IntoElement + use<> {
     let previous_size = panel.measured.then(|| panel.terminal.size());
     let geometry = panel.geometry.clone();
+    // Their rows' height is measured as they are drawn.
+    let unmeasured = lines(panel.terminal.screen(), 0.);
+    let seen = panel.scrollbar.seen();
     let weak = cx.weak_entity();
     let entity = cx.entity();
     canvas(
@@ -622,16 +675,38 @@ fn surface(panel: &Panel, cx: &Context<Root>) -> impl IntoElement + use<> {
             let inside = size(bounds.size.width + px(2. * ROOM), bounds.size.height + px(2. * ROOM));
             let size = fit(inside, cell);
             if previous_size != Some(size) && bounds.size.width > px(0.) && bounds.size.height > px(0.) {
+                let weak = weak.clone();
                 cx.defer(move |cx| {
                     weak.update(cx, |root, cx| root.terminal_resize(size, cx)).ok();
                 });
             }
-            cell
+            let lines = Lines {
+                height: f32::from(cell.height),
+                ..unmeasured
+            };
+            if seen != Some(lines) {
+                cx.defer(move |cx| {
+                    weak.update(cx, |root, cx| root.terminal_scrolled(lines, cx)).ok();
+                });
+            }
+            let track = lines.track(bounds);
+            Drawn {
+                cell,
+                lines,
+                area: window.insert_hitbox(lines.area(bounds.origin, bounds.size.width), HitboxBehavior::Normal),
+                track: window.insert_hitbox(track, HitboxBehavior::Normal),
+            }
         },
-        move |bounds, cell, window, cx| {
+        move |bounds, drawn, window, cx| {
             listen_to_drags(&entity, window);
+            listen_to_scrollbar(&entity, &drawn, window);
+            #[cfg(all(test, target_os = "linux"))]
+            PAINTED_THUMB.set(None);
+            let cell = drawn.cell;
             let root = entity.read(cx);
             let Some(panel) = &root.terminal else { return };
+            let bar = panel.scrollbar.look(drawn.lines, cx.background_executor().now());
+            let bar_takes_presses = panel.scrollbar.shows();
             let focus = root.terminal_focus.clone();
             let focused = root.terminal_focused(window);
             let screen = panel.terminal.screen();
@@ -667,16 +742,153 @@ fn surface(panel: &Panel, cx: &Context<Root>) -> impl IntoElement + use<> {
             if focused {
                 window.handle_input(&focus, ElementInputHandler::new(cursor, entity.clone()), cx);
             }
-            let Some(under) = under else { return };
-            if let Some(text) = composing {
-                window.paint_quad(fill(cursor, rgb(BG)));
-                paint_text(&text, cursor.origin, CellStyle::default(), cell.height, window, cx);
-            } else {
-                paint_cursor(cursor, under, look, cell.height, window, cx);
+            if let Some(under) = under {
+                if let Some(text) = composing {
+                    window.paint_quad(fill(cursor, rgb(BG)));
+                    paint_text(&text, cursor.origin, CellStyle::default(), cell.height, window, cx);
+                } else {
+                    paint_cursor(cursor, under, look, cell.height, window, cx);
+                }
+            }
+            if let Some(bar) = bar {
+                let thumb = bar.thumb.bounds(drawn.track.bounds);
+                let mut color = alpha(FG, bar.alpha);
+                color.a *= bar.opacity;
+                window.paint_quad(fill(thumb, color));
+                if bar.moving {
+                    window.request_animation_frame();
+                }
+                #[cfg(all(test, target_os = "linux"))]
+                PAINTED_THUMB.set(Some((thumb, color)));
+            }
+            if bar_takes_presses {
+                window.set_cursor_style(CursorStyle::Arrow, &drawn.track);
             }
         },
     )
     .size_full()
+}
+
+/// The terminal as laid out to be drawn.
+struct Drawn {
+    cell: gpui::Size<Pixels>,
+    lines: Lines,
+    /// Over the rows: the pointer there shows the scrollbar.
+    area: Hitbox,
+    /// The scrollbar's track.
+    track: Hitbox,
+}
+
+#[cfg(all(test, target_os = "linux"))]
+thread_local! {
+    /// The scrollbar's thumb as painted last, and its color.
+    static PAINTED_THUMB: Cell<Option<(Bounds<Pixels>, gpui::Rgba)>> = const { Cell::new(None) };
+}
+
+/// The pointer over the rows shows the scrollbar; on the bar, it holds the thumb, which it drags wherever it goes until
+/// the button is let go of.
+fn listen_to_scrollbar(root: &Entity<Root>, drawn: &Drawn, window: &mut Window) {
+    let height = drawn.lines.height;
+    // The lines as they are now, and the bar.
+    let state = move |root: &Entity<Root>, cx: &App| {
+        let panel = root.read(cx).terminal.as_ref()?;
+        Some((lines(panel.terminal.screen(), height), panel.scrollbar))
+    };
+    let pressed = root.clone();
+    let track = drawn.track.clone();
+    window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble || !track.is_hovered(window) {
+            return;
+        }
+        let Some((lines, bar)) = state(&pressed, cx) else {
+            return;
+        };
+        if !bar.shows() {
+            return;
+        }
+        let along = f32::from(event.position.y - track.top());
+        let mut held = false;
+        pressed.update(cx, |root, cx| {
+            root.terminal_scrollbar(cx, |bar, _| {
+                let press = bar.press(lines, along, event.position, event.button == MouseButton::Left);
+                held = press.held;
+                press.to
+            });
+        });
+        // A press the bar takes neither selects nor moves the focus.
+        if held {
+            cx.stop_propagation();
+        }
+    });
+    let moved = root.clone();
+    let (area, track) = (drawn.area.clone(), drawn.track.clone());
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble {
+            return;
+        }
+        let Some((lines, bar)) = state(&moved, cx) else { return };
+        if bar.held() {
+            moved.update(cx, |root, cx| match event.pressed_button {
+                Some(MouseButton::Left) => root.terminal_scrollbar(cx, |bar, _| bar.drag(lines, event.position)),
+                // Let go of where the window did not hear it.
+                _ => root.terminal_scrollbar(cx, |bar, now| {
+                    bar.release(now);
+                    None
+                }),
+            });
+        }
+        // Over the thumb as it is now, which a drag moves with the pointer.
+        let Some((lines, bar)) = state(&moved, cx) else { return };
+        let along = f32::from(event.position.y - track.top());
+        let (over, on_thumb) = (
+            area.is_hovered(window),
+            track.is_hovered(window) && bar.on_thumb(lines, along),
+        );
+        if (over, on_thumb) != bar.pointed() {
+            moved.update(cx, |root, cx| {
+                root.terminal_scrollbar(cx, |bar, now| {
+                    bar.point(over, on_thumb, now);
+                    None
+                });
+            });
+        }
+    });
+    let released = root.clone();
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+        if phase == DispatchPhase::Bubble
+            && event.button == MouseButton::Left
+            && state(&released, cx).is_some_and(|(_, bar)| bar.held())
+        {
+            released.update(cx, |root, cx| {
+                root.terminal_scrollbar(cx, |bar, now| {
+                    bar.release(now);
+                    None
+                });
+            });
+        }
+    });
+    let gone = root.clone();
+    window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
+        if phase == DispatchPhase::Bubble && state(&gone, cx).is_some_and(|(_, bar)| bar.pointed() != (false, false)) {
+            gone.update(cx, |root, cx| {
+                root.terminal_scrollbar(cx, |bar, now| {
+                    bar.point(false, false, now);
+                    None
+                });
+            });
+        }
+    });
+}
+
+/// The lines `screen` scrolls through, in rows `height` high.
+fn lines(screen: &vt100::Screen, height: f32) -> Lines {
+    let kept = screen.scrollback_len();
+    Lines {
+        kept,
+        above: kept - screen.scrollback(),
+        rows: screen.size().0.get(),
+        height,
+    }
 }
 
 /// A drag that started on the terminal goes on past it, and ends wherever the button is let go of.
@@ -939,7 +1151,7 @@ fn row_height(ascent: Pixels, descent: Pixels, scale: f32) -> Pixels {
 /// The size xterm's FitAddon gives a terminal drawn in an element of size `inside`, its room included (in whole
 /// pixels, as `getComputedStyle` gives them): as many `cell`s as it holds, less the scrollbar's room beside them.
 fn fit(inside: gpui::Size<Pixels>, cell: gpui::Size<Pixels>) -> Size {
-    let width = f32::from(inside.width).trunc().max(0.) - SCROLLBAR_WIDTH;
+    let width = f32::from(inside.width).trunc().max(0.) - scrollbar::WIDTH;
     let height = f32::from(inside.height).trunc();
     Size::new(
         (width / f32::from(cell.width)).floor().max(2.) as u16,
@@ -1212,6 +1424,7 @@ mod tests {
     use std::cmp::Ordering;
     use std::num::NonZeroU16;
     use std::rc::Rc;
+    use std::time::Duration;
 
     use gasho_gpui::{
         state::HubToClient,
@@ -1225,9 +1438,12 @@ mod tests {
 
     use super::super::builtin_plugins::TERMINAL_TEST;
     use super::super::parts::window_for_test;
+    use super::super::terminal_scrollbar::{HELD, HOVER, REST};
     use super::super::tests::{hub_event, root_for_test};
     use super::super::{Root, Screen};
-    use super::{BLINK, Geometry, Panel, Shape, cell_size, cursor_look, drag_scroll_rows, fit, row_height, spot};
+    use super::{
+        BLINK, Geometry, PAINTED_THUMB, Panel, Shape, cell_size, cursor_look, drag_scroll_rows, fit, row_height, spot,
+    };
 
     fn notified<T: 'static>(entity: &Entity<T>, cx: &mut App) -> (Rc<Cell<u32>>, Subscription) {
         let count = Rc::new(Cell::new(0));
@@ -1465,5 +1681,93 @@ mod tests {
             let terminal = &root.terminal.as_ref().unwrap().terminal;
             assert_eq!(terminal.selected_cols(1), Some(0..6));
         });
+    }
+
+    // gasho-web's terminal's scrollbar (xterm's): on the right of the rows and as high, it shows as the lines scroll and
+    // while the pointer is over them, coming in over 100ms and going over 800ms half a second after; its thumb is lit
+    // under the pointer and more while held, and a drag on it, or a press on its track, scrolls the lines and selects
+    // nothing.
+    #[gpui::test]
+    fn the_scrollbar_shows_as_the_lines_scroll_and_its_thumb_scrolls_them(app: &mut TestAppContext) {
+        let written: String = (1..=100).map(|n| format!("{n}\r\n")).collect();
+        let (root, cx) = terminal_window(app, &written);
+        let wait = |cx: &mut VisualTestContext, millis| {
+            cx.executor().advance_clock(Duration::from_millis(millis));
+            drawn(&root, cx);
+        };
+        let thumb = || PAINTED_THUMB.get().map(|(bounds, _)| bounds);
+        let lit = |alpha: u8, opacity: f32| {
+            let (_, color) = PAINTED_THUMB.get().expect("the thumb is drawn");
+            (color.a - f32::from(alpha) / 255. * opacity).abs() < 1e-3
+        };
+        let scrolled = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| {
+                let terminal = &root.terminal.as_ref().unwrap().terminal;
+                let screen = terminal.screen();
+                let rows = screen.size().0.get();
+                assert!(
+                    (0..rows).all(|row| terminal.selected_cols(row).is_none()),
+                    "nothing is selected"
+                );
+                (screen.scrollback_len(), screen.scrollback(), rows)
+            })
+        };
+        let host = at("terminal-host", cx);
+        let cell = cx.update(|window, _| cell_size(window));
+        let (kept, back, rows) = scrolled(cx);
+        assert!(kept > 0);
+        assert_eq!(back, 0);
+
+        wait(cx, 100);
+        assert!(lit(REST, 1.));
+        let bar = thumb().unwrap();
+        assert_eq!(bar.right(), host.right() - px(4.));
+        assert_eq!(bar.size.width, px(14.));
+        assert_eq!(
+            bar.bottom(),
+            host.top() + px(4.) + cell.height * f32::from(rows),
+            "at the bottom"
+        );
+        wait(cx, 400);
+        wait(cx, 400);
+        assert!(lit(REST, 0.5), "going since half a second after");
+        wait(cx, 400);
+        assert_eq!(thumb(), None);
+
+        let none = Modifiers::none();
+        cx.simulate_mouse_move(host.origin + point(px(40.), px(100.)), None, none);
+        wait(cx, 100);
+        assert!(lit(REST, 1.));
+        wait(cx, 2000);
+        assert!(lit(REST, 1.), "while the pointer is over the rows");
+        let grip = thumb().unwrap().center();
+        cx.simulate_mouse_move(grip, None, none);
+        drawn(&root, cx);
+        assert!(lit(HOVER, 1.));
+
+        let before = thumb().unwrap();
+        cx.simulate_mouse_down(grip, MouseButton::Left, none);
+        drawn(&root, cx);
+        assert!(lit(HELD, 1.));
+        cx.simulate_mouse_move(grip - point(px(0.), px(100.)), MouseButton::Left, none);
+        drawn(&root, cx);
+        let moved = f32::from(thumb().unwrap().top() - before.top());
+        assert!((moved + 100.).abs() <= 1., "the thumb goes with the pointer: {moved}");
+        let (_, back, _) = scrolled(cx);
+        assert!(back > 0);
+        cx.simulate_mouse_up(grip - point(px(0.), px(100.)), MouseButton::Left, none);
+
+        let top = point(before.center().x, host.top() + px(34.));
+        cx.simulate_mouse_down(top, MouseButton::Left, none);
+        cx.simulate_mouse_up(top, MouseButton::Left, none);
+        drawn(&root, cx);
+        assert_eq!(scrolled(cx).1, kept, "the thumb's middle there, as far up as it goes");
+        assert_eq!(thumb().unwrap().top(), host.top() + px(4.));
+
+        cx.simulate_mouse_move(host.origin - point(px(20.), px(20.)), None, none);
+        wait(cx, 400);
+        assert!(lit(REST, 0.5));
+        wait(cx, 400);
+        assert_eq!(thumb(), None);
     }
 }
