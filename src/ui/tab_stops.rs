@@ -689,6 +689,7 @@ mod session_tests {
     use super::super::tests::root_for_test;
     use super::super::theme::{RING, alpha};
     use super::super::{INPUT, Root, Screen, SidePanel};
+    use super::step;
 
     /// A window on the session s1, its conversation `entries` loaded, and what it asks (`requests`). Not `listed`, the
     /// working server does not list it: the conversation is drawn without cards, and with no message box.
@@ -1026,46 +1027,54 @@ mod session_tests {
         assert_eq!(back, gone);
     }
 
-    fn diag_round(app: &mut TestAppContext, text: &str) -> Vec<String> {
+    /// The focus as GPUI's own Tab moves it from the message box, `steps` times, and what `tab_session` says from the
+    /// model's button.
+    fn diag_order(app: &mut TestAppContext, text: &str) -> String {
         let (root, cx) = session(app, true, reply(text), json!([]));
-        round_from_the_box(&root, cx, false)
+        let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+        cx.update(|window, cx| window.focus(&message, cx));
+        redraw(&root, cx);
+        let mut gone = Vec::new();
+        for _ in 0..12 {
+            cx.update(|window, cx| step(false, window, cx));
+            gone.push(at(&root, cx));
+        }
+        let model = root.read_with(cx, |root, _| root.toolbar_focus.model.clone());
+        cx.update(|window, cx| window.focus(&model, cx));
+        let took = cx.update(|window, cx| root.update(cx, |root, cx| root.tab_session(false, window, cx)));
+        let after = at(&root, cx);
+        let copy = root.read_with(cx, |root, cx| {
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!()
+            };
+            live.detail.as_ref().map(|detail| detail.stops.get("reply-copy-0", cx))
+        });
+        let mut from_copy = Vec::new();
+        if let Some(copy) = copy {
+            cx.update(|window, cx| window.focus(&copy, cx));
+            from_copy.push(at(&root, cx));
+            for _ in 0..4 {
+                cx.update(|window, cx| step(false, window, cx));
+                from_copy.push(at(&root, cx));
+            }
+        }
+        format!("gpui {gone:?} | tab_session from model {took} -> {after} | from copy {from_copy:?}")
     }
 
     #[gpui::test]
-    fn diag_round_plain(app: &mut TestAppContext) {
+    fn diag_order_plain(app: &mut TestAppContext) {
         panic!(
-            "DIAG plain: {:?}",
-            diag_round(app, "まとめです。\n\n```rust\nfn main() {}\n```")
+            "DIAG plain: {}",
+            diag_order(app, "まとめです。\n\n```rust\nfn main() {}\n```")
         );
     }
 
     #[gpui::test]
-    fn diag_round_donut(app: &mut TestAppContext) {
-        let figure = r#"{"component":"donut-chart","data":[{"label":"A","value":3},{"label":"B","value":1}]}"#;
-        panic!(
-            "DIAG donut: {:?}",
-            diag_round(app, &format!("```gasho-ui\n{figure}\n```"))
-        );
-    }
-
-    #[gpui::test]
-    fn diag_round_stat(app: &mut TestAppContext) {
+    fn diag_order_stat(app: &mut TestAppContext) {
         let figure = r#"{"component":"stat-card","stats":[{"label":"件数","value":9,"trend":[4,9]}]}"#;
         panic!(
-            "DIAG stat: {:?}",
-            diag_round(app, &format!("```gasho-ui\n{figure}\n```"))
-        );
-    }
-
-    #[gpui::test]
-    fn diag_round_stat_after_text(app: &mut TestAppContext) {
-        let figure = r#"{"component":"stat-card","stats":[{"label":"件数","value":9,"trend":[4,9]}]}"#;
-        panic!(
-            "DIAG stat-text: {:?}",
-            diag_round(
-                app,
-                &format!("まとめです。\n\n```gasho-ui\n{figure}\n```\n\n以上です。")
-            )
+            "DIAG stat: {}",
+            diag_order(app, &format!("まとめです。\n\n```gasho-ui\n{figure}\n```"))
         );
     }
 
