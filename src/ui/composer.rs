@@ -24,9 +24,9 @@ use gasho_gpui::state::{
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::now_ms;
 use gpui::{
-    AnyElement, Context, Div, Entity, ExternalPaths, FontWeight, HighlightStyle, HoverListenerMode, Hsla, KeyDownEvent,
-    MouseButton, MouseDownEvent, ObjectFit, Pixels, RenderImage, ScrollHandle, SharedString, Stateful, StyledText,
-    UnderlineStyle, deferred, div, hsla, img, prelude::*, px, rgba,
+    AnyElement, BoxShadow, Context, Div, Entity, ExternalPaths, FontWeight, HighlightStyle, HoverListenerMode, Hsla,
+    KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Pixels, RenderImage, ScrollHandle, SharedString, Stateful,
+    StyledText, UnderlineStyle, deferred, div, hsla, img, prelude::*, px, rgba,
 };
 
 use super::anim::{
@@ -2437,13 +2437,6 @@ fn render_prompt(
         .p_2()
         .rounded(px(RADIUS_COMPOSER))
         .bg(SURFACE())
-        .border_1()
-        // Its own `boxShadow`, `0 1px 2px rgba(0,0,0,0.04), 0 18px 40px -24px rgba(0,0,0,0.25)`, the first drawn over
-        // the other.
-        .shadow(vec![
-            css_shadow(0., 18., 40., -24., hsla(0., 0., 0., 0.25)),
-            css_shadow(0., 1., 2., 0., hsla(0., 0., 0., 0.04)),
-        ])
         // `disabled && "opacity-60"`: a session not started by Gasho, or one whose working server is offline.
         .when(!managed || !machine.connected, |b| b.opacity(0.6))
         .children(toolbar.top.map(|top| top_edge(top).mb_1()))
@@ -2595,13 +2588,13 @@ fn render_prompt(
         .flex()
         .flex_col()
         .child(motion::Glow::new(streaming, view.layers.beneath))
-        // Its border lights as the box takes the focus, over `transition-[box-shadow] duration-200`.
+        // Its ring lights as the box takes the focus, over `transition-[box-shadow] duration-200`.
         .child(lit_along(
             "message-box-focus",
             view.typing,
             Tween::TRANSITION.lasting(200),
             move |_, along| {
-                let message_box = message_box.border_color(box_border(shell, along));
+                let message_box = message_box.shadow(box_shadows(shell, along));
                 if droppable {
                     DropTarget::new("drop-files", message_box.on_drop(on_drop), RADIUS_COMPOSER).into_any_element()
                 } else {
@@ -2614,8 +2607,23 @@ fn render_prompt(
 /// What puts what a button of the toolbar holds in it, given the color its icons take.
 type ToolFill = Box<dyn FnOnce(PressedElement<Stateful<Div>>, Hsla) -> PressedElement<Stateful<Div>>>;
 
-/// The message box's border, `along` of the way to its color while the box has the focus: `ring-white/[0.09]
-/// focus-within:ring-white/25`, and in a shell command `ring-amber-400/40 focus-within:ring-amber-400/60`.
+/// The message box's frame and shadow, both box-shadows as gasho-web draws them (4rtofl/Gasho.Web#336): `ring-1` in
+/// [`box_border`]'s color, out from its edge so that it moves nothing in it, over
+/// `shadow-[0_1px_2px_rgba(0,0,0,0.04),0_18px_40px_-24px_rgba(0,0,0,0.25)]`, whose first is drawn over the other.
+fn box_shadows(shell: bool, along: f32) -> Vec<BoxShadow> {
+    with_ring(
+        vec![
+            css_shadow(0., 18., 40., -24., hsla(0., 0., 0., 0.25)),
+            css_shadow(0., 1., 2., 0., hsla(0., 0., 0., 0.04)),
+        ],
+        1.,
+        box_border(shell, along),
+    )
+}
+
+/// The color of the message box's ring, `along` of the way to its color while the box has the focus:
+/// `ring-white/[0.09] focus-within:ring-white/25`, and in a shell command `ring-amber-400/40
+/// focus-within:ring-amber-400/60`.
 fn box_border(shell: bool, along: f32) -> Hsla {
     let (rest, focused) = if shell {
         (alpha(AMBER_400, 0x66), alpha(AMBER_400, 0x99))
@@ -3762,6 +3770,20 @@ mod chat_box_tests {
         assert!(cx.debug_bounds("send-failed").is_some(), "4 seconds on");
         assert!(bounds(&root, "send-failed", cx).is_none(), "5 seconds on");
         assert!(cx.debug_bounds("chat-said").is_some());
+    }
+
+    // `p-2` and `ring-1` (4rtofl/Gasho.Web#336): the ring is drawn out from the box's edge, so what is in the box is 8px
+    // in from it, and the send button in its corner so.
+    #[test]
+    fn the_box_s_ring_takes_no_room_in_it() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        let message_box = bounds(&root, "message-box", cx).expect("the box is drawn");
+        let send = cx.debug_bounds("send").expect("the send button is drawn");
+        assert_eq!(
+            (send.right(), send.bottom()),
+            (message_box.right() - px(8.), message_box.bottom() - px(8.))
+        );
     }
 
     // gasho-web's `submit`: what was sent comes back into the empty box, `PromptInput` says so in place of its hint for
@@ -5075,6 +5097,18 @@ mod details_tests {
         assert_eq!(box_border(false, 1.), rgba(0xffffff40).into());
         assert_eq!(box_border(true, 0.), alpha(AMBER_400, 0x66).into());
         assert_eq!(box_border(true, 1.), alpha(AMBER_400, 0x99).into());
+    }
+
+    // 4rtofl/Gasho.Web#336: `ring-1` over `shadow-[0_1px_2px_rgba(0,0,0,0.04),0_18px_40px_-24px_rgba(0,0,0,0.25)]`,
+    // all box-shadows: the ring 1px out from the edge, unblurred, drawn over the shadow (last here, as gpui paints).
+    #[test]
+    fn the_box_draws_its_ring_over_its_shadow() {
+        for (shell, along) in [(false, 0.), (false, 1.), (true, 0.), (true, 0.5)] {
+            let [far, near, ring] = <[BoxShadow; 3]>::try_from(box_shadows(shell, along)).unwrap();
+            assert_eq!(far, css_shadow(0., 18., 40., -24., hsla(0., 0., 0., 0.25)));
+            assert_eq!(near, css_shadow(0., 1., 2., 0., hsla(0., 0., 0., 0.04)));
+            assert_eq!(ring, css_shadow(0., 0., 0., 1., box_border(shell, along)));
+        }
     }
 
     // `softBtn` and `BUTTON`: `text-neutral-500`, `hover:bg-white/[0.07] hover:text-neutral-100`, and the background
