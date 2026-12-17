@@ -4,12 +4,12 @@
 
 //! The sidebar's Reactions (the Beta feature `reactions`, 4rtofl/Gasho.Epic#823), as gasho-web's
 //! `components/reactions-sidebar.tsx` and its copy of EasyUI's AvatarStack draw them: under the items, the heading
-//! 「Reactions」 (which opens the conversation opened last) and the stack (egpui's AvatarStack) of every working
-//! server's Reactions in the order they ran (the latest on the left, on top), five at most; the rest are in the
-//! dropdown of "+N", in the same order. Each shows its emoji or its name's initials, dim while it is paused, with a
-//! blue dot while it has posts not read on this machine, and its name and when it last ran in its tooltip; under the
-//! pointer it rises and grows. Pressed, it opens its conversation. Folded to its icons, the sidebar has a row of its
-//! own in their place, with the same dot.
+//! 「Reactions」 (which opens the conversation opened last) with the ▸／▾ that folds what is under it, and the stack
+//! (egpui's AvatarStack) of every working server's Reactions in the order they ran (the latest on the left, on top),
+//! five at most; the rest are in the dropdown of "+N", in the same order. Each shows its emoji or its name's initials,
+//! dim while it is paused, with a blue dot while it has posts not read on this machine, and its name and when it last
+//! ran in its tooltip; under the pointer it rises and grows. Pressed, it opens its conversation. Folded to its icons,
+//! the sidebar has a row of its own in their place, with the same dot.
 
 use egpui::motion::{Easing, Tween};
 use egpui::{AvatarStack, AvatarStackItem, AvatarStackOverlap, AvatarStackSize, AvatarStackTooltipMotion};
@@ -21,16 +21,16 @@ use gpui::{
     div, hsla, point, prelude::*, px,
 };
 
-use super::super::anim::{self, HoverColorsExt};
+use super::super::anim::{self, HoverColorsExt, Turn};
 use super::super::enter;
 use super::super::reactions::{self, Listed, Reactions, STACK_MAX};
 use super::super::theme::{
-    FOREGROUND, MUTED_FG, NEUTRAL_100, NEUTRAL_400, NEUTRAL_500, RADIUS_2XL, RADIUS_XL, SECONDARY, SIDEBAR_BG,
-    SIDEBAR_BORDER, SKY_400, SUBTLE_FG, SURFACE, SURFACE_RAISED, TwShadow, TwText, alpha, border, rgb,
+    FOREGROUND, MUTED_FG, NEUTRAL_100, NEUTRAL_400, NEUTRAL_500, RADIUS_2XL, RADIUS_MD, RADIUS_XL, SECONDARY,
+    SIDEBAR_BG, SIDEBAR_BORDER, SKY_400, SUBTLE_FG, SURFACE, SURFACE_RAISED, TwShadow, TwText, alpha, border, rgb,
 };
-use super::super::{Live, Root};
+use super::super::{Live, Root, tooltip};
 use super::motion::{Motion, Part};
-use super::{item_row, row_icon, slot};
+use super::{item_row, row_icon, row_text, slot};
 
 /// An avatar's size (`md`, `h-9 w-9`).
 const AVATAR: f32 = 36.;
@@ -38,9 +38,18 @@ const AVATAR: f32 = 36.;
 const MENU_WIDTH: f32 = 256.;
 const MENU_GAP: f32 = 4.;
 const EDGE: f32 = 8.;
+/// The group of the ▸／▾ beside 「Reactions」, which lights its chevron up.
+const FOLD: &str = "reactions-fold";
 
-/// The heading 「Reactions」 and the stack under it, in the full sidebar. `open`: the Reactions screen is open.
-pub(in crate::ui) fn section(live: &Live, reactions: &Reactions, open: bool, cx: &Context<Root>) -> AnyElement {
+/// The heading 「Reactions」 and the stack under it, in the full sidebar, with the ▸／▾ that folds the stack, as a group's
+/// heading folds its rows (4rtofl/Gasho.Epic#950). `open`: the Reactions screen is open; `folded`: the stack is folded.
+pub(in crate::ui) fn section(
+    live: &Live,
+    reactions: &Reactions,
+    open: bool,
+    folded: bool,
+    cx: &Context<Root>,
+) -> AnyElement {
     let list = reactions::by_last_run(reactions::listed(live));
     let heading = div()
         .debug_selector(|| "reactions-heading".into())
@@ -65,20 +74,55 @@ pub(in crate::ui) fn section(live: &Live, reactions: &Reactions, open: bool, cx:
                 .hover_now(|b| b.text_color(FOREGROUND()))
                 .on_click(cx.listener(|this, _, _, cx| this.open_reactions(cx)))
                 .child("Reactions"),
-        );
-    let body = if list.is_empty() {
-        div()
+        )
+        .child(fold_button(folded, cx));
+    let body = if folded {
+        None
+    } else if list.is_empty() {
+        let none = div()
             .debug_selector(|| "reactions-none".into())
             .px(px(18.))
             .pb_1()
             .tw_text_xs()
             .text_color(MUTED_FG())
             .child("Reaction はまだありません")
-            .into_any_element()
+            .into_any_element();
+        Some(none)
     } else {
-        stack(&list, reactions, cx).into_any_element()
+        Some(stack(&list, reactions, cx).into_any_element())
     };
-    div().flex().flex_col().child(heading).child(body).into_any_element()
+    div().flex().flex_col().child(heading).children(body).into_any_element()
+}
+
+/// The ▸ beside 「Reactions」, turned to ▾ while their stack shows, lit under the pointer as a group's chevron is.
+fn fold_button(folded: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+    div()
+        .id("reactions-fold")
+        .debug_selector(|| "reactions-fold".into())
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(20.))
+        .rounded(px(RADIUS_MD))
+        .cursor_pointer()
+        .tooltip(tooltip::text(if folded {
+            "Reactions を開く"
+        } else {
+            "Reactions を畳む"
+        }))
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_fold_reactions(cx)))
+        .hover_group(FOLD)
+        .hover_now(|b| b.bg(SECONDARY()))
+        .child(anim::chevron_lit(
+            "reactions-chevron",
+            Turn::Quarter,
+            !folded,
+            14.,
+            row_text(),
+            FOLD,
+            gasho_gpui::motion::Tween::TRANSITION.lasting(200),
+        ))
 }
 
 /// The row of the Reactions in the sidebar folded to its icons: the smile, named 「Reactions」 beside it, with the blue
