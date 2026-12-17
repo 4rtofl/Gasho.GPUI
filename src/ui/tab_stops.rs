@@ -148,6 +148,19 @@ impl Root {
         true
     }
 
+    /// Takes Tab (Shift+Tab back) from a button of the screens before the connection, among their buttons and fields
+    /// as a browser's: their fields say Tab as [`super::input::InputEvent::Tab`].
+    pub(super) fn tab_auth(&self, key: &Keystroke, window: &mut Window, cx: &mut App) {
+        let m = key.modifiers;
+        if key.key == "tab"
+            && !(m.control || m.alt || m.platform || m.function)
+            && matches!(self.screen, Screen::Pair | Screen::Retry)
+        {
+            step(m.shift, window, cx);
+            super::focus_ring::moved_by_key(window, cx);
+        }
+    }
+
     /// Takes Tab (Shift+Tab `back`) round the controls of a plugin's detail or of the accounts' list alone, while it
     /// is open over any screen, as gasho-web's dialog and popover hold the focus: true where it did.
     pub(super) fn tab_held(&self, back: bool, window: &mut Window, cx: &mut App) -> bool {
@@ -173,7 +186,7 @@ impl Root {
     /// leaves where it is: a control that is no longer drawn keeps the focus, so those of a screen left count for none.
     pub(super) fn screen_control_focused(&self, window: &Window, cx: &App) -> bool {
         let Screen::Connected(live) = &self.screen else {
-            return false;
+            return matches!(self.screen, Screen::Pair | Screen::Retry) && self.auth_stops.focused(window);
         };
         let grid = &self.plugins.grid;
         let plugin_detail = matches!(live.dialog, Some(Dialog::PluginDetail(_)));

@@ -2070,6 +2070,8 @@ enum Link {
 const URL: usize = 0;
 const NAME: usize = 1;
 const CODE: usize = 2;
+/// The boxes of a registration code ([`CODE`]): `ABCD-EF23`.
+const CODE_GROUPS: [usize; 2] = [4, 4];
 const INPUT: usize = 3;
 const FOLDER: usize = 4;
 const LAUNCH_NAME: usize = 5;
@@ -2245,6 +2247,8 @@ pub struct Root {
     /// The panel's left edge, dragged to change its width.
     panel_edge: resize_edge::Edge,
     edge_focus: resize_edge::EdgeFocus,
+    /// The buttons of the screens before the connection Tab comes to, with their fields.
+    auth_stops: tab_stops::Stops,
     /// The moves made now replace the place rather than leave it on the trail ([`Self::replacing`]).
     replace_moves: bool,
     notifications: home::Notifications,
@@ -2303,9 +2307,9 @@ impl Root {
             |c| (c.server, c.sidebar),
         );
         let inputs = [
-            cx.new(|cx| TextInput::new(false, &server, DEFAULT_SERVER, cx)),
-            cx.new(|cx| TextInput::new(false, &default_name(), "", cx).max_chars(60)),
-            cx.new(|cx| TextInput::new(false, "", "ABCD-2345", cx).code().upper()),
+            cx.new(|cx| TextInput::new(false, &server, DEFAULT_SERVER, cx).tab_stop()),
+            cx.new(|cx| TextInput::new(false, &default_name(), "", cx).max_len(60).tab_stop()),
+            cx.new(|cx| TextInput::new(false, "", "", cx).boxes(&CODE_GROUPS).tab_stop()),
             cx.new(|cx| TextInput::new(true, "", composer::PROMPT_PLACEHOLDER, cx).prompt()),
             cx.new(|cx| launch_field(FOLDER, cx)),
             cx.new(|cx| launch_field(LAUNCH_NAME, cx)),
@@ -2453,6 +2457,7 @@ impl Root {
             background_open,
             panel_edge: resize_edge::Edge::default(),
             edge_focus: resize_edge::EdgeFocus::new(cx),
+            auth_stops: tab_stops::Stops::default(),
             replace_moves: false,
             notifications: home::Notifications::default(),
             home_scroll: ScrollHandle::new(),
@@ -2594,13 +2599,12 @@ impl Root {
         if self.composing(&[URL, NAME, CODE], cx) {
             return;
         }
-        let [url, name, code] = [URL, NAME, CODE].map(|i| self.value(i, cx));
-        let code = code.to_uppercase();
-        if code.is_empty() || name.is_empty() {
-            self.message = Some("登録コードと端末の名前を入力してください".into());
-            cx.notify();
+        // gasho-web's 「登録する」 is not pressed until every box and the name are filled.
+        if !self.pair_ready(cx) {
             return;
         }
+        let [url, name, code] = [URL, NAME, CODE].map(|i| self.value(i, cx));
+        let code = auth::dashed(&code);
         self.message = None;
         self.run(
             cx,
@@ -2617,6 +2621,11 @@ impl Root {
                 }
             },
         );
+    }
+
+    /// Whether every box of the code and the name are filled, for 「登録する」.
+    fn pair_ready(&self, cx: &App) -> bool {
+        self.value(CODE, cx).len() == CODE_GROUPS.iter().sum::<usize>() && !self.value(NAME, cx).is_empty()
     }
 
     /// Opens the server's URL on the pairing form, to change it.
@@ -3375,6 +3384,13 @@ impl Root {
                 self.back_in_box(cx);
             }
             InputEvent::Edited if index == DEVICE_NAME => self.device_name_edited(cx),
+            // Every box filled: on to the name (gasho-web's `onComplete`).
+            InputEvent::Edited if index == CODE => {
+                if self.value(CODE, cx).len() == CODE_GROUPS.iter().sum::<usize>() {
+                    window.focus(&self.focus(NAME, cx), cx);
+                }
+                cx.notify();
+            }
             InputEvent::Edited if index == SESSION_NAME => self.session_name_edited(cx),
             // The glyph follows the name written.
             InputEvent::Edited if index == REACTION_NAME => cx.notify(),
@@ -3410,8 +3426,11 @@ impl Root {
                 if index == INPUT && !*back && self.tab_into_toolbar(window, cx) {
                     return;
                 }
-                // Among the controls of the 「Beta 機能」 and settings screens, as a browser's.
-                if matches!(index, BETA_QUERY | SETTINGS_QUERY | HEADING_NEW | HEADING_TITLE) {
+                // Among the controls of the 「Beta 機能」 and settings screens, and of those before the connection, as a
+                // browser's.
+                if matches!(index, BETA_QUERY | SETTINGS_QUERY | HEADING_NEW | HEADING_TITLE)
+                    || matches!(self.screen, Screen::Pair | Screen::Retry)
+                {
                     if *back {
                         window.focus_prev(cx);
                     } else {
@@ -6451,6 +6470,7 @@ impl Root {
             return;
         }
         if !matches!(self.screen, Screen::Connected(_)) {
+            self.tab_auth(&event.keystroke, window, cx);
             return;
         }
         let keystroke = &event.keystroke;
@@ -8965,6 +8985,7 @@ mod tests {
             background_open: true,
             panel_edge: resize_edge::Edge::default(),
             edge_focus: resize_edge::EdgeFocus::new(cx),
+            auth_stops: tab_stops::Stops::default(),
             replace_moves: false,
             notifications: home::Notifications::default(),
             home_scroll: ScrollHandle::new(),

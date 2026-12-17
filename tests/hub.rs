@@ -99,6 +99,22 @@ fn follows_gasho_web_to_the_hub_it_names() {
     assert_eq!(hub_server.routes(), ["GET /api/health"]);
 }
 
+// gasho-web's hubFromConfig: the paths asked are gasho-hub's own, whatever path its URL has.
+#[test]
+fn keeps_only_the_origin_of_the_hub_the_well_known_names() {
+    let hub_server = Server::start(|_| health(1));
+    let web = web(format!("{}/gasho/?from=web#top", hub_server.url));
+    assert_eq!(hub::resolve(&hub::agent(), &web.url).unwrap(), hub_server.url);
+    assert_eq!(hub_server.routes(), ["GET /api/health"]);
+}
+
+#[test]
+fn a_code_keeps_the_characters_of_the_server_s_alphabet_in_capitals() {
+    assert_eq!(hub::code_chars("ab-cd ef23"), "ABCDEF23");
+    assert_eq!(hub::code_chars("iIlLoO01あ"), "");
+    assert_eq!(hub::CODE_ALPHABET.len(), 31);
+}
+
 #[test]
 fn asks_the_well_known_when_nothing_answers_and_fails_with_it() {
     assert!(matches!(
