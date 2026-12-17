@@ -514,12 +514,14 @@ pub fn render_home(
         )
     };
     let offset = local_time::offset_seconds((now / 1000.) as i64);
+    let keyed = root.keyed_tiles(window, cx);
     let card_trend = |id: &'static str, steps: Vec<u64>, labels: Vec<String>, previous: Option<u64>| CardTrend {
         steps,
         labels,
         previous,
         previous_label: "前の24時間と比べて",
         focus: root.home_tiles.cards[id].clone(),
+        keyed: keyed.contains(&id),
     };
     // Each 2 hours of the last 24, to the minute; of the tokens', from the hour 23 hours before this one.
     let sent_from = now - 24. * HOUR;
@@ -1210,6 +1212,16 @@ pub(super) fn home_shown(live: &Live) -> bool {
 }
 
 impl Root {
+    /// The tiles of [`FOCUSED_TILES`] that a key gave the focus to (`:focus-visible`, as their handles find it): a
+    /// number tile's frame is the focus's ring then (`focus-visible:ring-2`). Not egpui's: Gasho moves the focus to
+    /// them itself.
+    fn keyed_tiles(&self, window: &Window, cx: &App) -> Vec<&'static str> {
+        FOCUSED_TILES
+            .into_iter()
+            .filter(|id| focus_ring::focus_visible(&self.home_tiles.cards[id].handle, window, cx))
+            .collect()
+    }
+
     pub(super) fn tab_home_tiles(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let m = key.modifiers;
         if m.control
@@ -2409,6 +2421,32 @@ mod home_window_tests {
     fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
         root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
+    }
+
+    // gasho-web's `focus-visible:ring-2` on a number tile, in place of `TILE`'s ring: only where a key gave it the focus.
+    #[test]
+    fn a_number_tile_is_keyed_only_by_a_key_s_focus() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, false);
+        let keyed = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            root.update_in(cx, |root, window, cx| root.keyed_tiles(window, cx))
+        };
+        assert!(keyed(cx).is_empty());
+        // Tab from the handle of the tile before.
+        root.update_in(cx, |root, window, cx| {
+            window.focus(&root.home_tiles.focus["idle"].handle, cx);
+        });
+        cx.simulate_keystrokes("tab");
+        assert_eq!(keyed(cx), ["sent"]);
+        // Given the focus after a click.
+        let tokens = cx.debug_bounds("stat-card-トークン").expect("the tile is drawn");
+        cx.simulate_mouse_down(tokens.center(), MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_up(tokens.center(), MouseButton::Left, gpui::Modifiers::none());
+        root.update_in(cx, |root, window, cx| {
+            window.focus(&root.home_tiles.cards["tokens"].handle, cx);
+        });
+        assert!(keyed(cx).is_empty(), "a click gave it the focus");
     }
 
     #[test]
