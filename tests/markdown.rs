@@ -29,6 +29,7 @@ fn code(lang: &str, code: &str) -> Block {
     Block::CodeBlock {
         lang: lang.into(),
         code: code.into(),
+        open: None,
     }
 }
 

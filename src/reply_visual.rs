@@ -12,11 +12,16 @@
 //! With the Beta feature `reply-data-table` (4rtofl/Gasho.Epic#851), a reply's `data-table` is its table too: its
 //! columns are the head, its rows in the order of its `defaultSort`. Off, it is not read, and stays the code block.
 
+pub mod check;
+mod js;
+
 use std::cmp::Ordering;
 
 use serde::Deserialize;
 use serde::de::{IgnoredAny, MapAccess, Visitor};
 use serde_json::{Map, Value};
+
+use check::CheckResult;
 
 /// The language of the code block.
 pub const LANG: &str = "gasho-ui";
@@ -37,6 +42,11 @@ pub const DATA_TABLE: (&str, &str) = ("data-table", "Data Table");
 pub const MAX_COLUMNS: usize = 8;
 pub const MAX_TABLE_ROWS: usize = 500;
 pub const MAX_CELLS: usize = 2000;
+
+/// The most points a block holds, as on the Web screen.
+pub const MAX_POINTS: usize = 2000;
+/// The most series of a block: as many as the colours of the series, none used twice.
+pub const MAX_SERIES: usize = 8;
 
 /// The components a reply can use, with their names.
 pub const COMPONENTS: [(&str, &str); 9] = [
@@ -142,6 +152,141 @@ pub fn read_with(code: &str, data_table: bool) -> Option<Visual> {
         source: source.filter(|t| !t.trim().is_empty()),
         table,
     })
+}
+
+/// A reply's `gasho-ui` block as gasho-web's `ReplyVisual` takes it: drawn when [`check::check_visual`] passes it; else
+/// shown as one being made while the reply is being written, and as one that cannot be drawn once it is not.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Read {
+    /// Whether it is drawn, and why not.
+    pub check: CheckResult,
+    /// Its title and table, when it is drawn.
+    pub visual: Option<Visual>,
+    /// When it is not drawn: what of it can be read, as a table ([`loose_table`]).
+    pub loose: Option<Table>,
+    /// When it is not drawn: the name of the part it is for, as far as it is written ([`named`]).
+    pub named: Option<&'static str>,
+}
+
+/// The block `code` as gasho-web's `ReplyVisual` takes it. `data_table`: the Beta feature `reply-data-table` is On.
+pub fn read_block(code: &str, data_table: bool) -> Read {
+    let check = check::check_visual(code, data_table);
+    if check.ok {
+        return Read {
+            visual: read_with(code, data_table),
+            check,
+            loose: None,
+            named: None,
+        };
+    }
+    Read {
+        visual: None,
+        loose: loose_table(code),
+        named: named(code, data_table),
+        check,
+    }
+}
+
+/// The name of the part a block names, as far as it is written (gasho-web's `VisualSkeleton`): its first
+/// `/"component"\s*:\s*"([a-z-]+)"/`, when that is a part a reply can use.
+pub fn named(code: &str, data_table: bool) -> Option<&'static str> {
+    let id = code.match_indices("\"component\"").find_map(|(at, key)| {
+        let rest = js::trim_start(&code[at + key.len()..]).strip_prefix(':')?;
+        let rest = js::trim_start(rest).strip_prefix('"')?;
+        let end = rest.find(|c: char| !(c.is_ascii_lowercase() || c == '-'))?;
+        (end > 0 && rest[end..].starts_with('"')).then(|| &rest[..end])
+    })?;
+    COMPONENTS
+        .iter()
+        .chain(data_table.then_some(&DATA_TABLE))
+        .find(|(component, _)| *component == id)
+        .map(|(_, name)| *name)
+}
+
+/// The lists a block that cannot be drawn is looked into for a table, in order.
+const LOOSE_LISTS: [&str; 6] = ["data", "stages", "stats", "days", "bars", "rows"];
+/// The columns and the rows of that table, at most.
+const LOOSE_COLUMNS: usize = 6;
+const LOOSE_ROWS: usize = 50;
+
+/// What can be read of a block that cannot be drawn, as a table (gasho-web's `looseTable`): the first of its lists
+/// ([`LOOSE_LISTS`]) whose first item is an object (or an array), by the keys of its items, at most 6, in its first 50
+/// rows; a column of numbers in all its items is aligned to the right. None when the block is not JSON or has no such
+/// list, and where gasho-web's reading throws: an item `null` read for a key.
+pub fn loose_table(code: &str) -> Option<Table> {
+    let value: Value = serde_json::from_str(code).ok()?;
+    let o = value.as_object()?;
+    let list = LOOSE_LISTS.iter().find_map(|key| {
+        o.get(*key)?
+            .as_array()
+            .filter(|list| list.first().is_some_and(is_js_object))
+    })?;
+    let mut head: Vec<String> = Vec::new();
+    for key in list.iter().flat_map(js_keys) {
+        if !head.contains(&key) {
+            head.push(key);
+        }
+    }
+    head.truncate(LOOSE_COLUMNS);
+    let rows = list
+        .iter()
+        .take(LOOSE_ROWS)
+        .map(|item| {
+            head.iter()
+                .map(|key| {
+                    Some(match js_field(item, key)? {
+                        None | Some(Value::Null) => String::new(),
+                        Some(Value::Number(n)) => n.as_f64().map_or_else(String::new, plain),
+                        Some(Value::String(s)) => s.clone(),
+                        Some(Value::Bool(b)) => b.to_string(),
+                        Some(v) => js::stringify(v),
+                    })
+                })
+                .collect::<Option<Vec<_>>>()
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let numeric = head
+        .iter()
+        .map(|key| {
+            // `every` stops at the first item that is not a number there, before an item `null` it would throw on.
+            for item in list {
+                if !matches!(js_field(item, key)?, Some(Value::Number(_))) {
+                    return Some(false);
+                }
+            }
+            Some(true)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(Table {
+        head,
+        rows,
+        numeric,
+        note: None,
+    })
+}
+
+/// `typeof value === "object" && value !== null`.
+fn is_js_object(value: &Value) -> bool {
+    value.is_object() || value.is_array()
+}
+
+/// `Object.keys(value)` of an object or an array; none for anything else.
+fn js_keys(value: &Value) -> Vec<String> {
+    match value {
+        Value::Object(o) => js::entries(o).into_iter().map(|(k, _)| k.clone()).collect(),
+        Value::Array(a) => (0..a.len()).map(|i| i.to_string()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `value[key]`: none where JavaScript gives `undefined`, and nothing at all where it throws (`null[key]`).
+fn js_field<'a>(value: &'a Value, key: &str) -> Option<Option<&'a Value>> {
+    match value {
+        Value::Null => None,
+        Value::Object(o) => Some(o.get(key)),
+        Value::Array(a) => Some(js::index_key(key).and_then(|i| a.get(i as usize))),
+        _ => Some(None),
+    }
 }
 
 // ---- Reading -----------------------------------------------------------------------------------------------------

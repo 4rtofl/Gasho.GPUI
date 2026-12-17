@@ -154,7 +154,7 @@ fn only_a_code_block_of_gasho_ui_is_read() {
     // As the reply's Markdown reads it.
     let reply = format!("今週のまとめです。\n\n```gasho-ui\n{block}\n```\n\n以上です。");
     let blocks = parse(&reply, Html::Skip);
-    let [_, Block::CodeBlock { lang, code }, _] = blocks.as_slice() else {
+    let [_, Block::CodeBlock { lang, code, .. }, _] = blocks.as_slice() else {
         panic!("{blocks:?}");
     };
     let Visual { component, table, .. } = reply_visual::of_code_block(Some(lang), code, false).unwrap();
@@ -536,4 +536,92 @@ fn gasho_web_s_data_tables_are_written_as_it_writes_them() {
     // By a column there is not: as written.
     let unused = read("warn:table-unused");
     assert_eq!(unused.table.rows, [["a", "1"], ["b", "2"]]);
+}
+
+// As gasho-web's `ReplyVisual` (4rtofl/Gasho.GPUI#528): a block its check passes is drawn; one it does not, with what
+// of it can be read and the part it names.
+#[test]
+fn a_block_is_drawn_when_its_check_passes_it_and_else_says_what_can_be_read() {
+    let drawn = reply_visual::read_block(
+        r#"{"component": "donut-chart", "title": "内訳", "data": [{"label": "a", "value": 1}]}"#,
+        false,
+    );
+    assert!(drawn.check.ok);
+    assert_eq!(drawn.visual.unwrap().title, "内訳");
+    assert_eq!((drawn.loose, drawn.named), (None, None));
+
+    let not = reply_visual::read_block(
+        r#"{"component": "bar-chart", "data": [{"label": "月", "a": "x"}]}"#,
+        false,
+    );
+    assert!(!not.check.ok);
+    assert_eq!(not.visual, None);
+    assert_eq!(not.loose.unwrap().head, ["label", "a"]);
+    assert_eq!(not.named, Some("Bar Chart"));
+}
+
+// As `VisualSkeleton`'s `/"component"\s*:\s*"([a-z-]+)"/`: the first part named, as far as the block is written, by
+// its name when a reply can use it.
+#[test]
+fn a_block_being_written_is_named_by_the_part_it_names_first() {
+    let named = reply_visual::named;
+    assert_eq!(
+        named("{\"v\": 1, \"component\" :\n \"bar-chart\", \"da", false),
+        Some("Bar Chart")
+    );
+    // Not written to its end yet.
+    assert_eq!(named(r#"{"component": "bar-ch"#, false), None);
+    // Only of lowercase letters and hyphens: the next one that is.
+    assert_eq!(
+        named(r#"{"component": "Bar", "component": "funnel-chart""#, false),
+        Some("Funnel Chart")
+    );
+    // A part a reply cannot use; the table only with the Beta feature.
+    assert_eq!(
+        named(r#"{"component": "pie-chart", "component": "bar-chart""#, false),
+        None
+    );
+    assert_eq!(named(r#"{"component": "data-table""#, false), None);
+    assert_eq!(named(r#"{"component": "data-table""#, true), Some("Data Table"));
+}
+
+// As `looseTable`: the first of `data`, `stages`, `stats`, `days`, `bars` and `rows` that is a list of objects, by the
+// keys of its items (6 at most), its first 50 rows, a column of numbers in every item aligned to the right.
+#[test]
+fn what_of_a_block_can_be_read_is_a_table_of_its_first_list_of_objects() {
+    let loose = reply_visual::loose_table;
+    let table = loose(
+        r#"{"data": [1, 2], "stages": [{"label": "月", "a": 1234.56}, {"label": "火", "b": {"x": [1, "y"]}, "a": 2, "c": true, "d": null}]}"#,
+    )
+    .unwrap();
+    assert_eq!(table.head, ["label", "a", "b", "c", "d"]);
+    assert_eq!(
+        table.rows,
+        [
+            ["月", "1,234.6", "", "", ""],
+            ["火", "2", r#"{"x":[1,"y"]}"#, "true", ""]
+        ]
+    );
+    assert_eq!(table.numeric, [false, true, false, false, false]);
+    assert_eq!(table.note, None);
+
+    let mut items: Vec<Value> = (0..60)
+        .map(|i| json!({"a": i, "b": i, "c": 0, "d": 0, "e": 0, "f": 0, "g": 0}))
+        .collect();
+    items[55]["b"] = json!("x");
+    let table = loose(&json!({"rows": items}).to_string()).unwrap();
+    assert_eq!(table.head, ["a", "b", "c", "d", "e", "f"]);
+    assert_eq!(table.rows.len(), 50);
+    assert_eq!(table.numeric, [true, false, true, true, true, true]);
+
+    // Arrays are objects to JavaScript: their indexes are the keys.
+    let table = loose(r#"{"bars": [[1, "a"], [2, "b"]]}"#).unwrap();
+    assert_eq!(table.head, ["0", "1"]);
+    assert_eq!(table.rows, [["1", "a"], ["2", "b"]]);
+
+    // None: not JSON, no list of objects, and where gasho-web's reading throws (`null` read for a key).
+    assert_eq!(loose("{"), None);
+    assert_eq!(loose("[1]"), None);
+    assert_eq!(loose(r#"{"data": [], "rows": [1]}"#), None);
+    assert_eq!(loose(r#"{"data": [{"a": 1}, null]}"#), None);
 }
