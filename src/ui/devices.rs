@@ -2532,7 +2532,9 @@ mod dialog_tests {
         let on = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext| {
             cx.update(|window, cx| root.read(cx).devices.stops.focused_id(window).map(|id| id.to_string()))
         };
-        let search = root.read_with(cx, |root, cx| root.devices.search.focus_handle(cx));
+        let search = root.read_with(cx, |root, cx| {
+            gpui::Focusable::focus_handle(root.devices.search.read(cx), cx)
+        });
         cx.update(|window, cx| window.focus(&search, cx));
         let mut gone = Vec::new();
         for _ in 0..40 {

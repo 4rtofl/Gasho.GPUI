@@ -63,6 +63,8 @@ pub(super) struct Accounts {
     usage_read: Option<Vec<(String, &'static str, String)>>,
     /// Where the one list's 「＋」s and 「…」s were laid out (unified-accounts).
     triggers: unified::Triggers,
+    /// The focus of the list's controls Tab goes among.
+    pub(super) stops: Stops,
 }
 
 #[derive(Default)]
