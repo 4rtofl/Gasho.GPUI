@@ -43,6 +43,10 @@ pub(super) fn code_input(window: &mut Window, cx: &mut Context<Root>) -> Entity<
                 m.font_family = Some(MONO.into());
                 m.font_size = 18.;
                 m.line_height = 28.;
+                // The caret is 1.5px wide and one line tall, as in the web screen.
+                m.caret_width = Some(1.5);
+                m.caret_height = Some(28.);
+                m.snap_text = true;
             })
             .colors(|c| {
                 c.background = BACKGROUND().into();
