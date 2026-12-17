@@ -1194,6 +1194,50 @@ mod tests {
         });
     }
 
+    // 4rtofl/Gasho.Epic#472: 「すべて更新」's dialog cancelled starts no run and sends nothing: the next plugin.update
+    // gasho-hub gets is the one a card sends afterwards.
+    #[test]
+    fn update_all_cancelled_starts_nothing_and_sends_nothing() {
+        use super::super::test_hub::ws_hub;
+        use super::super::tests::connect_for_test;
+
+        gpui_platform::headless().run(|cx| {
+            let (url, next) = ws_hub(&["plugin.update"]);
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                connect_for_test(root, &url, cx);
+                let targets = updatable(root);
+                root.go(Route::Plugins, cx);
+                root.open_dialog(Dialog::Plugin(PluginConfirm::new(PluginAsk::UpdateAll(targets))), cx);
+                assert!(dialog_open(root));
+                // 「キャンセル」 (`plugin-confirm-cancel`), as Esc.
+                root.close_modal(cx);
+                assert!(!dialog_open(root));
+                assert!(root.plugins.all.is_none());
+                assert!(root.plugins.pending.is_empty());
+                assert!(!root.plugins.updating_all());
+                // Nothing to confirm once it is closed.
+                root.confirm_plugin_dialog(cx);
+                assert!(root.plugins.all.is_none());
+                assert!(root.plugins.pending.is_empty());
+
+                root.update_plugin("b", cx);
+                let sent = next();
+                assert_eq!(sent["plugin"], "b", "nothing was sent before: {sent}");
+                assert_eq!(
+                    sent["requestId"].as_str(),
+                    Some(root.plugins.pending["b"].request_id.as_str())
+                );
+                if let Screen::Connected(live) = &mut root.screen
+                    && let Some((client, _)) = live.ws.take()
+                {
+                    client.join();
+                }
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
     #[test]
     fn a_lost_connection_fails_the_plugin_being_updated_and_starts_no_other() {
         gpui_platform::headless().run(|cx| {

@@ -11040,6 +11040,44 @@ mod tests {
         .unwrap()
     }
 
+    // 4rtofl/Gasho.Epic#535: what opened a dialog or the palette gets the focus back only if the frame drawn last still
+    // showed it; one that has gone with its screen, or was never drawn, does not.
+    #[test]
+    fn the_focus_goes_back_only_to_an_opener_the_last_frame_showed() {
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = parts::window_for_test(&mut app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected a connected screen");
+            };
+            live.machines.list.push(machine_with_s1("idle", serde_json::json!([])));
+            root
+        });
+        cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+        cx.run_until_parked();
+        let (window_keys, message_box, never_drawn) = root.update(cx, |root, cx| {
+            (root.focus.clone(), root.focus(INPUT, cx), cx.focus_handle())
+        });
+        // The keys on the window, then given back to `opener`: whether `opener` has them, and whether the window still
+        // does, before anything is drawn again (a frame drawn puts them in the first field shown).
+        let back = |cx: &mut gpui::VisualTestContext, opener: &FocusHandle| {
+            cx.update(|window, cx| {
+                window.focus(&window_keys, cx);
+                root.update(cx, |root, cx| root.focus_back(opener, window, cx));
+                (opener.is_focused(window), window_keys.is_focused(window))
+            })
+        };
+
+        // The message box, drawn in the conversation.
+        assert_eq!(back(cx, &message_box), (true, false));
+        assert_eq!(back(cx, &never_drawn), (false, true), "never drawn");
+
+        // Gone with the conversation, as the home is drawn.
+        root.update(cx, |root, cx| root.go(Route::Home, cx));
+        cx.run_until_parked();
+        assert_eq!(back(cx, &message_box), (false, true), "gone with its screen");
+    }
+
     #[test]
     fn esc_in_the_conversation_s_place_neither_closes_the_panel_nor_stops_the_work_behind_it() {
         gpui_platform::headless().run(|cx| {

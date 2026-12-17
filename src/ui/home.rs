@@ -3229,6 +3229,85 @@ mod tile_sort_tests {
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
+    /// The tile `id` moved by `key` from its handle.
+    fn tile_key(root: &Entity<Root>, cx: &mut VisualTestContext, id: &'static str, key: &'static str) {
+        let key = gpui::Keystroke::parse(key).unwrap();
+        root.update(cx, |root, cx| root.home_tile_key(id, &key, cx));
+    }
+
+    // 4rtofl/Gasho.Epic#525: a tile's handle moves it by the arrows one place back or on, and by Home and End to the
+    // first and last places; at the ends it stays, and with a modifier nothing moves.
+    #[test]
+    fn the_keys_move_a_tile_one_place_or_to_an_end_and_stop_at_the_ends() {
+        let path = config_file();
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, &path);
+        let last = TILE_IDS.len() - 1;
+        let first = TILE_IDS[0];
+        for (key, to) in [
+            ("left", 0),
+            ("up", 0),
+            ("right", 1),
+            ("down", 2),
+            ("left", 1),
+            ("up", 0),
+            ("end", last),
+            ("right", last),
+            ("down", last),
+            ("home", 0),
+            ("shift-end", 0),
+            ("ctrl-right", 0),
+            ("alt-down", 0),
+            ("enter", 0),
+        ] {
+            tile_key(&root, cx, first, key);
+            assert_eq!(kept(&root, cx), with(first, to), "{key}");
+        }
+        assert_eq!(saved(&path), Vec::<String>::new(), "back in the first order");
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // 4rtofl/Gasho.Epic#525: a tile moved to its own place, or past the last, changes nothing and saves nothing.
+    #[test]
+    fn a_tile_is_not_moved_to_its_own_place_or_past_the_last() {
+        let path = config_file();
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, &path);
+        let id = TILE_IDS[1];
+        for to in [1, TILE_IDS.len(), TILE_IDS.len() + 3] {
+            let moved = root.update(cx, |root, cx| root.move_home_tile(id, to, cx));
+            assert!(!moved, "to {to}");
+            assert_eq!(kept(&root, cx), TILE_IDS);
+        }
+        assert_eq!(saved(&path), Vec::<String>::new());
+        assert!(root.update(cx, |root, cx| root.move_home_tile(id, 0, cx)));
+        assert_eq!(kept(&root, cx), with(id, 0));
+        assert_eq!(saved(&path), with(id, 0));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // 4rtofl/Gasho.Epic#525: the tiles are saved in their order, unless it is the first one, which leaves nothing
+    // saved; putting them back brings the first order, and the order saved goes.
+    #[test]
+    fn the_first_order_is_saved_as_none_and_putting_the_tiles_back_forgets_the_order_saved() {
+        let path = config_file();
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, &path);
+        let last = TILE_IDS.len() - 1;
+        assert!(root.update(cx, |root, cx| root.move_home_tile(TILE_IDS[0], last, cx)));
+        assert_eq!(saved(&path), with(TILE_IDS[0], last));
+        assert!(root.update(cx, |root, cx| root.move_home_tile(TILE_IDS[0], 0, cx)));
+        assert_eq!(kept(&root, cx), TILE_IDS);
+        assert_eq!(saved(&path), Vec::<String>::new(), "the first order");
+
+        assert!(root.update(cx, |root, cx| root.move_home_tile(TILE_IDS[1], last, cx)));
+        assert_eq!(saved(&path), with(TILE_IDS[1], last));
+        cx.update(|window, cx| root.update(cx, |root, cx| root.reset_home_tiles(window, cx)));
+        assert_eq!(kept(&root, cx), TILE_IDS);
+        assert_eq!(saved(&path), Vec::<String>::new(), "put back");
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
     #[test]
     fn the_order_follows_where_the_tiles_were_when_one_was_lifted_and_esc_puts_it_back() {
         let path = config_file();

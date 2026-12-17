@@ -913,6 +913,7 @@ fn render_terminal_answer(
                 )
                 .child(
                     command_line(("copy-attach", index), command)
+                        .debug_selector(move || format!("copy-attach-{index}"))
                         .mt(px(6.))
                         .tooltip(tooltip::text("コピー")),
                 )
@@ -4709,6 +4710,84 @@ mod answer_tests {
         );
         assert!(cx.debug_bounds("terminal-badge").is_some());
         assert!(cx.debug_bounds("terminal-questions").is_none(), "nor its summary");
+    }
+
+    // 4rtofl/Gasho.Epic#444: a question to answer in the terminal is read only: none of the buttons that answer a
+    // permission, a question or a plan.
+    #[test]
+    fn a_question_to_answer_in_the_terminal_has_no_buttons_to_answer_it() {
+        let questions = json!([{"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]}]);
+        for request in [
+            json!({"id": "p1", "toolName": "AskUserQuestion", "input": "{}", "questions": questions, "unanswerable": "expired"}),
+            json!({"id": "p1", "toolName": "Bash", "input": "{}", "always": "Bash(ls:*)", "unanswerable": "undelivered"}),
+            json!({"id": "p1", "toolName": "ExitPlanMode", "input": "{}", "plan": "# 計画", "unanswerable": "expired"}),
+        ] {
+            let mut app = TestAppContext::single();
+            let (_, cx, _) = waiting(&mut app, request.clone());
+            assert!(cx.debug_bounds("terminal-badge").is_some(), "{request}");
+            for button in [
+                "allow-0",
+                "always-0",
+                "deny-0",
+                "answer-questions",
+                "deny-questions",
+                "option-0-0",
+                "plan-default-0",
+                "plan-stop-0",
+            ] {
+                assert!(cx.debug_bounds(button).is_none(), "{button} of {request}");
+            }
+        }
+    }
+
+    // 4rtofl/Gasho.Epic#444: the terminal's card copies the command that attaches to the session's terminal, or, while
+    // the session has no terminal's name, the one that lists them.
+    #[test]
+    fn a_question_to_answer_in_the_terminal_copies_the_command_that_opens_it() {
+        let request = json!({"id": "p1", "toolName": "Bash", "input": "{}", "unanswerable": "expired"});
+        for (terminal, command) in [
+            (json!("gasho-repo-1"), "gasho-daemon attach gasho-repo-1"),
+            (json!(""), "gasho-daemon attach"),
+            (Value::Null, "gasho-daemon attach"),
+        ] {
+            let mut app = TestAppContext::single();
+            let (_, cx, _) = on_session(
+                &mut app,
+                true,
+                json!({"status": "waiting", "terminal": terminal, "permissionRequests": [request]}),
+            );
+            click(cx, "copy-attach-0");
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+                Some(command),
+                "{terminal}"
+            );
+        }
+    }
+
+    // 4rtofl/Gasho.Epic#444: a question or a plan from a gasho-daemon too old to pass its answer on is shown as a
+    // permission's card that can only be refused: 許可 or 今後も許可 would spend it.
+    #[test]
+    fn a_question_or_a_plan_that_cannot_be_answered_from_gasho_can_only_be_refused() {
+        for tool in ["AskUserQuestion", "ExitPlanMode"] {
+            let mut app = TestAppContext::single();
+            let (_, cx, _) = waiting(
+                &mut app,
+                json!({"id": "p1", "toolName": tool, "input": "{}", "always": "Bash(ls:*)"}),
+            );
+            assert!(cx.debug_bounds("permission-card").is_some(), "{tool}");
+            assert!(cx.debug_bounds("allow-0").is_none(), "{tool}");
+            assert!(cx.debug_bounds("always-0").is_none(), "{tool}");
+            assert!(cx.debug_bounds("deny-0").is_some(), "{tool}");
+        }
+        let mut app = TestAppContext::single();
+        let (_, cx, _) = waiting(
+            &mut app,
+            json!({"id": "p1", "toolName": "Bash", "input": "{}", "always": "Bash(ls:*)"}),
+        );
+        for button in ["allow-0", "always-0", "deny-0"] {
+            assert!(cx.debug_bounds(button).is_some(), "{button} of Bash");
+        }
     }
 
     // gasho-web's session screen says, under its message box, how to answer what Claude waits on that did not reach

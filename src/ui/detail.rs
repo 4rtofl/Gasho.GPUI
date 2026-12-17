@@ -4477,6 +4477,58 @@ mod layer_tests {
         assert_eq!(fit.size.height, px(26.));
     }
 
+    // 4rtofl/Gasho.Epic#486: a file the person sent that is not an image opens nothing as its chip is pressed, while the
+    // working server is connected too; an image sent, opened as it is pressed, closes with Esc.
+    #[test]
+    fn a_chip_of_a_file_that_is_no_image_opens_nothing_and_esc_closes_an_image_sent() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let said = |root: &mut Root, file: &str| {
+            sending(root, true, &[], vec![]);
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            transcript.entries = vec![TranscriptEntry {
+                uuid: "u".into(),
+                role: TranscriptRole::User,
+                blocks: [TranscriptBlock::Text {
+                    text: format!("見て\n@/home/me/gasho/attachments/s1/20261210T123456-1-{file}"),
+                }]
+                .into(),
+                ..TranscriptEntry::default()
+            }];
+            transcript.revision += 1;
+        };
+        let attached = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().attached.is_some())
+        };
+
+        root.update(cx, |root, _| said(root, "notes.txt"));
+        redraw(&root, cx);
+        assert!(
+            cx.debug_bounds("attachment-thumbnail").is_none(),
+            "no picture of a text"
+        );
+        let chip = cx.debug_bounds("attachment-chip").expect("the chip is drawn");
+        cx.simulate_click(chip.center(), Modifiers::none());
+        redraw(&root, cx);
+        assert!(!attached(&root, cx), "a text opens nothing");
+        assert!(root.read_with(cx, |root, _| !root.detail_ref().unwrap().viewing()));
+
+        root.update(cx, |root, _| said(root, "shot.png"));
+        redraw(&root, cx);
+        let image = cx
+            .debug_bounds("attachment-thumbnail")
+            .or_else(|| cx.debug_bounds("attachment-chip"))
+            .expect("the image is drawn");
+        cx.simulate_click(image.center(), Modifiers::none());
+        redraw(&root, cx);
+        assert!(attached(&root, cx), "the image opens");
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(!attached(&root, cx), "Esc closes it");
+        assert!(root.read_with(cx, |root, _| !root.detail_ref().unwrap().viewing()));
+    }
+
     // As gasho-web's `THUMBNAIL` (`h-24 w-32`, `object-cover`) and the margins around it: an image the person sent is
     // cut to its box about its middle. Below it, 4px (its `mb-1`) to what comes next, which takes the place of the
     // bubble's 8px (`space-y-2`) after the text; on a page, it is right under the text, which nothing spaces there.
