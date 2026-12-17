@@ -7,8 +7,9 @@
 
 use std::cell::Cell;
 
+use gasho_gpui::devices_cards::Times;
 use gasho_gpui::local_time;
-use gasho_gpui::usage::{relative_time, relative_time_changes};
+use gasho_gpui::usage::{elapsed_time, elapsed_time_changes, relative_time, relative_time_changes};
 
 pub(super) struct Clock {
     pub(super) now: f64,
@@ -43,5 +44,29 @@ impl Clock {
     /// The time of day of `at` here: "09:07" (gasho-web's `clockTime`).
     pub(super) fn time_of_day(&self, at: f64) -> String {
         local_time::clock_time(at, self.offset)
+    }
+}
+
+/// The cards of the 端末 screen read their times by the screen's clock, which draws it again once one reads otherwise.
+impl Times for Clock {
+    fn now(&self) -> f64 {
+        self.now
+    }
+
+    fn ago(&self, at: f64) -> String {
+        self.relative(at)
+    }
+
+    fn elapsed(&self, since: f64) -> String {
+        self.changes_at(elapsed_time_changes(since, self.now));
+        elapsed_time(since, self.now)
+    }
+
+    fn reached(&self, at: f64) -> bool {
+        if self.now >= at {
+            return true;
+        }
+        self.changes_at(at);
+        false
     }
 }

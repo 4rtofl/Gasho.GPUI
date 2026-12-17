@@ -237,6 +237,8 @@ pub enum Route {
     #[cfg(feature = "just-chat")]
     JustChat,
     Settings,
+    /// The accounts on a screen of their own, which a narrow window's drawer opens (gasho-web's `#/accounts`).
+    Accounts,
 }
 
 impl Route {
@@ -2488,7 +2490,7 @@ impl Root {
             tab_sort,
             graph: graph_panel::GraphPanel::new(!panel_flags.branches_folded),
             files: files_panel::Files::new(&panel_flags),
-            devices: devices::Devices::new(cx),
+            devices: devices::Devices::new(),
             plugins: plugins::Plugins::new(cx),
             beta_page: beta::Page::new(),
             app_badge: AppBadge::default(),
@@ -2697,7 +2699,7 @@ impl Root {
                 this.outside_notices.clear();
                 this.close_panel(cx);
                 this.panel_file_logout(cx);
-                this.devices_reset(cx);
+                this.devices_reset();
                 this.plugins_reset(cx);
                 this.accounts = accounts::Accounts::default();
                 this.screen = Screen::Pair;
@@ -2717,7 +2719,7 @@ impl Root {
 
     fn connected(&mut self, connected: Connected, cx: &mut Context<Self>) {
         self.set_value(URL, &connected.server, cx);
-        self.devices_reset(cx);
+        self.devices_reset();
         self.plugins_reset(cx);
         self.settings.reset();
         self.accounts = accounts::Accounts::default();
@@ -3216,7 +3218,7 @@ impl Root {
                 self.outside_notices.clear();
                 self.close_panel(cx);
                 self.panel_file_logout(cx);
-                self.devices_reset(cx);
+                self.devices_reset();
                 self.plugins_reset(cx);
                 self.accounts = accounts::Accounts::default();
                 self.screen = Screen::Pair;
@@ -5040,6 +5042,10 @@ impl Render for Root {
         let window_width = f32::from(window.viewport_size().width);
         self.sidebar.window_height = f32::from(window.viewport_size().height);
         self.sidebar.fit(window_width);
+        // The list beside the アカウント button goes with it as the window narrows: the drawer has none.
+        if self.sidebar.narrow && self.accounts.open {
+            self.close_accounts(cx);
+        }
         self.sidebar.follow(window_width, cx.background_executor().now());
         self.sync_turn_sheet(cx.background_executor().now());
         if let Screen::Connected(live) = &self.screen
@@ -5048,6 +5054,7 @@ impl Render for Root {
             let conversation = matches!(live.route, Route::Session { .. }) && !self.panel_alone();
             detail.transcript_cache.sweep(conversation);
         }
+        self.sync_accounts_page();
         self.accounts.prepare_inputs(cx);
         if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing()) {
             self.focus_panel_file_input(window, cx);
@@ -5202,7 +5209,8 @@ impl Render for Root {
                     .into_any_element()
             }
             (Route::Devices, _, _) => {
-                devices::render(live, &self.devices, idle, main_width, &self.parts.root_motion, cx).into_any_element()
+                let viewport = f32::from(window.viewport_size().width);
+                devices::render(live, &self.devices, viewport, &self.parts.root_motion, cx).into_any_element()
             }
             (Route::Plugins, _, _) => {
                 plugins::render(live, &self.plugins, main_width, &self.parts.root_motion, window, cx).into_any_element()
@@ -5220,6 +5228,7 @@ impl Render for Root {
             #[cfg(feature = "just-chat")]
             (Route::JustChat, _, _) => just_chat::render(self, live, f32::from(window.viewport_size().width), cx),
             (Route::Settings, _, _) => settings::render(&self.settings_page(live), cx),
+            (Route::Accounts, _, _) => accounts::render_page(self, live, self.sidebar.narrow, cx),
             (Route::Home | Route::Session { .. }, _, _) => {
                 home::render_home(live, self, main_width, window, cx).into_any_element()
             }
@@ -5333,7 +5342,7 @@ impl Render for Root {
                     sidebar::Place::Beside {
                         over: &self.parts.root_motion,
                     },
-                    self.accounts.open,
+                    self.accounts.shown(),
                     settings,
                     cx,
                 )
@@ -5377,9 +5386,13 @@ fn route_worktree_key(live: &Live) -> Option<Option<String>> {
             let path = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
             Some(Some(worktree::key(machine, path)))
         }
-        Route::Home | Route::Devices | Route::Plugins | Route::Automations | Route::Beta | Route::Settings => {
-            Some(None)
-        }
+        Route::Home
+        | Route::Devices
+        | Route::Plugins
+        | Route::Automations
+        | Route::Beta
+        | Route::Settings
+        | Route::Accounts => Some(None),
         #[cfg(feature = "just-chat")]
         Route::JustChat => Some(None),
     }
@@ -6361,12 +6374,6 @@ impl Root {
         self.form_fields()
             .chain(self.accounts.inputs().filter(move |_| unobscured))
             .chain(unobscured.then(|| self.panel_file_input()).flatten())
-            .chain(
-                (unobscured && self.devices_open())
-                    .then(|| self.devices.inputs())
-                    .into_iter()
-                    .flatten(),
-            )
             .chain(
                 (unobscured && self.plugins_open())
                     .then(|| self.plugins.inputs())
@@ -8958,7 +8965,7 @@ mod tests {
             tab_sort: session_tabs::TabSort::new(BTreeMap::new()),
             graph: graph_panel::GraphPanel::default(),
             files: files_panel::Files::default(),
-            devices: devices::Devices::new(cx),
+            devices: devices::Devices::new(),
             plugins: plugins::Plugins::new(cx),
             beta_page: beta::Page::new(),
             app_badge: AppBadge::default(),

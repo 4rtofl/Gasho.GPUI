@@ -863,13 +863,16 @@ impl Root {
     }
 }
 
-/// Just Chat's section of its settings on the plugins screen, as gasho-web's Just Chat draws it in Gasho's settings
-/// (`Settings`): the working server new chats start on, kept on the Gasho server for every screen. A chat already made
-/// goes on on the working server it was made on. 4rtofl/Gasho.Epic#674 moves it to Gasho's settings, as gasho-web's.
+/// Just Chat's section of Gasho's settings, as gasho-web's Just Chat draws it there (`Settings`): the working server new
+/// chats start on, picked from a list where those offline cannot be picked, kept on the Gasho server for every screen.
+/// A chat already made goes on on the working server it was made on. `errors`: why the settings could not be changed,
+/// by plugin and key; `stops`: the focus of the list.
 pub(super) fn settings(
     info: &PluginInfo,
     machines: &[MachineInfo],
     enabled: bool,
+    errors: &HashMap<(String, String), SharedString>,
+    stops: &super::tab_stops::Stops,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
     JUST_CHAT.installed(std::slice::from_ref(info))?;
@@ -878,41 +881,44 @@ pub(super) fn settings(
     let note = |text: &'static str| div().tw_text_xs().text_color(MUTED_FG()).child(text);
     let control = if candidates.is_empty() {
         note("チャットを起動できる working server がありません。チャットに対応した gasho-daemon に更新してください。")
+            .into_any_element()
     } else {
-        div()
-            .flex()
-            .flex_wrap()
-            .gap_2()
-            .children(candidates.into_iter().map(|m| {
-                let picked = current == Some(m.id.as_str());
-                let can = enabled && m.connected;
-                let id = SharedString::from(format!("just-chat-working-server-{}", m.id));
-                let label = if m.connected {
-                    m.name.clone()
+        let options = (candidates.iter())
+            .map(|m| {
+                if m.connected {
+                    super::select::SelectOption::new(m.name.clone())
                 } else {
-                    format!("{}（オフライン）", m.name)
-                };
-                let button = if picked {
-                    button(id, label, can)
-                } else {
-                    quiet_button(id, label, can)
-                };
-                let machine = m.id.clone();
-                button.h_7().tw_text_xs().when(can && !picked, |b| {
-                    b.on_click(cx.listener(move |root, _, _, cx| root.set_chat_machine(&machine, cx)))
-                })
-            }))
+                    super::select::SelectOption::new(format!("{}（オフライン）", m.name)).disabled()
+                }
+            })
+            .collect();
+        let selected = candidates.iter().position(|m| Some(m.id.as_str()) == current);
+        let ids: Vec<String> = candidates.iter().map(|m| m.id.clone()).collect();
+        let now = current.map(str::to_owned);
+        let pick = enabled.then(|| {
+            let listener = cx.listener(move |root, &i: &usize, _, cx| {
+                if let Some(machine) = ids.get(i).filter(|&id| Some(id) != now.as_ref()) {
+                    root.set_chat_machine(machine, cx);
+                }
+            });
+            Rc::new(move |i, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as super::select::OnPick
+        });
+        let id = "just-chat-working-server";
+        super::select::select(id, stops.get(id, cx), options, selected, pick)
     };
+    let error = errors.get(&(info.id.clone(), WORKING_SERVER.to_owned()));
     Some(
         div()
+            .max_w(px(512.))
             .flex()
             .flex_col()
-            .gap_1()
-            .child(div().tw_text_sm().child("working server"))
+            .gap(px(6.))
+            .child(div().tw_text_sm().font_weight(FontWeight::MEDIUM).child("working server"))
             .child(note(
                 "新しいチャットを、この working server で起動する。今あるチャットは、作った working server で動き続ける。",
             ))
             .child(control)
+            .children(error.map(|error| div().tw_text_xs().text_color(rgb(RED_400)).child(error.clone())))
             .into_any_element(),
     )
 }
@@ -1232,10 +1238,11 @@ mod tests {
                 let live = prepare(root);
                 live.chat.select(Page::New);
                 let (mut info, machines) = (live.machines.plugins[0].clone(), live.machines.list.clone());
-                assert!(settings(&info, &machines, true, cx).is_some());
+                let (errors, stops) = (HashMap::new(), super::super::tab_stops::Stops::default());
+                assert!(settings(&info, &machines, true, &errors, &stops, cx).is_some());
                 // An older Just Chat's first screen has no such setting.
                 info.manifest.api = "1.24".into();
-                assert!(settings(&info, &machines, true, cx).is_none());
+                assert!(settings(&info, &machines, true, &errors, &stops, cx).is_none());
 
                 root.chat_settings(cx);
                 assert_eq!(root.chat_live().unwrap().route, Route::Settings);

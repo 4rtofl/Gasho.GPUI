@@ -25,8 +25,8 @@ use gasho_gpui::state::{
 use gasho_gpui::transcript_group;
 use gasho_gpui::usage::now_ms;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Div, Empty, Entity, FontWeight, ScrollHandle, SharedString, Window, div,
-    prelude::*, px,
+    AnyElement, App, ClipboardItem, Context, Div, Empty, Entity, FocusHandle, FontWeight, KeyDownEvent, ScrollHandle,
+    SharedString, Window, div, prelude::*, px,
 };
 
 use super::anim::{HoverColors, HoverColorsExt, PressExt, TransitionExt, motion_reduced};
@@ -1352,7 +1352,14 @@ fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
         ),
         None,
         notes(error(settings.effort.error.as_ref())),
-        Some(effort_tabs("effort", steps, at, own, pick)),
+        Some(effort_tabs(
+            "effort",
+            steps,
+            at,
+            own,
+            pick,
+            &settings.stops.get("effort-tabs", cx),
+        )),
     ));
     shown
 }
@@ -1454,7 +1461,7 @@ fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div>
             .gap_3()
             .when(!steps.is_empty(), |b| {
                 b.child(
-                    agent_effort_picker(agent, &steps, effort, change, cx)
+                    agent_effort_picker(agent, &steps, effort, change, &settings.stops, cx)
                         .debug_selector(move || format!("{agent}-effort")),
                 )
             })
@@ -2336,17 +2343,21 @@ fn agent_default_problems(agent: &str, models: &[&AgentModel], saved: Option<&Ag
 type PickOrOwn = Rc<dyn Fn(&Option<usize>, &mut Window, &mut App)>;
 
 /// An effort level picked from tabs, `既定` first, with what the one picked does under them, `own` saying what `既定`
-/// does (gasho-web's `EffortTabs`, `views/settings-nav.tsx`). `pick` picks a step, or none for `既定`.
+/// does (gasho-web's `EffortTabs`, `views/settings-nav.tsx`). `pick` picks a step, or none for `既定`. The tab picked
+/// takes `focus`, and the arrows pick the next or the one before, round the ends, as gasho-web's radios: ← → Home End
+/// as the tabs take them, ↑ ↓ here.
 fn effort_tabs(
     id: &'static str,
     steps: Vec<GaugeStep>,
     at: Option<usize>,
     own: SharedString,
     pick: Option<PickOrOwn>,
+    focus: &FocusHandle,
 ) -> Div {
     let description = at
         .and_then(|at| steps.get(at))
         .map_or(own, |step| step.description.clone());
+    let (count, picked) = (steps.len() + 1, at.map_or(0, |at| at + 1));
     let tabs = std::iter::once("既定".into())
         .chain(steps.into_iter().map(|step| step.name))
         .collect();
@@ -2357,12 +2368,28 @@ fn effort_tabs(
         .flex()
         .flex_col()
         .gap_2()
-        .child(div().debug_selector(move || format!("{id}-bar")).child(animated_tabs(
-            id,
-            tabs,
-            Some(at.map_or(0, |at| at + 1)),
-            pick,
-        )))
+        .child(
+            div()
+                .debug_selector(move || format!("{id}-bar"))
+                .on_key_down({
+                    let pick = pick.clone();
+                    move |event: &KeyDownEvent, window, cx| {
+                        let next = match event.keystroke.key.as_str() {
+                            "down" => (picked + 1) % count,
+                            "up" => (picked + count - 1) % count,
+                            _ => return,
+                        };
+                        if event.keystroke.modifiers.modified() {
+                            return;
+                        }
+                        cx.stop_propagation();
+                        if let Some(pick) = &pick {
+                            pick(&next, window, cx);
+                        }
+                    }
+                })
+                .child(animated_tabs(id, tabs, Some(picked), pick, Some(focus))),
+        )
         .child(div().tw_text_xs().text_color(MUTED_FG()).child(description))
 }
 
@@ -2373,6 +2400,7 @@ fn agent_effort_picker(
     steps: &[&str],
     effort: Option<&str>,
     change: &Change,
+    focus: &Stops,
     cx: &Context<Root>,
 ) -> Div {
     let name = agent_name(agent);
@@ -2395,7 +2423,8 @@ fn agent_effort_picker(
         })) as PickOrOwn
     });
     let own = format!("{name} の設定のまま起動します。").into();
-    effort_tabs("agent-effort", gauge_steps, at, own, pick)
+    let focus = focus.get(format!("{agent}-effort-tabs"), cx);
+    effort_tabs("agent-effort", gauge_steps, at, own, pick, &focus)
 }
 
 /// 「Beta を有効にする」: gasho-hub's release channel, as gasho-web's `release-channel-settings.tsx` has it. Not shown
@@ -4006,6 +4035,31 @@ mod screen_tests {
         assert!(in_field(&root, cx, SETTINGS_QUERY));
     }
 
+    // gasho-web's `EffortTabs` are radios: the one picked takes the focus, and the arrows pick the next or the one
+    // before, round the ends, the focus staying on the tabs.
+    #[test]
+    fn the_arrows_pick_an_effort_level_and_the_focus_stays_on_the_tabs() {
+        let (url, next) = crate::ui::test_hub::ws_hub(&["defaultEffort.set"]);
+        let mut app = TestAppContext::single();
+        let server = json!({"version": "1.0.0", "headings": []});
+        let (root, cx) = screen(&mut app, server, machine(&[], &json!([])));
+        root.update(cx, |root, cx| crate::ui::tests::connect_for_test(root, &url, cx));
+        show(&root, cx, Category::Claude);
+        let tabs = stop(&root, cx, "effort-tabs");
+        cx.update(|window, cx| window.focus(&tabs, cx));
+        cx.simulate_keystrokes("right");
+        redraw(&root, cx);
+        assert_eq!(next()["effort"], EFFORTS[0].0, "the one after 既定");
+        assert_eq!(focused_stop(&root, cx).as_deref(), Some("effort-tabs"));
+        // Still 既定 until gasho-hub's answer comes, which lets it be picked again: ↑ goes round to the last.
+        root.update(cx, |root, _| root.settings.effort.pending = None);
+        redraw(&root, cx);
+        cx.simulate_keystrokes("up");
+        redraw(&root, cx);
+        assert_eq!(next()["effort"], EFFORTS[EFFORTS.len() - 1].0);
+        assert_eq!(focused_stop(&root, cx).as_deref(), Some("effort-tabs"));
+    }
+
     // gasho-web's `agentDefaultProblems`: why a saved default is not used as it is, in amber with CircleAlert.
     #[gpui::test]
     fn why_an_agent_s_default_is_not_used_is_said_in_amber(app: &mut TestAppContext) {
@@ -4109,5 +4163,49 @@ mod screen_tests {
         saving(&root, cx, server(json!({})), machine(&[CODEX], &json!([])));
         assert!(drawn(cx, "codex-model-field"));
         assert!(!drawn(cx, "settings-card-codex-effort"));
+    }
+
+    // gasho-web's Just Chat picks the working server new chats start on from a `<select>` whose offline ones cannot be
+    // picked, and says under it why it could not be kept.
+    #[cfg(feature = "just-chat")]
+    #[gpui::test]
+    fn just_chat_s_working_server_is_picked_from_a_list_where_those_offline_cannot_be(app: &mut TestAppContext) {
+        let chat = |id: &str, name: &str, connected: bool| json!({"id": id, "name": name, "connected": connected, "profiles": ["chat"]});
+        let (root, cx) = screen(app, json!({"version": "1.0.0"}), chat("m1", "作業用", true));
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            let more = json!([chat("m2", "休み", false), chat("m3", "予備", true)]);
+            live.machines
+                .list
+                .extend(serde_json::from_value::<Vec<MachineInfo>>(more).unwrap());
+            live.machines.plugins = serde_json::from_value(json!([{
+                "id": "just-chat", "enabled": true, "manifest": {"api": "1.30", "name": "Just Chat"}
+            }]))
+            .unwrap();
+            root.settings.show_plugin("just-chat");
+            cx.notify();
+        });
+        redraw(&root, cx);
+        redraw(&root, cx);
+        let click = |cx: &mut VisualTestContext, selector: &str| {
+            let center = at(cx, selector).center();
+            cx.simulate_click(center, gpui::Modifiers::none());
+            redraw(&root, cx);
+        };
+        let key = ("just-chat".to_owned(), "workingServer".to_owned());
+        click(cx, "just-chat-working-server-field");
+        click(cx, "just-chat-working-server-option-1");
+        root.read_with(cx, |root, _| {
+            assert!(
+                root.plugins.pending.is_empty() && root.plugins.setting_errors.is_empty(),
+                "offline"
+            );
+        });
+        click(cx, "just-chat-working-server-option-2");
+        root.read_with(cx, |root, _| {
+            assert!(root.plugins.setting_errors[&key].starts_with("変えられませんでした。"));
+        });
     }
 }

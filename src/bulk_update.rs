@@ -315,6 +315,17 @@ impl UpdateAll {
         Some((self.total - self.queue.len(), self.total, running.target.name.as_str()))
     }
 
+    /// The target being updated now.
+    pub fn running(&self) -> Option<&UpdateTarget> {
+        self.running.as_ref().map(|r| &r.target)
+    }
+
+    /// Whether `machine`'s target (none: gasho-hub's) is still in the queue, to be updated after the one now (the mark
+    /// of gasho-web's `waiting`).
+    pub fn waits(&self, machine: Option<&str>) -> bool {
+        self.queue.iter().any(|t| t.machine.as_deref() == machine)
+    }
+
     /// Leaves the rest: the screen was left.
     pub fn cancel(&mut self) {
         self.queue.clear();

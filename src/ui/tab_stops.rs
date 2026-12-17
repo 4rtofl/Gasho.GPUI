@@ -298,6 +298,7 @@ impl Root {
                     .is_some_and(|f| f.contains_focused(window, cx)))
             || match live.route {
                 Route::Devices => self.devices.stops.focused(window),
+                Route::Accounts => self.accounts.has_focus(window, cx),
                 Route::Automations => {
                     self.automations.stops.focused(window) || self.automations.sort_focus.is_focused(window)
                 }
@@ -415,8 +416,7 @@ impl Root {
         if let Some(i) = (0..self.inputs.len()).find(|&i| self.focus(i, cx) == focused) {
             return format!("input {i}");
         }
-        if (self.devices.inputs())
-            .chain(self.automations.inputs())
+        if (self.automations.inputs())
             .chain(self.plugins.inputs())
             .any(|field| field.read(cx).focus_handle(cx) == focused)
         {
@@ -495,7 +495,7 @@ impl Root {
 pub(super) fn tabs_controls(route: &Route) -> bool {
     matches!(
         route,
-        Route::Beta | Route::Settings | Route::Devices | Route::Plugins | Route::Automations
+        Route::Beta | Route::Settings | Route::Devices | Route::Plugins | Route::Automations | Route::Accounts
     )
 }
 
@@ -673,13 +673,16 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod session_tests {
-    use gpui::{Bounds, Entity, KeyUpEvent, Keystroke, Modifiers, Pixels, TestAppContext, VisualTestContext, px, size};
+    use gpui::{
+        Bounds, Entity, Hsla, KeyUpEvent, Keystroke, Modifiers, Pixels, TestAppContext, VisualTestContext, px, size,
+    };
     use serde_json::{Value, json};
 
-    use super::super::focus_ring::focus_visible;
+    use super::super::focus_ring::{drawn, focus_visible};
     use super::super::input::InputEvent;
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
+    use super::super::theme::{RING, alpha};
     use super::super::{INPUT, Root, Screen, SidePanel};
 
     /// A window on the session s1, its conversation `entries` loaded, and what it asks (`requests`). Not `listed`, the
@@ -879,9 +882,9 @@ mod session_tests {
         root.read_with(cx, |root, _| root.detail_ref().unwrap().toggled.contains(key))
     }
 
-    fn ringed(root: &Entity<Root>, cx: &mut VisualTestContext, id: &'static str) -> bool {
+    fn ringed(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str) -> bool {
         cx.update(|window, cx| {
-            let focus = root.read(cx).detail_ref().unwrap().stops.get(id, cx);
+            let focus = root.read(cx).detail_ref().unwrap().stops.get(id.to_owned(), cx);
             focus_visible(&focus, window, cx)
         })
     }
@@ -913,14 +916,10 @@ mod session_tests {
         assert!(!ringed(&root, cx, fold), "with no ring");
     }
 
-    fn bounds_of(
-        root: &Entity<Root>,
-        cx: &mut VisualTestContext,
-        id: &'static str,
-    ) -> (Bounds<Pixels>, Bounds<Pixels>) {
+    fn bounds_of(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str) -> (Bounds<Pixels>, Bounds<Pixels>) {
         root.read_with(cx, |root, cx| {
             let detail = root.detail_ref().unwrap();
-            (detail.stops.stop(id, cx).bounds(), detail.scroll.bounds())
+            (detail.stops.stop(id.to_owned(), cx).bounds(), detail.scroll.bounds())
         })
     }
 
@@ -968,6 +967,143 @@ mod session_tests {
         assert!(root.read_with(cx, |root, _| root.panel_alone()));
         root.update(cx, |root, cx| root.close_panel(cx));
         assert!(tab(&root, cx, true), "closed");
+    }
+
+    /// The conversation's control the focus is at, by its id.
+    fn stop_at(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
+        let at = at(root, cx);
+        (at.strip_prefix("session:"))
+            .unwrap_or_else(|| panic!("not in the conversation: {at}"))
+            .to_owned()
+    }
+
+    /// Tab pressed until the focus comes to a link of the conversation: its id.
+    fn tab_to_a_link(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
+        for _ in 0..30 {
+            tab(root, cx, false);
+            if at(root, cx).contains("-link-") {
+                return stop_at(root, cx);
+            }
+        }
+        panic!("Tab did not come to a link");
+    }
+
+    /// The rings drawn as the window is drawn again: how many, the color of the last, and whether it was Chromium's.
+    fn rings(root: &Entity<Root>, cx: &mut VisualTestContext) -> (usize, Option<Hsla>, bool) {
+        let before = drawn::times();
+        redraw(root, cx);
+        (drawn::times() - before, drawn::last(), drawn::last_outline())
+    }
+
+    /// A message, and Claude's reply to it: `text`.
+    fn reply(text: &str) -> Value {
+        json!([
+            {"uuid": "u1", "role": "user", "blocks": [{"type": "text", "text": "調べて"}]},
+            {"uuid": "a1", "role": "assistant", "blocks": [{"type": "text", "text": text}]}
+        ])
+    }
+
+    // gasho-web's `Link`s are `<a>`s: Tab comes to each in the order of the text, before the code block after them,
+    // and not to a link that must not open (a `<span>` underlined in dots). Shift+Tab goes the other way.
+    #[gpui::test]
+    fn tab_goes_through_a_reply_s_links_in_the_order_of_its_text(app: &mut TestAppContext) {
+        let text = "[前](https://a.example/one)、[危](javascript:alert)、[後](https://b.example/two)\n\n```rust\nfn main() {}\n```";
+        let (root, cx) = session(app, true, reply(text), json!([]));
+        let gone = round_from_the_box(&root, cx, false);
+        assert_eq!(gone.iter().filter(|at| at.contains("-link-")).count(), 2, "{gone:?}");
+        let first = place(&gone, |at| at.ends_with("-link-0"));
+        let second = place(&gone, |at| at.ends_with("-link-1"));
+        let copy = place(&gone, |at| at.starts_with("session:copy-"));
+        assert!(first < second && second < copy, "{gone:?}");
+
+        let mut back = round_from_the_box(&root, cx, true);
+        back.reverse();
+        assert_eq!(back, gone);
+    }
+
+    // A link the keys came to, as gasho-web's `<a>`: ringed (`ring-2 ring-ring`), opened by Enter and not by Space,
+    // keeping the focus.
+    #[gpui::test]
+    fn enter_opens_a_link_the_keys_came_to_and_space_does_not(app: &mut TestAppContext) {
+        let (root, cx) = session(app, true, reply("[資料](https://a.example/one) を見て。"), json!([]));
+        let link = tab_to_a_link(&root, cx);
+        assert!(ringed(&root, cx, &link), "ringed as Tab brought the focus");
+        let (times, color, outline) = rings(&root, cx);
+        let ring: Hsla = RING().into();
+        assert!(times > 0);
+        assert_eq!((color, outline), (Some(ring), false));
+
+        press_and_let_go(&root, cx, "space");
+        assert_eq!(cx.opened_url(), None, "Space does not open it");
+        press_and_let_go(&root, cx, "enter");
+        assert_eq!(cx.opened_url().as_deref(), Some("https://a.example/one"));
+        assert_eq!(at(&root, cx), format!("session:{link}"), "it keeps the focus");
+    }
+
+    // As Chromium gives a link the focus as it is pressed: a click opens it and gives it the focus, with no ring.
+    #[gpui::test]
+    fn a_click_opens_a_link_and_gives_it_the_focus_with_no_ring(app: &mut TestAppContext) {
+        let (root, cx) = session(app, true, reply("[資料](https://a.example/one) を見て。"), json!([]));
+        let link = tab_to_a_link(&root, cx);
+        let window_keys = root.read_with(cx, |root, _| root.focus.clone());
+        cx.update(|window, cx| window.focus(&window_keys, cx));
+        redraw(&root, cx);
+
+        let (area, _) = bounds_of(&root, cx, &link);
+        cx.simulate_click(area.center(), Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(cx.opened_url().as_deref(), Some("https://a.example/one"));
+        assert_eq!(at(&root, cx), format!("session:{link}"), "the click gave it the focus");
+        assert!(!ringed(&root, cx, &link), "with no ring");
+        assert_eq!(rings(&root, cx).0, 0);
+    }
+
+    // A link broken over lines is one control over them all, as an `<a>` is one element.
+    #[gpui::test]
+    fn a_link_broken_over_lines_is_one_stop(app: &mut TestAppContext) {
+        let label = "長い資料の名前".repeat(40);
+        let (root, cx) = session(
+            app,
+            true,
+            reply(&format!("[{label}](https://a.example/one)")),
+            json!([]),
+        );
+        let link = tab_to_a_link(&root, cx);
+        assert!(link.ends_with("-link-0"), "{link}");
+        let (area, _) = bounds_of(&root, cx, &link);
+        assert!(area.size.height > px(30.), "over two lines or more: {area:?}");
+        assert!(rings(&root, cx).0 > 0, "ringed");
+        tab(&root, cx, false);
+        assert!(!at(&root, cx).contains("-link-"), "{}", at(&root, cx));
+    }
+
+    // Without cards, gasho-web's `MarkdownText` leaves its `<a>` to Chromium's ring. Tab brings a link at the bottom of
+    // a conversation taller than the window into view, as it does a button.
+    #[gpui::test]
+    fn tab_brings_a_link_out_of_view_into_it_ringed_as_chromium_rings_an_a(app: &mut TestAppContext) {
+        let mut entries = tool_runs(40);
+        entries
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"uuid": "a-last", "role": "assistant", "blocks": [
+                {"type": "text", "text": "[資料](https://a.example/one) を見て。"}
+            ]}));
+        let (root, cx) = session(app, false, entries, json!([]));
+        tab(&root, cx, false);
+        assert_eq!(at(&root, cx), "session:fold-1-0", "at the top");
+
+        tab(&root, cx, true);
+        let link = stop_at(&root, cx);
+        assert!(link.ends_with("-link-0"), "round to the last: {link}");
+        let (area, view) = bounds_of(&root, cx, &link);
+        assert!(
+            area.top() >= view.top() && area.bottom() <= view.bottom(),
+            "{area:?} in {view:?}"
+        );
+        let (times, color, outline) = rings(&root, cx);
+        let ring: Hsla = alpha(RING(), 0x80).into();
+        assert!(times > 0);
+        assert_eq!((color, outline), (Some(ring), true));
     }
 }
 

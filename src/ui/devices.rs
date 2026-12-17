@@ -2,58 +2,40 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-use crate::ui::theme::rgb;
-use crate::ui::theme::{SURFACE, alpha};
 use std::{
     cell::Cell,
     collections::HashMap,
-    hash::{DefaultHasher, Hash, Hasher},
     time::{Duration, Instant},
 };
 
 use gasho_gpui::{
-    bulk_update::{self, UpdateAll, UpdateTarget, version_key},
+    bulk_update::{self, UpdateAll, UpdateTarget},
     hub::{self, DeviceInfo, PairingCode},
-    motion::{DurationSpring, Tween},
-    release_channel,
-    state::{AgentStateLine, ClientToHub, CommandResult, DbWriteFailure, LatestVersions, UpdateInfo},
-    usage::{db_write_warning, elapsed_time_changes, now_ms, relative_time_changes},
+    state::{ClientToHub, CommandResult},
+    usage::now_ms,
 };
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, FontWeight, ScrollHandle, SharedString, Stateful, Task, Window,
-    div, prelude::*, px, rgba,
+    App, Context, Div, ElementId, Entity, FontWeight, ScrollHandle, SharedString, Stateful, Task, Window, div,
+    prelude::*, px,
 };
 
+use super::accounts::unified::Triggers;
 use super::anim::{HoverColorsExt, Hovered};
-use super::scrollbar::ScrollbarsExt;
-use super::tab_stops::{Stops, focusable};
+use super::tab_stops::Stops;
 use super::theme::TwText;
 use super::{
     DEVICE_NAME, Link, Live, Root, Route, Screen,
-    anim::{self, Slots, Timing},
     clock::Clock,
     dialogs::{Control, Dialog, DialogFocus, danger, error_text, field_label, pressable_button, primary, secondary},
     icons::icon,
     input::TextInput,
-    theme::{
-        AMBER, BACKGROUND, CARD, DESTRUCTIVE, EMERALD, EMERALD_400, FOREGROUND, MONO, MUTED_FG, NEUTRAL_300,
-        NEUTRAL_400, NEUTRAL_800, PRIMARY_FG, RADIUS_2XL, RADIUS_MD, RADIUS_XL, SUBTLE_FG, border, border_hover,
-        button, button_marked, command_line, edge, soft, spinning,
-    },
+    theme::{BACKGROUND, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_XL, SURFACE, alpha, border},
 };
 
-/// How long a restart may take before its row suggests looking at the log.
-const RESTART_SLOW_MS: f64 = 2. * 60_000.;
-const DAEMON_INSTALL: &str = "curl -fsSL https://gasho.4rtofl.org/daemon/install.sh | sh";
-const HUB_INSTALL: &str = "npx @4rtofl/gasho-hub@latest service install";
+pub(super) mod cards;
+pub(super) mod register;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Sort {
-    Name,
-    Kind,
-    Created,
-    Seen,
-}
+pub(super) use cards::render;
 
 /// What the dialog of an update asks before it starts (gasho-web's `ConfirmUpdate`, `ConfirmServerUpdate` and
 /// `ConfirmUpdateEverything`).
@@ -137,18 +119,14 @@ enum DeviceReply {
 }
 
 pub(super) struct Devices {
-    search: Entity<TextInput>,
+    /// The devices registered, as gasho-hub listed them.
     rows: Option<Vec<DeviceInfo>>,
-    code: Option<PairingCode>,
     error: Option<String>,
     http: Option<DeviceHttp>,
     reload: bool,
     clock: Option<Task<()>>,
     /// When a time the screen shows, as last drawn, first reads otherwise: the clock draws it again only then.
     redraw_at: Cell<f64>,
-    /// The column the rows are sorted by (none: as gasho-hub listed them), and whether the other way.
-    sort: Option<Sort>,
-    reverse: bool,
     pending: HashMap<String, (UpdateTarget, f64)>,
     started: HashMap<Option<String>, String>,
     /// 「すべて更新」: the run under way, or the last one, whose failures the rows keep saying until the next.
@@ -159,29 +137,26 @@ pub(super) struct Devices {
     to_updates: Cell<bool>,
     /// The focus of the screen's controls Tab goes among.
     pub(super) stops: Stops,
+    /// Where the cards' 「…」s were laid out, by card: their menus open under them.
+    triggers: Triggers,
 }
 
 impl Devices {
-    pub(super) fn new(cx: &mut Context<Root>) -> Self {
-        let search = cx.new(|cx| TextInput::new(false, "", "検索…", cx).bare().pass_tab());
-        cx.observe(&search, |_, _, cx| cx.notify()).detach();
+    pub(super) fn new() -> Self {
         Self {
-            search,
             rows: None,
-            code: None,
             error: None,
             http: None,
             reload: false,
             clock: None,
             redraw_at: Cell::new(0.),
-            sort: Some(Sort::Created),
-            reverse: false,
             pending: HashMap::new(),
             started: HashMap::new(),
             all: None,
             scroll: ScrollHandle::new(),
             to_updates: Cell::new(false),
             stops: Stops::default(),
+            triggers: Triggers::default(),
         }
     }
 
@@ -210,28 +185,10 @@ impl Devices {
         self.all.as_ref().is_some_and(|all| !all.is_finished())
     }
 
-    pub(super) fn inputs(&self) -> impl Iterator<Item = &Entity<TextInput>> {
-        std::iter::once(&self.search)
-    }
-
-    /// A heading pressed: sorted by it, then the other way, then as listed (gasho-web's `DataTable`).
-    fn change_sort(&mut self, sort: Sort) {
-        (self.sort, self.reverse) = next_sort(self.sort, self.reverse, sort);
-    }
-
     fn update_pending(&self, machine: Option<&str>) -> bool {
         self.pending
             .values()
             .any(|(target, _)| target.machine.as_deref() == machine)
-    }
-}
-
-/// The order once the heading of `by` is pressed: by it, then the other way, then as listed.
-fn next_sort(sort: Option<Sort>, reverse: bool, by: Sort) -> (Option<Sort>, bool) {
-    match (sort == Some(by), reverse) {
-        (false, _) => (Some(by), false),
-        (true, false) => (Some(by), true),
-        (true, true) => (None, false),
     }
 }
 
@@ -240,8 +197,8 @@ impl Root {
         matches!(&self.screen, Screen::Connected(live) if live.route == Route::Devices)
     }
 
-    pub(super) fn devices_reset(&mut self, cx: &mut Context<Self>) {
-        self.devices = Devices::new(cx);
+    pub(super) fn devices_reset(&mut self) {
+        self.devices = Devices::new();
     }
 
     pub(super) fn devices_reload(&mut self, cx: &mut Context<Self>) {
@@ -311,7 +268,10 @@ impl Root {
             self.devices.reload = true;
         }
         let listing = matches!(request, DeviceRequest::List);
-        let in_dialog = matches!(request, DeviceRequest::Rename { .. } | DeviceRequest::Revoke(_));
+        let in_dialog = matches!(
+            request,
+            DeviceRequest::Pairing | DeviceRequest::Rename { .. } | DeviceRequest::Revoke(_)
+        );
         let server = live.connected.server.clone();
         let device = live.connected.device.clone();
         let agent = self.agent.clone();
@@ -349,7 +309,7 @@ impl Root {
         }
         match result {
             Ok(DeviceReply::List(rows)) => self.devices.rows = Some(rows),
-            Ok(DeviceReply::Pairing(code)) => self.devices.code = Some(code),
+            Ok(DeviceReply::Pairing(code)) => self.code_issued(Ok(code)),
             Ok(DeviceReply::Renamed { id, name }) => {
                 if let Some(row) = self.devices.rows.iter_mut().flatten().find(|d| d.id == id) {
                     row.name = name;
@@ -362,6 +322,7 @@ impl Root {
                 }
                 self.close_device_dialog();
             }
+            Err(error) if in_dialog && register::open_in(&self.screen) => self.code_issued(Err(error)),
             Err(error) => match self.device_dialog().filter(|_| in_dialog) {
                 Some(dialog) => {
                     dialog.busy = false;
@@ -487,6 +448,17 @@ impl Root {
             cx,
         );
         self.dialog_opener = opener;
+    }
+
+    /// 「すべて更新」: asked first, with what it updates in its order.
+    fn ask_update_all(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let targets = bulk_update::targets(&live.machines);
+        if !targets.is_empty() && !self.devices.updating_all() {
+            self.confirm_device_action(UpdateAsk::All(targets), window, cx);
+        }
     }
 
     fn update_dialog(&mut self) -> Option<&mut UpdateDialog> {
@@ -666,12 +638,6 @@ impl Root {
 }
 
 impl Clock {
-    fn db_write_warning(&self, failure: &DbWriteFailure) -> String {
-        self.changes_at(elapsed_time_changes(failure.since, self.now));
-        self.changes_at(relative_time_changes(failure.at, self.now));
-        db_write_warning(failure, self.now)
-    }
-
     /// The whole seconds left until `at`, rounded.
     fn seconds_until(&self, at: f64) -> u64 {
         let seconds = ((at - self.now) / 1000.).round().max(0.);
@@ -682,82 +648,8 @@ impl Clock {
     }
 }
 
-/// Where the updates are among what the page holds: under its heading and the pairing.
-const UPDATES_ITEM: usize = 2;
-
-/// The devices' page. What goes on moving in it is laid out `over` [`Root`]'s layer.
-pub(super) fn render(
-    live: &Live,
-    devices: &Devices,
-    idle: bool,
-    width: f32,
-    over: &Slots,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    let enabled = idle && devices.http.as_ref().is_none_or(|http| http.listing);
-    let http_idle = idle && devices.http.is_none();
-    let clock = &Clock::new(now_ms());
-    // What the page holds is the scrolled box's own, one after another, so that the updates are its item to scroll to.
-    let item = |item: AnyElement| div().w_full().max_w(px(1024.)).mx_auto().px_6().child(item);
-    if devices.to_updates.take() {
-        devices.scroll.scroll_to_top_of_item(UPDATES_ITEM);
-    }
-    let screen = div()
-        .id("devices")
-        .size_full()
-        .flex_1()
-        .min_w_0()
-        .overflow_y_scroll()
-        .track_scroll(&devices.scroll)
-        .py_6()
-        .flex()
-        .flex_col()
-        .gap_5()
-        .child(item(
-            row()
-                .items_end()
-                .justify_between()
-                .gap_3()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("端末"))
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .text_color(MUTED_FG())
-                                .child("Gasho サーバーに登録したブラウザと working server です。"),
-                        ),
-                )
-                .child(focusable(
-                    small_button("devices-reload", "更新", Some("refresh-cw"), false, http_idle).when(http_idle, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| this.devices_reload(cx)))
-                    }),
-                    &devices.stops.get("reload", cx),
-                ))
-                .into_any_element(),
-        ))
-        .child(item(pairing_card(live, devices, enabled, clock, cx).into_any_element()))
-        .child(item(updates_card(live, devices, clock, over, cx).into_any_element()))
-        .children(super::screens::senju_section(live, cx).map(item))
-        .when_some(devices.error.clone(), |b, error| {
-            b.child(item(
-                div()
-                    .tw_text_sm()
-                    .text_color(DESTRUCTIVE())
-                    .child(error)
-                    .into_any_element(),
-            ))
-        })
-        .child(item(
-            device_table(live, devices, enabled, width < 700., clock, cx).into_any_element(),
-        ))
-        .scrollbars()
-        .handle(&devices.scroll);
-    devices.redraw_at.set(clock.changes.get());
-    screen
-}
+/// Where the sentence at the top is among what the page holds: under its heading.
+const UPDATES_ITEM: usize = 1;
 
 /// Renaming another device: its name written over, as gasho-web's `RenameDialog`.
 pub(super) fn render_rename(
@@ -1122,562 +1014,8 @@ pub(super) fn card() -> Div {
         .border_color(border())
 }
 
-fn title(name: &'static str, label: &'static str) -> Div {
-    row()
-        .gap_2()
-        .tw_text_sm()
-        .font_weight(FontWeight::MEDIUM)
-        .child(icon(name, 16., FOREGROUND()))
-        .child(div().flex_1().min_w_0().child(label))
-}
-
 pub(super) fn note(text: impl Into<SharedString>) -> Div {
     div().tw_text_xs().text_color(MUTED_FG()).child(text.into())
-}
-
-pub(super) fn small_button(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    glyph: Option<&'static str>,
-    danger: bool,
-    enabled: bool,
-) -> Hovered<Stateful<Div>> {
-    let color = if danger { DESTRUCTIVE() } else { FOREGROUND() };
-    let mark = glyph.map(|glyph| icon(glyph, 14., rgb(color)).into_any_element());
-    small_button_marked(id, label, mark, danger, enabled)
-}
-
-/// [`small_button`] with `mark` before its label.
-fn small_button_marked(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    mark: Option<AnyElement>,
-    danger: bool,
-    enabled: bool,
-) -> Hovered<Stateful<Div>> {
-    let color = if danger { DESTRUCTIVE() } else { FOREGROUND() };
-    row()
-        .id(id)
-        .flex_none()
-        .whitespace_nowrap()
-        .gap_1()
-        .px_2()
-        .py_1()
-        .rounded(px(RADIUS_MD))
-        .border_1()
-        .border_color(if danger { edge(DESTRUCTIVE()) } else { border() })
-        .tw_text_xs()
-        .text_color(rgb(color))
-        .children(mark)
-        .child(label.into())
-        .when(enabled, |b| b.cursor_pointer())
-        .hover_now(move |b| match (enabled, danger) {
-            (false, _) => b,
-            (true, true) => b.border_color(DESTRUCTIVE()),
-            (true, false) => b.border_color(border_hover()),
-        })
-        .when(!enabled, |b| b.opacity(0.5))
-}
-
-fn pairing_card(live: &Live, devices: &Devices, enabled: bool, clock: &Clock, cx: &Context<Root>) -> Div {
-    card()
-        .child(
-            row()
-                .flex_wrap()
-                .justify_between()
-                .gap_3()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(title("key-round", "登録コード"))
-                        .child(note(
-                            "新しいブラウザや working server を登録するときに使います。10分間有効で、1回だけ使えます。",
-                        )),
-                )
-                .child(focusable(
-                    button(
-                        "devices-code",
-                        if devices.code.is_some() {
-                            "新しいコードを発行"
-                        } else {
-                            "コードを発行"
-                        },
-                        enabled,
-                    )
-                    .when(enabled, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| {
-                            this.device_request(DeviceRequest::Pairing, cx);
-                        }))
-                    }),
-                    &devices.stops.get("code", cx),
-                )),
-        )
-        .when_some(devices.code.as_ref(), |b, code| {
-            let seconds = clock.seconds_until(code.expires_at);
-            let code = code.code.to_uppercase();
-            let command = format!(
-                "{DAEMON_INSTALL} -s -- --server {} --code {code}",
-                live.connected.server
-            );
-            b.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_4()
-                    .rounded(px(RADIUS_XL))
-                    .bg(BACKGROUND())
-                    .border_1()
-                    .border_color(border())
-                    .child(
-                        row()
-                            .flex_wrap()
-                            .justify_between()
-                            .gap_2()
-                            .child(div().font_family(MONO).tw_text_3xl().child(code))
-                            .child(
-                                note(if seconds == 0 {
-                                    "期限切れ".into()
-                                } else {
-                                    format!("あと {} 分 {} 秒", seconds / 60, seconds % 60)
-                                })
-                                .when(seconds == 0, |b| b.text_color(DESTRUCTIVE())),
-                            ),
-                    )
-                    .child(note("• ブラウザ：新しい端末で Gasho を開き、このコードを入力する").leading_relaxed())
-                    .child(note("• working server：そのマシンで次を実行する").leading_relaxed())
-                    .child(focusable(
-                        command_line("pairing-command", command),
-                        &devices.stops.get("pairing-command", cx),
-                    )),
-            )
-        })
-}
-
-fn updates_card(live: &Live, devices: &Devices, clock: &Clock, over: &Slots, cx: &Context<Root>) -> Div {
-    let latest = live.machines.latest.as_ref();
-    let online = matches!(live.link, Link::Online);
-    let checking = latest.is_some_and(|v| v.checking);
-    let checkable = online && !checking;
-    let server = live.machines.server.as_ref();
-    let hub = UpdateRow {
-        machine: None,
-        name: "Gasho サーバー",
-        version: server.map(|s| s.version.as_str()),
-        update: server.and_then(|s| s.update.as_ref()),
-        published: latest.and_then(|v| v.hub.as_deref()),
-        online,
-        last_seen: None,
-        db_write_failed: server.and_then(|s| s.db_write_failed.as_ref()),
-        agents: vec![],
-        ahead: release_channel::hub_ahead(server, latest),
-    };
-    let hub_version = server.map(|s| s.version.as_str());
-    let targets = bulk_update::targets(&live.machines);
-    let all = devices.all.as_ref().and_then(|all| all.progress());
-    let all_label = match all {
-        Some((index, total, name)) => format!("更新しています（{index}/{total}）：{name}"),
-        None => format!("すべて更新（{}）", targets.len()),
-    };
-    let all_shown = all.is_some() || !targets.is_empty();
-    let all_enabled = online && all.is_none() && !devices.updating_all();
-    card()
-        .child(
-            row()
-                .flex_wrap()
-                .justify_between()
-                .gap_3()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(title("circle-arrow-up", "Gasho サーバーと gasho-daemon の更新"))
-                        .child(note(latest_label(latest, clock)))
-                        .when_some(latest.and_then(|v| v.error.as_ref()), |b, error| {
-                            b.child(note(error.clone()).text_color(DESTRUCTIVE()))
-                        })
-                        .when_some(latest.and_then(|v| v.hub_error.as_ref()), |b, error| {
-                            b.child(note(error.clone()))
-                        }),
-                )
-                .child(
-                    row()
-                        .flex_wrap()
-                        .justify_end()
-                        .gap_2()
-                        .when(all_shown, |b| {
-                            let mark = all.is_some().then(|| {
-                                anim::spinner("devices-updating-all", "loader-circle", 14., anim::dimmed(PRIMARY_FG()))
-                                    .over(over)
-                                    .into_any_element()
-                            });
-                            b.child(focusable(
-                                button_marked("devices-update-all", all_label, mark, all_enabled)
-                                    .tw_text_xs()
-                                    .when(all_enabled, |b| {
-                                        b.on_click(cx.listener(move |this, _, window, cx| {
-                                            this.confirm_device_action(UpdateAsk::All(targets.clone()), window, cx)
-                                        }))
-                                    }),
-                                &devices.stops.get("update-all", cx),
-                            ))
-                        })
-                        .child(focusable(
-                            small_button_marked(
-                                "devices-latest",
-                                if checking {
-                                    "調べています…"
-                                } else {
-                                    "今すぐ調べる"
-                                },
-                                // It turns while it checks (`animate-spin`), in the button's half opacity.
-                                Some(if checking {
-                                    spinning("devices-checking", "refresh-cw", 14., FOREGROUND(), 0.5, over)
-                                } else {
-                                    icon("refresh-cw", 14., FOREGROUND()).into_any_element()
-                                }),
-                                false,
-                                checkable,
-                            )
-                            .when(checkable, |b| {
-                                b.on_click(cx.listener(|this, _, _, cx| this.check_latest(cx)))
-                            }),
-                            &devices.stops.get("latest", cx),
-                        )),
-                ),
-        )
-        .child(update_row(0, hub, devices, clock, over, cx))
-        .children(live.machines.list.iter().enumerate().map(|(i, m)| {
-            update_row(
-                i + 1,
-                UpdateRow {
-                    machine: Some(&m.id),
-                    name: &m.name,
-                    version: m.daemon_version.as_deref(),
-                    update: m.update.as_ref(),
-                    published: latest.and_then(|v| v.daemon.as_deref()),
-                    online: online && m.connected,
-                    last_seen: m.last_seen,
-                    db_write_failed: None,
-                    agents: if online { m.agent_states(hub_version) } else { vec![] },
-                    ahead: release_channel::daemon_ahead(m, latest),
-                },
-                devices,
-                clock,
-                over,
-                cx,
-            )
-        }))
-}
-
-fn latest_label(latest: Option<&LatestVersions>, clock: &Clock) -> String {
-    let Some(latest) = latest else {
-        return "この Gasho サーバーは、公開されている最新のバージョンを調べていません。".into();
-    };
-    let versions = [
-        latest.hub.as_ref().map(|v| format!("Gasho サーバー {v}")),
-        latest.daemon.as_ref().map(|v| format!("gasho-daemon {v}")),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join("・");
-    if versions.is_empty() {
-        return if latest.checking {
-            "公開されている最新のバージョンを調べています…"
-        } else {
-            "公開されている最新のバージョンは、まだわかりません。"
-        }
-        .into();
-    }
-    let checked = latest
-        .checked_at
-        .map(|at| format!("（{}に調べました）", clock.relative(at)))
-        .unwrap_or_default();
-    let heading = if release_channel::latest_on_stable(Some(latest)) {
-        "Stable の今のバージョン"
-    } else {
-        "公開されている最新のバージョン"
-    };
-    format!("{heading}：{versions}{checked}")
-}
-
-struct UpdateRow<'a> {
-    machine: Option<&'a str>,
-    name: &'a str,
-    version: Option<&'a str>,
-    update: Option<&'a UpdateInfo>,
-    published: Option<&'a str>,
-    online: bool,
-    last_seen: Option<f64>,
-    /// gasho-hub's writes to its database fail (its row only).
-    db_write_failed: Option<&'a DbWriteFailure>,
-    /// Its agents and whether each can be used (a working server's row only).
-    agents: Vec<AgentStateLine>,
-    /// On Stable: it runs a newer version than Stable's.
-    ahead: bool,
-}
-
-fn update_row(
-    i: usize,
-    item: UpdateRow<'_>,
-    devices: &Devices,
-    clock: &Clock,
-    over: &Slots,
-    cx: &Context<Root>,
-) -> Div {
-    let hub = item.machine.is_none();
-    let newer = item
-        .published
-        .filter(|v| item.version.is_none_or(|current| version_key(v) > version_key(current)));
-    let progress = item.update.and_then(|update| update.progress.as_ref());
-    let trial = progress.is_some_and(|p| p.step == "trial");
-    let reinstall = !hub
-        && item.published.is_some_and(|v| version_key(v)[0] >= 1)
-        && item.version.is_some_and(|v| version_key(v)[0] == 0);
-    let can_update = item.update.is_some_and(|u| u.can_update) && !reinstall;
-    let can_start = can_update && item.online && (progress.is_none() || trial);
-    let previous = item
-        .update
-        .and_then(|u| u.previous.as_deref())
-        .filter(|v| can_start && Some(*v) != newer);
-    let pending = devices.update_pending(item.machine);
-    // 「すべて更新」 is going: its own turn for each, so none by hand.
-    let busy = pending || devices.updating_all();
-    let all_failure = devices
-        .all
-        .as_ref()
-        .and_then(|all| all.failures.get(&item.machine.map(str::to_owned)));
-    let db_failed = item.db_write_failed.filter(|_| item.online);
-    let id = item.machine.map(str::to_owned);
-    let updated = !trial
-        && item.online
-        && devices
-            .started
-            .get(&id)
-            .is_some_and(|v| Some(v.as_str()) == item.version);
-    let reported = progress.filter(|p| item.online || p.step == "restart");
-    // Restarting for longer than this without coming back, the row says where to look (gasho-web's
-    // `RESTART_SLOW_MS`, `HUB_RESTART_SLOW_MS`).
-    let slow = reported
-        .filter(|p| p.step == "restart" && !item.online)
-        .is_some_and(|p| {
-            clock.changes_at(p.at + RESTART_SLOW_MS);
-            clock.now - p.at > RESTART_SLOW_MS
-        });
-    let (status, command) = if let Some(p) = reported {
-        let step = match p.step.as_str() {
-            "install" => "新しいバージョンを取り込んでいます",
-            "check" if hub => "起動できるか、データベースを開けるかを確かめています",
-            "check" => "起動できるか確かめています",
-            "drain" => "処理中の命令が終わるのを待っています",
-            "wait" => "送るのを待っている入力を、送り終えるまで待っています",
-            "restart" if hub => "切り替えて、起動し直しています",
-            "restart" => "切り替えて、動かし直しています",
-            _ => "処理中です",
-        };
-        if p.step == "trial" && item.online {
-            let trial = if hub {
-                "新しいバージョンを確かめています（1分ほど。起動できなければ、自動で前のバージョンに戻ります）".into()
-            } else {
-                bulk_update::trial_label(item.update.and_then(|u| u.trial_ms))
-            };
-            (trial, None)
-        } else {
-            (format!("{} に更新しています：{step}", p.version), None)
-        }
-    } else if !item.online {
-        let status = if hub {
-            "Gasho サーバーにつながっていません。".into()
-        } else {
-            format!("オフライン・最後の接続 {}", time_label(item.last_seen, clock))
-        };
-        (status, None)
-    } else if item.update.is_none() || reinstall {
-        if hub {
-            ("このバージョンの Gasho サーバーは、Gasho からは更新できません。Gasho サーバーのマシンでこのコマンドを一度実行すると、これからは Gasho から更新できます。".into(), Some(HUB_INSTALL))
-        } else {
-            ("このバージョンの gasho-daemon は、Gasho からは更新できません。working server でこのコマンドを一度実行すると、最新のバージョンになり、これからは Gasho から更新できます。".into(), Some(DAEMON_INSTALL))
-        }
-    } else if !can_update {
-        let update = item.update.expect("checked above");
-        (
-            update
-                .reason
-                .clone()
-                .unwrap_or_else(|| "Gasho からは更新できません。".into()),
-            update.command.as_deref(),
-        )
-    } else if updated {
-        (format!("{} に更新しました。", item.version.unwrap_or_default()), None)
-    } else if newer.is_some() {
-        // One to update to says nothing: its button says it.
-        (String::new(), None)
-    } else {
-        let said = if item.ahead {
-            release_channel::AHEAD_TEXT
-        } else {
-            "最新のバージョンです。"
-        };
-        (item.published.map(|_| said).unwrap_or_default().into(), None)
-    };
-    let version = item.version.map_or_else(
-        || "バージョンは不明".into(),
-        |v| format!("{} {v}", if hub { "gasho-hub" } else { "gasho-daemon" }),
-    );
-    let rollback = item.update.and_then(|u| u.rolled_back.as_ref()).filter(|_| item.online);
-    let failed = item
-        .update
-        .and_then(|u| u.failed.as_ref())
-        .filter(|_| item.online && (progress.is_none() || trial));
-    div()
-        .flex()
-        .items_start()
-        .flex_wrap()
-        .gap_3()
-        .p_3()
-        .rounded(px(RADIUS_XL))
-        .bg(BACKGROUND())
-        .border_1()
-        .border_color(border())
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(160.))
-                .child(
-                    row()
-                        .flex_wrap()
-                        .gap_2()
-                        .child(div().font_weight(FontWeight::MEDIUM).child(item.name.to_owned()))
-                        .child(note(version).font_family(MONO)),
-                )
-                .when_some(
-                    newer.filter(|_| !can_update && item.online && item.update.is_some() && reported.is_none()),
-                    |b, v| b.child(note(format!("{v} が公開されています。")).text_color(FOREGROUND())),
-                )
-                // An update on its way spins before its step (gasho-web's `daemon-updates.tsx`).
-                .when(!status.is_empty(), |b| match reported {
-                    Some(_) => b.child(
-                        row()
-                            .gap(px(6.))
-                            .child(spinning(
-                                ("update-progress", i),
-                                "loader-circle",
-                                14.,
-                                MUTED_FG(),
-                                1.,
-                                over,
-                            ))
-                            .child(note(status)),
-                    ),
-                    None => b.child(note(status).when(updated, |b| b.text_color(rgb(EMERALD)))),
-                })
-                .when(slow, |b| {
-                    b.child(
-                        note(if hub {
-                            "起動し直してから2分以上たっても、つながりません。Gasho サーバーのマシンでログを見てください（Ubuntu：journalctl --user -u gasho-hub、Mac：~/Library/Logs/gasho-hub.log）。"
-                        } else {
-                            "動かし直してから2分以上たっても、つながりません。working server のログを見てください（Ubuntu：journalctl --user -u gasho-daemon、Mac：~/Library/Logs/gasho-daemon.log）。"
-                        })
-                        .mt_1()
-                        .text_color(rgb(AMBER)),
-                    )
-                })
-                .when_some(command, |b, command| {
-                    b.child(
-                        div()
-                            .mt_1()
-                            .child(focusable(
-                                command_line(("update-command", i), command.to_owned()),
-                                &devices.stops.get(format!("update-command-{i}"), cx),
-                            )),
-                    )
-                })
-                .children(item.agents.iter().enumerate().map(|(j, agent)| {
-                    div()
-                        .mt_1()
-                        .child(
-                            row()
-                                .flex_wrap()
-                                .child(note(agent.agent.clone()).font_family(MONO))
-                                .child(note(format!("：{}", agent.state))),
-                        )
-                        .when_some(agent.login, |b, command| {
-                            b.child(note("working server でこのコマンドを実行して、ログインしてください。").mt_1())
-                                .child(div().mt_1().child(focusable(
-                                    command_line(SharedString::from(format!("agent-login-{i}-{j}")), command.to_owned()),
-                                    &devices.stops.get(format!("agent-login-{i}-{j}"), cx),
-                                )))
-                        })
-                }))
-                .when_some(rollback, |b, r| {
-                    b.child(
-                        note(format!(
-                            "{} がうまく起動しなかったので、{} に自動で戻しました（{}）。{}",
-                            r.from,
-                            r.to,
-                            clock.relative(r.at),
-                            r.error.as_deref().unwrap_or_default()
-                        ))
-                        .mt_1()
-                        .text_color(rgb(AMBER)),
-                    )
-                })
-                .when_some(all_failure, |b, why| {
-                    b.child(note(why.clone()).mt_1().text_color(DESTRUCTIVE()))
-                })
-                .when_some(db_failed, |b, f| {
-                    b.child(note(clock.db_write_warning(f)).mt_1().text_color(DESTRUCTIVE()))
-                })
-                .when_some(failed, |b, f| {
-                    b.child(
-                        note(format!(
-                            "{} への更新に失敗しました（{}）。何も変えていません。{}",
-                            f.version,
-                            clock.relative(f.at),
-                            f.error
-                        ))
-                        .mt_1()
-                        .text_color(DESTRUCTIVE()),
-                    )
-                }),
-        )
-        .children(previous.map(|v| {
-            let target = item.target(v, true);
-            focusable(
-                small_button(("update-back", i), format!("{v} に戻す"), None, false, !busy).when(!busy, |b| {
-                    b.on_click(cx.listener(move |this, _, window, cx| {
-                        this.confirm_device_action(UpdateAsk::One(target.clone()), window, cx)
-                    }))
-                }),
-                &devices.stops.get(format!("update-back-{i}"), cx),
-            )
-        }))
-        .children(newer.filter(|_| can_start).map(|v| {
-            let target = item.target(v, false);
-            focusable(
-                button(("update-start", i), format!("{v} に更新"), !busy)
-                    .tw_text_xs()
-                    .when(!busy, |b| {
-                        b.on_click(cx.listener(move |this, _, window, cx| {
-                            this.confirm_device_action(UpdateAsk::One(target.clone()), window, cx)
-                        }))
-                    }),
-                &devices.stops.get(format!("update-start-{i}"), cx),
-            )
-        }))
-}
-
-impl UpdateRow<'_> {
-    fn target(&self, version: &str, back: bool) -> UpdateTarget {
-        UpdateTarget {
-            machine: self.machine.map(str::to_owned),
-            name: self.name.to_owned(),
-            version: version.to_owned(),
-            back,
-        }
-    }
 }
 
 fn kind_label(kind: &str) -> &str {
@@ -1689,315 +1027,9 @@ fn kind_label(kind: &str) -> &str {
     }
 }
 
-fn time_label(at: Option<f64>, clock: &Clock) -> String {
-    at.filter(|&at| at > 0.)
-        .map_or_else(|| "—".into(), |at| clock.relative(at))
-}
-
-/// gasho-web's `Badge` (soft): `success` in emerald, else `neutral` (`bg-neutral-800 text-neutral-300`, its dot
-/// `bg-neutral-400`).
-fn badge(label: &'static str, with_dot: bool, success: bool) -> Div {
-    let (ground, text, dot) = if success {
-        (soft(EMERALD), rgb(EMERALD_400), rgb(EMERALD))
-    } else {
-        (NEUTRAL_800(), NEUTRAL_300(), NEUTRAL_400())
-    };
-    row()
-        .flex_none()
-        .whitespace_nowrap()
-        .gap(px(6.))
-        .h_6()
-        .px(px(10.))
-        .rounded_full()
-        .bg(ground)
-        .text_color(text)
-        .tw_text_xs()
-        .font_weight(FontWeight::MEDIUM)
-        .when(with_dot, |b| b.child(div().size(px(6.)).rounded_full().bg(dot)))
-        .child(label)
-}
-
-fn device_table(
-    live: &Live,
-    devices: &Devices,
-    enabled: bool,
-    narrow: bool,
-    clock: &Clock,
-    cx: &Context<Root>,
-) -> AnyElement {
-    let Some(all_rows) = &devices.rows else {
-        return if devices.error.is_none() {
-            note("読み込み中…").into_any_element()
-        } else {
-            div().into_any_element()
-        };
-    };
-    let query = devices.search.read(cx).text().trim().to_lowercase();
-    let mut rows: Vec<_> = all_rows
-        .iter()
-        .filter(|d| {
-            d.name.to_lowercase().contains(&query) || kind_label(&d.kind).contains(&query) || d.kind.contains(&query)
-        })
-        .collect();
-    rows.sort_by(|a, b| {
-        let Some(sort) = devices.sort else {
-            return std::cmp::Ordering::Equal;
-        };
-        let order = match sort {
-            Sort::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-            Sort::Kind => kind_label(&a.kind).cmp(kind_label(&b.kind)),
-            Sort::Created => a.created_at.total_cmp(&b.created_at),
-            Sort::Seen => a
-                .last_seen_at
-                .unwrap_or_default()
-                .total_cmp(&b.last_seen_at.unwrap_or_default()),
-        };
-        if devices.reverse { order.reverse() } else { order }
-    });
-    // Each row moves to where it is laid out anew as the rows shown or their order change (gasho-web's
-    // `layout="position"`), but where less motion is asked for.
-    let order = {
-        let mut hasher = DefaultHasher::new();
-        rows.iter().for_each(|d| d.id.hash(&mut hasher));
-        hasher.finish()
-    };
-    let slide: Timing = if anim::motion_reduced(cx) {
-        Tween::TRANSITION.lasting(0).into()
-    } else {
-        ROW_SLIDE.into()
-    };
-    let sort_header = |sort, label: &'static str, width: Option<f32>| {
-        let active = devices.sort == Some(sort);
-        let header = row()
-            .id(label)
-            .gap_1()
-            .cursor_pointer()
-            .when_some(width, |b, width| b.w(px(width)).flex_none())
-            .when(width.is_none(), |b| b.flex_1())
-            .when(matches!(sort, Sort::Created | Sort::Seen), |b| b.justify_end())
-            .text_color(rgb(if active { FOREGROUND() } else { SUBTLE_FG() }))
-            .child(label)
-            .child(icon(
-                if active {
-                    if devices.reverse { "arrow-down" } else { "arrow-up" }
-                } else {
-                    "chevrons-up-down"
-                },
-                11.,
-                rgb(if active { FOREGROUND() } else { SUBTLE_FG() }),
-            ))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.devices.change_sort(sort);
-                cx.notify();
-            }));
-        focusable(header, &devices.stops.get(format!("sort-{label}"), cx))
-    };
-    div()
-        .flex()
-        .flex_col()
-        .gap_4()
-        .child(
-            row()
-                .justify_between()
-                .gap_3()
-                .child(
-                    row()
-                        .flex_1()
-                        .max_w(px(320.))
-                        .min_w_0()
-                        .h_9()
-                        .gap_2()
-                        .px_3()
-                        .rounded(px(RADIUS_XL))
-                        .bg(CARD())
-                        .child(icon("search", 14., MUTED_FG()))
-                        .child(div().flex_1().min_w_0().child(devices.search.clone())),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .tw_text_xs()
-                        .tabular_nums()
-                        .text_color(SUBTLE_FG())
-                        .child(format!("{} 件", rows.len())),
-                ),
-        )
-        .when(rows.is_empty(), |b| {
-            b.child(note(if all_rows.is_empty() {
-                "登録済みの端末はありません。"
-            } else {
-                "検索に一致する端末はありません。"
-            }))
-        })
-        .when(!rows.is_empty(), |b| {
-            b.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .rounded(px(RADIUS_2XL))
-                    .overflow_hidden()
-                    .when(!narrow, |b| {
-                        b.child(
-                            row()
-                                .gap_3()
-                                .h_11()
-                                .px_3()
-                                .tw_text_xs()
-                                .child(sort_header(Sort::Name, "名前", None))
-                                .child(sort_header(Sort::Kind, "種類", Some(140.)))
-                                .child(sort_header(Sort::Created, "登録", Some(98.)))
-                                .child(sort_header(Sort::Seen, "最後の接続", Some(98.)))
-                                .child(div().w(px(198.)).flex_none()),
-                        )
-                    })
-                    .children(rows.into_iter().enumerate().map(|(i, device)| {
-                        anim::Slide::new(
-                            SharedString::from(format!("device-{}", device.id)),
-                            order,
-                            slide,
-                            device_row(i, device, live, &devices.stops, enabled, narrow, clock, cx),
-                        )
-                    })),
-            )
-        })
-        .into_any_element()
-}
-
-/// How a row of the table slides to where it is laid out anew (gasho-web's `DataTable`).
-const ROW_SLIDE: DurationSpring = DurationSpring::new(0.55, 0.04);
-
-#[allow(clippy::too_many_arguments)]
-fn device_row(
-    i: usize,
-    device: &DeviceInfo,
-    live: &Live,
-    stops: &Stops,
-    enabled: bool,
-    narrow: bool,
-    clock: &Clock,
-    cx: &Context<Root>,
-) -> Div {
-    let machine = device.kind == "machine";
-    let online = machine
-        && matches!(live.link, Link::Online)
-        && live.machines.list.iter().any(|m| m.id == device.id && m.connected);
-    let name = row()
-        .flex_1()
-        .min_w_0()
-        .gap_2()
-        .child(icon(if machine { "monitor" } else { "laptop" }, 16., SUBTLE_FG()))
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .font_weight(FontWeight::MEDIUM)
-                .child(device.name.clone()),
-        )
-        .when(device.current, |b| b.child(badge("この端末", false, true)));
-    let kind = row()
-        .flex_none()
-        .whitespace_nowrap()
-        .when(!narrow, |b| b.w(px(140.)))
-        // A working server is connected or not; a browser says only what it is (`text-xs text-neutral-400`).
-        .when(machine, |b| {
-            b.child(if online {
-                badge("接続中", true, true)
-            } else {
-                badge("未接続", true, false)
-            })
-        })
-        .when(!machine, |b| b.child(note("ブラウザ")));
-    let time = |label, at| {
-        div()
-            .text_right()
-            .tw_text_sm()
-            .flex_none()
-            .when(narrow, |b| b.tw_text_xs().text_color(MUTED_FG()))
-            .when(!narrow, |b| b.w(px(98.)))
-            .child(if narrow {
-                format!("{label} {}", time_label(at, clock))
-            } else {
-                time_label(at, clock)
-            })
-    };
-    let actions = row()
-        .justify_end()
-        .gap_2()
-        .flex_none()
-        .when(!narrow, |b| b.w(px(198.)))
-        .child(focusable(
-            small_button(("device-rename", i), "名前を変更", None, false, enabled).when(enabled, |b| {
-                let device = device.clone();
-                b.on_click(cx.listener(move |this, _, window, cx| {
-                    let opener = this.dialog_opener_now(window, cx);
-                    if this.open_device_rename(&device, cx) {
-                        this.dialog_opener = opener;
-                        window.focus(&this.focus(DEVICE_NAME, cx), cx);
-                    }
-                }))
-            }),
-            &stops.get(format!("rename-{}", device.id), cx),
-        ))
-        .child(focusable(
-            small_button(("device-revoke", i), "取り消す", None, true, enabled).when(enabled, |b| {
-                let device = device.clone();
-                b.on_click(cx.listener(move |this, _, window, cx| {
-                    // Closed, the dialog gives the focus back to the button, as the rename's does.
-                    let opener = this.dialog_opener_now(window, cx);
-                    if this.open_device_revoke(&device, cx) {
-                        this.dialog_opener = opener;
-                    }
-                }))
-            }),
-            &stops.get(format!("revoke-{}", device.id), cx),
-        ));
-    let id = device.id.clone();
-    let base = div()
-        .debug_selector(move || format!("device-row-{id}"))
-        .flex()
-        .gap_3()
-        .px_3()
-        .py_3()
-        .border_t_1()
-        .border_color(rgba(0xffffff12));
-    if narrow {
-        base.flex_col()
-            .child(row().justify_between().gap_2().child(name).child(kind))
-            .child(
-                row()
-                    .flex_wrap()
-                    .gap_3()
-                    .child(time("登録", Some(device.created_at)))
-                    .child(time("最後の接続", device.last_seen_at)),
-            )
-            .child(actions)
-    } else {
-        base.items_center()
-            .min_h(px(60.))
-            .child(name)
-            .child(kind)
-            .child(time("登録", Some(device.created_at)))
-            .child(time("最後の接続", device.last_seen_at))
-            .child(actions)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_heading_pressed_three_times_sorts_by_it_the_other_way_and_then_not() {
-        let mut sort = (Some(Sort::Created), false);
-        let mut press = |by| {
-            sort = next_sort(sort.0, sort.1, by);
-            sort
-        };
-        assert_eq!(press(Sort::Name), (Some(Sort::Name), false));
-        assert_eq!(press(Sort::Name), (Some(Sort::Name), true));
-        assert_eq!(press(Sort::Name), (None, false));
-        assert_eq!(press(Sort::Seen), (Some(Sort::Seen), false));
-    }
 
     #[test]
     fn device_actions_can_supersede_a_list_but_cannot_be_superseded() {
@@ -2027,9 +1059,12 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod dialog_tests {
+    use super::cards::app_version;
+    use super::register::{RegisterDialog, RegisterTab};
     use super::*;
-    use crate::ui::anim::Layer;
+    use crate::ui::anim::{Layer, Slots};
     use crate::ui::tests::root_for_test;
+    use gasho_gpui::state::{LatestVersions, MachineInfo, UpdateInfo};
 
     fn device(id: &str, name: &str, kind: &str, current: bool) -> DeviceInfo {
         DeviceInfo {
@@ -2073,6 +1108,7 @@ mod dialog_tests {
         if let Screen::Connected(live) = &mut root.screen {
             live.route = Route::Devices;
             live.detail = None;
+            live.machines.received = true;
         }
         root.devices.rows = Some(vec![
             device("dev", "この Mac", "browser", true),
@@ -2097,7 +1133,7 @@ mod dialog_tests {
                         unreachable!();
                     };
                     let over = Slots::default();
-                    let _ = render(live, &root.devices, true, 800., &over, cx);
+                    let _ = render(live, &root.devices, 800., &over, cx);
                     Layer::new(over).laid_out_ids()
                 };
                 let Screen::Connected(live) = &mut root.screen else {
@@ -2115,13 +1151,19 @@ mod dialog_tests {
                     checking: true,
                     ..LatestVersions::default()
                 });
-                assert_eq!(moving(root, cx), ["devices-checking", "update-progress-1"]);
+                // The sentence at the top tells of the update under way, and offers no check meanwhile.
+                assert_eq!(moving(root, cx), ["card-busy-m1", "devices-summary-busy"]);
+
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!();
+                };
+                live.machines.list[0].update = None;
+                assert_eq!(moving(root, cx), ["devices-summary-busy", "devices-checking"]);
 
                 let Screen::Connected(live) = &mut root.screen else {
                     unreachable!();
                 };
                 live.machines.latest = Some(LatestVersions::default());
-                live.machines.list[0].update = None;
                 assert_eq!(moving(root, cx), Vec::<String>::new());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
@@ -2129,7 +1171,7 @@ mod dialog_tests {
     }
 
     #[test]
-    fn the_update_of_all_turns_a_loader_on_its_button_until_it_is_done() {
+    fn the_update_of_all_turns_the_mark_of_the_sentence_until_it_is_done() {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(devices_root);
             root.update(cx, |root, cx| {
@@ -2138,7 +1180,7 @@ mod dialog_tests {
                         unreachable!();
                     };
                     let over = Slots::default();
-                    let _ = render(live, &root.devices, true, 800., &over, cx);
+                    let _ = render(live, &root.devices, 800., &over, cx);
                     Layer::new(over).laid_out_ids()
                 };
                 let Screen::Connected(live) = &mut root.screen else {
@@ -2165,12 +1207,12 @@ mod dialog_tests {
                 assert!(all.begin_next(&live.machines, Instant::now()).is_some());
                 all.sent("r1".into());
                 root.devices.all = Some(all);
-                assert_eq!(moving(root, cx), ["devices-updating-all"]);
+                assert_eq!(moving(root, cx), ["devices-summary-busy"]);
 
                 // gasho-hub restarts once it is told to: the run waits until it runs the new version past its trial.
                 let all = root.devices.all.as_mut().expect("the run goes on");
                 assert!(all.answered("r1", true, None));
-                assert_eq!(moving(root, cx), ["devices-updating-all"]);
+                assert_eq!(moving(root, cx), ["devices-summary-busy"]);
                 let Screen::Connected(live) = &mut root.screen else {
                     unreachable!();
                 };
@@ -2369,7 +1411,7 @@ mod dialog_tests {
                     let Screen::Connected(live) = &root.screen else {
                         unreachable!();
                     };
-                    let _ = render(live, &root.devices, true, 800., &root.parts.root_motion, cx);
+                    let _ = render(live, &root.devices, 800., &root.parts.root_motion, cx);
                     root.devices.redraw_at.get()
                 };
                 root.devices.rows = Some(vec![DeviceInfo {
@@ -2381,17 +1423,30 @@ mod dialog_tests {
                 assert!(!root.devices_tick(now + 14_000.));
                 assert!(root.devices_tick(now + 15_000.));
 
-                // A code's seconds left: drawn again as the next is to be shown.
-                root.devices.code = Some(PairingCode {
-                    code: "abcd".into(),
-                    expires_at: now + 10_400.,
-                });
+                // The seconds left of the code of the registration over the screen: drawn again as the next is to be
+                // shown, and once the copy button's check is to go.
+                let register = |root: &mut Root, expires_at: f64, copied_at: Option<f64>| {
+                    if let Screen::Connected(live) = &mut root.screen {
+                        live.dialog = Some(Dialog::DeviceRegister(RegisterDialog {
+                            tab: RegisterTab::Browser,
+                            code: Some(PairingCode {
+                                code: "ABCD-EFGH".into(),
+                                expires_at,
+                            }),
+                            error: None,
+                            copied_at,
+                        }));
+                    }
+                };
+                register(root, now + 10_400., None);
                 assert_eq!(drawn(root, cx), now + 900.);
-                root.devices.code = Some(PairingCode {
-                    code: "abcd".into(),
-                    expires_at: now - 1.,
-                });
+                register(root, now - 1., Some(now - 500.));
+                assert_eq!(drawn(root, cx), now + 1_500.);
+                register(root, now - 1., None);
                 assert_eq!(drawn(root, cx), now + 15_000., "nothing more once it has expired");
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.dialog = None;
+                }
 
                 // An update not started in time is given up, and said to be.
                 root.devices.pending.insert(
@@ -2544,22 +1599,44 @@ mod dialog_tests {
         assert_eq!(revoke_title(&d), "ブラウザ「Firefox」の登録を取り消しますか？");
     }
 
-    /// A window on the devices' screen listing alpha, beta and gamma, registered in that order.
-    fn table(app: &mut gpui::TestAppContext) -> (Entity<Root>, &mut gpui::VisualTestContext) {
+    /// A window on the 端末 screen, wide enough for the Gasho server's cards side by side: the Gasho server 1.60.0, the
+    /// working server m1 ("box"), one registered that never connected ("build"), and the browsers alpha (this one),
+    /// beta and gamma.
+    fn screen(app: &mut gpui::TestAppContext) -> (Entity<Root>, &mut gpui::VisualTestContext) {
         let (root, cx) = crate::ui::parts::window_for_test(app, |cx| {
             let mut root = devices_root(cx);
-            root.devices.rows = Some(
-                ["alpha", "beta", "gamma"]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, name)| DeviceInfo {
-                        created_at: i as f64,
-                        ..device(name, name, "browser", false)
-                    })
-                    .collect(),
-            );
+            if let Screen::Connected(live) = &mut root.screen {
+                live.machines.server = Some(gasho_gpui::state::ServerInfo {
+                    version: "1.60.0".into(),
+                    update: Some(UpdateInfo {
+                        can_update: true,
+                        ..UpdateInfo::default()
+                    }),
+                    ..Default::default()
+                });
+                live.machines.list = vec![MachineInfo {
+                    id: "m1".into(),
+                    name: "box".into(),
+                    connected: true,
+                    daemon_version: Some("1.60.0".into()),
+                    update: Some(UpdateInfo {
+                        can_update: true,
+                        ..UpdateInfo::default()
+                    }),
+                    ..MachineInfo::default()
+                }]
+                .into();
+            }
+            root.devices.rows = Some(vec![
+                device("alpha", "alpha", "browser", true),
+                device("beta", "beta", "browser", false),
+                device("gamma", "gamma", "browser", false),
+                device("build", "build", "machine", false),
+            ]);
             root
         });
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_resize(gpui::size(px(1000.), px(1200.)));
         redraw(&root, cx);
         (root, cx)
     }
@@ -2569,85 +1646,224 @@ mod dialog_tests {
         cx.run_until_parked();
     }
 
-    fn top(cx: &mut gpui::VisualTestContext, id: &'static str) -> f32 {
-        let selector: &'static str = format!("device-row-{id}").leak();
-        f32::from(cx.debug_bounds(selector).expect("drawn").top())
+    fn bounds(cx: &mut gpui::VisualTestContext, selector: &'static str) -> gpui::Bounds<gpui::Pixels> {
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"))
     }
 
-    // gasho-web's `DataTable`: `layout="position"` by `{ type: "spring", duration: 0.55, bounce: 0.04 }`.
-    #[gpui::test]
-    fn the_rows_slide_to_their_places_as_the_order_turns(app: &mut gpui::TestAppContext) {
-        let (root, cx) = table(app);
-        let (first, last) = (top(cx, "alpha"), top(cx, "gamma"));
-        assert!(first < last);
-        root.update(cx, |root, _| root.devices.change_sort(Sort::Created));
-        redraw(&root, cx);
-        assert_eq!(top(cx, "alpha"), first, "drawn where it was as it sets off");
-        cx.executor().advance_clock(Duration::from_millis(150));
-        redraw(&root, cx);
-        let along = (top(cx, "alpha") - first) / (last - first);
-        let want = ROW_SLIDE.run().at(0.15 / 0.55);
-        // Within a pixel, as the rows are laid out to whole pixels.
-        let pixel = 1. / (last - first);
-        assert!((along - want).abs() <= pixel, "{along}, not {want}");
-        cx.executor().advance_clock(Duration::from_millis(400));
-        redraw(&root, cx);
-        assert_eq!((top(cx, "alpha"), top(cx, "gamma")), (last, first));
-        assert_eq!(ROW_SLIDE, DurationSpring::new(0.55, 0.04));
+    fn registration(root: &Root) -> &RegisterDialog {
+        match dialog(root) {
+            Some(Dialog::DeviceRegister(d)) => d,
+            _ => panic!("the registration must be open"),
+        }
     }
 
-    // gasho-web's buttons: Tab goes from the search box through the screen's controls, as a browser's; Enter on
-    // 「取り消す」 asks, and the dialog closed gives the focus back to the button.
+    fn has_focus(root: &Entity<Root>, cx: &mut gpui::VisualTestContext, control: Control) -> bool {
+        cx.update(|window, cx| (root.read(cx).dialog_focus.get(&control)).is_some_and(|f| f.handle.is_focused(window)))
+    }
+
+    // gasho-web's `DevicesCards`: the sentence at the top, then the cards; the table and the rows of the updates are gone.
     #[gpui::test]
-    fn tab_goes_through_the_controls_and_the_dialog_gives_the_focus_back(app: &mut gpui::TestAppContext) {
-        let (root, cx) = table(app);
-        cx.update(|window, _| window.activate_window());
+    fn the_screen_is_cards_without_the_table_and_the_rows_of_the_updates(app: &mut gpui::TestAppContext) {
+        let (_root, cx) = screen(app);
+        for drawn in [
+            "devices-summary",
+            "devices-card-hub",
+            "devices-card-app",
+            "devices-machine-m1",
+            "devices-machine-build",
+            "devices-browser-alpha",
+            "devices-browser-beta",
+            "devices-browser-gamma",
+        ] {
+            bounds(cx, drawn);
+        }
+        for gone in ["device-row-alpha", "device-row-build", "devices-browser-build"] {
+            assert!(cx.debug_bounds(gone).is_none(), "{gone} is not drawn");
+        }
+        // This app's card, with its version, beside the Gasho server's (`grid sm:grid-cols-2 gap-3`).
+        let (hub, app) = (bounds(cx, "devices-card-hub"), bounds(cx, "devices-card-app"));
+        assert_eq!(hub.top(), app.top());
+        assert_eq!(app.left() - hub.right(), px(12.));
+        assert_eq!(app_version(), format!("gasho-gpui {}", env!("CARGO_PKG_VERSION")));
+    }
+
+    // gasho-web's sizes: the sentence's mark `size-11`, a card's head `min-h-[60px]` in its border, a 「＋」 `size-8`, a
+    // 「…」 `size-9`.
+    #[gpui::test]
+    fn the_cards_are_as_large_as_gasho_web_s(app: &mut gpui::TestAppContext) {
+        let (_root, cx) = screen(app);
+        assert_eq!(bounds(cx, "devices-summary-mark").size, gpui::size(px(44.), px(44.)));
+        assert_eq!(bounds(cx, "devices-card-hub").size.height, px(62.));
+        assert_eq!(
+            bounds(cx, "devices-register-machine").size,
+            gpui::size(px(32.), px(32.))
+        );
+        assert_eq!(bounds(cx, "devices-card-menu-m1").size, gpui::size(px(36.), px(36.)));
+    }
+
+    // gasho-web's `RegisterDialog`: opened on the tab of the 「＋」 pressed, it issues a code as it opens, once; the code
+    // copies, and its button shows a check for 2 seconds (`COPIED_MS`).
+    #[gpui::test]
+    fn a_plus_opens_the_registration_which_issues_a_code_once_and_copies_it(app: &mut gpui::TestAppContext) {
+        let (root, cx) = screen(app);
+        let plus = bounds(cx, "devices-register-browser");
+        cx.simulate_click(plus.center(), gpui::Modifiers::none());
+        assert_eq!(
+            root.read_with(cx, |root, _| registration(root).tab),
+            RegisterTab::Browser
+        );
+        root.update(cx, |root, cx| root.close_modal(cx));
+        root.update(cx, |root, _| root.devices.http = None);
+        redraw(&root, cx);
+
+        cx.update(|window, cx| {
+            root.update(cx, |root, cx| {
+                root.open_device_register(RegisterTab::Machine, window, cx)
+            })
+        });
+        root.update(cx, |root, cx| {
+            let d = registration(root);
+            assert_eq!((d.tab, d.code.as_ref()), (RegisterTab::Machine, None));
+            let code = PairingCode {
+                code: "ABCD-EFGH".into(),
+                expires_at: now_ms() + 600_000.,
+            };
+            answer(root, Ok(DeviceReply::Pairing(code)), cx);
+        });
+        redraw(&root, cx);
+        redraw(&root, cx);
+        root.read_with(cx, |root, _| {
+            assert_eq!(
+                registration(root).code.as_ref().map(|c| c.code.as_str()),
+                Some("ABCD-EFGH")
+            );
+            assert!(root.devices.http.is_none(), "no other code is asked for");
+        });
+        assert!(cx.debug_bounds("register-left").is_some());
+
+        let copy = bounds(cx, "register-copy-copy");
+        cx.simulate_click(copy.center(), gpui::Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some("ABCD-EFGH")
+        );
+        assert!(cx.debug_bounds("register-copy-check").is_some());
+        let copied = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext, ago: f64| {
+            root.update(cx, |root, _| {
+                if let Screen::Connected(live) = &mut root.screen
+                    && let Some(Dialog::DeviceRegister(d)) = &mut live.dialog
+                {
+                    d.copied_at = Some(now_ms() - ago);
+                }
+            });
+            redraw(root, cx);
+        };
+        copied(&root, cx, register::COPIED_MS - 500.);
+        assert!(cx.debug_bounds("register-copy-check").is_some());
+        copied(&root, cx, register::COPIED_MS + 1.);
+        assert!(cx.debug_bounds("register-copy-copy").is_some());
+    }
+
+    // Radix's `Dialog` and `Tabs`: the focus goes to ✕ as it opens; Tab goes through the code, its copy button, the tab
+    // picked and the command, round the ends; ← → pick the other tab, which keeps the focus.
+    #[gpui::test]
+    fn tab_goes_through_the_registration_and_the_arrows_pick_its_tabs(app: &mut gpui::TestAppContext) {
+        let (root, cx) = screen(app);
+        cx.update(|window, cx| {
+            root.update(cx, |root, cx| {
+                root.open_device_register(RegisterTab::Machine, window, cx)
+            })
+        });
+        root.update(cx, |root, cx| {
+            let code = PairingCode {
+                code: "ABCD-EFGH".into(),
+                expires_at: now_ms() + 600_000.,
+            };
+            answer(root, Ok(DeviceReply::Pairing(code)), cx);
+        });
+        redraw(&root, cx);
+        redraw(&root, cx);
+        assert!(has_focus(&root, cx, Control::Close));
+        for control in [
+            Control::Code,
+            Control::CopyCode,
+            Control::RegisterTab,
+            Control::Command,
+            Control::Close,
+        ] {
+            cx.simulate_keystrokes("tab");
+            redraw(&root, cx);
+            assert!(has_focus(&root, cx, control.clone()), "{control:?}");
+        }
+        cx.simulate_keystrokes("shift-tab shift-tab");
+        redraw(&root, cx);
+        assert!(has_focus(&root, cx, Control::RegisterTab));
+        cx.simulate_keystrokes("left");
+        redraw(&root, cx);
+        assert_eq!(
+            root.read_with(cx, |root, _| registration(root).tab),
+            RegisterTab::Browser
+        );
+        assert!(has_focus(&root, cx, Control::RegisterTab));
+        // The browser's tab has no command: Tab goes round to ✕.
+        cx.simulate_keystrokes("tab");
+        redraw(&root, cx);
+        assert!(has_focus(&root, cx, Control::Close));
+        cx.simulate_keystrokes("shift-tab right");
+        redraw(&root, cx);
+        assert_eq!(
+            root.read_with(cx, |root, _| registration(root).tab),
+            RegisterTab::Machine
+        );
+        assert_eq!(bounds(cx, "register-tab-working server").size.height, px(32.));
+    }
+
+    // gasho-web's buttons: Tab goes through the 「＋」s and the cards' 「…」s as a browser's; a 「…」 opened by Enter is
+    // gone through by ↓, 「登録を取り消す」 asks, and the dialog closed gives the focus back to the 「…」.
+    #[gpui::test]
+    fn tab_goes_through_the_cards_and_their_menus_ask_by_the_keys(app: &mut gpui::TestAppContext) {
+        let (root, cx) = screen(app);
         let on = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext| {
             cx.update(|window, cx| root.read(cx).devices.stops.focused_id(window).map(|id| id.to_string()))
         };
-        let search = root.read_with(cx, |root, cx| {
-            gpui::Focusable::focus_handle(root.devices.search.read(cx), cx)
-        });
-        cx.update(|window, cx| window.focus(&search, cx));
-        let mut gone = Vec::new();
-        for _ in 0..40 {
+        let plus = root.read_with(cx, |root, cx| root.devices.stops.get("register-machine", cx));
+        cx.update(|window, cx| window.focus(&plus, cx));
+        let mut gone = vec!["register-machine".to_owned()];
+        for _ in 0..6 {
             cx.simulate_keystrokes("tab");
             redraw(&root, cx);
-            match on(&root, cx) {
-                Some(at) if gone.contains(&at) => break,
-                Some(at) => gone.push(at),
-                None => {}
-            }
+            gone.extend(on(&root, cx));
         }
         let described = cx.update(|window, cx| root.read(cx).focus_described(window, cx));
-        for control in ["reload", "rename-beta", "revoke-beta"] {
-            assert!(
-                gone.iter().any(|at| at == control),
-                "{control} in {gone:?}, now on {described}"
-            );
-        }
-        let revoke = root.read_with(cx, |root, cx| root.devices.stops.get("revoke-beta", cx));
-        cx.update(|window, cx| window.focus(&revoke, cx));
+        assert_eq!(
+            gone,
+            [
+                "register-machine",
+                "menu-m1",
+                "menu-build",
+                "register-browser",
+                "menu-alpha",
+                "menu-beta",
+                "menu-gamma",
+            ],
+            "now on {described}"
+        );
+        let beta = root.read_with(cx, |root, cx| root.devices.stops.get("menu-beta", cx));
+        cx.update(|window, cx| window.focus(&beta, cx));
         cx.simulate_keystrokes("enter");
         cx.simulate_event(gpui::KeyUpEvent {
             keystroke: gpui::Keystroke::parse("enter").unwrap(),
         });
         redraw(&root, cx);
+        assert!(root.read_with(cx, |root, _| root.menu.is_some()), "the 「…」 is open");
+        cx.simulate_keystrokes("down down enter");
+        redraw(&root, cx);
         assert_eq!(root.read_with(cx, |root, _| open_revoke(root).id.clone()), "beta");
         cx.simulate_keystrokes("escape");
         redraw(&root, cx);
         assert!(root.read_with(cx, |root, _| dialog(root).is_none()));
-        assert_eq!(on(&root, cx).as_deref(), Some("revoke-beta"));
-    }
-
-    // `layout={reduce ? false : "position"}`.
-    #[gpui::test]
-    fn the_rows_go_to_their_places_at_once_where_less_motion_is_asked_for(app: &mut gpui::TestAppContext) {
-        let (root, cx) = table(app);
-        cx.update(|_, cx| anim::set_motion_reduced(cx, true));
-        let (first, last) = (top(cx, "alpha"), top(cx, "gamma"));
-        root.update(cx, |root, _| root.devices.change_sort(Sort::Created));
-        redraw(&root, cx);
-        assert_eq!((top(cx, "alpha"), top(cx, "gamma")), (last, first));
+        assert_eq!(on(&root, cx).as_deref(), Some("menu-beta"));
     }
 }
