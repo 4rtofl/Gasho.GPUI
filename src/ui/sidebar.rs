@@ -318,6 +318,29 @@ fn render_list(
             )
             .on_click(cx.listener(|this, _, _, cx| this.pick_page(Route::Settings, cx))),
         )
+        // The drawer has no foot: アカウント is the last of its pages, and opens the accounts' screen (gasho-web's on a
+        // phone).
+        .when(state.narrow, |b| {
+            let login = super::accounts::needs_login(&live.machines.list, super::accounts::unified());
+            b.child(
+                row(
+                    "nav-accounts".into(),
+                    "アカウント",
+                    "circle-user-round",
+                    open_page == Some("accounts"),
+                    None,
+                )
+                .when(login, |b| {
+                    b.child(
+                        div()
+                            .debug_selector(|| "nav-accounts-login".into())
+                            .flex_none()
+                            .child(count("要ログイン")),
+                    )
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.pick_page(Route::Accounts, cx))),
+            )
+        })
         // Folded, the Reactions are a row of their own under the pages (4rtofl/Gasho.Epic#823).
         .when_some(shown_reactions.filter(|_| collapsed), |b, r| {
             b.child(reactions::folded_row(
@@ -741,67 +764,70 @@ pub fn render(
             render_list(live, state, shown, list, look, cx).into_any_element()
         }
     };
-    // gasho-web's foot holds the アカウント button alone: the sidebar folds with ⌘B and ⌘K's palette.
-    let footer = div()
-        .flex_none()
-        .border_t_1()
-        .border_color(SIDEBAR_BORDER())
-        .p_2()
-        .child(
-            button_row("sidebar-accounts", accounts_open)
-                .debug_selector(|| "sidebar-accounts".into())
-                .relative()
-                .child({
-                    let at = state.tip.accounts.clone();
-                    canvas(move |bounds, _, _| at.set(Some(bounds)), |_, _, _, _| {})
-                        .absolute()
-                        .inset_0()
-                })
-                // gasho-web's `AccountsButton`: not while its menu is open.
-                .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
-                .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-                    let tip = &mut this.sidebar.tip;
-                    if *over && collapsed && !accounts_open {
-                        tip.show(Some("アカウント".into()), tip.accounts.get());
-                    } else {
-                        tip.go();
-                    }
-                    cx.notify();
-                }))
-                .child(
-                    div()
-                        .relative()
-                        .flex_none()
-                        .size(px(20.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(row_icon("circle-user-round", accounts_open))
-                        .when(
-                            super::accounts::needs_login(&live.machines.list, super::accounts::unified()),
-                            |b| {
-                                // At the slot's corner (`-top-0.5 -right-0.5`), in a ring of the sidebar's ground
-                                // (`ring-2`).
-                                b.child(
-                                    div()
-                                        .debug_selector(|| "accounts-dot".into())
-                                        .absolute()
-                                        .top(px(-2. - 2.))
-                                        .right(px(-2. - 2.))
-                                        .p(px(2.))
-                                        .rounded_full()
-                                        .bg(SIDEBAR_BG())
-                                        .child(dot(AMBER)),
-                                )
-                            },
-                        ),
-                )
-                .when(!collapsed, |b| b.child("アカウント"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.sidebar.tip.go();
-                    this.toggle_accounts(cx);
-                })),
-        );
+    // gasho-web's foot holds the アカウント button alone: the sidebar folds with ⌘B and ⌘K's palette. The drawer has
+    // none: its pages end with アカウント.
+    let footer = drawer.is_none().then(|| {
+        div()
+            .flex_none()
+            .border_t_1()
+            .border_color(SIDEBAR_BORDER())
+            .p_2()
+            .child(
+                button_row("sidebar-accounts", accounts_open)
+                    .debug_selector(|| "sidebar-accounts".into())
+                    .relative()
+                    .child({
+                        let at = state.tip.accounts.clone();
+                        canvas(move |bounds, _, _| at.set(Some(bounds)), |_, _, _, _| {})
+                            .absolute()
+                            .inset_0()
+                    })
+                    // gasho-web's `AccountsButton`: not while its menu is open.
+                    .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+                    .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                        let tip = &mut this.sidebar.tip;
+                        if *over && collapsed && !accounts_open {
+                            tip.show(Some("アカウント".into()), tip.accounts.get());
+                        } else {
+                            tip.go();
+                        }
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_none()
+                            .size(px(20.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(row_icon("circle-user-round", accounts_open))
+                            .when(
+                                super::accounts::needs_login(&live.machines.list, super::accounts::unified()),
+                                |b| {
+                                    // At the slot's corner (`-top-0.5 -right-0.5`), in a ring of the sidebar's ground
+                                    // (`ring-2`).
+                                    b.child(
+                                        div()
+                                            .debug_selector(|| "accounts-dot".into())
+                                            .absolute()
+                                            .top(px(-2. - 2.))
+                                            .right(px(-2. - 2.))
+                                            .p(px(2.))
+                                            .rounded_full()
+                                            .bg(SIDEBAR_BG())
+                                            .child(dot(AMBER)),
+                                    )
+                                },
+                            ),
+                    )
+                    .when(!collapsed, |b| b.child("アカウント"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.sidebar.tip.go();
+                        this.toggle_accounts(cx);
+                    })),
+            )
+    });
 
     div()
         .relative()
@@ -816,7 +842,7 @@ pub fn render(
         .bg(SIDEBAR_BG())
         .tw_text_sm()
         .child(content)
-        .child(footer)
+        .children(footer)
         .children(state.tip.render())
 }
 
@@ -965,6 +991,7 @@ fn route_page(route: &Route) -> Option<&'static str> {
         Route::Automations => Some("automations"),
         Route::Beta => Some("beta"),
         Route::Settings => Some("settings"),
+        Route::Accounts => Some("accounts"),
         Route::Session { .. } | Route::Worktree { .. } => None,
         #[cfg(feature = "just-chat")]
         Route::JustChat => Some("chat"),
@@ -2065,6 +2092,68 @@ pub(super) mod tests {
     }
 
     /// Where the row `id` was laid out in the last frame.
+    // gasho-web's sidebar on a phone: the drawer has no foot, and アカウント is the last of its pages, under 設定, with
+    // 「要ログイン」 while a login is needed; it opens the accounts' screen and closes the drawer. A wide window keeps
+    // the button at the sidebar's foot, and its pages have no アカウント.
+    #[test]
+    fn a_narrow_window_s_drawer_ends_its_pages_with_the_accounts_which_open_their_screen() {
+        use gpui::{Modifiers, size};
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = heading_window(&mut app, Grouping::Flat);
+        let redraw = |cx: &mut gpui::VisualTestContext| {
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        };
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            let mut machines = live.machines.list.to_vec();
+            machines[1].agents =
+                serde_json::from_value(serde_json::json!({"claude": {"status": "loginRequired"}})).unwrap();
+            live.machines.list = machines.into();
+        });
+        redraw(cx);
+        redraw(cx);
+        assert!(cx.debug_bounds("sidebar-accounts").is_some(), "at the foot");
+        let laid_accounts = root.read_with(cx, |root, _| {
+            root.sidebar.motion.laid(&SharedString::from("nav-accounts").into())
+        });
+        assert!(laid_accounts.is_none(), "not among the pages");
+
+        cx.simulate_resize(size(px(700.), px(900.)));
+        root.update(cx, |root, cx| root.open_drawer(cx));
+        // Once it has slid in.
+        cx.executor().advance_clock(Duration::from_millis(800));
+        redraw(cx);
+        redraw(cx);
+        assert!(cx.debug_bounds("sidebar-accounts").is_none(), "no foot");
+        let settings = laid(&root, cx, "nav-settings".into());
+        let accounts = laid(&root, cx, "nav-accounts".into());
+        assert_eq!(accounts.top(), settings.bottom() + px(2.));
+        assert!(cx.debug_bounds("nav-accounts-login").is_some(), "要ログイン");
+
+        cx.simulate_click(accounts.center(), Modifiers::none());
+        redraw(cx);
+        root.read_with(cx, |root, _| {
+            assert!(!root.sidebar.drawer);
+            assert_eq!(route(root), Route::Accounts);
+        });
+        let page = cx.debug_bounds("accounts-page").expect("the accounts' screen");
+        assert!(page.size.width <= px(672.), "`max-w-2xl`: {page:?}");
+
+        // Widened, the screen stays, and the button at the foot does not open the list beside it as well.
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        redraw(cx);
+        assert!(cx.debug_bounds("sidebar-accounts").is_some());
+        root.update(cx, |root, cx| root.toggle_accounts(cx));
+        root.read_with(cx, |root, _| {
+            assert!(!root.accounts.open);
+            assert_eq!(route(root), Route::Accounts);
+        });
+    }
+
     fn laid(root: &Entity<Root>, cx: &mut gpui::VisualTestContext, id: String) -> Bounds<Pixels> {
         root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();

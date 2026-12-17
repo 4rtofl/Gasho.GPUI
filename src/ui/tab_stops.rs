@@ -298,6 +298,7 @@ impl Root {
                     .is_some_and(|f| f.contains_focused(window, cx)))
             || match live.route {
                 Route::Devices => self.devices.stops.focused(window),
+                Route::Accounts => self.accounts.has_focus(window, cx),
                 Route::Automations => {
                     self.automations.stops.focused(window) || self.automations.sort_focus.is_focused(window)
                 }
@@ -494,7 +495,7 @@ impl Root {
 pub(super) fn tabs_controls(route: &Route) -> bool {
     matches!(
         route,
-        Route::Beta | Route::Settings | Route::Devices | Route::Plugins | Route::Automations
+        Route::Beta | Route::Settings | Route::Devices | Route::Plugins | Route::Automations | Route::Accounts
     )
 }
 
