@@ -93,6 +93,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use gasho_gpui::app_badge::AppBadge;
 use gasho_gpui::attachment::{self, AttachmentQueue, IncomingFile};
 use gasho_gpui::cloneable::Cloneable;
 use gasho_gpui::config;
@@ -797,7 +798,22 @@ pub enum Popover {
     SentPrompts,
     /// The usage details, over the footer.
     Usage,
+    /// The repositories in the session's folder, from the header's "複数のリポジトリ…".
+    Repos,
 }
+
+/// Whether the session screen shows its full header, as gasho-web's `lib/session-header` keeps it: in a roomy window
+/// ([`Root::roomy`]) as last chosen there, kept in `gpui.json`; elsewhere as chosen since the session opened, closed at
+/// first, so that the conversation has the room.
+#[derive(Debug, Clone, Copy)]
+struct SessionHeader {
+    roomy: bool,
+    small: bool,
+}
+
+/// How high a roomy window is at least (gasho-web's `ROOMY`): lower, the header and the message box left the
+/// conversation about 30px.
+const ROOMY_HEIGHT: f32 = 500.;
 
 /// The model and effort picked for the next input, sent with it when they differ from the session's.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -1145,10 +1161,6 @@ struct Detail {
     permission_scroll: ScrollHandle,
     /// The `requestId` of the `session.interrupt` not answered yet.
     interrupting: Option<String>,
-    /// Whether the name is being edited, in the header.
-    editing_name: bool,
-    /// The `requestId` of the `session.rename` not answered yet.
-    renaming: Option<String>,
     /// Opened as soon as it was started, before gasho-hub lists it: its transcript is asked for once it is listed.
     awaiting: bool,
     /// What became of the last input or answer.
@@ -1213,8 +1225,6 @@ struct Detail {
     viewer: Option<Viewer>,
     /// An image the user sent, open over the whole window.
     attached: Option<attached_image::AttachedViewer>,
-    /// The `requestId` of the `session.fork` not answered yet.
-    forking: Option<String>,
     /// The `requestId` of the `session.stopTask` not answered yet, with the task (none: all of them).
     stopping: Option<(String, Option<String>)>,
     /// What the last `session.stopTask` said, and whether it failed (`useStopTasks`' `message`): under the list of the
@@ -1279,8 +1289,6 @@ impl Detail {
             forms: vec![],
             permission_scroll: ScrollHandle::new(),
             interrupting: None,
-            editing_name: false,
-            renaming: None,
             awaiting,
             notice: None,
             error: None,
@@ -1314,7 +1322,6 @@ impl Detail {
             emoji_closed: None,
             viewer: None,
             attached: None,
-            forking: None,
             stopping: None,
             stop_said: None,
             background_open: true,
@@ -1406,8 +1413,6 @@ impl Detail {
         let waited = self.loading == Some(Loading::Last)
             || self.answers.values().any(|a| matches!(a, Answer::Sending { .. }))
             || self.interrupting.is_some()
-            || self.renaming.is_some()
-            || self.forking.is_some()
             || self.stopping.is_some()
             || self.waking.is_some()
             || self.cancelling.is_some()
@@ -1415,8 +1420,6 @@ impl Detail {
         self.loading = None;
         self.answers.retain(|_, a| !matches!(a, Answer::Sending { .. }));
         self.interrupting = None;
-        self.renaming = None;
-        self.forking = None;
         self.stopping = None;
         self.waking = None;
         self.cancelling = None;
@@ -1879,13 +1882,6 @@ impl Live {
                     detail.skills_at = result.ok.then(Instant::now);
                     detail.skills_error =
                         (!result.ok).then(|| result.error.clone().unwrap_or_else(|| "読み込めませんでした。".into()));
-                } else if detail.forking.take_if(|r| *r == request_id).is_some() {
-                    detail.result(&result, "");
-                    if let (true, Some(session_id)) = (result.ok, &result.session_id) {
-                        detail.open_next = Some((detail.transcript.machine.clone(), session_id.clone()));
-                    } else if result.ok && detail.notice.is_none() {
-                        detail.notice = Some("フォークしました".into());
-                    }
                 } else if detail.stopping.take_if(|(r, _)| *r == request_id).is_some() {
                     detail.stop_said = if result.ok {
                         result.warning.clone().map(|warning| (warning.into(), false))
@@ -1932,11 +1928,6 @@ impl Live {
                         if result.ok && detail.notice.is_none() {
                             detail.notice = Some("中断しました".into());
                         }
-                    }
-                } else if detail.renaming.take_if(|r| *r == request_id).is_some() {
-                    detail.result(&result, "");
-                    if result.ok {
-                        detail.editing_name = false;
                     }
                 }
             }
@@ -2019,6 +2010,7 @@ const CODE: usize = 2;
 const INPUT: usize = 3;
 const FOLDER: usize = 4;
 const LAUNCH_NAME: usize = 5;
+/// The title of the chat open, being renamed on the screen of just-chat.
 const RENAME: usize = 6;
 const PALETTE: usize = 7;
 /// The new folder's name, in the launcher.
@@ -2133,8 +2125,8 @@ pub struct Root {
     next_file_op: u64,
     /// The images read and drawn, until [`Self::release_images`] drops them.
     images: Vec<Arc<gpui::RenderImage>>,
-    /// Whether the session screen shows its header, kept while the app runs.
-    header_open: bool,
+    /// Whether the session screen shows its header ([`Self::header_open`]).
+    header: SessionHeader,
     popover: Option<Popover>,
     /// The popover a press outside closed, and when: the press on its own button then does not open it again.
     dismissed: Option<(Popover, Instant)>,
@@ -2197,6 +2189,8 @@ pub struct Root {
     devices: devices::Devices,
     plugins: plugins::Plugins,
     beta_page: beta::Page,
+    /// How many sessions wait for a confirmation, on the app icon.
+    app_badge: AppBadge,
     settings: settings::Settings,
     accounts: accounts::Accounts,
     automations: automations::Automations,
@@ -2233,6 +2227,10 @@ impl Root {
             .as_ref()
             .and_then(|c| c.panel_width)
             .map(|w| dock_panel::clamp_panel_width(f32::from(w), f32::INFINITY));
+        let header = SessionHeader {
+            roomy: !saved.as_ref().is_some_and(|c| c.session_header_hidden),
+            small: false,
+        };
         let (server, kept) = saved.map_or_else(
             || (DEFAULT_SERVER.into(), config::Sidebar::default()),
             |c| (c.server, c.sidebar),
@@ -2359,7 +2357,7 @@ impl Root {
             next_media: 0,
             next_file_op: 0,
             images: vec![],
-            header_open: true,
+            header,
             popover: None,
             dismissed: None,
             slash_query: None,
@@ -2396,6 +2394,7 @@ impl Root {
             devices: devices::Devices::new(cx),
             plugins: plugins::Plugins::new(cx),
             beta_page: beta::Page::new(),
+            app_badge: AppBadge::default(),
             settings,
             accounts: accounts::Accounts::default(),
             automations: automations::Automations::new(cx),
@@ -2717,6 +2716,13 @@ impl Root {
             self.forget_stop_said();
             self.settle_picks();
             self.account_add_changed(cx);
+            // Unknown until the first snapshot: the badge is left as it was (gasho-web's `watchBadge`).
+            if let Screen::Connected(live) = &self.screen
+                && live.machines.received
+            {
+                self.app_badge
+                    .show(gasho_gpui::dashboard::waiting_count(&live.machines.list), cx);
+            }
         }
         #[cfg(feature = "just-chat")]
         self.chat_sync(cx);
@@ -3155,18 +3161,14 @@ impl Root {
                     Some(detail) if detail.viewing() => &[],
                     // The conversation is hidden behind the panel that takes its place.
                     Some(_) if self.panel_alone() => &[],
-                    Some(detail) if live.open_session().is_some_and(|(_, s)| s.managed) => {
+                    Some(_) if live.open_session().is_some_and(|(_, s)| s.managed) => {
                         // On the pages, the card of what Claude asks takes the place of the message box.
                         let carded = live.keyed_card().is_some();
-                        match (self.header_open && detail.editing_name, listing, carded) {
-                            (true, true, false) => &[RENAME, PAGE_QUERY, INPUT],
-                            (true, false, false) => &[RENAME, INPUT],
-                            (false, true, false) => &[PAGE_QUERY, INPUT],
-                            (false, false, false) => &[INPUT],
-                            (true, true, true) => &[RENAME, PAGE_QUERY],
-                            (true, false, true) => &[RENAME],
-                            (false, true, true) => &[PAGE_QUERY],
-                            (false, false, true) => &[],
+                        match (listing, carded) {
+                            (true, false) => &[PAGE_QUERY, INPUT],
+                            (false, false) => &[INPUT],
+                            (true, true) => &[PAGE_QUERY],
+                            (false, true) => &[],
                         }
                     }
                     Some(_) if listing => &[PAGE_QUERY],
@@ -3394,7 +3396,6 @@ impl Root {
                 BETA_QUERY => {}
                 HEADING_NEW => self.add_heading(cx),
                 HEADING_TITLE => self.submit_heading_title(window, cx),
-                RENAME => self.save_rename(cx),
                 _ => self.send_input(cx),
             },
             Screen::Connecting => {}
@@ -3466,6 +3467,8 @@ impl Root {
             self.plugins_leave(cx);
             self.keep_draft(cx);
             self.close_panel(cx);
+            // gasho-web's `closeSmallSessionHeader`.
+            self.header.small = false;
         }
         let Screen::Connected(live) = &mut self.screen else {
             return;
@@ -3522,9 +3525,6 @@ impl Root {
             detail.picks = picks;
         }
         self.set_value(INPUT, &draft_text, cx);
-        if ordinary {
-            self.set_value(RENAME, "", cx);
-        }
         self.sync_forms(cx);
         if ordinary && (self.select_open() || remembered) {
             self.keep_sidebar();
@@ -5040,7 +5040,7 @@ impl Render for Root {
                 });
                 let typing = self.focus(INPUT, cx).is_focused(window) && !detail.left_box;
                 let view = detail::View {
-                    header_open: self.header_open,
+                    header_open: self.header_open(),
                     narrow: self.sidebar.narrow,
                     popover: self.popover,
                     // The lists show while the box has the focus: a click elsewhere puts them away until it is back.
@@ -5060,6 +5060,7 @@ impl Render for Root {
                     toolbar: &self.toolbar_focus,
                     list_active: self.list_keys.active,
                     typing,
+                    panel: &self.panel,
                 };
                 let transcript = self.parts.transcript();
                 detail::render(live, detail, &self.inputs, view, transcript, cx).into_any_element()
@@ -6170,7 +6171,7 @@ impl Root {
                 sidebar::TopBar::Session {
                     name: gasho_gpui::state::display_name(session).into(),
                     state: session_tabs::status_badge("top-bar-ping", machine, session, &self.parts.root_motion),
-                    toggle: session_tabs::header_toggle("top-bar-header", self.header_open, cx).into_any_element(),
+                    toggle: session_tabs::header_toggle("top-bar-header", self.header_open(), cx).into_any_element(),
                 }
             }
             _ => sidebar::TopBar::Logo,
@@ -7125,56 +7126,6 @@ impl Root {
         }
     }
 
-    fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Screen::Connected(live) = &mut self.screen else {
-            return;
-        };
-        let Some(name) = live.open_session().map(|(_, s)| display_name(s)) else {
-            return;
-        };
-        let Some(detail) = &mut live.detail else {
-            return;
-        };
-        detail.editing_name = true;
-        self.set_value(RENAME, &name, cx);
-        window.focus(&self.focus(RENAME, cx), cx);
-        cx.notify();
-    }
-
-    fn cancel_rename(&mut self, cx: &mut Context<Self>) {
-        if let Some(detail) = self.detail_mut() {
-            detail.editing_name = false;
-        }
-        cx.notify();
-    }
-
-    fn save_rename(&mut self, cx: &mut Context<Self>) {
-        if self.composing(&[RENAME], cx) {
-            return;
-        }
-        let name = self.value(RENAME, cx);
-        if name.is_empty()
-            || self
-                .detail_mut()
-                .is_none_or(|d| !d.editing_name || d.renaming.is_some())
-        {
-            return;
-        }
-        let sent = self.send_for_session(
-            "名前を変えられませんでした",
-            |request_id, machine, session_id| ClientToHub::SessionRename {
-                request_id,
-                machine,
-                session_id,
-                name,
-            },
-            cx,
-        );
-        if let (Some(request_id), Some(detail)) = (sent, self.detail_mut()) {
-            detail.renaming = Some(request_id);
-        }
-    }
-
     /// Ctrl+Alt+W and the palette's 「セッションを削除」: the dialog asks whether to remove the open session.
     fn ask_remove_open(&mut self, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
@@ -7491,8 +7442,28 @@ impl Root {
         }
     }
 
+    /// A window of a computer's width, high enough for the header and the conversation (gasho-web's `ROOMY`).
+    fn roomy(&self) -> bool {
+        !self.sidebar.narrow && self.sidebar.window_height >= ROOMY_HEIGHT
+    }
+
+    fn header_open(&self) -> bool {
+        if self.roomy() {
+            self.header.roomy
+        } else {
+            self.header.small
+        }
+    }
+
     fn toggle_header(&mut self, cx: &mut Context<Self>) {
-        self.header_open = !self.header_open;
+        if self.roomy() {
+            self.header.roomy = !self.header.roomy;
+            let hidden = !self.header.roomy;
+            // As gasho-web's, where the choice cannot be kept: for as long as the app runs, saying nothing.
+            let _ = self.save_config(|saved| saved.session_header_hidden = hidden);
+        } else {
+            self.header.small = !self.header.small;
+        }
         cx.notify();
     }
 
@@ -7513,7 +7484,12 @@ impl Root {
                         live.read_extras(USAGE_DETAILS_MAX_AGE_MS);
                     }
                 }
-                Popover::Model | Popover::Effort | Popover::Tools | Popover::EffortSlider | Popover::SentPrompts => {}
+                Popover::Model
+                | Popover::Effort
+                | Popover::Tools
+                | Popover::EffortSlider
+                | Popover::SentPrompts
+                | Popover::Repos => {}
             }
         }
         cx.notify();
@@ -8520,6 +8496,7 @@ mod tests {
                             theme: Default::default(),
                             reactions_opened: Default::default(),
                             reactions_last: None,
+                            session_header_hidden: false,
                         },
                     )
                     .unwrap();
@@ -8805,7 +8782,10 @@ mod tests {
             next_media: 0,
             next_file_op: 0,
             images: vec![],
-            header_open: true,
+            header: SessionHeader {
+                roomy: true,
+                small: false,
+            },
             popover: None,
             dismissed: None,
             slash_query: None,
@@ -8842,6 +8822,7 @@ mod tests {
             devices: devices::Devices::new(cx),
             plugins: plugins::Plugins::new(cx),
             beta_page: beta::Page::new(),
+            app_badge: AppBadge::default(),
             settings: settings::Settings::default(),
             accounts: accounts::Accounts::default(),
             automations: automations::Automations::new(cx),
@@ -9572,17 +9553,13 @@ mod tests {
                     ]}
                 ]))]
                 .into();
-                root.header_open = true;
-                root.detail_mut().unwrap().editing_name = true;
                 root.sync_forms(cx);
                 root.toggle_option("p1", 0, 0, cx);
 
-                let rename = root.focus(RENAME, cx);
                 let prompt = root.focus(INPUT, cx);
                 let controls = root.form("p1").unwrap().question.as_ref().unwrap();
                 // The radio buttons are one stop, at the one chosen; then 答えずに止める and 回答する.
                 let targets = [
-                    &rename,
                     &controls.options[0][0].handle,
                     &controls.text[0].handle,
                     &controls.stop.handle,
@@ -9599,8 +9576,8 @@ mod tests {
                 };
                 live.machines.list = vec![question_session(json!([]))].into();
                 root.sync_forms(cx);
-                assert_eq!(root.visible_fields(cx), &[RENAME, INPUT]);
-                assert!(root.question_tab_target(false, Some(&rename), cx).is_none());
+                assert_eq!(root.visible_fields(cx), &[INPUT]);
+                assert!(root.question_tab_target(false, Some(&prompt), cx).is_none());
                 assert!(root.question_tab_target(true, Some(&prompt), cx).is_none());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
@@ -11100,6 +11077,32 @@ mod tests {
                 root.open_session("m1", "s2", cx);
                 assert_eq!(root.selected.as_deref(), Some(key.as_str()));
                 assert_eq!(root.last_opened.get(&key).map(String::as_str), Some("s2"));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // gasho-web's `watchBadge`: the app icon's badge is left as it was until the first snapshot, then follows the
+    // sessions waiting for a confirmation.
+    #[test]
+    fn the_app_icon_shows_the_sessions_waiting_from_the_first_snapshot() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let m1_with_s1 = |status: &str| {
+                    hub_event(serde_json::json!({
+                        "type": "machine",
+                        "machine": {"id": "m1", "name": "box", "connected": true, "sessions": [
+                            {"sessionId": "s1", "managed": true, "cwd": "/repo", "status": status}
+                        ]}
+                    }))
+                };
+                root.ws_event(m1_with_s1("waiting"), cx);
+                assert_eq!(root.app_badge.shown(), None);
+                root.ws_event(snapshot_of_m1(true), cx);
+                assert_eq!(root.app_badge.shown(), Some(0));
+                root.ws_event(m1_with_s1("waiting"), cx);
+                assert_eq!(root.app_badge.shown(), Some(1));
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });

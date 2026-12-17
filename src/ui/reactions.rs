@@ -382,8 +382,6 @@ pub(super) struct Reactions {
     chat_failed: HashSet<String>,
     /// The Reaction whose 「削除」 is being confirmed, by its key.
     pub(super) confirm_remove: Option<String>,
-    /// The Reaction of the stack under the pointer, by its key.
-    pub(super) hovered: Option<String>,
     /// The dropdown of "+N" is open, the row highlighted, and the press under way began on its button.
     pub(super) more_open: bool,
     pub(super) more_highlight: Option<usize>,

@@ -4,22 +4,24 @@
 
 //! The sidebar's Reactions (the Beta feature `reactions`, 4rtofl/Gasho.Epic#823), as gasho-web's
 //! `components/reactions-sidebar.tsx` and its copy of EasyUI's AvatarStack draw them: under the items, the heading
-//! 「Reactions」 (which opens the conversation opened last) with the ▸／▾ that folds what is under it, and the stack of
-//! every working server's Reactions in the order they ran (the latest on the left, on top), five at most; the rest are
-//! in the dropdown of "+N", in the same order. Each shows its emoji or its name's initials, dim while it is paused, with a blue dot while it has posts not
-//! read on this machine, and its name and when it last ran in its tooltip; under the pointer it rises and grows. Pressed,
-//! it opens its conversation. Folded to its icons, the sidebar has a row of its own in their place, with the same dot.
+//! 「Reactions」 (which opens the conversation opened last) with the ▸／▾ that folds what is under it, and the stack
+//! (egpui's AvatarStack) of every working server's Reactions in the order they ran (the latest on the left, on top),
+//! five at most; the rest are in the dropdown of "+N", in the same order. Each shows its emoji or its name's initials,
+//! dim while it is paused, with a blue dot while it has posts not read on this machine, and its name and when it last
+//! ran in its tooltip; under the pointer it rises and grows. Pressed, it opens its conversation. Folded to its icons,
+//! the sidebar has a row of its own in their place, with the same dot.
 
+use egpui::motion::{Easing, Tween};
+use egpui::{AvatarStack, AvatarStackItem, AvatarStackOverlap, AvatarStackSize, AvatarStackTooltipMotion};
 use gasho_gpui::automation::{glyph, month_day_time};
 use gasho_gpui::local_time;
-use gasho_gpui::motion::{Spring, Tween};
 use gasho_gpui::usage::now_ms;
 use gpui::{
-    Anchor, AnyElement, BoxShadow, Context, FontWeight, MouseButton, SharedString, anchored, deferred, div, hsla,
-    point, prelude::*, px,
+    Anchor, AnyElement, BoxShadow, Context, FontWeight, MouseButton, MouseDownEvent, SharedString, anchored, deferred,
+    div, hsla, point, prelude::*, px,
 };
 
-use super::super::anim::{self, HoverColorsExt, Timing, TransitionExt, Turn};
+use super::super::anim::{self, HoverColorsExt, Turn};
 use super::super::enter;
 use super::super::reactions::{self, Listed, Reactions, STACK_MAX};
 use super::super::theme::{
@@ -30,15 +32,8 @@ use super::super::{Live, Root, tooltip};
 use super::motion::{Motion, Part};
 use super::{item_row, row_icon, row_text, slot};
 
-/// An avatar's size (`md`, `h-9 w-9`) and how far the next one goes over it (`-ml-3`).
+/// An avatar's size (`md`, `h-9 w-9`).
 const AVATAR: f32 = 36.;
-const OVERLAP: f32 = 12.;
-const STEP: f32 = AVATAR - OVERLAP;
-/// How much an avatar grows (`scale: 1.25`) and rises (`y: -6`) under the pointer.
-const GROW: f32 = 0.25;
-const RISE: f32 = 6.;
-/// framer-motion's spring of the avatar under the pointer: `{ type: "spring", stiffness: 400, damping: 25 }`.
-const SPRING: Spring = Spring::new(400., 25., 1.);
 /// The dropdown of "+N" (`w-64`), 4px under it (`sideOffset={4}`), 8px off the window's edges.
 const MENU_WIDTH: f32 = 256.;
 const MENU_GAP: f32 = 4.;
@@ -126,7 +121,7 @@ fn fold_button(folded: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
             14.,
             row_text(),
             FOLD,
-            Tween::TRANSITION.lasting(200),
+            gasho_gpui::motion::Tween::TRANSITION.lasting(200),
         ))
 }
 
@@ -175,241 +170,116 @@ fn unread_dot(size: f32) -> gpui::Div {
         .bg(rgb(SKY_400))
 }
 
-/// EasyUI's AvatarStack (`size="md" overlap="md"`, `justify-start px-2 pt-2 pb-1.5`): the Reactions of `list`, five at
-/// most and "+N" for the rest. The one on the left is on top of the one after it, "+N" over them, and the one under the
-/// pointer over all.
+/// EasyUI's AvatarStack (`size="md" overlap="md"`, `justify-start px-2 pt-2 pb-1.5`), egpui's: the Reactions of
+/// `list`, five at most and "+N" for the rest.
 fn stack(list: &[Listed<'_>], reactions: &Reactions, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let shown = &list[..list.len().min(STACK_MAX)];
-    let rest = &list[shown.len()..];
+    let rest = &list[list.len().min(STACK_MAX)..];
     let offset = local_time::offset_seconds((now_ms() / 1000.) as i64);
-    let slots = shown.len() + usize::from(!rest.is_empty());
-    let width = AVATAR + STEP * slots.saturating_sub(1) as f32;
-    let hovered = shown
+    let items: Vec<AvatarStackItem> = list
         .iter()
-        .position(|r| reactions.hovered.as_deref() == Some(r.key().as_str()));
-    let timing: Timing = if anim::motion_reduced(cx) {
-        Tween::TRANSITION.lasting(0).into()
-    } else {
-        SPRING.into()
-    };
-    let drawn = |i: usize| avatar(&shown[i], i, hovered == Some(i), reactions, offset, timing, cx);
-    // Drawn from the right: what is drawn later lies over what was drawn before.
-    let below: Vec<AnyElement> = (0..shown.len())
-        .rev()
-        .filter(|i| Some(*i) != hovered)
-        .map(drawn)
+        .map(|r| {
+            let (text, emoji) = glyph(r.automation);
+            AvatarStackItem::new(r.key())
+                .fallback(text)
+                .emoji(emoji)
+                .dim(reactions::dim(r.automation))
+                .dot(reactions.is_unread(r))
+                .tip(reactions::stack_tip(r.automation, offset))
+        })
         .collect();
-    let more = (!rest.is_empty()).then(|| more(rest, shown.len(), reactions, offset, cx));
-    div().pl(px(16.)).pr(px(18.)).pt_2().pb(px(6.)).child(
-        div()
-            .id("reactions-stack")
-            .debug_selector(|| "reactions-stack".into())
-            .relative()
-            .w(px(width))
-            .h(px(AVATAR))
-            .children(below)
-            .children(more)
-            .children(hovered.map(drawn))
-            .on_hover(cx.listener(|this, over: &bool, _, cx| {
-                if !*over && this.reactions.hovered.take().is_some() {
-                    cx.notify();
-                }
-            })),
-    )
-}
-
-/// A Reaction of the stack, the `i`th from the left.
-fn avatar(
-    r: &Listed<'_>,
-    i: usize,
-    hovered: bool,
-    reactions: &Reactions,
-    offset: i64,
-    timing: Timing,
-    cx: &Context<Root>,
-) -> AnyElement {
-    let key = r.key();
-    let (text, emoji) = glyph(r.automation);
-    let dim = reactions::dim(r.automation);
-    let unread = reactions.is_unread(r);
-    let tip = reactions::stack_tip(r.automation, offset);
-    let (machine, id) = (r.machine.id.clone(), r.automation.id.clone());
-    let selector = format!("reaction-avatar-{key}");
-    let over = key.clone();
-    let circle = div()
-        .absolute()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .overflow_hidden()
-        .border_2()
-        .border_color(SIDEBAR_BG())
-        .bg(SECONDARY())
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(MUTED_FG())
-        .child(
-            div()
-                .when(dim, |b| b.opacity(0.45))
-                .line_height(gpui::relative(1.))
-                .child(text),
-        )
-        .with_transition(
-            SharedString::from(format!("reaction-rise-{key}")),
-            if hovered { 1. } else { 0. },
-            timing,
-            move |circle, up| {
-                let size = AVATAR * (1. + GROW * up);
-                let out = (size - AVATAR) / 2.;
-                let shadows = if up > 0. {
-                    vec![
-                        BoxShadow {
-                            color: hsla(0., 0., 0.898, 0.4 * up.min(1.)),
-                            offset: point(px(0.), px(0.)),
-                            blur_radius: px(0.),
-                            spread_radius: px(2.),
-                            inset: false,
-                        },
-                        BoxShadow {
-                            color: hsla(0., 0., 0., 0.4 * up.min(1.)),
-                            offset: point(px(0.), px(20.)),
-                            blur_radius: px(25.),
-                            spread_radius: px(-5.),
-                            inset: false,
-                        },
-                    ]
-                } else {
-                    Vec::new()
-                };
-                // An emoji a size up from the initials (`text-base` against `text-sm`).
-                let font = if emoji { 16. } else { 14. } * (1. + GROW * up);
-                circle
-                    .left(px(-out))
-                    .top(px(-out - RISE * up))
-                    .size(px(size))
-                    .text_size(px(font))
-                    .shadow(shadows)
-            },
-        );
-    div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
-        .absolute()
-        .top_0()
-        .left(px(STEP * i as f32))
-        .size(px(AVATAR))
-        .cursor_pointer()
-        .on_hover(cx.listener(move |this, hovering: &bool, _, cx| {
-            // Left: no longer the one hovered, unless another took its place meanwhile.
-            let now = if *hovering {
-                Some(over.clone())
-            } else {
-                this.reactions.hovered.clone().filter(|h| *h != over)
-            };
-            if this.reactions.hovered != now {
-                this.reactions.hovered = now;
-                cx.notify();
-            }
-        }))
-        .on_click(cx.listener(move |this, _, _, cx| this.open_reaction(&machine, &id, cx)))
-        .child(circle)
-        .when(unread, |b| {
-            b.child(
-                unread_dot(10.)
-                    .debug_selector(|| "reaction-unread".into())
-                    .absolute()
-                    .top(px(-1.))
-                    .right(px(-1.)),
-            )
-        })
-        .when(hovered, |b| b.child(tooltip(&key, tip)))
-        .into_any_element()
-}
-
-/// The tooltip above an avatar (gasho-web's, on the page's body): its name, and when it last ran.
-fn tooltip(key: &str, text: String) -> impl IntoElement + use<> {
-    div().absolute().top_0().left(px(AVATAR / 2.)).size_0().child(
-        deferred(
-            // Within the window, 8 off its edges, as gasho-web's (the first avatar sits at the sidebar's left edge).
-            anchored()
-                .anchor(Anchor::BottomCenter)
-                .offset(point(px(0.), px(-14.)))
-                .snap_to_window_with_margin(px(EDGE))
-                .child(enter::fade_in(
-                    SharedString::from(format!("reaction-tip-{key}")),
-                    div()
-                        .debug_selector(|| "reaction-tip".into())
-                        .whitespace_nowrap()
-                        .rounded(px(6.))
-                        .border_1()
-                        .border_color(gpui::rgba(0xffffff1a))
-                        .bg(rgb(0x121214))
-                        .px_2()
-                        .py(px(2.))
-                        .tw_text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(0xffffff))
-                        .shadow(TwShadow::Xl.layers())
-                        .child(text),
-                )),
-        )
-        .with_priority(2),
-    )
-}
-
-/// "+N", after the stack's avatars, with the dropdown of the rest under it while it is open.
-fn more(rest: &[Listed<'_>], at: usize, reactions: &Reactions, offset: i64, cx: &Context<Root>) -> AnyElement {
+    // What a circle's id opens.
+    let opened: Vec<(String, String, String)> = list
+        .iter()
+        .map(|r| (r.key(), r.machine.id.clone(), r.automation.id.clone()))
+        .collect();
+    let root = cx.entity().downgrade();
+    // Pressed with the dropdown open, the press is not one outside it: it closes by its button.
+    let pressing = cx.listener(|this, _: &MouseDownEvent, _, _| this.reactions.more_pressed = true);
+    let pressed = cx.listener(|this, _: &MouseDownEvent, _, cx| {
+        this.reactions.more_pressed = false;
+        this.toggle_reactions_more(cx);
+    });
     let open = reactions.more_open;
-    let button = div()
-        .id("reactions-more")
-        .debug_selector(|| "reactions-more".into())
-        .absolute()
-        .top_0()
-        .left(px(STEP * at as f32))
-        .size(px(AVATAR))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .border_2()
-        .border_color(SIDEBAR_BG())
-        .bg(SECONDARY())
-        .text_size(px(14.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(MUTED_FG())
-        .cursor_pointer()
-        .hover_now(|b| b.text_color(FOREGROUND()))
-        .when(open, |b| {
-            b.shadow(vec![BoxShadow {
-                color: alpha(FOREGROUND(), 0x66).into(),
-                offset: point(px(0.), px(0.)),
-                blur_radius: px(0.),
-                spread_radius: px(2.),
-                inset: false,
-            }])
+    let dropdown = (open && !rest.is_empty()).then(|| menu(rest, reactions, offset, cx).into_any_element());
+    let avatars = AvatarStack::new("reactions-stack", items)
+        .size(AvatarStackSize::Md)
+        .overlap(AvatarStackOverlap::Md)
+        .max(STACK_MAX)
+        .animated(!anim::motion_reduced(cx))
+        .on_click(move |key, _, cx| {
+            if let Some((_, machine, id)) = opened.iter().find(|(k, ..)| k.as_str() == key.as_str()) {
+                root.update(cx, |this, cx| this.open_reaction(machine, id, cx)).ok();
+            }
         })
-        .child(format!("+{}", rest.len()))
-        // Pressed with the dropdown open, the press is not one outside it: it closes by its button.
-        .capture_any_mouse_down(cx.listener(|this, _, _, _| this.reactions.more_pressed = true))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _, _, cx| {
-                this.reactions.more_pressed = false;
-                this.toggle_reactions_more(cx);
-            }),
-        );
-    button
-        .when(open, |b| {
-            b.child(
-                div()
-                    .absolute()
-                    .top_full()
-                    .left_0()
-                    .size_0()
-                    .child(menu(rest, reactions, offset, cx)),
-            )
+        .more_open(open)
+        .wrap_more(move |circle, _, _| {
+            div()
+                .id("reactions-more")
+                .debug_selector(|| "reactions-more".into())
+                .relative()
+                .size_full()
+                .capture_any_mouse_down(pressing)
+                .on_mouse_down(MouseButton::Left, pressed)
+                .child(circle)
+                // 4px under the circle, from inside its 2px border.
+                .children(dropdown.map(|dropdown| {
+                    div()
+                        .absolute()
+                        .top(px(AVATAR - 2.))
+                        .left(px(2.))
+                        .size_0()
+                        .child(dropdown)
+                }))
         })
-        .into_any_element()
+        .colors(|c| {
+            c.circle = SECONDARY().into();
+            c.text = MUTED_FG().into();
+            c.border = SIDEBAR_BG().into();
+            c.dot = rgb(SKY_400).into();
+            c.more_hover_text = FOREGROUND().into();
+            c.more_ring = alpha(FOREGROUND(), 0x66).into();
+            c.tooltip_background = rgb(0x121214).into();
+            c.tooltip_text = rgb(0xffffff).into();
+            c.tooltip_border = gpui::rgba(0xffffff1a).into();
+            // The ring of the lifted circle is the first of its shadows.
+            c.ring = gpui::transparent_black();
+            c.lift_shadow = vec![
+                BoxShadow {
+                    color: hsla(0., 0., 0.898, 0.4),
+                    offset: point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(2.),
+                    inset: false,
+                },
+                BoxShadow {
+                    color: hsla(0., 0., 0., 0.4),
+                    offset: point(px(0.), px(20.)),
+                    blur_radius: px(25.),
+                    spread_radius: px(-5.),
+                    inset: false,
+                },
+            ];
+        })
+        .shadow_follows_lift(true)
+        .metrics(|m| {
+            // The initials' line is as high as their letters (`leading-none`), an emoji a size up from them.
+            m.line_height = 14.;
+            m.emoji_font_size = 16.;
+            m.emoji_line_height = 16.;
+            m.tooltip_radius = 6.;
+            m.tooltip_priority = 2;
+        })
+        .tooltip_motion(AvatarStackTooltipMotion::Fade(Tween::new(0.15, Easing::CSS_EASE)))
+        .tooltip_arrow(false)
+        // Within the window, 8 off its edges, as gasho-web's (the first avatar sits at the sidebar's left edge).
+        .tooltip_in_window(px(EDGE));
+    div()
+        .debug_selector(|| "reactions-stack".into())
+        .pl(px(16.))
+        .pr(px(18.))
+        .pt_2()
+        .pb(px(6.))
+        .child(avatars)
 }
 
 /// The dropdown of "+N": the Reactions not in the stack, in the order they ran (the latest at the top), titled

@@ -113,8 +113,8 @@ fn run(id: &str, at: f64, summary: Option<&str>) -> AutomationRun {
 fn while_on_the_sidebar_has_the_reactions_in_place_of_the_automations(app: &mut TestAppContext) {
     let (root, cx) = window(app, 1280., true, true, Route::Home);
     assert!(at(cx, "reactions-heading").is_some());
-    let first = at(cx, "reaction-avatar-m1/a1").expect("the one that ran last is drawn");
-    let second = at(cx, "reaction-avatar-m1/a2").expect("the other is drawn");
+    let first = at(cx, "avatar-stack-item-m1/a1").expect("the one that ran last is drawn");
+    let second = at(cx, "avatar-stack-item-m1/a2").expect("the other is drawn");
     assert!(first.left() < second.left(), "the one that ran last on the left");
     assert!(at(cx, "reactions-none").is_none());
     root.update(cx, |root, _| {

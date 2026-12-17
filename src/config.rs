@@ -79,6 +79,10 @@ pub struct Config {
     /// The Reaction whose conversation was opened last, by the same key (`gasho.reactions.last`): 「Reactions」 opens it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reactions_last: Option<String>,
+    /// The session screen's header was hidden in a roomy window (gasho-web's `gasho.sessionHeader`); absent, it shows.
+    /// Kept through a logout, as the sidebar is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub session_header_hidden: bool,
 }
 
 /// How the panels beside a session were left showing what they show; absent, as a computer's gasho-web shows it first.
