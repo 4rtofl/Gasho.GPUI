@@ -22,6 +22,18 @@ pub const WELL_KNOWN_PATH: &str = "/.well-known/gasho-hub";
 /// the one before (4rtofl/Gasho.Epic#4).
 pub const PROTOCOLS: std::ops::RangeInclusive<u32> = 1..=1;
 
+/// The Gasho server's `codeAlphabet` (`go/internal/auth/auth.go` in Gasho.Hub): the characters of a registration code,
+/// without I, L, O, 0 and 1, which are easy to misread.
+pub const CODE_ALPHABET: &str = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+/// The characters of `text` a registration code has, in capitals, in order (gasho-web's `codeChars`).
+pub fn code_chars(text: &str) -> String {
+    text.chars()
+        .flat_map(char::to_uppercase)
+        .filter(|&c| CODE_ALPHABET.contains(c))
+        .collect()
+}
+
 /// The cookie gasho-hub knows a browser device by: `<deviceId>.<token>`.
 pub const DEVICE_COOKIE: &str = "gasho_device";
 
@@ -220,8 +232,18 @@ fn well_known(agent: &ureq::Agent, url: &str) -> Result<String, Error> {
     let body = read_body(&mut response).map_err(Error::Other)?;
     let known: WellKnown = serde_json::from_str(&body)
         .map_err(|_| other(format!("{WELL_KNOWN_PATH} の答えが JSON の {{\"hub\"}} ではありません")))?;
-    normalize_url(&known.hub)
-        .map_err(|_| other(format!("{WELL_KNOWN_PATH} の hub が URL ではありません: {}", known.hub)))
+    let hub = normalize_url(&known.hub)
+        .map_err(|_| other(format!("{WELL_KNOWN_PATH} の hub が URL ではありません: {}", known.hub)))?;
+    // What this app asks of it is at gasho-hub's own paths (/api/…), so only its origin is kept, as gasho-web keeps of
+    // the gasho-hub its /web/config.json names.
+    Ok(origin(&hub).to_owned())
+}
+
+/// `url`'s scheme, host and port, without its path, query and fragment: `url` starts with http:// or https://.
+fn origin(url: &str) -> &str {
+    let host = url.find("://").map_or(0, |at| at + 3);
+    let end = url[host..].find(['/', '?', '#']).map_or(url.len(), |at| host + at);
+    &url[..end]
 }
 
 /// Pairs this device with the code shown in gasho-web, as a browser does (`kind: "browser"`, the token in a cookie).
