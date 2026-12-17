@@ -3230,7 +3230,7 @@ mod tile_sort_tests {
     }
 
     /// The tile `id` moved by `key` from its handle.
-    fn tile_key(root: &Entity<Root>, cx: &mut VisualTestContext, id: &'static str, key: &str) {
+    fn tile_key(root: &Entity<Root>, cx: &mut VisualTestContext, id: &'static str, key: &'static str) {
         let key = gpui::Keystroke::parse(key).unwrap();
         root.update(cx, |root, cx| root.home_tile_key(id, &key, cx));
     }
