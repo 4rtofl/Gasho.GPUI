@@ -15,6 +15,7 @@ use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, ScheduledMessag
 use gasho_gpui::usage::now_ms;
 use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*, px, rgba};
 
+use super::anim::HoverColorsExt;
 use super::dialogs::{Dialog, SchedulePick};
 use super::icons::icon;
 use super::plus_menu::PlusItem;
@@ -53,6 +54,8 @@ fn of_session<'a>(machine: &'a MachineInfo, session: &SessionInfo) -> impl Itera
     (machine.scheduled_messages.iter()).filter(move |m| m.session_id == session_id)
 }
 
+type LinkPress = Box<dyn Fn(&mut Root, &mut Window, &mut Context<Root>)>;
+
 /// Over the box: the session's kept messages, and the time the message being written is sent at, if one is picked.
 pub(super) fn render(
     machine: &MachineInfo,
@@ -66,24 +69,23 @@ pub(super) fn render(
     }
     let offset = offset(now());
     let busy = detail.scheduling.is_some();
-    let link =
-        |id: SharedString, label: &'static str, press: Box<dyn Fn(&mut Root, &mut Window, &mut Context<Root>)>| {
-            let selector = id.clone();
-            div()
-                .id(id)
-                .debug_selector(move || selector.to_string())
-                .flex_none()
-                .rounded(px(RADIUS_MD))
-                .px(px(6.))
-                .py(px(2.))
-                .child(label)
-                .when(busy, |b| b.opacity(0.4))
-                .when(!busy, |b| {
-                    b.cursor_pointer()
-                        .hover(|s| s.bg(rgba(0xffffff14)))
-                        .on_click(cx.listener(move |this, _, window, cx| press(this, window, cx)))
-                })
-        };
+    let link = |id: SharedString, label: &'static str, press: LinkPress| {
+        let selector = id.clone();
+        div()
+            .id(id)
+            .debug_selector(move || selector.to_string())
+            .flex_none()
+            .rounded(px(RADIUS_MD))
+            .px(px(6.))
+            .py(px(2.))
+            .child(label)
+            .when(busy, |b| b.opacity(0.4))
+            .when(!busy, |b| {
+                b.cursor_pointer()
+                    .on_click(cx.listener(move |this, _, window, cx| press(this, window, cx)))
+            })
+            .hover_now(move |s| if !busy { s.bg(rgba(0xffffff14)) } else { s })
+    };
     let row = |failed: bool| {
         div()
             .flex()
@@ -207,14 +209,7 @@ impl Root {
             Some(_) => next_slot(now, offset),
             None => (detail.send_at.filter(|&at| at > now)).unwrap_or_else(|| default_send_at(session, now, offset)),
         };
-        let dialog = SchedulePick::new(
-            &machine.id,
-            &session.session_id,
-            editing.map(|(id, _)| id),
-            initial,
-            now,
-            offset,
-        );
+        let dialog = SchedulePick::new(&machine.id, editing.map(|(id, _)| id), initial, now, offset);
         let opener = self.dialog_opener_now(window, cx);
         self.open_dialog(Dialog::Schedule(dialog), cx);
         self.dialog_opener = opener;

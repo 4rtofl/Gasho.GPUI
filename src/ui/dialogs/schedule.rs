@@ -13,6 +13,7 @@ use gasho_gpui::schedule;
 use gasho_gpui::state::{ClientToHub, CommandResult};
 use gpui::{App, Context, FontWeight, SharedString, Window, div, prelude::*, px};
 
+use super::super::anim::HoverColorsExt;
 use super::super::icons::icon;
 use super::super::select::{OnPick, Select, SelectOption};
 use super::super::theme::*;
@@ -22,7 +23,6 @@ const WEEKDAYS: [&str; 7] = ["日", "月", "火", "水", "木", "金", "土"];
 
 pub struct SchedulePick {
     pub machine: String,
-    pub session_id: String,
     /// The kept message it moves; `None` for the message being written.
     pub editing: Option<String>,
     /// The time picked (ms since the epoch).
@@ -38,10 +38,9 @@ pub struct SchedulePick {
 }
 
 impl SchedulePick {
-    pub fn new(machine: &str, session_id: &str, editing: Option<String>, initial: i64, now: i64, offset: i64) -> Self {
+    pub fn new(machine: &str, editing: Option<String>, initial: i64, now: i64, offset: i64) -> Self {
         Self {
             machine: machine.to_owned(),
-            session_id: session_id.to_owned(),
             editing,
             at: initial,
             month: schedule::first_of_month(schedule::day_of(initial, offset), 0),
@@ -120,8 +119,9 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
                 .justify_center()
                 .rounded(px(RADIUS_LG))
                 .when(!enabled, |b| b.opacity(0.3))
-                .when(enabled, |b| b.cursor_pointer().hover(|s| s.bg(SURFACE_RAISED())))
-                .child(icon(name, 16., MUTED_FG())),
+                .when(enabled, |b| b.cursor_pointer())
+                .child(icon(name, 16., MUTED_FG()))
+                .hover_now(move |s| if enabled { s.bg(SURFACE_RAISED()) } else { s }),
             focus.get(&Control::ScheduleMonth(by > 0)),
             enabled && !busy,
             cx,
@@ -173,8 +173,9 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
                     .tw_text_sm()
                     .when(on, |b| b.bg(PRIMARY()).text_color(PRIMARY_FG()))
                     .when(day < today, |b| b.opacity(0.3))
-                    .when(enabled && !on, |b| b.cursor_pointer().hover(|s| s.bg(SURFACE_RAISED())))
-                    .child(date.to_string()),
+                    .when(enabled && !on, |b| b.cursor_pointer())
+                    .child(date.to_string())
+                    .hover_now(move |s| if enabled && !on { s.bg(SURFACE_RAISED()) } else { s }),
                 focus.get(&Control::ScheduleDay(day)),
                 enabled,
                 cx,
@@ -337,7 +338,7 @@ mod tests {
     const NOW: i64 = 1_797_466_020_000;
 
     fn pick(initial: i64) -> SchedulePick {
-        SchedulePick::new("m", "s", None, initial, NOW, JST)
+        SchedulePick::new("m", None, initial, NOW, JST)
     }
 
     #[test]
