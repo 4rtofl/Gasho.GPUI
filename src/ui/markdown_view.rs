@@ -22,7 +22,7 @@ use gpui::{
 };
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
-use super::conversation_pick::{Copied, Kind, Laid, Mark, Path, Picks};
+use super::conversation_pick::{Copied, Kind, Laid, Mark, Path, TextPicks};
 use super::detail::{place, render_visual};
 use super::focus_ring::FocusRingExt;
 use super::fonts::{is_cjk, mono_text};
@@ -68,7 +68,7 @@ pub(super) struct Md<'a> {
     /// Claude's reply in the conversation: its images are pictures.
     pub(super) pictures: Option<Pictures<'a>>,
     /// In the conversation, whose text is picked out with the mouse: where its pieces of text say they are drawn.
-    pub(super) picks: Option<&'a Picks>,
+    pub(super) picks: Option<&'a TextPicks>,
     pub(super) cx: &'a Context<'a, Root>,
 }
 
@@ -747,7 +747,7 @@ struct TableFit {
     outline: bool,
     /// In the conversation: where its cells say they are drawn, and where it is (a `table`, whose rows are `tr`s and
     /// cells `th`s and `td`s).
-    picks: Option<(Picks, Path)>,
+    picks: Option<(TextPicks, Path)>,
 }
 
 /// A cell of a table: its text, and the focus of each of its links.

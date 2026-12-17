@@ -305,9 +305,9 @@ impl State {
 
 /// What is picked of the conversation's text, and where its pieces were drawn, for the mouse to pick by.
 #[derive(Clone, Default)]
-pub(super) struct Picks(Rc<RefCell<State>>);
+pub(super) struct TextPicks(Rc<RefCell<State>>);
 
-impl Picks {
+impl TextPicks {
     /// Forgets where the pieces were drawn: run as the conversation is drawn again, which draws those it still has.
     pub(super) fn forget_drawn(&self) {
         let mut state = self.0.borrow_mut();
@@ -373,7 +373,7 @@ impl Picks {
         self.0.borrow().dragging
     }
 
-    /// Picks nothing. Whether something was picked.
+    /// TextPicks nothing. Whether something was picked.
     pub(super) fn clear(&self) -> bool {
         let mut state = self.0.borrow_mut();
         let picked = state.range().is_some();
@@ -450,7 +450,7 @@ impl Picks {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-impl Picks {
+impl TextPicks {
     /// Where the byte `at` of the piece drawing `text` was drawn, halfway down its line.
     pub(super) fn place_in(&self, text: &str, at: usize) -> Option<Point<Pixels>> {
         let state = self.0.borrow();
@@ -522,16 +522,8 @@ impl Mark {
 /// A piece of text that says where it was drawn, for the mouse to pick by, and shows the text cursor over its lines.
 pub(super) struct Picked<E> {
     element: E,
-    picks: Picks,
+    picks: TextPicks,
     mark: Mark,
-}
-
-impl<E: Laid> IntoElement for Picked<E> {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl<E: Laid> Element for Picked<E> {
@@ -630,7 +622,7 @@ impl Render for Layer {
         #[cfg(all(test, target_os = "linux"))]
         super::parts::drawn::count(cx.entity_id());
         let picks =
-            (self.root.upgrade()).and_then(|root| root.read(cx).detail_ref().map(|detail| detail.picks.clone()));
+            (self.root.upgrade()).and_then(|root| root.read(cx).detail_ref().map(|detail| detail.text_picks.clone()));
         canvas(
             |_, _, _| {},
             move |_, _, window, _| {

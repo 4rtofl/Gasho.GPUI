@@ -37,7 +37,7 @@ use std::time::{Duration, Instant};
 
 use super::anim::{self, GroupHoverExt, GroupLit, HoverColors, HoverColorsExt, Motion, Slots, TransitionExt, Turn};
 use super::clock::Clock;
-use super::conversation_pick::Picks;
+use super::conversation_pick::TextPicks;
 use super::enter;
 use super::focus_ring::{FocusRingExt, focus_visible};
 use super::fonts::mono_text;
@@ -2101,7 +2101,7 @@ pub(super) fn user_text(
                         &detail.transcript_cache.user_markdown(&typed),
                         detail,
                         scale,
-                        Some(&detail.picks),
+                        Some(&detail.text_picks),
                         cx,
                     ))
                     .into_any_element(),
@@ -3106,7 +3106,7 @@ fn markdown_in(
     blocks: &[Block],
     detail: &Detail,
     scale: f32,
-    picks: Option<&Picks>,
+    picks: Option<&TextPicks>,
     cx: &Context<Root>,
 ) -> AnyElement {
     markdown_view::body(
@@ -3151,7 +3151,7 @@ pub(super) fn reply_body(
                 window_height: files.window_height,
                 layer,
             }),
-            picks: Some(&detail.picks),
+            picks: Some(&detail.text_picks),
             cx,
         },
     )

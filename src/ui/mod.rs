@@ -1263,7 +1263,7 @@ struct Detail {
     /// What the reply cards of the conversation keep of their own.
     reply_cards: reply_card::Cards,
     /// What is picked of the conversation's text, to be copied.
-    picks: conversation_pick::Picks,
+    text_picks: conversation_pick::TextPicks,
 }
 
 /// An image Claude sent, read through gasho-hub's `/media/` once it is shown.
@@ -1370,7 +1370,7 @@ impl Detail {
             cancelling: None,
             transcript_cache: detail::TranscriptCache::default(),
             reply_cards: reply_card::Cards::default(),
-            picks: conversation_pick::Picks::default(),
+            text_picks: conversation_pick::TextPicks::default(),
         }
     }
 
@@ -4817,7 +4817,7 @@ impl Root {
         let Some(detail) = self.detail_ref() else {
             return;
         };
-        if detail.picks.press(event.position, event.modifiers.shift) {
+        if detail.text_picks.press(event.position, event.modifiers.shift) {
             self.parts.picked.update(cx, |_, cx| cx.notify());
         }
         if !window.default_prevented() && !self.focus.is_focused(window) && !self.focus(INPUT, cx).is_focused(window) {
@@ -4833,7 +4833,7 @@ impl Root {
     }
 
     fn let_go_of_text(&mut self, cx: &mut Context<Self>) {
-        if self.detail_ref().is_some_and(|detail| detail.picks.clear()) {
+        if self.detail_ref().is_some_and(|detail| detail.text_picks.clear()) {
             self.parts.picked.update(cx, |_, cx| cx.notify());
         }
     }
@@ -4852,7 +4852,7 @@ impl Root {
         {
             return;
         }
-        let Some(text) = self.detail_ref().and_then(|detail| detail.picks.text()) else {
+        let Some(text) = self.detail_ref().and_then(|detail| detail.text_picks.text()) else {
             return;
         };
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));

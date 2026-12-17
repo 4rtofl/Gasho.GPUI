@@ -628,7 +628,7 @@ fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root
         return Empty.into_any_element();
     };
     detail.transcript_cache.hold();
-    detail.picks.forget_drawn();
+    detail.text_picks.forget_drawn();
     root.parts.working_slot.set(None);
     let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
     let view = detail::TranscriptView {
@@ -1970,7 +1970,7 @@ mod tests {
         }));
         root.update(cx, |root, cx| root.ws_event(said, cx));
         cx.run_until_parked();
-        let picks = root.read_with(cx, |root, _| root.detail_ref().unwrap().picks.clone());
+        let picks = root.read_with(cx, |root, _| root.detail_ref().unwrap().text_picks.clone());
         let picked = root.read_with(cx, |root, _| root.parts.picked.entity_id());
         let place = |text: &str, at: usize| picks.place_in(text, at).expect("the paragraph is drawn");
         // Over the reply first, which may show what it shows under the pointer.
