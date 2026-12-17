@@ -503,6 +503,7 @@ pub fn render(
     inputs: &[Entity<TextInput>],
     view: View<'_>,
     transcript: AnyElement,
+    footer_room: footer::Room,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let open = live.open_session();
@@ -536,7 +537,12 @@ pub fn render(
             cx,
         ))
         .when_some(open, |b, (machine, session)| {
-            b.child(footer::render(live, machine, session, view.popover, cx))
+            let footer = footer::FooterView {
+                popover: view.popover,
+                phone: view.narrow,
+                room: footer_room,
+            };
+            b.child(footer::render(live, machine, session, &footer, cx))
         })
 }
 

@@ -3,14 +3,14 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use gasho_gpui::state::{
-    CodexLimitWindow, CodexLimits, DbWriteFailure, MachineInfo, MachineMemory, MachineUsage, PlanLimits, PlanUsage,
-    PlanUsageWindow, SessionInfo, UsageWindow,
+    CodexLimitWindow, CodexLimits, DbWriteFailure, MachineInfo, MachineMemory, MachineUsage, ModelUsageWindow,
+    PlanLimits, PlanUsage, PlanUsageWindow, SessionInfo, UsageWindow,
 };
 use gasho_gpui::usage::{
-    LimitKind, Tone, account_usage_line, clamp_percent, codex_limit_rows, codex_plan_name, db_write_warning,
-    elapsed_time, elapsed_time_changes, footer_rows, iso_time, limit_rows, memory_amount, memory_percent, parse_iso,
-    relative_time, relative_time_changes, relative_time_changes_in, relative_time_in, reset_label, session_limit_rows,
-    short_tokens, span_name, tone,
+    LimitKind, LimitSource, LimitsView, Tone, account_usage_line, clamp_percent, codex_limit_rows, codex_plan_name,
+    db_write_warning, elapsed_time, elapsed_time_changes, footer_rows, iso_time, limits_view, memory_amount,
+    memory_percent, on_claude_plan, parse_iso, relative_time, relative_time_changes, relative_time_changes_in,
+    relative_time_in, reset_label, reset_label_in, session_limit_rows, short_reset_in, short_tokens, span_name, tone,
 };
 
 #[test]
@@ -66,7 +66,8 @@ fn the_newer_of_what_was_read_and_what_a_reply_reported_is_shown() {
         seven_day: None,
         at: 2000.,
     };
-    let rows = limit_rows(Some(&read), Some(&reported)).unwrap();
+    let view = limits_view(Some(&read), Some(&reported)).unwrap();
+    let rows = view.rows();
     let shown: Vec<(LimitKind, f64)> = rows.iter().map(|r| (r.kind, r.percent)).collect();
     assert_eq!(
         shown,
@@ -76,11 +77,187 @@ fn the_newer_of_what_was_read_and_what_a_reply_reported_is_shown() {
             (LimitKind::SevenDaySonnet, 5.)
         ]
     );
-    let footer: Vec<&str> = footer_rows(&rows, 0.).iter().map(|r| r.short.as_str()).collect();
-    assert_eq!(footer, ["5時間", "週"]);
+    let footer: Vec<(String, u32)> = footer_rows(rows, 0.)
+        .iter()
+        .map(|(r, percent)| (r.short_label(false), *percent))
+        .collect();
+    assert_eq!(footer, [("5時間".to_owned(), 28), ("週".to_owned(), 20)]);
     // Reset since: no longer in the footer.
-    assert_eq!(footer_rows(&rows, 10_000.).len(), 1);
-    assert_eq!(limit_rows(None, None), None);
+    assert_eq!(footer_rows(rows, 10_000.).len(), 1);
+    assert_eq!(limits_view(None, None), None);
+}
+
+// gasho-web's `limitsView`: the status line has no limits of single models, so those read before stay with their time.
+#[test]
+fn limits_say_where_they_come_from_and_when_the_older_were_read() {
+    let read = PlanUsage {
+        at: 1000.,
+        available: true,
+        five_hour: window(10., None),
+        seven_day: window(20., None),
+        seven_day_sonnet: window(5., None),
+        models: vec![ModelUsageWindow {
+            name: "Fable".into(),
+            percent: 7.,
+            resets_at: None,
+        }],
+        ..PlanUsage::default()
+    };
+    let newer = PlanLimits {
+        five_hour: Some(UsageWindow {
+            percent: 28.,
+            resets_at: 9000.,
+        }),
+        seven_day: None,
+        at: 2000.,
+    };
+    let Some(LimitsView::Shown { source, at, rows }) = limits_view(Some(&read), Some(&newer)) else {
+        panic!("limits to show");
+    };
+    assert_eq!((source, at), (LimitSource::StatusLine, 2000.));
+    let times: Vec<(LimitKind, Option<f64>)> = rows.iter().map(|r| (r.kind, r.at)).collect();
+    assert_eq!(
+        times,
+        [
+            (LimitKind::FiveHour, None),
+            (LimitKind::SevenDay, Some(1000.)),
+            (LimitKind::SevenDaySonnet, Some(1000.)),
+            (LimitKind::Model, Some(1000.)),
+        ]
+    );
+    assert_eq!(rows[3].label, "週の上限（Fable）");
+    // Read after the reply: all of it is Claude.ai's, of one time.
+    let older = PlanLimits {
+        at: 500.,
+        ..newer.clone()
+    };
+    let Some(LimitsView::Shown { source, at, rows }) = limits_view(Some(&read), Some(&older)) else {
+        panic!("limits to show");
+    };
+    assert_eq!((source, at), (LimitSource::Usage, 1000.));
+    assert!(rows.iter().all(|r| r.at.is_none()));
+    assert_eq!(rows[0].percent, 10.);
+    // Not on a plan get_usage can read: the status line's, if a reply told them; else none at all.
+    let unread = PlanUsage {
+        at: 3000.,
+        available: false,
+        ..PlanUsage::default()
+    };
+    assert_eq!(limits_view(Some(&unread), None), Some(LimitsView::NoPlan));
+    let Some(LimitsView::Shown { source, rows, .. }) = limits_view(Some(&unread), Some(&newer)) else {
+        panic!("limits to show");
+    };
+    assert_eq!(source, LimitSource::StatusLine);
+    assert!(rows.iter().all(|r| r.at.is_none()));
+}
+
+// gasho-web's `shortLabel`.
+#[test]
+fn the_footer_names_each_limit_shortly() {
+    let read = PlanUsage {
+        available: true,
+        five_hour: window(10., None),
+        seven_day: window(20., None),
+        seven_day_sonnet: window(5., None),
+        models: vec![ModelUsageWindow {
+            name: "Fable".into(),
+            percent: 7.,
+            resets_at: None,
+        }],
+        ..PlanUsage::default()
+    };
+    let view = limits_view(Some(&read), None).unwrap();
+    let names = |phone: bool| -> Vec<String> { view.rows().iter().map(|r| r.short_label(phone)).collect() };
+    assert_eq!(names(false), ["5時間", "週", "Sonnet 週", "Fable 週"]);
+    assert_eq!(names(true), ["5h", "週", "Sonnet", "Fable"]);
+    let codex = codex_limit_rows(Some(&CodexLimits {
+        primary: codex_window(3., Some(43_200.)),
+        secondary: codex_window(1., None),
+        ..CodexLimits::default()
+    }));
+    let codex: Vec<String> = codex.iter().map(|r| r.short_label(true)).collect();
+    assert_eq!(codex, ["30日", "上限"]);
+}
+
+// gasho-web's `resetLabel` and `shortReset`, in Japan's time.
+#[test]
+fn resets_are_said_by_the_clock() {
+    const JST: i64 = 9 * 3600;
+    // 2026-11-18 (Wed) 10:00 JST.
+    let now = 1_794_963_600_000.;
+    let minute = 60_000.;
+    let five_pm = 1_794_988_800_000.;
+    assert_eq!(reset_label_in(five_pm, now, JST), "17:00 にリセット");
+    // Claude.ai gives 13:59:59.7 for 14:00.
+    assert_eq!(reset_label_in(1_794_977_999_700., now, JST), "14:00 にリセット");
+    // 2026-11-19 (Thu) 9:05: the hour is not padded.
+    assert_eq!(
+        reset_label_in(1_795_046_700_000., now, JST),
+        "11月19日（木）9:05 にリセット"
+    );
+    assert_eq!(reset_label_in(now, now, JST), "リセット済み");
+    assert_eq!(reset_label(0., 1.), "リセット済み");
+
+    assert_eq!(
+        short_reset_in(LimitKind::FiveHour, now + 120. * minute, now, JST),
+        "2:00 後"
+    );
+    assert_eq!(
+        short_reset_in(LimitKind::FiveHour, now + 133. * minute, now, JST),
+        "2:13 後"
+    );
+    assert_eq!(short_reset_in(LimitKind::SevenDay, five_pm, now, JST), "17:00 まで");
+    // 2026-11-29 17:00.
+    assert_eq!(
+        short_reset_in(LimitKind::SevenDay, 1_795_939_200_000., now, JST),
+        "11/29 まで"
+    );
+    assert_eq!(
+        short_reset_in(LimitKind::Window, 1_795_939_200_000., now, JST),
+        "11/29 まで"
+    );
+}
+
+// gasho-web's `shownPercent`: a share read before a reset no longer holds after it.
+#[test]
+fn a_limit_shows_no_share_once_reset() {
+    let rows = codex_limit_rows(Some(&CodexLimits {
+        primary: Some(CodexLimitWindow {
+            percent: 41.6,
+            minutes: Some(300.),
+            resets_at: Some(5000.),
+        }),
+        ..CodexLimits::default()
+    }));
+    assert_eq!(rows[0].shown_percent(4999.), Some(41));
+    assert_eq!(rows[0].shown_percent(5000.), None);
+}
+
+// A session of an API connection (4rtofl/Gasho.Epic#715) has no Claude.ai plan to show the limits of.
+#[test]
+fn a_session_of_an_api_connection_shows_no_plan() {
+    let machine: MachineInfo = serde_json::from_value(serde_json::json!({
+        "id": "m1", "name": "desk", "connected": true, "canPickAccount": true,
+        "accounts": {"claude": {"accounts": [
+            {"id": "home", "status": "available", "default": true},
+            {"id": "gw", "status": "available", "default": false, "api": {"name": "Gateway", "model": "m"}},
+        ]}},
+    }))
+    .unwrap();
+    let session = |account: Option<&str>| SessionInfo {
+        account: account.map(Into::into),
+        limits: reported(20., 2000.),
+        ..SessionInfo::default()
+    };
+    assert!(on_claude_plan(&machine, &session(None)));
+    assert!(on_claude_plan(&machine, &session(Some("home"))));
+    assert!(!on_claude_plan(&machine, &session(Some("gw"))));
+    assert!(session_limit_rows(&machine, &session(Some("gw")), None).is_empty());
+    let codex = SessionInfo {
+        agent: Some("codex".into()),
+        ..SessionInfo::default()
+    };
+    assert!(!on_claude_plan(&machine, &codex));
 }
 
 #[test]
@@ -88,8 +265,6 @@ fn times_are_said_from_now() {
     assert_eq!(relative_time(0., 30_000.), "たった今");
     assert_eq!(relative_time(0., 120_000.), "2 分前");
     assert_eq!(relative_time(0., 3. * 3_600_000.), "3 時間前");
-    assert_eq!(reset_label(0., 1.), "リセット済み");
-    assert_eq!(reset_label(133. * 60_000., 0.), "2 時間 13 分後にリセット");
 }
 
 // gasho-web's `relativeTime`: from 45 seconds, rounded; past a day, the days of the calendar here.
@@ -202,15 +377,15 @@ fn the_limits_of_codexs_plan_follow_the_windows_it_tells() {
         ..CodexLimits::default()
     };
     let rows = codex_limit_rows(Some(&paid));
-    let shown: Vec<(LimitKind, &str, &str)> = rows
+    let shown: Vec<(LimitKind, &str, String)> = rows
         .iter()
-        .map(|r| (r.kind, r.label.as_str(), r.short.as_str()))
+        .map(|r| (r.kind, r.label.as_str(), r.short_label(false)))
         .collect();
     assert_eq!(
         shown,
         [
-            (LimitKind::FiveHour, "5時間の上限", "5時間"),
-            (LimitKind::Window, "週の上限", "週")
+            (LimitKind::FiveHour, "5時間の上限", "5時間".to_owned()),
+            (LimitKind::Window, "週の上限", "週".to_owned())
         ]
     );
     // The free plan has a single window of 30 days, and Codex may tell no length at all.
@@ -220,10 +395,13 @@ fn the_limits_of_codexs_plan_follow_the_windows_it_tells() {
         ..CodexLimits::default()
     };
     let rows = codex_limit_rows(Some(&free));
-    assert_eq!((rows[0].short.as_str(), rows[0].kind), ("30日", LimitKind::Window));
     assert_eq!(
-        (rows[1].label.as_str(), rows[1].short.as_str()),
-        ("使用量の上限", "上限")
+        (rows[0].short_label(false), rows[0].kind),
+        ("30日".to_owned(), LimitKind::Window)
+    );
+    assert_eq!(
+        (rows[1].label.as_str(), rows[1].short_label(false)),
+        ("使用量の上限", "上限".to_owned())
     );
 }
 
