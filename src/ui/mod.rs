@@ -19,6 +19,7 @@ mod cleared;
 mod clock;
 mod clone_palette;
 mod composer;
+mod conversation_pick;
 mod detail;
 mod devices;
 mod dialogs;
@@ -1264,6 +1265,8 @@ struct Detail {
     transcript_cache: detail::TranscriptCache,
     /// What the reply cards of the conversation keep of their own.
     reply_cards: reply_card::Cards,
+    /// What is picked of the conversation's text, to be copied.
+    text_picks: conversation_pick::TextPicks,
 }
 
 /// An image Claude sent, read through gasho-hub's `/media/` once it is shown.
@@ -1370,6 +1373,7 @@ impl Detail {
             cancelling: None,
             transcript_cache: detail::TranscriptCache::default(),
             reply_cards: reply_card::Cards::default(),
+            text_picks: conversation_pick::TextPicks::default(),
         }
     }
 
@@ -4801,14 +4805,76 @@ impl Root {
         }
     }
 
-    /// The message box was clicked or typed in again.
+    /// The focus is within the message box as gasho-web's `focus-within` takes it, in its field or on a button of its
+    /// toolbar, and the box was not left for the conversation since.
+    fn focus_within_box(&self, window: &Window, cx: &App) -> bool {
+        (self.focus(INPUT, cx).is_focused(window) || self.toolbar_focus.has(window))
+            && self.detail_ref().is_some_and(|detail| !detail.left_box)
+    }
+
+    /// The message box was clicked or typed in again: what was picked of the conversation is let go of, as a page's
+    /// text is once the focus goes to a field.
     fn back_in_box(&mut self, cx: &mut Context<Self>) {
+        self.let_go_of_text(cx);
         if let Some(detail) = self.detail_mut()
             && detail.left_box
         {
             detail.left_box = false;
             cx.notify();
         }
+    }
+
+    /// A press in the conversation starts picking its text there (a word with two clicks, a paragraph with three), or
+    /// with Shift, moves the pick's end there. The terminal gives up the focus to the window, as to a page's text
+    /// pressed, for Ctrl+C to copy what is picked and not to interrupt; what else has it keeps it, as what is pressed
+    /// may have just taken it (a field, a link).
+    fn press_text(&mut self, event: &gpui::MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(detail) = self.detail_ref() else {
+            return;
+        };
+        if detail
+            .text_picks
+            .press(event.position, event.modifiers.shift, event.click_count)
+        {
+            self.parts.picked.update(cx, |_, cx| cx.notify());
+        }
+        if self.terminal_focused(window) {
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    /// A press out of the conversation lets go of what was picked of it, as a press elsewhere in a page does.
+    fn press_out_of_text(&mut self, event: &gpui::MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if event.button == gpui::MouseButton::Left {
+            self.let_go_of_text(cx);
+        }
+    }
+
+    fn let_go_of_text(&mut self, cx: &mut Context<Self>) {
+        if self.detail_ref().is_some_and(|detail| detail.text_picks.clear()) {
+            self.parts.picked.update(cx, |_, cx| cx.notify());
+        }
+    }
+
+    /// Ctrl+C (⌘C) copies what is picked of the conversation, before what has the keys takes them: the page's
+    /// selection is the one copied, once the conversation was pressed. The terminal keeps its Ctrl+C, an interrupt.
+    fn copy_picked(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        let modifiers = keystroke.modifiers;
+        if keystroke.key != "c"
+            || !modifiers.secondary(cx)
+            || modifiers.alt
+            || modifiers.shift
+            || self.keys_owned()
+            || self.terminal_focused(window)
+        {
+            return;
+        }
+        let Some(text) = self.detail_ref().and_then(|detail| detail.text_picks.text()) else {
+            return;
+        };
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        cx.stop_propagation();
     }
 
     /// Says why files were not attached (`None`: all were), for 5 seconds unless something says otherwise meanwhile
@@ -5182,6 +5248,7 @@ impl Render for Root {
                     self.outside_banner_for(live, &m.id, folder)
                 });
                 let typing = self.focus(INPUT, cx).is_focused(window) && !detail.left_box;
+                let focus_within = self.focus_within_box(window, cx);
                 let view = detail::View {
                     header_open: self.header_open(),
                     narrow: self.sidebar.narrow,
@@ -5203,7 +5270,7 @@ impl Render for Root {
                     toolbar: &self.toolbar_focus,
                     list_active: self.list_keys.active,
                     plus: self.plus_items(),
-                    typing,
+                    focus_within,
                     panel: &self.panel,
                 };
                 let transcript = self.parts.transcript();

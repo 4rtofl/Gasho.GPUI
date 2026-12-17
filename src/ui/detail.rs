@@ -37,6 +37,7 @@ use std::time::{Duration, Instant};
 
 use super::anim::{self, GroupHoverExt, GroupLit, HoverColors, HoverColorsExt, Motion, Slots, TransitionExt, Turn};
 use super::clock::Clock;
+use super::conversation_pick::TextPicks;
 use super::enter;
 use super::focus_ring::{FocusRingExt, focus_visible};
 use super::fonts::mono_text;
@@ -444,8 +445,8 @@ pub struct View<'a> {
     pub(super) list_active: Option<usize>,
     /// The items other features add to the "＋" menu ([`super::Root::plus_items`]).
     pub(super) plus: Vec<super::plus_menu::PlusItem>,
-    /// The message box has the focus and was not left for the conversation: its lists show, and its border is lit.
-    pub typing: bool,
+    /// The focus is within the message box (`focus-within`): its ring is lit.
+    pub focus_within: bool,
     /// The panel beside the session (the header lights what opens it).
     pub(super) panel: &'a SidePanel,
 }
@@ -1026,7 +1027,6 @@ fn render_transcript(
                     let drawn = reply_card::Drawn {
                         cards,
                         state: &detail.reply_cards,
-                        copied: detail.copied.as_deref(),
                         wide: view.wide,
                         layer: view.layer,
                         scale,
@@ -1086,6 +1086,7 @@ fn render_transcript(
         .flex_col()
         // Before the transcript: its prepaint scrolls the transcript before the transcript is placed in the frame.
         .child(glide_frames(detail.glide.clone(), detail.scroll.clone()))
+        .child(detail.text_picks.autoscroll_frames(detail.scroll.clone()))
         .child(rows)
         .child(render_sent_prompts(
             grouped.sent.clone(),
@@ -2098,11 +2099,12 @@ pub(super) fn user_text(
                     .debug_selector(|| "user-said".into())
                     .flex()
                     .flex_col()
-                    .child(markdown_body(
+                    .child(markdown_in(
                         &key,
                         &detail.transcript_cache.user_markdown(&typed),
                         detail,
                         scale,
+                        Some(&detail.text_picks),
                         cx,
                     ))
                     .into_any_element(),
@@ -3098,6 +3100,18 @@ pub(super) fn markdown_body(
     scale: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
+    markdown_in(key, blocks, detail, scale, None, cx)
+}
+
+/// Markdown as gasho-web's `MarkdownText` draws it; in the conversation, its text picked out with the mouse (`picks`).
+fn markdown_in(
+    key: &str,
+    blocks: &[Block],
+    detail: &Detail,
+    scale: f32,
+    picks: Option<&TextPicks>,
+    cx: &Context<Root>,
+) -> AnyElement {
     markdown_view::body(
         key,
         blocks,
@@ -3108,6 +3122,7 @@ pub(super) fn markdown_body(
             reply: false,
             data_table: false,
             pictures: None,
+            picks,
             cx,
         },
     )
@@ -3139,6 +3154,7 @@ pub(super) fn reply_body(
                 window_height: files.window_height,
                 layer,
             }),
+            picks: Some(&detail.text_picks),
             cx,
         },
     )

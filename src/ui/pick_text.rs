@@ -16,9 +16,9 @@ use gpui::{
 use super::fonts::{MonoText, mono_text};
 
 /// The ground of what is picked, as the text fields draw it (white at 20%).
-const PICKED: u32 = 0xffffff33;
+pub(super) const PICKED: u32 = 0xffffff33;
 /// How far a picked line break reaches past its line's end, as a browser marks it.
-const LINE_BREAK: f32 = 6.;
+pub(super) const LINE_BREAK: f32 = 6.;
 
 /// A place in the text: a byte of one piece.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
