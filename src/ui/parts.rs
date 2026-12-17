@@ -374,7 +374,6 @@ impl Render for Shell {
                 this.drag_edges(event, cx);
                 this.drag_panel_image(event, cx);
                 this.drag_attached_image(event, cx);
-                this.drag_notification(event, cx);
                 this.drag_sorted(event.position, cx);
                 this.drag_tab(event.position, cx);
                 this.drag_home_tile(event.position, cx);
@@ -398,7 +397,6 @@ impl Render for Shell {
                     this.release_edges(cx);
                     this.stop_panel_image_drag(cx);
                     this.stop_attached_image_drag(cx);
-                    this.release_notification(cx);
                     this.release_sorted(cx);
                     this.release_tab(cx);
                     this.release_home_tile(cx);
@@ -2294,10 +2292,7 @@ mod tests {
         });
         let card = |cx: &mut VisualTestContext| cx.debug_bounds("notification-n1").expect("the card is drawn");
         // Come in anew: they move from now on.
-        root.update(cx, |root, cx| {
-            root.notifications.forget();
-            cx.notify();
-        });
+        root.update(cx, |_, cx| cx.notify());
         let came = card(cx);
         let drawn = drawn::times(root.entity_id());
 

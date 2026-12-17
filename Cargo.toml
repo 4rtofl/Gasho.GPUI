@@ -13,7 +13,7 @@ license = "MPL-2.0"
 [dependencies]
 async-channel = "2"
 # EasyUI's components (src/ui), themed in Gasho's colors.
-egpui = "0.3.0"
+egpui = { git = "https://github.com/4rtofl/EGPUI", branch = "feat/gasho-small" }
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["x11", "wayland", "font-kit"] }
 markdown = "1.0.0"

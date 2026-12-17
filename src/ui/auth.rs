@@ -7,17 +7,70 @@
 //! form here, opened to change it.
 
 use crate::ui::theme::{NEUTRAL_300, SURFACE, alpha};
-use gpui::{AnyElement, Context, Entity, FontWeight, div, prelude::*, px};
+use egpui::OTPInput;
+use gasho_gpui::hub::code_chars;
+use gpui::{AnyElement, Context, Entity, FontWeight, Hsla, Window, div, prelude::*, px, rgba};
 
 use super::anim::HoverColorsExt;
 use super::icons::icon;
-use super::input::TextInput;
 use super::tab_stops::focusable;
 use super::theme::{
-    BACKGROUND, DESTRUCTIVE, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_2XL, RADIUS_MD, TwText, border,
-    button, quiet_button,
+    BACKGROUND, DESTRUCTIVE, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_2XL, RADIUS_LG, RADIUS_MD, TwText,
+    border, border_hover, button, quiet_button,
 };
-use super::{CODE, CODE_GROUPS, NAME, Root, Screen, URL};
+use super::{CODE_GROUPS, NAME, Root, Screen, URL};
+
+/// The boxes of a registration code, a character each (gasho-web's `components/ui/otp-input.tsx`, EasyUI's OTP Input
+/// changed for Gasho's codes): the characters of the Gasho server's `codeAlphabet` alone, in capitals, a "-" between
+/// the groups; a paste fills the boxes from the first. The last box filled sends the keys to the name
+/// (`onComplete`), and Enter registers the device.
+pub(super) fn code_input(window: &mut Window, cx: &mut Context<Root>) -> Entity<OTPInput> {
+    let root = cx.entity().downgrade();
+    let (typed, filled) = (root.clone(), root.clone());
+    cx.new(|cx| {
+        OTPInput::new(window, cx)
+            .groups(CODE_GROUPS)
+            .separator("-")
+            .accept(code_chars)
+            .contiguous(true)
+            .focus_outline(false)
+            .metrics(|m| {
+                // `h-12 flex-1 rounded-lg`, in a row of `gap-1.5`; `font-mono text-lg`.
+                m.fill = true;
+                m.gap = 6.;
+                m.box_height = 48.;
+                m.radius = Some(RADIUS_LG);
+                m.font_family = Some(MONO.into());
+                m.font_size = 18.;
+                m.line_height = 28.;
+            })
+            .colors(|c| {
+                c.background = BACKGROUND().into();
+                c.text = FOREGROUND().into();
+                c.border = border().into();
+                // `focus:border-border-hover`.
+                c.border_focused = border_hover().into();
+                c.separator = MUTED_FG().into();
+                c.selection = Some(Hsla::from(rgba(0xffffff33)));
+                c.caret = Some(FOREGROUND().into());
+            })
+            .selectors(|s| {
+                s.root = Some("register-code".into());
+                s.boxes = Some("code-box".into());
+            })
+            .on_change(move |_, _, cx| {
+                typed.update(cx, |_, cx| cx.notify()).ok();
+            })
+            .on_complete(move |_, window, cx| {
+                filled
+                    .update(cx, |this, cx| window.focus(&this.focus(NAME, cx), cx))
+                    .ok();
+            })
+            .on_submit(move |_, _, cx| {
+                root.update(cx, |this, cx| this.pair(cx)).ok();
+            })
+    })
+}
 
 pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> AnyElement {
     let card = div()
@@ -76,9 +129,11 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                 "この端末を登録する",
                 "Gasho を使うには、登録コードでこの端末を登録します。",
             ))
-            .child(field("登録コード", &root.inputs[CODE]))
-            .child(field("この端末の名前", &root.inputs[NAME]))
-            .when(root.show_server, |b| b.child(field("サーバー URL", &root.inputs[URL])))
+            .children(root.code.clone().map(|code| field("登録コード", code)))
+            .child(field("この端末の名前", root.inputs[NAME].clone()))
+            .when(root.show_server, |b| {
+                b.child(field("サーバー URL", root.inputs[URL].clone()))
+            })
             .children(error)
             .child({
                 let pair = div()
@@ -192,13 +247,13 @@ fn heading(name: &'static str, title: &'static str, text: impl Into<gpui::Shared
         .child(div().tw_text_sm().text_color(MUTED_FG()).child(text.into()))
 }
 
-fn field(label: &'static str, input: &Entity<TextInput>) -> impl IntoElement {
+fn field(label: &'static str, input: impl IntoElement) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
         .gap(px(6.))
         .child(div().tw_text_xs().text_color(MUTED_FG()).child(label))
-        .child(input.clone())
+        .child(input)
 }
 
 fn bullet(text: gpui::Div) -> impl IntoElement {
@@ -226,8 +281,8 @@ mod tests {
     use super::super::input::TextInput;
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
-    use super::super::{CODE, CODE_GROUPS, NAME, Root, Screen, URL};
-    use super::dashed;
+    use super::super::{NAME, Root, Screen, URL};
+    use super::{code_input, dashed};
 
     /// A window on the registration form, as `Root::new` makes its fields, the keys in the code.
     fn pairing(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
@@ -236,25 +291,26 @@ mod tests {
             root.screen = Screen::Pair;
             root.inputs[URL] = cx.new(|cx| TextInput::new(false, "http://hub:7742", "", cx).tab_stop());
             root.inputs[NAME] = cx.new(|cx| TextInput::new(false, "", "", cx).max_len(60).tab_stop());
-            root.inputs[CODE] = cx.new(|cx| TextInput::new(false, "", "", cx).boxes(&CODE_GROUPS).tab_stop());
             root
         });
         cx.update(|window, cx| {
             window.activate_window();
-            // The tests' root is not told of what is typed, as `Root::new`'s is.
             root.update(cx, |root, cx| {
-                for index in [URL, NAME, CODE] {
+                root.code = Some(code_input(window, cx));
+                // The tests' root is not told of what is typed, as `Root::new`'s is.
+                for index in [URL, NAME] {
                     let input = root.inputs[index].clone();
                     cx.subscribe_in(&input, window, move |root, _, event, window, cx| {
                         root.input_event(index, event, window, cx)
                     })
                     .detach();
                 }
+                if let Some(code) = &root.code {
+                    code.update(cx, |code, cx| code.focus(window, cx));
+                }
             });
         });
         cx.simulate_resize(size(px(800.), px(700.)));
-        let code = focus_of(&root, CODE, cx);
-        cx.update(|window, cx| window.focus(&code, cx));
         redraw(&root, cx);
         (root, cx)
     }
@@ -273,11 +329,12 @@ mod tests {
         cx.update(|window, _| focus.is_focused(window))
     }
 
-    fn code(root: &Entity<Root>, cx: &mut VisualTestContext) -> (String, usize) {
-        root.read_with(cx, |root, cx| {
-            let input = root.inputs[CODE].read(cx);
-            (input.text().to_owned(), input.box_at())
-        })
+    fn code_has_focus(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| root.read(cx).code_focused(window, cx))
+    }
+
+    fn code(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
+        root.read_with(cx, |root, cx| root.code_value(cx))
     }
 
     fn keys(root: &Entity<Root>, keys: &str, cx: &mut VisualTestContext) {
@@ -285,32 +342,21 @@ mod tests {
         redraw(root, cx);
     }
 
-    // gasho-web's OtpInput: the characters of the code alone, in capitals, a box each; Backspace and the arrows move
-    // among the boxes, a character typed replaces the box's, and the last box filled sends the keys to the name.
+    // gasho-web's OtpInput: the characters of the code alone, in capitals, a box each; the last box filled sends the
+    // keys to the name.
     #[gpui::test]
     fn the_code_takes_its_characters_in_capitals_a_box_each_and_goes_on_to_the_name(app: &mut TestAppContext) {
         let (root, cx) = pairing(app);
+        assert!(code_has_focus(&root, cx));
         cx.simulate_input("ab-cdi0");
         redraw(&root, cx);
-        assert_eq!(code(&root, cx), ("ABCD".into(), 4), "the 5th box waits");
-        keys(&root, "left left", cx);
-        assert_eq!(code(&root, cx).1, 2);
-        cx.simulate_input("x");
-        redraw(&root, cx);
-        assert_eq!(code(&root, cx), ("ABXD".into(), 3), "C replaced, on to the box of D");
-        keys(&root, "backspace", cx);
-        assert_eq!(code(&root, cx), ("ABX".into(), 3), "D taken out of its box");
-        keys(&root, "backspace", cx);
-        assert_eq!(
-            code(&root, cx),
-            ("AB".into(), 2),
-            "the empty box goes back to the one before"
-        );
+        assert_eq!(code(&root, cx), "ABCD", "what the code has none of is left out");
+        assert!(code_has_focus(&root, cx), "the 5th box waits");
         assert!(!root.read_with(cx, |root, cx| root.pair_ready(cx)));
 
-        cx.simulate_input("cdef23");
+        cx.simulate_input("ef23");
         redraw(&root, cx);
-        assert_eq!(code(&root, cx).0, "ABCDEF23");
+        assert_eq!(code(&root, cx), "ABCDEF23");
         assert!(has_focus(&root, NAME, cx), "every box filled: on to the name");
         assert_eq!(dashed("ABCDEF23"), "ABCD-EF23");
     }
@@ -323,7 +369,7 @@ mod tests {
         cx.write_to_clipboard(ClipboardItem::new_string("xy-zw 2345 6789".into()));
         keys(&root, "ctrl-v", cx);
         assert_eq!(
-            code(&root, cx).0,
+            code(&root, cx),
             "XYZW2345",
             "the first 8 the code takes, in place of ZZ"
         );
@@ -346,17 +392,12 @@ mod tests {
     }
 
     // gasho-web's form: the boxes, the name, then 「登録する」 once it can be pressed; here also 「変更」 of the server's URL.
-    // Tab goes box by box over the characters typed, as each box of gasho-web is a field of its own.
     #[gpui::test]
     fn tab_goes_through_the_boxes_the_name_and_the_buttons(app: &mut TestAppContext) {
         let (root, cx) = pairing(app);
         cx.simulate_input("abcd");
-        keys(&root, "shift-tab shift-tab", cx);
-        assert_eq!(code(&root, cx).1, 2);
-        keys(&root, "tab tab", cx);
-        assert_eq!(code(&root, cx).1, 4, "the first empty box");
         keys(&root, "tab", cx);
-        assert!(has_focus(&root, NAME, cx));
+        assert!(has_focus(&root, NAME, cx), "from the first empty box, out of the code");
         cx.simulate_input("desk");
         redraw(&root, cx);
         keys(&root, "tab", cx);
@@ -369,8 +410,13 @@ mod tests {
             "「登録する」 cannot be pressed with half a code: not Tab's"
         );
 
-        let code_focus = focus_of(&root, CODE, cx);
-        cx.update(|window, cx| window.focus(&code_focus, cx));
+        cx.update(|window, cx| {
+            root.update(cx, |root, cx| {
+                if let Some(code) = &root.code {
+                    code.update(cx, |code, cx| code.focus(window, cx));
+                }
+            });
+        });
         cx.simulate_input("ef23");
         redraw(&root, cx);
         assert!(has_focus(&root, NAME, cx));
