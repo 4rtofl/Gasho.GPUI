@@ -169,6 +169,32 @@ impl Root {
         true
     }
 
+    /// Whether the focus is on a control of the accounts' list, a plugin's detail or the screen shown, which the render
+    /// leaves where it is: a control that is no longer drawn keeps the focus, so those of a screen left count for none.
+    pub(super) fn screen_control_focused(&self, window: &Window, cx: &App) -> bool {
+        let Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        let grid = &self.plugins.grid;
+        let plugin_detail = matches!(live.dialog, Some(Dialog::PluginDetail(_)));
+        (self.accounts.open && self.accounts.has_focus(window, cx))
+            || (plugin_detail
+                && grid
+                    .detail_focus
+                    .as_ref()
+                    .is_some_and(|f| f.contains_focused(window, cx)))
+            || match live.route {
+                Route::Devices => self.devices.stops.focused(window),
+                Route::Automations => {
+                    self.automations.stops.focused(window) || self.automations.sort_focus.is_focused(window)
+                }
+                Route::Plugins => {
+                    grid.stops.focused(window) || grid.tab_focus.as_ref().is_some_and(|f| f.is_focused(window))
+                }
+                _ => false,
+            }
+    }
+
     /// Moves the focus to the accounts' first control as the list opens, and back to what had it as the list closes
     /// with the focus in it, as gasho-web's popover does (Radix's `onOpenAutoFocus` and `onCloseAutoFocus`).
     pub(super) fn sync_accounts_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {

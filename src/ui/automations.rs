@@ -91,7 +91,7 @@ pub(super) struct RunRow {
 
 pub(super) struct Automations {
     search: Entity<TextInput>,
-    sort_focus: FocusHandle,
+    pub(super) sort_focus: FocusHandle,
     /// The switches pressed, by request: the working server and the automation.
     switching: HashMap<String, (String, String)>,
     /// Why a switch did not change, by working server and automation.

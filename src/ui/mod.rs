@@ -4974,6 +4974,7 @@ impl Render for Root {
             && !self.home_tiles.focused(window)
             && !self.beta_page.focused(window)
             && !self.settings.focused(window)
+            && !self.screen_control_focused(window, cx)
             && !self.edge_focus.has(window)
             && !self.in_docked_panel(window, cx)
             // The list of the messages sent, the effort level's slider, the model list or the effort menu took the keys
