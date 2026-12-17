@@ -15,8 +15,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use egpui::NotificationStack;
 use egpui::notification_stack::{NotificationItem, NotificationKind, StackLayout};
+use egpui::{NotificationFocus, NotificationStack};
 use gasho_gpui::bulk_update::daemon_update_to;
 use gasho_gpui::config;
 use gasho_gpui::dashboard::{
@@ -1173,15 +1173,18 @@ fn session_card(
 
 /// What the home's notifications keep between frames.
 pub struct Notifications {
-    /// The element that holds egpui's stack, a stop of the window before its buttons and cards: the keys are in the
-    /// stack while it contains the focus.
+    /// The element that holds egpui's stack: the keys are in the stack while it contains the focus.
     focus: FocusHandle,
+    /// The stops of the stack Tab goes through, which it fills as it is drawn: Tab and Shift+Tab come into the stack
+    /// at its first and last.
+    stops: NotificationFocus,
 }
 
 impl Notifications {
     pub(super) fn new(cx: &App) -> Self {
         Self {
-            focus: cx.focus_handle().tab_stop(true),
+            focus: cx.focus_handle(),
+            stops: NotificationFocus::new(),
         }
     }
 }
@@ -1246,18 +1249,16 @@ impl Root {
             stops[0].clone()
         };
         if self.notifications.focus.contains_focused(window, cx) {
-            // egpui's buttons and cards are stops of the window: Tab goes among them by its order, past the element that
-            // holds them, and leaves them for the tiles.
+            // egpui's buttons and cards are stops of the window: Tab goes among them by its order, and leaves them for
+            // the tiles.
             tab_stops::step(m.shift, window, cx);
-            if self.notifications.focus.is_focused(window) {
-                tab_stops::step(m.shift, window, cx);
-            }
             if !self.notifications.focus.contains_focused(window, cx) {
                 edge.focus(None, &self.home_scroll, window, cx);
             }
             focus_ring::moved_by_key(window, cx);
             return true;
         }
+        let mut left_tiles = false;
         if let Some(at) = stops.iter().position(|focus| focus.handle.is_focused(window)) {
             let next = if m.shift { at.checked_sub(1) } else { Some(at + 1) };
             if let Some(focus) = next.and_then(|i| stops.get(i)) {
@@ -1265,15 +1266,18 @@ impl Root {
                 return true;
             }
             window.focus(&self.focus, cx);
+            left_tiles = true;
         }
 
-        // The notifications come before the tiles: Tab comes into them first, to the first of their buttons.
-        let unread = matches!(&self.screen, Screen::Connected(live) if !unread_notifications(live).is_empty());
-        if unread && !m.shift {
-            window.focus(&self.notifications.focus, cx);
-            window.focus_next(cx);
-            focus_ring::moved_by_key(window, cx);
+        // The notifications come before the tiles: Tab comes into them first, at the first of their stops, and Shift+Tab
+        // from the first tile at the last.
+        let stops = &self.notifications.stops;
+        let entered = if !m.shift {
+            stops.focus_first(window, cx)
         } else {
+            left_tiles && stops.focus_last(window, cx)
+        };
+        if !entered {
             edge.focus(None, &self.home_scroll, window, cx);
         }
         true
@@ -1464,6 +1468,7 @@ fn render_notifications(
     let (dismissed, selected, all) = (root.clone(), root.clone(), root);
     let stack = NotificationStack::new("home-notifications")
         .notifications(items)
+        .stops(&state.stops)
         .simulate(false)
         .on_dismiss(move |id, _, cx| {
             dismissed
