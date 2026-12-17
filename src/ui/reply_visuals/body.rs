@@ -175,8 +175,10 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
     )
 }
 
-/// The categories of a bar chart: each one's name, and the value of each series the check found in it.
-fn bars(spec: &Value) -> Option<Vec<(String, Vec<(String, f64)>)>> {
+/// A category of a bar chart: its name, and the value of each series the check found in it.
+type Bar = (String, Vec<(String, f64)>);
+
+fn bars(spec: &Value) -> Option<Vec<Bar>> {
     let keys: Vec<&str> = spec["series"]
         .as_array()?
         .iter()
