@@ -26,8 +26,8 @@ use super::detail::{place, render_visual};
 use super::focus_ring::FocusRingExt;
 use super::fonts::{is_cjk, mono_text};
 use super::icons::icon;
-use super::rich_text::{CODE_ROOM, Inlines, Link, Piece, Title, rich_text, runs_of};
-use super::tab_stops::{BUTTON_KEYS, act};
+use super::rich_text::{CODE_ROOM, Inlines, Link, Piece, RichText, Title, rich_text, runs_of};
+use super::tab_stops::{BUTTON_KEYS, Stop, act};
 use super::theme::*;
 use super::{Detail, MediaEntry, Root};
 
@@ -285,6 +285,20 @@ impl Md<'_> {
         }
     }
 
+    /// `inlines` drawn as `id`, its links controls the keys come to: ringed in a card as gasho-web's `Link` is, elsewhere
+    /// as Chromium rings an `<a>` (`components/markdown.tsx`'s have no ring of their own).
+    fn rich(&self, id: SharedString, inlines: Inlines) -> RichText {
+        let stops = self.link_stops(&id, &inlines);
+        rich_text(id, Rc::new(inlines)).keys(stops, self.look == Look::Text)
+    }
+
+    /// The focus of each of the links of `inlines`, drawn as `id`.
+    fn link_stops(&self, id: &str, inlines: &Inlines) -> Vec<Stop> {
+        (0..inlines.links.len())
+            .map(|n| self.detail.stops.stop(format!("{id}-link-{n}"), self.cx))
+            .collect()
+    }
+
     /// The text of a paragraph or a heading. With [`Pictures`], the images that are pictures are cut out of it, each on a
     /// line of its own, or beside the pictures right before it: gasho-web's are in the line of text (`inline-block`).
     fn text(&self, key: &str, spans: &[Inline]) -> AnyElement {
@@ -296,20 +310,20 @@ impl Md<'_> {
             })
         };
         let Some(pictures) = self.pictures else {
-            return rich_text(id(0), Rc::new(inlines_in(spans, self.look))).into_any_element();
+            return self.rich(id(0), inlines_in(spans, self.look)).into_any_element();
         };
         let mut cuts = cut_at_pictures(spans, self.look, &|url| self.picture(url, pictures.online).is_some());
         if let [Cut::Text(_)] = cuts.as_slice()
             && let Some(Cut::Text(text)) = cuts.pop()
         {
-            return rich_text(id(0), Rc::new(text)).into_any_element();
+            return self.rich(id(0), text).into_any_element();
         }
         let mut column = div().min_w_0().flex().flex_col();
         let mut row: Option<Div> = None;
         for (i, cut) in cuts.into_iter().enumerate() {
             match cut {
                 Cut::Text(text) => {
-                    column = column.children(row.take()).child(rich_text(id(i), Rc::new(text)));
+                    column = column.children(row.take()).child(self.rich(id(i), text));
                 }
                 Cut::Break => column = column.children(row.take()),
                 Cut::Picture(url) => {
@@ -554,8 +568,17 @@ impl Md<'_> {
     }
 
     fn table(&self, key: &str, table: &Table) -> impl IntoElement + use<> {
-        let look = self.look;
-        let cells = |row: &[Vec<Inline>]| row.iter().map(|cell| Rc::new(inlines_in(cell, look))).collect();
+        let cells = |row: &[Vec<Inline>], r: usize| {
+            (row.iter().enumerate())
+                .map(|(c, cell)| {
+                    let inlines = inlines_in(cell, self.look);
+                    TableCell {
+                        stops: self.link_stops(&format!("{key}-{r}-{c}"), &inlines),
+                        inlines: Rc::new(inlines),
+                    }
+                })
+                .collect()
+        };
         div()
             .id(SharedString::from(format!("{key}-table")))
             .min_w_0()
@@ -569,8 +592,11 @@ impl Md<'_> {
             .child(TableFit {
                 key: SharedString::from(key.to_owned()),
                 aligns: table.aligns.clone(),
-                head: cells(&table.head),
-                rows: table.rows.iter().map(|row| cells(row)).collect(),
+                head: cells(&table.head, 0),
+                rows: (table.rows.iter().enumerate())
+                    .map(|(r, row)| cells(row, r + 1))
+                    .collect(),
+                outline: self.look == Look::Text,
             })
     }
 }
@@ -647,8 +673,16 @@ fn task_box(checked: bool, scale: f32) -> impl IntoElement {
 struct TableFit {
     key: SharedString,
     aligns: Vec<Option<Alignment>>,
-    head: Vec<Rc<Inlines>>,
-    rows: Vec<Vec<Rc<Inlines>>>,
+    head: Vec<TableCell>,
+    rows: Vec<Vec<TableCell>>,
+    /// Its links are ringed as Chromium rings an `<a>` ([`RichText::keys`]).
+    outline: bool,
+}
+
+/// A cell of a table: its text, and the focus of each of its links.
+struct TableCell {
+    inlines: Rc<Inlines>,
+    stops: Vec<Stop>,
 }
 
 /// A column's narrowest and widest, with its cells' room.
@@ -668,14 +702,16 @@ impl TableFit {
         let rows = std::iter::once((&self.head, true)).chain(self.rows.iter().map(|row| (row, false)));
         for (row, head) in rows {
             for (fit, cell) in fits.iter_mut().zip(row) {
-                let runs = runs_of(cell, if head { &head_style } else { &style }, None);
-                let line = window.text_system().layout_line(&cell.text, font_size, &runs, None);
+                let runs = runs_of(&cell.inlines, if head { &head_style } else { &style }, None);
+                let line = window
+                    .text_system()
+                    .layout_line(&cell.inlines.text, font_size, &runs, None);
                 let max = f32::from(line.width);
                 // `whitespace-nowrap` for the heads.
                 let min = if head {
                     max
                 } else {
-                    words(&cell.text)
+                    words(&cell.inlines.text)
                         .into_iter()
                         .map(|word| f32::from(line.x_for_index(word.end) - line.x_for_index(word.start)))
                         .fold(0., f32::max)
@@ -689,7 +725,7 @@ impl TableFit {
 
     fn build(&self, fits: &[Fit]) -> AnyElement {
         let narrowest: f32 = fits.iter().map(|fit| fit.min).sum();
-        let row = |cells: &[Rc<Inlines>], head: bool, r: usize| {
+        let row = |cells: &[TableCell], head: bool, r: usize| {
             div()
                 .flex()
                 .when(head, |row| {
@@ -719,10 +755,13 @@ impl TableFit {
                                         Alignment::Right => TextAlign::Right,
                                     })
                                 })
-                                .child(rich_text(
-                                    SharedString::from(format!("{}-{r}-{c}", self.key)),
-                                    cell.clone(),
-                                ));
+                                .child(
+                                    rich_text(
+                                        SharedString::from(format!("{}-{r}-{c}", self.key)),
+                                        cell.inlines.clone(),
+                                    )
+                                    .keys(cell.stops.clone(), self.outline),
+                                );
                             cell_box.style().flex_grow = Some(fit.max);
                             cell_box.style().flex_shrink = Some((fit.max - fit.min) / fit.max);
                             cell_box
