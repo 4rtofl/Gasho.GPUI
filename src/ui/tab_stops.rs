@@ -858,7 +858,8 @@ mod session_tests {
         assert_eq!(back, gone);
     }
 
-    /// A conversation without cards of a tool's call and its result, `times` times, each after a message.
+    /// A conversation without cards of a tool's call and its result, `times` times, each after a message: each call in a
+    /// fold of its own.
     fn tool_runs(times: usize) -> Value {
         let runs = (0..times).flat_map(|i| {
             [
@@ -890,23 +891,24 @@ mod session_tests {
     #[gpui::test]
     fn enter_and_space_press_a_fold_once_and_it_is_ringed_by_the_keys_alone(app: &mut TestAppContext) {
         let (root, cx) = session(app, false, tool_runs(1), json!([]));
-        let fold = "tools-1-0";
+        // The call's fold, and what it is known by as it opens.
+        let (fold, key) = ("fold-1-0", "1-0");
         tab(&root, cx, false);
         assert_eq!(at(&root, cx), format!("session:{fold}"));
         assert!(ringed(&root, cx, fold), "ringed as Tab brought the focus");
 
         press_and_let_go(&root, cx, "enter");
-        assert!(toggled(&root, cx, fold), "Enter opened it once");
+        assert!(toggled(&root, cx, key), "Enter opened it once");
         press_and_let_go(&root, cx, "space");
-        assert!(!toggled(&root, cx, fold), "Space closed it once");
+        assert!(!toggled(&root, cx, key), "Space closed it once");
 
         let window_keys = root.read_with(cx, |root, _| root.focus.clone());
         cx.update(|window, cx| window.focus(&window_keys, cx));
         redraw(&root, cx);
-        let line = cx.debug_bounds("tools-line").expect("the fold's line");
+        let (line, _) = bounds_of(&root, cx, fold);
         cx.simulate_click(line.center(), Modifiers::none());
         redraw(&root, cx);
-        assert!(toggled(&root, cx, fold), "the click opened it");
+        assert!(toggled(&root, cx, key), "the click opened it");
         assert_eq!(at(&root, cx), format!("session:{fold}"), "the click gave it the focus");
         assert!(!ringed(&root, cx, fold), "with no ring");
     }
@@ -927,7 +929,7 @@ mod session_tests {
     #[gpui::test]
     fn tab_brings_the_control_it_comes_to_into_view(app: &mut TestAppContext) {
         let (root, cx) = session(app, false, tool_runs(40), json!([]));
-        let (first, last) = ("tools-1-0", "tools-118-0");
+        let (first, last) = ("fold-1-0", "fold-118-0");
         let (_, view) = bounds_of(&root, cx, first);
         let (from, to) = (bounds_of(&root, cx, first).0, bounds_of(&root, cx, last).0);
         assert!(
