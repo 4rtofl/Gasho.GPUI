@@ -48,8 +48,8 @@ use super::parts::RootLayers;
 use super::theme::*;
 use super::tooltip;
 use super::{
-    Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, RENAME, Root, SidePanel,
-    Viewer, composer, footer, reply_card, session_pages, session_tabs,
+    Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, Root, SidePanel, Viewer,
+    composer, footer, reply_card, session_pages, session_tabs,
 };
 
 /// The width of the transcript's column and of the message box (`max-w-3xl`).
@@ -525,13 +525,7 @@ pub fn render(
             cx,
         ))
         .when(view.header_open, |b| {
-            b.child(session_tabs::render_header(
-                live,
-                detail,
-                inputs[RENAME].clone(),
-                &view,
-                cx,
-            ))
+            b.child(session_tabs::render_header(live, detail, &view, cx))
         })
         .child(render_conversation(
             live,
