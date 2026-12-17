@@ -1069,6 +1069,60 @@ mod session_tests {
         )
     }
 
+    /// The focus as GPUI's own Shift+Tab moves it from the model's button, once `redraw` has drawn the window again.
+    fn diag_back(app: &mut TestAppContext, redraw: impl Fn(&Entity<Root>, &mut VisualTestContext)) -> Vec<String> {
+        let figure = r#"{"component":"stat-card","stats":[{"label":"件数","value":9,"trend":[4,9]}]}"#;
+        let (root, cx) = session(
+            app,
+            true,
+            reply(&format!("まとめです。\n\n```gasho-ui\n{figure}\n```")),
+            json!([]),
+        );
+        redraw(&root, cx);
+        let model = root.read_with(cx, |root, _| root.toolbar_focus.model.clone());
+        cx.update(|window, cx| window.focus(&model, cx));
+        let mut back = Vec::new();
+        for _ in 0..8 {
+            cx.update(|window, cx| step(true, window, cx));
+            back.push(at(&root, cx));
+        }
+        back
+    }
+
+    #[gpui::test]
+    fn diag_back_conversation_redrawn(app: &mut TestAppContext) {
+        let back = diag_back(app, |root, cx| {
+            root.update(cx, |root, cx| root.parts.conversation.update(cx, |_, cx| cx.notify()));
+            cx.run_until_parked();
+        });
+        panic!("DIAG conversation: {back:?}");
+    }
+
+    #[gpui::test]
+    fn diag_back_both_redrawn(app: &mut TestAppContext) {
+        let back = diag_back(app, |root, cx| {
+            for _ in 0..3 {
+                root.update(cx, |root, cx| {
+                    root.parts.conversation.update(cx, |_, cx| cx.notify());
+                    cx.notify();
+                });
+                cx.run_until_parked();
+            }
+        });
+        panic!("DIAG both: {back:?}");
+    }
+
+    #[gpui::test]
+    fn diag_back_root_redrawn(app: &mut TestAppContext) {
+        let back = diag_back(app, |root, cx| {
+            for _ in 0..3 {
+                root.update(cx, |_, cx| cx.notify());
+                cx.run_until_parked();
+            }
+        });
+        panic!("DIAG root: {back:?}");
+    }
+
     #[gpui::test]
     fn diag_order_plain(app: &mut TestAppContext) {
         panic!(
