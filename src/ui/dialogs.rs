@@ -15,6 +15,7 @@ use std::rc::Rc;
 
 use egpui::motion::{Easing, Tween};
 use egpui::{Combobox, ComboboxOption};
+use gasho_gpui::bulk_update::UpdateTarget;
 use gasho_gpui::folders::daemon_at_least;
 use gasho_gpui::outside;
 use gasho_gpui::state::{
@@ -101,6 +102,8 @@ pub enum Dialog {
     DeviceRename(DeviceDialog),
     DeviceRevoke(DeviceDialog),
     DeviceUpdate(devices::UpdateDialog),
+    /// Registering a browser or a working server, from a 「＋」 of the 端末 screen.
+    DeviceRegister(devices::register::RegisterDialog),
     RepoUnregister(RepoUnregister),
     SessionRemove(SessionRemove),
     SessionFork(SessionFork),
@@ -361,6 +364,7 @@ impl Dialog {
             Self::EndOutside(d) => d.busy.is_some(),
             Self::DeviceRename(d) | Self::DeviceRevoke(d) => d.busy,
             Self::DeviceUpdate(d) => d.busy(),
+            Self::DeviceRegister(_) => false,
             Self::RepoUnregister(d) => d.busy.is_some(),
             Self::SessionRemove(d) => d.busy.is_some(),
             Self::SessionRename(d) => d.busy.is_some(),
@@ -404,7 +408,7 @@ impl Dialog {
                 }
             }
             // Asked over HTTP, not over the lost connection: its answer still comes.
-            Self::DeviceRename(_) | Self::DeviceRevoke(_) => {}
+            Self::DeviceRename(_) | Self::DeviceRevoke(_) | Self::DeviceRegister(_) => {}
             Self::DeviceUpdate(d) => {
                 if d.request.take().is_some() {
                     d.error = Some(LOST.into());
@@ -468,6 +472,15 @@ pub enum Control {
     ScreenDevice(String),
     /// A level of it.
     ScreenLevel(ScreenLevel),
+    /// The registration's 「コードを発行」 and 「新しいコードを発行」.
+    Issue,
+    /// The registration's code, which copies it, and its copy button.
+    Code,
+    CopyCode,
+    /// The registration's tab picked.
+    RegisterTab,
+    /// The registration's command for a working server, which copies it.
+    Command,
 }
 
 /// A place Tab goes to in a dialog: a field, by its index, or a control.
@@ -698,6 +711,7 @@ impl Dialog {
                 stops.push(control(Control::Cancel, !d.busy()));
                 stops.push(control(Control::Confirm, !d.busy()));
             }
+            Self::DeviceRegister(d) => stops.extend(d.stops(now_ms()).into_iter().map(|c| control(c, true))),
             Self::RepoUnregister(d) => {
                 let free = d.busy.is_none();
                 stops.push(control(Control::Cancel, free));
@@ -799,6 +813,9 @@ pub enum Menu {
         agent: &'static str,
         account: String,
     },
+    /// A card's 「…」 on the 端末 screen: a device's, by id, or the Gasho server's (none). Its updates cannot be asked
+    /// while 「すべて更新」 runs, as it did when the menu opened.
+    DeviceCard { card: Option<String>, running: bool },
 }
 
 pub struct OpenMenu {
@@ -845,6 +862,8 @@ impl Menu {
                 .filter(|m| m.id == *machine)
                 .filter_map(|m| m.agent_accounts(agent))
                 .any(|a| a.accounts.iter().any(|a| a.id == *account)),
+            // A device's is answered over HTTP, apart from the connection: its card says when it is gone.
+            Self::DeviceCard { .. } => true,
         }
     }
 }
@@ -1215,6 +1234,13 @@ pub fn render(
             "device-update",
             448.,
             devices::render_update(live, d, focus, cx),
+            None,
+            cx,
+        ),
+        Dialog::DeviceRegister(d) => modal(
+            "device-register",
+            448.,
+            devices::register::render(live, d, focus, cx),
             None,
             cx,
         ),
@@ -2042,6 +2068,12 @@ pub enum MenuAction {
         agent: &'static str,
         account: String,
     },
+    /// Asks to update the Gasho server or a working server, or to put it back to its previous version.
+    DeviceUpdate(UpdateTarget),
+    /// Renames a device, by id.
+    DeviceRename(String),
+    /// Asks to revoke a device's registration, by id.
+    DeviceRevoke(String),
 }
 
 /// What the items of `menu` do, in the order they show: `None` for one that cannot be used now. Empty once what it
@@ -2155,6 +2187,9 @@ pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
             }));
             actions
         }
+        Menu::DeviceCard { card, running } => (devices::cards::card_items(live, card.as_deref(), *running).into_iter())
+            .map(|item| item.action)
+            .collect(),
     }
 }
 
@@ -2550,6 +2585,16 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                     logout,
                 ))
         }
+        Menu::DeviceCard { card, running } => div().children(
+            (devices::cards::card_items(live, card.as_deref(), *running).into_iter())
+                .enumerate()
+                .map(|(i, item)| {
+                    let enabled = item.action.is_some();
+                    let item = text_item(("menu-device-card", i), item.label, enabled, lit(i))
+                        .when(item.danger, |b| b.text_color(rgb(RED_400)));
+                    entry(item, i)
+                }),
+        ),
     };
     deferred(
         anchored()
@@ -2632,6 +2677,9 @@ impl Root {
                 agent,
                 account,
             } => self.account_logout(&machine, agent, &account, cx),
+            action @ (MenuAction::DeviceUpdate(_) | MenuAction::DeviceRename(_) | MenuAction::DeviceRevoke(_)) => {
+                self.run_card_action(action, window, cx)
+            }
         }
         cx.notify();
     }
@@ -2738,7 +2786,8 @@ impl Root {
             return;
         }
         self.dialog_opener = None;
-        self.dialog_focus.opened = dialog.confirms();
+        // The registration's first is its ✕, as Radix's `Dialog` gives the focus to its first control.
+        self.dialog_focus.opened = dialog.confirms() || matches!(dialog, Dialog::DeviceRegister(_));
         self.keep_home_launcher(cx);
         let Screen::Connected(live) = &mut self.screen else {
             return;
@@ -2903,7 +2952,8 @@ impl Root {
         if !std::mem::take(&mut self.dialog_focus.opened) {
             return;
         }
-        let Some(cancel) = self.dialog_focus.get(&Control::Cancel).map(|f| f.handle.clone()) else {
+        let first = (self.dialog_focus.get(&Control::Cancel)).or_else(|| self.dialog_focus.get(&Control::Close));
+        let Some(cancel) = first.map(|f| f.handle.clone()) else {
             return;
         };
         self.dialog_opener = window.focused(cx);
@@ -3780,7 +3830,7 @@ impl Root {
             // Answered over HTTP, in `devices`.
             Dialog::DeviceRename(_) | Dialog::DeviceRevoke(_) => return,
             // Answered in `devices`.
-            Dialog::DeviceUpdate(_) => return,
+            Dialog::DeviceUpdate(_) | Dialog::DeviceRegister(_) => return,
             Dialog::RepoUnregister(d) => match d.answered(request_id, result) {
                 None => return,
                 Some(true) => live.dialog = None,
