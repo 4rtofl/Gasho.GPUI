@@ -87,7 +87,8 @@ pub(super) struct Paging {
     turned: Option<PageTurn>,
     /// The place of the page drawn last, and when it was first drawn there.
     drawn: RefCell<Option<(usize, Instant)>>,
-    scroll: ScrollHandle,
+    /// The page's scroll: where Tab brings the control of the conversation it comes to into view.
+    pub(super) scroll: ScrollHandle,
     list_scroll: ScrollHandle,
     /// When it last moved to the latest page.
     moved_at: Option<Instant>,

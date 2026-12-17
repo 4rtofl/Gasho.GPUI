@@ -1290,7 +1290,8 @@ fn render_questions(
         .rounded(px(RADIUS_LG))
         .text_size(px(12.5))
         .font_weight(FontWeight::MEDIUM)
-        .track_focus(&controls.stop.handle)
+        // Tab comes to it while it can be pressed (`<button disabled>` is not tabbable).
+        .track_focus(&controls.stop.handle.clone().tab_stop(idle))
         .tooltip(tooltip::text(stop_questions_title(agent)))
         .when(can_stop, |b| {
             b.cursor_pointer()
@@ -1465,6 +1466,12 @@ fn render_question(
     let draft = &form.draft;
     let other = draft.is_other(q);
     let field = form.fields.get(q).cloned();
+    // Tab comes to each checkbox, and to one radio button of a question that takes one answer, as a browser's: the one
+    // chosen, or the first; the arrows go among the rest.
+    let radio_stop = (draft.picked(q).first().copied())
+        .or_else(|| other.then_some(question.options.len()))
+        .unwrap_or(0);
+    let stops_at = move |at: usize| multi || at == radio_stop;
     // A row of a choice (`PANEL_ROW`), with its radio button or checkbox all over it: chosen, or lit under the pointer.
     let choice_row = |at: usize, on: bool| {
         let focus = controls.choice(q, at);
@@ -1480,7 +1487,7 @@ fn render_question(
             .py(px(6.))
             .rounded(px(RADIUS_XL))
             .when(on, |b| b.bg(rgba(CHOSEN)))
-            .track_focus(&focus.handle)
+            .track_focus(&focus.handle.clone().tab_stop(stops_at(at)))
             .track_scroll(&focus.layout)
             .on_key_down(cx.listener(move |this, event, window, cx| {
                 this.question_option_key(
@@ -1550,7 +1557,7 @@ fn render_question(
                 choice_tile(other, !multi)
                     .id(SharedString::from(format!("option-{index}-{q}-{at}")))
                     .debug_selector(move || format!("option-{q}-{at}"))
-                    .track_focus(&focus)
+                    .track_focus(&focus.tab_stop(stops_at(at)))
                     .track_scroll(&controls.others[q].layout)
                     .on_key_down(cx.listener(move |this, event, window, cx| {
                         this.question_option_key(
@@ -4577,9 +4584,20 @@ mod answer_tests {
     // of questions' choices hold, with no stop for Tab at its buttons.
     #[test]
     fn no_card_answers_while_the_working_server_is_offline() {
-        let tab_reaches_stop = |root: &Root, cx: &gpui::App| {
-            let stop = &root.form("p2").unwrap().question.as_ref().unwrap().stop.handle;
-            root.question_focus_order(cx).any(|(focus, _)| &focus.handle == stop)
+        // Tab from the field of the question, which comes before 答えずに止める.
+        let tab_reaches_stop = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            let (field, stop) = root.read_with(cx, |root, _| {
+                let controls = root.form("p2").unwrap().question.as_ref().unwrap();
+                (controls.text[0].handle.clone(), controls.stop.handle.clone())
+            });
+            cx.update(|window, cx| {
+                window.activate_window();
+                window.focus(&field, cx);
+            });
+            cx.run_until_parked();
+            cx.simulate_keystrokes("tab");
+            cx.run_until_parked();
+            cx.update(|window, _| stop.is_focused(window))
         };
         let questions = json!([{"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]}]);
         let session = json!({"status": "waiting", "permissionRequests": [
@@ -4592,19 +4610,17 @@ mod answer_tests {
         click(cx, "deny-0");
         click(cx, "option-0-0");
         root.update(cx, |root, cx| root.answer("p1", PermissionDecision::Allow, cx));
-        root.read_with(cx, |root, cx| {
+        root.read_with(cx, |root, _| {
             assert!(root.detail_ref().unwrap().answers.is_empty(), "nothing is sent");
             assert!(root.form("p2").unwrap().draft.picked(0).is_empty(), "nothing is chosen");
-            assert!(!tab_reaches_stop(root, cx), "no stop for Tab");
         });
+        assert!(!tab_reaches_stop(&root, cx), "no stop for Tab");
 
         let mut app = TestAppContext::single();
         let (root, cx, next) = on_session(&mut app, true, session);
         click(cx, "option-0-0");
-        root.read_with(cx, |root, cx| {
-            assert_eq!(root.form("p2").unwrap().draft.picked(0), [0]);
-            assert!(tab_reaches_stop(root, cx));
-        });
+        root.read_with(cx, |root, _| assert_eq!(root.form("p2").unwrap().draft.picked(0), [0]));
+        assert!(tab_reaches_stop(&root, cx));
         click(cx, "allow-0");
         assert_eq!(next()["decision"], "allow", "once it is on line");
     }
