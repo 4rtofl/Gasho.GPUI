@@ -1220,4 +1220,47 @@ mod tests {
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
+
+    // 4rtofl/Gasho.Epic#524: an agent's row says 「Effort なし」 for a model that has no effort levels, whatever effort is
+    // saved, and leaves out an effort the model does not offer.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_agent_s_row_says_effort_nashi_for_a_model_without_effort_levels() {
+        use serde_json::json;
+
+        use super::super::super::{Screen, tests::root_for_test};
+
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, _| {
+                let (size, notify) = (root.chat_text_size, root.notify.clone());
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list = serde_json::from_value(json!([
+                    {"id": "m1", "name": "box", "connected": true, "agents": {"codex": {"canLaunch": true, "models": [
+                        {"id": "neon", "name": "Neon", "efforts": ["low", "high"]},
+                        {"id": "flash", "name": "Flash", "efforts": []}
+                    ]}}}
+                ]))
+                .unwrap();
+                for (saved, value) in [
+                    (json!({"model": "flash"}), "Flash・Effort なし"),
+                    (json!({"model": "flash", "effort": "low"}), "Flash・Effort なし"),
+                    (json!({"model": "neon", "effort": "high"}), "Neon・High"),
+                    (json!({"model": "neon", "effort": "max"}), "Neon・既定"),
+                ] {
+                    live.machines.server = Some(
+                        serde_json::from_value(json!({"version": "1.0.0", "agentDefaults": {"codex": saved}})).unwrap(),
+                    );
+                    let row = categories(live, size, &notify)
+                        .into_iter()
+                        .find(|row| row.id == Category::Codex)
+                        .map(|row| row.value);
+                    assert_eq!(row.as_deref(), Some(value), "{saved}");
+                }
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
 }

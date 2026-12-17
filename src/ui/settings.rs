@@ -567,8 +567,7 @@ impl Root {
         // Antigravity's daemon adjusts an unsupported effort on launch, so the saved value stays.
         let reset_codex_effort = match (agent, field, saved_effort) {
             (CODEX, AgentDefaultField::Model, Some(effort)) => {
-                let models = agent_models(&live.machines.list, agent);
-                !models.is_empty() && !agent_efforts(&models, value).contains(&effort)
+                resets_effort(&agent_models(&live.machines.list, agent), value, effort)
             }
             _ => false,
         };
@@ -1462,6 +1461,7 @@ fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div>
             .when_some(listed.filter(|_| no_efforts && effort.is_none()), |b, model| {
                 b.child(
                     div()
+                        .debug_selector(move || format!("{agent}-no-effort"))
                         .tw_text_xs()
                         .text_color(MUTED_FG())
                         .child(format!("{} には Effort がありません。", model.name)),
@@ -2250,6 +2250,12 @@ fn agent_models<'a>(machines: &'a [MachineInfo], agent: &str) -> Vec<&'a AgentMo
         .flat_map(|agent| &agent.models)
         .filter(|model| seen.insert(model.id.as_str()))
         .collect()
+}
+
+/// Whether Codex's saved `effort` goes back to the default as its model becomes `model`: only once the working servers
+/// list Codex's models, and `model` does not offer it.
+fn resets_effort(models: &[&AgentModel], model: Option<&str>, effort: &str) -> bool {
+    !models.is_empty() && !agent_efforts(models, model).contains(&effort)
 }
 
 fn agent_efforts<'a>(models: &[&'a AgentModel], model: Option<&str>) -> Vec<&'a str> {
@@ -3348,6 +3354,135 @@ mod tests {
         assert_eq!(agent_efforts(&models, Some("removed")), ["low", "high", "ultra"]);
     }
 
+    // 4rtofl/Gasho.Epic#451: Codex's saved effort goes back to the default as its model changes only when the new model
+    // does not offer it, and not while no working server lists Codex's models.
+    #[test]
+    fn codex_s_effort_goes_back_to_the_default_only_where_the_new_model_does_not_offer_it() {
+        let models: Vec<AgentModel> = serde_json::from_value(serde_json::json!([
+            {"id": "first", "name": "First", "efforts": ["low", "high"]},
+            {"id": "second", "name": "Second", "efforts": ["low", "ultra"]}
+        ]))
+        .unwrap();
+        let models: Vec<&AgentModel> = models.iter().collect();
+
+        assert!(resets_effort(&models, Some("second"), "high"), "Second has no high");
+        assert!(!resets_effort(&models, Some("second"), "ultra"));
+        assert!(!resets_effort(&models, Some("first"), "high"));
+        // The default model, or one no longer listed: the levels of every model.
+        assert!(!resets_effort(&models, None, "ultra"));
+        assert!(resets_effort(&models, Some("removed"), "max"));
+        assert!(!resets_effort(&[], Some("second"), "high"), "no models listed");
+    }
+
+    // 4rtofl/Gasho.Epic#524: through the change shared with Antigravity, Codex's saved effort goes back to None once
+    // the model it moves to does not offer it, and stays where it does.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn codex_puts_its_effort_back_to_none_when_saving_a_model_without_it() {
+        use std::{net::TcpListener, sync::mpsc, thread};
+
+        use gasho_gpui::{state::HubToClient, ws};
+        use serde_json::{Value, json};
+
+        use super::super::{Route, tests::root_for_test};
+
+        gpui_platform::headless().run(|cx| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (sent_tx, sent_rx) = mpsc::channel();
+            let server = thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut socket = tungstenite::accept(stream).unwrap();
+                for _ in 0..5 {
+                    let wire: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+                    sent_tx.send(wire).unwrap();
+                }
+            });
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list = serde_json::from_value(json!([
+                    {"id": "m1", "name": "Test", "connected": true, "agents": {"codex": {
+                        "canLaunch": true, "models": [
+                            {"id": "first", "name": "First", "efforts": ["low", "high"]},
+                            {"id": "second", "name": "Second", "efforts": ["low", "ultra"]}
+                        ]
+                    }}}
+                ]))
+                .unwrap();
+                let (connected_tx, connected_rx) = mpsc::channel();
+                let client = ws::Client::start(
+                    &format!("http://{addr}"),
+                    &live.connected.device,
+                    ws::Options::default(),
+                    move |event| {
+                        if event == ws::Event::Connected {
+                            let _ = connected_tx.send(());
+                        }
+                    },
+                )
+                .unwrap();
+                connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                live.ws = Some((client, cx.spawn(async |_, _| {})));
+
+                let server_update = |model: &str, effort: Option<&str>| {
+                    let message: HubToClient = serde_json::from_value(json!({
+                        "type": "server", "server": {"agentDefaults": {
+                            "codex": {"model": model, "effort": effort}
+                        }}
+                    }))
+                    .unwrap();
+                    ws::Event::Message(message)
+                };
+                let next = || sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                let sent = |wire: &Value, field: &str, value: Value| {
+                    assert_eq!(wire["type"], "agentDefault.set");
+                    assert_eq!(wire["agent"], CODEX);
+                    assert_eq!(wire["field"], field);
+                    assert_eq!(wire["value"], value);
+                    wire["requestId"].as_str().unwrap().to_owned()
+                };
+                let ok = CommandResult {
+                    ok: true,
+                    ..Default::default()
+                };
+
+                root.go(Route::Settings, cx);
+                assert_eq!(next()["type"], "transcript.watch");
+
+                // First's high is not Second's: once the model is saved, the effort is set back to None.
+                root.ws_event(server_update("first", Some("high")), cx);
+                root.set_agent_default(CODEX, AgentDefaultField::Model, Some("second"), cx);
+                let model = sent(&next(), "model", json!("second"));
+                root.settings_result(&model, &ok, cx);
+                let effort = sent(&next(), "effort", Value::Null);
+                assert!(root.settings.codex.pending.is_some(), "the effort is being put back");
+                root.settings_result(&effort, &ok, cx);
+                assert!(root.settings.codex.pending.is_none());
+
+                // Second's low is First's too: it stays, and the next change sent is the one asked for.
+                root.ws_event(server_update("second", Some("low")), cx);
+                root.set_agent_default(CODEX, AgentDefaultField::Model, Some("first"), cx);
+                let model = sent(&next(), "model", json!("first"));
+                root.settings_result(&model, &ok, cx);
+                assert!(root.settings.codex.pending.is_none(), "nothing more is sent");
+                root.set_agent_default(CODEX, AgentDefaultField::Effort, Some("high"), cx);
+                sent(&next(), "effort", json!("high"));
+
+                if let Screen::Connected(live) = &mut root.screen
+                    && let Some((client, _)) = live.ws.take()
+                {
+                    client.join();
+                }
+            });
+            server.join().unwrap();
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn antigravity_keeps_effort_when_saving_a_model_with_different_choices() {
@@ -3919,5 +4054,60 @@ mod screen_tests {
             ["既定の Effort「max」は、Neon にはありません。起動では、Neon の近い Effort に寄せます。"]
         );
         assert!(agent_default_problems(CODEX, &[], Some(&saved(Some("gone"), None))).is_empty());
+    }
+
+    // 4rtofl/Gasho.Epic#524: the card of Effort shows once there are levels to pick, or the model saved has none, which
+    // it then says while no effort is saved; with no models listed and none saved, there is no card.
+    #[gpui::test]
+    fn the_effort_s_card_shows_its_levels_or_says_the_model_has_none(app: &mut TestAppContext) {
+        let models = json!([
+            {"id": "neon", "name": "Neon", "efforts": ["low", "high"]},
+            {"id": "flash", "name": "Flash", "efforts": []}
+        ]);
+        let server = |saved: Value| json!({"version": "1.0.0", "agentDefaults": {"codex": saved}});
+        let (root, cx) = screen(
+            app,
+            server(json!({"model": "neon", "effort": "high"})),
+            machine(&[CODEX], &models),
+        );
+        show(&root, cx, Category::Codex);
+        let drawn = |cx: &mut VisualTestContext, selector: &'static str| cx.debug_bounds(selector).is_some();
+        let saving = |root: &Entity<Root>, cx: &mut VisualTestContext, server: Value, machine: Value| {
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.server = Some(serde_json::from_value(server).unwrap());
+                live.machines.list = serde_json::from_value(json!([machine])).unwrap();
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+        assert!(drawn(cx, "settings-card-codex-effort"));
+        assert!(drawn(cx, "codex-effort"), "Neon's levels");
+        assert!(!drawn(cx, "codex-no-effort"));
+
+        // A model with no effort levels: the card says so, with nothing to pick.
+        saving(&root, cx, server(json!({"model": "flash"})), machine(&[CODEX], &models));
+        assert!(drawn(cx, "settings-card-codex-effort"));
+        assert!(!drawn(cx, "codex-effort"));
+        assert!(drawn(cx, "codex-no-effort"), "Flash には Effort がありません。");
+
+        // An effort saved for it: what is wrong with it is said among the problems instead.
+        saving(
+            &root,
+            cx,
+            server(json!({"model": "flash", "effort": "low"})),
+            machine(&[CODEX], &models),
+        );
+        assert!(drawn(cx, "settings-card-codex-effort"));
+        assert!(!drawn(cx, "codex-effort"));
+        assert!(!drawn(cx, "codex-no-effort"));
+        assert!(drawn(cx, "codex-problem-0"));
+
+        // No models listed and no effort saved: no card.
+        saving(&root, cx, server(json!({})), machine(&[CODEX], &json!([])));
+        assert!(drawn(cx, "codex-model-field"));
+        assert!(!drawn(cx, "settings-card-codex-effort"));
     }
 }

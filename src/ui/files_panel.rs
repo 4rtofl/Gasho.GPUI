@@ -1669,6 +1669,7 @@ fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root>) -> impl 
                             let group = SharedString::from(format!("file-source-{source}"));
                             div()
                                 .id(("file-source", usize::from(source)))
+                                .debug_selector(move || format!("file-source-{}", usize::from(source)))
                                 .flex()
                                 .items_center()
                                 .gap_1()
@@ -2120,6 +2121,133 @@ mod svg_tests {
             .detach();
         });
     }
+
+    /// Where the session's working server is connected, for the panel's file to be saved.
+    fn online(root: &mut Root) {
+        let Screen::Connected(live) = &mut root.screen else {
+            panic!("expected connected screen");
+        };
+        live.machines.list = serde_json::from_value(json!([{
+            "id": "m1", "name": "box", "connected": true,
+            "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}]
+        }]))
+        .unwrap();
+    }
+
+    /// The width of the picture of `path` over its height, once drawn.
+    fn shape(root: &Root, path: &str) -> f32 {
+        match root.files.picture(path) {
+            Some(PreviewImage::Ready(image)) => {
+                let size = image.size(0);
+                size.width.0 as f32 / size.height.0 as f32
+            }
+            _ => panic!("the picture of {path} is not drawn"),
+        }
+    }
+
+    // 4rtofl/Gasho.Epic#489: an SVG saved from the editor is drawn again from the text written, once gasho-hub says it
+    // was written; a save refused leaves the picture as it was.
+    #[test]
+    fn an_svg_saved_is_drawn_again_from_the_text_written() {
+        use super::super::test_hub::ws_hub;
+        use super::super::tests::connect_for_test;
+
+        const WIDE: &str =
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="6"><rect width="8" height="6"/></svg>"#;
+
+        gpui_platform::headless().run(|cx| {
+            let (url, next) = ws_hub(&["file.write"]);
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                online(root);
+                connect_for_test(root, &url, cx);
+                root.open_file("logo.svg".into(), cx);
+                root.panel_file_received(read("logo.svg", json!({"text": SVG, "hash": "h1"})), cx);
+            });
+            cx.spawn(async move |cx| {
+                assert_eq!(drawn(&root, "logo.svg", cx).await, Some(true));
+                assert_eq!(root.read_with(cx, |root, _| shape(root, "logo.svg")), 1.);
+                let save = |root: &Entity<Root>, cx: &mut gpui::AsyncApp| {
+                    root.update(cx, |root, cx| root.save_panel_file(cx));
+                    let wire = next();
+                    assert_eq!((&wire["path"], &wire["content"]), (&json!("logo.svg"), &json!(WIDE)));
+                    wire["requestId"].as_str().unwrap().to_owned()
+                };
+                root.update(cx, |root, cx| {
+                    root.edit_panel_file(cx);
+                    let draft = root.files.draft().expect("the editor is open");
+                    draft.input.update(cx, |input, cx| input.set_text(WIDE, cx));
+                });
+
+                // Refused: the picture stays as it was drawn.
+                let refused = save(&root, cx);
+                root.update(cx, |root, cx| {
+                    let result: CommandResult =
+                        serde_json::from_value(json!({"ok": false, "error": "書けません"})).unwrap();
+                    root.panel_file_result(&refused, &result, cx);
+                    assert!(matches!(root.files.picture("logo.svg"), Some(PreviewImage::Ready(_))));
+                    assert_eq!(shape(root, "logo.svg"), 1.);
+                });
+
+                // Written: drawn again from the text saved.
+                let written = save(&root, cx);
+                root.update(cx, |root, cx| {
+                    let result: CommandResult = serde_json::from_value(json!({
+                        "ok": true, "written": {"hash": "h2", "size": WIDE.len(), "mtime": 1}
+                    }))
+                    .unwrap();
+                    root.panel_file_result(&written, &result, cx);
+                    assert!(matches!(root.files.picture("logo.svg"), Some(PreviewImage::Loading)));
+                });
+                assert_eq!(drawn(&root, "logo.svg", cx).await, Some(true));
+                assert_eq!(root.read_with(cx, |root, _| shape(root, "logo.svg")), 8. / 6.);
+
+                root.update(cx, |root, _| {
+                    if let Screen::Connected(live) = &mut root.screen
+                        && let Some((client, _)) = live.ws.take()
+                    {
+                        client.join();
+                    }
+                });
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+    }
+
+    // 4rtofl/Gasho.Epic#489: while the text is edited, 表示・テキスト is not offered; it shows the text being edited.
+    #[test]
+    fn the_views_are_not_offered_while_the_text_is_edited() {
+        use gpui::TestAppContext;
+
+        use super::super::parts::window_for_test;
+
+        for path in ["logo.svg", "notes.md"] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window_for_test(&mut app, |cx| {
+                let mut root = root_for_test("m1", "s1", cx);
+                online(&mut root);
+                root
+            });
+            cx.simulate_resize(gpui::size(px(1400.), px(900.)));
+            let text = if path.ends_with(".svg") { SVG } else { "# 見出し" };
+            root.update(cx, |root, cx| {
+                root.open_file(path.into(), cx);
+                root.panel_file_received(read(path, json!({"text": text, "hash": "h1"})), cx);
+            });
+            cx.run_until_parked();
+            for view in ["file-source-0", "file-source-1"] {
+                assert!(cx.debug_bounds(view).is_some(), "{view} of {path}");
+            }
+
+            root.update(cx, |root, cx| root.edit_panel_file(cx));
+            cx.run_until_parked();
+            assert!(root.read_with(cx, |root, _| root.files.draft().is_some()));
+            for view in ["file-source-0", "file-source-1"] {
+                assert!(cx.debug_bounds(view).is_none(), "{view} of {path} while edited");
+            }
+        }
+    }
 }
 
 /// The stage's least height, for a window too low for 70% of it to show an image (`h-[70vh]`).
@@ -2515,6 +2643,102 @@ mod tests {
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
+    }
+
+    // 4rtofl/Gasho.Epic#466: ← → in the screen's keys (`Root::key_down`) go on to the image before or after, while the
+    // image shown has the keys, with no modifier, and nothing over the screen (the palette, a dialog).
+    #[test]
+    fn the_arrows_go_on_to_the_other_images_only_while_the_image_has_the_keys() {
+        use gpui::{TestAppContext, VisualTestContext};
+
+        use super::super::dialogs::{Dialog, PluginAsk, PluginConfirm};
+        use super::super::parts::window_for_test;
+
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.list = serde_json::from_value(serde_json::json!([{
+                "id": "m1", "name": "box", "connected": true,
+                "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}]
+            }]))
+            .unwrap();
+            root
+        });
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        // The image `path` read and drawn in the panel.
+        let shown = |root: &Entity<Root>, cx: &mut VisualTestContext, path: &str| {
+            let image: FileContent = serde_json::from_value(serde_json::json!({
+                "path": path, "size": 1, "mtime": 0, "writable": true, "image": {"mime": "image/png", "data": "AA=="}
+            }))
+            .unwrap();
+            root.update(cx, |root, cx| root.panel_file_received(image, cx));
+            cx.run_until_parked();
+        };
+        let focus_image = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                let focus = root.read(cx).files.image_focus.clone().expect("the image's focus");
+                window.focus(&focus, cx);
+            });
+            cx.run_until_parked();
+            assert!(cx.update(|window, cx| root.read(cx).panel_image_focused(window)));
+        };
+        let open =
+            |root: &Entity<Root>, cx: &mut VisualTestContext| root.read_with(cx, |root, _| open_path(root).to_owned());
+        root.update(cx, |root, cx| {
+            root.open_folder("pics".into(), cx);
+            root.panel_message(listing("pics", &["a.png", "b.png", "c.png"]), cx);
+            root.open_file("pics/a.png".into(), cx);
+        });
+        shown(&root, cx, "pics/a.png");
+
+        focus_image(&root, cx);
+        cx.simulate_keystrokes("right");
+        assert_eq!(open(&root, cx), "pics/b.png");
+        shown(&root, cx, "pics/b.png");
+
+        // With a modifier: not the image's.
+        for key in ["shift-right", "ctrl-right", "shift-left"] {
+            focus_image(&root, cx);
+            cx.simulate_keystrokes(key);
+            assert_eq!(open(&root, cx), "pics/b.png", "{key}");
+        }
+
+        // The keys elsewhere: not the image's.
+        cx.update(|window, cx| {
+            let focus = root.read(cx).focus.clone();
+            window.focus(&focus, cx);
+        });
+        assert!(!cx.update(|window, cx| root.read(cx).panel_image_focused(window)));
+        cx.simulate_keystrokes("right");
+        assert_eq!(open(&root, cx), "pics/b.png", "the image does not have the keys");
+
+        // The palette over the screen, though the image has the keys.
+        cx.update(|window, cx| root.update(cx, |root, cx| root.toggle_palette(window, cx)));
+        cx.run_until_parked();
+        focus_image(&root, cx);
+        cx.simulate_keystrokes("right");
+        assert_eq!(open(&root, cx), "pics/b.png", "under the palette");
+        root.update(cx, |root, cx| root.close_palette(cx));
+        cx.run_until_parked();
+
+        // A dialog over the screen.
+        root.update(cx, |root, cx| {
+            root.open_dialog(Dialog::Plugin(PluginConfirm::new(PluginAsk::UpdateAll(vec![]))), cx);
+        });
+        cx.run_until_parked();
+        focus_image(&root, cx);
+        cx.simulate_keystrokes("left");
+        assert_eq!(open(&root, cx), "pics/b.png", "under a dialog");
+        root.update(cx, |root, cx| root.close_modal(cx));
+        cx.run_until_parked();
+
+        // Back to the image alone: ← goes to the one before.
+        focus_image(&root, cx);
+        cx.simulate_keystrokes("left");
+        assert_eq!(open(&root, cx), "pics/a.png");
     }
 
     #[test]

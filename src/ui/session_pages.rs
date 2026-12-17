@@ -2517,6 +2517,7 @@ fn controls(
     let row = if narrow {
         // A phone's row: a thin bar of the turns' states, the page shown brighter.
         div()
+            .debug_selector(|| "ticks-bar".into())
             .flex()
             .flex_1()
             .min_w_0()
@@ -3376,6 +3377,131 @@ mod layer_tests {
         later(&root, cx, down.duration().max(Tween::FRAMER_DEFAULT.duration));
         assert!(cx.debug_bounds("turn-sheet").is_none());
         assert!(cx.debug_bounds("turn-sheet-backdrop").is_none());
+    }
+
+    /// As [`paged_with`], waiting on `requests`, with their forms and a hub that keeps the answers sent.
+    fn asking(
+        cx: &mut TestAppContext,
+        requests: serde_json::Value,
+    ) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> serde_json::Value) {
+        use super::super::test_hub::ws_hub;
+        use super::super::tests::connect_for_test;
+
+        let (url, next) = ws_hub(&["permission.answer"]);
+        let (root, cx) = paged_with(cx, json!({"status": "waiting", "permissionRequests": requests}));
+        root.update(cx, |root, cx| {
+            root.sync_forms(cx);
+            connect_for_test(root, &url, cx);
+        });
+        cx.simulate_resize(gpui::size(px(1400.), px(900.)));
+        cx.run_until_parked();
+        (root, cx, next)
+    }
+
+    // 4rtofl/Gasho.Epic#537: a question's card that takes the message box's place has its first option focused as it
+    // shows; ↓ moves to the next and chooses it, and Enter on it answers.
+    #[test]
+    fn a_question_s_card_in_the_box_s_place_focuses_its_first_option_and_enter_answers() {
+        let mut cx = TestAppContext::single();
+        let (root, cx, next) = asking(
+            &mut cx,
+            json!([{"id": "p1", "toolName": "AskUserQuestion", "input": "{}", "questions": [
+                {"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]}
+            ]}]),
+        );
+        assert!(root.read_with(cx, |root, _| root.card_keyed("p1")));
+        let option = |cx: &mut VisualTestContext, at: usize| {
+            root.read_with(cx, |root, _| {
+                root.form("p1")
+                    .unwrap()
+                    .question
+                    .as_ref()
+                    .unwrap()
+                    .choice(0, at)
+                    .handle
+                    .clone()
+            })
+        };
+        let focused =
+            |cx: &mut VisualTestContext, handle: &gpui::FocusHandle| cx.update(|window, _| handle.is_focused(window));
+        let first = option(cx, 0);
+        assert!(focused(cx, &first), "the first option has the keys");
+
+        cx.simulate_keystrokes("down");
+        let second = option(cx, 1);
+        assert!(focused(cx, &second));
+        assert_eq!(
+            root.read_with(cx, |root, _| root.form("p1").unwrap().draft.picked(0).to_vec()),
+            [1]
+        );
+        cx.simulate_keystrokes("enter");
+        let wire = next();
+        assert_eq!(wire["permissionId"], "p1");
+        assert_eq!(wire["decision"], "allow");
+        assert_eq!(wire["answers"], json!([{"picked": [1]}]));
+    }
+
+    // 4rtofl/Gasho.Epic#537: a permission's card in the message box's place answers 1 with 許可 and 3 with 拒否.
+    #[test]
+    fn a_permission_s_card_in_the_box_s_place_allows_with_1_and_refuses_with_3() {
+        for (key, decision) in [("1", "allow"), ("3", "deny")] {
+            let mut cx = TestAppContext::single();
+            let (root, cx, next) = asking(
+                &mut cx,
+                json!([{"id": "p1", "toolName": "Bash", "input": "{}", "always": "Bash(ls:*)"}]),
+            );
+            assert!(root.read_with(cx, |root, _| root.card_keyed("p1")));
+            cx.simulate_keystrokes(key);
+            let wire = next();
+            assert_eq!(
+                (&wire["permissionId"], &wire["decision"]),
+                (&json!("p1"), &json!(decision)),
+                "{key}"
+            );
+        }
+    }
+
+    // 4rtofl/Gasho.Epic#531: in a narrow window a thin bar of the turns' states stands for the ticks, and ‹ › on either
+    // side of it and the page's number go to the page before and after.
+    #[test]
+    fn in_a_narrow_window_a_bar_stands_for_the_ticks_and_the_arrows_flip_the_pages() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = paged(&mut cx);
+        cx.simulate_resize(gpui::size(px(1400.), px(900.)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tick-0").is_some(), "the ticks while wide");
+        assert!(cx.debug_bounds("ticks-bar").is_none());
+
+        cx.simulate_resize(gpui::size(px(600.), px(900.)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tick-0").is_none(), "no ticks while narrow");
+        assert!(cx.debug_bounds("tick-1").is_none());
+        let bar = cx.debug_bounds("ticks-bar").expect("the bar of the turns' states");
+        let row = cx.debug_bounds("page-controls").expect("the pages' row");
+        assert_eq!(bar.size.height, px(4.));
+        assert!(row.contains(&bar.center()), "{bar:?} in {row:?}");
+        // ‹ (36px wide, 2px before the bar) and › (after the page's number, 56px wide, 2px on either side), where they
+        // are drawn now.
+        let press = |cx: &mut VisualTestContext, next: bool| {
+            let bar = cx.debug_bounds("ticks-bar").expect("the bar stays");
+            let y = cx.debug_bounds("page-controls").expect("the pages' row").center().y;
+            let x = if next {
+                bar.right() + px(2. + 56. + 2. + 18.)
+            } else {
+                bar.left() - px(2. + 18.)
+            };
+            cx.simulate_click(point(x, y), Modifiers::none());
+            cx.run_until_parked();
+        };
+        assert_eq!(page_now(&root, cx), 1, "the latest page");
+        press(cx, false);
+        assert_eq!(page_now(&root, cx), 0, "‹");
+        press(cx, false);
+        assert_eq!(page_now(&root, cx), 0, "‹ goes nowhere from the first");
+        press(cx, true);
+        assert_eq!(page_now(&root, cx), 1, "›");
+        press(cx, true);
+        assert_eq!(page_now(&root, cx), 1, "› goes nowhere from the latest");
     }
 
     // gasho-web's `PhoneSheet` dragged: down, the sheet follows 0.6 of the way, and up, none. Let go 80px down or less,
