@@ -13,6 +13,7 @@ use gasho_gpui::dashboard::{compact, grouped};
 use gpui::{AnyElement, BoxShadow, Div, Hsla, SharedString, div, hsla, prelude::*, px};
 
 use super::ScrollFocus;
+use super::anim::{lit_along, mix_oklab};
 use super::icons::icon;
 use super::theme::{BACKGROUND, RADIUS_2XL, SUBTLE_FG, alpha, css_shadow, with_ring};
 use super::tooltip;
@@ -37,6 +38,16 @@ fn tile_shadow() -> Vec<BoxShadow> {
 /// dark:ring-white/[0.07]`, out from its edge, over [`tile_shadow`].
 pub(super) fn tile_frame() -> Vec<BoxShadow> {
     with_ring(tile_shadow(), 1., alpha(0xffffff, 0x12))
+}
+
+/// A number tile's frame, `along` of the way to the ring a key's focus puts in place of `TILE`'s (gasho-web's
+/// `focus-visible:ring-2 dark:focus-visible:ring-white/40`, the same box-shadow): [`tile_frame`] at 0.
+fn card_frame(along: f32) -> Vec<BoxShadow> {
+    with_ring(
+        tile_shadow(),
+        1. + along,
+        mix_oklab(alpha(0xffffff, 0x12).into(), alpha(0xffffff, 0x66).into(), along),
+    )
 }
 
 /// The surface of every tile on the home screen (the Stat Card's, `TILE`): as the page's ground, in [`tile_frame`].
@@ -90,11 +101,7 @@ pub(super) fn stat_card(card: StatCard, wide: bool, reduced: bool) -> AnyElement
     let value_size = if wide { VALUE_SIZE } else { NARROW_VALUE_SIZE };
     let (ground, text, subtle) = (BACKGROUND(), NEUTRAL_300(), SUBTLE_FG());
     let value_color = rgb(card.value_color.unwrap_or(0xfafafa));
-    let shadow = if card.trend.as_ref().is_some_and(|trend| trend.keyed) {
-        tile_shadow()
-    } else {
-        tile_frame()
-    };
+    let keyed = card.trend.as_ref().is_some_and(|trend| trend.keyed);
     let mut tile = egpui::StatCard::new(SharedString::from(format!("stat-{label}")), label, card.value as f64)
         .color(Hsla::from(rgb(CHART_BLUE)))
         .format(card.format)
@@ -115,25 +122,8 @@ pub(super) fn stat_card(card: StatCard, wide: bool, reduced: bool) -> AnyElement
             m.latest_radius = 4.;
             m.latest_ring = 2.;
             m.area_opacity = 0.22;
-            m.focus_ring_width = 2.;
-            m.focus_ring_offset = 0.;
-        })
-        .colors(move |c| {
-            c.background = ground.into();
-            c.text = text.into();
-            c.label = subtle.into();
-            c.value = value_color.into();
-            c.sub = subtle.into();
-            c.good = subtle.into();
-            c.bad = subtle.into();
-            c.flat = subtle.into();
-            c.good_background = alpha(0xffffff, 0x0f).into();
-            c.bad_background = alpha(0xffffff, 0x0f).into();
-            c.flat_background = alpha(0xffffff, 0x0f).into();
-            c.cursor_line = Hsla::from(rgb(0xffffff)).opacity(0.2);
-            c.shadow = shadow.clone();
-            // `dark:focus-visible:ring-white/40`.
-            c.focus_ring = alpha(0xffffff, 0x66).into();
+            // The focus's ring is the frame's ([`card_frame`]), not egpui's outline.
+            m.focus_ring_width = 0.;
         })
         .motion(|m| {
             m.area_ease = Easing::EASE_OUT;
@@ -180,7 +170,32 @@ pub(super) fn stat_card(card: StatCard, wide: bool, reduced: bool) -> AnyElement
         .flex()
         .flex_col()
         .when_some(scroll, |wrapper, scroll| wrapper.track_scroll(&scroll))
-        .child(tile)
+        // Its frame turns into the focus's ring as a key gives it the focus, over `transition-[box-shadow]
+        // duration-200`.
+        .child(lit_along(
+            SharedString::from(format!("stat-ring-{label}")),
+            keyed,
+            gasho_gpui::motion::Tween::TRANSITION.lasting(200),
+            move |_, along| {
+                let frame = card_frame(along);
+                tile.colors(move |c| {
+                    c.background = ground.into();
+                    c.text = text.into();
+                    c.label = subtle.into();
+                    c.value = value_color.into();
+                    c.sub = subtle.into();
+                    c.good = subtle.into();
+                    c.bad = subtle.into();
+                    c.flat = subtle.into();
+                    c.good_background = alpha(0xffffff, 0x0f).into();
+                    c.bad_background = alpha(0xffffff, 0x0f).into();
+                    c.flat_background = alpha(0xffffff, 0x0f).into();
+                    c.cursor_line = Hsla::from(rgb(0xffffff)).opacity(0.2);
+                    c.shadow = frame.clone();
+                })
+                .into_any_element()
+            },
+        ))
         .into_any_element()
 }
 
@@ -216,6 +231,15 @@ mod tests {
         assert_eq!(near, css_shadow(0., 1., 2., 0., hsla(0., 0., 0., 0.04)));
         assert_eq!(ring, css_shadow(0., 0., 0., 1., alpha(0xffffff, 0x12)));
         assert_eq!(tile_shadow(), [far, near]);
+    }
+
+    // `focus-visible:ring-2 dark:focus-visible:ring-white/40` in place of `TILE`'s ring, over `duration-200`.
+    #[test]
+    fn a_number_tile_s_frame_turns_into_the_focus_s_ring() {
+        assert_eq!(card_frame(0.), tile_frame());
+        let [far, near, ring] = <[BoxShadow; 3]>::try_from(card_frame(1.)).unwrap();
+        assert_eq!([far, near], <[BoxShadow; 2]>::try_from(tile_shadow()).unwrap());
+        assert_eq!(ring, css_shadow(0., 0., 0., 2., alpha(0xffffff, 0x66)));
     }
 
     #[test]
