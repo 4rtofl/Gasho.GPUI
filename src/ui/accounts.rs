@@ -14,8 +14,8 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gasho_gpui::state::{
-    ANTIGRAVITY, AccountLogin, AgentAccount, AgentAccounts, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo,
-    Machines, SessionStatus, agent_name, display_name,
+    ANTIGRAVITY, ANTIGRAVITY_USAGE, AccountLogin, AgentAccount, AgentAccounts, CLAUDE, CODEX, ClientToHub,
+    CommandResult, MachineInfo, Machines, SessionStatus, agent_name, display_name,
 };
 use gasho_gpui::usage::{account_usage_line, antigravity_usage_lines, now_ms};
 use gpui::{
@@ -394,14 +394,18 @@ impl Accounts {
 }
 
 /// The logged-in accounts whose usage the list shows, as gasho-web's `usageTargets`: of the connected working servers
-/// whose gasho-daemon reads it.
+/// whose gasho-daemon reads it; Antigravity's too while the Beta feature [`ANTIGRAVITY_USAGE`] is enabled.
 fn usage_targets(machines: &Machines) -> Vec<(String, &'static str, String)> {
+    let agy = machines.beta_enabled(ANTIGRAVITY_USAGE);
     machines
         .list
         .iter()
         .filter(|m| m.connected && m.can_read_account_usage)
         .flat_map(|m| {
-            AGENTS.into_iter().flat_map(move |agent| {
+            let agents = AGENTS
+                .into_iter()
+                .chain((agy && m.can_read_antigravity_usage).then_some(ANTIGRAVITY));
+            agents.flat_map(move |agent| {
                 m.agent_accounts(agent)
                     .into_iter()
                     .flat_map(|a| &a.accounts)
@@ -1852,6 +1856,34 @@ mod tests {
         // On their screen, as beside the button.
         accounts.page = true;
         assert!(accounts.usage_to_read(&machines));
+    }
+
+    // gasho-web's `usageTargets` (4rtofl/Gasho.Epic#1053): Antigravity's accounts too, of a gasho-daemon that reads
+    // them, while the Beta feature antigravity-usage is enabled.
+    #[test]
+    fn the_usage_of_antigravity_s_accounts_is_read_while_the_beta_feature_is_on() {
+        let server: MachineInfo = serde_json::from_value(json!({
+            "id": "server", "name": "server", "connected": true, "canReadAccountUsage": true,
+            "canReadAntigravityUsage": true,
+            "accounts": {"antigravity": {"accounts": [{"id": "home", "status": "available", "default": true}]}},
+        }))
+        .unwrap();
+        let mut machines = Machines::default();
+        machines.list = vec![server].into();
+        let beta = |on: bool| {
+            serde_json::from_value(json!({"channel": "beta", "features": [{
+                "id": ANTIGRAVITY_USAGE, "name": "", "description": "", "epic": "", "status": "trial",
+                "default": true, "on": on, "chosen": false, "enabled": on,
+            }]}))
+            .unwrap()
+        };
+        machines.beta = Some(beta(false));
+        assert!(usage_targets(&machines).is_empty());
+        machines.beta = Some(beta(true));
+        assert_eq!(
+            usage_targets(&machines),
+            [("server".to_owned(), ANTIGRAVITY, "home".to_owned())]
+        );
     }
 
     // Shown nowhere, what the list said and asked goes; closed beside the button while its screen is shown, it stays.
