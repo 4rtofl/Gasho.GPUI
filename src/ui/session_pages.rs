@@ -3928,7 +3928,7 @@ mod layer_tests {
         // 400px over 91 ticks: 4px each, and a bar of 2px by 14 in each, the latest's 24.
         assert_eq!(turns::tick_width(COUNT), 4.);
         fn bounds(cx: &mut VisualTestContext, name: &str, i: usize) -> Bounds<Pixels> {
-            cx.debug_bounds(&format!("{name}-{i}"))
+            cx.debug_bounds(format!("{name}-{i}").leak())
                 .unwrap_or_else(|| panic!("{name}-{i}"))
         }
         let first = bounds(cx, "tick", 0);
