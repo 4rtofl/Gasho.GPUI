@@ -168,6 +168,8 @@ struct Look<'a> {
     row: &'a SidebarLook,
     /// The layer the rows' parts that go on moving are laid out over, if any: [`Root`]'s.
     over: Option<&'a Slots>,
+    /// Dragged by the pointer: its text is as bright as under the pointer, which lights none while a row is dragged.
+    lit: bool,
 }
 
 impl Look<'_> {
@@ -178,8 +180,16 @@ impl Look<'_> {
 
     /// For the rows of an item drawn over the others, when `raised` ([`super::sortable::Sorter::raised`]): they draw
     /// their moving parts themselves, as a layer is drawn before them.
-    fn raised(self, raised: bool) -> Self {
-        if raised { Self { over: None, ..self } } else { self }
+    fn raised(self, raised: bool, dragging: bool) -> Self {
+        if raised {
+            Self {
+                over: None,
+                lit: dragging,
+                ..self
+            }
+        } else {
+            self
+        }
     }
 }
 
@@ -524,6 +534,7 @@ fn rows(root: &Root, live: &Live, sidebar_look: &SidebarLook, cx: &Context<Root>
         row: sidebar_look,
         // In the drawer, which is drawn over the layer, the rows draw their moving parts themselves.
         over: (!state.narrow).then_some(&root.parts.root_motion),
+        lit: false,
     };
     let several = live.machines.list.len() > 1;
     let flat = list.grouping == Grouping::Flat;
@@ -535,7 +546,10 @@ fn rows(root: &Root, live: &Live, sidebar_look: &SidebarLook, cx: &Context<Root>
     state.reveal.open_row.set(None);
     let block = |rows: &[Row], sorted: Option<SortList>, look: Look| -> AnyElement {
         let key = list.entries[rows[0].index].key.clone();
-        let look = look.raised(sorted.as_ref().is_some_and(|sorted| state.sort.raised(sorted, &key)));
+        let look = look.raised(
+            sorted.as_ref().is_some_and(|sorted| state.sort.raised(sorted, &key)),
+            state.sort.dragging(),
+        );
         let body = div()
             .flex()
             .flex_col()
@@ -584,14 +598,18 @@ fn rows(root: &Root, live: &Live, sidebar_look: &SidebarLook, cx: &Context<Root>
                 } else {
                     (!group.folded && rows.len() > 1).then(|| SortList::Rows(id.clone()))
                 };
-                let look = look.raised(state.sort.raised(&SortList::Groups, &id));
+                let look = look.raised(state.sort.raised(&SortList::Groups, &id), state.sort.dragging());
                 let body = div()
                     .flex_none()
                     .flex()
                     .flex_col()
                     .gap(px(2.))
                     .child(heading::render(group, first, list.entries, live, look, cx))
-                    .children(rows.iter().map(|rows| block(rows, sorted.clone(), look)));
+                    // The pointer holds the heading: the rows under it, as gasho-web's, are not lit by it.
+                    .children(
+                        rows.iter()
+                            .map(|rows| block(rows, sorted.clone(), Look { lit: false, ..look })),
+                    );
                 sortable(state, SortList::Groups, id, generation, false, body, cx)
             }))
         })
@@ -739,6 +757,8 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
             }
         }))
         .width_follows(state.edge.dragged().is_some())
+        // Not while a row is dragged, as gasho-web's: no ground, tip or brighter text under the pointer.
+        .hover_enabled(!state.sort.dragging())
         .scroll_handle(&state.list_scroll)
         .sections(sections)
         .active_id(active)
@@ -1120,7 +1140,7 @@ fn render_row(list: &List, row: &Row, look: Look, several: bool, unread: &Unread
     let entries = list.entries.clone();
     let row = row.clone();
     let over = look.over.cloned();
-    let (collapsed, labels, sidebar_look) = (look.collapsed, look.labels, look.row.clone());
+    let (collapsed, labels, lit, sidebar_look) = (look.collapsed, look.labels, look.lit, look.row.clone());
     let root = cx.entity();
     canvas(
         move |bounds, window, cx| {
@@ -1133,6 +1153,7 @@ fn render_row(list: &List, row: &Row, look: Look, several: bool, unread: &Unread
                     labels,
                     row: &sidebar_look,
                     over: over.as_ref(),
+                    lit,
                 };
                 row_body(&entries[row.index], &row, look, style, cx)
             });
@@ -1196,6 +1217,7 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
         entry.name.as_ref().map(|_| entry.origin())
     };
     let button = item_row(look.row, id, tip.map(Into::into))
+        .lit(look.lit)
         .py_1()
         // Folded too, as gasho-web's description fades out where it stays (`min-h-9 py-1`).
         .when(description.is_some(), |b| b.min_h(px(44.)))

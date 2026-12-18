@@ -1356,7 +1356,7 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 [[package]]
 name = "egpui"
 version = "0.3.2"
-source = "git+https://github.com/4rtofl/EGPUI?branch=feat%2Fgasho-sidebar#126f72a834b99e4207caa2abf603f8e8488d545c"
+source = "git+https://github.com/4rtofl/EGPUI?branch=feat%2Fgasho-sidebar#adf875b6ef9d480f8d81baab623e804dde0763f8"
 dependencies = [
  "gpui",
  "image",
