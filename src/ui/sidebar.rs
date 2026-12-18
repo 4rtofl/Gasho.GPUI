@@ -30,8 +30,8 @@ use super::anim::{self, GroupHoverExt, HoverColors, HoverColorsExt, Hovered, Slo
 use super::icons::icon;
 use super::session_tabs::Unread;
 use super::theme::{
-    AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, NEUTRAL_400, NEUTRAL_DOT, Ping, RADIUS_LG, RADIUS_MD, SECONDARY,
-    SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, StatusDot, TwShadow, TwText, UNKNOWN_DOT, alpha, dot, status_dot,
+    AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, NEUTRAL_400, NEUTRAL_DOT, Ping, RADIUS_LG, RADIUS_MD, RING,
+    SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, StatusDot, TwShadow, TwText, UNKNOWN_DOT, alpha, dot, status_dot,
 };
 use super::{Live, Root, Route, Screen, SidebarState, settings};
 use sorting::SortList;
@@ -764,6 +764,9 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
             m.list_min_height = (!in_settings).then_some(LIST_MIN);
             m.pinned_padding_bottom = 0.;
             m.list_padding_top = if in_settings { 0. } else { 2. };
+            // A settings' category a key brought the focus to has `focus_ring`'s ring (2px, outside the row), and not
+            // egpui's line outside that.
+            m.focus_indicator = false;
         })
         .colors(|c| {
             c.background = SIDEBAR_BG().into();
@@ -779,6 +782,7 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
             c.scrim = alpha(NEUTRAL_950(), 0x66).into();
             c.scroll_edge_line = alpha(0xffffff, 0x12).into();
             c.scroll_edge_shadow = alpha(0x000000, 0x40).into();
+            c.ring = alpha(RING(), 0x80).into();
         })
         .selectors(|s| {
             s.pinned = Some("sidebar-fixed".into());

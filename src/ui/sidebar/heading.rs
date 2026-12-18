@@ -84,6 +84,7 @@ pub(super) fn render(
         .collect::<Vec<_>>()
         .join(" · ");
         return item_row(look.row, row, Some(tip.into()))
+            .tip_hides_on_press(true)
             .content(|color| slot(icon("folder-git-2", 18., color)).into_any_element())
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.toggle_fold_group(&id, cx);
@@ -100,6 +101,7 @@ pub(super) fn render(
     );
     let hinted = SharedString::from(format!("heading-hint-{id}"));
     let button = item_row(look.row, row, None)
+        .tip_hides_on_press(true)
         .selector(selector(""))
         .flex_1()
         .min_w_0()
