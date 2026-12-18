@@ -2,6 +2,9 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
+// The desktop entry and the icon are Linux's, in its paths: on Windows, `/data` is not an absolute path.
+#![cfg(unix)]
+
 mod common;
 
 use std::ffi::OsString;
