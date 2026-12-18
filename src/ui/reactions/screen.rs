@@ -27,6 +27,7 @@ use super::super::theme::{
     AMBER_400, BACKGROUND, DESTRUCTIVE, EMERALD, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, RED_500, SKY_400, SURFACE,
     SURFACE_HOVER, TwText, alpha, border, rgb, switch,
 };
+use super::super::window_controls;
 use super::super::{Detail, INPUT, Link, Live, PAGE_QUERY, Root};
 use super::{Listed, Pane, cannot_run, groups, key, listed};
 
@@ -302,6 +303,10 @@ fn pane_header(
         .items_center()
         .gap_2()
         .px_3()
+        // At the window's top right, it ends where the window's buttons begin.
+        .when(!narrow && window_controls::shown(), |b| {
+            b.pr(px(window_controls::WIDTH + 12.))
+        })
         .py_2()
         .border_b_1()
         .border_color(border())
@@ -565,6 +570,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
     let pending = root.pending_inputs.get(&detail_key).map_or(&[][..], Vec::as_slice);
     let view = detail::View {
         header_open: false,
+        controls_room: false,
         narrow: root.sidebar.narrow,
         popover: root.popover,
         slash: root.slash_matches(cx),
@@ -583,7 +589,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         toolbar: &root.toolbar_focus,
         list_active: root.list_keys.active,
         plus: Vec::new(),
-        typing: !detail.left_box,
+        focus_within: !detail.left_box,
         panel: &root.panel,
     };
     let transcript = detail::TranscriptView {

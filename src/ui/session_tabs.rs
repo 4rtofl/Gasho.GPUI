@@ -18,8 +18,8 @@ use gasho_gpui::hub;
 use gasho_gpui::launch::{account_choices, launch_menu, launch_title};
 use gasho_gpui::motion::Tween;
 use gasho_gpui::state::{
-    ANTIGRAVITY, AgentAccount, CLAUDE, CODEX, MachineInfo, Machines, SessionInfo, SessionRepo, SessionStatus,
-    agent_name, agent_of, display_name,
+    ANTIGRAVITY, AgentAccount, CLAUDE, CODEX, MachineInfo, Machines, OTHER_AGENTS, QWEN, SessionInfo, SessionRepo,
+    SessionStatus, agent_name, agent_of, display_name,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, basename, shown_status};
@@ -198,7 +198,8 @@ impl Root {
 
 /// Banner above the tabs when Claude Code sessions started outside Gasho are open in the same worktree,
 /// or after ending them (`components/outside-sessions.tsx`).
-pub(super) fn render_outside_banner(banner: OutsideBanner, cx: &Context<Root>) -> impl IntoElement + use<> {
+/// `room`: it lies at the window's top right, where the window's buttons are ([`super::window_controls`]).
+pub(super) fn render_outside_banner(banner: OutsideBanner, room: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
     let text: SharedString = match banner.notice.clone() {
         Some(notice) => notice,
         None => format!("Gasho の外で {} 件の会話が開いています", banner.outside_ids.len()).into(),
@@ -216,6 +217,7 @@ pub(super) fn render_outside_banner(banner: OutsideBanner, cx: &Context<Root>) -
         .items_center()
         .gap_3()
         .px_4()
+        .when(room, |b| b.pr(px(super::window_controls::WIDTH + 16.)))
         .py(px(6.))
         .border_b_1()
         .border_color(border())
@@ -396,6 +398,7 @@ impl<'a> Unread<'a> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_tabs(
     live: &Live,
     detail: &Detail,
@@ -404,6 +407,8 @@ pub fn render_tabs(
     toggle: Option<bool>,
     popover: Option<Popover>,
     layers: RootLayers,
+    // The row lies at the window's top right, where the window's buttons are ([`super::window_controls`]).
+    room: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let (machine, worktree, sessions) = if let Some((key, machine, tabs)) = worktree_tabs(live) {
@@ -479,6 +484,7 @@ pub fn render_tabs(
         sessions,
         Some(&sort.scroll),
         layers,
+        room,
         cx,
     )
     // Outside the tabs, so it stays in view however far they scroll.
@@ -558,12 +564,14 @@ pub(super) fn render_worktree_tabs(
         Vec::new(),
         None,
         layers,
+        super::window_controls::shown(),
         cx,
     )
 }
 
 /// The row of the tabs (gasho-web's `nav`): the worktree's past conversations, `sessions`' tabs and "+", which scroll
-/// together sideways in `scroll`.
+/// together sideways in `scroll`. With `room`, it ends where the window's buttons begin
+/// ([`super::window_controls`]), and its tabs scroll in what is left.
 #[allow(clippy::too_many_arguments)]
 fn tab_bar(
     live: &Live,
@@ -574,6 +582,7 @@ fn tab_bar(
     sessions: Vec<AnyElement>,
     scroll: Option<&ScrollHandle>,
     layers: RootLayers,
+    room: bool,
     cx: &Context<Root>,
 ) -> gpui::Div {
     let launching = live.tab_launch.is_some();
@@ -664,10 +673,12 @@ fn tab_bar(
             )
         });
     div()
+        .debug_selector(|| "tab-bar".into())
         .flex_none()
         .h(px(37.))
         .flex()
         .items_center()
+        .when(room, |b| b.pr(px(super::window_controls::WIDTH)))
         .border_b_1()
         .border_color(border())
         .child(
@@ -947,25 +958,22 @@ pub(super) fn agent_mark_sized(id: impl Into<gpui::ElementId>, agent: &str, size
     )
 }
 
-/// The agent's mark alone, `size` px square: its icon in its color, Antigravity's stand-in with its "A" in white over
-/// it, or, with the Beta feature unified-accounts, Antigravity's own mark in its colors.
+/// The agent's mark alone, `size` px square: its icon in its color, with what is drawn in white over it (Antigravity's
+/// stand-in's "A", Qwen's mark), or, with the Beta feature unified-accounts, Antigravity's own mark in its colors.
 pub(super) fn mark_of(agent: &str, size: f32) -> Option<gpui::Div> {
     let mark = div().relative().flex_none().size(px(size));
     if agent == ANTIGRAVITY && super::accounts::unified() {
         return Some(mark.child(gpui::img(super::icons::ANTIGRAVITY_COLOR).size(px(size))));
     }
     let (name, color) = agent_icon(agent)?;
-    Some(
-        mark.child(icon(name, size, rgb(color)))
-            .when(agent == ANTIGRAVITY, |b| {
-                b.child(
-                    icon("agent-antigravity-a", size, rgb(0xffffff))
-                        .absolute()
-                        .top_0()
-                        .left_0(),
-                )
-            }),
-    )
+    let inner = match agent {
+        ANTIGRAVITY => Some("agent-antigravity-a"),
+        QWEN => Some("agent-qwen-mark"),
+        _ => None,
+    };
+    Some(mark.child(icon(name, size, rgb(color))).when_some(inner, |b, inner| {
+        b.child(icon(inner, size, rgb(0xffffff)).absolute().top_0().left_0())
+    }))
 }
 
 /// `size-3.5`.
@@ -977,6 +985,8 @@ pub(super) fn agent_icon(agent: &str) -> Option<(&'static str, u32)> {
         CLAUDE => Some(("agent-claude", 0xd97757)),
         CODEX => Some(("agent-codex", 0x7a9dff)),
         ANTIGRAVITY => Some(("agent-antigravity", 0x9b7bf7)),
+        // Qwen's color: its mark alone in it is hardly seen on the dark background, so it fills the square under it.
+        QWEN => Some(("agent-qwen", 0x082dff)),
         _ => None,
     }
 }
@@ -1005,8 +1015,8 @@ fn history_pickers<'a>(
 ) -> Vec<(&'static str, Vec<&'a gasho_gpui::state::AgentAccount>)> {
     let mut agents: Vec<&'static str> = Vec::new();
     for c in list {
-        let agent = [CLAUDE, CODEX, ANTIGRAVITY]
-            .into_iter()
+        let agent = std::iter::once(CLAUDE)
+            .chain(OTHER_AGENTS)
             .find(|&a| a == agent_of(c.agent.as_deref()))
             .unwrap_or(CLAUDE);
         if !agents.contains(&agent) {
@@ -1789,12 +1799,21 @@ mod tests {
     fn each_agent_has_a_mark_of_its_own_icon_and_color() {
         use gpui::AssetSource;
 
-        let marks = [CLAUDE, CODEX, ANTIGRAVITY].map(|agent| agent_icon(agent).unwrap());
+        let marks = [CLAUDE, CODEX, ANTIGRAVITY, QWEN].map(|agent| agent_icon(agent).unwrap());
         for (i, (name, color)) in marks.iter().enumerate() {
             assert!(!marks[..i].iter().any(|(n, c)| n == name || c == color), "{name}");
             let svg = super::super::icons::Icons.load(&format!("icons/{name}.svg")).unwrap();
             assert!(svg.is_some(), "{name} is drawn");
         }
+        assert_eq!(agent_icon(QWEN), Some(("agent-qwen", 0x082dff)));
+        let inner = super::super::icons::Icons
+            .load("icons/agent-qwen-mark.svg")
+            .unwrap()
+            .unwrap();
+        let svg = std::str::from_utf8(&inner).unwrap();
+        assert!(svg.contains(r#"viewBox="0 0 24 24""#));
+        assert!(svg.contains("translate(4.8 4.8) scale(0.6)"));
+        assert!(svg.contains(r#"fill-rule="evenodd""#));
         assert_eq!(agent_icon("gemini"), None);
     }
 }

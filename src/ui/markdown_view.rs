@@ -15,17 +15,20 @@ use std::time::Duration;
 
 use gasho_gpui::markdown::{self, Alignment, Block, Inline, List, Table};
 use gasho_gpui::reply_image::{ReplyImage, reply_image};
+use gasho_gpui::reply_visual;
 use gpui::{
     AnyElement, App, Context, Div, Element, ElementId, FontStyle, FontWeight, Global, GlobalElementId, HighlightStyle,
-    InspectorElementId, LayoutId, Pixels, Point, RenderImage, ScrollEvent, SharedString, StrikethroughStyle, TextAlign,
-    UnderlineStyle, Window, canvas, div, img, prelude::*, px, relative,
+    InspectorElementId, LayoutId, Pixels, Point, RenderImage, ScrollEvent, SharedString, StrikethroughStyle,
+    StyledText, TextAlign, UnderlineStyle, Window, canvas, div, img, prelude::*, px, relative,
 };
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
-use super::detail::{place, render_visual};
+use super::conversation_pick::{Copied, Kind, Laid, Mark, Path, TextPicks};
+use super::detail::{VisualTurn, place};
 use super::focus_ring::FocusRingExt;
 use super::fonts::{is_cjk, mono_text};
 use super::icons::icon;
+use super::reply_visuals;
 use super::rich_text::{CODE_ROOM, Inlines, Link, Piece, RichText, Title, rich_text, runs_of};
 use super::tab_stops::{BUTTON_KEYS, Stop, act};
 use super::theme::*;
@@ -64,20 +67,26 @@ pub(super) struct Md<'a> {
     pub(super) reply: bool,
     /// A reply's `data-table` is a figure too (the Beta feature `reply-data-table`).
     pub(super) data_table: bool,
+    pub(super) visual_turn: VisualTurn,
+    /// The window is at least 640px wide (Tailwind's `sm:`): a figure's tile has `sm:p-5`.
+    pub(super) wide: bool,
     /// Claude's reply in the conversation: its images are pictures.
-    pub(super) pictures: Option<Pictures<'a>>,
+    pub(super) pictures: Option<Pictures>,
+    /// Where its moving parts move, as [`place`] takes it: the box that stands for a picture being read pulses, a
+    /// figure being made turns and pulses.
+    pub(super) layer: Option<&'a Slots>,
+    /// In the conversation, whose text is picked out with the mouse: where its pieces of text say they are drawn.
+    pub(super) picks: Option<&'a TextPicks>,
     pub(super) cx: &'a Context<'a, Root>,
 }
 
 /// Where Claude's images are drawn as pictures (gasho-web's `ReplyImage`).
 #[derive(Clone, Copy)]
-pub(super) struct Pictures<'a> {
+pub(super) struct Pictures {
     /// The session's working server is connected: the images on it can be read. Those on the web are read without it.
     pub(super) online: bool,
     /// A picture is at most 70 % of it high (`max-h-[70vh]`).
     pub(super) window_height: Pixels,
-    /// Where the box that stands for a picture read from the session's folder pulses, as [`place`] takes it.
-    pub(super) layer: Option<&'a Slots>,
 }
 
 /// What an image of Claude's Markdown shows as a picture, for now.
@@ -92,11 +101,12 @@ struct Picture {
 
 /// The blocks of a text (`BODY`): 14px, the first one's top margin and the last one's bottom margin left out.
 pub(super) fn body(key: &str, blocks: &[Block], md: &Md) -> AnyElement {
+    let path = Path::new(key.to_owned(), Kind::Block);
     stack(
         blocks
             .iter()
             .enumerate()
-            .map(|(i, block)| md.block(&format!("{key}-{i}"), block, Place::Flow, false)),
+            .map(|(i, block)| md.block(&format!("{key}-{i}"), block, Place::Flow, false, &path)),
     )
     .0
     .text_size(px(14. * md.scale))
@@ -176,6 +186,18 @@ impl Place {
         }
     }
 
+    /// How a paragraph's text is set apart in the copied text ([`Kind`]) where it is: as a paragraph's (`p`), or in
+    /// none of its own, as the text right in an item of a list with no blank line in it (gasho-web's `MarkdownText`)
+    /// or in an item's `div` (a card's `MarkdownBlocks`, whose items are `tight`), which both set it on lines of its
+    /// own as the item does.
+    fn paragraph(self, look: Look) -> Option<Kind> {
+        match self {
+            Self::Flow => Some(Kind::Paragraph),
+            Self::Item { loose: true, .. } if look == Look::Text => Some(Kind::Paragraph),
+            Self::Item { .. } => None,
+        }
+    }
+
     fn list_margin(self, look: Look) -> f32 {
         match self {
             Self::Item { task: false, .. } => 4.,
@@ -232,12 +254,16 @@ fn marker(list: &List, item: usize, numbered: bool) -> Option<(String, Option<gp
 }
 
 impl Md<'_> {
-    /// `numbered`: the block is in an ordered list.
-    fn block(&self, key: &str, block: &Block, place: Place, numbered: bool) -> Flowed {
+    /// `numbered`: the block is in an ordered list. `path`: the blocks it is in.
+    fn block(&self, key: &str, block: &Block, place: Place, numbered: bool, path: &Path) -> Flowed {
         match block {
             Block::Paragraph(spans) => {
                 let margin = place.paragraph_margin();
-                Flowed::new(self.text(key, spans), margin, margin)
+                let path = match place.paragraph(self.look) {
+                    Some(kind) => path.inside(key.to_owned(), kind),
+                    None => path.clone(),
+                };
+                Flowed::new(self.text(key, spans, &path), margin, margin)
             }
             Block::Heading { level, spans } => {
                 let look = heading(*level);
@@ -249,28 +275,32 @@ impl Md<'_> {
                     .line_height(relative(look.leading))
                     .font_weight(look.weight)
                     .when(look.muted, |h| h.text_color(MUTED_FG()))
-                    .child(self.text(key, spans));
+                    .child(self.text(key, spans, &path.inside(key.to_owned(), Kind::Block)));
                 Flowed::new(heading, look.top, look.bottom)
             }
-            Block::CodeBlock { lang, code } => {
-                if self.reply
-                    && let Some(visual) = self.detail.transcript_cache.visual(lang, code, self.data_table)
-                {
-                    return Flowed::new(
-                        render_visual(key, &visual, code, self.detail, self.scale, self.cx),
-                        16.,
-                        16.,
-                    );
+            Block::CodeBlock { lang, code, open } => {
+                if self.reply && lang == reply_visual::LANG {
+                    // gasho-web's `FenceView` and `ReplyVisual` (`my-4`).
+                    let read = self.detail.transcript_cache.visual(code, self.data_table);
+                    let drawn = match (&read.visual, &read.check.spec) {
+                        (Some(visual), Some(spec)) => reply_visuals::figure(key, visual, spec, self),
+                        _ if self.visual_turn == VisualTurn::Streaming && *open != Some(false) => {
+                            reply_visuals::being_made(key, read.named, self.layer)
+                        }
+                        _ => reply_visuals::not_drawn(key, &read, code, self, path),
+                    };
+                    return Flowed::new(drawn, 16., 16.);
                 }
-                Flowed::new(self.code_block(key, lang, code), 16., 16.)
+                Flowed::new(self.code_block(key, lang, code, path), 16., 16.)
             }
-            Block::List(list) => self.list(key, list, place, numbered),
+            Block::List(list) => self.list(key, list, place, numbered, path),
             Block::Quote(blocks) => {
+                let path = path.inside(key.to_owned(), Kind::Block);
                 let (quote, top, bottom) = stack(
                     blocks
                         .iter()
                         .enumerate()
-                        .map(|(i, block)| self.block(&format!("{key}-{i}"), block, Place::Flow, numbered)),
+                        .map(|(i, block)| self.block(&format!("{key}-{i}"), block, Place::Flow, numbered, &path)),
                 );
                 let quote = quote
                     .border_l_2()
@@ -279,7 +309,7 @@ impl Md<'_> {
                     .text_color(MUTED_FG());
                 Flowed::new(quote, top.max(8.), bottom.max(8.))
             }
-            Block::Table(table) => Flowed::new(self.table(key, table), 12., 12.),
+            Block::Table(table) => Flowed::new(self.table(key, table, path), 12., 12.),
             Block::Rule => Flowed::new(div().h(px(1.)).bg(border()), 16., 16.),
             Block::Html(text) => Flowed::new(div().min_w_0().child(text.clone()), 0., 0.),
         }
@@ -292,6 +322,23 @@ impl Md<'_> {
         rich_text(id, Rc::new(inlines)).keys(stops, self.look == Look::Text)
     }
 
+    /// `inlines` drawn as `id`, a piece of the conversation's text in `path`.
+    fn rich_piece(&self, id: SharedString, inlines: Inlines, path: &Path) -> AnyElement {
+        if self.picks.is_none() {
+            return self.rich(id, inlines).into_any_element();
+        }
+        let mark = Mark::new(id.clone(), inlines.text.clone(), path.clone(), Copied::of(&inlines));
+        self.piece(self.rich(id, inlines), mark)
+    }
+
+    /// `element`, a piece of the conversation's text, `mark`.
+    fn piece(&self, element: impl Laid, mark: Mark) -> AnyElement {
+        match self.picks {
+            Some(picks) => picks.piece(element, mark).into_any_element(),
+            None => element.into_any_element(),
+        }
+    }
+
     /// The focus of each of the links of `inlines`, drawn as `id`.
     fn link_stops(&self, id: &str, inlines: &Inlines) -> Vec<Stop> {
         (0..inlines.links.len())
@@ -301,7 +348,7 @@ impl Md<'_> {
 
     /// The text of a paragraph or a heading. With [`Pictures`], the images that are pictures are cut out of it, each on a
     /// line of its own, or beside the pictures right before it: gasho-web's are in the line of text (`inline-block`).
-    fn text(&self, key: &str, spans: &[Inline]) -> AnyElement {
+    fn text(&self, key: &str, spans: &[Inline], path: &Path) -> AnyElement {
         let id = |i: usize| {
             SharedString::from(if i == 0 {
                 format!("{key}-text")
@@ -310,20 +357,20 @@ impl Md<'_> {
             })
         };
         let Some(pictures) = self.pictures else {
-            return self.rich(id(0), inlines_in(spans, self.look)).into_any_element();
+            return self.rich_piece(id(0), inlines_in(spans, self.look), path);
         };
         let mut cuts = cut_at_pictures(spans, self.look, &|url| self.picture(url, pictures.online).is_some());
         if let [Cut::Text(_)] = cuts.as_slice()
             && let Some(Cut::Text(text)) = cuts.pop()
         {
-            return self.rich(id(0), text).into_any_element();
+            return self.rich_piece(id(0), text, path);
         }
         let mut column = div().min_w_0().flex().flex_col();
         let mut row: Option<Div> = None;
         for (i, cut) in cuts.into_iter().enumerate() {
             match cut {
                 Cut::Text(text) => {
-                    column = column.children(row.take()).child(self.rich(id(i), text));
+                    column = column.children(row.take()).child(self.rich_piece(id(i), text, path));
                 }
                 Cut::Break => column = column.children(row.take()),
                 Cut::Picture(url) => {
@@ -397,7 +444,7 @@ impl Md<'_> {
                         .rounded(px(RADIUS_MD))
                         .bg(alpha(FOREGROUND(), 0x0d))
                 }),
-                pictures.layer,
+                self.layer,
             ),
             None => div().into_any_element(),
         };
@@ -413,10 +460,14 @@ impl Md<'_> {
             .into_any_element()
     }
 
-    /// `CodeBlock`: its language and a copy button over it, its lines never wrapped.
-    fn code_block(&self, key: &str, lang: &str, code: &str) -> impl IntoElement + use<> {
+    /// `CodeBlock`: its language and a copy button over it, its lines never wrapped. In the copied text, a `figure`
+    /// with a `figcaption` of its language and its button, each a flex item, over its `pre`, all blocks.
+    pub(super) fn code_block(&self, key: &str, lang: &str, code: &str, path: &Path) -> impl IntoElement + use<> {
+        let figure = path.inside(key.to_owned(), Kind::Block);
+        let caption = figure.inside(format!("{key}-caption"), Kind::Block);
         let scale = self.scale;
         let copied = self.detail.copied.as_deref() == Some(key);
+        let label = if copied { "コピーしました" } else { "コピー" };
         let (copy_key, copy_code) = (key.to_owned(), code.to_owned());
         let group = SharedString::from(format!("{key}-copy"));
         let color = if copied { rgb(EMERALD) } else { MUTED_FG() };
@@ -450,7 +501,18 @@ impl Md<'_> {
                 icon(if copied { "code-check" } else { "code-copy" }, 12., rgb(color))
                     .group_hover_now(group, move |i| if copied { i } else { i.text_color(FOREGROUND()) }),
             )
-            .child(if copied { "コピーしました" } else { "コピー" })
+            .child(
+                self.piece(
+                    StyledText::new(label),
+                    Mark::new(
+                        format!("{key}-copy-label"),
+                        label.into(),
+                        caption.inside(format!("{key}-copy"), Kind::IconButton),
+                        Copied::Drawn,
+                    )
+                    .in_button(),
+                ),
+            )
             // `focus-visible:ring-2 focus-visible:ring-ring`.
             .focus_ring(Some(&copy_stop.focus))
             .ring_color(RING());
@@ -489,7 +551,15 @@ impl Md<'_> {
                             .font_family(MONO)
                             .text_size(px(11. * scale))
                             .text_color(MUTED_FG())
-                            .child(mono_text(lang.to_owned())),
+                            .child(self.piece(
+                                mono_text(lang.to_owned()),
+                                Mark::new(
+                                    format!("{key}-lang"),
+                                    lang.to_owned().into(),
+                                    caption.inside(format!("{key}-lang"), Kind::Block),
+                                    Copied::Drawn,
+                                ),
+                            )),
                     )
                     .child(button),
             )
@@ -516,7 +586,13 @@ impl Md<'_> {
                             .text_size(px(12.5 * scale))
                             .line_height(relative(1.7))
                             .text_color(alpha(FOREGROUND(), 0xe6))
-                            .child(mono_text(expand_tabs(code))),
+                            .child({
+                                let drawn = SharedString::from(expand_tabs(code));
+                                let path = figure.inside(format!("{key}-pre"), Kind::Block);
+                                let mark =
+                                    Mark::new(format!("{key}-code-text"), drawn.clone(), path, Copied::code(code));
+                                self.piece(mono_text(drawn), mark)
+                            }),
                     )
                     .focus_ring(Some(&code_stop.focus))
                     .ring_color(RING())
@@ -524,8 +600,9 @@ impl Md<'_> {
             )
     }
 
-    fn list(&self, key: &str, list: &List, place: Place, numbered: bool) -> Flowed {
+    fn list(&self, key: &str, list: &List, place: Place, numbered: bool, path: &Path) -> Flowed {
         let numbered_in = numbered || list.ordered;
+        let path = path.inside(key.to_owned(), Kind::Block);
         let count = list.items.len();
         let items = list.items.iter().enumerate().map(|(i, item)| {
             let task = item.checked.is_some();
@@ -533,12 +610,11 @@ impl Md<'_> {
                 task,
                 loose: list.loose,
             };
-            let (content, top, bottom) = stack(
-                item.blocks
-                    .iter()
-                    .enumerate()
-                    .map(|(j, block)| self.block(&format!("{key}-{i}-{j}"), block, inside, numbered_in)),
-            );
+            let item_path = path.inside(format!("{key}-{i}"), if task { Kind::TaskItem } else { Kind::Block });
+            let (content, top, bottom) = stack(item.blocks.iter().enumerate().map(|(j, block)| {
+                let key = format!("{key}-{i}-{j}");
+                self.block(&key, block, inside, numbered_in, &item_path)
+            }));
             // An item's marker sits left of it (`list-style-position: outside`); a task's box starts its first line.
             let marker = marker(list, i, numbered);
             let row = div()
@@ -567,7 +643,7 @@ impl Md<'_> {
         Flowed::new(column.pl(px(indent)), top.max(margin), bottom.max(margin))
     }
 
-    fn table(&self, key: &str, table: &Table) -> impl IntoElement + use<> {
+    fn table(&self, key: &str, table: &Table, path: &Path) -> impl IntoElement + use<> {
         let cells = |row: &[Vec<Inline>], r: usize| {
             (row.iter().enumerate())
                 .map(|(c, cell)| {
@@ -591,14 +667,76 @@ impl Md<'_> {
             .text_size(px(13. * self.scale))
             .child(TableFit {
                 key: SharedString::from(key.to_owned()),
+                look: TableLook::Markdown,
                 aligns: table.aligns.clone(),
                 head: cells(&table.head, 0),
                 rows: (table.rows.iter().enumerate())
                     .map(|(r, row)| cells(row, r + 1))
                     .collect(),
                 outline: self.look == Look::Text,
+                picks: (self.picks).map(|picks| (picks.clone(), path.inside(key.to_owned(), Kind::Block))),
             })
     }
+}
+
+/// The room on each side of a figure's table's cell (`px-3`).
+const FIGURE_CELL_X: f32 = 12.;
+
+/// A figure's table, as gasho-web's `TableView` draws it: in a rounded frame, 12.5px, its columns of numbers aligned
+/// to the right; the line under it (`note`) in 11.5px.
+pub(super) fn figure_table(key: &str, table: &reply_visual::Table) -> Div {
+    let cells = |row: &[String]| {
+        row.iter()
+            .map(|cell| TableCell {
+                inlines: Rc::new(Inlines {
+                    text: SharedString::from(cell.clone()),
+                    ..Inlines::default()
+                }),
+                stops: Vec::new(),
+            })
+            .collect()
+    };
+    let aligns = (table.numeric.iter())
+        .map(|&numeric| Some(if numeric { Alignment::Right } else { Alignment::Left }))
+        .collect();
+    div()
+        .debug_selector(|| "figure-table".to_owned())
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .rounded(px(RADIUS_LG))
+        .border_1()
+        .border_color(border())
+        .child(
+            div()
+                .id(SharedString::from(format!("{key}-table")))
+                .min_w_0()
+                .flex()
+                .overflow_x_scroll()
+                .map(sideways_only)
+                .text_size(px(12.5))
+                .child(TableFit {
+                    key: SharedString::from(key.to_owned()),
+                    look: TableLook::Figure,
+                    aligns,
+                    head: cells(&table.head),
+                    rows: table.rows.iter().map(|row| cells(row)).collect(),
+                    outline: false,
+                    picks: None,
+                }),
+        )
+        .when_some(table.note.clone(), |frame, note| {
+            frame.child(
+                div()
+                    .border_t_1()
+                    .border_color(border())
+                    .px(px(FIGURE_CELL_X))
+                    .py(px(6.))
+                    .text_size(px(11.5))
+                    .text_color(MUTED_FG())
+                    .child(note),
+            )
+        })
 }
 
 /// A box that scrolls sideways (`overflow-x-auto`) only for a sideways scroll: the wheel scrolls what it is in. It
@@ -672,11 +810,34 @@ fn task_box(checked: bool, scale: f32) -> impl IntoElement {
 /// them taken from the columns by how much they can shrink. Its cells are measured as it is laid out.
 struct TableFit {
     key: SharedString,
+    look: TableLook,
     aligns: Vec<Option<Alignment>>,
     head: Vec<TableCell>,
     rows: Vec<Vec<TableCell>>,
     /// Its links are ringed as Chromium rings an `<a>` ([`RichText::keys`]).
     outline: bool,
+    /// In the conversation: where its cells say they are drawn, and where it is (a `table`, whose rows are `tr`s and
+    /// cells `th`s and `td`s).
+    picks: Option<(TextPicks, Path)>,
+}
+
+/// How a table's cells look.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TableLook {
+    /// A Markdown table's (`markdown.tsx`).
+    Markdown,
+    /// A figure's (`TableView`): the head on `bg-surface` in the muted color, the cells `px-3`, a column aligned to
+    /// the right one of numbers, unwrapped and in tabular figures, no line under the last row (`last:border-0`).
+    Figure,
+}
+
+impl TableLook {
+    fn cell_x(self) -> f32 {
+        match self {
+            Self::Markdown => CELL_X,
+            Self::Figure => FIGURE_CELL_X,
+        }
+    }
 }
 
 /// A cell of a table: its text, and the focus of each of its links.
@@ -699,16 +860,17 @@ impl TableFit {
         let mut head_style = style.clone();
         head_style.font_weight = FontWeight::MEDIUM;
         let mut fits = vec![Fit::default(); self.aligns.len()];
+        let cell_x = self.look.cell_x();
         let rows = std::iter::once((&self.head, true)).chain(self.rows.iter().map(|row| (row, false)));
         for (row, head) in rows {
-            for (fit, cell) in fits.iter_mut().zip(row) {
+            for ((fit, cell), c) in fits.iter_mut().zip(row).zip(0..) {
                 let runs = runs_of(&cell.inlines, if head { &head_style } else { &style }, None);
                 let line = window
                     .text_system()
                     .layout_line(&cell.inlines.text, font_size, &runs, None);
                 let max = f32::from(line.width);
-                // `whitespace-nowrap` for the heads.
-                let min = if head {
+                // `whitespace-nowrap` for the heads, and for a figure's numbers.
+                let min = if head || self.numeric(c) {
                     max
                 } else {
                     words(&cell.inlines.text)
@@ -716,20 +878,42 @@ impl TableFit {
                         .map(|word| f32::from(line.x_for_index(word.end) - line.x_for_index(word.start)))
                         .fold(0., f32::max)
                 };
-                fit.min = fit.min.max(min + 2. * CELL_X);
-                fit.max = fit.max.max(max + 2. * CELL_X);
+                fit.min = fit.min.max(min + 2. * cell_x);
+                fit.max = fit.max.max(max + 2. * cell_x);
             }
         }
         fits
     }
 
+    /// Whether the column `c` is a figure's of numbers.
+    fn numeric(&self, c: usize) -> bool {
+        self.look == TableLook::Figure && self.aligns.get(c) == Some(&Some(Alignment::Right))
+    }
+
+    /// The text of the cell `c` of the row `r`.
+    fn cell(&self, cell: &TableCell, r: usize, c: usize) -> AnyElement {
+        let key = SharedString::from(format!("{}-{r}-{c}", self.key));
+        let text = rich_text(key.clone(), cell.inlines.clone()).keys(cell.stops.clone(), self.outline);
+        let Some((picks, path)) = &self.picks else {
+            return text.into_any_element();
+        };
+        let path = path
+            .inside(format!("{}-r{r}", self.key), Kind::Block)
+            .inside(key.clone(), Kind::Cell);
+        let mark = Mark::new(key, cell.inlines.text.clone(), path, Copied::of(&cell.inlines));
+        picks.piece(text, mark).into_any_element()
+    }
+
     fn build(&self, fits: &[Fit]) -> AnyElement {
         let narrowest: f32 = fits.iter().map(|fit| fit.min).sum();
+        let figure = self.look == TableLook::Figure;
         let row = |cells: &[TableCell], head: bool, r: usize| {
+            let last = !head && r == self.rows.len();
             div()
                 .flex()
                 .when(head, |row| {
-                    row.bg(SURFACE_RAISED())
+                    row.bg(if figure { SURFACE() } else { SURFACE_RAISED() })
+                        .when(figure, |row| row.text_color(MUTED_FG()))
                         .rounded_t(px(RADIUS_LG - 1.))
                         .font_weight(FontWeight::MEDIUM)
                         .whitespace_nowrap()
@@ -744,10 +928,11 @@ impl TableFit {
                             let mut cell_box = div()
                                 .min_w(px(fit.min))
                                 .flex_basis(px(fit.max))
-                                .px(px(CELL_X))
+                                .px(px(self.look.cell_x()))
                                 .py(px(6.))
-                                .border_b_1()
+                                .when(!(figure && last), |b| b.border_b_1())
                                 .border_color(if head { border() } else { border_60() })
+                                .when(!head && self.numeric(c), |b| b.whitespace_nowrap().tabular_nums())
                                 .when_some(*align, |b, align| {
                                     b.text_align(match align {
                                         Alignment::Left => TextAlign::Left,
@@ -755,13 +940,7 @@ impl TableFit {
                                         Alignment::Right => TextAlign::Right,
                                     })
                                 })
-                                .child(
-                                    rich_text(
-                                        SharedString::from(format!("{}-{r}-{c}", self.key)),
-                                        cell.inlines.clone(),
-                                    )
-                                    .keys(cell.stops.clone(), self.outline),
-                                );
+                                .child(self.cell(cell, r, c));
                             cell_box.style().flex_grow = Some(fit.max);
                             cell_box.style().flex_shrink = Some((fit.max - fit.min) / fit.max);
                             cell_box

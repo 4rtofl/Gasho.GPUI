@@ -17,7 +17,8 @@
 //! parts that change apart from [`Root`] are therefore drawn by [`Shell`] where [`Root`] lays them out, and not in it.
 //! The conversation is laid out after [`Root`], which says where it goes, and painted under it, as it was painted in
 //! it before what [`Root`] draws over it (the button to the latest); what lies over the conversation and takes the
-//! mouse (the panel beside it, the drawer, the viewers, the accounts) is drawn after the conversation, over it.
+//! mouse (the panel beside it, the viewers, the accounts) is drawn after the conversation, over it; the sidebar's drawer is
+//! egpui's, drawn deferred.
 
 use std::cell::Cell;
 use std::ops::Deref;
@@ -29,7 +30,7 @@ use gpui::{
     AnyElement, AnyView, App, Bounds, Canvas, ContentMask, Context, Element, ElementId, Empty, Entity, GlobalElementId,
     InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
     Pixels, Render, SharedString, Size, Style, StyleRefinement, Task, WeakEntity, Window, canvas, deferred, div,
-    prelude::*, rems,
+    prelude::*, px, rems,
 };
 
 use super::anim::{self, Layer, Slots};
@@ -40,8 +41,8 @@ use super::reply_card;
 use super::theme::{BACKGROUND, FOREGROUND, TwText};
 use super::trail::Way;
 use super::{
-    Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, dialogs, fonts, palette,
-    sidebar, terminal,
+    Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, conversation_pick,
+    dialogs, fonts, palette, sidebar, terminal, window_controls,
 };
 
 /// A value with how many times it was taken to be changed, for what is drawn from it to tell whether it changed.
@@ -124,6 +125,8 @@ pub(super) struct Parts {
     /// The open session's transcript, or the page of its turns.
     pub(super) conversation: Entity<Part>,
     conversation_spot: Spot,
+    /// What is picked of the conversation's text, drawn over it: a drag draws it, and not the conversation.
+    pub(super) picked: Entity<conversation_pick::Layer>,
     /// The parts of the conversation that go on moving, drawn over it: their frames draw it, and not the conversation.
     pub(super) over_conversation: Entity<Layer>,
     conversation_motion: Slots,
@@ -165,11 +168,10 @@ pub(super) struct Parts {
     /// The parts of the panel that go on moving, drawn over it: their frames draw it, and not the panel.
     over_dock: Entity<Layer>,
     pub(super) dock_motion: Slots,
-    /// What lies over the whole window: the drawer of the sidebar while the window is narrow, the viewer of the
-    /// images, the accounts.
+    /// What lies over the whole window: the viewer of the images, the accounts.
     overlays: Entity<Part>,
     /// The parts of what lies over the window that go on moving, drawn over it: their frames draw it, and not the
-    /// drawer, the viewers and the accounts.
+    /// viewers and the accounts.
     over_overlays: Entity<Layer>,
     pub(super) overlays_motion: Slots,
 }
@@ -194,6 +196,7 @@ impl Parts {
         Self {
             conversation: part(draw_conversation, cx),
             conversation_spot: Spot::default(),
+            picked: cx.new(|_| conversation_pick::Layer::new(root.clone())),
             over_conversation: cx.new(|_| Layer::new(conversation_motion.clone())),
             conversation_motion,
             conversation_key: None,
@@ -266,6 +269,7 @@ impl Parts {
     fn under_root(&self) -> impl IntoElement + use<> {
         let spot = self.conversation_spot.clone();
         let conversation = self.conversation.clone();
+        let picked = (self.conversation_spot.clone(), self.picked.clone());
         let over_conversation = (self.conversation_spot.clone(), self.over_conversation.clone());
         let working = (
             self.conversation_spot.clone(),
@@ -279,6 +283,11 @@ impl Parts {
                 let place = spot.get()?;
                 let view = AnyView::from(conversation).cached(StyleRefinement::default().size_full());
                 Some((view.into_any_element(), place.bounds, place.mask))
+            }))
+            .child(drawn_at(move || {
+                let (spot, layer) = picked;
+                let place = spot.get()?;
+                Some((AnyView::from(layer).into_any_element(), place.bounds, place.mask))
             }))
             .child(drawn_at(move || {
                 let (spot, layer) = over_conversation;
@@ -369,12 +378,12 @@ impl Render for Shell {
         focus_ring::watch_input(div())
             .key_context("Gasho")
             .track_focus(&root.focus)
+            .capture_key_down(window.listener_for(&self.root, Root::copy_picked))
             .on_key_down(window.listener_for(&self.root, Root::key_down))
             .on_mouse_move(window.listener_for(&self.root, |this, event: &MouseMoveEvent, _, cx| {
                 this.drag_edges(event, cx);
                 this.drag_panel_image(event, cx);
                 this.drag_attached_image(event, cx);
-                this.drag_notification(event, cx);
                 this.drag_sorted(event.position, cx);
                 this.drag_tab(event.position, cx);
                 this.drag_home_tile(event.position, cx);
@@ -398,7 +407,6 @@ impl Render for Shell {
                     this.release_edges(cx);
                     this.stop_panel_image_drag(cx);
                     this.stop_attached_image_drag(cx);
-                    this.release_notification(cx);
                     this.release_sorted(cx);
                     this.release_tab(cx);
                     this.release_home_tile(cx);
@@ -424,6 +432,39 @@ impl Render for Shell {
             // Of the same priority, it is drawn after the dialogs, which `Root` deferred before it.
             .child(deferred(parts.over_modals.clone()).with_priority(dialogs::MODAL_PRIORITY))
             .child(deferred(parts.over_palette.clone()).with_priority(palette::PRIORITY))
+            .when(window_controls::shown(), |b| {
+                // The top bar over a narrow window's page is as high as the buttons at its right.
+                let connected = matches!(root.screen, Screen::Connected(_));
+                let narrow = connected && sidebar::is_narrow(f32::from(window.viewport_size().width));
+                let height = if narrow {
+                    sidebar::TOP_BAR
+                } else {
+                    window_controls::HEIGHT
+                };
+                // With no sidebar, the window is dragged by its top, left of the buttons.
+                b.when(!connected, |b| {
+                    b.child(window_controls::drags(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right(px(window_controls::WIDTH))
+                            .h(px(window_controls::HEIGHT)),
+                        "window-drag-top",
+                    ))
+                })
+                // Over all the rest, the dialogs and the palette too, as the system's titlebar is.
+                .child(
+                    deferred(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .child(window_controls::render(window.is_maximized(), height)),
+                    )
+                    .with_priority(window_controls::PRIORITY),
+                )
+            })
     }
 }
 
@@ -618,6 +659,7 @@ fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root
         return Empty.into_any_element();
     };
     detail.transcript_cache.hold();
+    detail.text_picks.forget_drawn();
     root.parts.working_slot.set(None);
     let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
     let view = detail::TranscriptView {
@@ -643,6 +685,8 @@ fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root
         .size_full()
         .flex()
         .flex_col()
+        .on_mouse_down(MouseButton::Left, cx.listener(Root::press_text))
+        .on_mouse_down_out(cx.listener(Root::press_out_of_text))
         .child(area)
         .into_any_element()
 }
@@ -675,41 +719,9 @@ fn draw_dock(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> An
 
 fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElement {
     root.parts.overlays_motion.clear();
-    let drawer_shown = root.sidebar.drawer || root.sidebar.motion.drawer() != (0., 0.);
-    if root.sidebar.narrow && matches!(root.screen, Screen::Connected(_)) {
-        if drawer_shown {
-            root.sorting_frame(window, cx);
-        } else {
-            root.list_gone();
-        }
-    }
     let Screen::Connected(live) = &root.screen else {
         return Empty.into_any_element();
     };
-    let drawer = (root.sidebar.narrow && drawer_shown).then(|| {
-        let lists = root.lists(live);
-        let width = sidebar::drawer_width(f32::from(window.viewport_size().width));
-        let list = root.shown_list(live, &lists);
-        sidebar::render_drawer(
-            sidebar::render(
-                live,
-                &root.sidebar,
-                &root.reactions,
-                list,
-                sidebar::Place::Drawer {
-                    width,
-                    over: Some(&root.parts.overlays_motion),
-                },
-                root.accounts.open,
-                None,
-                cx,
-            )
-            .into_any_element(),
-            width,
-            root.sidebar.motion.drawer(),
-            cx,
-        )
-    });
     let viewer_online = live.open_session().is_some_and(|(m, _)| m.connected);
     let window_size = window.viewport_size();
     let viewer = live
@@ -726,7 +738,6 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
     div()
         .relative()
         .size_full()
-        .children(drawer)
         .children(viewer)
         .when(root.accounts.open, |b| {
             b.child(accounts::render(root, live, window, cx))
@@ -761,6 +772,8 @@ pub(super) fn window_for_test(
 ) -> (Entity<Root>, &mut gpui::VisualTestContext) {
     let (shell, cx) = app.add_window_view(|_, cx| Shell { root: cx.new(root) });
     let root = shell.read_with(cx, |shell, _| shell.root.clone());
+    // What `Root::new` listens to of its window.
+    cx.update(|window, cx| root.update(cx, |_, cx| cx.on_focus_lost(window, Root::focus_lost).detach()));
     (root, cx)
 }
 
@@ -1944,6 +1957,162 @@ mod tests {
         assert_eq!(drawn_times(&root, cx).1, conversation + 1, "said in the conversation");
     }
 
+    /// A reply of a paragraph, a heading, a list, a table, a code block and a paragraph.
+    const BLOCKS: &str = "前の段落。\n\n## 見出し\n\n- 一つめ\n- 二つめ\n\n| 名前 | 値 |\n| --- | --- |\n| a | `b` |\n\n```rust\nfn main() {}\n```\n\n後の段落。";
+
+    #[test]
+    fn a_drag_picks_a_reply_across_its_blocks_drawing_it_over_the_conversation_and_ctrl_c_copies_it_as_chromium_does() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
+        let said = hub_event(json!({
+            "type": "transcript.append", "machine": "m1", "sessionId": "s1",
+            "entries": [{"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": BLOCKS}]}]
+        }));
+        root.update(cx, |root, cx| root.ws_event(said, cx));
+        cx.run_until_parked();
+        let picks = root.read_with(cx, |root, _| root.detail_ref().unwrap().text_picks.clone());
+        let picked = root.read_with(cx, |root, _| root.parts.picked.entity_id());
+        let place = |text: &str, at: usize| picks.place_in(text, at).expect("the paragraph is drawn");
+        // Over the reply first, which may show what it shows under the pointer.
+        cx.simulate_mouse_move(place("前の段落。", 0), None, gpui::Modifiers::none());
+        let (from, to) = (place("前の段落。", 0), place("後の段落。", "後の段落。".len()));
+
+        cx.simulate_mouse_down(from, MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), gpui::Modifiers::none());
+        // On along the last paragraph, over which what is shown under the pointer stays (GPUI draws the window again
+        // as the button goes down or up over what can be clicked).
+        let along = place("後の段落。", "後の".len());
+        for at in [along, to] {
+            let (_, conversation) = drawn_times(&root, cx);
+            let layer = drawn::times(picked);
+            cx.simulate_mouse_move(at, Some(MouseButton::Left), gpui::Modifiers::none());
+            assert_eq!(
+                drawn_times(&root, cx).1,
+                conversation,
+                "the conversation is not drawn again"
+            );
+            assert!(drawn::times(picked) > layer, "what is picked is drawn over it");
+        }
+        cx.simulate_mouse_up(to, MouseButton::Left, gpui::Modifiers::none());
+        let grounds = conversation_pick::PAINTED.take();
+        assert!(grounds.len() >= 11, "a ground for each piece picked: {grounds:?}");
+        assert!(grounds.iter().all(|ground| ground.size.height > px(0.)));
+
+        let copied = "前の段落。\n\n見出し\n一つめ\n二つめ\n名前\t値\na\tb\nrust\n\nコピー\nfn main() {}\n後の段落。";
+        assert_eq!(picks.text().as_deref(), Some(copied));
+        cx.simulate_keystrokes("ctrl-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some(copied)
+        );
+
+        // A click picks nothing; a press out of the conversation lets go of what was picked.
+        cx.simulate_mouse_down(to, MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_up(to, MouseButton::Left, gpui::Modifiers::none());
+        assert_eq!(picks.text(), None);
+        cx.simulate_mouse_down(from, MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), gpui::Modifiers::none());
+        cx.simulate_mouse_up(to, MouseButton::Left, gpui::Modifiers::none());
+        assert!(picks.text().is_some());
+        cx.simulate_mouse_down(point(px(4.), px(4.)), MouseButton::Left, gpui::Modifiers::none());
+        assert_eq!(picks.text(), None);
+    }
+
+    /// A press of `clicks` clicks at `at`.
+    fn click(cx: &mut VisualTestContext, at: Point<Pixels>, clicks: usize) {
+        cx.simulate_event(gpui::MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: gpui::Modifiers::none(),
+            click_count: clicks,
+            first_mouse: false,
+        });
+    }
+
+    #[test]
+    fn a_double_click_picks_a_word_a_triple_click_a_paragraph_and_a_drag_from_it_goes_on_by_paragraphs() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
+        let said = hub_event(json!({
+            "type": "transcript.append", "machine": "m1", "sessionId": "s1",
+            "entries": [{"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": BLOCKS}]}]
+        }));
+        root.update(cx, |root, cx| root.ws_event(said, cx));
+        cx.run_until_parked();
+        let picks = root.read_with(cx, |root, _| root.detail_ref().unwrap().text_picks.clone());
+        let place = |text: &str, at: usize| picks.place_in(text, at).expect("the paragraph is drawn");
+        let at = place("前の段落。", "前の".len());
+
+        click(cx, at, 1);
+        cx.simulate_mouse_up(at, MouseButton::Left, gpui::Modifiers::none());
+        click(cx, at, 2);
+        cx.simulate_mouse_up(at, MouseButton::Left, gpui::Modifiers::none());
+        assert_eq!(picks.text().as_deref(), Some("段落"));
+
+        click(cx, at, 3);
+        assert_eq!(picks.text().as_deref(), Some("前の段落。\n\n"));
+        let heading = place("見出し", 0);
+        cx.simulate_mouse_move(heading, Some(MouseButton::Left), gpui::Modifiers::none());
+        cx.simulate_mouse_up(heading, MouseButton::Left, gpui::Modifiers::none());
+        let copied = "前の段落。\n\n見出し\n";
+        assert_eq!(picks.text().as_deref(), Some(copied));
+        cx.simulate_keystrokes("ctrl-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some(copied)
+        );
+    }
+
+    #[test]
+    fn a_drag_above_the_conversation_scrolls_it_up_at_each_frame_until_the_button_is_let_go() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
+        let reply: Vec<String> = (0..80).map(|i| format!("段落 {i}。")).collect();
+        let said = hub_event(json!({
+            "type": "transcript.append", "machine": "m1", "sessionId": "s1",
+            "entries": [{"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": reply.join("\n\n")}]}]
+        }));
+        root.update(cx, |root, cx| root.ws_event(said, cx));
+        cx.run_until_parked();
+        root.update(cx, |root, cx| {
+            root.detail_mut().expect("the session is open").scroll_to_bottom();
+            root.parts.conversation.update(cx, |_, cx| cx.notify());
+        });
+        cx.run_until_parked();
+        let (picks, scroll) = root.read_with(cx, |root, _| {
+            let detail = root.detail_ref().expect("the session is open");
+            (detail.text_picks.clone(), detail.scroll.clone())
+        });
+        let conversation = root.read_with(cx, |root, _| root.parts.conversation.entity_id());
+        let from = picks.place_in("段落 79。", 0).expect("the last paragraph is drawn");
+
+        cx.simulate_mouse_down(from, MouseButton::Left, gpui::Modifiers::none());
+        let (top, bottom) = (scroll.bounds().top(), scroll.bounds().bottom());
+        let above = point(from.x, top - px(30.));
+        let step = conversation_pick::autoscroll_step(top, bottom, above.y);
+        assert!(step < px(0.), "up");
+        let (at, frames) = (scroll.offset().y, conversation_pick::AUTOSCROLLED.get());
+        cx.simulate_mouse_move(above, Some(MouseButton::Left), gpui::Modifiers::none());
+        assert_eq!(scroll.offset().y, at - step);
+        assert_eq!(
+            conversation_pick::AUTOSCROLLED.get(),
+            frames + 1,
+            "asks for the next frame"
+        );
+        let picked = picks.text().expect("picked up to the top").len();
+
+        // The next frame it asked for, as it tells the view it is drawn in: on up, and the pick on to what is shown.
+        cx.update(|_, cx| cx.notify(conversation));
+        assert_eq!(scroll.offset().y, at - step - step);
+        assert!(picks.text().expect("picked").len() > picked);
+
+        cx.simulate_mouse_up(above, MouseButton::Left, gpui::Modifiers::none());
+        let frames = conversation_pick::AUTOSCROLLED.get();
+        cx.update(|_, cx| cx.notify(conversation));
+        assert_eq!(scroll.offset().y, at - step - step);
+        assert_eq!(conversation_pick::AUTOSCROLLED.get(), frames, "no frame asked for");
+    }
+
     #[test]
     fn the_conversation_is_drawn_where_the_window_lays_it_out() {
         let mut app = TestAppContext::single();
@@ -2233,26 +2402,6 @@ mod tests {
     }
 
     #[test]
-    fn a_session_at_work_pings_in_the_drawer_over_what_lies_over_the_window() {
-        let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 700., |root| serving(root, working()));
-        let (over_overlays, overlays) = root.read_with(cx, |root, _| {
-            (root.parts.over_overlays.clone(), root.parts.overlays.entity_id())
-        });
-        let row = format!("sidebar-ping-{}", gasho_gpui::worktree::key("m1", "/repo"));
-        let laid_out = |cx: &mut VisualTestContext| over_overlays.read_with(cx, |layer, _| layer.laid_out_ids());
-        assert!(!laid_out(cx).contains(&row), "the drawer is closed");
-
-        root.update(cx, |root, cx| {
-            root.open_drawer(cx);
-            cx.notify();
-        });
-        assert!(laid_out(cx).contains(&row), "{row} in {:?}", laid_out(cx));
-        assert!(!moving(&root, cx).0.contains(&row), "not over the window's state");
-        a_frame_draws_only(&over_overlays, overlays, &root, cx);
-    }
-
-    #[test]
     fn the_plugins_being_read_turn_their_arrows_over_the_window_s_state() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
@@ -2294,10 +2443,7 @@ mod tests {
         });
         let card = |cx: &mut VisualTestContext| cx.debug_bounds("notification-n1").expect("the card is drawn");
         // Come in anew: they move from now on.
-        root.update(cx, |root, cx| {
-            root.notifications.forget();
-            cx.notify();
-        });
+        root.update(cx, |_, cx| cx.notify());
         let came = card(cx);
         let drawn = drawn::times(root.entity_id());
 

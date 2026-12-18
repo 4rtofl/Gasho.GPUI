@@ -649,8 +649,9 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// the order set and some of them in 「その他のツール」 with [`SIDEBAR_ITEMS`]; the accounts of each working server in
 /// one list, added from its 「＋」, with [`UNIFIED_ACCOUNTS`]; the button of the tools by the message box's effort
 /// level, with Ultracode and Fast, with [`PROMPT_TOOLS`]; the screens of Senjus, with [`SENJU`]; the automations as
-/// Reactions, each with its conversation, with [`REACTIONS`]; a reply's `data-table` as its title and table, with
-/// [`REPLY_DATA_TABLE`]; 「アカウントを切り替え」 in a session's 「＋」, with [`SESSION_ACCOUNT_SWITCH`].
+/// Reactions, each with its conversation, with [`REACTIONS`]; a reply's `data-table` as a figure, with
+/// [`REPLY_DATA_TABLE`]; Qwen Code's sessions, with [`QWEN_CODE`]; 「アカウントを切り替え」 in a session's 「＋」, with
+/// [`SESSION_ACCOUNT_SWITCH`].
 pub const BETA_FEATURES: &[&str] = &[
     SIDEBAR_ITEMS,
     UNIFIED_ACCOUNTS,
@@ -658,6 +659,7 @@ pub const BETA_FEATURES: &[&str] = &[
     SENJU,
     REACTIONS,
     REPLY_DATA_TABLE,
+    QWEN_CODE,
     SESSION_ACCOUNT_SWITCH,
 ];
 
@@ -683,9 +685,13 @@ pub const SENJU: &str = "senju";
 /// and where its runs are posted. Only with a gasho-daemon that says [`MachineInfo::can_reactions`].
 pub const REACTIONS: &str = "reactions";
 
-/// The Beta feature that has a reply's `gasho-ui` block of a `data-table` (4rtofl/Gasho.Epic#851) read as its title
-/// and table ([`crate::reply_visual::read_with`]). Off, it stays the code block it was.
+/// The Beta feature that has a reply's `gasho-ui` block of a `data-table` (4rtofl/Gasho.Epic#851) a figure
+/// ([`crate::reply_visual::read_block`]). Off, its check does not pass it.
 pub const REPLY_DATA_TABLE: &str = "reply-data-table";
+
+/// The server needs to know this app supports Qwen Code before it enables the feature. As in gasho-web, the
+/// daemon only reports the agent while the feature is enabled (4rtofl/Gasho.Epic#826).
+pub const QWEN_CODE: &str = "qwen-code";
 
 /// The Beta feature of 「アカウントを切り替え」 in the 「＋」 of a session started from Gasho (4rtofl/Gasho.Epic#994):
 /// gasho-daemon hibernates a session of Claude Code and wakes it with another account, on the same conversation. Only
@@ -1211,9 +1217,11 @@ pub struct AgentModel {
 pub const CLAUDE: &str = "claude";
 pub const CODEX: &str = "codex";
 pub const ANTIGRAVITY: &str = "antigravity";
+/// Qwen Code (`qwen --acp`), told only while the Beta feature [`QWEN_CODE`] is on.
+pub const QWEN: &str = "qwen";
 
 /// The agents besides Claude Code, which every gasho-daemon starts, in the order the screen offers them.
-pub const OTHER_AGENTS: [&str; 2] = [CODEX, ANTIGRAVITY];
+pub const OTHER_AGENTS: [&str; 3] = [CODEX, ANTIGRAVITY, QWEN];
 
 /// The first gasho-daemon that knows Antigravity (4rtofl/Gasho.Daemon#130): an older one never lists it.
 pub const ANTIGRAVITY_DAEMON_VERSION: &str = "1.23.2";
@@ -1226,6 +1234,7 @@ pub const ANTIGRAVITY_HUB_VERSION: &str = "1.27.2";
 pub fn agent_speaker(agent: &str) -> &str {
     match agent {
         CLAUDE => "Claude",
+        QWEN => "Qwen",
         other => agent_name(other),
     }
 }
@@ -1236,16 +1245,18 @@ pub fn agent_name(agent: &str) -> &str {
         CLAUDE => "Claude Code",
         CODEX => "Codex",
         ANTIGRAVITY => "Antigravity",
+        QWEN => "Qwen Code",
         other => other,
     }
 }
 
-/// What to run on the working server to log in to the agent.
+/// What to run on the working server to log in to the agent. Qwen Code's asks for the model to use (/auth).
 pub fn agent_login_command(agent: &str) -> Option<&'static str> {
     match agent {
         CLAUDE => Some("claude auth login"),
         CODEX => Some("codex login"),
         ANTIGRAVITY => Some("agy acp --login"),
+        QWEN => Some("qwen"),
         _ => None,
     }
 }

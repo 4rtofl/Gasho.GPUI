@@ -74,7 +74,7 @@ pub(super) fn render_worktree(
     let key = entry.key.clone();
     div()
         .flex_1().min_w_0().h_full().flex().flex_col()
-        .when_some(outside_banner, |b, banner| b.child(session_tabs::render_outside_banner(banner, cx)))
+        .when_some(outside_banner, |b, banner| b.child(session_tabs::render_outside_banner(banner, super::window_controls::shown(), cx)))
         .when_some(machine, |b, machine| b.child(session_tabs::render_worktree_tabs(live, machine, popover, layers, cx)))
         .child(div().id("worktree-page").flex_1().min_h_0().overflow_y_scroll().child(
             div().mx_auto().w_full().max_w(px(768.)).p_6().flex().flex_col().gap_4().tw_text_sm().text_color(MUTED_FG())
@@ -203,6 +203,10 @@ fn band(narrow: bool) -> Div {
         .items_center()
         .gap_3()
         .px(px(if narrow { 12. } else { 16. }))
+        // Atop the page's column, it ends where the window's buttons begin.
+        .when(super::window_controls::shown(), |b| {
+            b.pr(px(super::window_controls::WIDTH + if narrow { 12. } else { 16. }))
+        })
         .py_2()
         .border_b_1()
         .border_color(rgba(BAND_BORDER))

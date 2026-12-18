@@ -14,6 +14,7 @@ use gpui::Div;
 
 use super::*;
 use crate::ui::sidebar;
+use crate::ui::window_controls;
 
 /// The day a chat was last used, as the list groups them (gasho-web's Just Chat's `Day`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -433,6 +434,10 @@ fn chat_view(
         .items_center()
         .gap_2()
         .px_3()
+        // At the window's top right, it ends where the window's buttons begin.
+        .when(!narrow && window_controls::shown(), |b| {
+            b.pr(px(window_controls::WIDTH + 12.))
+        })
         .py_2()
         .border_b_1()
         .border_color(border())
@@ -689,6 +694,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
     let detail_key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
     let view = detail::View {
         header_open: false,
+        controls_room: false,
         narrow: root.sidebar.narrow,
         popover: root.popover,
         slash: root.slash_matches(cx),
@@ -708,7 +714,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         list_active: root.list_keys.active,
         plus: Vec::new(),
         // The screen keeps the keys in the box: it is left only as the conversation is clicked.
-        typing: !detail.left_box,
+        focus_within: !detail.left_box,
         panel: &root.panel,
     };
     let transcript = detail::TranscriptView {

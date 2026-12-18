@@ -668,7 +668,13 @@ fn notes(id: &str, notes: Vec<CardNote>, wide: bool) -> Option<Div> {
                     Tone::Error => rgb(RED_400).into(),
                 };
                 div()
-                    .child(div().tw_text_xs().text_color(color).child(n.text))
+                    .child(
+                        div()
+                            .debug_selector(|| format!("{id}-note-{i}"))
+                            .tw_text_xs()
+                            .text_color(color)
+                            .child(n.text),
+                    )
                     .children(n.detail.map(|detail| {
                         div()
                             .mt_1()
@@ -678,9 +684,8 @@ fn notes(id: &str, notes: Vec<CardNote>, wide: bool) -> Option<Div> {
                             .child(detail)
                     }))
                     .children(n.command.map(|command| {
-                        div()
-                            .mt(px(6.))
-                            .child(command_line(SharedString::from(format!("{id}-command-{i}")), command))
+                        let name = SharedString::from(format!("{id}-command-{i}"));
+                        command_line(name.clone(), command).debug_selector(|| name.to_string())
                     }))
             }))
     })
@@ -792,6 +797,7 @@ fn machine_card(
                 .py_2()
                 .child(
                     div()
+                        .debug_selector(|| format!("agent-{}-{i}", m.id))
                         .flex()
                         .flex_wrap()
                         .items_center()
@@ -815,10 +821,10 @@ fn machine_card(
                         })),
                 )
                 .children(a.command.map(|command| {
-                    div().pl_4().mt(px(6.)).child(command_line(
-                        SharedString::from(format!("agent-command-{}-{i}", m.id)),
-                        command.to_owned(),
-                    ))
+                    let name = SharedString::from(format!("agent-command-{}-{i}", m.id));
+                    div()
+                        .pl_4()
+                        .child(command_line(name.clone(), command.to_owned()).debug_selector(|| name.to_string()))
                 }))
         }))
         .into_any_element()

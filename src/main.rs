@@ -2,6 +2,9 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
+// A release build for Windows opens no console beside its window; `cargo run` keeps one, for what the app prints.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod ui;
 
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
@@ -19,6 +22,8 @@ fn main() {
                     app_id: Some("gasho-gpui".into()),
                     titlebar: Some(TitlebarOptions {
                         title: Some("Gasho".into()),
+                        // On Windows, the app draws the titlebar in place of the system's (`ui::window_controls`).
+                        appears_transparent: ui::window_controls::hides_system_titlebar(),
                         ..Default::default()
                     }),
                     ..Default::default()

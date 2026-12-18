@@ -37,6 +37,9 @@ pub enum Block {
     CodeBlock {
         lang: String,
         code: String,
+        /// Whether its closing fence is not there (yet), as a card's parser reads it (gasho-web's `MarkdownBlocks`);
+        /// none where the parser does not say (`MarkdownText`).
+        open: Option<bool>,
     },
     List(List),
     Quote(Vec<Block>),
@@ -129,6 +132,7 @@ pub fn parse(text: &str, html: Html) -> Vec<Block> {
         return vec![Block::CodeBlock {
             lang: code_language(Some(lang)),
             code: code.to_owned(),
+            open: None,
         }];
     }
     parse_gfm(text, html)
@@ -284,6 +288,7 @@ impl Reader {
             mdast::Node::Code(code) => Block::CodeBlock {
                 lang: code_language(code.lang.as_deref()),
                 code: code.value,
+                open: None,
             },
             mdast::Node::List(list) => {
                 let loose = list.spread
