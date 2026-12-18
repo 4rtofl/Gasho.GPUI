@@ -305,7 +305,7 @@ mod window_tests {
         redraw(&root, cx);
         assert_eq!(
             laid(cx, "sidebar-drag").size,
-            size(px(sidebar::COLLAPSED - 1.), px(56.)),
+            size(px(sidebar::COLLAPSED), px(56.)),
             "folded, the glyph's row"
         );
     }
