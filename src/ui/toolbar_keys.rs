@@ -14,6 +14,8 @@
 //!   item by the start of its name.
 //! - The button of the tools (gasho-web's `ToolsPicker`) opens its menu as the effort button does. In the menu, the
 //!   keys are the effort menu's, but Enter and Space turn the tool lit on or off, keeping the menu open.
+//! - The "＋" button in the attach button's place (gasho-web's `PlusMenu`, [`super::plus_menu`]) opens its menu as the
+//!   model button does, on its first item; in the menu, the keys are the model list's without the letters.
 //!
 //! Opened with the pointer, the model list lights the model picked, and the effort menu nothing; the pointer lights the
 //! row it comes onto, the model list's staying lit once it leaves.
@@ -160,11 +162,12 @@ impl Root {
         let text = self.inputs[INPUT].read(cx).text();
         let shell = session.allows_shell(machine) && is_shell_input(text);
         let mut stops = Vec::new();
-        if enabled
-            && attachment::allows_attachments(machine, session)
+        // The "＋" button in the attach button's place can be pressed while the attach item in it cannot.
+        let plus = !self.plus_items().is_empty();
+        let can_attach = attachment::allows_attachments(machine, session)
             && !shell
-            && detail.attachments.len() < attachment::MAX_FILES
-        {
+            && detail.attachments.len() < attachment::MAX_FILES;
+        if enabled && (plus || can_attach) {
             stops.push(Stop::Attach);
         }
         if let Some(pickers) = self.box_pickers().filter(|_| enabled) {
@@ -226,7 +229,7 @@ impl Root {
 
     /// Tab from the button `from`: to the next one, or back to the box before the first; after the last, to where Tab
     /// from the box went before the toolbar took it.
-    fn tab_from_stop(&mut self, from: Stop, back: bool, window: &mut Window, cx: &mut gpui::Context<Self>) {
+    pub(super) fn tab_from_stop(&mut self, from: Stop, back: bool, window: &mut Window, cx: &mut gpui::Context<Self>) {
         // On the session's screen, on from the button as through the rest of it (an open list has the keys meanwhile).
         focus_by_last_input(self.stop_focus(from), window, cx);
         if self.tab_session(back, window, cx) {
@@ -263,6 +266,8 @@ impl Root {
             Popover::Model => self
                 .box_pickers()
                 .map(|p| p.models.iter().position(|m| m.id == p.model).unwrap_or(0)),
+            // gasho-web's `PlusMenu` lights its first item however it opens.
+            Popover::Plus => Some(0),
             _ => by_keys.then_some(0),
         };
         self.list_keys.open(active);
@@ -314,6 +319,7 @@ impl Root {
             Some(Popover::Model) => return self.model_list_key(key, keystroke, m.shift, window, cx),
             Some(Popover::Effort) => return self.effort_menu_key(key, keystroke, window, cx),
             Some(Popover::Tools) => return self.tools_menu_key(key, keystroke, window, cx),
+            Some(Popover::Plus) => return self.plus_menu_key(key, m.shift, window, cx),
             _ => {}
         }
         let Some(stop) = self.focused_stop(window) else {
@@ -322,6 +328,9 @@ impl Root {
         let slider = || self.box_pickers().is_some_and(|p| !p.menu);
         match (stop, key) {
             (_, "tab") => self.tab_from_stop(stop, m.shift, window, cx),
+            (Stop::Attach, "enter" | "space" | "up" | "down") if !m.shift && !self.plus_items().is_empty() => {
+                self.toggle_list(Popover::Plus, true, window, cx)
+            }
             (Stop::Attach, "enter" | "space") if !m.shift => self.pick_attachments(cx),
             (Stop::Model, "enter" | "space" | "up" | "down") if !m.shift => {
                 self.toggle_list(Popover::Model, true, window, cx)

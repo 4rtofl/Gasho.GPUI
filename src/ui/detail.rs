@@ -480,6 +480,8 @@ pub struct View<'a> {
     pub(super) toolbar: &'a super::toolbar_keys::ToolbarFocus,
     /// The row of the open model list or effort menu that is lit.
     pub(super) list_active: Option<usize>,
+    /// The items other features add to the "＋" menu ([`super::Root::plus_items`]).
+    pub(super) plus: Vec<super::plus_menu::PlusItem>,
     /// The focus is within the message box (`focus-within`): its ring is lit.
     pub focus_within: bool,
     /// The panel beside the session (the header lights what opens it).

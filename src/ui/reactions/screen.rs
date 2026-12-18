@@ -588,6 +588,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         tall: px(root.sidebar.window_height),
         toolbar: &root.toolbar_focus,
         list_active: root.list_keys.active,
+        plus: Vec::new(),
         focus_within: !detail.left_box,
         panel: &root.panel,
     };
