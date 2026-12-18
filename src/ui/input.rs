@@ -19,8 +19,6 @@ use gpui::{
     relative, rgba, size,
 };
 
-mod boxes;
-
 use super::fonts::cjk_in_sans;
 use super::md_input::{self, DisplayLine};
 use super::theme::NEUTRAL_500;
@@ -193,8 +191,6 @@ pub struct TextInput {
     question: bool,
     /// Tab in it is left to the window ([`Self::pass_tab`]).
     pass_tab: bool,
-    /// How many boxes of a registration code each group has, drawn in place of its line ([`Self::boxes`]).
-    boxes: Option<&'static [usize]>,
     /// The screen shows a list over the field: ↑↓, Tab, Enter and Esc go to it.
     intercept: bool,
     /// The message box shows its Markdown formatted (gasho-web's `markdownLooks`), but for a shell command.
@@ -845,7 +841,6 @@ impl TextInput {
             read_only: false,
             question: false,
             pass_tab: false,
-            boxes: None,
             intercept: false,
             markdown: false,
             focused: false,
@@ -1241,7 +1236,7 @@ impl TextInput {
         cx: &mut Context<Self>,
         shape: impl FnMut(SharedString, Pixels, &[TextRun], Option<Pixels>) -> Vec<LayoutLine>,
     ) {
-        if self.read_only || self.boxes.is_some() && self.box_key(event, cx) {
+        if self.read_only {
             return;
         }
         self.ensure_layout_with(shape);
@@ -1651,9 +1646,6 @@ impl TextInput {
         if self.read_only {
             return;
         }
-        if self.boxes.is_some() {
-            return self.type_in_boxes(text, cx);
-        }
         let before = self.buffer.version();
         self.buffer.replace_text_in_range(range_utf16, text);
         if self.buffer.version() != before {
@@ -1671,9 +1663,7 @@ impl TextInput {
         new_selected_range_utf16: Option<Range<usize>>,
         cx: &mut Context<Self>,
     ) {
-        // The boxes take only what the IME commits: gasho-web's box shows what is composed until then, and keeps none
-        // of it unless the code has its characters.
-        if self.read_only || self.boxes.is_some() {
+        if self.read_only {
             return;
         }
         let before = self.buffer.version();
@@ -1796,9 +1786,6 @@ impl Render for TextInput {
         self.focused = focused;
         if self.blur.is_none() {
             self.blur = Some(cx.on_blur(&self.focus, window, |_, _, cx| cx.emit(InputEvent::Blur)));
-        }
-        if let Some(groups) = self.boxes {
-            return self.render_boxes(groups, window, cx);
         }
         let multiline = self.buffer.is_multiline();
         div()

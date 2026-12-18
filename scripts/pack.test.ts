@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { check } from "./check-release.ts";
+import { fakeExe } from "./fake-exe.ts";
 import { binaryName, RELEASE_TARGETS, ROOT, SOURCE_FILE, sourceHash } from "./native.ts";
 import { archiveName, gpuiVersion, LICENSES, MANIFEST, outDir, pack, readCargoVersion, readManifest, readZip, sha256, writeCargoVersion, writeLockVersion, writeVersion, zip } from "./pack.ts";
 
@@ -23,7 +24,7 @@ let roots = 0;
 function source(platforms = Object.keys(RELEASE_TARGETS)): string {
   const root = path.join(dir, `root-${roots++}`);
   fs.mkdirSync(path.join(root, "src"), { recursive: true });
-  for (const f of ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]) fs.copyFileSync(path.join(ROOT, f), path.join(root, f));
+  for (const f of ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "build.rs"]) fs.copyFileSync(path.join(ROOT, f), path.join(root, f));
   fs.writeFileSync(path.join(root, "src/main.rs"), "fn main() {}\n");
   fs.cpSync(path.join(ROOT, "plugins"), path.join(root, "plugins"), { recursive: true });
   for (const l of LICENSES) fs.cpSync(path.join(ROOT, "assets", l), path.join(root, "assets", l));
@@ -31,7 +32,8 @@ function source(platforms = Object.keys(RELEASE_TARGETS)): string {
   for (const platform of platforms) {
     const native = path.join(root, "native", platform);
     fs.mkdirSync(native, { recursive: true });
-    fs.writeFileSync(path.join(native, binaryName(platform)), `the program for ${platform}\n`.repeat(100));
+    const program = platform.startsWith("windows-") ? fakeExe() : Buffer.from(`the program for ${platform}\n`.repeat(100));
+    fs.writeFileSync(path.join(native, binaryName(platform)), program);
     fs.writeFileSync(path.join(native, SOURCE_FILE), `${sourceHash(root)}\n`);
   }
   return root;
@@ -92,16 +94,20 @@ test("pack builds a .tar.gz for macOS and Linux, a .zip for Windows, and manifes
   }
   for (const platform of ["darwin-arm64", "linux-x64"]) {
     const listing = execFileSync("tar", ["-tvzf", path.join(out, archiveName(platform))], { encoding: "utf8" }).trim().split("\n");
-    assert.equal(listing.length, 2, listing.join("\n"));
+    assert.equal(listing.length, 3, listing.join("\n"));
     assert.match(listing[0], /^-rwxr-xr-x .* gasho-gpui$/);
     assert.match(listing[1], /^-rw-r--r-- .* licenses\/gen-interface-jp-OFL\.txt$/);
-    const license = execFileSync("tar", ["-xOzf", path.join(out, archiveName(platform)), "licenses/gen-interface-jp-OFL.txt"]);
-    assert.deepEqual(license, fs.readFileSync(path.join(ROOT, "assets/licenses/gen-interface-jp-OFL.txt")));
+    assert.match(listing[2], /^-rw-r--r-- .* licenses\/noto-emoji-OFL\.txt$/);
+    for (const l of LICENSES) {
+      const license = execFileSync("tar", ["-xOzf", path.join(out, archiveName(platform)), l]);
+      assert.deepEqual(license, fs.readFileSync(path.join(ROOT, "assets", l)));
+    }
   }
   const entries = readZip(fs.readFileSync(path.join(out, "gasho-gpui-windows-x64.zip")));
-  assert.deepEqual(entries.map((e) => e.name), ["gasho-gpui.exe", "licenses/gen-interface-jp-OFL.txt"]);
+  assert.deepEqual(entries.map((e) => e.name), ["gasho-gpui.exe", "licenses/gen-interface-jp-OFL.txt", "licenses/noto-emoji-OFL.txt"]);
   assert.deepEqual(entries[0].data, fs.readFileSync(path.join(root, "native/windows-x64/gasho-gpui.exe")));
   assert.deepEqual(entries[1].data, fs.readFileSync(path.join(ROOT, "assets/licenses/gen-interface-jp-OFL.txt")));
+  assert.deepEqual(entries[2].data, fs.readFileSync(path.join(ROOT, "assets/licenses/noto-emoji-OFL.txt")));
   assert.deepEqual(check(out, root), []);
 
   // The same programs give the same archives.
@@ -160,7 +166,7 @@ test("check-release refuses an archive missing, another version, and an archive 
   const problems = check(out, root).join("\n");
   assert.match(problems, /darwin-arm64: .* is not there/);
   assert.match(problems, /says 1\.8\.0, not 1\.8\.1/);
-  assert.match(problems, /windows-x64: .* has gasho-gpui, not gasho-gpui\.exe, licenses\/gen-interface-jp-OFL\.txt/);
+  assert.match(problems, /windows-x64: .* has gasho-gpui, not gasho-gpui\.exe, licenses\/gen-interface-jp-OFL\.txt, licenses\/noto-emoji-OFL\.txt/);
 });
 
 test("check-release refuses a manifest.json without all three machines", () => {
@@ -196,4 +202,15 @@ test("a program built before apply wrote the version is refused; built after it,
   assert.throws(() => pack(root), /another source/);
   fs.writeFileSync(stamp, `${sourceHash(root)}\n`);
   assert.equal(pack(root).version, "1.8.1");
+});
+
+test("check-release refuses a gasho-gpui.exe that opens a console window or has no version", () => {
+  const root = source();
+  const exe = path.join(root, "native/windows-x64/gasho-gpui.exe");
+  fs.writeFileSync(exe, fakeExe({ subsystem: 3, version: null }));
+  pack(root);
+  assert.deepEqual(check(outDir(root), root), [
+    "windows-x64: gasho-gpui.exe: its subsystem is 3 (console), not 2 (GUI): it opens a console window",
+    "windows-x64: gasho-gpui.exe: it has no version information (VERSIONINFO)",
+  ]);
 });

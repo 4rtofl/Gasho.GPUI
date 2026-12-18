@@ -133,6 +133,9 @@ pub(super) fn render(pane: Pane, root: &Root, window: &Window, cx: &Context<Root
         Pane::Panel => b.left_0(),
     };
     at_side(div())
+        // The sidebar's own 1px border, drawn within egpui's sidebar, lies at its edge: the hit area and the line stand
+        // inside it, as they did in the sidebar's own box.
+        .when(matches!(pane, Pane::Sidebar), |b| b.right(px(1.)))
         .id(pane.id())
         .debug_selector(move || pane.id().into())
         .absolute()

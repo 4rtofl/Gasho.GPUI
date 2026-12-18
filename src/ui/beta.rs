@@ -293,6 +293,10 @@ fn title() -> Div {
 
 // --- The list beside the detail ---
 
+/// How far the detail stays lower than the page's top as it is scrolled, under the window's buttons: its switch, 29
+/// below its top, then 41, 5 below their 36.
+const STUCK_LOWERED: f32 = 12.;
+
 /// The column of the detail beside the list, whose `child` is `sticky top-0`: as the page is scrolled past its top, it
 /// stays at the top of `viewport`, down to the bottom of the column (the list's height, where that is taller).
 struct Sticky {
@@ -344,7 +348,13 @@ impl Element for Sticky {
     ) {
         let height = window.layout_bounds(*child).size.height;
         let room = (column.size.height - height).max(px(0.));
-        let down = (self.viewport.bounds().top() - column.top()).clamp(px(0.), room);
+        // Under the window's buttons, its switch at the right stays lower ([`super::window_controls`]).
+        let under = if super::window_controls::shown() {
+            px(STUCK_LOWERED)
+        } else {
+            px(0.)
+        };
+        let down = (self.viewport.bounds().top() + under - column.top()).clamp(px(0.), room);
         window.with_element_offset(point(px(0.), down), |window| self.child.prepaint(window, cx));
     }
 

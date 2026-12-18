@@ -28,7 +28,6 @@ pub mod markdown;
 pub mod md_looks;
 pub mod model;
 pub mod motion;
-pub mod notification_stack;
 pub mod notify;
 pub mod outside;
 pub mod palette;

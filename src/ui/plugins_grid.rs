@@ -60,6 +60,9 @@ const CARD_MIN: f32 = 240.;
 const GAP: f32 = 12.;
 /// The window is a desktop's from this wide (`DESKTOP`, `(min-width: 768px)`): the detail is a dialog, the cards a grid.
 pub(super) const DESKTOP: f32 = 768.;
+/// How far the search box at the page's top right is lowered under the window's buttons
+/// ([`super::window_controls`]): from 32 (the page's padding) to 40, 4 below their 36.
+const SEARCH_LOWERED: f32 = 8.;
 
 /// What the grid keeps besides what the list keeps.
 #[derive(Default)]
@@ -445,15 +448,24 @@ pub(super) fn render(
                                     ))
                                 }),
                         )
-                        .child(div().map(|b| if desktop { b.w(px(300.)) } else { b.w_full() }).child(
-                            shaped_search_bar("plugins-search", &plugins.search, BarShape::PLUGINS, {
-                                let search = plugins.search.clone();
-                                move |_, window, cx| {
-                                    search.update(cx, |input, cx| input.set_text("", cx));
-                                    window.focus(&search.read(cx).focus_handle(cx), cx);
-                                }
-                            }),
-                        )),
+                        .child(
+                            div()
+                                .map(|b| if desktop { b.w(px(300.)) } else { b.w_full() })
+                                // At the page's top right, it is lowered under the window's buttons.
+                                .when(desktop && super::window_controls::shown(), |b| b.mt(px(SEARCH_LOWERED)))
+                                .child(shaped_search_bar(
+                                    "plugins-search",
+                                    &plugins.search,
+                                    BarShape::PLUGINS,
+                                    {
+                                        let search = plugins.search.clone();
+                                        move |_, window, cx| {
+                                            search.update(cx, |input, cx| input.set_text("", cx));
+                                            window.focus(&search.read(cx).focus_handle(cx), cx);
+                                        }
+                                    },
+                                )),
+                        ),
                 )
                 .child(
                     row()

@@ -5,10 +5,11 @@
 use gasho_gpui::state::{
     AgentDefaultField, AgentStateLine, AntigravityAbsence, AskedOption, AskedQuestion, BETA_FEATURES, BetaConcluded,
     CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MAX_EVENTS,
-    MAX_NOTIFICATIONS, MachineHookEvent, MachineInfo, Machines, PastConversation, PermissionDecision,
+    MAX_NOTIFICATIONS, MachineHookEvent, MachineInfo, Machines, OTHER_AGENTS, PastConversation, PermissionDecision,
     PermissionRequestInfo, PlanMode, QuestionAnswer, SentFile, SentFileKind, SentFiles, SessionAwaiting, SessionInfo,
     SessionProfile, SessionStatus, SkillInfo, TitleState, TokenDay, Transcript, TranscriptBlock, TranscriptEntry,
-    TranscriptRole, TranscriptTurn, WaitingInput, Watching, WorktreeChanges, agent_of, agent_speaker, display_name,
+    TranscriptRole, TranscriptTurn, WaitingInput, Watching, WorktreeChanges, agent_login_command, agent_name, agent_of,
+    agent_speaker, display_name,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -1447,7 +1448,7 @@ fn says_the_features_it_takes_and_asks_for_a_machine_again() {
         .unwrap(),
         json!({"type":"features","features":["machine.sessions"],
             "beta":["sidebar-items","unified-accounts","prompt-tools","senju","reactions",
-                "reply-data-table","scheduled-messages"]})
+                "reply-data-table","scheduled-messages","qwen-code"]})
     );
     assert_eq!(
         serde_json::to_value(ClientToHub::MachineGet { machine: "m1".into() }).unwrap(),
@@ -3069,6 +3070,35 @@ fn sessions_show_their_agent_once_antigravity_can_be_used_somewhere() {
     s.agent = Some("antigravity".into());
     assert_eq!(s.agent(), "antigravity");
     assert_eq!(agent_speaker("antigravity"), "Antigravity");
+}
+
+// Qwen Code (4rtofl/Gasho.Epic#793), told only while the Beta feature qwen-code is on: the app says it knows the
+// feature (else the Gasho server keeps it off, 4rtofl/Gasho.Epic#826), offers it after Antigravity, and names it as
+// gasho-web's `lib/agents.ts` does.
+#[test]
+fn qwen_code_is_offered_and_named_as_gasho_web_does() {
+    assert!(BETA_FEATURES.contains(&"qwen-code"));
+    assert_eq!(OTHER_AGENTS, ["codex", "antigravity", "qwen"]);
+    assert_eq!(
+        (agent_name("qwen"), agent_speaker("qwen"), agent_login_command("qwen")),
+        ("Qwen Code", "Qwen", Some("qwen"))
+    );
+    let mut machines = Machines::default();
+    machines.apply(snapshot(vec![machine_with_agents(
+        json!({"qwen": {"status":"available","canLaunch":true}}),
+    )]));
+    assert!(machines.shows_agents());
+    let mut s = session("/a");
+    s.agent = Some("qwen".into());
+    assert_eq!(s.agent(), "qwen");
+    let machine = daemon_with_agents(
+        "1.24.0",
+        json!({"qwen": {"status":"loginRequired","canLaunch":true,"version":"0.18.0"}}),
+    );
+    assert_eq!(
+        machine.agent_states(None),
+        vec![line("Qwen Code 0.18.0", "ログインしていません", Some("qwen"))]
+    );
 }
 
 fn daemon_with_agents(daemon: &str, agents: Value) -> MachineInfo {
