@@ -8,6 +8,7 @@
 //! row opens its page. Pressing outside it, or its button again, closes it; ↑↓, Home, End, Enter and Space go through
 //! it as through the filter's menu.
 
+use egpui::SidebarLook;
 use gpui::{Anchor, AnyElement, Context, MouseButton, SharedString, anchored, deferred, div, point, prelude::*, px};
 
 use super::super::anim::HoverColorsExt;
@@ -19,8 +20,7 @@ use super::super::theme::{
 };
 use super::super::{Command, Root, Route, Screen};
 use super::items::{Item, Items};
-use super::motion::{Motion, Part};
-use super::{count, item_row, row_icon, slot};
+use super::{count, item_row, lit_icon};
 
 /// The dropdown's width (`w-72`), and the room between it and its button (`left: calc(100% + 12px)`, `top: -6px`).
 const WIDTH: f32 = 288.;
@@ -50,8 +50,6 @@ pub(in crate::ui) fn more_items(hidden: &[Item]) -> Vec<MoreItem> {
 /// How it is drawn.
 pub(super) struct More<'a> {
     pub items: &'a Items,
-    /// The page open is a hidden item's.
-    pub picked: bool,
     pub open: bool,
     /// In the drawer: the dropdown opens below it.
     pub below: bool,
@@ -62,10 +60,9 @@ pub(super) struct More<'a> {
 }
 
 /// 「その他のツール」's row, with its dropdown while it is open.
-pub(super) fn render(more: More, motion: &Motion, cx: &Context<Root>) -> AnyElement {
+pub(super) fn render(more: More, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
     let More {
         items,
-        picked,
         open,
         below,
         highlight,
@@ -73,40 +70,37 @@ pub(super) fn render(more: More, motion: &Motion, cx: &Context<Root>) -> AnyElem
         labelled,
         labels,
     } = more;
-    let active = open || picked;
     let badge = Some(items.hidden_badge()).filter(|n| *n > 0);
-    let row = item_row(
-        "nav-more",
-        Part::Fixed,
-        active,
-        collapsed.then(|| "その他のツール".into()),
-        motion,
-        cx,
-    )
-    .debug_selector(|| "sidebar-more".into())
-    .child(slot(row_icon("ellipsis", active)))
-    .when(labelled, |b| {
-        b.child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .opacity(labels)
-                .child("その他のツール"),
-        )
-    })
-    .when(!collapsed, |b| {
-        b.when_some(badge, |b, badge| b.child(count(badge.to_string())))
-    })
+    // Open, it has the ground of a row whose menu is open; the page of a hidden item open, the ground of the open row
+    // ([`super::active_id`]).
+    let row = item_row(look, "nav-more", collapsed.then(|| "その他のツール".into()))
+        .selector("sidebar-more")
+        .held(open)
+        .content(lit_icon("ellipsis"))
+        .when(labelled, |b| {
+            b.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .opacity(labels)
+                    .child("その他のツール"),
+            )
+        })
+        .when(!collapsed, |b| {
+            b.when_some(badge, |b, badge| b.child(count(badge.to_string())))
+        })
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                this.sidebar.more_pressed = false;
+                this.toggle_more(cx);
+            }),
+        );
     // Pressed with the dropdown open, the press is not one outside it ([`menu`]): it closes by its button.
-    .capture_any_mouse_down(cx.listener(|this, _, _, _| this.sidebar.more_pressed = true))
-    .on_mouse_down(
-        MouseButton::Left,
-        cx.listener(|this, _, _, cx| {
-            this.sidebar.more_pressed = false;
-            this.toggle_more(cx);
-        }),
-    );
+    let row = div()
+        .capture_any_mouse_down(cx.listener(|this, _, _, _| this.sidebar.more_pressed = true))
+        .child(row);
     div()
         .relative()
         .child(row)
@@ -345,9 +339,7 @@ impl Root {
 
 #[cfg(all(test, target_os = "linux", feature = "just-chat"))]
 mod tests {
-    use gpui::{
-        Bounds, Entity, Modifiers, MouseButton, Pixels, SharedString, VisualTestContext, point, prelude::*, px, size,
-    };
+    use gpui::{Bounds, Entity, Modifiers, MouseButton, Pixels, VisualTestContext, point, prelude::*, px, size};
     use serde_json::{Value, json};
 
     use super::super::super::{Live, Root, Route, Screen, parts::window_for_test, tests::root_for_test};
@@ -460,9 +452,7 @@ mod tests {
     fn laid(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str) -> Option<Bounds<Pixels>> {
         root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
-        root.read_with(cx, |root, _| {
-            root.sidebar.motion.laid(&SharedString::from(id.to_owned()).into())
-        })
+        cx.debug_bounds(id.to_owned().leak())
     }
 
     fn press(cx: &mut VisualTestContext, at: gpui::Point<Pixels>) {
@@ -485,7 +475,7 @@ mod tests {
         cx.simulate_resize(size(px(1400.), px(900.)));
         let open = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.sidebar.more_open);
         assert!(laid(&root, cx, "nav-chat").is_none(), "Chat is hidden");
-        let more = laid(&root, cx, "nav-more").expect("「その他のツール」 shows");
+        let more = laid(&root, cx, "sidebar-more").expect("「その他のツール」 shows");
         let settings = laid(&root, cx, "nav-settings").unwrap();
         let beta = laid(&root, cx, "nav-beta").unwrap();
         assert_eq!(more.top(), beta.bottom() + px(2.));
@@ -537,7 +527,7 @@ mod tests {
             root.toggle_sidebar(cx);
         });
         cx.executor().advance_clock(std::time::Duration::from_millis(800));
-        assert!(laid(&root, cx, "nav-more").is_some(), "folded");
+        assert!(laid(&root, cx, "sidebar-more").is_some(), "folded");
         root.update(cx, |root, cx| {
             set_up(live(root), true, Some(json!({"order": [], "hidden": []})));
             cx.notify();

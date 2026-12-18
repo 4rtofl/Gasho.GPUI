@@ -302,11 +302,9 @@ pub struct SidebarState {
     over_list: bool,
     /// The worktrees and categories dragged into another order.
     sort: sortable::Sorter<sidebar::sorting::SortList>,
-    /// What the worktrees scroll in: the list, or the whole of the sidebar under its header while it is [`Self::together`].
+    /// What the worktrees scroll in: the list, or, while the part of the sidebar that stays leaves the list less than
+    /// [`sidebar::LIST_MIN`], the whole of the sidebar under its header.
     list_scroll: ScrollHandle,
-    /// The part of the sidebar that stays left the list less than [`sidebar::LIST_MIN`] when last drawn: the two scroll
-    /// together as one.
-    together: bool,
     /// What brings the open worktree's row into its view.
     reveal: sidebar::Reveal,
     /// The tooltip beside a row.
@@ -327,8 +325,6 @@ pub struct SidebarState {
     selection: HashSet<String>,
     /// The row a range of them starts from: the one opened last from the sidebar.
     range_start: Option<String>,
-    /// How it moves to how it is drawn, as gasho-web's.
-    motion: sidebar::motion::Motion,
 }
 
 /// How long the sidebar tells why a worktree could not be put under another heading (gasho-web's `MOVE_ERROR_MS`).
@@ -389,7 +385,6 @@ impl SidebarState {
                 sort
             },
             list_scroll,
-            together: false,
             reveal: sidebar::Reveal::default(),
             tip: sidebar::Tip::default(),
             focused: None,
@@ -399,12 +394,6 @@ impl SidebarState {
             drawer: false,
             selection: HashSet::new(),
             range_start: None,
-            motion: sidebar::motion::Motion::new(sidebar::motion::Rest {
-                width,
-                folded: false,
-                dragged: false,
-                drawer: None,
-            }),
         }
     }
 
@@ -421,22 +410,6 @@ impl SidebarState {
     /// Its width unfolded beside the page: the one dragged to, or kept, within what the window has room for.
     fn shown_width(&self) -> f32 {
         sidebar::clamp_width(self.edge.dragged().unwrap_or(self.width), self.window_width)
-    }
-
-    /// Starts the frame drawn at `now`, in a window `window_width` wide: what changed since the last one sets off to
-    /// how it is now drawn.
-    fn follow(&mut self, window_width: f32, now: Instant) {
-        let rest = sidebar::motion::Rest {
-            width: if self.collapsed {
-                sidebar::COLLAPSED
-            } else {
-                self.shown_width()
-            },
-            folded: self.collapsed,
-            dragged: self.edge.dragged().is_some(),
-            drawer: self.narrow.then(|| (sidebar::drawer_width(window_width), self.drawer)),
-        };
-        self.motion.follow(rest, now);
     }
 }
 
@@ -1172,6 +1145,8 @@ struct Detail {
     /// The marks of the controls of egpui's in the conversation, which have a focus of their own: the steps of its
     /// activities.
     marks: tab_stops::Stops,
+    /// The figures of the replies drawn by egpui, around its controls that have a focus of their own.
+    figures: tab_stops::Stops,
     /// The `requestId` of the `session.interrupt` not answered yet.
     interrupting: Option<String>,
     /// Opened as soon as it was started, before gasho-hub lists it: its transcript is asked for once it is listed.
@@ -1245,10 +1220,8 @@ struct Detail {
     stop_said: Option<(SharedString, bool)>,
     /// Whether the background tasks are listed over the message box.
     background_open: bool,
-    /// The pointer is over the send button (framer-motion's `whileHover`).
+    /// The pointer is over the send button (framer-motion's `whileHover`): the ring that turns round it grows with it.
     send_hovered: bool,
-    /// The send button is held down (framer-motion's `whileTap`).
-    send_pressed: bool,
     /// The `requestId` of the `session.wake` not answered yet.
     waking: Option<String>,
     /// The code block copied last, by its key, while its button says so.
@@ -1325,6 +1298,7 @@ impl Detail {
             permission_scroll: ScrollHandle::new(),
             stops: tab_stops::Stops::default(),
             marks: tab_stops::Stops::default(),
+            figures: tab_stops::Stops::default(),
             interrupting: None,
             awaiting,
             notice: None,
@@ -1363,7 +1337,6 @@ impl Detail {
             stop_said: None,
             background_open: true,
             send_hovered: false,
-            send_pressed: false,
             waking: None,
             copied: None,
             copied_until: None,
@@ -2414,6 +2387,7 @@ impl Root {
             this.window_activation_changed(window.is_window_active(), cx);
         })
         .detach();
+        cx.on_focus_lost(window, Self::focus_lost).detach();
         anim::read_reduced_motion(cx);
         // Closed while a file is not saved, the window asks first, as gasho-web's `beforeunload` has the browser ask.
         let root = cx.entity().downgrade();
@@ -3329,11 +3303,12 @@ impl Root {
             .flat_map(|d| d.forms.iter().flat_map(|f| f.fields.iter()))
     }
 
-    /// The step of an activity of the conversation that has the focus: egpui's, which takes it itself, found by its mark
-    /// inside it. The window's own focus, around them all, is none.
+    /// The step of an activity of the conversation that has the focus, or the figure of a reply with the control that
+    /// has it: egpui's, which take it themselves, found by the step's mark inside it or the figure around it. The
+    /// window's own focus, around them all, is none.
     fn marked_focused(&self, detail: &Detail, window: &Window, cx: &App) -> Option<tab_stops::Stop> {
         let focused = window.focused(cx).filter(|focused| *focused != self.focus)?;
-        detail.marks.marked_inside(&focused, window)
+        (detail.marks.marked_inside(&focused, window)).or_else(|| detail.figures.holding(&focused, window))
     }
 
     /// Brings the control of the open session's screen that has the focus into view, as a browser does as Tab brings it
@@ -5130,7 +5105,6 @@ impl Render for Root {
         if self.sidebar.narrow && self.accounts.open {
             self.close_accounts(cx);
         }
-        self.sidebar.follow(window_width, cx.background_executor().now());
         self.sync_turn_sheet(cx.background_executor().now());
         if let Screen::Connected(live) = &self.screen
             && let Some(detail) = &live.detail
@@ -5204,16 +5178,14 @@ impl Render for Root {
                 *active = 0;
             }
         }
-        // The sidebar's list beside the page (the drawer's is drawn with the drawer): held while the pointer is over it,
-        // and the row dragged under the pointer.
-        if !self.sidebar.narrow {
-            let list =
-                matches!(&self.screen, Screen::Connected(live) if !settings::replaces_list(&self.settings_page(live)));
-            if list {
-                self.sorting_frame(window, cx);
-            } else {
-                self.list_gone();
-            }
+        // The sidebar's list, beside the page or in the drawer once it is open: held while the pointer is over it, and
+        // the row dragged under the pointer.
+        let list = matches!(&self.screen, Screen::Connected(live) if !settings::replaces_list(&self.settings_page(live)))
+            && (!self.sidebar.narrow || self.sidebar.drawer);
+        if list {
+            self.sorting_frame(window, cx);
+        } else {
+            self.list_gone();
         }
         self.tab_sorting_frame(window, cx);
         self.home_sorting_frame(window, cx);
@@ -5424,33 +5396,21 @@ impl Render for Root {
             menu.is_some() || self.sidebar.filter_open || self.sidebar.more_open || self.reactions.more_open,
             |b| b.child(dialogs::menu_backdrop(window, cx)),
         );
-        // The drawer, the viewers and the accounts lie over the conversation: `Shell` draws them after it.
-        let page = if !self.sidebar.narrow {
-            let settings = settings::sidebar(&self.settings_page(live), &self.sidebar, cx);
-            page.child(
-                sidebar::render(
-                    live,
-                    &self.sidebar,
-                    &self.reactions,
-                    self.shown_list(live, &lists),
-                    sidebar::Place::Beside {
-                        over: &self.parts.root_motion,
-                    },
-                    self.accounts.shown(),
-                    settings,
-                    cx,
-                )
-                .when(!self.sidebar.collapsed, |b| {
-                    b.child(resize_edge::render(resize_edge::Pane::Sidebar, self, window, cx))
-                }),
+        // Beside the page, or, in a window narrower than [`sidebar::NARROW`], a drawer over it that egpui draws: the
+        // viewers and the accounts, which `Shell` draws after the conversation, lie under it as they do over the page.
+        let page = page
+            .child(
+                div()
+                    .relative()
+                    .h_full()
+                    .flex_none()
+                    .flex()
+                    .child(sidebar::render(self, live, self.accounts.shown(), cx))
+                    .when(!self.sidebar.collapsed && !self.sidebar.narrow, |b| {
+                        b.child(resize_edge::render(resize_edge::Pane::Sidebar, self, window, cx))
+                    }),
             )
-            .child(main)
-        } else {
-            page.child(main)
-        };
-        if self.sidebar.motion.moving() {
-            window.request_animation_frame();
-        }
+            .child(main);
         page.children(turn_sheet)
             .children(modal)
             .children(menu)

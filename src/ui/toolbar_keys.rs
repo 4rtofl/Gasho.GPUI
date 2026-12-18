@@ -24,6 +24,7 @@ use gasho_gpui::attachment;
 use gasho_gpui::transcript_group::is_shell_input;
 use gpui::{App, FocusHandle, Keystroke, Window};
 
+use super::focus_ring::focus_by_last_input;
 use super::pickers::{Pickers, Tool};
 use super::{INPUT, Popover, Root, Screen};
 
@@ -33,6 +34,10 @@ pub(super) struct ToolbarFocus {
     pub(super) model: FocusHandle,
     pub(super) effort: FocusHandle,
     pub(super) tools: FocusHandle,
+    /// The background tasks' button (gasho-web's `BackgroundToggle`).
+    pub(super) background: FocusHandle,
+    /// The send button, and the stop button it turns into.
+    pub(super) send: FocusHandle,
 }
 
 impl ToolbarFocus {
@@ -43,14 +48,37 @@ impl ToolbarFocus {
             model: cx.focus_handle().tab_stop(true),
             effort: cx.focus_handle().tab_stop(true),
             tools: cx.focus_handle().tab_stop(true),
+            background: cx.focus_handle().tab_stop(true),
+            send: cx.focus_handle().tab_stop(true),
         }
     }
 
     /// One of the buttons has the focus.
     pub(super) fn has(&self, window: &Window) -> bool {
-        [&self.attach, &self.model, &self.effort, &self.tools]
-            .into_iter()
-            .any(|focus| focus.is_focused(window))
+        [
+            &self.attach,
+            &self.model,
+            &self.effort,
+            &self.tools,
+            &self.background,
+            &self.send,
+        ]
+        .into_iter()
+        .any(|focus| focus.is_focused(window))
+    }
+}
+
+impl Root {
+    /// Nothing in the window has the focus, as what had it is no longer drawn: a button under the message box that
+    /// can no longer be pressed, or is gone, gives it up as a browser's `button` does (its focus fixup rule), and the
+    /// screen's first field takes the keys, as with nothing focused. Else the keys would come to the button once it is
+    /// back: Enter to the stop button that the send button turns into as it sends.
+    pub(super) fn focus_lost(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        if self.toolbar_focus.has(window) {
+            window.blur(cx);
+            // gpui draws nothing anew for what its focus-lost listeners do: the field takes the keys on the next frame.
+            window.on_next_frame(|window, _| window.refresh());
+        }
     }
 }
 
@@ -61,6 +89,8 @@ pub(super) enum Stop {
     Model,
     Effort,
     Tools,
+    Background,
+    Send,
 }
 
 /// The row of the open model list or effort menu that the keys or the pointer light, and the letters typed in it.
@@ -148,6 +178,15 @@ impl Root {
                 stops.push(Stop::Tools);
             }
         }
+        // The screens that draw the conversation in pages give their box the pages' query: all but Just Chat's.
+        let offers = super::composer::offers_background(live, live.shown_turns().is_some());
+        if super::composer::background_toggle(machine, session, offers) {
+            stops.push(Stop::Background);
+        }
+        let (stop, ready) = super::composer::send_ready(machine, session, detail, text);
+        if stop || ready {
+            stops.push(Stop::Send);
+        }
         stops
     }
 
@@ -157,14 +196,23 @@ impl Root {
             Stop::Model => &self.toolbar_focus.model,
             Stop::Effort => &self.toolbar_focus.effort,
             Stop::Tools => &self.toolbar_focus.tools,
+            Stop::Background => &self.toolbar_focus.background,
+            Stop::Send => &self.toolbar_focus.send,
         }
     }
 
     /// The button of the toolbar that has the focus.
     fn focused_stop(&self, window: &Window) -> Option<Stop> {
-        [Stop::Attach, Stop::Model, Stop::Effort, Stop::Tools]
-            .into_iter()
-            .find(|&stop| self.stop_focus(stop).is_focused(window))
+        [
+            Stop::Attach,
+            Stop::Model,
+            Stop::Effort,
+            Stop::Tools,
+            Stop::Background,
+            Stop::Send,
+        ]
+        .into_iter()
+        .find(|&stop| self.stop_focus(stop).is_focused(window))
     }
 
     /// Tab from the message box: to the first button of the toolbar. Whether there was one.
@@ -172,7 +220,7 @@ impl Root {
         let Some(&first) = self.toolbar_stops(cx).first() else {
             return false;
         };
-        window.focus(self.stop_focus(first), cx);
+        focus_by_last_input(self.stop_focus(first), window, cx);
         true
     }
 
@@ -180,7 +228,7 @@ impl Root {
     /// from the box went before the toolbar took it.
     fn tab_from_stop(&mut self, from: Stop, back: bool, window: &mut Window, cx: &mut gpui::Context<Self>) {
         // On the session's screen, on from the button as through the rest of it (an open list has the keys meanwhile).
-        window.focus(self.stop_focus(from), cx);
+        focus_by_last_input(self.stop_focus(from), window, cx);
         if self.tab_session(back, window, cx) {
             return;
         }
@@ -193,7 +241,7 @@ impl Root {
             (None, false) => None,
         };
         match next {
-            Some(stop) => window.focus(self.stop_focus(stop), cx),
+            Some(stop) => focus_by_last_input(self.stop_focus(stop), window, cx),
             None if back => window.focus(&self.focus(INPUT, cx), cx),
             None => self.tab_past_toolbar(window, cx),
         }
@@ -247,7 +295,7 @@ impl Root {
             _ => Stop::Model,
         };
         self.pick(pick, true, cx);
-        window.focus(self.stop_focus(button), cx);
+        focus_by_last_input(self.stop_focus(button), window, cx);
     }
 
     /// The keys of the toolbar's buttons and of their open lists: whether `keystroke` was one.
@@ -316,7 +364,7 @@ impl Root {
             }
             "escape" => {
                 self.close_popover(cx);
-                window.focus(&self.toolbar_focus.model, cx);
+                focus_by_last_input(&self.toolbar_focus.model, window, cx);
                 return true;
             }
             "tab" => {
@@ -382,7 +430,7 @@ impl Root {
             }
             "escape" => {
                 self.close_popover(cx);
-                window.focus(&self.toolbar_focus.effort, cx);
+                focus_by_last_input(&self.toolbar_focus.effort, window, cx);
                 return true;
             }
             // Radix's menu keeps the focus in it.
@@ -437,7 +485,7 @@ impl Root {
             }
             "escape" => {
                 self.close_popover(cx);
-                window.focus(&self.toolbar_focus.tools, cx);
+                focus_by_last_input(&self.toolbar_focus.tools, window, cx);
                 return true;
             }
             "tab" => return true,

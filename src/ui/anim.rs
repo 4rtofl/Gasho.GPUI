@@ -4,9 +4,9 @@
 
 //! gasho-web's moving parts, moved by [`gasho_gpui::motion`]: a spinner, a ping and a pulse, which go on for as long as
 //! they are drawn, and a bell that shakes as it comes ([`Motion`]); a value that moves to where it is set, as a CSS
-//! transition or framer-motion moves it ([`TransitionExt::with_transition`]), which turns the chevrons; what comes and
-//! goes as framer-motion's `AnimatePresence` lets it ([`presence`]); and a height and a place that move as what is laid
-//! out changes ([`fit_height`], framer-motion's `layout`).
+//! transition or framer-motion moves it ([`TransitionExt::with_transition`]), which turns the chevrons; what gives way to
+//! another as framer-motion's `AnimatePresence` lets it ([`swap`]); and a place that moves as what is laid out changes
+//! ([`Slide`], framer-motion's `layout`).
 //!
 //! GPUI 0.3.0 draws a view again on each frame an animation drawn in it asks for (`Window::request_animation_frame`
 //! notifies the view being drawn), and a notified view makes the views it is drawn in dirty, cached or not
@@ -62,8 +62,8 @@ pub(super) use hover::frames as hover_frames;
 #[cfg(all(test, target_os = "linux"))]
 pub(super) use hover::seen as hover_seen;
 pub(super) use hover::{GroupHoverExt, GroupLit, HoverColors, HoverColorsExt, Hovered, mix_oklab};
-pub(super) use layout::{Slide, fit_height, part_height};
-pub(super) use presence::{Listeners, Way, presence, presence_list, swap};
+pub(super) use layout::Slide;
+pub(super) use presence::{Listeners, Way, swap};
 pub(super) use press::{PressExt, Pressed, pressed_icon};
 
 /// Whether the OS asks for less motion, as read last ([`read_reduced_motion`]).

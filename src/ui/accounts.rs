@@ -991,20 +991,24 @@ fn render_state_only(machine: &MachineInfo, agent: &'static str) -> Div {
         .when(info.is_some_and(|i| i.status == "loginRequired"), |b| {
             b.child(
                 div()
+                    .debug_selector(|| "login-hint".into())
                     .mt_1()
                     .tw_text_xs()
                     .text_color(MUTED_FG())
                     .child("working server でこのコマンドを実行して、ログインしてください。"),
             )
-            .child(command_line(
-                "cli",
-                if agent == CLAUDE {
-                    "claude auth login"
-                } else {
-                    "codex login"
-                }
-                .into(),
-            ))
+            .child(
+                command_line(
+                    "cli",
+                    if agent == CLAUDE {
+                        "claude auth login"
+                    } else {
+                        "codex login"
+                    }
+                    .into(),
+                )
+                .debug_selector(|| "login-command".into()),
+            )
         })
 }
 
@@ -1856,5 +1860,28 @@ mod tests {
         accounts.page = false;
         accounts.leave();
         assert!(!kept(&accounts));
+    }
+
+    /// A working server that does not keep accounts and whose Claude Code is not logged in, 300 across.
+    struct StateOnly;
+
+    impl Render for StateOnly {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let machine: MachineInfo = serde_json::from_value(json!({
+                "id": "m1", "name": "m1", "connected": true, "agents": { "claude": { "status": "loginRequired" } },
+            }))
+            .unwrap();
+            div().w(px(300.)).child(render_state_only(&machine, CLAUDE))
+        }
+    }
+
+    // gasho-web's `AgentStateOnly`: its `CommandLine` 6px under the sentence that asks to log in (its own `mt-1.5`).
+    #[test]
+    fn the_command_to_log_in_is_6px_under_its_sentence() {
+        let mut app = gpui::TestAppContext::single();
+        let (_, cx) = app.add_window_view(|_, _| StateOnly);
+        let [hint, command] = ["login-hint", "login-command"]
+            .map(|name| cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is drawn")));
+        assert_eq!(command.top() - hint.bottom(), px(6.));
     }
 }

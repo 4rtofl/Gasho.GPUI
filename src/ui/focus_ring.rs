@@ -57,6 +57,16 @@ pub(super) fn moved_by_key(window: &mut Window, cx: &mut App) {
     }
 }
 
+/// Moves the focus to the button `handle`, and tells egpui that a key moved it there where the last thing pressed was a
+/// key: egpui's buttons draw their ring only then, as this module's do.
+pub(super) fn focus_by_last_input(handle: &FocusHandle, window: &mut Window, cx: &mut App) {
+    if cx.try_global::<LastInput>() == Some(&LastInput::Keyboard) {
+        egpui::focus::focus_from_key(handle, window, cx);
+    } else {
+        window.focus(handle, cx);
+    }
+}
+
 /// Whether the focus that `focus` has came by the keyboard, as `:focus-visible` finds it of a button.
 pub(super) fn focus_visible(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
     focus.is_focused(window) && cx.try_global::<LastInput>() == Some(&LastInput::Keyboard)

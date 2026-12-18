@@ -209,19 +209,21 @@ pub(in crate::ui) fn render(
                         RegisterTab::Machine => div()
                             .child(
                                 div()
+                                    .debug_selector(|| "register-command-hint".into())
                                     .text_size(px(13.))
                                     .text_color(MUTED_FG())
                                     .child("そのマシンで、このコマンドを実行します。"),
                             )
-                            .child(div().mt(px(6.)).child(pressable_button(
-                                command_line("register-command", command.clone()),
+                            .child(pressable_button(
+                                command_line("register-command", command.clone())
+                                    .debug_selector(|| "register-command".into()),
                                 focus.get(&Control::Command),
                                 true,
                                 cx,
                                 // The line copies it by its own click; Enter and Space copy it as they go down, and the
                                 // click GPUI sends as they are let go is not sent then.
                                 move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.clone())),
-                            ))),
+                            )),
                     }),
             )
             .into_any_element()

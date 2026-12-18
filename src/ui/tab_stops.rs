@@ -65,6 +65,12 @@ impl Stop {
             .track_focus(&self.focus.clone().tab_stop(false))
     }
 
+    /// `part`, drawn where the stop keeps it, around controls of egpui's, which have a focus of their own: the one with
+    /// the focus is inside it ([`Stops::holding`]). Tab does not come to it.
+    pub(super) fn around<E: StatefulInteractiveElement>(&self, part: E) -> E {
+        self.drawn(part).track_focus(&self.focus.clone().tab_stop(false))
+    }
+
     /// `control`, drawn where the stop keeps it, as [`presses`] makes it.
     pub(super) fn presses<E: StatefulInteractiveElement>(
         &self,
@@ -106,6 +112,15 @@ impl Stops {
             .borrow()
             .values()
             .find(|stop| stop.focus != *focused && focused.contains(&stop.focus, window))
+            .cloned()
+    }
+
+    /// The part whose [`Stop::around`] holds `focused`, an element of a control inside it (not the part itself).
+    pub(super) fn holding(&self, focused: &FocusHandle, window: &Window) -> Option<Stop> {
+        self.0
+            .borrow()
+            .values()
+            .find(|stop| stop.focus != *focused && stop.focus.contains(focused, window))
             .cloned()
     }
 
@@ -387,6 +402,12 @@ impl Root {
             if let Some((id, _)) = marked {
                 return format!("step:{id}");
             }
+            let figures = detail.figures.0.borrow();
+            let held =
+                (figures.iter()).find(|(_, part)| part.focus != focused && part.focus.contains(&focused, window));
+            if let Some((id, _)) = held {
+                return format!("figure:{id}");
+            }
             for controls in detail.forms.iter().filter_map(|form| form.question.as_ref()) {
                 let options = controls.options.iter().enumerate().flat_map(|(q, options)| {
                     let named = options.iter().enumerate();
@@ -414,6 +435,8 @@ impl Root {
             ("model", &toolbar.model),
             ("effort", &toolbar.effort),
             ("tools", &toolbar.tools),
+            ("background", &toolbar.background),
+            ("send", &toolbar.send),
         ];
         if let Some((name, _)) = buttons.into_iter().find(|(_, handle)| **handle == focused) {
             return format!("toolbar:{name}");
@@ -686,7 +709,8 @@ mod session_tests {
     use super::super::focus_ring::{drawn, focus_visible};
     use super::super::input::InputEvent;
     use super::super::parts::window_for_test;
-    use super::super::tests::root_for_test;
+    use super::super::test_hub::ws_hub;
+    use super::super::tests::{connect_for_test, root_for_test};
     use super::super::theme::{RING, alpha};
     use super::super::{INPUT, Root, Screen, SidePanel};
 
@@ -866,6 +890,139 @@ mod session_tests {
         assert_eq!(back, gone);
     }
 
+    /// The session s1 at `status`, working on a task in the background, with `text` in its message box.
+    fn with_background(root: &Entity<Root>, cx: &mut VisualTestContext, status: &str, text: &str) {
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.list = serde_json::from_value(json!([{"id": "m1", "name": "box", "connected": true,
+            "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": status, "managed": true, "background": [
+                {"id": "b1", "kind": "shell", "title": "試験を見張る", "command": "npm test"}
+            ]}]}]))
+            .unwrap();
+            root.inputs[INPUT].update(cx, |input, cx| input.set_text(text, cx));
+        });
+        redraw(root, cx);
+    }
+
+    /// The buttons under the message box among where Tab went.
+    fn buttons(gone: &[String]) -> Vec<&str> {
+        gone.iter()
+            .filter(|at| at.starts_with("toolbar:"))
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// Tab pressed from the message box until the focus comes to `to`.
+    fn tab_to(root: &Entity<Root>, cx: &mut VisualTestContext, to: &str) {
+        let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+        cx.update(|window, cx| window.focus(&message, cx));
+        redraw(root, cx);
+        for _ in 0..20 {
+            tab(root, cx, false);
+            if at(root, cx) == to {
+                return;
+            }
+        }
+        panic!("Tab did not come to {to}");
+    }
+
+    fn box_lit(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| root.read(cx).focus_within_box(window, cx))
+    }
+
+    // gasho-web's `BackgroundToggle` and send button are `button`s after the box's other buttons: Tab comes to the
+    // send button only while it can be pressed (`disabled={!sendReady}`), to send or to stop. Either lights the box's
+    // ring (`focus-within`), and is ringed in white at 40% (`focus-visible:ring-white/40`) as the keys bring the focus.
+    #[gpui::test]
+    fn tab_comes_to_the_background_tasks_and_the_send_buttons_while_they_can_be_pressed(app: &mut TestAppContext) {
+        let (root, cx) = session(app, true, json!([]), json!([]));
+        with_background(&root, cx, "idle", "");
+        let gone = round_from_the_box(&root, cx, false);
+        assert_eq!(
+            buttons(&gone).last(),
+            Some(&"toolbar:background"),
+            "nothing to send: {gone:?}"
+        );
+
+        with_background(&root, cx, "idle", "直して");
+        let gone = round_from_the_box(&root, cx, false);
+        assert!(
+            buttons(&gone).ends_with(&["toolbar:background", "toolbar:send"]),
+            "{gone:?}"
+        );
+        let mut back = round_from_the_box(&root, cx, true);
+        back.reverse();
+        assert_eq!(back, gone);
+
+        with_background(&root, cx, "busy", "");
+        let gone = round_from_the_box(&root, cx, false);
+        assert_eq!(buttons(&gone).last(), Some(&"toolbar:send"), "to stop: {gone:?}");
+
+        // Both are egpui's buttons, which draw their own ring (white at 40%, by their colors) while the keys moved the
+        // focus to them: it is not one of [`focus_ring`]'s to be counted, so that what is asked is whether it shows.
+        for button in ["toolbar:send", "toolbar:background"] {
+            tab_to(&root, cx, "toolbar:send");
+            if button == "toolbar:background" {
+                tab(&root, cx, true);
+            }
+            assert_eq!(at(&root, cx), button);
+            assert!(box_lit(&root, cx), "the box's ring lights on {button}");
+            redraw(&root, cx);
+            let ringed = cx.update(|window, cx| {
+                let toolbar = &root.read(cx).toolbar_focus;
+                let focus = if button == "toolbar:send" {
+                    &toolbar.send
+                } else {
+                    &toolbar.background
+                };
+                focus_visible(focus, window, cx)
+            });
+            assert!(ringed, "{button} is ringed");
+        }
+    }
+
+    // A browser's `button` acts as Enter goes down, and gives up the focus as it can no longer be pressed or goes (its
+    // focus fixup rule), the box's field taking the keys as with nothing focused: the send button sends, and as the box
+    // empties, Enter does not come to the stop button it turns into. The background tasks' button opens and closes its
+    // list, and gives up the focus as the tasks end.
+    #[gpui::test]
+    fn the_box_s_buttons_act_by_the_keys_and_give_up_the_focus_as_they_go(app: &mut TestAppContext) {
+        let (url, next) = ws_hub(&["session.input"]);
+        let (root, cx) = session(app, true, json!([]), json!([]));
+        root.update(cx, |root, cx| connect_for_test(root, &url, cx));
+        with_background(&root, cx, "idle", "直して");
+        let message_box = format!("input {INPUT}");
+
+        tab_to(&root, cx, "toolbar:send");
+        press_and_let_go(&root, cx, "enter");
+        assert_eq!(next()["text"], "直して");
+        // The frame the button's giving up asks for.
+        redraw(&root, cx);
+        assert_eq!(at(&root, cx), message_box, "given up as the box emptied");
+        with_background(&root, cx, "busy", "");
+        assert_eq!(at(&root, cx), message_box, "not back on the stop button");
+
+        with_background(&root, cx, "idle", "");
+        let open = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.background_open);
+        let was = open(cx);
+        tab_to(&root, cx, "toolbar:background");
+        press_and_let_go(&root, cx, "enter");
+        assert_eq!(open(cx), !was, "Enter");
+        press_and_let_go(&root, cx, "space");
+        assert_eq!(open(cx), was, "Space");
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.list[0].sessions[0].background.clear();
+        });
+        redraw(&root, cx);
+        redraw(&root, cx);
+        assert_eq!(at(&root, cx), message_box, "given up as the tasks ended");
+    }
+
     /// A conversation without cards of a tool's call and its result, `times` times, each after a message: each call in a
     /// fold of its own.
     fn tool_runs(times: usize) -> Value {
@@ -1024,6 +1181,69 @@ mod session_tests {
         let mut back = round_from_the_box(&root, cx, true);
         back.reverse();
         assert_eq!(back, gone);
+    }
+
+    // gasho-web's figures: Tab comes to the controls of each in the order they are drawn (its number tiles, the rows of
+    // a donut's legend), which egpui's take the focus themselves, keeps the focus on them, and goes on to the buttons
+    // under it. Shift+Tab goes the other way.
+    #[gpui::test]
+    fn tab_goes_through_the_controls_of_a_reply_s_figures_before_the_buttons_under_each(app: &mut TestAppContext) {
+        let tiles = r#"{"component":"stat-card","stats":[{"label":"件数","value":9},{"label":"時間","value":3}]}"#;
+        let donut = r#"{"component":"donut-chart","data":[{"label":"東","value":2},{"label":"西","value":1}]}"#;
+        let text = format!("まとめです。\n\n```gasho-ui\n{tiles}\n```\n\n```gasho-ui\n{donut}\n```");
+        let (root, cx) = session(app, true, reply(&text), json!([]));
+        let gone = round_from_the_box(&root, cx, false);
+        let keys: Vec<&str> = (gone.iter())
+            .filter_map(|at| at.strip_prefix("session:")?.strip_suffix("-show-table"))
+            .collect();
+        assert_eq!(keys.len(), 2, "{gone:?}");
+        let figures: Vec<String> = (keys.iter())
+            .flat_map(|key| {
+                let held = format!("figure:{key}-figure");
+                [
+                    held.clone(),
+                    held,
+                    format!("session:{key}-show-table"),
+                    format!("session:{key}-copy-json"),
+                ]
+            })
+            .collect();
+        let first = place(&gone, |at| at.starts_with("figure:"));
+        assert_eq!(gone.get(first..first + figures.len()), Some(&figures[..]), "{gone:?}");
+        assert!(gone[..first].iter().all(|at| at.starts_with("toolbar:")), "{gone:?}");
+
+        let mut back = round_from_the_box(&root, cx, true);
+        back.reverse();
+        assert_eq!(back, gone);
+    }
+
+    // gasho-web's StatCard: `TILE`'s ring, which `focus-visible:ring-2` takes the place of only where a key gave the
+    // tile the focus.
+    #[gpui::test]
+    fn a_number_tile_of_a_reply_rings_only_where_a_key_gave_it_the_focus(app: &mut TestAppContext) {
+        let figure = r#"{"component":"stat-card","stats":[{"label":"件数","value":9,"trend":[4,9]}]}"#;
+        let (root, cx) = session(app, true, reply(&format!("```gasho-ui\n{figure}\n```")), json!([]));
+        assert!(cx.debug_bounds("figure-stat-rest").is_some());
+        let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+        cx.update(|window, cx| window.focus(&message, cx));
+        let mut gone = Vec::new();
+        for _ in 0..30 {
+            tab(&root, cx, false);
+            gone.push(at(&root, cx));
+            if cx.debug_bounds("figure-stat-keyed").is_some() {
+                break;
+            }
+        }
+        let tile = cx
+            .debug_bounds("figure-stat-keyed")
+            .unwrap_or_else(|| panic!("Tab comes to the tile, and rings it: {gone:?}"));
+        cx.simulate_click(tile.center(), Modifiers::none());
+        redraw(&root, cx);
+        assert!(
+            cx.debug_bounds("figure-stat-keyed").is_none(),
+            "a click gave it the focus"
+        );
+        assert!(cx.debug_bounds("figure-stat-rest").is_some());
     }
 
     // A link the keys came to, as gasho-web's `<a>`: ringed (`ring-2 ring-ring`), opened by Enter and not by Space,

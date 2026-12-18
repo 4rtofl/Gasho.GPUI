@@ -7,6 +7,8 @@
 //! 4rtofl/Gasho.GPUI#536); one still being written as one being made (`VisualSkeleton`); one that cannot be drawn with
 //! why, what of it can be read, and the block itself to open (`VisualError`, 4rtofl/Gasho.GPUI#528).
 
+mod body;
+
 use std::time::Duration;
 
 use gasho_gpui::reply_visual::{LANG, Read, Visual};
@@ -98,10 +100,7 @@ pub(super) fn table_key(key: &str) -> String {
 /// none where the part shows the title), the part on a tile (`p-4 sm:p-5`) where it has no surface of its own; under
 /// it (`mt-1.5 gap-x-3 gap-y-1 px-1 text-[11.5px]`), where its numbers come from, 「表で見る」 and 「JSON をコピー」; the
 /// table, once it is opened (`mt-2`).
-///
-/// Until its part is drawn (4rtofl/Gasho.GPUI#277), the part is its table, as when a part throws (`ErrorBoundary`'s
-/// `fallback`).
-pub(super) fn figure(key: &str, visual: &Visual, md: &Md) -> AnyElement {
+pub(super) fn figure(key: &str, visual: &Visual, spec: &serde_json::Value, md: &Md) -> AnyElement {
     let layout = layout(&visual.component);
     let header = (!layout.self_titled && (visual.title.is_some() || visual.caption.is_some())).then(|| {
         div()
@@ -135,7 +134,15 @@ pub(super) fn figure(key: &str, visual: &Visual, md: &Md) -> AnyElement {
                     .child(caption)
             }))
     });
-    let body = figure_table(&format!("{key}-part"), &visual.table);
+    let body = match body::draw(key, spec, md) {
+        // Its controls take the focus themselves: the keys stay on them, and Tab brings the figure into view.
+        Some(body) => {
+            let id = SharedString::from(format!("{key}-figure"));
+            let figure = md.detail.figures.stop(id.clone(), md.cx);
+            (figure.around(div().id(id)).min_w_0().flex().flex_col().child(body)).into_any_element()
+        }
+        None => figure_table(&format!("{key}-part"), &visual.table).into_any_element(),
+    };
     let part = div().min_w_0().flex().flex_col().children(header).child(body);
     let part = if layout.surface {
         part.debug_selector(|| "figure-tile".to_owned())
