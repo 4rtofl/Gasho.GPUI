@@ -960,7 +960,8 @@ mod session_tests {
         let gone = round_from_the_box(&root, cx, false);
         assert_eq!(buttons(&gone).last(), Some(&"toolbar:send"), "to stop: {gone:?}");
 
-        let white: Hsla = alpha(0xffffff, 0x66).into();
+        // Both are egpui's buttons, which draw their own ring (white at 40%, by their colors) while the keys moved the
+        // focus to them: it is not one of [`focus_ring`]'s to be counted, so that what is asked is whether it shows.
         for button in ["toolbar:send", "toolbar:background"] {
             tab_to(&root, cx, "toolbar:send");
             if button == "toolbar:background" {
@@ -968,9 +969,17 @@ mod session_tests {
             }
             assert_eq!(at(&root, cx), button);
             assert!(box_lit(&root, cx), "the box's ring lights on {button}");
-            let (times, color, _) = rings(&root, cx);
-            assert!(times > 0, "{button} is ringed");
-            assert_eq!(color, Some(white), "{button}");
+            redraw(&root, cx);
+            let ringed = cx.update(|window, cx| {
+                let toolbar = &root.read(cx).toolbar_focus;
+                let focus = if button == "toolbar:send" {
+                    &toolbar.send
+                } else {
+                    &toolbar.background
+                };
+                focus_visible(focus, window, cx)
+            });
+            assert!(ringed, "{button} is ringed");
         }
     }
 

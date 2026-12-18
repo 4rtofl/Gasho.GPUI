@@ -2506,21 +2506,25 @@ fn render_prompt(
                     let background_spinner =
                         spinner("background-spinner", "loader-circle", 16., rgb(SKY_400)).over(view.layers.root);
                     let background_count = session.background.len();
-                    let focus = &view.toolbar.background;
-                    let toggled = act(cx, |this, _, cx| this.toggle_background(cx));
-                    let tip = div()
-                        .id("toggle-background-tip")
-                        .flex_none()
-                        .tooltip(tooltip::text(if detail.background_open {
+                    let holder = div().id("toggle-background-tip").flex_none().tooltip(tooltip::text(
+                        if detail.background_open {
                             "バックグラウンドで実行中の一覧を隠す"
                         } else {
                             "バックグラウンドで実行中の一覧を出す"
-                        }))
-                        // The background tasks' button (`views/session.tsx`): it does not shrink. Tab comes to it, and
-                        // Enter and Space press it as they go down. Lit while its list is open.
+                        },
+                    ));
+                    b.child(
+                        act_on_key_down(
+                            holder,
+                            &view.toolbar.background,
+                            act(cx, |this, _, cx| this.toggle_background(cx)),
+                        )
+                        // The background tasks' button (`views/session.tsx`): it does not shrink. Lit while its
+                        // list is open. Tab comes to it, and Enter and Space press it as they go down
+                        // ([`act_on_key_down`]).
                         .child(
                             PromptToolButton::new("toggle-background")
-                                .focus_handle(focus)
+                                .focus_handle(&view.toolbar.background)
                                 .lit(detail.background_open)
                                 .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                                     if !event.is_keyboard() {
@@ -2547,8 +2551,8 @@ fn render_prompt(
                                             .into_any_element(),
                                     ]
                                 }),
-                        );
-                    b.child(act_on_key_down(tip, focus, toggled))
+                        ),
+                    )
                 }),
         )
         .child(
@@ -2572,7 +2576,7 @@ fn render_prompt(
                             .child(format!("{count}/{MAX_INPUT}")),
                     )
                 })
-                .child(send_button(stop, ready, streaming, detail, view.layers.root, cx)),
+                .child(send_button(stop, ready, streaming, detail, view, cx)),
         );
     let frame = PromptFrame::new("composer-card")
         // `disabled && "opacity-60"`: a session not started by Gasho, or one whose working server is offline.
@@ -2630,7 +2634,8 @@ fn render_prompt(
 /// The send button (`prompt-input.tsx`), egpui's [`PromptSendButton`]: the stop button it turns into while the agent
 /// works, which grows under the pointer (`whileHover`), and both shrink while held down (`whileTap`). The ring that
 /// turns round it then stays the window's layer's ([`motion::turning_ring`]): drawn by the button, it would draw the
-/// window anew with each frame it turns. Tab comes to it while it can be pressed, and Enter and Space press it.
+/// window anew with each frame it turns. Tab comes to it while it can be pressed (`disabled={!sendReady}`), and Enter
+/// and Space press it as they go down ([`act_on_key_down`]).
 fn send_button(
     stop: bool,
     ready: bool,
@@ -2643,8 +2648,6 @@ fn send_button(
     let still = motion_reduced(cx);
     let hovered = stop && detail.send_hovered && !still;
     let layer = view.layers.root.clone();
-    let focus = view.toolbar.send.clone();
-    let send_or_stop = act(cx, |this, _, cx| this.send_or_stop(cx));
     let ring = div()
         .id("send-ring-box")
         .absolute()
@@ -2667,13 +2670,15 @@ fn send_button(
                 }
             },
         );
-    let send_box = div()
+    let holder = div()
         .id("send-box")
         .relative()
         .flex_none()
         .size(px(40.))
         .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
-        .on_hover(cx.listener(|this, hovered: &bool, _, cx| point_at_send(this, *hovered, cx)))
+        .on_hover(cx.listener(|this, hovered: &bool, _, cx| point_at_send(this, *hovered, cx)));
+    let send_or_stop = act(cx, |this, _, cx| this.send_or_stop(cx));
+    act_on_key_down(holder, &view.toolbar.send, send_or_stop)
         // Behind the button, as gasho-web draws the ring before it.
         .child(ring)
         .child(
@@ -2683,15 +2688,18 @@ fn send_button(
                 .ring(false)
                 // Tab comes to it while it can be pressed (`disabled={!sendReady}`).
                 .focusable(stop || ready)
-                .focus_handle(&focus)
+                .focus_handle(&view.toolbar.send)
                 .cursor_not_allowed(false)
                 .arrow(|ink, scale| icon("arrow-up", 18. * scale, ink).into_any_element())
                 .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                    // Enter and Space act as they go down ([`act_on_key_down`]).
                     if !event.is_keyboard() {
                         this.send_or_stop(cx);
                     }
                 }))
                 .colors(|c| {
+                    // `focusRing`'s `focus-visible:ring-2 dark:focus-visible:ring-white/40`.
+                    c.focus_ring = alpha(0xffffff, 0x66).into();
                     c.ground = rgba(0xffffff14).into();
                     c.ink = NEUTRAL_500().into();
                     c.ground_ready = rgb(0xffffff).into();
