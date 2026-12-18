@@ -62,6 +62,12 @@ UI は、Web 版と同じ Gen Interface JP（Inter と Noto Sans JP を合わせ
 
 等幅の欄（`MONO`）の中のかな・漢字・全角の文字も、Gen Interface JP で出します。GPUI の代わりのフォント（fallbacks）では、アプリに足したフォントを指せないためです。
 
+### アイコンと Windows の exe
+
+アプリのアイコンは、Web 版のホーム画面のアイコンと同じ Noto Emoji の 🙏（SIL OFL 1.1）です。元の絵 `assets/icon/icon-512.png` は Gasho.Web の `apps/web/public/icons/icon-512.png` そのままで、Windows の `assets/icon/gasho.ico` は、それを手の所で切り詰め、16・32・48・256 px で描いたものです（作り方は `assets/windows/gasho.rc` にある）。使用許諾の文面は `assets/licenses/noto-emoji-OFL.txt` にあり、リリースのアーカイブにも入ります。
+
+Windows では、`build.rs` が `assets/windows/gasho.rc` を `embed-resource` で exe にリンクします。ID 1 のアイコン（GPUI がウィンドウとタスクバーに使う）と、エクスプローラーのプロパティの「詳細」に出る版の情報（製品名 `Gasho`、版は `Cargo.toml` の `gasho-gpui` のもの）が入ります。リリースのビルド（`--release`）はコンソール窓を出さない GUI のアプリになり、`cargo run` の開発時は今までどおりコンソールに出します。macOS と Linux では、`build.rs` は何もしません。
+
 ### libc と mio を留めている理由
 
 `Cargo.lock` では、libc を 0.2.189 に、mio を 1.2.4 に留めています。
@@ -82,9 +88,9 @@ UI は、Web 版と同じ Gen Interface JP（Inter と Noto Sans JP を合わせ
 - gitlink のコミットがこの仕組みより前のとき（その `scripts/release.ts` が `GASHO_GITLINK_URL` を読まないとき）も、何も公開せずに成功で終わります。plan のあとの job は gitlink のコミットのスクリプトを動かすので、古いものだと版を main にコミットしてしまうためです
 - リリースの本文には、前のタグからの PR と、わかれば gitlink を進めた Gasho.Epic の PR とその Issue を書きます
 - タグを push したのに公開できなかった版は、次の起動でその版だけを公開します
-- マシンごとに、その OS のランナーで `scripts/native.ts` が `cargo build --release --locked` します。`scripts/pack.ts` が `dist/release/` に次のファイルを作り、`scripts/check-release.ts` が大きさ・SHA-256・中身を確かめます
-  - `gasho-gpui-darwin-arm64.tar.gz`・`gasho-gpui-linux-x64.tar.gz`（`gasho-gpui` と、同梱のフォントの使用許諾 `licenses/gen-interface-jp-OFL.txt` が入る）
-  - `gasho-gpui-windows-x64.zip`（`gasho-gpui.exe` と `licenses/gen-interface-jp-OFL.txt` が入る）
+- マシンごとに、その OS のランナーで `scripts/native.ts` が `cargo build --release --locked` します。`scripts/pack.ts` が `dist/release/` に次のファイルを作り、`scripts/check-release.ts` が大きさ・SHA-256・中身を確かめます。`gasho-gpui.exe` は PE のヘッダーとリソースを読み、サブシステムが GUI であること、版の情報（製品名 `Gasho` と版）と ID 1 のアイコンがあることも確かめます
+  - `gasho-gpui-darwin-arm64.tar.gz`・`gasho-gpui-linux-x64.tar.gz`（`gasho-gpui` と、同梱のフォントとアイコンの使用許諾 `licenses/gen-interface-jp-OFL.txt`・`licenses/noto-emoji-OFL.txt` が入る）
+  - `gasho-gpui-windows-x64.zip`（`gasho-gpui.exe` と、同じ 2 つの使用許諾が入る）
   - `manifest.json`（版と、ファイルごとの名前・SHA-256・大きさ）
 - アーカイブには provenance（artifact attestations）を付けます。`gh attestation verify <アーカイブ> -R 4rtofl/Gasho.GPUI` で確かめられます
 

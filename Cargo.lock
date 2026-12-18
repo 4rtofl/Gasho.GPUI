@@ -1844,6 +1844,7 @@ dependencies = [
  "ashpd 0.13.13",
  "async-channel",
  "egpui",
+ "embed-resource",
  "gasho-gpui-just-chat",
  "gpui",
  "gpui_platform",
