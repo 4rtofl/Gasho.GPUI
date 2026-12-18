@@ -2700,6 +2700,8 @@ fn send_button(
                 .colors(|c| {
                     // `focusRing`'s `focus-visible:ring-2 dark:focus-visible:ring-white/40`.
                     c.focus_ring = alpha(0xffffff, 0x66).into();
+                    // No outline around the ring: gasho-web draws the ring alone.
+                    c.outline = None;
                     c.ground = rgba(0xffffff14).into();
                     c.ink = NEUTRAL_500().into();
                     c.ground_ready = rgb(0xffffff).into();
