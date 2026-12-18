@@ -4881,7 +4881,11 @@ mod layer_tests {
             (bubble.size.width, column.size.width)
         };
         let (long, column) = width(&"前置きも後書きも付けないでください。".repeat(8), cx);
-        assert_eq!(long, column * 0.85, "a long message wraps in 85% of the column");
+        // 85% of 768px is laid out to the whole pixel.
+        assert!(
+            (long - column * 0.85).abs() < px(0.5),
+            "a long message wraps in 85% of the column: {long:?} of {column:?}"
+        );
         let (short, column) = width("はい", cx);
         assert!(short < column * 0.85, "a short one is as wide as it says: {short:?}");
     }
