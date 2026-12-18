@@ -1129,7 +1129,14 @@ pub(super) fn render(
                 .overflow_y_scroll()
                 // A swipe sideways does not scroll it down, as a browser's.
                 .restrict_scroll_to_axis()
-                .child(column(div().pt_6().pb_8().child(body))),
+                .child(column(
+                    div()
+                        .debug_selector(|| "page-body".into())
+                        .w_full()
+                        .pt_6()
+                        .pb_8()
+                        .child(body),
+                )),
         )
         // Over the message box, which has the ticks at its top.
         .when_some(pill, |b, pill| {
@@ -3635,6 +3642,29 @@ mod layer_tests {
 
     fn page_now(root: &Entity<Root>, cx: &mut VisualTestContext) -> usize {
         root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.current(2))
+    }
+
+    // 4rtofl/Gasho.Epic#1055: the page has the message box's edges, 768px in the middle of a wide window and the same
+    // space on either side in one narrower than that.
+    #[test]
+    fn the_page_has_the_edges_of_the_message_box() {
+        let mut cx = TestAppContext::single();
+        let (_, cx) = paged(&mut cx);
+        for (width, wide) in [(1400., true), (600., false)] {
+            cx.simulate_resize(size(px(width), px(900.)));
+            cx.run_until_parked();
+            let page = cx.debug_bounds("page-body").expect("the page");
+            let input = cx.debug_bounds("composer-column").expect("the message box");
+            assert_eq!((page.left(), page.right()), (input.left(), input.right()), "{width}");
+            if wide {
+                assert_eq!(page.size.width, px(COLUMN));
+            } else {
+                assert!(page.size.width < px(COLUMN), "{page:?}");
+                let pane = cx.debug_bounds("session-page").expect("the scroll box");
+                assert_eq!(page.left() - pane.left(), px(24.));
+                assert_eq!(pane.right() - page.right(), px(24.));
+            }
+        }
     }
 
     // A swipe of the trackpad sideways over the page flips it, as a finger does gasho-web's (`SWIPE_PX`): 60px or more

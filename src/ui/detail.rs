@@ -1266,7 +1266,7 @@ fn render_sent_prompts(
             // Shown only once it has come in.
             let active = reading.filter(|_| shown);
 
-            let width = (bounds.size.width - px(24.)).clamp(px(0.), px(COLUMN - 48.));
+            let width = (bounds.size.width - px(24.)).clamp(px(0.), px(COLUMN));
             let pill_height = chat_px(20., scale);
             let toggle_root = root.clone();
             // `border-border`, `hover:border-border-hover` and `data-[state=open]:border-border-hover`.
@@ -1837,18 +1837,19 @@ impl Element for AnchorElement {
     }
 }
 
-/// A row of the transcript's column: as wide as the pane, at most [`COLUMN`].
+/// A row of the transcript's column: as wide as the pane less its sides, at most [`COLUMN`], as the message box is.
 // Wrapping in a full-width centered row lets Taffy clamp the inner column to `COLUMN` before measuring its height.
 pub(super) fn column(content: impl IntoElement) -> gpui::Div {
     centered_column(column_content().child(content))
 }
 
 fn column_content() -> gpui::Div {
-    div().flex_1().min_w_0().max_w(px(COLUMN)).px_6()
+    div().flex_1().min_w_0().max_w(px(COLUMN))
 }
 
+/// The sides are out of the column, as the message box has them out of its `max_w(COLUMN)`: their edges are the same.
 fn centered_column(content: gpui::Div) -> gpui::Div {
-    div().w_full().flex().justify_center().child(content)
+    div().w_full().flex().justify_center().px_6().child(content)
 }
 
 /// A small round button of words, for loading the transcript.
@@ -4821,6 +4822,37 @@ mod layer_tests {
             cx.simulate_click(show.center(), Modifiers::none());
             redraw(&root, cx);
             assert!(cx.debug_bounds("figure-shown-table").is_some(), "{component}");
+        }
+    }
+
+    // 4rtofl/Gasho.Epic#1055: the rows of the conversation have the message box's edges, 768px in the middle of a wide
+    // window and the same space on either side in one narrower than that.
+    #[test]
+    fn the_rows_have_the_edges_of_the_message_box() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        root.update(cx, |root, _| {
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            transcript.loaded = true;
+            transcript.entries = vec![TranscriptEntry {
+                uuid: "u".into(),
+                role: TranscriptRole::User,
+                blocks: [TranscriptBlock::Text { text: "はい".into() }].into(),
+                ..TranscriptEntry::default()
+            }];
+            transcript.revision += 1;
+        });
+        for (width, wide) in [(1400., true), (600., false)] {
+            cx.simulate_resize(size(px(width), px(900.)));
+            redraw(&root, cx);
+            let row = cx.debug_bounds("user-row").expect("the row is drawn");
+            let input = cx.debug_bounds("composer-column").expect("the message box");
+            assert_eq!((row.left(), row.right()), (input.left(), input.right()), "{width}");
+            if wide {
+                assert_eq!(row.size.width, px(COLUMN));
+            } else {
+                assert!(row.size.width < px(COLUMN), "{row:?}");
+            }
         }
     }
 
