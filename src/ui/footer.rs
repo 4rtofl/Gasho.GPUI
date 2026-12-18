@@ -8,11 +8,11 @@
 //! second line, which its height keeps out of sight.
 
 use crate::ui::theme::rgb;
-use gasho_gpui::state::{CLAUDE, MachineInfo, MachineMemory, MachineUsage, SessionInfo};
+use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, MachineInfo, MachineMemory, MachineUsage, SessionInfo};
 use gasho_gpui::usage::{
-    LimitRow, LimitSource, LimitsView, Tone, clamp_percent, codex_plan_name, footer_rows, latest_reported, limits_view,
-    memory_amount, memory_percent, memory_tone, now_ms, on_claude_plan, relative_time, reset_label, session_limit_rows,
-    short_reset, short_tokens, tone,
+    LimitRow, LimitSource, LimitsView, Tone, agy_model_name, antigravity_rows, clamp_percent, codex_plan_name,
+    footer_rows, latest_reported, limits_view, memory_amount, memory_percent, memory_tone, now_ms, on_claude_plan,
+    relative_time, reset_label, session_limit_rows, short_reset, short_tokens, tone,
 };
 use gpui::{
     AnyElement, Context, FontWeight, LineCap, PathBuilder, PathStyle, StrokeOptions, canvas, deferred, div, point,
@@ -23,7 +23,7 @@ use super::anim::HoverColorsExt;
 use super::stat_card::CHART_BLUE;
 use super::theme::*;
 use super::tooltip;
-use super::{Link, Live, Popover, Root};
+use super::{Link, Live, Popover, Root, reads_agy_usage};
 
 /// The footer's widths from which it shows more (gasho-web's container queries): the context's tokens (`@4xl`), the
 /// memory's amount (`@5xl`) and when the limits start again (`@6xl`).
@@ -183,9 +183,12 @@ fn known_usage<'a>(live: &'a Live, machine: &MachineInfo, session: &SessionInfo)
 }
 
 /// The limits of the session's plan, as the footer and the details show them: of the Claude.ai plan in a session of
-/// Claude Code (`view`), else of the plan Codex uses in a session of Codex.
+/// Claude Code (`view`), of the plan Codex uses in a session of Codex, and in a session of Antigravity those of its
+/// model's group, as `agy usage` told them of its account (4rtofl/Gasho.Epic#1053).
 struct Limits<'a> {
     claude: bool,
+    /// When gasho-daemon read Antigravity's, in a session of Antigravity whose account's are read.
+    agy_at: Option<f64>,
     known: Option<&'a MachineUsage>,
     view: Option<LimitsView>,
     rows: Vec<LimitRow>,
@@ -193,11 +196,25 @@ struct Limits<'a> {
 
 impl<'a> Limits<'a> {
     fn of(live: &'a Live, machine: &MachineInfo, session: &SessionInfo) -> Self {
+        if reads_agy_usage(&live.machines, machine, session) {
+            let known = live
+                .machines
+                .usage_of(&machine.id, ANTIGRAVITY, machine.account_of(session));
+            let read = known.and_then(|k| k.antigravity.as_ref());
+            return Self {
+                claude: false,
+                agy_at: read.map(|r| r.at),
+                known,
+                view: None,
+                rows: antigravity_rows(read, agy_model_name(machine, session)),
+            };
+        }
         let claude = on_claude_plan(machine, session);
         let known = claude.then(|| known_usage(live, machine, session)).flatten();
         let read = known.and_then(|k| k.usage.as_ref());
         Self {
             claude,
+            agy_at: None,
             known,
             view: claude
                 .then(|| limits_view(read, latest_reported(machine, session)))
@@ -608,6 +625,14 @@ fn render_details(
         (!machine.connected).then(|| small("working server がオフラインです。最後に受け取った値を出しています。"));
     let limits_part = if limits.claude {
         Some(claude_limits(machine, limits, divided, now, cx).into_any_element())
+    } else if let Some(at) = limits.agy_at.filter(|_| !limits.rows.is_empty()) {
+        Some(
+            section(divided)
+                .gap_2()
+                .children(limits.rows.iter().map(|row| render_limit(row, now)))
+                .child(small(format!("agy usage から読んだ値（{}）", relative_time(at, now))))
+                .into_any_element(),
+        )
     } else {
         let codex = session.codex_limits.as_ref().filter(|_| !limits.rows.is_empty());
         codex.map(|codex| {
@@ -869,7 +894,7 @@ mod notes_tests {
 mod footer_tests {
     use std::time::Duration;
 
-    use gasho_gpui::state::MachineMemory;
+    use gasho_gpui::state::{ANTIGRAVITY_USAGE, MachineMemory};
     use gpui::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, size};
     use serde_json::{Value, json};
 
@@ -1089,6 +1114,78 @@ mod footer_tests {
         cx.executor().advance_clock(USAGE_ASK_EVERY);
         cx.run_until_parked();
         assert_eq!(next()["maxAgeMs"], 60_000, "while they are open");
+    }
+
+    /// A window on the session s1 of Antigravity, on the model Gemini 4 Neon, its account's usage known as `usage`
+    /// (that of `machine.usage` of agent antigravity), with the Beta feature antigravity-usage `on` or off.
+    fn agy_window(app: &mut TestAppContext, on: bool, usage: Value) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx) = window_for_test(app, move |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list = vec![
+                serde_json::from_value(json!({
+                    "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.102.0", "canReadUsage": true,
+                    "canReadAccountUsage": true, "canReadAntigravityUsage": true,
+                    "agents": {"antigravity": {"status": "available", "models": [
+                        {"id": "gemini-4-neon", "name": "Gemini 4 Neon", "efforts": []},
+                    ]}},
+                    "sessions": [{
+                        "sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle", "agent": "antigravity",
+                        "model": "gemini-4-neon",
+                    }],
+                }))
+                .expect("a machine"),
+            ]
+            .into();
+            live.machines.beta = serde_json::from_value(json!({"channel": "beta", "features": [{
+                "id": ANTIGRAVITY_USAGE, "name": "Antigravity のプランの使用量", "description": "",
+                "epic": "4rtofl/Gasho.Epic#1053", "status": "trial", "default": true, "on": on, "chosen": false,
+                "enabled": on,
+            }]}))
+            .expect("the Beta features");
+            live.machines.account_usage.insert(
+                ("m1".into(), ANTIGRAVITY.into(), None),
+                serde_json::from_value(usage).expect("the usage"),
+            );
+            live.follow_open_session();
+            root
+        });
+        cx.simulate_resize(size(px(1200.), px(900.)));
+        cx.run_until_parked();
+        (root, cx)
+    }
+
+    /// What `agy usage` told of the account: the Gemini models' limits, and the others' (which Gemini 4 Neon is not of).
+    fn agy_usage() -> Value {
+        let window = |percent: u32| json!({"percent": percent, "resetsAt": FAR});
+        json!({"antigravity": {"at": 0, "groups": [
+            {"name": "Gemini Models", "models": ["Gemini 4 Neon"], "fiveHour": window(12), "weekly": window(40)},
+            {"name": "Claude and GPT models", "models": ["Claude Opus 5.5"], "fiveHour": window(90), "weekly": window(95)},
+        ]}})
+    }
+
+    // gasho-web's footer of a session of Antigravity (4rtofl/Gasho.Epic#1053): the 5-hour and weekly limits of its
+    // model's group, asked for each minute as Claude Code's; nothing while the Beta feature is off.
+    #[test]
+    fn a_session_of_antigravity_shows_its_model_s_group_s_limits() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = agy_window(&mut app, true, agy_usage());
+        assert!(bounds(&root, "footer-limit-1", cx).is_some());
+        assert!(cx.debug_bounds("footer-limit-2").is_none(), "not the other group's");
+        root.read_with(cx, |root, _| assert!(root.usage_tick.is_some()));
+        root.update(cx, |root, cx| root.toggle_popover(Popover::Usage, cx));
+        assert!(bounds(&root, "usage-details", cx).is_some());
+
+        let mut app = TestAppContext::single();
+        let (root, cx) = agy_window(&mut app, false, agy_usage());
+        assert!(bounds(&root, "footer-limit-0", cx).is_none());
+        root.read_with(cx, |root, _| assert!(root.usage_tick.is_none()));
+        // agy told no group (not logged in): nothing to show.
+        let mut app = TestAppContext::single();
+        let (root, cx) = agy_window(&mut app, true, json!({"antigravity": {"at": 0, "groups": []}}));
+        assert!(bounds(&root, "footer-limit-0", cx).is_none());
     }
 
     // A session of Codex shows no Claude.ai plan's limits to ask for.

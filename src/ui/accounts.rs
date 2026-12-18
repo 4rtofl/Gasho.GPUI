@@ -17,7 +17,7 @@ use gasho_gpui::state::{
     ANTIGRAVITY, AccountLogin, AgentAccount, AgentAccounts, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo,
     Machines, SessionStatus, agent_name, display_name,
 };
-use gasho_gpui::usage::{account_usage_line, now_ms};
+use gasho_gpui::usage::{account_usage_line, antigravity_usage_lines, now_ms};
 use gpui::{
     AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight, SharedString,
     Stateful, Subscription, Window, div, prelude::*, px,
@@ -1268,8 +1268,22 @@ fn render_agent(
 }
 
 /// An account's usage under its name, as gasho-web's `AccountUsage`: its share of each limit, else that it has none,
-/// is being read, or why it was not (in amber).
+/// is being read, or why it was not (in amber). Antigravity's: a line for each group of models, and nothing when agy
+/// told none (not logged in).
 fn usage_note(known: Option<&gasho_gpui::state::MachineUsage>, agent: &str) -> Option<Div> {
+    if agent == ANTIGRAVITY {
+        let lines = antigravity_usage_lines(known, now_ms());
+        if lines.is_empty() {
+            let error = known.and_then(|k| k.error.clone())?;
+            return Some(small_note(error).truncate().text_color(rgb(AMBER_400)));
+        }
+        return Some(
+            div()
+                .flex()
+                .flex_col()
+                .children(lines.into_iter().map(|line| small_note(line).truncate().tabular_nums())),
+        );
+    }
     let line = account_usage_line(known, agent, now_ms());
     let none = agent == CLAUDE && known.and_then(|k| k.usage.as_ref()).is_some_and(|u| !u.available);
     let reading = known.is_some_and(|k| k.reading);

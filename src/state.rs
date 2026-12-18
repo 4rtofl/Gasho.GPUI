@@ -640,7 +640,8 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// one list, added from its 「＋」, with [`UNIFIED_ACCOUNTS`]; the button of the tools by the message box's effort
 /// level, with Ultracode and Fast, with [`PROMPT_TOOLS`]; the screens of Senjus, with [`SENJU`]; the automations as
 /// Reactions, each with its conversation, with [`REACTIONS`]; a reply's `data-table` as a figure, with
-/// [`REPLY_DATA_TABLE`]; Qwen Code's sessions, with [`QWEN_CODE`].
+/// [`REPLY_DATA_TABLE`]; Qwen Code's sessions, with [`QWEN_CODE`]; the usage limits of Antigravity's accounts, with
+/// [`ANTIGRAVITY_USAGE`].
 pub const BETA_FEATURES: &[&str] = &[
     SIDEBAR_ITEMS,
     UNIFIED_ACCOUNTS,
@@ -649,6 +650,7 @@ pub const BETA_FEATURES: &[&str] = &[
     REACTIONS,
     REPLY_DATA_TABLE,
     QWEN_CODE,
+    ANTIGRAVITY_USAGE,
 ];
 
 /// The sidebar's items in the order the settings set, the same for every client, and those of plugins hidden in
@@ -680,6 +682,11 @@ pub const REPLY_DATA_TABLE: &str = "reply-data-table";
 /// The server needs to know this app supports Qwen Code before it enables the feature. As in gasho-web, the
 /// daemon only reports the agent while the feature is enabled (4rtofl/Gasho.Epic#826).
 pub const QWEN_CODE: &str = "qwen-code";
+
+/// The Beta feature that shows the usage limits of Antigravity's accounts (4rtofl/Gasho.Epic#1053): each group of
+/// models' 5-hour and weekly ones in the account list, and those of its model's group in a session's footer. Only with
+/// a gasho-daemon that says [`MachineInfo::can_read_antigravity_usage`].
+pub const ANTIGRAVITY_USAGE: &str = "antigravity-usage";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {
@@ -1093,6 +1100,9 @@ pub struct MachineInfo {
     /// Whether `usage.get` reads the usage of any account of Claude Code and Codex.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_read_account_usage: bool,
+    /// …and of Antigravity's (`agent` antigravity), while the Beta feature [`ANTIGRAVITY_USAGE`] is enabled for it.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_read_antigravity_usage: bool,
     /// The profiles it starts sessions with (`session.launch`'s `profile`). Absent from a gasho-daemon that starts none.
     #[serde(default, deserialize_with = "null_as_default")]
     pub profiles: Vec<SessionProfile>,
@@ -1766,6 +1776,9 @@ pub struct MachineUsage {
     /// Codex's limits, for a `machine.usage` of Codex.
     #[serde(default)]
     pub codex: Option<CodexLimits>,
+    /// Antigravity's limits, for a `machine.usage` of Antigravity.
+    #[serde(default)]
+    pub antigravity: Option<AntigravityUsage>,
     #[serde(default)]
     pub error: Option<String>,
     #[serde(default, deserialize_with = "null_as_default")]
@@ -1790,6 +1803,34 @@ pub struct PlanUsage {
     pub seven_day_sonnet: Option<PlanUsageWindow>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub models: Vec<ModelUsageWindow>,
+}
+
+/// The usage limits of an account of Antigravity, as gasho-daemon read them with `agy usage --json`: each group of models
+/// has limits of its own. No group when agy could not tell them (not installed, or not logged in).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AntigravityUsage {
+    /// ms since the epoch, the working server's clock.
+    #[serde(default)]
+    pub at: f64,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub groups: Vec<AntigravityUsageGroup>,
+}
+
+/// A group of Antigravity's models, which share a 5-hour limit and a weekly one.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AntigravityUsageGroup {
+    /// As agy names it ("Gemini Models").
+    #[serde(default)]
+    pub name: String,
+    /// The names of its models, as agy names them (those of [`AgentInfo::models`]).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub models: Vec<String>,
+    #[serde(default)]
+    pub five_hour: Option<PlanUsageWindow>,
+    #[serde(default)]
+    pub weekly: Option<PlanUsageWindow>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]

@@ -6,8 +6,8 @@
 //! `components/memory-meters.tsx` work them out, and the relative times of the screen.
 
 use crate::state::{
-    CLAUDE, CODEX, CodexLimits, DbWriteFailure, MachineInfo, MachineMemory, MachineUsage, PlanLimits, PlanUsage,
-    PlanUsageWindow, SessionInfo, UsageWindow,
+    ANTIGRAVITY, AntigravityUsage, CLAUDE, CODEX, CodexLimits, DbWriteFailure, MachineInfo, MachineMemory,
+    MachineUsage, PlanLimits, PlanUsage, PlanUsageWindow, SessionInfo, UsageWindow,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +95,8 @@ pub struct LimitRow {
     pub model: Option<String>,
     /// The length of its window as the footer names it ("30日"), for a limit of Codex.
     pub span: Option<String>,
+    /// The group of Antigravity's models it is of, when the footer names it (it shows more than one group).
+    pub group: Option<String>,
     pub percent: f64,
     pub resets_at: Option<f64>,
     /// When it was read from Claude.ai, for a row older than the rest ([`LimitsView::Shown`]).
@@ -103,8 +105,15 @@ pub struct LimitRow {
 
 impl LimitRow {
     /// The footer's name of it (gasho-web's `shortLabel`): "5時間", "週", "Fable 週", "30日", and on a phone "5h", "週",
-    /// "Fable", "30日".
+    /// "Fable", "30日"; one of a group of Antigravity's models it names ("Gemini Models 5時間").
     pub fn short_label(&self, phone: bool) -> String {
+        match &self.group {
+            Some(group) => format!("{group} {}", self.limit_name(phone)),
+            None => self.limit_name(phone),
+        }
+    }
+
+    fn limit_name(&self, phone: bool) -> String {
         let model = self.model.as_deref().unwrap_or_default();
         match self.kind {
             LimitKind::FiveHour if phone => "5h".into(),
@@ -187,6 +196,7 @@ pub fn limits_view(read: Option<&PlanUsage>, reported: Option<&PlanLimits>) -> O
                 label,
                 model: model.map(str::to_owned),
                 span: None,
+                group: None,
                 percent: w.percent,
                 resets_at: w.resets_at,
                 at: older.filter(|_| from_usage),
@@ -278,6 +288,75 @@ pub fn account_usage_line(known: Option<&MachineUsage>, agent: &str, now: f64) -
     })
 }
 
+/// The limits of an account of Antigravity (gasho-web's `antigravityRows`): the 5-hour and weekly ones of each group of
+/// models, named with the group as agy names it. With `model` (the name of the session's model), those of its group
+/// only; all, each named in the footer too, when no group has it.
+pub fn antigravity_rows(usage: Option<&AntigravityUsage>, model: Option<&str>) -> Vec<LimitRow> {
+    let groups = usage.map_or(&[][..], |u| u.groups.as_slice());
+    let own: Vec<_> = groups
+        .iter()
+        .filter(|g| model.is_some_and(|m| g.models.iter().any(|n| n == m)))
+        .collect();
+    let named = own.is_empty() && groups.len() > 1;
+    let shown = if own.is_empty() { groups.iter().collect() } else { own };
+    shown
+        .into_iter()
+        .flat_map(|g| {
+            [
+                (LimitKind::FiveHour, "5時間の上限", &g.five_hour),
+                (LimitKind::SevenDay, "週の上限", &g.weekly),
+            ]
+            .into_iter()
+            .filter_map(|(kind, label, w)| {
+                let w = w.as_ref()?;
+                Some(LimitRow {
+                    kind,
+                    label: format!("{label}（{}）", g.name),
+                    model: None,
+                    span: None,
+                    group: named.then(|| g.name.clone()),
+                    percent: w.percent,
+                    resets_at: w.resets_at,
+                    at: None,
+                })
+            })
+        })
+        .collect()
+}
+
+/// An account of Antigravity's usage, a line for each group of models (gasho-web's `antigravityUsageLines`): "Gemini
+/// Models 5時間 12% · 週 40%". None when agy told no group (not logged in), or the limits of each have been reset by
+/// `now` since.
+pub fn antigravity_usage_lines(known: Option<&MachineUsage>, now: f64) -> Vec<String> {
+    let groups = known
+        .and_then(|k| k.antigravity.as_ref())
+        .map_or(&[][..], |u| u.groups.as_slice());
+    groups
+        .iter()
+        .filter_map(|g| {
+            let one = AntigravityUsage {
+                at: 0.,
+                groups: vec![g.clone()],
+            };
+            let parts: Vec<_> = antigravity_rows(Some(&one), None)
+                .iter()
+                .filter_map(|r| Some(format!("{} {}%", r.short_label(false), r.shown_percent(now)?)))
+                .collect();
+            (!parts.is_empty()).then(|| format!("{} {}", g.name, parts.join(" · ")))
+        })
+        .collect()
+}
+
+/// The name of the model a session of Antigravity runs on, as agy names it (as its groups of models name it too).
+pub fn agy_model_name<'a>(machine: &'a MachineInfo, session: &'a SessionInfo) -> Option<&'a str> {
+    let id = session.model.as_deref()?;
+    let listed = machine
+        .agents
+        .get(ANTIGRAVITY)
+        .and_then(|a| a.models.iter().find(|m| m.id == id));
+    Some(listed.map_or(id, |m| m.name.as_str()))
+}
+
 /// A window's length in the footer's words: "5時間", "週", "30日".
 pub fn span_name(minutes: f64) -> String {
     let minutes = minutes.round() as u64;
@@ -311,6 +390,7 @@ pub fn codex_limit_rows(limits: Option<&CodexLimits>) -> Vec<LimitRow> {
                     .map_or_else(|| "使用量の上限".into(), |s| format!("{s}の上限")),
                 model: None,
                 span,
+                group: None,
                 percent: w.percent,
                 resets_at: w.resets_at,
                 at: None,
