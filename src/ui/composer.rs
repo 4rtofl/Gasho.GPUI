@@ -904,6 +904,7 @@ fn render_terminal_answer(
                 .text_color(MUTED_FG())
                 .child(
                     div()
+                        .debug_selector(move || format!("attach-instructions-{index}"))
                         .flex()
                         .items_center()
                         .gap(px(6.))
@@ -912,9 +913,7 @@ fn render_terminal_answer(
                 )
                 .child(
                     command_line(("copy-attach", index), command)
-                        .debug_selector(move || format!("copy-attach-{index}"))
-                        .mt(px(6.))
-                        .tooltip(tooltip::text("コピー")),
+                        .debug_selector(move || format!("copy-attach-{index}")),
                 )
                 .when(terminal.is_none(), |b| {
                     let before = format!("一覧からこのセッションのフォルダー（{}）の名前を選び、", session.cwd);
@@ -4807,6 +4806,22 @@ mod answer_tests {
                 "{terminal}"
             );
         }
+    }
+
+    // gasho-web's `PermissionCard`: the command 6px under the sentence that says what it opens (`CommandLine`'s own
+    // `mt-1.5`).
+    #[test]
+    fn the_terminal_s_command_is_6px_under_its_sentence() {
+        let request = json!({"id": "p1", "toolName": "Bash", "input": "{}", "unanswerable": "expired"});
+        let mut app = TestAppContext::single();
+        let (_, cx, _) = on_session(
+            &mut app,
+            true,
+            json!({"status": "waiting", "terminal": "gasho-repo-1", "permissionRequests": [request]}),
+        );
+        let said = cx.debug_bounds("attach-instructions-0").expect("the sentence is drawn");
+        let command = cx.debug_bounds("copy-attach-0").expect("the command is drawn");
+        assert_eq!(command.top() - said.bottom(), px(6.));
     }
 
     // 4rtofl/Gasho.Epic#444: a question or a plan from a gasho-daemon too old to pass its answer on is shown as a
