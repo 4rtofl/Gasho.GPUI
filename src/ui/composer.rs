@@ -2711,9 +2711,7 @@ fn send_button(
                     m.press_scale = (!still).then_some(0.92);
                 })
                 .selectors(|s| s.button = Some("send".into())),
-        );
-    // Enter and Space press it as they go down, as a `button` takes them.
-    act_on_key_down(send_box, &focus, send_or_stop)
+        )
 }
 
 /// Sets whether the pointer is over the send button of the open session's screen to `to`, drawing the window's state
