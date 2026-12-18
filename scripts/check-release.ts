@@ -8,13 +8,17 @@
 //   - each archive is there, with the name, size and SHA-256 manifest.json says
 //   - each archive has the program of its machine (gasho-gpui, or gasho-gpui.exe on Windows) at its top and the licenses
 //     of pack.ts's LICENSES, and nothing else; a .zip has each entry's CRC-32 checked too
+//   - gasho-gpui.exe, read as Windows reads it (its PE headers and resources), opens no console window, and has the
+//     version and the icon build.rs links: ProductName Gasho and the version in Cargo.toml, and an icon of ID 1
 //
 //   node scripts/check-release.ts [dir]      dir: dist/release by default
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { RELEASE_TARGETS, ROOT } from "./native.ts";
+import { binaryName, RELEASE_TARGETS, ROOT } from "./native.ts";
 import { archiveEntries, archiveName, gpuiVersion, MANIFEST, type Manifest, OUT, readManifest, readZip, sha256 } from "./pack.ts";
+
+const WINDOWS_PROGRAM = binaryName("windows-x64");
 
 /** What is wrong with the release in `dir`, against the source in `root`: nothing when it is empty. */
 export function check(dir: string, root = ROOT): string[] {
@@ -25,8 +29,8 @@ export function check(dir: string, root = ROOT): string[] {
   } catch (e) {
     return [`${MANIFEST}: ${(e as Error).message}`];
   }
-  const want = gpuiVersion(root);
-  if (manifest.version !== want) problems.push(`${MANIFEST} says ${manifest.version}, not ${want}`);
+  const version = gpuiVersion(root);
+  if (manifest.version !== version) problems.push(`${MANIFEST} says ${manifest.version}, not ${version}`);
   const platforms = Object.keys(manifest.platforms ?? {}).sort();
   const missing = Object.keys(RELEASE_TARGETS).filter((p) => !platforms.includes(p));
   if (missing.length > 0) problems.push(`no archive for ${missing.join(", ")}`);
@@ -44,19 +48,168 @@ export function check(dir: string, root = ROOT): string[] {
     if (size !== p.size) problems.push(`${platform}: ${p.file} is ${size} bytes, ${MANIFEST} says ${p.size}`);
     if (hash !== p.sha256) problems.push(`${platform}: ${p.file} has sha256 ${hash}, ${MANIFEST} says ${p.sha256}`);
     let names: string[];
+    let exe: Buffer | undefined;
     try {
-      names = p.file.endsWith(".zip")
-        ? readZip(fs.readFileSync(file)).map((e) => e.name)
-        : execFileSync("tar", ["-tzf", file], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).split("\n").filter(Boolean).map((e) => e.replace(/^\.\//, ""));
+      if (p.file.endsWith(".zip")) {
+        const entries = readZip(fs.readFileSync(file));
+        names = entries.map((e) => e.name);
+        exe = entries.find((e) => e.name === WINDOWS_PROGRAM)?.data;
+      } else {
+        names = execFileSync("tar", ["-tzf", file], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).split("\n").filter(Boolean).map((e) => e.replace(/^\.\//, ""));
+      }
     } catch (e) {
       problems.push(`${platform}: ${p.file} cannot be read: ${(e as Error).message.split("\n")[0]}`);
       continue;
     }
     const want = archiveEntries(platform);
     if (names.join(" ") !== want.join(" ")) problems.push(`${platform}: ${p.file} has ${names.join(", ") || "nothing"}, not ${want.join(", ")}`);
+    if (exe) for (const problem of windowsProgramProblems(exe, version)) problems.push(`${platform}: ${WINDOWS_PROGRAM}: ${problem}`);
     console.log(`${platform}: ${p.file} ${size} bytes, sha256 ${hash}`);
   }
   return problems;
+}
+
+/** The subsystem of a Windows program that opens no console window (IMAGE_SUBSYSTEM_WINDOWS_GUI), and the one that does. */
+const GUI = 2;
+const CONSOLE = 3;
+/** The resource types of the version (RT_VERSION) and of an icon as Explorer and LoadImageW find it (RT_GROUP_ICON). */
+const RT_VERSION = 16;
+const RT_GROUP_ICON = 14;
+
+/** What is wrong with `exe` as the Windows program of the release of `version`: nothing when it is empty. */
+export function windowsProgramProblems(exe: Buffer, version: string): string[] {
+  let pe: PortableExecutable;
+  try {
+    pe = readPortableExecutable(exe);
+  } catch (e) {
+    return [`cannot be read as a Windows program: ${(e as Error).message}`];
+  }
+  const problems: string[] = [];
+  if (pe.subsystem !== GUI) {
+    const name = pe.subsystem === CONSOLE ? " (console)" : "";
+    problems.push(`its subsystem is ${pe.subsystem}${name}, not ${GUI} (GUI): it opens a console window`);
+  }
+  try {
+    const info = pe.resource(RT_VERSION, 1);
+    if (!info) {
+      problems.push("it has no version information (VERSIONINFO)");
+    } else {
+      const { numbers, strings } = readVersionInfo(info);
+      const plain = version.split(/[-+]/)[0].split(".").map(Number);
+      const wantNumbers = [...plain, 0].join(".");
+      if (numbers !== wantNumbers) problems.push(`its file version is ${numbers}, not ${wantNumbers}`);
+      const want: Record<string, string> = { ProductName: "Gasho", ProductVersion: version, FileVersion: version };
+      for (const [key, value] of Object.entries(want)) {
+        if (strings[key] !== value) problems.push(`its ${key} is ${strings[key] === undefined ? "missing" : JSON.stringify(strings[key])}, not ${JSON.stringify(value)}`);
+      }
+    }
+    if (!pe.resource(RT_GROUP_ICON, 1)) problems.push("it has no icon of ID 1, the one GPUI gives the window and the taskbar");
+  } catch (e) {
+    problems.push(`its resources cannot be read: ${(e as Error).message}`);
+  }
+  return problems;
+}
+
+interface PortableExecutable {
+  subsystem: number;
+  /** The data of the resource of `type` and `id`, in its first language. */
+  resource(type: number, id: number): Buffer | undefined;
+}
+
+/** The headers and the resources of a Windows program (PE32 or PE32+), as the PE format lays them out. */
+function readPortableExecutable(buf: Buffer): PortableExecutable {
+  if (buf.length < 0x40 || buf.readUInt16LE(0) !== 0x5a4d) throw new Error("no MZ header");
+  const pe = buf.readUInt32LE(0x3c);
+  if (buf.readUInt32LE(pe) !== 0x00004550) throw new Error("no PE signature");
+  const coff = pe + 4;
+  const sectionCount = buf.readUInt16LE(coff + 2);
+  const optional = coff + 20;
+  const magic = buf.readUInt16LE(optional);
+  if (magic !== 0x10b && magic !== 0x20b) throw new Error(`an optional header of magic 0x${magic.toString(16)}`);
+  const wide = magic === 0x20b;
+  const subsystem = buf.readUInt16LE(optional + 68);
+  const directoryCount = buf.readUInt32LE(optional + (wide ? 108 : 92));
+  const directories = optional + (wide ? 112 : 96);
+  // The third directory: the resources.
+  const resourceRva = directoryCount > 2 ? buf.readUInt32LE(directories + 2 * 8) : 0;
+  const sections = optional + buf.readUInt16LE(coff + 16);
+  const offset = (rva: number): number => {
+    for (let i = 0; i < sectionCount; i++) {
+      const s = sections + i * 40;
+      const va = buf.readUInt32LE(s + 12);
+      const size = Math.max(buf.readUInt32LE(s + 8), buf.readUInt32LE(s + 16));
+      if (rva >= va && rva < va + size) return rva - va + buf.readUInt32LE(s + 20);
+    }
+    throw new Error(`no section has the address 0x${rva.toString(16)}`);
+  };
+  const root = resourceRva === 0 ? undefined : offset(resourceRva);
+  /** The entry of `id` in the resource directory at `dir` (from the start of the resources), or with no id the first. */
+  const entry = (dir: number, id?: number): number | undefined => {
+    const at = root! + dir;
+    const count = buf.readUInt16LE(at + 12) + buf.readUInt16LE(at + 14);
+    for (let i = 0; i < count; i++) {
+      const name = buf.readUInt32LE(at + 16 + i * 8);
+      if (id === undefined || name === id) return buf.readUInt32LE(at + 20 + i * 8);
+    }
+    return undefined;
+  };
+  const SUBDIRECTORY = 0x80000000;
+  return {
+    subsystem,
+    resource(type, id) {
+      if (root === undefined) return undefined;
+      const types = entry(0, type);
+      if (types === undefined || !(types & SUBDIRECTORY)) return undefined;
+      const ids = entry(types & ~SUBDIRECTORY, id);
+      if (ids === undefined || !(ids & SUBDIRECTORY)) return undefined;
+      const language = entry(ids & ~SUBDIRECTORY);
+      if (language === undefined || language & SUBDIRECTORY) return undefined;
+      const data = root + language;
+      const start = offset(buf.readUInt32LE(data));
+      const end = start + buf.readUInt32LE(data + 4);
+      if (end > buf.length) throw new Error(`the resource ${type}/${id} runs past the end of the file`);
+      return buf.subarray(start, end);
+    },
+  };
+}
+
+/** The file version (VS_FIXEDFILEINFO) and the strings (StringFileInfo, of its first table) of a VERSIONINFO resource. */
+function readVersionInfo(info: Buffer): { numbers: string; strings: Record<string, string> } {
+  const root = versionNode(info, 0);
+  if (root.key !== "VS_VERSION_INFO") throw new Error(`the version information starts with ${JSON.stringify(root.key)}`);
+  if (root.value.length < 16 || root.value.readUInt32LE(0) !== 0xfeef04bd) throw new Error("no fixed file information");
+  const ms = root.value.readUInt32LE(8);
+  const ls = root.value.readUInt32LE(12);
+  const numbers = [ms >>> 16, ms & 0xffff, ls >>> 16, ls & 0xffff].join(".");
+  const table = root.children.find((c) => c.key === "StringFileInfo")?.children[0];
+  const strings = Object.fromEntries((table?.children ?? []).map((c) => [c.key, c.value.toString("utf16le").replace(/\0+$/, "")]));
+  return { numbers, strings };
+}
+
+interface VersionNode {
+  key: string;
+  value: Buffer;
+  children: VersionNode[];
+}
+
+/** The node of VERSIONINFO at `at`: its length, the length of its value (in characters when it is text), its type, its key, then its value and its children, each on 4 bytes. */
+function versionNode(buf: Buffer, at: number): VersionNode {
+  const align = (n: number) => (n + 3) & ~3;
+  const end = at + buf.readUInt16LE(at);
+  if (end > buf.length || end < at + 6) throw new Error(`a node of the version information at ${at} is ${end - at} bytes`);
+  const text = buf.readUInt16LE(at + 4) === 1;
+  let keyEnd = at + 6;
+  while (keyEnd + 1 < end && buf.readUInt16LE(keyEnd) !== 0) keyEnd += 2;
+  const key = buf.toString("utf16le", at + 6, keyEnd);
+  const valueStart = align(keyEnd + 2);
+  const valueEnd = Math.min(end, valueStart + buf.readUInt16LE(at + 2) * (text ? 2 : 1));
+  const children: VersionNode[] = [];
+  for (let child = align(valueEnd); child + 6 <= end; ) {
+    const node = versionNode(buf, child);
+    children.push(node);
+    child = align(child + buf.readUInt16LE(child));
+  }
+  return { key, value: buf.subarray(valueStart, valueEnd), children };
 }
 
 if (import.meta.main) {

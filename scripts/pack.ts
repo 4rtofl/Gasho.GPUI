@@ -6,8 +6,8 @@
 //
 //   gasho-gpui-darwin-arm64.tar.gz   for each machine built in native/<platform>/ (native.ts): the program at the top
 //   gasho-gpui-linux-x64.tar.gz      of the archive (no folder above it), gasho-gpui on macOS and Linux,
-//   gasho-gpui-windows-x64.zip       gasho-gpui.exe on Windows, and beside it the licenses of the fonts it carries
-//                                    (LICENSES)
+//   gasho-gpui-windows-x64.zip       gasho-gpui.exe on Windows, and beside it the licenses of the fonts and the icon
+//                                    it carries (LICENSES)
 //   manifest.json                    the version, and the file, SHA-256 and size of each archive
 //
 // The version is that of the package gasho-gpui in Cargo.toml (release.ts writes it there and in Cargo.lock). With
@@ -26,8 +26,11 @@ export const PACKAGE = "gasho-gpui";
 export const CARGO_TOML = "Cargo.toml";
 export const CARGO_LOCK = "Cargo.lock";
 export const MANIFEST = "manifest.json";
-/** The licenses of what the program carries (the fonts of src/ui/fonts.rs), from assets/ to the same path in each archive. */
-export const LICENSES = ["licenses/gen-interface-jp-OFL.txt"];
+/**
+ * The licenses of what the program carries (the fonts of src/ui/fonts.rs, and Noto Emoji's 🙏 of assets/icon, the
+ * Windows exe's icon), from assets/ to the same path in each archive.
+ */
+export const LICENSES = ["licenses/gen-interface-jp-OFL.txt", "licenses/noto-emoji-OFL.txt"];
 
 /** What the archive of `platform` has, in its order. */
 export function archiveEntries(platform: string): string[] {

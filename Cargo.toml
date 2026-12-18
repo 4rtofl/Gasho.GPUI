@@ -61,6 +61,10 @@ windows = { version = "0.61", features = [
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# The icon and the version in the Windows exe (build.rs): the version gpui 0.3.0 already links its manifest with.
+[build-dependencies]
+embed-resource = "3.0.12"
+
 [dev-dependencies]
 gpui = { version = "0.3.0", features = ["test-support"] }
 
