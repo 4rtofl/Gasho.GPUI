@@ -55,6 +55,8 @@ const ICONS: &[(&str, &str)] = &[
         r#"<path d="M2 5h20"/><path d="M6 12h12"/><path d="M9 19h6"/>"#,
     ),
     ("plus", r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#),
+    // The window's minimize button (`ui::window_controls`).
+    ("minus", r#"<path d="M5 12h14"/>"#),
     // The two halves of gasho-web's `DataTable` `SortIcon` (a 12 by 14 box, lines 1.6 wide), drawn apart so that each
     // has its own opacity: its box fitted into this one's height, as `h-3 w-3` fits it.
     (

@@ -162,6 +162,16 @@ mod tests {
     }
 
     #[test]
+    fn the_buttons_icons_are_served_here() {
+        use gpui::AssetSource;
+
+        for name in ["minus", "square", "copy", "x"] {
+            let svg = super::super::icons::Icons.load(&format!("icons/{name}.svg")).unwrap();
+            assert!(svg.is_some(), "{name}");
+        }
+    }
+
+    #[test]
     fn a_test_draws_the_system_s_titlebar_until_it_asks_for_the_app_s() {
         assert!(!shown());
         show_for_test(true);
