@@ -41,48 +41,63 @@ pub(super) fn activity_heatmap(
         .flatten()
         .map(|TokenDay(date, tokens)| HeatDay::new(date.clone(), *tokens as f64))
         .collect();
-    let heatmap = egpui::ActivityHeatmap::new("token-heatmap")
-        .data(days)
-        .end_date(end)
-        .weeks(WEEKS)
-        .label_width(20.)
-        .unit("トークン")
+    let heatmap = calendar("token-heatmap", days, end, WEEKS, "トークン".to_owned(), !reduced)
         .format(|value| compact(value as u64))
-        .month_names(MONTHS)
-        .weekday_names(WEEKDAYS)
-        .legend_labels("少ない", "多い")
-        .summary(summary)
-        .best_prefix(|date| format!("最も多い日 {date} · "))
-        .day_title(|year, month, day, weekday| format!("{year}年{month}月{day}日({})", WEEKDAYS[weekday]))
-        .skip_short_first_month(true)
-        .cursor_motion(Tween::new(if reduced { 0. } else { 0.12 }, Easing::EASE_OUT))
-        .animated(!reduced)
-        .tooltip_in_window(false)
-        .focus_handle(&focus.handle)
-        .colors(colors);
+        .focus_handle(&focus.handle);
     div()
         .id("heatmap")
         .debug_selector(|| "heatmap".into())
         .w_full()
         .min_w_0()
         .track_scroll(&focus.layout)
-        .child(GrowingCells(heatmap))
+        .child(growing("token-heatmap-born", heatmap))
         .into_any_element()
+}
+
+pub(super) fn calendar(
+    id: impl Into<gpui::ElementId>,
+    days: Vec<HeatDay>,
+    end: String,
+    weeks: usize,
+    unit: String,
+    animate: bool,
+) -> egpui::ActivityHeatmap {
+    egpui::ActivityHeatmap::new(id)
+        .data(days)
+        .end_date(end)
+        .weeks(weeks)
+        .label_width(20.)
+        .unit(unit.clone())
+        .month_names(MONTHS)
+        .weekday_names(WEEKDAYS)
+        .legend_labels("少ない", "多い")
+        .summary(move |total, weeks| summary(total, weeks, &unit))
+        .best_prefix(|date| format!("最も多い日 {date} · "))
+        .day_title(|year, month, day, weekday| format!("{year}年{month}月{day}日({})", WEEKDAYS[weekday]))
+        .skip_short_first_month(true)
+        .cursor_motion(Tween::new(if animate { 0.12 } else { 0. }, Easing::EASE_OUT))
+        .animated(animate)
+        .tooltip_in_window(false)
+        .colors(colors)
+}
+
+pub(super) fn growing(key: impl Into<gpui::ElementId>, map: egpui::ActivityHeatmap) -> AnyElement {
+    GrowingCells(key.into(), map).into_any_element()
 }
 
 /// The heatmap, the cell of each day growing in from when it was first drawn: a new day grows alone.
 #[derive(IntoElement)]
-struct GrowingCells(egpui::ActivityHeatmap);
+struct GrowingCells(gpui::ElementId, egpui::ActivityHeatmap);
 
 impl RenderOnce for GrowingCells {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         // Kept while the heatmap is drawn, for the days drawn the last time.
-        let born = window.use_keyed_state("token-heatmap-born", cx, |_, _| {
+        let born = window.use_keyed_state(self.0, cx, |_, _| {
             Rc::new(RefCell::new(HashMap::<String, Instant>::new()))
         });
         let born = born.read(cx).clone();
         let before = born.take();
-        self.0.appeared_at(move |date| {
+        self.1.appeared_at(move |date| {
             let at = before.get(date).copied().unwrap_or_else(Instant::now);
             born.borrow_mut().insert(date.to_owned(), at);
             at
@@ -91,7 +106,7 @@ impl RenderOnce for GrowingCells {
 }
 
 /// What the line over the cells says of `total` in `weeks`.
-fn summary(total: &str, weeks: usize) -> String {
+fn summary(total: &str, weeks: usize, unit: &str) -> String {
     let span = if weeks >= 52 {
         "過去1年".to_owned()
     } else if weeks >= 8 {
@@ -99,7 +114,7 @@ fn summary(total: &str, weeks: usize) -> String {
     } else {
         format!("過去 {weeks} 週間")
     };
-    format!("{span}で {total} トークン")
+    format!("{span}で {total} {unit}")
 }
 
 fn colors(c: &mut ActivityHeatmapColors) {
@@ -117,8 +132,8 @@ mod tests {
 
     #[test]
     fn the_line_over_the_cells_says_how_long_they_go_back() {
-        assert_eq!(summary("1.2億", 53), "過去1年で 1.2億 トークン");
-        assert_eq!(summary("3", 26), "過去 6 か月で 3 トークン");
-        assert_eq!(summary("3", 5), "過去 5 週間で 3 トークン");
+        assert_eq!(summary("1.2億", 53, "トークン"), "過去1年で 1.2億 トークン");
+        assert_eq!(summary("3", 26, "トークン"), "過去 6 か月で 3 トークン");
+        assert_eq!(summary("3", 5, "トークン"), "過去 5 週間で 3 トークン");
     }
 }

@@ -9,7 +9,8 @@
 //! Copied from gasho-daemon's `daemon/src/visuals/check.rs` at 4rtofl/Gasho.Daemon@7593806, which is held to the same
 //! fixtures as gasho-web's (`tests/fixtures/reply_visuals_check.json`): to be copied again from there as they change.
 //! What it took from gasho-daemon's `visuals.rs` (the components that cannot be in a reply, and the list of those
-//! that can) is at the end.
+//! that can) is at the end. What it has that gasho-daemon's has not: the tidied JSON as a value ([`CheckResult::spec`]),
+//! which gasho-web's `checkVisual` gives as `spec` for the screen to draw.
 //!
 //! It reads the JSON as JavaScript would: the keys of an object in the order of Object.keys, numbers as JSON.stringify
 //! writes them, and the blanks of trim().
@@ -39,6 +40,8 @@ pub struct CheckResult {
     pub component: Option<String>,
     /// The block to place in the reply as it is (when ok): the tidied JSON in a gasho-ui fence.
     pub block: Option<String>,
+    /// The tidied JSON (when ok), an object, as `block` holds it: what is drawn.
+    pub spec: Option<Value>,
 }
 
 impl CheckResult {
@@ -1157,6 +1160,7 @@ fn failed(c: Checker, component: Option<String>) -> CheckResult {
         warnings: c.warnings,
         component,
         block: None,
+        spec: None,
     }
 }
 
@@ -1250,12 +1254,15 @@ pub fn check_visual(input: &str, table: bool) -> CheckResult {
     put(&mut spec, "source", source.map(Value::String));
     put(&mut spec, "format", format);
     spec.extend(body);
+    let spec = Value::Object(spec);
+    let block = to_block(&spec);
     CheckResult {
         ok: true,
         errors: Vec::new(),
         warnings: c.warnings,
         component: Some(component),
-        block: Some(to_block(&Value::Object(spec))),
+        block: Some(block),
+        spec: Some(spec),
     }
 }
 

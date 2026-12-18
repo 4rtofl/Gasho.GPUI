@@ -6,7 +6,9 @@ use gasho_gpui::launch::{
     Launch, LaunchFlow, LaunchOutcome, account_choices, agent_choices, launch_account, launch_agent, launch_menu,
     launch_title, offers_agent_choice,
 };
-use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, CommandResult, HubToClient, MachineInfo, Machines};
+use gasho_gpui::state::{
+    ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, CommandResult, HubToClient, MachineInfo, Machines, QWEN,
+};
 use serde_json::{Value, json};
 
 fn web() -> Launch {
@@ -124,6 +126,52 @@ fn launch_choices_follow_the_working_servers_agents() {
         launch_title(machine("login"), Some(CODEX), "app で新しいセッションを起動"),
         "app で新しいセッションを起動：Claude Code（右クリックか長押しで、エージェントを選べます）",
         "the default agent cannot be used there"
+    );
+}
+
+#[test]
+fn qwen_code_can_be_picked_only_while_the_daemon_offers_it() {
+    let mut machine: MachineInfo = serde_json::from_value(json!({
+        "id": "m1", "name": "desk", "connected": true, "canLaunch": true,
+        "agents": {"qwen": {"canLaunch": true, "status": "available"}}
+    }))
+    .unwrap();
+    assert_eq!(
+        agent_choices(&machine).collect::<Vec<_>>(),
+        [(CLAUDE, None), (QWEN, None)]
+    );
+    assert_eq!(launch_menu(&machine)[1], (QWEN, None, vec![]));
+    assert_eq!(launch_agent(&machine, None, Some(QWEN)), QWEN);
+    let mut launch = web();
+    launch.agent = Some(launch_agent(&machine, Some(QWEN), None).into());
+    let message = serde_json::to_value(launch.message("r1", false)).unwrap();
+    assert_eq!(message["agent"], "qwen");
+
+    machine.agents.remove(QWEN);
+    assert_eq!(agent_choices(&machine).collect::<Vec<_>>(), [(CLAUDE, None)]);
+    assert!(launch_menu(&machine).is_empty());
+    assert_eq!(launch_agent(&machine, None, Some(QWEN)), CLAUDE);
+    assert_eq!(launch_agent(&machine, Some(QWEN), None), CLAUDE);
+}
+
+// Qwen Code is "logged in" once a model is written in its settings (gasho-web's `agentProblem`): not logged in, it
+// says where to write them rather than a command to run.
+#[test]
+fn qwen_code_not_logged_in_says_to_set_its_model() {
+    let machine: MachineInfo = serde_json::from_value(json!({
+        "id": "m1", "name": "desk", "connected": true, "canLaunch": true,
+        "agents": {"qwen": {"canLaunch": true, "status": "loginRequired"}}
+    }))
+    .unwrap();
+    assert_eq!(
+        agent_choices(&machine).collect::<Vec<_>>(),
+        [
+            (CLAUDE, None),
+            (
+                QWEN,
+                Some("desk の ~/.qwen/ に、使うモデルと API キーを設定すると使えます。".into())
+            )
+        ]
     );
 }
 
