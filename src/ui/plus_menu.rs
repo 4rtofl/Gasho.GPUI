@@ -9,16 +9,15 @@
 //! The keys are the model list's: ↑↓ go round, Home and End go to the ends, Enter and Space choose, Esc closes it
 //! back to the button, and Tab closes it and goes on. An item that cannot be chosen says why under its name.
 
+use egpui::PromptToolButton;
 use gasho_gpui::attachment;
-use gasho_gpui::motion::Tween;
 use gasho_gpui::transcript_group::is_shell_input;
 use gpui::{App, ClickEvent, Context, FocusHandle, SharedString, Window, deferred, div, prelude::*, px};
 
-use super::anim::{HoverColorsExt, Listeners, PressExt, pressed_icon};
-use super::composer::{picker_face, soft_button};
-use super::focus_ring::FocusRingExt;
+use super::anim::Listeners;
+use super::composer::{picker_face, tool_colors};
 use super::icons::icon;
-use super::pickers::{RING_WHITE, menu_description, menu_item, menu_name};
+use super::pickers::{menu_description, menu_item, menu_name};
 use super::theme::*;
 use super::toolbar_keys::Stop;
 use super::{INPUT, Popover, Root, Route, Screen};
@@ -73,30 +72,32 @@ pub(super) fn render(
         .flex_none()
         .child(
             div()
-                .id("plus-menu-button")
-                .debug_selector(|| "plus-menu-button".into())
-                .when(enabled, |b| b.track_focus(focus))
-                .size(px(36.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(12.))
-                .press(if enabled { 0.94 } else { 1. }, Tween::TRANSITION)
-                .hover_along(move |b, hovered| {
-                    let (bg, color) = soft_button(enabled, open, hovered);
-                    b.bg(bg).child(pressed_icon(icon("plus", 18., color)))
-                })
+                .id("plus-menu-tip")
+                .flex_none()
                 .tooltip(super::tooltip::text("ファイルを添付など"))
-                .when(enabled, |b| {
-                    b.cursor_pointer().on_click(on.listener(
-                        |this: &mut Root, _: &ClickEvent, window: &mut Window, cx| {
-                            this.toggle_list(Popover::Plus, false, window, cx)
-                        },
-                    ))
-                })
-                .when(!enabled, |b| b.opacity(0.4))
-                .focus_ring(enabled.then_some(focus))
-                .ring_color(RING_WHITE),
+                .child(
+                    PromptToolButton::new("plus-menu-button")
+                        .disabled(!enabled)
+                        .lit(open)
+                        .focus_handle(focus)
+                        .on_click(
+                            on.listener(|this: &mut Root, event: &ClickEvent, window: &mut Window, cx| {
+                                // Enter and Space are the window's keys ([`Root::toolbar_key`]).
+                                if !event.is_keyboard() {
+                                    this.toggle_list(Popover::Plus, false, window, cx)
+                                }
+                            }),
+                        )
+                        .colors(tool_colors)
+                        .metrics(|m| {
+                            m.height = px(36.);
+                            m.width = Some(px(36.));
+                            m.radius = Some(px(12.));
+                            m.press_scale = Some(0.94);
+                        })
+                        .selectors(|s| s.button = Some("plus-menu-button".into()))
+                        .content(|state| vec![icon("plus", 18. * state.scale, state.ink).into_any_element()]),
+                ),
         )
         .when(open, |b| b.child(menu(rows, active, on)))
 }

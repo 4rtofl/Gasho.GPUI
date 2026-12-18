@@ -11,6 +11,7 @@
 //! ran in its tooltip; under the pointer it rises and grows. Pressed, it opens its conversation. Folded to its icons,
 //! the sidebar has a row of its own in their place, with the same dot.
 
+use egpui::SidebarLook;
 use egpui::motion::{Easing, Tween};
 use egpui::{AvatarStack, AvatarStackItem, AvatarStackOverlap, AvatarStackSize, AvatarStackTooltipMotion};
 use gasho_gpui::automation::{glyph, month_day_time};
@@ -23,14 +24,14 @@ use gpui::{
 
 use super::super::anim::{self, HoverColorsExt, Turn};
 use super::super::enter;
+use super::super::icons::icon;
 use super::super::reactions::{self, Listed, Reactions, STACK_MAX};
 use super::super::theme::{
     FOREGROUND, MUTED_FG, NEUTRAL_100, NEUTRAL_400, NEUTRAL_500, RADIUS_2XL, RADIUS_MD, RADIUS_XL, SECONDARY,
     SIDEBAR_BG, SIDEBAR_BORDER, SKY_400, SUBTLE_FG, SURFACE, SURFACE_RAISED, TwShadow, TwText, alpha, border, rgb,
 };
 use super::super::{Live, Root, tooltip};
-use super::motion::{Motion, Part};
-use super::{item_row, row_icon, row_text, slot};
+use super::{item_row, row_text, slot};
 
 /// An avatar's size (`md`, `h-9 w-9`).
 const AVATAR: f32 = 36.;
@@ -56,7 +57,6 @@ pub(in crate::ui) fn section(
         .flex()
         .items_center()
         .gap_1()
-        .mt_1()
         .pt_4()
         .pb_1()
         .pl(px(18.))
@@ -131,7 +131,7 @@ pub(in crate::ui) fn folded_row(
     live: &Live,
     reactions: &Reactions,
     open: bool,
-    motion: &Motion,
+    look: &SidebarLook,
     cx: &Context<Root>,
 ) -> AnyElement {
     let unread = reactions::listed(live).iter().any(|r| reactions.is_unread(r));
@@ -140,11 +140,12 @@ pub(in crate::ui) fn folded_row(
         .flex_col()
         .child(div().mx(px(10.)).my_2().h(px(1.)).bg(SIDEBAR_BORDER()))
         .child(
-            item_row("nav-reactions", Part::Fixed, open, Some("Reactions".into()), motion, cx)
-                .debug_selector(|| "nav-reactions".into())
-                .child(slot(div().relative().child(row_icon("smile", open)).when(
-                    unread,
-                    |b| {
+            item_row(look, "nav-reactions", Some("Reactions".into()))
+                // The page of the Reactions is the open one, as 「自動処理」 is, which has the ground that glides.
+                .when(open, |b| b.bg(SECONDARY()))
+                .content(move |color| {
+                    let color = if open { FOREGROUND().into() } else { color };
+                    slot(div().relative().child(icon("smile", 18., color)).when(unread, |b| {
                         b.child(
                             unread_dot(10.)
                                 .debug_selector(|| "nav-reactions-unread".into())
@@ -152,8 +153,9 @@ pub(in crate::ui) fn folded_row(
                                 .top(px(-3.))
                                 .right(px(-3.)),
                         )
-                    },
-                )))
+                    }))
+                    .into_any_element()
+                })
                 .on_click(cx.listener(|this, _, _, cx| this.open_reactions(cx))),
         )
         .into_any_element()

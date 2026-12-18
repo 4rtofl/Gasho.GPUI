@@ -11,7 +11,9 @@
 use std::rc::Rc;
 
 use gasho_gpui::dashboard::session_label;
-use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, CommandResult, SessionInfo, SessionStatus};
+use gasho_gpui::state::{
+    ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, CommandResult, QWEN, SessionInfo, SessionStatus, agent_name,
+};
 use gasho_gpui::worktree::{self, shown_status};
 use gpui::{Context, FontWeight, HighlightStyle, SharedString, div, prelude::*, px};
 
@@ -160,8 +162,9 @@ fn lines(session: &SessionInfo, now: &SessionInfo, machine_name: &str, can_resum
     }
     let kept = match agent {
         CODEX => format!("会話は Codex に残り、{machine_name} の codex resume で開けます。"),
-        ANTIGRAVITY => format!(
-            "会話は {machine_name} の Antigravity に残ります。タブの左の過去の会話から開き直せます（送った画像は戻りません）。"
+        ANTIGRAVITY | QWEN => format!(
+            "会話は {machine_name} の {} に残ります。タブの左の過去の会話から開き直せます（送った画像は戻りません）。",
+            agent_name(agent)
         ),
         _ if can_resume => format!("会話の記録は {machine_name} に残ります。タブの左の過去の会話から開き直せます。"),
         _ => format!("会話の記録は {machine_name} に残ります。端末で {RESUME} を使うと開き直せます。"),
@@ -403,6 +406,15 @@ mod tests {
         assert_eq!(
             lines(&antigravity, &antigravity, "box", false).1,
             "会話は box の Antigravity に残ります。タブの左の過去の会話から開き直せます（送った画像は戻りません）。"
+        );
+        let qwen = session(json!({"sessionId": "s4", "cwd": "/repo", "managed": true, "name": "q", "agent": "qwen"}));
+        assert_eq!(
+            lines(&qwen, &qwen, "box", true),
+            (
+                "「q」を Gasho の一覧から外します。".to_owned(),
+                "会話は box の Qwen Code に残ります。タブの左の過去の会話から開き直せます（送った画像は戻りません）。"
+                    .to_owned()
+            )
         );
     }
 }

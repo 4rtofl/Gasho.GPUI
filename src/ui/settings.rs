@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
-use egpui::{UnfoldAccordion, UnfoldAccordionItem, UnfoldAccordionVariant};
+use egpui::{SidebarLook, UnfoldAccordion, UnfoldAccordionItem, UnfoldAccordionVariant};
 use gasho_gpui::bulk_update;
 use gasho_gpui::config::{self, CHAT_TEXT_DEFAULT, CHAT_TEXT_MAX, CHAT_TEXT_MIN};
 use gasho_gpui::model;
@@ -20,7 +20,7 @@ use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::release_channel::{self, AHEAD_TEXT, BETA, STABLE};
 use gasho_gpui::state::{
     ANTIGRAVITY, AgentDefault, AgentDefaultField, AgentModel, CLAUDE, CODEX, ClientToHub, CommandResult,
-    MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, TranscriptEntry, WorktreeHeading, agent_name,
+    MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, QWEN, TranscriptEntry, WorktreeHeading, agent_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::usage::now_ms;
@@ -75,6 +75,7 @@ enum Section {
     Antigravity,
     Channel,
     SidebarItems,
+    Qwen,
 }
 
 impl Section {
@@ -121,6 +122,15 @@ impl Section {
                 concat!(
                     "新しく起動する Antigravity のセッション（画面、プラグイン、gasho-daemon session launch）のモデルと ",
                     "Effort です。どの端末でも同じです。working server の Antigravity に無いモデルは使わずに起動し、",
+                    "そのモデルに無い Effort は近いものに寄せて、そのことを画面に出します。開き直し・フォークには使いません。"
+                ),
+            ),
+            Self::Qwen => (
+                "cpu",
+                "Qwen Code の既定のモデルと Effort",
+                concat!(
+                    "新しく起動する Qwen Code のセッション（画面、プラグイン、gasho-daemon session launch）のモデルと ",
+                    "Effort です。どの端末でも同じです。working server の Qwen Code に無いモデルは使わずに起動し、",
                     "そのモデルに無い Effort は近いものに寄せて、そのことを画面に出します。開き直し・フォークには使いません。"
                 ),
             ),
@@ -272,6 +282,7 @@ pub(super) struct Settings {
     effort: Change,
     codex: Change,
     antigravity: Change,
+    qwen: Change,
     headings: HeadingChanges,
     channel: Change,
     home_kinds: HomeKinds,
@@ -400,6 +411,7 @@ impl Settings {
             &mut self.effort,
             &mut self.codex,
             &mut self.antigravity,
+            &mut self.qwen,
             &mut self.channel,
         ] {
             if let Some(pending) = change.pending.take_if(|pending| pending.request_id == id) {
@@ -417,6 +429,7 @@ impl Settings {
             &mut self.effort,
             &mut self.codex,
             &mut self.antigravity,
+            &mut self.qwen,
             &mut self.channel,
         ] {
             if change.pending.take().is_some() {
@@ -564,17 +577,17 @@ impl Root {
             return;
         };
         let saved_effort = defaults.get(agent).and_then(|saved| saved.effort.as_deref());
-        // Antigravity's daemon adjusts an unsupported effort on launch, so the saved value stays.
+        // Only Codex needs a reset. Antigravity and Qwen Code adjust unsupported effort levels on launch.
         let reset_codex_effort = match (agent, field, saved_effort) {
             (CODEX, AgentDefaultField::Model, Some(effort)) => {
                 resets_effort(&agent_models(&live.machines.list, agent), value, effort)
             }
             _ => false,
         };
-        let change = if agent == CODEX {
-            &mut self.settings.codex
-        } else {
-            &mut self.settings.antigravity
+        let change = match agent {
+            CODEX => &mut self.settings.codex,
+            QWEN => &mut self.settings.qwen,
+            _ => &mut self.settings.antigravity,
         };
         let message = ClientToHub::AgentDefaultSet {
             request_id: request_id.clone(),
@@ -930,6 +943,7 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
         Category::Claude => return claude_cards(page, cx),
         Category::Codex => return agent_cards(page, CODEX, cx),
         Category::Antigravity => return agent_cards(page, ANTIGRAVITY, cx),
+        Category::Qwen => return agent_cards(page, QWEN, cx),
         _ => {}
     }
     let mut shown = Vec::new();
@@ -1364,7 +1378,7 @@ fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
     shown
 }
 
-/// Codex's or Antigravity's category: whether it is the default agent, and the model and effort level its new sessions
+/// An agent's category besides Claude Code's: whether it is the default agent, and the model and effort level its new sessions
 /// start with, with why a saved one will not be used as it is (gasho-web's `AgentDefaults`).
 fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div> {
     let (live, settings) = (page.live, page.settings);
@@ -1376,10 +1390,10 @@ fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div>
     if !offers(machines, agent) {
         return shown;
     }
-    let (section, change) = if agent == CODEX {
-        (Section::Codex, &settings.codex)
-    } else {
-        (Section::Antigravity, &settings.antigravity)
+    let (section, change, id) = match agent {
+        CODEX => (Section::Codex, &settings.codex, "codex-model"),
+        QWEN => (Section::Qwen, &settings.qwen, "qwen-model"),
+        _ => (Section::Antigravity, &settings.antigravity, "antigravity-model"),
     };
     let saved = defaults.get(agent);
     let name = agent_name(agent);
@@ -1421,12 +1435,11 @@ fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div>
         });
         Rc::new(move |i, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as PickCard
     });
-    let how = if agent == ANTIGRAVITY {
+    let how = if model::adjusts_effort(agent) {
         format!("working server の {name} に無いモデルは使わずに起動し、そのモデルに無い Effort は近いものに寄せて、")
     } else {
         format!("working server の {name} に無いモデルや Effort は使わずに起動し、")
     };
-    let id = format!("{agent}-model");
     shown.push(card(
         (section as usize).to_string(),
         "モデル".into(),
@@ -1444,7 +1457,7 @@ fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div>
                 .flex_col()
                 .gap_3()
                 .child(
-                    model_cards(if agent == CODEX { "codex-model" } else { "antigravity-model" }, cards, at, pick, page, cx)
+                    model_cards(id, cards, at, pick, page, cx)
                         .debug_selector(move || format!("{id}-field")),
                 )
                 .when(models.is_empty(), |b| {
@@ -1503,9 +1516,20 @@ fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div>
     shown
 }
 
-/// The sidebar's content while the settings are open in categories on a wide window; none otherwise.
-pub(super) fn sidebar(page: &Page, state: &super::SidebarState, cx: &Context<Root>) -> Option<AnyElement> {
-    replaces_list(page).then(|| nav::render_sidebar(page, state.collapsed, &state.motion, cx))
+/// The top of the sidebar's content while the settings are open in categories on a wide window: 「戻る」, the title and
+/// 「設定を探す」.
+pub(super) fn sidebar_top(page: &Page, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
+    nav::render_sidebar_top(page, look, cx)
+}
+
+/// The categories, as searched for, in the sidebar's list while the settings are open in categories on a wide window.
+pub(super) fn sidebar_list(page: &Page, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
+    nav::render_sidebar_list(page, look, cx)
+}
+
+/// The id of the sidebar's row of the category shown, which the ground of the open row glides to.
+pub(super) fn open_row(page: &Page) -> Option<SharedString> {
+    nav::open_row(page)
 }
 
 /// Whether the settings' categories take the place of the sidebar's list.
@@ -2214,10 +2238,12 @@ fn sample(detail: &Detail, size: u16, cx: &Context<Root>) -> Div {
         thumbnails: false,
         at_work: false,
         narrow: false,
+        wide: false,
         pictures: false,
         window_height: px(0.),
         in_card: false,
         data_table: false,
+        visual_turn: super::detail::VisualTurn::Past,
     };
     let clock = Clock::new(now_ms());
     let scale = chat_scale(size);
@@ -2280,7 +2306,8 @@ fn agent_efforts<'a>(models: &[&'a AgentModel], model: Option<&str>) -> Vec<&'a 
 /// The effort levels gasho-web knows beside Claude Code's, with their names and what they do (`OTHER_EFFORTS`,
 /// `components/session-controls.tsx`).
 const OTHER_EFFORTS: [(&str, &str, &str); 3] = [
-    ("none", "None", "考えずに答える"),
+    // Qwen Code's none stops its thinking, as Codex's does: not the English "None".
+    ("none", "思考なし", "考えずに答える"),
     ("minimal", "Minimal", "ほとんど考えずに答える"),
     ("ultra", "Ultra", "いちばんじっくり考え、作業を自動で分けて進める"),
 ];
@@ -2299,7 +2326,7 @@ fn agent_effort_name(effort: &str) -> &str {
 }
 
 /// Why a saved default of `agent` will not be used as it is (gasho-web's `agentDefaultProblems`, `lib/agents.ts`):
-/// gasho-daemon starts the session without one the working server's agent does not offer, or, Antigravity's, with a
+/// gasho-daemon starts the session without one the working server's agent does not offer, or, for agents that adjust effort, with a
 /// near effort level the model has. Nothing is said while no working server lists the agent's models.
 fn agent_default_problems(agent: &str, models: &[&AgentModel], saved: Option<&AgentDefault>) -> Vec<String> {
     let Some(saved) = saved.filter(|_| !models.is_empty()) else {
@@ -2320,8 +2347,8 @@ fn agent_default_problems(agent: &str, models: &[&AgentModel], saved: Option<&Ag
     else {
         return problems;
     };
-    // Antigravity's gasho-daemon moves an effort level the model does not have to a near one it has (`adjustsEffort`).
-    let adjusts = agent == ANTIGRAVITY;
+    // Antigravity's and Qwen Code's gasho-daemon moves an effort level the model does not have to a near one it has.
+    let adjusts = model::adjusts_effort(agent);
     problems.push(match listed {
         Some(model) if adjusts && model.efforts.is_empty() => format!(
             "{} には Effort がありません。既定の Effort「{effort}」は使わずに起動します。",

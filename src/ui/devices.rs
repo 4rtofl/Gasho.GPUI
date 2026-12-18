@@ -1866,4 +1866,62 @@ mod dialog_tests {
         assert!(root.read_with(cx, |root, _| dialog(root).is_none()));
         assert_eq!(on(&root, cx).as_deref(), Some("menu-beta"));
     }
+
+    // gasho-web's `RegisterDialog`: the command 6px under the sentence that asks to run it (`CommandLine`'s own
+    // `mt-1.5`).
+    #[gpui::test]
+    fn the_registration_s_command_is_6px_under_its_sentence(app: &mut gpui::TestAppContext) {
+        let (root, cx) = screen(app);
+        cx.update(|window, cx| {
+            root.update(cx, |root, cx| {
+                root.open_device_register(RegisterTab::Machine, window, cx)
+            })
+        });
+        root.update(cx, |root, cx| {
+            let code = PairingCode {
+                code: "ABCD-EFGH".into(),
+                expires_at: now_ms() + 600_000.,
+            };
+            answer(root, Ok(DeviceReply::Pairing(code)), cx);
+        });
+        redraw(&root, cx);
+        redraw(&root, cx);
+        let (hint, command) = (bounds(cx, "register-command-hint"), bounds(cx, "register-command"));
+        assert_eq!(command.top() - hint.bottom(), px(6.));
+    }
+
+    // gasho-web's `Notes` and `MachineCard`: a note's command 6px under its text, an agent's 6px under its line and in
+    // by its `pl-4`, each by `CommandLine`'s own `mt-1.5`.
+    #[gpui::test]
+    fn the_cards_commands_are_6px_under_what_they_follow(app: &mut gpui::TestAppContext) {
+        let (root, cx) = screen(app);
+        root.update(cx, |root, _| {
+            if let Screen::Connected(live) = &mut root.screen {
+                // No update known: its note asks to update it by a command. Claude Code not logged in: its line too.
+                live.machines.list = vec![MachineInfo {
+                    id: "m1".into(),
+                    name: "box".into(),
+                    connected: true,
+                    daemon_version: Some("1.60.0".into()),
+                    agents: [(
+                        "claude".into(),
+                        gasho_gpui::state::AgentInfo {
+                            status: "loginRequired".into(),
+                            ..Default::default()
+                        },
+                    )]
+                    .into(),
+                    ..MachineInfo::default()
+                }]
+                .into();
+            }
+        });
+        redraw(&root, cx);
+        redraw(&root, cx);
+        let (note, command) = (bounds(cx, "machine-m1-note-0"), bounds(cx, "machine-m1-command-0"));
+        assert_eq!(command.top() - note.bottom(), px(6.));
+        let (agent, login) = (bounds(cx, "agent-m1-0"), bounds(cx, "agent-command-m1-0"));
+        assert_eq!(login.top() - agent.bottom(), px(6.));
+        assert_eq!(login.left() - agent.left(), px(16.));
+    }
 }

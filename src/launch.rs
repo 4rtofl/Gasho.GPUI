@@ -6,7 +6,7 @@
 //! with `trust` only once the person agrees.
 
 use crate::state::{
-    AgentAccount, CLAUDE, ClientToHub, CommandResult, MachineInfo, OTHER_AGENTS, agent_login_command, agent_name,
+    AgentAccount, CLAUDE, ClientToHub, CommandResult, MachineInfo, OTHER_AGENTS, QWEN, agent_login_command, agent_name,
 };
 
 pub fn offers_agent_choice(machine: &MachineInfo) -> bool {
@@ -21,9 +21,12 @@ pub fn agent_choices(machine: &MachineInfo) -> impl Iterator<Item = (&'static st
             let problem = (!machine.usable(agent)).then(|| {
                 let name = agent_name(agent);
                 let machine_name = &machine.name;
-                if let Some(command) =
-                    agent_login_command(agent).filter(|_| machine.agents[agent].status == "loginRequired")
-                {
+                let login_required = machine.agents[agent].status == "loginRequired";
+                if login_required && agent == QWEN {
+                    // Qwen Code is "logged in" once a model is written in its settings: it said it had none when a
+                    // session started (gasho-web's `agentProblem`).
+                    format!("{machine_name} の ~/.qwen/ に、使うモデルと API キーを設定すると使えます。")
+                } else if let Some(command) = agent_login_command(agent).filter(|_| login_required) {
                     format!("{machine_name} で {command} を実行すると使えます。")
                 } else {
                     format!("{machine_name} の {name} の状態を確かめられません。")
