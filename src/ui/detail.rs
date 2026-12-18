@@ -450,6 +450,9 @@ pub struct SlashView {
 /// What the screen shows that the open session's state does not hold.
 pub struct View<'a> {
     pub header_open: bool,
+    /// The top of the conversation's column is the window's top right, where the window's buttons are
+    /// ([`super::window_controls`]): the window is wide, and no panel is beside the conversation.
+    pub controls_room: bool,
     /// The window is narrower than a computer's screen: the top bar has the session's name, its state and the
     /// header's toggle (gasho-web's `md:hidden` top bar).
     pub narrow: bool,
@@ -554,7 +557,7 @@ pub fn render(
         .flex()
         .flex_col()
         .when_some(view.outside_banner.clone(), |b, banner| {
-            b.child(session_tabs::render_outside_banner(banner, cx))
+            b.child(session_tabs::render_outside_banner(banner, view.controls_room, cx))
         })
         .child(session_tabs::render_tabs(
             live,
@@ -563,6 +566,7 @@ pub fn render(
             (!view.narrow).then_some(view.header_open),
             view.popover,
             view.layers,
+            view.controls_room,
             cx,
         ))
         .when(view.header_open, |b| {

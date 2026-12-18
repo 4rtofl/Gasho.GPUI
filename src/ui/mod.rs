@@ -85,6 +85,7 @@ mod toolbar_keys;
 mod tooltip;
 mod trail;
 mod undo_toast;
+pub mod window_controls;
 
 pub use parts::Shell;
 
@@ -5231,6 +5232,9 @@ impl Render for Root {
                 let focus_within = self.focus_within_box(window, cx);
                 let view = detail::View {
                     header_open: self.header_open(),
+                    controls_room: window_controls::shown()
+                        && !self.sidebar.narrow
+                        && self.dock_layout(main_width).is_none(),
                     narrow: self.sidebar.narrow,
                     popover: self.popover,
                     // The lists show while the box has the focus: a click elsewhere puts them away until it is back.

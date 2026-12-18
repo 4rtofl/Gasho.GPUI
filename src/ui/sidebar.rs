@@ -33,7 +33,7 @@ use super::theme::{
     AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, NEUTRAL_400, NEUTRAL_DOT, Ping, RADIUS_LG, RADIUS_MD, RING,
     SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, StatusDot, TwShadow, TwText, UNKNOWN_DOT, alpha, dot, status_dot,
 };
-use super::{Live, Root, Route, Screen, SidebarState, settings};
+use super::{Live, Root, Route, Screen, SidebarState, settings, window_controls};
 use sorting::SortList;
 
 mod filter;
@@ -58,7 +58,7 @@ pub const COLLAPSED: f32 = 56.;
 /// page. The right panel lies over the conversation below 740 of room, so this leaves it as it is.
 pub const NARROW: f32 = 768.;
 /// The top bar's height, gasho-web's `h-12`.
-const TOP_BAR: f32 = 48.;
+pub(super) const TOP_BAR: f32 = 48.;
 /// The height the list keeps at least, for about 4 rows, or else the part of the sidebar that stays scrolls with it as
 /// one (gasho-web's `LIST_MIN`): a low window, or many pages of plugins, leaves none of it out of reach.
 pub const LIST_MIN: f32 = 144.;
@@ -617,9 +617,13 @@ fn rows(root: &Root, live: &Live, sidebar_look: &SidebarLook, cx: &Context<Root>
         .into_any_element()
 }
 
-/// The logo at the top of the sidebar; folded, the glyph alone.
+/// The space at the left and right of the sidebar's header, which holds [`logo`].
+const HEADER_PADDING: f32 = 18.;
+
+/// The logo at the top of the sidebar; folded, the glyph alone. While the window has the app's titlebar, the window
+/// is dragged by it, from all of the header's row, past the header's padding.
 fn logo(collapsed: bool) -> impl IntoElement {
-    div()
+    let row = div()
         .flex()
         .items_center()
         .gap_2()
@@ -641,7 +645,15 @@ fn logo(collapsed: bool) -> impl IntoElement {
         )
         .when(!collapsed, |b| {
             b.child(div().tw_text_base().font_weight(FontWeight::SEMIBOLD).child("Gasho"))
-        })
+        });
+    if window_controls::shown() {
+        window_controls::drags(
+            row.flex_1().h_full().mx(px(-HEADER_PADDING)).px(px(HEADER_PADDING)),
+            "sidebar-drag",
+        )
+    } else {
+        row
+    }
 }
 
 /// What the foot holds: gasho-web's foot holds the アカウント button alone (the sidebar folds with ⌘B and ⌘K's palette),
@@ -766,7 +778,7 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
             m.expanded_width = width;
             m.collapsed_width = COLLAPSED;
             m.header_height = 56.;
-            m.header_padding_x = Some(18.);
+            m.header_padding_x = Some(HEADER_PADDING);
             m.radius = Some(RADIUS_LG);
             m.radius_small = Some(RADIUS_MD);
             m.color_fade = SidebarTween::tailwind(0.001);
@@ -838,19 +850,12 @@ pub enum TopBar {
 }
 
 /// The bar over the page while the window is narrow, as gasho-web's on a phone (`md:hidden`): the button that opens the
-/// sidebar over the page, what `shows`, and 「再接続中…」 while the connection is down (`connected`: up).
+/// sidebar over the page, what `shows`, and 「再接続中…」 while the connection is down (`connected`: up). While the
+/// window has the app's titlebar, the window's buttons are at its right, and it drags the window where nothing is
+/// pressed.
 pub fn render_top_bar(connected: bool, shows: TopBar, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let bar = div()
-        .debug_selector(|| "top-bar".into())
-        .h(px(TOP_BAR))
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap_2()
-        .px_3()
-        .border_b_1()
-        .border_color(SIDEBAR_BORDER())
-        .child(
+    let controls = window_controls::shown();
+    let trigger =
             // `dark:text-neutral-400 transition-colors dark:hover:bg-neutral-800 dark:hover:text-white`.
             SidebarTrigger::new("sidebar-open")
                 .selector("sidebar-open")
@@ -862,8 +867,30 @@ pub fn render_top_bar(connected: bool, shows: TopBar, cx: &Context<Root>) -> imp
                     c.hover_background = SECONDARY().into();
                 })
                 .icon(|size, color| icon("panel-left", f32::from(size), color).into_any_element())
-                .on_click(cx.listener(|this, _, _, cx| this.open_drawer(cx))),
-        );
+                .on_click(cx.listener(|this, _, _, cx| this.open_drawer(cx)));
+    let bar = div()
+        .debug_selector(|| "top-bar".into())
+        .relative()
+        .h(px(TOP_BAR))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_3()
+        // The bar ends where the buttons begin.
+        .when(controls, |b| b.pr(px(window_controls::WIDTH + 12.)))
+        .border_b_1()
+        .border_color(SIDEBAR_BORDER())
+        .when(controls, |b| {
+            b.child(window_controls::drags(div().absolute().inset_0(), "top-bar-drag"))
+        })
+        .map(|b| {
+            if controls {
+                b.child(window_controls::holds(div().flex_none()).child(trigger))
+            } else {
+                b.child(trigger)
+            }
+        });
     let (bar, toggle) = match shows {
         TopBar::Logo => (
             bar.child(
@@ -906,7 +933,7 @@ pub fn render_top_bar(connected: bool, shows: TopBar, cx: &Context<Root>) -> imp
         )
     })
     .children(toggle.map(|toggle| {
-        div()
+        window_controls::holds(div())
             .flex_none()
             .mr(px(-4.))
             .when(connected, |b| b.ml_auto())

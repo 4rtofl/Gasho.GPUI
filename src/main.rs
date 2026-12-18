@@ -19,6 +19,8 @@ fn main() {
                     app_id: Some("gasho-gpui".into()),
                     titlebar: Some(TitlebarOptions {
                         title: Some("Gasho".into()),
+                        // On Windows, the app draws the titlebar in place of the system's (`ui::window_controls`).
+                        appears_transparent: ui::window_controls::hides_system_titlebar(),
                         ..Default::default()
                     }),
                     ..Default::default()
