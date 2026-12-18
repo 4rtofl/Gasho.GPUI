@@ -78,6 +78,24 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: test
         run: cargo test --locked
+      # TEMPORARY (#567): a release build of the exe, read by check-release.ts, and kept to look at.
+      - if: matrix.platform == 'windows-x64'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - if: matrix.platform == 'windows-x64'
+        name: release exe (temporary)
+        shell: bash
+        run: |
+          cargo build --release --locked
+          node --input-type=module -e "import fs from 'node:fs'; import { windowsProgramProblems } from './scripts/check-release.ts'; const p = windowsProgramProblems(fs.readFileSync('target/release/gasho-gpui.exe'), '0.1.0'); console.log(p); if (p.length) process.exit(1);"
+          node --input-type=module -e "import fs from 'node:fs'; import { windowsProgramProblems } from './scripts/check-release.ts'; console.log(windowsProgramProblems(fs.readFileSync('target/debug/gasho-gpui.exe'), '0.1.0'));"
+      - if: matrix.platform == 'windows-x64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: temporary-windows-exe
+          path: target/release/gasho-gpui.exe
+          retention-days: 3
 
   # The release's scripts (scripts/*.ts), with Node.js's own test runner: no build of the app.
   scripts:
