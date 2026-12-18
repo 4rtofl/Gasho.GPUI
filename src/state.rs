@@ -640,7 +640,8 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// one list, added from its 「＋」, with [`UNIFIED_ACCOUNTS`]; the button of the tools by the message box's effort
 /// level, with Ultracode and Fast, with [`PROMPT_TOOLS`]; the screens of Senjus, with [`SENJU`]; the automations as
 /// Reactions, each with its conversation, with [`REACTIONS`]; a reply's `data-table` as a figure, with
-/// [`REPLY_DATA_TABLE`]; Qwen Code's sessions, with [`QWEN_CODE`].
+/// [`REPLY_DATA_TABLE`]; Qwen Code's sessions, with [`QWEN_CODE`]; files attached in a chat's box, with
+/// [`CHAT_ATTACHMENTS`].
 pub const BETA_FEATURES: &[&str] = &[
     SIDEBAR_ITEMS,
     UNIFIED_ACCOUNTS,
@@ -649,6 +650,7 @@ pub const BETA_FEATURES: &[&str] = &[
     REACTIONS,
     REPLY_DATA_TABLE,
     QWEN_CODE,
+    CHAT_ATTACHMENTS,
 ];
 
 /// The sidebar's items in the order the settings set, the same for every client, and those of plugins hidden in
@@ -680,6 +682,10 @@ pub const REPLY_DATA_TABLE: &str = "reply-data-table";
 /// The server needs to know this app supports Qwen Code before it enables the feature. As in gasho-web, the
 /// daemon only reports the agent while the feature is enabled (4rtofl/Gasho.Epic#826).
 pub const QWEN_CODE: &str = "qwen-code";
+
+/// The Beta feature that lets a chat's box (Just Chat, [`SessionProfile::Chat`]) attach files as a session's does
+/// (4rtofl/Gasho.Epic#1002): [`crate::attachment::allows_attachments`]. Off, a chat's box takes none.
+pub const CHAT_ATTACHMENTS: &str = "chat-attachments";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {
@@ -3669,5 +3675,10 @@ mod senju_tests {
     #[test]
     fn this_app_says_it_follows_the_beta_feature_senju() {
         assert!(BETA_FEATURES.contains(&SENJU));
+    }
+
+    #[test]
+    fn this_app_says_it_follows_the_beta_feature_chat_attachments() {
+        assert!(BETA_FEATURES.contains(&CHAT_ATTACHMENTS));
     }
 }

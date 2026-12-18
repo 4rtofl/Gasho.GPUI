@@ -1511,4 +1511,158 @@ mod tests {
         .unwrap();
         assert_eq!(session(&machine, chat.session_id.as_deref()).unwrap().session_id, "new");
     }
+
+    /// The Beta feature chat-attachments as gasho-hub tells it, `on` or not.
+    fn chat_attachments(on: bool) -> gasho_gpui::state::BetaInfo {
+        serde_json::from_value(json!({
+            "channel": "beta",
+            "features": [{
+                "id": gasho_gpui::state::CHAT_ATTACHMENTS, "name": "チャットの添付", "description": "チャットにファイルを添付する",
+                "epic": "4rtofl/Gasho.Epic#1002", "status": "trial", "default": false, "on": on, "chosen": on,
+                "enabled": on
+            }]
+        }))
+        .unwrap()
+    }
+
+    /// Just Chat with its chat open on the session of Claude Code, on a working server that takes files, the Beta
+    /// feature chat-attachments `on` or not. [`Root::chat_sync`] shows the session.
+    #[cfg(target_os = "linux")]
+    fn open_chat_taking_files(root: &mut Root, on: bool) {
+        let live = prepare(root);
+        live.link = Link::Online;
+        live.machines.list = vec![
+            serde_json::from_value(json!({
+                "id": "machine", "name": "Working server", "connected": true, "profiles": ["chat"],
+                "features": ["files"],
+                "agents": { "claude": { "status": "available", "canLaunch": true, "operations": ["files"] } },
+                "sessions": [{
+                    "sessionId": "session", "cwd": "/just-chat/chats/chat", "managed": true, "status": "idle",
+                    "agent": "claude", "profile": "chat"
+                }]
+            }))
+            .unwrap(),
+        ]
+        .into();
+        live.machines.beta = Some(chat_attachments(on));
+        let mut chat = chat();
+        chat["agent"] = json!("claude");
+        chat["sessionId"] = json!("session");
+        live.chat.requested.insert("machine".into());
+        live.chat
+            .lists
+            .insert("machine".into(), Ok(vec![serde_json::from_value(chat).unwrap()]));
+        live.chat.select(Page::Chat(Key::new("machine", "chat")));
+    }
+
+    /// A file of its own to attach, in a folder of its own.
+    #[cfg(target_os = "linux")]
+    fn file_to_attach(test: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("gasho-gpui-{test}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let note = dir.join("note.txt");
+        std::fs::write(&note, "hello").unwrap();
+        note
+    }
+
+    // As a session's box, a chat's takes files from its button, a drop and a paste while chat-attachments is on, and
+    // none while it is off, as before (4rtofl/Gasho.GPUI#560).
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn a_chat_s_box_takes_files_only_while_chat_attachments_is_on(app: &mut gpui::TestAppContext) {
+        use super::super::toolbar_keys::Stop;
+
+        let (root, cx) = crate::ui::parts::window_for_test(app, |cx| {
+            let mut root = super::super::tests::root_for_test("", "", cx);
+            open_chat_taking_files(&mut root, false);
+            root
+        });
+        root.update(cx, |root, cx| root.chat_sync(cx));
+        cx.run_until_parked();
+        let note = file_to_attach("chat-box");
+        let attach = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext| {
+            root.update(cx, |root, cx| root.drop_paths(vec![note.clone()], cx));
+            cx.run_until_parked();
+            root.update(cx, |root, cx| {
+                root.paste_images(vec![gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![1, 2, 3])], cx);
+            });
+            cx.run_until_parked();
+            root.read_with(cx, |root, cx| {
+                let files = root
+                    .detail_ref()
+                    .expect("the chat's session is open")
+                    .attachments
+                    .names();
+                (root.toolbar_stops(cx).contains(&Stop::Attach), files)
+            })
+        };
+        assert_eq!(attach(&root, cx), (false, Vec::<String>::new()));
+
+        // Turned on, the window tells it as it is drawn.
+        root.update(cx, |root, cx| {
+            root.chat_live().unwrap().machines.beta = Some(chat_attachments(true));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            attach(&root, cx),
+            (true, vec!["note.txt".to_owned(), "image.png".to_owned()])
+        );
+        std::fs::remove_dir_all(note.parent().unwrap()).ok();
+    }
+
+    // The files go with the text as a session's do, and the conversation shows them. Refused (gasho-daemon says why:
+    // Antigravity's chat takes images only, a chat started before it could read files), the text and the files come
+    // back in the box, and why is said.
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn a_chat_sends_its_files_and_gets_them_back_in_its_box_when_refused(app: &mut gpui::TestAppContext) {
+        let (url, next) = super::super::test_hub::ws_hub(&["session.input"]);
+        let (root, cx) = crate::ui::parts::window_for_test(app, |cx| super::super::tests::root_for_test("", "", cx));
+        root.update(cx, |root, cx| {
+            super::super::tests::connect_for_test(root, &url, cx);
+            open_chat_taking_files(root, true);
+            root.chat_sync(cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let note = file_to_attach("chat-send");
+        root.update(cx, |root, cx| root.drop_paths(vec![note.clone()], cx));
+        cx.run_until_parked();
+        root.update(cx, |root, cx| {
+            root.inputs[INPUT].update(cx, |input, cx| input.set_text("hi", cx));
+            root.send_input(cx);
+        });
+        let sent = next();
+        assert_eq!(
+            (
+                &sent["machine"],
+                &sent["sessionId"],
+                &sent["text"],
+                &sent["files"][0]["name"]
+            ),
+            (&json!("machine"), &json!("session"), &json!("hi"), &json!("note.txt"))
+        );
+        let key = ("machine".to_owned(), "session".to_owned());
+        root.read_with(cx, |root, cx| {
+            assert_eq!(root.inputs[INPUT].read(cx).text(), "");
+            assert!(root.detail_ref().unwrap().attachments.is_empty());
+            let pending = &root.pending_inputs[&key];
+            assert_eq!(pending[0].files, ["note.txt"]);
+        });
+
+        let why = "Antigravity のチャットには、画像のほかのファイルを添付できません。";
+        let refused: CommandResult = serde_json::from_value(json!({"ok": false, "error": why})).unwrap();
+        root.update(cx, |root, cx| {
+            root.handle_input_result(sent["requestId"].as_str().unwrap(), &refused, cx);
+        });
+        root.read_with(cx, |root, cx| {
+            assert_eq!(root.inputs[INPUT].read(cx).text(), "hi");
+            let detail = root.detail_ref().unwrap();
+            assert_eq!(detail.attachments.names(), ["note.txt"]);
+            assert_eq!(detail.error.as_deref(), Some(why));
+            assert!(!root.pending_inputs.contains_key(&key));
+        });
+        std::fs::remove_dir_all(note.parent().unwrap()).ok();
+    }
 }
