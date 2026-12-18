@@ -295,7 +295,8 @@ mod window_tests {
         assert_eq!(drag.origin, gpui::point(px(0.), px(0.)));
         assert_eq!(
             drag.size,
-            size(px(width), px(56.)),
+            // Inside the sidebar's line at its right.
+            size(px(width - 1.), px(56.)),
             "the header's row, past its padding"
         );
         assert_eq!(logo.left(), px(18.), "where it was");
@@ -304,7 +305,7 @@ mod window_tests {
         redraw(&root, cx);
         assert_eq!(
             laid(cx, "sidebar-drag").size,
-            size(px(sidebar::COLLAPSED), px(56.)),
+            size(px(sidebar::COLLAPSED - 1.), px(56.)),
             "folded, the glyph's row"
         );
     }
@@ -317,7 +318,13 @@ mod window_tests {
         let (_root, cx) = window(&mut app, true, 3, 700.);
         let bar = laid(cx, "top-bar");
         let controls = assert_buttons(cx, 700., sidebar::TOP_BAR);
-        assert_eq!(laid(cx, "top-bar-drag"), bar);
+        let drag = laid(cx, "top-bar-drag");
+        assert_eq!(drag.origin, bar.origin);
+        assert_eq!(
+            drag.size,
+            size(bar.size.width, bar.size.height - px(1.)),
+            "over its line"
+        );
         assert_eq!(laid(cx, "top-bar-header").right(), controls.left() - px(12. - 4.));
         assert!(laid(cx, "tabs").right() <= px(700.));
         assert!(laid(cx, "tab-bar").top() >= bar.bottom());

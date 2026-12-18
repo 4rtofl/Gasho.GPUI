@@ -398,6 +398,7 @@ impl<'a> Unread<'a> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_tabs(
     live: &Live,
     detail: &Detail,
