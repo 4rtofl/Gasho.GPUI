@@ -10,40 +10,42 @@
 
 use crate::ui::theme::rgb;
 use std::rc::Rc;
-use std::sync::Arc;
 
+use egpui::{
+    PromptChip, PromptChips, PromptField, PromptFrame, PromptSendButton, PromptSuggestionRow, PromptSuggestions,
+    PromptToolButton, PromptToolButtonColors,
+};
 use gasho_gpui::attachment;
 use gasho_gpui::emoji;
-use gasho_gpui::motion::{DurationSpring, Spring, Tween};
+use gasho_gpui::motion::{Spring, Tween};
 use gasho_gpui::senju;
 use gasho_gpui::state::{
     AskedQuestion, BackgroundTask, CLAUDE, MachineInfo, PROMPT_TOOLS, PermissionDecision, PermissionRequestInfo,
-    PlanMode, SENJU, ScreenAsk, ScreenLevel, SessionInfo, SessionProfile, SessionStatus, WaitingInput, agent_name,
-    agent_speaker,
+    PlanMode, SENJU, ScreenAsk, ScreenLevel, SessionInfo, SessionProfile, SessionStatus, SkillInfo, WaitingInput,
+    agent_name, agent_speaker,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::now_ms;
 use gpui::{
-    AnyElement, BoxShadow, Context, Div, Entity, ExternalPaths, FontWeight, HighlightStyle, HoverListenerMode, Hsla,
-    KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Pixels, RenderImage, ScrollHandle, SharedString, Stateful,
-    StyledText, UnderlineStyle, deferred, div, hsla, img, prelude::*, px, rgba,
+    AnyElement, ClickEvent, Context, Div, Entity, ExternalPaths, FontWeight, HighlightStyle, HoverListenerMode,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, ScrollHandle, SharedString, StyledText,
+    UnderlineStyle, div, prelude::*, px, rgba,
 };
 
 use super::anim::{
-    HoverColors, HoverColorsExt, Hovered, Listeners, PressExt, Pressed as PressedElement, Slots, Timing,
-    TransitionExt as _, Turn, chevron, fit_height, lit_along, mix_oklab, motion_reduced, part_height, pinging_dot,
-    presence, presence_list, pressed_icon, spinner,
+    HoverColors, HoverColorsExt, Hovered, Listeners, Slots, TransitionExt as _, Turn, chevron, motion_reduced,
+    pinging_dot, spinner,
 };
 use super::detail::{COLUMN, FADE, RISE, SlashView, View, render_markdown};
 use super::focus_ring::FocusRingExt;
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
-use super::pickers::{self, Pick, Pickers};
+use super::pickers::{self, Pickers};
 use super::reply_card;
 use super::rich_text::{Inlines, Piece, rich_text};
 use super::session_pages::{self, ComposerPages};
-use super::tab_stops::{BUTTON_KEYS, act, presses};
+use super::tab_stops::{act, act_on_key_down};
 use super::theme::*;
 use super::tooltip;
 use super::{
@@ -52,8 +54,6 @@ use super::{
 };
 
 mod motion;
-
-use motion::{DropTarget, Origin, scaled_face};
 
 /// Claude Code's effort levels, lowest first, with its own names.
 pub(super) const EFFORTS: &[(&str, &str, &str)] = &[
@@ -2337,6 +2337,16 @@ fn top_edge(top: AnyElement) -> Div {
     div().mx(px(-8.)).mt(px(-8.)).flex().flex_col().child(top)
 }
 
+/// The colors of the buttons of the toolbar (gasho-web's `softBtn`): gray, and `bg-white/[0.07] text-neutral-100` under
+/// the pointer and while lit; the ring of a focus a key moved to is `focusRing`'s (`ring-white/40`).
+fn tool_colors(c: &mut PromptToolButtonColors) {
+    c.ground = rgba(0xffffff12).into();
+    c.ink = NEUTRAL_500().into();
+    c.ink_active = NEUTRAL_100().into();
+    c.ring = alpha(0xffffff, 0x66).into();
+    c.outline = None;
+}
+
 /// Whether the message box offers the work in the background: not while the conversation shows it (drawn in pages,
 /// `paged`), nor in a chat's box.
 pub(super) fn offers_background(live: &Live, paged: bool) -> bool {
@@ -2404,30 +2414,6 @@ fn render_prompt(
         ),
         _ => Vec::new(),
     };
-    // gasho-web's `softBtn`, which shrinks while pressed where it `shrinks` (`active:scale-[0.94]`).
-    // `lit`: open (`data-[state=open]:` and the background tasks' `open &&`), in the colors it has under the pointer.
-    // `fill` puts what it holds in it, the icons in `fill`'s color: they take the text's (`currentColor`).
-    let tool = |id: &'static str, enabled: bool, shrinks: bool, lit: bool, fill: ToolFill| {
-        div()
-            .id(id)
-            .relative()
-            .flex_none()
-            .h(px(36.))
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .px(px(10.))
-            .rounded(px(12.))
-            .text_size(px(13.))
-            .font_weight(FontWeight::MEDIUM)
-            .when(enabled, |b| b.cursor_pointer())
-            .press(if enabled && shrinks { 0.94 } else { 1. }, Tween::TRANSITION)
-            .hover_along(move |b, hovered| {
-                let (bg, fg) = soft_button(enabled, lit, hovered);
-                fill(b.bg(bg).text_color(fg), fg)
-            })
-            .when(!enabled, |b| b.opacity(0.4))
-    };
     let on = Listeners::of(cx);
     let slash = view.slash.clone().map(|slash| SlashList {
         active: detail
@@ -2441,235 +2427,214 @@ fn render_prompt(
         typed,
     });
     let droppable = managed && machine.connected && allow_attachments && !shell;
-    // Files are taken where they are dropped on the box only (`dragProps`), as it shows.
-    let on_drop = cx.listener(|this, paths: &ExternalPaths, _, cx| this.drop_paths(paths.paths().to_vec(), cx));
-    let message_box = div()
-        .debug_selector(|| "message-box".into())
-        .relative()
+    let field = if managed {
+        PromptField::new(
+            "composer-field",
+            // gasho-web's `shellMode && "font-mono"`.
+            div()
+                .min_h(px(40.))
+                .when(shell, |b| b.font_family(MONO))
+                .capture_key_down(cx.listener(Root::flip_from_box))
+                .child(input),
+        )
+        .into_any_element()
+    } else {
+        div()
+            .min_h(px(40.))
+            .px_3()
+            .py_2()
+            .text_size(px(15.))
+            .text_color(NEUTRAL_500())
+            .child("Gasho からは入力できません")
+            .into_any_element()
+    };
+    let toolbar_row = div()
+        .mt_1()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .when(shell, |b| {
+                    b.child(
+                        div()
+                            .flex_none()
+                            .h(px(32.))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .px(px(10.))
+                            .rounded(px(RADIUS_LG))
+                            .bg(alpha(AMBER, 0x26))
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(AMBER_300))
+                            .child(div().font_family(MONO).font_weight(FontWeight::SEMIBOLD).child("!"))
+                            .child("シェル"),
+                    )
+                })
+                .when(allow_attachments, |b| {
+                    b.child(
+                        PromptToolButton::new("attach-files")
+                            .disabled(!can_attach)
+                            .focus_handle(&view.toolbar.attach)
+                            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                                // Enter and Space are the window's keys ([`Root::toolbar_key`]).
+                                if !event.is_keyboard() {
+                                    this.pick_attachments(cx);
+                                }
+                            }))
+                            .colors(tool_colors)
+                            .metrics(|m| {
+                                m.height = px(36.);
+                                m.width = Some(px(36.));
+                                m.radius = Some(px(12.));
+                                m.press_scale = Some(0.94);
+                            })
+                            .content(|state| vec![icon("paperclip", 18. * state.scale, state.ink).into_any_element()]),
+                    )
+                })
+                .children(pickers)
+                .when(background_toggle(machine, session, toolbar.background), |b| {
+                    let background_spinner =
+                        spinner("background-spinner", "loader-circle", 16., rgb(SKY_400)).over(view.layers.root);
+                    let background_count = session.background.len();
+                    let holder = div().id("toggle-background-tip").flex_none().tooltip(tooltip::text(
+                        if detail.background_open {
+                            "バックグラウンドで実行中の一覧を隠す"
+                        } else {
+                            "バックグラウンドで実行中の一覧を出す"
+                        },
+                    ));
+                    b.child(
+                        act_on_key_down(
+                            holder,
+                            &view.toolbar.background,
+                            act(cx, |this, _, cx| this.toggle_background(cx)),
+                        )
+                        // The background tasks' button (`views/session.tsx`): it does not shrink. Lit while its
+                        // list is open. Tab comes to it, and Enter and Space press it as they go down
+                        // ([`act_on_key_down`]).
+                        .child(
+                            PromptToolButton::new("toggle-background")
+                                .focus_handle(&view.toolbar.background)
+                                .lit(detail.background_open)
+                                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                                    if !event.is_keyboard() {
+                                        this.toggle_background(cx);
+                                    }
+                                }))
+                                .colors(tool_colors)
+                                .metrics(|m| {
+                                    m.height = px(36.);
+                                    m.radius = Some(px(12.));
+                                    m.padding_left = px(10.);
+                                    m.padding_right = px(10.);
+                                    m.gap = px(6.);
+                                    m.text_size = Some(px(13.));
+                                    m.font_weight = Some(FontWeight::MEDIUM);
+                                })
+                                .selectors(|s| s.button = Some("toggle-background".into()))
+                                .content(move |_| {
+                                    vec![
+                                        background_spinner.into_any_element(),
+                                        div()
+                                            .tabular_nums()
+                                            .child(format!("{background_count}"))
+                                            .into_any_element(),
+                                    ]
+                                }),
+                        ),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_2()
+                .when(near_limit, |b| {
+                    b.child(
+                        div()
+                            .debug_selector(|| "chat-count".into())
+                            .text_size(px(11.5))
+                            .line_height(px(17.25))
+                            .tabular_nums()
+                            .text_color(rgb(if count > MAX_INPUT {
+                                rgb(ROSE_500)
+                            } else {
+                                NEUTRAL_500()
+                            }))
+                            .child(format!("{count}/{MAX_INPUT}")),
+                    )
+                })
+                .child(send_button(stop, ready, streaming, detail, view, cx)),
+        );
+    let frame = PromptFrame::new("composer-card")
+        // `disabled && "opacity-60"`: a session not started by Gasho, or one whose working server is offline.
+        .disabled(!managed || !machine.connected)
+        // Its ring lights as the focus comes within the box (`focus-within:ring-white/25`).
+        .focused(view.focus_within)
         // Caught on its way in: the text field keeps its own clicks to itself.
-        .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+        .on_mouse_down_capture(cx.listener(|this, event: &MouseDownEvent, _, cx| {
             if event.button == MouseButton::Left {
                 this.back_in_box(cx);
             }
         }))
-        .flex()
-        .flex_col()
-        .p_2()
-        .rounded(px(RADIUS_COMPOSER))
-        .bg(SURFACE())
-        // `disabled && "opacity-60"`: a session not started by Gasho, or one whose working server is offline.
-        .when(!managed || !machine.connected, |b| b.opacity(0.6))
-        .children(toolbar.top.map(|top| top_edge(top).mb_1()))
-        .child(render_slash(slash, detail.slash_scroll.clone(), &on))
-        .child(render_emoji(emoji, detail.emoji_scroll.clone(), &on))
-        .child(render_attachments(detail, &on))
-        .child(if managed {
-            fit_height(
-                "prompt-height",
-                DurationSpring::COMPOSER_HEIGHT,
-                // gasho-web's `shellMode && "font-mono"`.
-                div()
-                    .min_h(px(40.))
-                    .when(shell, |b| b.font_family(MONO))
-                    .capture_key_down(cx.listener(Root::flip_from_box))
-                    .child(input),
-            )
-            .into_any_element()
-        } else {
-            div()
-                .min_h(px(40.))
-                .px_3()
-                .py_2()
-                .text_size(px(15.))
-                .text_color(NEUTRAL_500())
-                .child("Gasho からは入力できません")
-                .into_any_element()
+        .drop_label("ドロップして添付")
+        .drop_icon(|color| icon("paperclip", 18., color).into_any_element())
+        .colors(move |c| {
+            // `ring-1` in `ring-white/[0.09] focus-within:ring-white/25`, and in a shell command `ring-amber-400/40
+            // focus-within:ring-amber-400/60`.
+            let (rest, focused) = if shell {
+                (alpha(AMBER_400, 0x66), alpha(AMBER_400, 0x99))
+            } else {
+                (rgba(0xffffff17), rgba(0xffffff40))
+            };
+            c.background = SURFACE().into();
+            c.ring = Some(rest.into());
+            c.ring_focused = Some(focused.into());
+            c.drop_background = rgba(0x000000bf).into();
+            c.drop_text = NEUTRAL_200().into();
+            c.drop_outline = rgba(0xffffff66).into();
         })
-        .child(
-            div()
-                .mt_1()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(2.))
-                        .when(shell, |b| {
-                            b.child(
-                                div()
-                                    .flex_none()
-                                    .h(px(32.))
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .px(px(10.))
-                                    .rounded(px(RADIUS_LG))
-                                    .bg(alpha(AMBER, 0x26))
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(AMBER_300))
-                                    .child(div().font_family(MONO).font_weight(FontWeight::SEMIBOLD).child("!"))
-                                    .child("シェル"),
-                            )
-                        })
-                        .when(allow_attachments, |b| {
-                            b.child(
-                                div()
-                                    .id("attach-files")
-                                    .when(can_attach, |b| b.track_focus(&view.toolbar.attach))
-                                    .flex_none()
-                                    .size(px(36.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(12.))
-                                    // `softBtn`: not while it is disabled (`disabled:pointer-events-none`).
-                                    .press(if can_attach { 0.94 } else { 1. }, Tween::TRANSITION)
-                                    .hover_along(move |b, hovered| {
-                                        let (bg, color) = soft_button(can_attach, false, hovered);
-                                        b.bg(bg).child(pressed_icon(icon("paperclip", 18., color)))
-                                    })
-                                    .when(can_attach, |b| {
-                                        b.cursor_pointer()
-                                            .on_click(cx.listener(|this, _, _, cx| this.pick_attachments(cx)))
-                                    })
-                                    .when(!can_attach, |b| b.opacity(0.4))
-                                    // `focusRing`: `focus-visible:ring-2 dark:focus-visible:ring-white/40`.
-                                    .focus_ring(can_attach.then_some(&view.toolbar.attach))
-                                    .ring_color(alpha(0xffffff, 0x66)),
-                            )
-                        })
-                        .children(pickers)
-                        .when(background_toggle(machine, session, toolbar.background), |b| {
-                            let background_spinner = spinner("background-spinner", "loader-circle", 16., rgb(SKY_400))
-                                .over(view.layers.root);
-                            let background_count = session.background.len();
-                            let focus = &view.toolbar.background;
-                            // The background tasks' button (`views/session.tsx`): it does not shrink. Lit while
-                            // its list is open.
-                            let toggle = tool(
-                                "toggle-background",
-                                true,
-                                false,
-                                detail.background_open,
-                                Box::new(move |b, _| b.child(background_spinner).child(format!("{background_count}"))),
-                            )
-                            .debug_selector(|| "toggle-background".into())
-                            .tooltip(tooltip::text(if detail.background_open {
-                                "バックグラウンドで実行中の一覧を隠す"
-                            } else {
-                                "バックグラウンドで実行中の一覧を出す"
-                            }))
-                            .tabular_nums();
-                            let toggled = act(cx, |this, _, cx| this.toggle_background(cx));
-                            b.child(
-                                presses(toggle, focus, BUTTON_KEYS, toggled)
-                                    // `BUTTON`'s `focus-visible:ring-2 focus-visible:ring-white/40`.
-                                    .focus_ring(Some(focus))
-                                    .ring_color(alpha(0xffffff, 0x66)),
-                            )
-                        }),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .when(near_limit, |b| {
-                            b.child(
-                                div()
-                                    .debug_selector(|| "chat-count".into())
-                                    .text_size(px(11.5))
-                                    .line_height(px(17.25))
-                                    .tabular_nums()
-                                    .text_color(rgb(if count > MAX_INPUT {
-                                        rgb(ROSE_500)
-                                    } else {
-                                        NEUTRAL_500()
-                                    }))
-                                    .child(format!("{count}/{MAX_INPUT}")),
-                            )
-                        })
-                        .child(send_button(stop, ready, streaming, detail, view, cx)),
-                ),
-        );
+        .metrics(|m| {
+            m.radius = RADIUS_COMPOSER;
+            m.drop_dashed = true;
+            m.drop_transition = egpui::motion::Tween::new(0.12, egpui::motion::Easing::EASE_OUT);
+        })
+        .selectors(|s| s.frame = Some("message-box".into()))
+        .when_some(toolbar.top, |frame, top| frame.top(top))
+        .when(droppable, |frame| {
+            frame.on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.drop_paths(paths.paths().to_vec(), cx)))
+        })
+        .child(render_slash(slash, &detail.slash_scroll, &on))
+        .child(render_emoji(emoji, &detail.emoji_scroll, &on))
+        .child(render_attachments(detail, cx))
+        .child(field)
+        .child(toolbar_row)
+        // gpui draws nothing anew as a drag leaves the window.
+        .when(droppable, |frame| frame.child(motion::refreshed_as_a_drag_leaves()));
     div()
         .relative()
         .flex()
         .flex_col()
         .child(motion::Glow::new(streaming, view.layers.beneath))
-        // Its ring lights as the focus comes within the box, over `transition-[box-shadow] duration-200`.
-        .child(lit_along(
-            "message-box-focus",
-            view.focus_within,
-            Tween::TRANSITION.lasting(200),
-            move |_, along| {
-                let message_box = message_box.shadow(box_shadows(shell, along));
-                if droppable {
-                    DropTarget::new("drop-files", message_box.on_drop(on_drop), RADIUS_COMPOSER).into_any_element()
-                } else {
-                    message_box.into_any_element()
-                }
-            },
-        ))
+        .child(frame)
 }
 
-/// What puts what a button of the toolbar holds in it, given the color its icons take.
-type ToolFill = Box<dyn FnOnce(PressedElement<Stateful<Div>>, Hsla) -> PressedElement<Stateful<Div>>>;
-
-/// The message box's frame and shadow, both box-shadows as gasho-web draws them (4rtofl/Gasho.Web#336): `ring-1` in
-/// [`box_border`]'s color, out from its edge so that it moves nothing in it, over
-/// `shadow-[0_1px_2px_rgba(0,0,0,0.04),0_18px_40px_-24px_rgba(0,0,0,0.25)]`, whose first is drawn over the other.
-fn box_shadows(shell: bool, along: f32) -> Vec<BoxShadow> {
-    with_ring(
-        vec![
-            css_shadow(0., 18., 40., -24., hsla(0., 0., 0., 0.25)),
-            css_shadow(0., 1., 2., 0., hsla(0., 0., 0., 0.04)),
-        ],
-        1.,
-        box_border(shell, along),
-    )
-}
-
-/// The color of the message box's ring, `along` of the way to its color while the box has the focus:
-/// `ring-white/[0.09] focus-within:ring-white/25`, and in a shell command `ring-amber-400/40
-/// focus-within:ring-amber-400/60`.
-fn box_border(shell: bool, along: f32) -> Hsla {
-    let (rest, focused) = if shell {
-        (alpha(AMBER_400, 0x66), alpha(AMBER_400, 0x99))
-    } else {
-        (rgba(0xffffff17), rgba(0xffffff40))
-    };
-    mix_oklab(rest.into(), focused.into(), along)
-}
-
-/// The background and the color of a button of the toolbar (`softBtn`, and `BUTTON` of `session-controls.tsx`),
-/// `hovered` of the way to theirs under the pointer: `text-neutral-500 hover:bg-white/[0.07] hover:text-neutral-100`,
-/// over `duration-150`. `lit`: in those while open. A disabled one does not change.
-fn soft_button(enabled: bool, lit: bool, hovered: f32) -> (Hsla, Hsla) {
-    let along = if !enabled {
-        0.
-    } else if lit {
-        1.
-    } else {
-        hovered
-    };
-    (
-        mix_oklab(Hsla::transparent_black(), rgba(0xffffff12).into(), along),
-        mix_oklab(NEUTRAL_500().into(), NEUTRAL_100().into(), along),
-    )
-}
-
-/// The send button, and the stop button it turns into while the agent works, with the ring that turns round it then
-/// (`prompt-input.tsx`): it grows under the pointer while it stops (`whileHover`), and shrinks while held down
-/// (`whileTap`). While the ring turns, the window's layer draws it with the button's face over it. Tab comes to it
-/// while it can be pressed (`disabled={!sendReady}`), and Enter and Space press it.
+/// The send button (`prompt-input.tsx`), egpui's [`PromptSendButton`]: the stop button it turns into while the agent
+/// works, which grows under the pointer (`whileHover`), and both shrink while held down (`whileTap`). The ring that
+/// turns round it then stays the window's layer's ([`motion::turning_ring`]): drawn by the button, it would draw the
+/// window anew with each frame it turns. Tab comes to it while it can be pressed (`disabled={!sendReady}`), and Enter
+/// and Space press it as they go down ([`act_on_key_down`]).
 fn send_button(
     stop: bool,
     ready: bool,
@@ -2678,107 +2643,89 @@ fn send_button(
     view: &View<'_>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let lit = stop || ready;
-    // `focusRing`'s `focus-visible:ring-2 dark:focus-visible:ring-white/40`, round the face as it rounds and shrinks.
-    let focus = view.toolbar.send.clone();
-    let ringed = lit.then(|| focus.clone());
-    let hovered = stop && detail.send_hovered;
     // Neither grows nor shrinks where the OS asks for less motion (`!reduce`).
     let still = motion_reduced(cx);
-    let pressed = lit && detail.send_pressed && !still;
+    let hovered = stop && detail.send_hovered && !still;
     let layer = view.layers.root.clone();
-    let colors = Timing::from(Tween::TRANSITION.lasting(200));
-    div()
-        .id("send")
-        .debug_selector(|| "send".into())
-        .relative()
-        .flex_none()
-        .size(px(40.))
-        .when(lit, |b| {
-            let send_or_stop = act(cx, |this, _, cx| this.send_or_stop(cx));
-            presses(b.cursor_pointer(), &focus, BUTTON_KEYS, send_or_stop)
-        })
-        .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
-        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-            point_at_send(this, |detail| &mut detail.send_hovered, *hovered, cx)
-        }))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _, _, cx| point_at_send(this, |detail| &mut detail.send_pressed, true, cx)),
-        )
-        .on_mouse_up(
-            MouseButton::Left,
-            cx.listener(|this, _, _, cx| point_at_send(this, |detail| &mut detail.send_pressed, false, cx)),
-        )
-        .on_mouse_up_out(
-            MouseButton::Left,
-            cx.listener(|this, _, _, cx| point_at_send(this, |detail| &mut detail.send_pressed, false, cx)),
-        )
+    let ring = div()
+        .id("send-ring-box")
+        .absolute()
+        .left(px(-motion::RING_OUT))
+        .top(px(-motion::RING_OUT))
         .with_transitions(
-            "send-look",
+            "send-ring-look",
             [
-                if hovered && !still { 1.08 } else { 1. },
-                if pressed { 0.92 } else { 1. },
-                if stop { 14. } else { 20. },
-                if lit { 1. } else { 0. },
-                if hovered { 1. } else { 0. },
-                if stop { 0. } else { 1. },
-                if stop { 1. } else { 0. },
+                if hovered { 1.08 } else { 1. },
                 if streaming { 1. } else { 0. },
                 if streaming { 1. } else { 0.85 },
             ],
-            [
-                Spring::SNAPPY.into(),
-                DurationSpring::SEND_BUTTON.into(),
-                DurationSpring::SEND_BUTTON.into(),
-                colors,
-                colors,
-                DurationSpring::SEND_ARROW.into(),
-                DurationSpring::STOP_SQUARE.into(),
-                motion::fade(200),
-                motion::shift(200),
-            ],
-            move |b, [hover, tap, radius, lit, hot, arrow, square, ring_opacity, ring_scale]| {
-                let look = motion::SendLook {
-                    scale: hover * tap,
-                    radius,
-                    lit,
-                    hot,
-                    arrow,
-                    square,
-                };
+            [Spring::SNAPPY.into(), motion::fade(200), motion::shift(200)],
+            move |b, [hover, ring_opacity, ring_scale]| {
                 let ring = (ring_opacity, ring_scale * hover);
-                let place = div().absolute().left(px(-motion::RING_OUT)).top(px(-motion::RING_OUT));
                 if streaming {
-                    let turning = motion::turning_ring("send-ring", ring, look, ringed.clone());
-                    b.child(place.child(turning.over(&layer)))
+                    b.child(motion::turning_ring("send-ring", ring).over(&layer))
                 } else {
-                    b.when(ring_opacity > 0., |b| {
-                        b.child(place.child(motion::send_ring(ring.0, ring.1, 0.)))
-                    })
-                    .child(motion::send_face(look, ringed.as_ref()))
+                    b.when(ring_opacity > 0., |b| b.child(motion::send_ring(ring.0, ring.1, 0.)))
                 }
             },
+        );
+    let holder = div()
+        .id("send-box")
+        .relative()
+        .flex_none()
+        .size(px(40.))
+        .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+        .on_hover(cx.listener(|this, hovered: &bool, _, cx| point_at_send(this, *hovered, cx)));
+    let send_or_stop = act(cx, |this, _, cx| this.send_or_stop(cx));
+    act_on_key_down(holder, &view.toolbar.send, send_or_stop)
+        // Behind the button, as gasho-web draws the ring before it.
+        .child(ring)
+        .child(
+            PromptSendButton::new("send")
+                .stop(stop)
+                .ready(ready)
+                .ring(false)
+                // Tab comes to it while it can be pressed (`disabled={!sendReady}`).
+                .focusable(stop || ready)
+                .focus_handle(&view.toolbar.send)
+                .cursor_not_allowed(false)
+                .arrow(|ink, scale| icon("arrow-up", 18. * scale, ink).into_any_element())
+                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                    // Enter and Space act as they go down ([`act_on_key_down`]).
+                    if !event.is_keyboard() {
+                        this.send_or_stop(cx);
+                    }
+                }))
+                .colors(|c| {
+                    // `focusRing`'s `focus-visible:ring-2 dark:focus-visible:ring-white/40`.
+                    c.focus_ring = alpha(0xffffff, 0x66).into();
+                    // No outline around the ring: gasho-web draws the ring alone.
+                    c.outline = None;
+                    c.ground = rgba(0xffffff14).into();
+                    c.ink = NEUTRAL_500().into();
+                    c.ground_ready = rgb(0xffffff).into();
+                    c.ink_ready = NEUTRAL_900().into();
+                    c.ground_hot = Some(NEUTRAL_200().into());
+                })
+                .metrics(move |m| {
+                    m.hover_scale = (!still).then_some(1.08);
+                    m.press_scale = (!still).then_some(0.92);
+                })
+                .selectors(|s| s.button = Some("send".into())),
         )
 }
 
-/// Sets what the pointer does to the send button (`state`, of the open session's screen) to `to`, drawing the window's
-/// state again only where that changes it: a button let go anywhere in the window lets it go.
-fn point_at_send(root: &mut Root, state: impl FnOnce(&mut Detail) -> &mut bool, to: bool, cx: &mut Context<Root>) {
+/// Sets whether the pointer is over the send button of the open session's screen to `to`, drawing the window's state
+/// again only where that changes it.
+fn point_at_send(root: &mut Root, to: bool, cx: &mut Context<Root>) {
     let Some(detail) = root.detail_mut() else {
         return;
     };
-    let state = state(detail);
-    if *state != to {
-        *state = to;
+    if detail.send_hovered != to {
+        detail.send_hovered = to;
         cx.notify();
     }
 }
-
-/// How tall a row of the "/" and ":" lists is.
-const SUGGESTION_ROW: f32 = 38.;
-/// The room around the rows of the "/" and ":" lists.
-const SUGGESTION_PAD: f32 = 6.;
 
 /// The skills the "/" list shows, and which of them is picked.
 #[derive(Clone, Debug, PartialEq)]
@@ -2796,75 +2743,80 @@ struct EmojiList {
     active: usize,
 }
 
-/// Scrolls a "/" or ":" list to its row `row`. The highlight that glides to the picked row comes before the rows.
+/// Scrolls a "/" or ":" list to its row `row`.
 pub(super) fn scroll_to_suggestion(scroll: &ScrollHandle, row: usize) {
-    scroll.scroll_to_item(row + 1);
+    PromptSuggestions::scroll_to_row(scroll, row);
 }
 
 /// The skills the "/" written could be, over the message box: ↑↓ pick one, Tab or Enter puts it in, Esc closes.
-fn render_slash(list: Option<SlashList>, scroll: ScrollHandle, on: &Listeners<Root>) -> impl IntoElement + use<> {
-    let on = on.clone();
-    presence("slash", list, motion::SUGGESTIONS, move |list, look| {
-        let SlashView { found, typed, note } = list.slash.clone();
-        let listed = !found.is_empty();
-        let rows = if !listed {
-            // `px-4 py-3`, outside the rows' `p-1.5`.
-            vec![
+fn render_slash(list: Option<SlashList>, scroll: &ScrollHandle, on: &Listeners<Root>) -> PromptSuggestions {
+    let Some(list) = list else {
+        return suggestions("slash-list", scroll, Vec::new(), None);
+    };
+    let SlashView { found, typed, note } = list.slash;
+    if found.is_empty() {
+        // `px-4 py-3`, outside the rows' `p-1.5`.
+        let row = PromptSuggestionRow::note("slash-note", move || {
+            div()
+                .text_size(px(12.5))
+                .text_color(NEUTRAL_500())
+                .children(note.clone())
+                .into_any_element()
+        })
+        .selector("slash-note");
+        return suggestions("slash-list", scroll, vec![row], None);
+    }
+    let rows = found
+        .into_iter()
+        .enumerate()
+        .map(|(i, (skill, at))| {
+            let picked = skill.clone();
+            PromptSuggestionRow::new(("slash", i), move || slash_row(&skill, at, typed))
+                .on_mouse_move(on.listener(move |this, _: &MouseMoveEvent, _, cx| this.hover_slash(i, cx)))
+                .on_click(on.listener(move |this, _: &ClickEvent, _, cx| this.pick_skill(&picked, cx)))
+        })
+        .collect();
+    suggestions("slash-list", scroll, rows, list.active)
+}
+
+/// What a row of the "/" list holds: the skill's name, with what was typed underlined, and what it does.
+fn slash_row(skill: &SkillInfo, at: usize, typed: usize) -> AnyElement {
+    let name = format!("/{}", skill.name);
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(
+            div()
+                .flex_none()
+                .max_w(gpui::relative(0.6))
+                .truncate()
+                .font_family(MONO)
+                .text_size(px(13.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(NEUTRAL_100())
+                .map(|b| match typed_range(&name, at, typed) {
+                    // `Typed`: the part of the name typed is underlined.
+                    Some(range) if name.is_ascii() => {
+                        b.child(StyledText::new(name).with_highlights([(range, typed_underline())]))
+                    }
+                    _ => b.child(mono_text(name)),
+                }),
+        )
+        .when_some(skill.description.clone(), |b, description| {
+            b.child(
                 div()
-                    .debug_selector(|| "slash-note".into())
-                    .m(px(-SUGGESTION_PAD))
-                    .px_4()
-                    .py_3()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
                     .text_size(px(12.5))
                     .text_color(NEUTRAL_500())
-                    .children(note)
-                    .into_any_element(),
-            ]
-        } else {
-            found
-                .into_iter()
-                .enumerate()
-                .map(|(i, (skill, at))| {
-                    let name = format!("/{}", skill.name);
-                    let picked = skill.clone();
-                    suggestion(("slash", i))
-                        .on_mouse_move(on.listener(move |this, _, _, cx| this.hover_slash(i, cx)))
-                        .on_click(on.listener(move |this, _, _, cx| this.pick_skill(&picked, cx)))
-                        .child(
-                            div()
-                                .flex_none()
-                                .max_w(gpui::relative(0.6))
-                                .truncate()
-                                .font_family(MONO)
-                                .text_size(px(13.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(NEUTRAL_100())
-                                .map(|b| match typed_range(&name, at, typed) {
-                                    // `Typed`: the part of the name typed is underlined.
-                                    Some(range) if name.is_ascii() => {
-                                        b.child(StyledText::new(name).with_highlights([(range, typed_underline())]))
-                                    }
-                                    _ => b.child(mono_text(name)),
-                                }),
-                        )
-                        .when_some(skill.description.clone(), |b, description| {
-                            b.child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(px(12.5))
-                                    .text_color(NEUTRAL_500())
-                                    .child(description),
-                            )
-                        })
-                        .into_any_element()
-                })
-                .collect()
-        };
-        let active = list.active.filter(|_| listed);
-        suggestions("slash-list", &scroll, look, active, rows)
-    })
+                    .child(description),
+            )
+        })
+        .into_any_element()
 }
 
 /// Where in `shown` ("/" and the name) the text typed is, `typed` long from `at` in the name; `None` when that is
@@ -2889,122 +2841,77 @@ fn typed_underline() -> HighlightStyle {
 
 /// The emoji the ":" and name written could be, over the message box: ↑↓ pick one, Tab or Enter puts it in, Esc
 /// closes. Each by the name it was found by, with the part typed underlined, as gasho-web's `prompt-input.tsx` lists them.
-fn render_emoji(list: Option<EmojiList>, scroll: ScrollHandle, on: &Listeners<Root>) -> impl IntoElement + use<> {
-    let on = on.clone();
-    presence("emoji", list, motion::SUGGESTIONS, move |list, look| {
-        let underline = HighlightStyle {
-            underline: Some(UnderlineStyle {
-                thickness: px(1.),
-                color: Some(NEUTRAL_400().into()),
-                wavy: false,
-            }),
-            ..HighlightStyle::default()
-        };
-        let rows = list
-            .found
-            .iter()
-            .enumerate()
-            .map(|(i, m)| {
-                let typed_at = 1 + m.at..1 + m.at + list.typed;
-                let picked = m.emoji;
-                suggestion(("emoji", i))
-                    .on_mouse_move(on.listener(move |this, _, _, cx| this.hover_emoji(i, cx)))
-                    .on_click(on.listener(move |this, _, _, cx| this.pick_emoji(picked, cx)))
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(24.))
-                            .flex()
-                            .justify_center()
-                            .text_size(px(18.))
-                            .line_height(px(18.))
-                            .child(m.emoji),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_family(MONO)
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(NEUTRAL_100())
-                            .child(StyledText::new(format!(":{}:", m.name)).with_highlights([(typed_at, underline)])),
-                    )
-                    .into_any_element()
-            })
-            .collect();
-        suggestions("emoji-list", &scroll, look, Some(list.active), rows)
-    })
+fn render_emoji(list: Option<EmojiList>, scroll: &ScrollHandle, on: &Listeners<Root>) -> PromptSuggestions {
+    let Some(list) = list else {
+        return suggestions("emoji-list", scroll, Vec::new(), None);
+    };
+    let typed = list.typed;
+    let rows = list
+        .found
+        .into_iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let picked = m.emoji;
+            PromptSuggestionRow::new(("emoji", i), move || emoji_row(&m, typed))
+                .on_mouse_move(on.listener(move |this, _: &MouseMoveEvent, _, cx| this.hover_emoji(i, cx)))
+                .on_click(on.listener(move |this, _: &ClickEvent, _, cx| this.pick_emoji(picked, cx)))
+        })
+        .collect();
+    suggestions("emoji-list", scroll, rows, Some(list.active))
 }
 
-/// A row of the "/" or ":" list.
-fn suggestion(id: impl Into<gpui::ElementId>) -> gpui::Stateful<gpui::Div> {
+/// What a row of the ":" list holds: the emoji, and the name it was found by with the part typed underlined.
+fn emoji_row(m: &emoji::Match, typed: usize) -> AnyElement {
+    let typed_at = 1 + m.at..1 + m.at + typed;
     div()
-        .id(id)
-        .h(px(SUGGESTION_ROW))
+        .flex_1()
+        .min_w_0()
         .flex()
         .items_center()
         .gap_3()
-        .px_3()
-        .py(px(6.))
-        .rounded(px(12.))
-        .cursor_pointer()
+        .child(
+            div()
+                .flex_none()
+                .w(px(24.))
+                .flex()
+                .justify_center()
+                .text_size(px(18.))
+                .line_height(px(18.))
+                .child(m.emoji),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .font_family(MONO)
+                .text_size(px(13.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(NEUTRAL_100())
+                .child(StyledText::new(format!(":{}:", m.name)).with_highlights([(typed_at, typed_underline())])),
+        )
+        .into_any_element()
 }
 
-/// The "/" or ":" list over the message box, at its opacity and as far below its place as `look` has them, with one
-/// highlight that glides to the picked row (`active`). The rows are the scroll box's own children, after the
-/// highlight, so that ↑↓ scroll to the one they pick ([`scroll_to_suggestion`]).
+/// The "/" or ":" list over the message box, egpui's [`PromptSuggestions`], with one highlight that glides to the picked
+/// row (`active`). The list has no focus: the keys are the window's, and ↑↓ scroll it to the row they pick
+/// ([`scroll_to_suggestion`]).
 fn suggestions(
     id: &'static str,
     scroll: &ScrollHandle,
-    [opacity, below]: [f32; 2],
+    rows: Vec<PromptSuggestionRow>,
     active: Option<usize>,
-    rows: Vec<AnyElement>,
-) -> AnyElement {
-    let highlight = match active {
-        Some(row) => div()
-            .absolute()
-            .left(px(SUGGESTION_PAD))
-            .right(px(SUGGESTION_PAD))
-            .h(px(SUGGESTION_ROW))
-            .rounded(px(12.))
-            .bg(rgba(0xffffff12))
-            .with_transition("glide", glide_top(row), Spring::GLIDE, |b, top| b.top(px(top)))
-            .into_any_element(),
-        None => div().absolute().into_any_element(),
-    };
-    deferred(
-        div()
-            .id(id)
-            .track_scroll(scroll)
-            .absolute()
-            .bottom_full()
-            .left_0()
-            .right_0()
-            .mb(px(8. - below))
-            .max_h(px(256.))
-            .overflow_y_scroll()
-            .occlude()
-            .rounded(px(16.))
-            .bg(CARD())
-            .border_1()
-            .border_color(border())
-            .shadow(TwShadow::Xl.layers())
-            .p(px(SUGGESTION_PAD))
-            .flex()
-            .flex_col()
-            .opacity(opacity)
-            .child(highlight)
-            .children(rows),
-    )
-    .with_priority(1)
-    .into_any_element()
-}
-
-/// Where the highlight of a "/" or ":" list is over its row `row`, from the top of the list's room for its rows.
-fn glide_top(row: usize) -> f32 {
-    SUGGESTION_PAD + SUGGESTION_ROW * row as f32
+) -> PromptSuggestions {
+    PromptSuggestions::new(id)
+        .rows(rows)
+        .active(active)
+        .scroll(scroll)
+        .colors(|c| {
+            c.background = CARD().into();
+            c.border = border().into();
+            c.highlight = rgba(0xffffff12).into();
+        })
+        .selectors(move |s| s.list = Some(id.into()))
 }
 
 /// The background, border and shadow of a popover (`shadow-xl`).
@@ -3014,132 +2921,6 @@ pub(super) fn picker_face() -> gpui::Div {
         .border_1()
         .border_color(border())
         .shadow(TwShadow::Xl.layers())
-}
-
-/// A row of a picker, marked いま where it is what the session uses `now`.
-fn picker_row_now(
-    id: impl Into<gpui::ElementId>,
-    name: String,
-    description: Option<String>,
-    on: bool,
-    now: bool,
-) -> gpui::Stateful<gpui::Div> {
-    let name = div()
-        .min_w_0()
-        .truncate()
-        .text_size(px(13.5))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(NEUTRAL_100())
-        .child(name);
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap_3()
-        .px_3()
-        .py_2()
-        .rounded(px(12.))
-        .cursor_pointer()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .map(|b| {
-                    if now {
-                        b.child(div().flex().items_center().gap_2().child(name).child(now_badge()))
-                    } else {
-                        b.child(name)
-                    }
-                })
-                .when_some(description, |b, d| {
-                    b.child(div().mt(px(2.)).tw_text_xs().text_color(NEUTRAL_500()).child(d))
-                }),
-        )
-        .when(on, |b| b.child(icon("check", 16., NEUTRAL_100())))
-}
-
-/// The badge いま of what the session uses now, in a list of models (gasho-web's `PromptModel` `badge`).
-fn now_badge() -> impl IntoElement {
-    div()
-        .flex_none()
-        .rounded_full()
-        .bg(rgba(0xffffff14))
-        .px(px(6.))
-        .py(px(1.))
-        .text_size(px(10.5))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(NEUTRAL_500())
-        .child("いま")
-}
-
-/// A model of the model list, as it is drawn.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct ModelRow {
-    pub(super) name: String,
-    pub(super) description: Option<String>,
-    /// The model picked, or used now.
-    pub(super) on: bool,
-    /// What the session uses now: marked いま.
-    pub(super) now: bool,
-    /// What picking it keeps.
-    pub(super) pick: Pick,
-    /// Lit by the keys or the pointer (`i === active`): on opening, the one picked.
-    pub(super) lit: bool,
-}
-
-/// The model list over its button, while `rows` shows: it comes in from below its place and from 96%, and goes. As
-/// gasho-web's `ModelPicker` (the SDK's MessageInput, a chat's) where it is `wide`: 320px wide, its rows at least 48px
-/// tall.
-pub(super) fn render_models(rows: Option<Vec<ModelRow>>, wide: bool, on: &Listeners<Root>) -> impl IntoElement + use<> {
-    let on = on.clone();
-    presence(
-        "model-list",
-        rows,
-        motion::MODEL_LIST,
-        move |rows, [opacity, scale, below]| {
-            deferred(
-                div()
-                    .id("model-picker")
-                    .debug_selector(|| "model-picker".into())
-                    .absolute()
-                    .bottom_full()
-                    .left_0()
-                    .mb(px(8. - below))
-                    .w(px(if wide { 320. } else { 288. }))
-                    .p(px(1.))
-                    .flex()
-                    .flex_col()
-                    .occlude()
-                    .on_mouse_down_out(on.listener(|this, _, _, cx| this.dismiss_popover(cx)))
-                    .opacity(opacity)
-                    .child(scaled_face(picker_face(), scale, Origin::BottomLeft, 16.))
-                    .child(
-                        div()
-                            .p(px(6.))
-                            .flex()
-                            .flex_col()
-                            .children(rows.iter().enumerate().map(|(i, row)| {
-                                let pick = row.pick.clone();
-                                picker_row_now(("model", i), row.name.clone(), row.description.clone(), row.on, row.now)
-                                    .debug_selector(move || format!("model-row-{i}"))
-                                    .when(wide, |b| b.min_h(px(48.)))
-                                    // `i === active && bg-white/[0.07]`, `duration-100`.
-                                    .when(row.lit, |b| b.bg(rgba(0xffffff12)))
-                                    .on_hover(on.listener(move |this, hovered: &bool, _, cx| {
-                                        this.hover_list_row(i, *hovered, cx)
-                                    }))
-                                    .on_click(on.listener(move |this, _, window, cx| {
-                                        this.pick_in_list(pick.clone(), window, cx)
-                                    }))
-                            })),
-                    ),
-            )
-            .with_priority(1)
-            .into_any_element()
-        },
-    )
 }
 
 /// Under the message box: how it sends (or what became of the last input), and how much is written.
@@ -3346,135 +3127,58 @@ fn render_hints(
         })
 }
 
-/// A file attached to the message box, as its chip draws it.
-#[derive(Clone)]
-struct Chip {
-    id: u64,
-    name: String,
-    size: String,
-    icon: &'static str,
-    thumb: Option<Arc<RenderImage>>,
-}
-
-/// Preview chips for files attached to the composer, matching gasho-web's `PromptInput`: the row opens and closes,
-/// and each chip comes and goes, the rest moving to where they are laid out anew.
-fn render_attachments(detail: &Detail, on: &Listeners<Root>) -> impl IntoElement + use<> {
-    let chips: Vec<(usize, Chip)> = detail
-        .attachments
-        .items()
-        .iter()
-        .map(|file| {
-            let chip = Chip {
-                id: file.id,
-                name: file.name.clone(),
-                size: attachment::format_bytes(file.size),
-                icon: attachment::kind_of(&file.name, file.mime.as_deref()).icon_name(),
-                thumb: detail.attachment_thumbs.get(&file.id).cloned(),
-            };
-            (file.id as usize, chip)
+/// Preview chips for files attached to the composer, matching gasho-web's `PromptInput` (egpui's [`PromptChips`]): the
+/// row opens and closes, and each chip comes and goes, the rest moving to where they are laid out anew. The remove
+/// buttons take no focus: Tab does not reach them.
+fn render_attachments(detail: &Detail, cx: &Context<Root>) -> PromptChips {
+    let view = cx.weak_entity();
+    let chips = detail.attachments.items().iter().map(|file| {
+        let chip = PromptChip::new(file.id as usize, file.name.clone(), attachment::format_bytes(file.size));
+        match detail.attachment_thumbs.get(&file.id) {
+            Some(image) => chip.thumbnail(image.clone()),
+            None => {
+                let kind = attachment::kind_of(&file.name, file.mime.as_deref()).icon_name();
+                chip.icon(move |color| icon(kind, 18., color).into_any_element())
+            }
+        }
+    });
+    PromptChips::new("attachments", chips)
+        .on_remove(move |id, _, cx| {
+            view.update(cx, |this, cx| this.remove_attachment(id as u64, cx)).ok();
         })
-        .collect();
-    let on = on.clone();
-    presence(
-        "attachments",
-        (!chips.is_empty()).then_some(chips),
-        motion::ATTACHMENTS,
-        move |chips, [part, opacity]| {
-            let on = on.clone();
-            let row = presence_list(
-                "attachment-chips",
-                div().flex().flex_wrap().gap_2().px_1().pb_2(),
-                chips.clone(),
-                motion::ATTACHMENT,
-                move |chip, [opacity, scale]| render_chip(chip, opacity, scale, &on),
-            )
-            .still_at_first()
-            .sliding(DurationSpring::ATTACHMENT);
-            div()
-                .flex()
-                .flex_col()
-                .opacity(opacity)
-                .child(part_height("attachments-height", part, row))
-                .into_any_element()
-        },
-    )
-    .still_at_first()
-}
-
-fn render_chip(chip: &Chip, opacity: f32, scale: f32, on: &Listeners<Root>) -> AnyElement {
-    let id = chip.id;
-    div()
-        .flex_none()
-        .h(px(48.))
-        .max_w_full()
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .py(px(7.))
-        .pl(px(7.))
-        .pr(px(5.))
-        .opacity(opacity)
-        .child(scaled_face(
-            div().bg(rgba(0xffffff0d)).border_1().border_color(rgba(0xffffff0f)),
-            scale,
-            Origin::Center,
-            12.,
-        ))
-        .child(
-            div()
-                .flex_none()
-                .size(px(36.))
-                .rounded(px(RADIUS_LG))
-                .bg(rgba(0xffffff12))
-                .overflow_hidden()
-                .flex()
-                .items_center()
-                .justify_center()
-                .map(|b| match chip.thumb.clone() {
-                    Some(image) => b.child(img(image).size_full().object_fit(ObjectFit::Cover)),
-                    None => b.child(icon(chip.icon, 18., NEUTRAL_500())),
-                }),
-        )
-        .child(
-            div()
-                .min_w_0()
-                .pr_1()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .max_w(px(208.))
-                        .truncate()
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(NEUTRAL_200())
-                        .child(chip.name.clone()),
-                )
-                .child(
-                    div()
-                        .whitespace_nowrap()
-                        .text_size(px(11.5))
-                        .text_color(NEUTRAL_500())
-                        .child(chip.size.clone()),
-                ),
-        )
-        .child(
-            div()
-                .id(("remove-attachment", id as usize))
-                .flex_none()
-                .size(px(32.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(RADIUS_LG))
-                .cursor_pointer()
-                // `softBtn`'s `active:scale-[0.94]`.
-                .press(0.94, Tween::TRANSITION)
-                .hover_now(|b| b.bg(rgba(0xffffff14)))
-                .on_click(on.listener(move |this, _, _, cx| this.remove_attachment(id, cx)))
-                .child(pressed_icon(icon("x", 14., NEUTRAL_500()))),
-        )
-        .into_any_element()
+        .focusable(false)
+        .remove_button(|_, button| {
+            button
+                .colors(|c| {
+                    c.ground = rgba(0xffffff14).into();
+                    c.ink = NEUTRAL_500().into();
+                    c.ink_active = NEUTRAL_500().into();
+                    c.outline = None;
+                })
+                .metrics(|m| {
+                    m.height = px(32.);
+                    m.width = Some(px(32.));
+                    m.radius = Some(px(RADIUS_LG));
+                    m.press_scale = Some(0.94);
+                })
+        })
+        .remove_icon(|ink, scale| icon("x", 14. * scale, ink).into_any_element())
+        .colors(|c| {
+            c.background = rgba(0xffffff0d).into();
+            c.ring = None;
+            c.border = Some(rgba(0xffffff0f).into());
+            c.thumbnail_background = rgba(0xffffff12).into();
+            c.icon = NEUTRAL_500().into();
+            c.name = NEUTRAL_200().into();
+            c.size = NEUTRAL_500().into();
+        })
+        .metrics(|m| {
+            m.radius = Some(12.);
+            m.name_max_width = 208.;
+            m.row_padding_bottom = 8.;
+            m.enter_scale = Some(0.9);
+            m.slide = Some(egpui::motion::Spring::from_duration(0.3, 0.1));
+        })
 }
 
 #[cfg(test)]
@@ -3495,11 +3199,7 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod send_tests {
-    use std::cell::Cell;
-    use std::rc::Rc;
-
     use super::super::tests::root_for_test;
-    use super::*;
 
     // gasho-web's stop button keeps its `whileHover` as a message is written under it; gpui's `on_hover` let it go
     // from a key's press.
@@ -3543,77 +3243,6 @@ mod send_tests {
             "a"
         );
         assert!(hovered(cx), "a key leaves it");
-    }
-
-    // gasho-web's `whileTap={reduce ? undefined : { scale: 0.92 }}`.
-    #[test]
-    fn pressed_the_send_button_shrinks_to_92_percent_but_not_where_the_os_asks_for_less_motion() {
-        use gpui::{Modifiers, MouseButton, TestAppContext};
-
-        use super::super::anim::set_motion_reduced;
-        use super::super::parts::window_for_test;
-        use super::super::{INPUT, Screen};
-
-        for (reduce, side) in [(false, 36.8), (true, 40.)] {
-            let mut cx = TestAppContext::single();
-            let (root, cx) = window_for_test(&mut cx, |cx| {
-                set_motion_reduced(cx, reduce);
-                let mut root = root_for_test("m1", "s1", cx);
-                let Screen::Connected(live) = &mut root.screen else {
-                    unreachable!("the tests' window is connected")
-                };
-                live.machines.list = vec![
-                    serde_json::from_value(serde_json::json!({
-                        "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0",
-                        "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}]
-                    }))
-                    .expect("a machine"),
-                ]
-                .into();
-                root
-            });
-            cx.run_until_parked();
-            cx.update(|window, cx| window.focus(&root.read(cx).focus(INPUT, cx), cx));
-            cx.simulate_keystrokes("a");
-            cx.run_until_parked();
-            let send = cx.debug_bounds("send").expect("the send button is drawn");
-            cx.simulate_mouse_move(send.center(), None, Modifiers::none());
-            cx.simulate_mouse_down(send.center(), MouseButton::Left, Modifiers::none());
-            // Once the spring has come to rest.
-            cx.executor().advance_clock(std::time::Duration::from_secs(1));
-            root.update(cx, |_, cx| cx.notify());
-            cx.run_until_parked();
-            let face = cx.debug_bounds("send-face").expect("its face is drawn");
-            // gpui draws it on whole pixels.
-            assert!(
-                (face.size.width.as_f32() - side).abs() <= 0.5,
-                "reduced {reduce}: {face:?}"
-            );
-            assert_eq!(face.center(), send.center(), "about its middle");
-        }
-    }
-
-    #[test]
-    fn a_button_let_go_draws_the_window_s_state_again_only_where_it_held_the_send_button_down() {
-        gpui_platform::headless().run(|cx| {
-            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
-            let notified = Rc::new(Cell::new(0));
-            let _counting = cx.observe(&root, {
-                let notified = notified.clone();
-                move |_, _| notified.set(notified.get() + 1)
-            });
-            let press = |pressed: bool, cx: &mut gpui::App| {
-                root.update(cx, |root, cx| {
-                    point_at_send(root, |detail| &mut detail.send_pressed, pressed, cx)
-                });
-            };
-            press(false, cx);
-            assert_eq!(notified.get(), 0, "let go elsewhere");
-            press(true, cx);
-            press(false, cx);
-            assert_eq!(notified.get(), 2);
-            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
-        });
     }
 }
 
@@ -5125,39 +4754,6 @@ mod details_tests {
         assert!(!shown(cx));
         cx.simulate_keystrokes("a");
         assert!(shown(cx), "typed in again");
-    }
-
-    // `ring-white/[0.09] focus-within:ring-white/25`, and the shell's `ring-amber-400/40 focus-within:ring-amber-400/60`.
-    #[test]
-    fn the_box_s_border_lights_with_the_focus() {
-        assert_eq!(box_border(false, 0.), rgba(0xffffff17).into());
-        assert_eq!(box_border(false, 1.), rgba(0xffffff40).into());
-        assert_eq!(box_border(true, 0.), alpha(AMBER_400, 0x66).into());
-        assert_eq!(box_border(true, 1.), alpha(AMBER_400, 0x99).into());
-    }
-
-    // 4rtofl/Gasho.Web#336: `ring-1` over `shadow-[0_1px_2px_rgba(0,0,0,0.04),0_18px_40px_-24px_rgba(0,0,0,0.25)]`,
-    // all box-shadows: the ring 1px out from the edge, unblurred, drawn over the shadow (last here, as gpui paints).
-    #[test]
-    fn the_box_draws_its_ring_over_its_shadow() {
-        for (shell, along) in [(false, 0.), (false, 1.), (true, 0.), (true, 0.5)] {
-            let [far, near, ring] = <[BoxShadow; 3]>::try_from(box_shadows(shell, along)).unwrap();
-            assert_eq!(far, css_shadow(0., 18., 40., -24., hsla(0., 0., 0., 0.25)));
-            assert_eq!(near, css_shadow(0., 1., 2., 0., hsla(0., 0., 0., 0.04)));
-            assert_eq!(ring, css_shadow(0., 0., 0., 1., box_border(shell, along)));
-        }
-    }
-
-    // `softBtn` and `BUTTON`: `text-neutral-500`, `hover:bg-white/[0.07] hover:text-neutral-100`, and the background
-    // tasks' button so while its list is open.
-    #[test]
-    fn a_toolbar_button_lights_under_the_pointer_and_while_open() {
-        let rest = (Hsla::transparent_black(), NEUTRAL_500().into());
-        let lit = (rgba(0xffffff12).into(), rgb(0xf5f5f5).into());
-        assert_eq!(soft_button(true, false, 0.), rest);
-        assert_eq!(soft_button(true, false, 1.), lit);
-        assert_eq!(soft_button(true, true, 0.), lit);
-        assert_eq!(soft_button(false, false, 1.), rest, "a disabled one does not change");
     }
 
     // gasho-web's `flashError`: 5 seconds, from the last one.

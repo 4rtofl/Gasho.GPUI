@@ -24,6 +24,7 @@ use gasho_gpui::attachment;
 use gasho_gpui::transcript_group::is_shell_input;
 use gpui::{App, FocusHandle, Keystroke, Window};
 
+use super::focus_ring::focus_by_last_input;
 use super::pickers::{Pickers, Tool};
 use super::{INPUT, Popover, Root, Screen};
 
@@ -219,7 +220,7 @@ impl Root {
         let Some(&first) = self.toolbar_stops(cx).first() else {
             return false;
         };
-        window.focus(self.stop_focus(first), cx);
+        focus_by_last_input(self.stop_focus(first), window, cx);
         true
     }
 
@@ -227,7 +228,7 @@ impl Root {
     /// from the box went before the toolbar took it.
     fn tab_from_stop(&mut self, from: Stop, back: bool, window: &mut Window, cx: &mut gpui::Context<Self>) {
         // On the session's screen, on from the button as through the rest of it (an open list has the keys meanwhile).
-        window.focus(self.stop_focus(from), cx);
+        focus_by_last_input(self.stop_focus(from), window, cx);
         if self.tab_session(back, window, cx) {
             return;
         }
@@ -240,7 +241,7 @@ impl Root {
             (None, false) => None,
         };
         match next {
-            Some(stop) => window.focus(self.stop_focus(stop), cx),
+            Some(stop) => focus_by_last_input(self.stop_focus(stop), window, cx),
             None if back => window.focus(&self.focus(INPUT, cx), cx),
             None => self.tab_past_toolbar(window, cx),
         }
@@ -294,7 +295,7 @@ impl Root {
             _ => Stop::Model,
         };
         self.pick(pick, true, cx);
-        window.focus(self.stop_focus(button), cx);
+        focus_by_last_input(self.stop_focus(button), window, cx);
     }
 
     /// The keys of the toolbar's buttons and of their open lists: whether `keystroke` was one.
@@ -363,7 +364,7 @@ impl Root {
             }
             "escape" => {
                 self.close_popover(cx);
-                window.focus(&self.toolbar_focus.model, cx);
+                focus_by_last_input(&self.toolbar_focus.model, window, cx);
                 return true;
             }
             "tab" => {
@@ -429,7 +430,7 @@ impl Root {
             }
             "escape" => {
                 self.close_popover(cx);
-                window.focus(&self.toolbar_focus.effort, cx);
+                focus_by_last_input(&self.toolbar_focus.effort, window, cx);
                 return true;
             }
             // Radix's menu keeps the focus in it.
@@ -484,7 +485,7 @@ impl Root {
             }
             "escape" => {
                 self.close_popover(cx);
-                window.focus(&self.toolbar_focus.tools, cx);
+                focus_by_last_input(&self.toolbar_focus.tools, window, cx);
                 return true;
             }
             "tab" => return true,
