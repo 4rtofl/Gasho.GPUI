@@ -176,10 +176,7 @@ pub(super) fn stat_card(card: StatCard, wide: bool, reduced: bool) -> AnyElement
         .period(card.period)
         .animated(!reduced)
         .leading(icon(card.icon, 14., SUBTLE_FG()))
-        .delta_pill(false)
-        // The page's ground, where the tile's round corners clip the sparkline: the area's gradient stays where
-        // `overflow-hidden` leaves it.
-        .corner_ground(BACKGROUND());
+        .delta_pill(false);
     let mut scroll = None;
     if let Some(trend) = card.trend {
         let what = trend.previous_label;
