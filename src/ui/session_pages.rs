@@ -3919,27 +3919,24 @@ mod layer_tests {
             cx.notify();
         });
         cx.run_until_parked();
-        let state = |i: usize| {
-            root.read_with(cx, |root, _| {
-                let turns = root.detail_ref().unwrap().transcript.turns.as_ref().unwrap();
-                turns::turn_state(&turns[i], false, SessionStatus::Busy)
-            })
-        };
-        assert_eq!(state(1), TurnState::Ask);
-        assert_eq!(state(2), TurnState::Done);
+        let states = root.read_with(cx, |root, _| {
+            let turns = root.detail_ref().unwrap().transcript.turns.as_ref().unwrap();
+            [1, 2].map(|i| turns::turn_state(&turns[i], false, SessionStatus::Busy))
+        });
+        assert_eq!(states, [TurnState::Ask, TurnState::Done]);
 
         // 400px over 91 ticks: 4px each, and a bar of 2px by 14 in each, the latest's 24.
         assert_eq!(turns::tick_width(COUNT), 4.);
-        let bounds = |name: &str, i: usize| {
+        fn bounds(cx: &mut VisualTestContext, name: &str, i: usize) -> Bounds<Pixels> {
             cx.debug_bounds(&format!("{name}-{i}"))
                 .unwrap_or_else(|| panic!("{name}-{i}"))
-        };
-        let first = bounds("tick", 0);
+        }
+        let first = bounds(cx, "tick", 0);
         for i in 0..COUNT {
-            let place = bounds("tick", i);
+            let place = bounds(cx, "tick", i);
             assert_eq!(place.origin.x, first.origin.x + px(4. * i as f32), "tick {i}");
             assert_eq!(place.size.width, px(4.), "tick {i}");
-            let bar = bounds("tick-mark", i);
+            let bar = bounds(cx, "tick-mark", i);
             let tall = if i + 1 < COUNT { 14. } else { 24. };
             assert_eq!(bar.size, gpui::size(px(2.), px(tall)), "tick {i}, asks: {}", asks(i));
             assert_eq!(bar.center(), place.center(), "tick {i}");
@@ -3953,7 +3950,7 @@ mod layer_tests {
         cx.run_until_parked();
         for i in [COUNT - 3, COUNT - 2] {
             assert_eq!(
-                bounds("listed-tick-mark", i).size,
+                bounds(cx, "listed-tick-mark", i).size,
                 gpui::size(px(4.), px(14.)),
                 "row {i}, asks: {}",
                 asks(i)
