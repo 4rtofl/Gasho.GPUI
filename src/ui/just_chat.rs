@@ -1513,6 +1513,7 @@ mod tests {
     }
 
     /// The Beta feature chat-attachments as gasho-hub tells it, `on` or not.
+    #[cfg(target_os = "linux")]
     fn chat_attachments(on: bool) -> gasho_gpui::state::BetaInfo {
         serde_json::from_value(json!({
             "channel": "beta",
