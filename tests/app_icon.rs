@@ -1,0 +1,190 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+mod common;
+
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use gasho_gpui::app_icon::{
+    APP_ID, Installed, LINUX_ICON, MAC_ICON, data_dir, desktop_entry, desktop_entry_path, icon_path, install,
+};
+
+fn env<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
+    move |name| vars.iter().find(|(n, _)| *n == name).map(|(_, v)| OsString::from(v))
+}
+
+/// The value of `key` in the desktop entry `entry`.
+fn value<'a>(entry: &'a str, key: &str) -> Option<&'a str> {
+    entry.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
+}
+
+#[test]
+fn the_data_folder_is_xdg_data_home_when_absolute_else_under_home() {
+    assert_eq!(
+        data_dir(env(&[("XDG_DATA_HOME", "/data"), ("HOME", "/home/u")])),
+        Some(PathBuf::from("/data"))
+    );
+    for xdg in ["", "relative/data"] {
+        assert_eq!(
+            data_dir(env(&[("XDG_DATA_HOME", xdg), ("HOME", "/home/u")])),
+            Some(PathBuf::from("/home/u/.local/share")),
+            "XDG_DATA_HOME={xdg:?}"
+        );
+    }
+    assert_eq!(
+        data_dir(env(&[("HOME", "/home/u")])),
+        Some(PathBuf::from("/home/u/.local/share"))
+    );
+    assert_eq!(data_dir(env(&[])), None);
+    assert_eq!(data_dir(env(&[("HOME", "")])), None);
+}
+
+#[test]
+fn the_entry_and_the_icon_go_where_the_shells_look_for_the_app_id() {
+    let data = Path::new("/home/u/.local/share");
+    assert_eq!(APP_ID, "gasho-gpui");
+    assert_eq!(
+        desktop_entry_path(data),
+        PathBuf::from("/home/u/.local/share/applications/gasho-gpui.desktop")
+    );
+    assert_eq!(
+        icon_path(data),
+        PathBuf::from("/home/u/.local/share/icons/hicolor/256x256/apps/gasho-gpui.png")
+    );
+}
+
+#[test]
+fn the_entry_starts_the_executable_with_the_app_ids_icon() {
+    assert_eq!(
+        desktop_entry(Path::new("/opt/gasho/gasho-gpui")).as_deref(),
+        Some(
+            "[Desktop Entry]\n\
+             Type=Application\n\
+             Name=Gasho\n\
+             Comment=Gasho のネイティブアプリ\n\
+             Exec=/opt/gasho/gasho-gpui\n\
+             Icon=gasho-gpui\n\
+             StartupWMClass=gasho-gpui\n\
+             Terminal=false\n\
+             Categories=Development;\n"
+        )
+    );
+}
+
+#[test]
+fn a_path_the_spec_reserves_characters_of_is_quoted_and_escaped() {
+    let exec = |path: &str| desktop_entry(Path::new(path)).map(|entry| value(&entry, "Exec").unwrap().to_owned());
+    assert_eq!(
+        exec("/home/u/My Apps/gasho-gpui").as_deref(),
+        Some("\"/home/u/My Apps/gasho-gpui\"")
+    );
+    assert_eq!(
+        exec("/home/u/$x/gasho-gpui").as_deref(),
+        Some("\"/home/u/\\\\$x/gasho-gpui\"")
+    );
+    assert_eq!(
+        exec("/home/u/a\"b/gasho-gpui").as_deref(),
+        Some("\"/home/u/a\\\\\"b/gasho-gpui\"")
+    );
+    assert_eq!(
+        exec("/home/u/a\\b/gasho-gpui").as_deref(),
+        Some("\"/home/u/a\\\\\\\\b/gasho-gpui\"")
+    );
+    assert_eq!(
+        exec("/home/u/100%/gasho-gpui").as_deref(),
+        Some("/home/u/100%%/gasho-gpui")
+    );
+    assert_eq!(exec("/home/u/a\nb/gasho-gpui"), None);
+}
+
+#[test]
+fn the_pictures_are_256_px_pngs() {
+    for icon in [LINUX_ICON, MAC_ICON] {
+        assert_eq!(&icon[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(&icon[12..16], b"IHDR");
+        assert_eq!(u32::from_be_bytes(icon[16..20].try_into().unwrap()), 256);
+        assert_eq!(u32::from_be_bytes(icon[20..24].try_into().unwrap()), 256);
+    }
+}
+
+#[test]
+fn install_writes_what_is_missing_and_nothing_when_it_is_there() {
+    let data = common::temp_dir("app-icon-install");
+    let exe = Path::new("/opt/gasho/gasho-gpui");
+
+    let written = install(&data, exe).unwrap();
+    assert_eq!(
+        written,
+        Installed {
+            desktop_entry: true,
+            icon: true
+        }
+    );
+    let entry = fs::read_to_string(desktop_entry_path(&data)).unwrap();
+    assert_eq!(Some(entry.as_str()), desktop_entry(exe).as_deref());
+    assert_eq!(fs::read(icon_path(&data)).unwrap(), LINUX_ICON);
+
+    // The same files are left as they are, down to their time.
+    let modified = |path: PathBuf| fs::metadata(path).unwrap().modified().unwrap();
+    let times = (modified(desktop_entry_path(&data)), modified(icon_path(&data)));
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    assert_eq!(install(&data, exe).unwrap(), Installed::default());
+    assert_eq!((modified(desktop_entry_path(&data)), modified(icon_path(&data))), times);
+
+    // Nothing is left beside them.
+    let names = |dir: PathBuf| {
+        let mut names: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(data.join("applications")), ["gasho-gpui.desktop"]);
+    assert_eq!(names(icon_path(&data).parent().unwrap().to_owned()), ["gasho-gpui.png"]);
+}
+
+#[test]
+fn install_rewrites_the_entry_when_the_executable_has_moved() {
+    let data = common::temp_dir("app-icon-moved");
+    install(&data, Path::new("/opt/gasho/gasho-gpui")).unwrap();
+
+    let moved = Path::new("/home/u/bin/gasho-gpui");
+    assert_eq!(
+        install(&data, moved).unwrap(),
+        Installed {
+            desktop_entry: true,
+            icon: false
+        }
+    );
+    let entry = fs::read_to_string(desktop_entry_path(&data)).unwrap();
+    assert_eq!(value(&entry, "Exec"), Some("/home/u/bin/gasho-gpui"));
+}
+
+#[test]
+fn install_rewrites_a_file_that_holds_something_else() {
+    let data = common::temp_dir("app-icon-other");
+    fs::create_dir_all(icon_path(&data).parent().unwrap()).unwrap();
+    fs::write(icon_path(&data), b"old picture").unwrap();
+    fs::create_dir_all(data.join("applications")).unwrap();
+    fs::write(desktop_entry_path(&data), "[Desktop Entry]\nName=Old\n").unwrap();
+
+    let exe = Path::new("/opt/gasho/gasho-gpui");
+    assert_eq!(
+        install(&data, exe).unwrap(),
+        Installed {
+            desktop_entry: true,
+            icon: true
+        }
+    );
+    assert_eq!(fs::read(icon_path(&data)).unwrap(), LINUX_ICON);
+    assert_eq!(fs::read_to_string(desktop_entry_path(&data)).ok(), desktop_entry(exe));
+}
+
+#[test]
+fn install_refuses_an_executable_no_entry_can_start_and_writes_nothing() {
+    let data = common::temp_dir("app-icon-refused");
+    assert!(install(&data, Path::new("/opt/a\nb/gasho-gpui")).is_err());
+    assert!(!data.join("applications").exists());
+    assert!(!data.join("icons").exists());
+}
