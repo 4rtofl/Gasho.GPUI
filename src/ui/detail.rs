@@ -696,14 +696,6 @@ struct HitAbove {
     under: Pixels,
 }
 
-impl IntoElement for HitAbove {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for HitAbove {
     type RequestLayoutState = ();
     type PrepaintState = ();
