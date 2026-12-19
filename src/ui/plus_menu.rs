@@ -178,7 +178,13 @@ impl Root {
         if !self.plus_for_test.is_empty() {
             return self.plus_for_test.clone();
         }
-        super::dialogs::switch_account::plus_item(live).into_iter().collect()
+        let beta = live.machines.beta_enabled(gasho_gpui::state::SCHEDULED_MESSAGES);
+        (live
+            .open_session()
+            .and_then(|(machine, _)| super::scheduled::plus_item(machine, beta)))
+        .into_iter()
+        .chain(super::dialogs::switch_account::plus_item(live))
+        .collect()
     }
 
     /// The rows of the open session's "＋" menu, as drawn: none while it shows the attach button.
