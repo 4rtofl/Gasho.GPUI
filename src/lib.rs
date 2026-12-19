@@ -7,6 +7,7 @@
 
 pub mod api_account;
 pub mod app_badge;
+pub mod app_icon;
 pub mod attachment;
 pub mod automation;
 pub mod bulk_update;
@@ -41,6 +42,7 @@ pub mod release_channel;
 pub mod reply_image;
 pub mod reply_turns;
 pub mod reply_visual;
+pub mod schedule;
 pub mod senju;
 pub mod session;
 pub mod sidebar_items;

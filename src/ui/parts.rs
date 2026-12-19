@@ -30,7 +30,7 @@ use gpui::{
     AnyElement, AnyView, App, Bounds, Canvas, ContentMask, Context, Element, ElementId, Empty, Entity, GlobalElementId,
     InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
     Pixels, Render, SharedString, Size, Style, StyleRefinement, Task, WeakEntity, Window, canvas, deferred, div,
-    prelude::*, rems,
+    prelude::*, px, rems,
 };
 
 use super::anim::{self, Layer, Slots};
@@ -42,7 +42,7 @@ use super::theme::{BACKGROUND, FOREGROUND, TwText};
 use super::trail::Way;
 use super::{
     Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, conversation_pick,
-    dialogs, fonts, palette, terminal,
+    dialogs, fonts, palette, sidebar, terminal, window_controls,
 };
 
 /// A value with how many times it was taken to be changed, for what is drawn from it to tell whether it changed.
@@ -432,6 +432,39 @@ impl Render for Shell {
             // Of the same priority, it is drawn after the dialogs, which `Root` deferred before it.
             .child(deferred(parts.over_modals.clone()).with_priority(dialogs::MODAL_PRIORITY))
             .child(deferred(parts.over_palette.clone()).with_priority(palette::PRIORITY))
+            .when(window_controls::shown(), |b| {
+                // The top bar over a narrow window's page is as high as the buttons at its right.
+                let connected = matches!(root.screen, Screen::Connected(_));
+                let narrow = connected && sidebar::is_narrow(f32::from(window.viewport_size().width));
+                let height = if narrow {
+                    sidebar::TOP_BAR
+                } else {
+                    window_controls::HEIGHT
+                };
+                // With no sidebar, the window is dragged by its top, left of the buttons.
+                b.when(!connected, |b| {
+                    b.child(window_controls::drags(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right(px(window_controls::WIDTH))
+                            .h(px(window_controls::HEIGHT)),
+                        "window-drag-top",
+                    ))
+                })
+                // Over all the rest, the dialogs and the palette too, as the system's titlebar is.
+                .child(
+                    deferred(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .child(window_controls::render(window.is_maximized(), height)),
+                    )
+                    .with_priority(window_controls::PRIORITY),
+                )
+            })
     }
 }
 

@@ -2332,40 +2332,44 @@ fn waiting_view(since: Option<f64>, scale: f32, clock: &Clock) -> impl IntoEleme
         )
 }
 
-/// A turn's tick: a bar, or a round dot for one that asks; the page shown is taller, ringed. It pulses while its turn
-/// works or waits ([`tick_pulses`]).
+/// A turn's tick: a bar of its state's color, for a turn that asks too (a dot is wider than a tick's place among many
+/// turns, 4rtofl/Gasho.Epic#1056); the page shown is taller, ringed. It pulses while its turn works or waits
+/// ([`tick_pulses`]). `name`, `i`: its id, and its debug selector `{name}-{i}`.
 fn tick_mark(
-    id: impl Into<ElementId>,
+    (name, i): (&'static str, usize),
     state: TurnState,
     current: bool,
     width: f32,
     layer: Option<&Slots>,
 ) -> AnyElement {
-    let round = matches!(state, TurnState::Ask | TurnState::Wait);
-    let (w, h) = if round {
-        let size = if current { 12. } else { 8. };
-        (size, size)
-    } else {
-        ((width - 4.).clamp(2., 6.), if current { 24. } else { 14. })
-    };
-    let radius = if round { 6. } else { 2. };
+    let (w, h) = tick_size(width, current);
     let mark = move || {
         div()
+            .debug_selector(move || format!("{name}-{i}"))
             .flex_none()
             .w(px(w))
             .h(px(h))
-            .rounded(px(radius))
+            .rounded(px(TICK_RADIUS))
             .bg(rgb(state.color()))
     };
     if current {
-        return ringed(mark(), w, h, radius).into_any_element();
+        return ringed(mark(), w, h, TICK_RADIUS).into_any_element();
     }
     if tick_pulses(state, current) {
-        detail::place(anim::pulse(id, 0.7, mark), layer)
+        detail::place(anim::pulse((name, i), 0.7, mark), layer)
     } else {
         mark().opacity(0.7).into_any_element()
     }
 }
+
+/// How wide and high a turn's tick is drawn in a place `width` wide (gasho-web's `TickMark`): `width - 4`, from 2 to
+/// 6px, by 14px, or 24px for the page shown.
+fn tick_size(width: f32, current: bool) -> (f32, f32) {
+    ((width - 4.).clamp(2., 6.), if current { 24. } else { 14. })
+}
+
+/// How round a tick's corners are (`border-radius: 2px`).
+const TICK_RADIUS: f32 = 2.;
 
 /// The page shown's tick in its ring (`box-shadow: 0 0 0 2px surface, 0 0 0 3px #ededed`): out of the room it takes,
 /// as a shadow is.
@@ -4039,6 +4043,67 @@ mod layer_tests {
         assert_eq!(ring.center(), tick.center());
         // 400px over 2 ticks, 16px at most: a bar of 16 - 4 = 6px by 24, and 2 + 1px around it.
         assert_eq!(ring.size, gpui::size(px(12.), px(30.)));
+    }
+
+    // gasho-web's `TickMark` (4rtofl/Gasho.Web#297): a turn that asked is a bar as the others are, told by its color
+    // only; its dot was wider than a tick's place among many turns, and went over its neighbors' (4rtofl/Gasho.Epic#1056).
+    // The list's rows have the same bars.
+    #[test]
+    fn the_tick_of_a_turn_that_asked_is_a_bar_of_the_others_size_among_many_turns() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = paged(&mut cx);
+        const COUNT: usize = 91;
+        let asks = |i: usize| i % 3 == 1 && i + 1 < COUNT;
+        root.update(cx, |root, cx| {
+            let turns = (0..COUNT)
+                .map(|i| {
+                    let index = if i + 1 < COUNT { i } else { 105 };
+                    let state = if asks(i) { "ask" } else { "done" };
+                    json!({"index": index, "uuid": format!("e{index}"), "prompt": format!("{i}"),
+                        "title": {"text": format!("{i}"), "state": state, "by": "mark"}})
+                })
+                .collect::<Vec<_>>();
+            root.detail_mut().unwrap().transcript.turns = serde_json::from_value(json!(turns)).unwrap();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let states = root.read_with(cx, |root, _| {
+            let turns = root.detail_ref().unwrap().transcript.turns.as_ref().unwrap();
+            [1, 2].map(|i| turns::turn_state(&turns[i], false, SessionStatus::Busy))
+        });
+        assert_eq!(states, [TurnState::Ask, TurnState::Done]);
+
+        // 400px over 91 ticks: 4px each, and a bar of 2px by 14 in each, the latest's 24.
+        assert_eq!(turns::tick_width(COUNT), 4.);
+        fn bounds(cx: &mut VisualTestContext, name: &str, i: usize) -> Bounds<Pixels> {
+            cx.debug_bounds(format!("{name}-{i}").leak())
+                .unwrap_or_else(|| panic!("{name}-{i}"))
+        }
+        let first = bounds(cx, "tick", 0);
+        for i in 0..COUNT {
+            let place = bounds(cx, "tick", i);
+            assert_eq!(place.origin.x, first.origin.x + px(4. * i as f32), "tick {i}");
+            assert_eq!(place.size.width, px(4.), "tick {i}");
+            let bar = bounds(cx, "tick-mark", i);
+            let tall = if i + 1 < COUNT { 14. } else { 24. };
+            assert_eq!(bar.size, gpui::size(px(2.), px(tall)), "tick {i}, asks: {}", asks(i));
+            assert_eq!(bar.center(), place.center(), "tick {i}");
+        }
+        // The page shown's ring, 2 + 1px around its bar.
+        let ring = cx.debug_bounds("tick-ring").expect("the page shown's ring");
+        assert_eq!(ring.size, gpui::size(px(8.), px(30.)));
+
+        // The list's rows: a bar in an 8px place, 4px by 14, for a turn that asked as for one that did not.
+        cx.update(|window, cx| root.update(cx, |root, cx| root.open_turn_list(window, cx)));
+        cx.run_until_parked();
+        for i in [COUNT - 3, COUNT - 2] {
+            assert_eq!(
+                bounds(cx, "listed-tick-mark", i).size,
+                gpui::size(px(4.), px(14.)),
+                "row {i}, asks: {}",
+                asks(i)
+            );
+        }
     }
 
     // While Claude asks, its card takes the message box's place (`-mx-2 -mt-2 mb-2`), with the row at its top.

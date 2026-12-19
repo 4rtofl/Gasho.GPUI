@@ -14,10 +14,10 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gasho_gpui::state::{
-    ANTIGRAVITY, AccountLogin, AgentAccount, AgentAccounts, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo,
-    Machines, SessionStatus, agent_name, display_name,
+    ANTIGRAVITY, ANTIGRAVITY_USAGE, AccountLogin, AgentAccount, AgentAccounts, CLAUDE, CODEX, ClientToHub,
+    CommandResult, MachineInfo, Machines, SessionStatus, agent_name, display_name,
 };
-use gasho_gpui::usage::{account_usage_line, now_ms};
+use gasho_gpui::usage::{account_usage_line, antigravity_usage_lines, now_ms};
 use gpui::{
     AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight, SharedString,
     Stateful, Subscription, Window, div, prelude::*, px,
@@ -394,14 +394,18 @@ impl Accounts {
 }
 
 /// The logged-in accounts whose usage the list shows, as gasho-web's `usageTargets`: of the connected working servers
-/// whose gasho-daemon reads it.
+/// whose gasho-daemon reads it; Antigravity's too while the Beta feature [`ANTIGRAVITY_USAGE`] is enabled.
 fn usage_targets(machines: &Machines) -> Vec<(String, &'static str, String)> {
+    let agy = machines.beta_enabled(ANTIGRAVITY_USAGE);
     machines
         .list
         .iter()
         .filter(|m| m.connected && m.can_read_account_usage)
         .flat_map(|m| {
-            AGENTS.into_iter().flat_map(move |agent| {
+            let agents = AGENTS
+                .into_iter()
+                .chain((agy && m.can_read_antigravity_usage).then_some(ANTIGRAVITY));
+            agents.flat_map(move |agent| {
                 m.agent_accounts(agent)
                     .into_iter()
                     .flat_map(|a| &a.accounts)
@@ -1268,8 +1272,22 @@ fn render_agent(
 }
 
 /// An account's usage under its name, as gasho-web's `AccountUsage`: its share of each limit, else that it has none,
-/// is being read, or why it was not (in amber).
+/// is being read, or why it was not (in amber). Antigravity's: a line for each group of models, and nothing when agy
+/// told none (not logged in).
 fn usage_note(known: Option<&gasho_gpui::state::MachineUsage>, agent: &str) -> Option<Div> {
+    if agent == ANTIGRAVITY {
+        let lines = antigravity_usage_lines(known, now_ms());
+        if lines.is_empty() {
+            let error = known.and_then(|k| k.error.clone())?;
+            return Some(small_note(error).truncate().text_color(rgb(AMBER_400)));
+        }
+        return Some(
+            div()
+                .flex()
+                .flex_col()
+                .children(lines.into_iter().map(|line| small_note(line).truncate().tabular_nums())),
+        );
+    }
     let line = account_usage_line(known, agent, now_ms());
     let none = agent == CLAUDE && known.and_then(|k| k.usage.as_ref()).is_some_and(|u| !u.available);
     let reading = known.is_some_and(|k| k.reading);
@@ -1838,6 +1856,34 @@ mod tests {
         // On their screen, as beside the button.
         accounts.page = true;
         assert!(accounts.usage_to_read(&machines));
+    }
+
+    // gasho-web's `usageTargets` (4rtofl/Gasho.Epic#1053): Antigravity's accounts too, of a gasho-daemon that reads
+    // them, while the Beta feature antigravity-usage is enabled.
+    #[test]
+    fn the_usage_of_antigravity_s_accounts_is_read_while_the_beta_feature_is_on() {
+        let server: MachineInfo = serde_json::from_value(json!({
+            "id": "server", "name": "server", "connected": true, "canReadAccountUsage": true,
+            "canReadAntigravityUsage": true,
+            "accounts": {"antigravity": {"accounts": [{"id": "home", "status": "available", "default": true}]}},
+        }))
+        .unwrap();
+        let mut machines = Machines::default();
+        machines.list = vec![server].into();
+        let beta = |on: bool| {
+            serde_json::from_value(json!({"channel": "beta", "features": [{
+                "id": ANTIGRAVITY_USAGE, "name": "", "description": "", "epic": "", "status": "trial",
+                "default": true, "on": on, "chosen": false, "enabled": on,
+            }]}))
+            .unwrap()
+        };
+        machines.beta = Some(beta(false));
+        assert!(usage_targets(&machines).is_empty());
+        machines.beta = Some(beta(true));
+        assert_eq!(
+            usage_targets(&machines),
+            [("server".to_owned(), ANTIGRAVITY, "home".to_owned())]
+        );
     }
 
     // Shown nowhere, what the list said and asked goes; closed beside the button while its screen is shown, it stays.

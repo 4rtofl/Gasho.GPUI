@@ -51,12 +51,14 @@ mod pick_text;
 mod pickers;
 mod plugins;
 mod plugins_grid;
+mod plus_menu;
 mod range;
 mod reactions;
 mod reply_card;
 mod reply_visuals;
 mod resize_edge;
 mod rich_text;
+mod scheduled;
 mod screens;
 mod scrollbar;
 mod search_bar;
@@ -85,6 +87,7 @@ mod toolbar_keys;
 mod tooltip;
 mod trail;
 mod undo_toast;
+pub mod window_controls;
 
 pub use parts::Shell;
 
@@ -119,11 +122,11 @@ use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
-    BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, GashoNotification, HiddenTranscripts,
-    HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PROMPT_TOOLS, PastConversation, PermissionDecision, PlanMode,
-    QuestionAnswer, SENJU, SentFileKind, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript,
-    TranscriptBlock, TranscriptEntry, TranscriptRole, UNIFIED_ACCOUNTS, Watching, WorktreeHeading, agent_of,
-    agent_speaker, display_name,
+    ANTIGRAVITY, ANTIGRAVITY_USAGE, BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES,
+    GashoNotification, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PROMPT_TOOLS,
+    PastConversation, PermissionDecision, PlanMode, QuestionAnswer, SENJU, SentFileKind, SessionInfo, SessionProfile,
+    SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, UNIFIED_ACCOUNTS, Watching,
+    WorktreeHeading, agent_of, agent_speaker, display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::turns;
@@ -781,6 +784,8 @@ pub enum Popover {
     Usage,
     /// The repositories in the session's folder, from the header's "複数のリポジトリ…".
     Repos,
+    /// The "＋" menu at the left of the message box's toolbar (4rtofl/Gasho.Epic#849).
+    Plus,
 }
 
 /// Whether the session screen shows its full header, as gasho-web's `lib/session-header` keeps it: in a roomy window
@@ -1234,6 +1239,11 @@ struct Detail {
     paging: session_pages::Paging,
     /// The `requestId` of the `session.cancelInput` not answered yet, with the input it takes back.
     cancelling: Option<(String, String)>,
+    /// When the message being written is sent, picked from ＋'s 「メッセージを予約」 (ms since the epoch): it is then
+    /// kept by gasho-daemon (`schedule.create`) instead of sent at once (4rtofl/Gasho.Epic#849).
+    send_at: Option<i64>,
+    /// The `schedule.create` or `schedule.cancel` not answered yet.
+    scheduling: Option<scheduled::Waiting>,
     transcript_cache: detail::TranscriptCache,
     /// What the reply cards of the conversation keep of their own.
     reply_cards: reply_card::Cards,
@@ -1343,6 +1353,8 @@ impl Detail {
             open_next: None,
             paging: session_pages::Paging::default(),
             cancelling: None,
+            send_at: None,
+            scheduling: None,
             transcript_cache: detail::TranscriptCache::default(),
             reply_cards: reply_card::Cards::default(),
             text_picks: conversation_pick::TextPicks::default(),
@@ -1654,13 +1666,17 @@ impl Live {
     /// Asks for the usage of every account of the working servers that read it per account (only of `machine`, when
     /// given), for the account list and the launch's account picker.
     fn read_account_usage(&mut self, machine: Option<&str>) {
+        let agy = self.machines.beta_enabled(ANTIGRAVITY_USAGE);
         let messages: Vec<_> = self
             .machines
             .list
             .iter()
             .filter(|m| m.connected && m.can_read_account_usage && machine.is_none_or(|id| m.id == id))
             .flat_map(|m| {
-                [CLAUDE, CODEX].into_iter().flat_map(move |agent| {
+                let agents = [CLAUDE, CODEX]
+                    .into_iter()
+                    .chain((agy && m.can_read_antigravity_usage).then_some(ANTIGRAVITY));
+                agents.flat_map(move |agent| {
                     m.agent_accounts(agent)
                         .into_iter()
                         .flat_map(|a| &a.accounts)
@@ -1735,8 +1751,28 @@ impl Live {
         })
     }
 
+    /// Whether the open session's footer shows the limits of its account of Antigravity, which its machine reads while
+    /// the Beta feature [`ANTIGRAVITY_USAGE`] is enabled.
+    fn reads_agy_usage(&self) -> bool {
+        self.open_session()
+            .is_some_and(|(machine, session)| machine.connected && reads_agy_usage(&self.machines, machine, session))
+    }
+
     /// Asks for the plan usage the open session's footer shows, unless gasho-hub knows it from within `max_age_ms`.
     fn read_usage(&mut self, max_age_ms: u64) {
+        if self.reads_agy_usage() {
+            let Some((machine, session)) = self.open_session() else {
+                return;
+            };
+            let message = ClientToHub::UsageGet {
+                machine: machine.id.clone(),
+                max_age_ms,
+                agent: Some(ANTIGRAVITY),
+                account: machine.account_of(session).map(str::to_owned),
+            };
+            self.send(&message).ok();
+            return;
+        }
         if !self.reads_usage() {
             return;
         }
@@ -2150,6 +2186,9 @@ pub struct Root {
     toolbar_focus: toolbar_keys::ToolbarFocus,
     /// The open model list's or effort menu's row lit, and the letters typed in it.
     list_keys: toolbar_keys::ListKeys,
+    /// The items the tests put in the "＋" menu ([`Root::plus_items`]).
+    #[cfg(test)]
+    plus_for_test: Vec<plus_menu::PlusItem>,
     sidebar: SidebarState,
     /// The sidebar's rows and the palette's commands, with what they were worked out from ([`Self::lists`]).
     lists: RefCell<Option<(ListInputs, Rc<Lists>)>>,
@@ -2413,6 +2452,8 @@ impl Root {
             focus: cx.focus_handle(),
             toolbar_focus: toolbar_keys::ToolbarFocus::new(cx),
             list_keys: toolbar_keys::ListKeys::default(),
+            #[cfg(test)]
+            plus_for_test: Vec::new(),
             sidebar: SidebarState::restore(&kept),
             lists: RefCell::new(None),
             palette: None,
@@ -3171,6 +3212,7 @@ impl Root {
                     }
                 }
                 if let Some((request_id, result)) = answered {
+                    self.scheduled_result(&request_id, &result, cx);
                     self.handle_input_result(&request_id, &result, cx);
                     self.resend_result(&request_id, &result, cx);
                     self.tool_result(&request_id, &result, cx);
@@ -3936,6 +3978,10 @@ impl Root {
         if !session.managed || !machine.connected {
             return;
         }
+        if detail.send_at.is_some() {
+            self.schedule_input(&text, cx);
+            return;
+        }
         if !detail.attachments.is_empty() && !attachment::allows_attachments(machine, session) {
             if let Some(detail) = &mut live.detail {
                 detail.notice = None;
@@ -4409,7 +4455,7 @@ impl Root {
     /// (gasho-web's `useUsageReads`), for them to stay as new as the footer, or its details while open, may show them.
     fn ask_usage_each_minute(&mut self, cx: &mut Context<Self>) {
         let reads = matches!(&self.screen, Screen::Connected(live)
-            if matches!(live.route, Route::Session { .. }) && live.reads_usage());
+            if matches!(live.route, Route::Session { .. }) && (live.reads_usage() || live.reads_agy_usage()));
         if !reads {
             self.usage_tick = None;
             return;
@@ -5139,7 +5185,12 @@ impl Render for Root {
             && !(matches!(
                 self.popover,
                 Some(
-                    Popover::SentPrompts | Popover::EffortSlider | Popover::Model | Popover::Effort | Popover::Tools
+                    Popover::SentPrompts
+                        | Popover::EffortSlider
+                        | Popover::Model
+                        | Popover::Effort
+                        | Popover::Tools
+                        | Popover::Plus
                 )
             ) && self.focus.is_focused(window))
             && !self.toolbar_focus.has(window)
@@ -5231,6 +5282,9 @@ impl Render for Root {
                 let focus_within = self.focus_within_box(window, cx);
                 let view = detail::View {
                     header_open: self.header_open(),
+                    controls_room: window_controls::shown()
+                        && !self.sidebar.narrow
+                        && self.dock_layout(main_width).is_none(),
                     narrow: self.sidebar.narrow,
                     popover: self.popover,
                     // The lists show while the box has the focus: a click elsewhere puts them away until it is back.
@@ -5249,6 +5303,7 @@ impl Render for Root {
                     tall: window.viewport_size().height,
                     toolbar: &self.toolbar_focus,
                     list_active: self.list_keys.active,
+                    plus: self.plus_items(),
                     focus_within,
                     panel: &self.panel,
                 };
@@ -7670,7 +7725,8 @@ impl Root {
                 | Popover::Tools
                 | Popover::EffortSlider
                 | Popover::SentPrompts
-                | Popover::Repos => {}
+                | Popover::Repos
+                | Popover::Plus => {}
             }
         }
         cx.notify();
@@ -8566,6 +8622,12 @@ fn default_download_dir() -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
+/// Whether a session's footer shows the limits of its account of Antigravity: one of Antigravity, on a machine that
+/// reads them, while the Beta feature [`ANTIGRAVITY_USAGE`] is enabled.
+pub(crate) fn reads_agy_usage(machines: &Machines, machine: &MachineInfo, session: &SessionInfo) -> bool {
+    session.agent() == ANTIGRAVITY && machine.can_read_antigravity_usage && machines.beta_enabled(ANTIGRAVITY_USAGE)
+}
+
 #[cfg(test)]
 mod shortcut_tests {
     use super::{Keystroke, palette, remove_session_key};
@@ -8941,6 +9003,7 @@ mod tests {
             focus: cx.focus_handle(),
             toolbar_focus: toolbar_keys::ToolbarFocus::new(cx),
             list_keys: toolbar_keys::ListKeys::default(),
+            plus_for_test: Vec::new(),
             sidebar: SidebarState::restore(&config::Sidebar::default()),
             lists: RefCell::new(None),
             palette: None,

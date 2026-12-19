@@ -8,6 +8,7 @@
 //! why, what of it can be read, and the block itself to open (`VisualError`, 4rtofl/Gasho.GPUI#528).
 
 mod body;
+mod data_table;
 
 use std::time::Duration;
 

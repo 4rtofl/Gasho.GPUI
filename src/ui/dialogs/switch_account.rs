@@ -1,0 +1,696 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! 「アカウントを切り替え」 in the 「＋」 of a session started from Gasho (gasho-web's `components/switch-account.tsx`, the
+//! Beta feature session-account-switch, 4rtofl/Gasho.Epic#994): gasho-daemon hibernates a session of Claude Code and
+//! wakes it with the account picked, on the same conversation (`session.switchAccount`). The item says why it cannot
+//! be chosen in the words gasho-daemon refuses with; what the screen cannot see (work scheduled in the session, say)
+//! gasho-daemon refuses, and the dialog shows its answer. gasho-web has the same item and dialog, with the same words.
+
+use std::time::Duration;
+
+use gasho_gpui::state::{
+    AgentAccount, CLAUDE, ClientToHub, CommandResult, MachineInfo, SESSION_ACCOUNT_SWITCH, SessionInfo, SessionStatus,
+};
+use gpui::{Context, FontWeight, SharedString, Window, div, prelude::*, px};
+
+use super::super::accounts::{account_name, plan_label};
+use super::super::plus_menu::PlusItem;
+use super::super::screens::radio;
+use super::super::theme::*;
+use super::{Control, Dialog, DialogFocus, LOST, Root, Screen, error_text, pressable_button, primary, secondary};
+use crate::ui::Live;
+
+/// As long as gasho-web waits (`SWITCH_WAIT_MS`): the session hibernates, then starts again with the account.
+const WAIT: Duration = Duration::from_secs(120);
+const NO_REPLY: &str = "応答がありませんでした。";
+
+pub(in crate::ui) const NOT_CLAUDE: &str = "アカウントを切り替えられるのは、Claude Code のセッションだけです。";
+pub(in crate::ui) const API_STAYS: &str =
+    "API 接続で動いている会話は、ほかのアカウントへ切り替えられません（会話の中身を、別の接続先へ送らないため）。";
+pub(in crate::ui) const IN_TURN: &str =
+    "ターンの最中は、アカウントを切り替えられません。待ち状態になってから切り替えてください。";
+pub(in crate::ui) const INPUT_WAITS: &str =
+    "送る順番を待っている指示があります。送り終わって待ち状態になってから切り替えてください。";
+pub(in crate::ui) const BACKGROUND: &str =
+    "バックグラウンドの作業が動いています。終わるか止めてから切り替えてください。";
+pub(in crate::ui) const NO_TARGET: &str =
+    "切り替えられるアカウントがありません。アカウントの画面でログインしてください。";
+
+/// What the dialog says the switch does: a hibernated session only takes the account, for when it wakes.
+pub(in crate::ui) fn about(hibernated: bool) -> &'static str {
+    if hibernated {
+        "休止中のセッションは、次に再開するときに、選んだアカウントで動きます。"
+    } else {
+        "このセッションを休止し、選んだアカウントで同じ会話を再開します。プロンプトのキャッシュが切れるため、次の返答は時間がかかり、使用量も多めになります。"
+    }
+}
+
+fn claude_accounts(m: &MachineInfo) -> &[AgentAccount] {
+    m.agent_accounts(CLAUDE)
+        .map(|a| a.accounts.as_slice())
+        .unwrap_or_default()
+}
+
+/// The Claude Code account the session runs with: its own, else the default one.
+fn current_account<'a>(m: &'a MachineInfo, s: &SessionInfo) -> Option<&'a AgentAccount> {
+    let accounts = claude_accounts(m);
+    match &s.account {
+        Some(id) => accounts.iter().find(|a| a.id == *id),
+        None => accounts.iter().find(|a| a.is_default),
+    }
+}
+
+/// What an account is called among those to pick from: an API connection, also by its model (gasho-web's
+/// `accountChoiceName`).
+fn choice_name(a: &AgentAccount) -> String {
+    match &a.api {
+        Some(api) => format!("{} · {}", api.name, api.model),
+        None => account_name(a).to_owned(),
+    }
+}
+
+/// The accounts the session can be switched to: those logged in but its own, the default first.
+pub(in crate::ui) fn targets<'a>(m: &'a MachineInfo, s: &SessionInfo) -> Vec<&'a AgentAccount> {
+    let own = s
+        .account
+        .as_deref()
+        .or_else(|| current_account(m, s).map(|a| a.id.as_str()));
+    let mut targets: Vec<_> = claude_accounts(m)
+        .iter()
+        .filter(|a| a.status == "available" && Some(a.id.as_str()) != own)
+        .collect();
+    targets.sort_by_key(|a| !a.is_default);
+    targets
+}
+
+/// Why the session cannot be switched to another account now, as the item and the dialog say it, the first that holds
+/// in this order; none while it can. A hibernated session is switched whatever it was doing.
+pub(in crate::ui) fn refused(m: &MachineInfo, s: &SessionInfo) -> Option<&'static str> {
+    if s.agent() != CLAUDE {
+        return Some(NOT_CLAUDE);
+    }
+    if current_account(m, s).is_some_and(|a| a.api.is_some()) {
+        return Some(API_STAYS);
+    }
+    match s.hibernation.as_deref() {
+        Some("resuming") => return Some(IN_TURN),
+        Some("hibernated") => {}
+        _ if s.status != SessionStatus::Idle => return Some(IN_TURN),
+        _ if s.pending_inputs > 0 => return Some(INPUT_WAITS),
+        _ if !s.background.is_empty() => return Some(BACKGROUND),
+        _ => {}
+    }
+    targets(m, s).is_empty().then_some(NO_TARGET)
+}
+
+/// The item of the open session's 「＋」, while the Beta feature is enabled and its gasho-daemon switches: none from an
+/// older gasho-daemon, nor for a session not started from Gasho.
+pub(in crate::ui) fn plus_item(live: &Live) -> Option<PlusItem> {
+    let (m, s) = live.open_session()?;
+    let offered = live.machines.beta_enabled(SESSION_ACCOUNT_SWITCH) && m.can_switch_account && s.managed;
+    offered.then(|| PlusItem {
+        id: "switch-account",
+        label: "アカウントを切り替え".into(),
+        icon: "arrow-left-right",
+        disabled: refused(m, s).map(Into::into),
+        run: |root, window, cx| root.ask_switch_account(window, cx),
+    })
+}
+
+pub struct SwitchAccount {
+    pub machine: String,
+    pub session_id: String,
+    /// The account picked, by its id: the first to switch to unless another is.
+    pub account: Option<String>,
+    /// The `requestId` of the `session.switchAccount` not answered yet.
+    pub busy: Option<String>,
+    pub error: Option<SharedString>,
+}
+
+impl SwitchAccount {
+    pub(super) fn connection_lost(&mut self) {
+        if self.busy.take().is_some() {
+            self.error = Some(LOST.into());
+        }
+    }
+
+    /// The answer to `request_id`, if it is its: whether the dialog closes.
+    pub(super) fn answered(&mut self, request_id: &str, result: &CommandResult) -> Option<bool> {
+        self.busy.take_if(|r| r == request_id)?;
+        if result.ok {
+            return Some(true);
+        }
+        let error = result
+            .error
+            .as_deref()
+            .unwrap_or("アカウントを切り替えられませんでした。");
+        self.error = Some(error.to_owned().into());
+        Some(false)
+    }
+
+    /// The session as it stands now: it may start working while the dialog is open.
+    fn session<'a>(&self, live: &'a Live) -> Option<(&'a MachineInfo, &'a SessionInfo)> {
+        live.machines.session(&self.machine, &self.session_id)
+    }
+
+    fn picked<'a>(&self, targets: &[&'a AgentAccount]) -> Option<&'a AgentAccount> {
+        targets
+            .iter()
+            .find(|a| Some(&a.id) == self.account.as_ref())
+            .or(targets.first())
+            .copied()
+    }
+
+    /// The account 「切り替える」 sends, while it can be pressed.
+    fn to_send(&self, live: &Live) -> Option<String> {
+        let (m, s) = self.session(live)?;
+        if self.busy.is_some() || refused(m, s).is_some() {
+            return None;
+        }
+        self.picked(&targets(m, s)).map(|a| a.id.clone())
+    }
+
+    /// What Tab goes through: each account to switch to, then the buttons.
+    pub(super) fn stops(&self, live: &Live) -> Vec<(Control, bool)> {
+        let free = self.busy.is_none();
+        let targets = self.session(live).map(|(m, s)| targets(m, s)).unwrap_or_default();
+        let mut stops: Vec<_> = targets
+            .iter()
+            .map(|a| (Control::SwitchTarget(a.id.clone()), free))
+            .collect();
+        stops.push((Control::Cancel, free));
+        stops.push((Control::Confirm, self.to_send(live).is_some()));
+        stops
+    }
+}
+
+/// An account to switch to: its circle, its name, and its plan at the right where it is known.
+fn target_row(account: &AgentAccount, on: bool, enabled: bool) -> gpui::Stateful<gpui::Div> {
+    let selector = format!("switch-account-target-{}", account.id);
+    let id = SharedString::from(selector.clone());
+    div()
+        .id(id)
+        .debug_selector(move || selector.clone())
+        .flex()
+        .items_start()
+        .gap(px(10.))
+        .px_3()
+        .py_2()
+        .rounded(px(RADIUS_LG))
+        .border_1()
+        .border_color(if on { alpha(PRIMARY(), 0xb3) } else { border() })
+        .when(on, |b| b.bg(alpha(PRIMARY(), 0x0f)))
+        .when(enabled, |b| b.cursor_pointer())
+        .when(!enabled, |b| b.opacity(0.5))
+        .child(radio(on))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .tw_text_sm()
+                .child(choice_name(account)),
+        )
+        .children(
+            plan_label(account.plan.as_deref())
+                .map(|plan| div().flex_none().tw_text_xs().text_color(MUTED_FG()).child(plan)),
+        )
+}
+
+pub(super) fn render(
+    live: &Live,
+    d: &SwitchAccount,
+    focus: &DialogFocus,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let free = d.busy.is_none();
+    let found = d.session(live);
+    let targets = found.map(|(m, s)| targets(m, s)).unwrap_or_default();
+    let picked = d.picked(&targets).map(|a| a.id.clone());
+    let hibernated = found.is_some_and(|(_, s)| s.hibernation.as_deref() == Some("hibernated"));
+    let own = found.and_then(|(m, s)| current_account(m, s)).map(choice_name);
+    // Not while it switches: what the session does meanwhile is the switch's own.
+    let blocked = found.and_then(|(m, s)| refused(m, s)).filter(|_| free);
+    let ready = d.to_send(live).is_some();
+    let rows = targets.iter().map(|a| {
+        let id = a.id.clone();
+        pressable_button(
+            target_row(a, picked.as_ref() == Some(&a.id), free),
+            focus.get(&Control::SwitchTarget(a.id.clone())),
+            free,
+            cx,
+            move |this, _, cx| this.pick_switch_account(&id, cx),
+        )
+    });
+    let error = d.error.clone().or(blocked.map(Into::into));
+    div()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .tw_text_base()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("アカウントを切り替え"),
+        )
+        .child(
+            div()
+                .debug_selector(|| "switch-account-about".into())
+                .mt_2()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .tw_text_sm()
+                .text_color(MUTED_FG())
+                .child(about(hibernated))
+                .children(own.map(|name| format!("今のアカウント：{name}"))),
+        )
+        .child(div().mt_4().flex().flex_col().gap(px(6.)).children(rows))
+        .children(error_text(error).map(|e| div().debug_selector(|| "switch-account-error".into()).mt_3().child(e)))
+        .child(
+            div()
+                .mt_5()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(
+                    div()
+                        .debug_selector(|| "switch-account-cancel".into())
+                        .child(pressable_button(
+                            secondary("switch-account-cancel", "キャンセル", free),
+                            focus.get(&Control::Cancel),
+                            free,
+                            cx,
+                            |this, _, cx| this.close_modal(cx),
+                        )),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "switch-account-confirm".into())
+                        .child(pressable_button(
+                            primary(
+                                "switch-account-confirm",
+                                if free { "切り替える" } else { "切り替え中…" },
+                                ready,
+                            ),
+                            focus.get(&Control::Confirm),
+                            ready,
+                            cx,
+                            |this, _, cx| this.send_switch_account(cx),
+                        )),
+                ),
+        )
+}
+
+impl Root {
+    /// 「アカウントを切り替え」 of the open session's 「＋」: the dialog, with the first account to switch to picked.
+    pub(in crate::ui) fn ask_switch_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        if live.modal_busy() {
+            return;
+        }
+        let Some((m, s)) = live.open_session() else {
+            return;
+        };
+        let dialog = SwitchAccount {
+            machine: m.id.clone(),
+            session_id: s.session_id.clone(),
+            account: targets(m, s).first().map(|a| a.id.clone()),
+            busy: None,
+            error: None,
+        };
+        let opener = self.dialog_opener_now(window, cx);
+        self.open_dialog(Dialog::SwitchAccount(dialog), cx);
+        self.dialog_opener = opener;
+    }
+
+    fn pick_switch_account(&mut self, account: &str, cx: &mut Context<Self>) {
+        if let Some(Dialog::SwitchAccount(d)) = self.live_mut().and_then(|l| l.dialog.as_mut())
+            && d.busy.is_none()
+        {
+            d.account = Some(account.to_owned());
+            d.error = None;
+            cx.notify();
+        }
+    }
+
+    /// The dialog's 「切り替える」: `session.switchAccount`, answered by the session's gasho-daemon once the session has
+    /// started again with the account, or else after [`WAIT`] with [`NO_REPLY`].
+    fn send_switch_account(&mut self, cx: &mut Context<Self>) {
+        let Some(live) = self.live_mut() else {
+            return;
+        };
+        let Some(Dialog::SwitchAccount(d)) = &live.dialog else {
+            return;
+        };
+        let Some(account) = d.to_send(live) else {
+            return;
+        };
+        let (machine, session_id) = (d.machine.clone(), d.session_id.clone());
+        let sent = self.send_command(|request_id| ClientToHub::SessionSwitchAccount {
+            request_id,
+            machine,
+            session_id,
+            account,
+        });
+        if let Some(Dialog::SwitchAccount(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+            match sent {
+                Ok(request_id) => {
+                    d.busy = Some(request_id.clone());
+                    d.error = None;
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(WAIT).await;
+                        this.update(cx, |this, cx| {
+                            let none = CommandResult {
+                                error: Some(NO_REPLY.into()),
+                                ..Default::default()
+                            };
+                            this.dialog_result(&request_id, &none, cx);
+                        })
+                        .ok();
+                    })
+                    .detach();
+                }
+                Err(e) => d.error = Some(e),
+            }
+        }
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn machine(sessions: Value) -> MachineInfo {
+        serde_json::from_value(json!({
+            "id": "m1", "name": "box", "connected": true, "canSwitchAccount": true, "canPickAccount": true,
+            "accounts": {"claude": {"accounts": [
+                {"id": "home", "status": "available", "email": "home@example.com", "default": true},
+                {"id": "work", "status": "available", "email": "work@example.com", "plan": "max", "default": false},
+                {"id": "api", "status": "available", "default": false, "api": {"name": "社内", "model": "claude-opus-5-5"}},
+                {"id": "out", "status": "loginRequired", "email": "out@example.com", "default": false}
+            ]}},
+            "sessions": sessions
+        }))
+        .expect("a machine")
+    }
+
+    fn session(fields: Value) -> SessionInfo {
+        let mut s = json!({"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"});
+        s.as_object_mut()
+            .expect("an object")
+            .extend(fields.as_object().expect("an object").clone());
+        serde_json::from_value(s).expect("a session")
+    }
+
+    fn ids(targets: &[&AgentAccount]) -> Vec<String> {
+        targets.iter().map(|a| a.id.clone()).collect()
+    }
+
+    // 「ターンの最中は、『アカウントを切り替え』が押せず、理由が出る」, and the rest in gasho-daemon's order and words.
+    #[test]
+    fn what_keeps_a_session_from_being_switched_in_order_and_a_hibernated_one_is_switched_whatever_it_was_doing() {
+        let m = machine(json!([]));
+        assert_eq!(refused(&m, &session(json!({}))), None);
+        assert_eq!(refused(&m, &session(json!({"agent": "codex"}))), Some(NOT_CLAUDE));
+        assert_eq!(refused(&m, &session(json!({"status": "busy"}))), Some(IN_TURN));
+        assert_eq!(refused(&m, &session(json!({"status": "waiting"}))), Some(IN_TURN));
+        assert_eq!(refused(&m, &session(json!({"hibernation": "resuming"}))), Some(IN_TURN));
+        assert_eq!(refused(&m, &session(json!({"pendingInputs": 1}))), Some(INPUT_WAITS));
+        let background = json!({"background": [{"id": "t", "kind": "shell", "title": "cargo test"}]});
+        assert_eq!(refused(&m, &session(background)), Some(BACKGROUND));
+        let hibernated = json!({"hibernation": "hibernated", "status": "unknown", "pendingInputs": 1});
+        assert_eq!(refused(&m, &session(hibernated)), None);
+        let alone: MachineInfo = serde_json::from_value(json!({
+            "id": "m1", "name": "box", "connected": true,
+            "accounts": {"claude": {"accounts": [{"id": "home", "status": "available", "default": true}]}}
+        }))
+        .expect("a machine");
+        assert_eq!(refused(&alone, &session(json!({}))), Some(NO_TARGET));
+    }
+
+    // 「API 接続で動いている会話は、ほかのアカウントへ切り替えられない。API 接続への切り替えはできる」
+    #[test]
+    fn a_conversation_of_an_api_connection_stays_on_it_and_another_may_go_to_one() {
+        let m = machine(json!([]));
+        assert_eq!(refused(&m, &session(json!({"account": "api"}))), Some(API_STAYS));
+        assert_eq!(ids(&targets(&m, &session(json!({})))), ["work", "api"]);
+    }
+
+    // 「ログインしていない・保存されていないアカウントへは切り替えられない」: those offered are logged in, and not the
+    // session's own.
+    #[test]
+    fn the_accounts_to_switch_to_are_those_logged_in_but_the_sessions_own_the_default_first() {
+        let m = machine(json!([]));
+        assert_eq!(ids(&targets(&m, &session(json!({"account": "work"})))), ["home", "api"]);
+        let api = m
+            .agent_accounts(CLAUDE)
+            .and_then(|a| a.accounts.iter().find(|a| a.id == "api"))
+            .expect("the API connection");
+        assert_eq!(choice_name(api), "社内 · claude-opus-5-5");
+    }
+
+    // 「選ぶと確認のダイアログが出て、キャッシュが切れることが書いてある」
+    #[test]
+    fn the_dialog_tells_that_the_prompt_cache_goes_and_a_hibernated_session_takes_the_account_when_it_wakes() {
+        assert!(about(false).contains("プロンプトのキャッシュが切れる"));
+        assert_eq!(
+            about(true),
+            "休止中のセッションは、次に再開するときに、選んだアカウントで動きます。"
+        );
+    }
+}
+
+/// The item in the session screen's 「＋」 and its dialog, as gasho-web's `switch-account.test.tsx` tries them.
+#[cfg(all(test, target_os = "linux"))]
+mod window_tests {
+    use std::time::Duration;
+
+    use gasho_gpui::state::Machines;
+    use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, size};
+    use serde_json::{Value, json};
+
+    use super::super::super::parts::window_for_test;
+    use super::super::super::test_hub::ws_hub;
+    use super::super::super::tests::{connect_for_test, hub_event, root_for_test};
+    use super::*;
+
+    const KINDS: &[&str] = &["session.switchAccount"];
+
+    fn enable(machines: &mut Machines, on: bool) {
+        machines.beta = serde_json::from_value(json!({
+            "channel": "beta",
+            "features": [{
+                "id": SESSION_ACCOUNT_SWITCH, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#994",
+                "status": "trial", "default": true, "requires": {}, "on": on, "chosen": true, "enabled": on,
+                "missing": []
+            }]
+        }))
+        .expect("the Beta features");
+    }
+
+    fn machine(session: &Value, extra: Value) -> Value {
+        let mut m = json!({
+            "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.99.0",
+            "features": ["model", "effort", "files"], "canSwitchAccount": true, "canPickAccount": true,
+            "accounts": {"claude": {"accounts": [
+                {"id": "home", "status": "available", "email": "home@example.com", "default": true},
+                {"id": "work", "status": "available", "email": "work@example.com", "default": false}
+            ]}},
+            "sessions": [session]
+        });
+        m.as_object_mut()
+            .expect("an object")
+            .extend(extra.as_object().expect("an object").clone());
+        m
+    }
+
+    fn session(fields: Value) -> Value {
+        let mut s = json!({"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle", "account": "home"});
+        s.as_object_mut()
+            .expect("an object")
+            .extend(fields.as_object().expect("an object").clone());
+        s
+    }
+
+    /// A window on the session s1 (`session`) of m1 (with `extra`), the Beta feature `on` or not, connected to a hub:
+    /// what it is sent of [`KINDS`], one by one.
+    fn window(
+        app: &mut TestAppContext,
+        session: Value,
+        extra: Value,
+        on: bool,
+    ) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Value) {
+        let (url, next) = ws_hub(KINDS);
+        let m = machine(&session, extra);
+        let (root, cx) = window_for_test(app, move |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list = vec![serde_json::from_value(m).expect("a machine")].into();
+            live.follow_open_session();
+            root
+        });
+        root.update(cx, |root, cx| {
+            connect_for_test(root, &url, cx);
+            // Connected, the app waits for gasho-hub to tell the Beta features again.
+            if let Screen::Connected(live) = &mut root.screen {
+                enable(&mut live.machines, on);
+            }
+            root.sync_forms(cx);
+        });
+        cx.simulate_resize(size(px(1200.), px(900.)));
+        draw(&root, cx);
+        (root, cx, next)
+    }
+
+    fn draw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+
+    fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
+        cx.debug_bounds(selector).is_some()
+    }
+
+    fn click(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str) {
+        draw(root, cx);
+        let at = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"));
+        cx.simulate_click(at.center(), Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    /// The item of the open session's 「＋」, as the menu lists it.
+    fn item(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<PlusItem> {
+        root.read_with(cx, |root, _| {
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!("connected")
+            };
+            plus_item(live)
+        })
+    }
+
+    fn dialog<T>(root: &Entity<Root>, cx: &mut VisualTestContext, read: impl Fn(&SwitchAccount) -> T) -> Option<T> {
+        root.read_with(cx, |root, _| {
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!("connected")
+            };
+            match &live.dialog {
+                Some(Dialog::SwitchAccount(d)) => Some(read(d)),
+                _ => None,
+            }
+        })
+    }
+
+    fn answer(root: &Entity<Root>, cx: &mut VisualTestContext, wire: &Value, result: Value) {
+        let event = hub_event(json!({
+            "type": "command.result", "requestId": wire["requestId"], "machine": "m1", "result": result
+        }));
+        root.update(cx, |root, cx| root.ws_event(event, cx));
+        draw(root, cx);
+    }
+
+    // 「Beta チャネルで On のとき、Claude Code のセッションの入力欄の『＋』に『アカウントを切り替え』が出る」
+    #[gpui::test]
+    fn with_the_beta_feature_on_the_plus_has_the_item(app: &mut TestAppContext) {
+        let (root, cx, _next) = window(app, session(json!({})), json!({}), true);
+        click(&root, cx, "plus-menu-button");
+        assert!(drawn(cx, "plus-switch-account"));
+        assert_eq!(item(&root, cx).and_then(|i| i.disabled), None);
+    }
+
+    // 「Stable では出ない」: the box keeps its attach button.
+    #[gpui::test]
+    fn with_the_beta_feature_off_there_is_no_item(app: &mut TestAppContext) {
+        let (root, cx, _next) = window(app, session(json!({})), json!({}), false);
+        draw(&root, cx);
+        assert!(item(&root, cx).is_none());
+        assert!(!drawn(cx, "plus-menu-button"));
+        assert!(drawn(cx, "attach-files"));
+    }
+
+    // 「古い gasho-daemon では、『アカウントを切り替え』が出ない」
+    #[gpui::test]
+    fn an_older_gasho_daemon_is_offered_no_item(app: &mut TestAppContext) {
+        let (root, cx, _next) = window(app, session(json!({})), json!({"canSwitchAccount": null}), true);
+        draw(&root, cx);
+        assert!(item(&root, cx).is_none());
+        assert!(!drawn(cx, "plus-menu-button"));
+    }
+
+    // 「ターンの最中は、『アカウントを切り替え』が押せず、理由が出る」
+    #[gpui::test]
+    fn mid_turn_the_item_cannot_be_chosen_and_says_why(app: &mut TestAppContext) {
+        let (root, cx, _next) = window(app, session(json!({"status": "busy"})), json!({}), true);
+        assert_eq!(item(&root, cx).and_then(|i| i.disabled).as_deref(), Some(IN_TURN));
+        click(&root, cx, "plus-menu-button");
+        click(&root, cx, "plus-switch-account");
+        assert!(dialog(&root, cx, |_| ()).is_none(), "nothing opens");
+    }
+
+    // 「アカウントを選んで確定すると、同じセッションが、選んだアカウントで続く」: session.switchAccount with the
+    // session and the account picked; while it switches, the dialog stays; done, it closes.
+    #[gpui::test]
+    fn switching_sends_the_session_and_the_account_picked_and_closes_once_done(app: &mut TestAppContext) {
+        let (root, cx, next) = window(app, session(json!({})), json!({}), true);
+        click(&root, cx, "plus-menu-button");
+        click(&root, cx, "plus-switch-account");
+        assert_eq!(dialog(&root, cx, |d| d.account.clone()), Some(Some("work".to_owned())));
+        assert!(drawn(cx, "switch-account-about"));
+        assert!(!drawn(cx, "switch-account-target-home"), "not the session's own");
+        click(&root, cx, "switch-account-confirm");
+        let wire = next();
+        assert_eq!(wire["type"], "session.switchAccount");
+        assert_eq!(wire["machine"], "m1");
+        assert_eq!(wire["sessionId"], "s1");
+        assert_eq!(wire["account"], "work");
+        assert_eq!(dialog(&root, cx, |d| d.busy.is_some()), Some(true));
+        root.update(cx, |root, cx| root.close_modal(cx));
+        assert!(dialog(&root, cx, |_| ()).is_some(), "it stays while it switches");
+        answer(&root, cx, &wire, json!({"ok": true}));
+        assert!(dialog(&root, cx, |_| ()).is_none());
+    }
+
+    // gasho-daemon refuses what the screen cannot see: the dialog stays open with its reason, and can be pressed again.
+    #[gpui::test]
+    fn when_gasho_daemon_cannot_switch_the_dialog_stays_with_its_reason(app: &mut TestAppContext) {
+        let (root, cx, next) = window(app, session(json!({})), json!({}), true);
+        click(&root, cx, "plus-menu-button");
+        click(&root, cx, "plus-switch-account");
+        click(&root, cx, "switch-account-confirm");
+        let wire = next();
+        let why = "セッションの中で予約した作業があります。終わるか取り消してから切り替えてください。";
+        answer(&root, cx, &wire, json!({"ok": false, "error": why}));
+        assert_eq!(
+            dialog(&root, cx, |d| (d.busy.is_some(), d.error.clone())),
+            Some((false, Some(why.into())))
+        );
+        assert!(drawn(cx, "switch-account-error"));
+    }
+
+    // Unanswered, it says so after the time gasho-web waits too.
+    #[gpui::test]
+    fn unanswered_it_says_so(app: &mut TestAppContext) {
+        let (root, cx, next) = window(app, session(json!({})), json!({}), true);
+        click(&root, cx, "plus-menu-button");
+        click(&root, cx, "plus-switch-account");
+        click(&root, cx, "switch-account-confirm");
+        next();
+        cx.executor().advance_clock(WAIT);
+        cx.run_until_parked();
+        assert_eq!(
+            dialog(&root, cx, |d| (d.busy.is_some(), d.error.clone())),
+            Some((false, Some(NO_REPLY.into())))
+        );
+    }
+}

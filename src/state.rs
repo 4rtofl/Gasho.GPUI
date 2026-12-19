@@ -280,6 +280,31 @@ pub enum ClientToHub {
         machine: String,
         id: String,
     },
+    /// Keeps `text` to send to the session at `send_at` (ms since the epoch), as an input typed then would be (where
+    /// [`MachineInfo::can_schedule_messages`]): answered with its id ([`CommandResult::scheduled_id`]).
+    #[serde(rename = "schedule.create", rename_all = "camelCase")]
+    ScheduleCreate {
+        request_id: String,
+        machine: String,
+        session_id: String,
+        text: String,
+        send_at: i64,
+    },
+    /// Sends a kept message at another time; one that failed waits again.
+    #[serde(rename = "schedule.edit", rename_all = "camelCase")]
+    ScheduleEdit {
+        request_id: String,
+        machine: String,
+        id: String,
+        send_at: i64,
+    },
+    /// Takes a kept message back: one waiting is not sent, one that failed leaves the list.
+    #[serde(rename = "schedule.cancel", rename_all = "camelCase")]
+    ScheduleCancel {
+        request_id: String,
+        machine: String,
+        id: String,
+    },
     /// Answered with the new session's `sessionId`, or with `needsTrust` when Claude Code asks whether to trust the
     /// folder and `trust` was not given.
     #[serde(rename = "session.launch", rename_all = "camelCase")]
@@ -347,6 +372,16 @@ pub enum ClientToHub {
         /// The account to start it with; the source session's when absent.
         #[serde(skip_serializing_if = "Option::is_none")]
         account: Option<String>,
+    },
+    /// Switches a session of Claude Code started from Gasho to another of its accounts ([`AgentAccount::id`]), going on
+    /// with the same conversation (where [`MachineInfo::can_switch_account`]): gasho-daemon hibernates it and wakes it
+    /// with the account; a hibernated session only takes the account, for when it wakes.
+    #[serde(rename = "session.switchAccount", rename_all = "camelCase")]
+    SessionSwitchAccount {
+        request_id: String,
+        machine: String,
+        session_id: String,
+        account: String,
     },
     #[serde(rename = "session.remove", rename_all = "camelCase")]
     SessionRemove {
@@ -640,7 +675,8 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// one list, added from its 「＋」, with [`UNIFIED_ACCOUNTS`]; the button of the tools by the message box's effort
 /// level, with Ultracode and Fast, with [`PROMPT_TOOLS`]; the screens of Senjus, with [`SENJU`]; the automations as
 /// Reactions, each with its conversation, with [`REACTIONS`]; a reply's `data-table` as a figure, with
-/// [`REPLY_DATA_TABLE`]; Qwen Code's sessions, with [`QWEN_CODE`].
+/// [`REPLY_DATA_TABLE`]; Qwen Code's sessions, with [`QWEN_CODE`]; the usage limits of Antigravity's accounts, with
+/// [`ANTIGRAVITY_USAGE`]; 「アカウントを切り替え」 in a session's 「＋」, with [`SESSION_ACCOUNT_SWITCH`].
 pub const BETA_FEATURES: &[&str] = &[
     SIDEBAR_ITEMS,
     UNIFIED_ACCOUNTS,
@@ -648,7 +684,10 @@ pub const BETA_FEATURES: &[&str] = &[
     SENJU,
     REACTIONS,
     REPLY_DATA_TABLE,
+    SCHEDULED_MESSAGES,
     QWEN_CODE,
+    ANTIGRAVITY_USAGE,
+    SESSION_ACCOUNT_SWITCH,
 ];
 
 /// The sidebar's items in the order the settings set, the same for every client, and those of plugins hidden in
@@ -677,9 +716,24 @@ pub const REACTIONS: &str = "reactions";
 /// ([`crate::reply_visual::read_block`]). Off, its check does not pass it.
 pub const REPLY_DATA_TABLE: &str = "reply-data-table";
 
+/// The Beta feature of messages sent at a time chosen from the chat box's ＋ (4rtofl/Gasho.Epic#849): gasho-daemon keeps
+/// them ([`MachineInfo::scheduled_messages`]) and sends them then, also while no screen is open. Off, and with a
+/// gasho-daemon that does not tell [`MachineInfo::can_schedule_messages`]: ＋ has no 「メッセージを予約」.
+pub const SCHEDULED_MESSAGES: &str = "scheduled-messages";
+
 /// The server needs to know this app supports Qwen Code before it enables the feature. As in gasho-web, the
 /// daemon only reports the agent while the feature is enabled (4rtofl/Gasho.Epic#826).
 pub const QWEN_CODE: &str = "qwen-code";
+
+/// The Beta feature that shows the usage limits of Antigravity's accounts (4rtofl/Gasho.Epic#1053): each group of
+/// models' 5-hour and weekly ones in the account list, and those of its model's group in a session's footer. Only with
+/// a gasho-daemon that says [`MachineInfo::can_read_antigravity_usage`].
+pub const ANTIGRAVITY_USAGE: &str = "antigravity-usage";
+
+/// The Beta feature of 「アカウントを切り替え」 in the 「＋」 of a session started from Gasho (4rtofl/Gasho.Epic#994):
+/// gasho-daemon hibernates a session of Claude Code and wakes it with another account, on the same conversation. Only
+/// with a gasho-daemon that says [`MachineInfo::can_switch_account`]. Off: no such item.
+pub const SESSION_ACCOUNT_SWITCH: &str = "session-account-switch";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {
@@ -1093,6 +1147,13 @@ pub struct MachineInfo {
     /// Whether `usage.get` reads the usage of any account of Claude Code and Codex.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_read_account_usage: bool,
+    /// …and of Antigravity's (`agent` antigravity), while the Beta feature [`ANTIGRAVITY_USAGE`] is enabled for it.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_read_antigravity_usage: bool,
+    /// Whether it switches a running session of Claude Code to another account (`session.switchAccount`). Only while
+    /// gasho-daemon's Beta feature [`SESSION_ACCOUNT_SWITCH`] is on.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_switch_account: bool,
     /// The profiles it starts sessions with (`session.launch`'s `profile`). Absent from a gasho-daemon that starts none.
     #[serde(default, deserialize_with = "null_as_default")]
     pub profiles: Vec<SessionProfile>,
@@ -1109,6 +1170,38 @@ pub struct MachineInfo {
     /// Its automations, in the order they were added: absent until its gasho-daemon tells them, and from an older one.
     #[serde(default, deserialize_with = "crate::automation::readable")]
     pub automations: Option<Vec<Automation>>,
+    /// Whether gasho-daemon keeps messages to send at a time (`schedule.create`, `.edit`, `.cancel`): while the Beta
+    /// feature [`SCHEDULED_MESSAGES`] is enabled for it.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_schedule_messages: bool,
+    /// The messages to be sent at a time and those that could not be sent, the earliest made first.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub scheduled_messages: Vec<ScheduledMessage>,
+}
+
+/// A message gasho-daemon sends to a session at a time (4rtofl/Gasho.Epic#849): at `send_at` it is sent as `gasho-daemon
+/// session send` sends one, and leaves the list. One that could not be sent stays, failed with why (`error`), until it
+/// is cancelled.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledMessage {
+    pub id: String,
+    pub session_id: String,
+    pub text: String,
+    /// When it is sent: ms since the epoch.
+    pub send_at: f64,
+    #[serde(default)]
+    pub created_at: f64,
+    /// "waiting" or "failed".
+    pub state: String,
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub error: Option<String>,
+}
+
+impl ScheduledMessage {
+    pub fn failed(&self) -> bool {
+        self.state == "failed"
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -1766,6 +1859,9 @@ pub struct MachineUsage {
     /// Codex's limits, for a `machine.usage` of Codex.
     #[serde(default)]
     pub codex: Option<CodexLimits>,
+    /// Antigravity's limits, for a `machine.usage` of Antigravity.
+    #[serde(default)]
+    pub antigravity: Option<AntigravityUsage>,
     #[serde(default)]
     pub error: Option<String>,
     #[serde(default, deserialize_with = "null_as_default")]
@@ -1790,6 +1886,34 @@ pub struct PlanUsage {
     pub seven_day_sonnet: Option<PlanUsageWindow>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub models: Vec<ModelUsageWindow>,
+}
+
+/// The usage limits of an account of Antigravity, as gasho-daemon read them with `agy usage --json`: each group of models
+/// has limits of its own. No group when agy could not tell them (not installed, or not logged in).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AntigravityUsage {
+    /// ms since the epoch, the working server's clock.
+    #[serde(default)]
+    pub at: f64,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub groups: Vec<AntigravityUsageGroup>,
+}
+
+/// A group of Antigravity's models, which share a 5-hour limit and a weekly one.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AntigravityUsageGroup {
+    /// As agy names it ("Gemini Models").
+    #[serde(default)]
+    pub name: String,
+    /// The names of its models, as agy names them (those of [`AgentInfo::models`]).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub models: Vec<String>,
+    #[serde(default)]
+    pub five_hour: Option<PlanUsageWindow>,
+    #[serde(default)]
+    pub weekly: Option<PlanUsageWindow>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -2611,6 +2735,9 @@ pub struct CommandResult {
     /// `automation.create`: the id of the Reaction made.
     #[serde(default, deserialize_with = "empty_as_none")]
     pub automation_id: Option<String>,
+    /// `schedule.create`: the id of the message kept.
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub scheduled_id: Option<String>,
     /// `repo.cloneable`: the repositories, the latest pushed first.
     #[serde(default)]
     pub cloneable: Option<Vec<CloneableRepo>>,
@@ -3669,5 +3796,26 @@ mod senju_tests {
     #[test]
     fn this_app_says_it_follows_the_beta_feature_senju() {
         assert!(BETA_FEATURES.contains(&SENJU));
+    }
+
+    #[test]
+    fn a_session_is_switched_to_another_account_with_session_switch_account() {
+        assert!(BETA_FEATURES.contains(&SESSION_ACCOUNT_SWITCH));
+        let switch = ClientToHub::SessionSwitchAccount {
+            request_id: "r1".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            account: "work".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&switch).unwrap(),
+            json!({"type": "session.switchAccount", "requestId": "r1", "machine": "m1", "sessionId": "s1", "account": "work"})
+        );
+        let machine: MachineInfo =
+            serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true, "canSwitchAccount": true}))
+                .unwrap();
+        assert!(machine.can_switch_account);
+        let older: MachineInfo = serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true})).unwrap();
+        assert!(!older.can_switch_account);
     }
 }
