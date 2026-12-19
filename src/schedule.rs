@@ -1,0 +1,275 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! The times of a message sent later (4rtofl/Gasho.Epic#849, the Beta feature scheduled-messages), as gasho-web's
+//! `lib/schedule.ts` has them. A time is one instant, ms since the epoch, as gasho-daemon keeps it; the screen shows
+//! it and cuts it into 15-minute slots by the clock where the app runs, `offset` seconds east of UTC
+//! ([`crate::local_time::offset_seconds`]).
+
+use crate::dashboard::civil_from_days;
+use crate::state::{CodexLimitWindow, SessionInfo};
+
+/// How long a slot of the picker is, in ms.
+pub const SLOT_MS: i64 = 15 * 60_000;
+const DAY_MS: i64 = 86_400_000;
+
+/// The first slot (:00, :15, :30 or :45 of the clock) after `at`, never `at` itself.
+pub fn next_slot(at: i64, offset: i64) -> i64 {
+    let local = at + offset * 1000;
+    local.div_euclid(SLOT_MS) * SLOT_MS + SLOT_MS - offset * 1000
+}
+
+/// When the session's plan's usage starts again: the 5-hour limit's, else the weekly one's, if one is told. Codex
+/// tells each window's length: 300 minutes is the 5-hour one, 10080 the week.
+pub fn reset_time(session: &SessionInfo) -> Option<i64> {
+    if let Some(limits) = &session.limits {
+        return limits
+            .five_hour
+            .as_ref()
+            .or(limits.seven_day.as_ref())
+            .map(|w| w.resets_at as i64);
+    }
+    let codex = session.codex_limits.as_ref()?;
+    let windows: Vec<&CodexLimitWindow> = [&codex.primary, &codex.secondary].into_iter().flatten().collect();
+    let of_length = |minutes: f64| {
+        windows
+            .iter()
+            .find(|w| w.minutes == Some(minutes))
+            .and_then(|w| w.resets_at)
+    };
+    of_length(300.).or_else(|| of_length(10_080.)).map(|at| at as i64)
+}
+
+/// The time the picker starts on: the slot after the session's plan's usage starts again (5 hours first, else the
+/// week), or after `now` when neither is told or it has passed.
+pub fn default_send_at(session: &SessionInfo, now: i64, offset: i64) -> i64 {
+    let from = reset_time(session).filter(|&reset| reset > now).unwrap_or(now);
+    next_slot(from, offset)
+}
+
+/// The day of `at` on the clock: days since 1970-01-01.
+pub fn day_of(at: i64, offset: i64) -> i64 {
+    (at + offset * 1000).div_euclid(DAY_MS)
+}
+
+/// The first instant of `day` (days since 1970-01-01) on the clock.
+pub fn start_of_day(day: i64, offset: i64) -> i64 {
+    day * DAY_MS - offset * 1000
+}
+
+/// The slots of the day of `at`, from its midnight.
+pub fn slots_of_day(at: i64, offset: i64) -> Vec<i64> {
+    let start = start_of_day(day_of(at, offset), offset);
+    (0..DAY_MS / SLOT_MS).map(|i| start + i * SLOT_MS).collect()
+}
+
+/// `at` moved to `day`, at the same hour and minute.
+pub fn on_day(at: i64, day: i64, offset: i64) -> i64 {
+    let of_day = (at + offset * 1000).rem_euclid(DAY_MS);
+    start_of_day(day, offset) + of_day
+}
+
+/// The year and the month (1 to 12) of `day`.
+pub fn month_of(day: i64) -> (i64, i64) {
+    let (year, month, _) = civil_from_days(day);
+    (year, month)
+}
+
+/// The day of the month (1 to 31) of `day`.
+pub fn date_of(day: i64) -> i64 {
+    civil_from_days(day).2
+}
+
+/// The first day of the month `months` after (before, if negative) that of `day`.
+pub fn first_of_month(day: i64, months: i64) -> i64 {
+    let (year, month, _) = civil_from_days(day);
+    let index = year * 12 + month - 1 + months;
+    days_from_civil(index.div_euclid(12), index.rem_euclid(12) + 1, 1)
+}
+
+/// The days of the month of `day` as a calendar's weeks, Sunday first: `None` outside the month.
+pub fn month_weeks(day: i64) -> Vec<[Option<i64>; 7]> {
+    let first = first_of_month(day, 0);
+    let next = first_of_month(day, 1);
+    // 1970-01-01 was a Thursday.
+    let weekday = (first + 4).rem_euclid(7);
+    let mut days: Vec<Option<i64>> = (0..weekday).map(|_| None).collect();
+    days.extend((first..next).map(Some));
+    days.resize(days.len().div_ceil(7) * 7, None);
+    days.chunks(7).map(|week| std::array::from_fn(|i| week[i])).collect()
+}
+
+/// "12月18日 9時00分" of `at` on the clock.
+pub fn send_at_label(at: i64, offset: i64) -> String {
+    let (_, month, day) = civil_from_days(day_of(at, offset));
+    let minutes = (at + offset * 1000).rem_euclid(DAY_MS) / 60_000;
+    format!("{month}月{day}日 {}時{:02}分", minutes / 60, minutes % 60)
+}
+
+/// "9:00" of a slot on the clock.
+pub fn slot_label(at: i64, offset: i64) -> String {
+    let minutes = (at + offset * 1000).rem_euclid(DAY_MS) / 60_000;
+    format!("{}:{:02}", minutes / 60, minutes % 60)
+}
+
+/// The days since 1970-01-01 of a date (Howard Hinnant's `days_from_civil`, the inverse of [`civil_from_days`]).
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{CodexLimits, PlanLimits, UsageWindow};
+
+    const JST: i64 = 9 * 3600;
+    const NEW_YORK: i64 = -5 * 3600;
+
+    /// The instant of a date and time on a clock `offset` seconds east of UTC.
+    fn at(offset: i64, y: i64, mo: i64, d: i64, h: i64, mi: i64) -> i64 {
+        start_of_day(days_from_civil(y, mo, d), offset) + (h * 60 + mi) * 60_000
+    }
+
+    #[test]
+    fn the_next_slot_is_the_first_quarter_hour_of_the_clock_after_the_time() {
+        for offset in [JST, NEW_YORK, 5 * 3600 + 1800] {
+            assert_eq!(
+                next_slot(at(offset, 2026, 12, 17, 9, 7), offset),
+                at(offset, 2026, 12, 17, 9, 15)
+            );
+            assert_eq!(
+                next_slot(at(offset, 2026, 12, 17, 9, 15), offset),
+                at(offset, 2026, 12, 17, 9, 30)
+            );
+            assert_eq!(
+                next_slot(at(offset, 2026, 12, 17, 23, 50), offset),
+                at(offset, 2026, 12, 18, 0, 0)
+            );
+        }
+    }
+
+    fn session(limits: Option<PlanLimits>, codex_limits: Option<CodexLimits>) -> SessionInfo {
+        SessionInfo {
+            limits,
+            codex_limits,
+            ..SessionInfo::default()
+        }
+    }
+
+    fn window(resets_at: i64) -> Option<UsageWindow> {
+        Some(UsageWindow {
+            percent: 50.,
+            resets_at: resets_at as f64,
+        })
+    }
+
+    #[test]
+    fn the_picker_starts_after_the_five_hour_reset_else_the_weekly_one_else_now() {
+        let now = at(JST, 2026, 12, 17, 9, 0);
+        let five = at(JST, 2026, 12, 17, 13, 40);
+        let week = at(JST, 2026, 12, 20, 6, 5);
+        let both = PlanLimits {
+            five_hour: window(five),
+            seven_day: window(week),
+            at: 0.,
+        };
+        assert_eq!(
+            default_send_at(&session(Some(both), None), now, JST),
+            at(JST, 2026, 12, 17, 13, 45)
+        );
+        let weekly = PlanLimits {
+            seven_day: window(week),
+            ..PlanLimits::default()
+        };
+        assert_eq!(
+            default_send_at(&session(Some(weekly), None), now, JST),
+            at(JST, 2026, 12, 20, 6, 15)
+        );
+        assert_eq!(
+            default_send_at(&session(None, None), now, JST),
+            at(JST, 2026, 12, 17, 9, 15)
+        );
+        let past = PlanLimits {
+            five_hour: window(now - 60_000),
+            ..PlanLimits::default()
+        };
+        assert_eq!(
+            default_send_at(&session(Some(past), None), now, JST),
+            at(JST, 2026, 12, 17, 9, 15)
+        );
+    }
+
+    #[test]
+    fn codex_limits_are_told_apart_by_their_length() {
+        let now = at(JST, 2026, 12, 17, 9, 0);
+        let window = |minutes: f64, resets_at: i64| {
+            Some(CodexLimitWindow {
+                percent: 50.,
+                minutes: Some(minutes),
+                resets_at: Some(resets_at as f64),
+            })
+        };
+        let week = window(10_080., at(JST, 2026, 12, 21, 0, 0));
+        let both = CodexLimits {
+            primary: week.clone(),
+            secondary: window(300., at(JST, 2026, 12, 17, 11, 20)),
+            ..CodexLimits::default()
+        };
+        assert_eq!(
+            default_send_at(&session(None, Some(both)), now, JST),
+            at(JST, 2026, 12, 17, 11, 30)
+        );
+        let weekly = CodexLimits {
+            primary: week,
+            ..CodexLimits::default()
+        };
+        assert_eq!(
+            default_send_at(&session(None, Some(weekly)), now, JST),
+            at(JST, 2026, 12, 21, 0, 15)
+        );
+    }
+
+    #[test]
+    fn a_time_is_said_by_the_clock() {
+        assert_eq!(send_at_label(at(JST, 2026, 12, 18, 9, 0), JST), "12月18日 9時00分");
+        assert_eq!(
+            send_at_label(at(NEW_YORK, 2027, 1, 2, 23, 45), NEW_YORK),
+            "1月2日 23時45分"
+        );
+        assert_eq!(slot_label(at(JST, 2026, 12, 18, 9, 0), JST), "9:00");
+    }
+
+    #[test]
+    fn a_day_has_96_slots_and_a_month_starts_on_its_weekday() {
+        let slots = slots_of_day(at(JST, 2026, 12, 17, 15, 0), JST);
+        assert_eq!(slots.len(), 96);
+        assert_eq!(slots[0], at(JST, 2026, 12, 17, 0, 0));
+        assert_eq!(slots[95], at(JST, 2026, 12, 17, 23, 45));
+        // 2026-12-01 is a Tuesday.
+        let december = day_of(at(JST, 2026, 12, 17, 0, 0), JST);
+        let weeks = month_weeks(december);
+        assert_eq!(weeks[0][..3], [None, None, Some(days_from_civil(2026, 12, 1))]);
+        assert_eq!(weeks.iter().flatten().flatten().count(), 31);
+        assert_eq!(month_of(first_of_month(december, 1)), (2027, 1));
+        assert_eq!(month_of(first_of_month(december, -12)), (2025, 12));
+        assert_eq!(
+            on_day(at(JST, 2026, 12, 17, 8, 30), days_from_civil(2026, 12, 20), JST),
+            at(JST, 2026, 12, 20, 8, 30)
+        );
+    }
+
+    #[test]
+    fn days_from_civil_undoes_civil_from_days() {
+        for day in [-1, 0, 59, 10_957, 20_804, 20_819] {
+            let (y, m, d) = civil_from_days(day);
+            assert_eq!(days_from_civil(y, m, d), day);
+        }
+    }
+}

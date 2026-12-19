@@ -280,6 +280,31 @@ pub enum ClientToHub {
         machine: String,
         id: String,
     },
+    /// Keeps `text` to send to the session at `send_at` (ms since the epoch), as an input typed then would be (where
+    /// [`MachineInfo::can_schedule_messages`]): answered with its id ([`CommandResult::scheduled_id`]).
+    #[serde(rename = "schedule.create", rename_all = "camelCase")]
+    ScheduleCreate {
+        request_id: String,
+        machine: String,
+        session_id: String,
+        text: String,
+        send_at: i64,
+    },
+    /// Sends a kept message at another time; one that failed waits again.
+    #[serde(rename = "schedule.edit", rename_all = "camelCase")]
+    ScheduleEdit {
+        request_id: String,
+        machine: String,
+        id: String,
+        send_at: i64,
+    },
+    /// Takes a kept message back: one waiting is not sent, one that failed leaves the list.
+    #[serde(rename = "schedule.cancel", rename_all = "camelCase")]
+    ScheduleCancel {
+        request_id: String,
+        machine: String,
+        id: String,
+    },
     /// Answered with the new session's `sessionId`, or with `needsTrust` when Claude Code asks whether to trust the
     /// folder and `trust` was not given.
     #[serde(rename = "session.launch", rename_all = "camelCase")]
@@ -659,6 +684,7 @@ pub const BETA_FEATURES: &[&str] = &[
     SENJU,
     REACTIONS,
     REPLY_DATA_TABLE,
+    SCHEDULED_MESSAGES,
     QWEN_CODE,
     ANTIGRAVITY_USAGE,
     SESSION_ACCOUNT_SWITCH,
@@ -689,6 +715,11 @@ pub const REACTIONS: &str = "reactions";
 /// The Beta feature that has a reply's `gasho-ui` block of a `data-table` (4rtofl/Gasho.Epic#851) a figure
 /// ([`crate::reply_visual::read_block`]). Off, its check does not pass it.
 pub const REPLY_DATA_TABLE: &str = "reply-data-table";
+
+/// The Beta feature of messages sent at a time chosen from the chat box's ＋ (4rtofl/Gasho.Epic#849): gasho-daemon keeps
+/// them ([`MachineInfo::scheduled_messages`]) and sends them then, also while no screen is open. Off, and with a
+/// gasho-daemon that does not tell [`MachineInfo::can_schedule_messages`]: ＋ has no 「メッセージを予約」.
+pub const SCHEDULED_MESSAGES: &str = "scheduled-messages";
 
 /// The server needs to know this app supports Qwen Code before it enables the feature. As in gasho-web, the
 /// daemon only reports the agent while the feature is enabled (4rtofl/Gasho.Epic#826).
@@ -1139,6 +1170,38 @@ pub struct MachineInfo {
     /// Its automations, in the order they were added: absent until its gasho-daemon tells them, and from an older one.
     #[serde(default, deserialize_with = "crate::automation::readable")]
     pub automations: Option<Vec<Automation>>,
+    /// Whether gasho-daemon keeps messages to send at a time (`schedule.create`, `.edit`, `.cancel`): while the Beta
+    /// feature [`SCHEDULED_MESSAGES`] is enabled for it.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_schedule_messages: bool,
+    /// The messages to be sent at a time and those that could not be sent, the earliest made first.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub scheduled_messages: Vec<ScheduledMessage>,
+}
+
+/// A message gasho-daemon sends to a session at a time (4rtofl/Gasho.Epic#849): at `send_at` it is sent as `gasho-daemon
+/// session send` sends one, and leaves the list. One that could not be sent stays, failed with why (`error`), until it
+/// is cancelled.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledMessage {
+    pub id: String,
+    pub session_id: String,
+    pub text: String,
+    /// When it is sent: ms since the epoch.
+    pub send_at: f64,
+    #[serde(default)]
+    pub created_at: f64,
+    /// "waiting" or "failed".
+    pub state: String,
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub error: Option<String>,
+}
+
+impl ScheduledMessage {
+    pub fn failed(&self) -> bool {
+        self.state == "failed"
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -2672,6 +2735,9 @@ pub struct CommandResult {
     /// `automation.create`: the id of the Reaction made.
     #[serde(default, deserialize_with = "empty_as_none")]
     pub automation_id: Option<String>,
+    /// `schedule.create`: the id of the message kept.
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub scheduled_id: Option<String>,
     /// `repo.cloneable`: the repositories, the latest pushed first.
     #[serde(default)]
     pub cloneable: Option<Vec<CloneableRepo>>,

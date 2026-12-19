@@ -16,12 +16,13 @@ use gasho_gpui::usage::parse_iso;
 use gpui::{AnyElement, App, SharedString, Window, canvas, div, hsla, prelude::*, px};
 use serde_json::Value;
 
+use super::data_table;
 use crate::ui::detail::VisualTurn;
 use crate::ui::markdown_view::Md;
 use crate::ui::theme::{BACKGROUND, alpha, css_shadow, rgb, with_ring};
 use crate::ui::{anim, focus_ring, heatmap, stat_card, tooltip};
 
-const SERIES: [u32; MAX_SERIES] = [
+pub(super) const SERIES: [u32; MAX_SERIES] = [
     0x338ced, 0xe76624, 0x00a888, 0xd28e05, 0xe24d8b, 0x0aac23, 0x9887ef, 0xeb6263,
 ];
 
@@ -332,6 +333,12 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
             );
             if all { chart.default_timeframe(ALL_BARS) } else { chart }.into_any_element()
         }
+        "data-table" => data_table::TableFigure {
+            id,
+            spec: spec.clone(),
+            animate,
+        }
+        .into_any_element(),
         _ => return None,
     };
     let component = text(spec, "component");

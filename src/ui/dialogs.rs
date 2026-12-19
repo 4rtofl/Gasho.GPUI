@@ -52,6 +52,7 @@ mod bulk_remove;
 mod plugin_confirm;
 mod reaction;
 mod repo_unregister;
+pub(super) mod schedule;
 mod screen_grant;
 pub(super) mod session_fork;
 mod session_remove;
@@ -64,6 +65,7 @@ use bulk_remove::BulkRemove;
 pub use plugin_confirm::{PluginAsk, PluginConfirm};
 pub use reaction::ReactionDialog;
 pub use repo_unregister::RepoUnregister;
+pub use schedule::SchedulePick;
 pub use screen_grant::ScreenGrant;
 pub use session_fork::SessionFork;
 pub use session_remove::{Removal, RemovalAnswer, SessionRemove};
@@ -120,6 +122,9 @@ pub enum Dialog {
     ScreenGrant(ScreenGrant),
     /// Making a Reaction, and changing its name and emoji (4rtofl/Gasho.Epic#823).
     Reaction(ReactionDialog),
+    /// Picking when a message is sent, from the chat box's ＋ or a kept message's 変更 (the Beta feature
+    /// scheduled-messages, 4rtofl/Gasho.Epic#849).
+    Schedule(SchedulePick),
     /// 「アカウントを切り替え」 of a session's 「＋」 (the Beta feature session-account-switch, 4rtofl/Gasho.Epic#994).
     SwitchAccount(SwitchAccount),
 }
@@ -373,6 +378,7 @@ impl Dialog {
             Self::SessionRemove(d) => d.busy.is_some(),
             Self::SessionRename(d) => d.busy.is_some(),
             Self::Reaction(d) => d.busy.is_some(),
+            Self::Schedule(d) => d.busy.is_some(),
             Self::StableConfirm(d) => d.busy.is_some(),
             Self::ScreenGrant(d) => d.busy.is_some(),
             Self::SwitchAccount(d) => d.busy.is_some(),
@@ -425,6 +431,7 @@ impl Dialog {
             Self::AccountAdd(d) => d.connection_lost(),
             Self::SessionRename(d) => d.connection_lost(),
             Self::Reaction(d) => d.connection_lost(),
+            Self::Schedule(d) => d.connection_lost(),
             Self::StableConfirm(d) => d.connection_lost(),
             Self::ScreenGrant(d) => d.connection_lost(),
             Self::SwitchAccount(d) => d.connection_lost(),
@@ -489,6 +496,11 @@ pub enum Control {
     RegisterTab,
     /// The registration's command for a working server, which copies it.
     Command,
+    /// The month before (false) or after (true) of the calendar picking when a message is sent.
+    ScheduleMonth(bool),
+    /// A day of it (days since 1970-01-01), and the slot of the day picked.
+    ScheduleDay(i64),
+    ScheduleTime,
 }
 
 /// A place Tab goes to in a dialog: a field, by its index, or a control.
@@ -783,6 +795,25 @@ impl Dialog {
                     Control::Confirm,
                     d.ready(field.text()) && !field.is_composing(),
                 ));
+            }
+            Self::Schedule(d) => {
+                let free = d.busy.is_none();
+                let today = gasho_gpui::schedule::day_of(d.now, d.offset);
+                stops.push(control(
+                    Control::ScheduleMonth(false),
+                    free && d.month > gasho_gpui::schedule::first_of_month(today, 0),
+                ));
+                stops.push(control(Control::ScheduleMonth(true), free));
+                for day in gasho_gpui::schedule::month_weeks(d.month)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                {
+                    stops.push(control(Control::ScheduleDay(day), free && day >= today));
+                }
+                stops.push(control(Control::ScheduleTime, free));
+                stops.push(control(Control::Cancel, free));
+                stops.push(control(Control::Confirm, d.ready()));
             }
             Self::Plugin(_) => {
                 stops.push(control(Control::Cancel, true));
@@ -1293,6 +1324,7 @@ pub fn render(
             None,
             cx,
         ),
+        Dialog::Schedule(d) => modal("schedule-dialog", 352., schedule::render(d, focus, cx), None, cx),
         Dialog::Reaction(d) => modal(
             "reaction-dialog",
             448.,
@@ -2833,7 +2865,7 @@ impl Root {
             if live.dialog.as_ref().is_some_and(|d| matches!(d,
                 Dialog::Repos(_) | Dialog::ClonePalette(_) | Dialog::WorktreeName(_)
                     | Dialog::DeviceRename(_) | Dialog::DeviceRegister(_) | Dialog::SessionRename(_)
-                    | Dialog::Reaction(_))
+                    | Dialog::Reaction(_) | Dialog::Schedule(_))
                 || d.confirms()))
     }
 
@@ -3890,6 +3922,11 @@ impl Root {
             },
             // Answered in `plugins`, which waits for every plugin's command.
             Dialog::Plugin(_) | Dialog::PluginDetail(_) => return,
+            Dialog::Schedule(d) => match d.answered(request_id, result) {
+                None => return,
+                Some(true) => live.dialog = None,
+                Some(false) => {}
+            },
             Dialog::Reaction(d) => match d.answered(request_id, result) {
                 None => return,
                 Some(Ok(made)) => {
