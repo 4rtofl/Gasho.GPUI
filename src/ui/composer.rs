@@ -393,7 +393,7 @@ fn page_top(
         .into_any_element()
 }
 
-/// What was sent and has not reached Claude yet, at the top of the pages' message box, as gasho-web's
+/// What was sent and has not reached the agent yet, at the top of the pages' message box, as gasho-web's
 /// `WaitingInputs`: those waiting on the working server can be taken back.
 fn render_waiting(
     machine: &MachineInfo,
@@ -404,7 +404,7 @@ fn render_waiting(
     over: &Slots,
     cx: &Context<Root>,
 ) -> Option<impl IntoElement + use<>> {
-    let rows = waiting_rows(pending, session.queued_inputs.as_deref(), next_number);
+    let rows = waiting_rows(pending, session.queued_inputs.as_deref(), session.agent(), next_number);
     if rows.is_empty() {
         return None;
     }
@@ -494,11 +494,12 @@ pub(super) struct WaitingRow {
 }
 
 /// The rows of what was sent and waits: the inputs sent from here that wait (those the working server does not list,
-/// from a gasho-daemon that does not), then those `queued` lists. `next_number`: the number the next instruction of
-/// its own gets.
+/// from a gasho-daemon that does not), then those `queued` lists, of the session of `agent`. `next_number`: the number
+/// the next instruction of its own gets.
 pub(super) fn waiting_rows(
     pending: &[Pending],
     queued: Option<&[WaitingInput]>,
+    agent: &str,
     next_number: usize,
 ) -> Vec<WaitingRow> {
     let shown = |text: &str, files: &[String]| {
@@ -526,13 +527,21 @@ pub(super) fn waiting_rows(
             })
         })
         .collect();
+    // One not typed as an instruction of its own: Claude Code's waits for a confirmation to be answered; Antigravity's
+    // (sent while it comes back from hibernation or switches its effort level) goes into the work the one before begins
+    // (gasho-web's `joins`).
+    let joins = if agent == CLAUDE {
+        "確認に答えたら届きます"
+    } else {
+        "前の指示の作業に加わります"
+    };
     let mut number = next_number;
     for input in queued.unwrap_or_default() {
         let note = if input.next {
             number += 1;
             format!("作業が終わったら送ります · {} 件目になります", number - 1)
         } else {
-            "確認に答えたら届きます".into()
+            joins.into()
         };
         rows.push(WaitingRow {
             text: shown(&input.text, &input.files),
