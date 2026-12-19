@@ -1448,8 +1448,8 @@ fn says_the_features_it_takes_and_asks_for_a_machine_again() {
         .unwrap(),
         json!({"type":"features","features":["machine.sessions"],
             "beta":["sidebar-items","unified-accounts","prompt-tools","senju","reactions",
-                "reply-data-table","scheduled-messages","qwen-code","session-account-switch",
-                "cvp-model-label"]})
+                "reply-data-table","scheduled-messages","qwen-code","antigravity-usage",
+                "session-account-switch","cvp-model-label"]})
     );
     assert_eq!(
         serde_json::to_value(ClientToHub::MachineGet { machine: "m1".into() }).unwrap(),

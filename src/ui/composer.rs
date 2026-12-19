@@ -162,6 +162,7 @@ pub fn render(
     };
     div().min_h_0().flex().flex_col().items_center().px_6().pb_2().child(
         div()
+            .debug_selector(|| "composer-column".into())
             .relative()
             .min_h_0()
             .w_full()
