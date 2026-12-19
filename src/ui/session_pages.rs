@@ -1118,9 +1118,10 @@ pub(super) fn render(
         )
     };
     let pill = (!latest && !turns.is_empty()).then(|| turns::pill_label(turns, states[last], paging.away.as_ref()));
-    // The pages go on under the message box's top corners ([`detail::PAGE_UNDER_COMPOSER`]), and under the pill while it
+    // The pages go on under the message box's top corners ([`detail::under_composer`]), and under the pill while it
     // shows: their end has the room of both below it, to stop where it stops above the box.
-    let under = detail::PAGE_UNDER_COMPOSER + if pill.is_some() { PILL_ROOM } else { 0. };
+    let under_box = detail::under_composer(live);
+    let under = under_box + if pill.is_some() { PILL_ROOM } else { 0. };
     div()
         .relative()
         .flex_1()
@@ -1156,7 +1157,7 @@ pub(super) fn render(
                     .absolute()
                     .left_0()
                     .right_0()
-                    .bottom(px(detail::PAGE_UNDER_COMPOSER))
+                    .bottom(px(under_box))
                     .flex()
                     .flex_col()
                     .items_center()
@@ -3749,6 +3750,38 @@ mod layer_tests {
             page.bottom(),
             message_box.top() + px(RADIUS_COMPOSER),
             "the page goes on under the pill"
+        );
+    }
+
+    // 4rtofl/Gasho.Web#365: over the note of a session being brought back, which has no ground, the page would show
+    // through its words: it goes on under the box only while the box is the first under it.
+    #[test]
+    fn the_page_stops_above_a_note_over_the_message_box() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = paged_with(&mut app, json!({"status": "idle", "hibernation": "resuming"}));
+        let column = cx.debug_bounds("composer-column").expect("what is under the page");
+        let message_box = cx.debug_bounds("message-box").expect("the message box");
+        assert!(
+            column.top() < message_box.top(),
+            "the note is over the box: {column:?} {message_box:?}"
+        );
+        let page = drawn(&root, cx, "session-page");
+        assert_eq!(page.bottom(), column.top());
+
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.list[0].sessions[0].hibernation = None;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let message_box = cx.debug_bounds("message-box").expect("the message box");
+        let page = drawn(&root, cx, "session-page");
+        assert_eq!(
+            page.bottom(),
+            message_box.top() + px(RADIUS_COMPOSER),
+            "the box first, under the page"
         );
     }
 

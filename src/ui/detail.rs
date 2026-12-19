@@ -626,7 +626,7 @@ pub(super) fn render_conversation(
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .mb(px(-PAGE_UNDER_COMPOSER))
+                    .mb(px(-under_composer(live)))
                     .child(transcript),
             )
         });
@@ -667,9 +667,11 @@ pub(super) fn render_conversation(
     conversation.relative().child(footer)
 }
 
-/// How far the conversation goes on under the message box's top: [`PAGE_UNDER_COMPOSER`] while it is shown in pages.
+/// How far the conversation goes on under the message box's top: [`PAGE_UNDER_COMPOSER`] while it is shown in pages
+/// and the box is the first under it ([`composer::box_on_top`]); where something without a ground is over the box, the
+/// page would show through it.
 pub(super) fn under_composer(live: &Live) -> f32 {
-    if live.shown_turns().is_some() {
+    if live.shown_turns().is_some() && composer::box_on_top(live) {
         PAGE_UNDER_COMPOSER
     } else {
         0.
