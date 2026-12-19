@@ -2286,12 +2286,13 @@ mod meter_tests {
         );
         cx.executor().advance_clock(Duration::from_millis(100));
         draw(cx);
+        // The layout rounds a width to a whole pixel.
         let want = 100. * (0.2 + 0.6 * ease::TAILWIND.at(0.2));
-        assert!((filled(cx) - want).abs() < 1e-2, "{} at 100ms for {want}", filled(cx));
-        cx.executor().advance_clock(Duration::from_millis(399));
+        assert!((filled(cx) - want).abs() <= 0.5, "{} at 100ms for {want}", filled(cx));
+        cx.executor().advance_clock(Duration::from_millis(300));
         draw(cx);
-        assert!(filled(cx) < 80., "{} at 499ms", filled(cx));
-        cx.executor().advance_clock(Duration::from_millis(1));
+        assert!(filled(cx) < 80., "{} at 400ms", filled(cx));
+        cx.executor().advance_clock(Duration::from_millis(100));
         draw(cx);
         assert!((filled(cx) - 80.).abs() < 1e-3, "{} at 500ms", filled(cx));
     }
