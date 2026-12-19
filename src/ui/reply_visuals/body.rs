@@ -5,18 +5,20 @@
 //! The parts of Web's `Body`, from the spec already normalized by `check_visual`.
 
 use egpui::{
-    BarChart, BarChartVariant, BarDatum, BarSeries, CandlestickBar, CandlestickChart, CandlestickTimeframe, ChartPoint,
-    DonutChart, DonutChartVariant, DonutDatum, Earnings, EarningsPeriod, EarningsSource, FunnelChart, FunnelStage,
-    GoodWhen, HeatDay, InteractiveAreaChart, StatCard, TrafficCard, TrafficChannel, TrafficPoint, TrafficRange,
+    AreaGoodWhen, BarChart, BarChartVariant, BarDatum, BarSeries, CandlestickBar, CandlestickChart, CandlestickLocale,
+    CandlestickTimeframe, ChartPoint, DonutChart, DonutChartVariant, DonutDatum, Earnings, EarningsPeriod,
+    EarningsSource, FunnelChart, FunnelStage, GoodWhen, HeatDay, InteractiveAreaChart, StatCard, TrafficCard,
+    TrafficChannel, TrafficPoint, TrafficRange,
 };
+use gasho_gpui::dashboard::civil_from_days;
 use gasho_gpui::reply_visual::{Format, MAX_SERIES, Style, currency_digits};
 use gasho_gpui::usage::parse_iso;
-use gpui::{AnyElement, App, SharedString, Window, canvas, div, prelude::*, px};
+use gpui::{AnyElement, App, SharedString, Window, canvas, div, hsla, prelude::*, px};
 use serde_json::Value;
 
 use crate::ui::detail::VisualTurn;
 use crate::ui::markdown_view::Md;
-use crate::ui::theme::{BACKGROUND, alpha, rgb};
+use crate::ui::theme::{BACKGROUND, alpha, css_shadow, rgb, with_ring};
 use crate::ui::{anim, focus_ring, heatmap, stat_card, tooltip};
 
 const SERIES: [u32; MAX_SERIES] = [
@@ -189,6 +191,8 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
                 .into_any_element()
         }
         "interactive-area-chart" => {
+            let format = Format::read(spec.get("format"))?;
+            let tick = format.clone();
             let data = spec["ranges"]
                 .as_object()?
                 .iter()
@@ -197,7 +201,23 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
             let chart = InteractiveAreaChart::new(id)
                 .data(data)
                 .title(spec["title"].as_str().unwrap_or("推移").to_owned())
-                .height(220.);
+                .height(220.)
+                .format(move |n| format.full(n))
+                .format_tick(move |n| tick.tick(n))
+                .format_date(|ms| {
+                    let (y, m, d) = day_of(ms);
+                    format!("{y}年{m}月{d}日")
+                })
+                .format_axis_date(axis_date)
+                .range_prefix("直近 ")
+                .calendar_ticks(true)
+                .good_when(match spec["goodWhen"].as_str() {
+                    Some("down") => AreaGoodWhen::Down,
+                    Some("neither") => AreaGoodWhen::Neither,
+                    _ => AreaGoodWhen::Up,
+                })
+                .stacked_header(!md.wide)
+                .animated(animate);
             match spec["defaultRange"].as_str() {
                 Some(range) => chart.default_range(range.to_owned()),
                 None => chart,
@@ -210,10 +230,43 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
                 .iter()
                 .map(earnings_period)
                 .collect::<Option<_>>()?;
+            let currency = spec["currency"].as_str().unwrap_or("JPY").to_owned();
+            let money = Format {
+                style: Style::Currency,
+                currency: Some(currency.clone()),
+                ..Format::default()
+            };
             Earnings::new(id)
                 .periods(periods)
                 .title(spec["title"].as_str().unwrap_or("収益").to_owned())
-                .currency(spec["currency"].as_str().unwrap_or("JPY").to_owned())
+                .currency(currency)
+                // A total of 10,000 or more without its fraction digits, as Web writes it.
+                .format_money(move |n, big| {
+                    Format {
+                        digits: big.then_some(0),
+                        ..money.clone()
+                    }
+                    .full(n)
+                })
+                .total_label("合計")
+                .format_share(|share| format!("全体の {share}"))
+                .point_labels(|i| format!("{i} 点目"), "")
+                .good_when(if spec["goodWhen"] == "down" {
+                    GoodWhen::Down
+                } else {
+                    GoodWhen::Up
+                })
+                .accent(rgb(SERIES[0]))
+                .background(BACKGROUND())
+                .shadow(with_ring(
+                    vec![
+                        css_shadow(0., 1., 2., 0., hsla(0., 0., 0., 0.04)),
+                        css_shadow(0., 28., 56., -36., hsla(0., 0., 0., 0.25)),
+                    ],
+                    1.,
+                    alpha(0xffffff, 0x12),
+                ))
+                .compact(!md.wide)
                 .animated(animate)
                 .into_any_element()
         }
@@ -237,15 +290,6 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
                 .collect();
             let currency = spec["currency"].as_str().unwrap_or("USD").to_owned();
             let frames = candle_frames(bars.len());
-            let price = Format {
-                style: Style::Currency,
-                currency: Some(currency.clone()),
-                ..Format::default()
-            };
-            let volume = Format {
-                compact: true,
-                ..Format::default()
-            };
             let chart = CandlestickChart::new(id)
                 .data(bars)
                 .symbol(text(spec, "symbol"))
@@ -255,8 +299,30 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
                 .price_precision(currency_digits(&currency))
                 .currency(currency)
                 .height(280.)
-                .format_price(move |n| price.full(n))
-                .format_volume(move |n| volume.full(n));
+                .locale(CandlestickLocale::JaJp)
+                .labels(|l| {
+                    l.no_data = "データなし".into();
+                    l.as_of = "{date} 時点".into();
+                    l.as_of_volume = " · 出来高 {volume}".into();
+                    l.waiting = "データを待っています".into();
+                    l.no_readout = "OHLCV のデータがありません".into();
+                    l.open = "始値".into();
+                    l.high = "高値".into();
+                    l.low = "安値".into();
+                    l.close = "終値".into();
+                    l.volume = "出来高".into();
+                    l.loading = "データを読み込んでいます…".into();
+                    l.error = "グラフを描けません".into();
+                    l.empty = NO_DATA.into();
+                    // Web leaves EasyUI's 「Try again」 and the empty chart's sentence in English.
+                    l.hints = [
+                        "ホイールで拡大".into(),
+                        "ドラッグで移動".into(),
+                        "ダブルクリックで戻す".into(),
+                    ];
+                })
+                .compact(!md.wide)
+                .background(BACKGROUND());
             let all = frames.iter().any(|(_, bars)| bars.is_none());
             let chart = chart.timeframes(
                 frames
@@ -324,6 +390,27 @@ fn traffic_words(spec: &Value) -> (String, String) {
     (or("title", "流入"), or("unit", "件"))
 }
 
+/// The year, month and day of a moment (UTC milliseconds).
+fn day_of(ms: f64) -> (i64, i64, i64) {
+    civil_from_days((ms / 86_400_000.).floor() as i64)
+}
+
+/// A tick under an area chart of `len` points as Web writes it with `Intl.DateTimeFormat("ja-JP")`: the weekday for a
+/// week or so, the month and day, or the month alone for many points.
+fn axis_date(ms: f64, len: usize, narrow: bool) -> String {
+    let (_, m, d) = day_of(ms);
+    if len <= 10 {
+        let day = (ms / 86_400_000.).floor() as i64;
+        ["木", "金", "土", "日", "月", "火", "水"][day.rem_euclid(7) as usize].to_owned()
+    } else if narrow {
+        format!("{m}/{d}")
+    } else if len <= 60 {
+        format!("{m}月{d}日")
+    } else {
+        format!("{m}月")
+    }
+}
+
 fn area_points(points: &Value) -> Option<Vec<ChartPoint>> {
     points
         .as_array()?
@@ -353,10 +440,8 @@ fn earnings_period(p: &Value) -> Option<EarningsPeriod> {
         .collect();
     let mut period = EarningsPeriod::new(text(p, "id"), text(p, "label"))
         .trend(p["trend"].as_array()?.iter().map(number).collect())
-        .sources(sources);
-    if let Some(comparison) = p["comparison"].as_str() {
-        period = period.comparison(comparison.to_owned());
-    }
+        .sources(sources)
+        .comparison(p["comparison"].as_str().unwrap_or("前の期間と比べて").to_owned());
     if let Some(previous) = p["previous"].as_f64() {
         period = period.previous(previous);
     }
@@ -593,6 +678,18 @@ mod tests {
             }]
         );
         assert_eq!(area_points(&json!([{"value": 3}])), None);
+    }
+
+    // As `Intl.DateTimeFormat("ja-JP", …)` writes them, in UTC.
+    #[test]
+    fn an_area_chart_s_days_are_written_in_japanese() {
+        let friday = area_points(&json!([{"date": "2026-11-20", "value": 3}])).expect("read")[0].date;
+        assert_eq!(day_of(friday), (2026, 11, 20));
+        assert_eq!(axis_date(friday, 7, false), "金");
+        assert_eq!(axis_date(friday, 30, true), "11/20");
+        assert_eq!(axis_date(friday, 30, false), "11月20日");
+        assert_eq!(axis_date(friday, 90, false), "11月");
+        assert_eq!(axis_date(0., 7, false), "木");
     }
 
     #[test]
