@@ -56,6 +56,10 @@ use super::{
 /// The width of the transcript's column and of the message box (`max-w-3xl`).
 pub const COLUMN: f32 = 768.;
 
+/// How far the pages go on under the top of the message box below them: as far as its top corners round, for the
+/// page to show outside them rather than the ground of the screen.
+pub(super) const PAGE_UNDER_COMPOSER: f32 = RADIUS_COMPOSER;
+
 /// How the conversation shows the files in it: whether the session's working server is connected, and whether an image
 /// the user sent is a small picture of it in its message (none in a sample of the settings). And whether the
 /// session is at its work there, so that a tool call still without its result runs.
@@ -596,6 +600,7 @@ pub(super) fn render_conversation(
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let composer = composer::render(live, detail, input, view, cx);
+    let paged = view.page_query.is_some() && live.shown_turns().is_some();
     let conversation = div()
         .flex_1()
         .min_h_0()
@@ -609,8 +614,23 @@ pub(super) fn render_conversation(
                 this.leave_box(cx);
             }
         }))
-        .child(transcript);
-    if view.page_query.is_some() && live.shown_turns().is_some() {
+        .map(|b| {
+            if !paged {
+                return b.child(transcript);
+            }
+            // The pages go on under the message box's top corners, which is drawn over them.
+            b.child(
+                div()
+                    .debug_selector(|| "pages-room".into())
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .mb(px(-PAGE_UNDER_COMPOSER))
+                    .child(transcript),
+            )
+        });
+    if paged {
         return conversation.child(composer);
     }
     let known = detail.composer_height;
@@ -645,6 +665,96 @@ pub(super) fn render_conversation(
             .inset_0(),
         );
     conversation.relative().child(footer)
+}
+
+/// How far the conversation goes on under the message box's top: [`PAGE_UNDER_COMPOSER`] while it is shown in pages.
+pub(super) fn under_composer(live: &Live) -> f32 {
+    if live.shown_turns().is_some() {
+        PAGE_UNDER_COMPOSER
+    } else {
+        0.
+    }
+}
+
+/// `child` drawn whole, but taking the pointer only above its last `under` pixels, where the message box is drawn
+/// over it: the pointer is the box's there, not the page's (a swipe sideways would turn it, a press would pick its
+/// text). gpui finds a hitbox only within the mask it was laid out in, and finds the conversation before what [`Root`]
+/// draws over it ([`super::parts`]). Laid out as `child` is.
+pub(super) fn hit_above(child: AnyElement, under: f32) -> AnyElement {
+    if under <= 0. {
+        return child;
+    }
+    HitAbove {
+        child,
+        under: px(under),
+    }
+    .into_any_element()
+}
+
+struct HitAbove {
+    child: AnyElement,
+    under: Pixels,
+}
+
+impl IntoElement for HitAbove {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for HitAbove {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let mask = window.content_mask().bounds;
+        let bottom = (bounds.bottom() - self.under).clamp(mask.top(), mask.bottom().max(mask.top()));
+        let above = Bounds::from_corners(mask.origin, point(mask.right(), bottom));
+        window.with_content_mask(Some(ContentMask { bounds: above }), |window| {
+            self.child.prepaint(window, cx)
+        });
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+    }
 }
 
 /// How far up from the message box the conversation behind it fades (`-top-10`), and how far down the fade comes in

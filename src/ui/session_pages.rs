@@ -1032,6 +1032,13 @@ impl Root {
     }
 }
 
+/// The room below the end of a page (`pb-8`).
+const PAGE_END: f32 = 32.;
+/// The pill back to the latest page (`min-h-9`), and its room above the message box (`mb-2`).
+const PILL_HEIGHT: f32 = 36.;
+const PILL_GAP: f32 = 8.;
+const PILL_ROOM: f32 = PILL_HEIGHT + PILL_GAP;
+
 /// The conversation a turn at a time, with the ticks, the list and the pill over the message box. `cards`: the answers
 /// are in cards of Claude's replies. `wide`: the window is at least 640px wide
 /// (`sm:`).
@@ -1111,7 +1118,11 @@ pub(super) fn render(
         )
     };
     let pill = (!latest && !turns.is_empty()).then(|| turns::pill_label(turns, states[last], paging.away.as_ref()));
+    // The pages go on under the message box's top corners ([`detail::PAGE_UNDER_COMPOSER`]), and under the pill while it
+    // shows: their end has the room of both below it, to stop where it stops above the box.
+    let under = detail::PAGE_UNDER_COMPOSER + if pill.is_some() { PILL_ROOM } else { 0. };
     div()
+        .relative()
         .flex_1()
         .min_h_0()
         .flex()
@@ -1134,37 +1145,47 @@ pub(super) fn render(
                         .debug_selector(|| "page-body".into())
                         .w_full()
                         .pt_6()
-                        .pb_8()
+                        .pb(px(PAGE_END + under))
                         .child(body),
                 )),
         )
-        // Over the message box, which has the ticks at its top.
+        // Over the message box, which has the ticks at its top: over the end of the page.
         .when_some(pill, |b, pill| {
             b.child(
-                div().flex().flex_col().items_center().px_6().child(
-                    div().w_full().max_w(px(COLUMN)).flex().flex_col().child(
-                        div().flex().justify_center().mb_2().child(
-                            div()
-                                .id("page-latest")
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .h(px(36.))
-                                .px(px(14.))
-                                .rounded_full()
-                                .border_1()
-                                .border_color(border())
-                                .bg(SURFACE_RAISED())
-                                .text_size(px(13.))
-                                .text_color(alpha(FOREGROUND(), 0xd9))
-                                .cursor_pointer()
-                                .hover_now(|b| b.text_color(FOREGROUND()))
-                                .on_click(cx.listener(|this, _, _, cx| this.go_page(usize::MAX, cx)))
-                                .child(pill)
-                                .child(icon("chevron-right", 14., MUTED_FG())),
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom(px(detail::PAGE_UNDER_COMPOSER))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .px_6()
+                    .child(
+                        div().w_full().max_w(px(COLUMN)).flex().flex_col().child(
+                            div().flex().justify_center().mb(px(PILL_GAP)).child(
+                                div()
+                                    .id("page-latest")
+                                    .debug_selector(|| "page-latest".into())
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .h(px(PILL_HEIGHT))
+                                    .px(px(14.))
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(border())
+                                    .bg(SURFACE_RAISED())
+                                    .text_size(px(13.))
+                                    .text_color(alpha(FOREGROUND(), 0xd9))
+                                    .cursor_pointer()
+                                    .hover_now(|b| b.text_color(FOREGROUND()))
+                                    .on_click(cx.listener(|this, _, _, cx| this.go_page(usize::MAX, cx)))
+                                    .child(pill)
+                                    .child(icon("chevron-right", 14., MUTED_FG())),
+                            ),
                         ),
                     ),
-                ),
             )
         })
 }
@@ -1201,7 +1222,11 @@ pub(super) fn page_controls(
 fn page_turn(page: AnyElement, paging: &Paging, place: usize, now: Instant, reduced: bool) -> AnyElement {
     // The same id with or without the animation, for the page's own elements to keep theirs.
     let id = ElementId::from(("page", place));
-    let column = div().flex().flex_col().child(page);
+    let column = div()
+        .debug_selector(|| "page-turn".into())
+        .flex()
+        .flex_col()
+        .child(page);
     match turning(paging, place, now).filter(|_| !reduced) {
         Some(turned) => {
             let from = turned.side_x();
@@ -3665,6 +3690,64 @@ mod layer_tests {
                 assert_eq!(pane.right() - page.right(), px(24.));
             }
         }
+    }
+
+    /// The bounds of `selector` where the conversation is drawn now: drawn again first, as gpui keeps a part's
+    /// `debug_bounds` from where it last drew it, and not from a frame that took it from the cache.
+    fn drawn(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
+        root.update(cx, |root, cx| root.parts.conversation.update(cx, |_, cx| cx.notify()));
+        cx.run_until_parked();
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"))
+    }
+
+    // 4rtofl/Gasho.GPUI#578: the page goes on under the message box's top corners, as far as they round, for its card
+    // to show outside them rather than the ground of the screen. The box is drawn over it and takes the pointer there;
+    // the page's end stops where it did above the box, and the pill back to the latest stays where it was.
+    #[test]
+    fn the_page_goes_on_under_the_corners_of_the_message_box() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = swiping(&mut app);
+        let message_box = cx.debug_bounds("message-box").expect("the message box");
+        let page = drawn(&root, cx, "session-page");
+        assert_eq!(page.bottom(), message_box.top() + px(RADIUS_COMPOSER));
+        let body = drawn(&root, cx, "page-body");
+        assert_eq!((body.left(), body.right()), (message_box.left(), message_box.right()));
+
+        let down = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.scroll.offset().y)
+        };
+        let over = point(message_box.center().x, message_box.top() + px(RADIUS_COMPOSER / 2.));
+        swipe(cx, over, pixels(0., -30.), Modifiers::none());
+        assert_eq!(down(&root, cx), px(0.), "over the box, the wheel is the box's");
+        cx.executor().advance_clock(SWIPE_GAP);
+        swipe(cx, over, pixels(-80., 0.), Modifiers::none());
+        assert_eq!(page_now(&root, cx), 1, "a swipe over the box does not turn the page");
+        let above = point(message_box.center().x, message_box.top() - px(4.));
+        cx.executor().advance_clock(SWIPE_GAP);
+        swipe(cx, above, pixels(0., -30.), Modifiers::none());
+        assert_eq!(down(&root, cx), px(-30.), "above it, the page's");
+
+        swipe(cx, above, pixels(0., -100_000.), Modifiers::none());
+        assert!(down(&root, cx) < px(-30.), "scrolled to its end");
+        let end = drawn(&root, cx, "page-turn");
+        assert_eq!(
+            end.bottom() + px(PAGE_END),
+            message_box.top(),
+            "its end, 32px above the box"
+        );
+
+        root.update(cx, |root, cx| root.go_page(0, cx));
+        cx.run_until_parked();
+        let pill = drawn(&root, cx, "page-latest");
+        let page = drawn(&root, cx, "session-page");
+        assert_eq!(cx.debug_bounds("message-box"), Some(message_box), "the box stays");
+        assert_eq!(pill.bottom() + px(8.), message_box.top(), "the pill, 8px above the box");
+        assert_eq!(
+            page.bottom(),
+            message_box.top() + px(RADIUS_COMPOSER),
+            "the page goes on under the pill"
+        );
     }
 
     // A swipe of the trackpad sideways over the page flips it, as a finger does gasho-web's (`SWIPE_PX`): 60px or more

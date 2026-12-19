@@ -647,15 +647,16 @@ fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root
     let clock = Clock::new(now_ms());
     let area = detail::render_transcript_area(live, detail, &view, &clock, cx);
     root.parts.redraw_conversation_at(clock.changes.get(), cx);
-    div()
+    let conversation = div()
         .debug_selector(|| "conversation".into())
         .size_full()
         .flex()
         .flex_col()
         .on_mouse_down(MouseButton::Left, cx.listener(Root::press_text))
         .on_mouse_down_out(cx.listener(Root::press_out_of_text))
-        .child(area)
-        .into_any_element()
+        .child(area);
+    // The pages go on under the message box's top corners, which takes the pointer there.
+    detail::hit_above(conversation.into_any_element(), detail::under_composer(live))
 }
 
 fn draw_terminal(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyElement {
