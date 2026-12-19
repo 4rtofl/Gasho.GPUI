@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
-use egpui::{UnfoldAccordion, UnfoldAccordionItem, UnfoldAccordionVariant};
+use egpui::{SidebarLook, UnfoldAccordion, UnfoldAccordionItem, UnfoldAccordionVariant};
 use gasho_gpui::bulk_update;
 use gasho_gpui::config::{self, CHAT_TEXT_DEFAULT, CHAT_TEXT_MAX, CHAT_TEXT_MIN};
 use gasho_gpui::model;
@@ -1516,9 +1516,20 @@ fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div>
     shown
 }
 
-/// The sidebar's content while the settings are open in categories on a wide window; none otherwise.
-pub(super) fn sidebar(page: &Page, state: &super::SidebarState, cx: &Context<Root>) -> Option<AnyElement> {
-    replaces_list(page).then(|| nav::render_sidebar(page, state.collapsed, &state.motion, cx))
+/// The top of the sidebar's content while the settings are open in categories on a wide window: 「戻る」, the title and
+/// 「設定を探す」.
+pub(super) fn sidebar_top(page: &Page, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
+    nav::render_sidebar_top(page, look, cx)
+}
+
+/// The categories, as searched for, in the sidebar's list while the settings are open in categories on a wide window.
+pub(super) fn sidebar_list(page: &Page, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
+    nav::render_sidebar_list(page, look, cx)
+}
+
+/// The id of the sidebar's row of the category shown, which the ground of the open row glides to.
+pub(super) fn open_row(page: &Page) -> Option<SharedString> {
+    nav::open_row(page)
 }
 
 /// Whether the settings' categories take the place of the sidebar's list.

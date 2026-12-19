@@ -14,6 +14,7 @@ use serde_json::json;
 
 use super::super::dialogs::Dialog;
 use super::super::sidebar::items;
+use super::super::theme::SECONDARY;
 use super::super::{Live, Root, Route, Screen, parts::window_for_test, tests::root_for_test};
 use super::Pane;
 
@@ -190,6 +191,71 @@ fn folded_the_reactions_are_a_row_with_the_dot_of_posts_not_read(app: &mut TestA
     });
     redraw(&root, cx);
     assert!(at(cx, "nav-reactions-unread").is_some(), "it ran since");
+}
+
+// 4rtofl/Gasho.GPUI#564: under the pointer, the circle of a Reaction rises and grows to 1.25 times, and drops back
+// when the pointer leaves, without shaking: frame after frame it is as wide as it is high, its middle stays where it
+// was across, and it rises by whole device pixels. The test's window has a scale factor of 2, and `painted_quads`
+// gives device pixels.
+#[gpui::test]
+fn a_reactions_circle_keeps_its_middle_while_it_lifts_and_drops(app: &mut TestAppContext) {
+    let (_, cx) = window(app, 1280., true, true, Route::Home);
+    let slot = at(cx, "avatar-stack-item-m1/a1").expect("the circle of ci-fix");
+    let (slot_x, slot_y) = (f32::from(slot.center().x) * 2., f32::from(slot.center().y) * 2.);
+    let ground = gpui::Background::from(gpui::Hsla::from(SECONDARY()));
+    // The round quad of the circles' color whose middle is nearest the slot's (the next circle's is 40 off or more).
+    let circle = |cx: &mut VisualTestContext| {
+        let quads = cx.update(|window, _| window.painted_quads());
+        let middles = quads.iter().filter(|quad| quad.background == ground).map(|quad| {
+            let b = quad.bounds;
+            let middle = ((b.left().0 + b.right().0) / 2., (b.top().0 + b.bottom().0) / 2.);
+            (b.size.width.0, b.size.height.0, middle)
+        });
+        let away = |(x, y): (f32, f32)| (x - slot_x).abs() + (y - slot_y).abs();
+        middles
+            .filter(|(width, _, _)| *width >= 60.)
+            .min_by(|a, b| away(a.2).total_cmp(&away(b.2)))
+            .expect("the circle is drawn")
+    };
+    let draw = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    };
+    draw(cx);
+    let (rest, _, (x, y)) = circle(cx);
+    assert_eq!(rest, 72., "36 across");
+
+    let frames = |cx: &mut VisualTestContext, count: usize| {
+        let mut sizes = Vec::new();
+        for _ in 0..count {
+            cx.executor().advance_clock(std::time::Duration::from_millis(8));
+            draw(cx);
+            let (width, height, middle) = circle(cx);
+            assert_eq!(width, height, "round");
+            assert_eq!(middle.0, x, "its middle stays across: {sizes:?}");
+            assert_eq!(
+                (middle.1 - y).fract(),
+                0.,
+                "it rises by whole device pixels: {middle:?}"
+            );
+            sizes.push(width);
+        }
+        sizes
+    };
+    cx.simulate_mouse_move(slot.center(), None, gpui::Modifiers::none());
+    let up = frames(cx, 40);
+    assert!(up.iter().any(|size| *size > rest), "it grows: {up:?}");
+    assert_eq!(*up.last().unwrap(), 90., "to 45 across: {up:?}");
+
+    cx.simulate_mouse_move(
+        gpui::point(gpui::px(900.), gpui::px(700.)),
+        None,
+        gpui::Modifiers::none(),
+    );
+    let down = frames(cx, 60);
+    assert!(down.iter().any(|size| *size < 90.), "it shrinks: {down:?}");
+    assert_eq!(circle(cx), (rest, rest, (x, y)), "back where it was");
 }
 
 // The prototype's two columns: the list (288 wide) with 「新しい Reaction」, 「記録」 and the groups, beside the

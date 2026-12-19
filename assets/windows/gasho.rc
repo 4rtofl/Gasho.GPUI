@@ -1,0 +1,48 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// What gasho-gpui.exe carries for Windows, linked by build.rs: the app icon and the version Explorer shows in the
+// file's properties. gasho-version.h is written by build.rs from Cargo.toml's version.
+//
+// gasho.ico (assets/icon) is icon-512.png cut to the hands and drawn at each size, with ImageMagick:
+//   convert icon-512.png -trim +repage -background none -gravity center -extent 360x360 hands.png
+//   for n in 16 32 48 256; do convert hands.png -filter Lanczos -resize ${n}x${n} PNG32:hands-$n.png; done
+//   convert hands-16.png hands-32.png hands-48.png hands-256.png gasho.ico
+
+#include <winver.h>
+#include "gasho-version.h"
+
+// ID 1: the icon GPUI gives the window and the taskbar (gpui_platform_windows's load_icon), and the one Explorer shows
+// for the exe, the first.
+1 ICON "gasho.ico"
+
+1 VERSIONINFO
+FILEVERSION GASHO_VERSION_NUMBERS
+PRODUCTVERSION GASHO_VERSION_NUMBERS
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    // U.S. English, Unicode.
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "4rtofl"
+      VALUE "FileDescription", "Gasho"
+      VALUE "FileVersion", GASHO_VERSION
+      VALUE "InternalName", "gasho-gpui"
+      VALUE "LegalCopyright", "Copyright (C) 2026 4rtofl"
+      VALUE "OriginalFilename", "gasho-gpui.exe"
+      VALUE "ProductName", "Gasho"
+      VALUE "ProductVersion", GASHO_VERSION
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END

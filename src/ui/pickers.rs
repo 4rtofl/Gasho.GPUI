@@ -12,18 +12,18 @@
 //! [`PROMPT_TOOLS`](gasho_gpui::state::PROMPT_TOOLS)); without it, Ultracode is in the effort menu.
 
 use crate::ui::theme::rgb;
+use egpui::{PromptModelList, PromptModelListPlacement, PromptModelRow, PromptToolButton};
 use gasho_gpui::model::{self, Choice, Current, KEEP, OwnSwitch};
 use gasho_gpui::motion::Tween;
 use gasho_gpui::state::{CLAUDE, MachineInfo, SessionInfo};
 use gpui::{
-    AnyElement, ClickEvent, FocusHandle, FontWeight, SharedString, Transformation, Window, deferred, div, percentage,
-    prelude::*, px, rgba,
+    AnyElement, ClickEvent, FocusHandle, FontWeight, Hsla, SharedString, Transformation, Window, deferred, div,
+    percentage, prelude::*, px, rgba,
 };
 
-use super::anim::{GroupHoverExt, HoverColorsExt, Hovered, Listeners, PressExt, Pressed, TransitionExt as _};
-use super::composer::{EFFORTS, ModelRow, picker_face, render_models};
+use super::anim::{Listeners, TransitionExt as _};
+use super::composer::{EFFORTS, picker_face};
 use super::effort_slider::{self, Change, Level, Slider};
-use super::focus_ring::FocusRingExt;
 use super::icons::icon;
 use super::theme::*;
 use super::toolbar_keys::ToolbarFocus;
@@ -492,45 +492,38 @@ pub(super) fn render(
             .iter()
             .find(|m| m.id == pickers.model)
             .or(pickers.models.first());
-        let rows = open.then(|| {
-            pickers
-                .models
-                .iter()
-                .enumerate()
-                .map(|(i, m)| ModelRow {
-                    lit: keys.active == Some(i),
-                    name: m.name.clone(),
-                    description: m.description.clone(),
-                    on: m.id == pickers.model,
-                    now: m.now,
-                    pick: pickers.pick_model(&m.id),
-                })
-                .collect()
-        });
+        let name = shown.map(|m| m.name.clone()).unwrap_or_default();
+        let pending = pickers.model_pending;
         buttons.push(
             div()
                 .relative()
                 .child(
-                    button("pick-model", enabled, false, wide, true, &keys.focus.model)
-                        .pl_3()
-                        .pr_2()
-                        .child(
-                            div()
-                                .max_w(px(if wide { 152. } else { 112. }))
-                                .truncate()
-                                .child(shown.map(|m| m.name.clone()).unwrap_or_default()),
+                    // Not lit while its list is open: gasho-web's `ModelPicker` lights its chevron alone.
+                    button("pick-model", enabled, false, wide, true, (12., 8.), &keys.focus.model)
+                        .on_click(
+                            on.listener(|this: &mut Root, event: &ClickEvent, window: &mut Window, cx| {
+                                // Enter and Space are the window's keys ([`Root::toolbar_key`]).
+                                if !event.is_keyboard() {
+                                    this.toggle_list(Popover::Model, false, window, cx)
+                                }
+                            }),
                         )
-                        .child(model_chevron(open))
-                        .when(pickers.model_pending, |b| b.child(pending_dot()))
-                        .when(enabled, |b| {
-                            b.on_click(on.listener(|this: &mut Root, _: &ClickEvent, window: &mut Window, cx| {
-                                this.toggle_list(Popover::Model, false, window, cx)
-                            }))
-                        })
-                        .focus_ring(enabled.then_some(&keys.focus.model))
-                        .ring_color(RING_WHITE),
+                        .content(move |state| {
+                            let mut content = vec![
+                                div()
+                                    .max_w(px(if wide { 152. } else { 112. }))
+                                    .truncate()
+                                    .child(name)
+                                    .into_any_element(),
+                                model_chevron(open, state.ink).into_any_element(),
+                            ];
+                            if pending {
+                                content.push(pending_dot().into_any_element());
+                            }
+                            content
+                        }),
                 )
-                .child(render_models(rows, true, on))
+                .child(model_list(pickers, open, wide, keys.active, on))
                 .into_any_element(),
         );
     }
@@ -547,33 +540,51 @@ pub(super) fn render(
     } else if let Some(slider) = &pickers.efforts {
         let open = popover == Some(Popover::EffortSlider);
         let pending = slider.pending();
+        let level = slider
+            .selected()
+            .map_or_else(|| "Effort".to_owned(), |level| level.name.clone());
         buttons.push(
             div()
                 .relative()
                 .child(
                     // gasho-web's `EffortPicker`, which does not shrink.
-                    button("pick-effort", enabled, open, wide, false, &keys.focus.effort)
-                        .px(px(if wide { 10. } else { 8. }))
-                        .tooltip(super::tooltip::text(if pending {
+                    tipped(
+                        "pick-effort-tip",
+                        if pending {
                             "送るときに切り替えます"
                         } else {
                             "Effort"
-                        }))
-                        .child(lit_icon("gauge", 16., "pick-effort", open))
-                        .child(
-                            slider
-                                .selected()
-                                .map_or_else(|| "Effort".to_owned(), |level| level.name.clone()),
+                        },
+                        button(
+                            "pick-effort",
+                            enabled,
+                            open,
+                            wide,
+                            false,
+                            (side(wide), side(wide)),
+                            &keys.focus.effort,
                         )
-                        .when(wide, |b| b.child(lit_icon("chevron-down", 14., "pick-effort", open)))
-                        .when(pending, |b| b.child(pending_dot()))
-                        .when(enabled, |b| {
-                            b.on_click(on.listener(|this: &mut Root, _: &ClickEvent, window: &mut Window, cx| {
-                                this.toggle_effort_slider(window, cx)
-                            }))
-                        })
-                        .focus_ring(enabled.then_some(&keys.focus.effort))
-                        .ring_color(RING_WHITE),
+                        .on_click(
+                            on.listener(|this: &mut Root, event: &ClickEvent, window: &mut Window, cx| {
+                                if !event.is_keyboard() {
+                                    this.toggle_effort_slider(window, cx)
+                                }
+                            }),
+                        )
+                        .content(move |state| {
+                            let mut content = vec![
+                                icon("gauge", 16., state.ink).into_any_element(),
+                                level.into_any_element(),
+                            ];
+                            if wide {
+                                content.push(icon("chevron-down", 14., state.ink).into_any_element());
+                            }
+                            if pending {
+                                content.push(pending_dot().into_any_element());
+                            }
+                            content
+                        }),
+                    ),
                 )
                 .when(open, |b| b.child(effort_slider::render(slider, pickers.change(), on)))
                 .into_any_element(),
@@ -606,26 +617,45 @@ fn tools_button(
     let lit: Vec<_> = tools
         .rows()
         .filter(|(_, switch)| switch.value)
-        .map(|(tool, _)| icon(tool.icon(), 14., rgb(tool.colors().0)))
+        .map(|(tool, _)| (tool.icon(), tool.colors().0))
         .collect();
+    let pending = tools.pending();
     div()
         .relative()
-        .child(
-            button("pick-tools", enabled, open, wide, false, &keys.focus.tools)
-                .px(px(if wide { 10. } else { 8. }))
-                .tooltip(super::tooltip::text(title))
-                .child(lit_icon("sliders-horizontal", 16., "pick-tools", open))
-                .children(lit)
-                .when(wide, |b| b.child(lit_icon("chevron-down", 14., "pick-tools", open)))
-                .when(tools.pending(), |b| b.child(pending_dot()))
-                .when(enabled, |b| {
-                    b.on_click(on.listener(|this: &mut Root, _: &ClickEvent, window: &mut Window, cx| {
+        .child(tipped(
+            "pick-tools-tip",
+            title,
+            button(
+                "pick-tools",
+                enabled,
+                open,
+                wide,
+                false,
+                (side(wide), side(wide)),
+                &keys.focus.tools,
+            )
+            .on_click(
+                on.listener(|this: &mut Root, event: &ClickEvent, window: &mut Window, cx| {
+                    if !event.is_keyboard() {
                         this.toggle_list(Popover::Tools, false, window, cx)
-                    }))
-                })
-                .focus_ring(enabled.then_some(&keys.focus.tools))
-                .ring_color(RING_WHITE),
-        )
+                    }
+                }),
+            )
+            .content(move |state| {
+                let mut content = vec![icon("sliders-horizontal", 16., state.ink).into_any_element()];
+                content.extend(
+                    lit.into_iter()
+                        .map(|(name, color)| icon(name, 14., rgb(color)).into_any_element()),
+                );
+                if wide {
+                    content.push(icon("chevron-down", 14., state.ink).into_any_element());
+                }
+                if pending {
+                    content.push(pending_dot().into_any_element());
+                }
+                content
+            }),
+        ))
         .when(open, |b| b.child(tools_menu(tools, keys.active, on)))
         .into_any_element()
 }
@@ -731,29 +761,47 @@ fn effort_menu_button(
     } else {
         "Effort"
     };
+    let level = slider
+        .selected()
+        .map_or_else(|| "Effort".to_owned(), |level| level.name.clone());
     div()
         .relative()
-        .child(
-            button("pick-effort", enabled, open, wide, false, &keys.focus.effort)
-                .px(px(if wide { 10. } else { 8. }))
-                .tooltip(super::tooltip::text(title))
-                .child(lit_icon("gauge", 16., "pick-effort", open))
-                .child(
-                    slider
-                        .selected()
-                        .map_or_else(|| "Effort".to_owned(), |level| level.name.clone()),
-                )
-                .when(ultra_on, |b| b.child(icon("workflow", 14., rgb(VIOLET_300))))
-                .when(wide, |b| b.child(lit_icon("chevron-down", 14., "pick-effort", open)))
-                .when(pending, |b| b.child(pending_dot()))
-                .when(enabled, |b| {
-                    b.on_click(on.listener(|this: &mut Root, _: &ClickEvent, window: &mut Window, cx| {
+        .child(tipped(
+            "pick-effort-tip",
+            title,
+            button(
+                "pick-effort",
+                enabled,
+                open,
+                wide,
+                false,
+                (side(wide), side(wide)),
+                &keys.focus.effort,
+            )
+            .on_click(
+                on.listener(|this: &mut Root, event: &ClickEvent, window: &mut Window, cx| {
+                    if !event.is_keyboard() {
                         this.toggle_list(Popover::Effort, false, window, cx)
-                    }))
-                })
-                .focus_ring(enabled.then_some(&keys.focus.effort))
-                .ring_color(RING_WHITE),
-        )
+                    }
+                }),
+            )
+            .content(move |state| {
+                let mut content = vec![
+                    icon("gauge", 16., state.ink).into_any_element(),
+                    level.into_any_element(),
+                ];
+                if ultra_on {
+                    content.push(icon("workflow", 14., rgb(VIOLET_300)).into_any_element());
+                }
+                if wide {
+                    content.push(icon("chevron-down", 14., state.ink).into_any_element());
+                }
+                if pending {
+                    content.push(pending_dot().into_any_element());
+                }
+                content
+            }),
+        ))
         .when(open, |b| b.child(effort_menu(pickers, slider, keys.active, on)))
         .into_any_element()
 }
@@ -840,7 +888,7 @@ const MENU_FG: u32 = 0xf5f5f5;
 
 /// The ring of a button of the toolbar that the keyboard brought the focus to (`focusRing`, the effort button's
 /// `focus-visible:ring-white/40`).
-const RING_WHITE: gpui::Rgba = gpui::Rgba {
+pub(super) const RING_WHITE: gpui::Rgba = gpui::Rgba {
     r: 1.,
     g: 1.,
     b: 1.,
@@ -849,7 +897,7 @@ const RING_WHITE: gpui::Rgba = gpui::Rgba {
 
 /// An item of the effort menu (gasho-web's `ITEM`): lit while the keys or the pointer are on it
 /// (`data-[highlighted]:bg-white/[0.06]`). Its id's number is its row among the menu's items.
-fn menu_item(id: (&'static str, usize), lit: bool, on: &Listeners<Root>) -> gpui::Stateful<gpui::Div> {
+pub(super) fn menu_item(id: (&'static str, usize), lit: bool, on: &Listeners<Root>) -> gpui::Stateful<gpui::Div> {
     let row = id.1;
     div()
         .id(id)
@@ -864,7 +912,7 @@ fn menu_item(id: (&'static str, usize), lit: bool, on: &Listeners<Root>) -> gpui
         .on_hover(on.listener(move |this: &mut Root, hovered: &bool, _, cx| this.hover_list_row(row, *hovered, cx)))
 }
 
-fn menu_name(name: String) -> impl IntoElement {
+pub(super) fn menu_name(name: String) -> impl IntoElement {
     div()
         .min_w_0()
         .truncate()
@@ -874,7 +922,7 @@ fn menu_name(name: String) -> impl IntoElement {
 }
 
 /// What an item does (`text-[12px] text-neutral-500`, at the menu's line height for `text-sm`).
-fn menu_description(text: SharedString) -> impl IntoElement {
+pub(super) fn menu_description(text: SharedString) -> impl IntoElement {
     div()
         .text_size(px(12.))
         .line_height(px(12. * 20. / 14.))
@@ -933,58 +981,136 @@ fn switch_look(tool: Tool, on: bool) -> impl IntoElement {
         ))
 }
 
-/// A button of the message box (gasho-web's `softBtn`): gray, lit under the pointer, and while what it opens is
-/// `open`; shrinking while pressed where it `shrinks` (`active:scale-[0.94]`).
+/// The room at each side of a button that holds an icon and a name, `px-2.5` where the window is `wide` (`sm:`).
+fn side(wide: bool) -> f32 {
+    if wide { 10. } else { 8. }
+}
+
+/// A button of the message box (gasho-web's `softBtn`), egpui's [`PromptToolButton`]: gray, lit under the pointer, and
+/// while what it opens is `open`; shrinking while pressed where it `shrinks` (`active:scale-[0.94]`). `padding` is the
+/// room before and after what it holds, which the caller gives with [`PromptToolButton::content`]. The keys are the
+/// window's ([`Root::toolbar_key`]), which the caller leaves [`ClickEvent`]s of a key out for.
 fn button(
     id: &'static str,
     enabled: bool,
     open: bool,
     wide: bool,
     shrinks: bool,
+    padding: (f32, f32),
     focus: &FocusHandle,
-) -> Hovered<Pressed<gpui::Stateful<gpui::Div>>> {
-    let lit = |b: gpui::StyleRefinement| b.bg(rgba(0xffffff12)).text_color(NEUTRAL_100());
+) -> PromptToolButton {
+    PromptToolButton::new(id)
+        .disabled(!enabled)
+        .lit(open)
+        .focus_handle(focus)
+        .colors(|c| {
+            c.ground = rgba(0xffffff12).into();
+            c.ink = SUBTLE_FG().into();
+            c.ink_active = NEUTRAL_100().into();
+            c.ring = RING_WHITE.into();
+            c.outline = None;
+        })
+        .metrics(move |m| {
+            m.height = px(if wide { 36. } else { 40. });
+            m.radius = Some(px(12.));
+            m.padding_left = px(padding.0);
+            m.padding_right = px(padding.1);
+            m.gap = px(6.);
+            m.text_size = Some(px(13.));
+            m.font_weight = Some(FontWeight::MEDIUM);
+            m.press_scale = shrinks.then_some(0.94);
+        })
+        .selectors(move |s| s.button = Some(id.into()))
+}
+
+/// `button` with the words that say what it does by the pointer once it rests on it.
+fn tipped(id: &'static str, tip: impl Into<SharedString>, button: impl IntoElement) -> impl IntoElement {
     div()
         .id(id)
-        // Not reached by Tab while disabled (`disabled`).
-        .when(enabled, |b| b.track_focus(focus))
-        .debug_selector(move || id.into())
-        .relative()
         .flex_none()
-        .h(px(if wide { 36. } else { 40. }))
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .rounded(px(12.))
-        .text_size(px(13.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(SUBTLE_FG())
-        .when(open, |b| b.bg(rgba(0xffffff12)).text_color(NEUTRAL_100()))
-        .when(enabled, |b| b.cursor_pointer())
-        .when(!enabled, |b| b.opacity(0.4))
-        .press(if enabled && shrinks { 0.94 } else { 1. }, Tween::TRANSITION)
-        .hover_group(id)
-        .hover_now(move |b| if enabled { lit(b) } else { b })
+        .tooltip(super::tooltip::text(tip))
+        .child(button)
 }
 
-/// An icon of a button, of the button's color (`currentColor`): lit with it.
-fn lit_icon(name: &'static str, size: f32, button: &'static str, open: bool) -> impl IntoElement {
-    let rest = if open { NEUTRAL_100() } else { SUBTLE_FG() };
-    icon(name, size, rgb(rest)).group_hover_now(button, |b| b.text_color(NEUTRAL_100()))
+/// The model list over its button, which opens and closes as gasho-web's `ModelPicker` (egpui's [`PromptModelList`]): it
+/// holds no focus nor keys, which are the window's ([`Root::toolbar_key`]).
+fn model_list(
+    pickers: &Pickers,
+    open: bool,
+    wide: bool,
+    active: Option<usize>,
+    on: &Listeners<Root>,
+) -> PromptModelList {
+    let rows: Vec<PromptModelRow> = pickers
+        .models
+        .iter()
+        .map(|m| {
+            let mut row = PromptModelRow::new(m.name.clone()).picked(m.id == pickers.model);
+            if let Some(description) = &m.description {
+                row = row.description(description.clone());
+            }
+            if m.now {
+                row = row.badge("いま");
+            }
+            row
+        })
+        .collect();
+    let picks: Vec<Pick> = pickers.models.iter().map(|m| pickers.pick_model(&m.id)).collect();
+    let (picker, hoverer) = (on.weak(), on.weak());
+    PromptModelList::new("model-list")
+        .shown(open)
+        .rows(rows)
+        .lit(active)
+        .check_icon(|color| icon("check", 16., color).into_any_element())
+        .on_click(move |row, _, window, cx| {
+            if let Some(pick) = picks.get(row).cloned() {
+                picker.update(cx, |this, cx| this.pick_in_list(pick, window, cx)).ok();
+            }
+        })
+        .on_hover(move |row, hovered, _, cx| {
+            hoverer
+                .update(cx, |this, cx| this.hover_list_row(row, *hovered, cx))
+                .ok();
+        })
+        .on_mouse_down_out(on.listener(|this: &mut Root, _, _, cx| this.dismiss_popover(cx)))
+        .colors(|c| {
+            c.background = CARD().into();
+            c.ring = None;
+            c.border = Some(border().into());
+            c.highlight = rgba(0xffffff12).into();
+            c.name = NEUTRAL_100().into();
+            c.description = NEUTRAL_500().into();
+            c.badge_background = rgba(0xffffff14).into();
+            c.badge = NEUTRAL_500().into();
+        })
+        .metrics(move |m| {
+            m.placement = PromptModelListPlacement::Above;
+            m.width = if wide { 320. } else { 288. };
+            m.radius = Some(16.);
+            m.row_radius = Some(12.);
+            m.inset = 1.;
+            m.row_min_height = wide.then_some(48.);
+            m.description_line_height = 16. / 12.;
+            // The row under the keys or the pointer is lit at once.
+            m.highlight_transition = None;
+            m.enter_scale = Some(0.96);
+            m.exit_scale = 0.97;
+        })
+        .selectors(|s| {
+            s.list = Some("model-picker".into());
+            s.row = Some("model-row".into());
+        })
 }
 
-/// The model button's chevron, of its color, which turns up while the list is open (`rotate-180`, `duration-200`).
-fn model_chevron(open: bool) -> impl IntoElement {
-    icon("chevron-down", 14., SUBTLE_FG())
-        .group_hover_now("pick-model", |b| b.text_color(NEUTRAL_100()))
-        .with_transition(
-            "chat-model-chevron",
-            if open { 0.5 } else { 0. },
-            Tween::TRANSITION.lasting(200),
-            |icon, turned| {
-                icon.map_element(|icon| icon.with_transformation(Transformation::rotate(percentage(turned))))
-            },
-        )
+/// The model button's chevron, in the button's color `ink`, which turns up while the list is open (`rotate-180`,
+/// `duration-200`).
+fn model_chevron(open: bool, ink: Hsla) -> impl IntoElement {
+    icon("chevron-down", 14., ink).with_transition(
+        "chat-model-chevron",
+        if open { 0.5 } else { 0. },
+        Tween::TRANSITION.lasting(200),
+        |icon, turned| icon.with_transformation(Transformation::rotate(percentage(turned))),
+    )
 }
 
 /// The dot on a button whose pick differs from what the session uses now (gasho-web's `PendingDot`).

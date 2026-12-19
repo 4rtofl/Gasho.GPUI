@@ -17,7 +17,8 @@
 //! parts that change apart from [`Root`] are therefore drawn by [`Shell`] where [`Root`] lays them out, and not in it.
 //! The conversation is laid out after [`Root`], which says where it goes, and painted under it, as it was painted in
 //! it before what [`Root`] draws over it (the button to the latest); what lies over the conversation and takes the
-//! mouse (the panel beside it, the drawer, the viewers, the accounts) is drawn after the conversation, over it.
+//! mouse (the panel beside it, the viewers, the accounts) is drawn after the conversation, over it; the sidebar's drawer is
+//! egpui's, drawn deferred.
 
 use std::cell::Cell;
 use std::ops::Deref;
@@ -29,7 +30,7 @@ use gpui::{
     AnyElement, AnyView, App, Bounds, Canvas, ContentMask, Context, Element, ElementId, Empty, Entity, GlobalElementId,
     InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
     Pixels, Render, SharedString, Size, Style, StyleRefinement, Task, WeakEntity, Window, canvas, deferred, div,
-    prelude::*, rems,
+    prelude::*, px, rems,
 };
 
 use super::anim::{self, Layer, Slots};
@@ -41,7 +42,7 @@ use super::theme::{BACKGROUND, FOREGROUND, TwText};
 use super::trail::Way;
 use super::{
     Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, conversation_pick,
-    dialogs, fonts, palette, sidebar, terminal,
+    dialogs, fonts, palette, sidebar, terminal, window_controls,
 };
 
 /// A value with how many times it was taken to be changed, for what is drawn from it to tell whether it changed.
@@ -167,11 +168,10 @@ pub(super) struct Parts {
     /// The parts of the panel that go on moving, drawn over it: their frames draw it, and not the panel.
     over_dock: Entity<Layer>,
     pub(super) dock_motion: Slots,
-    /// What lies over the whole window: the drawer of the sidebar while the window is narrow, the viewer of the
-    /// images, the accounts.
+    /// What lies over the whole window: the viewer of the images, the accounts.
     overlays: Entity<Part>,
     /// The parts of what lies over the window that go on moving, drawn over it: their frames draw it, and not the
-    /// drawer, the viewers and the accounts.
+    /// viewers and the accounts.
     over_overlays: Entity<Layer>,
     pub(super) overlays_motion: Slots,
 }
@@ -432,6 +432,39 @@ impl Render for Shell {
             // Of the same priority, it is drawn after the dialogs, which `Root` deferred before it.
             .child(deferred(parts.over_modals.clone()).with_priority(dialogs::MODAL_PRIORITY))
             .child(deferred(parts.over_palette.clone()).with_priority(palette::PRIORITY))
+            .when(window_controls::shown(), |b| {
+                // The top bar over a narrow window's page is as high as the buttons at its right.
+                let connected = matches!(root.screen, Screen::Connected(_));
+                let narrow = connected && sidebar::is_narrow(f32::from(window.viewport_size().width));
+                let height = if narrow {
+                    sidebar::TOP_BAR
+                } else {
+                    window_controls::HEIGHT
+                };
+                // With no sidebar, the window is dragged by its top, left of the buttons.
+                b.when(!connected, |b| {
+                    b.child(window_controls::drags(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right(px(window_controls::WIDTH))
+                            .h(px(window_controls::HEIGHT)),
+                        "window-drag-top",
+                    ))
+                })
+                // Over all the rest, the dialogs and the palette too, as the system's titlebar is.
+                .child(
+                    deferred(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .child(window_controls::render(window.is_maximized(), height)),
+                    )
+                    .with_priority(window_controls::PRIORITY),
+                )
+            })
     }
 }
 
@@ -686,41 +719,9 @@ fn draw_dock(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> An
 
 fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElement {
     root.parts.overlays_motion.clear();
-    let drawer_shown = root.sidebar.drawer || root.sidebar.motion.drawer() != (0., 0.);
-    if root.sidebar.narrow && matches!(root.screen, Screen::Connected(_)) {
-        if drawer_shown {
-            root.sorting_frame(window, cx);
-        } else {
-            root.list_gone();
-        }
-    }
     let Screen::Connected(live) = &root.screen else {
         return Empty.into_any_element();
     };
-    let drawer = (root.sidebar.narrow && drawer_shown).then(|| {
-        let lists = root.lists(live);
-        let width = sidebar::drawer_width(f32::from(window.viewport_size().width));
-        let list = root.shown_list(live, &lists);
-        sidebar::render_drawer(
-            sidebar::render(
-                live,
-                &root.sidebar,
-                &root.reactions,
-                list,
-                sidebar::Place::Drawer {
-                    width,
-                    over: Some(&root.parts.overlays_motion),
-                },
-                root.accounts.open,
-                None,
-                cx,
-            )
-            .into_any_element(),
-            width,
-            root.sidebar.motion.drawer(),
-            cx,
-        )
-    });
     let viewer_online = live.open_session().is_some_and(|(m, _)| m.connected);
     let window_size = window.viewport_size();
     let viewer = live
@@ -737,7 +738,6 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
     div()
         .relative()
         .size_full()
-        .children(drawer)
         .children(viewer)
         .when(root.accounts.open, |b| {
             b.child(accounts::render(root, live, window, cx))
@@ -2399,26 +2399,6 @@ mod tests {
 
         change(&root, cx, |root| root.accounts.open = false);
         assert_eq!(drew(&over_overlays, cx), 0, "closed, nothing moves");
-    }
-
-    #[test]
-    fn a_session_at_work_pings_in_the_drawer_over_what_lies_over_the_window() {
-        let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 700., |root| serving(root, working()));
-        let (over_overlays, overlays) = root.read_with(cx, |root, _| {
-            (root.parts.over_overlays.clone(), root.parts.overlays.entity_id())
-        });
-        let row = format!("sidebar-ping-{}", gasho_gpui::worktree::key("m1", "/repo"));
-        let laid_out = |cx: &mut VisualTestContext| over_overlays.read_with(cx, |layer, _| layer.laid_out_ids());
-        assert!(!laid_out(cx).contains(&row), "the drawer is closed");
-
-        root.update(cx, |root, cx| {
-            root.open_drawer(cx);
-            cx.notify();
-        });
-        assert!(laid_out(cx).contains(&row), "{row} in {:?}", laid_out(cx));
-        assert!(!moving(&root, cx).0.contains(&row), "not over the window's state");
-        a_frame_draws_only(&over_overlays, overlays, &root, cx);
     }
 
     #[test]

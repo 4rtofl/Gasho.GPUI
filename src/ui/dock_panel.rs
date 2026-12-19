@@ -477,6 +477,10 @@ impl Heading {
             .items_start()
             .gap_2()
             .px_4()
+            // At the window's top right, it ends where the window's buttons begin.
+            .when(super::window_controls::shown(), |b| {
+                b.pr(px(super::window_controls::WIDTH + 16.))
+            })
             .py_3()
             .border_b_1()
             .border_color(border())
@@ -532,8 +536,7 @@ impl Heading {
             .items_center()
             .gap_2()
             .child(
-                div()
-                    .id("top-bar-back")
+                super::window_controls::holds(div().id("top-bar-back"))
                     .debug_selector(|| "top-bar-back".into())
                     .flex_none()
                     .ml(px(-4.))
@@ -576,8 +579,7 @@ impl Heading {
             )
             .when(!self.actions.is_empty(), |b| {
                 b.child(
-                    div()
-                        .id("top-bar-actions")
+                    super::window_controls::holds(div().id("top-bar-actions"))
                         .flex()
                         .min_w_0()
                         .items_center()

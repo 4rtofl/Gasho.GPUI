@@ -348,6 +348,16 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "Option::is_none")]
         account: Option<String>,
     },
+    /// Switches a session of Claude Code started from Gasho to another of its accounts ([`AgentAccount::id`]), going on
+    /// with the same conversation (where [`MachineInfo::can_switch_account`]): gasho-daemon hibernates it and wakes it
+    /// with the account; a hibernated session only takes the account, for when it wakes.
+    #[serde(rename = "session.switchAccount", rename_all = "camelCase")]
+    SessionSwitchAccount {
+        request_id: String,
+        machine: String,
+        session_id: String,
+        account: String,
+    },
     #[serde(rename = "session.remove", rename_all = "camelCase")]
     SessionRemove {
         request_id: String,
@@ -641,7 +651,7 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// level, with Ultracode and Fast, with [`PROMPT_TOOLS`]; the screens of Senjus, with [`SENJU`]; the automations as
 /// Reactions, each with its conversation, with [`REACTIONS`]; a reply's `data-table` as a figure, with
 /// [`REPLY_DATA_TABLE`]; Qwen Code's sessions, with [`QWEN_CODE`]; files attached in a chat's box, with
-/// [`CHAT_ATTACHMENTS`].
+/// [`CHAT_ATTACHMENTS`]; 「アカウントを切り替え」 in a session's 「＋」, with [`SESSION_ACCOUNT_SWITCH`].
 pub const BETA_FEATURES: &[&str] = &[
     SIDEBAR_ITEMS,
     UNIFIED_ACCOUNTS,
@@ -651,6 +661,7 @@ pub const BETA_FEATURES: &[&str] = &[
     REPLY_DATA_TABLE,
     QWEN_CODE,
     CHAT_ATTACHMENTS,
+    SESSION_ACCOUNT_SWITCH,
 ];
 
 /// The sidebar's items in the order the settings set, the same for every client, and those of plugins hidden in
@@ -686,6 +697,11 @@ pub const QWEN_CODE: &str = "qwen-code";
 /// The Beta feature that lets a chat's box (Just Chat, [`SessionProfile::Chat`]) attach files as a session's does
 /// (4rtofl/Gasho.Epic#1002): [`crate::attachment::allows_attachments`]. Off, a chat's box takes none.
 pub const CHAT_ATTACHMENTS: &str = "chat-attachments";
+
+/// The Beta feature of 「アカウントを切り替え」 in the 「＋」 of a session started from Gasho (4rtofl/Gasho.Epic#994):
+/// gasho-daemon hibernates a session of Claude Code and wakes it with another account, on the same conversation. Only
+/// with a gasho-daemon that says [`MachineInfo::can_switch_account`]. Off: no such item.
+pub const SESSION_ACCOUNT_SWITCH: &str = "session-account-switch";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {
@@ -1099,6 +1115,10 @@ pub struct MachineInfo {
     /// Whether `usage.get` reads the usage of any account of Claude Code and Codex.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_read_account_usage: bool,
+    /// Whether it switches a running session of Claude Code to another account (`session.switchAccount`). Only while
+    /// gasho-daemon's Beta feature [`SESSION_ACCOUNT_SWITCH`] is on.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_switch_account: bool,
     /// The profiles it starts sessions with (`session.launch`'s `profile`). Absent from a gasho-daemon that starts none.
     #[serde(default, deserialize_with = "null_as_default")]
     pub profiles: Vec<SessionProfile>,
@@ -3680,5 +3700,26 @@ mod senju_tests {
     #[test]
     fn this_app_says_it_follows_the_beta_feature_chat_attachments() {
         assert!(BETA_FEATURES.contains(&CHAT_ATTACHMENTS));
+    }
+
+    #[test]
+    fn a_session_is_switched_to_another_account_with_session_switch_account() {
+        assert!(BETA_FEATURES.contains(&SESSION_ACCOUNT_SWITCH));
+        let switch = ClientToHub::SessionSwitchAccount {
+            request_id: "r1".into(),
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            account: "work".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&switch).unwrap(),
+            json!({"type": "session.switchAccount", "requestId": "r1", "machine": "m1", "sessionId": "s1", "account": "work"})
+        );
+        let machine: MachineInfo =
+            serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true, "canSwitchAccount": true}))
+                .unwrap();
+        assert!(machine.can_switch_account);
+        let older: MachineInfo = serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true})).unwrap();
+        assert!(!older.can_switch_account);
     }
 }
