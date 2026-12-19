@@ -3956,24 +3956,22 @@ mod tests {
     /// A working server with Claude Code's account c1 (`cvp` as given), an API connection and Codex's account, whose
     /// gasho-daemon keeps the program where `keeps`, with the Beta feature cvp-model-label `on`.
     fn cvp_machines(keeps: bool, on: bool, cvp: Option<bool>) -> Machines {
-        let mut machines = Machines {
-            list: vec![
-                serde_json::from_value(json!({
-                    "id": "m1", "name": "box", "connected": true, "canManageAccounts": true,
-                    "canSetAccountCvp": keeps,
-                    "accounts": {
-                        "claude": {"accounts": [
-                            {"id": "c1", "status": "available", "default": true, "cvp": cvp},
-                            {"id": "q1", "status": "available", "default": false, "api": {"name": "Qwen", "model": "qwen3"}},
-                        ]},
-                        "codex": {"accounts": [{"id": "home", "status": "available", "default": true}]},
-                    },
-                }))
-                .expect("a machine"),
-            ]
-            .into(),
-            ..Machines::default()
-        };
+        let mut machines = Machines::default();
+        machines.list = vec![
+            serde_json::from_value(json!({
+                "id": "m1", "name": "box", "connected": true, "canManageAccounts": true,
+                "canSetAccountCvp": keeps,
+                "accounts": {
+                    "claude": {"accounts": [
+                        {"id": "c1", "status": "available", "default": true, "cvp": cvp},
+                        {"id": "q1", "status": "available", "default": false, "api": {"name": "Qwen", "model": "qwen3"}},
+                    ]},
+                    "codex": {"accounts": [{"id": "home", "status": "available", "default": true}]},
+                },
+            }))
+            .expect("a machine"),
+        ]
+        .into();
         machines.beta = serde_json::from_value(json!({
             "channel": "beta",
             "features": [{

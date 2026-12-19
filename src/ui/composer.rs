@@ -2301,9 +2301,9 @@ impl Buttons {
     pub(super) fn of(machine: &MachineInfo, session: &SessionInfo, detail: &Detail, tools: bool, cvp: bool) -> Self {
         let cvp = reply_turns::session_cvp(session, cvp);
         let with_cvp = |pickers: Option<Pickers>| {
-            pickers.map(|pickers| Pickers {
-                cvp: cvp.cloned(),
-                ..pickers
+            pickers.map(|mut pickers| {
+                pickers.cvp = cvp.cloned();
+                pickers
             })
         };
         if session.profile != Some(SessionProfile::Chat) {
