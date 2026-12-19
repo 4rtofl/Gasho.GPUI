@@ -4853,6 +4853,38 @@ mod layer_tests {
         }
     }
 
+    // With the Beta feature reply-data-table, a `data-table` is a table of its own, with no 「表で見る」.
+    #[test]
+    fn a_data_table_is_a_table_of_its_own() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.beta = serde_json::from_value(serde_json::json!({"channel": "beta", "features": [{
+                "id": REPLY_DATA_TABLE, "name": "表", "description": "", "epic": "", "judge": null, "status": "trial",
+                "default": false, "on": true, "chosen": true, "enabled": true,
+            }]}))
+            .unwrap();
+            root
+        });
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        root.update(cx, |root, _| {
+            sending(root, true, &[], vec![]);
+            let code = r#"{"component":"data-table","title":"見本","columns":[{"key":"a","label":"A","type":"text"},
+                {"key":"n","label":"N","type":"number"},{"key":"d","label":"D","type":"delta"},
+                {"key":"s","label":"S","type":"sparkline"}],"rows":[{"a":"x","n":3,"d":1.5,"s":[1,2]},{"a":"y"}]}"#;
+            replied(root, &format!("```gasho-ui\n{code}\n```"));
+            follow(root);
+        });
+        redraw(&root, cx);
+        let part = cx.debug_bounds("figure-data-table").expect("the table");
+        assert!(part.size.height > px(0.));
+        assert!(cx.debug_bounds("figure-table").is_none());
+        assert!(cx.debug_bounds("figure-show-table").is_none(), "no 「表で見る」");
+    }
+
     // As gasho-web's `max-w-[85%]`: a bubble as wide as what it says, and no wider than 85% of the column, where a long
     // message wraps.
     #[test]

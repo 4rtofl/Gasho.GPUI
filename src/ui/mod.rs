@@ -58,6 +58,7 @@ mod reply_card;
 mod reply_visuals;
 mod resize_edge;
 mod rich_text;
+mod scheduled;
 mod screens;
 mod scrollbar;
 mod search_bar;
@@ -1238,6 +1239,11 @@ struct Detail {
     paging: session_pages::Paging,
     /// The `requestId` of the `session.cancelInput` not answered yet, with the input it takes back.
     cancelling: Option<(String, String)>,
+    /// When the message being written is sent, picked from ＋'s 「メッセージを予約」 (ms since the epoch): it is then
+    /// kept by gasho-daemon (`schedule.create`) instead of sent at once (4rtofl/Gasho.Epic#849).
+    send_at: Option<i64>,
+    /// The `schedule.create` or `schedule.cancel` not answered yet.
+    scheduling: Option<scheduled::Waiting>,
     transcript_cache: detail::TranscriptCache,
     /// What the reply cards of the conversation keep of their own.
     reply_cards: reply_card::Cards,
@@ -1347,6 +1353,8 @@ impl Detail {
             open_next: None,
             paging: session_pages::Paging::default(),
             cancelling: None,
+            send_at: None,
+            scheduling: None,
             transcript_cache: detail::TranscriptCache::default(),
             reply_cards: reply_card::Cards::default(),
             text_picks: conversation_pick::TextPicks::default(),
@@ -3184,6 +3192,7 @@ impl Root {
                     }
                 }
                 if let Some((request_id, result)) = answered {
+                    self.scheduled_result(&request_id, &result, cx);
                     self.handle_input_result(&request_id, &result, cx);
                     self.resend_result(&request_id, &result, cx);
                     self.tool_result(&request_id, &result, cx);
@@ -3947,6 +3956,10 @@ impl Root {
             return;
         };
         if !session.managed || !machine.connected {
+            return;
+        }
+        if detail.send_at.is_some() {
+            self.schedule_input(&text, cx);
             return;
         }
         if !detail.attachments.is_empty() && !attachment::allows_attachments(machine, session) {
