@@ -3,14 +3,15 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use gasho_gpui::state::{
-    CodexLimitWindow, CodexLimits, DbWriteFailure, MachineInfo, MachineMemory, MachineUsage, ModelUsageWindow,
-    PlanLimits, PlanUsage, PlanUsageWindow, SessionInfo, UsageWindow,
+    AntigravityUsage, AntigravityUsageGroup, CodexLimitWindow, CodexLimits, DbWriteFailure, MachineInfo, MachineMemory,
+    MachineUsage, ModelUsageWindow, PlanLimits, PlanUsage, PlanUsageWindow, SessionInfo, UsageWindow,
 };
 use gasho_gpui::usage::{
-    LimitKind, LimitSource, LimitsView, Tone, account_usage_line, clamp_percent, codex_limit_rows, codex_plan_name,
-    db_write_warning, elapsed_time, elapsed_time_changes, footer_rows, iso_time, limits_view, memory_amount,
-    memory_percent, on_claude_plan, parse_iso, relative_time, relative_time_changes, relative_time_changes_in,
-    relative_time_in, reset_label, reset_label_in, session_limit_rows, short_reset_in, short_tokens, span_name, tone,
+    LimitKind, LimitSource, LimitsView, Tone, account_usage_line, antigravity_rows, antigravity_usage_lines,
+    clamp_percent, codex_limit_rows, codex_plan_name, db_write_warning, elapsed_time, elapsed_time_changes,
+    footer_rows, iso_time, limits_view, memory_amount, memory_percent, on_claude_plan, parse_iso, relative_time,
+    relative_time_changes, relative_time_changes_in, relative_time_in, reset_label, reset_label_in, session_limit_rows,
+    short_reset_in, short_tokens, span_name, tone,
 };
 
 #[test]
@@ -592,4 +593,85 @@ fn a_time_reads_the_same_until_it_is_said_to_change() {
         }
         now += 7_919.;
     }
+}
+
+/// What `agy usage` told of an account of Antigravity: the Gemini models' limits, and the others'.
+fn agy_usage(gemini: (f64, f64), other: (f64, f64), resets_at: Option<f64>) -> AntigravityUsage {
+    let group = |name: &str, model: &str, (five, week): (f64, f64)| AntigravityUsageGroup {
+        name: name.into(),
+        models: vec![model.into()],
+        five_hour: window(five, resets_at),
+        weekly: window(week, None),
+    };
+    AntigravityUsage {
+        at: 1.,
+        groups: vec![
+            group("Gemini Models", "Gemini 4 Neon", gemini),
+            group("Claude and GPT models", "Claude Opus 5.5", other),
+        ],
+    }
+}
+
+// gasho-web's `antigravityRows` (4rtofl/Gasho.Epic#1053): the limits of the group of the session's model, or every
+// group's, each named, when none has it.
+#[test]
+fn antigravity_s_limits_are_those_of_the_model_s_group() {
+    let usage = agy_usage((12., 40.), (0., 5.), None);
+    let own = antigravity_rows(Some(&usage), Some("Gemini 4 Neon"));
+    let labels: Vec<_> = own.iter().map(|r| r.label.as_str()).collect();
+    assert_eq!(labels, ["5時間の上限（Gemini Models）", "週の上限（Gemini Models）"]);
+    let short: Vec<_> = own.iter().map(|r| r.short_label(false)).collect();
+    assert_eq!(short, ["5時間", "週"]);
+    let all = antigravity_rows(Some(&usage), Some("Another model"));
+    let short: Vec<_> = all.iter().map(|r| r.short_label(true)).collect();
+    assert_eq!(
+        short,
+        [
+            "Gemini Models 5h",
+            "Gemini Models 週",
+            "Claude and GPT models 5h",
+            "Claude and GPT models 週"
+        ]
+    );
+    assert!(antigravity_rows(None, Some("Gemini 4 Neon")).is_empty());
+}
+
+// gasho-web's `antigravityUsageLines`: a line for each group, without a limit reset since, and none where agy told no
+// group (not logged in).
+#[test]
+fn an_account_of_antigravity_s_usage_is_a_line_for_each_group() {
+    let known = MachineUsage {
+        antigravity: Some(agy_usage((12., 40.), (0., 5.), Some(100.))),
+        ..MachineUsage::default()
+    };
+    assert_eq!(
+        antigravity_usage_lines(Some(&known), 0.),
+        [
+            "Gemini Models 5時間 12% · 週 40%",
+            "Claude and GPT models 5時間 0% · 週 5%"
+        ]
+    );
+    assert_eq!(
+        antigravity_usage_lines(Some(&known), 200.),
+        ["Gemini Models 週 40%", "Claude and GPT models 週 5%"]
+    );
+    let none = MachineUsage {
+        antigravity: Some(AntigravityUsage::default()),
+        ..MachineUsage::default()
+    };
+    assert!(antigravity_usage_lines(Some(&none), 0.).is_empty());
+    assert!(antigravity_usage_lines(None, 0.).is_empty());
+}
+
+// gasho-hub's machine.usage of Antigravity, and the capability.
+#[test]
+fn antigravity_s_usage_is_read_from_machine_usage() {
+    let known: MachineUsage = serde_json::from_value(serde_json::json!({"antigravity": {"at": 5, "groups": [
+        {"name": "Gemini Models", "models": ["Gemini 4 Neon"], "fiveHour": {"percent": 10, "resetsAt": 9}},
+    ]}}))
+    .unwrap();
+    let read = known.antigravity.unwrap();
+    assert_eq!((read.at, read.groups[0].name.as_str()), (5., "Gemini Models"));
+    assert_eq!(read.groups[0].five_hour, window(10., Some(9.)));
+    assert_eq!(read.groups[0].weekly, None);
 }
