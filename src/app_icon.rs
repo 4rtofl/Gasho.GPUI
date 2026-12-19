@@ -1,0 +1,210 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! Gasho's icon where the OS shows the running app: the Dock and the app switcher on macOS, the taskbar and the app
+//! switcher on Linux. Windows takes it from the exe (assets/windows/gasho.rc), and needs nothing here.
+//!
+//! On macOS, the Dock tile is given the picture at launch (`-[NSApplication setApplicationIconImage:]`). On Linux, the
+//! shells find the icon by the desktop entry named as the windows' `app_id` (Wayland) and `WM_CLASS` (X11): the app
+//! puts `gasho-gpui.desktop` and its icon under the user's data folder, `$XDG_DATA_HOME` or `~/.local/share`, writing
+//! each only when it is missing or holds something else, as when the executable has moved.
+
+use std::ffi::OsString;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// The windows' `app_id`, and the name of the desktop entry and of its icon.
+pub const APP_ID: &str = "gasho-gpui";
+
+/// The picture for Linux: `icon-512.png` cut to the hands, as gasho.ico is, at 256 px (REUSE.toml says how).
+pub const LINUX_ICON: &[u8] = include_bytes!("../assets/icon/icon-256.png");
+
+/// The picture for the Dock: the same hands at about 80% of the side, in the margin Apple's icons keep.
+pub const MAC_ICON: &[u8] = include_bytes!("../assets/icon/icon-mac-256.png");
+
+/// The icon's folder in the hicolor theme, by `LINUX_ICON`'s size.
+const ICON_SIZE_DIR: &str = "256x256";
+
+/// Gives the running app its icon, where the OS needs the app to do it: on macOS at once, on the main thread; on Linux
+/// on a thread of its own, so that the files never hold up the window. What fails is told on stderr, and the app goes
+/// on with the OS's own icon.
+pub fn show() {
+    #[cfg(target_os = "macos")]
+    show_on_dock();
+    #[cfg(target_os = "linux")]
+    std::thread::Builder::new()
+        .name("app-icon".into())
+        .spawn(|| {
+            if let Err(e) = install_here() {
+                eprintln!("アプリのアイコンをデスクトップに登録できませんでした: {e}");
+            }
+        })
+        .map(drop)
+        .unwrap_or_else(|e| eprintln!("アプリのアイコンをデスクトップに登録できませんでした: {e}"));
+}
+
+/// The user's data folder, as the XDG Base Directory spec has it, reading the environment through `var`: `$XDG_DATA_HOME`
+/// when it is an absolute path, else `$HOME/.local/share`. `None` when neither is there.
+pub fn data_dir(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    let var = |name: &str| var(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    var("XDG_DATA_HOME")
+        .filter(|dir| dir.is_absolute())
+        .or_else(|| Some(var("HOME")?.join(".local").join("share")))
+}
+
+/// Where the desktop entry goes under the data folder `data`.
+pub fn desktop_entry_path(data: &Path) -> PathBuf {
+    data.join("applications").join(format!("{APP_ID}.desktop"))
+}
+
+/// Where the icon goes under the data folder `data`.
+pub fn icon_path(data: &Path) -> PathBuf {
+    data.join("icons")
+        .join("hicolor")
+        .join(ICON_SIZE_DIR)
+        .join("apps")
+        .join(format!("{APP_ID}.png"))
+}
+
+/// The desktop entry that starts `exe`. `None` when `exe` cannot be written in one (not UTF-8, or a control character).
+pub fn desktop_entry(exe: &Path) -> Option<String> {
+    let exec = exec_value(exe.to_str()?)?;
+    Some(format!(
+        "[Desktop Entry]\n\
+         Type=Application\n\
+         Name=Gasho\n\
+         Comment=Gasho のネイティブアプリ\n\
+         Exec={exec}\n\
+         Icon={APP_ID}\n\
+         StartupWMClass={APP_ID}\n\
+         Terminal=false\n\
+         Categories=Development;\n"
+    ))
+}
+
+/// `path` as the program of an `Exec` key: quoted when it holds a character the Desktop Entry spec reserves, with `"`,
+/// `` ` ``, `$` and `\` escaped by a `\` inside the quotes, and each `\` then doubled as in any string value (a `$` is
+/// `\\$`, a `\` is `\\\\`, as the spec spells them); `%` doubled for the field codes. `None` for a control character,
+/// which a value cannot hold.
+fn exec_value(path: &str) -> Option<String> {
+    const RESERVED: &[char] = &[
+        ' ', '\t', '"', '\'', '\\', '>', '<', '~', '|', '&', ';', '$', '*', '?', '#', '(', ')', '`',
+    ];
+    if path.chars().any(char::is_control) {
+        return None;
+    }
+    let path = path.replace('%', "%%");
+    if !path.contains(RESERVED) {
+        return Some(path);
+    }
+    let mut quoted = String::from("\"");
+    for c in path.chars() {
+        match c {
+            '"' | '`' | '$' => quoted.extend(['\\', '\\', c]),
+            '\\' => quoted.push_str("\\\\\\\\"),
+            c => quoted.push(c),
+        }
+    }
+    quoted.push('"');
+    Some(quoted)
+}
+
+/// What [`install`] wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Installed {
+    pub desktop_entry: bool,
+    pub icon: bool,
+}
+
+/// Puts the icon and the desktop entry that starts `exe` under the data folder `data`, each only when it is missing or
+/// holds something else. The icon goes first, so that the shell finds it once it reads the entry.
+pub fn install(data: &Path, exe: &Path) -> io::Result<Installed> {
+    let entry = desktop_entry(exe).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "実行ファイルの場所をデスクトップのエントリーに書けません: {}",
+                exe.display()
+            ),
+        )
+    })?;
+    let icon = write_if_changed(&icon_path(data), LINUX_ICON)?;
+    let desktop_entry = write_if_changed(&desktop_entry_path(data), entry.as_bytes())?;
+    Ok(Installed { desktop_entry, icon })
+}
+
+/// Writes `bytes` to `path` unless it holds them already, through a file beside it renamed over it, so that a reader
+/// never sees half of it. Whether it wrote.
+fn write_if_changed(path: &Path, bytes: &[u8]) -> io::Result<bool> {
+    match fs::read(path) {
+        Ok(old) if old == bytes => return Ok(false),
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let dir = path
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(dir)?;
+    let mut name = OsString::from(".");
+    name.push(path.file_name().unwrap_or_default());
+    name.push(format!(".{}.tmp", std::process::id()));
+    let temp = dir.join(name);
+    fs::write(&temp, bytes)
+        .and_then(|()| fs::rename(&temp, path))
+        .inspect_err(|_| {
+            fs::remove_file(&temp).ok();
+        })?;
+    Ok(true)
+}
+
+/// [`install`] for this executable, under this user's data folder.
+#[cfg(target_os = "linux")]
+fn install_here() -> io::Result<Installed> {
+    let exe = std::env::current_exe()?;
+    // Replaced while it runs, the executable is named " (deleted)" by Linux: the entry would start nothing.
+    if !exe.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("実行ファイルが見つかりません: {}", exe.display()),
+        ));
+    }
+    let data = data_dir(|name| std::env::var_os(name))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "XDG_DATA_HOME も HOME もありません"))?;
+    install(&data, &exe)
+}
+
+/// Gives the Dock tile and the app switcher `MAC_ICON`, for as long as the app runs.
+#[cfg(target_os = "macos")]
+#[expect(
+    unexpected_cfgs,
+    reason = "objc 0.2's `class!` and `msg_send!` test `feature = \"cargo-clippy\"`, which Cargo no longer sets"
+)]
+fn show_on_dock() {
+    use objc::runtime::{NO, Object};
+    use objc::{class, msg_send, sel, sel_impl};
+
+    // SAFETY: the data wraps `MAC_ICON`, which is static and never freed by it (`freeWhenDone: NO`); the image reads it
+    // and is released after `setApplicationIconImage:`, which retains it. `+[NSApplication sharedApplication]` returns
+    // the app, which gpui has made and never releases. Each message is sent with the types AppKit declares, on the main
+    // thread, where gpui calls the app's start.
+    unsafe {
+        let data: *mut Object = msg_send![class!(NSData), alloc];
+        let data: *mut Object = msg_send![data, initWithBytesNoCopy: MAC_ICON.as_ptr() as *mut std::ffi::c_void
+            length: MAC_ICON.len()
+            freeWhenDone: NO];
+        let image: *mut Object = msg_send![class!(NSImage), alloc];
+        let image: *mut Object = msg_send![image, initWithData: data];
+        let _: () = msg_send![data, release];
+        if image.is_null() {
+            eprintln!("Dock のアイコンの絵を読めませんでした");
+            return;
+        }
+        let app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
+        let _: () = msg_send![app, setApplicationIconImage: image];
+        let _: () = msg_send![image, release];
+    }
+}

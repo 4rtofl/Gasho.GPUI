@@ -7,6 +7,7 @@
 
 pub mod api_account;
 pub mod app_badge;
+pub mod app_icon;
 pub mod attachment;
 pub mod automation;
 pub mod bulk_update;

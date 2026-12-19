@@ -450,6 +450,9 @@ pub struct SlashView {
 /// What the screen shows that the open session's state does not hold.
 pub struct View<'a> {
     pub header_open: bool,
+    /// The top of the conversation's column is the window's top right, where the window's buttons are
+    /// ([`super::window_controls`]): the window is wide, and no panel is beside the conversation.
+    pub controls_room: bool,
     /// The window is narrower than a computer's screen: the top bar has the session's name, its state and the
     /// header's toggle (gasho-web's `md:hidden` top bar).
     pub narrow: bool,
@@ -477,6 +480,8 @@ pub struct View<'a> {
     pub(super) toolbar: &'a super::toolbar_keys::ToolbarFocus,
     /// The row of the open model list or effort menu that is lit.
     pub(super) list_active: Option<usize>,
+    /// The items other features add to the "＋" menu ([`super::Root::plus_items`]).
+    pub(super) plus: Vec<super::plus_menu::PlusItem>,
     /// The focus is within the message box (`focus-within`): its ring is lit.
     pub focus_within: bool,
     /// The panel beside the session (the header lights what opens it).
@@ -554,7 +559,7 @@ pub fn render(
         .flex()
         .flex_col()
         .when_some(view.outside_banner.clone(), |b, banner| {
-            b.child(session_tabs::render_outside_banner(banner, cx))
+            b.child(session_tabs::render_outside_banner(banner, view.controls_room, cx))
         })
         .child(session_tabs::render_tabs(
             live,
@@ -563,6 +568,7 @@ pub fn render(
             (!view.narrow).then_some(view.header_open),
             view.popover,
             view.layers,
+            view.controls_room,
             cx,
         ))
         .when(view.header_open, |b| {
@@ -4724,8 +4730,7 @@ mod layer_tests {
     }
 
     // As gasho-web's `VisualFrame`: a part with no surface of its own on a tile (`p-4 sm:p-5`), its title over it
-    // (`mb-4`), and for now its table in its place (4rtofl/Gasho.GPUI#277 draws the part); under it (`mt-1.5`), where
-    // its numbers come from and the buttons (`h-7`). 「表で見る」 opens the table (`mt-2`) and closes it; 「JSON をコピー」
+    // (`mb-4`) and the part under it; under that (`mt-1.5`), where its numbers come from and the buttons (`h-7`). 「表で見る」 opens the table (`mt-2`) and closes it; 「JSON をコピー」
     // copies the JSON its check tidied, and says so for 1.6s.
     #[test]
     fn a_gasho_ui_block_is_a_figure_whose_table_opens_and_whose_json_is_copied() {
@@ -4750,7 +4755,7 @@ mod layer_tests {
         assert_eq!(title.left() - tile.left(), px(20.), "`sm:p-5`");
         near(title.top() - tile.top(), 20.);
         let header = cx.debug_bounds("figure-header").expect("its heading");
-        let part = cx.debug_bounds("figure-table").expect("its table, in its part's place");
+        let part = cx.debug_bounds("figure-bar-chart").expect("its part");
         near(part.top() - header.bottom(), 16.);
         near(tile.bottom() - part.bottom(), 20.);
         let under = cx.debug_bounds("figure-under").expect("what is under it");
@@ -4788,7 +4793,7 @@ mod layer_tests {
     }
 
     #[test]
-    fn the_three_figures_replace_their_tables_in_a_reply() {
+    fn the_figures_replace_their_tables_in_a_reply() {
         for (selector, fields) in [
             (
                 "figure-stat-card",
@@ -4801,6 +4806,30 @@ mod layer_tests {
             (
                 "figure-activity-heatmap",
                 r#""days":[{"date":"2026-11-12","value":1},{"date":"2026-12-12","value":8}]"#,
+            ),
+            (
+                "figure-bar-chart",
+                r#""series":[{"key":"a","label":"A"}],"data":[{"label":"1月","a":3},{"label":"2月","a":5}]"#,
+            ),
+            (
+                "figure-funnel-chart",
+                r#""stages":[{"label":"訪問","value":100},{"label":"登録","value":40}]"#,
+            ),
+            (
+                "figure-interactive-area-chart",
+                r#""ranges":{"7日":[{"date":"2026-12-01","value":3},{"date":"2026-12-02","value":5}]}"#,
+            ),
+            (
+                "figure-earnings",
+                r#""periods":[{"id":"m","label":"月","trend":[1,2],"sources":[{"id":"a","label":"A","amount":3}]}]"#,
+            ),
+            (
+                "figure-candlestick-chart",
+                r#""symbol":"X","bars":[{"time":"2026-12-01","open":1,"high":2,"low":0.5,"close":1.5},{"time":"2026-12-02","open":1.5,"high":2,"low":1,"close":1.8}]"#,
+            ),
+            (
+                "figure-traffic-card",
+                r#""channels":[{"id":"web","label":"Web"}],"ranges":[{"id":"d","label":"日","points":[{"label":"1日","values":{"web":3}},{"label":"2日","values":{"web":5}}]}]"#,
             ),
         ] {
             let component = selector.strip_prefix("figure-").unwrap();
