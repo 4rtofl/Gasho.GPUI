@@ -4,7 +4,10 @@
 
 //! The parts of Web's `Body`, from the spec already normalized by `check_visual`.
 
-use egpui::{DonutChart, DonutChartVariant, DonutDatum, GoodWhen, HeatDay, StatCard};
+use egpui::{
+    BarChart, BarChartVariant, BarDatum, BarSeries, DonutChart, DonutChartVariant, DonutDatum, FunnelChart,
+    FunnelStage, GoodWhen, HeatDay, StatCard, TrafficCard, TrafficChannel, TrafficPoint, TrafficRange,
+};
 use gasho_gpui::reply_visual::{Format, MAX_SERIES};
 use gasho_gpui::usage::parse_iso;
 use gpui::{AnyElement, App, SharedString, Window, canvas, div, prelude::*, px};
@@ -12,12 +15,15 @@ use serde_json::Value;
 
 use crate::ui::detail::VisualTurn;
 use crate::ui::markdown_view::Md;
-use crate::ui::theme::rgb;
+use crate::ui::theme::{BACKGROUND, alpha, rgb};
 use crate::ui::{anim, focus_ring, heatmap, stat_card, tooltip};
 
 const SERIES: [u32; MAX_SERIES] = [
     0x338ced, 0xe76624, 0x00a888, 0xd28e05, 0xe24d8b, 0x0aac23, 0x9887ef, 0xeb6263,
 ];
+
+/// What a chart says when it has nothing to draw.
+const NO_DATA: &str = "データがありません";
 
 fn animated(turn: VisualTurn, reduced: bool) -> bool {
     turn != VisualTurn::Past && !reduced
@@ -86,6 +92,101 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
                 )
                 .into_any_element()
         }
+        "bar-chart" => {
+            let format = Format::read(spec.get("format"))?;
+            let tick = format.clone();
+            let series = spec["series"].as_array()?;
+            BarChart::new(id)
+                .data(
+                    bars(spec)?
+                        .into_iter()
+                        .map(|(label, values)| {
+                            values
+                                .into_iter()
+                                .fold(BarDatum::new(label), |bar, (key, value)| bar.value(key, value))
+                        })
+                        .collect(),
+                )
+                .series(
+                    series
+                        .iter()
+                        .enumerate()
+                        .map(|(i, s)| BarSeries::new(text(s, "key"), text(s, "label")).color(rgb(SERIES[i])))
+                        .collect(),
+                )
+                .variant(if spec["variant"] == "stacked" {
+                    BarChartVariant::Stacked
+                } else {
+                    BarChartVariant::Grouped
+                })
+                .height(220.)
+                .format_value(move |n| format.full(n))
+                .format_tick(move |n| tick.tick(n))
+                .show_legend(series.len() > 1)
+                .labels(|l| {
+                    l.total = "合計".into();
+                    l.empty = NO_DATA.into();
+                })
+                .lean_labels(true)
+                .animated(animate)
+                .into_any_element()
+        }
+        "funnel-chart" => {
+            let format = Format::read(spec.get("format"))?;
+            // One series, so one colour (EasyUI's is a gradient of two).
+            let stages = spec["stages"]
+                .as_array()?
+                .iter()
+                .map(|s| FunnelStage::new(text(s, "label"), number(&s["value"])).color(rgb(SERIES[0])))
+                .collect();
+            FunnelChart::new(id)
+                .stages(stages)
+                .format_value(move |n| format.full(n))
+                .labels(|l| {
+                    l.conversion = "全体の転換率".into();
+                    l.drop_prefix = "一番大きな抜け：".into();
+                    l.value = "数".into();
+                    l.of_top = "最初から".into();
+                    l.next = "次の段階まで".into();
+                    l.empty = NO_DATA.into();
+                })
+                // Gasho: a stage larger than the one before it says 「+16%」, not 「−-16%」.
+                .signed_changes(true)
+                .chip_background(BACKGROUND())
+                .animated(animate)
+                .into_any_element()
+        }
+        "traffic-card" => {
+            let format = Format::read(spec.get("format"))?;
+            let channels = spec["channels"].as_array()?;
+            let ids: Vec<String> = channels.iter().map(|c| text(c, "id")).collect();
+            let ranges = spec["ranges"]
+                .as_array()?
+                .iter()
+                .map(|r| traffic_range(r, &ids))
+                .collect::<Option<_>>()?;
+            let (title, unit) = traffic_words(spec);
+            TrafficCard::new(id)
+                .ranges(ranges)
+                .channels(
+                    channels
+                        .iter()
+                        .enumerate()
+                        .map(|(i, c)| TrafficChannel::new(text(c, "id"), text(c, "label")).color(rgb(SERIES[i])))
+                        .collect(),
+                )
+                .title(title)
+                .unit(unit)
+                .format(move |n| format.full(n))
+                .height(200.)
+                .value_size(if md.wide { 40. } else { 36. })
+                .background(BACKGROUND())
+                .ring(alpha(0xffffff, 0x12))
+                .empty_label("データが足りません")
+                .show_legend(channels.len() > 1)
+                .animated(animate)
+                .into_any_element()
+        }
         _ => return None,
     };
     let component = text(spec, "component");
@@ -96,6 +197,52 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
             .child(part)
             .into_any_element(),
     )
+}
+
+/// A category of a bar chart: its name, and the value of each series the check found in it.
+type Bar = (String, Vec<(String, f64)>);
+
+fn bars(spec: &Value) -> Option<Vec<Bar>> {
+    let keys: Vec<&str> = spec["series"]
+        .as_array()?
+        .iter()
+        .filter_map(|s| s["key"].as_str())
+        .collect();
+    let values = |d: &Value| {
+        keys.iter()
+            .filter_map(|&key| Some((key.to_owned(), d.get(key)?.as_f64()?)))
+            .collect()
+    };
+    Some(
+        spec["data"]
+            .as_array()?
+            .iter()
+            .map(|d| (text(d, "label"), values(d)))
+            .collect(),
+    )
+}
+
+fn traffic_range(r: &Value, ids: &[String]) -> Option<TrafficRange> {
+    let points = r["points"]
+        .as_array()?
+        .iter()
+        .map(|p| {
+            ids.iter().fold(TrafficPoint::new(text(p, "label")), |point, id| {
+                point.value(id.clone(), number(&p["values"][id]))
+            })
+        })
+        .collect();
+    let range = TrafficRange::new(text(r, "id"), text(r, "label"), points);
+    Some(match r["caption"].as_str() {
+        Some(caption) => range.caption(caption.to_owned()),
+        None => range,
+    })
+}
+
+/// A traffic card's title and unit, as Web's `TrafficCard` has them when the block does not.
+fn traffic_words(spec: &Value) -> (String, String) {
+    let or = |field, default: &str| spec[field].as_str().unwrap_or(default).to_owned();
+    (or("title", "流入"), or("unit", "件"))
 }
 
 fn weeks(first: &str, last: &str) -> Option<usize> {
@@ -268,6 +415,28 @@ mod tests {
         assert_eq!(delta(&json!({"value":4,"previous":0})), None);
         assert_eq!(delta(&json!({"value":-6,"previous":-8})), Some(25.));
         assert_eq!(delta(&json!({"value":4,"previous":8,"delta":0})), Some(0.));
+    }
+
+    #[test]
+    fn bars_hold_their_series_values_and_a_traffic_card_says_web_s_words() {
+        let spec = json!({
+            "series": [{"key": "a", "label": "A"}, {"key": "b", "label": "B"}],
+            "data": [{"label": "1月", "a": 3, "b": 1.5}, {"label": "2月", "a": 2}],
+        });
+        let bar = |label: &str, values: &[(&str, f64)]| {
+            let values = values.iter().map(|&(k, v)| (k.to_owned(), v)).collect();
+            (label.to_owned(), values)
+        };
+        assert_eq!(
+            bars(&spec),
+            Some(vec![bar("1月", &[("a", 3.), ("b", 1.5)]), bar("2月", &[("a", 2.)])])
+        );
+        let words = |spec| {
+            let (title, unit) = traffic_words(&spec);
+            [title, unit]
+        };
+        assert_eq!(words(json!({})), ["流入", "件"]);
+        assert_eq!(words(json!({"title": "訪問", "unit": "人"})), ["訪問", "人"]);
     }
 
     #[test]
