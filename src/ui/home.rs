@@ -474,6 +474,7 @@ pub fn render_home(
                     b.child(focusable_button(
                         div()
                             .id("home-launch")
+                            .debug_selector(|| "home-launch".into())
                             .flex()
                             .items_center()
                             .gap(px(6.))

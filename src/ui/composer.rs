@@ -42,6 +42,7 @@ use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
 use super::pickers::{self, Pickers};
+use super::plus_menu;
 use super::reply_card;
 use super::rich_text::{Inlines, Piece, rich_text};
 use super::session_pages::{self, ComposerPages};
@@ -49,8 +50,8 @@ use super::tab_stops::{act, act_on_key_down};
 use super::theme::*;
 use super::tooltip;
 use super::{
-    Answer, Detail, Live, MAX_INPUT, Pending, PendingState, PermissionForm, Pressed, QuestionControls, Root, input_len,
-    over_limit,
+    Answer, Detail, Live, MAX_INPUT, Pending, PendingState, PermissionForm, Popover, Pressed, QuestionControls, Root,
+    input_len, over_limit,
 };
 
 mod motion;
@@ -2340,7 +2341,7 @@ fn top_edge(top: AnyElement) -> Div {
 
 /// The colors of the buttons of the toolbar (gasho-web's `softBtn`): gray, and `bg-white/[0.07] text-neutral-100` under
 /// the pointer and while lit; the ring of a focus a key moved to is `focusRing`'s (`ring-white/40`).
-fn tool_colors(c: &mut PromptToolButtonColors) {
+pub(super) fn tool_colors(c: &mut PromptToolButtonColors) {
     c.ground = rgba(0xffffff12).into();
     c.ink = NEUTRAL_500().into();
     c.ink_active = NEUTRAL_100().into();
@@ -2480,7 +2481,17 @@ fn render_prompt(
                             .child("シェル"),
                     )
                 })
-                .when(allow_attachments, |b| {
+                .when(!view.plus.is_empty(), |b| {
+                    b.child(plus_menu::render(
+                        plus_menu::rows(allow_attachments, shell, attachments_len, &view.plus),
+                        managed && machine.connected,
+                        view.popover == Some(Popover::Plus),
+                        view.list_active,
+                        &view.toolbar.attach,
+                        &on,
+                    ))
+                })
+                .when(allow_attachments && view.plus.is_empty(), |b| {
                     b.child(
                         PromptToolButton::new("attach-files")
                             .disabled(!can_attach)
@@ -2498,6 +2509,7 @@ fn render_prompt(
                                 m.radius = Some(px(12.));
                                 m.press_scale = Some(0.94);
                             })
+                            .selectors(|s| s.button = Some("attach-files".into()))
                             .content(|state| vec![icon("paperclip", 18. * state.scale, state.ink).into_any_element()]),
                     )
                 })

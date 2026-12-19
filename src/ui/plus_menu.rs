@@ -1,0 +1,463 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! The "＋" button at the left of the message box's toolbar and its menu (4rtofl/Gasho.Epic#849, gasho-web's
+//! `PlusMenu` in `components/ui/prompt-input.tsx`): "ファイルを添付" first, then the items other features add
+//! ([`Root::plus_items`]). While none adds one, the button stays the attach button, as before.
+//!
+//! The keys are the model list's: ↑↓ go round, Home and End go to the ends, Enter and Space choose, Esc closes it
+//! back to the button, and Tab closes it and goes on. An item that cannot be chosen says why under its name.
+
+use egpui::PromptToolButton;
+use gasho_gpui::attachment;
+use gasho_gpui::transcript_group::is_shell_input;
+use gpui::{App, ClickEvent, Context, FocusHandle, SharedString, Window, deferred, div, prelude::*, px};
+
+use super::anim::Listeners;
+use super::composer::{picker_face, tool_colors};
+use super::icons::icon;
+use super::pickers::{menu_description, menu_item, menu_name};
+use super::theme::*;
+use super::toolbar_keys::Stop;
+use super::{INPUT, Popover, Root, Route, Screen};
+
+/// What choosing an item does.
+pub(super) type Run = fn(&mut Root, &mut Window, &mut Context<Root>);
+
+/// An item of the menu.
+#[derive(Clone)]
+pub(super) struct PlusItem {
+    /// Its row's debug selector is `plus-<id>`.
+    pub(super) id: &'static str,
+    pub(super) label: SharedString,
+    /// The name of its icon ([`icon`]).
+    pub(super) icon: &'static str,
+    /// Why it cannot be chosen now, shown under its name. None while it can.
+    pub(super) disabled: Option<SharedString>,
+    pub(super) run: Run,
+}
+
+/// The menu's rows: "ファイルを添付" first where the session takes files (with why it cannot be chosen: a shell
+/// command, or as many files as can be sent), then `added`.
+pub(super) fn rows(allow_attachments: bool, shell: bool, attachments: usize, added: &[PlusItem]) -> Vec<PlusItem> {
+    let attach = allow_attachments.then(|| PlusItem {
+        id: "attach",
+        label: "ファイルを添付".into(),
+        icon: "paperclip",
+        disabled: if shell {
+            Some("シェルのコマンドには添付できません".into())
+        } else if attachments >= attachment::MAX_FILES {
+            Some(format!("添付できるファイルは {} 個までです", attachment::MAX_FILES).into())
+        } else {
+            None
+        },
+        run: |root, _, cx| root.pick_attachments(cx),
+    });
+    attach.into_iter().chain(added.iter().cloned()).collect()
+}
+
+/// The "＋" button, 36px square as the attach button whose place it takes, and its menu over it while `open`: 280px
+/// wide inside its border, its row `active` lit.
+pub(super) fn render(
+    rows: Vec<PlusItem>,
+    enabled: bool,
+    open: bool,
+    active: Option<usize>,
+    focus: &FocusHandle,
+    on: &Listeners<Root>,
+) -> impl IntoElement + use<> {
+    div()
+        .relative()
+        .flex_none()
+        .child(
+            div()
+                .id("plus-menu-tip")
+                .flex_none()
+                .tooltip(super::tooltip::text("ファイルを添付など"))
+                .child(
+                    PromptToolButton::new("plus-menu-button")
+                        .disabled(!enabled)
+                        .lit(open)
+                        .focus_handle(focus)
+                        .on_click(
+                            on.listener(|this: &mut Root, event: &ClickEvent, window: &mut Window, cx| {
+                                // Enter and Space are the window's keys ([`Root::toolbar_key`]).
+                                if !event.is_keyboard() {
+                                    this.toggle_list(Popover::Plus, false, window, cx)
+                                }
+                            }),
+                        )
+                        .colors(tool_colors)
+                        .metrics(|m| {
+                            m.height = px(36.);
+                            m.width = Some(px(36.));
+                            m.radius = Some(px(12.));
+                            m.press_scale = Some(0.94);
+                        })
+                        .selectors(|s| s.button = Some("plus-menu-button".into()))
+                        .content(|state| vec![icon("plus", 18. * state.scale, state.ink).into_any_element()]),
+                ),
+        )
+        .when(open, |b| b.child(menu(rows, active, on)))
+}
+
+fn menu(rows: Vec<PlusItem>, active: Option<usize>, on: &Listeners<Root>) -> impl IntoElement + use<> {
+    let rows = rows
+        .into_iter()
+        .enumerate()
+        .map(|(i, item)| row(item, i, active == Some(i), on));
+    deferred(
+        picker_face()
+            .id("plus-menu")
+            .debug_selector(|| "plus-menu".into())
+            .absolute()
+            .bottom_full()
+            .left_0()
+            .mb_2()
+            .w(px(280. + 2.))
+            .p(px(6.))
+            .flex()
+            .flex_col()
+            .rounded(px(16.))
+            .text_size(px(14.))
+            .line_height(px(20.))
+            .occlude()
+            .on_mouse_down_out(on.listener(|this: &mut Root, _, _, cx| this.dismiss_popover(cx)))
+            .children(rows),
+    )
+    .with_priority(1)
+}
+
+/// The `at`th row: its icon and name, dimmed with why under them while it cannot be chosen.
+fn row(item: PlusItem, at: usize, lit: bool, on: &Listeners<Root>) -> gpui::Stateful<gpui::Div> {
+    let id = item.id;
+    let can = item.disabled.is_none();
+    menu_item((id, at), lit, on)
+        .debug_selector(move || format!("plus-{id}"))
+        .when(can, |b| b.cursor_pointer())
+        .child(
+            div()
+                .when(!can, |b| b.opacity(0.4))
+                .child(icon(item.icon, 16., SUBTLE_FG())),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .when(!can, |b| b.opacity(0.4))
+                        .child(menu_name(item.label.to_string())),
+                )
+                .children(item.disabled.map(menu_description)),
+        )
+        .when(can, |b| {
+            b.on_click(
+                on.listener(move |this: &mut Root, _: &ClickEvent, window: &mut Window, cx| {
+                    this.choose_plus(at, window, cx)
+                }),
+            )
+        })
+}
+
+impl Root {
+    /// The items other features add to the open session's "＋" menu after "ファイルを添付", each while its Beta
+    /// feature is enabled and the working server answers it: on the session screen only (gasho-web's `Composer`), not
+    /// in Just Chat's box nor a Reaction's. With none, the menu's place is the attach button.
+    pub(super) fn plus_items(&self) -> Vec<PlusItem> {
+        let Screen::Connected(live) = &self.screen else {
+            return Vec::new();
+        };
+        if !matches!(live.route, Route::Session { .. }) {
+            return Vec::new();
+        }
+        #[cfg(test)]
+        if !self.plus_for_test.is_empty() {
+            return self.plus_for_test.clone();
+        }
+        super::dialogs::switch_account::plus_item(live).into_iter().collect()
+    }
+
+    /// The rows of the open session's "＋" menu, as drawn: none while it shows the attach button.
+    pub(super) fn plus_rows(&self, cx: &App) -> Vec<PlusItem> {
+        let added = self.plus_items();
+        if added.is_empty() {
+            return added;
+        }
+        let Screen::Connected(live) = &self.screen else {
+            return Vec::new();
+        };
+        let (Some((machine, session)), Some(detail)) = (live.open_session(), live.detail.as_ref()) else {
+            return Vec::new();
+        };
+        let shell = session.allows_shell(machine) && is_shell_input(self.inputs[INPUT].read(cx).text());
+        rows(
+            attachment::allows_attachments(machine, session),
+            shell,
+            detail.attachments.len(),
+            &added,
+        )
+    }
+
+    /// Chooses the `at`th row of the "＋" menu, which closes, the focus going back to its button.
+    pub(super) fn choose_plus(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(item) = self.plus_rows(cx).into_iter().nth(at) else {
+            return;
+        };
+        if item.disabled.is_some() {
+            return;
+        }
+        self.close_popover(cx);
+        window.focus(&self.toolbar_focus.attach, cx);
+        (item.run)(self, window, cx);
+    }
+
+    /// The keys of the open "＋" menu: whether `key` was one.
+    pub(super) fn plus_menu_key(
+        &mut self,
+        key: &str,
+        shift: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let n = self.plus_rows(cx).len();
+        if n == 0 {
+            return false;
+        }
+        let at = self.list_keys.active.unwrap_or(0).min(n - 1);
+        let to = match key {
+            "down" => (at + 1) % n,
+            "up" => (at + n - 1) % n,
+            "home" => 0,
+            "end" => n - 1,
+            "enter" | "space" => {
+                self.choose_plus(at, window, cx);
+                return true;
+            }
+            "escape" => {
+                self.close_popover(cx);
+                window.focus(&self.toolbar_focus.attach, cx);
+                return true;
+            }
+            "tab" => {
+                self.close_popover(cx);
+                self.tab_from_stop(Stop::Attach, shift, window, cx);
+                return true;
+            }
+            _ => return false,
+        };
+        self.list_keys.active = Some(to);
+        cx.notify();
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(id: &'static str) -> PlusItem {
+        PlusItem {
+            id,
+            label: id.into(),
+            icon: "plus",
+            disabled: None,
+            run: |_, _, _| {},
+        }
+    }
+
+    fn ids(rows: &[PlusItem]) -> Vec<&'static str> {
+        rows.iter().map(|r| r.id).collect()
+    }
+
+    #[test]
+    fn the_attach_item_comes_first_then_the_items_added_in_their_order() {
+        let rows = rows(true, false, 0, &[item("schedule"), item("account")]);
+        assert_eq!(ids(&rows), ["attach", "schedule", "account"]);
+        assert_eq!(rows[0].label.as_ref(), "ファイルを添付");
+        assert!(rows[0].disabled.is_none());
+    }
+
+    #[test]
+    fn the_attach_item_says_why_it_cannot_be_chosen() {
+        let shell = rows(true, true, 0, &[item("schedule")]);
+        assert_eq!(shell[0].disabled.as_deref(), Some("シェルのコマンドには添付できません"));
+        let full = rows(true, false, attachment::MAX_FILES, &[item("schedule")]);
+        assert_eq!(
+            full[0].disabled.as_deref(),
+            Some(format!("添付できるファイルは {} 個までです", attachment::MAX_FILES).as_str())
+        );
+    }
+
+    #[test]
+    fn a_box_that_takes_no_files_lists_only_the_items_added() {
+        assert_eq!(ids(&rows(false, false, 0, &[item("schedule")])), ["schedule"]);
+    }
+}
+
+/// gasho-web's `PlusMenu` in the session screen's box: in the attach button's place once an item is added.
+#[cfg(all(test, target_os = "linux"))]
+mod window_tests {
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
+    use serde_json::json;
+
+    use super::super::parts::window_for_test;
+    use super::super::tests::root_for_test;
+    use super::*;
+
+    thread_local! {
+        /// How many times an item of the tests was chosen.
+        static CHOSEN: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn chosen() -> usize {
+        CHOSEN.with(Cell::get)
+    }
+
+    fn item(id: &'static str, label: &'static str, disabled: Option<&'static str>) -> PlusItem {
+        PlusItem {
+            id,
+            label: label.into(),
+            icon: "send",
+            disabled: disabled.map(Into::into),
+            run: |_, _, _| CHOSEN.with(|c| c.set(c.get() + 1)),
+        }
+    }
+
+    /// A window 1200px wide on a session that takes files, with `items` added to the menu.
+    fn window(app: &mut TestAppContext, items: Vec<PlusItem>) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx) = window_for_test(app, move |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list = vec![
+                serde_json::from_value(json!({
+                    "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0",
+                    "features": ["model", "effort", "files"],
+                    "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}]
+                }))
+                .expect("a machine"),
+            ]
+            .into();
+            live.follow_open_session();
+            root.plus_for_test = items;
+            root
+        });
+        cx.simulate_resize(size(px(1200.), px(900.)));
+        cx.run_until_parked();
+        (root, cx)
+    }
+
+    /// Where `selector` is drawn, once what moves has come to rest.
+    fn bounds(root: &Entity<Root>, selector: &'static str, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        cx.debug_bounds(selector)
+    }
+
+    fn click(at: Bounds<Pixels>, cx: &mut VisualTestContext) {
+        cx.simulate_click(at.center(), Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    fn active(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<usize> {
+        root.read_with(cx, |root, _| root.list_keys.active)
+    }
+
+    fn button_focused(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| root.read(cx).toolbar_focus.attach.is_focused(window))
+    }
+
+    #[test]
+    fn without_items_the_attach_button_stays_and_there_is_no_plus() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, Vec::new());
+        assert!(bounds(&root, "attach-files", cx).is_some());
+        assert!(cx.debug_bounds("plus-menu-button").is_none());
+    }
+
+    // ＋ takes the attach button's place, 36px square; its menu opens 8px over it, 280px wide inside its border, with
+    // ファイルを添付 first and the items after it; choosing one runs it and closes the menu.
+    #[test]
+    fn with_items_plus_opens_the_attach_item_and_then_theirs() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, vec![item("schedule", "メッセージを予約", None)]);
+        let plus = bounds(&root, "plus-menu-button", cx).expect("＋ is drawn");
+        assert!(cx.debug_bounds("attach-files").is_none());
+        assert_eq!((plus.size.width, plus.size.height), (px(36.), px(36.)));
+
+        click(plus, cx);
+        let menu = bounds(&root, "plus-menu", cx).expect("the menu is open");
+        assert_eq!(menu.size.width, px(282.));
+        assert_eq!((menu.left(), menu.bottom()), (plus.left(), plus.top() - px(8.)));
+        let attach = cx.debug_bounds("plus-attach").expect("ファイルを添付 is in the menu");
+        let schedule = cx.debug_bounds("plus-schedule").expect("the item added is in the menu");
+        assert!(schedule.top() >= attach.bottom());
+
+        let before = chosen();
+        click(schedule, cx);
+        assert_eq!(chosen(), before + 1);
+        assert!(bounds(&root, "plus-menu", cx).is_none());
+    }
+
+    #[test]
+    fn an_item_that_cannot_be_chosen_does_nothing_and_the_menu_stays() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(
+            &mut app,
+            vec![item(
+                "schedule",
+                "メッセージを予約",
+                Some("この gasho-daemon は予約できません"),
+            )],
+        );
+        let plus = bounds(&root, "plus-menu-button", cx).expect("＋ is drawn");
+        click(plus, cx);
+        let schedule = bounds(&root, "plus-schedule", cx).expect("the item is in the menu");
+        let before = chosen();
+        click(schedule, cx);
+        assert_eq!(chosen(), before);
+        assert!(bounds(&root, "plus-menu", cx).is_some());
+    }
+
+    // Tab from the box comes to ＋; Enter opens the menu on its first item, ↓ goes to the next (round to the first
+    // after the last), Enter chooses it, and Esc closes the menu back to ＋.
+    #[test]
+    fn the_keys_open_the_menu_and_move_through_it() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, vec![item("schedule", "メッセージを予約", None)]);
+        bounds(&root, "plus-menu-button", cx).expect("＋ is drawn");
+        cx.update(|window, cx| {
+            let attach = root.read(cx).toolbar_focus.attach.clone();
+            window.focus(&attach, cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        assert!(bounds(&root, "plus-menu", cx).is_some());
+        assert_eq!(active(&root, cx), Some(0));
+        cx.simulate_keystrokes("down down");
+        assert_eq!(active(&root, cx), Some(0));
+        cx.simulate_keystrokes("down");
+        assert_eq!(active(&root, cx), Some(1));
+        let before = chosen();
+        cx.simulate_keystrokes("enter");
+        assert_eq!(chosen(), before + 1);
+        assert!(bounds(&root, "plus-menu", cx).is_none());
+        assert!(button_focused(&root, cx));
+
+        cx.simulate_keystrokes("down");
+        assert!(bounds(&root, "plus-menu", cx).is_some());
+        cx.simulate_keystrokes("escape");
+        assert!(bounds(&root, "plus-menu", cx).is_none());
+        assert!(button_focused(&root, cx));
+        assert_eq!(chosen(), before + 1);
+    }
+}

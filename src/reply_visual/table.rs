@@ -335,7 +335,7 @@ fn currency(code: &str, digits: Option<u32>) -> Format {
 /// A `data-table`'s cell as text (`cellText`): "" when it is empty. A text column's number as JavaScript's `String`
 /// writes it (a name, as a PR's number or a version); a number column's by its format, the block's when it has none; a
 /// delta as a change in %; a sparkline as 「first → last」, its number when it has one.
-fn cell_text(column: &Value, value: Option<&Value>, block: &Format) -> String {
+pub fn cell_text(column: &Value, value: Option<&Value>, block: &Format) -> String {
     let Some(value) = value else {
         return String::new();
     };
@@ -378,9 +378,23 @@ fn delta(n: f64) -> String {
 }
 
 /// What a row is sorted by (`sortValue`): a text column's text, a number's or delta's number.
-enum SortValue {
+#[derive(Debug, Clone, PartialEq)]
+pub enum SortValue {
     Text(String),
     Number(f64),
+}
+
+/// What a `data-table`'s `column` sorts a cell holding `value` by (`sortValue`): none for an empty cell or a
+/// sparkline.
+pub fn sort_value(column: &Value, value: Option<&Value>) -> Option<SortValue> {
+    let v = value?;
+    if v.is_array() {
+        return None;
+    }
+    if text_at(column, "type") == "text" {
+        return Some(SortValue::Text(js_string(Some(v))));
+    }
+    v.as_f64().map(SortValue::Number)
 }
 
 /// A `data-table`'s rows in the order of its `defaultSort` (`sortedRows`), as they are without one or by a sparkline:
@@ -399,18 +413,10 @@ fn sorted_rows(spec: &Value) -> Vec<&Value> {
         return rows;
     };
     let desc = text_at(sort, "dir") == "desc";
-    let text = text_at(column, "type") == "text";
-    let value = |row: &Value| -> Option<SortValue> {
-        let v = row.get(key)?;
-        if v.is_array() {
-            return None;
-        }
-        if text {
-            return Some(SortValue::Text(js_string(Some(v))));
-        }
-        v.as_f64().map(SortValue::Number)
-    };
-    let mut keyed: Vec<(Option<SortValue>, &Value)> = rows.into_iter().map(|row| (value(row), row)).collect();
+    let mut keyed: Vec<(Option<SortValue>, &Value)> = rows
+        .into_iter()
+        .map(|row| (sort_value(column, row.get(key)), row))
+        .collect();
     // Stable: the rows of a value keep their order.
     keyed.sort_by(|(a, _), (b, _)| match (a, b) {
         (None, None) => Ordering::Equal,

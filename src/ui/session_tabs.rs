@@ -198,7 +198,8 @@ impl Root {
 
 /// Banner above the tabs when Claude Code sessions started outside Gasho are open in the same worktree,
 /// or after ending them (`components/outside-sessions.tsx`).
-pub(super) fn render_outside_banner(banner: OutsideBanner, cx: &Context<Root>) -> impl IntoElement + use<> {
+/// `room`: it lies at the window's top right, where the window's buttons are ([`super::window_controls`]).
+pub(super) fn render_outside_banner(banner: OutsideBanner, room: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
     let text: SharedString = match banner.notice.clone() {
         Some(notice) => notice,
         None => format!("Gasho の外で {} 件の会話が開いています", banner.outside_ids.len()).into(),
@@ -216,6 +217,7 @@ pub(super) fn render_outside_banner(banner: OutsideBanner, cx: &Context<Root>) -
         .items_center()
         .gap_3()
         .px_4()
+        .when(room, |b| b.pr(px(super::window_controls::WIDTH + 16.)))
         .py(px(6.))
         .border_b_1()
         .border_color(border())
@@ -396,6 +398,7 @@ impl<'a> Unread<'a> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_tabs(
     live: &Live,
     detail: &Detail,
@@ -404,6 +407,8 @@ pub fn render_tabs(
     toggle: Option<bool>,
     popover: Option<Popover>,
     layers: RootLayers,
+    // The row lies at the window's top right, where the window's buttons are ([`super::window_controls`]).
+    room: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let (machine, worktree, sessions) = if let Some((key, machine, tabs)) = worktree_tabs(live) {
@@ -479,6 +484,7 @@ pub fn render_tabs(
         sessions,
         Some(&sort.scroll),
         layers,
+        room,
         cx,
     )
     // Outside the tabs, so it stays in view however far they scroll.
@@ -558,12 +564,14 @@ pub(super) fn render_worktree_tabs(
         Vec::new(),
         None,
         layers,
+        super::window_controls::shown(),
         cx,
     )
 }
 
 /// The row of the tabs (gasho-web's `nav`): the worktree's past conversations, `sessions`' tabs and "+", which scroll
-/// together sideways in `scroll`.
+/// together sideways in `scroll`. With `room`, it ends where the window's buttons begin
+/// ([`super::window_controls`]), and its tabs scroll in what is left.
 #[allow(clippy::too_many_arguments)]
 fn tab_bar(
     live: &Live,
@@ -574,6 +582,7 @@ fn tab_bar(
     sessions: Vec<AnyElement>,
     scroll: Option<&ScrollHandle>,
     layers: RootLayers,
+    room: bool,
     cx: &Context<Root>,
 ) -> gpui::Div {
     let launching = live.tab_launch.is_some();
@@ -664,10 +673,12 @@ fn tab_bar(
             )
         });
     div()
+        .debug_selector(|| "tab-bar".into())
         .flex_none()
         .h(px(37.))
         .flex()
         .items_center()
+        .when(room, |b| b.pr(px(super::window_controls::WIDTH)))
         .border_b_1()
         .border_color(border())
         .child(
