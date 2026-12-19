@@ -13,7 +13,7 @@ license = "MPL-2.0"
 [dependencies]
 async-channel = "2"
 # EasyUI's components (src/ui), themed in Gasho's colors.
-egpui = "0.3.4"
+egpui = { git = "https://github.com/4rtofl/EGPUI", branch = "feat/gasho-anim" }
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["x11", "wayland", "font-kit"] }
 # The words a double click picks in the conversation (src/ui/conversation_pick.rs), by ICU's dictionary in Chinese and
@@ -66,6 +66,8 @@ libc = "0.2"
 embed-resource = "3.0.12"
 
 [dev-dependencies]
+# The tests read what egpui's hover colors were lit as (`egpui::hover::seen`) and how many frames they asked for.
+egpui = { git = "https://github.com/4rtofl/EGPUI", branch = "feat/gasho-anim", features = ["test-support"] }
 gpui = { version = "0.3.0", features = ["test-support"] }
 
 [features]

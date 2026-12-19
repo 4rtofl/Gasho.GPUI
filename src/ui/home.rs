@@ -37,7 +37,7 @@ use gpui::{
     Pixels, Point, Rgba, SharedString, Window, div, prelude::*, px, relative, rgba,
 };
 
-use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots, Transition, TransitionExt, mix_oklab};
+use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots, TransitionExt, Transitioned, mix_oklab};
 use super::badge;
 use super::focus_ring::{self, FocusRingExt};
 use super::heatmap::activity_heatmap;
@@ -861,7 +861,7 @@ fn tile(title: Option<(&'static str, &'static str)>) -> gpui::Div {
 }
 
 /// The fill of a meter, `share` of its track, which moves as the share changes.
-pub(super) fn meter_fill(id: SharedString, share: f32, color: impl Tint) -> Transition<gpui::Div> {
+pub(super) fn meter_fill(id: SharedString, share: f32, color: impl Tint) -> Transitioned<gpui::Div> {
     div()
         .debug_selector(|| id.to_string())
         .h_full()
@@ -2237,20 +2237,63 @@ mod tile_order_tests {
 
 #[cfg(test)]
 mod meter_tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
     use std::time::Duration;
 
     use gasho_gpui::motion::ease;
+    use gpui::{
+        Context, IntoElement, ParentElement, Render, Styled, TestAppContext, VisualTestContext, Window, div, px,
+    };
 
     use super::{METER_EMERALD, meter_fill};
 
-    #[test]
-    fn a_meter_fills_to_its_new_share_over_500ms_along_tailwind_s_curve() {
-        let fill = meter_fill("meter".into(), 0.8, METER_EMERALD);
-        let at = |millis| fill.drawn_after([0.2], Duration::from_millis(millis))[0];
-        let want = 0.2 + 0.6 * ease::TAILWIND.at(0.2);
-        assert!((at(100) - want).abs() < 1e-5, "{} at 100ms for {want}", at(100));
-        assert!(at(499) < 0.8, "{} at 499ms", at(499));
-        assert_eq!(at(500), 0.8);
+    /// A track 100px across, with a meter filling `share` of it.
+    struct Track {
+        share: Rc<Cell<f32>>,
+    }
+
+    impl Render for Track {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(100.))
+                .h(px(10.))
+                .child(meter_fill("meter".into(), self.share.get(), METER_EMERALD))
+        }
+    }
+
+    #[gpui::test]
+    fn a_meter_fills_to_its_new_share_over_500ms_along_tailwind_s_curve(app: &mut TestAppContext) {
+        let share = Rc::new(Cell::new(0.2));
+        let (_, cx) = app.add_window_view({
+            let share = share.clone();
+            move |_, _| Track { share }
+        });
+        let draw = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+        };
+        let filled = |cx: &mut VisualTestContext| f32::from(cx.debug_bounds("meter").expect("drawn").size.width);
+        draw(cx);
+        assert!((filled(cx) - 20.).abs() < 1e-3, "drawn at its share first");
+
+        share.set(0.8);
+        draw(cx);
+        assert!(
+            (filled(cx) - 20.).abs() < 1e-3,
+            "set off, and nothing has gone by on the test's clock"
+        );
+        cx.executor().advance_clock(Duration::from_millis(100));
+        draw(cx);
+        let want = 100. * (0.2 + 0.6 * ease::TAILWIND.at(0.2));
+        assert!((filled(cx) - want).abs() < 1e-2, "{} at 100ms for {want}", filled(cx));
+        cx.executor().advance_clock(Duration::from_millis(399));
+        draw(cx);
+        assert!(filled(cx) < 80., "{} at 499ms", filled(cx));
+        cx.executor().advance_clock(Duration::from_millis(1));
+        draw(cx);
+        assert!((filled(cx) - 80.).abs() < 1e-3, "{} at 500ms", filled(cx));
     }
 }
 
