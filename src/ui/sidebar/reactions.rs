@@ -264,7 +264,9 @@ fn stack(list: &[Listed<'_>], reactions: &Reactions, cx: &Context<Root>) -> impl
         })
         .shadow_follows_lift(true)
         .metrics(|m| {
-            // The initials' line is as high as their letters (`leading-none`), an emoji a size up from them.
+            // The initials' line is as high as their letters (`leading-none`), an emoji a size up from them. egpui
+            // puts a one-character emoji's shape in the circle's middle where the platform tells the glyph's shape
+            // (macOS, Windows), so its line's height does not move it (4rtofl/Gasho.GPUI#564).
             m.line_height = 14.;
             m.emoji_font_size = 16.;
             m.emoji_line_height = 16.;

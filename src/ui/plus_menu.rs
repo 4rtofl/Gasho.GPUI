@@ -183,6 +183,7 @@ impl Root {
             .open_session()
             .and_then(|(machine, _)| super::scheduled::plus_item(machine, beta)))
         .into_iter()
+        .chain(super::dialogs::switch_account::plus_item(live))
         .collect()
     }
 

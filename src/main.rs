@@ -13,6 +13,8 @@ fn main() {
     gpui_platform::application()
         .with_assets(ui::icons::Icons)
         .run(|cx: &mut App| {
+            // The Dock's and the taskbar's icon on macOS and Linux; Windows has it from the exe.
+            gasho_gpui::app_icon::show();
             ui::fonts::load(cx);
             let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
             let opening = cx.open_window(

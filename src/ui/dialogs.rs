@@ -58,6 +58,7 @@ pub(super) mod session_fork;
 mod session_remove;
 mod session_rename;
 mod stable_confirm;
+pub(super) mod switch_account;
 use super::accounts::unified::{self, Provider};
 pub use account_add::AccountAdd;
 use bulk_remove::BulkRemove;
@@ -70,6 +71,7 @@ pub use session_fork::SessionFork;
 pub use session_remove::{Removal, RemovalAnswer, SessionRemove};
 pub use session_rename::SessionRename;
 pub use stable_confirm::StableConfirm;
+pub use switch_account::SwitchAccount;
 
 /// red-600, the ground of the button that removes.
 const DANGER: u32 = RED_600;
@@ -123,6 +125,8 @@ pub enum Dialog {
     /// Picking when a message is sent, from the chat box's ＋ or a kept message's 変更 (the Beta feature
     /// scheduled-messages, 4rtofl/Gasho.Epic#849).
     Schedule(SchedulePick),
+    /// 「アカウントを切り替え」 of a session's 「＋」 (the Beta feature session-account-switch, 4rtofl/Gasho.Epic#994).
+    SwitchAccount(SwitchAccount),
 }
 
 /// Registering repositories with each working server and taking them off.
@@ -377,6 +381,7 @@ impl Dialog {
             Self::Schedule(d) => d.busy.is_some(),
             Self::StableConfirm(d) => d.busy.is_some(),
             Self::ScreenGrant(d) => d.busy.is_some(),
+            Self::SwitchAccount(d) => d.busy.is_some(),
             Self::Plugin(_) | Self::PluginDetail(_) => false,
         }
     }
@@ -429,6 +434,7 @@ impl Dialog {
             Self::Schedule(d) => d.connection_lost(),
             Self::StableConfirm(d) => d.connection_lost(),
             Self::ScreenGrant(d) => d.connection_lost(),
+            Self::SwitchAccount(d) => d.connection_lost(),
             Self::Plugin(_) | Self::PluginDetail(_) => {}
         }
     }
@@ -479,6 +485,8 @@ pub enum Control {
     ScreenDevice(String),
     /// A level of it.
     ScreenLevel(ScreenLevel),
+    /// An account to switch a session to, by its id.
+    SwitchTarget(String),
     /// The registration's 「コードを発行」 and 「新しいコードを発行」.
     Issue,
     /// The registration's code, which copies it, and its copy button.
@@ -812,6 +820,7 @@ impl Dialog {
                 stops.push(control(Control::Confirm, true));
             }
             Self::ScreenGrant(d) => stops.extend(d.stops(live).into_iter().map(|(c, usable)| control(c, usable))),
+            Self::SwitchAccount(d) => stops.extend(d.stops(live).into_iter().map(|(c, usable)| control(c, usable))),
             _ => return None,
         }
         Some(stops)
@@ -1286,6 +1295,13 @@ pub fn render(
             "screen-grant",
             448.,
             screen_grant::render(live, d, focus, cx),
+            panel,
+            cx,
+        ),
+        Dialog::SwitchAccount(d) => modal(
+            "switch-account",
+            448.,
+            switch_account::render(live, d, focus, cx),
             panel,
             cx,
         ),
@@ -3895,6 +3911,11 @@ impl Root {
                 Some(false) => {}
             },
             Dialog::ScreenGrant(d) => match d.answered(request_id, result) {
+                None => return,
+                Some(true) => live.dialog = None,
+                Some(false) => {}
+            },
+            Dialog::SwitchAccount(d) => match d.answered(request_id, result) {
                 None => return,
                 Some(true) => live.dialog = None,
                 Some(false) => {}
