@@ -122,10 +122,10 @@ use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
-    BETA_FEATURES, CLAUDE, CODEX, CTRL_ENTER_SEND, ClientToHub, CommandResult, FEATURES, GashoNotification,
-    HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PROMPT_TOOLS, PastConversation,
-    PermissionDecision, PlanMode, QuestionAnswer, SENJU, SentFileKind, SessionInfo, SessionProfile, SessionStatus,
-    SkillInfo, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, UNIFIED_ACCOUNTS, Watching,
+    ANTIGRAVITY, ANTIGRAVITY_USAGE, BETA_FEATURES, CLAUDE, CODEX, CTRL_ENTER_SEND, ClientToHub, CommandResult,
+    FEATURES, GashoNotification, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PROMPT_TOOLS,
+    PastConversation, PermissionDecision, PlanMode, QuestionAnswer, SENJU, SentFileKind, SessionInfo, SessionProfile,
+    SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, UNIFIED_ACCOUNTS, Watching,
     WorktreeHeading, agent_of, agent_speaker, display_name,
 };
 use gasho_gpui::transcript_group;
@@ -1666,13 +1666,17 @@ impl Live {
     /// Asks for the usage of every account of the working servers that read it per account (only of `machine`, when
     /// given), for the account list and the launch's account picker.
     fn read_account_usage(&mut self, machine: Option<&str>) {
+        let agy = self.machines.beta_enabled(ANTIGRAVITY_USAGE);
         let messages: Vec<_> = self
             .machines
             .list
             .iter()
             .filter(|m| m.connected && m.can_read_account_usage && machine.is_none_or(|id| m.id == id))
             .flat_map(|m| {
-                [CLAUDE, CODEX].into_iter().flat_map(move |agent| {
+                let agents = [CLAUDE, CODEX]
+                    .into_iter()
+                    .chain((agy && m.can_read_antigravity_usage).then_some(ANTIGRAVITY));
+                agents.flat_map(move |agent| {
                     m.agent_accounts(agent)
                         .into_iter()
                         .flat_map(|a| &a.accounts)
@@ -1747,8 +1751,28 @@ impl Live {
         })
     }
 
+    /// Whether the open session's footer shows the limits of its account of Antigravity, which its machine reads while
+    /// the Beta feature [`ANTIGRAVITY_USAGE`] is enabled.
+    fn reads_agy_usage(&self) -> bool {
+        self.open_session()
+            .is_some_and(|(machine, session)| machine.connected && reads_agy_usage(&self.machines, machine, session))
+    }
+
     /// Asks for the plan usage the open session's footer shows, unless gasho-hub knows it from within `max_age_ms`.
     fn read_usage(&mut self, max_age_ms: u64) {
+        if self.reads_agy_usage() {
+            let Some((machine, session)) = self.open_session() else {
+                return;
+            };
+            let message = ClientToHub::UsageGet {
+                machine: machine.id.clone(),
+                max_age_ms,
+                agent: Some(ANTIGRAVITY),
+                account: machine.account_of(session).map(str::to_owned),
+            };
+            self.send(&message).ok();
+            return;
+        }
         if !self.reads_usage() {
             return;
         }
@@ -4435,7 +4459,7 @@ impl Root {
     /// (gasho-web's `useUsageReads`), for them to stay as new as the footer, or its details while open, may show them.
     fn ask_usage_each_minute(&mut self, cx: &mut Context<Self>) {
         let reads = matches!(&self.screen, Screen::Connected(live)
-            if matches!(live.route, Route::Session { .. }) && live.reads_usage());
+            if matches!(live.route, Route::Session { .. }) && (live.reads_usage() || live.reads_agy_usage()));
         if !reads {
             self.usage_tick = None;
             return;
@@ -8605,6 +8629,12 @@ fn default_download_dir() -> PathBuf {
         }
     }
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+/// Whether a session's footer shows the limits of its account of Antigravity: one of Antigravity, on a machine that
+/// reads them, while the Beta feature [`ANTIGRAVITY_USAGE`] is enabled.
+pub(crate) fn reads_agy_usage(machines: &Machines, machine: &MachineInfo, session: &SessionInfo) -> bool {
+    session.agent() == ANTIGRAVITY && machine.can_read_antigravity_usage && machines.beta_enabled(ANTIGRAVITY_USAGE)
 }
 
 #[cfg(test)]
