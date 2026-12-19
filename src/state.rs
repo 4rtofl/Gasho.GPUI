@@ -676,7 +676,8 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// level, with Ultracode and Fast, with [`PROMPT_TOOLS`]; the screens of Senjus, with [`SENJU`]; the automations as
 /// Reactions, each with its conversation, with [`REACTIONS`]; a reply's `data-table` as a figure, with
 /// [`REPLY_DATA_TABLE`]; Qwen Code's sessions, with [`QWEN_CODE`]; files attached in a chat's box, with
-/// [`CHAT_ATTACHMENTS`]; 「アカウントを切り替え」 in a session's 「＋」, with [`SESSION_ACCOUNT_SWITCH`].
+/// [`CHAT_ATTACHMENTS`]; the usage limits of Antigravity's accounts, with [`ANTIGRAVITY_USAGE`]; 「アカウントを切り替え」
+/// in a session's 「＋」, with [`SESSION_ACCOUNT_SWITCH`].
 pub const BETA_FEATURES: &[&str] = &[
     SIDEBAR_ITEMS,
     UNIFIED_ACCOUNTS,
@@ -687,6 +688,7 @@ pub const BETA_FEATURES: &[&str] = &[
     SCHEDULED_MESSAGES,
     QWEN_CODE,
     CHAT_ATTACHMENTS,
+    ANTIGRAVITY_USAGE,
     SESSION_ACCOUNT_SWITCH,
 ];
 
@@ -728,6 +730,11 @@ pub const QWEN_CODE: &str = "qwen-code";
 /// The Beta feature that lets a chat's box (Just Chat, [`SessionProfile::Chat`]) attach files as a session's does
 /// (4rtofl/Gasho.Epic#1002): [`crate::attachment::allows_attachments`]. Off, a chat's box takes none.
 pub const CHAT_ATTACHMENTS: &str = "chat-attachments";
+
+/// The Beta feature that shows the usage limits of Antigravity's accounts (4rtofl/Gasho.Epic#1053): each group of
+/// models' 5-hour and weekly ones in the account list, and those of its model's group in a session's footer. Only with
+/// a gasho-daemon that says [`MachineInfo::can_read_antigravity_usage`].
+pub const ANTIGRAVITY_USAGE: &str = "antigravity-usage";
 
 /// The Beta feature of 「アカウントを切り替え」 in the 「＋」 of a session started from Gasho (4rtofl/Gasho.Epic#994):
 /// gasho-daemon hibernates a session of Claude Code and wakes it with another account, on the same conversation. Only
@@ -1146,6 +1153,9 @@ pub struct MachineInfo {
     /// Whether `usage.get` reads the usage of any account of Claude Code and Codex.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_read_account_usage: bool,
+    /// …and of Antigravity's (`agent` antigravity), while the Beta feature [`ANTIGRAVITY_USAGE`] is enabled for it.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_read_antigravity_usage: bool,
     /// Whether it switches a running session of Claude Code to another account (`session.switchAccount`). Only while
     /// gasho-daemon's Beta feature [`SESSION_ACCOUNT_SWITCH`] is on.
     #[serde(default, deserialize_with = "null_as_default")]
@@ -1855,6 +1865,9 @@ pub struct MachineUsage {
     /// Codex's limits, for a `machine.usage` of Codex.
     #[serde(default)]
     pub codex: Option<CodexLimits>,
+    /// Antigravity's limits, for a `machine.usage` of Antigravity.
+    #[serde(default)]
+    pub antigravity: Option<AntigravityUsage>,
     #[serde(default)]
     pub error: Option<String>,
     #[serde(default, deserialize_with = "null_as_default")]
@@ -1879,6 +1892,34 @@ pub struct PlanUsage {
     pub seven_day_sonnet: Option<PlanUsageWindow>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub models: Vec<ModelUsageWindow>,
+}
+
+/// The usage limits of an account of Antigravity, as gasho-daemon read them with `agy usage --json`: each group of models
+/// has limits of its own. No group when agy could not tell them (not installed, or not logged in).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AntigravityUsage {
+    /// ms since the epoch, the working server's clock.
+    #[serde(default)]
+    pub at: f64,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub groups: Vec<AntigravityUsageGroup>,
+}
+
+/// A group of Antigravity's models, which share a 5-hour limit and a weekly one.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AntigravityUsageGroup {
+    /// As agy names it ("Gemini Models").
+    #[serde(default)]
+    pub name: String,
+    /// The names of its models, as agy names them (those of [`AgentInfo::models`]).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub models: Vec<String>,
+    #[serde(default)]
+    pub five_hour: Option<PlanUsageWindow>,
+    #[serde(default)]
+    pub weekly: Option<PlanUsageWindow>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]

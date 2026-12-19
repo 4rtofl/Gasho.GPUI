@@ -12,6 +12,7 @@
 
 use super::super::theme::SURFACE_HOVER;
 use super::*;
+use gasho_gpui::state::ANTIGRAVITY_USAGE;
 use gpui::{Bounds, Pixels};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -196,6 +197,7 @@ pub(super) fn render_machine(
     let triggers = &root.accounts.triggers;
     let list = listed(m);
     let usage = m.can_read_account_usage;
+    let agy_usage = m.can_read_antigravity_usage && live.machines.beta_enabled(ANTIGRAVITY_USAGE);
     let machine_id = m.id.clone();
     let add = manages.then(|| {
         let enabled = !offline;
@@ -249,10 +251,11 @@ pub(super) fn render_machine(
             .flex_col()
             .gap_1()
             .children(list.iter().map(|l| {
-                let usage =
-                    (usage && l.provider != Provider::Api && l.agent != ANTIGRAVITY && l.account.status == "available")
-                        .then(|| usage_note(live.machines.usage_of(&m.id, l.agent, Some(&l.account.id)), l.agent))
-                        .flatten();
+                let usage = (if l.agent == ANTIGRAVITY { agy_usage } else { usage }
+                    && l.provider != Provider::Api
+                    && l.account.status == "available")
+                    .then(|| usage_note(live.machines.usage_of(&m.id, l.agent, Some(&l.account.id)), l.agent))
+                    .flatten();
                 let busy = busy_row == Some((l.agent, l.account.id.as_str()));
                 render_row(m, l, usage, disabled, busy, triggers, &root.accounts.stops, layer, cx)
             }))
