@@ -3,10 +3,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! A reply's `data-table` as gasho-web's `components/reply-visuals/data-table-figure.tsx` draws it: EGPUI's
-//! DataTable, sorted by a column's heading (not a sparkline's), searched when it has more than 10 rows, shown 20 rows
-//! at a time, and cards on a narrow screen. No row is selected nor pressed. A sparkline is drawn in the first colour of
-//! the figures, a delta as a pill green or red as its goodWhen says. It grows with its rows, in place of scrolling in
-//! the reply's own scroll.
+//! DataTable, sorted by a column's heading (not a sparkline's), searched and counted when it has more than 10 rows,
+//! shown 20 rows at a time, and cards on a narrow screen. No row is selected nor pressed. A sparkline is drawn in the
+//! first colour of the figures, a delta as a pill green, red or grey as its goodWhen says. It grows with its rows, its
+//! text wrapping, in place of scrolling in the reply's own scroll.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -17,11 +17,11 @@ use egpui::data_table::{
 };
 use gasho_gpui::reply_visual::Format;
 use gasho_gpui::reply_visual::table::{SortValue, cell_text, sort_value};
-use gpui::{AnyElement, App, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, IntoElement, RenderOnce, SharedString, Window, div, prelude::*};
 use serde_json::Value;
 
 use super::body::SERIES;
-use crate::ui::theme::{NEUTRAL_400, rgb};
+use crate::ui::theme::{BACKGROUND, NEUTRAL_400, rgb};
 
 /// The rows shown at first, and more each time.
 const PAGE: usize = 20;
@@ -88,11 +88,28 @@ fn table(
     DataTable::new(id, rows, columns, window, cx)
         .selectable(false)
         .searchable(many)
+        // A short table has no toolbar: its rows are counted at a glance.
+        .show_count(many)
         .search_placeholder("行を検索…")
+        .labels(|l| {
+            l.count = |n| format!("{n} 件");
+            l.selected = |n| format!("{n} 件を選択中");
+            l.clear_selection = "解除".into();
+            l.default_order = "並べ替え：既定の順".into();
+            l.sort_by = |header| format!("並べ替え：{header}");
+            l.no_results = "該当するものがありません".into();
+            l.empty = "まだ何もありません。".into();
+            l.no_matches = |query| format!("「{query}」に当たる行はありません。");
+            l.clear_search = "検索を解除".into();
+            l.showing = |shown, total| format!("{total} 件中 {shown} 件を表示");
+            l.show_more = |n| format!("さらに {n} 件を表示");
+        })
         .default_sort(default_sort(spec))
         .page_size(PAGE)
-        .max_height(px(f32::INFINITY))
+        // Web's `maxHeight={Infinity}`, its text cells breaking.
+        .wrap_rows()
         .density(Density::Compact)
+        .background(BACKGROUND())
 }
 
 fn default_sort(spec: &Value) -> Option<Sort> {
@@ -139,10 +156,10 @@ fn column(table: &SharedString, spec: &Value, primary: bool, block: &Format, ani
                 },
             ),
         Some("delta") => {
-            let good_when = if spec["goodWhen"] == "down" {
-                GoodWhen::Down
-            } else {
-                GoodWhen::Up
+            let good_when = match spec["goodWhen"].as_str() {
+                Some("down") => GoodWhen::Down,
+                Some("neither") => GoodWhen::Neither,
+                _ => GoodWhen::Up,
             };
             base.align(ColumnAlign::Right).width(ColumnWidth::Px(104.)).cell(
                 move |row: &Row, _: &mut Window, _: &mut App| match row.cells.get(&key).and_then(Value::as_f64) {
