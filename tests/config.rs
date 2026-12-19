@@ -27,6 +27,7 @@ fn paired() -> Config {
         reactions_opened: Default::default(),
         reactions_last: None,
         session_header_hidden: false,
+        ctrl_enter_send: false,
         notify: None,
         panel_flags: Default::default(),
         server: "http://127.0.0.1:7742".into(),
@@ -197,6 +198,26 @@ fn saves_the_session_header_hidden_and_reads_old_configs() {
     };
     config::save(&path, &hidden).unwrap();
     assert_eq!(config::load(&path).unwrap(), Some(hidden));
+}
+
+// 「Ctrl+Enter で送信する」 (4rtofl/Gasho.Epic#1035): off is not written; on is, and read again on the next run.
+#[test]
+fn saves_ctrl_enter_send_and_reads_old_configs() {
+    let dir = common::temp_dir("ctrl-enter-send");
+    let path = dir.join("gpui.json");
+    config::save(&path, &paired()).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(json.get("ctrlEnterSend").is_none());
+    assert!(!config::load(&path).unwrap().unwrap().ctrl_enter_send);
+
+    let on = Config {
+        ctrl_enter_send: true,
+        ..paired()
+    };
+    config::save(&path, &on).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(json["ctrlEnterSend"], true);
+    assert_eq!(config::load(&path).unwrap(), Some(on));
 }
 
 fn arranged() -> Sidebar {
