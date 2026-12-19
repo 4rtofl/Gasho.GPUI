@@ -9593,7 +9593,12 @@ mod tests {
                     page: false,
                     at: 0.,
                 };
-                let rows = composer::waiting_rows(std::slice::from_ref(&typed), session.queued_inputs.as_deref(), 3);
+                let rows = composer::waiting_rows(
+                    std::slice::from_ref(&typed),
+                    session.queued_inputs.as_deref(),
+                    CLAUDE,
+                    3,
+                );
                 let notes: Vec<_> = rows.iter().map(|r| (r.note.as_str(), r.id.as_deref())).collect();
                 assert_eq!(
                     notes,
@@ -9604,6 +9609,17 @@ mod tests {
                     ]
                 );
                 assert!(rows[0].uncancellable);
+                // gasho-web's `joins`: Antigravity's one not typed as an instruction of its own (sent while it comes
+                // back from hibernation or switches its effort level) goes into the work the one before begins.
+                let rows = composer::waiting_rows(&[], session.queued_inputs.as_deref(), ANTIGRAVITY, 3);
+                let notes: Vec<_> = rows.iter().map(|r| r.note.as_str()).collect();
+                assert_eq!(
+                    notes,
+                    [
+                        "前の指示の作業に加わります",
+                        "作業が終わったら送ります · 3 件目になります"
+                    ]
+                );
                 root.cancel_input("q2", cx);
                 let mut wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 assert!(wire.as_object_mut().unwrap().remove("requestId").is_some());
