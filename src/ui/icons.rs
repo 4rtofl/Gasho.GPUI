@@ -55,6 +55,8 @@ const ICONS: &[(&str, &str)] = &[
         r#"<path d="M2 5h20"/><path d="M6 12h12"/><path d="M9 19h6"/>"#,
     ),
     ("plus", r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#),
+    // The window's minimize button (`ui::window_controls`).
+    ("minus", r#"<path d="M5 12h14"/>"#),
     // The two halves of gasho-web's `DataTable` `SortIcon` (a 12 by 14 box, lines 1.6 wide), drawn apart so that each
     // has its own opacity: its box fitted into this one's height, as `h-3 w-3` fits it.
     (
@@ -296,6 +298,11 @@ const ICONS: &[(&str, &str)] = &[
         r#"<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>"#,
     ),
     ("arrow-up-right", r#"<path d="M7 7h10v10"/><path d="M7 17 17 7"/>"#),
+    // 「アカウントを切り替え」 of a session's 「＋」 (4rtofl/Gasho.Epic#994).
+    (
+        "arrow-left-right",
+        r#"<path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>"#,
+    ),
     (
         "square-pen",
         r#"<path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/>"#,
