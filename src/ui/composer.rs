@@ -103,14 +103,13 @@ pub fn render(
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .when(!carded && !session.permission_requests.is_empty(), |b| {
+                .when(requests_over_box(session, carded), |b| {
                     let screens = screen_cards(live);
                     b.child(render_requests(session, detail, "", machine.connected, view.tall, screens, cx).mb_2())
                 })
-                .when(
-                    session.managed && detail.background_open && !session.background.is_empty() && background,
-                    |b| b.child(render_background(machine, session, detail, view.layers.root, cx)),
-                )
+                .when(background_over_box(session, detail, background), |b| {
+                    b.child(render_background(machine, session, detail, view.layers.root, cx))
+                })
                 .children(render_hibernation(machine, session, detail, cx))
                 .map(|b| match (pages, top) {
                     (Some(pages), Some(top)) if carded => b.child(render_carded(
@@ -2225,6 +2224,43 @@ fn task_line(task: &BackgroundTask, now: f64) -> Div {
         }))
 }
 
+/// What the message box says over it of a hibernated session being brought back, and whether it could not be.
+fn hibernation_note(machine: &MachineInfo, session: &SessionInfo) -> Option<(String, bool)> {
+    if !machine.connected {
+        return None;
+    }
+    match (session.hibernation.as_deref(), &session.resume_error) {
+        (Some("resuming"), _) => Some((format!("{} を再開しています。", agent_name(session.agent())), false)),
+        (Some("hibernated"), Some(error)) => Some((format!("再開できませんでした：{error}"), true)),
+        _ => None,
+    }
+}
+
+/// Claude's requests are in cards over the message box: not where one takes its place (`carded`).
+fn requests_over_box(session: &SessionInfo, carded: bool) -> bool {
+    !carded && !session.permission_requests.is_empty()
+}
+
+/// The list of the work in the background is open over the message box, where it `offers` it.
+fn background_over_box(session: &SessionInfo, detail: &Detail, offers: bool) -> bool {
+    session.managed && detail.background_open && !session.background.is_empty() && offers
+}
+
+/// The message box, or the card that takes its place, is the first under the conversation shown in pages: nothing is
+/// over it, and the note of a hibernated session, which has no ground, the least (gasho-web's `boxOnTop`). The pages
+/// go on under its top corners only then ([`super::detail::under_composer`]).
+pub(super) fn box_on_top(live: &Live) -> bool {
+    let (Some((machine, session)), Some(detail)) = (live.open_session(), live.detail.as_ref()) else {
+        // "このセッションは終了しました" in its place.
+        return false;
+    };
+    let carded = live.composer_pages().is_some_and(|p| p.card.is_some());
+    let offers = offers_background(live, true);
+    !requests_over_box(session, carded)
+        && !background_over_box(session, detail, offers)
+        && hibernation_note(machine, session).is_none()
+}
+
 /// A hibernated session coming back, or why it could not, with a button to try again.
 fn render_hibernation(
     machine: &MachineInfo,
@@ -2232,15 +2268,7 @@ fn render_hibernation(
     detail: &Detail,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
-    if !machine.connected {
-        return None;
-    }
-    let failed = session.hibernation.as_deref() == Some("hibernated") && session.resume_error.is_some();
-    let text = match (session.hibernation.as_deref(), &session.resume_error) {
-        (Some("resuming"), _) => format!("{} を再開しています。", agent_name(session.agent())),
-        (Some("hibernated"), Some(error)) => format!("再開できませんでした：{error}"),
-        _ => return None,
-    };
+    let (text, failed) = hibernation_note(machine, session)?;
     let waking = detail.waking.is_some();
     Some(
         div()

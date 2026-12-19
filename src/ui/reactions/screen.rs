@@ -605,6 +605,8 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         wide,
     };
     let transcript = detail::render_transcript_area(live, detail, &transcript, &Clock::new(now_ms()), cx);
+    // Its pages go on under the message box's top corners, which takes the pointer there.
+    let transcript = detail::hit_above(transcript, detail::under_composer(live));
     detail::render_conversation(live, detail, root.inputs[INPUT].clone(), &view, transcript, cx).into_any_element()
 }
 
