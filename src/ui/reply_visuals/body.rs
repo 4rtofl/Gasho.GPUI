@@ -15,12 +15,15 @@ use serde_json::Value;
 
 use crate::ui::detail::VisualTurn;
 use crate::ui::markdown_view::Md;
-use crate::ui::theme::rgb;
+use crate::ui::theme::{BACKGROUND, alpha, rgb};
 use crate::ui::{anim, focus_ring, heatmap, stat_card, tooltip};
 
 const SERIES: [u32; MAX_SERIES] = [
     0x338ced, 0xe76624, 0x00a888, 0xd28e05, 0xe24d8b, 0x0aac23, 0x9887ef, 0xeb6263,
 ];
+
+/// What a chart says when it has nothing to draw.
+const NO_DATA: &str = "データがありません";
 
 fn animated(turn: VisualTurn, reduced: bool) -> bool {
     turn != VisualTurn::Past && !reduced
@@ -120,6 +123,11 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
                 .format_value(move |n| format.full(n))
                 .format_tick(move |n| tick.tick(n))
                 .show_legend(series.len() > 1)
+                .labels(|l| {
+                    l.total = "合計".into();
+                    l.empty = NO_DATA.into();
+                })
+                .lean_labels(true)
                 .animated(animate)
                 .into_any_element()
         }
@@ -134,6 +142,17 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
             FunnelChart::new(id)
                 .stages(stages)
                 .format_value(move |n| format.full(n))
+                .labels(|l| {
+                    l.conversion = "全体の転換率".into();
+                    l.drop_prefix = "一番大きな抜け：".into();
+                    l.value = "数".into();
+                    l.of_top = "最初から".into();
+                    l.next = "次の段階まで".into();
+                    l.empty = NO_DATA.into();
+                })
+                // Gasho: a stage larger than the one before it says 「+16%」, not 「−-16%」.
+                .signed_changes(true)
+                .chip_background(BACKGROUND())
                 .animated(animate)
                 .into_any_element()
         }
@@ -160,6 +179,11 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
                 .unit(unit)
                 .format(move |n| format.full(n))
                 .height(200.)
+                .value_size(if md.wide { 40. } else { 36. })
+                .background(BACKGROUND())
+                .ring(alpha(0xffffff, 0x12))
+                .empty_label("データが足りません")
+                .show_legend(channels.len() > 1)
                 .animated(animate)
                 .into_any_element()
         }
