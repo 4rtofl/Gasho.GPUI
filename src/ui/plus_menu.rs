@@ -178,7 +178,7 @@ impl Root {
         if !self.plus_for_test.is_empty() {
             return self.plus_for_test.clone();
         }
-        Vec::new()
+        super::dialogs::switch_account::plus_item(live).into_iter().collect()
     }
 
     /// The rows of the open session's "＋" menu, as drawn: none while it shows the attach button.

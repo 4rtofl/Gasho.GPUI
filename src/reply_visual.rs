@@ -392,7 +392,7 @@ fn currency_symbol(currency: &str) -> String {
 }
 
 /// The decimal places the currency uses (ISO 4217, as `Intl.NumberFormat` knows them).
-fn currency_digits(currency: &str) -> u32 {
+pub fn currency_digits(currency: &str) -> u32 {
     match currency {
         "BHD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 3,
         "AFN" | "ALL" | "BIF" | "CLP" | "COP" | "DJF" | "GNF" | "HUF" | "IDR" | "IQD" | "IRR" | "ISK" | "JPY"
