@@ -18,11 +18,12 @@ use egpui::{
 use gasho_gpui::attachment;
 use gasho_gpui::emoji;
 use gasho_gpui::motion::{Spring, Tween};
+use gasho_gpui::reply_turns;
 use gasho_gpui::senju;
 use gasho_gpui::state::{
-    AskedQuestion, BackgroundTask, CLAUDE, MachineInfo, PROMPT_TOOLS, PermissionDecision, PermissionRequestInfo,
-    PlanMode, SENJU, ScreenAsk, ScreenLevel, SessionInfo, SessionProfile, SessionStatus, SkillInfo, WaitingInput,
-    agent_name, agent_speaker,
+    AskedQuestion, BackgroundTask, CLAUDE, CVP_MODEL_LABEL, MachineInfo, PROMPT_TOOLS, PermissionDecision,
+    PermissionRequestInfo, PlanMode, SENJU, ScreenAsk, ScreenLevel, SessionInfo, SessionProfile, SessionStatus,
+    SkillInfo, WaitingInput, agent_name, agent_speaker,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::now_ms;
@@ -95,7 +96,13 @@ pub fn render(
             )
             .into_any_element(),
         Some((machine, session)) => {
-            let buttons = Buttons::of(machine, session, detail, live.machines.beta_enabled(PROMPT_TOOLS));
+            let buttons = Buttons::of(
+                machine,
+                session,
+                detail,
+                live.machines.beta_enabled(PROMPT_TOOLS),
+                live.machines.beta_enabled(CVP_MODEL_LABEL),
+            );
             let note = buttons.note();
             let background = offers_background(live, paged);
             let top = pages.map(|pages| page_top(live, machine, session, detail, view, pages.next_number, cx));
@@ -2284,24 +2291,33 @@ fn render_hibernation(
 }
 
 /// The model and effort buttons of a message box: the session screen's, with the button of the `tools` while the
-/// Beta feature prompt-tools is enabled, or a chat's (gasho-web's MessageInput, `pickers`).
+/// Beta feature prompt-tools is enabled, or a chat's (gasho-web's MessageInput, `pickers`). With `cvp` (the Beta
+/// feature cvp-model-label), the model button says 「CVP」 after the model of a session in the Cyber Verification
+/// Program.
 pub(super) enum Buttons {
     Session(Option<Pickers>),
     Chat(Option<Pickers>),
 }
 
 impl Buttons {
-    pub(super) fn of(machine: &MachineInfo, session: &SessionInfo, detail: &Detail, tools: bool) -> Self {
+    pub(super) fn of(machine: &MachineInfo, session: &SessionInfo, detail: &Detail, tools: bool, cvp: bool) -> Self {
+        let cvp = reply_turns::session_cvp(session, cvp);
+        let with_cvp = |pickers: Option<Pickers>| {
+            pickers.map(|mut pickers| {
+                pickers.cvp = cvp.cloned();
+                pickers
+            })
+        };
         if session.profile != Some(SessionProfile::Chat) {
-            return Self::Session(pickers::session_pickers(
+            return Self::Session(with_cvp(pickers::session_pickers(
                 machine,
                 session,
                 &detail.picks,
                 now_ms(),
                 tools,
-            ));
+            )));
         }
-        Self::Chat(pickers::pickers(machine, session, &detail.picks))
+        Self::Chat(with_cvp(pickers::pickers(machine, session, &detail.picks)))
     }
 
     /// The buttons drawn, if any.
