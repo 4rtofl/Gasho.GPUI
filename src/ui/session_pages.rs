@@ -1176,6 +1176,8 @@ pub(super) fn render(
                                     .border_1()
                                     .border_color(border())
                                     .bg(SURFACE_RAISED())
+                                    // `shadow-lg`, as gasho-web's: it is over the page.
+                                    .shadow(TwShadow::Lg.layers())
                                     .text_size(px(13.))
                                     .text_color(alpha(FOREGROUND(), 0xd9))
                                     .cursor_pointer()
