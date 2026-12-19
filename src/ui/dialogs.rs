@@ -19,8 +19,8 @@ use gasho_gpui::bulk_update::UpdateTarget;
 use gasho_gpui::folders::daemon_at_least;
 use gasho_gpui::outside;
 use gasho_gpui::state::{
-    AgentAccount, CLAUDE, ClientToHub, CommandResult, FolderRepo, MachineInfo, ScreenLevel, SessionInfo, SessionStatus,
-    WorktreeChanges, display_name,
+    AgentAccount, CLAUDE, CVP_MODEL_LABEL, ClientToHub, CommandResult, FolderRepo, MachineInfo, Machines, ScreenLevel,
+    SessionInfo, SessionStatus, WorktreeChanges, display_name,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, Renamed, basename, is_inside, remove_problem, rename_by_replacing, shown_status};
@@ -2067,6 +2067,13 @@ pub enum MenuAction {
         agent: &'static str,
         account: String,
     },
+    /// Sets whether Claude Code's account is in the Cyber Verification Program (`enabled`, what it becomes).
+    AccountCvp {
+        machine: String,
+        agent: &'static str,
+        account: String,
+        enabled: bool,
+    },
     /// Asks to log the account out (an API connection: to remove it).
     AccountLogout {
         machine: String,
@@ -2185,6 +2192,14 @@ pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
                     account: account.clone(),
                 }));
             }
+            if let Some(on) = account_cvp(&live.machines, machine, agent, a) {
+                actions.push(Some(MenuAction::AccountCvp {
+                    machine: machine.clone(),
+                    agent,
+                    account: account.clone(),
+                    enabled: !on,
+                }));
+            }
             actions.push(Some(MenuAction::AccountLogout {
                 machine: machine.clone(),
                 agent,
@@ -2201,6 +2216,15 @@ pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
 fn account_of<'a>(live: &'a Live, machine: &str, agent: &str, account: &str) -> Option<&'a AgentAccount> {
     let m = live.machines.list.iter().find(|m| m.id == machine)?;
     m.agent_accounts(agent)?.accounts.iter().find(|a| a.id == account)
+}
+
+/// Whether the account is set as in the Cyber Verification Program, where its 「…」 switches it: Claude Code's, not an
+/// API connection, on a working server that keeps it ([`MachineInfo::can_set_account_cvp`]), while the Beta feature
+/// cvp-model-label is enabled (4rtofl/Gasho.Epic#1069).
+fn account_cvp(machines: &Machines, machine: &str, agent: &str, a: &AgentAccount) -> Option<bool> {
+    let keeps = machines.list.iter().any(|m| m.id == machine && m.can_set_account_cvp);
+    (keeps && agent == CLAUDE && a.api.is_none() && machines.beta_enabled(CVP_MODEL_LABEL))
+        .then(|| a.cvp.unwrap_or(false))
 }
 
 /// Whether an account can be made its kind's default from its 「…」: logged in, not the default, not an API connection.
@@ -2551,7 +2575,9 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             };
             let api = a.api.is_some();
             let default = account_can_default(a);
-            let logout = usize::from(default);
+            let cvp = account_cvp(&live.machines, machine, agent, a);
+            let cvp_at = usize::from(default);
+            let logout = cvp_at + usize::from(cvp.is_some());
             let provider = live
                 .machines
                 .list
@@ -2576,8 +2602,29 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                         ),
                         0,
                     ))
-                    .child(separator())
                 })
+                // A check item (Radix's `CheckboxItem`): its check while it is on.
+                .when_some(cvp, |b, on| {
+                    b.child(entry(
+                        menu_item(
+                            "menu-account-cvp",
+                            "shield-check",
+                            "CVP が有効",
+                            true,
+                            false,
+                            lit(cvp_at),
+                        )
+                        .child(
+                            div()
+                                .ml_auto()
+                                .flex_none()
+                                .size(px(16.))
+                                .when(on, |b| b.child(icon("check", 16., FOREGROUND()))),
+                        ),
+                        cvp_at,
+                    ))
+                })
+                .when(logout > 0, |b| b.child(separator()))
                 .child(entry(
                     menu_item(
                         "menu-account-logout",
@@ -2677,6 +2724,12 @@ impl Root {
                 agent,
                 account,
             } => self.account_default(&machine, agent, &account, cx),
+            MenuAction::AccountCvp {
+                machine,
+                agent,
+                account,
+                enabled,
+            } => self.account_cvp(&machine, agent, &account, enabled, cx),
             MenuAction::AccountLogout {
                 machine,
                 agent,
@@ -3896,7 +3949,73 @@ fn shows_removed_worktree(route: &Route, machine: &str, path: &str, ended: &[Str
 
 #[cfg(test)]
 mod tests {
-    use super::{menu_step, next_stop};
+    use super::{account_cvp, menu_step, next_stop};
+    use gasho_gpui::state::{CVP_MODEL_LABEL, Machines};
+    use serde_json::json;
+
+    /// A working server with Claude Code's account c1 (`cvp` as given), an API connection and Codex's account, whose
+    /// gasho-daemon keeps the program where `keeps`, with the Beta feature cvp-model-label `on`.
+    fn cvp_machines(keeps: bool, on: bool, cvp: Option<bool>) -> Machines {
+        let mut machines = Machines {
+            list: vec![
+                serde_json::from_value(json!({
+                    "id": "m1", "name": "box", "connected": true, "canManageAccounts": true,
+                    "canSetAccountCvp": keeps,
+                    "accounts": {
+                        "claude": {"accounts": [
+                            {"id": "c1", "status": "available", "default": true, "cvp": cvp},
+                            {"id": "q1", "status": "available", "default": false, "api": {"name": "Qwen", "model": "qwen3"}},
+                        ]},
+                        "codex": {"accounts": [{"id": "home", "status": "available", "default": true}]},
+                    },
+                }))
+                .expect("a machine"),
+            ]
+            .into(),
+            ..Machines::default()
+        };
+        machines.beta = serde_json::from_value(json!({
+            "channel": "beta",
+            "features": [{
+                "id": CVP_MODEL_LABEL, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#1069",
+                "status": "trial", "default": false, "requires": {}, "on": on, "chosen": on, "enabled": on,
+                "missing": []
+            }]
+        }))
+        .expect("the Beta features");
+        machines
+    }
+
+    fn cvp_of(machines: &Machines, agent: &str, account: &str) -> Option<bool> {
+        let m = &machines.list[0];
+        let a = m.agent_accounts(agent)?.accounts.iter().find(|a| a.id == account)?;
+        account_cvp(machines, "m1", agent, a)
+    }
+
+    // 4rtofl/Gasho.Epic#1069: 「CVP が有効」 is in the 「…」 of Claude Code's accounts alone, where gasho-daemon keeps
+    // it and the Beta feature cvp-model-label is on, checked as the account is set.
+    #[test]
+    fn claude_code_s_accounts_switch_the_cyber_verification_program_with_the_beta_feature_on() {
+        assert_eq!(
+            cvp_of(&cvp_machines(true, true, Some(true)), "claude", "c1"),
+            Some(true)
+        );
+        assert_eq!(cvp_of(&cvp_machines(true, true, None), "claude", "c1"), Some(false));
+        let machines = cvp_machines(true, true, Some(false));
+        assert_eq!(cvp_of(&machines, "claude", "c1"), Some(false));
+        assert_eq!(cvp_of(&machines, "claude", "q1"), None, "not an API connection");
+        assert_eq!(cvp_of(&machines, "codex", "home"), None, "not Codex");
+        assert_eq!(
+            cvp_of(&cvp_machines(false, true, Some(true)), "claude", "c1"),
+            None,
+            "an older gasho-daemon"
+        );
+        assert_eq!(
+            cvp_of(&cvp_machines(true, false, Some(true)), "claude", "c1"),
+            None,
+            "the Beta feature off"
+        );
+    }
 
     // Radix's menus: ↑↓ go past what cannot be used and stop at the ends, Home and End go to the first and the last
     // that can; with none highlighted, ↓ highlights the first and ↑ the last.
