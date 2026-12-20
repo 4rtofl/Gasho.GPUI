@@ -32,12 +32,20 @@ SPDX-License-Identifier = "OFL-1.1"
 #   convert hands.png -filter Lanczos -resize 256x256 -strip PNG32:icon-256.png
 #   convert hands.png -filter Lanczos -resize 205x205 -background none -gravity center -extent 256x256 -strip \
 #     PNG32:icon-mac-256.png
+#
+# Gasho Canary's (assets/icon-canary, src/edition.rs) are the same files with the hue turned half round, a stand-in until
+# its own is drawn: for each PNG, and for each size of gasho.ico taken apart and put together again,
+#   convert assets/icon/<file> -modulate 100,100,200 -strip PNG32:assets/icon-canary/<file>
 [[annotations]]
 path = [
   "assets/icon/icon-512.png",
   "assets/icon/icon-256.png",
   "assets/icon/icon-mac-256.png",
   "assets/icon/gasho.ico",
+  "assets/icon-canary/icon-512.png",
+  "assets/icon-canary/icon-256.png",
+  "assets/icon-canary/icon-mac-256.png",
+  "assets/icon-canary/gasho.ico",
   "assets/licenses/noto-emoji-OFL.txt",
 ]
 precedence = "override"

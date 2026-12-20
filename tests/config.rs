@@ -8,6 +8,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use gasho_gpui::config::{self, Config, Device, PATH_VAR, PanelFlags, Sidebar, resolve_path};
+use gasho_gpui::edition;
 
 fn env<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
     move |name| vars.iter().find(|(n, _)| *n == name).map(|(_, v)| OsString::from(v))
@@ -51,7 +52,7 @@ fn an_empty_variable_is_not_a_path() {
     let vars = [(PATH_VAR, ""), ("HOME", "/home/a")];
     assert_eq!(
         resolve_path("linux", env(&vars)),
-        Some(PathBuf::from("/home/a/.config/gasho/gpui.json"))
+        Some(PathBuf::from("/home/a/.config/gasho").join(edition::CONFIG_FILE))
     );
 }
 
@@ -60,7 +61,7 @@ fn linux_uses_xdg_config_home() {
     let vars = [("XDG_CONFIG_HOME", "/xdg"), ("HOME", "/home/a")];
     assert_eq!(
         resolve_path("linux", env(&vars)),
-        Some(PathBuf::from("/xdg/gasho/gpui.json"))
+        Some(PathBuf::from("/xdg/gasho").join(edition::CONFIG_FILE))
     );
 }
 
@@ -72,7 +73,7 @@ fn linux_falls_back_to_home_without_xdg_config_home() {
     ] {
         assert_eq!(
             resolve_path("linux", env(vars)),
-            Some(PathBuf::from("/home/a/.config/gasho/gpui.json"))
+            Some(PathBuf::from("/home/a/.config/gasho").join(edition::CONFIG_FILE))
         );
     }
 }
@@ -82,7 +83,7 @@ fn macos_uses_application_support() {
     let vars = [("HOME", "/Users/a"), ("XDG_CONFIG_HOME", "/xdg")];
     assert_eq!(
         resolve_path("macos", env(&vars)),
-        Some(PathBuf::from("/Users/a/Library/Application Support/gasho/gpui.json"))
+        Some(PathBuf::from("/Users/a/Library/Application Support/gasho").join(edition::CONFIG_FILE))
     );
 }
 
@@ -94,7 +95,7 @@ fn windows_uses_appdata() {
         Some(
             PathBuf::from("C:\\Users\\a\\AppData\\Roaming")
                 .join("gasho")
-                .join("gpui.json")
+                .join(edition::CONFIG_FILE)
         )
     );
 }
