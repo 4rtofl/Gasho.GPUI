@@ -43,7 +43,7 @@ impl QuestionBubbles {
             }
         }
         self.waited_before.retain(|key, _| seen.contains(key));
-        self.owed.retain(|key| on && seen.contains(key));
+        self.owed.retain(|key| seen.contains(key));
     }
 
     /// Whether the tab of the session `session_id` of `machine` owes its bubble.
@@ -64,7 +64,7 @@ mod tests {
     use super::*;
     use crate::state::Machines;
 
-    /// m1, `connected` or not, with `sessions` (an id and a status each), and the trial feature `on` or not.
+    /// m1, `connected` or not, with `sessions` (an id and a status each).
     fn machines(connected: bool, sessions: &[(&str, &str)]) -> Machines {
         let sessions: Vec<Value> = sessions
             .iter()

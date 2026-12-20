@@ -566,6 +566,7 @@ mod tests {
     }
 
     /// The fields of `wire`, besides its `requestId`.
+    #[cfg(feature = "canary")]
     fn fields(wire: &Value) -> Value {
         let mut wire = wire.clone();
         let request_id = wire.as_object_mut().unwrap().remove("requestId");

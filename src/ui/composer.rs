@@ -3755,6 +3755,7 @@ mod chat_box_tests {
         assert_eq!(send_title(stop, scheduled, shell), "停止（Esc）");
 
         let mut app = TestAppContext::single();
+        #[cfg_attr(not(feature = "canary"), expect(unused_variables))]
         let (root, cx) = window(&mut app, json!({}));
         // A time picked for the message (scheduled-messages): Gasho Canary's alone.
         #[cfg(feature = "canary")]

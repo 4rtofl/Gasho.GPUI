@@ -855,8 +855,8 @@ mod tests {
         assert_eq!(ids(&search(&rows, "ｵﾌ")), [Category::Notify]);
         assert_eq!(ids(&search(&rows, "ﾊﾞｰｼﾞｮﾝ")), [Category::About]);
         assert_eq!(fold("ｶﾞｷﾞﾂﾞﾃﾞﾄﾞﾊﾟﾋﾟﾌﾞｳﾞﾝﾞ①⑳｡"), "ガギヅデドパピブヴン\u{3099}120。");
-        assert_eq!(ids(&search(&rows, "Stable")), [Category::About]);
-        assert!(search(&rows, "見本 Stable").is_empty());
+        assert_eq!(ids(&search(&rows, "gasho-gpui")), [Category::About]);
+        assert!(search(&rows, "見本 バージョン").is_empty());
     }
 
     #[test]
@@ -1363,7 +1363,8 @@ mod tests {
                         .iter()
                         .all(|row| row.id != Category::Qwen)
                 );
-                // Qwen Code's row comes last of the agents' (here after Codex's), on gasho-web's violet-700 tile.
+                // Qwen Code's row comes last of the agents' (here after Codex's), on gasho-web's violet-700 tile, in
+                // Gasho Canary; Gasho has no Qwen Code (the trial feature qwen-code), though gasho-daemon tells of it.
                 live.machines.list[0].agents.insert(
                     QWEN.to_owned(),
                     serde_json::from_value(json!({"canLaunch": true, "models": [
@@ -1378,6 +1379,10 @@ mod tests {
                     .unwrap(),
                 );
                 let rows = categories(live, size, &notify);
+                if !cfg!(feature = "canary") {
+                    assert!(rows.iter().all(|row| row.id != Category::Qwen));
+                    return;
+                }
                 let qwen = rows
                     .iter()
                     .find(|row| row.id == Category::Qwen)

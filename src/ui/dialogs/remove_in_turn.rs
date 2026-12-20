@@ -548,6 +548,8 @@ pub(super) mod tests {
     }
 
     #[cfg(target_os = "linux")]
+    // Its own tests are Gasho Canary's (the trial feature worktree-remove-background); bulk_remove's use the rest.
+    #[cfg_attr(not(feature = "canary"), allow(dead_code, unused_imports))]
     pub(in crate::ui::dialogs) mod live {
         use super::super::super::{Menu, MenuAction, menu_actions, worktree_remove_problem};
         use super::super::*;
