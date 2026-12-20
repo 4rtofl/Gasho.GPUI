@@ -620,6 +620,8 @@ mod tests {
 
     // gasho-web's popover takes the focus as it opens and holds it while it is open: Tab goes round the accounts'
     // controls alone, even over a session; closed, it gives the focus back, and Tab on the session is left as it was.
+    // The accounts by agent, Gasho's (Gasho Canary lists them by working server: the trial feature unified-accounts).
+    #[cfg(not(feature = "canary"))]
     #[gpui::test]
     fn tab_goes_round_the_open_accounts_alone_and_is_the_session_s_again_once_they_close(app: &mut TestAppContext) {
         let (root, cx) = window(app, None);

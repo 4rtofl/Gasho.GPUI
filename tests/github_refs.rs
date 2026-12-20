@@ -8,9 +8,7 @@ use gasho_gpui::github_refs::{
     Block, Card, Home, ItemCard, Kept, Look, MAX_REFS, Reading, RefCache, blocks, card, cards_for, day, find, of_url,
     url_of,
 };
-use gasho_gpui::state::{
-    ClientToHub, CommandResult, GitHubRefItem, GitHubRefKey, GitHubRefsError, MachineInfo, Machines,
-};
+use gasho_gpui::state::{ClientToHub, CommandResult, GitHubRefItem, GitHubRefKey, GitHubRefsError, Machines};
 use serde_json::{Value, json};
 
 /// Japan's offset from UTC, in which the cards' times are tested.

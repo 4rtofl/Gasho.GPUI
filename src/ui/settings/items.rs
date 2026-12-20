@@ -523,15 +523,7 @@ mod tests {
                 root.move_sidebar_item("devices", 0, cx);
                 let wire = next();
                 assert_eq!(wire["type"], "sidebarItems.set");
-                let order = json!([
-                    "plugin:kanban:board",
-                    "devices",
-                    "home",
-                    CHAT,
-                    "plugins",
-                    "automations",
-                    "beta"
-                ]);
+                let order = json!(["plugin:kanban:board", "devices", "home", CHAT, "plugins", "automations"]);
                 assert_eq!(
                     (&wire["order"], &wire["hidden"]),
                     (&order, &json!(["plugin:kanban:board"]))
@@ -599,7 +591,7 @@ mod tests {
         let list = cx.debug_bounds("sidebar-items").expect("the card's items");
         let fixed = cx.debug_bounds("sidebar-items-fixed").expect("the rows that stay last");
         assert!(list.bottom() < fixed.top());
-        let rows: Vec<_> = ["home", CHAT, "devices", "plugins", "automations", "beta"]
+        let rows: Vec<_> = ["home", CHAT, "devices", "plugins", "automations"]
             .iter()
             .map(|id| {
                 cx.debug_bounds(format!("sidebar-item-{id}").leak())
@@ -660,7 +652,7 @@ mod tests {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 set_up_with(live(root), json!({}));
-                let first = ["home", "chat", "devices", "plugins", "automations", "beta"];
+                let first = ["home", "chat", "devices", "plugins", "automations"];
                 assert_eq!(shown(root), SidebarItems::default(), "none sent: the first order");
                 assert_eq!(sidebar_pages(root), first);
                 let link = live(root);
@@ -684,7 +676,7 @@ mod tests {
                 root.move_sidebar_item("devices", 0, cx);
                 let wire = next();
                 assert_eq!(wire["type"], "sidebarItems.set");
-                let order = json!(["devices", "home", CHAT, "plugins", "automations", "beta"]);
+                let order = json!(["devices", "home", CHAT, "plugins", "automations"]);
                 assert_eq!((&wire["order"], &wire["hidden"]), (&order, &json!([])));
                 assert_eq!(json!(shown(root).order), order, "shown so at once");
                 // gasho-hub sends what it keeps now: the sidebar shows it.
@@ -692,7 +684,7 @@ mod tests {
                     Some(serde_json::from_value(json!({ "sidebarItems": { "order": order, "hidden": [] } })).unwrap());
                 assert_eq!(
                     sidebar_pages(root),
-                    ["devices", "home", "chat", "plugins", "automations", "beta"]
+                    ["devices", "home", "chat", "plugins", "automations"]
                 );
 
                 // Put back: gasho-hub sends none again, and the card stays.

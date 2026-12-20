@@ -76,7 +76,7 @@ fn gasho_has_none_of_the_trial_features() {
     assert_eq!(plus_ids(&root, cx), Vec::<&str>::new());
     assert!(!drawn(cx, "plus-menu-button"));
     assert!(drawn(cx, "attach-files"));
-    assert!(!drawn(cx, "tools-picker"), "prompt-tools");
+    assert!(!drawn(cx, "pick-tools"), "prompt-tools");
     assert!(drawn(cx, "tab-label-s2"), "session-tab-pin: s2 shows as any other tab");
     assert!(drawn(cx, "tab-close-s2"));
     assert!(!drawn(cx, "reactions-heading"), "reactions");
@@ -126,21 +126,24 @@ fn gasho_canary_has_keys_over_the_tabs() {
     assert!(after_key(&root, cx, "ctrl-n").1);
 }
 
-/// gasho-hub tells s2 waits for an answer.
+/// gasho-hub tells s2 is idle, and then that it waits for an answer: a session waiting as it is first seen owes no
+/// bubble.
 fn s2_waits(root: &Entity<Root>, cx: &mut VisualTestContext) {
-    let machine = json!({"type": "machine", "machine": {
-        "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.99.0",
-        "sessions": [
-            {"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle", "startedAt": 1},
-            {"sessionId": "s2", "cwd": "/repo", "managed": true, "status": "waiting", "startedAt": 2}
-        ]
-    }});
-    let event = ws::Event::Message(serde_json::from_value(machine).expect("a machine"));
-    root.update(cx, |root, cx| root.ws_event(event, cx));
-    for _ in 0..4 {
-        cx.executor().advance_clock(Duration::from_millis(100));
-        root.update(cx, |_, cx| cx.notify());
-        cx.run_until_parked();
+    for s2 in ["idle", "waiting"] {
+        let machine = json!({"type": "machine", "machine": {
+            "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.99.0",
+            "sessions": [
+                {"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle", "startedAt": 1},
+                {"sessionId": "s2", "cwd": "/repo", "managed": true, "status": s2, "startedAt": 2}
+            ]
+        }});
+        let event = ws::Event::Message(serde_json::from_value(machine).expect("a machine"));
+        root.update(cx, |root, cx| root.ws_event(event, cx));
+        for _ in 0..4 {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
     }
 }
 
@@ -191,7 +194,7 @@ fn gasho_canary_has_the_trial_features() {
     let (root, cx) = window(&mut app);
     assert_eq!(plus_ids(&root, cx), ["schedule", "switch-account"]);
     assert!(drawn(cx, "plus-menu-button"));
-    assert!(drawn(cx, "tools-picker"), "prompt-tools");
+    assert!(drawn(cx, "pick-tools"), "prompt-tools");
     assert!(
         !drawn(cx, "tab-label-s2"),
         "session-tab-pin: pinned, s2 shows its status and agent only"

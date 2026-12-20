@@ -2389,6 +2389,8 @@ mod tests {
         }
     }
 
+    // The accounts by agent, Gasho's (Gasho Canary lists them by working server: the trial feature unified-accounts).
+    #[cfg(not(feature = "canary"))]
     #[test]
     fn an_account_waiting_for_its_login_turns_over_what_lies_over_the_window() {
         let mut app = TestAppContext::single();

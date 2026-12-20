@@ -476,8 +476,8 @@ mod tests {
         assert!(laid(&root, cx, "nav-chat").is_none(), "Chat is hidden");
         let more = laid(&root, cx, "sidebar-more").expect("「その他のツール」 shows");
         let settings = laid(&root, cx, "nav-settings").unwrap();
-        let beta = laid(&root, cx, "nav-beta").unwrap();
-        assert_eq!(more.top(), beta.bottom() + px(2.));
+        let automations = laid(&root, cx, "nav-automations").unwrap();
+        assert_eq!(more.top(), automations.bottom() + px(2.));
         assert_eq!(settings.top(), more.bottom() + px(2.));
 
         press(cx, more.center());

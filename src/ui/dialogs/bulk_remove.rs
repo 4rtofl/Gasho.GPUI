@@ -617,7 +617,9 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "linux")]
+    // The dialog that stays open until each is answered: Gasho's (Gasho Canary's closes at once, the trial feature
+    // worktree-remove-background, below).
+    #[cfg(all(target_os = "linux", not(feature = "canary")))]
     #[test]
     fn sends_one_request_at_a_time_and_retries_only_the_failed_worktree() {
         use crate::ui::tests::root_for_test;
