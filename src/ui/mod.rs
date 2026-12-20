@@ -52,6 +52,7 @@ mod pickers;
 mod plugins;
 mod plugins_grid;
 mod plus_menu;
+mod question_bubble;
 mod range;
 mod reactions;
 mod reply_card;
@@ -75,6 +76,7 @@ mod split_button;
 mod spotlight_card;
 mod stat_card;
 mod stepper;
+mod sticky;
 mod stretch_switch;
 mod tab_stops;
 mod tabs;
@@ -119,6 +121,7 @@ use gasho_gpui::pending;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::prompt_history::PromptHistory;
 use gasho_gpui::question::QuestionDraft;
+use gasho_gpui::question_bubbles::QuestionBubbles;
 use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
@@ -513,6 +516,8 @@ struct Live {
     /// The `session.remove`s not answered yet, kept after their sessions are closed, for a failure that comes after
     /// the list no longer has the session (and to drop its draft on success).
     removing: Vec<dialogs::Removal>,
+    /// The worktrees removed in the background (the Beta feature worktree-remove-background), until they are over.
+    remove_in_turn: dialogs::RemoveInTurn,
     /// The `requestId` of the `session.launch` the tabs' "+" sent, and what it starts: sent again with `trust` from
     /// the launcher, should Claude Code ask whether to trust the folder.
     tab_launch: Option<(String, Launch)>,
@@ -534,6 +539,8 @@ struct Live {
     hidden: HiddenTranscripts,
     /// Which conversation gasho-hub was told is open.
     watching: Watching,
+    /// Which sessions owe the bubble 「✋質問」 under their tabs (the Beta feature tab-question-bubble).
+    question_bubbles: QuestionBubbles,
 }
 
 /// What the launcher makes in the folder picked before starting there.
@@ -2421,6 +2428,8 @@ impl Root {
             this.window_activation_changed(window.is_window_active(), cx);
         })
         .detach();
+        cx.observe_window_visibility(window, Self::window_visibility_changed)
+            .detach();
         cx.on_focus_lost(window, Self::focus_lost).detach();
         anim::read_reduced_motion(cx);
         // Closed while a file is not saved, the window asks first, as gasho-web's `beforeunload` has the browser ask.
@@ -2779,6 +2788,7 @@ impl Root {
             launcher: None,
             home_kept: None,
             removing: Vec::new(),
+            remove_in_turn: dialogs::RemoveInTurn::default(),
             tab_launch: None,
             starting: HashMap::new(),
             heading_launch: None,
@@ -2788,6 +2798,7 @@ impl Root {
             cloneable: Cloneable::default(),
             hidden: HiddenTranscripts::default(),
             watching: Watching::default(),
+            question_bubbles: QuestionBubbles::default(),
         }));
         self.restoring = true;
         self.open_ws(cx);
@@ -2854,6 +2865,9 @@ impl Root {
             self.plugin_fields(cx);
         }
         if after.machines_changed {
+            if let Screen::Connected(live) = &mut self.screen {
+                live.question_bubbles.follow(&live.machines);
+            }
             self.remember_worktrees();
             self.forget_stop_said();
             self.settle_picks();
@@ -2946,6 +2960,7 @@ impl Root {
                 }
                 live.watching.forget();
                 live.sync_watch();
+                self.remove_in_turn_lost();
                 self.clear_inflight_inputs();
                 self.resends_lost(cx);
                 self.read_failed_media_again(cx);
@@ -2959,6 +2974,7 @@ impl Root {
                 live.beta_disconnected();
                 live.senju.connection_lost();
                 live.connection_lost();
+                self.remove_in_turn_lost();
                 self.clear_inflight_inputs();
                 self.resends_lost(cx);
                 self.panel_connection_lost(cx);
@@ -3220,6 +3236,7 @@ impl Root {
                     self.resend_result(&request_id, &result, cx);
                     self.tool_result(&request_id, &result, cx);
                     self.dialog_result(&request_id, &result, cx);
+                    self.remove_in_turn_result(&request_id, &result, cx);
                     self.senju_result(&request_id, &result, cx);
                     self.clone_palette_result(&request_id, &result, cx);
                     self.panel_file_result(&request_id, &result, cx);
@@ -5139,6 +5156,8 @@ impl Render for Root {
             attachment::set_chat_attachments(live.machines.beta_enabled(gasho_gpui::state::CHAT_ATTACHMENTS));
         }
         self.release_images(cx);
+        // A removal asked again opens once no dialog is open, before the home's form comes back in its place.
+        self.ask_worktree_again(cx);
         self.restore_home_launcher(cx);
         self.working = self.sync_working(cx);
         self.ask_usage_each_minute(cx);
@@ -5837,6 +5856,7 @@ impl Root {
             narrowed: &lists.narrowed,
             several: live.machines.list.len() > 1,
             selection: &self.sidebar.selection,
+            removals: &live.remove_in_turn,
             ordered: self.has_order(self.shown_grouping(live)),
         }
     }
@@ -9006,6 +9026,7 @@ mod tests {
             launcher: None,
             home_kept: None,
             removing: Vec::new(),
+            remove_in_turn: dialogs::RemoveInTurn::default(),
             tab_launch: None,
             starting: HashMap::new(),
             heading_launch: None,
@@ -9015,6 +9036,7 @@ mod tests {
             cloneable: Cloneable::default(),
             hidden: HiddenTranscripts::default(),
             watching: Watching::default(),
+            question_bubbles: QuestionBubbles::default(),
         };
         cx.observe_self(Root::parts_changed).detach();
         Root {

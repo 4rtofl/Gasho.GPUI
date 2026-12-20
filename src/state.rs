@@ -692,18 +692,21 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// The Beta features this app has followed, which it says to gasho-hub (`features`'s `beta`): the sidebar's items in
 /// the order set and some of them in 「その他のツール」 with [`SIDEBAR_ITEMS`]; the accounts of each working server in
 /// one list, added from its 「＋」, with [`UNIFIED_ACCOUNTS`]; the button of the tools by the message box's effort
-/// level, with Ultracode and Fast, with [`PROMPT_TOOLS`]; the session's tabs pinned from their menu, with
+/// level, with Ultracode and Fast, with [`PROMPT_TOOLS`]; the worktrees removed in the background, with
+/// [`WORKTREE_REMOVE_BACKGROUND`]; the session's tabs pinned from their menu, with
 /// [`SESSION_TAB_PIN`]; the screens of Senjus, with [`SENJU`]; the automations as
 /// Reactions, each with its conversation, with [`REACTIONS`]; a reply's `data-table` as a figure, with
 /// [`REPLY_DATA_TABLE`]; Qwen Code's sessions, with [`QWEN_CODE`]; files attached in a chat's box, with
 /// [`CHAT_ATTACHMENTS`]; the usage limits of Antigravity's accounts, with [`ANTIGRAVITY_USAGE`]; 「アカウントを切り替え」
 /// in a session's 「＋」, with [`SESSION_ACCOUNT_SWITCH`]; the keys that go over the tabs and open the launch form and
-/// the settings, with [`TAB_SHORTCUTS`]; 「CVP」 after the model of a session in the Cyber Verification Program, with
+/// the settings, with [`TAB_SHORTCUTS`]; 「✋質問」 under the tab of a session that comes to wait for an answer, with
+/// [`TAB_QUESTION_BUBBLE`]; 「CVP」 after the model of a session in the Cyber Verification Program, with
 /// [`CVP_MODEL_LABEL`].
 pub const BETA_FEATURES: &[&str] = &[
     SIDEBAR_ITEMS,
     UNIFIED_ACCOUNTS,
     PROMPT_TOOLS,
+    WORKTREE_REMOVE_BACKGROUND,
     SESSION_TAB_PIN,
     SENJU,
     REACTIONS,
@@ -714,6 +717,7 @@ pub const BETA_FEATURES: &[&str] = &[
     ANTIGRAVITY_USAGE,
     SESSION_ACCOUNT_SWITCH,
     TAB_SHORTCUTS,
+    TAB_QUESTION_BUBBLE,
     CVP_MODEL_LABEL,
 ];
 
@@ -728,6 +732,11 @@ pub const UNIFIED_ACCOUNTS: &str = "unified-accounts";
 /// The Beta feature that has the session screen's message box switch Ultracode and Fast with a button of the tools by
 /// the effort level, rather than Ultracode in the effort menu (4rtofl/Gasho.Epic#780).
 pub const PROMPT_TOOLS: &str = "prompt-tools";
+
+/// The Beta feature that removes a worktree in the background (4rtofl/Gasho.Epic#804): the dialogs removing worktrees
+/// close once pressed, each working server removes one at a time, and the row says 「削除中」 until gasho-daemon
+/// answers. Off: the dialog stays open until then.
+pub const WORKTREE_REMOVE_BACKGROUND: &str = "worktree-remove-background";
 
 /// The Beta feature that pins a session's tab from its menu (4rtofl/Gasho.Epic#800): the pinned tabs come first, with
 /// their status and agent only, and without their "×" ([`SessionInfo::pinned`]). gasho-daemon keeps which are pinned,
@@ -781,6 +790,11 @@ pub const SESSION_ACCOUNT_SWITCH: &str = "session-account-switch";
 /// over the session's tabs, ⌘1–⌘9 to one of them, ⌘N to the launch form and ⌘, to the settings (Ctrl on Windows and
 /// Linux). It requires no part: this app alone has it. Off, the keys do what they did.
 pub const TAB_SHORTCUTS: &str = "tab-shortcuts";
+
+/// The Beta feature of the bubble 「✋質問」 under a session's tab, for 5 seconds, when the session comes to wait for an
+/// answer: a question of Claude's or a permission it asks for (4rtofl/Gasho.Epic#958, [`crate::question_bubbles`]).
+/// Off: only its dot tells.
+pub const TAB_QUESTION_BUBBLE: &str = "tab-question-bubble";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {
@@ -3885,6 +3899,18 @@ mod senju_tests {
     #[test]
     fn this_app_says_it_follows_the_beta_feature_chat_attachments() {
         assert!(BETA_FEATURES.contains(&CHAT_ATTACHMENTS));
+    }
+
+    #[test]
+    fn this_app_says_it_follows_the_beta_feature_tab_question_bubble() {
+        assert!(BETA_FEATURES.contains(&TAB_QUESTION_BUBBLE));
+        assert_eq!(TAB_QUESTION_BUBBLE, "tab-question-bubble");
+    }
+
+    #[test]
+    fn this_app_says_it_follows_the_beta_feature_worktree_remove_background() {
+        assert_eq!(WORKTREE_REMOVE_BACKGROUND, "worktree-remove-background");
+        assert!(BETA_FEATURES.contains(&WORKTREE_REMOVE_BACKGROUND));
     }
 
     #[test]

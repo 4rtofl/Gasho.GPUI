@@ -1152,6 +1152,7 @@ fn render_transcript(
                         timestamp: None,
                         title: None,
                         carried: None,
+                        waiting: None,
                     };
                     // The latest turn goes on with the steps of the turns before it (`useCarried`): those of the
                     // last of them, as far as they are loaded.
@@ -1170,7 +1171,7 @@ fn render_transcript(
                                     &entries[..],
                                 )
                             }),
-                            files.at_work,
+                            &[&entries[..]],
                         );
                     }
                     // While the agent works on it, the rows that are not steps, as rows of the conversation
@@ -1193,6 +1194,7 @@ fn render_transcript(
                         clock,
                         detail,
                         files,
+                        pages: None,
                     };
                     reply_card::render(&turn, body, &drawn, cx)
                 }

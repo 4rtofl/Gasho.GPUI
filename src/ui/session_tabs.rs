@@ -10,6 +10,9 @@
 //! first, with their status and agent only (the name shows on hover and in the menu), without their "×", and are dragged
 //! among themselves only. gasho-daemon keeps which are pinned, for every screen; their order is this app's, as the
 //! others'. A tab pinned goes after the tabs pinned, and one unpinned before the others.
+//!
+//! While the Beta feature tab-question-bubble is on, a session's tab, pinned or not, shows 「✋質問」 under it for a while
+//! when the session comes to wait for an answer ([`question_bubble`]).
 
 use crate::ui::theme::rgb;
 use std::cell::RefCell;
@@ -24,7 +27,7 @@ use gasho_gpui::launch::{account_choices, launch_menu, launch_title};
 use gasho_gpui::motion::Tween;
 use gasho_gpui::state::{
     ANTIGRAVITY, AgentAccount, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo, Machines, OTHER_AGENTS, QWEN,
-    SESSION_TAB_PIN, SessionInfo, SessionRepo, SessionStatus, agent_name, agent_of, display_name,
+    SESSION_TAB_PIN, SessionInfo, SessionRepo, SessionStatus, TAB_QUESTION_BUBBLE, agent_name, agent_of, display_name,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, basename, shown_status};
@@ -43,6 +46,7 @@ use super::detail::View;
 use super::dialogs::Menu;
 use super::icons::icon;
 use super::parts::RootLayers;
+use super::question_bubble;
 use super::scrollbar::ScrollbarsExt;
 use super::select::{OnPick, Select, SelectOption};
 use super::sortable::{Mode, Sorter};
@@ -626,6 +630,10 @@ pub fn render_tabs(
             s.session_id.hash(&mut hasher);
         }
         let generation = hasher.finish();
+        let bubbles = live
+            .machines
+            .beta_enabled(TAB_QUESTION_BUBBLE)
+            .then_some(&live.question_bubbles);
         let open = (machine.id.clone(), detail.transcript.session_id.clone());
         if sort.scrolled_to.borrow().as_ref() != Some(&open)
             && let Some(i) = tabs.iter().position(|(_, s)| s.session_id == open.1)
@@ -670,7 +678,16 @@ pub fn render_tabs(
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, _, _| this.press_tab(&pressed, event.position)),
-                );
+                )
+                .when_some(bubbles, |tab, bubbles| {
+                    tab.child(question_bubble::in_tab(
+                        bubbles,
+                        &detail.transcript.session_id,
+                        &machine.id,
+                        &id,
+                        cx,
+                    ))
+                });
                 sort.sort.item(list, id, generation, tab).into_any_element()
             })
             .collect();
