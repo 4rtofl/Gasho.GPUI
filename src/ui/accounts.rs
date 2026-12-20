@@ -459,6 +459,7 @@ fn status_label(status: &str) -> &'static str {
 pub(in crate::ui) fn plan_label(plan: Option<&str>) -> Option<String> {
     let plan = plan.filter(|p| !p.is_empty())?;
     let known = match plan.to_lowercase().as_str() {
+        "ultra" => "Ultra",
         "max" => "Max",
         "pro" => "Pro",
         "team" => "Team",
