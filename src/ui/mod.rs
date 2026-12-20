@@ -55,6 +55,7 @@ mod plus_menu;
 mod question_bubble;
 mod range;
 mod reactions;
+mod ref_card;
 mod reply_card;
 mod reply_visuals;
 mod resize_edge;
@@ -571,8 +572,10 @@ struct Live {
     cloneable: Cloneable,
     /// The transcripts of the sessions no longer open, kept for a minute in case one opens again.
     hidden: HiddenTranscripts,
-    /// Which conversation gasho-hub was told is open.
+    /// Which conversations gasho-hub was told are shown: the open one, and those of the posts at work.
     watching: Watching,
+    /// The conversations of the sessions the posts of the Reaction's conversation open are at work in.
+    at_work: reactions::AtWork,
     /// Which sessions owe the bubble 「✋質問」 under their tabs (the Beta feature tab-question-bubble).
     question_bubbles: QuestionBubbles,
 }
@@ -1233,6 +1236,14 @@ struct Detail {
     asked_files: HashMap<String, (String, u64)>,
     /// The session's folder, as the list of sessions says, from which the images of Claude's replies are found.
     cwd: Option<String>,
+    /// The session's GitHub repository, as the list of sessions says: the one `#123` in its replies is of.
+    github: Option<gasho_gpui::github_refs::Home>,
+    /// What was read of the numbers of issues and pull requests in its replies, for their cards (`github.refs`).
+    github_refs: Rc<gasho_gpui::github_refs::RefCache>,
+    /// The GitHub icons of those who opened them, by their address, once read.
+    ref_avatars: Rc<HashMap<String, Arc<gpui::RenderImage>>>,
+    /// The icons asked for, read or not.
+    asked_avatars: HashSet<String>,
     picks: Picks,
     /// The model list shows 「その他のモデル」 in its place: set as its last row is picked, cleared as it opens.
     models_more: bool,
@@ -1297,6 +1308,14 @@ struct Detail {
     reply_cards: reply_card::Cards,
     /// What is picked of the conversation's text, to be copied.
     text_picks: conversation_pick::TextPicks,
+}
+
+/// The repository `#123` is of in the replies of `session`: its own on GitHub.
+fn home_of(session: &SessionInfo) -> Option<gasho_gpui::github_refs::Home> {
+    session.github.as_ref().map(|repo| gasho_gpui::github_refs::Home {
+        owner: repo.owner.clone(),
+        name: repo.name.clone(),
+    })
 }
 
 /// An image Claude sent, read through gasho-hub's `/media/` once it is shown.
@@ -1374,6 +1393,10 @@ impl Detail {
             media: Versioned::default(),
             asked_files: HashMap::new(),
             cwd: None,
+            github: None,
+            github_refs: Rc::default(),
+            ref_avatars: Rc::default(),
+            asked_avatars: HashSet::new(),
             picks: Picks::default(),
             models_more: false,
             history: History::default(),
@@ -1677,6 +1700,7 @@ impl Live {
                 detail.wake_error = wake_lost;
             }
             detail.connection_lost();
+            detail.github_refs_lost();
         }
         if let Some(launcher) = &mut self.launcher {
             launcher.connection_lost();
@@ -1691,12 +1715,16 @@ impl Live {
     /// is listed.
     fn follow_open_session(&mut self) {
         let cwd = self.open_session().map(|(_, s)| s.cwd.clone());
+        let github = self.open_session().and_then(|(_, s)| home_of(s));
         let listed = cwd.is_some();
         let Some(detail) = &mut self.detail else {
             return;
         };
         if listed && detail.cwd != cwd {
             detail.cwd = cwd;
+        }
+        if listed && detail.github != github {
+            detail.github = github;
         }
         if listed && detail.awaiting {
             detail.awaiting = false;
@@ -1705,17 +1733,45 @@ impl Live {
         }
     }
 
-    /// Tells gasho-hub which conversation is open, when it was not told that yet: it sends the appends of that one only.
+    /// Tells gasho-hub which conversations are shown, when it was not told that yet: the open one, and those of the
+    /// sessions the posts at work are in ([`Self::posts_at_work`]); it sends the appends of those only. Then asks for what
+    /// is to be read of those sessions.
     fn sync_watch(&mut self) {
-        let shown = self
-            .detail
-            .as_ref()
-            .map(|d| (d.transcript.machine.as_str(), d.transcript.session_id.as_str()));
-        if let Some(message) = self.watching.tell(shown)
+        let at_work = self.posts_at_work();
+        let open = (self.detail.as_ref()).map(|d| (d.transcript.machine.as_str(), d.transcript.session_id.as_str()));
+        let shown: Vec<(&str, &str)> = (open.into_iter())
+            .chain(
+                at_work
+                    .iter()
+                    .map(|(machine, session_id)| (machine.as_str(), session_id.as_str())),
+            )
+            .collect();
+        if let Some(message) = self.watching.tell(&shown)
             && self.send(&message).is_err()
         {
             self.watching.forget();
         }
+        // Read once watched, so that nothing recorded in between is missed.
+        for message in self.at_work.keep(&at_work) {
+            if self.send(&message).is_err() {
+                self.at_work.forget();
+                break;
+            }
+        }
+    }
+
+    /// The sessions the posts of the Reaction whose conversation is open are at work in, while their working server is
+    /// connected and lists them (gasho-web's `RunWorking`'s `listed`).
+    fn posts_at_work(&self) -> Vec<(String, String)> {
+        let Some((machine, a)) = self.open_reaction().filter(|(m, _)| m.connected) else {
+            return Vec::new();
+        };
+        (self.reaction_records.posts(&machine.id, &a.id).into_iter())
+            .filter(|run| run.working())
+            .filter_map(|run| run.session_id.as_deref())
+            .filter(|&id| (machine.sessions.iter()).any(|s| s.session_id == id && s.managed))
+            .map(|id| (machine.id.clone(), id.to_owned()))
+            .collect()
     }
 
     /// Keeps the open session's transcript for a minute, as the session is left.
@@ -1952,6 +2008,12 @@ impl Live {
 
     /// What a message changes on the open session's screen. Returns `true` when the open transcript changed.
     fn message_for_detail(&mut self, message: HubToClient) -> bool {
+        // A post's session at its work: its conversation is kept apart from the open one, and its post is drawn again
+        // with the screen.
+        if self.at_work.takes(&message) {
+            self.at_work.take(message);
+            return false;
+        }
         let page = matches!(message, HubToClient::TranscriptPage { .. });
         let changed = self.message_for_open_detail(message);
         if page {
@@ -2880,6 +2942,7 @@ impl Root {
             cloneable: Cloneable::default(),
             hidden: HiddenTranscripts::default(),
             watching: Watching::default(),
+            at_work: reactions::AtWork::default(),
             question_bubbles: QuestionBubbles::default(),
         }));
         self.restoring = true;
@@ -3041,6 +3104,7 @@ impl Root {
                     live.send(&ClientToHub::PluginCatalogGet { refresh: false }).ok();
                 }
                 live.watching.forget();
+                live.at_work.forget();
                 live.sync_watch();
                 self.remove_in_turn_lost();
                 self.clear_inflight_inputs();
@@ -3326,6 +3390,7 @@ impl Root {
                     self.remove_in_turn_result(&request_id, &result, cx);
                     self.senju_result(&request_id, &result, cx);
                     self.clone_palette_result(&request_id, &result, cx);
+                    self.github_refs_result(&request_id, &result, cx);
                     self.panel_file_result(&request_id, &result, cx);
                     self.devices_result(&request_id, &result, cx);
                     self.plugins_result(&request_id, &result, cx);
@@ -3702,6 +3767,7 @@ impl Root {
         let mut opened = Detail::new(machine, session_id, awaiting);
         opened.background_open = self.background_open;
         opened.cwd = live.machines.session(machine, session_id).map(|(_, s)| s.cwd.clone());
+        opened.github = live.machines.session(machine, session_id).and_then(|(_, s)| home_of(s));
         if let Some(kept) = live.hidden.show(machine, session_id, Instant::now()) {
             opened.transcript = kept;
         }
@@ -6759,6 +6825,8 @@ impl Root {
                     || self.cancel_tab_drag(cx)
                     || self.cancel_home_tile_drag(cx)
                     || self.cancel_sidebar_item_drag(cx) => {}
+            // The card of a number open in a reply closes first, as a popover does.
+            "escape" if rich_text::close_card(cx) => {}
             "tab" if !m.control && !m.alt && !m.platform && !m.function && self.tab_held(m.shift, window, cx) => {}
             "tab" if self.tab_dialog(m.shift, window, cx) => {}
             "escape" if self.palette.is_some() => self.close_palette(cx),
@@ -7497,16 +7565,25 @@ impl Root {
         build: impl FnOnce(String, String, String) -> ClientToHub,
         cx: &mut Context<Self>,
     ) -> Option<String> {
+        self.send_to_session(what, None, build, cx)
+    }
+
+    /// [`Self::send_for_session`] for the session `to` (its working server and id), or the open one; what went wrong is
+    /// said on the open session's screen.
+    fn send_to_session(
+        &mut self,
+        what: &str,
+        to: Option<(String, String)>,
+        build: impl FnOnce(String, String, String) -> ClientToHub,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
         let request_id = self.request_id();
         let Screen::Connected(live) = &mut self.screen else {
             return None;
         };
         let transcript = &live.detail.as_ref()?.transcript;
-        let message = build(
-            request_id.clone(),
-            transcript.machine.clone(),
-            transcript.session_id.clone(),
-        );
+        let (machine, session_id) = to.unwrap_or_else(|| (transcript.machine.clone(), transcript.session_id.clone()));
+        let message = build(request_id.clone(), machine, session_id);
         let sent = live.send(&message);
         let detail = live.detail.as_mut()?;
         detail.notice = None;
@@ -8179,14 +8256,16 @@ impl Root {
         cx.notify();
     }
 
-    /// Stops a background task of the open session, or all of them.
-    fn stop_task(&mut self, task_id: Option<String>, cx: &mut Context<Self>) {
+    /// Stops a background task of the session `to` (a post's at its work), or of the open session; or all of them. The
+    /// stop on its way and what it said are the open session's screen's, where it was pressed.
+    fn stop_task(&mut self, to: Option<(String, String)>, task_id: Option<String>, cx: &mut Context<Self>) {
         if self.detail_ref().is_none_or(|d| d.stopping.is_some()) {
             return;
         }
         let task = task_id.clone();
-        let sent = self.send_for_session(
+        let sent = self.send_to_session(
             "止められませんでした",
+            to,
             |request_id, machine, session_id| ClientToHub::SessionStopTask {
                 request_id,
                 machine,
@@ -8201,14 +8280,22 @@ impl Root {
         }
     }
 
-    /// What the last stop said is of the work in the background then: once none runs, it is no longer said.
+    /// What the last stop said is of the work in the background then: once none runs, in the open session nor in those
+    /// the posts shown are at work in, it is no longer said.
     fn forget_stop_said(&mut self) {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
+        let at_work = live.posts_at_work();
         let idle = live
             .open_session()
-            .is_none_or(|(_, session)| session.background.is_empty());
+            .is_none_or(|(_, session)| session.background.is_empty())
+            && at_work.iter().all(|(machine, id)| {
+                (live.machines.list.iter())
+                    .filter(|m| m.id == *machine)
+                    .flat_map(|m| &m.sessions)
+                    .all(|s| s.session_id != *id || s.background.is_empty())
+            });
         if let Some(detail) = live.detail.as_mut().filter(|_| idle) {
             detail.stop_said = None;
         }
@@ -9270,6 +9357,7 @@ mod tests {
             cloneable: Cloneable::default(),
             hidden: HiddenTranscripts::default(),
             watching: Watching::default(),
+            at_work: reactions::AtWork::default(),
             question_bubbles: QuestionBubbles::default(),
         };
         cx.observe_self(Root::parts_changed).detach();

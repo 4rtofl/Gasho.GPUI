@@ -84,6 +84,9 @@ pub(super) struct Files {
     pub(super) in_card: bool,
     /// A reply's `data-table` is a figure (the Beta feature `reply-data-table`).
     pub(super) data_table: bool,
+    /// A reply's numbers of issues and pull requests are links with their cards (the Beta feature `github-ref-cards`,
+    /// on a working server that reads GitHub).
+    pub(super) github_refs: bool,
     pub(super) visual_turn: VisualTurn,
 }
 
@@ -115,6 +118,9 @@ impl Files {
             window_height: Pixels::ZERO,
             in_card: false,
             data_table: live.machines.beta_enabled(REPLY_DATA_TABLE),
+            github_refs: live.open_session().is_some_and(|(machine, session)| {
+                gasho_gpui::github_refs::cards_for(&live.machines, &machine.id, &session.session_id).is_some()
+            }),
             visual_turn: VisualTurn::Past,
         }
     }
@@ -3299,6 +3305,7 @@ fn markdown_in(
             look: Look::Text,
             reply: false,
             data_table: false,
+            github_refs: false,
             visual_turn: VisualTurn::Past,
             wide: false,
             pictures: None,
@@ -3330,6 +3337,7 @@ pub(super) fn reply_body(
             look,
             reply: true,
             data_table: files.data_table,
+            github_refs: files.github_refs,
             visual_turn: files.visual_turn,
             wide: files.wide,
             pictures: files.pictures.then_some(Pictures {
@@ -5850,6 +5858,7 @@ mod attachment_tests {
                 window_height: Pixels::ZERO,
                 in_card: false,
                 data_table: false,
+                github_refs: false,
                 visual_turn: VisualTurn::Past,
             };
             let off = Files {
@@ -5955,6 +5964,7 @@ mod attachment_tests {
                     window_height: Pixels::ZERO,
                     in_card: false,
                     data_table: false,
+                    github_refs: false,
                     visual_turn: VisualTurn::Past,
                 };
                 let image = Image::from_bytes(ImageFormat::Bmp, bmp(4, 3))

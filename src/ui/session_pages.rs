@@ -1141,7 +1141,10 @@ pub(super) fn render(
                     replied: end_time(&turns[cur], clock),
                     offset: clock.offset(),
                 };
-                reactions::post_page(&post, detail, scale, layer, cx)
+                let at_work = run
+                    .working()
+                    .then(|| post_at_work(live, machine, run, detail, &shown, cx));
+                reactions::post_page(&post, at_work.flatten(), detail, scale, layer, cx)
             }
             (None, None) => page_view(detail, turns, cur, &states, skills, &shown, cx),
         };
@@ -1402,6 +1405,55 @@ struct Shown<'a> {
     clock: &'a Clock,
     /// How far the pages' box goes on under the message box ([`detail::under_composer`]).
     under: f32,
+}
+
+/// What the session a post is at work in does now (gasho-web's `RunWorking`): the card of its latest page, as the latest
+/// page of a session shows it, once its working server lists it and its latest turn is read whole.
+fn post_at_work(
+    live: &Live,
+    machine: &MachineInfo,
+    run: &AutomationRun,
+    detail: &Detail,
+    shown: &Shown<'_>,
+    cx: &Context<Root>,
+) -> Option<AnyElement> {
+    let session_id = run.session_id.as_deref()?;
+    let session = (machine.sessions.iter()).find(|s| s.session_id == session_id && s.managed)?;
+    let transcript = live.at_work.transcript(&machine.id, session_id)?;
+    let turns = transcript.turns.as_deref()?;
+    let range = turns::turn_range(
+        turns,
+        turns.len().checked_sub(1)?,
+        transcript.start,
+        transcript.entries.len(),
+    )?;
+    let cards = reply_card::cards_of_post(machine, session, detail);
+    let card = reply_card::Turn {
+        key: format!("post-{}", run.id),
+        of: reply_card::Of::Page { answers: &[] },
+        entries: &transcript.entries[range.clone()],
+        start: transcript.start + range.start as u64,
+        prompt: None,
+        latest: true,
+        at_work: true,
+        label: None,
+        timestamp: None,
+        title: None,
+        carried: None,
+        waiting: None,
+    };
+    let drawn = reply_card::Drawn {
+        cards: &cards,
+        state: &detail.reply_cards,
+        wide: shown.wide,
+        layer: shown.layer,
+        scale: shown.scale,
+        clock: shown.clock,
+        detail,
+        files: shown.files,
+        pages: None,
+    };
+    Some(reply_card::render(&card, Vec::new(), &drawn, cx))
 }
 
 fn page_view(

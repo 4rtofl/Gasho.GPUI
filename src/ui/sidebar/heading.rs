@@ -501,6 +501,15 @@ pub(in crate::ui) mod tests {
         kind: &'static str,
         cx: &mut Context<Root>,
     ) -> impl Fn() -> Option<Value> + use<> {
+        connect_to(root, vec![kind], cx)
+    }
+
+    /// A gasho-hub `root` is connected to, which hands over the commands of the `kinds` it is sent, in the order sent.
+    pub(in crate::ui) fn connect_to(
+        root: &mut Root,
+        kinds: Vec<&'static str>,
+        cx: &mut Context<Root>,
+    ) -> impl Fn() -> Option<Value> + use<> {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let (sent_tx, sent_rx) = mpsc::channel();
@@ -511,7 +520,7 @@ pub(in crate::ui) mod tests {
                 let Ok(wire) = serde_json::from_str::<Value>(message.to_text().unwrap_or_default()) else {
                     continue;
                 };
-                if wire["type"] == kind && sent_tx.send(wire).is_err() {
+                if kinds.contains(&wire["type"].as_str().unwrap_or_default()) && sent_tx.send(wire).is_err() {
                     break;
                 }
             }

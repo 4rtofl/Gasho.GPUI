@@ -1412,29 +1412,42 @@ fn a_hidden_transcript_is_replaced_by_the_same_session_hidden_again() {
     assert_eq!(uuids(&back), ["new"]);
 }
 
+// The open conversation, and the sessions the posts of a Reaction's conversation are at work in (gasho-web's
+// `showTranscript` of `RunWorking`), told together.
 #[test]
-fn gasho_hub_is_told_the_open_conversation_only_when_it_changes_and_again_on_each_connection() {
+fn gasho_hub_is_told_the_conversations_shown_only_when_they_change_and_again_on_each_connection() {
     let mut watching = Watching::default();
     let watch = |sessions: serde_json::Value| json!({"type":"transcript.watch","sessions":sessions});
     let sent = |m: Option<ClientToHub>| m.map(|m| serde_json::to_value(m).unwrap());
     // Told first even when none is open: gasho-hub sends all of them to a page that never said.
-    assert_eq!(sent(watching.tell(None)), Some(watch(json!([]))));
-    assert_eq!(sent(watching.tell(None)), None);
+    assert_eq!(sent(watching.tell(&[])), Some(watch(json!([]))));
+    assert_eq!(sent(watching.tell(&[])), None);
     assert_eq!(
-        sent(watching.tell(Some(("m1", "s1")))),
+        sent(watching.tell(&[("m1", "s1")])),
         Some(watch(json!([{"machine":"m1","sessionId":"s1"}])))
     );
-    assert_eq!(sent(watching.tell(Some(("m1", "s1")))), None);
+    assert_eq!(sent(watching.tell(&[("m1", "s1")])), None);
     assert_eq!(
-        sent(watching.tell(Some(("m1", "s2")))),
+        sent(watching.tell(&[("m1", "s2")])),
         Some(watch(json!([{"machine":"m1","sessionId":"s2"}])))
     );
-    assert_eq!(sent(watching.tell(None)), Some(watch(json!([]))));
+    assert_eq!(
+        sent(watching.tell(&[("m1", "s2"), ("m1", "r1")])),
+        Some(watch(
+            json!([{"machine":"m1","sessionId":"s2"},{"machine":"m1","sessionId":"r1"}])
+        ))
+    );
+    assert_eq!(sent(watching.tell(&[("m1", "s2"), ("m1", "r1")])), None);
+    assert_eq!(
+        sent(watching.tell(&[("m1", "s2")])),
+        Some(watch(json!([{"machine":"m1","sessionId":"s2"}])))
+    );
+    assert_eq!(sent(watching.tell(&[])), Some(watch(json!([]))));
     // A new connection: gasho-hub knows nothing of it.
-    watching.tell(Some(("m1", "s2")));
+    watching.tell(&[("m1", "s2")]);
     watching.forget();
     assert_eq!(
-        sent(watching.tell(Some(("m1", "s2")))),
+        sent(watching.tell(&[("m1", "s2")])),
         Some(watch(json!([{"machine":"m1","sessionId":"s2"}])))
     );
 }
@@ -1451,7 +1464,7 @@ fn says_the_features_it_takes_and_asks_for_a_machine_again() {
             "beta":["sidebar-items","unified-accounts","prompt-tools","worktree-remove-background","session-tab-pin","senju","reactions",
                 "reply-data-table","scheduled-messages","qwen-code","chat-attachments",
                 "antigravity-usage",
-                "session-account-switch","tab-shortcuts","model-catalog","tab-question-bubble"]})
+                "session-account-switch","tab-shortcuts","model-catalog","tab-question-bubble","github-ref-cards"]})
     );
     assert_eq!(
         serde_json::to_value(ClientToHub::MachineGet { machine: "m1".into() }).unwrap(),
