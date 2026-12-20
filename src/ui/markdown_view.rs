@@ -1304,6 +1304,7 @@ fn underlined(style: HighlightStyle, color: Option<gpui::Hsla>) -> HighlightStyl
 
 #[cfg(test)]
 mod tests {
+    use gasho_gpui::github_refs::Home;
     use gasho_gpui::markdown::{Html, ListItem, parse};
     use gpui::TextStyle;
 
@@ -1532,6 +1533,108 @@ mod tests {
         assert!(inlines(&spans_of("[文書](https://example.com/a)")).titles.is_empty());
     }
 
+    /// The links of `inlines`: each as it is written, where it goes and the number it peeks at.
+    fn links_of(inlines: &Inlines) -> Vec<(String, Option<String>, Option<String>)> {
+        inlines
+            .links
+            .iter()
+            .map(|link| {
+                (
+                    inlines.text[link.range.clone()].to_owned(),
+                    link.href.as_ref().map(|href| href.to_string()),
+                    link.peek
+                        .as_ref()
+                        .map(|key| format!("{}/{}#{}", key.owner, key.repo, key.number)),
+                )
+            })
+            .collect()
+    }
+
+    fn peeking(written: &str, href: &str, named: &str) -> (String, Option<String>, Option<String>) {
+        (written.to_owned(), Some(href.to_owned()), Some(named.to_owned()))
+    }
+
+    // 4rtofl/Gasho.Epic#1156: in a reply, the numbers are links that open GitHub and peek at their card, without a
+    // `title` (the card is where it would be); in code, they stay as written; without the Beta feature, as before.
+    #[test]
+    fn in_a_reply_the_numbers_are_links_that_peek_and_in_code_they_are_not() {
+        let reading = Reading {
+            home: Some(Home {
+                owner: "4rtofl".into(),
+                name: "Gasho.Epic".into(),
+            }),
+        };
+        let card = |text: &str| match markdown::card::parse(text).as_slice() {
+            [Block::Paragraph(spans)] => spans.clone(),
+            other => panic!("{other:?}"),
+        };
+        let text = "#1122 と Gasho.Web#377 と 4rtofl/Gasho.Epic#1117 と https://github.com/4rtofl/Gasho.GPUI/pull/581 \
+                    と [Gasho.GPUI の PR](https://github.com/4rtofl/Gasho.GPUI/pull/596) と `#1122` と [文書](https://example.com/a)";
+        let inlines = inlines_with(&card(text), Look::Card, Some(&reading));
+        assert_eq!(
+            links_of(&inlines),
+            [
+                peeking(
+                    "#1122",
+                    "https://github.com/4rtofl/Gasho.Epic/issues/1122",
+                    "4rtofl/Gasho.Epic#1122"
+                ),
+                peeking(
+                    "Gasho.Web#377",
+                    "https://github.com/4rtofl/Gasho.Web/issues/377",
+                    "4rtofl/Gasho.Web#377"
+                ),
+                peeking(
+                    "4rtofl/Gasho.Epic#1117",
+                    "https://github.com/4rtofl/Gasho.Epic/issues/1117",
+                    "4rtofl/Gasho.Epic#1117"
+                ),
+                peeking(
+                    "https://github.com/4rtofl/Gasho.GPUI/pull/581",
+                    "https://github.com/4rtofl/Gasho.GPUI/pull/581",
+                    "4rtofl/Gasho.GPUI#581"
+                ),
+                peeking(
+                    "Gasho.GPUI の PR",
+                    "https://github.com/4rtofl/Gasho.GPUI/pull/596",
+                    "4rtofl/Gasho.GPUI#596"
+                ),
+                ("文書".to_owned(), Some("https://example.com/a".to_owned()), None),
+            ]
+        );
+        // Only the link that does not peek says where it goes once the pointer rests on it.
+        let titled: Vec<_> = inlines
+            .titles
+            .iter()
+            .map(|title| inlines.text[title.range.clone()].to_owned())
+            .collect();
+        assert_eq!(titled, ["文書"]);
+        // Underlined as the reply's other links are, in the muted color.
+        let number = &inlines.pieces[0];
+        assert_eq!(number.range, 0.."#1122".len());
+        assert!(number.style.underline.is_some());
+
+        // In CommonMark's reading of a reply, the same; in code, a number is no link.
+        let inlines = inlines_with(&spans_of("#1122 と `#1122`"), Look::Text, Some(&reading));
+        assert_eq!(links_of(&inlines).len(), 1);
+        let block = parse("```\n#1122\n```", Html::Skip);
+        assert!(matches!(block.as_slice(), [Block::CodeBlock { .. }]));
+
+        // Without the Beta feature, `#1122` is text and an address the link it was.
+        let inlines = inlines_with(&card(text), Look::Card, None);
+        assert_eq!(
+            links_of(&inlines)
+                .into_iter()
+                .map(|(written, _, peek)| (written, peek.is_some()))
+                .collect::<Vec<_>>(),
+            [
+                ("https://github.com/4rtofl/Gasho.GPUI/pull/581".to_owned(), false),
+                ("Gasho.GPUI の PR".to_owned(), false),
+                ("文書".to_owned(), false),
+            ]
+        );
+    }
+
     #[test]
     fn a_text_is_cut_where_its_images_are_pictures_without_the_breaks_before_them() {
         assert_eq!(cut("前\n![図](a.png)\n後"), ["前", "<a.png>", "↵", "後"]);
@@ -1588,6 +1691,45 @@ mod window_tests {
             stop_blocked: false,
             unreadable: false,
         }
+    }
+
+    // 4rtofl/Gasho.Epic#1156: only an agent's reply has its numbers read, not what the user said; and only with the Beta
+    // feature and a gasho-daemon that reads GitHub (`Files::github_refs`).
+    #[test]
+    fn only_a_reply_has_its_numbers_read() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| root_for_test("m1", "s1", cx));
+        root.update(cx, |root, cx| {
+            if let Some(detail) = root.detail_mut() {
+                detail.github = Some(gasho_gpui::github_refs::Home {
+                    owner: "4rtofl".into(),
+                    name: "Gasho.Epic".into(),
+                });
+            }
+            let detail = root.detail_ref().expect("the session is open");
+            let spans = vec![gasho_gpui::markdown::Inline::Text("#1122 を見て".into())];
+            let links = |reply: bool, github_refs: bool, look: super::Look| {
+                let md = super::Md {
+                    detail,
+                    scale: 1.,
+                    look,
+                    reply,
+                    data_table: false,
+                    github_refs,
+                    visual_turn: super::VisualTurn::Past,
+                    wide: false,
+                    pictures: None,
+                    layer: None,
+                    picks: None,
+                    cx,
+                };
+                md.text_inlines(&spans).links.len()
+            };
+            assert_eq!(links(true, true, super::Look::Card), 1, "a reply's card");
+            assert_eq!(links(true, true, super::Look::Text), 1, "a reply drawn as CommonMark reads it");
+            assert_eq!(links(false, true, super::Look::Text), 0, "what the user said");
+            assert_eq!(links(true, false, super::Look::Card), 0, "without the Beta feature");
+        });
     }
 
     #[test]
