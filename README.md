@@ -84,7 +84,7 @@ macOS と Linux では、起動したときにアプリがアイコンを出し�
 
 ## 配り方
 
-4rtofl/Gasho.Daemon と同じ形で、4rtofl/Gasho.Epic の main の submodule `Gasho.GPUI` が指すコミット（gitlink）から GitHub Releases に公開します（4rtofl/Gasho.Epic#232）。main に PR が入っても、Gasho.Epic の PR がマージされて gitlink が進むまでは公開しません。`https://gasho.4rtofl.org/gpui/` から最新のリリースを入れられるようにするのは、まだです。
+4rtofl/Gasho.Daemon と同じ形で、4rtofl/Gasho.Epic の main の submodule `Gasho.GPUI` が指すコミット（gitlink）から GitHub Releases に公開します（4rtofl/Gasho.Epic#232）。main に PR が入っても、Gasho.Epic の PR がマージされて gitlink が進むまでは公開しません。公開したリリースは、`https://gasho.4rtofl.org/gpui/` の Worker（[infra/install](infra/install/README.md)）が返します。`/gpui/latest.json` が最新のリリースの `manifest.json`、`/gpui/<版>/manifest.json` がその版のもの、`/gpui/<版>/<アーカイブ>` がその版のアーカイブです。
 
 - `.github/workflows/release.yml` は `workflow_dispatch` で起動します（4rtofl/Gasho.Epic の `infra/release-trigger` の Worker が 15 分ごとに起動する。Actions の画面から手でも起動できる）。`scripts/release.ts` が gitlink を読み、版を決めます。gitlink が読めないときは止まります
 - 版は main にコミットしません。gitlink のコミットにそのままタグ `gpui-v<版>` を付け、タグだけを push します。版はビルドの前に `Cargo.toml` と `Cargo.lock` の `gasho-gpui` に書き込むだけなので、main のソースの版は古いままです（タグが優先）。PR でも版を変えません
