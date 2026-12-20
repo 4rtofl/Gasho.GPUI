@@ -1447,7 +1447,7 @@ fn says_the_features_it_takes_and_asks_for_a_machine_again() {
         })
         .unwrap(),
         json!({"type":"features","features":["machine.sessions"],
-            "beta":["sidebar-items","unified-accounts","prompt-tools","session-tab-pin","senju","reactions",
+            "beta":["sidebar-items","unified-accounts","prompt-tools","worktree-remove-background","session-tab-pin","senju","reactions",
                 "reply-data-table","scheduled-messages","qwen-code","chat-attachments",
                 "antigravity-usage",
                 "session-account-switch","tab-shortcuts","tab-question-bubble"]})

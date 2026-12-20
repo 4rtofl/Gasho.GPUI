@@ -682,7 +682,8 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// The Beta features this app has followed, which it says to gasho-hub (`features`'s `beta`): the sidebar's items in
 /// the order set and some of them in 「その他のツール」 with [`SIDEBAR_ITEMS`]; the accounts of each working server in
 /// one list, added from its 「＋」, with [`UNIFIED_ACCOUNTS`]; the button of the tools by the message box's effort
-/// level, with Ultracode and Fast, with [`PROMPT_TOOLS`]; the session's tabs pinned from their menu, with
+/// level, with Ultracode and Fast, with [`PROMPT_TOOLS`]; the worktrees removed in the background, with
+/// [`WORKTREE_REMOVE_BACKGROUND`]; the session's tabs pinned from their menu, with
 /// [`SESSION_TAB_PIN`]; the screens of Senjus, with [`SENJU`]; the automations as
 /// Reactions, each with its conversation, with [`REACTIONS`]; a reply's `data-table` as a figure, with
 /// [`REPLY_DATA_TABLE`]; Qwen Code's sessions, with [`QWEN_CODE`]; files attached in a chat's box, with
@@ -694,6 +695,7 @@ pub const BETA_FEATURES: &[&str] = &[
     SIDEBAR_ITEMS,
     UNIFIED_ACCOUNTS,
     PROMPT_TOOLS,
+    WORKTREE_REMOVE_BACKGROUND,
     SESSION_TAB_PIN,
     SENJU,
     REACTIONS,
@@ -718,6 +720,11 @@ pub const UNIFIED_ACCOUNTS: &str = "unified-accounts";
 /// The Beta feature that has the session screen's message box switch Ultracode and Fast with a button of the tools by
 /// the effort level, rather than Ultracode in the effort menu (4rtofl/Gasho.Epic#780).
 pub const PROMPT_TOOLS: &str = "prompt-tools";
+
+/// The Beta feature that removes a worktree in the background (4rtofl/Gasho.Epic#804): the dialogs removing worktrees
+/// close once pressed, each working server removes one at a time, and the row says 「削除中」 until gasho-daemon
+/// answers. Off: the dialog stays open until then.
+pub const WORKTREE_REMOVE_BACKGROUND: &str = "worktree-remove-background";
 
 /// The Beta feature that pins a session's tab from its menu (4rtofl/Gasho.Epic#800): the pinned tabs come first, with
 /// their status and agent only, and without their "×" ([`SessionInfo::pinned`]). gasho-daemon keeps which are pinned,
@@ -3855,6 +3862,12 @@ mod senju_tests {
     fn this_app_says_it_follows_the_beta_feature_tab_question_bubble() {
         assert!(BETA_FEATURES.contains(&TAB_QUESTION_BUBBLE));
         assert_eq!(TAB_QUESTION_BUBBLE, "tab-question-bubble");
+    }
+
+    #[test]
+    fn this_app_says_it_follows_the_beta_feature_worktree_remove_background() {
+        assert_eq!(WORKTREE_REMOVE_BACKGROUND, "worktree-remove-background");
+        assert!(BETA_FEATURES.contains(&WORKTREE_REMOVE_BACKGROUND));
     }
 
     #[test]
