@@ -394,6 +394,29 @@ impl TextBuffer {
         self.go(end, extend);
     }
 
+    /// To the start of the line, up to the line break before it, of the selection's start; with `extend`, the
+    /// selection grows to it, keeping its end (NSTextView's `moveToBeginningOfParagraph:`, Ctrl+A on macOS, and
+    /// `moveToBeginningOfParagraphAndModifySelection:` with Shift).
+    pub fn move_to_paragraph_start(&mut self, extend: bool) {
+        let (start, _) = self.line_at(self.selected_range.start);
+        if extend {
+            self.select(start..self.selected_range.end, true);
+        } else {
+            self.collapse(start);
+        }
+    }
+
+    /// To the end of the line, up to the line break after it, of the selection's end; with `extend`, the selection
+    /// grows to it, keeping its start (NSTextView's `moveToEndOfParagraph:`, Ctrl+E on macOS).
+    pub fn move_to_paragraph_end(&mut self, extend: bool) {
+        let (_, end) = self.line_at(self.selected_range.end);
+        if extend {
+            self.select(self.selected_range.start..end, false);
+        } else {
+            self.collapse(end);
+        }
+    }
+
     /// To a UTF-8 offset, such as where the mouse points: back to the start of the character it falls in.
     pub fn move_to(&mut self, offset: usize, extend: bool) {
         let mut offset = offset.min(self.text.len());
@@ -482,6 +505,61 @@ impl TextBuffer {
                 b.go(at, true);
             }
             b.put("");
+        });
+    }
+
+    /// Deletes the selection, or from the cursor to the end of its line, or there the line break (NSTextView's
+    /// `deleteToEndOfParagraph:`, Ctrl+K on macOS), giving back what it deleted.
+    pub fn delete_to_paragraph_end(&mut self) -> Option<String> {
+        let range = if self.selected_range.is_empty() {
+            let cursor = self.cursor();
+            let (_, end) = self.line_at(cursor);
+            let end = if end == cursor { self.next_boundary(cursor) } else { end };
+            cursor..end
+        } else {
+            self.selected_range.clone()
+        };
+        if range.is_empty() {
+            return None;
+        }
+        let deleted = self.text[range.clone()].to_owned();
+        self.recorded(Kind::DeleteForward, |b| {
+            b.select(range, false);
+            b.put("");
+        });
+        Some(deleted)
+    }
+
+    /// Swaps the characters before and after the cursor and goes past them, or at the end of a line the two before it
+    /// (NSTextView's `transpose:`, Ctrl+T on macOS): nothing while a selection is made.
+    pub fn transpose(&mut self) {
+        if !self.selected_range.is_empty() {
+            return;
+        }
+        let cursor = self.cursor();
+        let (start, mid, end) = if self.line_at(cursor).1 == cursor {
+            let mid = self.previous_boundary(cursor);
+            (self.previous_boundary(mid), mid, cursor)
+        } else {
+            (self.previous_boundary(cursor), cursor, self.next_boundary(cursor))
+        };
+        if start == mid || mid == end {
+            return;
+        }
+        let swapped = [&self.text[mid..end], &self.text[start..mid]].concat();
+        self.recorded(Kind::Other, |b| {
+            b.select(start..end, false);
+            b.put(&swapped);
+        });
+    }
+
+    /// Puts a line break in place of the selection, the cursor staying before it (NSTextView's
+    /// `insertNewlineIgnoringFieldEditor:` then `moveBackward:`, Ctrl+O on macOS).
+    pub fn open_line(&mut self) {
+        self.recorded(Kind::Other, |b| {
+            let start = b.selected_range.start;
+            b.put("\n");
+            b.collapse(start);
         });
     }
 
