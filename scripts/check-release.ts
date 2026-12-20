@@ -251,10 +251,11 @@ function versionNode(buf: Buffer, at: number): VersionNode {
 }
 
 if (import.meta.main) {
-  const problems = check(path.resolve(process.argv[2] ?? OUT));
+  const dir = path.resolve(process.argv[2] ?? OUT);
+  const problems = check(dir);
   if (problems.length > 0) {
     for (const p of problems) console.error(`✗ ${p}`);
     process.exit(1);
   }
-  console.log(`✓ gasho-gpui ${gpuiVersion()}: ${Object.keys(RELEASE_TARGETS).join(", ")}`);
+  console.log(`✓ gasho-gpui ${gpuiVersion()}: ${Object.keys(readManifest(dir).platforms).sort().join(", ")}`);
 }
