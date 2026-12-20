@@ -946,7 +946,7 @@ fn issue_url(issue: &str) -> Option<String> {
 
 #[cfg(test)]
 mod view_tests {
-    use gasho_gpui::state::BetaRequirements;
+    use gasho_gpui::state::{BetaInfo, BetaRequirements};
     use serde_json::json;
 
     use super::*;
@@ -1116,6 +1116,38 @@ mod view_tests {
             assert_eq!(found(&feature, typed.trim().to_lowercase().as_str()), hit, "{typed}");
         }
     }
+
+    // gasho-web's `BetaView`: the shape of the list before the first snapshot, then what it says of a Gasho server with
+    // no Beta features, on Stable, or with none listed, in that order.
+    #[test]
+    fn with_no_feature_to_list_the_screen_says_why_as_gasho_web() {
+        let mut machines = Machines::default();
+        assert_eq!(empty(&machines), Some(Empty::Loading));
+        machines.received = true;
+        assert_eq!(empty(&machines), Some(Empty::Unsupported));
+        let beta = |channel: &str, features: Vec<BetaFeature>| BetaInfo {
+            channel: channel.into(),
+            features,
+            concluded: vec![],
+        };
+        machines.beta = Some(beta("stable", vec![feature("work-steps", true, true, vec![])]));
+        assert_eq!(empty(&machines), Some(Empty::Stable));
+        machines.beta = Some(beta("beta", vec![]));
+        assert_eq!(empty(&machines), Some(Empty::NoFeature));
+        machines.beta = Some(beta("beta", vec![feature("work-steps", true, true, vec![])]));
+        assert_eq!(empty(&machines), None);
+
+        assert_eq!(Empty::Loading.note(), None, "a skeleton in its place");
+        assert_eq!(
+            Empty::Unsupported.note(),
+            Some("この Gasho サーバーは、Beta 機能に対応していません。Gasho サーバーを更新してください。")
+        );
+        assert_eq!(
+            Empty::Stable.note(),
+            Some("Stable チャネルでは、Beta 機能はすべて Off です。")
+        );
+        assert_eq!(Empty::NoFeature.note(), Some("今は、機能はありません。"));
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -1277,6 +1309,7 @@ mod screen_tests {
                 panic!("expected connected screen");
             };
             live.machines.beta = serde_json::from_value(json!({"channel": "beta", "features": features})).unwrap();
+            live.machines.received = true;
             root.go(Route::Beta, cx);
             root
         });
@@ -1496,6 +1529,49 @@ mod screen_tests {
         redraw(&root, cx);
         assert!(cx.debug_bounds("beta-row-work-steps").is_none());
         assert!(cx.debug_bounds("beta-detail").is_none());
+        assert!(cx.debug_bounds("beta-note").is_some(), "it says all are Off on Stable");
+    }
+
+    /// Whether `selector` is drawn.
+    fn is_drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
+        cx.debug_bounds(selector).is_some()
+    }
+
+    // gasho-web's `Loading`: before the first snapshot, the shape of the list and of a detail, and no count. Then, a
+    // Gasho server with no Beta features or none listed is told of in a note (`NOTE`) in the frame's place, with no
+    // search box and no count.
+    #[gpui::test]
+    fn the_shape_of_the_list_before_the_first_snapshot_then_a_note_when_none_is_listed(app: &mut TestAppContext) {
+        let (root, cx) = screen(app, 1280., features());
+        let set = |root: &Entity<Root>, cx: &mut VisualTestContext, received: bool, beta: Value| {
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.received = received;
+                live.machines.beta = serde_json::from_value(beta).unwrap();
+            });
+            redraw(root, cx);
+        };
+        set(&root, cx, false, Value::Null);
+        assert!(is_drawn(cx, "beta-loading"));
+        assert!(is_drawn(cx, "beta-title"));
+        for gone in ["beta-count", "beta-frame", "beta-note"] {
+            assert!(!is_drawn(cx, gone), "{gone} is not drawn while loading");
+        }
+        for beta in [Value::Null, json!({"channel": "beta", "features": []})] {
+            set(&root, cx, true, beta.clone());
+            assert!(is_drawn(cx, "beta-note"), "{beta}");
+            for gone in ["beta-loading", "beta-count", "beta-frame", "search-bar"] {
+                assert!(!is_drawn(cx, gone), "{gone} is not drawn with {beta}");
+            }
+            root.read_with(cx, |root, _| {
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                assert!(!root.beta_page.searching(live, false), "no search box to type in");
+            });
+        }
     }
 
     // gasho-web's buttons and switches: Tab goes from the search box through each row and its switch to the detail's

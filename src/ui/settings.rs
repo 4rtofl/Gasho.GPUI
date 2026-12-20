@@ -2789,6 +2789,19 @@ mod tests {
         }
     }
 
+    // gasho-web's `HomeNotificationsSection`: the kinds count for the bells of the sidebar and the tabs too. Where it
+    // says every browser, this app says every device, as its other sections do.
+    #[test]
+    fn the_home_notifications_say_they_ring_the_bells_of_the_sidebar_and_the_tabs() {
+        assert_eq!(
+            Section::Home.heading().2,
+            concat!(
+                "ホームの通知の一覧と「ホーム」の横の数、サイドバーとタブのベルに出す種類です。どの端末でも同じです。",
+                "オフにした種類の通知も残り、この端末に届く通知は「この端末に通知する」で決めます。"
+            )
+        );
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn the_headings_are_added_renamed_moved_and_removed_on_gasho_hub() {

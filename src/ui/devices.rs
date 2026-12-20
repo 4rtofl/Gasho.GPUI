@@ -1587,7 +1587,12 @@ mod dialog_tests {
                 root.open_device_revoke(&this, cx);
                 let d = open_revoke(root);
                 assert!(d.current);
-                assert_eq!(revoke_title(d), "このブラウザの登録を取り消しますか？");
+                // This app, where gasho-web's says this browser: 「この端末」, as its row's badge.
+                assert_eq!(revoke_title(d), "この端末の登録を取り消しますか？");
+                assert_eq!(
+                    revoke_description(d),
+                    "いま使っているこの端末（「この Mac」）です。取り消すと登録の画面に戻り、もう一度登録するまで使えません。"
+                );
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1597,6 +1602,22 @@ mod dialog_tests {
     fn a_browser_is_named_as_one() {
         let d = DeviceDialog::new(&device("dev3", "Firefox", "browser", false));
         assert_eq!(revoke_title(&d), "ブラウザ「Firefox」の登録を取り消しますか？");
+        assert_eq!(revoke_description(&d), "取り消すと、もう一度登録するまで使えません。");
+    }
+
+    // gasho-web's `RenameDialog`, where it says every browser shows the same name: every device does, this app too.
+    #[test]
+    fn renaming_says_every_device_shows_the_same_name() {
+        assert_eq!(
+            rename_description("machine"),
+            "端末の一覧とサイドバーに出る名前を変えます。どの端末にも同じ名前が出ます。"
+        );
+        for kind in ["browser", "senju"] {
+            assert_eq!(
+                rename_description(kind),
+                "端末の一覧に出る名前を変えます。どの端末にも同じ名前が出ます。"
+            );
+        }
     }
 
     /// A window on the 端末 screen, wide enough for the Gasho server's cards side by side: the Gasho server 1.60.0, the
@@ -1686,6 +1707,75 @@ mod dialog_tests {
         assert_eq!(hub.top(), app.top());
         assert_eq!(app.left() - hub.right(), px(12.));
         assert_eq!(app_version(), format!("gasho-gpui {}", env!("CARGO_PKG_VERSION")));
+    }
+
+    /// The window `width` wide, with 1.61.0 out for the Gasho server and box: the sentence offers 「変更を見る」,
+    /// 「すべて更新（2）」 and 「今すぐ調べる」.
+    fn offer_updates(root: &Entity<Root>, cx: &mut gpui::VisualTestContext, width: f32) {
+        root.update(cx, |root, _| {
+            if let Screen::Connected(live) = &mut root.screen {
+                live.machines.latest = Some(LatestVersions {
+                    hub: Some("1.61.0".into()),
+                    daemon: Some("1.61.0".into()),
+                    ..LatestVersions::default()
+                });
+            }
+        });
+        cx.simulate_resize(gpui::size(px(width), px(1200.)));
+        // Laid out in the room the sidebar left as the window was drawn last.
+        redraw(root, cx);
+        redraw(root, cx);
+    }
+
+    /// Whether `a` and `b` are the same but for the half pixel a layout rounds to.
+    fn near(a: gpui::Pixels, b: gpui::Pixels) -> bool {
+        (a - b).abs() <= px(1.)
+    }
+
+    // gasho-web's `SummaryPanel` under 40rem (4rtofl/Gasho.Epic#970): 「今すぐ調べる」 stays at the right of the
+    // sentence's line, and only 「変更を見る」 and 「すべて更新」 go under the sentence, 「変更を見る」's words in line with
+    // it (`-ml-2`).
+    #[gpui::test]
+    fn in_a_narrow_window_only_the_changes_and_update_all_go_under_the_sentence(app: &mut gpui::TestAppContext) {
+        let (root, cx) = screen(app);
+        offer_updates(&root, cx, 560.);
+        let (panel, mark, check) = (
+            bounds(cx, "devices-summary"),
+            bounds(cx, "devices-summary-mark"),
+            bounds(cx, "devices-latest"),
+        );
+        assert!(
+            near(check.center().y, mark.center().y),
+            "on the sentence's line: {check:?} beside {mark:?}"
+        );
+        assert_eq!(
+            check.right(),
+            panel.right() - px(21.),
+            "at its right, in its border and `px-5`"
+        );
+        let (changes, all) = (bounds(cx, "devices-changes"), bounds(cx, "devices-update-all"));
+        assert!(all.top() > mark.bottom(), "under the sentence: {all:?} under {mark:?}");
+        assert!(near(changes.center().y, all.center().y));
+        assert_eq!(changes.left(), mark.right() + px(8.));
+        assert_eq!(all.left() - changes.right(), px(8.));
+    }
+
+    // At 40rem and wider, 「変更を見る」 and 「すべて更新」 lie beside the sentence, 8px from 「今すぐ調べる」 (`-mr-2`
+    // against the column's gap).
+    #[gpui::test]
+    fn in_a_wide_window_the_changes_and_update_all_lie_beside_the_sentence(app: &mut gpui::TestAppContext) {
+        let (root, cx) = screen(app);
+        offer_updates(&root, cx, 1600.);
+        let (mark, check) = (bounds(cx, "devices-summary-mark"), bounds(cx, "devices-latest"));
+        let (changes, all) = (bounds(cx, "devices-changes"), bounds(cx, "devices-update-all"));
+        for (what, at) in [("changes", changes), ("update all", all), ("check", check)] {
+            assert!(
+                near(at.center().y, mark.center().y),
+                "{what} on the sentence's line: {at:?} beside {mark:?}"
+            );
+        }
+        assert_eq!(check.left() - all.right(), px(8.));
+        assert_eq!(all.left() - changes.right(), px(8.));
     }
 
     // gasho-web's sizes: the sentence's mark `size-11`, a card's head `min-h-[60px]` in its border, a 「＋」 `size-8`, a

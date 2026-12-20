@@ -526,7 +526,7 @@ mod tests {
     use super::super::parts::window_for_test;
     use super::super::test_hub::ws_hub;
     use super::super::tests::{connect_for_test, hub_event, root_for_test};
-    use super::super::{Route, Screen};
+    use super::super::{Link, Route, Screen};
     use super::*;
 
     /// What the app is sent of the Senjus.
@@ -848,6 +848,76 @@ mod tests {
         // mac's is off already; operating:
         click(cx, "senju-policy-d2-3");
         assert_eq!(next()["policy"], "operate");
+    }
+
+    /// The 端末 screen of [`window`], tall enough for the Senjus' cards under the pairing and the updates.
+    fn devices_screen(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx, _next) = window(app, Route::Devices, json!({}), true);
+        cx.simulate_resize(size(px(1200.), px(2400.)));
+        draw(&root, cx);
+        (root, cx)
+    }
+
+    // gasho-web's 「Senju」 section: headed as the others (`SectionHeading`), and while the Gasho server cannot be
+    // reached, saying it shows them once it can (`NOTE_BOX`) in their cards' place.
+    #[gpui::test]
+    fn the_senju_section_is_headed_as_the_others_and_offline_says_it_shows_them_once_connected(
+        app: &mut TestAppContext,
+    ) {
+        let (root, cx) = devices_screen(app);
+        let (senju, browsers) = (
+            cx.debug_bounds("devices-heading-Senju")
+                .expect("the Senjus' heading is drawn"),
+            cx.debug_bounds("devices-heading-ブラウザ")
+                .expect("the browsers' heading is drawn"),
+        );
+        assert_eq!((senju.left(), senju.size), (browsers.left(), browsers.size));
+        assert!(drawn(cx, "senju-card"));
+        assert!(!drawn(cx, "senju-offline"));
+        root.update(cx, |root, _| {
+            if let Screen::Connected(live) = &mut root.screen {
+                live.link = Link::Reconnecting;
+            }
+        });
+        draw(&root, cx);
+        assert!(drawn(cx, "senju-section"));
+        assert!(drawn(cx, "senju-offline"));
+        assert!(!drawn(cx, "senju-card"));
+    }
+
+    /// The device of the dialog open, and what it is to do.
+    fn device_dialog(
+        root: &Entity<Root>,
+        cx: &mut VisualTestContext,
+    ) -> Option<(&'static str, String, String, String)> {
+        root.read_with(cx, |root, _| {
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!("connected")
+            };
+            match &live.dialog {
+                Some(Dialog::DeviceRename(d)) => Some(("rename", d.id.clone(), d.kind.clone(), d.name.clone())),
+                Some(Dialog::DeviceRevoke(d)) => Some(("revoke", d.id.clone(), d.kind.clone(), d.name.clone())),
+                _ => None,
+            }
+        })
+    }
+
+    // gasho-web's `SenjuCard`, headed by `CardHeader` with its 「…」: renaming the Senju and revoking its registration, as
+    // any device's. One not listed among the devices is taken as a Senju by its name (`{ id, kind: "senju", name }`).
+    #[gpui::test]
+    fn a_senjus_card_menu_renames_it_and_revokes_its_registration(app: &mut TestAppContext) {
+        let (root, cx) = devices_screen(app);
+        let senju = |action| Some((action, "d1".to_owned(), "senju".to_owned(), "DELL-PC".to_owned()));
+        click(cx, "devices-card-menu-d1");
+        cx.simulate_keystrokes("down enter");
+        draw(&root, cx);
+        assert_eq!(device_dialog(&root, cx), senju("rename"));
+        root.update(cx, |root, cx| root.close_modal(cx));
+        draw(&root, cx);
+        click(cx, "devices-card-menu-d1");
+        cx.simulate_keystrokes("down down enter");
+        draw(&root, cx);
+        assert_eq!(device_dialog(&root, cx), senju("revoke"));
     }
 
     #[gpui::test]
