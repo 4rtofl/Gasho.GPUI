@@ -3129,7 +3129,7 @@ mod tests {
                 });
                 p.set_text_at(text, 0, cx);
                 assert!(p.layout.is_none());
-                p.key_down_with(&key("down"), cx, shape_for_width);
+                p.key_down_with(&key("down"), false, cx, shape_for_width);
             });
             assert!(
                 events.borrow().is_empty(),
