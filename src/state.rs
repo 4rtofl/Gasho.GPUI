@@ -361,6 +361,15 @@ pub enum ClientToHub {
         session_id: String,
         name: String,
     },
+    /// Pins the session's tab or unpins it ([`SessionInfo::pinned`]), for every screen (where
+    /// [`MachineInfo::can_pin_sessions`]). Refused while the Beta feature [`SESSION_TAB_PIN`] is not enabled.
+    #[serde(rename = "session.pin", rename_all = "camelCase")]
+    SessionPin {
+        request_id: String,
+        machine: String,
+        session_id: String,
+        pinned: bool,
+    },
     /// Starts a copy of a session started from Gasho, with its conversation so far, answered with its `sessionId`.
     #[serde(rename = "session.fork", rename_all = "camelCase")]
     SessionFork {
@@ -673,7 +682,8 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// The Beta features this app has followed, which it says to gasho-hub (`features`'s `beta`): the sidebar's items in
 /// the order set and some of them in 「その他のツール」 with [`SIDEBAR_ITEMS`]; the accounts of each working server in
 /// one list, added from its 「＋」, with [`UNIFIED_ACCOUNTS`]; the button of the tools by the message box's effort
-/// level, with Ultracode and Fast, with [`PROMPT_TOOLS`]; the screens of Senjus, with [`SENJU`]; the automations as
+/// level, with Ultracode and Fast, with [`PROMPT_TOOLS`]; the session's tabs pinned from their menu, with
+/// [`SESSION_TAB_PIN`]; the screens of Senjus, with [`SENJU`]; the automations as
 /// Reactions, each with its conversation, with [`REACTIONS`]; a reply's `data-table` as a figure, with
 /// [`REPLY_DATA_TABLE`]; Qwen Code's sessions, with [`QWEN_CODE`]; files attached in a chat's box, with
 /// [`CHAT_ATTACHMENTS`]; the usage limits of Antigravity's accounts, with [`ANTIGRAVITY_USAGE`]; 「アカウントを切り替え」
@@ -683,6 +693,7 @@ pub const BETA_FEATURES: &[&str] = &[
     SIDEBAR_ITEMS,
     UNIFIED_ACCOUNTS,
     PROMPT_TOOLS,
+    SESSION_TAB_PIN,
     SENJU,
     REACTIONS,
     REPLY_DATA_TABLE,
@@ -705,6 +716,11 @@ pub const UNIFIED_ACCOUNTS: &str = "unified-accounts";
 /// The Beta feature that has the session screen's message box switch Ultracode and Fast with a button of the tools by
 /// the effort level, rather than Ultracode in the effort menu (4rtofl/Gasho.Epic#780).
 pub const PROMPT_TOOLS: &str = "prompt-tools";
+
+/// The Beta feature that pins a session's tab from its menu (4rtofl/Gasho.Epic#800): the pinned tabs come first, with
+/// their status and agent only, and without their "×" ([`SessionInfo::pinned`]). gasho-daemon keeps which are pinned,
+/// the same for every screen. Off: no tab shows pinned, and the menu does not pin them.
+pub const SESSION_TAB_PIN: &str = "session-tab-pin";
 
 /// The Beta feature of the screens of Senjus (gasho-senju, 4rtofl/Gasho.Epic#782): the questions of a session's screen
 /// tools ([`PermissionRequestInfo::screen`]), a session's grants of them on its card on the home
@@ -1167,6 +1183,9 @@ pub struct MachineInfo {
     /// gasho-daemon's Beta feature [`SESSION_ACCOUNT_SWITCH`] is on.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_switch_account: bool,
+    /// Whether it pins a session's tab and unpins it (`session.pin`).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_pin_sessions: bool,
     /// The profiles it starts sessions with (`session.launch`'s `profile`). Absent from a gasho-daemon that starts none.
     #[serde(default, deserialize_with = "null_as_default")]
     pub profiles: Vec<SessionProfile>,
@@ -2241,6 +2260,14 @@ pub struct SessionInfo {
     /// The automation whose conversation it is ([`crate::automation::Automation::chat_session_id`]).
     #[serde(default, deserialize_with = "empty_as_none")]
     pub automation_id: Option<String>,
+    /// The session's tab is pinned (`session.pin`): the tabs put it at the left end, with its status and its agent only.
+    /// gasho-daemon keeps it, the same for every screen, while the Beta feature [`SESSION_TAB_PIN`] is enabled.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub pinned: bool,
+    /// The automation (a Reaction) that started this session when it ran (4rtofl/Gasho.Epic#955), not the one whose
+    /// conversation it is ([`Self::automation_id`]): its tab's menu does not pin it.
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub reaction_id: Option<String>,
 }
 
 impl SessionInfo {

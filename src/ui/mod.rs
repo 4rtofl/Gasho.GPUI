@@ -2970,6 +2970,7 @@ impl Root {
                 #[cfg(feature = "just-chat")]
                 self.chat_disconnected(cx);
                 self.sidebar.placing.clear();
+                self.tab_sort.connection_lost();
             }
             ws::Event::Message(message) => {
                 if matches!(
@@ -3227,6 +3228,7 @@ impl Root {
                     self.place_result(&request_id, &result, cx);
                     self.worktree_history_result(&request_id, &result, cx);
                     self.reactions_result(&request_id, &result, cx);
+                    self.pin_result(&request_id, &result, cx);
                     #[cfg(feature = "just-chat")]
                     self.chat_command_result(&request_id, &result, cx);
                 }
