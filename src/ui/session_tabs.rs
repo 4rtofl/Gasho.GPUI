@@ -28,7 +28,7 @@ use gpui::{
     SharedString, Stateful, Window, deferred, div, point, prelude::*, px,
 };
 
-use super::accounts::account_name;
+use super::accounts::{account_choice_name, account_name};
 use super::anim::{
     self, GroupHoverExt, HoverColors, HoverColorsExt, Hovered, PressExt, Pressed, Slots, mix_oklab, pressed_icon,
 };
@@ -1053,6 +1053,14 @@ fn history_pickers<'a>(
         .collect()
 }
 
+/// The options of an agent's field above the past conversations: the account each ran with, then those offered, named as
+/// among those to pick from (gasho-web's `<option>`s of `SessionHistory`).
+fn history_options(choices: &[&gasho_gpui::state::AgentAccount]) -> Vec<SelectOption> {
+    std::iter::once(SelectOption::new("会話のときのアカウント"))
+        .chain(choices.iter().map(|a| SelectOption::new(account_choice_name(a))))
+        .collect()
+}
+
 /// The worktree's past conversations, under the history button: above them, the accounts to open each agent's with
 /// where they can be picked; once one opened with something to tell, that and 「開く」 in their place.
 fn render_history(
@@ -1111,9 +1119,7 @@ fn render_history(
                 let selected = picked
                     .and_then(|id| choices.iter().position(|a| a.id == *id))
                     .map_or(0, |i| i + 1);
-                let options = std::iter::once(SelectOption::new("会話のときのアカウント"))
-                    .chain(choices.iter().map(|a| SelectOption::new(account_name(a).to_owned())))
-                    .collect();
+                let options = history_options(&choices);
                 let ids: Vec<String> = choices.iter().map(|a| a.id.clone()).collect();
                 let pick = resuming.is_none().then(|| {
                     let listener = cx.listener(move |this, &i: &usize, _, cx| {
@@ -1836,6 +1842,77 @@ mod tests {
         assert!(svg.contains("translate(4.8 4.8) scale(0.6)"));
         assert!(svg.contains(r#"fill-rule="evenodd""#));
         assert_eq!(agent_icon("gemini"), None);
+    }
+}
+
+/// gasho-web's `SessionHistory` where an API connection can be picked.
+#[cfg(test)]
+mod history_accounts {
+    use gasho_gpui::state::PastConversation;
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn machine(accounts: Value) -> MachineInfo {
+        serde_json::from_value(json!({
+            "id": "m1", "name": "box", "connected": true, "canPickAccount": true,
+            "accounts": {"claude": {"accounts": accounts}}
+        }))
+        .unwrap()
+    }
+
+    fn api() -> Value {
+        json!({"id": "q1", "status": "available", "default": false, "api": {"name": "社内", "model": "qwen3"}})
+    }
+
+    fn list() -> Vec<PastConversation> {
+        vec![PastConversation {
+            session_id: "c1".into(),
+            agent: None,
+            title: None,
+            cwd: "/app".into(),
+            last_activity_at: 0.,
+        }]
+    }
+
+    fn labels(m: &MachineInfo) -> Vec<(&'static str, Vec<String>)> {
+        history_pickers(&list(), m)
+            .into_iter()
+            .map(|(agent, choices)| {
+                let options = history_options(&choices).into_iter().map(|o| o.label.to_string());
+                (agent, options.collect())
+            })
+            .collect()
+    }
+
+    // 「使えるアカウントが API 接続 1 件だけのとき、4 箇所でそのアカウントを選べ」 and 「API 接続が
+    // `<名前> · <モデル名>` と出る」: the past conversations' field offers an API connection even alone, named by
+    // `accountChoiceName`.
+    #[test]
+    fn the_past_conversations_offer_an_api_connection_alone_named_with_its_model() {
+        let alone = machine(json!([{"id": "home", "status": "loginRequired", "default": true}, api()]));
+        assert_eq!(
+            labels(&alone),
+            [(
+                CLAUDE,
+                vec!["会話のときのアカウント".to_owned(), "社内 · qwen3".to_owned()]
+            )]
+        );
+        let both = machine(json!([
+            {"id": "home", "status": "available", "default": true, "email": "home@example.com"},
+            api()
+        ]));
+        assert_eq!(
+            labels(&both),
+            [(
+                CLAUDE,
+                vec![
+                    "会話のときのアカウント".to_owned(),
+                    "home@example.com".to_owned(),
+                    "社内 · qwen3".to_owned()
+                ]
+            )]
+        );
     }
 }
 

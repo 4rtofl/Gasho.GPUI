@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use gasho_gpui::launch::{
-    Launch, LaunchFlow, LaunchOutcome, account_choices, agent_choices, launch_account, launch_agent, launch_menu,
-    launch_title, offers_agent_choice,
+    Launch, LaunchFlow, LaunchOutcome, account_choices, agent_choices, form_account, launch_account, launch_agent,
+    launch_menu, launch_title, offers_agent_choice,
 };
 use gasho_gpui::state::{
     ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, CommandResult, HubToClient, MachineInfo, Machines, QWEN,
@@ -368,6 +368,84 @@ fn a_launch_carries_the_account_picked_while_it_is_offered() {
         serde_json::to_value(launch.message("r1", true)).unwrap()["account"],
         "a1"
     );
+}
+
+fn api(id: &str, name: &str, model: &str) -> Value {
+    json!({"id": id, "status": "available", "default": false, "api": {"name": name, "model": model}})
+}
+
+// 「使えるアカウントが API 接続 1 件だけのとき、4 箇所でそのアカウントを選べ、送るペイロードが Web と同じになる」:
+// gasho-web's `pickableAccounts` offers an API connection even alone (it is never the default), the launch form starts
+// with it, and the 「＋」's menu, the past conversations and the fork send it as picked.
+#[test]
+fn an_api_connection_alone_is_offered_and_a_session_is_started_with_it() {
+    let alone = with_accounts(
+        true,
+        json!([account("home", "loginRequired", true), api("q1", "社内", "qwen3")]),
+    );
+    let ids: Vec<String> = account_choices(&alone, CLAUDE)
+        .into_iter()
+        .map(|a| a.id.clone())
+        .collect();
+    assert_eq!(ids, ["q1"]);
+    let menu: Vec<_> = launch_menu(&alone)
+        .into_iter()
+        .map(|(agent, problem, accounts)| {
+            (
+                agent,
+                problem,
+                accounts.iter().map(|a| a.id.clone()).collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    assert_eq!(menu, [(CLAUDE, None, vec!["q1".to_owned()])]);
+    // Nothing picked in the launch form: the first offered, as there is no default among them, is sent.
+    let launch = Launch {
+        account: form_account(&alone, CLAUDE, None),
+        ..web()
+    };
+    assert_eq!(
+        serde_json::to_value(launch.message("r1", false)).unwrap()["account"],
+        "q1"
+    );
+    // The 「＋」's menu and the past conversations send the one picked.
+    assert_eq!(launch_account(&alone, CLAUDE, Some("q1")).as_deref(), Some("q1"));
+    // Where it cannot be picked, it is not offered.
+    let unpickable = with_accounts(
+        false,
+        json!([account("home", "loginRequired", true), api("q1", "社内", "qwen3")]),
+    );
+    assert!(account_choices(&unpickable, CLAUDE).is_empty());
+    assert_eq!(form_account(&unpickable, CLAUDE, None), None);
+}
+
+// gasho-web's `accountField` of the launch form: the account picked, else the default, else the first offered, is sent
+// only when it is not the default.
+#[test]
+fn the_launch_form_sends_the_account_only_when_it_is_not_the_default() {
+    let two = with_accounts(
+        true,
+        json!([account("home", "available", true), account("a1", "available", false)]),
+    );
+    assert_eq!(form_account(&two, CLAUDE, None), None);
+    assert_eq!(
+        form_account(&two, CLAUDE, Some("home")),
+        None,
+        "the default picked back"
+    );
+    assert_eq!(form_account(&two, CLAUDE, Some("a1")).as_deref(), Some("a1"));
+    assert_eq!(form_account(&two, CLAUDE, Some("gone")), None);
+    // No default among those offered: the first is sent even when none is picked.
+    let no_default = with_accounts(
+        true,
+        json!([
+            account("home", "loginRequired", true),
+            account("a1", "available", false),
+            account("a2", "available", false)
+        ]),
+    );
+    assert_eq!(form_account(&no_default, CLAUDE, None).as_deref(), Some("a1"));
+    assert_eq!(form_account(&no_default, CLAUDE, Some("a2")).as_deref(), Some("a2"));
 }
 
 /// gasho-web's `LaunchMenu`: what a 「＋」's right-click offers, by agent, its problem, and its accounts besides the default.

@@ -110,7 +110,7 @@ use gasho_gpui::file_text::{decode_base64, is_svg};
 use gasho_gpui::folders::{daemon_at_least, folder_choices, repo_folder_name};
 use gasho_gpui::hub::{self, Error, ProtocolMismatch};
 use gasho_gpui::image_view::is_attached_image;
-use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, launch_account, launch_agent};
+use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, form_account, launch_account, launch_agent};
 use gasho_gpui::model::{self, OwnSwitch};
 use gasho_gpui::notify;
 use gasho_gpui::outside::{self, OutsideDismissed};
@@ -4001,12 +4001,12 @@ impl Root {
             }
             return;
         }
-        // Only what differs from what the session uses now is switched.
+        // Only what differs from what the session uses now is switched; a session of an API connection keeps its model.
         let picks = &detail.picks;
-        let model = picks
-            .model
-            .clone()
-            .filter(|id| model::switches(&machine.models, session.model.as_deref(), id));
+        let model = picks.model.clone().filter(|id| {
+            pickers::api_connection(machine, session).is_none()
+                && model::switches(&machine.models, session.model.as_deref(), id)
+        });
         let effort = picks
             .effort
             .clone()
@@ -7222,7 +7222,7 @@ impl Root {
             return;
         }
         let agent = launcher.effective_agent(machine, live);
-        let account = launch_account(machine, agent, launcher.account.as_deref());
+        let account = form_account(machine, agent, launcher.account.as_deref());
         let agent = Some(agent.to_owned());
         let Some((machine, cwd)) = self.launch_folder(cx) else {
             return;
