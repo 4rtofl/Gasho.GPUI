@@ -294,7 +294,8 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
             let chart = CandlestickChart::new(id)
                 .data(bars)
                 .symbol(text(spec, "symbol"))
-                // Web leaves EasyUI's 「NVIDIA Corporation」 and 「NASDAQ」 where the block has none.
+                // None where the block writes none (gasho-web's `{name && …}`, 4rtofl/Gasho.Epic#1073): egpui draws
+                // 「NVIDIA Corporation」 and 「NASDAQ」 unless told, hides an empty exchange, and keeps an empty name's line.
                 .name(text(spec, "name"))
                 .exchange(text(spec, "exchange"))
                 .price_precision(currency_digits(&currency))

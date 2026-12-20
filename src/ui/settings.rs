@@ -49,7 +49,7 @@ use super::{Detail, HEADING_NEW, HEADING_TITLE, Link, Live, Root, Screen, failed
 mod items;
 mod nav;
 
-use nav::Category;
+pub(super) use nav::Category;
 
 const CLAUDE_DEFAULT: &str = "Claude Code の既定";
 /// What the section of a plugin's settings is known by among the sections left open, after it the plugin's id.
@@ -148,7 +148,7 @@ impl Section {
                 "home",
                 "ホームに出す通知",
                 concat!(
-                    "ホームの通知の一覧と「ホーム」の横の数に出す種類です。どの端末でも同じです。",
+                    "ホームの通知の一覧と「ホーム」の横の数、サイドバーとタブのベルに出す種類です。どの端末でも同じです。",
                     "オフにした種類の通知も残り、この端末に届く通知は「この端末に通知する」で決めます。"
                 ),
             ),
@@ -315,7 +315,7 @@ pub(super) struct Settings {
     /// Where that section is among what the page holds, as it was drawn.
     plugin_item: Cell<Option<usize>>,
     /// Where the page is scrolled to.
-    scroll: ScrollHandle,
+    pub(super) scroll: ScrollHandle,
 }
 
 impl Settings {
@@ -358,6 +358,11 @@ impl Settings {
     /// Shows the category 「サイドバー」, at its items (「サイドバーの項目を設定する」 of 「その他のツール」).
     pub(super) fn show_sidebar(&mut self) {
         self.nav.show(Category::Sidebar);
+    }
+
+    /// The category picked: none for the list, or the first shown in its place (gasho-web's `#/settings`).
+    pub(super) fn category(&self) -> Option<Category> {
+        self.nav.category
     }
 
     /// The conversation the size of its text is seen by.
@@ -2290,6 +2295,7 @@ fn sample(detail: &Detail, size: u16, cx: &Context<Root>) -> Div {
         window_height: px(0.),
         in_card: false,
         data_table: false,
+        github_refs: false,
         visual_turn: super::detail::VisualTurn::Past,
     };
     let clock = Clock::new(now_ms());
@@ -2834,6 +2840,19 @@ mod tests {
             reset_codex_effort: false,
             _timeout: gpui::Task::ready(()),
         }
+    }
+
+    // gasho-web's `HomeNotificationsSection`: the kinds count for the bells of the sidebar and the tabs too. Where it
+    // says every browser, this app says every device, as its other sections do.
+    #[test]
+    fn the_home_notifications_say_they_ring_the_bells_of_the_sidebar_and_the_tabs() {
+        assert_eq!(
+            Section::Home.heading().2,
+            concat!(
+                "ホームの通知の一覧と「ホーム」の横の数、サイドバーとタブのベルに出す種類です。どの端末でも同じです。",
+                "オフにした種類の通知も残り、この端末に届く通知は「この端末に通知する」で決めます。"
+            )
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -3803,6 +3822,22 @@ mod screen_tests {
         let path = dir.join("gpui.json");
         std::fs::write(&path, r#"{"server":"http://127.0.0.1:7742"}"#).unwrap();
         path
+    }
+
+    // gasho-web's `#/settings/<category>`, a page of its own: another category opens at its top (`pageOf`).
+    #[gpui::test]
+    fn another_category_opens_at_its_top(app: &mut TestAppContext) {
+        let (root, cx) = screen(app, json!({"version": "1.0.0"}), machine(&[], &json!([])));
+        cx.simulate_resize(size(px(1280.), px(300.)));
+        redraw(&root, cx);
+        let at = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.settings.scroll.offset().y);
+        root.update(cx, |root, _| {
+            root.settings.scroll.set_offset(gpui::point(px(0.), px(-120.)))
+        });
+        redraw(&root, cx);
+        assert_eq!(at(cx), px(-120.), "kept while the category shows");
+        show(&root, cx, Category::About);
+        assert_eq!(at(cx), px(0.));
     }
 
     // gasho-web's `useDefaultAgent`: the section shows once an agent besides Claude Code can be started somewhere, with

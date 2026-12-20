@@ -273,6 +273,7 @@ fn to_input_files_and_session_input_serialization() {
         agent_model: None,
         agent_effort: None,
         files: Some(files),
+        via: None,
     };
     let json = serde_json::to_value(&msg).unwrap();
     assert_eq!(json["type"], "session.input");

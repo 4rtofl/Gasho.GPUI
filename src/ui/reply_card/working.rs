@@ -652,6 +652,7 @@ fn stop_button(
     cx: &Context<Root>,
 ) -> impl IntoElement {
     let id = task.id.clone();
+    let to = drawn.cards.live.session.clone();
     let name = format!("background-list-stop-{key}-{}", task.id);
     let stop = drawn.detail.stops.stop(name.clone(), cx);
     div()
@@ -688,7 +689,7 @@ fn stop_button(
                 stop.presses(
                     b,
                     BUTTON_KEYS,
-                    act(cx, move |this, _, cx| this.stop_task(Some(id.clone()), cx)),
+                    act(cx, move |this, _, cx| this.stop_task(to.clone(), Some(id.clone()), cx)),
                 )
                 .cursor_pointer()
             } else {

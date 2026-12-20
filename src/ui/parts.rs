@@ -1316,7 +1316,13 @@ mod tests {
                 after: Route::Home,
                 asked: false,
             });
-            live.tab_launch = Some(("r2".into(), Launch::at("m1", "/repo")));
+            live.tab_launch = Some(super::super::TabLaunch {
+                request_id: "r2".into(),
+                launch: Launch::at("m1", "/repo"),
+                page: live.route.clone(),
+                title: "repo".into(),
+                handed: false,
+            });
         });
         let (over_root, _) = moving(&root, cx);
         for id in ["tab-background-s1", "tab-removing-s1", "tabs-launching"] {
@@ -2597,7 +2603,14 @@ mod tests {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
         root.update(cx, |root, cx| {
-            live(root).tab_launch = Some(("r1".into(), Launch::at("m1", "/repo")));
+            let live = live(root);
+            live.tab_launch = Some(super::super::TabLaunch {
+                request_id: "r1".into(),
+                launch: Launch::at("m1", "/repo"),
+                page: live.route.clone(),
+                title: "repo".into(),
+                handed: false,
+            });
             root.ws_event(
                 hub_event(json!({
                     "type": "command.result", "requestId": "r1", "machine": "m1",

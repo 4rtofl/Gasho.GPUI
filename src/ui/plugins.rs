@@ -721,7 +721,7 @@ fn own_settings(
 
 /// Whether the settings screen has a section of `info`'s settings: those of its manifest this app changes, or its own
 /// (gasho-web's `usePluginsWithSettings`).
-fn has_settings(info: &PluginInfo) -> bool {
+pub(super) fn has_settings(info: &PluginInfo) -> bool {
     #[cfg(feature = "just-chat")]
     let own = info.id == gasho_gpui_just_chat::JustChat::ID;
     #[cfg(not(feature = "just-chat"))]

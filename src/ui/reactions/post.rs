@@ -4,11 +4,12 @@
 
 //! A Reaction's post: the page of one of its runs among the pages of its conversation (4rtofl/Gasho.Epic#823), as the
 //! prototype draws it. Its heading (「3 件目 · ci-fix が動いた · 14:04」), the event that ran it, and then, while the
-//! session it started is at its prompt, 「いまの様子」 and its activity; once it is done, the answer card with the
-//! session's last reply (or why it started nothing), a button to copy it and 「セッションを開く ↗」.
+//! session it started is at its prompt, what that session does now and its activity, in the card of its latest page
+//! (gasho-web's `RunWorking`, read apart from the conversation open: [`super::AtWork`]); once it is done, the answer
+//! card with the session's last reply (or why it started nothing), a button to copy it and 「セッションを開く ↗」.
 
 use gasho_gpui::automation::{AutomationRun, event_text, skip_text};
-use gasho_gpui::state::{CLAUDE, MachineInfo, SessionStatus};
+use gasho_gpui::state::{CLAUDE, MachineInfo};
 use gpui::{AnyElement, ClipboardItem, Context, FontWeight, SharedString, div, prelude::*, px};
 
 use super::super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
@@ -16,7 +17,7 @@ use super::super::badge::{Tone, badge};
 use super::super::detail::{self, chat_px};
 use super::super::icons::icon;
 use super::super::session_tabs::mark_of;
-use super::super::theme::{AMBER_400, EMERALD, FOREGROUND, MUTED_FG, Ping, SKY_400, TwText, alpha, rgb};
+use super::super::theme::{AMBER_400, FOREGROUND, MUTED_FG, Ping, TwText, alpha, rgb};
 use super::super::{Detail, Root};
 
 /// What a post's page shows of its run.
@@ -32,9 +33,10 @@ pub(in crate::ui) struct Post<'a> {
     pub(in crate::ui) offset: i64,
 }
 
-/// The page of a post.
+/// The page of a post. `at_work`: while its run works, the card of what its session does now, once that is read.
 pub(in crate::ui) fn post_page(
     post: &Post<'_>,
+    at_work: Option<AnyElement>,
     detail: &Detail,
     scale: f32,
     layer: Option<&Slots>,
@@ -90,7 +92,7 @@ pub(in crate::ui) fn post_page(
         )
         .child(event);
     let body = if run.working() {
-        working(post, scale, layer).into_any_element()
+        working(post, at_work, layer)
     } else {
         answer(post, detail, scale, cx).into_any_element()
     };
@@ -113,89 +115,37 @@ fn event_link(run: &AutomationRun, offset: i64, cx: &Context<Root>) -> AnyElemen
     }
 }
 
-/// While the session it started is at its prompt: 「いまの様子」 (what it waits for, or that it works), and the
-/// activity's heading with 「実行中」.
-fn working(post: &Post<'_>, scale: f32, layer: Option<&Slots>) -> impl IntoElement + use<> {
-    let session =
-        (post.run.session_id.as_deref()).and_then(|id| post.machine.sessions.iter().find(|s| s.session_id == id));
-    let now = match session {
-        Some(s) if s.waiting_for.is_some() => s.waiting_for.clone().unwrap_or_default(),
-        Some(s) if s.status == SessionStatus::Waiting => "あなたの答えを待っています。".into(),
-        Some(_) => "作業しています。".into(),
-        None => "セッションを起動しています。".into(),
-    };
-    div()
-        .debug_selector(|| "post-working".into())
-        .flex()
-        .flex_col()
-        .gap_3()
-        .child(
+/// While the session it started is at its prompt (gasho-web's `RunWorking`): the card of what it does now, once its
+/// conversation is read; till then, a line that says it is being read, or, while its working server does not list it
+/// yet, that it works.
+fn working(post: &Post<'_>, at_work: Option<AnyElement>, layer: Option<&Slots>) -> AnyElement {
+    let shown = match at_work {
+        Some(card) => div().debug_selector(|| "post-at-work".into()).child(card),
+        None => {
+            let listed = (post.run.session_id.as_deref())
+                .is_some_and(|id| (post.machine.sessions.iter()).any(|s| s.session_id == id && s.managed));
             div()
-                .flex()
-                .items_start()
-                .gap(px(10.))
-                .rounded(px(14.))
-                .bg(alpha(FOREGROUND(), 0x0a))
-                .px(px(14.))
-                .py_3()
-                .child(div().mt(px(2.)).child(detail::place(
-                    anim::spinner("post-spinner", "loader-circle", 16., rgb(SKY_400)).reduced_to(0.),
-                    layer,
-                )))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(
-                            div()
-                                .text_size(px(11.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(MUTED_FG())
-                                .child("いまの様子"),
-                        )
-                        .child(
-                            div()
-                                .debug_selector(|| "post-now".into())
-                                .text_size(chat_px(14., scale))
-                                .line_height(gpui::relative(1.625))
-                                .text_color(FOREGROUND())
-                                .child(now),
-                        ),
-                ),
-        )
-        .child(
-            div()
-                .min_h(px(32.))
+                .debug_selector(|| "post-reading".into())
                 .flex()
                 .items_center()
                 .gap_2()
-                .py_2()
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child("Activity"),
-                )
-                .child(div().size(px(4.)).rounded_full().bg(alpha(FOREGROUND(), 0x1a)))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .tw_text_xs()
-                        .text_color(FOREGROUND())
-                        .child(detail::place(
-                            anim::pulse("post-running", 1., || {
-                                div().size(px(6.)).rounded_full().bg(rgb(EMERALD))
-                            }),
-                            layer,
-                        ))
-                        .child("実行中"),
-                ),
-        )
+                .tw_text_sm()
+                .text_color(MUTED_FG())
+                .child(detail::place(
+                    anim::spinner("post-spinner", "loader-circle", 16., MUTED_FG()).reduced_to(0.),
+                    layer,
+                ))
+                .child(if listed {
+                    "読み込み中…"
+                } else {
+                    "作業しています…"
+                })
+        }
+    };
+    div()
+        .debug_selector(|| "post-working".into())
+        .child(shown)
+        .into_any_element()
 }
 
 /// Once it is done: the answer card (gasho-web's `ai-response`), with the session's last reply, or why it started

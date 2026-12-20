@@ -20,6 +20,7 @@ pub mod devices_cards;
 pub mod emoji;
 pub mod file_text;
 pub mod folders;
+pub mod github_refs;
 pub mod graph_layout;
 pub mod hub;
 pub mod image_view;

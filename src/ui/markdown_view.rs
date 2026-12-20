@@ -13,6 +13,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gasho_gpui::github_refs::{self, Reading};
 use gasho_gpui::markdown::{self, Alignment, Block, Inline, List, Table};
 use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::reply_visual;
@@ -67,6 +68,9 @@ pub(super) struct Md<'a> {
     pub(super) reply: bool,
     /// A reply's `data-table` is a figure too (the Beta feature `reply-data-table`).
     pub(super) data_table: bool,
+    /// A reply's numbers of issues and pull requests are links with their cards (the Beta feature `github-ref-cards`,
+    /// on a working server that reads GitHub).
+    pub(super) github_refs: bool,
     pub(super) visual_turn: VisualTurn,
     /// The window is at least 640px wide (Tailwind's `sm:`): a figure's tile has `sm:p-5`.
     pub(super) wide: bool,
@@ -319,7 +323,9 @@ impl Md<'_> {
     /// as Chromium rings an `<a>` (`components/markdown.tsx`'s have no ring of their own).
     fn rich(&self, id: SharedString, inlines: Inlines) -> RichText {
         let stops = self.link_stops(&id, &inlines);
-        rich_text(id, Rc::new(inlines)).keys(stops, self.look == Look::Text)
+        let peeks = inlines.links.iter().any(|link| link.peek.is_some());
+        let rich = rich_text(id, Rc::new(inlines)).keys(stops, self.look == Look::Text);
+        if peeks { rich.peeks(self.peeks()) } else { rich }
     }
 
     /// `inlines` drawn as `id`, a piece of the conversation's text in `path`.
@@ -357,9 +363,12 @@ impl Md<'_> {
             })
         };
         let Some(pictures) = self.pictures else {
-            return self.rich_piece(id(0), inlines_in(spans, self.look), path);
+            return self.rich_piece(id(0), self.text_inlines(spans), path);
         };
-        let mut cuts = cut_at_pictures(spans, self.look, &|url| self.picture(url, pictures.online).is_some());
+        let reading = self.reading();
+        let mut cuts = cut_at_pictures(spans, self.look, reading.as_ref(), &|url| {
+            self.picture(url, pictures.online).is_some()
+        });
         if let [Cut::Text(_)] = cuts.as_slice()
             && let Some(Cut::Text(text)) = cuts.pop()
         {
@@ -386,6 +395,18 @@ impl Md<'_> {
             }
         }
         column.children(row).into_any_element()
+    }
+
+    /// How the numbers of issues and pull requests are read in it: only in a reply, with the Beta feature.
+    fn reading(&self) -> Option<Reading> {
+        (self.reply && self.github_refs).then(|| Reading {
+            home: self.detail.github.clone(),
+        })
+    }
+
+    /// The text of `spans` as it is drawn here, without its pictures.
+    pub(super) fn text_inlines(&self, spans: &[Inline]) -> Inlines {
+        inlines_with(spans, self.look, self.reading().as_ref())
     }
 
     /// What the image at `src` shows as a picture, or none where it is its link: neither on the web nor an image on the
@@ -1069,8 +1090,14 @@ fn inlines(spans: &[Inline]) -> Inlines {
 
 /// The text of `spans` as it looks where it is drawn.
 fn inlines_in(spans: &[Inline], look: Look) -> Inlines {
+    inlines_with(spans, look, None)
+}
+
+/// The text of `spans` as it looks where it is drawn, its numbers of issues and pull requests read as `refs` says.
+fn inlines_with(spans: &[Inline], look: Look, refs: Option<&Reading>) -> Inlines {
     let mut built = Built {
         look,
+        refs,
         ..Built::default()
     };
     built.add(spans, HighlightStyle::default());
@@ -1089,9 +1116,15 @@ pub(super) enum Cut {
 
 /// `spans` cut where an image is a picture, as `picture` says by its address: the texts around them, without the line
 /// breaks before a picture nor the spaces between two pictures. An image in a link stays its link.
-pub(super) fn cut_at_pictures(spans: &[Inline], look: Look, picture: &dyn Fn(&str) -> bool) -> Vec<Cut> {
+pub(super) fn cut_at_pictures(
+    spans: &[Inline],
+    look: Look,
+    refs: Option<&Reading>,
+    picture: &dyn Fn(&str) -> bool,
+) -> Vec<Cut> {
     let mut built = Built {
         look,
+        refs,
         picture: Some(picture),
         ..Built::default()
     };
@@ -1115,6 +1148,8 @@ struct Built<'p> {
     broken: bool,
     look: Look,
     titles: Vec<Title>,
+    /// The numbers of issues and pull requests are read, and are links with their cards.
+    refs: Option<&'p Reading>,
 }
 
 impl Built<'_> {
@@ -1160,7 +1195,10 @@ impl Built<'_> {
         for span in spans {
             let start = self.text.len();
             match span {
-                Inline::Text(text) => self.push(text, style, false),
+                Inline::Text(text) => match self.refs.filter(|_| !self.in_link) {
+                    Some(refs) => self.push_refs(text, style, refs),
+                    None => self.push(text, style, false),
+                },
                 Inline::Break if self.text.is_empty() && matches!(self.cuts.last(), Some(Cut::Picture(_))) => {
                     self.cuts.push(Cut::Break);
                 }
@@ -1209,7 +1247,12 @@ impl Built<'_> {
                 ),
                 Inline::Link { label, url } => {
                     let in_link = std::mem::replace(&mut self.in_link, true);
+                    let peek = self.refs.and_then(|_| github_refs::of_url(url));
                     match markdown::safe_href(url) {
+                        Some(href) if peek.is_some() => {
+                            self.add(label, underlined(style, Some(self.decoration())));
+                            self.peek_link(start, &href, peek);
+                        }
                         Some(href) => {
                             self.add(label, underlined(style, Some(self.decoration())));
                             self.link(start, &href, true);
@@ -1273,6 +1316,41 @@ impl Built<'_> {
         }
     }
 
+    /// `text`, its numbers of issues and pull requests links with their cards, underlined as the other links are.
+    fn push_refs(&mut self, text: &str, style: HighlightStyle, refs: &Reading) {
+        let mut at = 0;
+        for found in github_refs::find(text, refs.home.as_ref()) {
+            self.push(&text[at..found.range.start], style, false);
+            let start = self.text.len();
+            self.push(
+                &text[found.range.clone()],
+                underlined(style, Some(self.decoration())),
+                false,
+            );
+            let href = github_refs::url_of(&found.key);
+            let href = if text[found.range.clone()].starts_with("https://") {
+                text[found.range.clone()].to_owned()
+            } else {
+                href
+            };
+            self.peek_link(start, &href, Some(found.key));
+            at = found.range.end;
+        }
+        self.push(&text[at..], style, false);
+    }
+
+    /// A link to an issue or a pull request: it has no `title`, as its card is where the `title` would be.
+    fn peek_link(&mut self, start: usize, href: &str, peek: Option<gasho_gpui::state::GitHubRefKey>) {
+        if self.text.len() > start {
+            self.links.push(Link {
+                range: start..self.text.len(),
+                href: markdown::opens(href).then(|| href.to_owned().into()),
+                hover_underline: true,
+                peek,
+            });
+        }
+    }
+
     fn link(&mut self, start: usize, href: &str, hover_underline: bool) {
         let host = markdown::host_of(href);
         let title = if host.is_empty() {
@@ -1286,6 +1364,7 @@ impl Built<'_> {
                 range: start..self.text.len(),
                 href: markdown::opens(href).then(|| href.to_owned().into()),
                 hover_underline,
+                peek: None,
             });
         }
     }
@@ -1304,6 +1383,7 @@ fn underlined(style: HighlightStyle, color: Option<gpui::Hsla>) -> HighlightStyl
 
 #[cfg(test)]
 mod tests {
+    use gasho_gpui::github_refs::Home;
     use gasho_gpui::markdown::{Html, ListItem, parse};
     use gpui::TextStyle;
 
@@ -1482,7 +1562,7 @@ mod tests {
 
     /// What `text` is cut into where each image is a picture: the texts as written, and the pictures' addresses.
     fn cut(text: &str) -> Vec<String> {
-        cut_at_pictures(&spans_of(text), Look::Text, &|url| !url.ends_with(".md"))
+        cut_at_pictures(&spans_of(text), Look::Text, None, &|url| !url.ends_with(".md"))
             .into_iter()
             .map(|cut| match cut {
                 Cut::Text(text) => text.text.to_string(),
@@ -1532,6 +1612,108 @@ mod tests {
         assert!(inlines(&spans_of("[文書](https://example.com/a)")).titles.is_empty());
     }
 
+    /// The links of `inlines`: each as it is written, where it goes and the number it peeks at.
+    fn links_of(inlines: &Inlines) -> Vec<(String, Option<String>, Option<String>)> {
+        inlines
+            .links
+            .iter()
+            .map(|link| {
+                (
+                    inlines.text[link.range.clone()].to_owned(),
+                    link.href.as_ref().map(|href| href.to_string()),
+                    link.peek
+                        .as_ref()
+                        .map(|key| format!("{}/{}#{}", key.owner, key.repo, key.number)),
+                )
+            })
+            .collect()
+    }
+
+    fn peeking(written: &str, href: &str, named: &str) -> (String, Option<String>, Option<String>) {
+        (written.to_owned(), Some(href.to_owned()), Some(named.to_owned()))
+    }
+
+    // 4rtofl/Gasho.Epic#1156: in a reply, the numbers are links that open GitHub and peek at their card, without a
+    // `title` (the card is where it would be); in code, they stay as written; without the Beta feature, as before.
+    #[test]
+    fn in_a_reply_the_numbers_are_links_that_peek_and_in_code_they_are_not() {
+        let reading = Reading {
+            home: Some(Home {
+                owner: "4rtofl".into(),
+                name: "Gasho.Epic".into(),
+            }),
+        };
+        let card = |text: &str| match markdown::card::parse(text).as_slice() {
+            [Block::Paragraph(spans)] => spans.clone(),
+            other => panic!("{other:?}"),
+        };
+        let text = "#1122 と Gasho.Web#377 と 4rtofl/Gasho.Epic#1117 と https://github.com/4rtofl/Gasho.GPUI/pull/581 \
+                    と [Gasho.GPUI の PR](https://github.com/4rtofl/Gasho.GPUI/pull/596) と `#1122` と [文書](https://example.com/a)";
+        let inlines = inlines_with(&card(text), Look::Card, Some(&reading));
+        assert_eq!(
+            links_of(&inlines),
+            [
+                peeking(
+                    "#1122",
+                    "https://github.com/4rtofl/Gasho.Epic/issues/1122",
+                    "4rtofl/Gasho.Epic#1122"
+                ),
+                peeking(
+                    "Gasho.Web#377",
+                    "https://github.com/4rtofl/Gasho.Web/issues/377",
+                    "4rtofl/Gasho.Web#377"
+                ),
+                peeking(
+                    "4rtofl/Gasho.Epic#1117",
+                    "https://github.com/4rtofl/Gasho.Epic/issues/1117",
+                    "4rtofl/Gasho.Epic#1117"
+                ),
+                peeking(
+                    "https://github.com/4rtofl/Gasho.GPUI/pull/581",
+                    "https://github.com/4rtofl/Gasho.GPUI/pull/581",
+                    "4rtofl/Gasho.GPUI#581"
+                ),
+                peeking(
+                    "Gasho.GPUI の PR",
+                    "https://github.com/4rtofl/Gasho.GPUI/pull/596",
+                    "4rtofl/Gasho.GPUI#596"
+                ),
+                ("文書".to_owned(), Some("https://example.com/a".to_owned()), None),
+            ]
+        );
+        // Only the link that does not peek says where it goes once the pointer rests on it.
+        let titled: Vec<_> = inlines
+            .titles
+            .iter()
+            .map(|title| inlines.text[title.range.clone()].to_owned())
+            .collect();
+        assert_eq!(titled, ["文書"]);
+        // Underlined as the reply's other links are, in the muted color.
+        let number = &inlines.pieces[0];
+        assert_eq!(number.range, 0.."#1122".len());
+        assert!(number.style.underline.is_some());
+
+        // In CommonMark's reading of a reply, the same; in code, a number is no link.
+        let inlines = inlines_with(&spans_of("#1122 と `#1122`"), Look::Text, Some(&reading));
+        assert_eq!(links_of(&inlines).len(), 1);
+        let block = parse("```\n#1122\n```", Html::Skip);
+        assert!(matches!(block.as_slice(), [Block::CodeBlock { .. }]));
+
+        // Without the Beta feature, `#1122` is text and an address the link it was.
+        let inlines = inlines_with(&card(text), Look::Card, None);
+        assert_eq!(
+            links_of(&inlines)
+                .into_iter()
+                .map(|(written, _, peek)| (written, peek.is_some()))
+                .collect::<Vec<_>>(),
+            [
+                ("https://github.com/4rtofl/Gasho.GPUI/pull/581".to_owned(), false),
+                ("Gasho.GPUI の PR".to_owned(), false),
+                ("文書".to_owned(), false),
+            ]
+        );
+    }
+
     #[test]
     fn a_text_is_cut_where_its_images_are_pictures_without_the_breaks_before_them() {
         assert_eq!(cut("前\n![図](a.png)\n後"), ["前", "<a.png>", "↵", "後"]);
@@ -1551,7 +1733,7 @@ mod tests {
 
     #[test]
     fn the_text_after_a_picture_keeps_how_it_is_drawn_from_its_own_start() {
-        let cuts = cut_at_pictures(&spans_of("**太![a](1.png)字**"), Look::Text, &|_| true);
+        let cuts = cut_at_pictures(&spans_of("**太![a](1.png)字**"), Look::Text, None, &|_| true);
         let [Cut::Text(before), Cut::Picture(_), Cut::Text(after)] = cuts.as_slice() else {
             panic!("{cuts:?}");
         };
@@ -1588,6 +1770,49 @@ mod window_tests {
             stop_blocked: false,
             unreadable: false,
         }
+    }
+
+    // 4rtofl/Gasho.Epic#1156: only an agent's reply has its numbers read, not what the user said; and only with the Beta
+    // feature and a gasho-daemon that reads GitHub (`Files::github_refs`).
+    #[test]
+    fn only_a_reply_has_its_numbers_read() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| root_for_test("m1", "s1", cx));
+        root.update(cx, |root, cx| {
+            if let Some(detail) = root.detail_mut() {
+                detail.github = Some(gasho_gpui::github_refs::Home {
+                    owner: "4rtofl".into(),
+                    name: "Gasho.Epic".into(),
+                });
+            }
+            let detail = root.detail_ref().expect("the session is open");
+            let spans = vec![gasho_gpui::markdown::Inline::Text("#1122 を見て".into())];
+            let links = |reply: bool, github_refs: bool, look: super::Look| {
+                let md = super::Md {
+                    detail,
+                    scale: 1.,
+                    look,
+                    reply,
+                    data_table: false,
+                    github_refs,
+                    visual_turn: super::VisualTurn::Past,
+                    wide: false,
+                    pictures: None,
+                    layer: None,
+                    picks: None,
+                    cx: &*cx,
+                };
+                md.text_inlines(&spans).links.len()
+            };
+            assert_eq!(links(true, true, super::Look::Card), 1, "a reply's card");
+            assert_eq!(
+                links(true, true, super::Look::Text),
+                1,
+                "a reply drawn as CommonMark reads it"
+            );
+            assert_eq!(links(false, true, super::Look::Text), 0, "what the user said");
+            assert_eq!(links(true, false, super::Look::Card), 0, "without the Beta feature");
+        });
     }
 
     #[test]
