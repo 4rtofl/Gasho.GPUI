@@ -619,6 +619,27 @@ const ICONS: &[(&str, &str)] = &[
         "agent-qwen-mark",
         r#"<path d="M19.713 2.825h-5.907c0-.251-.066-.503-.196-.728L12.819.728A1.46 1.46 0 0 0 11.559 0h-1.58c-.52 0-1 .275-1.26.728l-2.42 4.19a1.45 1.45 0 0 0 0 1.453l.791 1.37c.26.448.74.727 1.26.727h11.36c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-.79-1.37a1.46 1.46 0 0 0-1.26-.728zM.195 9.905l2.951 5.115a1.46 1.46 0 0 0-.531.531l-.791 1.37a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h4.84c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451L5.086 7.083a1.46 1.46 0 0 0-1.26-.728h-1.58c-.52 0-1 .276-1.26.728l-.79 1.37a1.45 1.45 0 0 0 0 1.452m15.888 13.367 2.951-5.115c.217.125.469.196.728.196h1.582c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-2.42-4.191a1.46 1.46 0 0 0-1.259-.728h-1.582c-.52 0-1 .276-1.259.728l-5.678 9.838a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h1.582c.52 0 1-.275 1.26-.728z" transform="translate(4.8 4.8) scale(0.6)" fill="currentColor" fill-rule="evenodd" stroke="none"/>"#,
     ),
+    // The window's buttons' (src/ui/window_controls.rs), as Windows 11's (Segoe Fluent Icons' ChromeMinimize,
+    // ChromeMaximize, ChromeRestore and ChromeClose): drawn 24px square, one to a pixel, each fills the frame 10px
+    // square at its middle (7 to 17) with lines 1px wide, their middles at the pixels' (n.5) (4rtofl/Gasho.Epic#1160).
+    (
+        "window-minimize",
+        r#"<path d="M7 12.5h10" stroke-width="1" stroke-linecap="butt"/>"#,
+    ),
+    (
+        "window-maximize",
+        r#"<rect width="9" height="9" x="7.5" y="7.5" rx="1" stroke-width="1"/>"#,
+    ),
+    // The front square at the lower left, and of the one behind it, 2px to its upper right, what the front one does
+    // not hide.
+    (
+        "window-restore",
+        r#"<rect width="7" height="7" x="7.5" y="9.5" rx="1" stroke-width="1"/><path d="M9.5 9v-.5a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H15" stroke-width="1" stroke-linecap="butt"/>"#,
+    ),
+    (
+        "window-close",
+        r#"<path d="m7.5 7.5 9 9M16.5 7.5l-9 9" stroke-width="1"/>"#,
+    ),
     // The check of Chromium's checkbox, as it draws one 13px wide, measured on its screen.
     (
         "task-check",

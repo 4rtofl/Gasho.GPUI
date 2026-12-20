@@ -30,12 +30,15 @@ pub const HEIGHT: f32 = 36.;
 pub(super) const PRIORITY: usize = super::palette::PRIORITY + 1;
 /// The red of Windows 11's close button under the pointer.
 const CLOSE_RED: u32 = 0xc42b1c;
-const ICON: f32 = 16.;
-/// The buttons' icons ([`super::icons`]): minimize, maximize, restore (the window maximized) and close.
-const MINIMIZE: &str = "minus";
-const MAXIMIZE: &str = "square";
-const RESTORE: &str = "copy";
-const CLOSE: &str = "x";
+/// The size the icons are drawn at: their SVG's own (24), one to a pixel, so that their lines of 1px lie on the
+/// pixels'. It is even, as the buttons' width and heights, for the icons to lie at whole pixels in them.
+const ICON: f32 = 24.;
+/// The buttons' icons ([`super::icons`]): minimize, maximize, restore (the window maximized) and close, of their own
+/// and not Lucide's, which fill their frame each as it does (4rtofl/Gasho.Epic#1160).
+const MINIMIZE: &str = "window-minimize";
+const MAXIMIZE: &str = "window-maximize";
+const RESTORE: &str = "window-restore";
+const CLOSE: &str = "window-close";
 
 /// The variable that draws the window as on Windows elsewhere too: `GASHO_GPUI_WINDOW_CONTROLS=1`. It is there for a
 /// look at it, to take its pictures on Linux: only Windows does what the buttons and the dragged sidebar ask.
