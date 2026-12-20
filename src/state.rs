@@ -324,7 +324,8 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "Option::is_none")]
         account: Option<String>,
         /// Asks gasho-daemon to tell the agent to write tables as `gasho-ui` `data-table` blocks, kept with the session
-        /// ([`crate::trial::ASKS_FOR_TABLES`]): Gasho Canary's only. An older gasho-daemon lets it go.
+        /// ([`crate::trial::asks_for_tables`]): Gasho Canary's only, where [`MachineInfo::can_launch_tables`]. An older
+        /// gasho-daemon refuses a launch that has it.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         tables: bool,
     },
@@ -1071,6 +1072,10 @@ pub struct MachineInfo {
     /// [`GITHUB_REF_CARDS`](crate::trial::GITHUB_REF_CARDS) is enabled for it. Absent from an older one.
     #[serde(default, rename = "canReadGitHubRefs", deserialize_with = "null_as_default")]
     pub can_read_github_refs: bool,
+    /// Whether gasho-daemon takes `session.launch`'s `tables` (4rtofl/Gasho.Daemon#352): an older one refuses a launch
+    /// that has it. Absent from an older one.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_launch_tables: bool,
     /// The messages to be sent at a time and those that could not be sent, the earliest made first.
     #[serde(default, deserialize_with = "null_as_default")]
     pub scheduled_messages: Vec<ScheduledMessage>,

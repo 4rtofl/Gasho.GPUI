@@ -7357,14 +7357,14 @@ impl Root {
     fn send_for_launcher(
         &mut self,
         what: &str,
-        build: impl FnOnce(&str, &Launcher) -> ClientToHub,
+        build: impl FnOnce(&str, &Launcher, &Machines) -> ClientToHub,
         cx: &mut Context<Self>,
     ) -> Option<String> {
         let request_id = self.request_id();
         let Screen::Connected(live) = &mut self.screen else {
             return None;
         };
-        let message = build(&request_id, live.launcher.as_ref()?);
+        let message = build(&request_id, live.launcher.as_ref()?, &live.machines);
         let sent = live.send(&message);
         let launcher = live.launcher.as_mut()?;
         launcher.notice = None;
@@ -7424,7 +7424,7 @@ impl Root {
         let mut launch = None;
         let sent = self.send_for_launcher(
             "起動できませんでした",
-            |request_id, _| {
+            |request_id, _, machines| {
                 let made = Launch {
                     machine,
                     cwd,
@@ -7432,7 +7432,7 @@ impl Root {
                     agent,
                     account,
                 };
-                let message = made.message(request_id, false);
+                let message = made.message(request_id, false, machines);
                 launch = Some(made);
                 message
             },
@@ -7454,7 +7454,7 @@ impl Root {
         };
         let sent = self.send_for_launcher(
             "起動できませんでした",
-            |request_id, _| launch.message(request_id, true),
+            |request_id, _, machines| launch.message(request_id, true, machines),
             cx,
         );
         if let (Some(request_id), Some(launcher)) = (sent, self.launcher_mut()) {
@@ -8165,7 +8165,7 @@ impl Root {
             agent,
             account,
         };
-        match live.send(&launch.message(&request_id, false)) {
+        match live.send(&launch.message(&request_id, false, &live.machines)) {
             Ok(()) => {
                 live.tab_launch = Some(TabLaunch {
                     request_id,

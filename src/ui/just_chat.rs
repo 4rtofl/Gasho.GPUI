@@ -293,7 +293,8 @@ fn call(machine: &str, method: &str, params: Value, summary: Option<&str>) -> Pl
     call
 }
 
-fn launch_command(request_id: String, key: &Key, chat: &Chat) -> ClientToHub {
+/// The launch of `chat`; `tables`: [`gasho_gpui::trial::asks_for_tables`] of its working server.
+fn launch_command(request_id: String, key: &Key, chat: &Chat, tables: bool) -> ClientToHub {
     ClientToHub::SessionLaunch {
         request_id,
         machine: key.machine.clone(),
@@ -305,7 +306,7 @@ fn launch_command(request_id: String, key: &Key, chat: &Chat) -> ClientToHub {
         effort: chat.options.effort.clone(),
         profile: Some(SessionProfile::Chat),
         account: None,
-        tables: gasho_gpui::trial::ASKS_FOR_TABLES,
+        tables,
     }
 }
 
@@ -708,7 +709,12 @@ impl Root {
             return;
         }
         live.chat.conversation.phase = Phase::Starting;
-        self.chat_command(Operation::Launch(key.clone()), |id| launch_command(id, &key, &chat), cx);
+        let tables = gasho_gpui::trial::asks_for_tables(machine(live, &key.machine));
+        self.chat_command(
+            Operation::Launch(key.clone()),
+            |id| launch_command(id, &key, &chat, tables),
+            cx,
+        );
     }
 
     fn chat_attach(&mut self, key: Key, session_id: String, cx: &mut Context<Self>) {
@@ -1422,7 +1428,7 @@ mod tests {
                 assert!(retained.session_id.is_none());
                 assert!(matches!(&live.chat.conversation.phase, Phase::StartFailed(reason) if !reason.is_empty()));
                 assert_eq!(
-                    serde_json::to_value(launch_command("retry".into(), &key, retained)).unwrap(),
+                    serde_json::to_value(launch_command("retry".into(), &key, retained, false)).unwrap(),
                     json!({
                         "type": "session.launch", "requestId": "retry", "machine": "machine",
                         "cwd": "/just-chat/chats/chat", "agent": "codex", "effort": "high",

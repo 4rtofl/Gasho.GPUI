@@ -60,7 +60,7 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | session-tab-pin | 定数 `SESSION_TAB_PIN` | タブの固定 |
 | senju | 定数 `SENJU` | Senju の画面と、画面のツールの質問のカード |
 | reactions | 定数 `REACTIONS` | 「自動処理」に代わる Reactions |
-| reply-data-table | 定数 `ASKS_FOR_TABLES`・`DATA_TABLES` | 表を `data-table` で書かせ（`session.launch` の `tables`）、表として描く |
+| reply-data-table | `asks_for_tables`・定数 `DATA_TABLES` | 表を `data-table` で書かせ（`session.launch` の `tables`。`canLaunchTables` を言う gasho-daemon にだけ送る）、表として描く |
 | qwen-code | 定数 `OTHER_AGENTS`・`offers_agent` | Qwen Code のセッション |
 | chat-attachments | 定数 `CHAT_ATTACHMENTS` | Just Chat の入力欄へのファイルの添付 |
 | antigravity-usage | 定数 `ANTIGRAVITY_USAGE` | Antigravity のプランの使用量 |

@@ -137,8 +137,10 @@ impl Launch {
         }
     }
 
-    /// The launch, `trust` only when the person agreed to trust the folder.
-    pub fn message(&self, request_id: &str, trust: bool) -> ClientToHub {
+    /// The launch, `trust` only when the person agreed to trust the folder, on its working server of `machines` (whether
+    /// it asks for tables: [`crate::trial::asks_for_tables`]).
+    pub fn message(&self, request_id: &str, trust: bool, machines: &Machines) -> ClientToHub {
+        let machine = machines.list.iter().find(|m| m.id == self.machine);
         ClientToHub::SessionLaunch {
             request_id: request_id.into(),
             machine: self.machine.clone(),
@@ -150,7 +152,7 @@ impl Launch {
             effort: None,
             profile: None,
             account: self.account.clone(),
-            tables: crate::trial::ASKS_FOR_TABLES,
+            tables: crate::trial::asks_for_tables(machine),
         }
     }
 }

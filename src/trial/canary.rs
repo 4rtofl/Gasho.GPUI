@@ -4,15 +4,18 @@
 
 //! Gasho Canary's side of [`crate::trial`]: the trial features outside the screens.
 
-use crate::state::{ANTIGRAVITY, CODEX, QWEN};
+use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN};
 
 /// chat-attachments (4rtofl/Gasho.Epic#1002): a chat's box (Just Chat) attaches files as a session's does
 /// ([`crate::attachment::allows_attachments`]).
 pub const CHAT_ATTACHMENTS: bool = true;
 
 /// reply-data-table (4rtofl/Gasho.Epic#851): sessions are started asking gasho-daemon to have tables written as
-/// `gasho-ui` `data-table` blocks (`session.launch`'s `tables`; an older gasho-daemon lets it go)…
-pub const ASKS_FOR_TABLES: bool = true;
+/// `gasho-ui` `data-table` blocks (`session.launch`'s `tables`), on a working server whose gasho-daemon says it takes
+/// it ([`MachineInfo::can_launch_tables`]): an older one refuses a launch that asks for it.
+pub fn asks_for_tables(machine: Option<&MachineInfo>) -> bool {
+    machine.is_some_and(|machine| machine.can_launch_tables)
+}
 
 /// …and a reply's `data-table` block is a figure ([`crate::reply_visual::read_block`]).
 pub const DATA_TABLES: bool = true;

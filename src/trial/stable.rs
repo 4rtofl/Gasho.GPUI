@@ -4,14 +4,16 @@
 
 //! Gasho's side of [`crate::trial`]: none of the trial features.
 
-use crate::state::{ANTIGRAVITY, CODEX, QWEN};
+use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN};
 
 /// A chat's box (Just Chat) takes no files: a session's alone does ([`crate::attachment::allows_attachments`]).
 pub const CHAT_ATTACHMENTS: bool = false;
 
 /// Sessions are started without asking gasho-daemon to have tables written as `gasho-ui` `data-table` blocks
-/// (`session.launch`'s `tables`).
-pub const ASKS_FOR_TABLES: bool = false;
+/// (`session.launch`'s `tables`), whatever the working server takes.
+pub fn asks_for_tables(_machine: Option<&MachineInfo>) -> bool {
+    false
+}
 
 /// A reply's `data-table` block is not a figure ([`crate::reply_visual::read_block`]).
 pub const DATA_TABLES: bool = false;
