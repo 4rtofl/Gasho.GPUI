@@ -379,6 +379,7 @@ impl Render for Shell {
             .key_context("Gasho")
             .track_focus(&root.focus)
             .capture_key_down(window.listener_for(&self.root, Root::copy_picked))
+            .capture_key_down(window.listener_for(&self.root, Root::shortcut_key_down))
             .on_key_down(window.listener_for(&self.root, Root::key_down))
             .on_mouse_move(window.listener_for(&self.root, |this, event: &MouseMoveEvent, _, cx| {
                 this.drag_edges(event, cx);
