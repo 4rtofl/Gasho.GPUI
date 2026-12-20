@@ -3845,6 +3845,12 @@ mod senju_tests {
     }
 
     #[test]
+    fn this_app_says_it_follows_the_beta_feature_worktree_remove_background() {
+        assert_eq!(WORKTREE_REMOVE_BACKGROUND, "worktree-remove-background");
+        assert!(BETA_FEATURES.contains(&WORKTREE_REMOVE_BACKGROUND));
+    }
+
+    #[test]
     fn a_session_is_switched_to_another_account_with_session_switch_account() {
         assert!(BETA_FEATURES.contains(&SESSION_ACCOUNT_SWITCH));
         let switch = ClientToHub::SessionSwitchAccount {

@@ -493,10 +493,11 @@ mod tests {
         ]
         .map(|(machine, path)| worktree::key(machine, path));
         let list = MachineList::from(machines.to_vec());
-        assert!(!BulkRemove::can_remove(&list, &keys[..3]));
-        assert!(BulkRemove::can_remove(&list, &keys));
+        let none = RemoveInTurn::default();
+        assert!(!BulkRemove::can_remove(&list, &none, &keys[..3]));
+        assert!(BulkRemove::can_remove(&list, &none, &keys));
 
-        let mut d = BulkRemove::new(&machines, &keys);
+        let mut d = BulkRemove::new(&machines, &none, &keys);
         for (target, expected) in d.targets.iter().zip([
             Some("main の worktree"),
             Some("リポジトリの外"),
@@ -706,6 +707,67 @@ mod tests {
                 assert!(root.bulk_remove_mut().is_none(), "closed once all are removed");
                 assert_eq!(root.notice.as_deref(), Some("ブランチ first は残りました。"));
                 assert!(!kept(root, "/first"));
+                let (client, _) = root.live_mut().unwrap().ws.take().unwrap();
+                client.join();
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+        server.join().unwrap();
+    }
+
+    // gasho-web's `BatchRemoveDialog` with the Beta feature worktree-remove-background: it closes once pressed, the
+    // worktrees go one after another on their working server, those being removed are left out of another selection's
+    // dialog, and those with changes that would be lost are asked again together, at the second press.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn with_the_beta_feature_the_selection_is_removed_in_turn_and_asked_again_together() {
+        use super::super::remove_in_turn::tests::{WAIT, answer, background, hub, working_server};
+        use crate::ui::tests::root_for_test;
+        use serde_json::json;
+
+        let (client, wire, server) = hub();
+        gpui_platform::headless().run(move |cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let live = root.live_mut().unwrap();
+                live.route = Route::Home;
+                live.machines.list = vec![working_server()].into();
+                live.machines.beta = Some(background(true));
+                live.ws = Some((client, cx.spawn(async |_, _| {})));
+                let keys = ["/first", "/second"].map(|path| worktree::key("m1", path));
+                root.open_bulk_remove(&keys, cx);
+                root.confirm_bulk_remove(cx);
+                assert!(root.live_mut().unwrap().dialog.is_none(), "closed at once");
+                let first = wire.recv_timeout(WAIT).unwrap();
+                assert_eq!(first["path"], "/first");
+                assert_eq!(first["branch"], "first");
+                assert!(wire.try_recv().is_err(), "/second waits for /first");
+
+                let live = root.live_mut().unwrap();
+                assert!(keys.iter().all(|key| live.remove_in_turn.removing(key)));
+                assert!(!BulkRemove::can_remove(&live.machines.list, &live.remove_in_turn, &keys));
+                root.open_bulk_remove(&[keys[1].clone(), worktree::key("m1", "/repo")], cx);
+                assert!(root.bulk_remove_mut().is_some_and(|d| d.removable().count() == 0
+                    && matches!(&d.targets[0].outcome, Outcome::Excluded(reason) if reason == "削除しています。")));
+                root.close_modal(cx);
+
+                let changes = json!({"ok": false, "changes": {"uncommitted": 1, "unpushed": 0}});
+                answer(root, &first, changes.clone(), cx);
+                let second = wire.recv_timeout(WAIT).unwrap();
+                assert_eq!(second["path"], "/second");
+                root.ask_worktree_again(cx);
+                assert!(root.live_mut().unwrap().dialog.is_none(), "asked once both are over");
+                answer(root, &second, changes, cx);
+                root.ask_worktree_again(cx);
+                let d = root.bulk_remove_mut().expect("both asked again together");
+                assert_eq!(d.removable().count(), 2);
+                assert_eq!(d.candidates().filter(|(_, t)| t.outcome.changes().is_some()).count(), 2);
+                assert!(d.delete_branch);
+
+                root.confirm_bulk_remove(cx);
+                assert!(root.live_mut().unwrap().dialog.is_none());
+                let forced = wire.recv_timeout(WAIT).unwrap();
+                assert_eq!((&forced["path"], &forced["force"]), (&json!("/first"), &json!(true)));
                 let (client, _) = root.live_mut().unwrap().ws.take().unwrap();
                 client.join();
             });

@@ -1866,6 +1866,32 @@ pub(super) mod tests {
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
+    // gasho-web's row of a worktree (`worktreeRow`'s `badge`): 「削除中」 while it is removed in the background (the Beta
+    // feature worktree-remove-background), before 「オフライン」 and 「確認」.
+    #[test]
+    fn a_row_says_it_is_being_removed_before_it_is_offline_or_waits() {
+        let entry = |connected: bool| {
+            let machine: MachineInfo = serde_json::from_value(serde_json::json!({
+                "id": "m1", "name": "box", "connected": connected,
+                "sessions": [{"sessionId": "s1", "cwd": "/wt", "managed": true, "status": "waiting",
+                              "worktree": {"path": "/wt", "repo": "/repo", "branch": "wt"}}]
+            }))
+            .unwrap();
+            worktree::worktrees(&[machine]).remove(0)
+        };
+        let (online, offline) = (entry(true), entry(false));
+        assert_eq!(row_badge(&online, false, false), Some("確認"));
+        assert_eq!(row_badge(&offline, false, false), Some("オフライン"));
+        assert_eq!(row_badge(&online, false, true), Some("削除中"));
+        assert_eq!(row_badge(&offline, false, true), Some("削除中"));
+        let idle = WorktreeEntry {
+            sessions: vec![],
+            ..online
+        };
+        assert_eq!(row_badge(&idle, false, false), None);
+        assert_eq!(row_badge(&idle, true, false), Some("確認"), "one folded under it waits");
+    }
+
     // gasho-web's 端末 badge (`updateToTell`, `hubUpdateToTell`) and プラグイン's (`updateCount` + `notInCatalog`).
     #[test]
     fn devices_tell_an_update_and_plugins_count_those_the_catalog_no_longer_lists() {

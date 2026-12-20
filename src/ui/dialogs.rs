@@ -51,6 +51,7 @@ pub(super) mod account_add;
 mod bulk_remove;
 mod plugin_confirm;
 mod reaction;
+mod remove_in_turn;
 mod repo_unregister;
 pub(super) mod schedule;
 mod screen_grant;
@@ -4060,6 +4061,24 @@ fn shows_removed_worktree(route: &Route, machine: &str, path: &str, ended: &[Str
 #[cfg(test)]
 mod tests {
     use super::{menu_step, next_stop};
+
+    // gasho-web's 「ローカルのブランチ <code className="font-mono">…</code> も消す」 of the dialog removing a worktree.
+    #[test]
+    fn the_local_branch_to_delete_is_named_in_the_monospaced_font() {
+        use super::super::rich_text::Piece;
+
+        let label = super::delete_branch_label("feat/615-x");
+        assert_eq!(label.text.as_ref(), "ローカルのブランチ feat/615-x も消す");
+        let at = "ローカルのブランチ ".len();
+        assert_eq!(
+            label.pieces,
+            [Piece {
+                range: at..at + "feat/615-x".len(),
+                style: gpui::HighlightStyle::default(),
+                mono: true,
+            }]
+        );
+    }
 
     // Radix's menus: ↑↓ go past what cannot be used and stop at the ends, Home and End go to the first and the last
     // that can; with none highlighted, ↓ highlights the first and ↑ the last.
