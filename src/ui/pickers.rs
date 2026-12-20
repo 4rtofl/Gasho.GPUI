@@ -1945,6 +1945,8 @@ mod tests {
         // Opened: 戻る, then the other models.
         let opened = p.opened(true);
         assert_eq!(ids(&opened.models), [BACK, "claude-opus-4-8"]);
+        // The button still names the session's model, which is among the upper rows.
+        assert_eq!(opened.choice(&opened.model).map(|c| c.name.as_str()), Some("Opus 5.5"));
         assert_eq!(opened.pick_model(BACK), Pick::More(false));
         assert_eq!(
             opened.pick_model("claude-opus-4-8"),
