@@ -3671,6 +3671,26 @@ mod chat_box_tests {
         }
     }
 
+    // `prompt-input.tsx`'s `title` of the send button, by the pointer (4rtofl/Gasho.Epic#1139): 停止（Esc） while it
+    // stops the agent, else 予約 while a time is picked for the message (`sendLabel`), 実行 for a shell command, or 送信.
+    #[test]
+    fn the_send_button_says_what_it_does_under_the_pointer() {
+        let (stop, scheduled, shell) = (true, true, true);
+        assert_eq!(send_title(!stop, !scheduled, !shell), "送信");
+        assert_eq!(send_title(!stop, !scheduled, shell), "実行");
+        assert_eq!(send_title(!stop, scheduled, shell), "予約");
+        assert_eq!(send_title(stop, scheduled, shell), "停止（Esc）");
+
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        root.update(cx, |root, cx| {
+            root.detail_mut().unwrap().send_at = Some(now_ms() as i64 + 3_600_000);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(titled(cx, "send"));
+    }
+
     // `prompt-input.tsx`: no row of the "/" list is chosen until ↑↓ choose one; Enter then sends what was typed, and
     // Tab puts the chosen row, or the first.
     #[test]
