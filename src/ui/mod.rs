@@ -2126,39 +2126,37 @@ const CLONE_REPO: usize = 8;
 const CLONE_AS: usize = 9;
 /// The fields of the launch form, which the home's form keeps while a dialog is open over it.
 const LAUNCH_FIELDS: [usize; 5] = [FOLDER, LAUNCH_NAME, FOLDER_NAME, CLONE_REPO, CLONE_AS];
-/// The folder to register a repository by, in the repositories' dialog.
-const REPO_PATH: usize = 10;
-const WORKTREE_NAME: usize = 11;
+const WORKTREE_NAME: usize = 10;
 /// The name of a heading to add, and of the heading being renamed, on the settings screen.
-const HEADING_NEW: usize = 12;
-const HEADING_TITLE: usize = 13;
+const HEADING_NEW: usize = 11;
+const HEADING_TITLE: usize = 12;
 /// The text to replace in the names of the worktrees selected together, and what to replace it with.
-const NAMES_SEARCH: usize = 14;
-const NAMES_REPLACE: usize = 15;
+const NAMES_SEARCH: usize = 13;
+const NAMES_REPLACE: usize = 14;
 /// A registered device's new name, in its dialog on the devices' screen.
-const DEVICE_NAME: usize = 16;
+const DEVICE_NAME: usize = 15;
 /// What narrows the list of the turns, on the session's pages.
-const PAGE_QUERY: usize = 17;
+const PAGE_QUERY: usize = 16;
 /// 「設定を探す」, on the settings screen.
-const SETTINGS_QUERY: usize = 18;
+const SETTINGS_QUERY: usize = 17;
 /// 「名前や ID で探す」, on the 「Beta 機能」 screen.
-const BETA_QUERY: usize = 19;
+const BETA_QUERY: usize = 18;
 /// The name of a fork, in its dialog.
-const FORK_NAME: usize = 20;
+const FORK_NAME: usize = 19;
 /// The name of a session, in the dialog its menu opens.
-pub(crate) const SESSION_NAME: usize = 21;
+pub(crate) const SESSION_NAME: usize = 20;
 /// The one box of the clone palette: the repository, the place, then the name.
-const CLONE_QUERY: usize = 22;
+const CLONE_QUERY: usize = 21;
 /// The code a login shows, pasted in the dialog that adds an account (unified-accounts).
-const ACCOUNT_CODE: usize = 23;
+const ACCOUNT_CODE: usize = 22;
 /// An API connection's name, URL, model, context and key, in the dialog that registers it (unified-accounts).
-const API_NAME: usize = 24;
-const API_URL: usize = 25;
-const API_MODEL: usize = 26;
-const API_TOKENS: usize = 27;
-const API_KEY: usize = 28;
+const API_NAME: usize = 23;
+const API_URL: usize = 24;
+const API_MODEL: usize = 25;
+const API_TOKENS: usize = 26;
+const API_KEY: usize = 27;
 /// A Reaction's name, in the dialog that makes it and changes it (4rtofl/Gasho.Epic#823).
-pub(crate) const REACTION_NAME: usize = 29;
+pub(crate) const REACTION_NAME: usize = 28;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SidePanel {
@@ -2175,11 +2173,11 @@ pub struct Root {
     path: Result<PathBuf, String>,
     screen: Screen,
     /// The fields, by [`URL`], [`NAME`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
-    /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`REPO_PATH`], [`WORKTREE_NAME`], [`HEADING_NEW`],
+    /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`WORKTREE_NAME`], [`HEADING_NEW`],
     /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`DEVICE_NAME`], [`PAGE_QUERY`], [`SETTINGS_QUERY`], [`BETA_QUERY`],
     /// [`FORK_NAME`], [`SESSION_NAME`], [`CLONE_QUERY`], [`ACCOUNT_CODE`], [`API_NAME`], [`API_URL`], [`API_MODEL`],
     /// [`API_TOKENS`], [`API_KEY`] and [`REACTION_NAME`].
-    inputs: [Entity<TextInput>; 30],
+    inputs: [Entity<TextInput>; 29],
     /// The boxes of the registration code ([`CODE_GROUPS`]); the tests' roots have none unless they make it.
     code: Option<Entity<OTPInput>>,
     /// The fields of [`LAUNCH_FIELDS`] not in [`Self::inputs`] now: the home's form's while a dialog is open over it,
@@ -2367,7 +2365,6 @@ impl Root {
             cx.new(|cx| launch_field(FOLDER_NAME, cx)),
             cx.new(|cx| launch_field(CLONE_REPO, cx)),
             cx.new(|cx| launch_field(CLONE_AS, cx)),
-            cx.new(|cx| TextInput::new(false, "", "/home/me/repos/…（絶対パス）", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
             cx.new(|cx| TextInput::new(false, "", "新しい見出しの名前", cx).field().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "見出しの名前", cx).field().tab_stop()),
@@ -2962,6 +2959,10 @@ impl Root {
                 self.clear_inflight_inputs();
                 self.resends_lost(cx);
                 self.read_failed_media_again(cx);
+                // gasho-web's `SessionHistory`: the past conversations open are read again as the connection comes back.
+                if self.popover == Some(Popover::History) {
+                    self.read_tab_history(cx);
+                }
             }
             ws::Event::Reconnecting { .. } => {
                 live.link = Link::Reconnecting;
@@ -2980,6 +2981,7 @@ impl Root {
                 #[cfg(feature = "just-chat")]
                 self.chat_disconnected(cx);
                 self.sidebar.placing.clear();
+                self.tab_sort.connection_lost();
             }
             ws::Event::Message(message) => {
                 if matches!(
@@ -3237,6 +3239,7 @@ impl Root {
                     self.place_result(&request_id, &result, cx);
                     self.worktree_history_result(&request_id, &result, cx);
                     self.reactions_result(&request_id, &result, cx);
+                    self.pin_result(&request_id, &result, cx);
                     #[cfg(feature = "just-chat")]
                     self.chat_command_result(&request_id, &result, cx);
                 }
@@ -3290,7 +3293,7 @@ impl Root {
             Screen::Retry => &[URL],
             Screen::Connected(live) => {
                 if let Some(dialog) = &live.dialog {
-                    return dialog.visible_fields(live);
+                    return dialog.visible_fields();
                 }
                 if let Some(launcher) = &live.launcher {
                     return launcher::visible_fields(live, launcher, &self.inputs, cx);
@@ -3484,7 +3487,6 @@ impl Root {
                 FOLDER | LAUNCH_NAME => self.launch(cx),
                 FOLDER_NAME => self.make_folder(cx),
                 CLONE_REPO | CLONE_AS => self.clone_in_launcher(cx),
-                REPO_PATH => self.register_typed(cx),
                 WORKTREE_NAME => self.save_worktree_name(false, cx),
                 FORK_NAME => self.send_fork(cx),
                 ACCOUNT_CODE => self.send_account_code(cx),
@@ -5151,6 +5153,8 @@ impl Render for Root {
         self.working = self.sync_working(cx);
         self.ask_usage_each_minute(cx);
         self.sync_sent_page();
+        // The fields first: 「登録する」 beside each is a control of the dialog.
+        self.sync_repo_fields(cx);
         self.sync_dialog_focus(cx);
         self.sync_offer_lists(window, cx);
         self.sync_menu_focus(window, cx);
@@ -5188,6 +5192,7 @@ impl Render for Root {
                 .additional_fields()
                 .any(|f| f.read(cx).focus_handle(cx).is_focused(window))
             && !self.panel_image_focused(window)
+            && !self.new_file_button_focused(window)
             && !self.revise_focused(window)
             && !self.terminal_focused(window)
             && !self.dialog_control_focused(window, cx)
@@ -5319,6 +5324,7 @@ impl Render for Root {
                     layers: self.parts.layers(),
                     tabs: &self.tab_sort,
                     wide: window.viewport_size().width >= px(reply_card::WIDE),
+                    window_width: self.sidebar.window_width,
                     tall: window.viewport_size().height,
                     toolbar: &self.toolbar_focus,
                     list_active: self.list_keys.active,
@@ -5340,7 +5346,8 @@ impl Render for Root {
                 let entry = live.machines.list.worktrees().iter().find(|e| e.key == key);
                 let outside_banner = self.outside_banner_for(live, machine, path);
                 let layers = self.parts.layers();
-                pages::render_worktree(live, machine, entry, self.popover, outside_banner, layers, cx)
+                let width = self.sidebar.window_width;
+                pages::render_worktree(live, machine, entry, self.popover, outside_banner, layers, width, cx)
                     .into_any_element()
             }
             (Route::Devices, _, _) => {
@@ -5452,6 +5459,7 @@ impl Render for Root {
                 &self.inputs,
                 &self.dialog_focus,
                 &self.parts.modal_motion,
+                self.sidebar.window_width,
                 cx,
             )),
             (None, None) => None,
@@ -6550,6 +6558,10 @@ impl Root {
                 let search = search.read(cx);
                 search.focus_handle(cx).is_focused(window) && search.is_composing()
             })
+            || self
+                .dialog_focus
+                .focused_repo_field(window, cx)
+                .is_some_and(|field| field.read(cx).is_composing())
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -6603,7 +6615,10 @@ impl Root {
                     && self.palette.is_none()
                     && !self.modal_open()
                     && self.panel_image_focused(window)
-                    && self.step_panel_image(if keystroke.key == "left" { -1 } else { 1 }, cx) => {}
+                    && self.panel_image_has_others() =>
+            {
+                self.step_panel_image(if keystroke.key == "left" { -1 } else { 1 }, cx);
+            }
             // The buttons under the message box and their lists (gasho-web's `ModelPicker`, Radix's menu).
             _ if self.toolbar_key(keystroke, window, cx) => {}
             "tab" if !m.control && !m.alt && !m.platform && !m.function && self.tab_session(m.shift, window, cx) => {}
@@ -8935,7 +8950,6 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(true, "", "", cx).prompt().tab_stop()),
-            cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),

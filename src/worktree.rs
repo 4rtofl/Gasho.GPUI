@@ -421,8 +421,13 @@ pub fn unregister_problem(machine: &MachineInfo, path: &str) -> Option<String> {
     if !machine.connected {
         return Some(format!("{} はオフラインです。", machine.name));
     }
-    (!machine.repos.iter().any(|r| r.path == path))
-        .then(|| format!("{} に登録していないリポジトリです。", machine.name))
+    let Some(repos) = &machine.repos else {
+        return Some(format!(
+            "{} の gasho-daemon は古いため、リポジトリの登録を外せません。gasho-daemon を更新してください。",
+            machine.name
+        ));
+    };
+    (!repos.iter().any(|r| r.path == path)).then(|| format!("{} に登録していないリポジトリです。", machine.name))
 }
 
 /// What the sidebar lists of a repository once it is taken off its working server (gasho-web's `UnregisterPlan`).
@@ -446,8 +451,12 @@ pub fn unregister_plan(machines: &[MachineInfo], kept: &Kept, machine: &str, pat
     };
     let before = of(machines);
     let mut taken_off = machines.to_vec();
-    for m in taken_off.iter_mut().filter(|m| m.id == machine) {
-        m.repos.retain(|r| r.path != path);
+    for repos in taken_off
+        .iter_mut()
+        .filter(|m| m.id == machine)
+        .filter_map(|m| m.repos.as_mut())
+    {
+        repos.retain(|r| r.path != path);
     }
     let after = of(&taken_off);
     let staying: Vec<_> = after.iter().filter(|w| !w.sessions.is_empty()).collect();
@@ -514,7 +523,7 @@ pub fn worktrees_with(machines: &[MachineInfo], kept: &Kept) -> Vec<WorktreeEntr
     }
     let with_sessions = list.len();
     for machine in machines {
-        for repo in &machine.repos {
+        for repo in machine.repos.iter().flatten() {
             for t in &repo.worktrees {
                 let k = (machine.id.as_str(), t.path.as_str());
                 let label = t.branch.clone().unwrap_or_else(|| basename(&t.path).to_owned());
@@ -555,6 +564,7 @@ pub fn worktrees_with(machines: &[MachineInfo], kept: &Kept) -> Vec<WorktreeEntr
         let registered = machine
             .repos
             .iter()
+            .flatten()
             .any(|repo| Some(&repo.path) == r.repo_folder.as_ref());
         if at.contains_key(&k) || registered {
             continue;

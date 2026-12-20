@@ -4,8 +4,15 @@
 
 //! Above a session, as on gasho-web (`components/session-tabs.tsx`, `views/session.tsx`): the tabs of the sessions in
 //! the same worktree, with the worktree's past conversations before them, "+" after them and the header's toggle at the
-//! right end; then the header, which can be hidden. While the Beta feature tab-question-bubble is on, a session's tab
-//! shows 「✋質問」 under it for a while when the session comes to wait for an answer ([`question_bubble`]).
+//! right end; then the header, which can be hidden.
+//!
+//! While the Beta feature session-tab-pin is enabled, a tab's menu also pins it (as Chrome does): the pinned tabs come
+//! first, with their status and agent only (the name shows on hover and in the menu), without their "×", and are dragged
+//! among themselves only. gasho-daemon keeps which are pinned, for every screen; their order is this app's, as the
+//! others'. A tab pinned goes after the tabs pinned, and one unpinned before the others.
+//!
+//! While the Beta feature tab-question-bubble is on, a session's tab, pinned or not, shows 「✋質問」 under it for a while
+//! when the session comes to wait for an answer ([`question_bubble`]).
 
 use crate::ui::theme::rgb;
 use std::cell::RefCell;
@@ -19,8 +26,8 @@ use gasho_gpui::hub;
 use gasho_gpui::launch::{account_choices, launch_menu, launch_title};
 use gasho_gpui::motion::Tween;
 use gasho_gpui::state::{
-    ANTIGRAVITY, AgentAccount, CLAUDE, CODEX, MachineInfo, Machines, OTHER_AGENTS, QWEN, SessionInfo, SessionRepo,
-    SessionStatus, TAB_QUESTION_BUBBLE, agent_name, agent_of, display_name,
+    ANTIGRAVITY, AgentAccount, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo, Machines, OTHER_AGENTS, QWEN,
+    SESSION_TAB_PIN, SessionInfo, SessionRepo, SessionStatus, TAB_QUESTION_BUBBLE, agent_name, agent_of, display_name,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, basename, shown_status};
@@ -50,7 +57,7 @@ use super::{Detail, History, Live, OutsideBanner, Popover, Root, Route, Screen, 
 /// The tabs put in another order by dragging them, as gasho-web's (`useSortable` with `mode: "row"`), and the order
 /// each worktree's were left in.
 pub(super) struct TabSort {
-    sort: Sorter<String>,
+    sort: Sorter<TabList>,
     /// [`gasho_gpui::config::Config::tab_order`].
     order: BTreeMap<String, Vec<String>>,
     /// What the tabs scroll in, sideways.
@@ -58,6 +65,8 @@ pub(super) struct TabSort {
     /// The session whose tab was last scrolled into view. gasho-web makes the tabs anew for each session opened, and
     /// scrolls its tab into view from the start of the row (`scrollIntoView` with `inline: "nearest"`).
     scrolled_to: RefCell<Option<(String, String)>>,
+    /// The `session.pin`s not answered yet.
+    pinning: Vec<Pinning>,
 }
 
 impl TabSort {
@@ -70,6 +79,7 @@ impl TabSort {
             order,
             scroll,
             scrolled_to: RefCell::default(),
+            pinning: Vec::new(),
         }
     }
 
@@ -77,6 +87,99 @@ impl TabSort {
     fn saved(&self, key: &str) -> &[String] {
         self.order.get(key).map_or(&[], Vec::as_slice)
     }
+
+    /// The connection was lost: the `session.pin`s sent are not answered.
+    pub(super) fn connection_lost(&mut self) {
+        self.pinning.clear();
+    }
+}
+
+/// One of a worktree's two lists of tabs, dragged apart (gasho-web's `pinnedSort` and `sort`): its pinned tabs, or the
+/// others.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct TabList {
+    /// [`worktree::key`] of the worktree.
+    worktree: String,
+    pinned: bool,
+}
+
+/// A `session.pin` not answered yet: refused, the tabs of its worktree go back to the order they were in
+/// (4rtofl/Gasho.Web#370).
+struct Pinning {
+    request_id: String,
+    /// [`worktree::key`] of the worktree.
+    worktree: String,
+    /// The order kept for its tabs before; none while they were in the order they started.
+    before: Option<Vec<String>>,
+    /// Whether it pins the tab or unpins it.
+    pinned: bool,
+}
+
+/// A worktree's tabs by session id, as two lists (gasho-web's `lists`): the pinned ones, and the others.
+#[derive(Debug, Default)]
+struct Tabs {
+    pinned: Vec<String>,
+    others: Vec<String>,
+}
+
+impl Tabs {
+    /// The tabs `sessions`, those `is_pinned` first.
+    fn of(sessions: &[&SessionInfo], is_pinned: impl Fn(&SessionInfo) -> bool) -> Self {
+        let (pinned, others): (Vec<&SessionInfo>, Vec<&SessionInfo>) =
+            sessions.iter().copied().partition(|s| is_pinned(s));
+        let ids = |list: Vec<&SessionInfo>| list.into_iter().map(|s| s.session_id.clone()).collect();
+        Self {
+            pinned: ids(pinned),
+            others: ids(others),
+        }
+    }
+
+    /// The pinned list, or the others.
+    fn list(&self, pinned: bool) -> &[String] {
+        if pinned { &self.pinned } else { &self.others }
+    }
+
+    /// Whether the tab of `id` is in the pinned list.
+    fn pins(&self, id: &str) -> bool {
+        self.pinned.iter().any(|p| p == id)
+    }
+
+    /// All of them, from left to right.
+    fn flat(self) -> Vec<String> {
+        self.pinned.into_iter().chain(self.others).collect()
+    }
+
+    /// All of them, from left to right, once the pinned list or the others were put in the order `ids`.
+    fn with(self, pinned: bool, ids: Vec<String>) -> Vec<String> {
+        if pinned {
+            Self { pinned: ids, ..self }.flat()
+        } else {
+            Self { others: ids, ..self }.flat()
+        }
+    }
+}
+
+/// Whether the tabs show a session pinned (gasho-web's `isPinned`): told so while the Beta feature session-tab-pin is
+/// enabled.
+fn pinned_in(machines: &Machines) -> impl Fn(&SessionInfo) -> bool + use<> {
+    let enabled = machines.beta_enabled(SESSION_TAB_PIN);
+    move |s| enabled && s.pinned
+}
+
+/// The tabs of the worktree `session` is in: its key, and the ids of its tabs in the order they started and in the order
+/// they show while none is dragged.
+fn tab_lists(
+    machines: &Machines,
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    sort: &TabSort,
+) -> (String, Tabs, Tabs) {
+    let (folder, started) = worktree_sessions(machine, session);
+    let key = worktree::key(&machine.id, folder);
+    let is_pinned = pinned_in(machines);
+    let shown = worktree::arrange_tabs(started.clone(), sort.saved(&key), |s| &s.session_id);
+    let (started, shown) = (Tabs::of(&started, &is_pinned), Tabs::of(&shown, &is_pinned));
+    (key, started, shown)
 }
 
 /// The open session's worktree: its key, its machine, and the sessions Gasho shows in it in the order they started.
@@ -129,16 +232,13 @@ pub(super) fn route_after_removal(machine: &MachineInfo, session: &SessionInfo) 
 }
 
 impl Root {
-    /// The open worktree's key, and the ids of its tabs in the order they started and in the order they show while
-    /// none is dragged.
-    fn tab_ids(&self) -> Option<(String, Vec<String>, Vec<String>)> {
+    /// The open worktree's tabs, as [`tab_lists`] gives them.
+    fn tab_ids(&self) -> Option<(String, Tabs, Tabs)> {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
-        let (key, _, tabs) = worktree_tabs(live)?;
-        let started: Vec<String> = tabs.iter().map(|s| s.session_id.clone()).collect();
-        let shown = worktree::arrange_tabs(started.clone(), self.tab_sort.saved(&key), |id| id);
-        Some((key, started, shown))
+        let (machine, open) = live.open_session()?;
+        Some(tab_lists(&live.machines, machine, open, &self.tab_sort))
     }
 
     /// Opens the tab of the open worktree that `key` goes to, in the order they show: whether there was one.
@@ -152,7 +252,7 @@ impl Root {
         let (machine, open) = (machine.id.clone(), open.session_id.clone());
         let Some(to) = self
             .tab_ids()
-            .and_then(|(_, _, shown)| key.pick(&shown, &open).cloned())
+            .and_then(|(_, _, shown)| key.pick(&shown.flat(), &open).cloned())
         else {
             return false;
         };
@@ -162,10 +262,12 @@ impl Root {
         true
     }
 
-    /// The mouse pressed the tab of `id` at `at`: it is dragged once the pointer moves.
+    /// The mouse pressed the tab of `id` at `at`: it is dragged once the pointer moves, among the tabs of its list.
     fn press_tab(&mut self, id: &str, at: Point<Pixels>) {
-        if let Some((key, _, shown)) = self.tab_ids() {
-            self.tab_sort.sort.press(key, id, shown, 0, at);
+        if let Some((worktree, _, shown)) = self.tab_ids() {
+            let pinned = shown.pins(id);
+            let list = TabList { worktree, pinned };
+            self.tab_sort.sort.press(list, id, shown.list(pinned).to_vec(), 0, at);
         }
     }
 
@@ -177,28 +279,96 @@ impl Root {
     }
 
     /// The button was let go: the order the tabs were dragged into is kept for their worktree (gasho-web's
-    /// `rememberSessions`), unless it is the one they started in.
+    /// `rememberSessions`), unless it is the one they started in, the pinned first.
     pub(super) fn release_tab(&mut self, cx: &mut Context<Self>) {
         if let Some(dropped) = self.tab_sort.sort.release() {
             let next = self
                 .tab_ids()
-                .filter(|(key, ..)| *key == dropped.list)
-                .and_then(|(key, started, shown)| Some((key, started, dropped.next(&shown)?)));
+                .filter(|(key, ..)| *key == dropped.list.worktree)
+                .and_then(|(key, started, shown)| {
+                    let list = dropped.next(shown.list(dropped.list.pinned))?;
+                    Some((key, started.flat(), shown.with(dropped.list.pinned, list)))
+                });
             if let Some((key, started, next)) = next {
-                if next == started {
-                    self.tab_sort.order.remove(&key);
-                } else {
-                    let kept = worktree::remember_order(next, self.tab_sort.saved(&key));
-                    self.tab_sort.order.insert(key, kept);
-                }
-                let order = self.tab_sort.order.clone();
-                if let Err(e) = self.save_config(|saved| saved.tab_order = order) {
-                    self.notice = Some(format!("タブの並びを保存できませんでした。{e}").into());
-                }
+                let kept = (next != started).then(|| worktree::remember_order(next, self.tab_sort.saved(&key)));
+                self.keep_tab_order(key, kept);
             }
             cx.notify();
         }
         self.tab_sort.sort.clicked();
+    }
+
+    /// Keeps `order` for the tabs of the worktree `key` in this app's settings; none: the order they started in.
+    fn keep_tab_order(&mut self, key: String, order: Option<Vec<String>>) {
+        match order {
+            Some(order) => self.tab_sort.order.insert(key, order),
+            None => self.tab_sort.order.remove(&key),
+        };
+        let order = self.tab_sort.order.clone();
+        if let Err(e) = self.save_config(|saved| saved.tab_order = order) {
+            self.notice = Some(format!("タブの並びを保存できませんでした。{e}").into());
+        }
+    }
+
+    /// 「タブを固定」 or 「固定を解除」 of a session's tab's menu (gasho-web's `pin`): asks gasho-daemon to pin it or unpin
+    /// it, for every screen, and puts it after the pinned tabs, or before the others. That order is kept as it is,
+    /// without comparing it with the one they started in: until gasho-daemon tells the tab pinned or not, it shows as
+    /// before.
+    pub(super) fn pin_tab(&mut self, machine: &str, session_id: &str, pinned: bool, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let Some((m, s)) = live.machines.session(machine, session_id) else {
+            return;
+        };
+        let (key, _, shown) = tab_lists(&live.machines, m, s, &self.tab_sort);
+        let others = |list: Vec<String>| list.into_iter().filter(|id| id != session_id);
+        let order: Vec<String> = others(shown.pinned)
+            .chain([session_id.to_owned()])
+            .chain(others(shown.others))
+            .collect();
+        let sent = self.send_command(|request_id| ClientToHub::SessionPin {
+            request_id,
+            machine: machine.to_owned(),
+            session_id: session_id.to_owned(),
+            pinned,
+        });
+        match sent {
+            Ok(request_id) => {
+                let before = self.tab_sort.order.get(&key).cloned();
+                let kept = worktree::remember_order(order, self.tab_sort.saved(&key));
+                self.tab_sort.pinning.push(Pinning {
+                    request_id,
+                    worktree: key.clone(),
+                    before,
+                    pinned,
+                });
+                self.keep_tab_order(key, Some(kept));
+            }
+            Err(e) => self.notice = Some(e),
+        }
+        cx.notify();
+    }
+
+    /// The answer to a `session.pin`, if `request_id` is one's (gasho-web's `pinSession`): refused, the tabs go back to
+    /// the order they were in (4rtofl/Gasho.Web#370), and why shows at the top of the screen.
+    pub(super) fn pin_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
+        let pinning = &mut self.tab_sort.pinning;
+        let Some(at) = pinning.iter().position(|p| p.request_id == request_id) else {
+            return;
+        };
+        let pinning = pinning.remove(at);
+        if result.ok {
+            return;
+        }
+        self.keep_tab_order(pinning.worktree, pinning.before);
+        let failed = if pinning.pinned {
+            "タブを固定できませんでした。"
+        } else {
+            "タブの固定を解除できませんでした。"
+        };
+        self.notice = Some(result.error.as_deref().unwrap_or(failed).to_owned().into());
+        cx.notify();
     }
 
     /// Esc while a tab is dragged: the order goes back. Whether one was, as Esc then does nothing else.
@@ -432,17 +602,31 @@ pub fn render_tabs(
     layers: RootLayers,
     // The row lies at the window's top right, where the window's buttons are ([`super::window_controls`]).
     room: bool,
+    window_width: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let (machine, worktree, sessions) = if let Some((key, machine, tabs)) = worktree_tabs(live) {
         let unread = Unread::of(&live.machines);
+        let is_pinned = pinned_in(&live.machines);
         let tabs = worktree::arrange_tabs(tabs, sort.saved(&key), |s| &s.session_id);
-        let tabs = match sort.sort.order(&key) {
-            Some(preview) => worktree::arrange_by(tabs, preview, |s| &s.session_id),
-            None => tabs,
-        };
+        let (pinned, others): (Vec<&SessionInfo>, Vec<&SessionInfo>) = tabs.into_iter().partition(|s| is_pinned(s));
+        // Each list as it shows while one of its tabs is dragged.
+        let tabs: Vec<(TabList, &SessionInfo)> = [(true, pinned), (false, others)]
+            .into_iter()
+            .flat_map(|(pinned, tabs)| {
+                let list = TabList {
+                    worktree: key.clone(),
+                    pinned,
+                };
+                let tabs = match sort.sort.order(&list) {
+                    Some(preview) => worktree::arrange_by(tabs, preview, |s| &s.session_id),
+                    None => tabs,
+                };
+                tabs.into_iter().map(move |s| (list.clone(), s))
+            })
+            .collect();
         let mut hasher = DefaultHasher::new();
-        for s in &tabs {
+        for (_, s) in &tabs {
             s.session_id.hash(&mut hasher);
         }
         let generation = hasher.finish();
@@ -452,7 +636,7 @@ pub fn render_tabs(
             .then_some(&live.question_bubbles);
         let open = (machine.id.clone(), detail.transcript.session_id.clone());
         if sort.scrolled_to.borrow().as_ref() != Some(&open)
-            && let Some(i) = tabs.iter().position(|s| s.session_id == open.1)
+            && let Some(i) = tabs.iter().position(|(_, s)| s.session_id == open.1)
         {
             sort.scroll.set_offset(Point::default());
             // After the past conversations' button.
@@ -461,7 +645,7 @@ pub fn render_tabs(
         }
         let sessions = tabs
             .into_iter()
-            .map(|s| {
+            .map(|(list, s)| {
                 let id = s.session_id.clone();
                 let pressed = id.clone();
                 let tab = render_tab(
@@ -473,7 +657,7 @@ pub fn render_tabs(
                     layers.root,
                     cx,
                 )
-                .when(sort.sort.lifted(&key, &id), |b| {
+                .when(sort.sort.lifted(&list, &id), |b| {
                     // `rounded-md bg-background shadow-lg ring-1 ring-border`.
                     b.rounded(px(RADIUS_MD))
                         .bg(BACKGROUND())
@@ -504,7 +688,7 @@ pub fn render_tabs(
                         cx,
                     ))
                 });
-                sort.sort.item(key.clone(), id, generation, tab).into_any_element()
+                sort.sort.item(list, id, generation, tab).into_any_element()
             })
             .collect();
         (Some(machine), Some(key), sessions)
@@ -521,6 +705,7 @@ pub fn render_tabs(
         Some(&sort.scroll),
         layers,
         room,
+        window_width,
         cx,
     )
     // Outside the tabs, so it stays in view however far they scroll.
@@ -585,6 +770,7 @@ pub(super) fn render_worktree_tabs(
     machine: &MachineInfo,
     popover: Option<Popover>,
     layers: RootLayers,
+    window_width: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let worktree = match &live.route {
@@ -601,6 +787,7 @@ pub(super) fn render_worktree_tabs(
         None,
         layers,
         super::window_controls::shown(),
+        window_width,
         cx,
     )
 }
@@ -619,11 +806,13 @@ fn tab_bar(
     scroll: Option<&ScrollHandle>,
     layers: RootLayers,
     room: bool,
+    window_width: f32,
     cx: &Context<Root>,
 ) -> gpui::Div {
     let launching = live.tab_launch.is_some();
     let can_launch = !launching && machine.is_some_and(|m| m.connected && m.can_launch);
-    let can_resume = machine.is_some_and(|m| m.connected && m.can_resume);
+    // A past conversation opens again as a session started (gasho-web's `SessionHistory`: `canResume && canLaunch`).
+    let can_resume = machine.is_some_and(|m| m.connected && m.can_resume && m.can_launch);
     let marks = live.machines.shows_agents();
     let history_open = popover == Some(Popover::History);
     // The worktree's folder: its past conversations in folders inside it say where, from it.
@@ -677,6 +866,7 @@ fn tab_bar(
                     row_button("tabs-history", can_resume, history_open, |color| {
                         icon("history", 16., color).into_any_element()
                     })
+                    .debug_selector(|| "tabs-history".into())
                     .when(can_resume, |b| {
                         b.tooltip(super::tooltip::text("過去の会話を開き直す"))
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::History, cx)))
@@ -688,6 +878,7 @@ fn tab_bar(
                         machine,
                         folder.as_deref(),
                         marks,
+                        history_width(window_width),
                         layers.popovers,
                         cx,
                     ))
@@ -803,6 +994,7 @@ fn row_button(
         })
 }
 
+/// A session's tab: pinned, with its status and agent only, and without its "×" (gasho-web's `short`).
 fn render_tab(
     machine: &MachineInfo,
     session: &SessionInfo,
@@ -837,6 +1029,7 @@ fn render_tab(
         None => label.clone(),
     };
     let background = session.background.len();
+    let pinned = pinned_in(&live.machines)(session);
     let id = &session.session_id;
     div()
         .id(SharedString::from(format!("tab-{}", session.session_id)))
@@ -872,7 +1065,7 @@ fn render_tab(
                 .items_center()
                 .gap_2()
                 .pl(px(10.))
-                .pr_1()
+                .map(|b| if pinned { b.pr(px(10.)) } else { b.pr_1() })
                 .cursor_pointer()
                 .tooltip(super::tooltip::text(title))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -888,12 +1081,12 @@ fn render_tab(
                     Some(over),
                 ))
                 .children(
-                    live.machines
-                        .shows_agents()
+                    (pinned || live.machines.shows_agents())
                         .then(|| agent_mark("agent", session.agent()))
-                        .flatten(),
+                        .flatten()
+                        .map(|mark| mark.debug_selector(|| format!("tab-agent-{id}"))),
                 )
-                .children(account.map(|account| {
+                .children(account.filter(|_| !pinned).map(|account| {
                     div()
                         .id("account")
                         .debug_selector(|| format!("tab-account-{id}"))
@@ -901,9 +1094,17 @@ fn render_tab(
                         .child(icon("circle-user-round", 14., MUTED_FG()))
                         .tooltip(super::tooltip::text(format!("アカウント：{account}")))
                 }))
-                .child(div().min_w_0().truncate().child(label))
+                .when(!pinned, |b| {
+                    b.child(
+                        div()
+                            .debug_selector(|| format!("tab-label-{id}"))
+                            .min_w_0()
+                            .truncate()
+                            .child(label),
+                    )
+                })
                 // Work Claude started that runs on in the background: sky-400.
-                .when(machine.connected && background > 0, |b| {
+                .when(!pinned && machine.connected && background > 0, |b| {
                     b.child(
                         div()
                             .id("background")
@@ -921,42 +1122,46 @@ fn render_tab(
                     )
                 }),
         )
-        .child(
-            div()
-                .id(SharedString::from(format!("tab-close-{}", session.session_id)))
-                .flex_none()
-                .mr(px(6.))
-                .size(px(20.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .tooltip(super::tooltip::text(close_title))
-                .when(can_close, |b| {
-                    b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.tab_sort.sort.swallows_click() {
-                            this.close_tab(&close_m, &close_s, cx);
-                        }
-                    }))
-                })
-                .child(if removing {
-                    loader(
-                        SharedString::from(format!("tab-removing-{id}")),
-                        12.,
-                        FOREGROUND(),
-                        close_opacity,
-                        over,
-                    )
-                } else {
-                    icon("x", 12., FOREGROUND()).into_any_element()
-                })
-                // `opacity-60 transition hover:bg-white/15 hover:opacity-100`.
-                .hover_along(move |b, along| {
-                    let along = if can_close { along } else { 0. };
-                    b.opacity(close_opacity + (1. - close_opacity) * along)
-                        .bg(gpui::hsla(0., 0., 1., 0.15 * along))
-                }),
-        )
+        // A pinned tab has none (the menu's 削除 removes it).
+        .when(!pinned, |b| {
+            b.child(
+                div()
+                    .id(SharedString::from(format!("tab-close-{}", session.session_id)))
+                    .debug_selector(|| format!("tab-close-{id}"))
+                    .flex_none()
+                    .mr(px(6.))
+                    .size(px(20.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .tooltip(super::tooltip::text(close_title))
+                    .when(can_close, |b| {
+                        b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.tab_sort.sort.swallows_click() {
+                                this.close_tab(&close_m, &close_s, cx);
+                            }
+                        }))
+                    })
+                    .child(if removing {
+                        loader(
+                            SharedString::from(format!("tab-removing-{id}")),
+                            12.,
+                            FOREGROUND(),
+                            close_opacity,
+                            over,
+                        )
+                    } else {
+                        icon("x", 12., FOREGROUND()).into_any_element()
+                    })
+                    // `opacity-60 transition hover:bg-white/15 hover:opacity-100`.
+                    .hover_along(move |b, along| {
+                        let along = if can_close { along } else { 0. };
+                        b.opacity(close_opacity + (1. - close_opacity) * along)
+                            .bg(gpui::hsla(0., 0., 1., 0.15 * along))
+                    }),
+            )
+        })
         .when(active, |b| {
             b.child(
                 div()
@@ -1078,11 +1283,18 @@ fn history_options(choices: &[&gasho_gpui::state::AgentAccount]) -> Vec<SelectOp
 
 /// The worktree's past conversations, under the history button: above them, the accounts to open each agent's with
 /// where they can be picked; once one opened with something to tell, that and 「開く」 in their place.
+/// The past conversations' list: 384px (`w-96`), no wider than the window less 12px on each side
+/// (`max-w-[calc(100vw-24px)]`).
+fn history_width(window_width: f32) -> f32 {
+    384f32.min(window_width - 24.)
+}
+
 fn render_history(
     history: &History,
     machine: Option<&MachineInfo>,
     folder: Option<&str>,
     marks: bool,
+    width: f32,
     over: &Slots,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -1253,10 +1465,11 @@ fn render_history(
     deferred(
         div()
             .id("history-popover")
+            .debug_selector(|| "history-popover".into())
             .absolute()
             .top(px(38.))
             .left_0()
-            .w(px(384.))
+            .w(px(width))
             .flex()
             .flex_col()
             .p(px(6.))
@@ -2047,25 +2260,92 @@ mod history {
             assert_eq!(root.popover, None);
         });
     }
+
+    // gasho-web's `SessionHistory`: its button opens the list only on a working server connected that both lists the
+    // past conversations and starts sessions (`canResume`, `canLaunch`), and says nothing while it cannot be pressed
+    // (`disabled:pointer-events-none`); the list is no wider than the window less 24px (`max-w-[calc(100vw-24px)]`),
+    // and is read again as the connection to the Gasho server comes back while it is open.
+    #[test]
+    fn the_past_conversations_open_where_sessions_start_fit_the_window_and_are_read_again_on_connecting() {
+        use gasho_gpui::ws;
+        use gpui::Modifiers;
+
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let mut m = machine();
+            m.can_resume = true;
+            m.can_launch = false;
+            live(&mut root).machines.list = vec![m].into();
+            root
+        });
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let button = cx.debug_bounds("tabs-history").expect("the button");
+        cx.simulate_click(button.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            root.read_with(cx, |root, _| root.popover),
+            None,
+            "no session starts there"
+        );
+
+        root.update(cx, |root, cx| {
+            live(root).machines.list[0].can_launch = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.simulate_click(button.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(root.read_with(cx, |root, _| root.popover), Some(Popover::History));
+        let popover = cx.debug_bounds("history-popover").expect("the list");
+        assert_eq!(popover.size.width, px(384.));
+
+        cx.simulate_resize(size(px(360.), px(900.)));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let popover = cx.debug_bounds("history-popover").expect("the list");
+        assert_eq!(popover.size.width, px(360. - 24.));
+
+        root.update(cx, |root, cx| {
+            let sent = connect(root, "session.history", cx);
+            root.ws_event(ws::Event::Connected, cx);
+            assert!(sent().is_some(), "read again");
+            root.popover = None;
+            root.ws_event(ws::Event::Connected, cx);
+            assert_eq!(sent(), None, "closed: not read");
+        });
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]
 mod dragging {
     use std::path::{Path, PathBuf};
+    use std::time::Duration;
 
     use gasho_gpui::config::{self, Config};
     use gpui::{Bounds, Entity, Modifiers, ScrollDelta, TestAppContext, VisualTestContext, point, size};
-    use serde_json::json;
+    use serde_json::{Value, json};
 
+    use super::super::dialogs::{MenuAction, SessionAction, menu_actions};
     use super::super::parts::window_for_test;
-    use super::super::test_hub::temp_dir;
-    use super::super::tests::root_for_test;
+    use super::super::test_hub::{temp_dir, ws_hub};
+    use super::super::tests::{connect_for_test, hub_event, root_for_test};
     use super::*;
 
     const S: [&str; 3] = ["s1", "s2", "s3"];
 
     fn repo() -> String {
         worktree::key("m1", "/repo")
+    }
+
+    /// The tabs of /repo not pinned, dragged among themselves.
+    fn others() -> TabList {
+        TabList {
+            worktree: repo(),
+            pinned: false,
+        }
     }
 
     /// A `gpui.json` of the test's own holding `tab_order`.
@@ -2101,11 +2381,47 @@ mod dragging {
         sessions: &[&str],
         width: f32,
     ) -> (Entity<Root>, &'a mut VisualTestContext) {
-        let sessions: Vec<serde_json::Value> = sessions
+        let sessions: Vec<Value> = sessions.iter().map(|id| json!({"sessionId": id})).collect();
+        window_of(app, path, &sessions, width, false)
+    }
+
+    /// m1, which can pin the tabs, running `sessions` in /repo, started in that order: each its `sessionId` and what
+    /// else it tells besides being an idle session started from Gasho.
+    fn machine_of(sessions: &[Value]) -> Value {
+        let sessions: Vec<Value> = sessions
             .iter()
             .enumerate()
-            .map(|(i, id)| json!({"sessionId": id, "cwd": "/repo", "managed": true, "status": "idle", "startedAt": i}))
+            .map(|(i, told)| {
+                let mut s = json!({"cwd": "/repo", "managed": true, "status": "idle", "startedAt": i});
+                s.as_object_mut().unwrap().extend(told.as_object().unwrap().clone());
+                s
+            })
             .collect();
+        json!({"id": "m1", "name": "box", "connected": true, "canPinSessions": true, "sessions": sessions})
+    }
+
+    /// The Beta feature session-tab-pin enabled, and no other.
+    fn enable_tab_pin(machines: &mut gasho_gpui::state::Machines) {
+        machines.beta = serde_json::from_value(json!({
+            "channel": "beta",
+            "features": [{
+                "id": gasho_gpui::state::SESSION_TAB_PIN, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#800",
+                "status": "trial", "default": false, "requires": {}, "on": true, "chosen": true, "enabled": true,
+                "missing": []
+            }]
+        }))
+        .expect("the Beta features");
+    }
+
+    /// [`window`] of [`machine_of`] `sessions`, with the Beta feature session-tab-pin enabled with `pin`.
+    fn window_of<'a>(
+        app: &'a mut TestAppContext,
+        path: &Path,
+        sessions: &[Value],
+        width: f32,
+        pin: bool,
+    ) -> (Entity<Root>, &'a mut VisualTestContext) {
+        let machine = machine_of(sessions);
         let saved = config::load(path).unwrap().unwrap();
         let (root, cx) = window_for_test(app, |cx| {
             let mut root = root_for_test("m1", "s1", cx);
@@ -2114,11 +2430,10 @@ mod dragging {
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!()
             };
-            live.machines.list = vec![
-                serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true, "sessions": sessions}))
-                    .unwrap(),
-            ]
-            .into();
+            live.machines.list = vec![serde_json::from_value(machine).unwrap()].into();
+            if pin {
+                enable_tab_pin(&mut live.machines);
+            }
             root
         });
         cx.simulate_resize(size(px(width), px(900.)));
@@ -2228,10 +2543,14 @@ mod dragging {
             cx.simulate_mouse_move(to, held, none);
             assert_eq!(tab(cx, "s3").origin, s1.origin);
             // The others make room: s1 is laid out where s2 was.
-            let laid = root.read_with(cx, |root, _| root.tab_sort.sort.laid(&repo(), "s1"));
+            let laid = root.read_with(cx, |root, _| root.tab_sort.sort.laid(&others(), "s1"));
             assert_eq!(laid.map(|b| b.origin), Some(tab_before_s2));
             assert_eq!(
-                root.read_with(cx, |root, _| root.tab_sort.sort.order(&repo()).map(<[String]>::to_vec)),
+                root.read_with(cx, |root, _| root
+                    .tab_sort
+                    .sort
+                    .order(&others())
+                    .map(<[String]>::to_vec)),
                 Some(ids(&["s3", "s1", "s2"]))
             );
             // Let go on it, in the row.
@@ -2508,6 +2827,308 @@ mod dragging {
         assert_eq!(by(0., -10., -98.5, 100.), px(-10.));
         assert_eq!(by(0., 10., -1., 100.), px(0.), "a pixel short of the left end");
         assert_eq!(by(0., 10., -1.5, 100.), px(10.));
+    }
+
+    /// Whether what `selector` names is drawn.
+    fn has(cx: &mut VisualTestContext, selector: String) -> bool {
+        // gpui looks up only a `&'static str`.
+        cx.debug_bounds(selector.leak()).is_some()
+    }
+
+    /// s1 to s4, of which `pinned` are pinned.
+    fn four(pinned: &[&str]) -> Vec<Value> {
+        ["s1", "s2", "s3", "s4"]
+            .iter()
+            .map(|id| json!({"sessionId": id, "pinned": pinned.contains(id)}))
+            .collect()
+    }
+
+    const FOUR: [&str; 4] = ["s1", "s2", "s3", "s4"];
+
+    // gasho-web's tabs with the Beta feature session-tab-pin: the pinned ones come first, with their status and agent
+    // only (the name shows on hover and in the menu) and without their "×".
+    #[test]
+    fn pinned_tabs_come_first_with_their_status_and_agent_only_and_without_their_x() {
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (_, cx) = window_of(&mut app, &path, &four(&["s2", "s4"]), 1400., true);
+        assert_eq!(shown(cx, &FOUR), ["s2", "s4", "s1", "s3"]);
+        for id in ["s2", "s4"] {
+            assert!(
+                has(cx, format!("tab-agent-{id}")),
+                "{id}'s agent, though only Claude Code runs"
+            );
+            assert!(!has(cx, format!("tab-label-{id}")), "{id}'s name");
+            assert!(!has(cx, format!("tab-close-{id}")), "{id}'s ×");
+        }
+        for id in ["s1", "s3"] {
+            assert!(
+                !has(cx, format!("tab-agent-{id}")),
+                "{id}'s agent, while only Claude Code runs"
+            );
+            assert!(has(cx, format!("tab-label-{id}")), "{id}'s name");
+            assert!(has(cx, format!("tab-close-{id}")), "{id}'s ×");
+        }
+        assert!(tab(cx, "s2").size.width < tab(cx, "s1").size.width);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn with_the_beta_feature_off_a_tab_told_pinned_shows_as_any_other() {
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (_, cx) = window_of(&mut app, &path, &four(&["s2", "s4"]), 1400., false);
+        assert_eq!(shown(cx, &FOUR), FOUR);
+        for id in FOUR {
+            assert!(has(cx, format!("tab-label-{id}")), "{id}'s name");
+            assert!(has(cx, format!("tab-close-{id}")), "{id}'s ×");
+        }
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// Time for the tabs to slide to their places (gasho-web's `layout` transition), and drawn there.
+    fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        // Twice: a part drawn from the cache keeps the bounds of two frames back.
+        for _ in 0..2 {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+    }
+
+    /// Drags the tab `id` to `to` and lets it go there, the tabs settling in their places.
+    fn drag(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str, to: Point<Pixels>) {
+        let (none, held) = (Modifiers::none(), Some(MouseButton::Left));
+        let from = tab(cx, id).center();
+        cx.simulate_mouse_down(from, MouseButton::Left, none);
+        cx.simulate_mouse_move(
+            from + point(px(if to.x < from.x { -10. } else { 10. }), px(0.)),
+            held,
+            none,
+        );
+        cx.simulate_mouse_move(to, held, none);
+        cx.simulate_mouse_move(to, held, none);
+        cx.simulate_mouse_up(to, MouseButton::Left, none);
+        settle(root, cx);
+    }
+
+    // gasho-web's `pinnedSort` and `sort`: two lists dragged apart, a tab never going from one to the other.
+    #[test]
+    fn the_pinned_tabs_and_the_others_are_each_dragged_among_themselves() {
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_of(&mut app, &path, &four(&["s3", "s4"]), 1400., true);
+        assert_eq!(shown(cx, &FOUR), ["s3", "s4", "s1", "s2"]);
+        let [s3, s4, s1, _] = ["s3", "s4", "s1", "s2"].map(|id| tab(cx, id));
+
+        // Past the pinned tabs, it goes no further than the first of the others.
+        let (none, held) = (Modifiers::none(), Some(MouseButton::Left));
+        let from = tab(cx, "s2").center();
+        cx.simulate_mouse_down(from, MouseButton::Left, none);
+        cx.simulate_mouse_move(from - point(px(10.), px(0.)), held, none);
+        cx.simulate_mouse_move(s3.center(), held, none);
+        cx.simulate_mouse_move(s3.center(), held, none);
+        assert_eq!(tab(cx, "s2").origin, s1.origin);
+        cx.simulate_mouse_up(s3.center(), MouseButton::Left, none);
+        settle(&root, cx);
+        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s3", "s4", "s2", "s1"]))]));
+        assert_eq!(shown(cx, &FOUR), ["s3", "s4", "s2", "s1"]);
+
+        // A pinned one goes no further than the last pinned: let go there, nothing changes.
+        let from = tab(cx, "s4").center();
+        cx.simulate_mouse_down(from, MouseButton::Left, none);
+        cx.simulate_mouse_move(from + point(px(10.), px(0.)), held, none);
+        let far = tab(cx, "s1").center() + point(px(40.), px(0.));
+        cx.simulate_mouse_move(far, held, none);
+        cx.simulate_mouse_move(far, held, none);
+        assert_eq!(tab(cx, "s4").origin, s4.origin);
+        cx.simulate_mouse_up(far, MouseButton::Left, none);
+        settle(&root, cx);
+        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s3", "s4", "s2", "s1"]))]));
+
+        // Among themselves, they are put in another order.
+        drag(&root, cx, "s4", s3.center());
+        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s4", "s3", "s2", "s1"]))]));
+        assert_eq!(shown(cx, &FOUR), ["s4", "s3", "s2", "s1"]);
+        // Put back in the order they started, the pinned first: nothing is kept.
+        drag(&root, cx, "s4", s4.center());
+        let s1 = tab(cx, "s1").center();
+        drag(&root, cx, "s2", s1);
+        assert_eq!(saved(&path), BTreeMap::new());
+        assert!(!root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// What the menu of the tab of `id` has between 「フォーク…」 and 「削除…」: `Some` of what it does when it can be
+    /// used, none when it cannot, and none at all when it has nothing there.
+    fn pin_item(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str) -> Option<Option<SessionAction>> {
+        root.read_with(cx, |root, _| {
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!()
+            };
+            let menu = Menu::Session {
+                machine: "m1".into(),
+                session_id: id.into(),
+            };
+            let actions = menu_actions(live, &menu);
+            match actions.as_slice() {
+                [_, _, _] => None,
+                [_, _, pin, _] => Some(pin.as_ref().map(|action| match action {
+                    MenuAction::Session { session_id, action, .. } if session_id == id => *action,
+                    other => panic!("not the tab's: {other:?}"),
+                })),
+                other => panic!("the menu of {id}: {other:?}"),
+            }
+        })
+    }
+
+    // gasho-web's `SessionContextMenu` with `onPin`: 「タブを固定」 or 「固定を解除」 while the Beta feature is enabled,
+    // usable while the working server is online and pins tabs. A session a Reaction started is not pinned from it; one
+    // pinned before is still unpinned.
+    #[test]
+    fn a_tab_s_menu_pins_it_or_unpins_it_while_the_beta_feature_is_enabled() {
+        let path = config_file(BTreeMap::new());
+        let sessions = [
+            json!({"sessionId": "s1"}),
+            json!({"sessionId": "s2", "pinned": true}),
+            json!({"sessionId": "s3", "reactionId": "a1"}),
+            json!({"sessionId": "s4", "reactionId": "a1", "pinned": true}),
+        ];
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_of(&mut app, &path, &sessions, 1400., true);
+        assert_eq!(pin_item(&root, cx, "s1"), Some(Some(SessionAction::Pin)));
+        assert_eq!(pin_item(&root, cx, "s2"), Some(Some(SessionAction::Unpin)));
+        assert_eq!(pin_item(&root, cx, "s3"), None);
+        assert_eq!(pin_item(&root, cx, "s4"), Some(Some(SessionAction::Unpin)));
+        let set = |root: &Entity<Root>, cx: &mut VisualTestContext, change: fn(&mut MachineInfo)| {
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!()
+                };
+                let mut m = live.machines.list[0].clone();
+                change(&mut m);
+                live.machines.list = vec![m].into();
+            })
+        };
+        set(&root, cx, |m| m.can_pin_sessions = false);
+        assert_eq!(
+            pin_item(&root, cx, "s1"),
+            Some(None),
+            "a gasho-daemon that does not pin tabs"
+        );
+        set(&root, cx, |m| {
+            m.can_pin_sessions = true;
+            m.connected = false;
+        });
+        assert_eq!(pin_item(&root, cx, "s2"), Some(None), "offline");
+        set(&root, cx, |m| m.connected = true);
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            live.machines.beta = None;
+        });
+        for id in FOUR {
+            assert_eq!(pin_item(&root, cx, id), None, "{id}, with the Beta feature off");
+        }
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// Picks 「タブを固定」 or 「固定を解除」 from the menu of the tab of `id`, the tabs settling in their places.
+    fn pick_pin(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str) {
+        let at = tab(cx, id).center();
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let item = cx
+            .debug_bounds("menu-session-pin")
+            .expect("the menu's 「タブを固定」 or 「固定を解除」");
+        cx.simulate_click(item.center(), Modifiers::none());
+        settle(root, cx);
+    }
+
+    /// gasho-hub's answer to what was sent as `wire`, and the list m1 tells after it, if any.
+    fn answer(root: &Entity<Root>, cx: &mut VisualTestContext, wire: &Value, result: Value, listed: Option<Value>) {
+        root.update(cx, |root, cx| {
+            let event =
+                json!({"type": "command.result", "requestId": wire["requestId"], "machine": "m1", "result": result});
+            root.ws_event(hub_event(event), cx);
+            if let Some(machine) = listed {
+                root.ws_event(hub_event(json!({"type": "machine", "machine": machine})), cx);
+            }
+        });
+        settle(root, cx);
+    }
+
+    fn notice(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
+        root.read_with(cx, |root, _| root.notice.as_ref().map(ToString::to_string))
+    }
+
+    // gasho-web's `pin` and `pinSession` (4rtofl/Gasho.Web#370): pinned, a tab goes after the pinned ones; unpinned,
+    // before the others, at once; gasho-daemon keeps which are, for every screen. Refused, the tabs go back to the order
+    // they were in, and why shows at the top of the screen.
+    #[test]
+    fn a_tab_pinned_from_its_menu_goes_after_the_pinned_and_back_where_it_was_when_that_is_refused() {
+        let (url, next) = ws_hub(&["session.pin"]);
+        let path = config_file(BTreeMap::new());
+        let sessions = |pinned: &[&str]| -> Vec<Value> {
+            ["s1", "s2", "s3"]
+                .iter()
+                .map(|id| json!({"sessionId": id, "pinned": pinned.contains(id)}))
+                .collect()
+        };
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_of(&mut app, &path, &sessions(&["s1"]), 1400., true);
+        root.update(cx, |root, cx| {
+            connect_for_test(root, &url, cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            enable_tab_pin(&mut live.machines);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let three = ["s1", "s2", "s3"];
+        assert_eq!(shown(cx, &three), three);
+
+        pick_pin(&root, cx, "s3");
+        let sent = next();
+        assert_eq!(
+            (&sent["machine"], &sent["sessionId"], &sent["pinned"]),
+            (&json!("m1"), &json!("s3"), &json!(true))
+        );
+        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s1", "s3", "s2"]))]));
+        assert_eq!(shown(cx, &three), ["s1", "s3", "s2"]);
+        answer(&root, cx, &sent, json!({"ok": false, "error": "固定できません"}), None);
+        assert_eq!(saved(&path), BTreeMap::new());
+        assert_eq!(shown(cx, &three), three);
+        assert_eq!(notice(&root, cx).as_deref(), Some("固定できません"));
+
+        // Pinned: gasho-daemon tells it, and the tab shows short.
+        pick_pin(&root, cx, "s3");
+        let sent = next();
+        answer(
+            &root,
+            cx,
+            &sent,
+            json!({"ok": true}),
+            Some(machine_of(&sessions(&["s1", "s3"]))),
+        );
+        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s1", "s3", "s2"]))]));
+        assert_eq!(shown(cx, &three), ["s1", "s3", "s2"]);
+        assert!(!has(cx, "tab-label-s3".into()));
+
+        // Unpinned: before the others.
+        pick_pin(&root, cx, "s1");
+        let sent = next();
+        assert_eq!((&sent["sessionId"], &sent["pinned"]), (&json!("s1"), &json!(false)));
+        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s3", "s1", "s2"]))]));
+        answer(&root, cx, &sent, json!({"ok": false}), None);
+        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s1", "s3", "s2"]))]));
+        assert_eq!(shown(cx, &three), ["s1", "s3", "s2"]);
+        assert_eq!(notice(&root, cx).as_deref(), Some("タブの固定を解除できませんでした。"));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }
 

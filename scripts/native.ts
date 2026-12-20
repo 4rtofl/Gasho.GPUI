@@ -6,6 +6,15 @@
 // archive of each machine. Beside it goes the hash of the source it was built from, so that pack.ts never puts a program
 // of another source into a release. Needs cargo (and rustup, for a release target).
 //
+// darwin's is then signed as GASHO_SIGNING says (sign.ts): with Developer ID and notarized when the Actions secrets of
+// Apple are given (the release), with a certificate made for the run (trial: CI), or left as the linker signed it (ad
+// hoc), with a warning when the secrets are missing. How it was signed goes to the step's output `signing` (developer-id,
+// trial or ad-hoc), for the release's step that checks it.
+//
+// It is built for release (cargo build --release), unless GASHO_NATIVE_PROFILE=dev: CI's darwin-arm64 builds it so,
+// with the dependencies cargo test built, to sign it as the release does in a few minutes. Only the profile differs: it
+// is signed and checked the same way. release.yml never sets it.
+//
 //   node scripts/native.ts               for this machine
 //   node scripts/native.ts <platform>    for one of RELEASE_TARGETS (the release builds each on a runner of its own:
 //                                        .github/workflows/release.yml)
@@ -13,6 +22,7 @@ import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { signRelease } from "./sign.ts";
 
 export const ROOT = path.resolve(import.meta.dirname, "..");
 export const NATIVE = "native";
@@ -47,17 +57,47 @@ export function sourceHash(root = ROOT): string {
   return h.digest("hex");
 }
 
+/** Whether the build of platform is signed (sign.ts): macOS's alone. */
+export function signs(platform: string): boolean {
+  return platform.startsWith("darwin-");
+}
+
+/** cargo's profile: release, or dev for CI (GASHO_NATIVE_PROFILE, above). */
+export type Profile = "release" | "dev";
+
+export function profileOf(env: NodeJS.ProcessEnv = process.env): Profile {
+  const profile = env.GASHO_NATIVE_PROFILE ?? "";
+  if (profile === "" || profile === "release") return "release";
+  if (profile === "dev") return "dev";
+  throw new Error(`GASHO_NATIVE_PROFILE is ${profile}: it is dev, release or not set`);
+}
+
+/** cargo's arguments to build gasho-gpui for target (none: this machine) in profile. */
+export function cargoBuildArgs(target: string | undefined, profile: Profile): string[] {
+  return ["build", ...(profile === "release" ? ["--release"] : []), "--locked", ...(target ? ["--target", target] : [])];
+}
+
+/** Where cargo puts the program `name` it built for target in profile, under targetDir. */
+export function builtPath(targetDir: string, target: string | undefined, profile: Profile, name: string): string {
+  return path.join(targetDir, ...(target ? [target] : []), profile === "release" ? "release" : "debug", name);
+}
+
 function build(platform: string, target: string | undefined): void {
+  const profile = profileOf();
   if (target) execFileSync("rustup", ["target", "add", target], { stdio: "inherit", cwd: ROOT });
-  execFileSync("cargo", ["build", "--release", "--locked", ...(target ? ["--target", target] : [])], { stdio: "inherit", cwd: ROOT });
+  execFileSync("cargo", cargoBuildArgs(target, profile), { stdio: "inherit", cwd: ROOT });
   const targetDir = process.env.CARGO_TARGET_DIR ? path.resolve(ROOT, process.env.CARGO_TARGET_DIR) : path.join(ROOT, "target");
   const name = binaryName(platform);
   const dir = path.join(ROOT, NATIVE, platform);
   fs.mkdirSync(dir, { recursive: true });
-  fs.copyFileSync(path.join(targetDir, ...(target ? [target] : []), "release", name), path.join(dir, name));
+  fs.copyFileSync(builtPath(targetDir, target, profile, name), path.join(dir, name));
   fs.chmodSync(path.join(dir, name), 0o755);
+  if (signs(platform)) {
+    const signing = signRelease(dir);
+    if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `signing=${signing}\n`);
+  }
   fs.writeFileSync(path.join(dir, SOURCE_FILE), `${sourceHash()}\n`);
-  console.log(`built ${path.relative(process.cwd(), path.join(dir, name))}`);
+  console.log(`built ${path.relative(process.cwd(), path.join(dir, name))}${profile === "dev" ? " (dev)" : ""}`);
 }
 
 if (import.meta.main) {
