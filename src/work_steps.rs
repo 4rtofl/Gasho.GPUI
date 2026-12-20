@@ -212,6 +212,30 @@ pub fn carried_into<'a, C: StepCall + 'a>(turns: impl IntoIterator<Item = &'a [C
     carry
 }
 
+/// The steps a turn's card shows beside it once the turn is over while the agent waits to go on (`waitingSteps`,
+/// 4rtofl/Gasho.Epic#734): those of its own calls (its calls of `gasho-daemon session wait` among them, left out here)
+/// over `carried`, put together as [`work_steps`] does, when some are not done; none otherwise, and the turn shows as
+/// it did before.
+pub fn waiting_steps<C: StepCall>(calls: &[C], carried: Option<&[WorkStep<C>]>) -> Option<Vec<WorkStep<C>>> {
+    let own: Vec<C> = calls.iter().filter(|c| !is_wait_input(c.input())).cloned().collect();
+    work_steps(&own, carried).filter(|steps| steps.iter().any(|s| s.status != WorkStepStatus::Completed))
+}
+
+/// How far the steps are, as their heading says it (「4 / 6」): the step now, counted from 1, of all of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StepsProgress {
+    pub at: usize,
+    pub of: usize,
+}
+
+/// How far `steps` are (`stepsProgress`): at the step in progress; with none, the first not done; all done, the last.
+pub fn steps_progress<C>(steps: &[WorkStep<C>]) -> StepsProgress {
+    let at = (steps.iter().position(|s| s.status == WorkStepStatus::InProgress))
+        .or_else(|| steps.iter().position(|s| s.status != WorkStepStatus::Completed))
+        .map_or(steps.len(), |i| i + 1);
+    StepsProgress { at, of: steps.len() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -440,5 +464,67 @@ mod tests {
             titles(carried_into([&[plan, wait][..], &between[..]])).map(|s| s[1].clone()),
             Some(step("CI を待つ", InProgress, &["c3"]))
         );
+    }
+
+    // gasho-web's `waitingSteps` (4rtofl/Gasho.Epic#734).
+    #[test]
+    fn the_steps_beside_a_card_while_the_agent_waits_are_there_only_with_a_step_not_done() {
+        let wait = bash("w", "gasho-daemon session wait --for CI --then 報告");
+        let plan = set_steps(
+            "s",
+            &[
+                ("PR を出す", "completed"),
+                ("CI を待つ", "in_progress"),
+                ("報告する", "pending"),
+            ],
+        );
+        // Its calls of wait left out.
+        assert_eq!(
+            titles(waiting_steps(
+                &[plan.clone(), bash("a", "gh pr create"), wait.clone()],
+                None
+            )),
+            Some(vec![
+                step("PR を出す", Completed, &[]),
+                step("CI を待つ", InProgress, &["a"]),
+                step("報告する", Pending, &[]),
+            ])
+        );
+        // Every step done, no list, or a refused one: none.
+        let done = set_steps("s", &[("PR を出す", "completed")]);
+        assert_eq!(waiting_steps(&[done, wait.clone()], None), None);
+        assert_eq!(waiting_steps(&[bash("a", "ls"), wait.clone()], None), None);
+        let refused = Use {
+            refused: true,
+            ..plan.clone()
+        };
+        assert_eq!(waiting_steps(&[refused, wait.clone()], None), None);
+        // A turn with no list of its own goes on with those carried.
+        let carried = work_steps(&[plan], None);
+        assert_eq!(
+            titles(waiting_steps(&[bash("b", "gh run view"), wait], carried.as_deref())).map(|s| s[1].clone()),
+            Some(step("CI を待つ", InProgress, &["b"]))
+        );
+    }
+
+    // gasho-web's `stepsProgress`.
+    #[test]
+    fn how_far_the_steps_are_is_the_step_now_else_the_first_not_done_else_the_last() {
+        let progress = |statuses: &[WorkStepStatus]| {
+            let steps: Vec<WorkStep<Use>> = (statuses.iter().enumerate())
+                .map(|(i, &status)| WorkStep {
+                    title: i.to_string(),
+                    status,
+                    calls: Vec::new(),
+                })
+                .collect();
+            steps_progress(&steps)
+        };
+        assert_eq!(
+            progress(&[Completed, Completed, InProgress, Pending]),
+            StepsProgress { at: 3, of: 4 }
+        );
+        assert_eq!(progress(&[Completed, Pending, Pending]), StepsProgress { at: 2, of: 3 });
+        assert_eq!(progress(&[Completed, Completed]), StepsProgress { at: 2, of: 2 });
     }
 }

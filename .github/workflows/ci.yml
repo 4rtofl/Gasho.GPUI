@@ -7,7 +7,8 @@
 # their runners are few. GPUI links with each platform's own libraries (Wayland and X11 on Linux, Metal on macOS,
 # DirectX on Windows), so a build on one says little about the others.
 #
-# The jobs keep their target/ with Swatinem/rust-cache: only a run on main saves it, and a pull request reads main's.
+# The jobs keep their target/ with Swatinem/rust-cache: only a run on main saves it, and a pull request reads main's. After
+# a run on main, cache-cleanup deletes each job's older caches, so that only the newest stays.
 name: CI
 
 on:
@@ -78,6 +79,36 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: test
         run: cargo test --locked
+      # darwin-arm64's gasho-gpui, signed as the release signs it (scripts/sign.ts), with the hardened runtime, but with a
+      # certificate made for the run (a trial): Developer ID's is a secret of the release alone (release.yml). A dev build,
+      # with the dependencies the test built, in a few minutes: only the profile differs from the release's, and it is
+      # signed and checked the same way (scripts/native.ts). Unpacked from its archive, it is started paired with a
+      # stand-in gasho-hub, and must connect, open its window and keep running under the hardened runtime
+      # (scripts/check-launch.ts).
+      - if: matrix.platform == 'darwin-arm64'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - if: matrix.platform == 'darwin-arm64'
+        name: sign
+        run: node --test scripts/sign.test.ts
+      - if: matrix.platform == 'darwin-arm64'
+        name: native (trial)
+        run: node scripts/native.ts
+        env:
+          GASHO_SIGNING: trial
+          GASHO_NATIVE_PROFILE: dev
+      - if: matrix.platform == 'darwin-arm64'
+        name: archive
+        run: node scripts/pack.ts && node scripts/check-release.ts
+        env:
+          GASHO_SIGNING_REQUIRED: trial
+      - if: matrix.platform == 'darwin-arm64'
+        name: launch
+        run: |
+          mkdir -p dist/launch
+          tar -xzf dist/release/gasho-gpui-darwin-arm64.tar.gz -C dist/launch
+          node scripts/check-launch.ts dist/launch/gasho-gpui
 
   # The Cloudflare Worker of gasho.4rtofl.org/gpui/ (infra/install): its tests, on Node.js 24's own test runner, need
   # no npm install.
@@ -93,7 +124,7 @@ jobs:
       - run: npm test
         working-directory: infra/install
 
-  # The release's scripts (scripts/*.ts), with Node.js's own test runner: no build of the app.
+  # The scripts of the release and of cache-cleanup (scripts/*.ts), with Node.js's own test runner: no build of the app.
   scripts:
     name: scripts
     runs-on: ubuntu-latest
@@ -103,3 +134,24 @@ jobs:
         with:
           node-version: 24
       - run: node --test scripts/*.test.ts
+
+  # After a push to main, linux and other have saved their caches (rust-cache saves at the end of its job): of each
+  # job's caches on main, all but the newest are deleted (scripts/cache-cleanup.ts). A pull request saves none, so this
+  # runs on main only, and only this job may delete caches. A job that failed saved nothing, and its newest stays.
+  cache-cleanup:
+    name: cache-cleanup
+    needs: [linux, other]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/cache-cleanup.ts
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

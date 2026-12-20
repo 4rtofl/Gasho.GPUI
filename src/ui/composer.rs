@@ -111,6 +111,8 @@ pub fn render(
                     b.child(render_background(machine, session, detail, view.layers.root, cx))
                 })
                 .children(render_hibernation(machine, session, detail, cx))
+                // Over the card that takes the box's place too, as gasho-web's `ScheduledMessages`.
+                .children(super::scheduled::render(machine, session, detail, carded, cx))
                 .map(|b| match (pages, top) {
                     (Some(pages), Some(top)) if carded => b.child(render_carded(
                         machine,
@@ -128,21 +130,20 @@ pub fn render(
                             background,
                             top,
                         };
-                        b.children(super::scheduled::render(machine, session, detail, cx))
-                            .child(render_prompt(
-                                machine,
-                                session,
-                                detail,
-                                input.clone(),
-                                view,
-                                toolbar,
-                                cx,
-                            ))
-                            .when(!chat, |b| {
-                                b.child(render_hints(machine, session, detail, input, cx))
-                                    .children(render_status(machine, session, detail, pages.is_some()))
-                                    .children(view.unsent.map(|unsent| render_unsent(unsent, cx)))
-                            })
+                        b.child(render_prompt(
+                            machine,
+                            session,
+                            detail,
+                            input.clone(),
+                            view,
+                            toolbar,
+                            cx,
+                        ))
+                        .when(!chat, |b| {
+                            b.child(render_hints(machine, session, detail, input, cx))
+                                .children(render_status(machine, session, detail, pages.is_some()))
+                                .children(view.unsent.map(|unsent| render_unsent(unsent, cx)))
+                        })
                     }
                 })
                 .when(chat, |b| {
@@ -2268,6 +2269,7 @@ pub(super) fn box_on_top(live: &Live) -> bool {
     !requests_over_box(session, carded)
         && !background_over_box(session, detail, offers)
         && hibernation_note(machine, session).is_none()
+        && !super::scheduled::shown(machine, session, detail, carded)
 }
 
 /// A hibernated session coming back, or why it could not, with a button to try again.
@@ -2626,7 +2628,15 @@ fn render_prompt(
                             .child(format!("{count}/{MAX_INPUT}")),
                     )
                 })
-                .child(send_button(stop, ready, streaming, detail, view, cx)),
+                .child(send_button(
+                    stop,
+                    ready,
+                    streaming,
+                    send_title(stop, detail.send_at.is_some(), shell),
+                    detail,
+                    view,
+                    cx,
+                )),
         );
     let frame = PromptFrame::new("composer-card")
         // `disabled && "opacity-60"`: a session not started by Gasho, or one whose working server is offline.
@@ -2685,11 +2695,12 @@ fn render_prompt(
 /// works, which grows under the pointer (`whileHover`), and both shrink while held down (`whileTap`). The ring that
 /// turns round it then stays the window's layer's ([`motion::turning_ring`]): drawn by the button, it would draw the
 /// window anew with each frame it turns. Tab comes to it while it can be pressed (`disabled={!sendReady}`), and Enter
-/// and Space press it as they go down ([`act_on_key_down`]).
+/// and Space press it as they go down ([`act_on_key_down`]). It says what it does, `title`, by the pointer.
 fn send_button(
     stop: bool,
     ready: bool,
     streaming: bool,
+    title: &'static str,
     detail: &Detail,
     view: &View<'_>,
     cx: &Context<Root>,
@@ -2726,7 +2737,8 @@ fn send_button(
         .flex_none()
         .size(px(40.))
         .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
-        .on_hover(cx.listener(|this, hovered: &bool, _, cx| point_at_send(this, *hovered, cx)));
+        .on_hover(cx.listener(|this, hovered: &bool, _, cx| point_at_send(this, *hovered, cx)))
+        .tooltip(tooltip::text(title));
     let send_or_stop = act(cx, |this, _, cx| this.send_or_stop(cx));
     act_on_key_down(holder, &view.toolbar.send, send_or_stop)
         // Behind the button, as gasho-web draws the ring before it.
@@ -2764,6 +2776,17 @@ fn send_button(
                 })
                 .selectors(|s| s.button = Some("send".into())),
         )
+}
+
+/// `prompt-input.tsx`'s `title` of the send button: 停止（Esc） while it stops the agent (`stop`), else 予約 while a
+/// time is picked for the message (`scheduled`, its `sendLabel`), 実行 for a shell command (`shell`), or 送信.
+fn send_title(stop: bool, scheduled: bool, shell: bool) -> &'static str {
+    match (stop, scheduled, shell) {
+        (true, _, _) => "停止（Esc）",
+        (_, true, _) => "予約",
+        (_, _, true) => "実行",
+        _ => "送信",
+    }
 }
 
 /// Sets whether the pointer is over the send button of the open session's screen to `to`, drawing the window's state
@@ -3669,6 +3692,26 @@ mod chat_box_tests {
             cx.run_until_parked();
             assert_eq!(root.read_with(cx, |root, _| root.popover), None);
         }
+    }
+
+    // `prompt-input.tsx`'s `title` of the send button, by the pointer (4rtofl/Gasho.Epic#1139): 停止（Esc） while it
+    // stops the agent, else 予約 while a time is picked for the message (`sendLabel`), 実行 for a shell command, or 送信.
+    #[test]
+    fn the_send_button_says_what_it_does_under_the_pointer() {
+        let (stop, scheduled, shell) = (true, true, true);
+        assert_eq!(send_title(!stop, !scheduled, !shell), "送信");
+        assert_eq!(send_title(!stop, !scheduled, shell), "実行");
+        assert_eq!(send_title(!stop, scheduled, shell), "予約");
+        assert_eq!(send_title(stop, scheduled, shell), "停止（Esc）");
+
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        root.update(cx, |root, cx| {
+            root.detail_mut().unwrap().send_at = Some(now_ms() as i64 + 3_600_000);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(titled(cx, "send"));
     }
 
     // `prompt-input.tsx`: no row of the "/" list is chosen until ↑↓ choose one; Enter then sends what was typed, and

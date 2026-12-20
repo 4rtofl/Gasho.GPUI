@@ -55,7 +55,8 @@ pub fn launch_agent<'a>(machine: &MachineInfo, picked: Option<&'a str>, default:
 }
 
 /// The accounts a session of `agent` can be started with, the default first: none where the working server cannot pick
-/// one, or has a single account to use.
+/// one, or has a single account to use that is not an API connection (gasho-web's `pickableAccounts`). An API
+/// connection is never the default, so it is offered even alone.
 pub fn account_choices<'a>(machine: &'a MachineInfo, agent: &str) -> Vec<&'a AgentAccount> {
     if !machine.can_pick(agent) {
         return vec![];
@@ -66,7 +67,7 @@ pub fn account_choices<'a>(machine: &'a MachineInfo, agent: &str) -> Vec<&'a Age
         .flat_map(|a| &a.accounts)
         .filter(|a| a.status == "available")
         .collect();
-    if accounts.len() < 2 {
+    if accounts.len() < 2 && !accounts.iter().any(|a| a.api.is_some()) {
         return vec![];
     }
     accounts.sort_by_key(|a| !a.is_default);
@@ -101,6 +102,17 @@ pub fn launch_account(machine: &MachineInfo, agent: &str, picked: Option<&str>) 
         .iter()
         .any(|a| a.id == picked)
         .then(|| picked.to_owned())
+}
+
+/// The account the launch form sends (gasho-web's `account` and `accountField` of `views/launch.tsx`): of those offered,
+/// the one picked while it still is, else the default, else the first; none when that is the default.
+pub fn form_account(machine: &MachineInfo, agent: &str, picked: Option<&str>) -> Option<String> {
+    let choices = account_choices(machine, agent);
+    // The default, where it is offered, is the first.
+    let account = picked
+        .and_then(|id| choices.iter().find(|a| a.id == id))
+        .or(choices.first())?;
+    (!account.is_default).then(|| account.id.clone())
 }
 
 /// What to start on the machine, with the name, agent and account when given.

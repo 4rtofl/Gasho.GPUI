@@ -7,7 +7,7 @@
 //! moves the draft, the messages sent that are not typed yet and the texts sent before, and the page open on the old
 //! ID goes to the new one (`App.tsx`'s `movedTo`), the cursor where it was (`lib/drafts.ts`'s `moveDraft`).
 
-use super::{INPUT, Live, PendingState, Root, Route, Screen};
+use super::{INPUT, Live, PendingState, Root, Route, Screen, SidePanel};
 use gpui::Context;
 
 /// A session's key: its machine's id and its session ID.
@@ -51,6 +51,11 @@ impl Root {
         for (from, to) in moved {
             let shown = open.as_ref() == Some(&from)
                 && self.detail_ref().is_some_and(|d| d.transcript.is_for(&from.0, &from.1));
+            // gasho-web's `movedTo`: the page goes on with the panel it showed beside it, but a terminal, which was the
+            // old session's.
+            let panel = shown
+                .then(|| self.panel.clone())
+                .filter(|panel| !matches!(panel, SidePanel::None | SidePanel::Terminal));
             let kept = shown.then(|| {
                 let cursor = self.inputs[INPUT].read(cx).selected_range().end;
                 let picks = self.detail_ref().map(|d| d.picks.clone()).unwrap_or_default();
@@ -60,7 +65,12 @@ impl Root {
             });
             self.move_session_state(&from, &to);
             if let Some((cursor, picks)) = kept {
-                self.replacing(cx, |this, cx| this.open_session(&to.0, &to.1, cx));
+                self.replacing(cx, |this, cx| {
+                    this.open_session(&to.0, &to.1, cx);
+                    if let Some(panel) = panel {
+                        this.open_panel(panel, cx);
+                    }
+                });
                 // Leaving the old page kept its text again under its ID.
                 self.drafts.remove(&from);
                 self.inputs[INPUT].update(cx, |input, cx| {
@@ -80,6 +90,7 @@ impl Root {
         if let Some(draft) = self.drafts.remove(from) {
             self.drafts.insert(to.clone(), draft);
         }
+        self.files.move_drafts(&from.0, &from.1, &to.1);
         if let Some(history) = self.prompt_histories.remove(from) {
             self.prompt_histories.insert(to.clone(), history);
         }

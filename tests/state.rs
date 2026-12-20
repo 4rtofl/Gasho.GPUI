@@ -6,10 +6,10 @@ use gasho_gpui::state::{
     AgentDefaultField, AgentStateLine, AntigravityAbsence, AskedOption, AskedQuestion, BETA_FEATURES, BetaConcluded,
     CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MAX_EVENTS,
     MAX_NOTIFICATIONS, MachineHookEvent, MachineInfo, Machines, OTHER_AGENTS, PastConversation, PermissionDecision,
-    PermissionRequestInfo, PlanMode, QuestionAnswer, SentFile, SentFileKind, SentFiles, SessionAwaiting, SessionInfo,
-    SessionProfile, SessionStatus, SkillInfo, TitleState, TokenDay, Transcript, TranscriptBlock, TranscriptEntry,
-    TranscriptRole, TranscriptTurn, WaitingInput, Watching, WorktreeChanges, agent_login_command, agent_name, agent_of,
-    agent_speaker, display_name,
+    PermissionRequestInfo, PlanMode, QuestionAnswer, SESSION_TAB_PIN, SentFile, SentFileKind, SentFiles,
+    SessionAwaiting, SessionInfo, SessionProfile, SessionStatus, SkillInfo, TitleState, TokenDay, Transcript,
+    TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn, WaitingInput, Watching, WorktreeChanges,
+    agent_login_command, agent_name, agent_of, agent_speaker, display_name,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -1447,10 +1447,10 @@ fn says_the_features_it_takes_and_asks_for_a_machine_again() {
         })
         .unwrap(),
         json!({"type":"features","features":["machine.sessions"],
-            "beta":["sidebar-items","unified-accounts","prompt-tools","senju","reactions",
+            "beta":["sidebar-items","unified-accounts","prompt-tools","worktree-remove-background","session-tab-pin","senju","reactions",
                 "reply-data-table","scheduled-messages","qwen-code","chat-attachments",
                 "antigravity-usage",
-                "session-account-switch","tab-shortcuts","github-ref-cards"]})
+                "session-account-switch","tab-shortcuts","tab-question-bubble","github-ref-cards"]})
     );
     assert_eq!(
         serde_json::to_value(ClientToHub::MachineGet { machine: "m1".into() }).unwrap(),
@@ -2010,6 +2010,43 @@ fn session_commands_are_written_as_the_protocol_has_them() {
     );
 }
 
+// The Beta feature session-tab-pin (4rtofl/Gasho.Epic#800): gasho-daemon keeps which tabs are pinned, for every screen,
+// and tells which sessions a Reaction started, whose menu does not pin them.
+#[test]
+fn a_session_s_tab_is_pinned_and_unpinned_with_session_pin() {
+    assert!(BETA_FEATURES.contains(&SESSION_TAB_PIN));
+    assert_eq!(SESSION_TAB_PIN, "session-tab-pin");
+    for pinned in [true, false] {
+        assert_eq!(
+            sent(&ClientToHub::SessionPin {
+                request_id: "r1".into(),
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                pinned,
+            }),
+            json!({"type":"session.pin","requestId":"r1","machine":"m1","sessionId":"s1","pinned":pinned})
+        );
+    }
+    let machine: MachineInfo = serde_json::from_value(json!({
+        "id": "m1", "name": "box", "connected": true, "canPinSessions": true,
+        "sessions": [
+            {"sessionId": "s1", "cwd": "/a", "pinned": true},
+            {"sessionId": "s2", "cwd": "/a", "reactionId": "a1"},
+            {"sessionId": "s3", "cwd": "/a", "pinned": null, "reactionId": ""}
+        ]
+    }))
+    .unwrap();
+    assert!(machine.can_pin_sessions);
+    let told: Vec<(bool, Option<&str>)> = machine
+        .sessions
+        .iter()
+        .map(|s| (s.pinned, s.reaction_id.as_deref()))
+        .collect();
+    assert_eq!(told, [(true, None), (false, Some("a1")), (false, None)]);
+    let older: MachineInfo = serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true})).unwrap();
+    assert!(!older.can_pin_sessions);
+}
+
 #[test]
 fn permission_answer_carries_answers_a_mode_or_a_message() {
     let answer = |decision, answers, mode, message| ClientToHub::PermissionAnswer {
@@ -2274,8 +2311,9 @@ fn reads_every_field_gasho_web_sends_of_a_machine_and_tolerates_an_older_hub() {
     .unwrap();
     assert_eq!(full.daemon_version.as_deref(), Some("0.9.0"));
     assert_eq!(full.last_seen, Some(1_700_000_000_000.0));
-    assert_eq!(full.repos[0].worktrees[1].branch, None);
-    assert_eq!(full.repos[0].github.as_ref().unwrap().name, "app");
+    let repos = full.repos.as_deref().expect("its repositories");
+    assert_eq!(repos[0].worktrees[1].branch, None);
+    assert_eq!(repos[0].github.as_ref().unwrap().name, "app");
     assert_eq!(full.worktree_names["/r/app"], "本体");
     assert_eq!(full.models[0].name, "Opus 5.5");
     assert_eq!(full.features, ["model", "effort", "files"]);
@@ -2290,6 +2328,11 @@ fn reads_every_field_gasho_web_sends_of_a_machine_and_tolerates_an_older_hub() {
     let absent: MachineInfo = serde_json::from_str(r#"{"id":"m1","name":"desk","connected":true}"#).unwrap();
     assert_eq!(null, machine("m1", "desk"));
     assert_eq!(absent, machine("m1", "desk"));
+    // gasho-web's `repos === undefined`: an older gasho-daemon tells no repositories, which is not none registered.
+    assert_eq!(absent.repos, None);
+    let none: MachineInfo =
+        serde_json::from_value(json!({"id": "m1", "name": "desk", "connected": true, "repos": []})).unwrap();
+    assert_eq!(none.repos, Some(vec![]));
 }
 
 #[test]

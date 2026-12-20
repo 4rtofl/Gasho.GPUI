@@ -1,0 +1,34 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// How native.ts builds gasho-gpui (the profile, where cargo puts it) and which machines' it signs: node --test
+// scripts/*.test.ts
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { builtPath, cargoBuildArgs, profileOf, RELEASE_TARGETS, signs } from "./native.ts";
+
+test("only darwin's build is signed: linux-x64's and windows-x64's are built as before", () => {
+  assert.deepEqual(Object.keys(RELEASE_TARGETS).filter(signs), ["darwin-arm64"]);
+  assert.equal(signs("darwin-x64"), true);
+  assert.equal(signs("linux-x64"), false);
+  assert.equal(signs("windows-x64"), false);
+});
+
+test("a release is built for release; CI's darwin-arm64 asks for a dev build, signed the same way", () => {
+  assert.equal(profileOf({}), "release");
+  assert.equal(profileOf({ GASHO_NATIVE_PROFILE: "" }), "release");
+  assert.equal(profileOf({ GASHO_NATIVE_PROFILE: "release" }), "release");
+  assert.equal(profileOf({ GASHO_NATIVE_PROFILE: "dev" }), "dev");
+  assert.throws(() => profileOf({ GASHO_NATIVE_PROFILE: "debug" }), /GASHO_NATIVE_PROFILE is debug: it is dev, release or not set/);
+});
+
+test("cargo builds the release as before, and a dev build without --release, from where cargo puts each", () => {
+  assert.deepEqual(cargoBuildArgs("aarch64-apple-darwin", "release"), ["build", "--release", "--locked", "--target", "aarch64-apple-darwin"]);
+  assert.deepEqual(cargoBuildArgs("x86_64-unknown-linux-gnu", "release"), ["build", "--release", "--locked", "--target", "x86_64-unknown-linux-gnu"]);
+  assert.deepEqual(cargoBuildArgs(undefined, "release"), ["build", "--release", "--locked"]);
+  assert.deepEqual(cargoBuildArgs(undefined, "dev"), ["build", "--locked"]);
+  assert.equal(builtPath("/t", "x86_64-pc-windows-msvc", "release", "gasho-gpui.exe"), "/t/x86_64-pc-windows-msvc/release/gasho-gpui.exe");
+  assert.equal(builtPath("/t", undefined, "release", "gasho-gpui"), "/t/release/gasho-gpui");
+  assert.equal(builtPath("/t", undefined, "dev", "gasho-gpui"), "/t/debug/gasho-gpui");
+});
