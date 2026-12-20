@@ -117,7 +117,8 @@ mod tests {
 
     #[test]
     fn the_keys_of_a_browser_go_over_the_tabs_and_open_the_launch_form_and_the_settings() {
-        let key = |key: &str| Shortcut::of_key(&Keystroke::parse(key).unwrap());
+        // `Keystroke::parse` takes a `&'static str`, and some of these keys are made with `format!`.
+        let key = |key: &str| Shortcut::of_key(&Keystroke::parse(key.to_owned().leak()).unwrap());
         let held = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
         assert_eq!(key("ctrl-tab"), Some(Shortcut::Tab(TabKey::Step { back: false })));
         assert_eq!(key("ctrl-shift-tab"), Some(Shortcut::Tab(TabKey::Step { back: true })));
