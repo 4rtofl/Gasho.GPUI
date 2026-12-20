@@ -246,10 +246,10 @@ pub(super) fn catalog_of<'a>(
 }
 
 /// The names to tell the session's model by: the catalog's where there is one, else those /model gave.
-fn model_names(
-    machine: &MachineInfo,
+fn model_names<'a>(
+    machine: &'a MachineInfo,
     catalog: Option<&[CatalogModel]>,
-) -> std::borrow::Cow<'_, [gasho_gpui::state::ModelOption]> {
+) -> std::borrow::Cow<'a, [gasho_gpui::state::ModelOption]> {
     match catalog {
         Some(catalog) => std::borrow::Cow::Owned(model::catalog_options(catalog)),
         None => std::borrow::Cow::Borrowed(&machine.models),
