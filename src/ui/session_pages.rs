@@ -3243,6 +3243,7 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod layer_tests {
+    use gasho_gpui::state::ScheduledMessage;
     use gpui::{Modifiers, ScrollDelta, TestAppContext, VisualTestContext, size};
     use serde_json::json;
 
@@ -3794,6 +3795,89 @@ mod layer_tests {
             page.bottom(),
             message_box.top() + px(RADIUS_COMPOSER),
             "the box first, under the page"
+        );
+    }
+
+    /// Sets s1's messages kept to send at a time to `kept` (their ids, an hour from now), and the time picked for the
+    /// message being written to `picked`.
+    fn schedule(root: &Entity<Root>, cx: &mut VisualTestContext, kept: &[&str], picked: bool) {
+        let at = now_ms() as i64 + 3_600_000;
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.list[0].scheduled_messages = (kept.iter())
+                .map(|id| ScheduledMessage {
+                    id: (*id).into(),
+                    session_id: "s1".into(),
+                    text: "続けて".into(),
+                    send_at: at as f64,
+                    state: "waiting".into(),
+                    ..ScheduledMessage::default()
+                })
+                .collect();
+            root.detail_mut().unwrap().send_at = picked.then_some(at);
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    // 4rtofl/Gasho.Epic#1139: the messages kept to send at a time and the time picked for the one being written are over
+    // the box, as the note is (gasho-web's box is not at the footer's top then): the page stops above them.
+    #[test]
+    fn the_page_stops_above_the_scheduled_messages_over_the_message_box() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = paged_with(&mut app, json!({"status": "idle"}));
+        let stops_above = |root: &Entity<Root>, cx: &mut VisualTestContext, what: &str| {
+            let column = cx.debug_bounds("composer-column").expect("what is under the page");
+            let message_box = cx.debug_bounds("message-box").expect("the message box");
+            assert!(
+                column.top() < message_box.top(),
+                "{what} is over the box: {column:?} {message_box:?}"
+            );
+            assert_eq!(drawn(root, cx, "session-page").bottom(), column.top(), "{what}");
+        };
+        schedule(&root, cx, &["k1"], false);
+        assert!(cx.debug_bounds("scheduled-k1").is_some());
+        stops_above(&root, cx, "a kept message");
+        schedule(&root, cx, &[], true);
+        assert!(cx.debug_bounds("schedule-chosen").is_some());
+        stops_above(&root, cx, "the time picked");
+
+        schedule(&root, cx, &[], false);
+        let message_box = cx.debug_bounds("message-box").expect("the message box");
+        assert_eq!(
+            drawn(&root, cx, "session-page").bottom(),
+            message_box.top() + px(RADIUS_COMPOSER),
+            "the box first, under the page"
+        );
+    }
+
+    // 4rtofl/Gasho.Epic#1139: gasho-web's `ScheduledMessages` is over the card that takes the box's place too, and the
+    // page stops above it; `ChosenSendAt` is not (`!carded`), and is back with 指示を書く.
+    #[test]
+    fn the_scheduled_messages_stay_over_the_card_that_takes_the_message_box_s_place() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = paged_with(
+            &mut app,
+            json!({"status": "waiting", "permissionRequests": [{"id": "p1", "toolName": "Bash", "input": "{}"}]}),
+        );
+        schedule(&root, cx, &["k1"], true);
+        let card = cx.debug_bounds("carded-box").expect("the card");
+        let kept = cx
+            .debug_bounds("scheduled-k1")
+            .expect("the kept message, over the card");
+        assert!(kept.bottom() <= card.top(), "{kept:?} {card:?}");
+        assert!(cx.debug_bounds("schedule-chosen").is_none(), "not the time picked");
+        let column = cx.debug_bounds("composer-column").expect("what is under the page");
+        assert_eq!(drawn(&root, cx, "session-page").bottom(), column.top());
+
+        // With nothing kept, the card is the first under the page.
+        schedule(&root, cx, &[], true);
+        let card = cx.debug_bounds("carded-box").expect("the card");
+        assert_eq!(
+            drawn(&root, cx, "session-page").bottom(),
+            card.top() + px(RADIUS_COMPOSER)
         );
     }
 
