@@ -83,13 +83,16 @@ pub struct Link {
     pub peek: Option<GitHubRefKey>,
 }
 
+/// What the card of a number holds now: its skeleton until it is read.
+pub type PeekContent = Rc<dyn Fn(&GitHubRefKey, &mut Window, &mut App) -> AnyElement>;
+/// A card opened: the numbers to read, its own first, then the others of the text.
+pub type PeekOpened = Rc<dyn Fn(Vec<GitHubRefKey>, &mut App)>;
+
 /// The cards of a text's links to issues and pull requests ([`Link::peek`]).
 #[derive(Clone)]
 pub struct Peeks {
-    /// What the card of a number holds now: its skeleton until it is read.
-    pub content: Rc<dyn Fn(&GitHubRefKey, &mut Window, &mut App) -> AnyElement>,
-    /// A card opened: the numbers to read, its own first, then the others of the text.
-    pub opened: Rc<dyn Fn(Vec<GitHubRefKey>, &mut App)>,
+    pub content: PeekContent,
+    pub opened: PeekOpened,
 }
 
 /// How long the pointer rests on a number before its card opens (the Peek Card's `delay`).

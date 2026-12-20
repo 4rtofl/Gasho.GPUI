@@ -267,7 +267,7 @@ fn a_number_is_asked_for_once_and_kept_while_the_screen_is_open() {
     assert_eq!(cache.to_ask(&[a.clone(), b.clone(), a.clone()]), [a.clone(), b.clone()]);
     cache.asked(&[a.clone(), b.clone()], "r1");
     assert_eq!(cache.get(&a), Some(&Kept::Asked("r1".into())));
-    assert_eq!(cache.to_ask(&[a.clone(), b.clone(), c.clone()]), [c.clone()]);
+    assert_eq!(cache.to_ask(&[a.clone(), b.clone(), c.clone()]), vec![c.clone()]);
     let answer: CommandResult = serde_json::from_value(json!({
         "ok": true,
         "githubRefs": [
@@ -288,7 +288,7 @@ fn a_number_is_asked_for_once_and_kept_while_the_screen_is_open() {
         serde_json::from_value(json!({"ok": false, "error": "not logged in", "githubError": "gh-auth"})).unwrap();
     assert!(cache.answered("r2", &failed));
     assert_eq!(cache.get(&c), Some(&Kept::Failed(GitHubRefsError::GhAuth)));
-    assert_eq!(cache.to_ask(std::slice::from_ref(&c)), [c.clone()]);
+    assert_eq!(cache.to_ask(std::slice::from_ref(&c)), vec![c.clone()]);
 
     // Lost, what was asked for fails.
     cache.asked(std::slice::from_ref(&c), "r3");
@@ -452,7 +452,8 @@ fn a_pull_request_s_card_says_its_lines_files_and_branches_and_when_a_merged_one
 #[test]
 fn the_five_squares_share_the_lines_added_and_removed() {
     use Block::{Added as A, Deleted as D, Empty as E};
-    assert_eq!(blocks(3, 3), [A, A, D, D, D]);
+    // Half of five rounds up, as the prototype's `Math.round` does.
+    assert_eq!(blocks(3, 3), [A, A, A, D, D]);
     assert_eq!(blocks(5, 1), [A, A, A, A, D]);
     assert_eq!(blocks(2625, 1), [A, A, A, A, D]);
     assert_eq!(blocks(1, 2625), [A, D, D, D, D]);
