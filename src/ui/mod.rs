@@ -75,6 +75,7 @@ mod split_button;
 mod spotlight_card;
 mod stat_card;
 mod stepper;
+mod sticky;
 mod stretch_switch;
 mod tab_stops;
 mod tabs;

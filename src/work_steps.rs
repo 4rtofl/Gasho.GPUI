@@ -212,6 +212,30 @@ pub fn carried_into<'a, C: StepCall + 'a>(turns: impl IntoIterator<Item = &'a [C
     carry
 }
 
+/// The steps a turn's card shows beside it once the turn is over while the agent waits to go on (`waitingSteps`,
+/// 4rtofl/Gasho.Epic#734): those of its own calls (its calls of `gasho-daemon session wait` among them, left out here)
+/// over `carried`, put together as [`work_steps`] does, when some are not done; none otherwise, and the turn shows as
+/// it did before.
+pub fn waiting_steps<C: StepCall>(calls: &[C], carried: Option<&[WorkStep<C>]>) -> Option<Vec<WorkStep<C>>> {
+    let own: Vec<C> = calls.iter().filter(|c| !is_wait_input(c.input())).cloned().collect();
+    work_steps(&own, carried).filter(|steps| steps.iter().any(|s| s.status != WorkStepStatus::Completed))
+}
+
+/// How far the steps are, as their heading says it (「4 / 6」): the step now, counted from 1, of all of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StepsProgress {
+    pub at: usize,
+    pub of: usize,
+}
+
+/// How far `steps` are (`stepsProgress`): at the step in progress; with none, the first not done; all done, the last.
+pub fn steps_progress<C>(steps: &[WorkStep<C>]) -> StepsProgress {
+    let at = (steps.iter().position(|s| s.status == WorkStepStatus::InProgress))
+        .or_else(|| steps.iter().position(|s| s.status != WorkStepStatus::Completed))
+        .map_or(steps.len(), |i| i + 1);
+    StepsProgress { at, of: steps.len() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

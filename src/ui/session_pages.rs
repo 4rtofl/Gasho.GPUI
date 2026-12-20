@@ -1105,6 +1105,7 @@ pub(super) fn render(
             layer,
             scale,
             clock,
+            under: detail::under_composer(live),
         };
         let page = match (pages.sent.filter(|_| latest), pages.post(cur).zip(pages.reaction)) {
             (Some(sent), _) => sent_page_view(cur + 1, sent, layer, scale, clock),
@@ -1376,6 +1377,8 @@ struct Shown<'a> {
     layer: Option<&'a Slots>,
     scale: f32,
     clock: &'a Clock,
+    /// How far the pages' box goes on under the message box ([`detail::under_composer`]).
+    under: f32,
 }
 
 fn page_view(
@@ -1827,22 +1830,30 @@ fn page_card(
         timestamp: end_time(turn, shown.clock),
         title: turn.title.as_ref(),
         carried: None,
+        waiting: None,
     };
-    let working = card.shows_working(cards);
+    let mut working = card.shows_working(cards);
     // The latest page goes on with the steps of the pages before (`pagesBefore`): their entries, as far as they are
-    // loaded.
+    // loaded, oldest first. Their calls are as their results say in them or in this page. Over the agent's wait, the
+    // card shows with the steps beside it, if some are not done.
     if latest && working {
         let transcript = &detail.transcript;
-        let before: Vec<&[TranscriptEntry]> = (i.saturating_sub(reply_card::CARRIED)..i)
+        let mut before: Vec<&[TranscriptEntry]> = (i.saturating_sub(reply_card::CARRIED)..i)
             .rev()
             .map_while(|k| {
                 turns::turn_range(turns, k, transcript.start, transcript.entries.len()).map(|r| &transcript.entries[r])
             })
             .collect();
+        before.reverse();
+        let results: Vec<&[TranscriptEntry]> = before.iter().copied().chain([entries]).collect();
         card.carried = reply_card::carried(
-            (before.into_iter().rev()).map(|entries| (reply_turns::page_steps(entries, &[], true), entries)),
-            live,
+            before
+                .iter()
+                .map(|&entries| (reply_turns::page_steps(entries, &[], true), entries)),
+            &results,
         );
+        card.waiting = card.waiting_steps(cards);
+        working = card.shows_working(cards);
     }
     // What Claude answered is in the card (`InCard`); what it waits on is in the card or under what it does.
     let files = if working {
@@ -1868,6 +1879,10 @@ fn page_card(
         clock: shown.clock,
         detail,
         files,
+        pages: Some(reply_card::PagesBox {
+            scroll: &detail.paging.scroll,
+            under: shown.under,
+        }),
     };
     let awaiting = cards.live.awaiting.is_some() && latest;
     let skills = (!uses.is_empty() && !live && !awaiting)
@@ -4529,8 +4544,8 @@ mod card_tests {
     }
 
     // gasho-web's `pagesBefore`: the latest page goes on with the steps of the page before,
-    // which waited with steps not done. Its calls show how they went (gasho-web's page, which reads only its own
-    // results, says they stopped).
+    // which waited with steps not done. Its calls show how they went, as their results in the pages say
+    // (`toolResultsOf` with `before`, 4rtofl/Gasho.Epic#1005).
     #[test]
     fn the_latest_page_goes_on_with_the_steps_of_the_page_before_as_they_went() {
         let mut app = TestAppContext::single();
@@ -4624,12 +4639,13 @@ mod card_tests {
     }
 
     fn press(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str) {
-        cx.simulate_click(bounds(cx, selector).center(), gpui::Modifiers::none());
-        redraw(root, cx);
+        let at = bounds(cx, selector).center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        redraw_for_size(root, cx);
     }
 
     /// The conversation drawn again, and once more for the size of the pages' box it was laid out in.
-    fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    fn redraw_for_size(root: &Entity<Root>, cx: &mut VisualTestContext) {
         for _ in 0..2 {
             root.update(cx, |root, cx| {
                 root.parts.conversation.update(cx, |_, cx| cx.notify());
@@ -4734,7 +4750,7 @@ mod card_tests {
             transcript.turns = serde_json::from_value(json!(listed)).unwrap();
             transcript.revision += 1;
         });
-        redraw(root, cx);
+        redraw_for_size(root, cx);
     }
 
     // gasho-web's `CardWithSteps` (4rtofl/Gasho.Epic#734): while the agent waits with steps not done, the latest page
@@ -4804,11 +4820,12 @@ mod card_tests {
     }
 
     // `sticky top-[calc(20px*var(--chat-scale,1)_-_10px)]`: scrolled past the card's top, the steps stay 10px under
-    // the top of the pages' box, down to the bottom of the card; no taller than the box is over the message box, less
-    // 50px (`max-h-[calc(var(--transcript-height,100dvh)_-_20px*var(--chat-scale,1)_-_30px)]`), their list scrolling
-    // under their heading.
+    // the top of the pages' box, within the card's row; no taller than the box is over the message box, less 50px
+    // (`max-h-[calc(var(--transcript-height,100dvh)_-_20px*var(--chat-scale,1)_-_30px)]`), their list scrolling under
+    // their heading. Scrolled to the end, they still end over the card's bottom (8px over, as the pages end 32px under
+    // the message box, `pb-8`).
     #[test]
-    fn the_steps_at_the_right_stick_to_the_top_of_the_box_down_to_the_bottom_of_the_card() {
+    fn the_steps_at_the_right_stick_to_the_top_of_the_box_within_the_card_s_row() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, "idle", false);
         cx.simulate_resize(size(px(1400.), px(500.)));
@@ -4852,15 +4869,15 @@ mod card_tests {
         let scroll = root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.scroll.clone());
         let past = card.top() - viewport.top() + px(100.);
         scroll.set_offset(point(px(0.), -past));
-        redraw(&root, cx);
+        redraw_for_size(&root, cx);
         assert_eq!(bounds(cx, "reply-card").top(), card.top() - past);
         assert_eq!(bounds(cx, "waiting-steps-aside").top(), viewport.top() + px(10.));
 
         scroll.set_offset(point(px(0.), px(-100_000.)));
-        redraw(&root, cx);
+        redraw_for_size(&root, cx);
         let (aside, card) = (bounds(cx, "waiting-steps-aside"), bounds(cx, "reply-card"));
-        assert!(aside.top() < viewport.top() + px(10.), "it goes with the card");
-        assert_eq!(aside.bottom(), card.bottom());
+        assert_eq!(aside.top(), viewport.top() + px(10.));
+        assert_eq!(aside.bottom(), card.bottom() - px(8.));
     }
 
     // Where the pages' box is narrower than 1000px, a line over the card (`gap-2`) says how far the steps are and the
@@ -4899,6 +4916,33 @@ mod card_tests {
 
         press(&root, cx, "waiting-steps-line-button");
         assert!(!drawn(cx, "waiting-steps-list"));
+    }
+
+    // `@container/chat`: the steps go where the pages' box, as it is now, has them, once the window is made narrower or
+    // wider; the box is laid out after the card, which is laid out again for it.
+    #[test]
+    fn the_steps_go_over_the_card_and_back_to_its_right_as_the_window_narrows_and_widens() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, "idle", false);
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        show(
+            &root,
+            cx,
+            "idle",
+            true,
+            &[waiting_turn("a", "任せて", &STEPS, "任せました。")],
+        );
+        assert!(drawn(cx, "waiting-steps-aside"));
+
+        cx.simulate_resize(size(px(900.), px(900.)));
+        cx.run_until_parked();
+        assert!(!drawn(cx, "waiting-steps-aside"));
+        assert!(drawn(cx, "waiting-steps-line"));
+
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        cx.run_until_parked();
+        assert!(drawn(cx, "waiting-steps-aside"));
+        assert!(!drawn(cx, "waiting-steps-line"));
     }
 
     // gasho-web's `PageReplyCard` as before: while the agent works, with every step done, with no steps, and while it
@@ -4965,7 +5009,7 @@ mod card_tests {
         assert!(bounds(cx, "waiting-step-1").contains(&bounds(cx, "waiting-for").center()));
 
         root.update(cx, |root, cx| root.go_page(0, cx));
-        redraw(&root, cx);
+        redraw_for_size(&root, cx);
         assert!(drawn(cx, "reply-card"));
         assert!(!drawn(cx, "waiting-steps-aside"));
     }
@@ -5005,7 +5049,7 @@ mod card_tests {
             root
         });
         cx.simulate_resize(size(px(1400.), px(900.)));
-        redraw(&root, cx);
+        redraw_for_size(&root, cx);
         (root, cx)
     }
 
