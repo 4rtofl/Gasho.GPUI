@@ -164,7 +164,7 @@ const ICONS: &[(&str, &str)] = &[
         "monitor-smartphone",
         r#"<path d="M18 8V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h8"/><path d="M10 19v-3.96 3.15"/><path d="M7 19h5"/><rect width="6" height="10" x="16" y="12" rx="2"/>"#,
     ),
-    // The calls of the screen tools, in the home's operations (the Beta feature senju).
+    // The calls of the screen tools, in the home's operations (the trial feature senju).
     (
         "camera",
         r#"<path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z"/><circle cx="12" cy="13" r="3"/>"#,
@@ -311,7 +311,7 @@ const ICONS: &[(&str, &str)] = &[
         "pencil",
         r#"<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>"#,
     ),
-    // A session's tab pinned and unpinned from its menu, and in the home's operations (the Beta feature
+    // A session's tab pinned and unpinned from its menu, and in the home's operations (the trial feature
     // session-tab-pin).
     (
         "pin",
@@ -681,7 +681,7 @@ const ICONS: &[(&str, &str)] = &[
 ];
 
 /// Antigravity's mark in its colors (`antigravity-color.svg` of @lobehub/icons-static-svg 1.107.0, MIT, as gasho-web
-/// draws it with the Beta feature unified-accounts): drawn by `img()`, whose resvg keeps its colors, its mask and its
+/// draws it with the trial feature unified-accounts): drawn by `img()`, whose resvg keeps its colors, its mask and its
 /// blurs, where `svg()` draws one color.
 pub const ANTIGRAVITY_COLOR: &str = "marks/antigravity-color.svg";
 

@@ -3,15 +3,14 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The sessions whose tab still owes its bubble 「✋質問」, as gasho-web's `lib/question-bubbles.ts` follows them (the
-//! Beta feature [`TAB_QUESTION_BUBBLE`], 4rtofl/Gasho.Epic#958). A session owes one when it comes to wait for an answer
-//! (a question of Claude's, or a permission it asks for) while this app follows the working servers: not when it was
-//! already waiting as the app first saw it, its dot tells. It owes it until its tab has shown it, once in view, and no
-//! longer once it stops waiting. So it shows once each time the session comes to wait. While the Beta feature is off,
-//! none owes one.
+//! trial feature tab-question-bubble, 4rtofl/Gasho.Epic#958: Gasho Canary's only). A session owes one when it comes to
+//! wait for an answer (a question of Claude's, or a permission it asks for) while this app follows the working servers:
+//! not when it was already waiting as the app first saw it, its dot tells. It owes it until its tab has shown it, once
+//! in view, and no longer once it stops waiting. So it shows once each time the session comes to wait.
 
 use std::collections::{HashMap, HashSet};
 
-use crate::state::{Machines, SessionStatus, TAB_QUESTION_BUBBLE};
+use crate::state::{Machines, SessionStatus};
 
 /// A session: its working server's id and its own.
 type Key = (String, String);
@@ -27,7 +26,6 @@ pub struct QuestionBubbles {
 impl QuestionBubbles {
     /// Follows the working servers as `machines` now has them.
     pub fn follow(&mut self, machines: &Machines) {
-        let on = machines.beta_enabled(TAB_QUESTION_BUBBLE);
         let mut seen = HashSet::new();
         for machine in &machines.list {
             for session in &machine.sessions {
@@ -37,7 +35,7 @@ impl QuestionBubbles {
                 // kept, so that a session that waited on while the working server was away owes none once it is back.
                 if !(machine.connected && waits) {
                     self.owed.remove(&key);
-                } else if on && self.waited_before.get(&key) == Some(&false) {
+                } else if self.waited_before.get(&key) == Some(&false) {
                     self.owed.insert(key.clone());
                 }
                 self.waited_before.insert(key.clone(), waits);
@@ -66,8 +64,8 @@ mod tests {
     use super::*;
     use crate::state::Machines;
 
-    /// m1, `connected` or not, with `sessions` (an id and a status each), and the Beta feature `on` or not.
-    fn machines(connected: bool, sessions: &[(&str, &str)], on: bool) -> Machines {
+    /// m1, `connected` or not, with `sessions` (an id and a status each), and the trial feature `on` or not.
+    fn machines(connected: bool, sessions: &[(&str, &str)]) -> Machines {
         let sessions: Vec<Value> = sessions
             .iter()
             .map(|(id, status)| json!({"sessionId": id, "cwd": "/repo", "managed": true, "status": status}))
@@ -78,17 +76,12 @@ mod tests {
                 .expect("a machine"),
         ]
         .into();
-        machines.beta = serde_json::from_value(json!({"channel": "beta", "features": [{
-            "id": TAB_QUESTION_BUBBLE, "name": "タブの吹き出し", "description": "", "epic": "4rtofl/Gasho.Epic#958",
-            "status": "trial", "default": false, "on": on, "chosen": on, "enabled": on,
-        }]}))
-        .expect("the Beta features");
         machines
     }
 
-    /// `bubbles` after following m1, connected and with the Beta feature on, with `sessions`.
+    /// `bubbles` after following m1, connected, with `sessions`.
     fn follow(bubbles: &mut QuestionBubbles, sessions: &[(&str, &str)]) {
-        bubbles.follow(&machines(true, sessions, true));
+        bubbles.follow(&machines(true, sessions));
     }
 
     #[test]
@@ -137,43 +130,19 @@ mod tests {
     }
 
     #[test]
-    fn none_owes_a_bubble_while_the_beta_feature_is_off() {
-        let mut bubbles = QuestionBubbles::default();
-        bubbles.follow(&machines(true, &[("s1", "idle")], false));
-        bubbles.follow(&machines(true, &[("s1", "waiting")], false));
-        assert!(!bubbles.owes("m1", "s1"));
-        // Turned on while it waits: it came to wait before.
-        bubbles.follow(&machines(true, &[("s1", "waiting")], true));
-        assert!(!bubbles.owes("m1", "s1"));
-        // Turned off while one is owed: owed no longer.
-        bubbles.follow(&machines(true, &[("s1", "idle")], true));
-        bubbles.follow(&machines(true, &[("s1", "waiting")], true));
-        assert!(bubbles.owes("m1", "s1"));
-        bubbles.follow(&machines(true, &[("s1", "waiting")], false));
-        assert!(!bubbles.owes("m1", "s1"));
-        // Off the Beta channel, none either.
-        let mut off = machines(true, &[("s1", "idle")], true);
-        off.beta = None;
-        bubbles.follow(&off);
-        off.list = machines(true, &[("s1", "waiting")], true).list;
-        bubbles.follow(&off);
-        assert!(!bubbles.owes("m1", "s1"));
-    }
-
-    #[test]
     fn a_session_that_came_to_wait_while_its_working_server_was_away_owes_none_once_it_is_back() {
         let mut bubbles = QuestionBubbles::default();
-        bubbles.follow(&machines(true, &[("s1", "idle"), ("s2", "idle")], true));
+        bubbles.follow(&machines(true, &[("s1", "idle"), ("s2", "idle")]));
         // What an offline working server said last may be stale.
-        bubbles.follow(&machines(false, &[("s1", "waiting"), ("s2", "idle")], true));
+        bubbles.follow(&machines(false, &[("s1", "waiting"), ("s2", "idle")]));
         assert!(!bubbles.owes("m1", "s1"));
-        bubbles.follow(&machines(true, &[("s1", "waiting"), ("s2", "idle")], true));
+        bubbles.follow(&machines(true, &[("s1", "waiting"), ("s2", "idle")]));
         assert!(!bubbles.owes("m1", "s1"));
         // One that comes to wait once it is back owes one.
-        bubbles.follow(&machines(true, &[("s1", "waiting"), ("s2", "waiting")], true));
+        bubbles.follow(&machines(true, &[("s1", "waiting"), ("s2", "waiting")]));
         assert!(bubbles.owes("m1", "s2"));
         // Owed as its working server goes away: owed no longer.
-        bubbles.follow(&machines(false, &[("s1", "waiting"), ("s2", "waiting")], true));
+        bubbles.follow(&machines(false, &[("s1", "waiting"), ("s2", "waiting")]));
         assert!(!bubbles.owes("m1", "s2"));
     }
 }

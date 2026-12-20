@@ -14,7 +14,6 @@ use gasho_gpui::{
     bulk_update::{self, UpdateTarget},
     devices_cards::{self, AgentState, CardNote, Mark, Part, PartOf, Run, Summary, SummaryMark, SummaryOf, Tone},
     hub::DeviceInfo,
-    release_channel,
     state::{MachineInfo, Machines},
     usage::now_ms,
 };
@@ -111,8 +110,6 @@ pub(in crate::ui) fn render(
             latest,
             logins: &logins,
             db_failing: connected && server.is_some_and(|s| s.db_write_failed.is_some()),
-            ahead: release_channel::hub_ahead(server, latest)
-                || machines.list.iter().any(|m| release_channel::daemon_ahead(m, latest)),
             version: server.map(|s| s.version.as_str()),
         },
         clock,
@@ -233,7 +230,7 @@ pub(in crate::ui) fn render(
         note_box("読み込み中…").into_any_element()
     };
 
-    // The Senjus, while the Beta feature senju is enabled (gasho-web's `senjuEnabled`): what the Gasho server last told
+    // The Senjus, while the trial feature senju is enabled (gasho-web's `senjuEnabled`): what the Gasho server last told
     // of them is not shown while it cannot be reached.
     let senju_section = screens::shown_senju(live).map(|list| {
         let body = if !connected {

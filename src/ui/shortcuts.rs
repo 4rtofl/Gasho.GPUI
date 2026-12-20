@@ -2,11 +2,11 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The window's keys of a browser and an editor, of the Beta feature [`TAB_SHORTCUTS`] (4rtofl/Gasho.Epic#1097):
+//! The window's keys of a browser and an editor, of the trial feature tab-shortcuts (4rtofl/Gasho.Epic#1097, Gasho
+//! Canary's):
 //! Ctrl+Tab and Ctrl+Shift+Tab go over the open worktree's tabs, ⌘1–⌘8 to one of them and ⌘9 to the last, ⌘N opens the
 //! launch form and ⌘, the settings (Ctrl on Windows and Linux).
 
-use gasho_gpui::state::TAB_SHORTCUTS;
 use gpui::{Context, KeyDownEvent, Keystroke, Window};
 
 use super::{LaunchPlacement, Root, Route, Screen, secondary_modifier};
@@ -79,7 +79,7 @@ impl Shortcut {
 }
 
 impl Root {
-    /// The keys of the feature, while it is enabled, taken before the field with the focus, whose Ctrl+Tab would move the
+    /// The keys of the feature, taken before the field with the focus, whose Ctrl+Tab would move the
     /// focus: not while what is open over the screen holds the keys, as [`Self::key_down`] leaves them to it, nor those
     /// without ⌘ in the terminal, which are the shell's.
     pub(super) fn shortcut_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -89,8 +89,7 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        if !live.machines.beta_enabled(TAB_SHORTCUTS)
-            || self.keys_owned()
+        if self.keys_owned()
             || self.detail_ref().is_some_and(|d| d.viewing())
             || (self.terminal_focused(window) && !event.keystroke.modifiers.platform)
             || self.composing_in_focus(window, cx)
@@ -180,9 +179,8 @@ mod tests {
             json!({"sessionId": id, "cwd": "/repo", "managed": true, "status": "idle", "startedAt": started_at})
         }
 
-        /// A window on s1 of m1's worktree /repo, whose tabs are s1, s2 and s3 in the order they started, with the
-        /// feature `enabled` or not.
-        fn window(app: &mut TestAppContext, enabled: bool) -> (Entity<Root>, &mut VisualTestContext) {
+        /// A window on s1 of m1's worktree /repo, whose tabs are s1, s2 and s3 in the order they started.
+        fn window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
             let (root, cx) = window_for_test(app, move |cx| {
                 let mut root = root_for_test("m1", "s1", cx);
                 let live = live(&mut root);
@@ -194,11 +192,6 @@ mod tests {
                     .expect("a machine"),
                 ]
                 .into();
-                live.machines.beta = serde_json::from_value(json!({"channel": "beta", "features": [{
-                    "id": TAB_SHORTCUTS, "name": "タブを移るキー", "description": "", "epic": "4rtofl/Gasho.Epic#1097",
-                    "status": "trial", "default": true, "on": enabled, "chosen": false, "enabled": enabled,
-                }]}))
-                .expect("the Beta features");
                 live.follow_open_session();
                 root
             });
@@ -238,7 +231,7 @@ mod tests {
         #[test]
         fn from_the_message_box_the_keys_go_over_the_tabs_round_from_an_end() {
             let mut app = TestAppContext::single();
-            let (root, cx) = window(&mut app, true);
+            let (root, cx) = window(&mut app);
             for (key, to) in [
                 ("ctrl-tab", "s2"),
                 ("ctrl-tab", "s3"),
@@ -259,7 +252,7 @@ mod tests {
         #[test]
         fn n_opens_the_launch_form_and_the_comma_the_settings() {
             let mut app = TestAppContext::single();
-            let (root, cx) = window(&mut app, true);
+            let (root, cx) = window(&mut app);
             in_message_box(&root, cx, "ctrl-n");
             assert!(launching(&root, cx));
             // The form over the screen holds the keys.
@@ -280,7 +273,7 @@ mod tests {
         #[test]
         fn over_the_palette_or_a_dialog_the_keys_change_nothing_behind_it() {
             let mut app = TestAppContext::single();
-            let (root, cx) = window(&mut app, true);
+            let (root, cx) = window(&mut app);
             for key in KEYS {
                 in_message_box(&root, cx, "ctrl-k");
                 assert!(root.update(cx, |root, _| root.palette.is_some()));
@@ -297,17 +290,6 @@ mod tests {
                 cx.simulate_keystrokes(key);
                 assert_eq!(route(&root, cx), on("s1"), "{key} over a dialog");
                 assert!(!launching(&root, cx), "{key} over a dialog");
-            }
-        }
-
-        #[test]
-        fn off_the_keys_do_what_they_did() {
-            let mut app = TestAppContext::single();
-            let (root, cx) = window(&mut app, false);
-            for key in KEYS {
-                in_message_box(&root, cx, key);
-                assert_eq!(route(&root, cx), on("s1"), "{key}");
-                assert!(!launching(&root, cx), "{key}");
             }
         }
     }

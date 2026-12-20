@@ -759,6 +759,7 @@ fn sends_the_session_commands_and_reads_their_results() {
             model: None,
             effort: None,
             profile: None,
+            tables: false,
         },
         ClientToHub::SessionInterrupt {
             request_id: "r2".into(),

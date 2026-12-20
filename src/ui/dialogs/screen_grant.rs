@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! 「画面を許す」 of a session's card on the home (gasho-web's `GrantDialog`, `components/screen-grants.tsx`, the Beta
+//! 「画面を許す」 of a session's card on the home (gasho-web's `GrantDialog`, `components/screen-grants.tsx`, the trial
 //! feature senju): picks a Senju and a level, and lets the session use it for the rest of the session
 //! (`screen.grant`). Operating a Senju that another session operates moves the grant from it.
 

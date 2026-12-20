@@ -2,14 +2,14 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! Removing worktrees in the background, with the Beta feature worktree-remove-background (gasho-web's `removeInTurn`,
+//! Removing worktrees in the background, with the trial feature worktree-remove-background (gasho-web's `removeInTurn`,
 //! `lib/worktree-remove.ts`, and the dialogs of `components/worktree-menu.tsx`): the dialogs close once pressed, each
 //! working server removes one worktree at a time, the row says 「削除中」 meanwhile, what failed is told at the top of
 //! the window, and those with changes that would be lost open the dialog again, one ask after another.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
-use gasho_gpui::state::{CommandResult, WORKTREE_REMOVE_BACKGROUND, WorktreeChanges};
+use gasho_gpui::state::{CommandResult, WorktreeChanges};
 use gasho_gpui::worktree::is_inside;
 use gpui::Context;
 
@@ -249,7 +249,7 @@ fn failed_text(title: &str, error: &str) -> String {
 impl Root {
     /// Whether the dialogs removing worktrees close once pressed and remove in the background.
     pub(super) fn removes_in_background(&self) -> bool {
-        matches!(&self.screen, Screen::Connected(live) if live.machines.beta_enabled(WORKTREE_REMOVE_BACKGROUND))
+        gasho_gpui::trial::WORKTREE_REMOVE_BACKGROUND && matches!(&self.screen, Screen::Connected(_))
     }
 
     /// Removes `what`, which the dialog just closed asked, in the background.
@@ -552,26 +552,13 @@ pub(super) mod tests {
         use super::super::super::{Menu, MenuAction, menu_actions, worktree_remove_problem};
         use super::super::*;
         use super::CHANGES;
-        use gasho_gpui::state::{BetaInfo, MachineInfo};
+        use gasho_gpui::state::MachineInfo;
         use gasho_gpui::worktree;
         use gpui::AppContext;
         use serde_json::{Value, json};
         use std::time::Duration;
 
         pub(in crate::ui::dialogs) const WAIT: Duration = Duration::from_secs(5);
-
-        /// The Beta feature worktree-remove-background as gasho-hub tells it, `on` or not.
-        pub(in crate::ui::dialogs) fn background(on: bool) -> BetaInfo {
-            serde_json::from_value(json!({
-                "channel": "beta",
-                "features": [{
-                    "id": WORKTREE_REMOVE_BACKGROUND, "name": "worktree の削除を裏で進める", "description": "",
-                    "epic": "4rtofl/Gasho.Epic#804", "status": "trial", "default": false, "requires": {}, "on": on,
-                    "chosen": on, "enabled": on, "missing": []
-                }]
-            }))
-            .unwrap()
-        }
 
         /// A gasho-hub on a socket: what the app sends it, as JSON, until the app lets the connection go.
         pub(in crate::ui::dialogs) fn hub() -> (
@@ -662,11 +649,13 @@ pub(super) mod tests {
             root.live_mut().unwrap().dialog.as_mut()
         }
 
-        // The Beta feature worktree-remove-background (4rtofl/Gasho.Epic#804): 「削除する」 closes the dialog at once, the
+        // The trial feature worktree-remove-background (4rtofl/Gasho.Epic#804, Gasho Canary's): 「削除する」 closes the
+        // dialog at once, the
         // row says 「削除中」 and its menu does not remove it again, and the rest of the screen is used meanwhile. Changes
         // that would be lost open the dialog again at its second press, and another failure is told at the top.
+        #[cfg(feature = "canary")]
         #[test]
-        fn with_the_beta_feature_the_dialog_closes_at_once_and_asks_again_for_changes_that_would_be_lost() {
+        fn in_gasho_canary_the_dialog_closes_at_once_and_asks_again_for_changes_that_would_be_lost() {
             use crate::ui::tests::root_for_test;
 
             let (client, wire, server) = hub();
@@ -676,7 +665,6 @@ pub(super) mod tests {
                     let live = root.live_mut().unwrap();
                     live.route = Route::Home;
                     live.machines.list = vec![working_server()].into();
-                    live.machines.beta = Some(background(true));
                     live.ws = Some((client, cx.spawn(async |_, _| {})));
                     let first = worktree::key("m1", "/first");
                     root.open_worktree_remove(&first, cx);
@@ -766,9 +754,10 @@ pub(super) mod tests {
             server.join().unwrap();
         }
 
-        // Off, the dialog stays open until gasho-daemon answers, as before.
+        // In Gasho, the dialog stays open until gasho-daemon answers, as before.
+        #[cfg(not(feature = "canary"))]
         #[test]
-        fn without_the_beta_feature_the_dialog_waits_for_the_answer() {
+        fn in_gasho_the_dialog_waits_for_the_answer() {
             use crate::ui::tests::root_for_test;
 
             let (client, wire, server) = hub();
@@ -778,7 +767,6 @@ pub(super) mod tests {
                     let live = root.live_mut().unwrap();
                     live.route = Route::Home;
                     live.machines.list = vec![working_server()].into();
-                    live.machines.beta = Some(background(false));
                     live.ws = Some((client, cx.spawn(async |_, _| {})));
                     let first = worktree::key("m1", "/first");
                     root.open_worktree_remove(&first, cx);

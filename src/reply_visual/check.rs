@@ -20,7 +20,7 @@ use super::js;
 use super::{COMPONENTS, MAX_CELLS, MAX_COLUMNS, MAX_JSON_BYTES, MAX_POINTS, MAX_SERIES, MAX_TABLE_ROWS as MAX_ROWS};
 use super::{DATA_TABLE as DATA_TABLE_NAMED, LANG as VISUAL_LANG};
 
-/// The table's component, there only with the Beta feature `reply-data-table`.
+/// The table's component, there only with the trial feature `reply-data-table`.
 const DATA_TABLE: &str = DATA_TABLE_NAMED.0;
 
 /// A place in the block (`stats[0].goodWhen`; "" for the whole) and what is wrong there.
@@ -952,7 +952,7 @@ fn candlestick(o: &Obj, c: &mut Checker) -> Option<Obj> {
 /// The kinds of a table's columns.
 const COLUMN_TYPES: [&str; 4] = ["text", "number", "sparkline", "delta"];
 
-/// A table (the Beta feature reply-data-table). Its cells are not points: a table is held to its rows, its cells and
+/// A table (the trial feature reply-data-table). Its cells are not points: a table is held to its rows, its cells and
 /// the size of its JSON.
 fn data_table(o: &Obj, c: &mut Checker) -> Option<Obj> {
     let points = c.points;
@@ -1164,7 +1164,7 @@ fn failed(c: Checker, component: Option<String>) -> CheckResult {
     }
 }
 
-/// Checks the JSON of a gasho-ui block (checkVisual of check.ts). `table`: whether data-table is a component (the Beta
+/// Checks the JSON of a gasho-ui block (checkVisual of check.ts). `table`: whether data-table is a component (the trial
 /// feature reply-data-table); without it, it is one that is not there.
 pub fn check_visual(input: &str, table: bool) -> CheckResult {
     let mut c = Checker::default();

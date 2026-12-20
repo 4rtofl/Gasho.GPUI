@@ -73,7 +73,7 @@ pub(super) enum Column {
 }
 
 impl Column {
-    /// What its heading says: the automations are called Reactions while the Beta feature `reactions` shows them so.
+    /// What its heading says: the automations are called Reactions while the trial feature `reactions` shows them so.
     fn header(self, reactions: bool) -> &'static str {
         match (self, reactions) {
             (Self::At, _) => "時刻",

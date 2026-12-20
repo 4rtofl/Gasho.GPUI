@@ -523,7 +523,7 @@ impl Root {
 pub(super) fn tabs_controls(route: &Route) -> bool {
     matches!(
         route,
-        Route::Beta | Route::Settings | Route::Devices | Route::Plugins | Route::Automations | Route::Accounts
+        Route::Settings | Route::Devices | Route::Plugins | Route::Automations | Route::Accounts
     )
 }
 
@@ -1372,7 +1372,7 @@ mod presses_tests {
     }
 
     // A `button` acts once as Enter or Space goes down, and not again as gpui clicks it as the key is let go; a link
-    // takes Enter alone. A click acts once. The controls of 「Beta 機能」, the settings and the conversation
+    // takes Enter alone. A click acts once. The controls of the settings and the conversation
     // (`pressable` and `Stop::presses`) are made so.
     #[gpui::test]
     fn a_control_acts_once_by_each_key_it_takes_and_once_by_a_click(app: &mut TestAppContext) {

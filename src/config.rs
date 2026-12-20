@@ -206,7 +206,7 @@ pub fn resolve_path(os: &str, var: impl Fn(&str) -> Option<OsString>) -> Option<
             None => PathBuf::from(var("HOME")?).join(".config"),
         },
     };
-    Some(dir.join("gasho").join("gpui.json"))
+    Some(dir.join("gasho").join(crate::edition::CONFIG_FILE))
 }
 
 /// The file for this machine.
@@ -217,6 +217,23 @@ pub fn path() -> io::Result<PathBuf> {
             format!("設定ファイルの場所が決められません（{PATH_VAR} を設定してください）"),
         )
     })
+}
+
+/// Gasho Canary's first run on a machine where Gasho was used: while it has no file of its own at `own`, it starts from
+/// a copy of Gasho's beside it ([`crate::edition::INHERITS`]), so that it is paired with the same gasho-hub. Once its
+/// own is there, nothing is copied again, and Gasho's file is never changed. Gasho copies nothing. Whether it copied.
+pub fn inherit(own: &Path) -> io::Result<bool> {
+    let Some(from) = crate::edition::INHERITS else {
+        return Ok(false);
+    };
+    if own.try_exists()? {
+        return Ok(false);
+    }
+    let Some(config) = load(&own.with_file_name(from))? else {
+        return Ok(false);
+    };
+    save(own, &config)?;
+    Ok(true)
 }
 
 /// `None` when there is no file yet.

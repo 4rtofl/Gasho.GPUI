@@ -146,7 +146,7 @@ impl Root {
         };
         let (machine, session) = live.open_session()?;
         let detail = live.detail.as_ref()?;
-        let tools = live.machines.beta_enabled(gasho_gpui::state::PROMPT_TOOLS);
+        let tools = gasho_gpui::trial::PROMPT_TOOLS;
         super::composer::Buttons::of(machine, session, detail, tools).pickers()
     }
 

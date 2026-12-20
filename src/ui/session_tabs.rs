@@ -6,12 +6,12 @@
 //! the same worktree, with the worktree's past conversations before them, "+" after them and the header's toggle at the
 //! right end; then the header, which can be hidden.
 //!
-//! While the Beta feature session-tab-pin is enabled, a tab's menu also pins it (as Chrome does): the pinned tabs come
+//! While the trial feature session-tab-pin is enabled, a tab's menu also pins it (as Chrome does): the pinned tabs come
 //! first, with their status and agent only (the name shows on hover and in the menu), without their "×", and are dragged
 //! among themselves only. gasho-daemon keeps which are pinned, for every screen; their order is this app's, as the
 //! others'. A tab pinned goes after the tabs pinned, and one unpinned before the others.
 //!
-//! While the Beta feature tab-question-bubble is on, a session's tab, pinned or not, shows 「✋質問」 under it for a while
+//! While the trial feature tab-question-bubble is on, a session's tab, pinned or not, shows 「✋質問」 under it for a while
 //! when the session comes to wait for an answer ([`question_bubble`]).
 //!
 //! The sessions a Reaction started ([`SessionInfo::reaction_id`], 4rtofl/Gasho.Epic#955) come after "+", apart behind a
@@ -33,7 +33,7 @@ use gasho_gpui::launch::{account_choices, launch_menu, launch_title};
 use gasho_gpui::motion::Tween;
 use gasho_gpui::state::{
     ANTIGRAVITY, AgentAccount, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo, Machines, OTHER_AGENTS, QWEN,
-    SESSION_TAB_PIN, SessionInfo, SessionRepo, SessionStatus, TAB_QUESTION_BUBBLE, agent_name, agent_of, display_name,
+    SessionInfo, SessionRepo, SessionStatus, agent_name, agent_of, display_name,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, basename, shown_status};
@@ -52,7 +52,6 @@ use super::detail::View;
 use super::dialogs::Menu;
 use super::icons::icon;
 use super::parts::RootLayers;
-use super::question_bubble;
 use super::scrollbar::ScrollbarsExt;
 use super::select::{OnPick, Select, SelectOption};
 use super::sortable::{Mode, Sorter};
@@ -195,10 +194,10 @@ impl Tabs {
     }
 }
 
-/// The list the tabs show a session in (gasho-web's `isPinned` and `byReaction`): pinned while the Beta feature
-/// session-tab-pin is enabled, whoever started it.
-fn tab_kind(machines: &Machines) -> impl Fn(&SessionInfo) -> TabKind + use<> {
-    let pins = machines.beta_enabled(SESSION_TAB_PIN);
+/// The list the tabs show a session in (gasho-web's `isPinned` and `byReaction`): pinned in Gasho Canary
+/// (session-tab-pin), whoever started it.
+fn tab_kind() -> impl Fn(&SessionInfo) -> TabKind + use<> {
+    let pins = gasho_gpui::trial::SESSION_TAB_PIN;
     move |s| match (pins && s.pinned, s.reaction_id.is_some()) {
         (true, _) => TabKind::Pinned,
         (false, false) => TabKind::Others,
@@ -208,15 +207,10 @@ fn tab_kind(machines: &Machines) -> impl Fn(&SessionInfo) -> TabKind + use<> {
 
 /// The tabs of the worktree `session` is in: its key, and the ids of its tabs in the order they started and in the order
 /// they show while none is dragged.
-fn tab_lists(
-    machines: &Machines,
-    machine: &MachineInfo,
-    session: &SessionInfo,
-    sort: &TabSort,
-) -> (String, Tabs, Tabs) {
+fn tab_lists(machine: &MachineInfo, session: &SessionInfo, sort: &TabSort) -> (String, Tabs, Tabs) {
     let (folder, started) = worktree_sessions(machine, session);
     let key = worktree::key(&machine.id, folder);
-    let kind_of = tab_kind(machines);
+    let kind_of = tab_kind();
     let shown = worktree::arrange_tabs(started.clone(), sort.saved(&key), |s| &s.session_id);
     let (started, shown) = (Tabs::of(&started, &kind_of), Tabs::of(&shown, &kind_of));
     (key, started, shown)
@@ -278,10 +272,12 @@ impl Root {
             return None;
         };
         let (machine, open) = live.open_session()?;
-        Some(tab_lists(&live.machines, machine, open, &self.tab_sort))
+        Some(tab_lists(machine, open, &self.tab_sort))
     }
 
-    /// Opens the tab of the open worktree that `key` goes to, in the order they show: whether there was one.
+    /// Opens the tab of the open worktree that `key` goes to, in the order they show: whether there was one
+    /// (tab-shortcuts, Gasho Canary's).
+    #[cfg(feature = "canary")]
     pub(super) fn open_tab(&mut self, key: super::shortcuts::TabKey, cx: &mut Context<Self>) -> bool {
         let Screen::Connected(live) = &self.screen else {
             return false;
@@ -362,7 +358,7 @@ impl Root {
         let Some((m, s)) = live.machines.session(machine, session_id) else {
             return;
         };
-        let (key, _, shown) = tab_lists(&live.machines, m, s, &self.tab_sort);
+        let (key, _, shown) = tab_lists(m, s, &self.tab_sort);
         let but = |list: Vec<String>| list.into_iter().filter(|id| id != session_id);
         let tab = [session_id.to_owned()];
         let (pinned_ids, others, reaction) = (but(shown.pinned), but(shown.others), but(shown.reaction));
@@ -651,7 +647,7 @@ pub fn render_tabs(
 ) -> impl IntoElement + use<> {
     let (machine, worktree, sessions, reactions) = if let Some((key, machine, tabs)) = worktree_tabs(live) {
         let unread = Unread::of(&live.machines);
-        let kind_of = tab_kind(&live.machines);
+        let kind_of = tab_kind();
         let arranged = worktree::arrange_tabs(tabs, sort.saved(&key), |s| &s.session_id);
         // Each list as it shows while one of its tabs is dragged.
         let tabs: Vec<(TabList, &SessionInfo)> = [TabKind::Pinned, TabKind::Others, TabKind::Reaction]
@@ -674,10 +670,6 @@ pub fn render_tabs(
             s.session_id.hash(&mut hasher);
         }
         let generation = hasher.finish();
-        let bubbles = live
-            .machines
-            .beta_enabled(TAB_QUESTION_BUBBLE)
-            .then_some(&live.question_bubbles);
         let open = (machine.id.clone(), detail.transcript.session_id.clone());
         if sort.scrolled_to.borrow().as_ref() != Some(&open)
             && let Some((i, (list, _))) = tabs.iter().enumerate().find(|(_, (_, s))| s.session_id == open.1)
@@ -724,15 +716,13 @@ pub fn render_tabs(
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, _, _| this.press_tab(&pressed, event.position)),
                 )
-                .when_some(bubbles, |tab, bubbles| {
-                    tab.child(question_bubble::in_tab(
-                        bubbles,
-                        &detail.transcript.session_id,
-                        &machine.id,
-                        &id,
-                        cx,
-                    ))
-                });
+                .children(super::trial::tab_bubble(
+                    live,
+                    &detail.transcript.session_id,
+                    &machine.id,
+                    &id,
+                    cx,
+                ));
                 let kind = list.kind;
                 (kind, sort.sort.item(list, id, generation, tab).into_any_element())
             })
@@ -1097,7 +1087,7 @@ fn render_tab(
         None => label.clone(),
     };
     let background = session.background.len();
-    let short = tab_kind(&live.machines)(session).short();
+    let short = tab_kind()(session).short();
     let id = &session.session_id;
     div()
         .id(SharedString::from(format!("tab-{}", session.session_id)))
@@ -1268,7 +1258,7 @@ pub(super) fn agent_mark_sized(id: impl Into<gpui::ElementId>, agent: &str, size
 }
 
 /// The agent's mark alone, `size` px square: its icon in its color, with what is drawn in white over it (Antigravity's
-/// stand-in's "A", Qwen's mark), or, with the Beta feature unified-accounts, Antigravity's own mark in its colors.
+/// stand-in's "A", Qwen's mark), or, with the trial feature unified-accounts, Antigravity's own mark in its colors.
 pub(super) fn mark_of(agent: &str, size: f32) -> Option<gpui::Div> {
     let mark = div().relative().flex_none().size(px(size));
     if agent == ANTIGRAVITY && super::accounts::unified() {
@@ -2398,8 +2388,12 @@ mod dragging {
 
     use super::super::dialogs::{MenuAction, SessionAction, menu_actions};
     use super::super::parts::window_for_test;
-    use super::super::test_hub::{temp_dir, ws_hub};
-    use super::super::tests::{connect_for_test, hub_event, root_for_test};
+    use super::super::test_hub::temp_dir;
+    #[cfg(feature = "canary")]
+    use super::super::test_hub::ws_hub;
+    use super::super::tests::root_for_test;
+    #[cfg(feature = "canary")]
+    use super::super::tests::{connect_for_test, hub_event};
     use super::*;
 
     const S: [&str; 3] = ["s1", "s2", "s3"];
@@ -2450,7 +2444,7 @@ mod dragging {
         width: f32,
     ) -> (Entity<Root>, &'a mut VisualTestContext) {
         let sessions: Vec<Value> = sessions.iter().map(|id| json!({"sessionId": id})).collect();
-        window_of(app, path, &sessions, width, false)
+        window_of(app, path, &sessions, width)
     }
 
     /// m1, which can pin the tabs, running `sessions` in /repo, started in that order: each its `sessionId` and what
@@ -2468,26 +2462,12 @@ mod dragging {
         json!({"id": "m1", "name": "box", "connected": true, "canPinSessions": true, "sessions": sessions})
     }
 
-    /// The Beta feature session-tab-pin enabled, and no other.
-    fn enable_tab_pin(machines: &mut gasho_gpui::state::Machines) {
-        machines.beta = serde_json::from_value(json!({
-            "channel": "beta",
-            "features": [{
-                "id": gasho_gpui::state::SESSION_TAB_PIN, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#800",
-                "status": "trial", "default": false, "requires": {}, "on": true, "chosen": true, "enabled": true,
-                "missing": []
-            }]
-        }))
-        .expect("the Beta features");
-    }
-
-    /// [`window`] of [`machine_of`] `sessions`, with the Beta feature session-tab-pin enabled with `pin`.
+    /// [`window`] of [`machine_of`] `sessions`.
     fn window_of<'a>(
         app: &'a mut TestAppContext,
         path: &Path,
         sessions: &[Value],
         width: f32,
-        pin: bool,
     ) -> (Entity<Root>, &'a mut VisualTestContext) {
         let machine = machine_of(sessions);
         let saved = config::load(path).unwrap().unwrap();
@@ -2499,9 +2479,6 @@ mod dragging {
                 unreachable!()
             };
             live.machines.list = vec![serde_json::from_value(machine).unwrap()].into();
-            if pin {
-                enable_tab_pin(&mut live.machines);
-            }
             root
         });
         cx.simulate_resize(size(px(width), px(900.)));
@@ -2913,13 +2890,14 @@ mod dragging {
 
     const FOUR: [&str; 4] = ["s1", "s2", "s3", "s4"];
 
-    // gasho-web's tabs with the Beta feature session-tab-pin: the pinned ones come first, with their status and agent
+    // gasho-web's tabs with the trial feature session-tab-pin (Gasho Canary's): the pinned ones come first, with their status and agent
     // only (the name shows on hover and in the menu) and without their "×".
+    #[cfg(feature = "canary")]
     #[test]
     fn pinned_tabs_come_first_with_their_status_and_agent_only_and_without_their_x() {
         let path = config_file(BTreeMap::new());
         let mut app = TestAppContext::single();
-        let (_, cx) = window_of(&mut app, &path, &four(&["s2", "s4"]), 1400., true);
+        let (_, cx) = window_of(&mut app, &path, &four(&["s2", "s4"]), 1400.);
         assert_eq!(shown(cx, &FOUR), ["s2", "s4", "s1", "s3"]);
         for id in ["s2", "s4"] {
             assert!(
@@ -2941,11 +2919,13 @@ mod dragging {
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
+    // Gasho has no session-tab-pin.
+    #[cfg(not(feature = "canary"))]
     #[test]
-    fn with_the_beta_feature_off_a_tab_told_pinned_shows_as_any_other() {
+    fn in_gasho_a_tab_told_pinned_shows_as_any_other() {
         let path = config_file(BTreeMap::new());
         let mut app = TestAppContext::single();
-        let (_, cx) = window_of(&mut app, &path, &four(&["s2", "s4"]), 1400., false);
+        let (_, cx) = window_of(&mut app, &path, &four(&["s2", "s4"]), 1400.);
         assert_eq!(shown(cx, &FOUR), FOUR);
         for id in FOUR {
             assert!(has(cx, format!("tab-label-{id}")), "{id}'s name");
@@ -2981,11 +2961,12 @@ mod dragging {
     }
 
     // gasho-web's `pinnedSort` and `sort`: two lists dragged apart, a tab never going from one to the other.
+    #[cfg(feature = "canary")]
     #[test]
     fn the_pinned_tabs_and_the_others_are_each_dragged_among_themselves() {
         let path = config_file(BTreeMap::new());
         let mut app = TestAppContext::single();
-        let (root, cx) = window_of(&mut app, &path, &four(&["s3", "s4"]), 1400., true);
+        let (root, cx) = window_of(&mut app, &path, &four(&["s3", "s4"]), 1400.);
         assert_eq!(shown(cx, &FOUR), ["s3", "s4", "s1", "s2"]);
         let [s3, s4, s1, _] = ["s3", "s4", "s1", "s2"].map(|id| tab(cx, id));
 
@@ -3050,11 +3031,12 @@ mod dragging {
         })
     }
 
-    // gasho-web's `SessionContextMenu` with `onPin`: 「タブを固定」 or 「固定を解除」 while the Beta feature is enabled,
+    // gasho-web's `SessionContextMenu` with `onPin`: 「タブを固定」 or 「固定を解除」 while the trial feature is enabled,
     // usable while the working server is online and pins tabs. A session a Reaction started is not pinned from it; one
     // pinned before is still unpinned.
+    #[cfg(feature = "canary")]
     #[test]
-    fn a_tab_s_menu_pins_it_or_unpins_it_while_the_beta_feature_is_enabled() {
+    fn a_tab_s_menu_pins_it_or_unpins_it() {
         let path = config_file(BTreeMap::new());
         let sessions = [
             json!({"sessionId": "s1"}),
@@ -3063,7 +3045,7 @@ mod dragging {
             json!({"sessionId": "s4", "reactionId": "a1", "pinned": true}),
         ];
         let mut app = TestAppContext::single();
-        let (root, cx) = window_of(&mut app, &path, &sessions, 1400., true);
+        let (root, cx) = window_of(&mut app, &path, &sessions, 1400.);
         assert_eq!(pin_item(&root, cx, "s1"), Some(Some(SessionAction::Pin)));
         assert_eq!(pin_item(&root, cx, "s2"), Some(Some(SessionAction::Unpin)));
         assert_eq!(pin_item(&root, cx, "s3"), None);
@@ -3089,19 +3071,10 @@ mod dragging {
             m.connected = false;
         });
         assert_eq!(pin_item(&root, cx, "s2"), Some(None), "offline");
-        set(&root, cx, |m| m.connected = true);
-        root.update(cx, |root, _| {
-            let Screen::Connected(live) = &mut root.screen else {
-                unreachable!()
-            };
-            live.machines.beta = None;
-        });
-        for id in FOUR {
-            assert_eq!(pin_item(&root, cx, id), None, "{id}, with the Beta feature off");
-        }
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
+    #[cfg(feature = "canary")]
     /// Picks 「タブを固定」 or 「固定を解除」 from the menu of the tab of `id`, the tabs settling in their places.
     fn pick_pin(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str) {
         let at = tab(cx, id).center();
@@ -3116,6 +3089,7 @@ mod dragging {
         settle(root, cx);
     }
 
+    #[cfg(feature = "canary")]
     /// gasho-hub's answer to what was sent as `wire`, and the list m1 tells after it, if any.
     fn answer(root: &Entity<Root>, cx: &mut VisualTestContext, wire: &Value, result: Value, listed: Option<Value>) {
         root.update(cx, |root, cx| {
@@ -3129,6 +3103,7 @@ mod dragging {
         settle(root, cx);
     }
 
+    #[cfg(feature = "canary")]
     fn notice(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
         root.read_with(cx, |root, _| root.notice.as_ref().map(ToString::to_string))
     }
@@ -3136,6 +3111,7 @@ mod dragging {
     // gasho-web's `pin` and `pinSession` (4rtofl/Gasho.Web#370): pinned, a tab goes after the pinned ones; unpinned,
     // before the others, at once; gasho-daemon keeps which are, for every screen. Refused, the tabs go back to the order
     // they were in, and why shows at the top of the screen.
+    #[cfg(feature = "canary")]
     #[test]
     fn a_tab_pinned_from_its_menu_goes_after_the_pinned_and_back_where_it_was_when_that_is_refused() {
         let (url, next) = ws_hub(&["session.pin"]);
@@ -3147,13 +3123,12 @@ mod dragging {
                 .collect()
         };
         let mut app = TestAppContext::single();
-        let (root, cx) = window_of(&mut app, &path, &sessions(&["s1"]), 1400., true);
+        let (root, cx) = window_of(&mut app, &path, &sessions(&["s1"]), 1400.);
         root.update(cx, |root, cx| {
             connect_for_test(root, &url, cx);
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!()
             };
-            enable_tab_pin(&mut live.machines);
             cx.notify();
         });
         cx.run_until_parked();
@@ -3225,7 +3200,7 @@ mod dragging {
     fn the_sessions_a_reaction_started_come_after_the_plus_apart_and_short() {
         let path = config_file(BTreeMap::new());
         let mut app = TestAppContext::single();
-        let (_, cx) = window_of(&mut app, &path, &reacted(&[]), 1400., false);
+        let (_, cx) = window_of(&mut app, &path, &reacted(&[]), 1400.);
         assert_eq!(shown(cx, &FOUR), ["s1", "s3", "s2", "s4"]);
         assert!(plus_between(cx, "s3", "s2"));
         let plus = cx.debug_bounds("tabs-launch").expect("the tabs' +");
@@ -3251,31 +3226,39 @@ mod dragging {
     fn a_worktree_without_sessions_a_reaction_started_shows_no_line_after_the_plus() {
         let path = config_file(BTreeMap::new());
         let mut app = TestAppContext::single();
-        let (_, cx) = window_of(&mut app, &path, &four(&[]), 1400., false);
+        let (_, cx) = window_of(&mut app, &path, &four(&[]), 1400.);
         assert!(cx.debug_bounds("tabs-reactions").is_none());
         assert_eq!(shown(cx, &FOUR), FOUR);
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
-    // gasho-web's `isPinned` before `byReaction`: one pinned by an earlier screen goes among the pinned tabs while the
-    // Beta feature session-tab-pin is on; off, it stays after "+".
+    // gasho-web's `isPinned` before `byReaction`: one pinned by an earlier screen goes among the pinned tabs in Gasho
+    // Canary (session-tab-pin); in Gasho, it stays after "+".
     #[test]
-    fn a_session_a_reaction_started_that_was_pinned_goes_among_the_pinned_only_while_the_beta_feature_is_on() {
+    fn a_session_a_reaction_started_that_was_pinned_goes_among_the_pinned_only_in_gasho_canary() {
         let path = config_file(BTreeMap::new());
         let mut app = TestAppContext::single();
-        let (root, cx) = window_of(&mut app, &path, &reacted(&["s2"]), 1400., true);
-        assert_eq!(shown(cx, &FOUR), ["s2", "s1", "s3", "s4"]);
-        assert!(plus_between(cx, "s3", "s4"));
-        root.update(cx, |root, cx| {
-            let Screen::Connected(live) = &mut root.screen else {
-                unreachable!()
-            };
-            live.machines.beta = None;
-            cx.notify();
-        });
-        settle(&root, cx);
-        assert_eq!(shown(cx, &FOUR), ["s1", "s3", "s2", "s4"]);
-        assert!(plus_between(cx, "s3", "s2"));
+        let (_, cx) = window_of(&mut app, &path, &reacted(&["s2"]), 1400.);
+        if cfg!(feature = "canary") {
+            assert_eq!(shown(cx, &FOUR), ["s2", "s1", "s3", "s4"]);
+            assert!(plus_between(cx, "s3", "s4"));
+        } else {
+            assert_eq!(shown(cx, &FOUR), ["s1", "s3", "s2", "s4"]);
+            assert!(plus_between(cx, "s3", "s2"));
+        }
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // Gasho has no session-tab-pin: no tab's menu pins it or unpins it.
+    #[cfg(not(feature = "canary"))]
+    #[test]
+    fn in_gasho_no_tab_s_menu_pins_it() {
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_of(&mut app, &path, &four(&["s2"]), 1400.);
+        for id in FOUR {
+            assert_eq!(pin_item(&root, cx, id), None, "{id}");
+        }
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
@@ -3284,7 +3267,7 @@ mod dragging {
     fn the_sessions_a_reaction_started_are_dragged_among_themselves() {
         let path = config_file(BTreeMap::new());
         let mut app = TestAppContext::single();
-        let (root, cx) = window_of(&mut app, &path, &reacted(&[]), 1400., false);
+        let (root, cx) = window_of(&mut app, &path, &reacted(&[]), 1400.);
         let [s1, s2, s4] = ["s1", "s2", "s4"].map(|id| tab(cx, id));
 
         // Past "+", it goes no further than the first of them.
@@ -3308,18 +3291,18 @@ mod dragging {
 
     // gasho-web's `pin`: one pinned before, unpinned from its menu, goes back before the other sessions a Reaction
     // started, not among the sessions a person started.
+    #[cfg(feature = "canary")]
     #[test]
     fn a_session_a_reaction_started_unpinned_goes_back_before_the_others_a_reaction_started() {
         let (url, next) = ws_hub(&["session.pin"]);
         let path = config_file(BTreeMap::new());
         let mut app = TestAppContext::single();
-        let (root, cx) = window_of(&mut app, &path, &reacted(&["s2"]), 1400., true);
+        let (root, cx) = window_of(&mut app, &path, &reacted(&["s2"]), 1400.);
         root.update(cx, |root, cx| {
             connect_for_test(root, &url, cx);
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!()
             };
-            enable_tab_pin(&mut live.machines);
             cx.notify();
         });
         cx.run_until_parked();

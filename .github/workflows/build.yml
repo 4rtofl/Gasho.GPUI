@@ -2,9 +2,10 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# Builds gasho-gpui of a branch for linux-x64 (release) and puts it in the Artifact build-linux-x64, so that what needs
-# the program (taking shots of the window, trying how it behaves) downloads it instead of building it on a machine
-# shared by many sessions (4rtofl/Gasho.Epic#860):
+# Builds gasho-gpui of a branch for linux-x64 (release) and puts it in the Artifact build-linux-x64 (Gasho) and
+# build-linux-x64-canary (Gasho Canary, the cargo feature canary, docs/canary.md), so that what needs the program
+# (taking shots of the window, trying how it behaves) downloads it instead of building it on a machine shared by many
+# sessions (4rtofl/Gasho.Epic#860):
 #
 #   gh workflow run build.yml -R 4rtofl/Gasho.GPUI --ref <branch>
 #   gh run download <run> -R 4rtofl/Gasho.GPUI -n build-linux-x64 -D <dir> && chmod +x <dir>/gasho-gpui
@@ -47,6 +48,15 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: build-linux-x64
+          path: target/release/gasho-gpui
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+      # Gasho Canary over the same target/: the Artifact above holds Gasho's already.
+      - run: cargo build --release --locked --features canary
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-linux-x64-canary
           path: target/release/gasho-gpui
           if-no-files-found: error
           retention-days: 7

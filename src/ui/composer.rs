@@ -20,9 +20,8 @@ use gasho_gpui::emoji;
 use gasho_gpui::motion::{Spring, Tween};
 use gasho_gpui::senju;
 use gasho_gpui::state::{
-    AskedQuestion, BackgroundTask, CLAUDE, MachineInfo, PROMPT_TOOLS, PermissionDecision, PermissionRequestInfo,
-    PlanMode, SENJU, ScreenAsk, ScreenLevel, SessionInfo, SessionProfile, SessionStatus, SkillInfo, WaitingInput,
-    agent_name, agent_speaker,
+    AskedQuestion, BackgroundTask, CLAUDE, MachineInfo, PermissionDecision, PermissionRequestInfo, PlanMode, ScreenAsk,
+    ScreenLevel, SessionInfo, SessionProfile, SessionStatus, SkillInfo, WaitingInput, agent_name, agent_speaker,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::now_ms;
@@ -95,7 +94,7 @@ pub fn render(
             )
             .into_any_element(),
         Some((machine, session)) => {
-            let buttons = Buttons::of(machine, session, detail, live.machines.beta_enabled(PROMPT_TOOLS));
+            let buttons = Buttons::of(machine, session, detail, gasho_gpui::trial::PROMPT_TOOLS);
             let note = buttons.note();
             let background = offers_background(live, paged);
             let top = pages.map(|pages| page_top(live, machine, session, detail, view, pages.next_number, cx));
@@ -112,7 +111,7 @@ pub fn render(
                 })
                 .children(render_hibernation(machine, session, detail, cx))
                 // Over the card that takes the box's place too, as gasho-web's `ScheduledMessages`.
-                .children(super::scheduled::render(machine, session, detail, carded, cx))
+                .children(super::trial::scheduled_messages(machine, session, detail, carded, cx))
                 .map(|b| match (pages, top) {
                     (Some(pages), Some(top)) if carded => b.child(render_carded(
                         machine,
@@ -301,7 +300,7 @@ fn to_latest_risen(risen: f32) -> (f32, f32) {
 
 /// The cards of the permission requests, oldest first. `prefix`: put before each card's heading (which turn asks,
 /// while the pages show another one).
-/// The cards of the requests, in a window `tall` high. `screens`: the working servers, while the Beta feature senju is
+/// The cards of the requests, in a window `tall` high. `screens`: the working servers, while the trial feature senju is
 /// enabled, for the questions of screen tools to have cards of their own ([`screen_cards`]).
 fn render_requests(
     session: &SessionInfo,
@@ -761,12 +760,12 @@ pub(super) enum PermissionCard<'a> {
     Terminal(&'a str),
     Questions(&'a [AskedQuestion]),
     Plan(&'a str),
-    /// A question of a session's screen tools, while the Beta feature senju is enabled.
+    /// A question of a session's screen tools, while the trial feature senju is enabled.
     Screen(&'a ScreenAsk),
     Permission,
 }
 
-/// The card `request` has. `screens`: the Beta feature senju is enabled, and a question of a screen tool has a card of
+/// The card `request` has. `screens`: the trial feature senju is enabled, and a question of a screen tool has a card of
 /// its own; while it is not, it is shown as any other permission (gasho-web's `PermissionRequests`).
 pub(super) fn permission_card(request: &PermissionRequestInfo, screens: bool) -> PermissionCard<'_> {
     if let Some(reason) = request.unanswerable_reason() {
@@ -1665,12 +1664,10 @@ fn render_question(
         })
 }
 
-/// The working servers while the Beta feature senju is enabled: the questions of screen tools then have cards of their
+/// The working servers while the trial feature senju is enabled: the questions of screen tools then have cards of their
 /// own, which name the sessions by them.
 pub(super) fn screen_cards(live: &Live) -> Option<&[MachineInfo]> {
-    live.machines
-        .beta_enabled(SENJU)
-        .then_some(live.machines.list.as_slice())
+    gasho_gpui::trial::SENJU.then_some(live.machines.list.as_slice())
 }
 
 /// What a question of a screen tool's card shows (gasho-web's `ScreenCard`): its place among the cards, the request and
@@ -2298,7 +2295,7 @@ pub(super) fn box_on_top(live: &Live) -> bool {
     !requests_over_box(session, carded)
         && !background_over_box(session, detail, offers)
         && hibernation_note(machine, session, None).is_none()
-        && !super::scheduled::shown(machine, session, detail, carded)
+        && !super::trial::scheduled_over_box(machine, session, detail, carded)
 }
 
 /// A hibernated session coming back, or why it could not, with a button to try again.
@@ -2352,7 +2349,7 @@ fn render_hibernation(
 }
 
 /// The model and effort buttons of a message box: the session screen's, with the button of the `tools` while the
-/// Beta feature prompt-tools is enabled, or a chat's (gasho-web's MessageInput, `pickers`).
+/// trial feature prompt-tools is enabled, or a chat's (gasho-web's MessageInput, `pickers`).
 pub(super) enum Buttons {
     Session(Option<Pickers>),
     Chat(Option<Pickers>),
@@ -2661,7 +2658,7 @@ fn render_prompt(
                     stop,
                     ready,
                     streaming,
-                    send_title(stop, detail.send_at.is_some(), shell),
+                    send_title(stop, super::trial::sends_later(detail), shell),
                     detail,
                     view,
                     cx,
@@ -3759,6 +3756,8 @@ mod chat_box_tests {
 
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, json!({}));
+        // A time picked for the message (scheduled-messages): Gasho Canary's alone.
+        #[cfg(feature = "canary")]
         root.update(cx, |root, cx| {
             root.detail_mut().unwrap().send_at = Some(now_ms() as i64 + 3_600_000);
             cx.notify();

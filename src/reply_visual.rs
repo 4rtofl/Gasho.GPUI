@@ -9,7 +9,7 @@
 //! Numbers are written as its `lib/reply-visuals/format.ts` (`formatters`) writes them, as `Intl.NumberFormat("ja-JP")`
 //! does.
 //!
-//! With the Beta feature `reply-data-table` (4rtofl/Gasho.Epic#851), a reply's `data-table` is a figure too. Off, its
+//! With the trial feature `reply-data-table` (4rtofl/Gasho.Epic#851), a reply's `data-table` is a figure too. Off, its
 //! check does not pass it.
 
 pub mod check;
@@ -26,7 +26,7 @@ pub const LANG: &str = "gasho-ui";
 /// A block's JSON past this is not drawn, as on the Web screen.
 pub const MAX_JSON_BYTES: usize = 64 * 1024;
 
-/// The component of a table (the Beta feature `reply-data-table`).
+/// The component of a table (the trial feature `reply-data-table`).
 pub const DATA_TABLE: (&str, &str) = ("data-table", "Data Table");
 
 /// The most columns, rows and cells a `data-table` has, as on the Web screen: one past them is not read.
@@ -104,7 +104,7 @@ pub struct Read {
     pub named: Option<&'static str>,
 }
 
-/// The block `code` as gasho-web's `ReplyVisual` takes it. `data_table`: the Beta feature `reply-data-table` is On.
+/// The block `code` as gasho-web's `ReplyVisual` takes it. `data_table`: the trial feature `reply-data-table` is On.
 pub fn read_block(code: &str, data_table: bool) -> Read {
     let check = check::check_visual(code, data_table);
     if let Some(spec) = check.spec.as_ref() {

@@ -71,7 +71,7 @@ impl Category {
             }
             // Found by the plugins' names and their settings' too (`Row::words`).
             Self::Plugins => "プラグインの設定",
-            Self::About => "バージョン gasho-hub gasho-daemon gasho-gpui コピー Beta を有効にする Stable チャネル 更新",
+            Self::About => "バージョン gasho-hub gasho-daemon gasho-gpui コピー 更新",
         }
     }
 }
@@ -1002,7 +1002,7 @@ mod tests {
             live.machines.server = Some(
                 serde_json::from_value(json!({
                     "version": "1.0.0", "headings": [], "defaultAgent": "claude", "homeNotificationKinds": ["done"],
-                    "agentDefaults": {}, "releaseChannel": "beta"
+                    "agentDefaults": {}
                 }))
                 .unwrap(),
             );
@@ -1051,8 +1051,12 @@ mod tests {
                 vec!["default-agent-qwen".into(), key(Section::Qwen), "qwen-effort".into()],
             ),
             (Category::Sidebar, vec![key(Section::Headings)]),
-            (Category::About, vec![key(Section::Versions), key(Section::Channel)]),
+            (Category::About, vec![key(Section::Versions)]),
         ];
+        // Gasho offers no Qwen Code (the trial feature qwen-code), and so has no category of it.
+        let shown: Vec<_> = (shown.into_iter())
+            .filter(|(category, _)| gasho_gpui::trial::offers_agent(QWEN) || !matches!(category, Category::Qwen))
+            .collect();
         for width in [2464., 480.] {
             cx.simulate_resize(size(px(width), px(1400.)));
             for (category, cards) in &shown {
@@ -1277,7 +1281,7 @@ mod tests {
     }
 
     // 4rtofl/Gasho.GPUI#464: gasho-hub sends no `sidebarItems` until they are first set, and none again once they are
-    // put back, yet keeps them while the Beta feature is on: the category 「サイドバー」 is listed then, with no
+    // put back, yet keeps them while the trial feature is on: the category 「サイドバー」 is listed then, with no
     // headings too, as they are at first; off, it is not.
     #[cfg(target_os = "linux")]
     #[test]
@@ -1301,19 +1305,15 @@ mod tests {
                         .map(|row| row.value)
                 };
                 live.machines.server = Some(serde_json::from_value(json!({"version": "1.30.0"})).unwrap());
-                for on in [true, false] {
-                    live.machines.beta = serde_json::from_value(json!({"channel": "beta", "features": [{
-                        "id": "sidebar-items", "name": "サイドバーの項目の並べ替えとその他のツール",
-                        "description": "説明", "epic": "4rtofl/Gasho.Epic#768", "status": "trial", "default": true,
-                        "on": on, "chosen": false, "enabled": on
-                    }]}))
-                    .unwrap();
-                    if on {
-                        let count = items::first(live).len();
-                        assert_eq!(sidebar(live), Some(format!("項目 {count} 個・隠した 0 個")), "on");
-                    } else {
-                        assert_eq!(sidebar(live), None, "off");
-                    }
+                if cfg!(feature = "canary") {
+                    let count = items::first(live).len();
+                    assert_eq!(
+                        sidebar(live),
+                        Some(format!("項目 {count} 個・隠した 0 個")),
+                        "Gasho Canary's"
+                    );
+                } else {
+                    assert_eq!(sidebar(live), None, "Gasho's");
                 }
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();

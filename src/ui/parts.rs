@@ -385,7 +385,7 @@ impl Render for Shell {
             .key_context("Gasho")
             .track_focus(&root.focus)
             .capture_key_down(window.listener_for(&self.root, Root::copy_picked))
-            .capture_key_down(window.listener_for(&self.root, Root::shortcut_key_down))
+            .map(|shell| super::trial::take_keys(shell, &self.root, window))
             .on_key_down(window.listener_for(&self.root, Root::key_down))
             .on_mouse_move(window.listener_for(&self.root, |this, event: &MouseMoveEvent, _, cx| {
                 this.drag_edges(event, cx);
@@ -784,6 +784,7 @@ pub(super) fn window_for_test(
     cx.update(|window, cx| {
         root.update(cx, |_, cx| {
             cx.on_focus_lost(window, Root::focus_lost).detach();
+            #[cfg(feature = "canary")]
             cx.observe_window_visibility(window, Root::window_visibility_changed)
                 .detach();
         })

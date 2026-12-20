@@ -14,8 +14,8 @@ use gasho_gpui::motion::{CubicBezier, Tween, ease};
 use gasho_gpui::reply_turns::{self, Segment};
 use gasho_gpui::reply_visual;
 use gasho_gpui::state::{
-    REPLY_DATA_TABLE, SentFile, SentFileKind, SentFiles, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
-    TranscriptEntry, TranscriptRole,
+    SentFile, SentFileKind, SentFiles, SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry,
+    TranscriptRole,
 };
 use gasho_gpui::transcript_group::{self, Call, CallState, Item, Part, ShellOutput};
 use gasho_gpui::usage::parse_iso;
@@ -82,9 +82,9 @@ pub(super) struct Files {
     /// What is drawn is in a card of Claude's reply (`InCard`): its own tool calls are in the card's activity, and its
     /// texts are read by the card's parser.
     pub(super) in_card: bool,
-    /// A reply's `data-table` is a figure (the Beta feature `reply-data-table`).
+    /// A reply's `data-table` is a figure (the trial feature `reply-data-table`).
     pub(super) data_table: bool,
-    /// A reply's numbers of issues and pull requests are links with their cards (the Beta feature `github-ref-cards`,
+    /// A reply's numbers of issues and pull requests are links with their cards (the trial feature `github-ref-cards`,
     /// on a working server that reads GitHub).
     pub(super) github_refs: bool,
     pub(super) visual_turn: VisualTurn,
@@ -117,7 +117,7 @@ impl Files {
             pictures: true,
             window_height: Pixels::ZERO,
             in_card: false,
-            data_table: live.machines.beta_enabled(REPLY_DATA_TABLE),
+            data_table: gasho_gpui::trial::DATA_TABLES,
             github_refs: live.open_session().is_some_and(|(machine, session)| {
                 gasho_gpui::github_refs::cards_for(&live.machines, &machine.id, &session.session_id).is_some()
             }),
@@ -343,7 +343,7 @@ impl TranscriptCache {
     }
 
     /// The `gasho-ui` block `code` of a reply, read as gasho-web's `ReplyVisual` reads it; a `data-table` is a part
-    /// only with `data_table` (the Beta feature `reply-data-table`).
+    /// only with `data_table` (the trial feature `reply-data-table`).
     pub(super) fn visual(&self, code: &str, data_table: bool) -> Rc<reply_visual::Read> {
         let mut cache = self.markdown.borrow_mut();
         let key = (data_table, code.len(), cache.hasher.hash_one(code));
@@ -5092,22 +5092,11 @@ mod layer_tests {
         }
     }
 
-    // With the Beta feature reply-data-table, a `data-table` is a table of its own, with no 「表で見る」.
+    // In Gasho Canary (reply-data-table), a `data-table` is a table of its own, with no 「表で見る」; Gasho draws none.
     #[test]
-    fn a_data_table_is_a_table_of_its_own() {
+    fn a_data_table_is_a_table_of_its_own_in_gasho_canary_only() {
         let mut cx = TestAppContext::single();
-        let (root, cx) = window_for_test(&mut cx, |cx| {
-            let mut root = root_for_test("m1", "s1", cx);
-            let Screen::Connected(live) = &mut root.screen else {
-                unreachable!("the tests' window is connected")
-            };
-            live.machines.beta = serde_json::from_value(serde_json::json!({"channel": "beta", "features": [{
-                "id": REPLY_DATA_TABLE, "name": "表", "description": "", "epic": "", "judge": null, "status": "trial",
-                "default": false, "on": true, "chosen": true, "enabled": true,
-            }]}))
-            .unwrap();
-            root
-        });
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
         cx.simulate_resize(size(px(1400.), px(900.)));
         root.update(cx, |root, _| {
             sending(root, true, &[], vec![]);
@@ -5118,10 +5107,14 @@ mod layer_tests {
             follow(root);
         });
         redraw(&root, cx);
-        let part = cx.debug_bounds("figure-data-table").expect("the table");
-        assert!(part.size.height > px(0.));
-        assert!(cx.debug_bounds("figure-table").is_none());
-        assert!(cx.debug_bounds("figure-show-table").is_none(), "no 「表で見る」");
+        if cfg!(feature = "canary") {
+            let part = cx.debug_bounds("figure-data-table").expect("the table");
+            assert!(part.size.height > px(0.));
+            assert!(cx.debug_bounds("figure-table").is_none());
+            assert!(cx.debug_bounds("figure-show-table").is_none(), "no 「表で見る」");
+        } else {
+            assert!(cx.debug_bounds("figure-data-table").is_none());
+        }
     }
 
     // As gasho-web's `max-w-[85%]`: a bubble as wide as what it says, and no wider than 85% of the column, where a long
@@ -5629,7 +5622,7 @@ mod cache_tests {
         assert_eq!(other.check.component.as_deref(), Some("live-line-chart"));
         assert_eq!(other.named, None);
 
-        // A `data-table` only with the Beta feature reply-data-table: read again when it is turned on.
+        // A `data-table` only with the trial feature reply-data-table: read again when it is turned on.
         let table = r#"{"component": "data-table", "columns": [{"key": "a", "label": "A", "type": "text"}], "rows": [{"a": "x"}]}"#;
         assert!(!cache.visual(table, false).check.ok);
         assert_eq!(

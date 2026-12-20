@@ -13,7 +13,7 @@ use egpui::{IOSSearchBar, IOSSearchBarColors};
 use gpui::{App, Context, ElementId, Entity, Focusable, Window, div, prelude::*, relative, transparent_black};
 
 use super::input::TextInput;
-use super::theme::{FOREGROUND, MUTED_FG, RADIUS_LG, SURFACE, SURFACE_RAISED, border, border_hover};
+use super::theme::{FOREGROUND, MUTED_FG, SURFACE, SURFACE_RAISED, border, border_hover};
 
 /// The box's shape: its height, its corners and the room inside its ends, which a screen may set (`className`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,23 +32,10 @@ impl BarShape {
         pad: 12.,
     };
 
-    /// The 「Beta 機能」 screen's on a wide window: `rounded-lg px-2.5 h-[30px]`.
-    pub(super) const LIST: Self = Self {
-        height: 30.,
-        radius: Some(RADIUS_LG),
-        pad: 10.,
-    };
-
     /// The plugins screen's grid of cards: `h-10`, round.
     pub(super) const PLUGINS: Self = Self {
         height: 40.,
         ..Self::ROUND
-    };
-
-    /// …and on a narrow one: `rounded-lg px-2.5 h-9`.
-    pub(super) const LIST_NARROW: Self = Self {
-        height: 36.,
-        ..Self::LIST
     };
 }
 
@@ -191,7 +178,7 @@ mod tests {
 
     #[gpui::test]
     fn a_screen_s_shape_sets_the_box_s_height(app: &mut TestAppContext) {
-        for (shape, height) in [(BarShape::ROUND, 36.), (BarShape::LIST, 30.), (BarShape::PLUGINS, 40.)] {
+        for (shape, height) in [(BarShape::ROUND, 36.), (BarShape::PLUGINS, 40.)] {
             let (_, cx) = field(shape, app);
             assert_eq!(bar_bounds(cx).size, size(px(300.), px(height)), "{shape:?}");
         }

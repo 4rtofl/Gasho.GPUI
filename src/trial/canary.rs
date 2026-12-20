@@ -1,0 +1,62 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! Gasho Canary's side of [`crate::trial`]: the trial features outside the screens.
+
+use crate::state::{ANTIGRAVITY, CODEX, QWEN};
+
+/// chat-attachments (4rtofl/Gasho.Epic#1002): a chat's box (Just Chat) attaches files as a session's does
+/// ([`crate::attachment::allows_attachments`]).
+pub const CHAT_ATTACHMENTS: bool = true;
+
+/// reply-data-table (4rtofl/Gasho.Epic#851): sessions are started asking gasho-daemon to have tables written as
+/// `gasho-ui` `data-table` blocks (`session.launch`'s `tables`; an older gasho-daemon lets it go)…
+pub const ASKS_FOR_TABLES: bool = true;
+
+/// …and a reply's `data-table` block is a figure ([`crate::reply_visual::read_block`]).
+pub const DATA_TABLES: bool = true;
+
+/// qwen-code (4rtofl/Gasho.Epic#826): the agents besides Claude Code the screen shows, Qwen Code among them…
+pub const OTHER_AGENTS: [&str; 3] = [CODEX, ANTIGRAVITY, QWEN];
+
+/// …and every agent a working server tells of is offered.
+pub fn offers_agent(_agent: &str) -> bool {
+    true
+}
+
+/// sidebar-items (4rtofl/Gasho.Epic#768): the sidebar's items in the order set, the same for every client, and some of
+/// them in 「その他のツール」 ([`crate::sidebar_items`]).
+pub const SIDEBAR_ITEMS: bool = true;
+
+/// unified-accounts (4rtofl/Gasho.Epic#777): the accounts of a working server in one list, added from its 「＋」, with
+/// Antigravity's mark in its colors.
+pub const UNIFIED_ACCOUNTS: bool = true;
+
+/// prompt-tools (4rtofl/Gasho.Epic#780): a button of the tools by the effort level switches Ultracode and Fast.
+pub const PROMPT_TOOLS: bool = true;
+
+/// worktree-remove-background (4rtofl/Gasho.Epic#804): the dialogs removing worktrees close once pressed, each working
+/// server removes one at a time, and the row says 「削除中」 until gasho-daemon answers.
+pub const WORKTREE_REMOVE_BACKGROUND: bool = true;
+
+/// session-tab-pin (4rtofl/Gasho.Epic#800): a tab's menu pins it, and the pinned tabs come first, with their status and
+/// agent only, where gasho-daemon pins them ([`crate::state::MachineInfo::can_pin_sessions`]).
+pub const SESSION_TAB_PIN: bool = true;
+
+/// senju (4rtofl/Gasho.Epic#782): the screens of Senjus, where gasho-hub tells of them: the questions of a session's
+/// screen tools, its grants on its card, and each Senju on the 端末 screen with its policy.
+pub const SENJU: bool = true;
+
+/// reactions (4rtofl/Gasho.Epic#823): the automations as Reactions, each with its conversation, where gasho-daemon
+/// keeps them ([`crate::state::MachineInfo::can_reactions`]).
+pub const REACTIONS: bool = true;
+
+/// antigravity-usage (4rtofl/Gasho.Epic#1053): the usage limits of Antigravity's accounts, where gasho-daemon reads
+/// them ([`crate::state::MachineInfo::can_read_antigravity_usage`]).
+pub const ANTIGRAVITY_USAGE: bool = true;
+
+/// github-ref-cards (4rtofl/Gasho.Epic#1156): the numbers of GitHub's issues and pull requests in an agent's reply are
+/// links, and the pointer resting on one opens its card, where gasho-daemon reads GitHub
+/// ([`crate::state::MachineInfo::can_read_github_refs`], [`crate::github_refs::cards_for`]).
+pub const GITHUB_REF_CARDS: bool = true;

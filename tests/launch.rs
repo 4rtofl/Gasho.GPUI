@@ -54,6 +54,7 @@ fn the_first_launch_carries_no_trust_and_the_agreed_one_trust_true() {
             model: None,
             effort: None,
             profile: None,
+            tables: gasho_gpui::trial::ASKS_FOR_TABLES,
         }
     );
     let ClientToHub::SessionLaunch { trust, .. } = web().message("r2", true) else {
@@ -129,6 +130,22 @@ fn launch_choices_follow_the_working_servers_agents() {
     );
 }
 
+// Gasho offers no Qwen Code (the trial feature qwen-code), though gasho-daemon tells of it whenever it finds it.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_offers_no_qwen_code() {
+    let machine: MachineInfo = serde_json::from_value(json!({
+        "id": "m1", "name": "desk", "connected": true, "canLaunch": true,
+        "agents": {"qwen": {"canLaunch": true, "status": "available"}}
+    }))
+    .unwrap();
+    assert_eq!(agent_choices(&machine).collect::<Vec<_>>(), [(CLAUDE, None)]);
+    assert!(launch_menu(&machine).is_empty());
+    assert_eq!(launch_agent(&machine, None, Some(QWEN)), CLAUDE);
+    assert_eq!(launch_agent(&machine, Some(QWEN), None), CLAUDE);
+}
+
+#[cfg(feature = "canary")]
 #[test]
 fn qwen_code_can_be_picked_only_while_the_daemon_offers_it() {
     let mut machine: MachineInfo = serde_json::from_value(json!({
@@ -156,6 +173,7 @@ fn qwen_code_can_be_picked_only_while_the_daemon_offers_it() {
 
 // Qwen Code is "logged in" once a model is written in its settings (gasho-web's `agentProblem`): not logged in, it
 // says where to write them rather than a command to run.
+#[cfg(feature = "canary")]
 #[test]
 fn qwen_code_not_logged_in_says_to_set_its_model() {
     let machine: MachineInfo = serde_json::from_value(json!({
@@ -497,4 +515,16 @@ fn a_plus_has_a_menu_only_where_another_agent_or_account_can_be_picked() {
         ],
         "an agent that cannot start offers no account"
     );
+}
+
+// reply-data-table: Gasho Canary starts its sessions asking gasho-daemon to have tables written as `data-table` blocks
+// (`tables`); Gasho asks nothing, and the message is as before.
+#[test]
+fn a_launch_asks_for_tables_in_gasho_canary_only() {
+    let message = serde_json::to_value(web().message("r1", false)).unwrap();
+    if cfg!(feature = "canary") {
+        assert_eq!(message["tables"], true);
+    } else {
+        assert!(message.get("tables").is_none());
+    }
 }

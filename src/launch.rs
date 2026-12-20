@@ -150,6 +150,7 @@ impl Launch {
             effort: None,
             profile: None,
             account: self.account.clone(),
+            tables: crate::trial::ASKS_FOR_TABLES,
         }
     }
 }

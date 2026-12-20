@@ -15,6 +15,9 @@
 // with the dependencies cargo test built, to sign it as the release does in a few minutes. Only the profile differs: it
 // is signed and checked the same way. release.yml never sets it.
 //
+// It is Gasho, unless GASHO_NATIVE_FEATURES=canary builds Gasho Canary (the cargo feature canary, docs/canary.md):
+// release.yml sets it until 4rtofl/Gasho.Epic#1017 releases the two apps apart.
+//
 //   node scripts/native.ts               for this machine
 //   node scripts/native.ts <platform>    for one of RELEASE_TARGETS (the release builds each on a runner of its own:
 //                                        .github/workflows/release.yml)
@@ -72,9 +75,26 @@ export function profileOf(env: NodeJS.ProcessEnv = process.env): Profile {
   throw new Error(`GASHO_NATIVE_PROFILE is ${profile}: it is dev, release or not set`);
 }
 
-/** cargo's arguments to build gasho-gpui for target (none: this machine) in profile. */
-export function cargoBuildArgs(target: string | undefined, profile: Profile): string[] {
-  return ["build", ...(profile === "release" ? ["--release"] : []), "--locked", ...(target ? ["--target", target] : [])];
+/**
+ * The cargo features the app is built with (GASHO_NATIVE_FEATURES): none for Gasho, ["canary"] for Gasho Canary
+ * (docs/canary.md).
+ */
+export function featuresOf(env: NodeJS.ProcessEnv = process.env): string[] {
+  const features = env.GASHO_NATIVE_FEATURES ?? "";
+  if (features === "") return [];
+  if (features === "canary") return ["canary"];
+  throw new Error(`GASHO_NATIVE_FEATURES is ${features}: it is canary or not set`);
+}
+
+/** cargo's arguments to build gasho-gpui for target (none: this machine) in profile, with features. */
+export function cargoBuildArgs(target: string | undefined, profile: Profile, features: string[] = []): string[] {
+  return [
+    "build",
+    ...(profile === "release" ? ["--release"] : []),
+    "--locked",
+    ...(target ? ["--target", target] : []),
+    ...(features.length ? ["--features", features.join(",")] : []),
+  ];
 }
 
 /** Where cargo puts the program `name` it built for target in profile, under targetDir. */
@@ -84,8 +104,9 @@ export function builtPath(targetDir: string, target: string | undefined, profile
 
 function build(platform: string, target: string | undefined): void {
   const profile = profileOf();
+  const features = featuresOf();
   if (target) execFileSync("rustup", ["target", "add", target], { stdio: "inherit", cwd: ROOT });
-  execFileSync("cargo", cargoBuildArgs(target, profile), { stdio: "inherit", cwd: ROOT });
+  execFileSync("cargo", cargoBuildArgs(target, profile, features), { stdio: "inherit", cwd: ROOT });
   const targetDir = process.env.CARGO_TARGET_DIR ? path.resolve(ROOT, process.env.CARGO_TARGET_DIR) : path.join(ROOT, "target");
   const name = binaryName(platform);
   const dir = path.join(ROOT, NATIVE, platform);
@@ -97,7 +118,9 @@ function build(platform: string, target: string | undefined): void {
     if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `signing=${signing}\n`);
   }
   fs.writeFileSync(path.join(dir, SOURCE_FILE), `${sourceHash()}\n`);
-  console.log(`built ${path.relative(process.cwd(), path.join(dir, name))}${profile === "dev" ? " (dev)" : ""}`);
+  console.log(
+    `built ${path.relative(process.cwd(), path.join(dir, name))}${profile === "dev" ? " (dev)" : ""}${features.length ? ` (${features.join(",")})` : ""}`,
+  );
 }
 
 if (import.meta.main) {

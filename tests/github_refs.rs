@@ -9,7 +9,7 @@ use gasho_gpui::github_refs::{
     url_of,
 };
 use gasho_gpui::state::{
-    ClientToHub, CommandResult, GITHUB_REF_CARDS, GitHubRefItem, GitHubRefKey, GitHubRefsError, MachineInfo, Machines,
+    ClientToHub, CommandResult, GitHubRefItem, GitHubRefKey, GitHubRefsError, MachineInfo, Machines,
 };
 use serde_json::{Value, json};
 
@@ -151,7 +151,7 @@ fn a_bare_number_is_the_session_s_repository_s_and_none_without_one() {
     );
 }
 
-fn machines(features: Value, sessions: Value, can_read: bool) -> Machines {
+fn machines(sessions: Value, can_read: bool) -> Machines {
     let mut machines = Machines::default();
     machines.apply(
         serde_json::from_value(json!({
@@ -161,19 +161,10 @@ fn machines(features: Value, sessions: Value, can_read: bool) -> Machines {
                 "canReadGitHubRefs": can_read,
                 "sessions": sessions,
             }],
-            "beta": {"channel": "beta", "features": features, "concluded": []},
         }))
         .unwrap(),
     );
     machines
-}
-
-fn feature(on: bool) -> Value {
-    json!([{
-        "id": GITHUB_REF_CARDS, "name": "Issue・PR のカード", "description": "",
-        "epic": "4rtofl/Gasho.Epic#1156", "status": "trial", "default": false,
-        "requires": {"daemon": "1.60.0"}, "on": on, "chosen": true, "enabled": on, "missing": []
-    }])
 }
 
 fn session(github: Value) -> Value {
@@ -183,38 +174,23 @@ fn session(github: Value) -> Value {
     }])
 }
 
-// The Beta feature `github-ref-cards` (a gasho-daemon that reads GitHub, `canReadGitHubRefs`): Off, or with an older
-// gasho-daemon, the numbers are not read (`#123` stays text, an address the link it was).
+// The trial feature `github-ref-cards`, Gasho Canary's (a gasho-daemon that reads GitHub, `canReadGitHubRefs`): in
+// Gasho, or with an older gasho-daemon, the numbers are not read (`#123` stays text, an address the link it was).
 #[test]
-fn the_numbers_are_read_only_with_the_beta_feature_and_a_gasho_daemon_that_reads_github() {
+fn the_numbers_are_read_only_in_gasho_canary_with_a_gasho_daemon_that_reads_github() {
     let repo = json!({"owner": "4rtofl", "name": "Gasho.Epic", "url": "https://github.com/4rtofl/Gasho.Epic"});
+    let read = |reading: Reading| cfg!(feature = "canary").then_some(reading);
     assert_eq!(
-        cards_for(&machines(feature(true), session(repo.clone()), true), "m1", "s1"),
-        Some(Reading { home: Some(home()) })
+        cards_for(&machines(session(repo.clone()), true), "m1", "s1"),
+        read(Reading { home: Some(home()) })
     );
     // Without a repository, only those that name theirs.
     assert_eq!(
-        cards_for(&machines(feature(true), session(Value::Null), true), "m1", "s1"),
-        Some(Reading { home: None })
+        cards_for(&machines(session(Value::Null), true), "m1", "s1"),
+        read(Reading { home: None })
     );
-    assert_eq!(
-        cards_for(&machines(feature(false), session(repo.clone()), true), "m1", "s1"),
-        None
-    );
-    assert_eq!(
-        cards_for(&machines(feature(true), session(repo.clone()), false), "m1", "s1"),
-        None
-    );
-    assert_eq!(
-        cards_for(&machines(json!([]), session(repo.clone()), true), "m1", "s1"),
-        None
-    );
-    assert_eq!(
-        cards_for(&machines(feature(true), session(repo), true), "m1", "s2"),
-        None
-    );
-    let older: MachineInfo = serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true})).unwrap();
-    assert!(!older.can_read_github_refs);
+    assert_eq!(cards_for(&machines(session(repo.clone()), false), "m1", "s1"), None);
+    assert_eq!(cards_for(&machines(session(repo), true), "m1", "s2"), None);
 }
 
 #[test]

@@ -1,0 +1,46 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! Which of the two apps this build is (4rtofl/Gasho.Epic#1016, docs/canary.md): Gasho, the Stable app, by default, or
+//! Gasho Canary, which has the trial features ([`crate::trial`]), with the cargo feature `canary`. Each has its own
+//! name, ids, icon and settings, so that both can be installed side by side on one machine and run at once, connected
+//! to the same gasho-hub.
+
+#[cfg(not(feature = "canary"))]
+mod this {
+    /// The name the windows, the notifications and the desktop show.
+    pub const NAME: &str = "Gasho";
+    /// The windows' `app_id` on Linux (Wayland's, X11's `WM_CLASS`), and the name of the desktop entry and its icon.
+    pub const APP_ID: &str = "gasho-gpui";
+    /// The bundle id on macOS, for the app bundle the release is to make (4rtofl/Gasho.Epic#1017).
+    pub const BUNDLE_ID: &str = "org.4rtofl.gasho-gpui";
+    /// The settings' file in `gasho` under the platform's folder of settings ([`crate::config::resolve_path`]).
+    pub const CONFIG_FILE: &str = "gpui.json";
+    /// The file of another app this one starts from, copied once, when it has none of its own: none.
+    pub const INHERITS: Option<&str> = None;
+    /// The app id of another app this one replaces where it is installed in its place: none.
+    pub const REPLACES_APP_ID: Option<&str> = None;
+    /// The picture for Linux: Noto Emoji's 🙏 cut to the hands, at 256 px (REUSE.toml says how).
+    pub const LINUX_ICON: &[u8] = include_bytes!("../assets/icon/icon-256.png");
+    /// The picture for the Dock: the same hands at about 80% of the side, in the margin Apple's icons keep.
+    pub const MAC_ICON: &[u8] = include_bytes!("../assets/icon/icon-mac-256.png");
+}
+
+#[cfg(feature = "canary")]
+mod this {
+    pub const NAME: &str = "Gasho Canary";
+    pub const APP_ID: &str = "gasho-gpui-canary";
+    pub const BUNDLE_ID: &str = "org.4rtofl.gasho-gpui-canary";
+    pub const CONFIG_FILE: &str = "gpui-canary.json";
+    /// Gasho's: someone who used Gasho goes on in Canary paired with the same gasho-hub, and with the same settings.
+    pub const INHERITS: Option<&str> = Some("gpui.json");
+    /// Gasho's: until 4rtofl/Gasho.Epic#1017 releases the two apps apart, the release is Canary, which comes in place of
+    /// Gasho's executable ([`crate::app_icon::remove_replaced`]).
+    pub const REPLACES_APP_ID: Option<&str> = Some("gasho-gpui");
+    /// Gasho's pictures with the hue turned half round, until Canary's own is drawn (REUSE.toml says how).
+    pub const LINUX_ICON: &[u8] = include_bytes!("../assets/icon-canary/icon-256.png");
+    pub const MAC_ICON: &[u8] = include_bytes!("../assets/icon-canary/icon-mac-256.png");
+}
+
+pub use this::*;

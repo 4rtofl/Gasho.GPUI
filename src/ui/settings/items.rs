@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The card 「サイドバーの項目」 of 設定 › サイドバー (the Beta feature `sidebar-items`, 4rtofl/Gasho.Epic#768), as
+//! The card 「サイドバーの項目」 of 設定 › サイドバー (the trial feature `sidebar-items`, 4rtofl/Gasho.Epic#768), as
 //! gasho-web's: the sidebar's items in their order, each moved by dragging its handle or by its ↑↓, a switch on those of
 //! plugins that hides them in 「その他のツール」, 「その他のツール」 and 「設定」 under them as rows that do not move, and
 //! 「はじめの並びに戻す」 while they are not as they were at first. Each change is sent at once (`sidebarItems.set`), and
@@ -430,6 +430,9 @@ pub(super) fn body(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div 
 
 #[cfg(all(test, target_os = "linux", feature = "just-chat"))]
 mod tests {
+    // The card is sidebar-items', Gasho Canary's: Gasho has one test of these, without the helpers of the others.
+    #![cfg_attr(not(feature = "canary"), allow(dead_code, unused_imports))]
+
     use std::time::Duration;
 
     use gasho_gpui::sidebar_items;
@@ -444,23 +447,17 @@ mod tests {
     const CHAT: &str = "plugin:just-chat:chat";
 
     fn set_up(live: &mut Live, kept: Value) {
-        set_up_with(live, true, json!({ "sidebarItems": kept, "headings": [] }));
+        set_up_with(live, json!({ "sidebarItems": kept, "headings": [] }));
     }
 
-    /// Just Chat installed, on the Beta channel with `sidebar-items` turned `on`, and gasho-hub's `server`.
-    fn set_up_with(live: &mut Live, on: bool, server: Value) {
+    /// Just Chat installed, and gasho-hub's `server`.
+    fn set_up_with(live: &mut Live, server: Value) {
         live.machines.plugins = vec![
             serde_json::from_value(json!({
                 "id": "just-chat", "enabled": true, "manifest": { "api": "1.30", "name": "Just Chat" }
             }))
             .unwrap(),
         ];
-        live.machines.beta = serde_json::from_value(json!({"channel": "beta", "features": [{
-            "id": "sidebar-items", "name": "サイドバーの項目の並べ替えとその他のツール", "description": "説明",
-            "epic": "4rtofl/Gasho.Epic#768", "status": "trial", "default": true, "on": on, "chosen": false,
-            "enabled": on
-        }]}))
-        .unwrap();
         live.machines.server = Some(serde_json::from_value(server).unwrap());
     }
 
@@ -481,6 +478,7 @@ mod tests {
 
     // Each change is sent at once (`sidebarItems.set`), the whole order with the ids this app does not show where they
     // were, and shown so while gasho-hub's is the one it was made from; 「はじめの並びに戻す」 sends nothing but `[]`.
+    #[cfg(feature = "canary")]
     #[test]
     fn moving_hiding_and_putting_back_the_items_is_sent_to_gasho_hub_at_once() {
         use std::{net::TcpListener, sync::mpsc, thread};
@@ -575,6 +573,7 @@ mod tests {
 
     // 設定 › サイドバー: the card over the headings' with a row for each item, a switch on the plugins' only, the rows
     // that stay last under them, and 「はじめの並びに戻す」 only while what shows is not as it was at first.
+    #[cfg(feature = "canary")]
     #[test]
     fn the_card_lists_the_items_with_a_switch_on_plugins_and_puts_back_only_once_changed() {
         let mut app = gpui::TestAppContext::single();
@@ -640,6 +639,7 @@ mod tests {
     // 4rtofl/Gasho.GPUI#464: gasho-hub sends no `sidebarItems` until they are first set, and none again once they are
     // put back. The first change from there is sent and shown at once, the sidebar follows gasho-hub's once it sends
     // it, and once put back the card stays, gasho-hub sending none again.
+    #[cfg(feature = "canary")]
     #[test]
     fn the_items_are_set_from_the_first_order_gasho_hub_sends_none_of_and_put_back_to_it() {
         use std::{net::TcpListener, sync::mpsc, thread};
@@ -659,7 +659,7 @@ mod tests {
             });
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
-                set_up_with(live(root), true, json!({}));
+                set_up_with(live(root), json!({}));
                 let first = ["home", "chat", "devices", "plugins", "automations", "beta"];
                 assert_eq!(shown(root), SidebarItems::default(), "none sent: the first order");
                 assert_eq!(sidebar_pages(root), first);
@@ -717,14 +717,14 @@ mod tests {
         });
     }
 
-    // 4rtofl/Gasho.GPUI#464: 設定 › サイドバー has the card while the Beta feature is on, though gasho-hub sends no
-    // `sidebarItems` (none set yet, or put back) and keeps no headings; off, the card is not drawn.
+    // 4rtofl/Gasho.GPUI#464: 設定 › サイドバー has the card in Gasho Canary (sidebar-items), though gasho-hub sends no
+    // `sidebarItems` (none set yet, or put back) and keeps no headings; Gasho draws no card.
     #[test]
-    fn the_card_shows_while_on_though_gasho_hub_sends_no_items() {
+    fn the_card_shows_in_gasho_canary_though_gasho_hub_sends_no_items() {
         let mut app = gpui::TestAppContext::single();
         let (root, cx) = window_for_test(&mut app, |cx| {
             let mut root = root_for_test("", "", cx);
-            set_up_with(live(&mut root), true, json!({}));
+            set_up_with(live(&mut root), json!({}));
             root
         });
         cx.simulate_resize(size(px(1400.), px(900.)));
@@ -737,15 +737,15 @@ mod tests {
             cx.run_until_parked();
         };
         redraw(cx);
+        if !cfg!(feature = "canary") {
+            assert!(cx.debug_bounds("sidebar-items").is_none(), "Gasho's");
+            return;
+        }
         assert!(cx.debug_bounds("sidebar-items").is_some(), "the card's items");
         assert!(cx.debug_bounds(format!("sidebar-item-switch-{CHAT}").leak()).is_some());
         assert!(
             cx.debug_bounds("sidebar-items-reset").is_none(),
             "as at first: nothing to put back"
         );
-
-        root.update(cx, |root, _| set_up_with(live(root), false, json!({})));
-        redraw(cx);
-        assert!(cx.debug_bounds("sidebar-items").is_none(), "off");
     }
 }

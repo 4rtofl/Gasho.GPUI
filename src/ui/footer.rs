@@ -196,7 +196,7 @@ struct Limits<'a> {
 
 impl<'a> Limits<'a> {
     fn of(live: &'a Live, machine: &MachineInfo, session: &SessionInfo) -> Self {
-        if reads_agy_usage(&live.machines, machine, session) {
+        if reads_agy_usage(machine, session) {
             let known = live
                 .machines
                 .usage_of(&machine.id, ANTIGRAVITY, machine.account_of(session));
@@ -894,7 +894,7 @@ mod notes_tests {
 mod footer_tests {
     use std::time::Duration;
 
-    use gasho_gpui::state::{ANTIGRAVITY_USAGE, MachineMemory};
+    use gasho_gpui::state::MachineMemory;
     use gpui::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, size};
     use serde_json::{Value, json};
 
@@ -1117,8 +1117,8 @@ mod footer_tests {
     }
 
     /// A window on the session s1 of Antigravity, on the model Gemini 4 Neon, its account's usage known as `usage`
-    /// (that of `machine.usage` of agent antigravity), with the Beta feature antigravity-usage `on` or off.
-    fn agy_window(app: &mut TestAppContext, on: bool, usage: Value) -> (Entity<Root>, &mut VisualTestContext) {
+    /// (that of `machine.usage` of agent antigravity).
+    fn agy_window(app: &mut TestAppContext, usage: Value) -> (Entity<Root>, &mut VisualTestContext) {
         let (root, cx) = window_for_test(app, move |cx| {
             let mut root = root_for_test("m1", "s1", cx);
             let Screen::Connected(live) = &mut root.screen else {
@@ -1139,12 +1139,6 @@ mod footer_tests {
                 .expect("a machine"),
             ]
             .into();
-            live.machines.beta = serde_json::from_value(json!({"channel": "beta", "features": [{
-                "id": ANTIGRAVITY_USAGE, "name": "Antigravity のプランの使用量", "description": "",
-                "epic": "4rtofl/Gasho.Epic#1053", "status": "trial", "default": true, "on": on, "chosen": false,
-                "enabled": on,
-            }]}))
-            .expect("the Beta features");
             live.machines.account_usage.insert(
                 ("m1".into(), ANTIGRAVITY.into(), None),
                 serde_json::from_value(usage).expect("the usage"),
@@ -1167,25 +1161,32 @@ mod footer_tests {
     }
 
     // gasho-web's footer of a session of Antigravity (4rtofl/Gasho.Epic#1053): the 5-hour and weekly limits of its
-    // model's group, asked for each minute as Claude Code's; nothing while the Beta feature is off.
+    // model's group, asked for each minute as Claude Code's, in Gasho Canary (antigravity-usage).
+    #[cfg(feature = "canary")]
     #[test]
     fn a_session_of_antigravity_shows_its_model_s_group_s_limits() {
         let mut app = TestAppContext::single();
-        let (root, cx) = agy_window(&mut app, true, agy_usage());
+        let (root, cx) = agy_window(&mut app, agy_usage());
         assert!(bounds(&root, "footer-limit-1", cx).is_some());
         assert!(cx.debug_bounds("footer-limit-2").is_none(), "not the other group's");
         root.read_with(cx, |root, _| assert!(root.usage_tick.is_some()));
         root.update(cx, |root, cx| root.toggle_popover(Popover::Usage, cx));
         assert!(bounds(&root, "usage-details", cx).is_some());
 
-        let mut app = TestAppContext::single();
-        let (root, cx) = agy_window(&mut app, false, agy_usage());
-        assert!(bounds(&root, "footer-limit-0", cx).is_none());
-        root.read_with(cx, |root, _| assert!(root.usage_tick.is_none()));
         // agy told no group (not logged in): nothing to show.
         let mut app = TestAppContext::single();
-        let (root, cx) = agy_window(&mut app, true, json!({"antigravity": {"at": 0, "groups": []}}));
+        let (root, cx) = agy_window(&mut app, json!({"antigravity": {"at": 0, "groups": []}}));
         assert!(bounds(&root, "footer-limit-0", cx).is_none());
+    }
+
+    // Gasho has no antigravity-usage: nothing is asked for, nor shown.
+    #[cfg(not(feature = "canary"))]
+    #[test]
+    fn in_gasho_a_session_of_antigravity_shows_no_limits() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = agy_window(&mut app, agy_usage());
+        assert!(bounds(&root, "footer-limit-0", cx).is_none());
+        root.read_with(cx, |root, _| assert!(root.usage_tick.is_none()));
     }
 
     // A session of Codex shows no Claude.ai plan's limits to ask for.
