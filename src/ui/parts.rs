@@ -252,7 +252,7 @@ impl Parts {
     }
 
     /// The panel beside the conversation drawn again, as a change it does not hear of shows in it.
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(super) fn redraw_dock(&self, cx: &mut App) {
         self.dock.update(cx, |_, cx| cx.notify());
     }
