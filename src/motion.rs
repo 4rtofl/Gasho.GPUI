@@ -17,6 +17,8 @@ use gpui::Animation;
 /// A CSS `cubic-bezier(x1, y1, x2, y2)` timing function: from (0, 0) to (1, 1), pulled towards the two points.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CubicBezier {
+    /// `x1`, `y1`, `x2`, `y2`, as CSS writes them.
+    points: [f64; 4],
     // x(t) = ((ax·t + bx)·t + cx)·t, and y(t) alike.
     ax: f64,
     bx: f64,
@@ -39,6 +41,7 @@ impl CubicBezier {
         let cy = 3. * y1;
         let by = 3. * (y2 - y1) - cy;
         Self {
+            points: [x1, y1, x2, y2],
             ax: 1. - cx - bx,
             bx,
             cx,
@@ -545,6 +548,48 @@ impl SpringRun {
             return 1.;
         }
         self.spring.value(delta * self.duration.as_secs_f32())
+    }
+}
+
+/// These curves and springs as egpui's motion (`egpui::motion`) takes them, which works them out as these are: the
+/// parts of `src/ui/anim/` that egpui moves (its `Course`, `Hovered`, `layout_motion`) are given them in egpui's types.
+impl From<Tween> for egpui::motion::Tween {
+    fn from(tween: Tween) -> Self {
+        let [x1, y1, x2, y2] = tween.ease.points.map(|point| point as f32);
+        Self::new(
+            tween.duration.as_secs_f32(),
+            egpui::motion::Easing::CubicBezier(x1, y1, x2, y2),
+        )
+    }
+}
+
+impl From<Spring> for egpui::motion::Spring {
+    fn from(spring: Spring) -> Self {
+        Self::new(spring.stiffness as f32, spring.damping as f32, spring.mass as f32)
+    }
+}
+
+impl From<DurationSpring> for egpui::motion::DurationSpring {
+    fn from(spring: DurationSpring) -> Self {
+        Self::new(spring.secs as f32, spring.bounce as f32)
+    }
+}
+
+impl From<Tween> for egpui::motion::Timing {
+    fn from(tween: Tween) -> Self {
+        Self::Css(tween.into())
+    }
+}
+
+impl From<Spring> for egpui::motion::Timing {
+    fn from(spring: Spring) -> Self {
+        Self::Spring(spring.into())
+    }
+}
+
+impl From<DurationSpring> for egpui::motion::Timing {
+    fn from(spring: DurationSpring) -> Self {
+        Self::DurationSpring(spring.into())
     }
 }
 

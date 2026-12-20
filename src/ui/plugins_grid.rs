@@ -1353,7 +1353,9 @@ mod tests {
         let going = Spring::SNAPPY.set_off(0., 6., 0.);
         near(top(cx) - rest, going.value(0.05), "going, 50ms in");
         let gone = going.duration().max(Spring::SNAPPY.set_off(1., 0., 0.).duration());
-        advance(&root, cx, gone - ms(50));
+        // 1ms past the end of its going: at the end itself, egpui's course, which counts f32 seconds, can be on its last
+        // frame.
+        advance(&root, cx, gone - ms(49));
         let coming = top(cx);
         advance(&root, cx, ms(50));
         let coming_50 = top(cx);
