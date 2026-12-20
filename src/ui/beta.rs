@@ -21,12 +21,13 @@ use gpui::{
     ScrollHandle, SharedString, StatefulInteractiveElement, Style, Task, Window, div, prelude::*, px, relative,
 };
 
-use super::anim::HoverColorsExt;
+use super::anim::{HoverColorsExt, Slots};
 use super::icons::icon;
 use super::input::TextInput;
 use super::layout_mark::Mark;
 use super::scrollbar::ScrollbarsExt;
 use super::search_bar::{BarShape, shaped_search_bar};
+use super::skeleton::{Round, skeleton};
 use super::sticky::Sticky;
 use super::stretch_switch::{SwitchSize, stretch_switch};
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stops, act, act_on_key_down, pressable};
@@ -127,8 +128,12 @@ impl Page {
         self.scroll.set_offset(Point::default());
     }
 
-    /// Whether it shows its search box: its list, not a phone's detail in its place.
+    /// Whether it shows its search box: its list, not a phone's detail in its place, nor what it says when it lists
+    /// none.
     pub(super) fn searching(&self, live: &Live, narrow: bool) -> bool {
+        if empty(&live.machines).is_some() {
+            return false;
+        }
         let detail = || {
             let features = live.machines.beta_features().unwrap_or_default();
             self.asked
@@ -261,14 +266,16 @@ fn controls(live: &Live, id: &str) -> Controls {
     }
 }
 
+/// The screen. Its skeleton goes on moving `over` [`Root`]'s layer.
 pub(super) fn render(
     live: &Live,
     page: &Page,
     query: &Entity<TextInput>,
     narrow: bool,
+    over: &Slots,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let content = columns(live, page, query, narrow, cx);
+    let content = columns(live, page, query, narrow, over, cx);
     div()
         .id("beta")
         .flex_1()
@@ -297,8 +304,9 @@ fn title() -> Div {
 /// below its top, then 41, 5 below their 36.
 const STUCK_LOWERED: f32 = 12.;
 
-fn columns(live: &Live, page: &Page, query: &Entity<TextInput>, narrow: bool, cx: &Context<Root>) -> Div {
+fn columns(live: &Live, page: &Page, query: &Entity<TextInput>, narrow: bool, over: &Slots, cx: &Context<Root>) -> Div {
     let desktop = !narrow;
+    let empty = empty(&live.machines);
     let features: Vec<Shown> = live
         .machines
         .beta_features()
@@ -319,7 +327,12 @@ fn columns(live: &Live, page: &Page, query: &Entity<TextInput>, narrow: bool, cx
     let shown_detail = picked.filter(|i| found.contains(i));
     let phone_detail = narrow.then_some(picked).flatten();
 
-    let body = if let Some(i) = phone_detail {
+    let body = if let Some(empty) = empty {
+        match empty.note() {
+            Some(text) => note(text),
+            None => loading(desktop, over),
+        }
+    } else if let Some(i) = phone_detail {
         detail(&features[i], true, &controls(live, &features[i].feature.id), page, cx)
     } else {
         let mark = Mark::default();
@@ -448,16 +461,176 @@ fn columns(live: &Live, page: &Page, query: &Entity<TextInput>, narrow: bool, cx
         })
         .when(phone_detail.is_none(), |page| {
             page.child(
-                div().flex().items_baseline().gap_3().child(title()).child(
-                    div()
-                        .debug_selector(|| "beta-count".into())
-                        .tw_text_xs()
-                        .text_color(MUTED_FG())
-                        .child(format!("{} 件のうち {enabled} 件が有効", features.len())),
-                ),
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap_3()
+                    .child(title())
+                    .when(empty.is_none(), |heading| {
+                        heading.child(
+                            div()
+                                .debug_selector(|| "beta-count".into())
+                                .tw_text_xs()
+                                .text_color(MUTED_FG())
+                                .child(format!("{} 件のうち {enabled} 件が有効", features.len())),
+                        )
+                    }),
             )
         })
         .child(body)
+}
+
+/// Why the screen lists no feature (gasho-web's `BetaView`'s `body` before its list).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Empty {
+    /// Before gasho-hub's first snapshot, which tells the features.
+    Loading,
+    /// gasho-hub has no Beta features.
+    Unsupported,
+    /// On Stable, where every Beta feature is Off.
+    Stable,
+    /// None is being tried now.
+    NoFeature,
+}
+
+impl Empty {
+    /// What the screen says in place of the list: nothing while loading, which shows the shape of the list.
+    fn note(self) -> Option<&'static str> {
+        match self {
+            Self::Loading => None,
+            Self::Unsupported => {
+                Some("この Gasho サーバーは、Beta 機能に対応していません。Gasho サーバーを更新してください。")
+            }
+            Self::Stable => Some("Stable チャネルでは、Beta 機能はすべて Off です。"),
+            Self::NoFeature => Some("今は、機能はありません。"),
+        }
+    }
+}
+
+/// Why `machines` lists no feature on the screen, if they list none.
+fn empty(machines: &Machines) -> Option<Empty> {
+    if !machines.received {
+        return Some(Empty::Loading);
+    }
+    match &machines.beta {
+        None => Some(Empty::Unsupported),
+        Some(beta) if beta.channel != "beta" => Some(Empty::Stable),
+        Some(beta) if beta.features.is_empty() => Some(Empty::NoFeature),
+        Some(_) => None,
+    }
+}
+
+/// What the screen says in place of the list (`NOTE`: `rounded-[10px] border border-white/10 bg-[#111111] p-4 text-sm
+/// text-muted-foreground`).
+fn note(text: &'static str) -> Div {
+    div()
+        .debug_selector(|| "beta-note".into())
+        .rounded(px(RADIUS_LG))
+        .border_1()
+        .border_color(white(10.))
+        .bg(rgb(FRAME))
+        .p_4()
+        .tw_text_sm()
+        .text_color(MUTED_FG())
+        .child(text)
+}
+
+/// The widths of the skeleton's rows (gasho-web's `Loading`'s `widths`).
+const LOADING_ROWS: [f32; 10] = [0.62, 0.78, 0.54, 0.70, 0.66, 0.82, 0.58, 0.74, 0.64, 0.50];
+
+/// While the screen does not know the features yet, the shape of the list and, on a computer, of a detail beside it
+/// in the frame (gasho-web's `Loading`).
+fn loading(desktop: bool, over: &Slots) -> Div {
+    let block = |id: String, round: Round| skeleton(id, round).over(over);
+    let list = div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .p(px(10.))
+        .child(
+            div()
+                .h(px(30.))
+                .mb(px(6.))
+                .child(block("beta-loading-search".into(), Round::By(7.))),
+        )
+        .children(LOADING_ROWS.iter().enumerate().map(|(i, &width)| {
+            div()
+                .flex()
+                .h(px(30.))
+                .items_center()
+                .gap(px(10.))
+                .px_2()
+                .child(
+                    div()
+                        .flex_none()
+                        .size(px(14.))
+                        .child(block(format!("beta-loading-mark-{i}"), Round::By(4.))),
+                )
+                .child(
+                    div()
+                        .h(px(10.))
+                        .w(relative(width))
+                        .child(block(format!("beta-loading-name-{i}"), Round::Full)),
+                )
+        }));
+    let line = |id: &str, height: f32, width: f32| {
+        div()
+            .h(px(height))
+            .w(relative(width))
+            .child(block(format!("beta-loading-{id}"), Round::Full))
+    };
+    let frame = div()
+        .debug_selector(|| "beta-loading".into())
+        .flex()
+        .rounded(px(RADIUS_LG));
+    if !desktop {
+        return frame.flex_col().child(list);
+    }
+    frame
+        .border_1()
+        .border_color(white(10.))
+        .bg(rgb(FRAME))
+        .child(
+            list.w(px(LIST_WIDTH))
+                .min_w(px(LIST_MIN))
+                .flex_none()
+                .border_r_1()
+                .border_color(white(8.)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(14.))
+                .px_8()
+                .py_7()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(14.))
+                        .child(
+                            div()
+                                .flex_none()
+                                .size(px(44.))
+                                .child(block("beta-loading-icon".into(), Round::By(RADIUS_LG))),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(line("name", 14., 0.46))
+                                .child(line("state", 10., 0.14)),
+                        ),
+                )
+                .child(line("description-0", 10., 0.88).mt(px(10.)))
+                .child(line("description-1", 10., 0.80))
+                .child(line("description-2", 10., 0.56)),
+        )
 }
 
 /// Whether `feature`'s name or id holds `typed` (in lower case), case ignored; any while nothing is.

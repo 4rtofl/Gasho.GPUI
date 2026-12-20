@@ -29,7 +29,7 @@ use super::{
     dialogs::{Control, Dialog, DialogFocus, danger, error_text, field_label, pressable_button, primary, secondary},
     icons::icon,
     input::TextInput,
-    theme::{BACKGROUND, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_XL, SURFACE, alpha, border},
+    theme::{BACKGROUND, FOREGROUND, MONO, MUTED_FG, RADIUS_XL, border},
 };
 
 pub(super) mod cards;
@@ -673,11 +673,7 @@ pub(super) fn render_rename(
                 .mt_2()
                 .tw_text_sm()
                 .text_color(MUTED_FG())
-                .child(if d.kind == "machine" {
-                    "端末の一覧とサイドバーに出る名前を変えます。どのブラウザにも同じ名前が出ます。"
-                } else {
-                    "端末の一覧に出る名前を変えます。どのブラウザにも同じ名前が出ます。"
-                }),
+                .child(rename_description(&d.kind)),
         )
         .child(
             div()
@@ -733,14 +729,7 @@ pub(super) fn render_revoke(d: &DeviceDialog, focus: &DialogFocus, cx: &Context<
                 .mt_2()
                 .tw_text_sm()
                 .text_color(MUTED_FG())
-                .child(if d.current {
-                    format!(
-                        "いま開いているこのブラウザ（「{}」）です。取り消すと登録の画面に戻り、もう一度登録するまで使えません。",
-                        d.name
-                    )
-                } else {
-                    "取り消すと、もう一度登録するまで使えません。".into()
-                }),
+                .child(revoke_description(d)),
         )
         .children(error_text(d.error.clone()).map(|e| div().mt_3().child(e)))
         .child(
@@ -990,28 +979,38 @@ fn target_label(d: &DeviceDialog) -> String {
     format!("{}「{}」", kind_label(&d.kind), d.name)
 }
 
+/// What renaming a device of `kind` changes. gasho-hub keeps the name, so every device shows the same: where
+/// gasho-web's says every browser, this app says every device, as the settings say of what gasho-hub keeps.
+fn rename_description(kind: &str) -> &'static str {
+    if kind == "machine" {
+        "端末の一覧とサイドバーに出る名前を変えます。どの端末にも同じ名前が出ます。"
+    } else {
+        "端末の一覧に出る名前を変えます。どの端末にも同じ名前が出ます。"
+    }
+}
+
+/// This device is 「この端末」, as its row's badge says, where gasho-web's says this browser.
 fn revoke_title(d: &DeviceDialog) -> String {
     if d.current {
-        "このブラウザの登録を取り消しますか？".into()
+        "この端末の登録を取り消しますか？".into()
     } else {
         format!("{}の登録を取り消しますか？", target_label(d))
     }
 }
 
-pub(super) fn row() -> Div {
-    div().flex().items_center()
+fn revoke_description(d: &DeviceDialog) -> String {
+    if d.current {
+        format!(
+            "いま使っているこの端末（「{}」）です。取り消すと登録の画面に戻り、もう一度登録するまで使えません。",
+            d.name
+        )
+    } else {
+        "取り消すと、もう一度登録するまで使えません。".into()
+    }
 }
 
-pub(super) fn card() -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .p_4()
-        .rounded(px(RADIUS_2XL))
-        .bg(alpha(SURFACE(), 0x66))
-        .border_1()
-        .border_color(border())
+pub(super) fn row() -> Div {
+    div().flex().items_center()
 }
 
 pub(super) fn note(text: impl Into<SharedString>) -> Div {
@@ -1133,7 +1132,7 @@ mod dialog_tests {
                         unreachable!();
                     };
                     let over = Slots::default();
-                    let _ = render(live, &root.devices, 800., &over, cx);
+                    let _ = render(live, &root.devices, 800., 800., &over, cx);
                     Layer::new(over).laid_out_ids()
                 };
                 let Screen::Connected(live) = &mut root.screen else {
@@ -1180,7 +1179,7 @@ mod dialog_tests {
                         unreachable!();
                     };
                     let over = Slots::default();
-                    let _ = render(live, &root.devices, 800., &over, cx);
+                    let _ = render(live, &root.devices, 800., 800., &over, cx);
                     Layer::new(over).laid_out_ids()
                 };
                 let Screen::Connected(live) = &mut root.screen else {
@@ -1411,7 +1410,7 @@ mod dialog_tests {
                     let Screen::Connected(live) = &root.screen else {
                         unreachable!();
                     };
-                    let _ = render(live, &root.devices, 800., &root.parts.root_motion, cx);
+                    let _ = render(live, &root.devices, 800., 800., &root.parts.root_motion, cx);
                     root.devices.redraw_at.get()
                 };
                 root.devices.rows = Some(vec![DeviceInfo {

@@ -5361,7 +5361,8 @@ impl Render for Root {
             }
             (Route::Devices, _, _) => {
                 let viewport = f32::from(window.viewport_size().width);
-                devices::render(live, &self.devices, viewport, &self.parts.root_motion, cx).into_any_element()
+                devices::render(live, &self.devices, viewport, main_width, &self.parts.root_motion, cx)
+                    .into_any_element()
             }
             (Route::Plugins, _, _) => {
                 plugins::render(live, &self.plugins, main_width, &self.parts.root_motion, window, cx).into_any_element()
@@ -5374,7 +5375,15 @@ impl Render for Root {
                 automations::render(live, &self.automations, main_width, cx).into_any_element()
             }
             (Route::Beta, _, _) => {
-                beta::render(live, &self.beta_page, &self.inputs[BETA_QUERY], self.sidebar.narrow, cx)
+                let query = &self.inputs[BETA_QUERY];
+                beta::render(
+                    live,
+                    &self.beta_page,
+                    query,
+                    self.sidebar.narrow,
+                    &self.parts.root_motion,
+                    cx,
+                )
             }
             #[cfg(feature = "just-chat")]
             (Route::JustChat, _, _) => just_chat::render(self, live, f32::from(window.viewport_size().width), cx),
