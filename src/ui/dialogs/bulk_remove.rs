@@ -455,7 +455,7 @@ mod tests {
             name: id.into(),
             connected,
             can_remove_worktree,
-            repos: vec![RegisteredRepo {
+            repos: Some(vec![RegisteredRepo {
                 path: "/repo".into(),
                 worktrees: [("/repo", "main"), ("/first", "first"), ("/second", "second")]
                     .into_iter()
@@ -465,7 +465,7 @@ mod tests {
                     })
                     .collect(),
                 ..Default::default()
-            }],
+            }]),
             sessions: vec![SessionInfo {
                 session_id: "outside".into(),
                 cwd: "/outside".into(),

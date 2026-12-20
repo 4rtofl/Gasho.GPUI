@@ -598,6 +598,7 @@ pub fn render_tabs(
     layers: RootLayers,
     // The row lies at the window's top right, where the window's buttons are ([`super::window_controls`]).
     room: bool,
+    window_width: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let (machine, worktree, sessions) = if let Some((key, machine, tabs)) = worktree_tabs(live) {
@@ -687,6 +688,7 @@ pub fn render_tabs(
         Some(&sort.scroll),
         layers,
         room,
+        window_width,
         cx,
     )
     // Outside the tabs, so it stays in view however far they scroll.
@@ -751,6 +753,7 @@ pub(super) fn render_worktree_tabs(
     machine: &MachineInfo,
     popover: Option<Popover>,
     layers: RootLayers,
+    window_width: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let worktree = match &live.route {
@@ -767,6 +770,7 @@ pub(super) fn render_worktree_tabs(
         None,
         layers,
         super::window_controls::shown(),
+        window_width,
         cx,
     )
 }
@@ -785,11 +789,13 @@ fn tab_bar(
     scroll: Option<&ScrollHandle>,
     layers: RootLayers,
     room: bool,
+    window_width: f32,
     cx: &Context<Root>,
 ) -> gpui::Div {
     let launching = live.tab_launch.is_some();
     let can_launch = !launching && machine.is_some_and(|m| m.connected && m.can_launch);
-    let can_resume = machine.is_some_and(|m| m.connected && m.can_resume);
+    // A past conversation opens again as a session started (gasho-web's `SessionHistory`: `canResume && canLaunch`).
+    let can_resume = machine.is_some_and(|m| m.connected && m.can_resume && m.can_launch);
     let marks = live.machines.shows_agents();
     let history_open = popover == Some(Popover::History);
     // The worktree's folder: its past conversations in folders inside it say where, from it.
@@ -843,6 +849,7 @@ fn tab_bar(
                     row_button("tabs-history", can_resume, history_open, |color| {
                         icon("history", 16., color).into_any_element()
                     })
+                    .debug_selector(|| "tabs-history".into())
                     .when(can_resume, |b| {
                         b.tooltip(super::tooltip::text("過去の会話を開き直す"))
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::History, cx)))
@@ -854,6 +861,7 @@ fn tab_bar(
                         machine,
                         folder.as_deref(),
                         marks,
+                        history_width(window_width),
                         layers.popovers,
                         cx,
                     ))
@@ -1258,11 +1266,18 @@ fn history_options(choices: &[&gasho_gpui::state::AgentAccount]) -> Vec<SelectOp
 
 /// The worktree's past conversations, under the history button: above them, the accounts to open each agent's with
 /// where they can be picked; once one opened with something to tell, that and 「開く」 in their place.
+/// The past conversations' list: 384px (`w-96`), no wider than the window less 12px on each side
+/// (`max-w-[calc(100vw-24px)]`).
+fn history_width(window_width: f32) -> f32 {
+    384f32.min(window_width - 24.)
+}
+
 fn render_history(
     history: &History,
     machine: Option<&MachineInfo>,
     folder: Option<&str>,
     marks: bool,
+    width: f32,
     over: &Slots,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -1433,10 +1448,11 @@ fn render_history(
     deferred(
         div()
             .id("history-popover")
+            .debug_selector(|| "history-popover".into())
             .absolute()
             .top(px(38.))
             .left_0()
-            .w(px(384.))
+            .w(px(width))
             .flex()
             .flex_col()
             .p(px(6.))
@@ -2225,6 +2241,63 @@ mod history {
         root.update(cx, |root, _| {
             assert!(matches!(&live(root).route, Route::Session { session_id, .. } if session_id == "s2"));
             assert_eq!(root.popover, None);
+        });
+    }
+
+    // gasho-web's `SessionHistory`: its button opens the list only on a working server connected that both lists the
+    // past conversations and starts sessions (`canResume`, `canLaunch`), and says nothing while it cannot be pressed
+    // (`disabled:pointer-events-none`); the list is no wider than the window less 24px (`max-w-[calc(100vw-24px)]`),
+    // and is read again as the connection to the Gasho server comes back while it is open.
+    #[test]
+    fn the_past_conversations_open_where_sessions_start_fit_the_window_and_are_read_again_on_connecting() {
+        use gasho_gpui::ws;
+        use gpui::Modifiers;
+
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let mut m = machine();
+            m.can_resume = true;
+            m.can_launch = false;
+            live(&mut root).machines.list = vec![m].into();
+            root
+        });
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let button = cx.debug_bounds("tabs-history").expect("the button");
+        cx.simulate_click(button.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            root.read_with(cx, |root, _| root.popover),
+            None,
+            "no session starts there"
+        );
+
+        root.update(cx, |root, cx| {
+            live(root).machines.list[0].can_launch = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.simulate_click(button.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(root.read_with(cx, |root, _| root.popover), Some(Popover::History));
+        let popover = cx.debug_bounds("history-popover").expect("the list");
+        assert_eq!(popover.size.width, px(384.));
+
+        cx.simulate_resize(size(px(360.), px(900.)));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let popover = cx.debug_bounds("history-popover").expect("the list");
+        assert_eq!(popover.size.width, px(360. - 24.));
+
+        root.update(cx, |root, cx| {
+            let sent = connect(root, "session.history", cx);
+            root.ws_event(ws::Event::Connected, cx);
+            assert!(sent().is_some(), "read again");
+            root.popover = None;
+            root.ws_event(ws::Event::Connected, cx);
+            assert_eq!(sent(), None, "closed: not read");
         });
     }
 }

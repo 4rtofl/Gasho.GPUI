@@ -2311,8 +2311,9 @@ fn reads_every_field_gasho_web_sends_of_a_machine_and_tolerates_an_older_hub() {
     .unwrap();
     assert_eq!(full.daemon_version.as_deref(), Some("0.9.0"));
     assert_eq!(full.last_seen, Some(1_700_000_000_000.0));
-    assert_eq!(full.repos[0].worktrees[1].branch, None);
-    assert_eq!(full.repos[0].github.as_ref().unwrap().name, "app");
+    let repos = full.repos.as_deref().expect("its repositories");
+    assert_eq!(repos[0].worktrees[1].branch, None);
+    assert_eq!(repos[0].github.as_ref().unwrap().name, "app");
     assert_eq!(full.worktree_names["/r/app"], "本体");
     assert_eq!(full.models[0].name, "Opus 5.5");
     assert_eq!(full.features, ["model", "effort", "files"]);
@@ -2327,6 +2328,11 @@ fn reads_every_field_gasho_web_sends_of_a_machine_and_tolerates_an_older_hub() {
     let absent: MachineInfo = serde_json::from_str(r#"{"id":"m1","name":"desk","connected":true}"#).unwrap();
     assert_eq!(null, machine("m1", "desk"));
     assert_eq!(absent, machine("m1", "desk"));
+    // gasho-web's `repos === undefined`: an older gasho-daemon tells no repositories, which is not none registered.
+    assert_eq!(absent.repos, None);
+    let none: MachineInfo =
+        serde_json::from_value(json!({"id": "m1", "name": "desk", "connected": true, "repos": []})).unwrap();
+    assert_eq!(none.repos, Some(vec![]));
 }
 
 #[test]
