@@ -3,7 +3,372 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The bubble 「✋質問」 under a session's tab, for 5 seconds, when the session comes to wait for an answer, as
-//! gasho-web's `components/question-bubble.tsx` (the Beta feature tab-question-bubble, 4rtofl/Gasho.Epic#958).
+//! gasho-web's `components/question-bubble.tsx` (the Beta feature tab-question-bubble, 4rtofl/Gasho.Epic#958); which
+//! sessions owe one is [`QuestionBubbles`]. It is the tooltip of EasyUI's AvatarStack turned to come down from the tab:
+//! its arrow points up at the tab's middle, and stays there when the bubble keeps within the window. It shows only once
+//! the tab is in view and the window is seen: a tab scrolled out of the row of tabs, the worktree's tabs not shown, or
+//! the window hidden, keep it owed until then. Drawn over the window, since the row of tabs cuts off what goes out of
+//! it: it follows the tab as the row scrolls, and is not drawn while the tab's middle is out of the row.
+//!
+//! gpui scales no div: the bubble is laid out at the size its scale gives it (its text, padding and corners), about the
+//! arrow's tip, as egpui's AvatarStack lays out its tooltip.
+
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::f32::consts::SQRT_2;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use egpui::motion::{self, Transition};
+use gasho_gpui::motion::{Spring, Tween, ease};
+use gasho_gpui::question_bubbles::QuestionBubbles;
+use gasho_gpui::state::Machines;
+use gpui::{
+    App, AvailableSpace, Bounds, Context, Div, Empty, FontWeight, PathBuilder, Pixels, Point, RenderOnce, SharedString,
+    Task, Window, WindowVisibility, canvas, deferred, div, point, prelude::*, px, rgba,
+};
+
+use super::anim;
+use super::theme::{RADIUS_MD, TwShadow, rgb};
+use super::{Root, Screen};
+
+/// How long the bubble shows.
+const SHOWN_FOR: Duration = Duration::from_secs(5);
+/// How much of the tab must be in the row for it to be in view.
+const IN_VIEW: f32 = 0.6;
+/// The room the bubble keeps from the window's edges.
+const MARGIN: f32 = 8.;
+/// How far the arrow keeps from the bubble's ends.
+const ARROW_INSET: f32 = 10.;
+/// The bubble's border: its arrow is placed from inside it.
+const BORDER: f32 = 1.;
+/// The gap between the tab's bottom and the bubble's top (the arrow's tip is in it).
+const GAP: f32 = 6.;
+/// How fast the bubble catches up with its tab as the row scrolls: the share of the way left that it closes in a second
+/// is 1 - e^-FOLLOW, the same whatever the frame rate.
+const FOLLOW: f32 = 14.;
+/// The longest step one frame takes, in seconds: after a frame that came late, it jumps less.
+const MAX_STEP: f32 = 0.1;
+/// How it comes and goes: `{ type: "spring", stiffness: 450, damping: 25 }`.
+const SPRING: Spring = Spring::new(450., 25., 1.);
+/// With less motion, it fades alone: `{ duration: 0.15 }`, by easeOut, as framer-motion has the browser fade it.
+const FADE: Tween = Tween::new(150, ease::FRAMER_EASE_OUT);
+/// `bg-[#121214]`.
+const GROUND: u32 = 0x121214;
+/// `border-white/10`.
+const EDGE: u32 = 0xffffff1a;
+/// Over all else, as gasho-web's `z-[110]`.
+const PRIORITY: usize = super::window_controls::PRIORITY + 1;
+
+/// Which tabs owe their bubble, and which show it.
+#[derive(Default)]
+pub(super) struct Bubbles {
+    owed: QuestionBubbles,
+    /// The tabs showing theirs, each with what takes it away after [`SHOWN_FOR`].
+    shown: HashMap<(String, String), Task<()>>,
+}
+
+impl Bubbles {
+    /// Follows the working servers as `machines` now has them.
+    pub(super) fn follow(&mut self, machines: &Machines) {
+        self.owed.follow(machines);
+    }
+}
+
+impl Root {
+    /// The tab of the session `session_id` of `machine` is in view, in a window that is seen: it shows its bubble for
+    /// [`SHOWN_FOR`], if it owes it.
+    fn question_bubble_in_view(&mut self, machine: &str, session_id: &str, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        if !live.question_bubbles.owed.shown(machine, session_id) {
+            return;
+        }
+        // One still showing goes on to its end, as gasho-web's.
+        let key = (machine.to_owned(), session_id.to_owned());
+        if let Entry::Vacant(entry) = live.question_bubbles.shown.entry(key.clone()) {
+            entry.insert(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SHOWN_FOR).await;
+                this.update(cx, |this, cx| {
+                    if let Screen::Connected(live) = &mut this.screen {
+                        live.question_bubbles.shown.remove(&key);
+                    }
+                    cx.notify();
+                })
+                .ok();
+            }));
+            cx.notify();
+        }
+    }
+
+    /// The window has come to be seen, or is no longer: a tab's bubble waits for it to be seen.
+    pub(super) fn window_visibility_changed(
+        &mut self,
+        visibility: WindowVisibility,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if visibility.is_visible() {
+            cx.notify();
+        }
+    }
+}
+
+/// Where a tab was laid out in the frame being drawn, and the part of the row of tabs that shows.
+#[derive(Clone, Copy, Debug)]
+struct Seen {
+    tab: Bounds<Pixels>,
+    row: Bounds<Pixels>,
+}
+
+/// What the tab of the session `session_id` of `machine` holds while the Beta feature is on: what reads where the tab
+/// is, which has the bubble shown once the tab is in view while it is owed, and the bubble.
+pub(super) fn in_tab(
+    bubbles: &Bubbles,
+    machine: &str,
+    session_id: &str,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let owed = bubbles.owed.owes(machine, session_id);
+    let shown = bubbles.shown.contains_key(&(machine.to_owned(), session_id.to_owned()));
+    let seen: Rc<Cell<Option<Seen>>> = Rc::default();
+    let read = {
+        let seen = seen.clone();
+        let root = cx.entity().downgrade();
+        let (machine, session_id) = (machine.to_owned(), session_id.to_owned());
+        canvas(
+            move |tab, window, cx| {
+                // The tab is cut to the part of the row that shows, which scrolls.
+                let row = window.content_mask().bounds;
+                seen.set(Some(Seen { tab, row }));
+                if owed && window.is_visible() && in_view(tab, row) {
+                    cx.defer(move |cx| {
+                        root.update(cx, |root, cx| root.question_bubble_in_view(&machine, &session_id, cx))
+                            .ok();
+                    });
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full()
+    };
+    div().absolute().inset_0().child(read).child(Bubble {
+        session_id: session_id.to_owned(),
+        shown,
+        seen,
+    })
+}
+
+/// The bubble of the tab `seen` tells of, while `shown` and as it goes.
+#[derive(IntoElement)]
+struct Bubble {
+    session_id: String,
+    shown: bool,
+    seen: Rc<Cell<Option<Seen>>>,
+}
+
+impl RenderOnce for Bubble {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self {
+            session_id,
+            shown,
+            seen,
+        } = self;
+        let reduce = anim::motion_reduced(cx);
+        let key = |part: &str| SharedString::from(format!("question-bubble-{part}-{session_id}"));
+        let transition: Transition = if reduce {
+            motion::Tween::from(FADE).into()
+        } else {
+            motion::Spring::from(SPRING).into()
+        };
+        let Some(progress) = motion::presence(window, cx, key("presence"), shown, transition) else {
+            return Empty.into_any_element();
+        };
+        let look = Look::at(progress, shown, reduce);
+        let follow = window.use_keyed_state(key("follow"), cx, |_, _| Follow::default());
+        let place_face = move |window: &mut Window, cx: &mut App| {
+            let seen = seen.get()?;
+            let target = point(seen.tab.center().x, seen.tab.bottom() + px(GAP));
+            let now = cx.background_executor().now();
+            let at = follow.update(cx, |follow, _| follow.toward(target, now, reduce));
+            if at != target {
+                window.request_animation_frame();
+            }
+            if target.x < seen.row.left() || target.x > seen.row.right() {
+                return None;
+            }
+            let arrow = Rc::new(Cell::new(0.));
+            let mut face = face(&session_id, look, arrow.clone()).into_any_element();
+            let laid = face.layout_as_root(AvailableSpace::min_size(), window, cx);
+            // gasho-web places it by its `offsetWidth`, which its scale leaves as it is.
+            let width = f32::from(laid.width) / look.scale;
+            let (left, tip) = place(f32::from(at.x), width, f32::from(window.viewport_size().width));
+            arrow.set(tip * look.scale);
+            // Scaled about the arrow's tip.
+            let origin = point(px(left + tip * (1. - look.scale)), at.y + px(look.y));
+            face.prepaint_at(origin, window, cx);
+            Some(face)
+        };
+        deferred(
+            canvas(
+                move |_, window, cx| place_face(window, cx),
+                |_, face, window, cx| {
+                    if let Some(mut face) = face {
+                        face.paint(window, cx);
+                    }
+                },
+            )
+            .absolute(),
+        )
+        .with_priority(PRIORITY)
+        .into_any_element()
+    }
+}
+
+/// The bubble's face at `look` (`rounded-md border border-white/10 bg-[#121214] px-3 py-1.5 text-xs font-medium
+/// text-white shadow-xl`), its text, padding and corners scaled; its arrow points up from `arrow` px off its left.
+fn face(session_id: &str, look: Look, arrow: Rc<Cell<f32>>) -> Div {
+    let k = look.scale;
+    let selector = format!("question-bubble-{session_id}");
+    div()
+        .debug_selector(move || selector)
+        .relative()
+        .flex_none()
+        .whitespace_nowrap()
+        .rounded(px(RADIUS_MD * k))
+        .border_1()
+        .border_color(rgba(EDGE))
+        .bg(rgb(GROUND))
+        .px(px(12. * k))
+        .py(px(6. * k))
+        .text_size(px(12. * k))
+        .line_height(px(16. * k))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(0xffffff))
+        .shadow(TwShadow::Xl.layers())
+        .opacity(look.opacity)
+        .child("✋質問")
+        .child(arrow_up(k, arrow))
+}
+
+/// The arrow (`absolute -top-1 h-2 w-2 -translate-x-1/2 rotate-45 border-t border-l border-white/10 bg-[#121214]`): an
+/// 8px square turned 45°, at `k` of its size, its middle `at` px off the bubble's left on its top inside the border, and
+/// its two upper edges bordered: drawn over the bubble's border, it points up at the tab.
+fn arrow_up(k: f32, at: Rc<Cell<f32>>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |inside, (), window, _| {
+            let x = f32::from(inside.left()) - BORDER + at.get();
+            let y = f32::from(inside.top());
+            let half = 4. * SQRT_2 * k;
+            let corner = |x: f32, y: f32| point(px(x), px(y));
+            let mut fill = PathBuilder::fill();
+            fill.move_to(corner(x, y - half));
+            fill.line_to(corner(x + half, y));
+            fill.line_to(corner(x, y + half));
+            fill.line_to(corner(x - half, y));
+            fill.close();
+            if let Ok(path) = fill.build() {
+                window.paint_path(path, rgb(GROUND));
+            }
+            // A border is drawn inside the edge: its middle is half its width in.
+            let inset = BORDER / 2. * SQRT_2;
+            let mut edge = PathBuilder::stroke(px(BORDER));
+            edge.move_to(corner(x - half + inset, y));
+            edge.line_to(corner(x, y - half + inset));
+            edge.line_to(corner(x + half - inset, y));
+            if let Ok(path) = edge.build() {
+                window.paint_path(path, rgba(EDGE));
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
+/// Where a bubble `width` wide goes across, under the point `x` of a window `window` wide: its left, within the window
+/// [`MARGIN`] off its edges, and how far from it its arrow points, [`ARROW_INSET`] at least from its ends.
+fn place(x: f32, width: f32, window: f32) -> (f32, f32) {
+    let left = (x - width / 2.).min(window - MARGIN - width).max(MARGIN);
+    let tip = (x - left).min(width - ARROW_INSET).max(ARROW_INSET);
+    (left, tip)
+}
+
+/// Whether a tab laid out at `tab` is in view in the row of tabs, of which `row` shows: [`IN_VIEW`] of it at least, as
+/// gasho-web's IntersectionObserver sees it.
+fn in_view(tab: Bounds<Pixels>, row: Bounds<Pixels>) -> bool {
+    let shown = |from: Pixels, to: Pixels, row_from: Pixels, row_to: Pixels| {
+        (f32::from(to).min(f32::from(row_to)) - f32::from(from).max(f32::from(row_from))).max(0.)
+    };
+    let across = shown(tab.left(), tab.right(), row.left(), row.right());
+    let down = shown(tab.top(), tab.bottom(), row.top(), row.bottom());
+    let area = f32::from(tab.size.width) * f32::from(tab.size.height);
+    area > 0. && across * down >= IN_VIEW * area
+}
+
+/// How the bubble looks on its way: its scale, how far below its place it is (above it below 0), and its opacity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Look {
+    scale: f32,
+    y: f32,
+    opacity: f32,
+}
+
+impl Look {
+    /// `progress` of the way from hidden (0) to shown (1), and past 1 where the spring takes it: coming while `shown`,
+    /// else going. With less motion (`reduce`), it only fades.
+    fn at(progress: f32, shown: bool, reduce: bool) -> Self {
+        let opacity = progress.clamp(0., 1.);
+        if reduce {
+            return Self {
+                scale: 1.,
+                y: 0.,
+                opacity,
+            };
+        }
+        // `initial={{ y: -6, scale: 0.85 }}`, `exit={{ y: -4, scale: 0.9 }}`.
+        let (scale, y) = if shown { (0.85, -6.) } else { (0.9, -4.) };
+        Self {
+            scale: motion::lerp(scale, 1., progress),
+            y: motion::lerp(y, 0., progress),
+            opacity,
+        }
+    }
+}
+
+/// Where the bubble is drawn as it follows its tab, from frame to frame.
+#[derive(Debug, Default)]
+struct Follow {
+    at: Option<Point<Pixels>>,
+    /// The time of the last frame while it was on its way: the frame after it came to rest is the first of a move.
+    last: Option<Instant>,
+}
+
+impl Follow {
+    /// Where the bubble is drawn at `now`, towards `target`, under the tab's middle: lerped there, or there at once
+    /// with less motion (`reduce`).
+    fn toward(&mut self, target: Point<Pixels>, now: Instant, reduce: bool) -> Point<Pixels> {
+        let at = match self.at {
+            Some(at) if !reduce => {
+                let step = self.last.map_or(0., |last| {
+                    now.saturating_duration_since(last).as_secs_f32().min(MAX_STEP)
+                });
+                let k = 1. - (-FOLLOW * step).exp();
+                let moved = point(at.x + (target.x - at.x) * k, at.y + (target.y - at.y) * k);
+                // At rest: no fraction of a pixel left over.
+                let rests = (target.x - moved.x).abs() < px(0.1) && (target.y - moved.y).abs() < px(0.1);
+                if rests { target } else { moved }
+            }
+            _ => target,
+        };
+        self.at = Some(at);
+        self.last = (at != target).then_some(now);
+        at
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -94,7 +459,7 @@ mod tests {
         assert!(near(late, x + (200. - x) * (1. - (-1.4f32).exp())), "{late}");
         // It comes to rest on the tab, with no fraction of a pixel left over.
         let rest = (1..=20)
-            .map(|frame| follow.toward(to, at(9000 + frame * 16), false))
+            .map(|frame| follow.toward(to, at(9000 + frame * 50), false))
             .position(|now| now == to);
         assert!(rest.is_some(), "at rest within 20 frames");
         // With less motion, it keeps to the tab.
@@ -160,6 +525,14 @@ mod in_window {
         }
     }
 
+    /// The Beta features, with tab-question-bubble `on` or not.
+    fn beta(on: bool) -> Value {
+        json!({"channel": "beta", "features": [{
+            "id": TAB_QUESTION_BUBBLE, "name": "タブの吹き出し", "description": "", "epic": "4rtofl/Gasho.Epic#958",
+            "status": "trial", "default": false, "on": on, "chosen": on, "enabled": on,
+        }]})
+    }
+
     /// A window `width` wide on s1 of m1, whose worktree /repo runs s1 to s`count`, all idle as gasho-hub first tells
     /// them, with the Beta feature `on` or not.
     fn window(app: &mut TestAppContext, count: usize, on: bool, width: f32) -> (Entity<Root>, &mut VisualTestContext) {
@@ -168,11 +541,7 @@ mod in_window {
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!("the tests' window is connected")
             };
-            live.machines.beta = serde_json::from_value(json!({"channel": "beta", "features": [{
-                "id": TAB_QUESTION_BUBBLE, "name": "タブの吹き出し", "description": "", "epic": "4rtofl/Gasho.Epic#958",
-                "status": "trial", "default": false, "on": on, "chosen": on, "enabled": on,
-            }]}))
-            .expect("the Beta features");
+            live.machines.beta = serde_json::from_value(beta(on)).expect("the Beta features");
             root
         });
         cx.simulate_resize(size(px(width), px(900.)));
@@ -294,6 +663,23 @@ mod in_window {
         // Back to the left end: the tab's middle out of the row, the bubble is not drawn.
         wheel(&root, cx, 1000.);
         assert_eq!(bubble(cx, "s12"), None);
+    }
+
+    // As gasho-web's goes with its QuestionBubble once the Beta feature is off: at once, as the tabs are drawn again.
+    #[test]
+    fn a_bubble_showing_goes_at_once_once_the_beta_feature_is_off() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 3, true, 1200.);
+        tell(&root, cx, machine(3, Some("s2")));
+        wait(&root, cx, 500);
+        assert!(bubble(cx, "s2").is_some(), "it shows");
+        let off = json!({"type": "beta", "beta": beta(false)});
+        tell(
+            &root,
+            cx,
+            ws::Event::Message(serde_json::from_value(off).expect("the Beta features")),
+        );
+        assert_eq!(bubble(cx, "s2"), None);
     }
 
     // As gasho-web's waits for `document.visibilityState`: while the window is not seen, the bubble waits.

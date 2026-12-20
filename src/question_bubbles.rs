@@ -9,6 +9,56 @@
 //! longer once it stops waiting. So it shows once each time the session comes to wait. While the Beta feature is off,
 //! none owes one.
 
+use std::collections::{HashMap, HashSet};
+
+use crate::state::{Machines, SessionStatus, TAB_QUESTION_BUBBLE};
+
+/// A session: its working server's id and its own.
+type Key = (String, String);
+
+/// Which sessions' tabs owe their bubble.
+#[derive(Debug, Default)]
+pub struct QuestionBubbles {
+    /// Whether each session was waiting in the machines last followed; one not in it was not seen (or has gone).
+    waited_before: HashMap<Key, bool>,
+    owed: HashSet<Key>,
+}
+
+impl QuestionBubbles {
+    /// Follows the working servers as `machines` now has them.
+    pub fn follow(&mut self, machines: &Machines) {
+        let on = machines.beta_enabled(TAB_QUESTION_BUBBLE);
+        let mut seen = HashSet::new();
+        for machine in machines.list.iter() {
+            for session in &machine.sessions {
+                let key = (machine.id.clone(), session.session_id.clone());
+                let waits = session.status == SessionStatus::Waiting;
+                // Not while its working server is away: what it said last may be stale. Its status as said is still
+                // kept, so that a session that waited on while the working server was away owes none once it is back.
+                if !(machine.connected && waits) {
+                    self.owed.remove(&key);
+                } else if on && self.waited_before.get(&key) == Some(&false) {
+                    self.owed.insert(key.clone());
+                }
+                self.waited_before.insert(key.clone(), waits);
+                seen.insert(key);
+            }
+        }
+        self.waited_before.retain(|key, _| seen.contains(key));
+        self.owed.retain(|key| on && seen.contains(key));
+    }
+
+    /// Whether the tab of the session `session_id` of `machine` owes its bubble.
+    pub fn owes(&self, machine: &str, session_id: &str) -> bool {
+        self.owed.contains(&(machine.to_owned(), session_id.to_owned()))
+    }
+
+    /// The tab has shown it: it is not owed again until the session comes to wait once more. Whether it was owed.
+    pub fn shown(&mut self, machine: &str, session_id: &str) -> bool {
+        self.owed.remove(&(machine.to_owned(), session_id.to_owned()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
