@@ -3817,6 +3817,12 @@ mod senju_tests {
     }
 
     #[test]
+    fn this_app_says_it_follows_the_beta_feature_tab_question_bubble() {
+        assert!(BETA_FEATURES.contains(&TAB_QUESTION_BUBBLE));
+        assert_eq!(TAB_QUESTION_BUBBLE, "tab-question-bubble");
+    }
+
+    #[test]
     fn a_session_is_switched_to_another_account_with_session_switch_account() {
         assert!(BETA_FEATURES.contains(&SESSION_ACCOUNT_SWITCH));
         let switch = ClientToHub::SessionSwitchAccount {

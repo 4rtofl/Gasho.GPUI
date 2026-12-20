@@ -52,6 +52,7 @@ mod pickers;
 mod plugins;
 mod plugins_grid;
 mod plus_menu;
+mod question_bubble;
 mod range;
 mod reactions;
 mod reply_card;
