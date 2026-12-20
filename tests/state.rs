@@ -8,9 +8,10 @@ use gasho_gpui::state::{
     MachineHookEvent, MachineInfo, Machines, OTHER_AGENTS, PastConversation, PermissionDecision, PermissionRequestInfo,
     PlanMode, QuestionAnswer, SentFile, SentFileKind, SentFiles, SessionAwaiting, SessionInfo, SessionProfile,
     SessionStatus, SkillInfo, TitleState, TokenDay, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole,
-    TranscriptTurn, WaitingInput, Watching, WorktreeChanges, agent_login_command, agent_name, agent_of, agent_speaker,
-    display_name,
+    TranscriptTurn, WaitingInput, Watching, WorktreeChanges, agent_of, agent_speaker, display_name,
 };
+#[cfg(feature = "canary")]
+use gasho_gpui::state::{agent_login_command, agent_name};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};

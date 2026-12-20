@@ -141,7 +141,10 @@ fn install_writes_what_is_missing_and_nothing_when_it_is_there() {
 
     // Nothing is left beside them.
     let names = |dir: PathBuf| {
-        let mut names: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
         names.sort();
         names
     };
