@@ -2781,6 +2781,105 @@ fn versions(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div {
 mod tests {
     use super::*;
 
+    /// The model cards' names, the one picked with a "*".
+    fn card_names(list: &DefaultModelCards) -> Vec<String> {
+        list.cards
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                if list.at == Some(i) {
+                    format!("{}*", c.name)
+                } else {
+                    c.name.clone()
+                }
+            })
+            .collect()
+    }
+
+    fn catalog_machine(id: &str, catalog: serde_json::Value) -> MachineInfo {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "name": id, "connected": true, "modelCatalog": catalog
+        }))
+        .expect("a machine")
+    }
+
+    // 「設定の既定のモデルの一覧を、それから作る」: the working servers' lists, the first one's order, with Mythos 5.2
+    // among the upper cards and 「その他のモデル」 as the last, which opens the others after it.
+    #[test]
+    fn with_the_catalog_the_default_model_is_picked_from_it_and_the_other_models_open_from_the_last_card() {
+        let first = catalog_machine(
+            "m1",
+            serde_json::json!([
+                {"value": "default", "displayName": "Default (recommended)"},
+                {"value": "opus", "displayName": "Opus 5.5", "description": "Most capable"},
+                {"value": "claude-opus-4-8", "displayName": "Opus 4.8", "overflow": true},
+                {"value": "claude-mythos-5-2", "displayName": "Mythos 5.2", "overflow": true}
+            ]),
+        );
+        let second = catalog_machine(
+            "m2",
+            serde_json::json!([
+                {"value": "default", "displayName": "Default (recommended)"},
+                {"value": "sonnet", "displayName": "Sonnet 5.5"},
+                {"value": "claude-opus-4-7", "displayName": "Opus 4.7", "overflow": true}
+            ]),
+        );
+        let machines = vec![first, second];
+        let catalog = default_catalog(&machines).expect("the working servers' lists");
+        let list = default_model_cards(&catalog, None, false);
+        assert_eq!(
+            card_names(&list),
+            ["既定*", "Opus 5.5", "Sonnet 5.5", "Mythos 5.2", "その他のモデル"]
+        );
+        assert_eq!(
+            list.cards[0].description.as_deref(),
+            Some("working server の Claude Code の設定のまま")
+        );
+        assert_eq!(list.cards[1].description.as_deref(), Some("Most capable"));
+        assert_eq!(
+            list.picks,
+            [
+                CardPick::Model(None),
+                CardPick::Model(Some("opus".into())),
+                CardPick::Model(Some("sonnet".into())),
+                CardPick::Model(Some("claude-mythos-5-2".into())),
+                CardPick::More,
+            ]
+        );
+        // Opened: the other models after it.
+        let list = default_model_cards(&catalog, Some("claude-opus-4-7"), true);
+        assert_eq!(
+            card_names(&list),
+            [
+                "既定",
+                "Opus 5.5",
+                "Sonnet 5.5",
+                "Mythos 5.2",
+                "その他のモデル",
+                "Opus 4.8",
+                "Opus 4.7*"
+            ]
+        );
+        assert_eq!(list.picks[6], CardPick::Model(Some("claude-opus-4-7".into())));
+        // Closed with one of them picked: the last card names it, marked.
+        let list = default_model_cards(&catalog, Some("claude-opus-4-7"), false);
+        assert_eq!(card_names(&list)[4], "その他のモデル*");
+        assert_eq!(list.cards[4].description.as_deref(), Some("Opus 4.7"));
+        // A default no list has: shown first, not to be picked.
+        let list = default_model_cards(&catalog, Some("claude-gone-1"), false);
+        assert_eq!(card_names(&list)[0], "claude-gone-1*");
+        assert!(list.cards[0].disabled);
+    }
+
+    // 「届いていないとき・Beta が off のときは今の形のまま」: no list read, the five as before.
+    #[test]
+    fn without_a_catalog_the_default_model_is_one_of_the_five() {
+        let old: MachineInfo =
+            serde_json::from_value(serde_json::json!({"id": "m1", "name": "m1", "connected": true})).unwrap();
+        assert_eq!(default_catalog(&[old]), None);
+        assert_eq!(default_catalog(&[]), None);
+    }
+
     fn pending(request_id: &str) -> PendingChange {
         PendingChange {
             request_id: request_id.into(),
