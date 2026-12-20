@@ -1623,7 +1623,19 @@ impl Live {
         self.tab_launch = None;
         self.heading_launch = None;
         self.worktree_history.connection_lost();
+        // gasho-web's HibernationNotice: a wake left without its answer is said in the session's note, not under the box.
+        let wake_lost = match (&self.detail, self.open_session()) {
+            (Some(detail), Some((_, session))) if detail.waking.is_some() => Some(composer::WakeError::new(
+                "接続が切れたため、再開できたかを確かめられませんでした".into(),
+                session,
+            )),
+            _ => None,
+        };
         if let Some(detail) = &mut self.detail {
+            if wake_lost.is_some() {
+                detail.waking = None;
+                detail.wake_error = wake_lost;
+            }
             detail.connection_lost();
         }
         if let Some(launcher) = &mut self.launcher {
