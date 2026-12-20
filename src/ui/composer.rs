@@ -2234,16 +2234,43 @@ fn task_line(task: &BackgroundTask, now: f64) -> Div {
         }))
 }
 
-/// What the message box says over it of a hibernated session being brought back, and whether it could not be.
-fn hibernation_note(machine: &MachineInfo, session: &SessionInfo) -> Option<(String, bool)> {
+/// Why a hibernated session could not be brought back as it was asked here, with what the session said then
+/// (gasho-web's HibernationNotice's `error`, with its `state`).
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct WakeError {
+    text: String,
+    hibernation: Option<String>,
+    resume_error: Option<String>,
+}
+
+impl WakeError {
+    pub(super) fn new(text: String, session: &SessionInfo) -> Self {
+        Self {
+            text,
+            hibernation: session.hibernation.clone(),
+            resume_error: session.resume_error.clone(),
+        }
+    }
+
+    /// What it says of `session`: nothing once the session came back or failed again since.
+    fn of(&self, session: &SessionInfo) -> Option<&str> {
+        (self.hibernation == session.hibernation && self.resume_error == session.resume_error).then_some(&self.text)
+    }
+}
+
+/// What the message box says over it of a hibernated session being brought back, and whether it could not be: why
+/// it could not be as it was `asked` here, while the session is as it was then, in place of what the session says.
+fn hibernation_note(machine: &MachineInfo, session: &SessionInfo, asked: Option<&WakeError>) -> Option<(String, bool)> {
     if !machine.connected {
         return None;
     }
-    match (session.hibernation.as_deref(), &session.resume_error) {
-        (Some("resuming"), _) => Some((format!("{} を再開しています。", agent_name(session.agent())), false)),
-        (Some("hibernated"), Some(error)) => Some((format!("再開できませんでした：{error}"), true)),
-        _ => None,
-    }
+    let (note, failed) = match (session.hibernation.as_deref(), &session.resume_error) {
+        (Some("resuming"), _) => (format!("{} を再開しています。", agent_name(session.agent())), false),
+        (Some("hibernated"), Some(error)) => (format!("再開できませんでした：{error}"), true),
+        _ => return None,
+    };
+    let text = asked.and_then(|asked| asked.of(session)).map_or(note, str::to_owned);
+    Some((text, failed))
 }
 
 /// Claude's requests are in cards over the message box: not where one takes its place (`carded`).
@@ -2268,7 +2295,7 @@ pub(super) fn box_on_top(live: &Live) -> bool {
     let offers = offers_background(live, true);
     !requests_over_box(session, carded)
         && !background_over_box(session, detail, offers)
-        && hibernation_note(machine, session).is_none()
+        && hibernation_note(machine, session, None).is_none()
         && !super::scheduled::shown(machine, session, detail, carded)
 }
 
@@ -2279,7 +2306,7 @@ fn render_hibernation(
     detail: &Detail,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
-    let (text, failed) = hibernation_note(machine, session)?;
+    let (text, failed) = hibernation_note(machine, session, detail.wake_error.as_ref())?;
     let waking = detail.waking.is_some();
     Some(
         div()
@@ -3282,7 +3309,7 @@ mod tests {
             serde_json::from_value(info).unwrap()
         };
         let failed = session(serde_json::json!({"hibernation": "hibernated", "resumeError": "起動できません"}));
-        let asked = WakeError::new("作業用のフォルダーがありません", &failed);
+        let asked = WakeError::new("作業用のフォルダーがありません".into(), &failed);
         let note = |session: &SessionInfo| hibernation_note(&machine, session, Some(&asked));
         assert_eq!(note(&failed), Some(("作業用のフォルダーがありません".into(), true)));
         let again = session(serde_json::json!({"hibernation": "hibernated", "resumeError": "別の理由"}));

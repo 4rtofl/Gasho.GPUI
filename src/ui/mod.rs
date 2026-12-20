@@ -261,6 +261,14 @@ impl Route {
     }
 }
 
+/// The page a route shows (gasho-web's `pageOf`): another starts at its top. The settings' category is a page of its
+/// own, as gasho-web's `#/settings/<category>`.
+#[derive(Debug)]
+struct ShownPage {
+    route: Route,
+    category: Option<settings::Category>,
+}
+
 /// How the sidebar is drawn, kept while the app runs.
 pub struct SidebarState {
     /// Folded to its icons.
@@ -430,17 +438,27 @@ fn arrow_step(keystroke: &Keystroke) -> Option<isize> {
 }
 
 fn secondary_modifier(m: gpui::Modifiers) -> bool {
-    if cfg!(target_os = "macos") {
-        m.platform
+    if APPLE { m.platform } else { m.control }
+}
+
+/// Whether the keys are a Mac's (gasho-web's `appleBrowser`).
+const APPLE: bool = cfg!(target_os = "macos");
+
+/// The key the screen's shortcuts of gasho-web's `shortcutOf` (the palette, the sidebar, the next worktree, the
+/// removal) are taken with: ⌘ on a Mac (`apple`), and Ctrl too but not in a box that text is written in (`typing`),
+/// where Ctrl with a letter moves the cursor; Ctrl elsewhere.
+fn shortcut_modifier(m: gpui::Modifiers, apple: bool, typing: bool) -> bool {
+    if apple {
+        m.platform || (m.control && !typing)
     } else {
         m.control
     }
 }
 
 /// Ctrl+Alt+↑/↓ (⌘⌥ on macOS), without Shift as gasho-web's: the worktree over (-1) or under (1) the open one opens.
-fn worktree_key(keystroke: &Keystroke) -> Option<isize> {
+fn worktree_key(keystroke: &Keystroke, apple: bool, typing: bool) -> Option<isize> {
     let m = keystroke.modifiers;
-    (secondary_modifier(m) && m.alt && !m.shift)
+    (shortcut_modifier(m, apple, typing) && m.alt && !m.shift)
         .then(|| arrow_step(keystroke))
         .flatten()
 }
@@ -453,9 +471,9 @@ fn sort_key(keystroke: &Keystroke) -> Option<isize> {
         .flatten()
 }
 
-fn remove_session_key(keystroke: &Keystroke) -> bool {
+fn remove_session_key(keystroke: &Keystroke, apple: bool, typing: bool) -> bool {
     let m = keystroke.modifiers;
-    keystroke.key == "w" && secondary_modifier(m) && m.alt && m.number_of_modifiers() == 2
+    keystroke.key == "w" && shortcut_modifier(m, apple, typing) && m.alt && m.number_of_modifiers() == 2
 }
 
 /// What a row of the command palette does.
@@ -1237,6 +1255,8 @@ struct Detail {
     send_hovered: bool,
     /// The `requestId` of the `session.wake` not answered yet.
     waking: Option<String>,
+    /// Why the last `session.wake` failed, said in the note of the hibernated session.
+    wake_error: Option<composer::WakeError>,
     /// The code block copied last, by its key, while its button says so.
     copied: Option<String>,
     /// Ends what [`Detail::copied`] says, once its time is up.
@@ -1356,6 +1376,7 @@ impl Detail {
             background_open: true,
             send_hovered: false,
             waking: None,
+            wake_error: None,
             copied: None,
             copied_until: None,
             open_next: None,
@@ -1997,9 +2018,15 @@ impl Live {
                         let error = result.error.as_deref().unwrap_or("止められませんでした。");
                         Some((error.to_owned().into(), true))
                     };
-                } else if detail.waking.take_if(|r| *r == request_id).is_some()
-                    || detail.cancelling.take_if(|(r, _)| *r == request_id).is_some()
-                {
+                } else if detail.waking.take_if(|r| *r == request_id).is_some() {
+                    // In the note of the hibernated session, as gasho-web's HibernationNotice says it.
+                    let session = self
+                        .machines
+                        .session(&detail.transcript.machine, &detail.transcript.session_id);
+                    if let (false, Some(error), Some((_, session))) = (result.ok, &result.error, session) {
+                        detail.wake_error = Some(composer::WakeError::new(error.clone(), session));
+                    }
+                } else if detail.cancelling.take_if(|(r, _)| *r == request_id).is_some() {
                     detail.result(&result, "");
                 } else if detail.history.reading.as_deref() == Some(&request_id)
                     || detail.history.resuming.as_ref().is_some_and(|(r, _)| *r == request_id)
@@ -2300,6 +2327,8 @@ pub struct Root {
     replace_moves: bool,
     notifications: home::Notifications,
     home_scroll: ScrollHandle,
+    /// The page drawn last ([`Self::top_of_page`]).
+    drawn_page: Option<ShownPage>,
     home_tiles: home::TileOrder,
     tab_sort: session_tabs::TabSort,
     graph: graph_panel::GraphPanel,
@@ -2517,6 +2546,7 @@ impl Root {
             replace_moves: false,
             notifications: home::Notifications::new(cx),
             home_scroll: ScrollHandle::new(),
+            drawn_page: None,
             home_tiles,
             tab_sort,
             graph: graph_panel::GraphPanel::new(!panel_flags.branches_folded),
@@ -4062,6 +4092,11 @@ impl Root {
         let page = live.sends_new_page() && turns::begins_turn(&text);
         let (machine_id, session_id, input) = (key.0.clone(), key.1.clone(), text.clone());
         let input_request = request_id.clone();
+        // Just Chat's box sends as a plugin's does in gasho-web (`sendFromPlugin`), which the operations log names.
+        #[cfg(feature = "just-chat")]
+        let via = (live.route == Route::JustChat).then(|| gasho_gpui_just_chat::JustChat::ID.to_owned());
+        #[cfg(not(feature = "just-chat"))]
+        let via = None;
         // Up to 10 MB of files, encoded where the screen does not wait for them.
         let sent = live.send_with(move || ClientToHub::SessionInput {
             request_id: input_request,
@@ -4075,6 +4110,7 @@ impl Root {
             agent_model: own.model,
             agent_effort: own.effort,
             files: attachments.map(|a| a.to_input_files()),
+            via,
         });
         let Some(detail) = &mut live.detail else {
             return;
@@ -5187,6 +5223,7 @@ impl Render for Root {
             detail.transcript_cache.sweep(conversation);
         }
         self.sync_accounts_page();
+        self.top_of_page();
         self.accounts.prepare_inputs(cx);
         if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing()) {
             self.focus_panel_file_input(window, cx);
@@ -6184,6 +6221,34 @@ impl Root {
         cx.notify();
     }
 
+    /// The pages back at their tops as another shows, as gasho-web's `main`, which they all scroll in: before a page
+    /// scrolls to a part of itself as it is drawn (the devices' updates, a plugin's settings).
+    fn top_of_page(&mut self) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let category = self.settings.category().filter(|_| live.route == Route::Settings);
+        if self
+            .drawn_page
+            .as_ref()
+            .is_some_and(|drawn| drawn.route == live.route && drawn.category == category)
+        {
+            return;
+        }
+        self.drawn_page = Some(ShownPage {
+            route: live.route.clone(),
+            category,
+        });
+        for scroll in [
+            &self.home_scroll,
+            &self.devices.scroll,
+            &self.settings.scroll,
+            &self.beta_page.scroll,
+        ] {
+            scroll.set_offset(gpui::Point::default());
+        }
+    }
+
     /// Takes the worktree the route opens as the one to open again when the app starts. Returns whether it changed.
     fn select_open(&mut self) -> bool {
         let Screen::Connected(live) = &self.screen else {
@@ -6557,21 +6622,27 @@ impl Root {
 
     /// Whether the field with the focus has what the IME is converting, which takes the keys first.
     fn composing_in_focus(&self, window: &Window, cx: &App) -> bool {
-        self.visible_fields(cx)
+        self.field_in_focus(window, cx) == Some(true)
+    }
+
+    /// Whether the box that text is written in with the focus has what the IME is converting: none while no box has
+    /// the focus (gasho-web's `typingIn`).
+    fn field_in_focus(&self, window: &Window, cx: &App) -> Option<bool> {
+        let own = self
+            .visible_fields(cx)
             .iter()
-            .any(|&i| self.focus(i, cx).is_focused(window) && self.inputs[i].read(cx).is_composing())
-            || self.additional_fields().any(|field| {
-                let field = field.read(cx);
-                field.focus_handle(cx).is_focused(window) && field.is_composing()
-            })
-            || self.dialog_focus.searches(cx).any(|search| {
-                let search = search.read(cx);
-                search.focus_handle(cx).is_focused(window) && search.is_composing()
-            })
-            || self
-                .dialog_focus
-                .focused_repo_field(window, cx)
-                .is_some_and(|field| field.read(cx).is_composing())
+            .map(|&i| &self.inputs[i])
+            .chain(self.additional_fields())
+            .find(|field| field.read(cx).focus_handle(cx).is_focused(window))
+            .or_else(|| self.dialog_focus.focused_repo_field(window, cx))
+            .map(|field| field.read(cx).is_composing());
+        own.or_else(|| {
+            self.dialog_focus
+                .searches(cx)
+                .map(|search| search.read(cx))
+                .find(|search| search.focus_handle(cx).is_focused(window))
+                .map(|search| search.is_composing())
+        })
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -6587,9 +6658,10 @@ impl Root {
         }
         let keystroke = &event.keystroke;
         let m = keystroke.modifiers;
-        let only_secondary = m.secondary(cx) && !m.alt && !m.shift;
+        let typing = APPLE && self.field_in_focus(window, cx).is_some();
+        let only_secondary = shortcut_modifier(m, APPLE, typing) && !m.alt && !m.shift;
         let up = keystroke.key == "up";
-        let worktree = worktree_key(keystroke);
+        let worktree = worktree_key(keystroke, APPLE, typing);
         let sorting = sort_key(keystroke);
         let viewing = self.palette.is_none() && !self.modal_open() && self.detail_ref().is_some_and(|d| d.viewing());
         let in_prompt = self.in_prompt(self.focus(INPUT, cx).is_focused(window));
@@ -6672,7 +6744,7 @@ impl Root {
             // The palette closes with it as it opened: it is the palette's own key.
             "k" if only_secondary && self.palette.is_some() => self.close_palette(cx),
             "k" if only_secondary && !self.keys_owned() => self.toggle_palette(window, cx),
-            "w" if remove_session_key(keystroke)
+            "w" if remove_session_key(keystroke, APPLE, typing)
                 && !self.keys_owned()
                 && self.detail_ref().is_none_or(|d| !d.viewing()) =>
             {
@@ -8051,23 +8123,38 @@ impl Root {
         cx.notify();
     }
 
-    /// Brings back a hibernated session that could not be.
+    /// Brings back a hibernated session that could not be. Why it could not be sent, or why it failed, is said in the
+    /// session's note in place of what it says, until it is asked again (gasho-web's HibernationNotice).
     fn wake(&mut self, cx: &mut Context<Self>) {
-        if self.detail_ref().is_none_or(|d| d.waking.is_some()) {
+        let request_id = self.request_id();
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let (Some((_, session)), Some(detail)) = (live.open_session(), &live.detail) else {
+            return;
+        };
+        if detail.waking.is_some() {
             return;
         }
-        let sent = self.send_for_session(
-            "再開できませんでした",
-            |request_id, machine, session_id| ClientToHub::SessionWake {
-                request_id,
-                machine,
-                session_id,
-            },
-            cx,
-        );
-        if let (Some(request_id), Some(detail)) = (sent, self.detail_mut()) {
-            detail.waking = Some(request_id);
+        let message = ClientToHub::SessionWake {
+            request_id: request_id.clone(),
+            machine: detail.transcript.machine.clone(),
+            session_id: detail.transcript.session_id.clone(),
+        };
+        let sent = live
+            .send(&message)
+            .map_err(|e| composer::WakeError::new(e.to_string(), session));
+        let Some(detail) = &mut live.detail else {
+            return;
+        };
+        match sent {
+            Ok(()) => {
+                detail.waking = Some(request_id);
+                detail.wake_error = None;
+            }
+            Err(error) => detail.wake_error = Some(error),
         }
+        cx.notify();
     }
 
     /// Keeps `pick` for the next message, and `close`s the popover it was picked in.
@@ -8706,7 +8793,7 @@ mod shortcut_tests {
     // letter moves the cursor; elsewhere Ctrl alone.
     #[test]
     fn a_mac_takes_ctrl_for_the_shortcuts_outside_a_box_text_is_written_in() {
-        let modifiers = |key: &str| Keystroke::parse(key).unwrap().modifiers;
+        let modifiers = |key: &'static str| Keystroke::parse(key).unwrap().modifiers;
         for (key, apple, typing, takes) in [
             ("cmd-k", true, false, true),
             ("cmd-k", true, true, true),
@@ -8722,7 +8809,7 @@ mod shortcut_tests {
                 "{key}, apple: {apple}, typing: {typing}"
             );
         }
-        let keystroke = |key: &str| Keystroke::parse(key).unwrap();
+        let keystroke = |key: &'static str| Keystroke::parse(key).unwrap();
         assert_eq!(worktree_key(&keystroke("ctrl-alt-up"), true, false), Some(-1));
         assert_eq!(worktree_key(&keystroke("ctrl-alt-down"), true, true), None);
         assert_eq!(worktree_key(&keystroke("cmd-alt-down"), true, true), Some(1));
@@ -9144,6 +9231,7 @@ mod tests {
             replace_moves: false,
             notifications: home::Notifications::new(cx),
             home_scroll: ScrollHandle::new(),
+            drawn_page: None,
             home_tiles: home::TileOrder::new(&[], cx),
             tab_sort: session_tabs::TabSort::new(BTreeMap::new()),
             graph: graph_panel::GraphPanel::default(),

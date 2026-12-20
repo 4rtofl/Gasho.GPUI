@@ -8,7 +8,7 @@
 //! and their memory. As many columns as the home's width holds, from two to five.
 
 use crate::ui::theme::rgb;
-use crate::ui::theme::{NEUTRAL_100, NEUTRAL_700, Tint};
+use crate::ui::theme::{NEUTRAL_50, NEUTRAL_100, NEUTRAL_700, Tint};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -602,7 +602,10 @@ pub fn render_home(
         Size::Small,
         true,
         "notifications",
+        // The cards have padding of their own: the tile's is less, so that their titles have room (`px-2 pb-2`).
         tile(None)
+            .px_2()
+            .pb_2()
             .child(render_notifications(&unread, &root.notifications, now, cx))
             .into_any_element(),
     ));
@@ -1550,7 +1553,7 @@ fn render_notifications(
             c.info_icon = NEUTRAL_200().into();
             c.warning_icon = gpui::rgb(AMBER_400).into();
             c.dismiss = NEUTRAL_600().into();
-            c.dismiss_hover = NEUTRAL_600().into();
+            c.dismiss_hover = NEUTRAL_50().into();
             c.heading = NEUTRAL_400().into();
             c.heading_icon = NEUTRAL_600().into();
             c.action = NEUTRAL_500().into();
@@ -1559,6 +1562,7 @@ fn render_notifications(
             c.focus_ring = RING().into();
         })
         .selectors(|s| {
+            s.root = Some("home-notifications".into());
             s.card = Some("notification-".into());
             s.dismiss = Some("notification-read-".into());
             s.read_all = Some("notifications-read-all".into());

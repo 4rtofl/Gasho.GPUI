@@ -49,7 +49,7 @@ use super::{Detail, HEADING_NEW, HEADING_TITLE, Link, Live, Root, Screen, failed
 mod items;
 mod nav;
 
-use nav::Category;
+pub(super) use nav::Category;
 
 const CLAUDE_DEFAULT: &str = "Claude Code の既定";
 /// What the section of a plugin's settings is known by among the sections left open, after it the plugin's id.
@@ -305,7 +305,7 @@ pub(super) struct Settings {
     /// Where that section is among what the page holds, as it was drawn.
     plugin_item: Cell<Option<usize>>,
     /// Where the page is scrolled to.
-    scroll: ScrollHandle,
+    pub(super) scroll: ScrollHandle,
 }
 
 impl Settings {
@@ -348,6 +348,11 @@ impl Settings {
     /// Shows the category 「サイドバー」, at its items (「サイドバーの項目を設定する」 of 「その他のツール」).
     pub(super) fn show_sidebar(&mut self) {
         self.nav.show(Category::Sidebar);
+    }
+
+    /// The category picked: none for the list, or the first shown in its place (gasho-web's `#/settings`).
+    pub(super) fn category(&self) -> Option<Category> {
+        self.nav.category
     }
 
     /// The conversation the size of its text is seen by.

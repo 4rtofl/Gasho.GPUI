@@ -30,7 +30,7 @@ use super::gauge::Pick;
 use super::icons::icon;
 use super::peek_card::peek_card;
 use super::plugins::{
-    Op, Plugins, catalog_status, empty_box, state_look, update_all_button, update_all_label, web_unused,
+    Op, Plugins, catalog_status, empty_box, has_settings, state_look, update_all_button, update_all_label, web_unused,
 };
 use super::scrollbar::ScrollbarsExt;
 use super::search_bar::{BarShape, shaped_search_bar};
@@ -966,7 +966,9 @@ fn detail_body(
         .flatten()
         .collect::<Vec<_>>()
         .join("・");
-    let has_settings = info.is_some_and(|i| !i.manifest.settings.is_empty() && i.enabled);
+    // To the plugin's section of the settings: where the settings screen has one (gasho-web's dialog looks at the
+    // manifest's settings alone, those a browser keeps among them, and not at Just Chat's own).
+    let to_settings = info.is_some_and(|i| i.enabled && has_settings(i));
     let permissions = permission_names(&e.permissions);
     let id = e.id.clone();
     let mut lines: Vec<(String, gpui::Rgba)> = Vec::new();
@@ -1072,11 +1074,12 @@ fn detail_body(
                     b.child(machine_states(info, machines))
                 }),
         )
-        .when(has_settings, |b| {
+        .when(to_settings, |b| {
             let id = id.clone();
             b.child(focusable(
                 row()
                     .id("plugin-detail-settings")
+                    .debug_selector(|| "plugin-detail-settings".into())
                     .self_start()
                     .gap(px(6.))
                     .tw_text_xs()

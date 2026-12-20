@@ -132,7 +132,7 @@ pub(super) struct Devices {
     /// 「すべて更新」: the run under way, or the last one, whose failures the rows keep saying until the next.
     all: Option<UpdateAll>,
     /// Where the page is scrolled to.
-    scroll: ScrollHandle,
+    pub(super) scroll: ScrollHandle,
     /// The page is to be scrolled to the updates as it is next drawn (gasho-web's `#/devices` with `section: "updates"`).
     to_updates: Cell<bool>,
     /// The focus of the screen's controls Tab goes among.
