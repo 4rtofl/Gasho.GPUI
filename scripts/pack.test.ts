@@ -169,10 +169,27 @@ test("check-release refuses an archive missing, another version, and an archive 
   assert.match(problems, /windows-x64: .* has gasho-gpui, not gasho-gpui\.exe, licenses\/gen-interface-jp-OFL\.txt, licenses\/noto-emoji-OFL\.txt/);
 });
 
-test("check-release refuses a manifest.json without all three machines", () => {
+test("with GASHO_NATIVE_REQUIRED=1 (the release job), check-release refuses a manifest.json without all three machines", () => {
   const root = source(["linux-x64"]);
   pack(root);
-  assert.match(check(outDir(root), root).join("\n"), /no archive for darwin-arm64, windows-x64/);
+  assert.match(check(outDir(root), root, { GASHO_NATIVE_REQUIRED: "1" }).join("\n"), /no archive for darwin-arm64, windows-x64/);
+  // The archive of one machine alone, as the native job of darwin-arm64 checks what it signed, and CI's.
+  assert.deepEqual(check(outDir(root), root, {}), []);
+});
+
+test("check-release checks the signature on macOS only, as trial or developer-id, and developer-id with the team", () => {
+  const root = source();
+  pack(root);
+  const out = outDir(root);
+  assert.deepEqual(check(out, root, { GASHO_SIGNING_REQUIRED: "adhoc" }).filter((p) => p.startsWith("GASHO_SIGNING_REQUIRED")), ["GASHO_SIGNING_REQUIRED is adhoc: it is trial, developer-id or not set"]);
+  assert.ok(check(out, root, { GASHO_SIGNING_REQUIRED: "developer-id" }).includes("GASHO_SIGNING_REQUIRED=developer-id needs APPLE_TEAM_ID"));
+  if (process.platform !== "darwin") {
+    for (const required of ["trial", "developer-id"]) {
+      assert.deepEqual(check(out, root, { GASHO_SIGNING_REQUIRED: required, APPLE_TEAM_ID: "ABCDE12345" }), [`GASHO_SIGNING_REQUIRED is checked on macOS only, not on ${process.platform}`]);
+    }
+    // Not asked for, nothing of the signature is checked off macOS.
+    assert.deepEqual(check(out, root, {}), []);
+  }
 });
 
 test("with GASHO_NATIVE_REQUIRED=1, pack fails when one machine has no program", () => {
