@@ -19,8 +19,8 @@ use gasho_gpui::bulk_update::UpdateTarget;
 use gasho_gpui::folders::daemon_at_least;
 use gasho_gpui::outside;
 use gasho_gpui::state::{
-    AgentAccount, CLAUDE, ClientToHub, CommandResult, FolderRepo, MachineInfo, ScreenLevel, SessionInfo, SessionStatus,
-    WorktreeChanges, display_name,
+    AgentAccount, CLAUDE, ClientToHub, CommandResult, FolderRepo, MachineInfo, Machines, SESSION_TAB_PIN, ScreenLevel,
+    SessionInfo, SessionStatus, WorktreeChanges, display_name,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, Renamed, basename, is_inside, remove_problem, rename_by_replacing, shown_status};
@@ -2200,6 +2200,9 @@ pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
             if m.can_do(s.agent(), "fork") {
                 actions.push((ok && m.can_launch).then(|| action(SessionAction::Fork)));
             }
+            if let Some(pin) = pin_action(&live.machines, s) {
+                actions.push((m.connected && m.can_pin_sessions).then(|| action(pin)));
+            }
             actions.push(ok.then(|| action(SessionAction::Remove)));
             actions
         }
@@ -2514,7 +2517,9 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             };
             let unavailable = session_actions_unavailable(m);
             let fork = m.can_do(s.agent(), "fork");
-            let remove = if fork { 2 } else { 1 };
+            let pin = pin_action(&live.machines, s).is_some();
+            let pin_at = 1 + usize::from(fork);
+            let remove = pin_at + usize::from(pin);
             div()
                 .child(header(gasho_gpui::dashboard::session_label(s)))
                 .child(entry(
@@ -2527,6 +2532,15 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                         1,
                     )
                 }))
+                .when(pin, |b| {
+                    let (name, label) = if s.pinned {
+                        ("pin-off", "固定を解除")
+                    } else {
+                        ("pin", "タブを固定")
+                    };
+                    let item = menu_item("menu-session-pin", name, label, usable(pin_at), false, lit(pin_at));
+                    b.child(entry(item.debug_selector(|| "menu-session-pin".into()), pin_at))
+                })
                 .child(separator())
                 .child(entry(
                     menu_item(
@@ -2796,7 +2810,26 @@ impl Root {
 pub enum SessionAction {
     Rename,
     Fork,
+    /// Pins the session's tab, at once, without a dialog (the Beta feature session-tab-pin).
+    Pin,
+    /// Unpins it, the same way.
+    Unpin,
     Remove,
+}
+
+/// What the menu of a session's tab has between 「フォーク…」 and 「削除…」 (gasho-web's `onPin`), while the Beta
+/// feature session-tab-pin is enabled: 「固定を解除」 on a pinned tab, else 「タブを固定」, but none on the tab of a
+/// session a Reaction started, which is not pinned from it.
+fn pin_action(machines: &Machines, session: &SessionInfo) -> Option<SessionAction> {
+    if !machines.beta_enabled(SESSION_TAB_PIN) {
+        None
+    } else if session.pinned {
+        Some(SessionAction::Unpin)
+    } else if session.reaction_id.is_none() {
+        Some(SessionAction::Pin)
+    } else {
+        None
+    }
 }
 
 /// Opening, closing and answering the dialogs and the menus.
@@ -3111,7 +3144,7 @@ impl Root {
     }
 
     /// Sends a command built from a new `requestId`: the `requestId`, or why it could not be sent.
-    fn send_command(&mut self, build: impl FnOnce(String) -> ClientToHub) -> Result<String, SharedString> {
+    pub(super) fn send_command(&mut self, build: impl FnOnce(String) -> ClientToHub) -> Result<String, SharedString> {
         let request_id = self.request_id();
         let live = self
             .live_mut()
@@ -3698,6 +3731,8 @@ impl Root {
         match action {
             SessionAction::Remove => self.ask_remove(machine, session_id, cx),
             SessionAction::Rename => self.ask_rename(machine, session_id, window, cx),
+            SessionAction::Pin => self.pin_tab(machine, session_id, true, cx),
+            SessionAction::Unpin => self.pin_tab(machine, session_id, false, cx),
             // gasho-web asks over the page open, without opening the session.
             SessionAction::Fork => self.ask_fork(machine, session_id, window, cx),
         }

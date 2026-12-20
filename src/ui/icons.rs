@@ -288,6 +288,16 @@ const ICONS: &[(&str, &str)] = &[
         "pencil",
         r#"<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>"#,
     ),
+    // A session's tab pinned and unpinned from its menu, and in the home's operations (the Beta feature
+    // session-tab-pin).
+    (
+        "pin",
+        r#"<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>"#,
+    ),
+    (
+        "pin-off",
+        r#"<path d="M12 17v5"/><path d="M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89"/><path d="m2 2 20 20"/><path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11"/>"#,
+    ),
     // The Reactions (4rtofl/Gasho.Epic#823): the folded sidebar's item, ▷ 「今すぐ動かす」 and 「セッションを開く ↗」.
     (
         "smile",
@@ -785,6 +795,8 @@ mod tests {
         "pause",
         "pen-line",
         "pencil",
+        "pin",
+        "pin-off",
         "plus",
         "power",
         "puzzle",
