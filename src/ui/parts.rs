@@ -251,6 +251,12 @@ impl Parts {
         self.conversation_spot.hold().flex_1().min_h_0().into_any_element()
     }
 
+    /// The panel beside the conversation drawn again, as a change it does not hear of shows in it.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn redraw_dock(&self, cx: &mut App) {
+        self.dock.update(cx, |_, cx| cx.notify());
+    }
+
     /// Where the panel beside the conversation goes, laid out as `room` lays it out: [`Shell`] draws it there.
     pub(super) fn docked(&self, layout: super::dock_panel::Dock, room: f32) -> AnyElement {
         self.dock_room.set(room);
@@ -3084,9 +3090,12 @@ mod tests {
         let (root, cx) = window(&mut app, 1400., |root| serving(root, session));
         root.update(cx, |root, cx| root.open_graph(None, cx));
         graph_read(&root, cx);
+        // Drawn once more, as the body finds it overflows.
+        dock_drawn(&root, cx);
         let (dock, heading) = (drawn("dock-body", cx), drawn("panel-heading", cx));
         let (tabs, content) = (drawn("graph-repos", cx), drawn("graph-content", cx));
-        assert_eq!((tabs.left(), tabs.size.width), (dock.left(), dock.size.width));
+        // Up to the body's scrollbar, which takes 6px at its right while it overflows (`::-webkit-scrollbar`).
+        assert_eq!((tabs.left(), tabs.size.width), (dock.left(), dock.size.width - px(6.)));
         assert_eq!(tabs.top() - heading.bottom(), px(16.));
         // A tab's line of text-sm and `py-2`, and its underline lying on the tabs' line (`-mb-px border-b-2`).
         assert_eq!(tabs.size.height, px(20. + 16. + 2.));

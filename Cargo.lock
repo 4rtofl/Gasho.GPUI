@@ -1861,6 +1861,7 @@ dependencies = [
  "tungstenite",
  "ureq",
  "url",
+ "usvg",
  "vt100",
  "webpki-roots 1.0.12",
  "windows 0.61.3",

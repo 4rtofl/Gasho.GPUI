@@ -829,6 +829,7 @@ pub fn render_home(
                         &root.inputs,
                         Some(&root.dialog_focus),
                         &root.parts.root_motion,
+                        root.sidebar.window_width,
                         cx,
                     )
                     .into_any_element()
@@ -836,7 +837,9 @@ pub fn render_home(
                 // Kept under a dialog, with its own fields: drawn as it was, reached by nothing.
                 .children(live.home_kept.as_ref().filter(|_| launch.is_none()).map(|kept| {
                     let inputs = root.kept_home_inputs();
-                    launcher::render_home(live, kept, &inputs, None, &root.parts.root_motion, cx).into_any_element()
+                    let width = root.sidebar.window_width;
+                    launcher::render_home(live, kept, &inputs, None, &root.parts.root_motion, width, cx)
+                        .into_any_element()
                 }))
                 .child(grid),
         )

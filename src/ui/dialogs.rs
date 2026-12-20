@@ -19,8 +19,8 @@ use gasho_gpui::bulk_update::UpdateTarget;
 use gasho_gpui::folders::daemon_at_least;
 use gasho_gpui::outside;
 use gasho_gpui::state::{
-    AgentAccount, CLAUDE, CVP_MODEL_LABEL, ClientToHub, CommandResult, FolderRepo, MachineInfo, Machines, ScreenLevel,
-    SessionInfo, SessionStatus, WorktreeChanges, display_name,
+    AgentAccount, CLAUDE, CVP_MODEL_LABEL, ClientToHub, CommandResult, FolderRepo, MachineInfo, Machines,
+    SESSION_TAB_PIN, ScreenLevel, SessionInfo, SessionStatus, WorktreeChanges, display_name,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, Renamed, basename, is_inside, remove_problem, rename_by_replacing, shown_status};
@@ -43,8 +43,8 @@ use super::scrollbar::ScrollbarsExt;
 use super::session_tabs::{pings, session_dot};
 use super::theme::*;
 use super::{
-    CLONE_QUERY, DEVICE_NAME, FORK_NAME, LaunchPlacement, Live, NAMES_REPLACE, NAMES_SEARCH, REACTION_NAME, REPO_PATH,
-    Root, Route, SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed,
+    CLONE_QUERY, DEVICE_NAME, FORK_NAME, LaunchPlacement, Live, NAMES_REPLACE, NAMES_SEARCH, REACTION_NAME, Root,
+    Route, SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed,
 };
 
 pub(super) mod account_add;
@@ -132,8 +132,6 @@ pub enum Dialog {
 /// Registering repositories with each working server and taking them off.
 #[derive(Default)]
 pub struct Repos {
-    /// The working server a folder typed in is registered with.
-    pub target: String,
     /// What the working servers wait for: one at a time on each, the others usable meanwhile (gasho-web's
     /// `MachineRepos`).
     busy: Vec<RepoRequest>,
@@ -344,9 +342,8 @@ fn build_outside_rows(machine: &MachineInfo, worktree_path: &str, now: f64) -> V
 }
 
 impl Dialog {
-    pub(super) fn visible_fields(&self, live: &Live) -> &'static [usize] {
+    pub(super) fn visible_fields(&self) -> &'static [usize] {
         match self {
-            Self::Repos(d) if live.machines.list.iter().any(|m| m.id == d.target && m.connected) => &[REPO_PATH],
             Self::ClonePalette(d) if d.step.in_input() => &[CLONE_QUERY],
             Self::WorktreeName(_) => &[WORKTREE_NAME],
             Self::DeviceRename(_) => &[DEVICE_NAME],
@@ -468,10 +465,8 @@ pub enum Control {
     LaunchOpen,
     /// 「解除」 of a registered repository: the working server and the repository's folder.
     Unregister(String, String),
-    /// 「一覧に無いフォルダーを登録する…」 of a working server.
-    Target(String),
-    /// 「登録する」.
-    Register,
+    /// 「登録する」 of a working server's folder typed in.
+    Register(String),
     /// 「やめる」.
     Cancel,
     /// 「…ローカルのブランチも消す」 of a dialog removing worktrees.
@@ -510,6 +505,8 @@ pub enum Stop {
     Control(Control),
     /// The search box of the repositories offered to register with a working server.
     Search(String),
+    /// The field of a folder typed in to register with a working server.
+    RepoField(String),
 }
 
 /// The focus of the controls of the dialogs Tab goes through, and what scrolls to show the one Tab goes to.
@@ -524,6 +521,8 @@ pub struct DialogFocus {
     pub(super) launch_cancelled: bool,
     /// The list of the repositories offered to register, by working server.
     lists: HashMap<String, OfferList>,
+    /// The field of a folder to register, by working server (gasho-web's `MachineRepos` has its own).
+    pub(super) repo_fields: HashMap<String, Entity<TextInput>>,
     /// The dialog's panel.
     panel: ScrollHandle,
 }
@@ -536,6 +535,7 @@ impl Default for DialogFocus {
             launch_opened: false,
             launch_cancelled: false,
             lists: HashMap::new(),
+            repo_fields: HashMap::new(),
             panel: ScrollHandle::new(),
         }
     }
@@ -549,6 +549,13 @@ impl DialogFocus {
     /// The search boxes of the lists of the repositories offered.
     pub(super) fn searches<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a Entity<egpui::TextInput>> {
         self.lists.values().map(|list| list.combobox.read(cx).search_input())
+    }
+
+    /// The field of a folder to register that has the focus.
+    pub(super) fn focused_repo_field(&self, window: &Window, cx: &App) -> Option<&Entity<TextInput>> {
+        self.repo_fields
+            .values()
+            .find(|field| field.read(cx).focus_handle(cx).is_focused(window))
     }
 }
 
@@ -631,7 +638,7 @@ fn offered_repos(m: &MachineInfo) -> Vec<&FolderRepo> {
         .folder_repos
         .iter()
         .flatten()
-        .filter(|r| !m.repos.iter().any(|taken| taken.path == r.path))
+        .filter(|r| !m.repos.iter().flatten().any(|taken| taken.path == r.path))
         .collect();
     // The browser's `localeCompare` of such names: letters whatever their case, then a small letter before its capital.
     let by_name = |a: &str, b: &str| a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| b.cmp(a));
@@ -657,9 +664,11 @@ fn folder_repo_name(path: &str) -> &str {
 }
 
 /// Whether 「登録する」 registers the folder typed in.
-fn repos_ready(d: &Repos, inputs: &[Entity<TextInput>], cx: &App) -> bool {
-    let field = inputs[REPO_PATH].read(cx);
-    d.busy_with(&d.target).is_none() && !field.text().trim().is_empty() && !field.is_composing()
+/// Whether 「登録する」 of `machine` can be pressed: a folder typed in its field, the IME done with it, and the working
+/// server busy with no other.
+fn repos_ready(d: &Repos, machine: &str, field: &Entity<TextInput>, cx: &App) -> bool {
+    let field = field.read(cx);
+    d.busy_with(machine).is_none() && !field.text().trim().is_empty() && !field.is_composing()
 }
 
 impl Dialog {
@@ -682,7 +691,13 @@ impl Dialog {
     /// What Tab goes through in the registering, the clone or a confirming dialog, in the order they show, each with
     /// whether it can be used now: one that cannot is passed over, as a disabled button of gasho-web is. `None` for the
     /// other dialogs.
-    pub(super) fn stops(&self, live: &Live, inputs: &[Entity<TextInput>], cx: &App) -> Option<Vec<(Stop, bool)>> {
+    pub(super) fn stops(
+        &self,
+        live: &Live,
+        inputs: &[Entity<TextInput>],
+        focus: &DialogFocus,
+        cx: &App,
+    ) -> Option<Vec<(Stop, bool)>> {
         let control = |c: Control, usable: bool| (Stop::Control(c), usable);
         let mut stops = vec![];
         match self {
@@ -693,19 +708,21 @@ impl Dialog {
                     stops.extend(
                         m.repos
                             .iter()
+                            .flatten()
                             .map(|r| control(Control::Unregister(m.id.clone(), r.path.clone()), m.connected && !busy)),
                     );
                     if !m.connected {
                         continue;
                     }
-                    if m.folder_repos.is_some() && !offered_repos(m).is_empty() {
+                    if m.repos.is_some() && m.folder_repos.is_some() && !offered_repos(m).is_empty() {
                         stops.push((Stop::Search(m.id.clone()), true));
                     }
-                    if m.id == d.target {
-                        stops.push((Stop::Field(REPO_PATH), true));
-                        stops.push(control(Control::Register, repos_ready(d, inputs, cx)));
-                    } else {
-                        stops.push(control(Control::Target(m.id.clone()), true));
+                    if let Some(field) = focus.repo_fields.get(&m.id) {
+                        stops.push((Stop::RepoField(m.id.clone()), true));
+                        stops.push(control(
+                            Control::Register(m.id.clone()),
+                            repos_ready(d, &m.id, field, cx),
+                        ));
                     }
                 }
             }
@@ -1223,13 +1240,7 @@ pub fn render(
 ) -> AnyElement {
     let panel = Some(&focus.panel);
     match dialog {
-        Dialog::Repos(d) => modal(
-            "repos",
-            576.,
-            render_repos(live, d, inputs, focus, layer, cx),
-            panel,
-            cx,
-        ),
+        Dialog::Repos(d) => modal("repos", 576., render_repos(live, d, focus, layer, cx), panel, cx),
         Dialog::WorktreeName(d) => modal(
             "worktree-name",
             448.,
@@ -1335,16 +1346,8 @@ pub fn render(
     }
 }
 
-fn render_repos(
-    live: &Live,
-    d: &Repos,
-    inputs: &[Entity<TextInput>],
-    focus: &DialogFocus,
-    layer: &Slots,
-    cx: &Context<Root>,
-) -> impl IntoElement {
+fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: &Context<Root>) -> impl IntoElement {
     let machines = &live.machines.list;
-    let ready = repos_ready(d, inputs, cx);
     div()
         .flex()
         .flex_col()
@@ -1360,7 +1363,6 @@ fn render_repos(
             b.child(div().tw_text_sm().text_color(MUTED_FG()).child("working server がありません。"))
         })
         .children(machines.iter().map(|m| {
-            let target = m.id == d.target;
             let busy = d.busy_with(&m.id).is_some();
             // What went wrong and what was done, at the end of its section (gasho-web's `MachineRepos`).
             let said = |section: gpui::Div| {
@@ -1386,22 +1388,49 @@ fn render_repos(
                             b.child(div().tw_text_xs().text_color(MUTED_FG()).child("オフライン"))
                         }),
                 );
-            let section = if m.repos.is_empty() {
-                // The Gasho server tells an offline working server's repositories once it has connected.
-                section.child(div().tw_text_xs().text_color(MUTED_FG()).child(if m.connected {
-                    "登録したリポジトリはありません。"
+            let note = |kind: &str, machine: &str, text: &'static str| {
+                div()
+                    .debug_selector({
+                        let id = format!("{kind}-{machine}");
+                        move || id
+                    })
+                    .tw_text_xs()
+                    .text_color(MUTED_FG())
+                    .child(text)
+            };
+            // gasho-web's `repos === undefined`: a gasho-daemon too old to register any, or offline, which tells them
+            // once it connects.
+            let Some(repos) = &m.repos else {
+                let (kind, text) = if m.connected {
+                    (
+                        "repos-old",
+                        "この working server の gasho-daemon は古いため、リポジトリを登録できません。gasho-daemon を更新してください。",
+                    )
                 } else {
-                    "つながると、登録したリポジトリがここに出ます。"
-                }))
+                    ("repos-offline", "つながると、登録したリポジトリがここに出ます。")
+                };
+                return section.child(note(kind, &m.id, text));
+            };
+            let section = if repos.is_empty() {
+                section.child(note("repos-none", &m.id, "登録したリポジトリはありません。"))
             } else {
+                // No taller than 184px (gasho-web's `max-h-[11.5rem]`), which cuts through a row so that it shows there
+                // are more: the field below stays in view however many are registered.
                 section.child(
                     div()
+                        .id(SharedString::from(format!("registered-repos-{}", m.id)))
+                        .debug_selector({
+                            let id = format!("registered-repos-{}", m.id);
+                            move || id
+                        })
+                        .max_h(px(184.))
+                        .overflow_y_scroll()
                         .flex()
                         .flex_col()
                         .rounded(px(RADIUS_XL))
                         .border_1()
                         .border_color(border())
-                        .children(m.repos.iter().enumerate().map(|(i, r)| {
+                        .children(repos.iter().enumerate().map(|(i, r)| {
                             let (machine, path) = (m.id.clone(), r.path.clone());
                             let enabled = m.connected && !busy;
                             let name = r.github.as_ref().map_or_else(
@@ -1409,6 +1438,10 @@ fn render_repos(
                                 |g| g.name.clone(),
                             );
                             div()
+                                .debug_selector({
+                                    let id = format!("registered-repo-{}-{}", m.id, r.path);
+                                    move || id
+                                })
                                 .flex()
                                 .items_center()
                                 .gap_3()
@@ -1471,7 +1504,8 @@ fn render_repos(
                                     cx,
                                     move |this, _, cx| this.unregister_repo(&machine, &path, cx),
                                 ))
-                        })),
+                        }))
+                        .scrollbars(),
                 )
             };
             if !m.connected {
@@ -1506,58 +1540,60 @@ fn render_repos(
                 }
             };
             let id = m.id.clone();
-            let section = section
-                .child(div().tw_text_xs().text_color(MUTED_FG()).child("登録するリポジトリ"))
-                .child(candidates)
-                .child(if target {
-                    field_label("一覧に無いフォルダーを登録する（worktree のフォルダーや、worktree を並べた親フォルダーなら、そのリポジトリを登録します）")
-                        .child(
-                            div()
-                                .flex()
-                                .gap_2()
-                                .child(div().flex_1().min_w_0().child(inputs[REPO_PATH].clone()))
-                                .child(pressable_button(
-                                    primary("register-typed", "登録する", ready)
-                                        .gap(px(6.))
-                                        .flex_row_reverse()
-                                        .child(if d.registering(&m.id, true).is_some() {
-                                            anim::spinner(
-                                                "register-typed-spin",
-                                                "loader-circle",
-                                                16.,
-                                                anim::dimmed(PRIMARY_FG()),
-                                            )
-                                            .over(layer)
-                                            .into_any_element()
-                                        } else {
-                                            icon("plus", 16., PRIMARY_FG()).into_any_element()
-                                        }),
-                                    focus.get(&Control::Register),
-                                    ready,
-                                    cx,
-                                    |this, _, cx| this.register_typed(cx),
-                                )),
-                        )
-                        .into_any_element()
-                } else {
-                    // A line of text, with no border: its text shows the focus, underlined.
-                    pressable(
+            let field = focus.repo_fields.get(&m.id).map(|field| {
+                let ready = repos_ready(d, &m.id, field, cx);
+                field_label("一覧に無いフォルダーを登録する（worktree のフォルダーや、worktree を並べた親フォルダーなら、そのリポジトリを登録します）")
+                    .child(
                         div()
-                            .id(SharedString::from(format!("repos-target-{}", m.id)))
-                            .tw_text_xs()
-                            .text_color(MUTED_FG())
-                            .cursor_pointer()
-                            .hover_now(|b| b.text_color(FOREGROUND()))
-                            .child("一覧に無いフォルダーを登録する…"),
-                        focus.get(&Control::Target(m.id.clone())),
-                        true,
-                        cx,
-                        move |this, window, cx| this.repos_target(&id, window, cx),
+                            .flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .debug_selector({
+                                        let id = format!("repo-field-{}", m.id);
+                                        move || id
+                                    })
+                                    .flex_1()
+                                    .min_w_0()
+                                    // Tab goes on through the dialog from the field.
+                                    .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                                        if event.keystroke.key == "tab"
+                                            && this.tab_dialog(event.keystroke.modifiers.shift, window, cx)
+                                        {
+                                            cx.stop_propagation();
+                                        }
+                                    }))
+                                    .child(field.clone()),
+                            )
+                            .child(pressable_button(
+                                primary(SharedString::from(format!("register-typed-{}", m.id)), "登録する", ready)
+                                    .gap(px(6.))
+                                    .flex_row_reverse()
+                                    .child(if d.registering(&m.id, true).is_some() {
+                                        anim::spinner(
+                                            SharedString::from(format!("register-typed-spin-{}", m.id)),
+                                            "loader-circle",
+                                            16.,
+                                            anim::dimmed(PRIMARY_FG()),
+                                        )
+                                        .over(layer)
+                                        .into_any_element()
+                                    } else {
+                                        icon("plus", 16., PRIMARY_FG()).into_any_element()
+                                    }),
+                                focus.get(&Control::Register(m.id.clone())),
+                                ready,
+                                cx,
+                                move |this, _, cx| this.register_typed(&id, cx),
+                            )),
                     )
-                    .focus(|b| b.text_color(FOREGROUND()).underline())
-                    .into_any_element()
-                });
-            said(section)
+            });
+            said(
+                section
+                    .child(div().tw_text_xs().text_color(MUTED_FG()).child("登録するリポジトリ"))
+                    .child(candidates)
+                    .children(field),
+            )
         }))
 }
 
@@ -1809,6 +1845,7 @@ fn render_worktree_remove(
             b.child(
                 div()
                     .id("worktree-remove-sessions")
+                    .debug_selector(|| "worktree-remove-sessions".into())
                     .mt_3()
                     .flex()
                     .flex_col()
@@ -1821,6 +1858,10 @@ fn render_worktree_remove(
                     .border_color(border())
                     .children(d.sessions.iter().map(|(id, name, color, ping)| {
                         div()
+                            .debug_selector({
+                                let id = format!("worktree-remove-session-{id}");
+                                move || id
+                            })
                             .flex()
                             .items_center()
                             .gap_2()
@@ -1834,7 +1875,8 @@ fn render_worktree_remove(
                                 Some(layer),
                             ))
                             .child(div().flex_1().min_w_0().truncate().child(name.clone()))
-                    })),
+                    }))
+                    .scrollbars(),
             )
         })
         .when_some(d.branch.clone(), |b, branch| {
@@ -2207,6 +2249,9 @@ pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
             if m.can_do(s.agent(), "fork") {
                 actions.push((ok && m.can_launch).then(|| action(SessionAction::Fork)));
             }
+            if let Some(pin) = pin_action(&live.machines, s) {
+                actions.push((m.connected && m.can_pin_sessions).then(|| action(pin)));
+            }
             actions.push(ok.then(|| action(SessionAction::Remove)));
             actions
         }
@@ -2538,7 +2583,9 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             };
             let unavailable = session_actions_unavailable(m);
             let fork = m.can_do(s.agent(), "fork");
-            let remove = if fork { 2 } else { 1 };
+            let pin = pin_action(&live.machines, s).is_some();
+            let pin_at = 1 + usize::from(fork);
+            let remove = pin_at + usize::from(pin);
             div()
                 .child(header(gasho_gpui::dashboard::session_label(s)))
                 .child(entry(
@@ -2551,6 +2598,15 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                         1,
                     )
                 }))
+                .when(pin, |b| {
+                    let (name, label) = if s.pinned {
+                        ("pin-off", "固定を解除")
+                    } else {
+                        ("pin", "タブを固定")
+                    };
+                    let item = menu_item("menu-session-pin", name, label, usable(pin_at), false, lit(pin_at));
+                    b.child(entry(item.debug_selector(|| "menu-session-pin".into()), pin_at))
+                })
                 .child(separator())
                 .child(entry(
                     menu_item(
@@ -2849,7 +2905,26 @@ impl Root {
 pub enum SessionAction {
     Rename,
     Fork,
+    /// Pins the session's tab, at once, without a dialog (the Beta feature session-tab-pin).
+    Pin,
+    /// Unpins it, the same way.
+    Unpin,
     Remove,
+}
+
+/// What the menu of a session's tab has between 「フォーク…」 and 「削除…」 (gasho-web's `onPin`), while the Beta
+/// feature session-tab-pin is enabled: 「固定を解除」 on a pinned tab, else 「タブを固定」, but none on the tab of a
+/// session a Reaction started, which is not pinned from it.
+fn pin_action(machines: &Machines, session: &SessionInfo) -> Option<SessionAction> {
+    if !machines.beta_enabled(SESSION_TAB_PIN) {
+        None
+    } else if session.pinned {
+        Some(SessionAction::Unpin)
+    } else if session.reaction_id.is_none() {
+        Some(SessionAction::Pin)
+    } else {
+        None
+    }
 }
 
 /// Opening, closing and answering the dialogs and the menus.
@@ -2955,7 +3030,7 @@ impl Root {
             return None;
         };
         match (&live.dialog, &live.launcher) {
-            (Some(dialog), _) => dialog.stops(live, &self.inputs, cx),
+            (Some(dialog), _) => dialog.stops(live, &self.inputs, &self.dialog_focus, cx),
             (None, Some(launcher)) => Some(launcher::stops(live, launcher, &self.inputs, cx)),
             (None, None) => None,
         }
@@ -2974,7 +3049,7 @@ impl Root {
             .into_iter()
             .filter_map(|(stop, _)| match stop {
                 Stop::Control(control) => Some(control),
-                Stop::Search(_) | Stop::Field(_) => None,
+                Stop::Search(_) | Stop::Field(_) | Stop::RepoField(_) => None,
             })
             .collect();
         let focus = &mut self.dialog_focus;
@@ -3070,13 +3145,15 @@ impl Root {
         window.focus(&cancel, cx);
     }
 
-    /// Whether the focus is on a control of a dialog, or on the search box of a list of it.
+    /// Whether the focus is on a control of a dialog, on the search box of a list of it, or on a field of a folder to
+    /// register.
     pub(super) fn dialog_control_focused(&self, window: &Window, cx: &App) -> bool {
         self.dialog_focus.controls.values().any(|f| f.handle.is_focused(window))
             || self
                 .dialog_focus
                 .searches(cx)
                 .any(|search| search.focus_handle(cx).is_focused(window))
+            || self.dialog_focus.focused_repo_field(window, cx).is_some()
     }
 
     /// Tab and Shift+Tab in the registering or the clone dialog: they go through its fields and its controls in the
@@ -3094,10 +3171,17 @@ impl Root {
                 .get(machine)
                 .map(|list| list.combobox.read(cx).focus_handle(cx))
         };
+        let repo_field = |machine: &String| {
+            self.dialog_focus
+                .repo_fields
+                .get(machine)
+                .map(|field| field.read(cx).focus_handle(cx))
+        };
         let at = stops.iter().position(|(stop, _)| match stop {
             Stop::Field(i) => self.focus(*i, cx).is_focused(window),
             Stop::Control(c) => self.dialog_focus.get(c).is_some_and(|f| f.handle.is_focused(window)),
             Stop::Search(machine) => search(machine).is_some_and(|f| f.is_focused(window)),
+            Stop::RepoField(machine) => repo_field(machine).is_some_and(|f| f.is_focused(window)),
         });
         // The home's form takes Tab only from its own controls: the rest of the home is the page's.
         if at.is_none() && !self.modal_open() {
@@ -3113,6 +3197,11 @@ impl Root {
             }
             Some(Stop::Search(machine)) => {
                 if let Some(focus) = search(machine) {
+                    window.focus(&focus, cx);
+                }
+            }
+            Some(Stop::RepoField(machine)) => {
+                if let Some(focus) = repo_field(machine) {
                     window.focus(&focus, cx);
                 }
             }
@@ -3164,7 +3253,7 @@ impl Root {
     }
 
     /// Sends a command built from a new `requestId`: the `requestId`, or why it could not be sent.
-    fn send_command(&mut self, build: impl FnOnce(String) -> ClientToHub) -> Result<String, SharedString> {
+    pub(super) fn send_command(&mut self, build: impl FnOnce(String) -> ClientToHub) -> Result<String, SharedString> {
         let request_id = self.request_id();
         let live = self
             .live_mut()
@@ -3179,41 +3268,53 @@ impl Root {
             return;
         }
         let opener = self.dialog_opener_now(window, cx);
-        let Some(live) = self.live_mut() else {
-            return;
-        };
-        let target = live
-            .machines
-            .list
-            .iter()
-            .find(|m| m.connected)
-            .or(live.machines.list.first())
-            .map(|m| m.id.clone())
-            .unwrap_or_default();
-        self.set_value(REPO_PATH, "", cx);
-        self.open_dialog(
-            Dialog::Repos(Repos {
-                target,
-                ..Repos::default()
-            }),
-            cx,
-        );
+        self.dialog_focus.repo_fields.clear();
+        self.open_dialog(Dialog::Repos(Repos::default()), cx);
         self.dialog_opener = opener;
-        if self.visible_fields(cx).contains(&REPO_PATH) {
-            window.focus(&self.focus(REPO_PATH, cx), cx);
+        self.sync_repo_fields(cx);
+        // The field of the first working server it can register with.
+        let first = self.live_mut().and_then(|live| {
+            live.machines
+                .list
+                .iter()
+                .find(|m| m.connected && m.repos.is_some())
+                .map(|m| m.id.clone())
+        });
+        if let Some(field) = first.and_then(|m| self.dialog_focus.repo_fields.get(&m)) {
+            window.focus(&field.read(cx).focus_handle(cx), cx);
         }
     }
 
-    fn repos_target(&mut self, machine: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(Dialog::Repos(d)) = self.live_mut().and_then(|l| l.dialog.as_mut())
-            && d.busy.is_empty()
-        {
-            d.target = machine.to_owned();
-            if self.visible_fields(cx).contains(&REPO_PATH) {
-                window.focus(&self.focus(REPO_PATH, cx), cx);
+    /// Gives each working server the registering dialog can register with a field of a folder to type in, and takes
+    /// it from those that cannot any longer.
+    pub(super) fn sync_repo_fields(&mut self, cx: &mut Context<Self>) {
+        let wanted: Vec<String> = match &self.screen {
+            Screen::Connected(live) if matches!(live.dialog, Some(Dialog::Repos(_))) => live
+                .machines
+                .list
+                .iter()
+                .filter(|m| m.connected && m.repos.is_some())
+                .map(|m| m.id.clone())
+                .collect(),
+            _ => vec![],
+        };
+        self.dialog_focus
+            .repo_fields
+            .retain(|machine, _| wanted.contains(machine));
+        for machine in wanted {
+            if self.dialog_focus.repo_fields.contains_key(&machine) {
+                continue;
             }
+            let field = cx.new(|cx| TextInput::new(false, "", super::launcher::FOLDER_PLACEHOLDER, cx));
+            let id = machine.clone();
+            cx.subscribe(&field, move |this, _, event, cx| {
+                if matches!(event, super::input::InputEvent::Submit) {
+                    this.register_typed(&id, cx);
+                }
+            })
+            .detach();
+            self.dialog_focus.repo_fields.insert(machine, field);
         }
-        cx.notify();
     }
 
     fn repos_send(&mut self, machine: &str, path: &str, action: RepoAction, cx: &mut Context<Self>) {
@@ -3269,18 +3370,16 @@ impl Root {
         self.repos_send(machine, path, RepoAction::Register { typed }, cx);
     }
 
-    pub(super) fn register_typed(&mut self, cx: &mut Context<Self>) {
-        if self.composing(&[REPO_PATH], cx) {
-            return;
-        }
-        let path = self.value(REPO_PATH, cx);
-        let Some(Dialog::Repos(d)) = self.live_mut().and_then(|l| l.dialog.as_ref()) else {
+    /// Registers the folder typed in `machine`'s field with it.
+    pub(super) fn register_typed(&mut self, machine: &str, cx: &mut Context<Self>) {
+        let Some(field) = self.dialog_focus.repo_fields.get(machine).map(|field| field.read(cx)) else {
             return;
         };
-        let target = d.target.clone();
-        if !path.is_empty() {
-            self.register_repo(&target, &path, true, cx);
+        let path = field.text().trim().to_owned();
+        if field.is_composing() || path.is_empty() {
+            return;
         }
+        self.register_repo(machine, &path, true, cx);
     }
 
     fn unregister_repo(&mut self, machine: &str, path: &str, cx: &mut Context<Self>) {
@@ -3751,6 +3850,8 @@ impl Root {
         match action {
             SessionAction::Remove => self.ask_remove(machine, session_id, cx),
             SessionAction::Rename => self.ask_rename(machine, session_id, window, cx),
+            SessionAction::Pin => self.pin_tab(machine, session_id, true, cx),
+            SessionAction::Unpin => self.pin_tab(machine, session_id, false, cx),
             // gasho-web asks over the page open, without opening the session.
             SessionAction::Fork => self.ask_fork(machine, session_id, window, cx),
         }
@@ -3788,9 +3889,13 @@ impl Root {
                     // As gasho-web's: a registration says where it went; taking one off says nothing, the list shows it.
                     let registered = result.path.as_deref().unwrap_or(&request.path);
                     d.notices
-                        .insert(request.machine, format!("登録しました：{registered}").into());
-                    if matches!(request.action, RepoAction::Register { typed: true }) {
-                        self.set_value(REPO_PATH, "", cx);
+                        .insert(request.machine.clone(), format!("登録しました：{registered}").into());
+                    // As gasho-web's, the field is emptied while it still has the folder registered.
+                    if matches!(request.action, RepoAction::Register { typed: true })
+                        && let Some(field) = self.dialog_focus.repo_fields.get(&request.machine)
+                        && field.read(cx).text().trim() == request.path
+                    {
+                        field.update(cx, |field, cx| field.set_text("", cx));
                     }
                 }
             }
@@ -4209,7 +4314,7 @@ mod root_tests {
 
     use super::super::devices::DeviceDialog;
     use super::super::tests::root_for_test;
-    use super::super::{INPUT, REPO_PATH, Root, Screen};
+    use super::super::{INPUT, Root, Screen};
     use super::{Control, Dialog, EndOutside, Repos, Stop, WorktreeRemove};
 
     fn machine(value: serde_json::Value) -> MachineInfo {
@@ -4239,13 +4344,13 @@ mod root_tests {
                         "folderRepos": [{"path": "/r1", "worktreeCount": 1}, {"path": "/r2", "worktreeCount": 2}]
                     })),
                     machine(json!({"id": "m2", "name": "away", "connected": false, "repos": [{"path": "/x"}]})),
-                    machine(json!({"id": "m3", "name": "other", "connected": true, "folderRepos": []})),
+                    machine(json!({"id": "m3", "name": "other", "connected": true, "repos": [], "folderRepos": []})),
+                    // An older gasho-daemon, which tells no repositories: none to take off or to register.
+                    machine(json!({"id": "m4", "name": "old", "connected": true})),
                 ]
                 .into();
-                live.dialog = Some(Dialog::Repos(Repos {
-                    target: "m1".into(),
-                    ..Repos::default()
-                }));
+                live.dialog = Some(Dialog::Repos(Repos::default()));
+                root.sync_repo_fields(cx);
                 let m = |s: &str| s.to_owned();
                 assert_eq!(
                     root.dialog_stops(cx).unwrap(),
@@ -4254,17 +4359,21 @@ mod root_tests {
                         control(Control::Unregister(m("m1"), m("/r1")), true),
                         // The repositories offered are found from their search box, which Tab goes to once.
                         (Stop::Search(m("m1")), true),
-                        (Stop::Field(REPO_PATH), true),
+                        // Each working server connected has its field (gasho-web's `MachineRepos`).
+                        (Stop::RepoField(m("m1")), true),
                         // Nothing typed yet.
-                        control(Control::Register, false),
+                        control(Control::Register(m("m1")), false),
                         // Offline: it can be neither taken off nor added to.
                         control(Control::Unregister(m("m2"), m("/x")), false),
-                        control(Control::Target(m("m3")), true),
+                        (Stop::RepoField(m("m3")), true),
+                        control(Control::Register(m("m3")), false),
                     ]
                 );
-                root.set_value(REPO_PATH, "/r3", cx);
+                let field = root.dialog_focus.repo_fields[&m("m1")].clone();
+                field.update(cx, |field, cx| field.set_text("/r3", cx));
                 let stops = root.dialog_stops(cx).unwrap();
-                assert_eq!(stops[4], control(Control::Register, true));
+                assert_eq!(stops[4], control(Control::Register(m("m1")), true));
+                assert_eq!(stops[7], control(Control::Register(m("m3")), false), "its own field");
 
                 // Each control gets its focus, kept while it shows.
                 root.sync_dialog_focus(cx);
@@ -4301,10 +4410,7 @@ mod root_tests {
                 "folderRepos": [{"path": "/r/gasho", "worktreeCount": 1}, {"path": "/r/web", "worktreeCount": 2}]
             }))]
             .into();
-            live.dialog = Some(Dialog::Repos(Repos {
-                target: "m1".into(),
-                ..Repos::default()
-            }));
+            live.dialog = Some(Dialog::Repos(Repos::default()));
             cx.notify();
         });
         cx.run_until_parked();
@@ -4349,7 +4455,9 @@ mod root_tests {
         );
         cx.simulate_keystrokes("tab");
         cx.run_until_parked();
-        let path = root.read_with(cx, |root, cx| root.focus(REPO_PATH, cx));
+        let path = root.read_with(cx, |root, cx| {
+            root.dialog_focus.repo_fields[&m("m1")].read(cx).focus_handle(cx)
+        });
         assert!(
             cx.update(|window, _| path.is_focused(window)),
             "Tab goes on to the field"
@@ -4359,6 +4467,134 @@ mod root_tests {
         cx.simulate_keystrokes("shift-tab");
         cx.run_until_parked();
         assert!(cx.update(|window, _| unregister.is_focused(window)), "and back");
+    }
+
+    /// A window 1400 × 1600 on the registering dialog, of the working servers `machines`, drawn as it settles.
+    fn repos_window(
+        app: &mut gpui::TestAppContext,
+        machines: Vec<serde_json::Value>,
+    ) -> (Entity<Root>, &mut gpui::VisualTestContext) {
+        let (root, cx) = super::super::parts::window_for_test(app, |cx| root_for_test("m1", "s1", cx));
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.list = machines.into_iter().map(machine).collect::<Vec<_>>().into();
+            live.dialog = Some(Dialog::Repos(Repos::default()));
+            cx.notify();
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(1600.)));
+        // Drawn once more, as its lists find whether they overflow.
+        for _ in 0..2 {
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        (root, cx)
+    }
+
+    // gasho-web's `MachineRepos` (4rtofl/Gasho.Web#54): the registered repositories in a list no taller than 184px, the
+    // rest scrolling in it, which gives up the bar's 6px while it overflows; and each working server connected with its
+    // own field for a folder typed in.
+    #[gpui::test]
+    fn each_server_lists_its_repositories_under_184px_and_has_its_own_field(app: &mut gpui::TestAppContext) {
+        use gpui::px;
+
+        let many: Vec<_> = (0..8).map(|i| json!({"path": format!("/r{i}")})).collect();
+        let (_, cx) = repos_window(
+            app,
+            vec![
+                json!({"id": "m1", "name": "box", "connected": true, "repos": many, "folderRepos": []}),
+                json!({"id": "m2", "name": "other", "connected": true, "repos": [{"path": "/x"}], "folderRepos": []}),
+            ],
+        );
+        let list = cx.debug_bounds("registered-repos-m1").expect("m1's list");
+        assert_eq!(list.size.height, px(184.));
+        let row = cx.debug_bounds("registered-repo-m1-/r0").expect("its first row");
+        // Inside its border, and the bar's room.
+        assert_eq!(row.size.width, list.size.width - px(2. + 6.));
+        let short = cx.debug_bounds("registered-repos-m2").expect("m2's list");
+        let row = cx.debug_bounds("registered-repo-m2-/x").expect("its row");
+        assert_eq!(row.size.width, short.size.width - px(2.), "no bar");
+        assert!(short.size.height < px(184.));
+        for field in ["repo-field-m1", "repo-field-m2"] {
+            assert!(cx.debug_bounds(field).is_some(), "{field}");
+        }
+    }
+
+    // gasho-web's `MachineRepos`: a working server whose gasho-daemon tells no repositories (`repos` undefined) is too
+    // old to register any while it is connected, and tells them once it connects while it is not; one that tells none
+    // registered says so, connected or not.
+    #[gpui::test]
+    fn a_server_that_tells_no_repositories_is_said_to_be_too_old(app: &mut gpui::TestAppContext) {
+        let (_, cx) = repos_window(
+            app,
+            vec![
+                json!({"id": "m1", "name": "old", "connected": true, "folderRepos": []}),
+                json!({"id": "m2", "name": "away", "connected": false}),
+                json!({"id": "m3", "name": "none", "connected": false, "repos": []}),
+            ],
+        );
+        assert!(cx.debug_bounds("repos-old-m1").is_some(), "too old");
+        assert!(cx.debug_bounds("repos-offline-m2").is_some(), "told once it connects");
+        assert!(cx.debug_bounds("repos-none-m3").is_some(), "none registered, offline");
+        for (said, machines) in [
+            ("repos-old", ["m2", "m3"]),
+            ("repos-offline", ["m1", "m3"]),
+            ("repos-none", ["m1", "m2"]),
+        ] {
+            for m in machines {
+                assert!(cx.debug_bounds(format!("{said}-{m}").leak()).is_none(), "{said} of {m}");
+            }
+        }
+        for m in ["m1", "m2", "m3"] {
+            assert!(
+                cx.debug_bounds(format!("repo-field-{m}").leak()).is_none(),
+                "no field on {m}"
+            );
+        }
+    }
+
+    // gasho-web's `max-h-48` list of the sessions that end with the worktree: past it, the list scrolls in itself, and
+    // gives up the bar's 6px while it overflows.
+    #[test]
+    fn the_sessions_ending_with_a_worktree_scroll_past_192px() {
+        use gpui::px;
+
+        use super::super::theme::Ping;
+
+        for (count, gutter) in [(2, 0.), (12, 6.)] {
+            let mut app = gpui::TestAppContext::single();
+            let (root, cx) = super::super::parts::window_for_test(&mut app, |cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Dialog::WorktreeRemove(mut d) = worktree_remove(Some("feat"), false) else {
+                    unreachable!()
+                };
+                d.sessions = (0..count)
+                    .map(|i| (format!("s{i}"), format!("会話 {i}"), gpui::rgb(0x34d399), Ping::Still))
+                    .collect();
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.dialog = Some(Dialog::WorktreeRemove(d));
+                cx.notify();
+            });
+            cx.simulate_resize(gpui::size(px(1400.), px(900.)));
+            for _ in 0..2 {
+                root.update(cx, |_, cx| cx.notify());
+                cx.run_until_parked();
+            }
+            let list = cx.debug_bounds("worktree-remove-sessions").expect("the list");
+            let row = cx.debug_bounds("worktree-remove-session-s0").expect("its first row");
+            // Inside its border and its `p-1`, and the bar's room.
+            assert_eq!(
+                row.size.width,
+                list.size.width - px(2. + 8. + gutter),
+                "{count} sessions"
+            );
+            if gutter > 0. {
+                assert_eq!(list.size.height, px(192.));
+            }
+        }
     }
 
     fn worktree_remove(branch: Option<&str>, busy: bool) -> Dialog {
