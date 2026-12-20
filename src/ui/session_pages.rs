@@ -4618,6 +4618,358 @@ mod card_tests {
         assert!(!drawn(cx, "background-tasks"));
     }
 
+    fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"))
+    }
+
+    fn press(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str) {
+        cx.simulate_click(bounds(cx, selector).center(), gpui::Modifiers::none());
+        redraw(root, cx);
+    }
+
+    /// The conversation drawn again, and once more for the size of the pages' box it was laid out in.
+    fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        for _ in 0..2 {
+            root.update(cx, |root, cx| {
+                root.parts.conversation.update(cx, |_, cx| cx.notify());
+                cx.notify();
+            });
+            cx.run_until_parked();
+        }
+    }
+
+    /// The ids of the parts the conversation laid out to move over its layer.
+    fn moving(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
+        root.read_with(cx, |root, cx| root.parts.over_conversation.read(cx).laid_out_ids())
+    }
+
+    /// gasho-web's `turn` of `waiting-steps.test.tsx`, its entries' uuids and its calls' ids begun with `at`: the
+    /// message `prompt`; the steps the agent wrote with set_steps (`steps`, their titles and states; none, no call of
+    /// set_steps); a session it started; what it said (`answer`); and its call of `gasho-daemon session wait`.
+    fn waiting_turn(at: &str, prompt: &str, steps: &[(&str, &str)], answer: &str) -> Vec<serde_json::Value> {
+        let call = |n: u32, id: &str, name: &str, input: String| {
+            json!({"uuid": format!("{at}{n}"), "role": "assistant", "blocks": [
+                {"type": "tool_use", "id": format!("{at}-{id}"), "name": name, "input": input}
+            ]})
+        };
+        let result = |n: u32, id: &str| {
+            json!({"uuid": format!("{at}{n}"), "role": "user", "blocks": [
+                {"type": "tool_result", "toolUseId": format!("{at}-{id}"), "content": "ok"}
+            ]})
+        };
+        let bash = |command: &str| json!({ "command": command }).to_string();
+        let mut turn =
+            vec![json!({"uuid": format!("{at}0"), "role": "user", "blocks": [{"type": "text", "text": prompt}]})];
+        if !steps.is_empty() {
+            let steps: Vec<_> = (steps.iter())
+                .map(|(title, status)| json!({"title": title, "status": status}))
+                .collect();
+            turn.push(call(
+                1,
+                "s",
+                "mcp__gasho__set_steps",
+                json!({ "steps": steps }).to_string(),
+            ));
+            turn.push(result(2, "s"));
+        }
+        turn.extend([
+            call(3, "c", "Bash", bash("gasho-daemon session launch")),
+            result(4, "c"),
+            json!({"uuid": format!("{at}5"), "role": "assistant", "blocks": [{"type": "text", "text": answer}]}),
+            call(
+                6,
+                "w",
+                "Bash",
+                bash("gasho-daemon session wait --for 'sub PR のマージ' --then '報告する'"),
+            ),
+            result(7, "w"),
+        ]);
+        turn
+    }
+
+    /// The steps of gasho-web's `turn`: two done, the one now, one to come.
+    const STEPS: [(&str, &str); 4] = [
+        ("親の Issue を起票", "completed"),
+        ("sub-issue を立てる", "completed"),
+        ("sub PR と必須のチェック", "in_progress"),
+        ("自動マージ", "pending"),
+    ];
+
+    /// s1, `status`, its agent waiting to go on since some time (`awaiting`), with the pages of `turns` (each its
+    /// entries), on the latest.
+    fn show(
+        root: &Entity<Root>,
+        cx: &mut VisualTestContext,
+        status: &str,
+        awaiting: bool,
+        turns: &[Vec<serde_json::Value>],
+    ) {
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            let mut session = json!({"sessionId": "s1", "cwd": "/repo", "status": status, "managed": true});
+            if awaiting {
+                session["awaiting"] =
+                    json!({"for": "sub PR のマージ", "then": "報告する", "at": 1_797_131_040_000.0_f64});
+            }
+            live.machines.list = serde_json::from_value(json!([{
+                "id": "m1", "name": "box", "connected": true, "sessions": [session]
+            }]))
+            .unwrap();
+            let mut index = 0;
+            let listed: Vec<serde_json::Value> = (turns.iter())
+                .map(|entries| {
+                    let turn = json!({
+                        "index": index, "uuid": entries[0]["uuid"], "prompt": entries[0]["blocks"][0]["text"],
+                        "ts": "2026-12-13T03:00:00Z", "endTs": "2026-12-13T03:40:00Z"
+                    });
+                    index += entries.len();
+                    turn
+                })
+                .collect();
+            let transcript = &mut live.detail.as_mut().unwrap().transcript;
+            transcript.entries = serde_json::from_value(json!(turns.concat())).unwrap();
+            transcript.turns = serde_json::from_value(json!(listed)).unwrap();
+            transcript.revision += 1;
+        });
+        redraw(root, cx);
+    }
+
+    // gasho-web's `CardWithSteps` (4rtofl/Gasho.Epic#734): while the agent waits with steps not done, the latest page
+    // shows its card, which says since when the agent works and not when the turn ended, with the steps beside it in
+    // place of what the agent does. Where the pages' box is at least 1000px wide, at the card's right with no frame,
+    // `gap-6`, `w-[300px]`, their heading level with the card's header; the card and the steps go out at the right of
+    // the column by as much as there is room for, 16px off the box's edge, and at most 324px. The step now says what
+    // the agent waits for and what it does then, its ring pulsing.
+    #[test]
+    fn while_the_agent_waits_with_steps_not_done_the_card_shows_with_the_steps_at_its_right() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, "idle", false);
+        let turn = waiting_turn(
+            "a",
+            "Issue を立てて実装を任せて",
+            &STEPS,
+            "実装は別のセッションに任せました。",
+        );
+        show(&root, cx, "idle", true, &[turn]);
+        assert!(!drawn(cx, "working-turn"));
+        let card = bounds(cx, "reply-card");
+        assert!(!drawn(cx, "reply-card-time"), "since when it works, not when it ended");
+        let pages = bounds(cx, "session-page");
+        assert!(pages.size.width >= px(1000.), "{pages:?}");
+        assert!(!drawn(cx, "waiting-steps-line"));
+
+        let aside = bounds(cx, "waiting-steps-aside");
+        assert_eq!(aside.size.width, px(300.));
+        assert_eq!(aside.left(), card.right() + px(24.));
+        assert_eq!(aside.top(), card.top());
+        assert_eq!(bounds(cx, "waiting-steps-heading").top(), card.top() + px(24.));
+        let width = f32::from(pages.size.width);
+        let column_right = pages.left() + px((width + COLUMN) / 2.);
+        let out = 324_f32.min((width - COLUMN) / 2. - 16.);
+        assert!(
+            (aside.right() - column_right - px(out)).abs() < px(0.5),
+            "{aside:?} in {pages:?}"
+        );
+
+        assert!(drawn(cx, "waiting-step-3"));
+        assert!(!drawn(cx, "waiting-step-4"), "4 steps");
+        let now = bounds(cx, "waiting-step-2");
+        assert!(
+            now.contains(&bounds(cx, "waiting-for").center()),
+            "under the step now only"
+        );
+        assert!(now.contains(&bounds(cx, "step-mark-in_progress").center()));
+        assert!(bounds(cx, "waiting-step-3").contains(&bounds(cx, "step-mark-pending").center()));
+        assert!(moving(&root, cx).iter().any(|id| id == "step-mark-ping-page-0-2"));
+    }
+
+    // `motion-reduce:hidden` on the ring's pulse.
+    #[test]
+    fn where_the_os_asks_for_less_motion_the_ring_of_the_step_now_does_not_pulse() {
+        let mut app = TestAppContext::single();
+        app.update(|cx| super::super::anim::set_motion_reduced(cx, true));
+        let (root, cx) = window(&mut app, "idle", false);
+        show(
+            &root,
+            cx,
+            "idle",
+            true,
+            &[waiting_turn("a", "任せて", &STEPS, "任せました。")],
+        );
+        assert!(drawn(cx, "step-mark-in_progress"));
+        assert!(moving(&root, cx).iter().all(|id| !id.starts_with("step-mark-ping")));
+    }
+
+    // `sticky top-[calc(20px*var(--chat-scale,1)_-_10px)]`: scrolled past the card's top, the steps stay 10px under
+    // the top of the pages' box, down to the bottom of the card; no taller than the box is over the message box, less
+    // 50px (`max-h-[calc(var(--transcript-height,100dvh)_-_20px*var(--chat-scale,1)_-_30px)]`), their list scrolling
+    // under their heading.
+    #[test]
+    fn the_steps_at_the_right_stick_to_the_top_of_the_box_down_to_the_bottom_of_the_card() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, "idle", false);
+        cx.simulate_resize(size(px(1400.), px(500.)));
+        let answer: Vec<String> = (1..=40).map(|i| format!("{i} 行目の答え。")).collect();
+        let steps: Vec<(String, &str)> = (1..=12)
+            .map(|i| {
+                (
+                    format!("工程 {i}"),
+                    if i < 6 {
+                        "completed"
+                    } else if i == 6 {
+                        "in_progress"
+                    } else {
+                        "pending"
+                    },
+                )
+            })
+            .collect();
+        let steps: Vec<(&str, &str)> = steps.iter().map(|(title, status)| (title.as_str(), *status)).collect();
+        show(
+            &root,
+            cx,
+            "idle",
+            true,
+            &[waiting_turn("a", "任せて", &steps, &answer.join("\n\n"))],
+        );
+        let viewport = root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.scroll.bounds());
+        let under = root.read_with(cx, |root, _| match &root.screen {
+            Screen::Connected(live) => detail::under_composer(live),
+            _ => 0.,
+        });
+        let aside = bounds(cx, "waiting-steps-aside");
+        assert!(
+            aside.size.height <= viewport.size.height - px(under + 50.) + px(0.5),
+            "{aside:?} in {viewport:?}"
+        );
+        assert!(bounds(cx, "waiting-steps-list").size.height > bounds(cx, "waiting-steps-scroll").size.height);
+        assert!(bounds(cx, "waiting-steps-scroll").top() > bounds(cx, "waiting-steps-heading").bottom());
+
+        let card = bounds(cx, "reply-card");
+        let scroll = root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.scroll.clone());
+        let past = card.top() - viewport.top() + px(100.);
+        scroll.set_offset(point(px(0.), -past));
+        redraw(&root, cx);
+        assert_eq!(bounds(cx, "reply-card").top(), card.top() - past);
+        assert_eq!(bounds(cx, "waiting-steps-aside").top(), viewport.top() + px(10.));
+
+        scroll.set_offset(point(px(0.), px(-100_000.)));
+        redraw(&root, cx);
+        let (aside, card) = (bounds(cx, "waiting-steps-aside"), bounds(cx, "reply-card"));
+        assert!(aside.top() < viewport.top() + px(10.), "it goes with the card");
+        assert_eq!(aside.bottom(), card.bottom());
+    }
+
+    // Where the pages' box is narrower than 1000px, a line over the card (`gap-2`) says how far the steps are and the
+    // step now, a bar a step, and opens the list on a press and closes it on another.
+    #[test]
+    fn where_the_box_is_narrow_a_line_over_the_card_opens_the_steps() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, "idle", false);
+        cx.simulate_resize(size(px(900.), px(900.)));
+        show(
+            &root,
+            cx,
+            "idle",
+            true,
+            &[waiting_turn("a", "任せて", &STEPS, "任せました。")],
+        );
+        assert!(bounds(cx, "session-page").size.width < px(1000.));
+        assert!(!drawn(cx, "waiting-steps-aside"));
+        let (line, card) = (bounds(cx, "waiting-steps-line"), bounds(cx, "reply-card"));
+        assert_eq!(card.top(), line.bottom() + px(8.));
+        assert_eq!((line.left(), line.right()), (card.left(), card.right()));
+        let button = bounds(cx, "waiting-steps-line-button");
+        assert!(button.size.height >= px(44.), "{button:?}");
+        assert!(button.contains(&bounds(cx, "step-mark-in_progress").center()));
+        assert!(button.contains(&bounds(cx, "step-bar-in_progress").center()));
+        assert!(!drawn(cx, "waiting-steps-list"));
+
+        press(&root, cx, "waiting-steps-line-button");
+        let list = bounds(cx, "waiting-steps-list");
+        assert!(list.top() > button.bottom());
+        assert!(list.contains(&bounds(cx, "waiting-for").center()));
+        assert_eq!(
+            bounds(cx, "reply-card").top(),
+            bounds(cx, "waiting-steps-line").bottom() + px(8.)
+        );
+
+        press(&root, cx, "waiting-steps-line-button");
+        assert!(!drawn(cx, "waiting-steps-list"));
+    }
+
+    // gasho-web's `PageReplyCard` as before: while the agent works, with every step done, with no steps, and while it
+    // does not wait.
+    #[test]
+    fn while_the_agent_works_with_every_step_done_with_no_steps_and_not_waiting_the_page_shows_as_before() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, "idle", false);
+        let turn = waiting_turn("a", "任せて", &STEPS, "任せました。");
+        show(&root, cx, "busy", false, &[turn[..5].to_vec()]);
+        assert!(drawn(cx, "working-turn"));
+        assert!(!drawn(cx, "reply-card"));
+        assert!(!drawn(cx, "waiting-steps-aside"));
+
+        let done = [("親の Issue を起票", "completed"), ("自動マージ", "completed")];
+        show(
+            &root,
+            cx,
+            "idle",
+            true,
+            &[waiting_turn("a", "任せて", &done, "終わりました。")],
+        );
+        assert!(drawn(cx, "working-turn"));
+        assert!(!drawn(cx, "waiting-steps-aside"));
+
+        show(
+            &root,
+            cx,
+            "idle",
+            true,
+            &[waiting_turn("a", "待って", &[], "待ちます。")],
+        );
+        assert!(drawn(cx, "working-turn"));
+        assert!(!drawn(cx, "waiting-steps-aside"));
+
+        show(&root, cx, "idle", false, &[turn]);
+        assert!(drawn(cx, "reply-card"));
+        assert!(drawn(cx, "reply-card-time"));
+        assert!(!drawn(cx, "waiting-steps-aside"));
+        assert!(!drawn(cx, "waiting-steps-line"));
+    }
+
+    // gasho-web's `pagesBefore` while the agent waits: a page after a wait that waits again shows the steps it goes
+    // on with from the page before; the page before shows its card alone.
+    #[test]
+    fn a_page_after_a_wait_that_waits_again_shows_the_steps_of_the_page_before() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, "idle", false);
+        let before = waiting_turn(
+            "a",
+            "任せて",
+            &[
+                ("起票", "completed"),
+                ("マージを待つ", "in_progress"),
+                ("報告", "pending"),
+            ],
+            "任せました。",
+        );
+        let page = waiting_turn("b", "どう？", &[], "まだです。");
+        show(&root, cx, "idle", true, &[before, page]);
+        assert!(drawn(cx, "reply-card"));
+        assert!(drawn(cx, "waiting-step-2"));
+        assert!(!drawn(cx, "waiting-step-3"), "3 steps");
+        assert!(bounds(cx, "waiting-step-1").contains(&bounds(cx, "waiting-for").center()));
+
+        root.update(cx, |root, cx| root.go_page(0, cx));
+        redraw(&root, cx);
+        assert!(drawn(cx, "reply-card"));
+        assert!(!drawn(cx, "waiting-steps-aside"));
+    }
+
     /// A window on the pages of s1 of m1, a session of `agent` (none: Claude Code's) stopped: a turn whose answer asked,
     /// then one whose answer was done, each titled from the mark its answer began with.
     fn of_agent<'a>(app: &'a mut TestAppContext, agent: Option<&str>) -> (Entity<Root>, &'a mut VisualTestContext) {

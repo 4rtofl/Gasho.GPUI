@@ -1165,6 +1165,90 @@ mod tests {
         assert_eq!(first_line("確かめます。\n次"), "確かめます。");
         assert_eq!(first_line("#タグ"), "タグ");
     }
+
+    // gasho-web's `toolResultsOf(entries, generating, before)` (4rtofl/Gasho.Epic#1005): the calls the latest page goes
+    // on with from the page before are as their results say, wherever those came, there or on the latest page; one
+    // without its result has stopped, though the latest page is at work and nothing was written after it on its page.
+    #[test]
+    fn the_calls_carried_from_the_page_before_are_as_their_results_say_wherever_those_came() {
+        let call = |uuid: &str, id: &str, name: &str, input: String| {
+            serde_json::json!({"uuid": uuid, "role": "assistant", "blocks": [
+                {"type": "tool_use", "id": id, "name": name, "input": input}
+            ]})
+        };
+        let bash = |uuid: &str, id: &str, command: &str| {
+            call(uuid, id, "Bash", serde_json::json!({ "command": command }).to_string())
+        };
+        let set_steps = |uuid: &str, id: &str, now: usize| {
+            let status = |i: usize| match i.cmp(&now) {
+                std::cmp::Ordering::Less => "completed",
+                std::cmp::Ordering::Equal => "in_progress",
+                std::cmp::Ordering::Greater => "pending",
+            };
+            let steps = serde_json::json!({"steps": [
+                {"title": "PR を出す", "status": status(0)},
+                {"title": "CI を待つ", "status": status(1)}
+            ]});
+            call(uuid, id, "mcp__gasho__set_steps", steps.to_string())
+        };
+        let result = |uuid: &str, id: &str, error: bool| {
+            serde_json::json!({"uuid": uuid, "role": "user", "blocks": [
+                {"type": "tool_result", "toolUseId": id, "content": "x", "isError": error}
+            ]})
+        };
+        let before = entries(serde_json::json!([
+            {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "出して"}]},
+            set_steps("e1", "s1", 0),
+            result("e2", "s1", false),
+            bash("e3", "c1", "gh pr create"),
+            result("e4", "c1", true),
+            // Its result comes on the latest page.
+            bash("e5", "c2", "gh pr create --draft"),
+            set_steps("e6", "s2", 1),
+            result("e7", "s2", false),
+            // It never gets its result.
+            bash("e8", "c3", "gh run watch"),
+            bash("e9", "w1", "gasho-daemon session wait --for CI --then 報告"),
+            result("e10", "w1", false)
+        ]));
+        let page = entries(serde_json::json!([
+            {"uuid": "p0", "role": "user", "blocks": [{"type": "text", "text": "CI が終わりました"}]},
+            result("p1", "c2", false),
+            bash("p2", "c4", "gh run view")
+        ]));
+        let steps = carried(
+            [(reply_turns::page_steps(&before, &[], true), &before[..])],
+            &[&before[..], &page[..]],
+        )
+        .expect("the steps of the page before, not all done");
+        let states: Vec<(&str, Vec<CallState>)> = (steps.iter())
+            .map(|step| (step.title.as_str(), step.calls.iter().map(|call| call.state).collect()))
+            .collect();
+        assert_eq!(
+            states,
+            [
+                ("PR を出す", vec![CallState::Error, CallState::Success]),
+                ("CI を待つ", vec![CallState::Stopped]),
+            ]
+        );
+    }
+
+    // gasho-web's `waitingLabel`: while the agent waits with steps not done, the card's header says since when it
+    // works, from the time of day it said it waits.
+    #[test]
+    fn while_the_agent_waits_with_steps_the_card_s_header_says_since_when_it_works() {
+        let clock = Clock::new(now_ms());
+        let at = 1_797_131_040_000.;
+        let awaiting = SessionAwaiting {
+            waits_for: "CI".into(),
+            then: "報告".into(),
+            at,
+        };
+        assert_eq!(
+            waiting::label(&awaiting, &clock),
+            format!("作業中 · {} から", clock.time_of_day(at))
+        );
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]
