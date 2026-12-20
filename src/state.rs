@@ -689,7 +689,8 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// [`REPLY_DATA_TABLE`]; Qwen Code's sessions, with [`QWEN_CODE`]; files attached in a chat's box, with
 /// [`CHAT_ATTACHMENTS`]; the usage limits of Antigravity's accounts, with [`ANTIGRAVITY_USAGE`]; 「アカウントを切り替え」
 /// in a session's 「＋」, with [`SESSION_ACCOUNT_SWITCH`]; the keys that go over the tabs and open the launch form and
-/// the settings, with [`TAB_SHORTCUTS`].
+/// the settings, with [`TAB_SHORTCUTS`]; 「✋質問」 under the tab of a session that comes to wait for an answer, with
+/// [`TAB_QUESTION_BUBBLE`].
 pub const BETA_FEATURES: &[&str] = &[
     SIDEBAR_ITEMS,
     UNIFIED_ACCOUNTS,
@@ -705,6 +706,7 @@ pub const BETA_FEATURES: &[&str] = &[
     ANTIGRAVITY_USAGE,
     SESSION_ACCOUNT_SWITCH,
     TAB_SHORTCUTS,
+    TAB_QUESTION_BUBBLE,
 ];
 
 /// The sidebar's items in the order the settings set, the same for every client, and those of plugins hidden in
@@ -770,6 +772,11 @@ pub const SESSION_ACCOUNT_SWITCH: &str = "session-account-switch";
 /// over the session's tabs, ⌘1–⌘9 to one of them, ⌘N to the launch form and ⌘, to the settings (Ctrl on Windows and
 /// Linux). It requires no part: this app alone has it. Off, the keys do what they did.
 pub const TAB_SHORTCUTS: &str = "tab-shortcuts";
+
+/// The Beta feature of the bubble 「✋質問」 under a session's tab, for 5 seconds, when the session comes to wait for an
+/// answer: a question of Claude's or a permission it asks for (4rtofl/Gasho.Epic#958, [`crate::question_bubbles`]).
+/// Off: only its dot tells.
+pub const TAB_QUESTION_BUBBLE: &str = "tab-question-bubble";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {
@@ -3849,6 +3856,12 @@ mod senju_tests {
     #[test]
     fn this_app_says_it_follows_the_beta_feature_chat_attachments() {
         assert!(BETA_FEATURES.contains(&CHAT_ATTACHMENTS));
+    }
+
+    #[test]
+    fn this_app_says_it_follows_the_beta_feature_tab_question_bubble() {
+        assert!(BETA_FEATURES.contains(&TAB_QUESTION_BUBBLE));
+        assert_eq!(TAB_QUESTION_BUBBLE, "tab-question-bubble");
     }
 
     #[test]

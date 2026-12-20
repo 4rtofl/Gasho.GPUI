@@ -52,6 +52,7 @@ mod pickers;
 mod plugins;
 mod plugins_grid;
 mod plus_menu;
+mod question_bubble;
 mod range;
 mod reactions;
 mod reply_card;
@@ -119,6 +120,7 @@ use gasho_gpui::pending;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::prompt_history::PromptHistory;
 use gasho_gpui::question::QuestionDraft;
+use gasho_gpui::question_bubbles::QuestionBubbles;
 use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
@@ -536,6 +538,8 @@ struct Live {
     hidden: HiddenTranscripts,
     /// Which conversation gasho-hub was told is open.
     watching: Watching,
+    /// Which sessions owe the bubble 「✋質問」 under their tabs (the Beta feature tab-question-bubble).
+    question_bubbles: QuestionBubbles,
 }
 
 /// What the launcher makes in the folder picked before starting there.
@@ -2423,6 +2427,8 @@ impl Root {
             this.window_activation_changed(window.is_window_active(), cx);
         })
         .detach();
+        cx.observe_window_visibility(window, Self::window_visibility_changed)
+            .detach();
         cx.on_focus_lost(window, Self::focus_lost).detach();
         anim::read_reduced_motion(cx);
         // Closed while a file is not saved, the window asks first, as gasho-web's `beforeunload` has the browser ask.
@@ -2791,6 +2797,7 @@ impl Root {
             cloneable: Cloneable::default(),
             hidden: HiddenTranscripts::default(),
             watching: Watching::default(),
+            question_bubbles: QuestionBubbles::default(),
         }));
         self.restoring = true;
         self.open_ws(cx);
@@ -2857,6 +2864,9 @@ impl Root {
             self.plugin_fields(cx);
         }
         if after.machines_changed {
+            if let Screen::Connected(live) = &mut self.screen {
+                live.question_bubbles.follow(&live.machines);
+            }
             self.remember_worktrees();
             self.forget_stop_said();
             self.settle_picks();
@@ -9025,6 +9035,7 @@ mod tests {
             cloneable: Cloneable::default(),
             hidden: HiddenTranscripts::default(),
             watching: Watching::default(),
+            question_bubbles: QuestionBubbles::default(),
         };
         cx.observe_self(Root::parts_changed).detach();
         Root {

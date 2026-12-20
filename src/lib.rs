@@ -37,6 +37,7 @@ pub mod plugin;
 pub mod plugin_call;
 pub mod prompt_history;
 pub mod question;
+pub mod question_bubbles;
 pub mod reduced_motion;
 pub mod release_channel;
 pub mod reply_image;
