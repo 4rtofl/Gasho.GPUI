@@ -6528,7 +6528,7 @@ impl Root {
     }
 
     /// Whether the field with the focus has what the IME is converting, which takes the keys first.
-    fn composing(&self, window: &Window, cx: &App) -> bool {
+    fn composing_in_focus(&self, window: &Window, cx: &App) -> bool {
         self.visible_fields(cx)
             .iter()
             .any(|&i| self.focus(i, cx).is_focused(window) && self.inputs[i].read(cx).is_composing())
@@ -6546,7 +6546,7 @@ impl Root {
         if self.terminal_focused(window) && !event.keystroke.modifiers.platform {
             return;
         }
-        if self.composing(window, cx) {
+        if self.composing_in_focus(window, cx) {
             return;
         }
         if !matches!(self.screen, Screen::Connected(_)) {
