@@ -131,6 +131,9 @@ pub enum ClientToHub {
         /// Files sent with it, which gasho-daemon saves and names in the input.
         #[serde(skip_serializing_if = "Option::is_none")]
         files: Option<Vec<InputFile>>,
+        /// The plugin it is sent from (its id), for the operations log.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        via: Option<String>,
     },
     #[serde(rename = "permission.answer", rename_all = "camelCase")]
     PermissionAnswer {

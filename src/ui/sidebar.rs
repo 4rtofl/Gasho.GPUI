@@ -3866,11 +3866,11 @@ pub(super) mod tests {
         let key = |s: &'static str| Keystroke::parse(s).unwrap();
         assert_eq!(sort_key(&key("alt-up")), Some(-1));
         assert_eq!(sort_key(&key("alt-down")), Some(1));
-        assert_eq!(worktree_key(&key("ctrl-alt-up")), Some(-1));
-        assert_eq!(worktree_key(&key("ctrl-alt-down")), Some(1));
+        assert_eq!(worktree_key(&key("ctrl-alt-up"), false, false), Some(-1));
+        assert_eq!(worktree_key(&key("ctrl-alt-down"), false, false), Some(1));
         // As gasho-web's: none with Shift (Ctrl+Alt+Shift+↑↓ moved the open worktree here before).
         for other in ["ctrl-alt-shift-up", "alt-shift-down", "ctrl-alt-left", "shift-up", "up"] {
-            assert_eq!(worktree_key(&key(other)), None, "{other}");
+            assert_eq!(worktree_key(&key(other), false, false), None, "{other}");
         }
         for other in ["ctrl-alt-up", "alt-shift-up", "alt-left", "up"] {
             assert_eq!(sort_key(&key(other)), None, "{other}");

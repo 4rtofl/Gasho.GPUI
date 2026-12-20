@@ -1034,6 +1034,7 @@ impl Root {
             agent_model: None,
             agent_effort: None,
             files: None,
+            via: None,
         });
         let Some(detail) = &mut live.detail else {
             return;

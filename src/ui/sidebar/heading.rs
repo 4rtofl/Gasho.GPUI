@@ -714,6 +714,101 @@ pub(in crate::ui) mod tests {
         });
     }
 
+    fn opened(root: &mut Root, id: &str) -> bool {
+        matches!(&live(root).route, Route::Session { session_id, .. } if session_id == id)
+    }
+
+    // The parent's 「「＋」で起動中に別ページへ移ると勝手に遷移せず」 (gasho-web's `beginWorktreeLaunch` and
+    // `endWorktreeLaunch`, 4rtofl/Gasho.Epic#885): once another page opens, the launch is dropped. The "+" no longer
+    // spins, the session it starts does not open, and why it could not start is not told.
+    #[test]
+    fn the_tabs_plus_leaves_alone_the_page_opened_while_it_starts_a_session() {
+        let mut app = gpui::TestAppContext::single();
+        let root = app.new(|cx| root_for_test("m1", "s1", cx));
+        root.update(&mut app, |root, cx| {
+            live(root).machines.list = vec![machine()].into();
+            let sent = connect(root, "session.launch", cx);
+            root.launch_in_worktree(cx);
+            let wire = sent().expect("session.launch");
+            root.go(Route::Home, cx);
+            assert!(live(root).tab_launch.is_none(), "dropped: the + no longer spins");
+            tab_answered(root, &wire, json!({"ok": true, "sessionId": "s3"}), cx);
+            assert_eq!(live(root).route, Route::Home);
+
+            root.open_session("m1", "s1", cx);
+            root.launch_in_worktree(cx);
+            let wire = sent().expect("session.launch");
+            root.open_session("m1", "s2", cx);
+            tab_answered(root, &wire, json!({"ok": false, "error": "起動できない理由"}), cx);
+            assert!(opened(root, "s2"));
+            assert_eq!(live(root).tab_launch_error, None);
+            assert!(
+                !(root.notice.as_ref()).is_some_and(|n| n.contains("起動できない理由")),
+                "{:?}",
+                root.notice
+            );
+        });
+    }
+
+    // The parent's 「タブを閉じた場合は起動したセッションが開き、失敗時は上部通知が出る」 (gasho-web's
+    // `leaveRemovedSession`): the page shown in place of the session removed takes the launch over, and the session it
+    // starts opens there; the tabs it was begun in gone, why it could not start is told at the top of the screen.
+    #[test]
+    fn the_page_shown_in_place_of_the_tab_closed_takes_the_plus_s_launch_over() {
+        let mut app = gpui::TestAppContext::single();
+        let root = app.new(|cx| root_for_test("m1", "s1", cx));
+        root.update(&mut app, |root, cx| {
+            live(root).machines.list = vec![machine()].into();
+            let sent = connect(root, "session.launch", cx);
+            let worktree = Route::Worktree {
+                machine: "m1".into(),
+                path: "/app-wt".into(),
+            };
+            // s1, the only session of /app-wt, removed at once by its "×": the worktree shows in its place, as the list
+            // no longer has it.
+            let close = |root: &mut Root, request: &str, cx: &mut Context<Root>| {
+                let mut m = machine();
+                m.sessions.retain(|s| s.session_id != "s1");
+                live(root).machines.list = vec![m].into();
+                live(root).removing.push(crate::ui::dialogs::Removal {
+                    request_id: request.into(),
+                    machine: "m1".into(),
+                    session_id: "s1".into(),
+                    label: "s1".into(),
+                    after: worktree.clone(),
+                    asked: false,
+                });
+                root.ws_event(
+                    super::super::super::tests::hub_event(json!({
+                        "type": "command.result", "requestId": request, "machine": "m1", "result": {"ok": true}
+                    })),
+                    cx,
+                );
+            };
+
+            root.launch_in_worktree(cx);
+            let wire = sent().expect("session.launch");
+            close(root, "rm1", cx);
+            assert_eq!(live(root).route, worktree);
+            assert!(live(root).tab_launch.is_some(), "taken over: the + spins there");
+            tab_answered(root, &wire, json!({"ok": true, "sessionId": "s3"}), cx);
+            assert!(opened(root, "s3"));
+
+            live(root).machines.list = vec![machine()].into();
+            root.open_session("m1", "s1", cx);
+            root.launch_in_worktree(cx);
+            let wire = sent().expect("session.launch");
+            close(root, "rm2", cx);
+            tab_answered(root, &wire, json!({"ok": false, "error": "起動できない理由"}), cx);
+            assert_eq!(live(root).route, worktree);
+            assert_eq!(live(root).tab_launch_error, None);
+            assert_eq!(
+                root.notice.as_deref(),
+                Some("「wt」の新しいセッション：起動できない理由")
+            );
+        });
+    }
+
     #[test]
     fn the_plus_s_menu_offers_each_agent_and_the_accounts_besides_its_default() {
         let (label, items, problems) = launch_menu_items(&machine(), "k");

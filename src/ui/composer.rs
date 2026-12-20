@@ -2241,16 +2241,43 @@ fn task_line(task: &BackgroundTask, now: f64) -> Div {
         }))
 }
 
-/// What the message box says over it of a hibernated session being brought back, and whether it could not be.
-fn hibernation_note(machine: &MachineInfo, session: &SessionInfo) -> Option<(String, bool)> {
+/// Why a hibernated session could not be brought back as it was asked here, with what the session said then
+/// (gasho-web's HibernationNotice's `error`, with its `state`).
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct WakeError {
+    text: String,
+    hibernation: Option<String>,
+    resume_error: Option<String>,
+}
+
+impl WakeError {
+    pub(super) fn new(text: String, session: &SessionInfo) -> Self {
+        Self {
+            text,
+            hibernation: session.hibernation.clone(),
+            resume_error: session.resume_error.clone(),
+        }
+    }
+
+    /// What it says of `session`: nothing once the session came back or failed again since.
+    fn of(&self, session: &SessionInfo) -> Option<&str> {
+        (self.hibernation == session.hibernation && self.resume_error == session.resume_error).then_some(&self.text)
+    }
+}
+
+/// What the message box says over it of a hibernated session being brought back, and whether it could not be: why
+/// it could not be as it was `asked` here, while the session is as it was then, in place of what the session says.
+fn hibernation_note(machine: &MachineInfo, session: &SessionInfo, asked: Option<&WakeError>) -> Option<(String, bool)> {
     if !machine.connected {
         return None;
     }
-    match (session.hibernation.as_deref(), &session.resume_error) {
-        (Some("resuming"), _) => Some((format!("{} を再開しています。", agent_name(session.agent())), false)),
-        (Some("hibernated"), Some(error)) => Some((format!("再開できませんでした：{error}"), true)),
-        _ => None,
-    }
+    let (note, failed) = match (session.hibernation.as_deref(), &session.resume_error) {
+        (Some("resuming"), _) => (format!("{} を再開しています。", agent_name(session.agent())), false),
+        (Some("hibernated"), Some(error)) => (format!("再開できませんでした：{error}"), true),
+        _ => return None,
+    };
+    let text = asked.and_then(|asked| asked.of(session)).map_or(note, str::to_owned);
+    Some((text, failed))
 }
 
 /// Claude's requests are in cards over the message box: not where one takes its place (`carded`).
@@ -2275,7 +2302,7 @@ pub(super) fn box_on_top(live: &Live) -> bool {
     let offers = offers_background(live, true);
     !requests_over_box(session, carded)
         && !background_over_box(session, detail, offers)
-        && hibernation_note(machine, session).is_none()
+        && hibernation_note(machine, session, None).is_none()
         && !super::scheduled::shown(machine, session, detail, carded)
 }
 
@@ -2286,7 +2313,7 @@ fn render_hibernation(
     detail: &Detail,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
-    let (text, failed) = hibernation_note(machine, session)?;
+    let (text, failed) = hibernation_note(machine, session, detail.wake_error.as_ref())?;
     let waking = detail.waking.is_some();
     Some(
         div()
@@ -3282,6 +3309,28 @@ mod tests {
         );
         assert_eq!(to_latest_risen(1.), (1., 0.));
     }
+
+    // gasho-web's `error.state === state`: why a wake failed is said only while the session is as it was asked in;
+    // once it comes back, or fails again, what the session says shows.
+    #[test]
+    fn why_a_wake_failed_is_said_while_the_session_is_as_it_was_asked() {
+        let machine: MachineInfo =
+            serde_json::from_value(serde_json::json!({"id": "m1", "name": "box", "connected": true})).unwrap();
+        let session = |state: serde_json::Value| -> SessionInfo {
+            let mut info = serde_json::json!({"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"});
+            info.as_object_mut().unwrap().extend(state.as_object().unwrap().clone());
+            serde_json::from_value(info).unwrap()
+        };
+        let failed = session(serde_json::json!({"hibernation": "hibernated", "resumeError": "起動できません"}));
+        let asked = WakeError::new("作業用のフォルダーがありません".into(), &failed);
+        let note = |session: &SessionInfo| hibernation_note(&machine, session, Some(&asked));
+        assert_eq!(note(&failed), Some(("作業用のフォルダーがありません".into(), true)));
+        let again = session(serde_json::json!({"hibernation": "hibernated", "resumeError": "別の理由"}));
+        assert_eq!(note(&again), Some(("再開できませんでした：別の理由".into(), true)));
+        let resuming = session(serde_json::json!({"hibernation": "resuming"}));
+        assert_eq!(note(&resuming), Some(("Claude Code を再開しています。".into(), false)));
+        assert_eq!(note(&session(serde_json::json!({}))), None, "back");
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -3594,7 +3643,9 @@ mod chat_box_tests {
         type_in(&root, "one", cx);
         root.update(cx, |root, cx| root.send_input(cx));
         cx.run_until_parked();
-        assert_eq!(next()["text"], "one");
+        let sent = next();
+        assert_eq!(sent["text"], "one");
+        assert_eq!(sent.get("via"), None, "the session screen's own, from no plugin");
         root.read_with(cx, |root, cx| {
             assert_eq!(root.inputs[INPUT].read(cx).text(), "");
             let key = ("m1".to_owned(), "s1".to_owned());
@@ -3870,6 +3921,77 @@ mod chat_box_tests {
             let placeholder = root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).placeholder().to_owned());
             assert_eq!(placeholder, asks, "{profile}");
         }
+    }
+
+    // gasho-web's `HibernationNotice`: why a hibernated session could not be brought back as it was asked here is said
+    // in the note over the box, in place of what the session says, not under the box.
+    #[test]
+    fn why_a_wake_failed_is_said_in_the_note_over_the_box() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                set_session(
+                    root,
+                    &json!({"hibernation": "hibernated", "resumeError": "起動できません"}),
+                );
+                let said = |root: &Root| {
+                    let Screen::Connected(live) = &root.screen else {
+                        unreachable!("the tests' window is connected")
+                    };
+                    let (machine, session) = live.open_session().expect("the session is open");
+                    let detail = live.detail.as_ref().expect("the session is open");
+                    let note = hibernation_note(machine, session, detail.wake_error.as_ref());
+                    (note.map(|(text, _)| text), detail.error.clone().map(|e| e.to_string()))
+                };
+                assert_eq!(said(root), (Some("再開できませんでした：起動できません".into()), None));
+
+                // Not connected: why it could not be sent.
+                root.wake(cx);
+                assert_eq!(said(root), (Some("gasho-hub に接続していません".into()), None));
+
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!("the tests' window is connected")
+                };
+                live.detail.as_mut().expect("the session is open").waking = Some("r1".into());
+                live.message_for_open_detail(HubToClient::CommandResult {
+                    request_id: "r1".into(),
+                    machine: "m1".into(),
+                    result: serde_json::from_value(json!({"ok": false, "error": "作業用のフォルダーがありません"}))
+                        .expect("a result"),
+                });
+                assert_eq!(said(root), (Some("作業用のフォルダーがありません".into()), None));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // gasho-web's `HibernationNotice`: a wake whose answer could not come, as the connection was lost, is said in the
+    // note over the box too, not under the box with the other commands waited for.
+    #[test]
+    fn a_wake_the_connection_was_lost_in_is_said_in_the_note_over_the_box() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, _| {
+                set_session(
+                    root,
+                    &json!({"hibernation": "hibernated", "resumeError": "起動できません"}),
+                );
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!("the tests' window is connected")
+                };
+                live.detail.as_mut().expect("the session is open").waking = Some("r1".into());
+                live.connection_lost();
+                let (machine, session) = live.open_session().expect("the session is open");
+                let detail = live.detail.as_ref().expect("the session is open");
+                assert_eq!(detail.waking, None, "no answer comes");
+                assert_eq!(
+                    hibernation_note(machine, session, detail.wake_error.as_ref()),
+                    Some(("接続が切れたため、再開できたかを確かめられませんでした".into(), true))
+                );
+                assert_eq!(detail.error.clone().map(|e| e.to_string()), None, "not under the box");
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
     }
 
     // gasho-web's MessageInput says nothing of a stop that went well, and of one that did not what went wrong.

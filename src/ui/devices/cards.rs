@@ -29,6 +29,7 @@ use super::super::{
     clock::Clock,
     dialogs::{Menu, MenuAction},
     icons::icon,
+    screens,
     scrollbar::ScrollbarsExt,
     tab_stops::focusable,
     theme::{
@@ -43,13 +44,24 @@ use super::{Devices, UPDATES_ITEM, register::RegisterTab};
 const SM: f32 = 640.;
 /// gasho-web's `md:`: the page's wider padding.
 const MD: f32 = 768.;
+/// The page's width at most (`max-w-[920px]`), its padding in it.
+const PAGE_WIDTH: f32 = 920.;
+/// gasho-web's `@min-[40rem]` on the sentence at the top, which goes by its own width inside its border and padding:
+/// from this one, 「変更を見る」 and 「すべて更新」 lie beside the sentence.
+const SUMMARY_WIDE: f32 = 640.;
+/// The sentence's padding at its sides (`px-5`).
+const SUMMARY_PX: f32 = 20.;
+/// The sentence's mark (`size-11`).
+const SUMMARY_MARK: f32 = 44.;
 
 /// The page, as gasho-web's `DevicesCards`. What goes on moving in it is laid out `over` [`Root`]'s layer; `viewport` is
-/// the window's width, which gasho-web's `sm:` and `md:` go by.
+/// the window's width, which gasho-web's `sm:` and `md:` go by, and `room` what the sidebar leaves the page, which the
+/// sentence at the top goes by.
 pub(in crate::ui) fn render(
     live: &Live,
     devices: &Devices,
     viewport: f32,
+    room: f32,
     over: &Slots,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -153,12 +165,12 @@ pub(in crate::ui) fn render(
         .filter(|d| d.kind == "machine" && !machines.list.iter().any(|m| m.id == d.id))
         .collect();
     let machine_section = if !connected {
-        note_box("Gasho サーバーにつながると出します。")
+        note_box("Gasho サーバーにつながると出します。").into_any_element()
     } else if !machines.received {
         // Before the Gasho server's first snapshot, no working server is known yet.
-        note_box("読み込み中…")
+        note_box("読み込み中…").into_any_element()
     } else if machines.list.is_empty() && never.is_empty() {
-        note_box("working server はまだありません")
+        note_box("working server はまだありません").into_any_element()
     } else {
         div()
             .flex()
@@ -202,7 +214,7 @@ pub(in crate::ui) fn render(
     };
 
     let browser_section = if !connected {
-        note_box("Gasho サーバーにつながると出します。")
+        note_box("Gasho サーバーにつながると出します。").into_any_element()
     } else if let Some(error) = devices.error.clone() {
         div()
             .tw_text_sm()
@@ -218,8 +230,30 @@ pub(in crate::ui) fn render(
             )
             .into_any_element()
     } else {
-        note_box("読み込み中…")
+        note_box("読み込み中…").into_any_element()
     };
+
+    // The Senjus, while the Beta feature senju is enabled (gasho-web's `senjuEnabled`): what the Gasho server last told
+    // of them is not shown while it cannot be reached.
+    let senju_section = screens::shown_senju(live).map(|list| {
+        let body = if !connected {
+            note_box("Gasho サーバーにつながると出します。")
+                .debug_selector(|| "senju-offline".into())
+                .into_any_element()
+        } else if list.is_empty() {
+            note_box("Senju はまだありません").into_any_element()
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .children(list.iter().map(|s| screens::senju_card(live, devices, s, over, cx)))
+                .into_any_element()
+        };
+        section(section_heading("Senju", None, devices, connected, cx), body)
+            .debug_selector(|| "senju-section".into())
+            .into_any_element()
+    });
 
     // `max-w-[920px] p-4 md:px-7 md:py-8`, its padding in its width. What the page holds is the scrolled box's own, one
     // after another, so that the sentence at the top is its item to scroll to (gasho-web's `section: "updates"`, which
@@ -228,7 +262,7 @@ pub(in crate::ui) fn render(
     let item = move |item: AnyElement| {
         div()
             .w_full()
-            .max_w(px(920.))
+            .max_w(px(PAGE_WIDTH))
             .mx_auto()
             .px(px(px_page))
             .flex()
@@ -236,6 +270,8 @@ pub(in crate::ui) fn render(
             .child(item)
             .into_any_element()
     };
+    // The sentence's own width: the page's, in its padding, less the sentence's border and padding.
+    let summary_wide = room.min(PAGE_WIDTH) - 2. * px_page - 2. * (SUMMARY_PX + 1.) >= SUMMARY_WIDE;
     if devices.to_updates.take() {
         devices.scroll.scroll_to_top_of_item(UPDATES_ITEM);
     }
@@ -268,23 +304,33 @@ pub(in crate::ui) fn render(
             changes,
             checking,
             running,
+            summary_wide,
             devices,
             over,
             cx,
         )))
-        .child(item(section(
-            section_heading("Gasho サーバー", None, devices, connected, cx),
-            server_cards.into_any_element(),
-        )))
-        .child(item(section(
-            section_heading("working server", Some(RegisterTab::Machine), devices, connected, cx),
-            machine_section,
-        )))
-        .children(super::super::screens::senju_section(live, cx).map(item))
-        .child(item(section(
-            section_heading("ブラウザ", Some(RegisterTab::Browser), devices, connected, cx),
-            browser_section,
-        )))
+        .child(item(
+            section(
+                section_heading("Gasho サーバー", None, devices, connected, cx),
+                server_cards.into_any_element(),
+            )
+            .into_any_element(),
+        ))
+        .child(item(
+            section(
+                section_heading("working server", Some(RegisterTab::Machine), devices, connected, cx),
+                machine_section,
+            )
+            .into_any_element(),
+        ))
+        .children(senju_section.map(item))
+        .child(item(
+            section(
+                section_heading("ブラウザ", Some(RegisterTab::Browser), devices, connected, cx),
+                browser_section,
+            )
+            .into_any_element(),
+        ))
         .scrollbars()
         .handle(&devices.scroll);
     devices.redraw_at.set(clock.changes.get());
@@ -327,6 +373,7 @@ fn section_heading(
     cx: &Context<Root>,
 ) -> Div {
     div()
+        .debug_selector(move || format!("devices-heading-{title}"))
         .flex()
         .min_h_8()
         .items_center()
@@ -371,18 +418,12 @@ fn section_heading(
 }
 
 /// A section of the page: its heading over what it holds (`flex flex-col gap-2.5`).
-fn section(heading: Div, body: AnyElement) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(10.))
-        .child(heading)
-        .child(body)
-        .into_any_element()
+fn section(heading: Div, body: AnyElement) -> Div {
+    div().flex().flex_col().gap(px(10.)).child(heading).child(body)
 }
 
 /// gasho-web's `NOTE_BOX`: what a section says while it has nothing to show.
-fn note_box(text: &'static str) -> AnyElement {
+fn note_box(text: &'static str) -> Div {
     div()
         .rounded(px(RADIUS_XL))
         .border_1()
@@ -392,11 +433,10 @@ fn note_box(text: &'static str) -> AnyElement {
         .text_size(px(13.))
         .text_color(MUTED_FG())
         .child(text)
-        .into_any_element()
 }
 
 /// gasho-web's `CARD`: `rounded-xl border border-border bg-surface/40`.
-fn card() -> Div {
+pub(in crate::ui) fn card() -> Div {
     div()
         .flex()
         .flex_col()
@@ -427,7 +467,9 @@ fn summary_look(mark: SummaryMark) -> (&'static str, Rgba, Hsla, bool) {
 }
 
 /// The sentence at the top (gasho-web's `SummaryPanel`): how everything stands, and 「変更を見る」, 「すべて更新（N）」
-/// and 「今すぐ調べる」 where it offers them.
+/// and 「今すぐ調べる」 where it offers them. 「今すぐ調べる」 stays at the right of the sentence's line however narrow the
+/// panel is (4rtofl/Gasho.Epic#970); the other two go under the sentence while the panel is not `wide`, and beside it,
+/// 8px from 「今すぐ調べる」, while it is.
 #[allow(clippy::too_many_arguments)]
 fn summary_panel(
     summary: &Summary,
@@ -435,6 +477,7 @@ fn summary_panel(
     changes: Option<String>,
     checking: bool,
     running: bool,
+    wide: bool,
     devices: &Devices,
     over: &Slots,
     cx: &Context<Root>,
@@ -449,22 +492,14 @@ fn summary_panel(
     };
     let update = summary.update && count > 0;
     let all_enabled = update && !running;
-    div()
-        .debug_selector(|| "devices-summary".into())
+    let sentence = div()
         .flex()
-        .flex_wrap()
         .items_center()
         .gap_4()
-        .rounded(px(RADIUS_2XL))
-        .border_1()
-        .border_color(border())
-        .bg(alpha(SURFACE(), 0x66))
-        .px_5()
-        .py_4()
         .child(
             div()
                 .debug_selector(|| "devices-summary-mark".into())
-                .size(px(44.))
+                .size(px(SUMMARY_MARK))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -476,9 +511,7 @@ fn summary_panel(
         .child(
             div()
                 .min_w_0()
-                .flex_grow(1.)
-                .flex_shrink(1.)
-                .flex_basis(px(260.))
+                .flex_1()
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -503,62 +536,90 @@ fn summary_panel(
                             .w(relative((bar * 100.).round() as f32 / 100.)),
                     )
                 })),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .children(changes.filter(|_| update).map(|url| {
-                    focusable(
-                        div()
-                            .id("devices-changes")
-                            .h_9()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .px_2()
-                            .text_size(px(13.))
-                            .cursor_pointer()
-                            .hover_colors(HoverColors::default().text(alpha(FOREGROUND(), 0xcc), FOREGROUND()))
-                            .child("変更を見る")
-                            .child(icon("external-link", 14., alpha(FOREGROUND(), 0xcc)))
-                            .on_click(move |_, _, cx| cx.open_url(&url)),
-                        &devices.stops.get("changes", cx),
-                    )
-                }))
-                .when(update, |b| {
-                    b.child(focusable(
-                        button("devices-update-all", format!("すべて更新（{count}）"), all_enabled)
-                            .h_9()
-                            .px_4()
-                            .text_size(px(13.))
-                            .when(all_enabled, |b| {
-                                b.on_click(cx.listener(|this, _, window, cx| this.ask_update_all(window, cx)))
-                            }),
-                        &devices.stops.get("update-all", cx),
-                    ))
-                })
-                .when(summary.check, |b| {
-                    let enabled = !checking;
-                    let glyph = if checking {
-                        spinning("devices-checking", "refresh-cw", 15., MUTED_FG(), 1., over)
-                    } else {
-                        icon("refresh-cw", 15., MUTED_FG()).into_any_element()
-                    };
-                    b.child(focusable(
-                        icon_button("devices-latest", glyph, enabled)
-                            .border_1()
-                            .border_color(border())
-                            .when(enabled, |b| {
-                                b.on_click(cx.listener(|this, _, _, cx| this.check_latest(cx)))
-                            }),
-                        &devices.stops.get("latest", cx),
-                    ))
+        );
+    let updates = update.then(|| {
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .map(|b| {
+                if wide {
+                    // `-mr-2` against the gap: 8px from 「今すぐ調べる」.
+                    b.flex_none().mr(px(-8.))
+                } else {
+                    // Under the sentence, from where it starts beside its mark.
+                    b.pl(px(SUMMARY_MARK + 16.))
+                }
+            })
+            .children(changes.map(|url| {
+                focusable(
+                    div()
+                        .id("devices-changes")
+                        .debug_selector(|| "devices-changes".into())
+                        .h_9()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .px_2()
+                        // `-ml-2` under the sentence: its words in line with the sentence's.
+                        .when(!wide, |b| b.ml(px(-8.)))
+                        .text_size(px(13.))
+                        .cursor_pointer()
+                        .hover_colors(HoverColors::default().text(alpha(FOREGROUND(), 0xcc), FOREGROUND()))
+                        .child("変更を見る")
+                        .child(icon("external-link", 14., alpha(FOREGROUND(), 0xcc)))
+                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                    &devices.stops.get("changes", cx),
+                )
+            }))
+            .child(focusable(
+                button("devices-update-all", format!("すべて更新（{count}）"), all_enabled)
+                    .debug_selector(|| "devices-update-all".into())
+                    .h_9()
+                    .px_4()
+                    .text_size(px(13.))
+                    .when(all_enabled, |b| {
+                        b.on_click(cx.listener(|this, _, window, cx| this.ask_update_all(window, cx)))
+                    }),
+                &devices.stops.get("update-all", cx),
+            ))
+    });
+    let check = summary.check.then(|| {
+        let enabled = !checking;
+        let glyph = if checking {
+            spinning("devices-checking", "refresh-cw", 15., MUTED_FG(), 1., over)
+        } else {
+            icon("refresh-cw", 15., MUTED_FG()).into_any_element()
+        };
+        focusable(
+            icon_button("devices-latest", glyph, enabled)
+                .debug_selector(|| "devices-latest".into())
+                .border_1()
+                .border_color(border())
+                .when(enabled, |b| {
+                    b.on_click(cx.listener(|this, _, _, cx| this.check_latest(cx)))
                 }),
+            &devices.stops.get("latest", cx),
         )
-        .into_any_element()
+    });
+    let panel = div()
+        .debug_selector(|| "devices-summary".into())
+        .flex()
+        .flex_col()
+        .gap_3()
+        .rounded(px(RADIUS_2XL))
+        .border_1()
+        .border_color(border())
+        .bg(alpha(SURFACE(), 0x66))
+        .px(px(SUMMARY_PX))
+        .py_4();
+    if wide {
+        panel.child(sentence.children(updates).children(check))
+    } else {
+        panel.child(sentence.children(check)).children(updates)
+    }
+    .into_any_element()
 }
 
 /// gasho-web's `ICON_BUTTON`: 36 square, muted, raised under the pointer, at half where it cannot be pressed.
@@ -616,7 +677,7 @@ fn mark_view(key: &str, mark: Mark, over: &Slots) -> AnyElement {
 
 /// A card's head (gasho-web's `CardHeader`): its icon, its name over `sub`, its mark and its 「…」. `key` tells its mark
 /// apart from the other cards'.
-fn card_header(
+pub(in crate::ui) fn card_header(
     key: &str,
     glyph: &'static str,
     name: impl Into<SharedString>,
@@ -884,7 +945,12 @@ fn browser_row(
 
 /// A card's 「…」 (gasho-web's `CardMenu`): none where there is nothing to do to it. `card` is a device's id, or none
 /// for the Gasho server's.
-fn card_menu(live: &Live, devices: &Devices, card: Option<&str>, cx: &Context<Root>) -> Option<AnyElement> {
+pub(in crate::ui) fn card_menu(
+    live: &Live,
+    devices: &Devices,
+    card: Option<&str>,
+    cx: &Context<Root>,
+) -> Option<AnyElement> {
     let running = devices.updating_all();
     if card_items(live, card, running).is_empty() {
         return None;
@@ -1014,18 +1080,27 @@ impl Root {
         );
     }
 
-    /// The device of a card's 「…」: the one listed, else the working server as one (gasho-web's `deviceOf`).
+    /// The device of a card's 「…」: the one listed, else the working server or the Senju as one (gasho-web's
+    /// `deviceOf`, and the Senjus' `{ id, kind: "senju", name }`).
     pub(in crate::ui) fn card_device(&self, id: &str) -> Option<DeviceInfo> {
         let listed = (self.devices.rows.iter().flatten()).find(|d| d.id == id).cloned();
         listed.or_else(|| {
             let Screen::Connected(live) = &self.screen else {
                 return None;
             };
-            let m = live.machines.list.iter().find(|m| m.id == id)?;
+            let machine = (live.machines.list.iter())
+                .find(|m| m.id == id)
+                .map(|m| ("machine", &m.name));
+            let senju = || {
+                (live.machines.senju.iter().flatten())
+                    .find(|s| s.id == id)
+                    .map(|s| ("senju", &s.name))
+            };
+            let (kind, name) = machine.or_else(senju)?;
             Some(DeviceInfo {
-                id: m.id.clone(),
-                kind: "machine".into(),
-                name: m.name.clone(),
+                id: id.to_owned(),
+                kind: kind.into(),
+                name: name.clone(),
                 created_at: 0.,
                 last_seen_at: None,
                 current: false,
