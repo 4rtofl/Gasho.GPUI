@@ -288,6 +288,17 @@ fn the_screen_lists_the_reactions_beside_the_conversation_of_the_one_that_ran_la
             Some("m1/a1"),
             "kept as the one opened last"
         );
+        // gasho-web's `firstPlaceholder`, none for one defined: the box asks to go on, as on any latest page.
+        let live = live(root);
+        assert!(
+            live.pages()
+                .is_some_and(|p| p.turns.is_empty() && p.reaction().is_some_and(|a| a.id == "a1"))
+        );
+        assert_eq!(
+            live.prompt_placeholder().as_ref(),
+            "続けて指示する",
+            "one defined, not begun either"
+        );
     });
 
     let starts_under_its_heading = |cx: &mut VisualTestContext| {
