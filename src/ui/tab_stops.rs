@@ -535,7 +535,10 @@ mod tests {
     use super::super::dialogs::Dialog;
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
-    use super::super::{INPUT, Root, Route, Screen};
+    // The message box: in the test of the accounts by agent, Gasho's.
+    #[cfg(not(feature = "canary"))]
+    use super::super::INPUT;
+    use super::super::{Root, Route, Screen};
     use super::Stops;
 
     /// A window on the session s1 or on `route`, its working server m1 with Codex's accounts home (the default) and

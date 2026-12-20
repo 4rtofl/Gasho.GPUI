@@ -86,9 +86,9 @@ impl Root {
         let Some(shortcut) = Shortcut::of_key(&event.keystroke) else {
             return;
         };
-        let Screen::Connected(live) = &self.screen else {
+        if !matches!(self.screen, Screen::Connected(_)) {
             return;
-        };
+        }
         if self.keys_owned()
             || self.detail_ref().is_some_and(|d| d.viewing())
             || (self.terminal_focused(window) && !event.keystroke.modifiers.platform)

@@ -3126,9 +3126,6 @@ mod dragging {
         let (root, cx) = window_of(&mut app, &path, &sessions(&["s1"]), 1400.);
         root.update(cx, |root, cx| {
             connect_for_test(root, &url, cx);
-            let Screen::Connected(live) = &mut root.screen else {
-                unreachable!()
-            };
             cx.notify();
         });
         cx.run_until_parked();
@@ -3300,9 +3297,6 @@ mod dragging {
         let (root, cx) = window_of(&mut app, &path, &reacted(&["s2"]), 1400.);
         root.update(cx, |root, cx| {
             connect_for_test(root, &url, cx);
-            let Screen::Connected(live) = &mut root.screen else {
-                unreachable!()
-            };
             cx.notify();
         });
         cx.run_until_parked();
