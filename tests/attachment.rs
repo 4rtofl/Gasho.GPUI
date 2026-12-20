@@ -8,8 +8,8 @@ use gasho_gpui::attachment::{
     AttachmentQueue, DedupKey, FileKind, IncomingFile, MAX_FILE_BYTES, MAX_FILES, MAX_THUMBNAIL_BYTES, MAX_TOTAL_BYTES,
     MessagePart, SentAttachment, THUMBNAIL_EDGE_PX, allows_attachments, base64_encode, can_send,
     downsample_bgra_to_bmp, empty_shell_input, format_bytes, guess_mime, image_dimensions, is_stop_shown, kind_of,
-    message_parts, read_local_batch, read_local_file, remote_file_name, sent_attachment, should_decode_thumbnail,
-    summarize_problems, validate_send,
+    message_parts, read_local_batch, read_local_file, remote_file_name, sent_attachment, set_chat_attachments,
+    should_decode_thumbnail, summarize_problems, validate_send,
 };
 use gasho_gpui::state::{ClientToHub, InputFile, MachineInfo, SessionInfo};
 
@@ -427,6 +427,53 @@ fn allows_attachments_checks_machine_feature_and_session_agent() {
     }))
     .unwrap();
     assert!(!allows_attachments(&codex_without_files, &codex));
+}
+
+#[test]
+fn a_chat_takes_files_only_with_the_beta_feature_chat_attachments() {
+    let machine: MachineInfo = serde_json::from_value(serde_json::json!({
+        "id": "m1",
+        "name": "m1",
+        "connected": true,
+        "features": ["files"],
+        "sessions": []
+    }))
+    .unwrap();
+    let old_machine: MachineInfo = serde_json::from_value(serde_json::json!({
+        "id": "m2",
+        "name": "m2",
+        "connected": true,
+        "features": ["model"],
+        "sessions": []
+    }))
+    .unwrap();
+    let session_of = |id: &str, agent: &str, profile: Option<&str>| -> SessionInfo {
+        let mut session = serde_json::json!({
+            "sessionId": id,
+            "cwd": "/p",
+            "project": "/p",
+            "status": "idle",
+            "agent": agent
+        });
+        if let Some(profile) = profile {
+            session["profile"] = profile.into();
+        }
+        serde_json::from_value(session).unwrap()
+    };
+    let chat = session_of("c1", "claude", Some("chat"));
+    let codex_chat = session_of("c2", "codex", Some("chat"));
+    let session = session_of("s1", "claude", None);
+
+    assert!(!allows_attachments(&machine, &chat));
+    assert!(allows_attachments(&machine, &session));
+    set_chat_attachments(true);
+    assert!(allows_attachments(&machine, &chat));
+    assert!(allows_attachments(&machine, &session));
+    // The agent and gasho-daemon still decide, as for a session.
+    assert!(!allows_attachments(&machine, &codex_chat));
+    assert!(!allows_attachments(&old_machine, &chat));
+    set_chat_attachments(false);
+    assert!(!allows_attachments(&machine, &chat));
 }
 
 #[test]

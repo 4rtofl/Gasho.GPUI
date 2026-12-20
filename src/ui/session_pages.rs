@@ -3,10 +3,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The session screen (4rtofl/Gasho.Epic#312, #402), as gasho-web's
-//! `components/session-pages.tsx` lays it out: a Claude conversation a turn at a time. A page is one instruction of
-//! the person's and Claude's last answer to it; what came between is folded, counted. A row of ticks over the message
-//! box flips through the turns (the newest on the right), and a list looks one up. While the window is narrow, a thin
-//! bar of the turns' states stands for the ticks, and ‹ › and the list stay. The skills used in a turn show as tags of their names on its page, as gasho-web's
+//! `components/session-pages.tsx` lays it out: the conversation of Claude Code, Codex and Antigravity alike, a turn at a
+//! time (4rtofl/Gasho.Epic#1090). A page is one instruction of the person's and the agent's last answer to it; what came
+//! between is folded, counted. A row of ticks over the message box flips through the turns (the newest on the right),
+//! and a list looks one up. While the window is narrow, a thin bar of the turns' states stands for the ticks, and ‹ ›
+//! and the list stay. The skills used in a turn show as tags of their names on its page, as gasho-web's
 //! `components/skill-tags.tsx` shows them (4rtofl/Gasho.Epic#322, #405).
 
 use crate::ui::theme::rgb;
@@ -15,8 +16,8 @@ use gasho_gpui::motion::{Spring, SpringRun, Tween};
 use gasho_gpui::reply_turns;
 use gasho_gpui::senju;
 use gasho_gpui::state::{
-    CLAUDE, MachineHookEvent, MachineInfo, PermissionDecision, PermissionRequestInfo, SENJU, SessionProfile,
-    SessionStatus, SkillInfo, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn,
+    CODEX, MachineHookEvent, MachineInfo, PermissionDecision, PermissionRequestInfo, SENJU, SessionInfo,
+    SessionProfile, SessionStatus, SkillInfo, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
@@ -397,30 +398,40 @@ pub(super) struct ComposerPages<'a> {
 const REACTION_PLACEHOLDER: &str = "いつ何をするかを書く";
 
 /// What the message box says on the pages, among `total` turns: on the latest page or another, while the latest turn
-/// works (or waits) or not.
-fn page_placeholder(total: usize, latest: bool, working: bool) -> String {
-    match (working, latest) {
-        (true, true) => "割り込んで指示する".into(),
-        (true, false) => format!("送ると {total} 件目の作業に届きます"),
-        (false, true) => "続けて指示する".into(),
-        (false, false) => format!("送ると {} 件目になり、最新へ移ります", total + 1),
+/// works (or waits) or not. `after_work`: for an agent that keeps what is sent while it works until the work is done,
+/// and sends it then as the next turn (Codex), the instructions that wait so already ([`queued_next`]).
+fn page_placeholder(total: usize, latest: bool, working: bool, after_work: Option<usize>) -> String {
+    match (working, latest, after_work) {
+        (true, true, Some(_)) => "作業のあとに送る指示".into(),
+        (true, false, Some(queued)) => format!("送ると作業のあとに {} 件目になります", total + queued + 1),
+        (true, true, None) => "割り込んで指示する".into(),
+        (true, false, None) => format!("送ると {total} 件目の作業に届きます"),
+        (false, true, _) => "続けて指示する".into(),
+        (false, false, _) => format!("送ると {} 件目になり、最新へ移ります", total + 1),
     }
 }
 
+/// What waits to be sent as an instruction of its own once the work is done (gasho-web's `queuedNext`).
+fn queued_next(session: &SessionInfo) -> usize {
+    session
+        .queued_inputs
+        .as_ref()
+        .map_or(0, |queued| queued.iter().filter(|w| w.next).count())
+}
+
 impl Live {
-    /// The turns of the open conversation while the screen shows it a turn at a time: the session is Claude Code's. Before they are read, there are none, and the pages say why ([`no_page`]); a
-    /// conversation read with them asked for that came without (gasho-daemon lists none for another agent's) is shown
-    /// as a whole (gasho-web's `fallback`).
+    /// The turns of the open conversation while the screen shows it a turn at a time, whatever agent's session it is.
+    /// Before they are read, there are none, and the pages say why ([`no_page`]); a conversation read with them asked
+    /// for that came without (a gasho-daemon or Gasho server that lists none: one of before the pages, and for Codex and
+    /// Antigravity, a gasho-daemon of before 4rtofl/Gasho.Daemon#264) is shown as a whole (gasho-web's `fallback`).
     pub(super) fn shown_turns(&self) -> Option<&[TranscriptTurn]> {
         // A Reaction's conversation is too, on the Reactions screen (4rtofl/Gasho.Epic#823).
         let reaction = self.route == Route::Automations && reactions::shown(self);
         if !matches!(self.route, Route::Session { .. }) && !reaction {
             return None;
         }
-        let (_, session) = self.open_session()?;
-        if session.agent() != CLAUDE {
-            return None;
-        }
+        // A session no longer listed has no screen to show them on.
+        self.open_session()?;
         let detail = self.detail.as_ref()?;
         match detail.transcript.turns.as_deref() {
             Some(turns) => Some(turns),
@@ -551,11 +562,9 @@ impl Live {
     /// What the message box says while it is empty: on the pages, what sending does on the page shown (gasho-web's
     /// `placeholder`).
     pub(super) fn prompt_placeholder(&self) -> SharedString {
+        let session = self.open_session().map(|(_, s)| s);
         // Just Chat's box, gasho-web's MessageInput, asks for a message.
-        if self
-            .open_session()
-            .is_some_and(|(_, s)| s.profile == Some(SessionProfile::Chat))
-        {
+        if session.is_some_and(|s| s.profile == Some(SessionProfile::Chat)) {
             return CHAT_PLACEHOLDER.into();
         }
         let (Some(pages), Some(detail)) = (self.pages(), &self.detail) else {
@@ -567,7 +576,10 @@ impl Live {
             return REACTION_PLACEHOLDER.into();
         }
         let latest = total == 0 || detail.paging.current(total) == total - 1;
-        page_placeholder(total, latest, self.latest_works(&pages)).into()
+        // Claude Code and Antigravity take what is sent while they work into that work; Codex keeps it until the work is
+        // done, and sends it then as the next turn (gasho-web's `afterWork`).
+        let after_work = session.filter(|s| s.agent() == CODEX).map(queued_next);
+        page_placeholder(total, latest, self.latest_works(&pages), after_work).into()
     }
 
     /// Whether the latest turn works or waits (gasho-web's `working`): a message sent then goes to it.
@@ -1032,6 +1044,13 @@ impl Root {
     }
 }
 
+/// The room below the end of a page (`pb-8`).
+const PAGE_END: f32 = 32.;
+/// The pill back to the latest page (`min-h-9`), and its room above the message box (`mb-2`).
+const PILL_HEIGHT: f32 = 36.;
+const PILL_GAP: f32 = 8.;
+const PILL_ROOM: f32 = PILL_HEIGHT + PILL_GAP;
+
 /// The conversation a turn at a time, with the ticks, the list and the pill over the message box. `cards`: the answers
 /// are in cards of Claude's replies. `wide`: the window is at least 640px wide
 /// (`sm:`).
@@ -1111,7 +1130,12 @@ pub(super) fn render(
         )
     };
     let pill = (!latest && !turns.is_empty()).then(|| turns::pill_label(turns, states[last], paging.away.as_ref()));
+    // The pages go on under the message box's top corners ([`detail::under_composer`]), and under the pill while it
+    // shows: their end has the room of both below it, to stop where it stops above the box.
+    let under_box = detail::under_composer(live);
+    let under = under_box + if pill.is_some() { PILL_ROOM } else { 0. };
     div()
+        .relative()
         .flex_1()
         .min_h_0()
         .flex()
@@ -1134,37 +1158,49 @@ pub(super) fn render(
                         .debug_selector(|| "page-body".into())
                         .w_full()
                         .pt_6()
-                        .pb_8()
+                        .pb(px(PAGE_END + under))
                         .child(body),
                 )),
         )
-        // Over the message box, which has the ticks at its top.
+        // Over the message box, which has the ticks at its top: over the end of the page.
         .when_some(pill, |b, pill| {
             b.child(
-                div().flex().flex_col().items_center().px_6().child(
-                    div().w_full().max_w(px(COLUMN)).flex().flex_col().child(
-                        div().flex().justify_center().mb_2().child(
-                            div()
-                                .id("page-latest")
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .h(px(36.))
-                                .px(px(14.))
-                                .rounded_full()
-                                .border_1()
-                                .border_color(border())
-                                .bg(SURFACE_RAISED())
-                                .text_size(px(13.))
-                                .text_color(alpha(FOREGROUND(), 0xd9))
-                                .cursor_pointer()
-                                .hover_now(|b| b.text_color(FOREGROUND()))
-                                .on_click(cx.listener(|this, _, _, cx| this.go_page(usize::MAX, cx)))
-                                .child(pill)
-                                .child(icon("chevron-right", 14., MUTED_FG())),
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom(px(under_box))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .px_6()
+                    .child(
+                        div().w_full().max_w(px(COLUMN)).flex().flex_col().child(
+                            div().flex().justify_center().mb(px(PILL_GAP)).child(
+                                div()
+                                    .id("page-latest")
+                                    .debug_selector(|| "page-latest".into())
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .h(px(PILL_HEIGHT))
+                                    .px(px(14.))
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(border())
+                                    .bg(SURFACE_RAISED())
+                                    // `shadow-lg`, as gasho-web's: it is over the page.
+                                    .shadow(TwShadow::Lg.layers())
+                                    .text_size(px(13.))
+                                    .text_color(alpha(FOREGROUND(), 0xd9))
+                                    .cursor_pointer()
+                                    .hover_now(|b| b.text_color(FOREGROUND()))
+                                    .on_click(cx.listener(|this, _, _, cx| this.go_page(usize::MAX, cx)))
+                                    .child(pill)
+                                    .child(icon("chevron-right", 14., MUTED_FG())),
+                            ),
                         ),
                     ),
-                ),
             )
         })
 }
@@ -1181,11 +1217,7 @@ pub(super) fn page_controls(
 ) -> Option<AnyElement> {
     let pages = live.pages().filter(|pages| !pages.turns.is_empty())?;
     let states = pages.states(live.open_status());
-    // What waits to be sent as an instruction of its own once the work is done (gasho-web's `queuedNext`).
-    let queued_next = live
-        .open_session()
-        .and_then(|(_, s)| s.queued_inputs.as_ref())
-        .map_or(0, |queued| queued.iter().filter(|w| w.next).count());
+    let queued_next = live.open_session().map_or(0, |(_, s)| queued_next(s));
     // The list shows the times of day only, which a later time does not change.
     let clock = Clock::new(now_ms());
     let shown = Ticked {
@@ -1201,7 +1233,11 @@ pub(super) fn page_controls(
 fn page_turn(page: AnyElement, paging: &Paging, place: usize, now: Instant, reduced: bool) -> AnyElement {
     // The same id with or without the animation, for the page's own elements to keep theirs.
     let id = ElementId::from(("page", place));
-    let column = div().flex().flex_col().child(page);
+    let column = div()
+        .debug_selector(|| "page-turn".into())
+        .flex()
+        .flex_col()
+        .child(page);
     match turning(paging, place, now).filter(|_| !reduced) {
         Some(turned) => {
             let from = turned.side_x();
@@ -3671,6 +3707,96 @@ mod layer_tests {
         }
     }
 
+    /// The bounds of `selector` where the conversation is drawn now: drawn again first, as gpui keeps a part's
+    /// `debug_bounds` from where it last drew it, and not from a frame that took it from the cache.
+    fn drawn(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
+        root.update(cx, |root, cx| root.parts.conversation.update(cx, |_, cx| cx.notify()));
+        cx.run_until_parked();
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"))
+    }
+
+    // 4rtofl/Gasho.GPUI#578: the page goes on under the message box's top corners, as far as they round, for its card
+    // to show outside them rather than the ground of the screen. The box is drawn over it and takes the pointer there;
+    // the page's end stops where it did above the box, and the pill back to the latest stays where it was.
+    #[test]
+    fn the_page_goes_on_under_the_corners_of_the_message_box() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = swiping(&mut app);
+        let message_box = cx.debug_bounds("message-box").expect("the message box");
+        let page = drawn(&root, cx, "session-page");
+        assert_eq!(page.bottom(), message_box.top() + px(RADIUS_COMPOSER));
+        let body = drawn(&root, cx, "page-body");
+        assert_eq!((body.left(), body.right()), (message_box.left(), message_box.right()));
+
+        let down = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.scroll.offset().y)
+        };
+        let over = point(message_box.center().x, message_box.top() + px(RADIUS_COMPOSER / 2.));
+        swipe(cx, over, pixels(0., -30.), Modifiers::none());
+        assert_eq!(down(&root, cx), px(0.), "over the box, the wheel is the box's");
+        cx.executor().advance_clock(SWIPE_GAP);
+        swipe(cx, over, pixels(-80., 0.), Modifiers::none());
+        assert_eq!(page_now(&root, cx), 1, "a swipe over the box does not turn the page");
+        let above = point(message_box.center().x, message_box.top() - px(4.));
+        cx.executor().advance_clock(SWIPE_GAP);
+        swipe(cx, above, pixels(0., -30.), Modifiers::none());
+        assert_eq!(down(&root, cx), px(-30.), "above it, the page's");
+
+        swipe(cx, above, pixels(0., -100_000.), Modifiers::none());
+        assert!(down(&root, cx) < px(-30.), "scrolled to its end");
+        let end = drawn(&root, cx, "page-turn");
+        assert_eq!(
+            end.bottom() + px(PAGE_END),
+            message_box.top(),
+            "its end, 32px above the box"
+        );
+
+        root.update(cx, |root, cx| root.go_page(0, cx));
+        cx.run_until_parked();
+        let pill = drawn(&root, cx, "page-latest");
+        let page = drawn(&root, cx, "session-page");
+        assert_eq!(cx.debug_bounds("message-box"), Some(message_box), "the box stays");
+        assert_eq!(pill.bottom() + px(8.), message_box.top(), "the pill, 8px above the box");
+        assert_eq!(
+            page.bottom(),
+            message_box.top() + px(RADIUS_COMPOSER),
+            "the page goes on under the pill"
+        );
+    }
+
+    // 4rtofl/Gasho.Web#365: over the note of a session being brought back, which has no ground, the page would show
+    // through its words: it goes on under the box only while the box is the first under it.
+    #[test]
+    fn the_page_stops_above_a_note_over_the_message_box() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = paged_with(&mut app, json!({"status": "idle", "hibernation": "resuming"}));
+        let column = cx.debug_bounds("composer-column").expect("what is under the page");
+        let message_box = cx.debug_bounds("message-box").expect("the message box");
+        assert!(
+            column.top() < message_box.top(),
+            "the note is over the box: {column:?} {message_box:?}"
+        );
+        let page = drawn(&root, cx, "session-page");
+        assert_eq!(page.bottom(), column.top());
+
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.list[0].sessions[0].hibernation = None;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let message_box = cx.debug_bounds("message-box").expect("the message box");
+        let page = drawn(&root, cx, "session-page");
+        assert_eq!(
+            page.bottom(),
+            message_box.top() + px(RADIUS_COMPOSER),
+            "the box first, under the page"
+        );
+    }
+
     // A swipe of the trackpad sideways over the page flips it, as a finger does gasho-web's (`SWIPE_PX`): 60px or more
     // across, more than twice as far as up or down; to the right, the page before. Its momentum flips no more.
     #[test]
@@ -4006,10 +4132,13 @@ mod layer_tests {
     // gasho-web's `placeholder`: what sending does on the page shown.
     #[test]
     fn the_message_box_says_what_sending_does_on_the_page_shown() {
-        assert_eq!(page_placeholder(3, true, true), "割り込んで指示する");
-        assert_eq!(page_placeholder(3, false, true), "送ると 3 件目の作業に届きます");
-        assert_eq!(page_placeholder(3, true, false), "続けて指示する");
-        assert_eq!(page_placeholder(3, false, false), "送ると 4 件目になり、最新へ移ります");
+        assert_eq!(page_placeholder(3, true, true, None), "割り込んで指示する");
+        assert_eq!(page_placeholder(3, false, true, None), "送ると 3 件目の作業に届きます");
+        assert_eq!(page_placeholder(3, true, false, None), "続けて指示する");
+        assert_eq!(
+            page_placeholder(3, false, false, None),
+            "送ると 4 件目になり、最新へ移ります"
+        );
 
         let mut cx = TestAppContext::single();
         let (root, cx) = paged(&mut cx);
@@ -4028,6 +4157,42 @@ mod layer_tests {
             transcript.asked_turns = true;
         });
         assert_eq!(placeholder(&root, cx), PROMPT_PLACEHOLDER);
+    }
+
+    // gasho-web's `afterWork`: Codex keeps what is sent while it works until the work is done, and sends it then as the
+    // next turn, after those that wait so already; Antigravity takes it into its work, as Claude Code does.
+    #[test]
+    fn while_codex_works_the_message_box_says_what_is_sent_goes_after_the_work() {
+        assert_eq!(page_placeholder(3, true, true, Some(1)), "作業のあとに送る指示");
+        assert_eq!(
+            page_placeholder(3, false, true, Some(1)),
+            "送ると作業のあとに 5 件目になります"
+        );
+        assert_eq!(page_placeholder(3, true, false, Some(1)), "続けて指示する");
+        assert_eq!(
+            page_placeholder(3, false, false, Some(1)),
+            "送ると 4 件目になり、最新へ移ります"
+        );
+
+        let placeholder = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).placeholder().to_owned())
+        };
+        let mut cx = TestAppContext::single();
+        let (root, cx) = paged_with(
+            &mut cx,
+            json!({"agent": "codex", "queuedInputs": [{"id": "q1", "text": "次", "next": true}]}),
+        );
+        assert_eq!(placeholder(&root, cx), "作業のあとに送る指示");
+        root.update(cx, |root, cx| root.go_page(0, cx));
+        assert_eq!(placeholder(&root, cx), "送ると作業のあとに 4 件目になります");
+
+        let mut cx = TestAppContext::single();
+        let (root, cx) = paged_with(&mut cx, json!({"agent": "antigravity"}));
+        assert_eq!(placeholder(&root, cx), "割り込んで指示する");
+        root.update(cx, |root, cx| root.go_page(0, cx));
+        assert_eq!(placeholder(&root, cx), "送ると 2 件目の作業に届きます");
     }
 
     /// A message sent to s1 by `request_id` with `text`, as [`Root::send_input`] keeps it while the working server has
@@ -4103,7 +4268,7 @@ mod layer_tests {
         // Not among what waits, as it shows as its page.
         root.read_with(cx, |root, _| {
             let pending = &root.pending_inputs[&("m1".to_owned(), "s1".to_owned())];
-            assert!(super::super::composer::waiting_rows(pending, None, 4).is_empty());
+            assert!(super::super::composer::waiting_rows(pending, None, gasho_gpui::state::CLAUDE, 4).is_empty());
         });
 
         // Typed into the session: Claude is to work on it.
@@ -4367,6 +4532,106 @@ mod card_tests {
         assert!(drawn(cx, "reply-agent"));
         assert!(drawn(cx, "background-list"), "動き続けているもの");
         assert!(!drawn(cx, "background-tasks"));
+    }
+
+    /// A window on the pages of s1 of m1, a session of `agent` (none: Claude Code's) stopped: a turn whose answer asked,
+    /// then one whose answer was done, each titled from the mark its answer began with.
+    fn of_agent<'a>(app: &'a mut TestAppContext, agent: Option<&str>) -> (Entity<Root>, &'a mut VisualTestContext) {
+        let mut session = json!({"sessionId": "s1", "cwd": "/repo", "status": "idle", "managed": true});
+        if let Some(agent) = agent {
+            session["agent"] = json!(agent);
+        }
+        let (root, cx) = window_for_test(app, move |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.list = serde_json::from_value(json!([{
+                "id": "m1", "name": "box", "connected": true, "sessions": [session]
+            }]))
+            .unwrap();
+            let transcript = &mut live.detail.as_mut().unwrap().transcript;
+            transcript.loaded = true;
+            transcript.entries = serde_json::from_value(json!([
+                {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "直して"}]},
+                {"uuid": "e1", "role": "assistant", "blocks": [{"type": "text", "text": "❓ A と B のどちらで直しますか？"}]},
+                {"uuid": "e2", "role": "user", "blocks": [{"type": "text", "text": "A で"}]},
+                {"uuid": "e3", "role": "assistant", "blocks": [{"type": "text", "text": "✅ A で直しました。"}]}
+            ]))
+            .unwrap();
+            transcript.turns = serde_json::from_value(json!([
+                {"index": 0, "uuid": "e0", "prompt": "直して", "ts": "2026-12-13T03:00:00Z",
+                    "endTs": "2026-12-13T03:10:00Z", "title": {"text": "どちらで直すか", "state": "ask", "by": "mark"}},
+                {"index": 2, "uuid": "e2", "prompt": "A で", "ts": "2026-12-13T03:20:00Z",
+                    "endTs": "2026-12-13T03:40:00Z", "title": {"text": "A で直した", "state": "done", "by": "mark"}}
+            ]))
+            .unwrap();
+            root
+        });
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        redraw(&root, cx);
+        (root, cx)
+    }
+
+    fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        root.update(cx, |root, cx| {
+            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    // gasho-web's `SessionPages`, whatever agent's session it is (4rtofl/Gasho.Epic#1090): Codex's and Antigravity's
+    // conversations are in pages as Claude Code's are, with the ticks, the list and ←→, each page with its heading and
+    // whether it ended done or asking. A gasho-daemon that lists no turns of theirs (one of before
+    // 4rtofl/Gasho.Daemon#264) has the conversation shown as a whole, as before.
+    #[test]
+    fn the_sessions_of_codex_and_antigravity_are_in_pages_as_claude_code_s_are() {
+        use gasho_gpui::state::ANTIGRAVITY;
+
+        for agent in [None, Some(CODEX), Some(ANTIGRAVITY)] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = of_agent(&mut app, agent);
+            let states = root.read_with(cx, |root, _| {
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.pages().map(|pages| pages.states(live.open_status()))
+            });
+            assert_eq!(states, Some(vec![TurnState::Ask, TurnState::Done]), "{agent:?}");
+            let page_parts = ["session-page", "reply-card-heading", "reply-card-status", "reply-agent"];
+            for selector in ["page-controls", "tick-0", "tick-1"].into_iter().chain(page_parts) {
+                assert!(drawn(cx, selector), "{selector} on the latest page of {agent:?}");
+            }
+
+            // ← from the empty message box: the page that asked.
+            cx.update(|window, cx| root.update(cx, |root, cx| window.focus(&root.focus(INPUT, cx), cx)));
+            cx.simulate_keystrokes("left");
+            redraw(&root, cx);
+            let cur = root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.current(2));
+            assert_eq!(cur, 0, "{agent:?}");
+            for selector in page_parts {
+                assert!(drawn(cx, selector), "{selector} on the first page of {agent:?}");
+            }
+
+            // The list, a row a turn.
+            cx.update(|window, cx| root.update(cx, |root, cx| root.open_turn_list(window, cx)));
+            redraw(&root, cx);
+            for selector in ["listed-tick-mark-0", "listed-tick-mark-1"] {
+                assert!(drawn(cx, selector), "{selector} of {agent:?}");
+            }
+
+            // Read with its turns asked for, it came without.
+            root.update(cx, |root, _| {
+                let detail = root.detail_mut().unwrap();
+                detail.paging.list_open = false;
+                detail.transcript.turns = None;
+                detail.transcript.asked_turns = true;
+            });
+            redraw(&root, cx);
+            assert!(!drawn(cx, "session-page"), "{agent:?}");
+            assert!(!drawn(cx, "page-controls"), "{agent:?}");
+        }
     }
 }
 

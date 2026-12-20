@@ -15,11 +15,12 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::time::Duration;
 
+use egpui::layout_motion::layout_motion;
 use gasho_gpui::automation::{
     Automation, AutomationFolder, AutomationRun, condition_texts, event_text, folder_text, result_text, skip_text,
     trigger_text,
 };
-use gasho_gpui::motion::{DurationSpring, Tween};
+use gasho_gpui::motion::DurationSpring;
 use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo};
 use gasho_gpui::usage::now_ms;
 use gpui::{
@@ -27,7 +28,7 @@ use gpui::{
     hsla, point, prelude::*, px, rgba,
 };
 
-use super::anim::{self, HoverColorsExt, Timing};
+use super::anim::{self, HoverColorsExt};
 use super::badge::{Tone, badge};
 use super::clock::Clock;
 use super::icons::icon;
@@ -714,11 +715,7 @@ fn table(
         shown.iter().for_each(|r| (&r.machine, &r.run.id).hash(&mut hasher));
         hasher.finish()
     };
-    let slide: Timing = if anim::motion_reduced(cx) {
-        Tween::TRANSITION.lasting(0).into()
-    } else {
-        ROW_SLIDE.into()
-    };
+    let moves = !anim::motion_reduced(cx);
     let toolbar = div()
         .h_11()
         .mb_3()
@@ -771,7 +768,9 @@ fn table(
                 )
                 .into_any_element()
             };
-            anim::Slide::new(id, order, slide, drawn).into_any_element()
+            layout_motion(id, ROW_SLIDE, order, drawn)
+                .animated(moves)
+                .into_any_element()
         })
         .collect();
     let empty = (count == 0).then(|| {
