@@ -1,0 +1,445 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! The card of a number of an issue or a pull request in a reply (4rtofl/Gasho.Epic#1156), as the prototype draws it
+//! in EasyUI's Peek Card: its state's icon, `owner/repo` and `#n`; its title; who opened it and when; then a pull
+//! request's lines, files and branches, or an issue's labels, sub-issues, comments and when it closed. Its skeleton
+//! while it is read; that it is not found, or that GitHub could not be read and why. The card's frame and its opening
+//! are [`super::rich_text`]'s: this is what it holds, and how the session's screen reads it (`github.refs`).
+
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use egpui::motion::{Easing, keyframes};
+use gasho_gpui::github_refs::{self, Block, Card, ItemCard, Look, RefCache};
+use gasho_gpui::hub;
+use gasho_gpui::local_time;
+use gasho_gpui::state::{ClientToHub, CommandResult, GitHubRefKey};
+use gpui::{
+    Animation, AnimationExt, AnyElement, App, Context, Div, FontWeight, Hsla, ParentElement, RenderImage, Styled,
+    Window, div, img, prelude::*, px, relative, rgba,
+};
+
+use super::anim::motion_reduced;
+use super::icons::icon;
+use super::rich_text::Peeks;
+use super::theme::*;
+use super::{Detail, MediaEntry, Root};
+
+/// The colors of a state's icon, and of its pill's ground and words.
+fn colors(look: Look) -> (u32, u32, Hsla) {
+    let gray = || rgb(MUTED_FG()).into();
+    match look {
+        Look::IssueOpen | Look::PrOpen => (EMERALD, 0x00bc7d24, rgb(EMERALD_300).into()),
+        Look::IssueDone | Look::PrMerged => (VIOLET_400, 0x8e51ff29, rgb(VIOLET_300).into()),
+        Look::PrClosed => (RED_400, 0xff646721, rgb(RED_300).into()),
+        Look::IssueNotPlanned | Look::PrDraft => (to_hex(SUBTLE_FG()), 0xffffff0f, gray()),
+    }
+}
+
+/// The colors the initial of an author without an icon is drawn on, by its name.
+const HUES: [u32; 6] = [SKY_300, EMERALD_300, AMBER_300, VIOLET_300, RED_300, CYAN_300];
+
+/// A row of the card's small words (`text-xs`, the muted color).
+fn row() -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(px(10.))
+        .gap_y(px(6.))
+        .text_size(px(12.))
+        .line_height(px(16.))
+        .text_color(MUTED_FG())
+}
+
+/// The line across the card, from edge to edge.
+fn rule() -> Div {
+    div().h(px(1.)).mx(px(-12.)).my(px(10.)).bg(border())
+}
+
+/// The first line: the state's icon (or what stands for it), `owner/repo` and `#n`.
+fn top(repo: &str, number: &str, mark: Option<AnyElement>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .text_size(px(12.))
+        .line_height(px(16.))
+        .text_color(MUTED_FG())
+        .children(mark)
+        .child(div().min_w_0().truncate().child(repo.to_owned()))
+        .child(div().flex_none().text_color(SUBTLE_FG()).child(number.to_owned()))
+}
+
+/// What the card of `key` holds, as `cache` knows it, the authors' icons from `avatars`.
+pub(super) fn content(
+    key: &GitHubRefKey,
+    cache: &RefCache,
+    avatars: &std::collections::HashMap<String, Arc<RenderImage>>,
+    cx: &App,
+) -> AnyElement {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let card = github_refs::card(key, cache.get(key), local_time::offset_seconds(now));
+    let repo = format!("{}/{}", key.owner, key.repo);
+    let number = format!("#{}", key.number);
+    match card {
+        Card::Loading => skeleton(&repo, &number, motion_reduced(cx)),
+        Card::Item(card) => {
+            let avatar = card.author.avatar.as_ref().and_then(|url| avatars.get(url)).cloned();
+            item(&card, avatar)
+        }
+        Card::Missing(said) => trouble(&repo, &number, said, None),
+        Card::Failed { title, why } => trouble(&repo, &number, title, why),
+    }
+}
+
+fn item(card: &ItemCard, avatar: Option<Arc<RenderImage>>) -> AnyElement {
+    let (mark, ground, words) = colors(card.look);
+    let author = &card.author;
+    let face = match avatar {
+        Some(image) => img(image)
+            .size(px(16.))
+            .flex_none()
+            .rounded(px(if author.bot { 4. } else { 8. }))
+            .into_any_element(),
+        None => {
+            let hue = HUES[author.name.chars().map(|c| c as usize).sum::<usize>() % HUES.len()];
+            div()
+                .size(px(16.))
+                .flex_none()
+                .rounded(px(if author.bot { 4. } else { 8. }))
+                .bg(rgb(hue))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(9.))
+                .line_height(px(16.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(0x0a0a0a))
+                .child(
+                    author
+                        .name
+                        .chars()
+                        .next()
+                        .map(|c| c.to_uppercase().to_string())
+                        .unwrap_or_default(),
+                )
+                .into_any_element()
+        }
+    };
+    let pill = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(4.))
+        .h(px(20.))
+        .px(px(8.))
+        .rounded_full()
+        .bg(rgba(ground))
+        .text_color(words)
+        .text_size(px(11.))
+        .font_weight(FontWeight::MEDIUM)
+        .child(icon(card.look.icon(), 12., words))
+        .child(card.look.word());
+    let facts: Vec<AnyElement> = match (&card.pr, &card.issue) {
+        (Some(pr), _) => {
+            let squares = div().flex().gap(px(2.)).children(pr.blocks.iter().map(|square| {
+                let color = match square {
+                    Block::Added => EMERALD,
+                    Block::Deleted => RED_400,
+                    Block::Empty => to_hex(NEUTRAL_700()),
+                };
+                div().size(px(8.)).rounded(px(2.)).bg(rgb(color))
+            }));
+            let lines = pr.changed.then(|| {
+                div()
+                    .flex()
+                    .gap(px(4.))
+                    .child(div().text_color(rgb(EMERALD_400)).child(pr.added.clone()))
+                    .child(div().text_color(rgb(RED_400)).child(pr.deleted.clone()))
+            });
+            vec![
+                row()
+                    .child(pill)
+                    .children(lines)
+                    .children(pr.changed.then_some(squares))
+                    .child(pr.files.clone())
+                    .into_any_element(),
+                row()
+                    .mt(px(8.))
+                    .child(
+                        div()
+                            .w_full()
+                            .truncate()
+                            .font_family(MONO)
+                            .text_size(px(11.))
+                            .child(pr.branches.clone()),
+                    )
+                    .into_any_element(),
+            ]
+        }
+        (None, Some(issue)) => {
+            let labels = issue.labels.iter().map(|label| {
+                div()
+                    .flex()
+                    .items_center()
+                    .h(px(20.))
+                    .px(px(7.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(border())
+                    .text_size(px(11.))
+                    .text_color(NEUTRAL_300())
+                    .child(label.clone())
+            });
+            let subs = div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .when(issue.has_sub_issues, |subs| {
+                    subs.child(icon("list-checks", 16., MUTED_FG()))
+                })
+                .child(issue.sub_issues.clone());
+            vec![
+                row().child(pill).children(labels).into_any_element(),
+                row()
+                    .mt(px(8.))
+                    .child(subs)
+                    .children(issue.comments.clone())
+                    .children(issue.closed.clone())
+                    .into_any_element(),
+            ]
+        }
+        (None, None) => vec![row().child(pill).into_any_element()],
+    };
+    div()
+        .flex()
+        .flex_col()
+        .child(top(
+            &card.repo,
+            &card.number,
+            Some(icon(card.look.icon(), 14., rgb(mark)).into_any_element()),
+        ))
+        .child(
+            div()
+                .mt(px(6.))
+                .mb(px(8.))
+                .text_size(px(13.))
+                .line_height(relative(1.5))
+                .font_weight(FontWeight::MEDIUM)
+                .line_clamp(3)
+                .child(card.title.clone()),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_size(px(12.))
+                .line_height(px(16.))
+                .text_color(MUTED_FG())
+                .child(face)
+                .child(
+                    div()
+                        .flex_none()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(Hsla::from(rgb(FOREGROUND())).opacity(0.9))
+                        .child(author.name.clone()),
+                )
+                .child(div().min_w_0().child(card.when.clone())),
+        )
+        .child(rule())
+        .children(facts)
+        .into_any_element()
+}
+
+/// That it is not found, or that GitHub could not be read, and why.
+fn trouble(repo: &str, number: &str, title: String, why: Option<String>) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .child(top(repo, number, None))
+        .child(rule().mt(px(8.)))
+        .child(
+            div()
+                .flex()
+                .gap(px(8.))
+                .text_size(px(12.))
+                .line_height(relative(1.5))
+                .text_color(MUTED_FG())
+                .child(div().mt(px(1.)).child(icon("triangle-alert", 14., rgb(AMBER))))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(FOREGROUND())
+                                .child(title),
+                        )
+                        .children(why),
+                ),
+        )
+        .into_any_element()
+}
+
+/// The card's lines in gray, as they are laid out once read, pulsing (`animate-pulse`) unless the OS asks for less
+/// motion.
+fn skeleton(repo: &str, number: &str, reduced: bool) -> AnyElement {
+    let bar = |height: f32| div().h(px(height)).rounded_full().bg(SECONDARY());
+    let bars = div()
+        .flex()
+        .flex_col()
+        .child(top(
+            repo,
+            number,
+            Some(bar(14.).w(px(14.)).flex_none().into_any_element()),
+        ))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(7.))
+                .mt(px(9.))
+                .mb(px(10.))
+                .child(bar(10.).w(relative(0.92)))
+                .child(bar(10.).w(relative(0.64))),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(bar(16.).w(px(16.)).flex_none())
+                .child(bar(8.).w(relative(0.55))),
+        )
+        .child(rule())
+        .child(row().child(bar(20.).w(px(72.))).child(bar(8.).w(px(90.))));
+    if reduced {
+        return bars.into_any_element();
+    }
+    bars.with_animation(
+        "ref-card-pulse",
+        Animation::new(Duration::from_secs(2)).repeat(),
+        |bars, t| bars.opacity(keyframes(&[1., 0.5, 1.], t, Easing::CubicBezier(0.4, 0., 0.6, 1.))),
+    )
+    .into_any_element()
+}
+
+impl super::markdown_view::Md<'_> {
+    /// The cards of the numbers of a reply's text: what they hold as the session's screen knows it, and what reads
+    /// them once one opens.
+    pub(super) fn peeks(&self) -> Peeks {
+        let cache = self.detail.github_refs.clone();
+        let avatars = self.detail.ref_avatars.clone();
+        let root = self.cx.entity().downgrade();
+        Peeks {
+            content: Rc::new(move |key: &GitHubRefKey, _: &mut Window, cx: &mut App| {
+                content(key, &cache, &avatars, cx)
+            }),
+            opened: Rc::new(move |keys: Vec<GitHubRefKey>, cx: &mut App| {
+                root.update(cx, |root, cx| root.read_github_refs(&keys, cx)).ok();
+            }),
+        }
+    }
+}
+
+impl Root {
+    /// Reads those of `keys` the open session's screen does not know yet (or failed to read), in one `github.refs`.
+    pub(super) fn read_github_refs(&mut self, keys: &[GitHubRefKey], cx: &mut Context<Self>) {
+        let request_id = self.request_id();
+        let Some(live) = self.live_mut() else {
+            return;
+        };
+        let Some(detail) = &live.detail else {
+            return;
+        };
+        let ask = detail.github_refs.to_ask(keys);
+        if ask.is_empty() {
+            return;
+        }
+        let machine = detail.transcript.machine.clone();
+        let sent = live.send(&ClientToHub::GitHubRefs {
+            request_id: request_id.clone(),
+            machine,
+            refs: ask.clone(),
+        });
+        let Some(detail) = &mut live.detail else {
+            return;
+        };
+        let refs = Rc::make_mut(&mut detail.github_refs);
+        refs.asked(&ask, &request_id);
+        if sent.is_err() {
+            refs.connection_lost();
+        }
+        cx.notify();
+    }
+
+    /// The answer to a `github.refs`: what it read is kept, and the icons of those who opened them are read.
+    pub(super) fn github_refs_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        if !Rc::make_mut(&mut detail.github_refs).answered(request_id, result) {
+            return;
+        }
+        let wanted: Vec<String> = (detail.github_refs.avatars())
+            .filter(|url| !detail.ref_avatars.contains_key(*url) && !detail.asked_avatars.contains(*url))
+            .map(str::to_owned)
+            .collect();
+        for url in wanted {
+            self.read_ref_avatar(url, cx);
+        }
+        cx.notify();
+    }
+
+    /// Reads the GitHub icon at `url` as a picture of Claude's reply is read from the web (`fetch_web_image`).
+    fn read_ref_avatar(&mut self, url: String, cx: &mut Context<Self>) {
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        detail.asked_avatars.insert(url.clone());
+        let detail_id = detail.id;
+        let agent = self.agent.clone();
+        let svg_renderer = cx.svg_renderer();
+        let work = cx.background_executor().spawn(async move {
+            match hub::fetch_web_image(&agent, &url) {
+                Ok(media) => super::decoded(&url, &media.mime, media.bytes, svg_renderer),
+                Err(e) => {
+                    eprintln!("GitHub のアイコンを読めませんでした（{url}）: {e}");
+                    (url, MediaEntry::Failed)
+                }
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let (url, entry) = work.await;
+            this.update(cx, |this, cx| {
+                let Some(detail) = this.detail_mut().filter(|d| d.id == detail_id) else {
+                    return;
+                };
+                if let MediaEntry::Loaded(image) = entry {
+                    Rc::make_mut(&mut detail.ref_avatars).insert(url, image.clone());
+                    this.images.push(image);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
+
+impl Detail {
+    /// The connection to gasho-hub was lost: the numbers asked for fail, and are asked for again as their cards open.
+    pub(super) fn github_refs_lost(&mut self) {
+        Rc::make_mut(&mut self.github_refs).connection_lost();
+    }
+}
