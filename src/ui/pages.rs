@@ -17,6 +17,7 @@ use super::scrollbar::ScrollbarsExt;
 use super::theme::*;
 use super::{Live, OutsideBanner, Popover, Root, Route, session_tabs};
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_worktree(
     live: &Live,
     route_machine: &str,
@@ -24,6 +25,7 @@ pub(super) fn render_worktree(
     popover: Option<Popover>,
     outside_banner: Option<OutsideBanner>,
     layers: RootLayers,
+    window_width: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let machine = entry
@@ -69,13 +71,14 @@ pub(super) fn render_worktree(
     let registered = machine.and_then(|m| {
         m.repos
             .iter()
+            .flatten()
             .find(|repo| repo.worktrees.iter().any(|w| w.path == entry.path))
     });
     let key = entry.key.clone();
     div()
         .flex_1().min_w_0().h_full().flex().flex_col()
         .when_some(outside_banner, |b, banner| b.child(session_tabs::render_outside_banner(banner, super::window_controls::shown(), cx)))
-        .when_some(machine, |b, machine| b.child(session_tabs::render_worktree_tabs(live, machine, popover, layers, cx)))
+        .when_some(machine, |b, machine| b.child(session_tabs::render_worktree_tabs(live, machine, popover, layers, window_width, cx)))
         .child(div().id("worktree-page").flex_1().min_h_0().overflow_y_scroll().child(
             div().mx_auto().w_full().max_w(px(768.)).p_6().flex().flex_col().gap_4().tw_text_sm().text_color(MUTED_FG())
                 .child(home_link("worktree-home", cx))

@@ -11,6 +11,7 @@ use gpui::{Context, FontWeight, SharedString, div, prelude::*, px};
 
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
+use super::remove_in_turn::{Again, RemoveInTurn, ToRemove};
 use super::{
     Control, Dialog, DialogFocus, LOST, Root, Route, Stop, changes_text, checkbox, danger, other_agent,
     pressable_button, removal_text, secondary, shows_removed_worktree, stops_work,
@@ -18,7 +19,8 @@ use super::{
 
 /// Removing the worktrees selected together, one after another (gasho-web's `BatchRemoveDialog`). Those that cannot be
 /// removed are left out, with why. Those with changes that would be lost stay, with how many, and only a second press
-/// ("変更を捨てて削除") removes them all the same. Once all are gone, it closes.
+/// ("変更を捨てて削除") removes them all the same. Once all are gone, it closes. With the Beta feature
+/// worktree-remove-background, it closes once pressed and they are removed in the background ([`RemoveInTurn`]).
 pub struct BulkRemove {
     targets: Vec<Target>,
     delete_branch: bool,
@@ -85,7 +87,10 @@ impl Outcome {
     }
 }
 
-fn problem(machines: &[MachineInfo], entry: &WorktreeEntry) -> Option<String> {
+fn problem(machines: &[MachineInfo], removals: &RemoveInTurn, entry: &WorktreeEntry) -> Option<String> {
+    if removals.removing(&entry.key) {
+        return Some("削除しています。".into());
+    }
     match machines.iter().find(|m| m.id == entry.machine_id) {
         Some(machine) => remove_problem(machine, entry),
         None => Some("working server が一覧から外れました。".into()),
@@ -93,14 +98,14 @@ fn problem(machines: &[MachineInfo], entry: &WorktreeEntry) -> Option<String> {
 }
 
 impl BulkRemove {
-    pub(super) fn can_remove(machines: &MachineList, keys: &[String]) -> bool {
+    pub(super) fn can_remove(machines: &MachineList, removals: &RemoveInTurn, keys: &[String]) -> bool {
         machines
             .worktrees()
             .iter()
-            .any(|entry| keys.contains(&entry.key) && problem(machines, entry).is_none())
+            .any(|entry| keys.contains(&entry.key) && problem(machines, removals, entry).is_none())
     }
 
-    fn new(machines: &[MachineInfo], keys: &[String]) -> Self {
+    fn new(machines: &[MachineInfo], removals: &RemoveInTurn, keys: &[String]) -> Self {
         let entries = worktree::worktrees(machines);
         let targets = keys
             .iter()
@@ -113,7 +118,7 @@ impl BulkRemove {
                     .flat_map(|m| &m.sessions)
                     .filter(|s| is_inside(&s.cwd, &entry.path))
                     .collect();
-                let problem = problem(machines, entry);
+                let problem = problem(machines, removals, entry);
                 Target {
                     entry: entry.clone(),
                     other_agent: inside.iter().any(|s| other_agent(s)),
@@ -136,6 +141,16 @@ impl BulkRemove {
 
     pub(super) fn busy(&self) -> bool {
         self.in_flight.is_some() || !self.pending.is_empty()
+    }
+
+    /// Opened again for those removing in the background left for their changes: at its second press.
+    pub(super) fn ask_again(&mut self, again: &Again) {
+        self.delete_branch = again.delete_branch;
+        for t in self.targets.iter_mut().filter(|t| !t.left_out) {
+            if let Some((_, changes)) = again.left.iter().find(|(key, _)| *key == t.entry.key) {
+                t.outcome = Outcome::Failed(changes_text(changes).into(), Some(*changes));
+            }
+        }
     }
 
     /// Those that can be removed as the dialog opened (gasho-web's `removable`).
@@ -335,7 +350,7 @@ pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) ->
 }
 
 impl Root {
-    fn bulk_remove_mut(&mut self) -> Option<&mut BulkRemove> {
+    pub(super) fn bulk_remove_mut(&mut self) -> Option<&mut BulkRemove> {
         match self.live_mut()?.dialog.as_mut()? {
             Dialog::BulkRemove(d) => Some(d),
             _ => None,
@@ -346,18 +361,37 @@ impl Root {
         let Some(live) = self.live_mut().filter(|live| !live.modal_busy()) else {
             return;
         };
-        let dialog = BulkRemove::new(&live.machines.list, keys);
+        let dialog = BulkRemove::new(&live.machines.list, &live.remove_in_turn, keys);
         if !dialog.targets.is_empty() {
             self.open_dialog(Dialog::BulkRemove(dialog), cx);
         }
     }
 
     fn confirm_bulk_remove(&mut self, cx: &mut Context<Self>) {
-        if let Some(d) = self.bulk_remove_mut().filter(|d| !d.busy()) {
-            d.start();
-            self.send_next_removal(cx);
-            cx.notify();
+        let background = self.removes_in_background();
+        let Some(d) = self.bulk_remove_mut().filter(|d| !d.busy()) else {
+            return;
+        };
+        if background {
+            let what = d
+                .candidates()
+                .map(|(_, t)| ToRemove {
+                    key: t.entry.key.clone(),
+                    machine: t.entry.machine_id.clone(),
+                    path: t.entry.path.clone(),
+                    branch: t.entry.branch.clone().filter(|_| d.delete_branch),
+                    force: t.outcome.changes().is_some(),
+                    title: t.entry.title().to_owned(),
+                })
+                .collect();
+            let delete_branch = d.delete_branch;
+            self.close_modal(cx);
+            self.remove_in_turn(what, delete_branch, cx);
+            return;
         }
+        d.start();
+        self.send_next_removal(cx);
+        cx.notify();
     }
 
     // Git operations on worktrees of the same repository can contend for its locks.
@@ -371,7 +405,7 @@ impl Root {
                 return;
             };
             let t = &mut d.targets[i];
-            if let Some(reason) = problem(&live.machines.list, &t.entry) {
+            if let Some(reason) = problem(&live.machines.list, &live.remove_in_turn, &t.entry) {
                 t.outcome = Outcome::Excluded(reason);
                 continue;
             }
@@ -455,7 +489,7 @@ mod tests {
             name: id.into(),
             connected,
             can_remove_worktree,
-            repos: vec![RegisteredRepo {
+            repos: Some(vec![RegisteredRepo {
                 path: "/repo".into(),
                 worktrees: [("/repo", "main"), ("/first", "first"), ("/second", "second")]
                     .into_iter()
@@ -465,7 +499,7 @@ mod tests {
                     })
                     .collect(),
                 ..Default::default()
-            }],
+            }]),
             sessions: vec![SessionInfo {
                 session_id: "outside".into(),
                 cwd: "/outside".into(),
@@ -493,10 +527,11 @@ mod tests {
         ]
         .map(|(machine, path)| worktree::key(machine, path));
         let list = MachineList::from(machines.to_vec());
-        assert!(!BulkRemove::can_remove(&list, &keys[..3]));
-        assert!(BulkRemove::can_remove(&list, &keys));
+        let none = RemoveInTurn::default();
+        assert!(!BulkRemove::can_remove(&list, &none, &keys[..3]));
+        assert!(BulkRemove::can_remove(&list, &none, &keys));
 
-        let mut d = BulkRemove::new(&machines, &keys);
+        let mut d = BulkRemove::new(&machines, &none, &keys);
         for (target, expected) in d.targets.iter().zip([
             Some("main の worktree"),
             Some("リポジトリの外"),
@@ -706,6 +741,74 @@ mod tests {
                 assert!(root.bulk_remove_mut().is_none(), "closed once all are removed");
                 assert_eq!(root.notice.as_deref(), Some("ブランチ first は残りました。"));
                 assert!(!kept(root, "/first"));
+                let (client, _) = root.live_mut().unwrap().ws.take().unwrap();
+                client.join();
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+        server.join().unwrap();
+    }
+
+    // gasho-web's `BatchRemoveDialog` with the Beta feature worktree-remove-background: it closes once pressed, the
+    // worktrees go one after another on their working server, those being removed are left out of another selection's
+    // dialog, and those with changes that would be lost are asked again together, at the second press.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn with_the_beta_feature_the_selection_is_removed_in_turn_and_asked_again_together() {
+        use super::super::remove_in_turn::tests::live::{answer, background, hub, next_removal, working_server};
+        use crate::ui::tests::root_for_test;
+        use serde_json::json;
+
+        let (client, wire, server) = hub();
+        gpui_platform::headless().run(move |cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let live = root.live_mut().unwrap();
+                live.route = Route::Home;
+                live.machines.list = vec![working_server()].into();
+                live.machines.beta = Some(background(true));
+                live.ws = Some((client, cx.spawn(async |_, _| {})));
+                let keys = ["/first", "/second"].map(|path| worktree::key("m1", path));
+                root.open_bulk_remove(&keys, cx);
+                root.confirm_bulk_remove(cx);
+                assert!(root.live_mut().unwrap().dialog.is_none(), "closed at once");
+                let first = next_removal(&wire);
+                assert_eq!(first["path"], "/first");
+                assert_eq!(first["branch"], "first");
+                assert!(
+                    wire.try_iter().all(|m| m["type"] != "worktree.remove"),
+                    "/second waits for /first"
+                );
+
+                let live = root.live_mut().unwrap();
+                assert!(keys.iter().all(|key| live.remove_in_turn.removing(key)));
+                assert!(!BulkRemove::can_remove(
+                    &live.machines.list,
+                    &live.remove_in_turn,
+                    &keys
+                ));
+                root.open_bulk_remove(&[keys[1].clone(), worktree::key("m1", "/repo")], cx);
+                assert!(root.bulk_remove_mut().is_some_and(|d| d.removable().count() == 0
+                    && matches!(&d.targets[0].outcome, Outcome::Excluded(reason) if reason == "削除しています。")));
+                root.close_modal(cx);
+
+                let changes = json!({"ok": false, "changes": {"uncommitted": 1, "unpushed": 0}});
+                answer(root, &first, changes.clone(), cx);
+                let second = next_removal(&wire);
+                assert_eq!(second["path"], "/second");
+                root.ask_worktree_again(cx);
+                assert!(root.live_mut().unwrap().dialog.is_none(), "asked once both are over");
+                answer(root, &second, changes, cx);
+                root.ask_worktree_again(cx);
+                let d = root.bulk_remove_mut().expect("both asked again together");
+                assert_eq!(d.removable().count(), 2);
+                assert_eq!(d.candidates().filter(|(_, t)| t.outcome.changes().is_some()).count(), 2);
+                assert!(d.delete_branch);
+
+                root.confirm_bulk_remove(cx);
+                assert!(root.live_mut().unwrap().dialog.is_none());
+                let forced = next_removal(&wire);
+                assert_eq!((&forced["path"], &forced["force"]), (&json!("/first"), &json!(true)));
                 let (client, _) = root.live_mut().unwrap().ws.take().unwrap();
                 client.join();
             });

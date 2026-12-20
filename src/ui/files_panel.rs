@@ -42,11 +42,13 @@ use super::{
     anim::{self, Slots},
     detail::markdown_body,
     dock_panel::{Heading, panel_button},
+    focus_ring::FocusRingExt,
     fonts::cjk_in_sans,
     icons::icon,
     input::{InputEvent, TextInput},
     lazy_rows::lazy_rows,
     pick_text::Pick,
+    scrollbar::ScrollbarsExt,
     theme::{
         AMBER, AMBER_200, AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG,
         RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, SURFACE_RAISED, alpha, border, border_hover,
@@ -224,7 +226,6 @@ pub(super) struct Files {
     drafts: HashMap<FileKey, Draft>,
     writes: HashMap<String, Write>,
     create: Option<CreateForm>,
-    pub(super) edit_on_load: bool,
     wrap: bool,
     source: bool,
     image: Option<PreviewImage>,
@@ -240,6 +241,10 @@ pub(super) struct Files {
     /// The image's preview, which takes ← → to the other images of its folder.
     image_focus: Option<FocusHandle>,
     focus_image: bool,
+    /// 「新しいファイル」, which gets the focus back as the form it opened closes without a file (gasho-web's
+    /// `FolderPanel`).
+    new_file_focus: Option<FocusHandle>,
+    focus_new_file: bool,
     scroll: ScrollHandle,
     /// What is picked of the text shown, to be copied.
     pick: Pick,
@@ -280,6 +285,20 @@ impl Files {
         self.writes
             .values()
             .any(|write| matches!(write, Write::Save { key: pending, .. } if pending == key))
+    }
+
+    /// What is written in the files of the session `from` of `machine`, put under its new ID `to` (gasho-web's
+    /// `moveFileDrafts`).
+    pub(super) fn move_drafts(&mut self, machine: &str, from: &str, to: &str) {
+        self.drafts = std::mem::take(&mut self.drafts)
+            .into_iter()
+            .map(|(mut key, draft)| {
+                if key.machine == machine && key.session_id == from {
+                    key.session_id = to.to_owned();
+                }
+                (key, draft)
+            })
+            .collect();
     }
 
     fn prune_draft(&mut self, key: &FileKey, cx: &App) {
@@ -386,6 +405,9 @@ impl Root {
         if matches!(&active, Some((file, false)) if is_previewed_image(&file.path)) {
             self.files.image_focus.get_or_insert_with(|| cx.focus_handle());
         }
+        if matches!(&active, Some((_, true))) {
+            self.files.new_file_focus.get_or_insert_with(|| cx.focus_handle());
+        }
         self.files.image_view = None;
         self.files.image_drag = None;
         // What was read there before is shown at once, while it is read again (gasho-web's store keeps it by its key).
@@ -413,7 +435,6 @@ impl Root {
         self.files.error = None;
         self.files.loading = false;
         self.files.create = None;
-        self.files.edit_on_load = false;
         self.files.pick = Pick::default();
         self.files.scroll = ScrollHandle::new();
         if let Some(draft) = self.files.draft() {
@@ -437,9 +458,6 @@ impl Root {
         self.files.file = Some(file);
         self.files.text_focus.get_or_insert_with(|| cx.focus_handle());
         self.draw_panel_picture(image, cx);
-        if std::mem::take(&mut self.files.edit_on_load) {
-            self.edit_panel_file(cx);
-        }
     }
 
     /// Draws the picture of the file read: the image gasho-daemon sent, or an SVG's from its text, as gasho-daemon
@@ -525,6 +543,16 @@ impl Root {
         }
     }
 
+    /// Whether 「新しいファイル」 of the folder shown has the focus.
+    pub(super) fn new_file_button_focused(&self, window: &Window) -> bool {
+        matches!(self.panel, SidePanel::Folder { .. })
+            && self
+                .files
+                .new_file_focus
+                .as_ref()
+                .is_some_and(|focus| focus.is_focused(window))
+    }
+
     pub(super) fn panel_image_focused(&self, window: &Window) -> bool {
         matches!(&self.panel, SidePanel::File { path } if is_previewed_image(path))
             && self
@@ -535,6 +563,12 @@ impl Root {
     }
 
     /// Opens the image `by` steps from the open one in its folder (-1: the one before), if there is one.
+    /// Whether the image shown goes on to other images of its folder: ← → are its keys then, also at the first or the
+    /// last, where they go nowhere (gasho-web's `aria-keyshortcuts`, which `SessionPages` leaves the keys to).
+    pub(super) fn panel_image_has_others(&self) -> bool {
+        matches!(&self.panel, SidePanel::File { path } if self.files.image_nav(path).is_some())
+    }
+
     pub(super) fn step_panel_image(&mut self, by: isize, cx: &mut Context<Self>) -> bool {
         let SidePanel::File { path } = &self.panel else {
             return false;
@@ -709,6 +743,11 @@ impl Root {
         {
             window.focus(focus, cx);
         }
+        if std::mem::take(&mut self.files.focus_new_file)
+            && let Some(focus) = &self.files.new_file_focus
+        {
+            window.focus(focus, cx);
+        }
     }
 
     pub(super) fn cancel_panel_creation(&mut self, cx: &mut Context<Self>) -> bool {
@@ -717,6 +756,7 @@ impl Root {
         }
         if !self.files.creating() {
             self.files.create = None;
+            self.files.focus_new_file = true;
             cx.notify();
         }
         true
@@ -818,6 +858,11 @@ impl Root {
         };
         let original = EditableText::new(text);
         let base_hash = file.hash.clone();
+        self.start_draft(key, original, base_hash, cx);
+    }
+
+    /// Opens the editor of the file at `key` on its text `original`, of the version `base_hash`.
+    fn start_draft(&mut self, key: FileKey, original: EditableText, base_hash: Option<String>, cx: &mut Context<Self>) {
         let wrap = self.files.wrap;
         let scroll = self.files.scroll.clone();
         let input = cx.new(|cx| {
@@ -895,7 +940,11 @@ impl Root {
             Some(Write::Create { folder, path }) if self.files.key(true) == Some(&folder) => {
                 if result.ok {
                     self.open_file(path, cx);
-                    self.files.edit_on_load = self.files.loading;
+                    // gasho-web's `NewFileForm`: the editor opens at once, empty, to save over the version made.
+                    if let Some(key) = self.files.key(false).cloned() {
+                        let base_hash = result.written.as_ref().map(|stamp| stamp.hash.clone());
+                        self.start_draft(key, EditableText::new(""), base_hash, cx);
+                    }
                 } else if let Some(form) = &mut self.files.create {
                     form.error = Some(result.error.clone().unwrap_or_else(|| "作れませんでした。".into()));
                 }
@@ -1077,7 +1126,14 @@ pub(super) fn heading(root: &Root, layer: &Slots, cx: &Context<Root>) -> Option<
 }
 
 /// The files: beside the conversation, under their heading; `alone` in its place, whose heading is in the top bar.
-pub(super) fn render(root: &Root, detail: &Detail, alone: bool, layer: &Slots, cx: &Context<Root>) -> AnyElement {
+pub(super) fn render(
+    root: &Root,
+    detail: &Detail,
+    alone: bool,
+    width: f32,
+    layer: &Slots,
+    cx: &Context<Root>,
+) -> AnyElement {
     let session = match &root.screen {
         Screen::Connected(live) => live.open_session(),
         _ => None,
@@ -1090,6 +1146,7 @@ pub(super) fn render(root: &Root, detail: &Detail, alone: bool, layer: &Slots, c
             .filter(|(machine, _)| !machine.connected)
             .map(|(machine, _)| format!("{} はオフラインです。", machine.name)),
         now: now_ms(),
+        times: shows_times(width),
     };
     let contents = match &root.panel {
         SidePanel::Folder { path } => render_folder(&root.files, path, name, &shown, cx),
@@ -1118,9 +1175,31 @@ pub(super) fn render(root: &Root, detail: &Detail, alone: bool, layer: &Slots, c
                 .track_scroll(&root.files.scroll)
                 .px_4()
                 .py_4()
-                .child(contents),
+                .child(contents)
+                .scrollbars()
+                .handle(&root.files.scroll),
         )
         .into_any_element()
+}
+
+/// The width inside the panel's padding (`px-4`) from which a file's row says when it was changed (gasho-web's `@xs`,
+/// 20rem).
+const TIMES_MIN_WIDTH: f32 = 320.;
+const PADDING: f32 = 16.;
+
+/// Whether a file's row says when it was changed, in a panel `panel_width` wide (gasho-web's `hidden @xs:inline`).
+fn shows_times(panel_width: f32) -> bool {
+    panel_width - PADDING * 2. >= TIMES_MIN_WIDTH
+}
+
+/// What a file's row says of it: its size, and with `times`, when it was changed; nothing of the rest (gasho-web's
+/// `EntryRow`).
+fn entry_facts(entry: &DirEntry, now: f64, times: bool) -> Option<String> {
+    let size = entry.size.filter(|_| entry.kind == "file" && !entry.outside)?;
+    Some(match entry.mtime.filter(|_| times) {
+        Some(at) => format!("{} · {}", format_bytes(size), relative_time(at, now)),
+        None => format_bytes(size),
+    })
 }
 
 /// What the panel's parts are drawn with: whether it can read and write, and what it says of an offline working server.
@@ -1128,6 +1207,8 @@ struct Shows {
     online: bool,
     offline: Option<String>,
     now: f64,
+    /// A file's row says when it was changed.
+    times: bool,
 }
 
 fn folder_actions(root: &Root, online: bool, layer: &Slots, cx: &Context<Root>) -> Vec<AnyElement> {
@@ -1141,6 +1222,8 @@ fn folder_actions(root: &Root, online: bool, layer: &Slots, cx: &Context<Root>) 
             .when(can_create, |b| {
                 b.on_click(cx.listener(|this, _, window, cx| this.start_panel_creation(window, cx)))
             })
+            .when_some(root.files.new_file_focus.as_ref(), |b, focus| b.track_focus(focus))
+            .focus_ring(root.files.new_file_focus.as_ref())
             .into_any_element(),
         reload_button(online, root.files.loading, layer, cx).into_any_element(),
     ]
@@ -1328,11 +1411,13 @@ fn render_folder(files: &Files, path: &str, root: &str, shows: &Shows, cx: &Cont
                         .justify_end()
                         .gap_2()
                         .child(
-                            quiet_button("cancel-file-create", "キャンセル", !busy).when(!busy, |b| {
-                                b.on_click(cx.listener(|this, _, _, cx| {
-                                    this.cancel_panel_creation(cx);
-                                }))
-                            }),
+                            quiet_button("cancel-file-create", "キャンセル", !busy)
+                                .debug_selector(|| "cancel-file-create".into())
+                                .when(!busy, |b| {
+                                    b.on_click(cx.listener(|this, _, _, cx| {
+                                        this.cancel_panel_creation(cx);
+                                    }))
+                                }),
                         )
                         .child(
                             button(
@@ -1358,9 +1443,10 @@ fn render_folder(files: &Files, path: &str, root: &str, shows: &Shows, cx: &Cont
             list = list.child(notice("このフォルダーは空です。", MUTED_FG()));
         } else {
             let path = path.to_owned();
-            let now = shows.now;
+            let (now, times) = (shows.now, shows.times);
             list = list.child(
                 div()
+                    .debug_selector(|| "folder-list".into())
                     .rounded(px(RADIUS_XL))
                     .border_1()
                     .border_color(border())
@@ -1375,7 +1461,7 @@ fn render_folder(files: &Files, path: &str, root: &str, shows: &Shows, cx: &Cont
                             dir.entries[rows]
                                 .iter()
                                 .enumerate()
-                                .map(|(i, entry)| folder_row(&root.files, &path, entry, first + i, now, cx))
+                                .map(|(i, entry)| folder_row(&root.files, &path, entry, first + i, now, times, cx))
                                 .collect()
                         }),
                     )),
@@ -1401,7 +1487,16 @@ fn clock(at: f64) -> String {
 }
 
 /// The row `index` of the list of the folder at `path` (gasho-web's `EntryRow`).
-fn folder_row(files: &Files, path: &str, entry: &DirEntry, index: usize, now: f64, cx: &Context<Root>) -> AnyElement {
+/// `times`: the row says when the file was changed.
+fn folder_row(
+    files: &Files,
+    path: &str,
+    entry: &DirEntry,
+    index: usize,
+    now: f64,
+    times: bool,
+    cx: &Context<Root>,
+) -> AnyElement {
     let folder = entry.kind == "dir";
     let file = entry.kind == "file";
     let next_path = join_path(path, &entry.name);
@@ -1425,10 +1520,7 @@ fn folder_row(files: &Files, path: &str, entry: &DirEntry, index: usize, now: f6
         None
     };
     let open = why.is_none();
-    let metadata = entry.size.filter(|_| file && open).map(|size| match entry.mtime {
-        Some(at) => format!("{} · {}", format_bytes(size), relative_time(at, now)),
-        None => format_bytes(size),
-    });
+    let metadata = entry_facts(entry, now, times);
     let row_icon = match (folder, file, entry.link) {
         (true, _, true) => "folder-symlink",
         (true, _, false) => "folder",
@@ -2422,8 +2514,10 @@ fn image_preview(
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use gasho_gpui::state::HubToClient;
-    use gpui::{ScrollDelta, point, size};
+    use gpui::{ScrollDelta, TestAppContext, VisualTestContext, point, size};
+    use serde_json::json;
 
+    use super::super::parts::window_for_test;
     use super::super::tests::{bmp, root_for_test};
     use super::*;
 
@@ -2633,59 +2727,84 @@ mod tests {
         });
     }
 
-    // 4rtofl/Gasho.Epic#466: ← → in the screen's keys (`Root::key_down`) go on to the image before or after, while the
-    // image shown has the keys, with no modifier, and nothing over the screen (the palette, a dialog).
-    #[test]
-    fn the_arrows_go_on_to_the_other_images_only_while_the_image_has_the_keys() {
-        use gpui::{TestAppContext, VisualTestContext};
-
-        use super::super::dialogs::{Dialog, PluginAsk, PluginConfirm};
-        use super::super::parts::window_for_test;
-
-        let mut app = TestAppContext::single();
-        let (root, cx) = window_for_test(&mut app, |cx| {
+    /// A window 1400 wide on s1 of m1, connected: a Claude Code session with two turns, shown a page at a time, where
+    /// `paged`.
+    fn panel_window(app: &mut TestAppContext, paged: bool) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx) = window_for_test(app, |cx| {
             let mut root = root_for_test("m1", "s1", cx);
             let Screen::Connected(live) = &mut root.screen else {
                 panic!("expected connected screen");
             };
-            live.machines.list = serde_json::from_value(serde_json::json!([{
+            let status = if paged { "busy" } else { "idle" };
+            live.machines.list = serde_json::from_value(json!([{
                 "id": "m1", "name": "box", "connected": true,
-                "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}]
+                "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": status}]
             }]))
             .unwrap();
+            if paged {
+                let transcript = &mut live.detail.as_mut().unwrap().transcript;
+                transcript.loaded = true;
+                transcript.start = 100;
+                transcript.entries = serde_json::from_value(json!(
+                    (100..110)
+                        .map(|i| json!({"uuid": format!("e{i}"), "role": "user", "blocks": []}))
+                        .collect::<Vec<_>>()
+                ))
+                .unwrap();
+                transcript.turns = serde_json::from_value(json!([
+                    {"index": 0, "uuid": "e0", "prompt": "最初"},
+                    {"index": 105, "uuid": "e105", "prompt": "最新"}
+                ]))
+                .unwrap();
+            }
             root
         });
         cx.simulate_resize(size(px(1400.), px(900.)));
-        // The image `path` read and drawn in the panel.
-        let shown = |root: &Entity<Root>, cx: &mut VisualTestContext, path: &str| {
-            let image: FileContent = serde_json::from_value(serde_json::json!({
-                "path": path, "size": 1, "mtime": 0, "writable": true, "image": {"mime": "image/png", "data": "AA=="}
-            }))
-            .unwrap();
-            root.update(cx, |root, cx| root.panel_file_received(image, cx));
-            cx.run_until_parked();
-        };
-        let focus_image = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            cx.update(|window, cx| {
-                let focus = root.read(cx).files.image_focus.clone().expect("the image's focus");
-                window.focus(&focus, cx);
-            });
-            cx.run_until_parked();
-            assert!(cx.update(|window, cx| root.read(cx).panel_image_focused(window)));
-        };
-        let open =
-            |root: &Entity<Root>, cx: &mut VisualTestContext| root.read_with(cx, |root, _| open_path(root).to_owned());
+        (root, cx)
+    }
+
+    /// The image `path` read and drawn in the panel.
+    fn show_image(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str) {
+        let image: FileContent = serde_json::from_value(json!({
+            "path": path, "size": 1, "mtime": 0, "writable": true, "image": {"mime": "image/png", "data": "AA=="}
+        }))
+        .unwrap();
+        root.update(cx, |root, cx| root.panel_file_received(image, cx));
+        cx.run_until_parked();
+    }
+
+    fn focus_image(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            let focus = root.read(cx).files.image_focus.clone().expect("the image's focus");
+            window.focus(&focus, cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|window, cx| root.read(cx).panel_image_focused(window)));
+    }
+
+    fn open(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
+        root.read_with(cx, |root, _| open_path(root).to_owned())
+    }
+
+    // 4rtofl/Gasho.Epic#466: ← → in the screen's keys (`Root::key_down`) go on to the image before or after, while the
+    // image shown has the keys, with no modifier, and nothing over the screen (the palette, a dialog).
+    #[test]
+    fn the_arrows_go_on_to_the_other_images_only_while_the_image_has_the_keys() {
+        use super::super::dialogs::{Dialog, PluginAsk, PluginConfirm};
+
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
         root.update(cx, |root, cx| {
             root.open_folder("pics".into(), cx);
             root.panel_message(listing("pics", &["a.png", "b.png", "c.png"]), cx);
             root.open_file("pics/a.png".into(), cx);
         });
-        shown(&root, cx, "pics/a.png");
+        show_image(&root, cx, "pics/a.png");
 
         focus_image(&root, cx);
         cx.simulate_keystrokes("right");
         assert_eq!(open(&root, cx), "pics/b.png");
-        shown(&root, cx, "pics/b.png");
+        show_image(&root, cx, "pics/b.png");
 
         // With a modifier: not the image's.
         for key in ["shift-right", "ctrl-right", "shift-left"] {
@@ -2727,6 +2846,252 @@ mod tests {
         focus_image(&root, cx);
         cx.simulate_keystrokes("left");
         assert_eq!(open(&root, cx), "pics/a.png");
+    }
+
+    // 4rtofl/Gasho.Epic#758: ← → are the image's while its folder has other images (gasho-web's `aria-keyshortcuts`,
+    // which `SessionPages` leaves the keys to): at the first image and the last they go nowhere, and the session's page
+    // stays. An image alone in its folder takes no arrows: they flip the pages.
+    #[test]
+    fn the_arrows_at_the_first_or_last_image_flip_no_page() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, true);
+        let page = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.current(2))
+        };
+        root.update(cx, |root, cx| {
+            root.open_folder("pics".into(), cx);
+            root.panel_message(listing("pics", &["a.png", "b.png"]), cx);
+            root.open_file("pics/a.png".into(), cx);
+        });
+        show_image(&root, cx, "pics/a.png");
+        assert_eq!(page(&root, cx), 1, "the latest page");
+
+        focus_image(&root, cx);
+        cx.simulate_keystrokes("left");
+        assert_eq!(
+            (open(&root, cx), page(&root, cx)),
+            ("pics/a.png".into(), 1),
+            "at the first"
+        );
+        cx.simulate_keystrokes("right");
+        assert_eq!(open(&root, cx), "pics/b.png");
+        show_image(&root, cx, "pics/b.png");
+        focus_image(&root, cx);
+        cx.simulate_keystrokes("right");
+        assert_eq!(
+            (open(&root, cx), page(&root, cx)),
+            ("pics/b.png".into(), 1),
+            "at the last"
+        );
+
+        root.update(cx, |root, cx| {
+            root.open_file("solo/only.png".into(), cx);
+            root.panel_message(listing("solo", &["only.png", "readme.md"]), cx);
+        });
+        show_image(&root, cx, "solo/only.png");
+        focus_image(&root, cx);
+        cx.simulate_keystrokes("left");
+        assert_eq!(
+            (open(&root, cx), page(&root, cx)),
+            ("solo/only.png".into(), 0),
+            "alone in its folder"
+        );
+    }
+
+    // gasho-web's `Editor` keeps the Esc pressed in it (an input method cancels a conversion with it) from the panel
+    // that would close; pressed elsewhere in the panel beside the conversation, it closes it (`SidePanel`).
+    #[test]
+    fn esc_in_the_file_s_editor_closes_no_panel() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        root.update(cx, |root, cx| {
+            root.open_file("notes.md".into(), cx);
+            root.panel_message(file("notes.md", "本文\n"), cx);
+            root.edit_panel_file(cx);
+        });
+        cx.run_until_parked();
+        let editor = root.read_with(cx, |root, cx| {
+            root.files.draft().expect("the editor").input.read(cx).focus_handle(cx)
+        });
+        cx.update(|window, cx| window.focus(&editor, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(open(&root, cx), "notes.md", "the panel stays");
+        assert!(
+            root.read_with(cx, |root, _| root.files.draft().is_some()),
+            "and its editor"
+        );
+
+        let panel = root.read_with(cx, |root, _| root.panel_focus.clone());
+        cx.update(|window, cx| window.focus(&panel, cx));
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(
+            root.read_with(cx, |root, _| root.panel == SidePanel::None),
+            "elsewhere in the panel"
+        );
+    }
+
+    // gasho-web's `moveFileDrafts`: after /clear (s1 goes on as s2), what is written in the session's files goes with it
+    // to its new ID, also in those not open; the panel stays on the file it shows (`App.tsx`'s `movedTo`).
+    #[test]
+    fn a_cleared_session_takes_its_files_being_written_and_its_panel_to_its_new_id() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                for (path, text) in [("other.md", "別の書きかけ"), ("notes.md", "書きかけ")] {
+                    root.open_file(path.into(), cx);
+                    root.panel_message(file(path, "前の文\n"), cx);
+                    root.edit_panel_file(cx);
+                    let draft = root.files.draft().expect("the editor");
+                    draft.input.update(cx, |input, cx| input.set_text(text, cx));
+                }
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list = serde_json::from_value(json!([{
+                    "id": "m1", "name": "box", "connected": true, "sessions": [
+                        {"sessionId": "s2", "cwd": "/repo", "status": "idle", "managed": true, "previousSessionIds": ["s1"]}
+                    ]
+                }]))
+                .unwrap();
+
+                root.follow_cleared(cx);
+
+                let key = |path: &str| FileKey {
+                    machine: "m1".into(),
+                    session_id: "s2".into(),
+                    path: path.into(),
+                };
+                let text = |draft: Option<&Draft>| draft.map(|draft| draft.input.read(cx).text().to_owned());
+                assert_eq!(open_path(root), "notes.md");
+                assert!(root.files.key(false) == Some(&key("notes.md")));
+                assert_eq!(text(root.files.draft()).as_deref(), Some("書きかけ"));
+                assert_eq!(text(root.files.drafts.get(&key("other.md"))).as_deref(), Some("別の書きかけ"));
+                assert!(root.files.drafts.keys().all(|key| key.session_id == "s2"));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // gasho-web's `NewFileForm`: the file made opens in the editor at once, empty, to be saved over the version made
+    // (its hash), before it is read.
+    #[test]
+    fn a_new_file_opens_empty_in_the_editor_before_it_is_read() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                root.open_folder("docs".into(), cx);
+                let folder = root.files.key(true).expect("the folder").clone();
+                root.files.writes.insert(
+                    "make".into(),
+                    Write::Create {
+                        folder,
+                        path: "docs/memo.md".into(),
+                    },
+                );
+                let result: CommandResult = serde_json::from_value(json!({
+                    "ok": true, "written": {"hash": "h0", "size": 0, "mtime": 1}
+                }))
+                .unwrap();
+                root.panel_file_result("make", &result, cx);
+
+                assert_eq!(open_path(root), "docs/memo.md");
+                assert!(root.files.file.is_none(), "not read yet");
+                let draft = root.files.draft().expect("in the editor");
+                assert_eq!(draft.input.read(cx).text(), "");
+                assert_eq!(draft.base_hash.as_deref(), Some("h0"));
+                assert!(!draft.dirty(cx));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // gasho-web's `FolderPanel`: the form closed without making a file, by キャンセル or by Esc, gives the focus back to
+    // 「新しいファイル」, which opened it.
+    #[test]
+    fn the_new_file_form_closed_gives_its_button_the_focus() {
+        for by_key in [false, true] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = panel_window(&mut app, false);
+            root.update(cx, |root, cx| root.open_folder("docs".into(), cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| root.update(cx, |root, cx| root.start_panel_creation(window, cx)));
+            cx.run_until_parked();
+            if by_key {
+                cx.simulate_keystrokes("escape");
+            } else {
+                let cancel = cx.debug_bounds("cancel-file-create").expect("キャンセル");
+                cx.simulate_click(cancel.center(), gpui::Modifiers::none());
+            }
+            cx.run_until_parked();
+            assert!(root.read_with(cx, |root, _| root.files.create.is_none()), "closed");
+            assert_eq!(open_folder_path(&root, cx), "docs", "the panel stays");
+            let button = root.read_with(cx, |root, _| {
+                root.files.new_file_focus.clone().expect("the button's focus")
+            });
+            assert!(cx.update(|window, _| button.is_focused(window)), "by key: {by_key}");
+        }
+    }
+
+    fn open_folder_path(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
+        root.read_with(cx, |root, _| match &root.panel {
+            SidePanel::Folder { path } => path.clone(),
+            _ => panic!("no folder is open"),
+        })
+    }
+
+    // gasho-web's `EntryRow`: a file's size, and when it was changed only where the panel has 20rem inside its padding
+    // (`hidden @xs:inline`).
+    #[test]
+    fn a_file_s_time_shows_beside_its_size_only_in_a_panel_wide_enough() {
+        let now = 1_000_000_000.;
+        let entry = DirEntry {
+            name: "a.md".into(),
+            kind: "file".into(),
+            size: Some(2048),
+            mtime: Some(now - 120_000.),
+            link: false,
+            outside: false,
+        };
+        let size = format_bytes(2048);
+        let both = format!("{size} · {}", relative_time(now - 120_000., now));
+        assert_eq!(entry_facts(&entry, now, shows_times(352.)), Some(both));
+        assert_eq!(entry_facts(&entry, now, shows_times(351.)), Some(size));
+        let folder = DirEntry {
+            kind: "dir".into(),
+            ..entry
+        };
+        assert_eq!(entry_facts(&folder, now, true), None);
+    }
+
+    // gasho-web's scrollbar on the panel's body (`::-webkit-scrollbar`): what it shows gives up the bar's 6px only while
+    // it overflows.
+    #[test]
+    fn the_panel_s_contents_give_up_the_bar_s_6px_only_while_they_overflow() {
+        for (count, gutter) in [(3, 0.), (80, 6.)] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = panel_window(&mut app, false);
+            let names: Vec<String> = (0..count).map(|i| format!("f{i:02}.md")).collect();
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            root.update(cx, |root, cx| {
+                root.open_folder("docs".into(), cx);
+                root.panel_message(listing("docs", &names), cx);
+            });
+            // Drawn once more, as it finds whether it overflows.
+            for _ in 0..2 {
+                root.update(cx, |root, cx| {
+                    root.parts.redraw_dock(cx);
+                    cx.notify();
+                });
+                cx.run_until_parked();
+            }
+            let content = cx.debug_bounds("panel-content").expect("the panel's body");
+            let list = cx.debug_bounds("folder-list").expect("the folder's list");
+            // `px-4` on each side, and the bar's room.
+            assert_eq!(list.size.width, content.size.width - px(32. + gutter), "{count} files");
+        }
     }
 
     #[test]

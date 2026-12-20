@@ -17,9 +17,8 @@ use std::time::Duration;
 use gasho_gpui::motion::Spring;
 use gasho_gpui::state::{BETA_FEATURES, BetaFeature, BetaMissing, CommandResult, Machines};
 use gpui::{
-    AnyElement, App, Bounds, Context, Display, Div, Element, ElementId, Entity, FlexDirection, FocusHandle, FontWeight,
-    GlobalElementId, InspectorElementId, InteractiveElement, LayoutId, Pixels, Point, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Style, Task, Window, div, point, prelude::*, px, relative,
+    AnyElement, App, Context, Display, Div, Entity, FlexDirection, FocusHandle, FontWeight, InteractiveElement, Point,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Style, Task, Window, div, prelude::*, px, relative,
 };
 
 use super::anim::HoverColorsExt;
@@ -28,6 +27,7 @@ use super::input::TextInput;
 use super::layout_mark::Mark;
 use super::scrollbar::ScrollbarsExt;
 use super::search_bar::{BarShape, shaped_search_bar};
+use super::sticky::Sticky;
 use super::stretch_switch::{SwitchSize, stretch_switch};
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stops, act, act_on_key_down, pressable};
 use super::theme::{AMBER_400, DESTRUCTIVE, FOREGROUND, MONO, MUTED_FG, RADIUS_LG, RADIUS_MD, TwText, border_hover};
@@ -297,81 +297,6 @@ fn title() -> Div {
 /// below its top, then 41, 5 below their 36.
 const STUCK_LOWERED: f32 = 12.;
 
-/// The column of the detail beside the list, whose `child` is `sticky top-0`: as the page is scrolled past its top, it
-/// stays at the top of `viewport`, down to the bottom of the column (the list's height, where that is taller).
-struct Sticky {
-    child: AnyElement,
-    viewport: ScrollHandle,
-}
-
-impl Element for Sticky {
-    type RequestLayoutState = LayoutId;
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, LayoutId) {
-        let child = self.child.request_layout(window, cx);
-        // `minmax(0,1fr)`, its child laid out at its own height.
-        let mut style = Style {
-            display: Display::Flex,
-            flex_direction: FlexDirection::Column,
-            flex_grow: 1.,
-            flex_shrink: 1.,
-            flex_basis: relative(0.).into(),
-            ..Style::default()
-        };
-        style.min_size.width = px(0.).into();
-        (window.request_layout(style, [child], cx), child)
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        column: Bounds<Pixels>,
-        child: &mut LayoutId,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let height = window.layout_bounds(*child).size.height;
-        let room = (column.size.height - height).max(px(0.));
-        // Under the window's buttons, its switch at the right stays lower ([`super::window_controls`]).
-        let under = if super::window_controls::shown() {
-            px(STUCK_LOWERED)
-        } else {
-            px(0.)
-        };
-        let down = (self.viewport.bounds().top() + under - column.top()).clamp(px(0.), room);
-        window.with_element_offset(point(px(0.), down), |window| self.child.prepaint(window, cx));
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut LayoutId,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.child.paint(window, cx);
-    }
-}
-
 fn columns(live: &Live, page: &Page, query: &Entity<TextInput>, narrow: bool, cx: &Context<Root>) -> Div {
     let desktop = !narrow;
     let features: Vec<Shown> = live
@@ -480,6 +405,25 @@ fn columns(live: &Live, page: &Page, query: &Entity<TextInput>, narrow: bool, cx
                         })
                         .into_any_element(),
                     viewport: page.scroll.clone(),
+                    // Under the window's buttons, its switch at the right stays lower ([`super::window_controls`]).
+                    top: if super::window_controls::shown() {
+                        px(STUCK_LOWERED)
+                    } else {
+                        px(0.)
+                    },
+                    // `minmax(0,1fr)`, its child laid out at its own height.
+                    style: {
+                        let mut style = Style {
+                            display: Display::Flex,
+                            flex_direction: FlexDirection::Column,
+                            flex_grow: 1.,
+                            flex_shrink: 1.,
+                            flex_basis: relative(0.).into(),
+                            ..Style::default()
+                        };
+                        style.min_size.width = px(0.).into();
+                        style
+                    },
                 })
         } else {
             list

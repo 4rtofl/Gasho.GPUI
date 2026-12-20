@@ -478,6 +478,8 @@ pub struct View<'a> {
     pub(super) tabs: &'a session_tabs::TabSort,
     /// The window is at least 640px wide (Tailwind's `sm:`).
     pub wide: bool,
+    /// The window's width (`100vw`).
+    pub window_width: f32,
     /// The window's height (`100vh`).
     pub tall: Pixels,
     /// The buttons of the message box's toolbar that take the focus.
@@ -573,6 +575,7 @@ pub fn render(
             view.popover,
             view.layers,
             view.controls_room,
+            view.window_width,
             cx,
         ))
         .when(view.header_open, |b| {
@@ -1149,6 +1152,7 @@ fn render_transcript(
                         timestamp: None,
                         title: None,
                         carried: None,
+                        waiting: None,
                     };
                     // The latest turn goes on with the steps of the turns before it (`useCarried`): those of the
                     // last of them, as far as they are loaded.
@@ -1167,7 +1171,7 @@ fn render_transcript(
                                     &entries[..],
                                 )
                             }),
-                            files.at_work,
+                            &[&entries[..]],
                         );
                     }
                     // While the agent works on it, the rows that are not steps, as rows of the conversation
@@ -1190,6 +1194,7 @@ fn render_transcript(
                         clock,
                         detail,
                         files,
+                        pages: None,
                     };
                     reply_card::render(&turn, body, &drawn, cx)
                 }
