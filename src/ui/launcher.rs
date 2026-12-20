@@ -1068,3 +1068,27 @@ impl Root {
         cx.notify();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    // 「通常のアカウントと API 接続があるとき、…API 接続が `<名前> · <モデル名>` と出る」: gasho-web's launch form names
+    // each by `accountChoiceName`, the default said so, with its usage beside it where read.
+    #[test]
+    fn the_launch_form_names_an_api_connection_with_its_model() {
+        let account = |fields: serde_json::Value| -> AgentAccount { serde_json::from_value(fields).unwrap() };
+        let home = account(json!({"id": "home", "status": "available", "default": true, "email": "home@example.com"}));
+        let api = account(
+            json!({"id": "q1", "status": "available", "default": false, "api": {"name": "社内", "model": "qwen3"}}),
+        );
+        assert_eq!(account_label(&home, None), "home@example.com（既定）");
+        assert_eq!(account_label(&api, None), "社内 · qwen3");
+        assert_eq!(
+            account_label(&api, Some("5時間 12%".into())),
+            "社内 · qwen3 · 5時間 12%"
+        );
+    }
+}

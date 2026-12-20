@@ -453,7 +453,7 @@ mod tests {
             .agent_accounts(CLAUDE)
             .and_then(|a| a.accounts.iter().find(|a| a.id == "api"))
             .expect("the API connection");
-        assert_eq!(choice_name(api), "社内 · claude-opus-5-5");
+        assert_eq!(account_choice_name(api), "社内 · claude-opus-5-5");
     }
 
     // 「選ぶと確認のダイアログが出て、キャッシュが切れることが書いてある」

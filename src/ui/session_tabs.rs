@@ -1839,6 +1839,77 @@ mod tests {
     }
 }
 
+/// gasho-web's `SessionHistory` where an API connection can be picked.
+#[cfg(test)]
+mod history_accounts {
+    use gasho_gpui::state::PastConversation;
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn machine(accounts: Value) -> MachineInfo {
+        serde_json::from_value(json!({
+            "id": "m1", "name": "box", "connected": true, "canPickAccount": true,
+            "accounts": {"claude": {"accounts": accounts}}
+        }))
+        .unwrap()
+    }
+
+    fn api() -> Value {
+        json!({"id": "q1", "status": "available", "default": false, "api": {"name": "社内", "model": "qwen3"}})
+    }
+
+    fn list() -> Vec<PastConversation> {
+        vec![PastConversation {
+            session_id: "c1".into(),
+            agent: None,
+            title: None,
+            cwd: "/app".into(),
+            last_activity_at: 0.,
+        }]
+    }
+
+    fn labels(m: &MachineInfo) -> Vec<(&'static str, Vec<String>)> {
+        history_pickers(&list(), m)
+            .into_iter()
+            .map(|(agent, choices)| {
+                let options = history_options(&choices).into_iter().map(|o| o.label.to_string());
+                (agent, options.collect())
+            })
+            .collect()
+    }
+
+    // 「使えるアカウントが API 接続 1 件だけのとき、4 箇所でそのアカウントを選べ」 and 「API 接続が
+    // `<名前> · <モデル名>` と出る」: the past conversations' field offers an API connection even alone, named by
+    // `accountChoiceName`.
+    #[test]
+    fn the_past_conversations_offer_an_api_connection_alone_named_with_its_model() {
+        let alone = machine(json!([{"id": "home", "status": "loginRequired", "default": true}, api()]));
+        assert_eq!(
+            labels(&alone),
+            [(
+                CLAUDE,
+                vec!["会話のときのアカウント".to_owned(), "社内 · qwen3".to_owned()]
+            )]
+        );
+        let both = machine(json!([
+            {"id": "home", "status": "available", "default": true, "email": "home@example.com"},
+            api()
+        ]));
+        assert_eq!(
+            labels(&both),
+            [(
+                CLAUDE,
+                vec![
+                    "会話のときのアカウント".to_owned(),
+                    "home@example.com".to_owned(),
+                    "社内 · qwen3".to_owned()
+                ]
+            )]
+        );
+    }
+}
+
 #[cfg(test)]
 mod place {
     use super::history_place;

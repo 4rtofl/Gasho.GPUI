@@ -348,7 +348,68 @@ impl Root {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use super::*;
+
+    fn machine(accounts: Value) -> MachineInfo {
+        serde_json::from_value(json!({
+            "id": "m1", "name": "box", "connected": true, "canPickAccount": true,
+            "accounts": {"claude": {"accounts": accounts}}
+        }))
+        .unwrap()
+    }
+
+    fn session(account: Option<&str>) -> SessionInfo {
+        SessionInfo {
+            session_id: "s1".into(),
+            account: account.map(str::to_owned),
+            ..SessionInfo::default()
+        }
+    }
+
+    fn api() -> Value {
+        json!({"id": "q1", "status": "available", "default": false, "api": {"name": "社内", "model": "qwen3"}})
+    }
+
+    fn labels(d: &SessionFork) -> Vec<(&str, &str)> {
+        d.accounts
+            .iter()
+            .map(|(id, name)| (id.as_str(), name.as_ref()))
+            .collect()
+    }
+
+    // 「通常のアカウントと API 接続があるとき、…API 接続が `<名前> · <モデル名>` と出る」: gasho-web's `NameDialog`
+    // names each by `accountChoiceName`, the session's own said so.
+    #[test]
+    fn the_fork_names_an_api_connection_with_its_model() {
+        let m = machine(json!([
+            {"id": "home", "status": "available", "default": true, "email": "home@example.com"},
+            api()
+        ]));
+        let d = SessionFork::new(&m, &session(None));
+        assert_eq!(
+            labels(&d),
+            [
+                ("home", "home@example.com（元のセッションと同じ）"),
+                ("q1", "社内 · qwen3")
+            ]
+        );
+        assert_eq!(d.account_field(), None, "the session's own");
+        let d = SessionFork::new(&m, &session(Some("q1")));
+        assert_eq!(labels(&d)[1], ("q1", "社内 · qwen3（元のセッションと同じ）"));
+    }
+
+    // 「使えるアカウントが API 接続 1 件だけのとき、…そのアカウントを選べ、送るペイロードが Web と同じになる」: the only
+    // one offered is picked, and sent, as the session's own (the default's) is not among them.
+    #[test]
+    fn a_fork_where_an_api_connection_alone_is_usable_runs_with_it() {
+        let m = machine(json!([{"id": "home", "status": "loginRequired", "default": true}, api()]));
+        let d = SessionFork::new(&m, &session(None));
+        assert_eq!(labels(&d), [("q1", "社内 · qwen3")]);
+        assert_eq!(d.account.as_deref(), Some("q1"));
+        assert_eq!(d.account_field().as_deref(), Some("q1"));
+    }
 
     // gasho-web's `forkName` and `nameProblem`.
     #[test]
