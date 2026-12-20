@@ -96,6 +96,8 @@ const ICONS: &[(&str, &str)] = &[
     ("check-thick", r#"<path d="M20 6 9 17l-5-5" stroke-width="2.5"/>"#),
     // `<Check className="stroke-[3]">`: the steps done under the clone palette.
     ("check-bold", r#"<path d="M20 6 9 17l-5-5" stroke-width="3"/>"#),
+    // gasho-web's `StepMark`'s own check, 3 wide: a step done beside a reply's card while the agent waits.
+    ("step-check", r#"<path d="M5 12l5 5L20 7" stroke-width="3"/>"#),
     // gasho-web's `ProgressRing` (`r=6` 2 wide in 16, in Lucide's 24): its circle, and the arc that turns on it
     // (`strokeDasharray="10 27.7"`).
     ("progress-ring", r#"<circle cx="12" cy="12" r="9" stroke-width="3"/>"#),
