@@ -4558,12 +4558,19 @@ impl Root {
             && transcript_group::is_shell_input(self.inputs[INPUT].read(cx).text())
     }
 
-    /// Whether the currently open session accepts file attachments.
+    /// Whether the currently open session accepts file attachments, where its box is shown: on its screen, or on Just
+    /// Chat's.
     fn can_attach_open(&self) -> bool {
         let Screen::Connected(live) = &self.screen else {
             return false;
         };
-        matches!(live.route, Route::Session { .. })
+        let shown = match live.route {
+            Route::Session { .. } => true,
+            #[cfg(feature = "just-chat")]
+            Route::JustChat => live.chat.conversation_visible(live),
+            _ => false,
+        };
+        shown
             && live
                 .open_session()
                 .is_some_and(|(m, s)| s.managed && m.connected && attachment::allows_attachments(m, s))
@@ -5130,6 +5137,7 @@ impl Render for Root {
         self.parts.root_drawn();
         if let Screen::Connected(live) = &self.screen {
             accounts::set_unified(live.machines.beta_enabled(UNIFIED_ACCOUNTS));
+            attachment::set_chat_attachments(live.machines.beta_enabled(gasho_gpui::state::CHAT_ATTACHMENTS));
         }
         self.release_images(cx);
         self.restore_home_launcher(cx);
@@ -9604,7 +9612,12 @@ mod tests {
                     page: false,
                     at: 0.,
                 };
-                let rows = composer::waiting_rows(std::slice::from_ref(&typed), session.queued_inputs.as_deref(), 3);
+                let rows = composer::waiting_rows(
+                    std::slice::from_ref(&typed),
+                    session.queued_inputs.as_deref(),
+                    CLAUDE,
+                    3,
+                );
                 let notes: Vec<_> = rows.iter().map(|r| (r.note.as_str(), r.id.as_deref())).collect();
                 assert_eq!(
                     notes,
@@ -9615,6 +9628,17 @@ mod tests {
                     ]
                 );
                 assert!(rows[0].uncancellable);
+                // gasho-web's `joins`: Antigravity's one not typed as an instruction of its own (sent while it comes
+                // back from hibernation or switches its effort level) goes into the work the one before begins.
+                let rows = composer::waiting_rows(&[], session.queued_inputs.as_deref(), ANTIGRAVITY, 3);
+                let notes: Vec<_> = rows.iter().map(|r| r.note.as_str()).collect();
+                assert_eq!(
+                    notes,
+                    [
+                        "前の指示の作業に加わります",
+                        "作業が終わったら送ります · 3 件目になります"
+                    ]
+                );
                 root.cancel_input("q2", cx);
                 let mut wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 assert!(wire.as_object_mut().unwrap().remove("requestId").is_some());

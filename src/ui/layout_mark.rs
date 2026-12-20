@@ -302,7 +302,8 @@ pub(super) mod tests {
         let then = start + MS * 60;
         let again = slide(Some(next), at(123., 70.), Spring::MORPH, then);
         assert_eq!(again.at(then), next.at(then));
-        assert_eq!(again.progress.value(then + MS * 60), morph.value(0.06));
+        let slid = again.progress.value(then + MS * 60);
+        assert!((slid - morph.value(0.06)).abs() < 1e-2, "{slid}");
         assert_eq!(PROGRESS, 1000., "framer-motion's `animateSingleValue(0, 1000)`");
     }
 

@@ -176,7 +176,7 @@ pub(super) fn render(slider: &Slider, change: Change, on: &Listeners<Root>) -> i
             .text_size(px(11.))
             .when(on_it, |b| b.font_weight(FontWeight::MEDIUM))
             .hover_colors(HoverColors::default().text(if on_it { NEUTRAL_100() } else { SUBTLE_FG() }, NEUTRAL_100()))
-            .lasting(100)
+            .duration(0.1)
             .on_click(click(i))
             .child(level.name.clone())
     });
