@@ -119,7 +119,7 @@ fn the_session_screen_lists_the_catalog_with_the_default_and_marks_the_one_used_
     let label = Some("Opus 4.8");
     let now = current(&options, label);
     assert_eq!(now, Some(Current::Model("claude-opus-4-8".into())));
-    let listed = catalog_choices(&catalog, now.as_ref(), label, None, true);
+    let listed = catalog_choices(&catalog, now.as_ref(), label, true);
     assert_eq!(
         names(&listed.top),
         [
@@ -142,7 +142,7 @@ fn the_session_screen_lists_the_catalog_with_the_default_and_marks_the_one_used_
     // A session on the default is named by its own name for it.
     let label = Some("Opus 5.5 (default)");
     let now = current(&options, label);
-    let listed = catalog_choices(&catalog, now.as_ref(), label, None, true);
+    let listed = catalog_choices(&catalog, now.as_ref(), label, true);
     assert_eq!(names(&listed.top)[0], "既定（Opus 5.5）*");
     // A session on Mythos: the model is told by Claude Code's name.
     assert_eq!(
@@ -159,7 +159,7 @@ fn a_chat_lists_the_catalog_without_the_default_and_keeps_a_model_it_does_not_ha
     let catalog = catalog();
     let options = catalog_options(&catalog);
     let label = Some("Opus 5.5");
-    let listed = catalog_choices(&catalog, current(&options, label).as_ref(), label, None, false);
+    let listed = catalog_choices(&catalog, current(&options, label).as_ref(), label, false);
     assert_eq!(
         names(&listed.top),
         ["Opus 5.5*", "Fable 5.2", "Sonnet 5.5", "Haiku 5.5", "Mythos 5.2"]
@@ -168,7 +168,7 @@ fn a_chat_lists_the_catalog_without_the_default_and_keeps_a_model_it_does_not_ha
     let label = Some("Opus 3");
     let now = current(&options, label);
     assert_eq!(now, Some(Current::Keep));
-    let listed = catalog_choices(&catalog, now.as_ref(), label, None, false);
+    let listed = catalog_choices(&catalog, now.as_ref(), label, false);
     assert_eq!(listed.top[0].id, KEEP);
     assert_eq!(names(&listed.top)[0], "Opus 3*");
     assert_eq!(

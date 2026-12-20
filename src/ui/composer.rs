@@ -20,9 +20,9 @@ use gasho_gpui::emoji;
 use gasho_gpui::motion::{Spring, Tween};
 use gasho_gpui::senju;
 use gasho_gpui::state::{
-    AskedQuestion, BackgroundTask, CLAUDE, MachineInfo, PROMPT_TOOLS, PermissionDecision, PermissionRequestInfo,
-    PlanMode, SENJU, ScreenAsk, ScreenLevel, SessionInfo, SessionProfile, SessionStatus, SkillInfo, WaitingInput,
-    agent_name, agent_speaker,
+    AskedQuestion, BackgroundTask, CLAUDE, CatalogModel, MachineInfo, PROMPT_TOOLS, PermissionDecision,
+    PermissionRequestInfo, PlanMode, SENJU, ScreenAsk, ScreenLevel, SessionInfo, SessionProfile, SessionStatus,
+    SkillInfo, WaitingInput, agent_name, agent_speaker,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::now_ms;
@@ -95,7 +95,14 @@ pub fn render(
             )
             .into_any_element(),
         Some((machine, session)) => {
-            let buttons = Buttons::of(machine, session, detail, live.machines.beta_enabled(PROMPT_TOOLS));
+            let catalog = pickers::catalog_of(&live.machines, machine, session);
+            let buttons = Buttons::of(
+                machine,
+                session,
+                detail,
+                live.machines.beta_enabled(PROMPT_TOOLS),
+                catalog,
+            );
             let note = buttons.note();
             let background = offers_background(live, paged);
             let top = pages.map(|pages| page_top(live, machine, session, detail, view, pages.next_number, cx));
@@ -2330,17 +2337,23 @@ pub(super) enum Buttons {
 }
 
 impl Buttons {
-    pub(super) fn of(machine: &MachineInfo, session: &SessionInfo, detail: &Detail, tools: bool) -> Self {
+    /// The buttons of `session`'s box, its models from Claude Code's `catalog` where there is one
+    /// ([`pickers::catalog_of`]), with 「その他のモデル」 open in the list where it was opened.
+    pub(super) fn of(
+        machine: &MachineInfo,
+        session: &SessionInfo,
+        detail: &Detail,
+        tools: bool,
+        catalog: Option<&[CatalogModel]>,
+    ) -> Self {
+        let more = detail.models_more;
         if session.profile != Some(SessionProfile::Chat) {
-            return Self::Session(pickers::session_pickers(
-                machine,
-                session,
-                &detail.picks,
-                now_ms(),
-                tools,
-            ));
+            return Self::Session(
+                pickers::session_pickers(machine, session, &detail.picks, now_ms(), tools, catalog)
+                    .map(|p| p.opened(more)),
+            );
         }
-        Self::Chat(pickers::pickers(machine, session, &detail.picks))
+        Self::Chat(pickers::pickers(machine, session, &detail.picks, catalog).map(|p| p.opened(more)))
     }
 
     /// The buttons drawn, if any.

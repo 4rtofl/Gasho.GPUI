@@ -15,7 +15,7 @@ use crate::ui::theme::rgb;
 use egpui::{PromptModelList, PromptModelListPlacement, PromptModelRow, PromptToolButton};
 use gasho_gpui::model::{self, Choice, Current, KEEP, OwnSwitch};
 use gasho_gpui::motion::Tween;
-use gasho_gpui::state::{ApiConnection, CLAUDE, MachineInfo, SessionInfo};
+use gasho_gpui::state::{ApiConnection, CLAUDE, CatalogModel, MODEL_CATALOG, MachineInfo, Machines, SessionInfo};
 use gpui::{
     AnyElement, ClickEvent, FocusHandle, FontWeight, Hsla, SharedString, Transformation, Window, deferred, div,
     percentage, prelude::*, px, rgba,
@@ -38,7 +38,14 @@ pub(super) enum Pick {
     /// One of the models of an agent that lists its own, or none to keep the session's.
     AgentModel(Option<String>),
     AgentEffort(String),
+    /// Opens 「その他のモデル」 in the model list's place, or goes back from it: nothing is picked.
+    More(bool),
 }
+
+/// The id of the model list's last row, 「その他のモデル」, which opens Claude Code's other models in its place.
+pub(super) const MORE: &str = "gasho:more";
+/// The id of the first row of 「その他のモデル」, which goes back to the upper rows.
+pub(super) const BACK: &str = "gasho:back";
 
 impl Pick {
     pub(super) fn keep(self, picks: &mut Picks) {
@@ -47,15 +54,19 @@ impl Pick {
             Self::Effort(effort) => picks.effort = Some(effort),
             Self::AgentModel(model) => picks.agent_model = model,
             Self::AgentEffort(effort) => picks.agent_effort = Some(effort),
+            Self::More(_) => {}
         }
     }
 }
 
 /// What the buttons show.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Pickers {
-    /// The models to pick from: none where the working server does not switch the model.
+    /// The models to pick from: none where the working server does not switch the model. Made from Claude Code's list
+    /// (the Beta feature [`MODEL_CATALOG`]), the upper rows, with 「その他のモデル」 ([`MORE`]) last where it has others.
     pub(super) models: Vec<Choice>,
+    /// Claude Code's other models, which [`MORE`] opens ([`Pickers::opened`]).
+    pub(super) more: Vec<Choice>,
     /// The id of the one shown as picked.
     pub(super) model: String,
     /// The model shown is not the session's: it is switched to when sending.
@@ -169,7 +180,31 @@ impl Tools {
 }
 
 impl Pickers {
+    /// The list with 「その他のモデル」 open in its place where `more`: 戻る ([`BACK`]), then the other models.
+    pub(super) fn opened(mut self, more: bool) -> Self {
+        if more && !self.more.is_empty() {
+            let back = Choice {
+                id: BACK.into(),
+                name: "戻る".into(),
+                description: Some("その他のモデル".into()),
+                now: false,
+            };
+            self.models = std::iter::once(back).chain(self.more.iter().cloned()).collect();
+        }
+        self
+    }
+
+    /// The model `id` of the list, among its upper rows or its other models.
+    pub(super) fn choice(&self, id: &str) -> Option<&Choice> {
+        self.models.iter().chain(&self.more).find(|m| m.id == id)
+    }
+
     pub(super) fn pick_model(&self, id: &str) -> Pick {
+        match id {
+            MORE => return Pick::More(true),
+            BACK => return Pick::More(false),
+            _ => {}
+        }
         let keeps = Some(id) == self.current.as_deref() || !self.own && id == KEEP;
         let model = (!keeps).then(|| id.to_owned());
         if self.own {
@@ -197,9 +232,62 @@ impl Pickers {
     }
 }
 
+/// The models Claude Code offers `session`'s account where the Beta feature [`MODEL_CATALOG`] is on
+/// ([`MachineInfo::model_catalog_for`]): the lists are made from them. None where it is off or none came, and the
+/// lists are the five of /model as before.
+pub(super) fn catalog_of<'a>(
+    machines: &Machines,
+    machine: &'a MachineInfo,
+    session: &SessionInfo,
+) -> Option<&'a [CatalogModel]> {
+    machine
+        .model_catalog_for(session)
+        .filter(|_| session.agent() == CLAUDE && machines.beta_enabled(MODEL_CATALOG))
+}
+
+/// The names to tell the session's model by: the catalog's where there is one, else those /model gave.
+fn model_names(
+    machine: &MachineInfo,
+    catalog: Option<&[CatalogModel]>,
+) -> std::borrow::Cow<'_, [gasho_gpui::state::ModelOption]> {
+    match catalog {
+        Some(catalog) => std::borrow::Cow::Owned(model::catalog_options(catalog)),
+        None => std::borrow::Cow::Borrowed(&machine.models),
+    }
+}
+
+/// The effort levels offered on the model `shown`: those of Claude Code's list for it (none where it takes none), or
+/// all of them where there is no list or it does not have the model.
+fn effort_levels(catalog: Option<&[CatalogModel]>, shown: &str) -> Option<Vec<Level>> {
+    match catalog.and_then(|c| model::catalog_efforts(c, shown)) {
+        Some([]) => None,
+        Some(levels) => Some(levels.iter().map(|id| Level::of(id)).collect()),
+        None => Some(EFFORTS.iter().map(|(id, ..)| Level::of(id)).collect()),
+    }
+}
+
+/// The upper rows of Claude Code's list with 「その他のモデル」 last where there are others, and the others.
+fn with_more(listed: model::Listed) -> (Vec<Choice>, Vec<Choice>) {
+    let mut top = listed.top;
+    if !listed.more.is_empty() {
+        top.push(Choice {
+            id: MORE.into(),
+            name: "その他のモデル".into(),
+            description: None,
+            now: false,
+        });
+    }
+    (top, listed.more)
+}
+
 /// The buttons of `session`'s message box, with what is `picks`ed: none for an agent that neither is Claude Code nor
-/// lists its own models.
-pub(super) fn pickers(machine: &MachineInfo, session: &SessionInfo, picks: &Picks) -> Option<Pickers> {
+/// lists its own models. The models are Claude Code's `catalog` where there is one ([`catalog_of`]).
+pub(super) fn pickers(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    picks: &Picks,
+    catalog: Option<&[CatalogModel]>,
+) -> Option<Pickers> {
     let agent = session.agent();
     let offers = |feature: &str| model::supports(&machine.features, feature) && machine.can_do(agent, feature);
     let own = machine
@@ -213,9 +301,11 @@ pub(super) fn pickers(machine: &MachineInfo, session: &SessionInfo, picks: &Pick
     if agent != CLAUDE {
         return None;
     }
-    let can_pick_fable = machine.claude_subscription_type.as_deref() != Some("pro");
+    let catalog = catalog.filter(|c| !c.is_empty());
+    // Claude Code's list says whether Fable can be picked, where there is one.
+    let can_pick_fable = catalog.is_some() || machine.claude_subscription_type.as_deref() != Some("pro");
     let fable = Current::Model("fable".into());
-    let current = model::current(&machine.models, session.model.as_deref()).map(|current| {
+    let current = model::current(&model_names(machine, catalog), session.model.as_deref()).map(|current| {
         if !can_pick_fable && current == fable {
             Current::Keep
         } else {
@@ -227,43 +317,59 @@ pub(super) fn pickers(machine: &MachineInfo, session: &SessionInfo, picks: &Pick
         _ => None,
     };
     let api = api_connection(machine, session);
-    let picked = picks
-        .model
-        .as_deref()
-        .filter(|m| api.is_none() && *m != "default" && (can_pick_fable || *m != "fable"));
-    let models = match api {
-        Some(api) => model::api_choices(&api.model),
-        None if offers("model") => model::claude_choices(
-            &machine.models,
-            current.as_ref(),
-            session.model.as_deref(),
-            can_pick_fable,
-            picked,
-        ),
-        None => Vec::new(),
+    let picked = picks.model.as_deref().filter(|m| {
+        api.is_none()
+            && *m != "default"
+            && (can_pick_fable || *m != "fable")
+            && catalog.is_none_or(|c| c.iter().any(|listed| listed.value == *m))
+    });
+    let (models, more) = match api {
+        Some(api) => (model::api_choices(&api.model), Vec::new()),
+        None if offers("model") => match catalog {
+            Some(catalog) => with_more(model::catalog_choices(
+                catalog,
+                current.as_ref(),
+                session.model.as_deref(),
+                false,
+            )),
+            None => (
+                model::claude_choices(
+                    &machine.models,
+                    current.as_ref(),
+                    session.model.as_deref(),
+                    can_pick_fable,
+                    picked,
+                ),
+                Vec::new(),
+            ),
+        },
+        None => (Vec::new(), Vec::new()),
     };
+    let listed = |id: &str| models.iter().chain(&more).find(|m| m.id == id);
     let shown = picked
         .map(str::to_owned)
-        .or_else(|| current_id.clone().filter(|id| models.iter().any(|m| m.id == *id)))
+        .or_else(|| current_id.clone().filter(|id| listed(id).is_some()))
         .unwrap_or_else(|| KEEP.into());
     let effort = picks.effort.clone().or_else(|| session.effort.clone());
     let model_to = picked.filter(|m| Some(*m) != current_id.as_deref());
     let effort_to = picks.effort.as_ref().filter(|e| Some(*e) != session.effort.as_ref());
-    let model_name = models.iter().find(|m| m.id == shown).map(|m| m.name.clone());
+    let model_name = listed(&shown).map(|m| m.name.clone());
     let effort_name = EFFORTS
         .iter()
         .find(|(id, ..)| Some(*id) == effort.as_deref())
         .map(|(_, name, _)| (*name).to_owned());
+    let levels = effort_levels(catalog, &shown);
     Some(Pickers {
         model: shown,
         model_pending: model_to.is_some(),
-        efforts: offers("effort").then(|| Slider {
-            levels: EFFORTS.iter().map(|(id, ..)| Level::of(id)).collect(),
+        efforts: offers("effort").then_some(levels).flatten().map(|levels| Slider {
+            levels,
             value: effort,
             current: session.effort.clone(),
         }),
         note: (model_to.is_some() || effort_to.is_some()).then(|| note(model_name, effort_name)),
         models,
+        more,
         own: false,
         current: current_id,
         ultracode: None,
@@ -283,6 +389,7 @@ pub(super) fn session_pickers(
     picks: &Picks,
     now: f64,
     tools: bool,
+    catalog: Option<&[CatalogModel]>,
 ) -> Option<Pickers> {
     let agent = session.agent();
     let offers = |feature: &str| model::supports(&machine.features, feature) && machine.can_do(agent, feature);
@@ -303,9 +410,11 @@ pub(super) fn session_pickers(
     if agent != CLAUDE {
         return None;
     }
-    let can_pick_fable = machine.claude_subscription_type.as_deref() != Some("pro");
+    let catalog = catalog.filter(|c| !c.is_empty());
+    // Claude Code's list says whether Fable can be picked, where there is one.
+    let can_pick_fable = catalog.is_some() || machine.claude_subscription_type.as_deref() != Some("pro");
     let fable = Current::Model("fable".into());
-    let current = model::current(&machine.models, session.model.as_deref()).map(|current| {
+    let current = model::current(&model_names(machine, catalog), session.model.as_deref()).map(|current| {
         if !can_pick_fable && current == fable {
             Current::Keep
         } else {
@@ -317,22 +426,34 @@ pub(super) fn session_pickers(
         _ => None,
     };
     let api = api_connection(machine, session);
-    let picked = picks
-        .model
-        .as_deref()
-        .filter(|m| api.is_none() && (can_pick_fable || *m != "fable"));
-    let models = match api {
-        Some(api) => model::api_choices(&api.model),
-        None if offers("model") => model::session_choices(
-            &machine.models,
-            machine.models_at,
-            now,
-            current.as_ref(),
-            session.model.as_deref(),
-            can_pick_fable,
-            picked,
-        ),
-        None => Vec::new(),
+    let picked = picks.model.as_deref().filter(|m| {
+        api.is_none()
+            && (can_pick_fable || *m != "fable")
+            && catalog.is_none_or(|c| c.iter().any(|listed| listed.value == *m))
+    });
+    let (models, more) = match api {
+        Some(api) => (model::api_choices(&api.model), Vec::new()),
+        None if offers("model") => match catalog {
+            Some(catalog) => with_more(model::catalog_choices(
+                catalog,
+                current.as_ref(),
+                session.model.as_deref(),
+                true,
+            )),
+            None => (
+                model::session_choices(
+                    &machine.models,
+                    machine.models_at,
+                    now,
+                    current.as_ref(),
+                    session.model.as_deref(),
+                    can_pick_fable,
+                    picked,
+                ),
+                Vec::new(),
+            ),
+        },
+        None => (Vec::new(), Vec::new()),
     };
     let shown = if api.is_some() {
         KEEP.into()
@@ -348,11 +469,14 @@ pub(super) fn session_pickers(
             .unwrap_or_else(|| "default".into())
     };
     let effort = picks.effort.clone().or_else(|| session.effort.clone());
-    let efforts = offers("effort").then(|| Slider {
-        levels: EFFORTS.iter().map(|(id, ..)| Level::of(id)).collect(),
-        value: effort,
-        current: session.effort.clone(),
-    });
+    let efforts = offers("effort")
+        .then(|| effort_levels(catalog, &shown))
+        .flatten()
+        .map(|levels| Slider {
+            levels,
+            value: effort,
+            current: session.effort.clone(),
+        });
     let ultracode = Switch {
         value: picks.ultracode.unwrap_or(session.ultracode),
         current: session.ultracode,
@@ -364,7 +488,7 @@ pub(super) fn session_pickers(
         };
         let tools = Tools {
             ultracode: offers("ultracode").then_some(ultracode),
-            fast: fast_offered(machine, session, &shown).then_some(fast),
+            fast: fast_offered(machine, session, &shown, catalog).then_some(fast),
         };
         (None, (tools.rows().next().is_some()).then_some(tools))
     } else {
@@ -377,6 +501,7 @@ pub(super) fn session_pickers(
         efforts,
         note: None,
         models,
+        more,
         own: false,
         current: current_id,
         ultracode,
@@ -388,18 +513,22 @@ pub(super) fn session_pickers(
 /// The id of the model of the session screen's list that the next message runs on: the one picked, else the one the
 /// session uses ([`KEEP`] where the list does not have it), else the default. [`KEEP`] for a session of an API
 /// connection, which runs its own.
-pub(super) fn next_claude_model(machine: &MachineInfo, session: &SessionInfo, picks: &Picks) -> String {
+pub(super) fn next_claude_model(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    picks: &Picks,
+    catalog: Option<&[CatalogModel]>,
+) -> String {
     if api_connection(machine, session).is_some() {
         return KEEP.into();
     }
-    picks
-        .model
-        .clone()
-        .unwrap_or_else(|| match model::current(&machine.models, session.model.as_deref()) {
+    picks.model.clone().unwrap_or_else(|| {
+        match model::current(&model_names(machine, catalog), session.model.as_deref()) {
             Some(Current::Model(id)) => id,
             Some(Current::Keep) => KEEP.into(),
             None => "default".into(),
-        })
+        }
+    })
 }
 
 /// The API connection `session` runs with (gasho-web's `otherAccount(…)?.api`): its model is the only one offered, and
@@ -409,14 +538,20 @@ pub(super) fn api_connection<'a>(machine: &'a MachineInfo, session: &SessionInfo
 }
 
 /// Whether the session screen's box offers Claude Code's Fast for `session`, the model `shown` picked or used: where
-/// the working server switches it and not on Sonnet or Haiku ([`model::fast_works`]). What is picked is sent only
-/// then.
-pub(super) fn fast_offered(machine: &MachineInfo, session: &SessionInfo, shown: &str) -> bool {
+/// the working server switches it and not on Sonnet or Haiku ([`model::fast_works`]), or, with Claude Code's
+/// `catalog`, on a model it says has it ([`model::catalog_fast`]). What is picked is sent only then.
+pub(super) fn fast_offered(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    shown: &str,
+    catalog: Option<&[CatalogModel]>,
+) -> bool {
     let agent = session.agent();
-    agent == CLAUDE
-        && model::supports(&machine.features, "fast")
-        && machine.can_do(agent, "fast")
-        && model::fast_works(&machine.models, shown, session.model.as_deref())
+    let works = match catalog.filter(|c| !c.is_empty()) {
+        Some(catalog) => model::catalog_fast(catalog, shown, session.model.as_deref()),
+        None => model::fast_works(&machine.models, shown, session.model.as_deref()),
+    };
+    agent == CLAUDE && model::supports(&machine.features, "fast") && machine.can_do(agent, "fast") && works
 }
 
 /// The buttons of a session of an agent that lists its own models (Codex's, Antigravity's): those models, and the
@@ -469,6 +604,7 @@ fn own_pickers(
         }),
         note: (!switch.is_empty()).then(|| note(model_name, effort_name)),
         models,
+        more: Vec::new(),
         own: true,
         current: session.model.clone(),
         ultracode: None,
@@ -506,11 +642,7 @@ pub(super) fn render(
     let mut buttons = Vec::new();
     if !pickers.models.is_empty() {
         let open = popover == Some(Popover::Model);
-        let shown = pickers
-            .models
-            .iter()
-            .find(|m| m.id == pickers.model)
-            .or(pickers.models.first());
+        let shown = pickers.choice(&pickers.model).or(pickers.models.first());
         let name = shown.map(|m| m.name.clone()).unwrap_or_default();
         let pending = pickers.model_pending;
         buttons.push(
@@ -1060,13 +1192,21 @@ fn model_list(
     active: Option<usize>,
     on: &Listeners<Root>,
 ) -> PromptModelList {
+    // 「その他のモデル」 is checked and names the model picked or used where that is among them.
+    let behind = pickers.more.iter().find(|m| m.id == pickers.model);
     let rows: Vec<PromptModelRow> = pickers
         .models
         .iter()
         .map(|m| {
-            let mut row = PromptModelRow::new(m.name.clone()).picked(m.id == pickers.model);
-            if let Some(description) = &m.description {
-                row = row.description(description.clone());
+            let more = m.id == MORE;
+            let mut row = PromptModelRow::new(m.name.clone()).picked(m.id == pickers.model || more && behind.is_some());
+            let description = if more {
+                behind.map(|b| b.name.clone())
+            } else {
+                m.description.clone()
+            };
+            if let Some(description) = description {
+                row = row.description(description);
             }
             if m.now {
                 row = row.badge("いま");

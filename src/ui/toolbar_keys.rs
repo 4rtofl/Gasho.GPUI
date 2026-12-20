@@ -147,7 +147,8 @@ impl Root {
         let (machine, session) = live.open_session()?;
         let detail = live.detail.as_ref()?;
         let tools = live.machines.beta_enabled(gasho_gpui::state::PROMPT_TOOLS);
-        super::composer::Buttons::of(machine, session, detail, tools).pickers()
+        let catalog = super::pickers::catalog_of(&live.machines, machine, session);
+        super::composer::Buttons::of(machine, session, detail, tools, catalog).pickers()
     }
 
     /// The buttons of the toolbar that the focus can come to, in their order: those drawn and not disabled.
@@ -262,6 +263,12 @@ impl Root {
         if self.popover != Some(popover) {
             return;
         }
+        if popover == Popover::Model
+            && let Some(detail) = self.detail_mut()
+        {
+            // Opened on the upper rows.
+            detail.models_more = false;
+        }
         let active = match popover {
             Popover::Model => self
                 .box_pickers()
@@ -295,6 +302,11 @@ impl Root {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if matches!(pick, super::pickers::Pick::More(_)) {
+            // 「その他のモデル」 and 戻る keep the list open.
+            self.pick(pick, false, cx);
+            return;
+        }
         let button = match self.popover {
             Some(Popover::Effort) => Stop::Effort,
             _ => Stop::Model,
