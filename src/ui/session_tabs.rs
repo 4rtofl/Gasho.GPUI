@@ -1955,6 +1955,63 @@ mod history {
             assert_eq!(root.popover, None);
         });
     }
+
+    // gasho-web's `SessionHistory`: its button opens the list only on a working server connected that both lists the
+    // past conversations and starts sessions (`canResume`, `canLaunch`), and says nothing while it cannot be pressed
+    // (`disabled:pointer-events-none`); the list is no wider than the window less 24px (`max-w-[calc(100vw-24px)]`),
+    // and is read again as the connection to the Gasho server comes back while it is open.
+    #[test]
+    fn the_past_conversations_open_where_sessions_start_fit_the_window_and_are_read_again_on_connecting() {
+        use gasho_gpui::ws;
+        use gpui::Modifiers;
+
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let mut m = machine();
+            m.can_resume = true;
+            m.can_launch = false;
+            live(&mut root).machines.list = vec![m].into();
+            root
+        });
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let button = cx.debug_bounds("tabs-history").expect("the button");
+        cx.simulate_click(button.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            root.read_with(cx, |root, _| root.popover),
+            None,
+            "no session starts there"
+        );
+
+        root.update(cx, |root, cx| {
+            live(root).machines.list[0].can_launch = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.simulate_click(button.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(root.read_with(cx, |root, _| root.popover), Some(Popover::History));
+        let popover = cx.debug_bounds("history-popover").expect("the list");
+        assert_eq!(popover.size.width, px(384.));
+
+        cx.simulate_resize(size(px(360.), px(900.)));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let popover = cx.debug_bounds("history-popover").expect("the list");
+        assert_eq!(popover.size.width, px(360. - 24.));
+
+        root.update(cx, |root, cx| {
+            let sent = connect(root, "session.history", cx);
+            root.ws_event(ws::Event::Connected, cx);
+            assert!(sent().is_some(), "read again");
+            root.popover = None;
+            root.ws_event(ws::Event::Connected, cx);
+            assert_eq!(sent(), None, "closed: not read");
+        });
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

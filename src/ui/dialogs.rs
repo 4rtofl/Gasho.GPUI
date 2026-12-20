@@ -4092,7 +4092,7 @@ mod root_tests {
 
     use super::super::devices::DeviceDialog;
     use super::super::tests::root_for_test;
-    use super::super::{INPUT, REPO_PATH, Root, Screen};
+    use super::super::{INPUT, Root, Screen};
     use super::{Control, Dialog, EndOutside, Repos, Stop, WorktreeRemove};
 
     fn machine(value: serde_json::Value) -> MachineInfo {
@@ -4122,13 +4122,13 @@ mod root_tests {
                         "folderRepos": [{"path": "/r1", "worktreeCount": 1}, {"path": "/r2", "worktreeCount": 2}]
                     })),
                     machine(json!({"id": "m2", "name": "away", "connected": false, "repos": [{"path": "/x"}]})),
-                    machine(json!({"id": "m3", "name": "other", "connected": true, "folderRepos": []})),
+                    machine(json!({"id": "m3", "name": "other", "connected": true, "repos": [], "folderRepos": []})),
+                    // An older gasho-daemon, which tells no repositories: none to take off or to register.
+                    machine(json!({"id": "m4", "name": "old", "connected": true})),
                 ]
                 .into();
-                live.dialog = Some(Dialog::Repos(Repos {
-                    target: "m1".into(),
-                    ..Repos::default()
-                }));
+                live.dialog = Some(Dialog::Repos(Repos::default()));
+                root.sync_repo_fields(cx);
                 let m = |s: &str| s.to_owned();
                 assert_eq!(
                     root.dialog_stops(cx).unwrap(),
@@ -4137,17 +4137,21 @@ mod root_tests {
                         control(Control::Unregister(m("m1"), m("/r1")), true),
                         // The repositories offered are found from their search box, which Tab goes to once.
                         (Stop::Search(m("m1")), true),
-                        (Stop::Field(REPO_PATH), true),
+                        // Each working server connected has its field (gasho-web's `MachineRepos`).
+                        (Stop::RepoField(m("m1")), true),
                         // Nothing typed yet.
-                        control(Control::Register, false),
+                        control(Control::Register(m("m1")), false),
                         // Offline: it can be neither taken off nor added to.
                         control(Control::Unregister(m("m2"), m("/x")), false),
-                        control(Control::Target(m("m3")), true),
+                        (Stop::RepoField(m("m3")), true),
+                        control(Control::Register(m("m3")), false),
                     ]
                 );
-                root.set_value(REPO_PATH, "/r3", cx);
+                let field = root.dialog_focus.repo_fields[&m("m1")].input.clone();
+                field.update(cx, |field, cx| field.set_text("/r3", cx));
                 let stops = root.dialog_stops(cx).unwrap();
-                assert_eq!(stops[4], control(Control::Register, true));
+                assert_eq!(stops[4], control(Control::Register(m("m1")), true));
+                assert_eq!(stops[7], control(Control::Register(m("m3")), false), "its own field");
 
                 // Each control gets its focus, kept while it shows.
                 root.sync_dialog_focus(cx);
@@ -4184,10 +4188,7 @@ mod root_tests {
                 "folderRepos": [{"path": "/r/gasho", "worktreeCount": 1}, {"path": "/r/web", "worktreeCount": 2}]
             }))]
             .into();
-            live.dialog = Some(Dialog::Repos(Repos {
-                target: "m1".into(),
-                ..Repos::default()
-            }));
+            live.dialog = Some(Dialog::Repos(Repos::default()));
             cx.notify();
         });
         cx.run_until_parked();
@@ -4232,7 +4233,9 @@ mod root_tests {
         );
         cx.simulate_keystrokes("tab");
         cx.run_until_parked();
-        let path = root.read_with(cx, |root, cx| root.focus(REPO_PATH, cx));
+        let path = root.read_with(cx, |root, cx| {
+            root.dialog_focus.repo_fields[&m("m1")].input.read(cx).focus_handle(cx)
+        });
         assert!(
             cx.update(|window, _| path.is_focused(window)),
             "Tab goes on to the field"
@@ -4242,6 +4245,134 @@ mod root_tests {
         cx.simulate_keystrokes("shift-tab");
         cx.run_until_parked();
         assert!(cx.update(|window, _| unregister.is_focused(window)), "and back");
+    }
+
+    /// A window 1400 × 1600 on the registering dialog, of the working servers `machines`, drawn as it settles.
+    fn repos_window(
+        app: &mut gpui::TestAppContext,
+        machines: Vec<serde_json::Value>,
+    ) -> (Entity<Root>, &mut gpui::VisualTestContext) {
+        let (root, cx) = super::super::parts::window_for_test(app, |cx| root_for_test("m1", "s1", cx));
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.list = machines.into_iter().map(machine).collect::<Vec<_>>().into();
+            live.dialog = Some(Dialog::Repos(Repos::default()));
+            cx.notify();
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(1600.)));
+        // Drawn once more, as its lists find whether they overflow.
+        for _ in 0..2 {
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        (root, cx)
+    }
+
+    // gasho-web's `MachineRepos` (4rtofl/Gasho.Web#54): the registered repositories in a list no taller than 184px, the
+    // rest scrolling in it, which gives up the bar's 6px while it overflows; and each working server connected with its
+    // own field for a folder typed in.
+    #[gpui::test]
+    fn each_server_lists_its_repositories_under_184px_and_has_its_own_field(app: &mut gpui::TestAppContext) {
+        use gpui::px;
+
+        let many: Vec<_> = (0..8).map(|i| json!({"path": format!("/r{i}")})).collect();
+        let (_, cx) = repos_window(
+            app,
+            vec![
+                json!({"id": "m1", "name": "box", "connected": true, "repos": many, "folderRepos": []}),
+                json!({"id": "m2", "name": "other", "connected": true, "repos": [{"path": "/x"}], "folderRepos": []}),
+            ],
+        );
+        let list = cx.debug_bounds("registered-repos-m1").expect("m1's list");
+        assert_eq!(list.size.height, px(184.));
+        let row = cx.debug_bounds("registered-repo-m1-/r0").expect("its first row");
+        // Inside its border, and the bar's room.
+        assert_eq!(row.size.width, list.size.width - px(2. + 6.));
+        let short = cx.debug_bounds("registered-repos-m2").expect("m2's list");
+        let row = cx.debug_bounds("registered-repo-m2-/x").expect("its row");
+        assert_eq!(row.size.width, short.size.width - px(2.), "no bar");
+        assert!(short.size.height < px(184.));
+        for field in ["repo-field-m1", "repo-field-m2"] {
+            assert!(cx.debug_bounds(field).is_some(), "{field}");
+        }
+    }
+
+    // gasho-web's `MachineRepos`: a working server whose gasho-daemon tells no repositories (`repos` undefined) is too
+    // old to register any while it is connected, and tells them once it connects while it is not; one that tells none
+    // registered says so, connected or not.
+    #[gpui::test]
+    fn a_server_that_tells_no_repositories_is_said_to_be_too_old(app: &mut gpui::TestAppContext) {
+        let (_, cx) = repos_window(
+            app,
+            vec![
+                json!({"id": "m1", "name": "old", "connected": true, "folderRepos": []}),
+                json!({"id": "m2", "name": "away", "connected": false}),
+                json!({"id": "m3", "name": "none", "connected": false, "repos": []}),
+            ],
+        );
+        assert!(cx.debug_bounds("repos-old-m1").is_some(), "too old");
+        assert!(cx.debug_bounds("repos-offline-m2").is_some(), "told once it connects");
+        assert!(cx.debug_bounds("repos-none-m3").is_some(), "none registered, offline");
+        for (said, machines) in [
+            ("repos-old", ["m2", "m3"]),
+            ("repos-offline", ["m1", "m3"]),
+            ("repos-none", ["m1", "m2"]),
+        ] {
+            for m in machines {
+                assert!(cx.debug_bounds(format!("{said}-{m}").leak()).is_none(), "{said} of {m}");
+            }
+        }
+        for m in ["m1", "m2", "m3"] {
+            assert!(
+                cx.debug_bounds(format!("repo-field-{m}").leak()).is_none(),
+                "no field on {m}"
+            );
+        }
+    }
+
+    // gasho-web's `max-h-48` list of the sessions that end with the worktree: past it, the list scrolls in itself, and
+    // gives up the bar's 6px while it overflows.
+    #[test]
+    fn the_sessions_ending_with_a_worktree_scroll_past_192px() {
+        use gpui::px;
+
+        use super::super::theme::Ping;
+
+        for (count, gutter) in [(2, 0.), (12, 6.)] {
+            let mut app = gpui::TestAppContext::single();
+            let (root, cx) = super::super::parts::window_for_test(&mut app, |cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Dialog::WorktreeRemove(mut d) = worktree_remove(Some("feat"), false) else {
+                    unreachable!()
+                };
+                d.sessions = (0..count)
+                    .map(|i| (format!("s{i}"), format!("会話 {i}"), gpui::rgb(0x34d399), Ping::Still))
+                    .collect();
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.dialog = Some(Dialog::WorktreeRemove(d));
+                cx.notify();
+            });
+            cx.simulate_resize(gpui::size(px(1400.), px(900.)));
+            for _ in 0..2 {
+                root.update(cx, |_, cx| cx.notify());
+                cx.run_until_parked();
+            }
+            let list = cx.debug_bounds("worktree-remove-sessions").expect("the list");
+            let row = cx.debug_bounds("worktree-remove-session-s0").expect("its first row");
+            // Inside its border and its `p-1`, and the bar's room.
+            assert_eq!(
+                row.size.width,
+                list.size.width - px(2. + 8. + gutter),
+                "{count} sessions"
+            );
+            if gutter > 0. {
+                assert_eq!(list.size.height, px(192.));
+            }
+        }
     }
 
     fn worktree_remove(branch: Option<&str>, busy: bool) -> Dialog {

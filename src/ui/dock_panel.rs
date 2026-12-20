@@ -668,6 +668,21 @@ mod tests {
         assert_eq!(text.font_size, Some(gpui::rems(1.).into()));
     }
 
+    // gasho-web's `GraphPanel` without its session: 「読み込み中…」 before the Gasho server's first snapshot (`synced`),
+    // then why it is not found, by its working server's name where it is known.
+    #[test]
+    fn the_graph_of_a_session_not_found_says_why_once_the_machines_are_known() {
+        assert_eq!(session_not_found(false, Some("box")), "読み込み中…");
+        assert_eq!(
+            session_not_found(true, Some("box")),
+            "このセッションは見つかりません。終了したか、box の gasho-daemon が接続していません。"
+        );
+        assert_eq!(
+            session_not_found(true, None),
+            "このセッションは見つかりません。終了したか、この working server の gasho-daemon が接続していません。"
+        );
+    }
+
     #[test]
     fn panel_minimum_yields_to_a_window_narrower_than_the_panel() {
         assert_eq!(clamp_panel_width(420., 300.), 300.);

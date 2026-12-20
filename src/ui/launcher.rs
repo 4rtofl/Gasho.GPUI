@@ -1068,3 +1068,46 @@ impl Root {
         cx.notify();
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use gpui::{TestAppContext, size};
+    use serde_json::json;
+
+    use super::super::parts::window_for_test;
+    use super::super::tests::root_for_test;
+    use super::super::{LaunchPlacement, Screen};
+    use super::*;
+
+    // gasho-web's `grid gap-3 sm:grid-cols-2`: the working server and the name side by side in a window 640px wide or
+    // wider (`sm:`), one under the other, 12px apart, in a narrower one.
+    #[test]
+    fn the_working_server_and_the_name_stand_side_by_side_only_in_a_window_640_wide() {
+        for (width, beside) in [(640., true), (639., false)] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window_for_test(&mut app, |cx| {
+                let mut root = root_for_test("m1", "s1", cx);
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list = serde_json::from_value(json!([{
+                    "id": "m1", "name": "box", "connected": true, "canLaunch": true, "folders": ["/repo"]
+                }]))
+                .unwrap();
+                root
+            });
+            cx.simulate_resize(size(px(width), px(900.)));
+            root.update(cx, |root, cx| root.new_session(LaunchPlacement::Modal, cx));
+            cx.run_until_parked();
+            let machine = cx.debug_bounds("launch-machine-field").expect("the working server");
+            let name = cx.debug_bounds("launch-name-field").expect("the name");
+            if beside {
+                assert_eq!(name.top(), machine.top(), "{width}");
+                assert!(machine.right() < name.left(), "{width}");
+            } else {
+                assert_eq!(name.top(), machine.bottom() + px(12.), "{width}");
+                assert_eq!(name.left(), machine.left(), "{width}");
+            }
+        }
+    }
+}
