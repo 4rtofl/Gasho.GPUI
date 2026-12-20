@@ -687,8 +687,9 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// Reactions, each with its conversation, with [`REACTIONS`]; a reply's `data-table` as a figure, with
 /// [`REPLY_DATA_TABLE`]; Qwen Code's sessions, with [`QWEN_CODE`]; files attached in a chat's box, with
 /// [`CHAT_ATTACHMENTS`]; the usage limits of Antigravity's accounts, with [`ANTIGRAVITY_USAGE`]; 「アカウントを切り替え」
-/// in a session's 「＋」, with [`SESSION_ACCOUNT_SWITCH`]; 「CVP」 after the model of a session in the Cyber
-/// Verification Program, with [`CVP_MODEL_LABEL`].
+/// in a session's 「＋」, with [`SESSION_ACCOUNT_SWITCH`]; the keys that go over the tabs and open the launch form and
+/// the settings, with [`TAB_SHORTCUTS`]; 「CVP」 after the model of a session in the Cyber Verification Program, with
+/// [`CVP_MODEL_LABEL`].
 pub const BETA_FEATURES: &[&str] = &[
     SIDEBAR_ITEMS,
     UNIFIED_ACCOUNTS,
@@ -701,6 +702,7 @@ pub const BETA_FEATURES: &[&str] = &[
     CHAT_ATTACHMENTS,
     ANTIGRAVITY_USAGE,
     SESSION_ACCOUNT_SWITCH,
+    TAB_SHORTCUTS,
     CVP_MODEL_LABEL,
 ];
 
@@ -758,6 +760,11 @@ pub const ANTIGRAVITY_USAGE: &str = "antigravity-usage";
 /// gasho-daemon hibernates a session of Claude Code and wakes it with another account, on the same conversation. Only
 /// with a gasho-daemon that says [`MachineInfo::can_switch_account`]. Off: no such item.
 pub const SESSION_ACCOUNT_SWITCH: &str = "session-account-switch";
+
+/// The Beta feature of the window's keys of a browser and an editor (4rtofl/Gasho.Epic#1097): Ctrl+Tab and Ctrl+Shift+Tab
+/// over the session's tabs, ⌘1–⌘9 to one of them, ⌘N to the launch form and ⌘, to the settings (Ctrl on Windows and
+/// Linux). It requires no part: this app alone has it. Off, the keys do what they did.
+pub const TAB_SHORTCUTS: &str = "tab-shortcuts";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {

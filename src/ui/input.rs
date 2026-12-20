@@ -13,7 +13,7 @@ use gasho_gpui::text_edit::TextBuffer;
 use gpui::{
     App, AvailableSpace, Bounds, ClipboardEntry, ClipboardItem, Context, CursorStyle, Element, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, FontStyle, FontWeight,
-    GlobalElementId, Image, KeyDownEvent, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    GlobalElementId, Image, KeyDownEvent, Keystroke, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PaintQuad, Pixels, Point, ScrollHandle, SharedString, StrikethroughStyle, Style, Subscription,
     TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, WrappedLine, div, fill, point, prelude::*, px,
     relative, rgba, size,
@@ -131,6 +131,34 @@ pub enum Nav {
     Close,
 }
 
+/// What Ctrl+K deleted last, which Ctrl+Y puts in on macOS (NSTextView's kill buffer): one for all the fields, as macOS
+/// keeps one for an app, and apart from the clipboard.
+#[derive(Default)]
+struct Killed(String);
+
+impl gpui::Global for Killed {}
+
+/// The arrow macOS's Ctrl+N or Ctrl+P stands for, with Shift kept (NSTextView's `moveDown:` and `moveUp:`).
+fn arrow_of(keystroke: &Keystroke) -> Option<Keystroke> {
+    let m = keystroke.modifiers;
+    if !m.control || m.alt || m.platform || m.function {
+        return None;
+    }
+    let key = match keystroke.key.as_str() {
+        "n" => "down",
+        "p" => "up",
+        _ => return None,
+    };
+    Some(Keystroke {
+        modifiers: Modifiers {
+            shift: m.shift,
+            ..Modifiers::default()
+        },
+        key: key.into(),
+        key_char: None,
+    })
+}
+
 pub struct TextInput {
     focus: FocusHandle,
     buffer: TextBuffer,
@@ -199,6 +227,9 @@ pub struct TextInput {
     focused: bool,
     /// What says [`InputEvent::Blur`]: made as the field is first drawn, where the window is known.
     blur: Option<Subscription>,
+    /// Whether a Ctrl+K adds what it deletes to what the one before it kept: nothing but deleting came between them,
+    /// as NSTextView's.
+    kill_appends: bool,
 }
 
 /// A shaped logical line inside [`Layout`]: painted by GPUI in production, or a faithful GPUI wrap-boundary model in
@@ -845,6 +876,7 @@ impl TextInput {
             markdown: false,
             focused: false,
             blur: None,
+            kill_appends: false,
         }
     }
 
@@ -1220,19 +1252,43 @@ impl TextInput {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.key_down_with(event, cx, |text, font_size, runs, wrap_width| {
+        let mac = cfg!(target_os = "macos");
+        // Pressed again as the arrow, Ctrl+N and Ctrl+P do what it does in the field and around it: a list's choice,
+        // the prompts sent.
+        if let Some(arrow) = self.arrow_for(&event.keystroke, mac) {
+            cx.stop_propagation();
+            window.defer(cx, move |window, cx| {
+                window.dispatch_keystroke(arrow, cx);
+            });
+            return;
+        }
+        self.key_down_with(event, mac, cx, |text, font_size, runs, wrap_width| {
             Self::shape_window_lines(window, text, font_size, runs, wrap_width)
         });
     }
 
-    #[cfg(all(test, target_os = "linux"))]
-    fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        self.key_down_with(event, cx, |_, _, _, _| Vec::new());
+    /// The arrow to press in place of `keystroke` ([`arrow_of`]) on macOS: none while the IME is composing, which
+    /// takes the key.
+    fn arrow_for(&self, keystroke: &Keystroke, mac: bool) -> Option<Keystroke> {
+        arrow_of(keystroke).filter(|_| mac && !self.buffer.is_composing())
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        self.key_down_with(event, false, cx, |_, _, _, _| Vec::new());
+    }
+
+    /// A key pressed as on macOS.
+    #[cfg(all(test, target_os = "linux"))]
+    fn mac_key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        self.key_down_with(event, true, cx, |_, _, _, _| Vec::new());
+    }
+
+    /// `mac`: the keys are macOS's.
     fn key_down_with(
         &mut self,
         event: &KeyDownEvent,
+        mac: bool,
         cx: &mut Context<Self>,
         shape: impl FnMut(SharedString, Pixels, &[TextRun], Option<Pixels>) -> Vec<LayoutLine>,
     ) {
@@ -1243,7 +1299,7 @@ impl TextInput {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
         let shift = modifiers.shift;
-        let secondary = modifiers.secondary(cx);
+        let secondary = if mac { modifiers.platform } else { modifiers.control };
         let plain = !modifiers.modified();
         let plain_or_shift = !(Modifiers {
             shift: false,
@@ -1252,9 +1308,20 @@ impl TextInput {
         .modified();
         let editor = self.editor_wrap.is_some();
         // By word: Ctrl, or ⌥ on macOS, where ⌘ goes to the line's end (CodeMirror's `standardKeymap`).
-        let mac = cfg!(target_os = "macos");
         let word = if mac { modifiers.alt } else { modifiers.control };
         let line_edge = mac && modifiers.platform;
+        // macOS's Emacs keys, as NSTextView's (AppKit's `StandardKeyBinding.dict`): Ctrl with a letter, and Shift with
+        // those that move. Ctrl+N and Ctrl+P are pressed as ↓ and ↑ ([`Self::arrow_for`]).
+        let emacs = mac
+            && modifiers.control
+            && !modifiers.alt
+            && !modifiers.platform
+            && !modifiers.function
+            && matches!(
+                keystroke.key.as_str(),
+                "a" | "b" | "d" | "e" | "f" | "h" | "k" | "o" | "t" | "y"
+            );
+        let kill_appends = self.kill_appends;
         let at_first_line = self.layout.as_ref().map_or_else(
             || self.buffer.is_on_first_line(),
             |l| l.is_on_first_visual_line(self.buffer.cursor(), self.visual_line),
@@ -1284,6 +1351,17 @@ impl TextInput {
         match keystroke.key.as_str() {
             // The window's back and forward: a browser's field leaves them to it.
             _ if super::trail::Way::of_key(keystroke).is_some() => return,
+            _ if emacs && self.buffer.is_composing() => return,
+            "a" if emacs => self.buffer.move_to_paragraph_start(shift),
+            "e" if emacs => self.buffer.move_to_paragraph_end(shift),
+            "b" if emacs => self.buffer.move_left(shift),
+            "f" if emacs => self.buffer.move_right(shift),
+            "d" if emacs && !shift => self.buffer.delete(),
+            "h" if emacs && !shift => self.buffer.backspace(),
+            "k" if emacs && !shift => self.kill(kill_appends, cx),
+            "y" if emacs && !shift => self.yank(cx),
+            "t" if emacs && !shift => self.buffer.transpose(),
+            "o" if emacs && !shift && self.buffer.is_multiline() => self.buffer.open_line(),
             // The IME's own, if it did not take it: it would send what is still being converted.
             "enter" if self.buffer.is_composing() => {}
             // Holding the key that confirmed a conversion must not submit the answer.
@@ -1421,6 +1499,35 @@ impl TextInput {
         }
         cx.stop_propagation();
         self.changed(cx);
+        self.kill_appends = match keystroke.key.as_str() {
+            "k" if emacs => true,
+            "d" | "h" if emacs => kill_appends,
+            "backspace" | "delete" => kill_appends,
+            _ => false,
+        };
+    }
+
+    /// Ctrl+K on macOS: deletes to the end of the line, keeping what it deleted for Ctrl+Y, after what the Ctrl+K
+    /// before it kept with `appends`. A password's text is not kept, as it is not copied.
+    fn kill(&mut self, appends: bool, cx: &mut Context<Self>) {
+        let Some(deleted) = self.buffer.delete_to_paragraph_end() else {
+            return;
+        };
+        if self.masked {
+            return;
+        }
+        let killed = &mut cx.default_global::<Killed>().0;
+        if !appends {
+            killed.clear();
+        }
+        killed.push_str(&deleted);
+    }
+
+    /// Ctrl+Y on macOS: puts what Ctrl+K kept in place of the selection (NSTextView's `yank:`).
+    fn yank(&mut self, cx: &mut Context<Self>) {
+        if let Some(Killed(text)) = cx.try_global::<Killed>() {
+            self.buffer.paste(text);
+        }
     }
 
     /// Home and End: to the start or the end of the row the cursor is on as wrapped (CodeMirror's
@@ -1470,6 +1577,7 @@ impl TextInput {
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {
+        self.kill_appends = false;
         let shapes = self.shapes.get_mut();
         if shapes
             .text
@@ -2145,8 +2253,6 @@ fn paint_styled(
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use gpui::Keystroke;
-
     use super::*;
 
     #[test]
@@ -2611,6 +2717,154 @@ mod tests {
         });
     }
 
+    /// Presses `keys` in `field` as on macOS.
+    fn mac(field: &mut TextInput, keys: &[&'static str], cx: &mut Context<TextInput>) {
+        for &k in keys {
+            field.mac_key_down(&key(k), cx);
+        }
+    }
+
+    // macOS's Emacs keys, as NSTextView's: Ctrl+A and Ctrl+E to the ends of the line, Ctrl+F and Ctrl+B a character,
+    // Shift growing the selection, Ctrl+D and Ctrl+H deleting, Ctrl+O only where there are lines. On Linux and
+    // Windows, Ctrl+A still selects everything.
+    #[test]
+    fn macos_ctrl_keys_move_and_delete_as_nstextview_s() {
+        gpui_platform::headless().run(|cx| {
+            let field = cx.new(|cx| TextInput::new(true, "", "", cx));
+            field.update(cx, |field, cx| {
+                field.set_text_at("abc\ndef", 5, cx);
+                mac(field, &["ctrl-a"], cx);
+                assert_eq!(field.selected_range(), 4..4);
+                mac(field, &["ctrl-e"], cx);
+                assert_eq!(field.selected_range(), 7..7);
+                mac(field, &["ctrl-b", "ctrl-b"], cx);
+                assert_eq!(field.selected_range(), 5..5);
+                mac(field, &["ctrl-f"], cx);
+                assert_eq!(field.selected_range(), 6..6);
+                mac(field, &["ctrl-shift-a"], cx);
+                assert_eq!(field.selected_range(), 4..6);
+                mac(field, &["ctrl-shift-b"], cx);
+                assert_eq!(field.selected_range(), 3..6, "the selection's start is its moving end");
+                mac(field, &["ctrl-h"], cx);
+                assert_eq!(field.text(), "abcf");
+                mac(field, &["ctrl-d"], cx);
+                assert_eq!(field.text(), "abc");
+                mac(field, &["ctrl-b", "ctrl-o"], cx);
+                assert_eq!(field.text(), "ab\nc");
+                assert_eq!(field.selected_range(), 2..2);
+                field.key_down(&key("ctrl-a"), cx);
+                assert_eq!(field.selected_range(), 0..4, "Linux's and Windows's Ctrl+A");
+            });
+            let line = cx.new(|cx| TextInput::new(false, "ab", "", cx));
+            line.update(cx, |line, cx| {
+                mac(line, &["ctrl-o"], cx);
+                assert_eq!(line.text(), "ab");
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // NSTextView's kill buffer: Ctrl+K keeps what it deletes for Ctrl+Y, one for all the fields. Another Ctrl+K adds
+    // to it while only deleting came between them; a move or typing starts it again. A password's text is not kept.
+    #[test]
+    fn ctrl_k_keeps_what_it_deletes_for_ctrl_y() {
+        gpui_platform::headless().run(|cx| {
+            let field = cx.new(|cx| TextInput::new(true, "", "", cx));
+            let line = cx.new(|cx| TextInput::new(false, "", "", cx));
+            field.update(cx, |field, cx| {
+                field.set_text_at("abcd\nef", 1, cx);
+                mac(field, &["ctrl-k", "ctrl-k"], cx);
+                assert_eq!(field.text(), "aef");
+                mac(field, &["ctrl-y"], cx);
+                assert_eq!(field.text(), "abcd\nef");
+                assert_eq!(field.selected_range(), 5..5);
+            });
+            line.update(cx, |line, cx| {
+                mac(line, &["ctrl-y"], cx);
+                assert_eq!(line.text(), "bcd", "another field's, without the line break");
+            });
+            field.update(cx, |field, cx| {
+                field.set_text_at("abcd\nef", 2, cx);
+                mac(field, &["ctrl-k", "ctrl-h", "ctrl-k", "ctrl-y"], cx);
+                assert_eq!(field.text(), "acd\nef", "deleting between them keeps adding");
+
+                field.set_text_at("abcd\nefg", 1, cx);
+                mac(field, &["ctrl-k", "ctrl-f", "ctrl-k", "ctrl-y"], cx);
+                assert_eq!(field.text(), "a\nefg", "a move starts it again");
+
+                field.set_text_at("abcd\nef", 1, cx);
+                mac(field, &["ctrl-k"], cx);
+                field.apply_replace_text(None, "x", cx);
+                mac(field, &["ctrl-k", "ctrl-y"], cx);
+                assert_eq!(field.text(), "ax\nef", "typing starts it again");
+            });
+            let password = cx.new(|cx| {
+                let mut password = TextInput::new(false, "secret", "", cx);
+                password.set_masked(true, cx);
+                password
+            });
+            password.update(cx, |password, cx| {
+                password.set_text_at("secret", 0, cx);
+                mac(password, &["ctrl-k"], cx);
+                assert_eq!(password.text(), "");
+            });
+            assert_eq!(cx.global::<Killed>().0, "\n");
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // While the IME composes, the Ctrl keys are its own: the text being converted stays as it is.
+    #[test]
+    fn the_ime_keeps_the_ctrl_keys_while_composing() {
+        with_prompt("ab", |prompt, cx, events| {
+            prompt.update(cx, |p, cx| p.apply_replace_and_mark_text(None, "にほん", None, cx));
+            events.borrow_mut().clear();
+            prompt.update(cx, |p, cx| {
+                let at = p.selected_range();
+                let keys = [
+                    "ctrl-a",
+                    "ctrl-e",
+                    "ctrl-b",
+                    "ctrl-f",
+                    "ctrl-d",
+                    "ctrl-h",
+                    "ctrl-k",
+                    "ctrl-y",
+                    "ctrl-t",
+                    "ctrl-o",
+                    "ctrl-shift-a",
+                ];
+                mac(p, &keys, cx);
+                assert_eq!(p.text(), "abにほん");
+                assert!(p.is_composing());
+                assert_eq!(p.selected_range(), at);
+                assert_eq!(p.arrow_for(&key("ctrl-n").keystroke, true), None);
+            });
+            assert!(events.borrow().is_empty());
+        });
+    }
+
+    // Ctrl+N and Ctrl+P on macOS are pressed as ↓ and ↑, Shift kept, so they do what the arrows do: here the prompts
+    // sent, at the end of the message box.
+    #[test]
+    fn ctrl_n_and_ctrl_p_are_pressed_as_the_arrows() {
+        with_prompt("ab", |prompt, cx, events| {
+            let field = prompt.read(cx);
+            let arrow = |k: &'static str, mac: bool| field.arrow_for(&key(k).keystroke, mac);
+            assert_eq!(arrow("ctrl-n", true), Some(key("down").keystroke));
+            assert_eq!(arrow("ctrl-shift-p", true), Some(key("shift-up").keystroke));
+            assert_eq!(arrow("ctrl-alt-n", true), None);
+            assert_eq!(arrow("cmd-n", true), None);
+            assert_eq!(arrow("ctrl-n", false), None, "Linux's and Windows's Ctrl+N");
+            let down = KeyDownEvent {
+                keystroke: arrow("ctrl-n", true).unwrap(),
+                ..key("ctrl-n")
+            };
+            prompt.update(cx, |p, cx| p.mac_key_down(&down, cx));
+            assert_eq!(*events.borrow(), vec!["history-down"]);
+        });
+    }
+
     #[test]
     fn unchanged_backspace_and_delete_do_not_emit_edited() {
         with_prompt("recalled", |prompt, cx, events| {
@@ -2875,7 +3129,7 @@ mod tests {
                 });
                 p.set_text_at(text, 0, cx);
                 assert!(p.layout.is_none());
-                p.key_down_with(&key("down"), cx, shape_for_width);
+                p.key_down_with(&key("down"), false, cx, shape_for_width);
             });
             assert!(
                 events.borrow().is_empty(),
