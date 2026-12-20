@@ -1810,8 +1810,11 @@ mod tests {
     #[test]
     fn plans_are_named_as_people_call_them() {
         assert_eq!(plan_label(Some("max")).as_deref(), Some("Max"));
+        assert_eq!(plan_label(Some("pro")).as_deref(), Some("Pro"));
+        // 4rtofl/Gasho.Epic#1122: gasho-daemon tells Claude's Ultra plan as "ultra".
+        assert_eq!(plan_label(Some("ultra")).as_deref(), Some("Ultra"));
         assert_eq!(plan_label(Some("ENTERPRISE")).as_deref(), Some("Enterprise"));
-        assert_eq!(plan_label(Some("ultra")).as_deref(), Some("ultra"));
+        assert_eq!(plan_label(Some("something")).as_deref(), Some("something"));
         assert_eq!(plan_label(Some("")), None);
         assert_eq!(plan_label(None), None);
     }
