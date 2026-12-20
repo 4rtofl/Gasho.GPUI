@@ -1612,6 +1612,28 @@ mod tests {
         std::fs::remove_dir_all(note.parent().unwrap()).ok();
     }
 
+    // gasho-web's `sendFromPlugin`: what Just Chat's box sends says it comes from the plugin (`via`), for the
+    // operations log.
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn a_chat_s_message_says_it_comes_from_just_chat(app: &mut gpui::TestAppContext) {
+        let (url, next) = super::super::test_hub::ws_hub(&["session.input"]);
+        let (root, cx) = crate::ui::parts::window_for_test(app, |cx| super::super::tests::root_for_test("", "", cx));
+        root.update(cx, |root, cx| {
+            super::super::tests::connect_for_test(root, &url, cx);
+            open_chat_taking_files(root, false);
+            root.chat_sync(cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        root.update(cx, |root, cx| {
+            root.inputs[INPUT].update(cx, |input, cx| input.set_text("hi", cx));
+            root.send_input(cx);
+        });
+        let sent = next();
+        assert_eq!((&sent["text"], &sent["via"]), (&json!("hi"), &json!("just-chat")));
+    }
+
     // The files go with the text as a session's do, and the conversation shows them. Refused (gasho-daemon says why:
     // Antigravity's chat takes images only, a chat started before it could read files), the text and the files come
     // back in the box, and why is said.

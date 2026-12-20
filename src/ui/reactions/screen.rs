@@ -9,7 +9,7 @@
 //! under it the conversation, its posts among its pages), the records of the runs, or the screen with none. While the
 //! window is narrow, the list and the right take the whole width in turn, as Just Chat's do.
 
-use gasho_gpui::automation::glyph;
+use gasho_gpui::automation::{Automation, glyph};
 use gasho_gpui::state::CLAUDE;
 use gasho_gpui::usage::now_ms;
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px};
@@ -25,7 +25,7 @@ use super::super::sidebar;
 use super::super::sidebar::reactions::row_glyph;
 use super::super::theme::{
     AMBER_400, BACKGROUND, DESTRUCTIVE, EMERALD, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, RED_500, SKY_400, SURFACE,
-    SURFACE_HOVER, TwText, alpha, border, rgb, switch,
+    SURFACE_HOVER, TwText, alpha, border, button, rgb, switch,
 };
 use super::super::window_controls;
 use super::super::{Detail, INPUT, Link, Live, PAGE_QUERY, Root};
@@ -154,6 +154,18 @@ fn reaction_list(
                         )
                         .child(div().flex_1().min_w_0().child("記録")),
                 )
+                // Narrow, as there is no right to say so with its button (gasho-web's `md:hidden`).
+                .when(narrow && live.machines.received && list.is_empty(), |b| {
+                    b.child(
+                        div()
+                            .debug_selector(|| "reactions-list-none".into())
+                            .px_2()
+                            .py_3()
+                            .tw_text_xs()
+                            .text_color(MUTED_FG())
+                            .child("Reaction はまだありません"),
+                    )
+                })
                 .children(groups.into_iter().map(|(group, items)| {
                     div()
                         .debug_selector(move || format!("reaction-group-{}", group.title()))
@@ -477,12 +489,19 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
             .when(can_switch, |b| {
                 b.on_click(cx.listener(move |this, _, _, cx| this.switch_reaction(&m, &i, !on, cx)))
             });
-        let run = a.defined().is_some().then(|| {
-            let why = cannot_run(a);
+        // gasho-web's `runningNow`: while a post of it works, it is not run again.
+        let running_now = (live.reaction_records.posts(&machine, &id).iter()).any(|run| run.working());
+        let run = (!a.draft).then(|| {
+            let why = cannot_run(a).or(running_now.then_some("動いています"));
+            let face = if reactions.running(&key) {
+                Face::Spinner
+            } else {
+                Face::Icon("play")
+            };
             let (m, i) = (machine.clone(), id.clone());
             icon_button(
                 "reaction-run",
-                "play",
+                face,
                 why.unwrap_or("今すぐ動かす"),
                 why.is_none() && !busy && online,
                 cx,
@@ -492,7 +511,7 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
         let (m, i) = (machine.clone(), id.clone());
         let edit = icon_button(
             "reaction-edit",
-            "pencil",
+            Face::Icon("pencil"),
             "名前と絵文字を変える",
             online,
             cx,
@@ -501,7 +520,7 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
         let k = key.clone();
         let remove = icon_button(
             "reaction-remove",
-            "trash-2",
+            Face::Icon("trash-2"),
             "削除",
             online && !busy,
             cx,
@@ -521,19 +540,25 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
             .child(remove)
             .into_any_element()
     };
-    let error = reactions.error(&key).map(|e| {
+    // What failed here, else what gasho-daemon tells failed of it (gasho-web's `error || a.error`).
+    let error = reactions.error(&key).or(a.error.as_deref()).map(|e| {
         div()
             .debug_selector(|| "reaction-error".into())
             .flex_none()
+            .border_b_1()
+            .border_color(border())
             .px_3()
-            .py_1()
+            .py(px(6.))
             .tw_text_xs()
             .text_color(DESTRUCTIVE())
             .child(e.to_owned())
     });
     let conversation = match live.detail.as_ref().filter(|d| root.reactions.shows(r, d)) {
         Some(detail) => conversation(root, live, detail, wide, cx),
-        None => notice("会話を用意しています…").into_any_element(),
+        None => match reactions.chat_error(&key) {
+            Some(why) => chat_failed(why, machine, id, cx).into_any_element(),
+            None => notice("会話を用意しています…").into_any_element(),
+        },
     };
     div()
         .debug_selector(|| "reaction-chat".into())
@@ -611,16 +636,23 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
     detail::render_conversation(live, detail, root.inputs[INPUT].clone(), &view, transcript, cx).into_any_element()
 }
 
+/// What a button of a conversation's heading shows.
+#[derive(Clone, Copy)]
+enum Face {
+    Icon(&'static str),
+    /// The `LoaderCircle` turning, while what it asked waits for its answer.
+    Spinner,
+}
+
 /// Just Chat's `ICON_BUTTON`: an icon in a square of 28, named on hover, that brightens under the pointer.
 fn icon_button(
     id: &'static str,
-    name: &'static str,
+    face: Face,
     label: &'static str,
     enabled: bool,
     cx: &Context<Root>,
     press: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static,
 ) -> impl IntoElement {
-    let icon = icon(name, 16., MUTED_FG());
     div()
         .id(id)
         .debug_selector(move || id.into())
@@ -638,12 +670,55 @@ fn icon_button(
             b.cursor_pointer()
                 .on_click(cx.listener(move |root, _, window, cx| press(root, window, cx)))
         })
-        .child(if enabled {
-            icon.group_hover_now(id, |s| s.text_color(FOREGROUND()))
-                .into_any_element()
-        } else {
-            icon.into_any_element()
+        .child(match face {
+            Face::Icon(name) if enabled => icon(name, 16., MUTED_FG())
+                .group_hover_now(id, |s| s.text_color(FOREGROUND()))
+                .into_any_element(),
+            Face::Icon(name) => icon(name, 16., MUTED_FG()).into_any_element(),
+            Face::Spinner => div()
+                .debug_selector(move || format!("{id}-spinner"))
+                .child(detail::place(
+                    anim::spinner(
+                        SharedString::from(format!("{id}-spinner")),
+                        "loader-circle",
+                        16.,
+                        MUTED_FG(),
+                    ),
+                    None,
+                ))
+                .into_any_element(),
         })
+}
+
+/// Where a Reaction's conversation would be, once it could not be had (gasho-web's `Conversation` with `error`): why,
+/// and 「もう一度」, which asks for it again.
+fn chat_failed(why: &str, machine: String, id: String, cx: &Context<Root>) -> Div {
+    // `Notice`, whose lines stack.
+    div()
+        .debug_selector(|| "reaction-chat-failed".into())
+        .mx_auto()
+        .w_full()
+        .max_w(px(512.))
+        .p_6()
+        .flex()
+        .flex_col()
+        .tw_text_sm()
+        .text_color(MUTED_FG())
+        .child("会話を用意できませんでした。")
+        .child(
+            div()
+                .debug_selector(|| "reaction-chat-error".into())
+                .mt_1()
+                .text_color(DESTRUCTIVE())
+                .child(why.to_owned()),
+        )
+        .child(
+            div().mt_3().flex().child(
+                button("reaction-chat-retry", "もう一度", true)
+                    .debug_selector(|| "reaction-chat-retry".into())
+                    .on_click(cx.listener(move |this, _, _, cx| this.retry_reaction_chat(&machine, &id, cx))),
+            ),
+        )
 }
 
 /// Just Chat's `BUTTON` (`b7`), or its `DANGER` in red.
@@ -685,8 +760,18 @@ fn small_button(
         .child(label)
 }
 
+/// What the first screen of a conversation with no page yet says to write in it: of a draft, what to decide; of one
+/// defined, what can be changed there (gasho-web's `empty`).
+pub(super) fn intro_text(a: &Automation) -> &'static str {
+    if a.draft {
+        "この会話で、いつ何をするかを決めます。たとえば「4rtofl/Gasho.Epic の PR に変更の要求のレビューが付いたら、その worktree で /auto-review-triage を流して」と書いてください。"
+    } else {
+        "この会話で、出来事・条件・送る文を変えたり、止めたりできます。動いた結果は、ここに投稿されます。"
+    }
+}
+
 /// The first screen of a conversation with no page yet: the Reaction's glyph and name, and what to write.
-pub(in crate::ui) fn intro(a: &gasho_gpui::automation::Automation) -> AnyElement {
+pub(in crate::ui) fn intro(a: &Automation) -> AnyElement {
     let (text, emoji) = glyph(a);
     div()
         .debug_selector(|| "reaction-intro".into())
@@ -725,9 +810,7 @@ pub(in crate::ui) fn intro(a: &gasho_gpui::automation::Automation) -> AnyElement
                 .tw_text_sm()
                 .line_height(gpui::relative(1.625))
                 .text_color(MUTED_FG())
-                .child(
-                    "この会話で、いつ何をするかを決めます。たとえば「4rtofl/Gasho.Epic の PR に変更の要求のレビューが付いたら、その worktree で /auto-review-triage を流して」と書いてください。",
-                ),
+                .child(intro_text(a)),
         )
         .into_any_element()
 }

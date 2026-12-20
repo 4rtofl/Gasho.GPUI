@@ -30,8 +30,8 @@ use egpui::ai_response::{AIResponse, AIResponseActions, AIResponseHeader, AIResp
 use gasho_gpui::markdown::js_space;
 use gasho_gpui::reply_turns::{self, ReplyStatus, Step as TurnStep};
 use gasho_gpui::state::{
-    BackgroundTask, CVP_MODEL_LABEL, ClientToHub, CommandResult, SessionAwaiting, SessionStatus, TranscriptBlock,
-    TranscriptEntry, TurnTitle, agent_speaker,
+    BackgroundTask, CLAUDE, CVP_MODEL_LABEL, ClientToHub, CommandResult, MachineInfo, SessionAwaiting, SessionInfo,
+    SessionStatus, TranscriptBlock, TranscriptEntry, TurnTitle, agent_speaker,
 };
 use gasho_gpui::transcript_group::{Call, CallState, Item, is_shell_input};
 use gasho_gpui::turns;
@@ -88,6 +88,9 @@ pub(super) struct LiveTurn {
     pub(super) stopping: Option<Option<String>>,
     /// What the last stop said, and whether it failed.
     pub(super) stop_said: Option<(SharedString, bool)>,
+    /// The session the work in the background is stopped in (its working server and id): a post's at its work, or none
+    /// for the open session.
+    pub(super) session: Option<(String, String)>,
 }
 
 /// Whether the conversation shows the work the open session runs in the background, in its latest turn
@@ -130,8 +133,29 @@ pub(super) fn cards_of(live: &Live) -> Option<CardsOf> {
             connected: machine.connected,
             stopping: detail.stopping.as_ref().map(|(_, task)| task.clone()),
             stop_said: detail.stop_said.clone(),
+            session: None,
         },
     })
+}
+
+/// What the card of a post says of the session `session` it is at work in (gasho-web's `RunPost`'s `cards`): Claude
+/// answers, with the session's model; the work it runs in the background is stopped in it, from the screen of the
+/// conversation open (`detail`).
+pub(super) fn cards_of_post(machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> CardsOf {
+    CardsOf {
+        model: reply_turns::model_label(session.model.as_deref()).map(Into::into),
+        speaker: SharedString::from(agent_speaker(CLAUDE).to_owned()),
+        can_send: false,
+        agent: SharedString::from(CLAUDE),
+        live: LiveTurn {
+            awaiting: session.awaiting.clone(),
+            background: session.background.clone(),
+            connected: machine.connected,
+            stopping: detail.stopping.as_ref().map(|(_, task)| task.clone()),
+            stop_said: detail.stop_said.clone(),
+            session: Some((machine.id.clone(), session.session_id.clone())),
+        },
+    }
 }
 
 /// What a card keeps of its own, by its key.
@@ -1041,6 +1065,7 @@ impl Root {
             agent_model: None,
             agent_effort: None,
             files: None,
+            via: None,
         });
         let Some(detail) = &mut live.detail else {
             return;

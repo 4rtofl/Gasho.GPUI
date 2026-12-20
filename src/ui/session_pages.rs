@@ -283,12 +283,30 @@ impl<'a> Pages<'a> {
     }
 }
 
+/// What a post's page is called among the turns, before its run's id (gasho-web's `POST_UUID`).
+const POST_UUID: &str = "post:";
+
+/// Whether a page is a post's.
+fn is_post(turn: &TranscriptTurn) -> bool {
+    turn.uuid.starts_with(POST_UUID)
+}
+
+/// The page of the turn before page `i`, past the posts between them (gasho-web's `pageOfTurn` of the turn before).
+fn turn_before(turns: &[TranscriptTurn], i: usize) -> Option<usize> {
+    (0..i).rev().find(|&j| !is_post(&turns[j]))
+}
+
+/// The page of the turn after page `i`, past the posts between them.
+fn turn_after(turns: &[TranscriptTurn], i: usize) -> Option<usize> {
+    (i + 1..turns.len()).find(|&j| !is_post(&turns[j]))
+}
+
 /// A post as the pages take it: a turn that begins where the next turn does (`index`), so that the turn before it
 /// ends there; its time, the event as what it was asked, and the session's last reply as its answer.
 fn post_turn(run: &AutomationRun, index: u64, offset: i64) -> TranscriptTurn {
     TranscriptTurn {
         index,
-        uuid: format!("post:{}", run.id),
+        uuid: format!("{POST_UUID}{}", run.id),
         ts: Some(iso_time(run.at)),
         prompt: event_text(&run.event, offset),
         end_ts: run.finished_at.map(iso_time),
@@ -388,7 +406,7 @@ impl PageTurn {
 pub(super) struct ComposerPages<'a> {
     /// The request whose card takes the place of the message box: the first one, until 指示を書く.
     pub card: Option<&'a PermissionRequestInfo>,
-    /// The number of the turns, while another page than the latest is shown: put before the cards' headings.
+    /// The number of the latest turn's page, while another page than it is shown: put before the cards' headings.
     pub prefix: Option<usize>,
     /// The number the next instruction of its own gets.
     pub next_number: usize,
@@ -397,15 +415,16 @@ pub(super) struct ComposerPages<'a> {
 /// What the message box says in the conversation of a Reaction not decided yet, before it begins (the prototype's).
 const REACTION_PLACEHOLDER: &str = "いつ何をするかを書く";
 
-/// What the message box says on the pages, among `total` turns: on the latest page or another, while the latest turn
-/// works (or waits) or not. `after_work`: for an agent that keeps what is sent while it works until the work is done,
-/// and sends it then as the next turn (Codex), the instructions that wait so already ([`queued_next`]).
-fn page_placeholder(total: usize, latest: bool, working: bool, after_work: Option<usize>) -> String {
+/// What the message box says on the pages, among `total` pages, of which the latest turn's is the `live_turn`th (a
+/// post may come after it): on the latest page or another, while the latest turn works (or waits) or not. `after_work`:
+/// for an agent that keeps what is sent while it works until the work is done, and sends it then as the next turn
+/// (Codex), the instructions that wait so already ([`queued_next`]).
+fn page_placeholder(total: usize, live_turn: usize, latest: bool, working: bool, after_work: Option<usize>) -> String {
     match (working, latest, after_work) {
         (true, true, Some(_)) => "作業のあとに送る指示".into(),
         (true, false, Some(queued)) => format!("送ると作業のあとに {} 件目になります", total + queued + 1),
         (true, true, None) => "割り込んで指示する".into(),
-        (true, false, None) => format!("送ると {total} 件目の作業に届きます"),
+        (true, false, None) => format!("送ると {live_turn} 件目の作業に届きます"),
         (false, true, _) => "続けて指示する".into(),
         (false, false, _) => format!("送ると {} 件目になり、最新へ移ります", total + 1),
     }
@@ -542,19 +561,22 @@ impl Live {
 
     /// What the message box shows for the pages: on the pages of a session started from Gasho.
     pub(super) fn composer_pages(&self) -> Option<ComposerPages<'_>> {
-        let total = self.pages()?.turns.len();
+        let pages = self.pages()?;
+        let total = pages.turns.len();
+        // gasho-web's `liveTurnPage`, while the page shown is not the latest turn's (`latestTurn`).
+        let live_turn = pages.latest_turn();
         let (_, session) = self.open_session()?;
         let detail = self.detail.as_ref()?;
         if !session.managed {
             return None;
         }
-        let latest = total == 0 || detail.paging.current(total) == total - 1;
+        let cur = detail.paging.current(total);
         Some(ComposerPages {
             card: session
                 .permission_requests
                 .first()
                 .filter(|r| detail.paging.writing_for.as_deref() != Some(r.id.as_str())),
-            prefix: (!latest).then_some(total),
+            prefix: live_turn.filter(|&i| i != cur).map(|i| i + 1),
             next_number: total + 1,
         })
     }
@@ -579,7 +601,8 @@ impl Live {
         // Claude Code and Antigravity take what is sent while they work into that work; Codex keeps it until the work is
         // done, and sends it then as the next turn (gasho-web's `afterWork`).
         let after_work = session.filter(|s| s.agent() == CODEX).map(queued_next);
-        page_placeholder(total, latest, self.latest_works(&pages), after_work).into()
+        let live_turn = pages.latest_turn().map_or(total, |i| i + 1);
+        page_placeholder(total, live_turn, latest, self.latest_works(&pages), after_work).into()
     }
 
     /// Whether the latest turn works or waits (gasho-web's `working`): a message sent then goes to it.
@@ -1118,7 +1141,10 @@ pub(super) fn render(
                     replied: end_time(&turns[cur], clock),
                     offset: clock.offset(),
                 };
-                reactions::post_page(&post, detail, scale, layer, cx)
+                let at_work = run
+                    .working()
+                    .then(|| post_at_work(live, machine, run, detail, &shown, cx));
+                reactions::post_page(&post, at_work.flatten(), detail, scale, layer, cx)
             }
             (None, None) => page_view(detail, turns, cur, &states, skills, &shown, cx),
         };
@@ -1381,6 +1407,55 @@ struct Shown<'a> {
     under: f32,
 }
 
+/// What the session a post is at work in does now (gasho-web's `RunWorking`): the card of its latest page, as the latest
+/// page of a session shows it, once its working server lists it and its latest turn is read whole.
+fn post_at_work(
+    live: &Live,
+    machine: &MachineInfo,
+    run: &AutomationRun,
+    detail: &Detail,
+    shown: &Shown<'_>,
+    cx: &Context<Root>,
+) -> Option<AnyElement> {
+    let session_id = run.session_id.as_deref()?;
+    let session = (machine.sessions.iter()).find(|s| s.session_id == session_id && s.managed)?;
+    let transcript = live.at_work.transcript(&machine.id, session_id)?;
+    let turns = transcript.turns.as_deref()?;
+    let range = turns::turn_range(
+        turns,
+        turns.len().checked_sub(1)?,
+        transcript.start,
+        transcript.entries.len(),
+    )?;
+    let cards = reply_card::cards_of_post(machine, session, detail);
+    let card = reply_card::Turn {
+        key: format!("post-{}", run.id),
+        of: reply_card::Of::Page { answers: &[] },
+        entries: &transcript.entries[range.clone()],
+        start: transcript.start + range.start as u64,
+        prompt: None,
+        latest: true,
+        at_work: true,
+        label: None,
+        timestamp: None,
+        title: None,
+        carried: None,
+        waiting: None,
+    };
+    let drawn = reply_card::Drawn {
+        cards: &cards,
+        state: &detail.reply_cards,
+        wide: shown.wide,
+        layer: shown.layer,
+        scale: shown.scale,
+        clock: shown.clock,
+        detail,
+        files: shown.files,
+        pages: None,
+    };
+    Some(reply_card::render(&card, Vec::new(), &drawn, cx))
+}
+
 fn page_view(
     detail: &Detail,
     turns: &[TranscriptTurn],
@@ -1410,7 +1485,7 @@ fn page_view(
     } = *shown;
     let transcript = &detail.transcript;
     let turn = &turns[i];
-    let next = turns.get(i + 1);
+    let next = turn_after(turns, i);
     let state = states[i];
     let range = turns::turn_range(turns, i, transcript.start, transcript.entries.len());
     let entries = range.clone().map(|r| &transcript.entries[r]);
@@ -1425,7 +1500,9 @@ fn page_view(
         .map_or_else(Vec::new, |(skills, entries)| turns::skill_uses(entries, skills));
     // A slash or shell command shows its entries as they are.
     let as_is = parts.as_ref().is_some_and(|p| p.prompt.is_none());
-    let asks_before = i > 0 && turns::turn_state(&turns[i - 1], false, SessionStatus::Unknown) == TurnState::Ask;
+    // What the turn before asked, which this one answers (gasho-web's `before`).
+    let asked = turn_before(turns, i)
+        .filter(|&j| turns::turn_state(&turns[j], false, SessionStatus::Unknown) == TurnState::Ask);
     let header = div()
         .debug_selector(|| "page-header".into())
         .flex()
@@ -1442,10 +1519,11 @@ fn page_view(
                     None => format!("{} 件目 · あなた", i + 1),
                 }),
         )
-        .when(asks_before, |b| {
+        .when_some(asked, |b, asked| {
             b.child(
                 div()
                     .id("page-asked")
+                    .debug_selector(|| "page-asked".into())
                     .flex()
                     .items_center()
                     .min_h(px(28.))
@@ -1453,8 +1531,8 @@ fn page_view(
                     .text_color(rgb(SKY_300))
                     .cursor_pointer()
                     .hover_now(|b| b.underline())
-                    .on_click(cx.listener(move |this, _, _, cx| this.go_page(i - 1, cx)))
-                    .child(format!("{i} 件目の確認への答え")),
+                    .on_click(cx.listener(move |this, _, _, cx| this.go_page(asked, cx)))
+                    .child(format!("{} 件目の確認への答え", asked + 1)),
             )
         });
     // The sizes given in px are as they are; those of Tailwind's scale are multiplied (gasho-web's `.chat-text`).
@@ -1470,7 +1548,7 @@ fn page_view(
         &transcript.machine,
         &transcript.session_id,
         turn.ts.as_deref().and_then(parse_iso),
-        next.and_then(|n| n.ts.as_deref()).and_then(parse_iso),
+        next.and_then(|j| turns[j].ts.as_deref()).and_then(parse_iso),
     );
     // The answers sent from Gasho while it went on, under the instruction.
     let answered = (!answered.is_empty()).then(|| {
@@ -1681,7 +1759,7 @@ fn page_view(
                     b.child(used_skills(&uses, i, &detail.paging, scale, clock, cx))
                 })
                 .when_some(next.filter(|_| state == TurnState::Ask), |b, next| {
-                    b.child(answer_link(next, i, scale, cx))
+                    b.child(answer_link(&turns[next], next, scale, cx))
                 })
             }
         };
@@ -1754,8 +1832,8 @@ fn end_time(turn: &TranscriptTurn, clock: &Clock) -> Option<String> {
     })
 }
 
-/// The button to the page that answers what page `i` asks (`AnswerLink`).
-fn answer_link(next: &TranscriptTurn, i: usize, scale: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
+/// The button to the page `at`, of the turn `next` that answers what the page asks (`AnswerLink`).
+fn answer_link(next: &TranscriptTurn, at: usize, scale: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
     div()
         .id("page-answer")
         .debug_selector(|| "page-answer".into())
@@ -1774,12 +1852,12 @@ fn answer_link(next: &TranscriptTurn, i: usize, scale: f32, cx: &Context<Root>) 
         .text_color(rgb(SKY_200))
         .cursor_pointer()
         .hover_now(|b| b.bg(rgb(SKY_950)))
-        .on_click(cx.listener(move |this, _, _, cx| this.go_page(i + 1, cx)))
+        .on_click(cx.listener(move |this, _, _, cx| this.go_page(at, cx)))
         .child(
             div()
                 .min_w_0()
                 .truncate()
-                .child(format!("この確認への答え: 「{}」（{} 件目）", next.prompt, i + 2)),
+                .child(format!("この確認への答え: 「{}」（{} 件目）", next.prompt, at + 1)),
         )
         .child(icon("chevron-right", 14., rgb(SKY_200)))
 }
@@ -1815,7 +1893,8 @@ fn page_card(
     } = *page;
     let turn = &turns[i];
     let live = state.live();
-    let latest = i + 1 == turns.len();
+    // The latest turn's page, whatever post comes after it (gasho-web's `latestTurn`).
+    let latest = turn_after(turns, i).is_none();
     let answered: Vec<usize> = parts.stops.iter().flatten().copied().collect();
     let mut card = reply_card::Turn {
         key: format!("page-{}", turn.index),
@@ -1887,9 +1966,9 @@ fn page_card(
     let awaiting = cards.live.awaiting.is_some() && latest;
     let skills = (!uses.is_empty() && !live && !awaiting)
         .then(|| used_skills(uses, i, &detail.paging, shown.scale, shown.clock, cx).into_any_element());
-    let link = (turns.get(i + 1))
+    let link = turn_after(turns, i)
         .filter(|_| state == TurnState::Ask)
-        .map(|next| answer_link(next, i, shown.scale, cx).into_any_element());
+        .map(|next| answer_link(&turns[next], next, shown.scale, cx).into_any_element());
     [Some(reply_card::render(&card, body, &drawn, cx)), skills, link]
         .into_iter()
         .flatten()
@@ -2491,6 +2570,15 @@ struct Ticked<'a> {
     queued_next: usize,
 }
 
+/// The last line of a tick's preview (`TickPreview`): what the person wrote, or a post's event as it is.
+fn preview_prompt(turn: &TranscriptTurn) -> String {
+    if is_post(turn) {
+        turn.prompt.clone()
+    } else {
+        format!("あなた: {}", turn.prompt)
+    }
+}
+
 /// The first line of the preview of turn `i` (`TickPreview`): its number and state, and from when to when it went.
 fn preview_line(turn: &TranscriptTurn, i: usize, state: TurnState, clock: &Clock) -> String {
     let from = timestamp(turn.ts.as_deref(), clock).unwrap_or_default();
@@ -2578,7 +2666,7 @@ fn controls(
                                 .line_height(gpui::relative(1.5))
                                 .text_color(MUTED_FG())
                                 .line_clamp(2)
-                                .child(format!("あなた: {}", turn.prompt)),
+                                .child(preview_prompt(turn)),
                         )
                         // It comes up as the pointer comes onto the ticks, and stays up from one tick to the next.
                         .with_animation("tick-preview", rise.animation(), move |preview, delta| {
@@ -3038,6 +3126,23 @@ mod tests {
     use super::*;
 
     const MS: Duration = Duration::from_millis(1);
+
+    // The parent's 「`post:` のページの目盛りの見本を Web と同じにする」 (gasho-web's `TickPreview`): a post's says the
+    // event it ran on as it is, not as what the person wrote.
+    #[test]
+    fn a_tick_s_preview_says_what_the_person_wrote_and_a_post_s_event_as_it_is() {
+        let turn = |uuid: &str| TranscriptTurn {
+            index: 0,
+            uuid: uuid.into(),
+            ts: None,
+            prompt: "直して".into(),
+            end_ts: None,
+            answer: None,
+            title: None,
+        };
+        assert_eq!(preview_prompt(&turn("u1")), "あなた: 直して");
+        assert_eq!(preview_prompt(&turn("post:p1")), "直して");
+    }
 
     // gasho-web's `TickPreview` and `TurnList`: from when to when a turn went, and the pause after it.
     #[test]
@@ -4231,11 +4336,14 @@ mod layer_tests {
     // gasho-web's `placeholder`: what sending does on the page shown.
     #[test]
     fn the_message_box_says_what_sending_does_on_the_page_shown() {
-        assert_eq!(page_placeholder(3, true, true, None), "割り込んで指示する");
-        assert_eq!(page_placeholder(3, false, true, None), "送ると 3 件目の作業に届きます");
-        assert_eq!(page_placeholder(3, true, false, None), "続けて指示する");
+        assert_eq!(page_placeholder(3, 3, true, true, None), "割り込んで指示する");
         assert_eq!(
-            page_placeholder(3, false, false, None),
+            page_placeholder(3, 3, false, true, None),
+            "送ると 3 件目の作業に届きます"
+        );
+        assert_eq!(page_placeholder(3, 3, true, false, None), "続けて指示する");
+        assert_eq!(
+            page_placeholder(3, 3, false, false, None),
             "送ると 4 件目になり、最新へ移ります"
         );
 
@@ -4262,14 +4370,14 @@ mod layer_tests {
     // next turn, after those that wait so already; Antigravity takes it into its work, as Claude Code does.
     #[test]
     fn while_codex_works_the_message_box_says_what_is_sent_goes_after_the_work() {
-        assert_eq!(page_placeholder(3, true, true, Some(1)), "作業のあとに送る指示");
+        assert_eq!(page_placeholder(3, 3, true, true, Some(1)), "作業のあとに送る指示");
         assert_eq!(
-            page_placeholder(3, false, true, Some(1)),
+            page_placeholder(3, 3, false, true, Some(1)),
             "送ると作業のあとに 5 件目になります"
         );
-        assert_eq!(page_placeholder(3, true, false, Some(1)), "続けて指示する");
+        assert_eq!(page_placeholder(3, 3, true, false, Some(1)), "続けて指示する");
         assert_eq!(
-            page_placeholder(3, false, false, Some(1)),
+            page_placeholder(3, 3, false, false, Some(1)),
             "送ると 4 件目になり、最新へ移ります"
         );
 

@@ -30,7 +30,7 @@ use super::gauge::Pick;
 use super::icons::icon;
 use super::peek_card::peek_card;
 use super::plugins::{
-    Op, Plugins, catalog_status, empty_box, state_look, update_all_button, update_all_label, web_unused,
+    Op, Plugins, catalog_status, empty_box, has_settings, state_look, update_all_button, update_all_label, web_unused,
 };
 use super::scrollbar::ScrollbarsExt;
 use super::search_bar::{BarShape, shaped_search_bar};
@@ -966,7 +966,9 @@ fn detail_body(
         .flatten()
         .collect::<Vec<_>>()
         .join("・");
-    let has_settings = info.is_some_and(|i| !i.manifest.settings.is_empty() && i.enabled);
+    // To the plugin's section of the settings: where the settings screen has one (gasho-web's dialog looks at the
+    // manifest's settings alone, those a browser keeps among them, and not at Just Chat's own).
+    let to_settings = info.is_some_and(|i| i.enabled && has_settings(i));
     let permissions = permission_names(&e.permissions);
     let id = e.id.clone();
     let mut lines: Vec<(String, gpui::Rgba)> = Vec::new();
@@ -1072,11 +1074,12 @@ fn detail_body(
                     b.child(machine_states(info, machines))
                 }),
         )
-        .when(has_settings, |b| {
+        .when(to_settings, |b| {
             let id = id.clone();
             b.child(focusable(
                 row()
                     .id("plugin-detail-settings")
+                    .debug_selector(|| "plugin-detail-settings".into())
                     .self_start()
                     .gap(px(6.))
                     .tw_text_xs()
@@ -1321,6 +1324,35 @@ mod tests {
         let (waiting, toast, error) = state(cx);
         assert_eq!((waiting, toast), (None, false));
         assert!(error.is_some_and(|e| e.starts_with("外せませんでした。")), "sent");
+    }
+
+    // 「このプラグインの設定を開く」 goes to the plugin's section of the settings, so it shows where the settings screen
+    // has one (gasho-web's `usePluginsWithSettings` with what this app changes): Just Chat's own settings and those
+    // kept by gasho-hub, not those kept by a browser alone, nor any of a plugin turned off.
+    #[gpui::test]
+    fn the_link_to_a_plugin_s_settings_shows_where_the_settings_screen_has_its_section(app: &mut TestAppContext) {
+        let (root, cx) = window(app);
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            let setting = |scope: &str| json!({"label": "件数", "scope": scope, "type": "number"});
+            live.machines.plugins = serde_json::from_value(json!([
+                {"id": "just-chat", "enabled": true, "manifest": {"name": "Just Chat", "version": "1.2.2"}},
+                {"id": "kept", "enabled": true, "manifest": {"name": "kept", "settings": {"n": setting("server")}}},
+                {"id": "browser", "enabled": true, "manifest": {"name": "browser", "settings": {"n": setting("browser")}}},
+                {"id": "off", "enabled": false, "manifest": {"name": "off", "settings": {"n": setting("server")}}}
+            ]))
+            .unwrap();
+        });
+        for (id, linked) in [("just-chat", true), ("kept", true), ("browser", false), ("off", false)] {
+            root.update(cx, |root, cx| root.open_plugin_detail(id, cx));
+            redraw(&root, cx);
+            assert!(root.read_with(cx, |root, _| root.modal_open()), "{id}'s detail is open");
+            assert_eq!(cx.debug_bounds("plugin-detail-settings").is_some(), linked, "{id}");
+            root.update(cx, |root, cx| root.close_modal(cx));
+            redraw(&root, cx);
+        }
     }
 
     // gasho-web's 「入れました」「更新しました」 stay on a card's button for 2 seconds (`DONE_MS`).
