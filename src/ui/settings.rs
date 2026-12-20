@@ -147,7 +147,7 @@ impl Section {
                 "home",
                 "ホームに出す通知",
                 concat!(
-                    "ホームの通知の一覧と「ホーム」の横の数に出す種類です。どの端末でも同じです。",
+                    "ホームの通知の一覧と「ホーム」の横の数、サイドバーとタブのベルに出す種類です。どの端末でも同じです。",
                     "オフにした種類の通知も残り、この端末に届く通知は「この端末に通知する」で決めます。"
                 ),
             ),
@@ -2787,6 +2787,19 @@ mod tests {
             reset_codex_effort: false,
             _timeout: gpui::Task::ready(()),
         }
+    }
+
+    // gasho-web's `HomeNotificationsSection`: the kinds count for the bells of the sidebar and the tabs too. Where it
+    // says every browser, this app says every device, as its other sections do.
+    #[test]
+    fn the_home_notifications_say_they_ring_the_bells_of_the_sidebar_and_the_tabs() {
+        assert_eq!(
+            Section::Home.heading().2,
+            concat!(
+                "ホームの通知の一覧と「ホーム」の横の数、サイドバーとタブのベルに出す種類です。どの端末でも同じです。",
+                "オフにした種類の通知も残り、この端末に届く通知は「この端末に通知する」で決めます。"
+            )
+        );
     }
 
     #[cfg(target_os = "linux")]
