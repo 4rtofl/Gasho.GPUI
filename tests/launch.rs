@@ -42,7 +42,7 @@ fn started(session_id: &str) -> CommandResult {
 #[test]
 fn the_first_launch_carries_no_trust_and_the_agreed_one_trust_true() {
     assert_eq!(
-        web().message("r1", false),
+        web().message("r1", false, &Machines::default()),
         ClientToHub::SessionLaunch {
             account: None,
             request_id: "r1".into(),
@@ -54,10 +54,10 @@ fn the_first_launch_carries_no_trust_and_the_agreed_one_trust_true() {
             model: None,
             effort: None,
             profile: None,
-            tables: gasho_gpui::trial::ASKS_FOR_TABLES,
+            tables: false,
         }
     );
-    let ClientToHub::SessionLaunch { trust, .. } = web().message("r2", true) else {
+    let ClientToHub::SessionLaunch { trust, .. } = web().message("r2", true, &Machines::default()) else {
         panic!()
     };
     assert_eq!(trust, Some(true));
@@ -161,7 +161,7 @@ fn qwen_code_can_be_picked_only_while_the_daemon_offers_it() {
     assert_eq!(launch_agent(&machine, None, Some(QWEN)), QWEN);
     let mut launch = web();
     launch.agent = Some(launch_agent(&machine, Some(QWEN), None).into());
-    let message = serde_json::to_value(launch.message("r1", false)).unwrap();
+    let message = serde_json::to_value(launch.message("r1", false, &Machines::default())).unwrap();
     assert_eq!(message["agent"], "qwen");
 
     machine.agents.remove(QWEN);
@@ -212,7 +212,7 @@ fn a_launch_uses_the_shared_default_until_an_agent_is_picked() {
             agent: Some(launch_agent(&machine, picked, default).into()),
             ..web()
         };
-        serde_json::to_value(launch.message("r1", false)).unwrap()
+        serde_json::to_value(launch.message("r1", false, &Machines::default())).unwrap()
     };
     let claude = json!({"type":"session.launch","requestId":"r1","machine":"m1","cwd":"/a/web","name":"web"});
     assert_eq!(message(None, None), claude);
@@ -375,7 +375,7 @@ fn a_launch_carries_the_account_picked_while_it_is_offered() {
         ..web()
     };
     assert_eq!(
-        serde_json::to_value(launch.message("r1", false)).unwrap(),
+        serde_json::to_value(launch.message("r1", false, &Machines::default())).unwrap(),
         json!({"type":"session.launch","requestId":"r1","machine":"m1","cwd":"/a/web","name":"web","agent":"codex","account":"a1"})
     );
     let launch = Launch {
@@ -383,7 +383,7 @@ fn a_launch_carries_the_account_picked_while_it_is_offered() {
         ..web()
     };
     assert_eq!(
-        serde_json::to_value(launch.message("r1", true)).unwrap()["account"],
+        serde_json::to_value(launch.message("r1", true, &Machines::default())).unwrap()["account"],
         "a1"
     );
 }
@@ -423,7 +423,7 @@ fn an_api_connection_alone_is_offered_and_a_session_is_started_with_it() {
         ..web()
     };
     assert_eq!(
-        serde_json::to_value(launch.message("r1", false)).unwrap()["account"],
+        serde_json::to_value(launch.message("r1", false, &Machines::default())).unwrap()["account"],
         "q1"
     );
     // The 「＋」's menu and the past conversations send the one picked.
@@ -518,13 +518,33 @@ fn a_plus_has_a_menu_only_where_another_agent_or_account_can_be_picked() {
 }
 
 // reply-data-table: Gasho Canary starts its sessions asking gasho-daemon to have tables written as `data-table` blocks
-// (`tables`); Gasho asks nothing, and the message is as before.
+// (`tables`), on a working server whose gasho-daemon says it takes it (`canLaunchTables`, 4rtofl/Gasho.Daemon#352): an
+// older one refuses the launch. Gasho asks nothing, and the message is as before.
 #[test]
-fn a_launch_asks_for_tables_in_gasho_canary_only() {
-    let message = serde_json::to_value(web().message("r1", false)).unwrap();
+fn a_launch_asks_for_tables_in_gasho_canary_only_where_gasho_daemon_takes_them() {
+    let on = |can: Value| {
+        let mut machines = Machines::default();
+        machines.list = vec![
+            serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true, "canLaunchTables": can}))
+                .unwrap(),
+        ]
+        .into();
+        serde_json::to_value(web().message("r1", false, &machines)).unwrap()
+    };
+    let takes = on(json!(true));
     if cfg!(feature = "canary") {
-        assert_eq!(message["tables"], true);
+        assert_eq!(takes["tables"], true);
     } else {
-        assert!(message.get("tables").is_none());
+        assert!(takes.get("tables").is_none());
     }
+    for older in [json!(false), Value::Null] {
+        assert!(on(older.clone()).get("tables").is_none(), "{older}");
+    }
+    // A working server not known.
+    assert!(
+        serde_json::to_value(web().message("r1", false, &Machines::default()))
+            .unwrap()
+            .get("tables")
+            .is_none()
+    );
 }
