@@ -79,6 +79,20 @@ jobs:
       - name: test
         run: cargo test --locked
 
+  # The Cloudflare Worker of gasho.4rtofl.org/gpui/ (infra/install): its tests, on Node.js 24's own test runner, need
+  # no npm install.
+  install-worker:
+    name: install-worker
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm test
+        working-directory: infra/install
+
   # The release's scripts (scripts/*.ts), with Node.js's own test runner: no build of the app.
   scripts:
     name: scripts

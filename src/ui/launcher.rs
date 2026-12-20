@@ -18,7 +18,7 @@ use gasho_gpui::state::{AgentAccount, CLAUDE, CODEX, ClientToHub, CommandResult,
 use gasho_gpui::usage::{account_usage_line, now_ms};
 use gpui::{AnyElement, App, Context, Entity, FocusHandle, FontWeight, SharedString, Window, div, prelude::*, px};
 
-use super::accounts::account_name;
+use super::accounts::account_choice_name;
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
 use super::dialogs::{Control, DialogFocus, Stop, field_label, modal, notice_box, pressable_button};
 use super::fonts::mono_text;
@@ -469,18 +469,7 @@ fn render_form(
             .or(Some(0));
         let options = accounts
             .iter()
-            .map(|a| {
-                let name = account_name(a);
-                let name = if a.is_default {
-                    format!("{name}（既定）")
-                } else {
-                    name.to_owned()
-                };
-                SelectOption::new(match usage(a) {
-                    Some(usage) => format!("{name} · {usage}"),
-                    None => name,
-                })
-            })
+            .map(|a| SelectOption::new(account_label(a, usage(a))))
             .collect();
         let ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
         form = form.child(field_label("アカウント").child(select(
@@ -849,6 +838,21 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, drawn: &Drawn) ->
         )
 }
 
+/// How the launch form's field names an account: as among those to pick from, the default said so, and its `usage`
+/// beside it where read (gasho-web's `<option>` of `views/launch.tsx`).
+fn account_label(account: &AgentAccount, usage: Option<String>) -> String {
+    let name = account_choice_name(account);
+    let name = if account.is_default {
+        format!("{name}（既定）")
+    } else {
+        name
+    };
+    match usage {
+        Some(usage) => format!("{name} · {usage}"),
+        None => name,
+    }
+}
+
 /// The launcher's tools: a folder made, or a repository cloned, inside the folder picked.
 impl Root {
     fn pick_launch_agent(&mut self, agent: &'static str, cx: &mut Context<Self>) {
@@ -1066,5 +1070,29 @@ impl Root {
             }
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    // 「通常のアカウントと API 接続があるとき、…API 接続が `<名前> · <モデル名>` と出る」: gasho-web's launch form names
+    // each by `accountChoiceName`, the default said so, with its usage beside it where read.
+    #[test]
+    fn the_launch_form_names_an_api_connection_with_its_model() {
+        let account = |fields: serde_json::Value| -> AgentAccount { serde_json::from_value(fields).unwrap() };
+        let home = account(json!({"id": "home", "status": "available", "default": true, "email": "home@example.com"}));
+        let api = account(
+            json!({"id": "q1", "status": "available", "default": false, "api": {"name": "社内", "model": "qwen3"}}),
+        );
+        assert_eq!(account_label(&home, None), "home@example.com（既定）");
+        assert_eq!(account_label(&api, None), "社内 · qwen3");
+        assert_eq!(
+            account_label(&api, Some("5時間 12%".into())),
+            "社内 · qwen3 · 5時間 12%"
+        );
     }
 }

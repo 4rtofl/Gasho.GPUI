@@ -16,7 +16,7 @@ use egpui::{PromptModelList, PromptModelListPlacement, PromptModelRow, PromptToo
 use gasho_gpui::model::{self, Choice, Current, KEEP, OwnSwitch};
 use gasho_gpui::motion::Tween;
 use gasho_gpui::reply_turns::{cvp_model_label, cvp_tip, model_cvp};
-use gasho_gpui::state::{CLAUDE, MachineInfo, SessionCvp, SessionInfo};
+use gasho_gpui::state::{ApiConnection, CLAUDE, MachineInfo, SessionCvp, SessionInfo};
 use gpui::{
     AnyElement, ClickEvent, FocusHandle, FontWeight, Hsla, SharedString, Transformation, Window, deferred, div,
     percentage, prelude::*, px, rgba,
@@ -231,20 +231,21 @@ pub(super) fn pickers(machine: &MachineInfo, session: &SessionInfo, picks: &Pick
         Some(Current::Model(id)) => Some(id.clone()),
         _ => None,
     };
+    let api = api_connection(machine, session);
     let picked = picks
         .model
         .as_deref()
-        .filter(|m| *m != "default" && (can_pick_fable || *m != "fable"));
-    let models = if offers("model") {
-        model::claude_choices(
+        .filter(|m| api.is_none() && *m != "default" && (can_pick_fable || *m != "fable"));
+    let models = match api {
+        Some(api) => model::api_choices(&api.model),
+        None if offers("model") => model::claude_choices(
             &machine.models,
             current.as_ref(),
             session.model.as_deref(),
             can_pick_fable,
             picked,
-        )
-    } else {
-        Vec::new()
+        ),
+        None => Vec::new(),
     };
     let shown = picked
         .map(str::to_owned)
@@ -321,9 +322,14 @@ pub(super) fn session_pickers(
         Some(Current::Model(id)) => Some(id.clone()),
         _ => None,
     };
-    let picked = picks.model.as_deref().filter(|m| can_pick_fable || *m != "fable");
-    let models = if offers("model") {
-        model::session_choices(
+    let api = api_connection(machine, session);
+    let picked = picks
+        .model
+        .as_deref()
+        .filter(|m| api.is_none() && (can_pick_fable || *m != "fable"));
+    let models = match api {
+        Some(api) => model::api_choices(&api.model),
+        None if offers("model") => model::session_choices(
             &machine.models,
             machine.models_at,
             now,
@@ -331,19 +337,22 @@ pub(super) fn session_pickers(
             session.model.as_deref(),
             can_pick_fable,
             picked,
-        )
-    } else {
-        Vec::new()
+        ),
+        None => Vec::new(),
     };
-    let shown = picked
-        .map(str::to_owned)
-        .or_else(|| {
-            current.as_ref().map(|c| match c {
-                Current::Model(id) => id.clone(),
-                Current::Keep => KEEP.into(),
+    let shown = if api.is_some() {
+        KEEP.into()
+    } else {
+        picked
+            .map(str::to_owned)
+            .or_else(|| {
+                current.as_ref().map(|c| match c {
+                    Current::Model(id) => id.clone(),
+                    Current::Keep => KEEP.into(),
+                })
             })
-        })
-        .unwrap_or_else(|| "default".into());
+            .unwrap_or_else(|| "default".into())
+    };
     let effort = picks.effort.clone().or_else(|| session.effort.clone());
     let efforts = offers("effort").then(|| Slider {
         levels: EFFORTS.iter().map(|(id, ..)| Level::of(id)).collect(),
@@ -384,8 +393,12 @@ pub(super) fn session_pickers(
 }
 
 /// The id of the model of the session screen's list that the next message runs on: the one picked, else the one the
-/// session uses ([`KEEP`] where the list does not have it), else the default.
+/// session uses ([`KEEP`] where the list does not have it), else the default. [`KEEP`] for a session of an API
+/// connection, which runs its own.
 pub(super) fn next_claude_model(machine: &MachineInfo, session: &SessionInfo, picks: &Picks) -> String {
+    if api_connection(machine, session).is_some() {
+        return KEEP.into();
+    }
     picks
         .model
         .clone()
@@ -394,6 +407,12 @@ pub(super) fn next_claude_model(machine: &MachineInfo, session: &SessionInfo, pi
             Some(Current::Keep) => KEEP.into(),
             None => "default".into(),
         })
+}
+
+/// The API connection `session` runs with (gasho-web's `otherAccount(…)?.api`): its model is the only one offered, and
+/// none of Claude Code's is switched to.
+pub(super) fn api_connection<'a>(machine: &'a MachineInfo, session: &SessionInfo) -> Option<&'a ApiConnection> {
+    machine.session_account(session)?.api.as_ref()
 }
 
 /// Whether the session screen's box offers Claude Code's Fast for `session`, the model `shown` picked or used: where
@@ -1491,6 +1510,66 @@ mod tests {
         assert_eq!(session_pickers(&m, &agy, &Picks::default(), now, false), None);
     }
 
+    // 「API 接続のセッションのモデルピッカーに通常の Claude のモデルが出ず、切り替えられない」: gasho-web's
+    // `apiModelOptions`, in a chat's box (`useMessagePickers`) as on the session screen (`Composer`).
+    #[test]
+    fn a_session_of_an_api_connection_offers_its_model_alone_and_switches_none() {
+        let mut m: MachineInfo = serde_json::from_value(json!({
+            "id": "m1", "name": "box", "connected": true,
+            "features": ["model", "effort", "ultracode", "fast", "files"],
+            "models": [
+                {"id": "default", "name": "Sonnet 5.5"}, {"id": "opus", "name": "Opus 5.5"},
+                {"id": "sonnet", "name": "Sonnet 5.5"}, {"id": "haiku", "name": "Haiku 4.5"}
+            ],
+            "accounts": {"claude": {"accounts": [
+                {"id": "home", "status": "available", "default": true},
+                {"id": "q1", "status": "available", "default": false, "api": {"name": "社内", "model": "qwen3"}}
+            ]}}
+        }))
+        .unwrap();
+        let opus = Picks {
+            model: Some("opus".into()),
+            ..Picks::default()
+        };
+        let now = gasho_gpui::usage::now_ms();
+        let on_api = |s: SessionInfo| SessionInfo {
+            account: Some("q1".into()),
+            ..s
+        };
+        for (p, screen) in [
+            (pickers(&m, &on_api(chat("qwen3", Some("high"))), &opus), false),
+            (
+                session_pickers(&m, &on_api(session(Some("qwen3"), Some("high"))), &opus, now, true),
+                true,
+            ),
+        ] {
+            let p = p.unwrap();
+            assert_eq!(ids(&p.models), [format!("{KEEP}*")], "screen: {screen}");
+            assert_eq!(p.models[0].name, "qwen3");
+            assert_eq!(
+                p.models[0].description.as_deref(),
+                Some("API 接続のモデル（切り替えられません）")
+            );
+            // What was picked of Claude Code's models is not shown, nor said to be switched to.
+            assert_eq!(
+                (p.model.as_str(), p.model_pending, p.note.as_deref()),
+                (KEEP, false, None),
+                "screen: {screen}"
+            );
+            assert_eq!(p.pick_model(KEEP), Pick::Model(None));
+            // Its effort level is picked as before.
+            assert!(p.efforts.is_some());
+        }
+        // Where the working server does not say it switches the model, the connection's model is still shown.
+        m.features = vec!["effort".into()];
+        let p = session_pickers(&m, &on_api(session(Some("qwen3"), None)), &Picks::default(), now, false).unwrap();
+        assert_eq!(ids(&p.models), [format!("{KEEP}*")]);
+        // The default account's session lists Claude Code's.
+        m.features = vec!["model".into()];
+        let p = session_pickers(&m, &session(Some("Opus 5.5"), None), &Picks::default(), now, false).unwrap();
+        assert_eq!(ids(&p.models), ["default", "opus*", "sonnet", "haiku"]);
+    }
+
     #[test]
     fn qwen_code_offers_no_thinking_and_the_models_effort_levels() {
         let mut m = machine();
@@ -2262,6 +2341,11 @@ mod send_tests {
     }
 
     fn sent_from(profile: &'static str, tools: bool, agents: Value, session: Value, picks: Picks) -> Value {
+        sent_on(json!({"agents": agents}), profile, tools, session, picks)
+    }
+
+    /// What is sent from the box of `profile`, of a working server with the fields of `machine` besides its own.
+    fn sent_on(machine: Value, profile: &'static str, tools: bool, session: Value, picks: Picks) -> Value {
         let (url, next) = ws_hub(&["session.input"]);
         let (sent_tx, sent_rx) = std::sync::mpsc::channel();
         gpui_platform::headless().run(move |cx| {
@@ -2278,16 +2362,17 @@ mod send_tests {
                 let Screen::Connected(live) = &mut root.screen else {
                     unreachable!("the tests' window is connected")
                 };
-                live.machines.list = vec![
-                    serde_json::from_value(json!({
-                        "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0",
-                        "features": ["model", "effort", "ultracode", "fast", "files"],
-                        "models": [{"id": "opus", "name": "Opus 5.5"}, {"id": "sonnet", "name": "Sonnet 5.5"}],
-                        "agents": agents, "sessions": [session]
-                    }))
-                    .expect("a machine"),
-                ]
-                .into();
+                let mut fields = json!({
+                    "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0",
+                    "features": ["model", "effort", "ultracode", "fast", "files"],
+                    "models": [{"id": "opus", "name": "Opus 5.5"}, {"id": "sonnet", "name": "Sonnet 5.5"}],
+                    "sessions": [session]
+                });
+                fields
+                    .as_object_mut()
+                    .unwrap()
+                    .extend(machine.as_object().unwrap().clone());
+                live.machines.list = vec![serde_json::from_value(fields).expect("a machine")].into();
                 if tools {
                     enable_prompt_tools(&mut live.machines);
                 }
@@ -2371,5 +2456,28 @@ mod send_tests {
         };
         assert_eq!(sent_with_tools(true, opus, to_sonnet), json!({"model": "sonnet"}));
         assert_eq!(sent_with_tools(true, json!({"model": "Sonnet 5.5"}), on), json!({}));
+    }
+
+    // 「API 接続のセッションのモデルピッカーに通常の Claude のモデルが出ず、切り替えられない」: no `model` is sent for a
+    // session of an API connection, whatever was picked (gasho-web's `picked`), from a chat or the session screen.
+    #[test]
+    fn a_session_of_an_api_connection_sends_no_model() {
+        let machine = json!({"canPickAccount": true, "accounts": {"claude": {"accounts": [
+            {"id": "home", "status": "available", "default": true},
+            {"id": "q1", "status": "available", "default": false, "api": {"name": "社内", "model": "qwen3"}}
+        ]}}});
+        let picks = Picks {
+            model: Some("opus".into()),
+            effort: Some("max".into()),
+            ..Picks::default()
+        };
+        let session = json!({"account": "q1", "model": "qwen3", "effort": "high"});
+        for profile in ["chat", "default"] {
+            assert_eq!(
+                sent_on(machine.clone(), profile, true, session.clone(), picks.clone()),
+                json!({"effort": "max"}),
+                "{profile}"
+            );
+        }
     }
 }

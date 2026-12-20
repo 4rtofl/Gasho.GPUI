@@ -149,6 +149,17 @@ pub fn claude_choices(
     choices
 }
 
+/// The only model of a session of an API connection ([`AgentAccount::api`](crate::state::AgentAccount::api)): its own,
+/// which Claude Code's models cannot replace. Picking it switches nothing (gasho-web's `apiModelOptions`).
+pub fn api_choices(model: &str) -> Vec<Choice> {
+    vec![Choice {
+        id: KEEP.into(),
+        name: model.into(),
+        description: Some("API 接続のモデル（切り替えられません）".into()),
+        now: true,
+    }]
+}
+
 /// How long after the working server read the picker the name of the model that the default stands for is shown
 /// ("既定（Sonnet 5.5）"): the default can move to another model, the other names hardly change (gasho-web's
 /// `DEFAULT_NAME_MAX_AGE_MS`).

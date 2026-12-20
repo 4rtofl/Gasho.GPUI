@@ -792,5 +792,8 @@ mod tests {
             ..dummy()
         };
         assert_eq!(account_name(&api), "Qwen");
+        // Among those to pick from, also by its model (gasho-web's `accountChoiceName`).
+        assert_eq!(account_choice_name(&api), "Qwen · qwen3");
+        assert_eq!(account_choice_name(&home), "この機械の既存のログイン");
     }
 }
