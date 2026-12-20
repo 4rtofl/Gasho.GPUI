@@ -2585,6 +2585,70 @@ mod home_window_tests {
 
     // A session's screen operations in a row (the Beta feature senju) are one row, which opens and closes; each call in
     // it opens the session.
+    // gasho-web's `main`, whose `scrollTop` goes back to 0 as `pageOf(route)` changes: the home and the devices'
+    // screen open at their tops again once another page showed, and stay where they are scrolled meanwhile.
+    #[test]
+    fn the_home_and_the_devices_open_at_their_tops_after_another_page() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        cx.simulate_resize(gpui::size(px(1280.), px(300.)));
+        redraw(&root, cx);
+        let down = gpui::point(px(0.), px(-120.));
+        let at = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| {
+                (root.home_scroll.offset().y, root.devices.scroll.offset().y)
+            })
+        };
+        root.update(cx, |root, _| root.home_scroll.set_offset(down));
+        redraw(&root, cx);
+        assert_eq!(at(&root, cx).0, px(-120.), "kept while the home shows");
+
+        root.update(cx, |root, cx| root.go(Route::Devices, cx));
+        redraw(&root, cx);
+        root.update(cx, |root, _| root.devices.scroll.set_offset(down));
+        redraw(&root, cx);
+        assert_eq!(at(&root, cx).1, px(-120.), "kept while the devices show");
+
+        root.update(cx, |root, cx| root.go(Route::Home, cx));
+        redraw(&root, cx);
+        assert_eq!(at(&root, cx).0, px(0.), "the home, from its top");
+        root.update(cx, |root, cx| root.go(Route::Devices, cx));
+        redraw(&root, cx);
+        assert_eq!(at(&root, cx).1, px(0.), "the devices, from their top");
+    }
+
+    // gasho-web's `<Tile className="px-2 pb-2">` of the notifications: 16px over the cards, as any tile's, and 8px at
+    // their sides and under them, so that their titles have room.
+    #[test]
+    fn the_notifications_sit_8px_in_from_their_tile_s_sides_and_bottom() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.notifications = vec![
+                serde_json::from_value(json!({
+                    "id": "n1", "machine": "m1", "sessionId": "s1", "at": now(), "kind": "done", "title": "終わりました"
+                }))
+                .unwrap(),
+            ];
+            cx.notify();
+        });
+        redraw(&root, cx);
+        let tile = cx.debug_bounds("home-tile-notifications").expect("the tile is drawn");
+        let stack = cx.debug_bounds("home-notifications").expect("the stack is drawn");
+        assert_eq!(
+            (
+                stack.top() - tile.top(),
+                stack.left() - tile.left(),
+                tile.right() - stack.right(),
+                tile.bottom() - stack.bottom(),
+            ),
+            (px(16.), px(8.), px(8.), px(8.))
+        );
+    }
+
     #[test]
     fn a_row_of_screen_operations_opens_and_its_calls_open_the_session() {
         let mut app = TestAppContext::single();

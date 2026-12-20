@@ -8676,24 +8676,58 @@ pub(crate) fn reads_agy_usage(machines: &Machines, machine: &MachineInfo, sessio
 
 #[cfg(test)]
 mod shortcut_tests {
-    use super::{Keystroke, palette, remove_session_key};
+    use super::{Keystroke, palette, remove_session_key, shortcut_modifier, worktree_key};
 
     #[test]
     fn remove_shortcut_requires_alt_and_the_platform_modifier() {
-        let mac = cfg!(target_os = "macos");
-        for (key, matches) in [
-            ("cmd-alt-w", mac),
-            ("ctrl-alt-w", !mac),
-            ("cmd-w", false),
-            ("ctrl-w", false),
-            ("cmd-alt-shift-w", false),
-            ("ctrl-alt-shift-w", false),
-            ("ctrl-cmd-alt-w", false),
-            ("cmd-alt-q", false),
-            ("ctrl-alt-q", false),
-        ] {
-            assert_eq!(remove_session_key(&Keystroke::parse(key).unwrap()), matches, "{key}");
+        for apple in [false, true] {
+            for (key, matches) in [
+                ("cmd-alt-w", apple),
+                ("ctrl-alt-w", true),
+                ("cmd-w", false),
+                ("ctrl-w", false),
+                ("cmd-alt-shift-w", false),
+                ("ctrl-alt-shift-w", false),
+                ("ctrl-cmd-alt-w", false),
+                ("cmd-alt-q", false),
+                ("ctrl-alt-q", false),
+            ] {
+                let keystroke = Keystroke::parse(key).unwrap();
+                assert_eq!(
+                    remove_session_key(&keystroke, apple, false),
+                    matches,
+                    "{key}, apple: {apple}"
+                );
+            }
         }
+    }
+
+    // gasho-web's `shortcutOf`: on a Mac, ⌘ or Ctrl, but not Ctrl in a box that text is written in, where Ctrl with a
+    // letter moves the cursor; elsewhere Ctrl alone.
+    #[test]
+    fn a_mac_takes_ctrl_for_the_shortcuts_outside_a_box_text_is_written_in() {
+        let modifiers = |key: &str| Keystroke::parse(key).unwrap().modifiers;
+        for (key, apple, typing, takes) in [
+            ("cmd-k", true, false, true),
+            ("cmd-k", true, true, true),
+            ("ctrl-k", true, false, true),
+            ("ctrl-k", true, true, false),
+            ("ctrl-k", false, false, true),
+            ("ctrl-k", false, true, true),
+            ("cmd-k", false, false, false),
+        ] {
+            assert_eq!(
+                shortcut_modifier(modifiers(key), apple, typing),
+                takes,
+                "{key}, apple: {apple}, typing: {typing}"
+            );
+        }
+        let keystroke = |key: &str| Keystroke::parse(key).unwrap();
+        assert_eq!(worktree_key(&keystroke("ctrl-alt-up"), true, false), Some(-1));
+        assert_eq!(worktree_key(&keystroke("ctrl-alt-down"), true, true), None);
+        assert_eq!(worktree_key(&keystroke("cmd-alt-down"), true, true), Some(1));
+        assert!(remove_session_key(&keystroke("ctrl-alt-w"), true, false));
+        assert!(!remove_session_key(&keystroke("ctrl-alt-w"), true, true));
     }
 
     // gasho-web's `shortcutKeys`: each key a chip of its own.

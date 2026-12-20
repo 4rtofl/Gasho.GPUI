@@ -3758,6 +3758,22 @@ mod screen_tests {
         path
     }
 
+    // gasho-web's `#/settings/<category>`, a page of its own: another category opens at its top (`pageOf`).
+    #[gpui::test]
+    fn another_category_opens_at_its_top(app: &mut TestAppContext) {
+        let (root, cx) = screen(app, json!({"version": "1.0.0"}), machine(&[], &json!([])));
+        cx.simulate_resize(size(px(1280.), px(300.)));
+        redraw(&root, cx);
+        let at = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.settings.scroll.offset().y);
+        root.update(cx, |root, _| {
+            root.settings.scroll.set_offset(gpui::point(px(0.), px(-120.)))
+        });
+        redraw(&root, cx);
+        assert_eq!(at(cx), px(-120.), "kept while the category shows");
+        show(&root, cx, Category::About);
+        assert_eq!(at(cx), px(0.));
+    }
+
     // gasho-web's `useDefaultAgent`: the section shows once an agent besides Claude Code can be started somewhere, with
     // Claude Code and those agents to pick from; its description names the one other agent, or says 「選んだエージェント」.
     #[gpui::test]

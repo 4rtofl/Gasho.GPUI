@@ -1323,6 +1323,35 @@ mod tests {
         assert!(error.is_some_and(|e| e.starts_with("外せませんでした。")), "sent");
     }
 
+    // 「このプラグインの設定を開く」 goes to the plugin's section of the settings, so it shows where the settings screen
+    // has one (gasho-web's `usePluginsWithSettings` with what this app changes): Just Chat's own settings and those
+    // kept by gasho-hub, not those kept by a browser alone, nor any of a plugin turned off.
+    #[gpui::test]
+    fn the_link_to_a_plugin_s_settings_shows_where_the_settings_screen_has_its_section(app: &mut TestAppContext) {
+        let (root, cx) = window(app);
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            let setting = |scope: &str| json!({"label": "件数", "scope": scope, "type": "number"});
+            live.machines.plugins = serde_json::from_value(json!([
+                {"id": "just-chat", "enabled": true, "manifest": {"name": "Just Chat", "version": "1.2.2"}},
+                {"id": "kept", "enabled": true, "manifest": {"name": "kept", "settings": {"n": setting("server")}}},
+                {"id": "browser", "enabled": true, "manifest": {"name": "browser", "settings": {"n": setting("browser")}}},
+                {"id": "off", "enabled": false, "manifest": {"name": "off", "settings": {"n": setting("server")}}}
+            ]))
+            .unwrap();
+        });
+        for (id, linked) in [("just-chat", true), ("kept", true), ("browser", false), ("off", false)] {
+            root.update(cx, |root, cx| root.open_plugin_detail(id, cx));
+            redraw(&root, cx);
+            assert!(root.read_with(cx, |root, _| root.modal_open()), "{id}'s detail is open");
+            assert_eq!(cx.debug_bounds("plugin-detail-settings").is_some(), linked, "{id}");
+            root.update(cx, |root, cx| root.close_modal(cx));
+            redraw(&root, cx);
+        }
+    }
+
     // gasho-web's 「入れました」「更新しました」 stay on a card's button for 2 seconds (`DONE_MS`).
     #[gpui::test]
     fn what_was_done_stays_on_a_card_2_seconds(app: &mut TestAppContext) {
