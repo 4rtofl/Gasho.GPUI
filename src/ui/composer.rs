@@ -3952,6 +3952,35 @@ mod chat_box_tests {
         });
     }
 
+    // gasho-web's `HibernationNotice`: a wake whose answer could not come, as the connection was lost, is said in the
+    // note over the box too, not under the box with the other commands waited for.
+    #[test]
+    fn a_wake_the_connection_was_lost_in_is_said_in_the_note_over_the_box() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, _| {
+                set_session(
+                    root,
+                    &json!({"hibernation": "hibernated", "resumeError": "起動できません"}),
+                );
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!("the tests' window is connected")
+                };
+                live.detail.as_mut().expect("the session is open").waking = Some("r1".into());
+                live.connection_lost();
+                let (machine, session) = live.open_session().expect("the session is open");
+                let detail = live.detail.as_ref().expect("the session is open");
+                assert_eq!(detail.waking, None, "no answer comes");
+                assert_eq!(
+                    hibernation_note(machine, session, detail.wake_error.as_ref()),
+                    Some(("接続が切れたため、再開できたかを確かめられませんでした".into(), true))
+                );
+                assert_eq!(detail.error.clone().map(|e| e.to_string()), None, "not under the box");
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
     // gasho-web's MessageInput says nothing of a stop that went well, and of one that did not what went wrong.
     #[test]
     fn a_chat_says_only_what_went_wrong_with_a_stop() {
