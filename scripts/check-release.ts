@@ -4,25 +4,38 @@
 
 // Checks the files of a release that pack.ts built (or that were downloaded from one), as what reads them will:
 //
-//   - manifest.json has the version in Cargo.toml, and an archive for each of RELEASE_TARGETS
+//   - manifest.json has the version in Cargo.toml; with GASHO_NATIVE_REQUIRED=1 (the release job), an archive for each
+//     of RELEASE_TARGETS
 //   - each archive is there, with the name, size and SHA-256 manifest.json says
 //   - each archive has the program of its machine (gasho-gpui, or gasho-gpui.exe on Windows) at its top and the licenses
 //     of pack.ts's LICENSES, and nothing else; a .zip has each entry's CRC-32 checked too
 //   - gasho-gpui.exe, read as Windows reads it (its PE headers and resources), opens no console window, and has the
 //     version and the icon build.rs links: ProductName Gasho and the version in Cargo.toml, and an icon of ID 1
+//   - on macOS, darwin-arm64's gasho-gpui, unpacked, has its designated requirement (`codesign -d -r-`) and flags said;
+//     with GASHO_SIGNING_REQUIRED, its signature must be as sign.ts signs it: trial (CI's: the identifier, a certificate
+//     and the hardened runtime) or developer-id (the release's, with APPLE_TEAM_ID: Developer ID of that team, the
+//     identifier, the hardened runtime and Apple's timestamp, the same in every version)
 //
 //   node scripts/check-release.ts [dir]      dir: dist/release by default
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { binaryName, RELEASE_TARGETS, ROOT } from "./native.ts";
+import { designated, details, IDENTIFIER, signedProblems } from "./sign.ts";
 import { archiveEntries, archiveName, gpuiVersion, MANIFEST, type Manifest, OUT, readManifest, readZip, sha256 } from "./pack.ts";
 
 const WINDOWS_PROGRAM = binaryName("windows-x64");
 
-/** What is wrong with the release in `dir`, against the source in `root`: nothing when it is empty. */
-export function check(dir: string, root = ROOT): string[] {
+const MAC = "darwin-arm64";
+
+/** What is wrong with the release in `dir`, against the source in `root`, as `env` asks: nothing when it is empty. */
+export function check(dir: string, root = ROOT, env: NodeJS.ProcessEnv = process.env): string[] {
   const problems: string[] = [];
+  const required = env.GASHO_SIGNING_REQUIRED ?? "";
+  if (required !== "" && required !== "trial" && required !== "developer-id") problems.push(`GASHO_SIGNING_REQUIRED is ${required}: it is trial, developer-id or not set`);
+  if (required === "developer-id" && !env.APPLE_TEAM_ID?.trim()) problems.push("GASHO_SIGNING_REQUIRED=developer-id needs APPLE_TEAM_ID");
+  if (required !== "" && process.platform !== "darwin") problems.push(`GASHO_SIGNING_REQUIRED is checked on macOS only, not on ${process.platform}`);
   let manifest: Manifest;
   try {
     manifest = readManifest(dir);
@@ -33,7 +46,7 @@ export function check(dir: string, root = ROOT): string[] {
   if (manifest.version !== version) problems.push(`${MANIFEST} says ${manifest.version}, not ${version}`);
   const platforms = Object.keys(manifest.platforms ?? {}).sort();
   const missing = Object.keys(RELEASE_TARGETS).filter((p) => !platforms.includes(p));
-  if (missing.length > 0) problems.push(`no archive for ${missing.join(", ")}`);
+  if (env.GASHO_NATIVE_REQUIRED === "1" && missing.length > 0) problems.push(`no archive for ${missing.join(", ")}`);
 
   for (const platform of platforms) {
     const p = manifest.platforms[platform];
@@ -65,8 +78,33 @@ export function check(dir: string, root = ROOT): string[] {
     if (names.join(" ") !== want.join(" ")) problems.push(`${platform}: ${p.file} has ${names.join(", ") || "nothing"}, not ${want.join(", ")}`);
     if (exe) for (const problem of windowsProgramProblems(exe, version)) problems.push(`${platform}: ${WINDOWS_PROGRAM}: ${problem}`);
     console.log(`${platform}: ${p.file} ${size} bytes, sha256 ${hash}`);
+    if (platform === MAC && process.platform === "darwin") problems.push(...macSignatureProblems(file, required, env.APPLE_TEAM_ID?.trim()));
   }
+  if ((required === "trial" || required === "developer-id") && process.platform === "darwin" && !platforms.includes(MAC)) problems.push(`GASHO_SIGNING_REQUIRED=${required}, but there is no archive for ${MAC}`);
   return problems;
+}
+
+/** Unpacks darwin's archive and says the signature of its gasho-gpui; with required, what is wrong with it. */
+function macSignatureProblems(archive: string, required: string, team: string | undefined): string[] {
+  const into = fs.mkdtempSync(path.join(os.tmpdir(), "gasho-gpui-release-"));
+  try {
+    execFileSync("tar", ["-xzf", archive, "-C", into]);
+    const program = path.join(into, binaryName(MAC));
+    try {
+      console.log(`${MAC}: gasho-gpui ${designated(program) ?? "has no designated requirement"}`);
+      console.log(`${MAC}: gasho-gpui ${details(program).split("\n").filter((l) => /^(CodeDirectory|Authority|Timestamp|TeamIdentifier)/.test(l)).join("; ")}`);
+    } catch (e) {
+      if (required === "") {
+        console.log(`${MAC}: gasho-gpui's signature cannot be read: ${(e as Error).message.split("\n")[0]}`);
+        return [];
+      }
+      return [`${MAC}: gasho-gpui's signature cannot be read: ${(e as Error).message.split("\n")[0]}`];
+    }
+    if (required !== "trial" && required !== "developer-id") return [];
+    return signedProblems(program, IDENTIFIER, required, { team }).map((p) => `${MAC}: gasho-gpui is not signed as ${required}: ${p}`);
+  } finally {
+    fs.rmSync(into, { recursive: true, force: true });
+  }
 }
 
 /** The subsystem of a Windows program that opens no console window (IMAGE_SUBSYSTEM_WINDOWS_GUI), and the one that does. */

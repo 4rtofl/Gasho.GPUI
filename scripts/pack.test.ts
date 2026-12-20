@@ -181,7 +181,7 @@ test("check-release checks the signature on macOS only, as trial or developer-id
   const root = source();
   pack(root);
   const out = outDir(root);
-  assert.deepEqual(check(out, root, { GASHO_SIGNING_REQUIRED: "adhoc" }).filter((p) => p.startsWith("GASHO_SIGNING_REQUIRED")), ["GASHO_SIGNING_REQUIRED is adhoc: it is trial, developer-id or not set"]);
+  assert.ok(check(out, root, { GASHO_SIGNING_REQUIRED: "adhoc" }).includes("GASHO_SIGNING_REQUIRED is adhoc: it is trial, developer-id or not set"));
   assert.ok(check(out, root, { GASHO_SIGNING_REQUIRED: "developer-id" }).includes("GASHO_SIGNING_REQUIRED=developer-id needs APPLE_TEAM_ID"));
   if (process.platform !== "darwin") {
     for (const required of ["trial", "developer-id"]) {

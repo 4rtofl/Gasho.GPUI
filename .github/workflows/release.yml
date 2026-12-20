@@ -17,6 +17,12 @@
 # attestations: gh attestation verify <archive> -R 4rtofl/Gasho.GPUI). While the Actions variable GPUI_PRERELEASE is
 # true, it is a pre-release.
 #
+# darwin-arm64's gasho-gpui is signed with Developer ID, with the hardened runtime and Apple's timestamp, and notarized
+# (scripts/sign.ts, from native.ts), with the Actions secrets APPLE_DEVELOPER_ID_P12, APPLE_DEVELOPER_ID_PASSWORD,
+# APPLE_TEAM_ID, APPLE_NOTARY_KEY, APPLE_NOTARY_KEY_ID and APPLE_NOTARY_ISSUER_ID (README.md「公開に要る設定」), given to
+# the step of that job that builds and signs it alone. Without one of them it is released all the same, signed ad hoc
+# as the linker signs it, with a warning; with all of them, a signature or a notarization that fails stops the release.
+#
 # The plan job decides what to release, the native job builds the program on a runner of each machine (it carries the
 # version, so after it is written), and the release job packs them and publishes. All build from the commit the plan
 # chose (ref): the gitlink, or a tag of an earlier run still to publish.
@@ -90,7 +96,25 @@ jobs:
         run: >-
           sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
           libx11-xcb-dev libfontconfig-dev libfreetype-dev
-      - run: node scripts/native.ts ${{ matrix.platform }}
+      # For release, on a runner of the machine. darwin-arm64's is signed (and notarized) here, or left ad hoc with a
+      # warning (above); the step's output `signing` says which.
+      - id: native
+        run: node scripts/native.ts ${{ matrix.platform }}
+        env:
+          APPLE_DEVELOPER_ID_P12: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_DEVELOPER_ID_P12 || '' }}
+          APPLE_DEVELOPER_ID_PASSWORD: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_DEVELOPER_ID_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_TEAM_ID || '' }}
+          APPLE_NOTARY_KEY: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_NOTARY_KEY || '' }}
+          APPLE_NOTARY_KEY_ID: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_NOTARY_KEY_ID || '' }}
+          APPLE_NOTARY_ISSUER_ID: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_NOTARY_ISSUER_ID || '' }}
+      # Signed with Developer ID: the archive of it, as the release job packs it, is checked here, on a Mac (the release
+      # job runs on Linux, which has no codesign): Developer ID of APPLE_TEAM_ID, the identifier, the hardened runtime and
+      # Apple's timestamp (scripts/check-release.ts). dist/ is not uploaded: the release job packs its own.
+      - if: steps.native.outputs.signing == 'developer-id'
+        run: node scripts/pack.ts && node scripts/check-release.ts
+        env:
+          GASHO_SIGNING_REQUIRED: developer-id
+          APPLE_TEAM_ID: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_TEAM_ID || '' }}
       - uses: actions/upload-artifact@v4
         with:
           name: native-${{ matrix.platform }}

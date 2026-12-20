@@ -52,7 +52,7 @@ ${body}
 const quick = { timeoutMs: 10_000, settleMs: 300, window: false };
 
 test("the accept of a WebSocket's handshake is RFC 6455's", () => {
-  assert.equal(wsAccept("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kK+xOo0zGzmCxo=");
+  assert.equal(wsAccept("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
 });
 
 test("the hub answers as gasho-hub to the device of the file it writes, and refuses another", async () => {
