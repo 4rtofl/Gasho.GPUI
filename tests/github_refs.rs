@@ -5,7 +5,7 @@
 //! The numbers of GitHub's issues and pull requests in a reply, and what their cards say (4rtofl/Gasho.Epic#1156).
 
 use gasho_gpui::github_refs::{
-    Block, Card, Home, ItemCard, Kept, Look, MAX_REFS, RefCache, Reading, blocks, card, cards_for, day, find, of_url,
+    Block, Card, Home, ItemCard, Kept, Look, MAX_REFS, Reading, RefCache, blocks, card, cards_for, day, find, of_url,
     url_of,
 };
 use gasho_gpui::state::{
@@ -63,10 +63,7 @@ fn the_numbers_are_found_in_the_ways_they_are_written() {
             pair("#1122", "4rtofl/Gasho.Epic#1122"),
             pair("Gasho.Web#377", "4rtofl/Gasho.Web#377"),
             pair("4rtofl/Gasho.Epic#1117", "4rtofl/Gasho.Epic#1117"),
-            pair(
-                "https://github.com/4rtofl/Gasho.GPUI/pull/581",
-                "4rtofl/Gasho.GPUI#581"
-            ),
+            pair("https://github.com/4rtofl/Gasho.GPUI/pull/581", "4rtofl/Gasho.GPUI#581"),
             pair(
                 "https://github.com/4rtofl/Gasho.Epic/issues/1143",
                 "4rtofl/Gasho.Epic#1143"
@@ -114,7 +111,7 @@ fn what_only_looks_like_a_number_is_not_one() {
         "https://example.com/4rtofl/Gasho.GPUI/pull/581",
         "page#top",
     ] {
-        assert_eq!(found(text, Some(&home)), [], "{text}");
+        assert!(found(text, Some(&home)).is_empty(), "{text}");
     }
     for url in [
         "https://github.com/4rtofl/Gasho.GPUI/pull/581/files",
@@ -139,18 +136,12 @@ fn a_bare_number_is_the_session_s_repository_s_and_none_without_one() {
         found("Gasho.Hub#325", Some(&home)),
         [pair("Gasho.Hub#325", "4rtofl/Gasho.Hub#325")]
     );
-    assert_eq!(found("#12 と Gasho.Hub#325", None), []);
+    assert!(found("#12 と Gasho.Hub#325", None).is_empty());
     assert_eq!(
-        found(
-            "rust-lang/rust#1 と https://github.com/rust-lang/rust/issues/2",
-            None
-        ),
+        found("rust-lang/rust#1 と https://github.com/rust-lang/rust/issues/2", None),
         [
             pair("rust-lang/rust#1", "rust-lang/rust#1"),
-            pair(
-                "https://github.com/rust-lang/rust/issues/2",
-                "rust-lang/rust#2"
-            ),
+            pair("https://github.com/rust-lang/rust/issues/2", "rust-lang/rust#2"),
         ]
     );
     // Clicked, a number opens its issue, which GitHub sends on to the pull request of that number.
@@ -214,8 +205,14 @@ fn the_numbers_are_read_only_with_the_beta_feature_and_a_gasho_daemon_that_reads
         cards_for(&machines(feature(true), session(repo.clone()), false), "m1", "s1"),
         None
     );
-    assert_eq!(cards_for(&machines(json!([]), session(repo.clone()), true), "m1", "s1"), None);
-    assert_eq!(cards_for(&machines(feature(true), session(repo), true), "m1", "s2"), None);
+    assert_eq!(
+        cards_for(&machines(json!([]), session(repo.clone()), true), "m1", "s1"),
+        None
+    );
+    assert_eq!(
+        cards_for(&machines(feature(true), session(repo), true), "m1", "s2"),
+        None
+    );
     let older: MachineInfo = serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true})).unwrap();
     assert!(!older.can_read_github_refs);
 }
@@ -240,7 +237,10 @@ fn the_numbers_are_asked_for_with_github_refs_and_read_from_its_answer() {
     }))
     .unwrap();
     let refs = result.github_refs.expect("its numbers");
-    assert_eq!(refs[0].item.as_ref().map(|i| i.title.as_str()), Some("Claude の Ultra のプランのアカウントが、Gasho で「Max」と出る"));
+    assert_eq!(
+        refs[0].item.as_ref().map(|i| i.title.as_str()),
+        Some("Claude の Ultra のプランのアカウントが、Gasho で「Max」と出る")
+    );
     assert_eq!(refs[1].item, None);
     for (said, error) in [
         ("gh-missing", GitHubRefsError::GhMissing),
@@ -328,7 +328,7 @@ fn item(value: Value) -> GitHubRefItem {
 
 fn item_card(key: &GitHubRefKey, value: Value) -> ItemCard {
     match card(key, Some(&Kept::Found(Box::new(item(value)))), JST) {
-        Card::Item(card) => card,
+        Card::Item(card) => *card,
         other => panic!("{other:?}"),
     }
 }
@@ -342,7 +342,10 @@ fn an_issue_s_card_says_who_opened_it_when_its_state_labels_sub_issues_and_when_
     assert_eq!((card.look.word(), card.look.icon()), ("完了", "circle-check"));
     assert_eq!(card.repo, "4rtofl/Gasho.Epic");
     assert_eq!(card.number, "#1122");
-    assert_eq!(card.title, "Claude の Ultra のプランのアカウントが、Gasho で「Max」と出る");
+    assert_eq!(
+        card.title,
+        "Claude の Ultra のプランのアカウントが、Gasho で「Max」と出る"
+    );
     assert_eq!(card.author.name, "totosuki");
     assert!(!card.author.bot);
     assert_eq!(card.when, "が 12月20日 17:22 に起票しました");
@@ -362,7 +365,10 @@ fn an_issue_s_card_says_who_opened_it_when_its_state_labels_sub_issues_and_when_
     open["comments"] = json!(2);
     open["subIssues"] = json!({"completed": 0, "total": 0});
     let card = item_card(&k, open);
-    assert_eq!((card.look, card.look.word(), card.look.icon()), (Look::IssueOpen, "Open", "circle-dot"));
+    assert_eq!(
+        (card.look, card.look.word(), card.look.icon()),
+        (Look::IssueOpen, "Open", "circle-dot")
+    );
     let facts = card.issue.unwrap();
     assert_eq!(facts.sub_issues, "sub-issue なし");
     assert!(!facts.has_sub_issues);
@@ -374,7 +380,10 @@ fn an_issue_s_card_says_who_opened_it_when_its_state_labels_sub_issues_and_when_
         let mut dropped = issue();
         dropped["stateReason"] = json!(reason);
         let card = item_card(&k, dropped);
-        assert_eq!((card.look, card.look.word(), card.look.icon()), (Look::IssueNotPlanned, "見送り", "circle-slash"));
+        assert_eq!(
+            (card.look, card.look.word(), card.look.icon()),
+            (Look::IssueNotPlanned, "見送り", "circle-slash")
+        );
     }
 }
 
@@ -382,7 +391,10 @@ fn an_issue_s_card_says_who_opened_it_when_its_state_labels_sub_issues_and_when_
 fn a_pull_request_s_card_says_its_lines_files_and_branches_and_when_a_merged_one_closed() {
     let k = key("4rtofl", "Gasho.Epic", 1128);
     let card = item_card(&k, pr());
-    assert_eq!((card.look, card.look.word(), card.look.icon()), (Look::PrMerged, "マージ済み", "git-merge"));
+    assert_eq!(
+        (card.look, card.look.word(), card.look.icon()),
+        (Look::PrMerged, "マージ済み", "git-merge")
+    );
     // A bot's name is said as GitHub says it, its icon square.
     assert_eq!(card.author.name, "gasho-epic[bot]");
     assert!(card.author.bot);
@@ -406,7 +418,10 @@ fn a_pull_request_s_card_says_its_lines_files_and_branches_and_when_a_merged_one
     open["mergedAt"] = Value::Null;
     open["closedAt"] = Value::Null;
     let card = item_card(&k, open.clone());
-    assert_eq!((card.look, card.look.word(), card.look.icon()), (Look::PrOpen, "Open", "git-pull-request"));
+    assert_eq!(
+        (card.look, card.look.word(), card.look.icon()),
+        (Look::PrOpen, "Open", "git-pull-request")
+    );
     assert_eq!(card.when, "が 12月20日 17:31 に開きました");
 
     open["draft"] = json!(true);
@@ -414,7 +429,10 @@ fn a_pull_request_s_card_says_its_lines_files_and_branches_and_when_a_merged_one
     open["deletions"] = json!(0);
     open["changedFiles"] = json!(0);
     let card = item_card(&k, open);
-    assert_eq!((card.look, card.look.word(), card.look.icon()), (Look::PrDraft, "Draft", "git-pull-request-draft"));
+    assert_eq!(
+        (card.look, card.look.word(), card.look.icon()),
+        (Look::PrDraft, "Draft", "git-pull-request-draft")
+    );
     let facts = card.pr.unwrap();
     assert_eq!(facts.files, "差分なし");
     assert!(!facts.changed);
@@ -423,7 +441,10 @@ fn a_pull_request_s_card_says_its_lines_files_and_branches_and_when_a_merged_one
     closed["state"] = json!("closed");
     closed["mergedAt"] = Value::Null;
     let card = item_card(&k, closed);
-    assert_eq!((card.look, card.look.word(), card.look.icon()), (Look::PrClosed, "閉じた", "git-pull-request-closed"));
+    assert_eq!(
+        (card.look, card.look.word(), card.look.icon()),
+        (Look::PrClosed, "閉じた", "git-pull-request-closed")
+    );
     assert_eq!(card.when, "が 12月20日 17:31 に開きました");
 }
 
@@ -444,7 +465,10 @@ fn a_card_is_its_skeleton_until_answered_and_says_when_none_is_found_or_github_c
     let k = key("4rtofl", "Gasho.Epic", 9999);
     assert_eq!(card(&k, None, JST), Card::Loading);
     assert_eq!(card(&k, Some(&Kept::Asked("r1".into())), JST), Card::Loading);
-    assert_eq!(card(&k, Some(&Kept::Missing), JST), Card::Missing("#9999 は見つかりません".into()));
+    assert_eq!(
+        card(&k, Some(&Kept::Missing), JST),
+        Card::Missing("#9999 は見つかりません".into())
+    );
     let failed = |error| card(&k, Some(&Kept::Failed(error)), JST);
     assert_eq!(
         failed(GitHubRefsError::GhAuth),

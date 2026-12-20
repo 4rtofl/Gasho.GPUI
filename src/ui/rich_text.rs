@@ -5,26 +5,32 @@
 //! A text of Markdown wrapped as one, as gasho-web draws the inline parts of `components/markdown.tsx` in its lines:
 //! inline code in the monospaced font on a rounded ground, and links that open, underlined until the pointer is over
 //! them, or underlined in dots when they must not open. Parts with a `title` say it once the pointer rests on them.
-//! Its links can be controls the keys come to, as a browser's `<a>` ([`RichText::keys`]).
+//! Its links can be controls the keys come to, as a browser's `<a>` ([`RichText::keys`]). A link to an issue or a pull
+//! request opens its card, as gasho-web's Peek Card opens, once the pointer rests on it or the keys bring the focus to
+//! it ([`RichText::peeks`], 4rtofl/Gasho.Epic#1156).
 
 use crate::ui::theme::rgb;
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
-use std::rc::Rc;
-use std::time::Duration;
+use std::rc::{Rc, Weak};
+use std::time::{Duration, Instant};
 
+use egpui::motion::{self, Easing, Spring};
+use gasho_gpui::state::GitHubRefKey;
 use gpui::{
-    AnyElement, AnyTooltip, AnyView, App, Bounds, ContentMask, CursorStyle, DispatchPhase, Element, ElementId,
-    FocusHandle, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, InteractiveElement,
-    IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent,
-    SharedString, Styled, StyledText, Task, TextAlign, TextLayout, TextRun, TextStyle, Window, div, fill, font, point,
-    px, size,
+    Anchor, AnyElement, AnyTooltip, AnyView, App, AvailableSpace, Bounds, ContentMask, CursorStyle, DispatchPhase,
+    Element, ElementId, EntityId, FocusHandle, Global, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior,
+    InspectorElementId, InteractiveElement, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement, Pixels, Point, ScrollEvent, SharedString, StatefulInteractiveElement, Styled,
+    StyledText, Task, TextAlign, TextLayout, TextRun, TextStyle, Window, anchored, deferred, div, fill, font, point,
+    px, relative, rgba, size,
 };
 
+use super::anim::motion_reduced;
 use super::focus_ring::{focus_visible, paint_link_ring};
 use super::fonts::cjk_in_sans;
 use super::tab_stops::{LINK_KEYS, Stop};
-use super::theme::{MONO, MUTED_FG, RADIUS_MD, SUBTLE_FG, SURFACE_RAISED};
+use super::theme::{FOREGROUND, MONO, MUTED_FG, RADIUS_MD, RADIUS_XL, SUBTLE_FG, SURFACE_RAISED, border, css_shadow};
 use super::tooltip;
 
 /// The room on each side of inline code (`px-1.5`): a thin and a four-per-em space, 6px at 14px. A run's font size
@@ -73,6 +79,184 @@ pub struct Link {
     pub href: Option<SharedString>,
     /// Underlined in the text's own color while the pointer is over it (`hover:decoration-current`).
     pub hover_underline: bool,
+    /// The issue or pull request it is to: its card opens once the pointer rests on it ([`RichText::peeks`]).
+    pub peek: Option<GitHubRefKey>,
+}
+
+/// The cards of a text's links to issues and pull requests ([`Link::peek`]).
+#[derive(Clone)]
+pub struct Peeks {
+    /// What the card of a number holds now: its skeleton until it is read.
+    pub content: Rc<dyn Fn(&GitHubRefKey, &mut Window, &mut App) -> AnyElement>,
+    /// A card opened: the numbers to read, its own first, then the others of the text.
+    pub opened: Rc<dyn Fn(Vec<GitHubRefKey>, &mut App)>,
+}
+
+/// How long the pointer rests on a number before its card opens (the Peek Card's `delay`).
+const PEEK_DELAY: Duration = Duration::from_millis(200);
+/// How long the card stays once the pointer left the number or the card, for it to go from one to the other.
+const PEEK_LEAVE: Duration = Duration::from_millis(120);
+/// The card's width.
+const PEEK_WIDTH: f32 = 320.;
+/// The room between the number and the card (`mt-2`, `mb-2`), and the least from the window's sides.
+const PEEK_GAP: f32 = 8.;
+/// The room under the number the card opens below in, unless there is more above.
+const PEEK_ROOM_BELOW: f32 = 180.;
+/// How long it goes (framer-motion's `{ duration: 0.12 }`), and how far it comes from and at what scale.
+const PEEK_EXIT: f32 = 0.12;
+const PEEK_TRAVEL: f32 = 6.;
+const PEEK_SCALE: f32 = 0.96;
+
+/// A text's card, open or going.
+#[derive(Default)]
+struct PeekState {
+    /// The link whose card is open.
+    open: Option<usize>,
+    /// It was opened by the focus coming to its link: it closes as the focus goes.
+    by_focus: bool,
+    opened_at: Option<Instant>,
+    /// The card going, of this link, since then.
+    closing: Option<(usize, Instant)>,
+    /// What waits: the link to open, or the card to close (none).
+    waiting: Option<Option<usize>>,
+    /// Dropped, it no longer waits.
+    wait: Option<Task<()>>,
+    /// The pointer is over the card.
+    on_card: bool,
+    /// The pointer is over the open card's link.
+    on_link: bool,
+    /// The link of the text that had the focus when it was last drawn: the focus coming to a number opens its card,
+    /// and going from it closes the card it opened.
+    focus: Option<usize>,
+}
+
+impl PeekState {
+    fn open_now(&mut self, link: usize, by_focus: bool, now: Instant) {
+        if self.open != Some(link) {
+            self.opened_at = Some(now);
+        }
+        self.open = Some(link);
+        self.by_focus = by_focus;
+        // Opened by the pointer, it is on the number.
+        self.on_link = !by_focus;
+        self.closing = None;
+        self.waiting = None;
+        self.wait = None;
+    }
+
+    fn close_now(&mut self, now: Instant) {
+        if let Some(link) = self.open.take() {
+            self.closing = Some((link, now));
+        }
+        self.by_focus = false;
+        self.on_card = false;
+        self.on_link = false;
+        self.waiting = None;
+        self.wait = None;
+    }
+}
+
+/// The card open in the window, which Esc closes ([`close_card`]).
+#[derive(Default)]
+struct OpenCard(Option<(Weak<RefCell<PeekState>>, EntityId)>);
+
+impl Global for OpenCard {}
+
+/// Closes the card of a number open in the window: whether there was one (Esc closes it before what else it does).
+pub(super) fn close_card(cx: &mut App) -> bool {
+    let Some((state, view)) = cx.try_global::<OpenCard>().and_then(|open| open.0.clone()) else {
+        return false;
+    };
+    cx.set_global(OpenCard(None));
+    let Some(state) = state.upgrade() else {
+        return false;
+    };
+    let now = cx.background_executor().now();
+    let mut state = state.borrow_mut();
+    if state.open.is_none() {
+        return false;
+    }
+    state.close_now(now);
+    cx.notify(view);
+    true
+}
+
+/// Its own number first, then the text's others, each once.
+fn peek_keys(inlines: &Inlines, first: usize) -> Vec<GitHubRefKey> {
+    let mut keys: Vec<GitHubRefKey> = inlines
+        .links
+        .get(first)
+        .and_then(|l| l.peek.clone())
+        .into_iter()
+        .collect();
+    for key in inlines.links.iter().filter_map(|l| l.peek.as_ref()) {
+        if !keys.contains(key) {
+            keys.push(key.clone());
+        }
+    }
+    keys
+}
+
+/// Opens the card of `link` now, and asks for its numbers.
+fn open_peek(
+    state: &Rc<RefCell<PeekState>>,
+    link: usize,
+    by_focus: bool,
+    (inlines, peeks, view): (&Inlines, &Peeks, EntityId),
+    cx: &mut App,
+) {
+    let now = cx.background_executor().now();
+    state.borrow_mut().open_now(link, by_focus, now);
+    cx.set_global(OpenCard(Some((Rc::downgrade(state), view))));
+    let keys = peek_keys(inlines, link);
+    let opened = peeks.opened.clone();
+    cx.defer(move |cx| opened(keys, cx));
+    cx.notify(view);
+}
+
+/// After `delay`, opens the card of `link`, or closes the card (`None`) unless the pointer is on it or its link.
+fn peek_after(
+    state: &Rc<RefCell<PeekState>>,
+    then: Option<usize>,
+    delay: Duration,
+    (inlines, peeks, view): (Rc<Inlines>, Peeks, EntityId),
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if state.borrow().waiting == Some(then) {
+        return;
+    }
+    let target = Rc::downgrade(state);
+    let wait = window.spawn(cx, async move |cx| {
+        cx.background_executor().timer(delay).await;
+        cx.update(|_, cx| {
+            let Some(state) = target.upgrade() else {
+                return;
+            };
+            let waited = state.borrow_mut().waiting.take();
+            if waited != Some(then) {
+                return;
+            }
+            match then {
+                Some(link) => open_peek(&state, link, false, (&inlines, &peeks, view), cx),
+                None => {
+                    let staying = {
+                        let state = state.borrow();
+                        state.on_card || state.on_link || state.by_focus
+                    };
+                    if !staying {
+                        let now = cx.background_executor().now();
+                        state.borrow_mut().close_now(now);
+                        cx.notify(view);
+                    }
+                }
+            }
+        })
+        .ok();
+    });
+    let mut state = state.borrow_mut();
+    state.waiting = Some(then);
+    state.wait = Some(wait);
 }
 
 pub fn rich_text(id: impl Into<ElementId>, inlines: Rc<Inlines>) -> RichText {
@@ -82,6 +266,7 @@ pub fn rich_text(id: impl Into<ElementId>, inlines: Rc<Inlines>) -> RichText {
         inlines,
         stops: Vec::new(),
         outline: false,
+        peeks: None,
     }
 }
 
@@ -93,9 +278,18 @@ pub struct RichText {
     stops: Vec<Stop>,
     /// The links are ringed as Chromium rings an `<a>` ([`paint_link_ring`]).
     outline: bool,
+    peeks: Option<Peeks>,
 }
 
 impl RichText {
+    /// The cards of its links to issues and pull requests ([`Link::peek`]): each opens 0.2 s after the pointer comes
+    /// over its link, or as the keys bring the focus to it, and stays while the pointer is on it or its link (with
+    /// 0.12 s to go from one to the other). Esc and a scroll close it.
+    pub(super) fn peeks(mut self, peeks: Peeks) -> Self {
+        self.peeks = Some(peeks);
+        self
+    }
+
     /// Where its text was laid out, once it is prepainted.
     pub(super) fn layout(&self) -> &TextLayout {
         self.styled.layout()
@@ -174,6 +368,243 @@ impl RichText {
     }
 }
 
+impl RichText {
+    /// The card open or going, laid out over the window by its link's lines: below them, unless there is less than
+    /// [`PEEK_ROOM_BELOW`] under them and more above.
+    fn peek_card(
+        &self,
+        id: &GlobalElementId,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let peeks = self.peeks.clone()?;
+        let state = window.with_element_state::<Pointer, _>(id, |pointer, _| {
+            let pointer = pointer.unwrap_or_default();
+            (pointer.peek.clone(), pointer)
+        });
+        let now = cx.background_executor().now();
+        let reduced = motion_reduced(cx);
+        // How far it is in (1) or out (0), and how opaque.
+        let (link, shown, opacity, entering) = {
+            let peek = state.borrow();
+            match (peek.open, peek.closing) {
+                (Some(link), _) => {
+                    let t = now
+                        .saturating_duration_since(peek.opened_at.unwrap_or(now))
+                        .as_secs_f32();
+                    let (shown, done) = if reduced {
+                        ((t / PEEK_EXIT).min(1.), t >= PEEK_EXIT)
+                    } else {
+                        let spring = Spring::SNAPPY;
+                        (spring.at(0., 1., 0., t).0, t >= spring.duration().as_secs_f32())
+                    };
+                    if !done {
+                        window.request_animation_frame();
+                    }
+                    (link, if done { 1. } else { shown }, shown.clamp(0., 1.), true)
+                }
+                (None, Some((link, at))) => {
+                    let t = now.saturating_duration_since(at).as_secs_f32() / PEEK_EXIT;
+                    if t >= 1. {
+                        drop(peek);
+                        state.borrow_mut().closing = None;
+                        return None;
+                    }
+                    window.request_animation_frame();
+                    let fade = if reduced { t } else { Easing::EASE_OUT.apply(t) };
+                    (link, 1. - Easing::EASE_IN_OUT.apply(t), 1. - fade, false)
+                }
+                _ => return None,
+            }
+        };
+        let key = self.inlines.links.get(link)?.peek.clone()?;
+        let range = self.inlines.links[link].range.clone();
+        let layout = self.styled.layout().clone();
+        let lines = lines_of(
+            &layout,
+            &self.inlines.text,
+            range,
+            window.text_style().text_align,
+            bounds,
+        );
+        let line_height = layout.line_height();
+        let (first, last) = (lines.first()?, lines.last()?);
+        let viewport = window.viewport_size();
+        let room_above = first.top;
+        let room_below = viewport.height - (last.top + line_height);
+        let below = room_below >= px(PEEK_ROOM_BELOW) || room_above < room_below;
+        let left = first
+            .left
+            .min(viewport.width - px(PEEK_WIDTH + PEEK_GAP))
+            .max(px(PEEK_GAP));
+        let (travel, scale) = if reduced {
+            (0., 1.)
+        } else {
+            let travel = if entering { (1. - shown) * PEEK_TRAVEL } else { 0. };
+            (travel, motion::lerp(PEEK_SCALE, 1., shown))
+        };
+        let view = window.current_view();
+        let hover = {
+            let state = state.clone();
+            move |hovered: &bool, window: &mut Window, cx: &mut App| {
+                state.borrow_mut().on_card = *hovered;
+                if !*hovered {
+                    let none = Rc::new(Inlines::default());
+                    let peeks = peeks_none();
+                    peek_after(&state, None, PEEK_LEAVE, (none, peeks, view), window, cx);
+                } else {
+                    let mut state = state.borrow_mut();
+                    if state.waiting == Some(None) {
+                        state.waiting = None;
+                        state.wait = None;
+                    }
+                }
+            }
+        };
+        let edge = px(-1.);
+        let card = div()
+            .id("ref-card")
+            .debug_selector(|| "ref-card".into())
+            .occlude()
+            .relative()
+            .top(px(if below { -travel } else { travel }))
+            .opacity(opacity)
+            .w(px(PEEK_WIDTH))
+            .rounded(px(RADIUS_XL))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .p(px(12.))
+            .text_color(FOREGROUND())
+            .cursor_default()
+            .on_hover(hover)
+            // The ground alone scales, about the card's middle: GPUI cannot scale a `div` and its text.
+            .child(
+                div().absolute().top(edge).left(edge).right(edge).bottom(edge).child(
+                    div()
+                        .absolute()
+                        .inset(relative((1. - scale) / 2.))
+                        .rounded(px(RADIUS_XL))
+                        .border_1()
+                        .border_color(border())
+                        .bg(SURFACE_RAISED())
+                        .shadow(vec![css_shadow(0., 16., 40., 0., rgba(0x00000099))]),
+                ),
+            )
+            .child(div().relative().child((peeks.content)(&key, window, cx)));
+        let (position, corner) = if below {
+            (point(left, last.top + line_height + px(PEEK_GAP)), Anchor::TopLeft)
+        } else {
+            (point(left, first.top - px(PEEK_GAP)), Anchor::BottomLeft)
+        };
+        let mut card = deferred(anchored().position(position).anchor(corner).child(card))
+            .with_priority(1)
+            .into_any_element();
+        card.prepaint_as_root(
+            Point::default(),
+            size(AvailableSpace::MinContent, AvailableSpace::MinContent),
+            window,
+            cx,
+        );
+        Some(card)
+    }
+
+    /// What opens and closes the cards: the pointer resting on a number, the focus coming to it and going, a scroll.
+    fn peek_events(&self, pointer: &Pointer, hitbox: &Hitbox, peeks: Peeks, window: &mut Window, cx: &mut App) {
+        let state = pointer.peek.clone();
+        let view = window.current_view();
+        // The focus: Tab brought it to a number, or it left the one whose card it opened.
+        let focused = (self.inlines.links.iter().zip(&self.stops).enumerate())
+            .find(|(_, (link, stop))| link.peek.is_some() && stop.focus.is_focused(window))
+            .map(|(i, _)| i);
+        let (open, by_focus, moved) = {
+            let mut peek = state.borrow_mut();
+            let moved = peek.focus != focused;
+            peek.focus = focused;
+            (peek.open, peek.by_focus, moved)
+        };
+        match focused.filter(|_| moved) {
+            Some(link) if open != Some(link) => {
+                let (inlines, peeks) = (self.inlines.clone(), peeks.clone());
+                let target = state.clone();
+                cx.defer(move |cx| open_peek(&target, link, true, (&inlines, &peeks, view), cx));
+            }
+            None if moved && by_focus => {
+                let target = state.clone();
+                cx.defer(move |cx| {
+                    let now = cx.background_executor().now();
+                    target.borrow_mut().close_now(now);
+                    cx.notify(view);
+                });
+            }
+            _ => {}
+        }
+        let inlines = self.inlines.clone();
+        let layout = self.styled.layout().clone();
+        window.on_mouse_event({
+            let (hitbox, state) = (hitbox.clone(), state.clone());
+            move |event: &MouseMoveEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                let at = hitbox
+                    .is_hovered(window)
+                    .then(|| layout.index_for_position(event.position).ok())
+                    .flatten()
+                    .and_then(|index| inlines.links.iter().position(|link| link.range.contains(&index)))
+                    .filter(|&i| inlines.links[i].peek.is_some());
+                let (open, on_link) = {
+                    let peek = state.borrow();
+                    (peek.open, peek.on_link)
+                };
+                let with = (inlines.clone(), peeks.clone(), view);
+                match at {
+                    Some(link) if open == Some(link) => {
+                        let mut peek = state.borrow_mut();
+                        peek.on_link = true;
+                        if peek.waiting == Some(None) {
+                            peek.waiting = None;
+                            peek.wait = None;
+                        }
+                    }
+                    // From one number's card to another's at once, as the Peek Card does.
+                    Some(link) if open.is_some() => open_peek(&state, link, false, (&inlines, &peeks, view), cx),
+                    Some(link) => peek_after(&state, Some(link), PEEK_DELAY, with, window, cx),
+                    None => {
+                        let waiting_to_open = matches!(state.borrow().waiting, Some(Some(_)));
+                        if waiting_to_open {
+                            let mut peek = state.borrow_mut();
+                            peek.waiting = None;
+                            peek.wait = None;
+                        }
+                        if open.is_some() && on_link {
+                            state.borrow_mut().on_link = false;
+                            peek_after(&state, None, PEEK_LEAVE, with, window, cx);
+                        }
+                    }
+                }
+            }
+        });
+        if open.is_some() {
+            window.on_mouse_event(move |_: &ScrollEvent, _, _, cx| {
+                let now = cx.background_executor().now();
+                if state.borrow().open.is_some() {
+                    state.borrow_mut().close_now(now);
+                    cx.notify(view);
+                }
+            });
+        }
+    }
+}
+
+/// No cards: what a wait to close is given, which opens none.
+fn peeks_none() -> Peeks {
+    Peeks {
+        content: Rc::new(|_: &GitHubRefKey, _: &mut Window, _: &mut App| div().into_any_element()),
+        opened: Rc::new(|_: Vec<GitHubRefKey>, _: &mut App| {}),
+    }
+}
+
 /// A link the keys come to, as [`RichText::link_controls`] lays it out.
 struct LinkControl {
     lines: Vec<Bounds<Pixels>>,
@@ -186,14 +617,17 @@ struct LinkControl {
 pub struct Prepainted {
     hitbox: Option<Hitbox>,
     links: Vec<LinkControl>,
+    /// The card of a number, open or going, drawn over the window.
+    card: Option<AnyElement>,
 }
 
-/// The link the pointer is over, the one a button was pressed on, and the `title` it rests on.
+/// The link the pointer is over, the one a button was pressed on, the `title` it rests on, and the card open.
 #[derive(Default, Clone)]
 struct Pointer {
     over: Rc<Cell<Option<usize>>>,
     pressed: Rc<Cell<Option<usize>>>,
     title: Rc<RefCell<Resting>>,
+    peek: Rc<RefCell<PeekState>>,
 }
 
 /// How long the pointer rests on a part before its `title` shows: as long as gpui's `tooltip` waits, which the other
@@ -311,10 +745,10 @@ impl Element for RichText {
                 check_visible_and_update: Rc::new(|_, _, _| true),
             });
         }
-        Prepainted {
-            hitbox: Some(window.insert_hitbox(bounds, HitboxBehavior::Normal)),
-            links: self.link_controls(bounds, window, cx),
-        }
+        let hitbox = Some(window.insert_hitbox(bounds, HitboxBehavior::Normal));
+        let links = self.link_controls(bounds, window, cx);
+        let card = self.peek_card(id.expect("an id"), bounds, window, cx);
+        Prepainted { hitbox, links, card }
     }
 
     fn paint(
@@ -374,6 +808,10 @@ impl Element for RichText {
             link.control.paint(window, cx);
         }
 
+        if let Some(card) = &mut prepainted.card {
+            card.paint(window, cx);
+        }
+
         let Some(hitbox) = prepainted.hitbox.clone() else {
             return;
         };
@@ -381,6 +819,9 @@ impl Element for RichText {
             let pointer = pointer.unwrap_or_default();
             (pointer.clone(), pointer)
         });
+        if let Some(peeks) = self.peeks.clone() {
+            self.peek_events(&pointer, &hitbox, peeks, window, cx);
+        }
         let inlines = self.inlines.clone();
         let index_at = move |position| layout.index_for_position(position).ok();
         let link_at = {

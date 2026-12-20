@@ -13,6 +13,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gasho_gpui::github_refs::{self, Reading};
 use gasho_gpui::markdown::{self, Alignment, Block, Inline, List, Table};
 use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::reply_visual;
@@ -67,6 +68,9 @@ pub(super) struct Md<'a> {
     pub(super) reply: bool,
     /// A reply's `data-table` is a figure too (the Beta feature `reply-data-table`).
     pub(super) data_table: bool,
+    /// A reply's numbers of issues and pull requests are links with their cards (the Beta feature `github-ref-cards`,
+    /// on a working server that reads GitHub).
+    pub(super) github_refs: bool,
     pub(super) visual_turn: VisualTurn,
     /// The window is at least 640px wide (Tailwind's `sm:`): a figure's tile has `sm:p-5`.
     pub(super) wide: bool,
@@ -319,7 +323,9 @@ impl Md<'_> {
     /// as Chromium rings an `<a>` (`components/markdown.tsx`'s have no ring of their own).
     fn rich(&self, id: SharedString, inlines: Inlines) -> RichText {
         let stops = self.link_stops(&id, &inlines);
-        rich_text(id, Rc::new(inlines)).keys(stops, self.look == Look::Text)
+        let peeks = inlines.links.iter().any(|link| link.peek.is_some());
+        let rich = rich_text(id, Rc::new(inlines)).keys(stops, self.look == Look::Text);
+        if peeks { rich.peeks(self.peeks()) } else { rich }
     }
 
     /// `inlines` drawn as `id`, a piece of the conversation's text in `path`.
@@ -357,9 +363,12 @@ impl Md<'_> {
             })
         };
         let Some(pictures) = self.pictures else {
-            return self.rich_piece(id(0), inlines_in(spans, self.look), path);
+            return self.rich_piece(id(0), self.text_inlines(spans), path);
         };
-        let mut cuts = cut_at_pictures(spans, self.look, &|url| self.picture(url, pictures.online).is_some());
+        let reading = self.reading();
+        let mut cuts = cut_at_pictures(spans, self.look, reading.as_ref(), &|url| {
+            self.picture(url, pictures.online).is_some()
+        });
         if let [Cut::Text(_)] = cuts.as_slice()
             && let Some(Cut::Text(text)) = cuts.pop()
         {
@@ -386,6 +395,18 @@ impl Md<'_> {
             }
         }
         column.children(row).into_any_element()
+    }
+
+    /// How the numbers of issues and pull requests are read in it: only in a reply, with the Beta feature.
+    fn reading(&self) -> Option<Reading> {
+        (self.reply && self.github_refs).then(|| Reading {
+            home: self.detail.github.clone(),
+        })
+    }
+
+    /// The text of `spans` as it is drawn here, without its pictures.
+    pub(super) fn text_inlines(&self, spans: &[Inline]) -> Inlines {
+        inlines_with(spans, self.look, self.reading().as_ref())
     }
 
     /// What the image at `src` shows as a picture, or none where it is its link: neither on the web nor an image on the
@@ -1069,8 +1090,14 @@ fn inlines(spans: &[Inline]) -> Inlines {
 
 /// The text of `spans` as it looks where it is drawn.
 fn inlines_in(spans: &[Inline], look: Look) -> Inlines {
+    inlines_with(spans, look, None)
+}
+
+/// The text of `spans` as it looks where it is drawn, its numbers of issues and pull requests read as `refs` says.
+fn inlines_with(spans: &[Inline], look: Look, refs: Option<&Reading>) -> Inlines {
     let mut built = Built {
         look,
+        refs,
         ..Built::default()
     };
     built.add(spans, HighlightStyle::default());
@@ -1089,9 +1116,15 @@ pub(super) enum Cut {
 
 /// `spans` cut where an image is a picture, as `picture` says by its address: the texts around them, without the line
 /// breaks before a picture nor the spaces between two pictures. An image in a link stays its link.
-pub(super) fn cut_at_pictures(spans: &[Inline], look: Look, picture: &dyn Fn(&str) -> bool) -> Vec<Cut> {
+pub(super) fn cut_at_pictures(
+    spans: &[Inline],
+    look: Look,
+    refs: Option<&Reading>,
+    picture: &dyn Fn(&str) -> bool,
+) -> Vec<Cut> {
     let mut built = Built {
         look,
+        refs,
         picture: Some(picture),
         ..Built::default()
     };
@@ -1115,6 +1148,8 @@ struct Built<'p> {
     broken: bool,
     look: Look,
     titles: Vec<Title>,
+    /// The numbers of issues and pull requests are read, and are links with their cards.
+    refs: Option<&'p Reading>,
 }
 
 impl Built<'_> {
@@ -1160,7 +1195,10 @@ impl Built<'_> {
         for span in spans {
             let start = self.text.len();
             match span {
-                Inline::Text(text) => self.push(text, style, false),
+                Inline::Text(text) => match self.refs.filter(|_| !self.in_link) {
+                    Some(refs) => self.push_refs(text, style, refs),
+                    None => self.push(text, style, false),
+                },
                 Inline::Break if self.text.is_empty() && matches!(self.cuts.last(), Some(Cut::Picture(_))) => {
                     self.cuts.push(Cut::Break);
                 }
@@ -1209,7 +1247,12 @@ impl Built<'_> {
                 ),
                 Inline::Link { label, url } => {
                     let in_link = std::mem::replace(&mut self.in_link, true);
+                    let peek = self.refs.and_then(|_| github_refs::of_url(url));
                     match markdown::safe_href(url) {
+                        Some(href) if peek.is_some() => {
+                            self.add(label, underlined(style, Some(self.decoration())));
+                            self.peek_link(start, &href, peek);
+                        }
                         Some(href) => {
                             self.add(label, underlined(style, Some(self.decoration())));
                             self.link(start, &href, true);
@@ -1273,6 +1316,41 @@ impl Built<'_> {
         }
     }
 
+    /// `text`, its numbers of issues and pull requests links with their cards, underlined as the other links are.
+    fn push_refs(&mut self, text: &str, style: HighlightStyle, refs: &Reading) {
+        let mut at = 0;
+        for found in github_refs::find(text, refs.home.as_ref()) {
+            self.push(&text[at..found.range.start], style, false);
+            let start = self.text.len();
+            self.push(
+                &text[found.range.clone()],
+                underlined(style, Some(self.decoration())),
+                false,
+            );
+            let href = github_refs::url_of(&found.key);
+            let href = if text[found.range.clone()].starts_with("https://") {
+                text[found.range.clone()].to_owned()
+            } else {
+                href
+            };
+            self.peek_link(start, &href, Some(found.key));
+            at = found.range.end;
+        }
+        self.push(&text[at..], style, false);
+    }
+
+    /// A link to an issue or a pull request: it has no `title`, as its card is where the `title` would be.
+    fn peek_link(&mut self, start: usize, href: &str, peek: Option<gasho_gpui::state::GitHubRefKey>) {
+        if self.text.len() > start {
+            self.links.push(Link {
+                range: start..self.text.len(),
+                href: markdown::opens(href).then(|| href.to_owned().into()),
+                hover_underline: true,
+                peek,
+            });
+        }
+    }
+
     fn link(&mut self, start: usize, href: &str, hover_underline: bool) {
         let host = markdown::host_of(href);
         let title = if host.is_empty() {
@@ -1286,6 +1364,7 @@ impl Built<'_> {
                 range: start..self.text.len(),
                 href: markdown::opens(href).then(|| href.to_owned().into()),
                 hover_underline,
+                peek: None,
             });
         }
     }
@@ -1483,7 +1562,7 @@ mod tests {
 
     /// What `text` is cut into where each image is a picture: the texts as written, and the pictures' addresses.
     fn cut(text: &str) -> Vec<String> {
-        cut_at_pictures(&spans_of(text), Look::Text, &|url| !url.ends_with(".md"))
+        cut_at_pictures(&spans_of(text), Look::Text, None, &|url| !url.ends_with(".md"))
             .into_iter()
             .map(|cut| match cut {
                 Cut::Text(text) => text.text.to_string(),
@@ -1654,7 +1733,7 @@ mod tests {
 
     #[test]
     fn the_text_after_a_picture_keeps_how_it_is_drawn_from_its_own_start() {
-        let cuts = cut_at_pictures(&spans_of("**太![a](1.png)字**"), Look::Text, &|_| true);
+        let cuts = cut_at_pictures(&spans_of("**太![a](1.png)字**"), Look::Text, None, &|_| true);
         let [Cut::Text(before), Cut::Picture(_), Cut::Text(after)] = cuts.as_slice() else {
             panic!("{cuts:?}");
         };
@@ -1721,12 +1800,16 @@ mod window_tests {
                     pictures: None,
                     layer: None,
                     picks: None,
-                    cx,
+                    cx: &*cx,
                 };
                 md.text_inlines(&spans).links.len()
             };
             assert_eq!(links(true, true, super::Look::Card), 1, "a reply's card");
-            assert_eq!(links(true, true, super::Look::Text), 1, "a reply drawn as CommonMark reads it");
+            assert_eq!(
+                links(true, true, super::Look::Text),
+                1,
+                "a reply drawn as CommonMark reads it"
+            );
             assert_eq!(links(false, true, super::Look::Text), 0, "what the user said");
             assert_eq!(links(true, false, super::Look::Card), 0, "without the Beta feature");
         });
