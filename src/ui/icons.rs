@@ -833,6 +833,25 @@ mod tests {
         }
     }
 
+    // 4rtofl/Gasho.Epic#1160: the window's buttons draw icons of their own; the other screens' `minus`, `square`,
+    // `copy` and `x` are still Lucide's.
+    #[test]
+    fn the_other_screens_minus_square_copy_and_x_are_lucide_s() {
+        let body = |name: &str| ICONS.iter().find(|(n, _)| *n == name).map(|(_, b)| *b);
+        assert_eq!(body("minus"), Some(r#"<path d="M5 12h14"/>"#));
+        assert_eq!(
+            body("square"),
+            Some(r#"<rect width="18" height="18" x="3" y="3" rx="2"/>"#)
+        );
+        assert_eq!(
+            body("copy"),
+            Some(
+                r#"<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>"#
+            )
+        );
+        assert_eq!(body("x"), Some(r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#));
+    }
+
     /// lucide-react's default `strokeWidth`; gasho-web changes it only where it says so.
     #[test]
     fn icons_are_drawn_with_lines_2_wide() {

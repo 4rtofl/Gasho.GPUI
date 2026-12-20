@@ -31,6 +31,11 @@ pub(super) const PRIORITY: usize = super::palette::PRIORITY + 1;
 /// The red of Windows 11's close button under the pointer.
 const CLOSE_RED: u32 = 0xc42b1c;
 const ICON: f32 = 16.;
+/// The buttons' icons ([`super::icons`]): minimize, maximize, restore (the window maximized) and close.
+const MINIMIZE: &str = "minus";
+const MAXIMIZE: &str = "square";
+const RESTORE: &str = "copy";
+const CLOSE: &str = "x";
 
 /// The variable that draws the window as on Windows elsewhere too: `GASHO_GPUI_WINDOW_CONTROLS=1`. It is there for a
 /// look at it, to take its pictures on Linux: only Windows does what the buttons and the dragged sidebar ask.
@@ -102,14 +107,14 @@ pub(super) fn render(maximized: bool, height: f32) -> impl IntoElement {
         .flex_none()
         .h(px(height))
         .occlude()
-        .child(button("window-minimize", WindowControlArea::Min, "minus", false))
+        .child(button("window-minimize", WindowControlArea::Min, MINIMIZE, false))
         .child(button(
             "window-maximize",
             WindowControlArea::Max,
-            if maximized { "copy" } else { "square" },
+            if maximized { RESTORE } else { MAXIMIZE },
             false,
         ))
-        .child(button("window-close", WindowControlArea::Close, "x", true))
+        .child(button("window-close", WindowControlArea::Close, CLOSE, true))
 }
 
 /// A button: its icon muted at rest, and under the pointer brighter on a ground 8% of the text's color, or white on
@@ -165,10 +170,137 @@ mod tests {
     fn the_buttons_icons_are_served_here() {
         use gpui::AssetSource;
 
-        for name in ["minus", "square", "copy", "x"] {
+        for name in [MINIMIZE, MAXIMIZE, RESTORE, CLOSE] {
             let svg = super::super::icons::Icons.load(&format!("icons/{name}.svg")).unwrap();
             assert!(svg.is_some(), "{name}");
         }
+    }
+
+    /// Where an icon's lines lie drawn [`ICON`] square, in px from its top left, as gpui reads its SVG to draw it.
+    #[derive(Debug)]
+    struct Drawn {
+        left: f32,
+        top: f32,
+        width: f32,
+        height: f32,
+        /// The width of each of its lines, in px.
+        lines: Vec<f32>,
+    }
+
+    fn drawn(name: &str) -> Drawn {
+        use gpui::AssetSource;
+
+        fn lines(group: &usvg::Group, scale: f32, widths: &mut Vec<f32>) {
+            for node in group.children() {
+                match node {
+                    usvg::Node::Group(group) => lines(group, scale, widths),
+                    usvg::Node::Path(path) => {
+                        let stroke = path.stroke().unwrap_or_else(|| panic!("{path:?} is a line"));
+                        widths.push(stroke.width().get() * path.abs_transform().sx * scale);
+                    }
+                    other => panic!("{other:?} is no line"),
+                }
+            }
+        }
+
+        let svg = super::super::icons::Icons
+            .load(&format!("icons/{name}.svg"))
+            .unwrap()
+            .unwrap_or_else(|| panic!("{name} is an icon"));
+        let tree = usvg::Tree::from_data(&svg, &usvg::Options::default()).unwrap();
+        let scale = ICON / tree.size().width();
+        let outline = tree.root().abs_stroke_bounding_box();
+        let mut widths = vec![];
+        lines(tree.root(), scale, &mut widths);
+        Drawn {
+            left: outline.left() * scale,
+            top: outline.top() * scale,
+            width: outline.width() * scale,
+            height: outline.height() * scale,
+            lines: widths,
+        }
+    }
+
+    fn near(a: f32, b: f32) -> bool {
+        (a - b).abs() < 0.01
+    }
+
+    // 4rtofl/Gasho.Epic#1160: the icons of maximize and restore were larger than those of minimize and close (Lucide's
+    // `square` 13.3px wide and `copy` 14.7px, drawn 16px square, `minus` 10.7px and `x` 9px). As Windows 11's buttons',
+    // they are as large as one another.
+    #[test]
+    fn the_buttons_icons_are_as_large_as_one_another() {
+        let sizes: Vec<_> = [MINIMIZE, MAXIMIZE, RESTORE, CLOSE]
+            .into_iter()
+            .map(|name| {
+                let d = drawn(name);
+                (name, d.width, d.height)
+            })
+            .collect();
+        assert!(
+            sizes.iter().all(|(_, w, _)| near(*w, sizes[0].1)),
+            "as wide as one another: {sizes:?}"
+        );
+        assert!(
+            sizes[1..].iter().all(|(_, _, h)| near(*h, sizes[1].2)),
+            "maximize, restore and close as high as one another: {sizes:?}"
+        );
+    }
+
+    // Each fills a frame 10px square at the middle of its button, as Windows 11's (Segoe Fluent Icons' ChromeMinimize,
+    // ChromeMaximize, ChromeRestore and ChromeClose); minimize is a line 10px wide across it. The frame's edges lie on
+    // the pixels' at 100%, the icon at whole pixels in the button, so that its lines of 1px are not blurred over two.
+    #[test]
+    fn each_icon_fills_a_frame_10_px_square_at_the_middle_of_its_button() {
+        let frame = (ICON - 10.) / 2.;
+        for name in [MAXIMIZE, RESTORE, CLOSE] {
+            let d = drawn(name);
+            assert!(
+                near(d.left, frame) && near(d.top, frame) && near(d.width, 10.) && near(d.height, 10.),
+                "{name}: {d:?}"
+            );
+        }
+        let d = drawn(MINIMIZE);
+        assert!(near(d.left, frame) && near(d.width, 10.), "{d:?}");
+        assert!(near(d.height, 1.), "a line: {d:?}");
+        assert!(
+            (d.top + d.height / 2. - ICON / 2.).abs() <= 0.5,
+            "across the frame's middle: {d:?}"
+        );
+        assert!(near(d.top, d.top.round()), "on a row of pixels: {d:?}");
+        assert_eq!(frame, frame.round(), "on the pixels' edges");
+        for room in [BUTTON_WIDTH, HEIGHT, super::super::sidebar::TOP_BAR] {
+            let side = (room - ICON) / 2.;
+            assert_eq!(side, side.round(), "the icon at whole pixels in {room}");
+        }
+    }
+
+    #[test]
+    fn the_buttons_icons_lines_are_1_px_wide() {
+        for name in [MINIMIZE, MAXIMIZE, RESTORE, CLOSE] {
+            let d = drawn(name);
+            assert!(!d.lines.is_empty(), "{name}");
+            assert!(d.lines.iter().all(|w| near(*w, 1.)), "{name}: {d:?}");
+        }
+    }
+
+    // Restore is the square of maximize and one behind it, 2px to its upper right, drawn only where the front one does
+    // not hide it: its outline is maximize's square.
+    #[test]
+    fn restore_is_two_squares_in_the_outline_of_maximize_s() {
+        let (restore, maximize) = (drawn(RESTORE), drawn(MAXIMIZE));
+        assert!(
+            near(restore.left, maximize.left)
+                && near(restore.top, maximize.top)
+                && near(restore.width, maximize.width)
+                && near(restore.height, maximize.height),
+            "{restore:?} in {maximize:?}"
+        );
+        assert_eq!(
+            restore.lines.len(),
+            2,
+            "the front square and what is seen of the one behind: {restore:?}"
+        );
     }
 
     #[test]
