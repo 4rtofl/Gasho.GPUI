@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use gasho_gpui::model::{
-    Choice, Current, KEEP, Next, OwnSwitch, adjusts_effort, claude_choices, current, next_model, own_choices,
-    session_choices, switches,
+    Choice, Current, KEEP, Next, OwnSwitch, adjusts_effort, api_choices, claude_choices, current, next_model,
+    own_choices, session_choices, switches,
 };
 use gasho_gpui::state::{AgentModel, ModelOption, SessionInfo};
 
@@ -313,5 +313,20 @@ fn a_model_the_picker_does_not_list_comes_first_and_the_one_picked_or_used_is_al
     assert_eq!(
         names(&choices),
         ["既定（Sonnet 5.5）", "Opus 5.5", "Sonnet 5.5", "Haiku"]
+    );
+}
+
+// 「API 接続のセッションのモデルピッカーに通常の Claude のモデルが出ず、切り替えられない」: gasho-web's
+// `apiModelOptions`, the connection's model alone, which picking switches nothing.
+#[test]
+fn a_session_of_an_api_connection_offers_its_model_alone() {
+    assert_eq!(
+        api_choices("qwen3"),
+        [Choice {
+            id: KEEP.into(),
+            name: "qwen3".into(),
+            description: Some("API 接続のモデル（切り替えられません）".into()),
+            now: true,
+        }]
     );
 }

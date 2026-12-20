@@ -447,6 +447,7 @@ pub const OPERATION_ICONS: &[(&str, &str)] = &[
     ("Gasho:session.interrupt", "square"),
     ("Gasho:session.stopTask", "circle-stop"),
     ("Gasho:session.rename", "pencil"),
+    ("Gasho:session.pin", "pin"),
     ("Gasho:session.fork", "git-fork"),
     ("Gasho:session.remove", "trash-2"),
     ("Gasho:session.end", "power"),
@@ -699,6 +700,18 @@ pub fn operation_text(e: &MachineHookEvent) -> String {
         }
         "Gasho:session.rename" if !summary.is_empty() => format!("名前を変更：{summary}"),
         "Gasho:session.rename" => "名前を変えた".into(),
+        // "name [pin]", "name [unpin]".
+        "Gasho:session.pin" => {
+            let what = if summary.ends_with("[unpin]") {
+                "タブの固定を解除"
+            } else {
+                "タブを固定"
+            };
+            match strip_marks(summary, |m| m == "pin" || m == "unpin") {
+                "" => what.to_owned(),
+                name => format!("{what}：{name}"),
+            }
+        }
         "Gasho:session.fork" if !summary.is_empty() => format!("フォーク：{summary}"),
         "Gasho:session.fork" => "フォークした".into(),
         "Gasho:session.remove" if !summary.is_empty() => format!("削除：{summary}"),

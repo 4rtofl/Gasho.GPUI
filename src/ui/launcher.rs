@@ -18,7 +18,7 @@ use gasho_gpui::state::{AgentAccount, CLAUDE, CODEX, ClientToHub, CommandResult,
 use gasho_gpui::usage::{account_usage_line, now_ms};
 use gpui::{AnyElement, App, Context, Entity, FocusHandle, FontWeight, SharedString, Window, div, prelude::*, px};
 
-use super::accounts::account_name;
+use super::accounts::account_choice_name;
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
 use super::dialogs::{Control, DialogFocus, Stop, field_label, modal, notice_box, pressable_button};
 use super::fonts::mono_text;
@@ -197,12 +197,14 @@ pub fn render(
     inputs: &[Entity<TextInput>],
     focus: &DialogFocus,
     layer: &Slots,
+    window_width: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
+    let drawn = Drawn::new(Some(focus), launcher, window_width, cx);
     modal(
         "launcher",
         576.,
-        content(live, launcher, inputs, Some(focus), true, layer, cx),
+        content(live, launcher, inputs, true, layer, drawn),
         None,
         cx,
     )
@@ -216,8 +218,10 @@ pub(super) fn render_home(
     inputs: &[Entity<TextInput>],
     focus: Option<&DialogFocus>,
     layer: &Slots,
+    window_width: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement {
+    let drawn = Drawn::new(focus, launcher, window_width, cx);
     div()
         .id("home-launch-panel")
         .p_4()
@@ -226,14 +230,30 @@ pub(super) fn render_home(
         .border_color(border())
         .bg(alpha(SURFACE(), 0x80))
         .tw_text_sm()
-        .child(content(live, launcher, inputs, focus, false, layer, cx))
+        .child(content(live, launcher, inputs, false, layer, drawn))
 }
 
 /// What the form is drawn with.
 struct Drawn<'a> {
     focus: Option<&'a DialogFocus>,
     busy: bool,
+    /// The window is as wide as Tailwind's `sm:` at least.
+    wide: bool,
     cx: &'a Context<'a, Root>,
+}
+
+/// Tailwind's `sm:`: the window's width from which gasho-web's form sets the working server and the name side by side.
+const SM: f32 = 640.;
+
+impl<'a> Drawn<'a> {
+    fn new(focus: Option<&'a DialogFocus>, launcher: &Launcher, window_width: f32, cx: &'a Context<'a, Root>) -> Self {
+        Self {
+            focus,
+            busy: launcher.busy(),
+            wide: window_width >= SM,
+            cx,
+        }
+    }
 }
 
 impl Drawn<'_> {
@@ -260,14 +280,11 @@ fn content(
     live: &Live,
     launcher: &Launcher,
     inputs: &[Entity<TextInput>],
-    focus: Option<&DialogFocus>,
     dialog: bool,
     layer: &Slots,
-    cx: &Context<Root>,
+    drawn: Drawn,
 ) -> gpui::Div {
-    let busy = launcher.busy();
     let candidates = candidates(live);
-    let drawn = Drawn { focus, busy, cx };
     // gasho-web's home form `text-sm font-medium` with the description right under it; the dialog's `text-base
     // font-semibold tracking-tight`, 4px over it (`space-y-1`).
     let title = div().child(TITLE).map(|b| {
@@ -415,10 +432,18 @@ fn render_form(
     form = form.child(
         div()
             .flex()
+            .when(!drawn.wide, |b| b.flex_col())
             .gap_3()
-            .child(field_label("working server").flex_1().min_w_0().child(machine_field))
+            .child(
+                field_label("working server")
+                    .debug_selector(|| "launch-machine-label".into())
+                    .flex_1()
+                    .min_w_0()
+                    .child(machine_field),
+            )
             .child(
                 field_label(name_label)
+                    .debug_selector(|| "launch-name-label".into())
                     .flex_1()
                     .min_w_0()
                     .child(inputs[LAUNCH_NAME].clone()),
@@ -469,18 +494,7 @@ fn render_form(
             .or(Some(0));
         let options = accounts
             .iter()
-            .map(|a| {
-                let name = account_name(a);
-                let name = if a.is_default {
-                    format!("{name}（既定）")
-                } else {
-                    name.to_owned()
-                };
-                SelectOption::new(match usage(a) {
-                    Some(usage) => format!("{name} · {usage}"),
-                    None => name,
-                })
-            })
+            .map(|a| SelectOption::new(account_label(a, usage(a))))
             .collect();
         let ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
         form = form.child(field_label("アカウント").child(select(
@@ -849,6 +863,21 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, drawn: &Drawn) ->
         )
 }
 
+/// How the launch form's field names an account: as among those to pick from, the default said so, and its `usage`
+/// beside it where read (gasho-web's `<option>` of `views/launch.tsx`).
+fn account_label(account: &AgentAccount, usage: Option<String>) -> String {
+    let name = account_choice_name(account);
+    let name = if account.is_default {
+        format!("{name}（既定）")
+    } else {
+        name
+    };
+    match usage {
+        Some(usage) => format!("{name} · {usage}"),
+        None => name,
+    }
+}
+
 /// The launcher's tools: a folder made, or a repository cloned, inside the folder picked.
 impl Root {
     fn pick_launch_agent(&mut self, agent: &'static str, cx: &mut Context<Self>) {
@@ -1066,5 +1095,72 @@ impl Root {
             }
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    // 「通常のアカウントと API 接続があるとき、…API 接続が `<名前> · <モデル名>` と出る」: gasho-web's launch form names
+    // each by `accountChoiceName`, the default said so, with its usage beside it where read.
+    #[test]
+    fn the_launch_form_names_an_api_connection_with_its_model() {
+        let account = |fields: serde_json::Value| -> AgentAccount { serde_json::from_value(fields).unwrap() };
+        let home = account(json!({"id": "home", "status": "available", "default": true, "email": "home@example.com"}));
+        let api = account(
+            json!({"id": "q1", "status": "available", "default": false, "api": {"name": "社内", "model": "qwen3"}}),
+        );
+        assert_eq!(account_label(&home, None), "home@example.com（既定）");
+        assert_eq!(account_label(&api, None), "社内 · qwen3");
+        assert_eq!(
+            account_label(&api, Some("5時間 12%".into())),
+            "社内 · qwen3 · 5時間 12%"
+        );
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod window_tests {
+    use gpui::{TestAppContext, size};
+    use serde_json::json;
+
+    use super::super::parts::window_for_test;
+    use super::super::tests::root_for_test;
+    use super::super::{LaunchPlacement, Screen};
+    use super::*;
+
+    // gasho-web's `grid gap-3 sm:grid-cols-2`: the working server and the name side by side in a window 640px wide or
+    // wider (`sm:`), one under the other, 12px apart, in a narrower one.
+    #[test]
+    fn the_working_server_and_the_name_stand_side_by_side_only_in_a_window_640_wide() {
+        for (width, beside) in [(640., true), (639., false)] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window_for_test(&mut app, |cx| {
+                let mut root = root_for_test("m1", "s1", cx);
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list = serde_json::from_value(json!([{
+                    "id": "m1", "name": "box", "connected": true, "canLaunch": true, "folders": ["/repo"]
+                }]))
+                .unwrap();
+                root
+            });
+            cx.simulate_resize(size(px(width), px(900.)));
+            root.update(cx, |root, cx| root.new_session(LaunchPlacement::Modal, cx));
+            cx.run_until_parked();
+            let machine = cx.debug_bounds("launch-machine-label").expect("the working server");
+            let name = cx.debug_bounds("launch-name-label").expect("the name");
+            if beside {
+                assert_eq!(name.top(), machine.top(), "{width}");
+                assert!(machine.right() < name.left(), "{width}");
+            } else {
+                assert_eq!(name.top(), machine.bottom() + px(12.), "{width}");
+                assert_eq!(name.left(), machine.left(), "{width}");
+            }
+        }
     }
 }

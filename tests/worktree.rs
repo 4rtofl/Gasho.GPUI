@@ -628,7 +628,7 @@ fn registered_repositories_add_their_other_worktrees_after_those_with_sessions()
             Some("old"),
         )],
     );
-    m.repos = vec![RegisteredRepo {
+    m.repos = Some(vec![RegisteredRepo {
         path: "/r/app".into(),
         github: Some(GitHubRepo {
             owner: "4rtofl".into(),
@@ -646,7 +646,7 @@ fn registered_repositories_add_their_other_worktrees_after_those_with_sessions()
             },
         ],
         error: None,
-    }];
+    }]);
     let list = worktrees(&[m]);
     assert_eq!(titles(&list), ["main", "feat"]);
     assert_eq!(list[1].repo.as_deref(), Some("Gasho.GPUI"));
@@ -966,7 +966,7 @@ fn a_registered_worktree_lends_its_branch_to_its_own_entry_after_the_sort_reorde
             in_worktree(session("s2", "/r/new", Some(2.)), "/r/new", "/r", Some("new-session")),
         ],
     );
-    m.repos = vec![RegisteredRepo {
+    m.repos = Some(vec![RegisteredRepo {
         path: "/r".into(),
         worktrees: vec![
             RepoWorktree {
@@ -979,7 +979,7 @@ fn a_registered_worktree_lends_its_branch_to_its_own_entry_after_the_sort_reorde
             },
         ],
         ..RegisteredRepo::default()
-    }];
+    }]);
     let list = worktrees(&[m]);
     let shown: Vec<(&str, Option<&str>)> = list.iter().map(|e| (e.path.as_str(), e.branch.as_deref())).collect();
     assert_eq!(shown, [("/r/new", Some("new")), ("/r/old", Some("old"))]);
@@ -1253,11 +1253,11 @@ fn a_kept_worktree_is_left_out_off_its_working_server_under_a_registered_reposit
 
     // Its repository registered, git's list tells whether it is still there.
     let mut registered = machine("m1", vec![]);
-    registered.repos = vec![RegisteredRepo {
+    registered.repos = Some(vec![RegisteredRepo {
         path: "/repo".into(),
         worktrees: vec![],
         ..RegisteredRepo::default()
-    }];
+    }]);
     assert_eq!(paths(&[registered], &kept), ["/loose"]);
 
     // With a session again, it is listed once, as the session tells.
@@ -1317,7 +1317,7 @@ fn mac_with_gasho() -> MachineInfo {
         ],
     );
     m.name = "Mac".into();
-    m.repos = vec![gasho_repo()];
+    m.repos = Some(vec![gasho_repo()]);
     m
 }
 
@@ -1352,6 +1352,15 @@ fn a_repository_can_be_taken_off_a_working_server_that_is_connected_and_has_it_r
         unregister_problem(&mac_with_gasho(), "/w/lib").as_deref(),
         Some("Mac に登録していないリポジトリです。")
     );
+    // gasho-web's `unregisterRepoProblem`: an older gasho-daemon, which tells no repositories, cannot take any off.
+    let old = MachineInfo {
+        repos: None,
+        ..mac_with_gasho()
+    };
+    assert_eq!(
+        unregister_problem(&old, "/w/gasho").as_deref(),
+        Some("Mac の gasho-daemon は古いため、リポジトリの登録を外せません。gasho-daemon を更新してください。")
+    );
 }
 
 #[test]
@@ -1385,7 +1394,7 @@ fn once_taken_off_its_worktrees_with_sessions_stay_and_those_without_leave_but_t
     );
     // Another working server's repository of the same folder is not this one.
     let mut pc = machine("pc", vec![]);
-    pc.repos = vec![gasho_repo()];
+    pc.repos = Some(vec![gasho_repo()]);
     assert_eq!(plan(&[mac_with_gasho(), pc], &Kept::default(), "pc"), (0, 0, 3));
 }
 

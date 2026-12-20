@@ -56,15 +56,27 @@ fn of_session<'a>(machine: &'a MachineInfo, session: &SessionInfo) -> impl Itera
 
 type LinkPress = Box<dyn Fn(&mut Root, &mut Window, &mut Context<Root>)>;
 
+/// The time picked for the message being written, said over the box: not while a card of Claude's takes the box's
+/// place (`carded`), where gasho-web hides its `ChosenSendAt`.
+fn chosen_at(detail: &Detail, carded: bool) -> Option<i64> {
+    detail.send_at.filter(|_| !carded)
+}
+
+/// Whether [`render`] draws anything over the box, or over the card that takes its place (`carded`).
+pub(super) fn shown(machine: &MachineInfo, session: &SessionInfo, detail: &Detail, carded: bool) -> bool {
+    of_session(machine, session).next().is_some() || chosen_at(detail, carded).is_some()
+}
+
 /// Over the box: the session's kept messages, and the time the message being written is sent at, if one is picked.
+/// Over the card that takes the box's place (`carded`), the kept messages alone, as gasho-web's `ScheduledMessages`.
 pub(super) fn render(
     machine: &MachineInfo,
     session: &SessionInfo,
     detail: &Detail,
+    carded: bool,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
-    let kept: Vec<&ScheduledMessage> = of_session(machine, session).collect();
-    if kept.is_empty() && detail.send_at.is_none() {
+    if !shown(machine, session, detail, carded) {
         return None;
     }
     let offset = offset(now());
@@ -98,7 +110,7 @@ pub(super) fn render(
             .bg(alpha(if failed { ROSE_500 } else { SKY_400 }, 0x1a))
             .text_color(rgb(if failed { RED_400 } else { SKY_300 }))
     };
-    let rows = kept.into_iter().map(|m| {
+    let rows = of_session(machine, session).map(|m| {
         let failed = m.failed();
         let (id, at) = (m.id.clone(), m.send_at as i64);
         let cancel_id = id.clone();
@@ -141,7 +153,7 @@ pub(super) fn render(
                 }),
             ))
     });
-    let chosen = detail.send_at.map(|at| {
+    let chosen = chosen_at(detail, carded).map(|at| {
         row(false)
             .items_center()
             .debug_selector(|| "schedule-chosen".into())

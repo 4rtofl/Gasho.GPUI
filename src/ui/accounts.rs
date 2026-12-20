@@ -459,6 +459,7 @@ fn status_label(status: &str) -> &'static str {
 pub(in crate::ui) fn plan_label(plan: Option<&str>) -> Option<String> {
     let plan = plan.filter(|p| !p.is_empty())?;
     let known = match plan.to_lowercase().as_str() {
+        "ultra" => "Ultra",
         "max" => "Max",
         "pro" => "Pro",
         "team" => "Team",
@@ -485,6 +486,15 @@ pub(super) fn account_name(account: &AgentAccount) -> &str {
         } else {
             "アドレスの分からないアカウント"
         })
+}
+
+/// What an account is called among those to pick from: an API connection, also by its model (gasho-web's
+/// `accountChoiceName`).
+pub(super) fn account_choice_name(account: &AgentAccount) -> String {
+    match &account.api {
+        Some(api) => format!("{} · {}", api.name, api.model),
+        None => account_name(account).to_owned(),
+    }
 }
 
 /// The turns of Codex that switching its account stops: none where each account has an app-server of its own.
@@ -1810,8 +1820,11 @@ mod tests {
     #[test]
     fn plans_are_named_as_people_call_them() {
         assert_eq!(plan_label(Some("max")).as_deref(), Some("Max"));
+        assert_eq!(plan_label(Some("pro")).as_deref(), Some("Pro"));
+        // 4rtofl/Gasho.Epic#1122: gasho-daemon tells Claude's Ultra plan as "ultra".
+        assert_eq!(plan_label(Some("ultra")).as_deref(), Some("Ultra"));
         assert_eq!(plan_label(Some("ENTERPRISE")).as_deref(), Some("Enterprise"));
-        assert_eq!(plan_label(Some("ultra")).as_deref(), Some("ultra"));
+        assert_eq!(plan_label(Some("something")).as_deref(), Some("something"));
         assert_eq!(plan_label(Some("")), None);
         assert_eq!(plan_label(None), None);
     }

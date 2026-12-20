@@ -96,6 +96,8 @@ const ICONS: &[(&str, &str)] = &[
     ("check-thick", r#"<path d="M20 6 9 17l-5-5" stroke-width="2.5"/>"#),
     // `<Check className="stroke-[3]">`: the steps done under the clone palette.
     ("check-bold", r#"<path d="M20 6 9 17l-5-5" stroke-width="3"/>"#),
+    // gasho-web's `StepMark`'s own check, 3 wide: a step done beside a reply's card while the agent waits.
+    ("step-check", r#"<path d="M5 12l5 5L20 7" stroke-width="3"/>"#),
     // gasho-web's `ProgressRing` (`r=6` 2 wide in 16, in Lucide's 24): its circle, and the arc that turns on it
     // (`strokeDasharray="10 27.7"`).
     ("progress-ring", r#"<circle cx="12" cy="12" r="9" stroke-width="3"/>"#),
@@ -287,6 +289,16 @@ const ICONS: &[(&str, &str)] = &[
     (
         "pencil",
         r#"<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>"#,
+    ),
+    // A session's tab pinned and unpinned from its menu, and in the home's operations (the Beta feature
+    // session-tab-pin).
+    (
+        "pin",
+        r#"<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>"#,
+    ),
+    (
+        "pin-off",
+        r#"<path d="M12 17v5"/><path d="M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89"/><path d="m2 2 20 20"/><path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11"/>"#,
     ),
     // The Reactions (4rtofl/Gasho.Epic#823): the folded sidebar's item, ▷ 「今すぐ動かす」 and 「セッションを開く ↗」.
     (
@@ -619,6 +631,27 @@ const ICONS: &[(&str, &str)] = &[
         "agent-qwen-mark",
         r#"<path d="M19.713 2.825h-5.907c0-.251-.066-.503-.196-.728L12.819.728A1.46 1.46 0 0 0 11.559 0h-1.58c-.52 0-1 .275-1.26.728l-2.42 4.19a1.45 1.45 0 0 0 0 1.453l.791 1.37c.26.448.74.727 1.26.727h11.36c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-.79-1.37a1.46 1.46 0 0 0-1.26-.728zM.195 9.905l2.951 5.115a1.46 1.46 0 0 0-.531.531l-.791 1.37a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h4.84c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451L5.086 7.083a1.46 1.46 0 0 0-1.26-.728h-1.58c-.52 0-1 .276-1.26.728l-.79 1.37a1.45 1.45 0 0 0 0 1.452m15.888 13.367 2.951-5.115c.217.125.469.196.728.196h1.582c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-2.42-4.191a1.46 1.46 0 0 0-1.259-.728h-1.582c-.52 0-1 .276-1.259.728l-5.678 9.838a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h1.582c.52 0 1-.275 1.26-.728z" transform="translate(4.8 4.8) scale(0.6)" fill="currentColor" fill-rule="evenodd" stroke="none"/>"#,
     ),
+    // The window's buttons' (src/ui/window_controls.rs), as Windows 11's (Segoe Fluent Icons' ChromeMinimize,
+    // ChromeMaximize, ChromeRestore and ChromeClose): drawn 24px square, one to a pixel, each fills the frame 10px
+    // square at its middle (7 to 17) with lines 1px wide, their middles at the pixels' (n.5) (4rtofl/Gasho.Epic#1160).
+    (
+        "window-minimize",
+        r#"<path d="M7 12.5h10" stroke-width="1" stroke-linecap="butt"/>"#,
+    ),
+    (
+        "window-maximize",
+        r#"<rect width="9" height="9" x="7.5" y="7.5" rx="1" stroke-width="1"/>"#,
+    ),
+    // The front square at the lower left, and of the one behind it, 2px to its upper right, what the front one does
+    // not hide.
+    (
+        "window-restore",
+        r#"<rect width="7" height="7" x="7.5" y="9.5" rx="1" stroke-width="1"/><path d="M9.5 9v-.5a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H15" stroke-width="1" stroke-linecap="butt"/>"#,
+    ),
+    (
+        "window-close",
+        r#"<path d="m7.5 7.5 9 9M16.5 7.5l-9 9" stroke-width="1"/>"#,
+    ),
     // The check of Chromium's checkbox, as it draws one 13px wide, measured on its screen.
     (
         "task-check",
@@ -764,6 +797,8 @@ mod tests {
         "pause",
         "pen-line",
         "pencil",
+        "pin",
+        "pin-off",
         "plus",
         "power",
         "puzzle",
@@ -831,6 +866,25 @@ mod tests {
                 "the icon {name} is defined twice"
             );
         }
+    }
+
+    // 4rtofl/Gasho.Epic#1160: the window's buttons draw icons of their own; the other screens' `minus`, `square`,
+    // `copy` and `x` are still Lucide's.
+    #[test]
+    fn the_other_screens_minus_square_copy_and_x_are_lucide_s() {
+        let body = |name: &str| ICONS.iter().find(|(n, _)| *n == name).map(|(_, b)| *b);
+        assert_eq!(body("minus"), Some(r#"<path d="M5 12h14"/>"#));
+        assert_eq!(
+            body("square"),
+            Some(r#"<rect width="18" height="18" x="3" y="3" rx="2"/>"#)
+        );
+        assert_eq!(
+            body("copy"),
+            Some(
+                r#"<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>"#
+            )
+        );
+        assert_eq!(body("x"), Some(r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#));
     }
 
     /// lucide-react's default `strokeWidth`; gasho-web changes it only where it says so.

@@ -299,7 +299,7 @@ pub(in crate::ui) fn launch_menu_items(
             agent,
             account: Some(account.id.clone()),
             label: agent_name(agent).into(),
-            account_name: Some(super::super::accounts::account_name(account).to_owned().into()),
+            account_name: Some(super::super::accounts::account_choice_name(account).into()),
             enabled: true,
         }));
         problems.extend(problem);
@@ -739,6 +739,39 @@ pub(in crate::ui) mod tests {
             ]
         );
         assert!(problems.is_empty());
+    }
+
+    // 「使えるアカウントが API 接続 1 件だけのとき、…選べ」 and 「API 接続が `<名前> · <モデル名>` と出る」: gasho-web's
+    // `LaunchMenu` names an API connection by `accountChoiceName`, and offers it even alone.
+    #[test]
+    fn the_plus_s_menu_names_an_api_connection_with_its_model_and_offers_it_alone() {
+        let with = |accounts: Value| -> MachineInfo {
+            serde_json::from_value(json!({
+                "id": "m1", "name": "box", "connected": true, "canLaunch": true, "canPickAccount": true,
+                "accounts": {"claude": {"accounts": accounts}}
+            }))
+            .unwrap()
+        };
+        let api =
+            json!({"id": "q1", "status": "available", "default": false, "api": {"name": "社内", "model": "qwen3"}});
+        let shown = |machine: &MachineInfo| -> Vec<(Option<String>, Option<String>)> {
+            launch_menu_items(machine, "k")
+                .1
+                .iter()
+                .map(|i| (i.account.clone(), i.account_name.as_ref().map(ToString::to_string)))
+                .collect()
+        };
+        let both = with(json!([{"id": "home", "status": "available", "default": true}, api]));
+        assert_eq!(
+            shown(&both),
+            [(None, None), (Some("q1".into()), Some("社内 · qwen3".into()))]
+        );
+        let alone = with(json!([{"id": "home", "status": "loginRequired", "default": true}, api]));
+        assert_eq!(launch_menu_items(&alone, "k").0, "エージェントとアカウントを選んで起動");
+        assert_eq!(
+            shown(&alone),
+            [(None, None), (Some("q1".into()), Some("社内 · qwen3".into()))]
+        );
     }
 
     #[test]

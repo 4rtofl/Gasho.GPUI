@@ -15,7 +15,7 @@ use gasho_gpui::state::{
 };
 use gpui::{Context, FontWeight, SharedString, Window, div, prelude::*, px};
 
-use super::super::accounts::{account_name, plan_label};
+use super::super::accounts::{account_choice_name, plan_label};
 use super::super::plus_menu::PlusItem;
 use super::super::screens::radio;
 use super::super::theme::*;
@@ -59,15 +59,6 @@ fn current_account<'a>(m: &'a MachineInfo, s: &SessionInfo) -> Option<&'a AgentA
     match &s.account {
         Some(id) => accounts.iter().find(|a| a.id == *id),
         None => accounts.iter().find(|a| a.is_default),
-    }
-}
-
-/// What an account is called among those to pick from: an API connection, also by its model (gasho-web's
-/// `accountChoiceName`).
-fn choice_name(a: &AgentAccount) -> String {
-    match &a.api {
-        Some(api) => format!("{} · {}", api.name, api.model),
-        None => account_name(a).to_owned(),
     }
 }
 
@@ -211,7 +202,7 @@ fn target_row(account: &AgentAccount, on: bool, enabled: bool) -> gpui::Stateful
                 .min_w_0()
                 .truncate()
                 .tw_text_sm()
-                .child(choice_name(account)),
+                .child(account_choice_name(account)),
         )
         .children(
             plan_label(account.plan.as_deref())
@@ -230,7 +221,7 @@ pub(super) fn render(
     let targets = found.map(|(m, s)| targets(m, s)).unwrap_or_default();
     let picked = d.picked(&targets).map(|a| a.id.clone());
     let hibernated = found.is_some_and(|(_, s)| s.hibernation.as_deref() == Some("hibernated"));
-    let own = found.and_then(|(m, s)| current_account(m, s)).map(choice_name);
+    let own = found.and_then(|(m, s)| current_account(m, s)).map(account_choice_name);
     // Not while it switches: what the session does meanwhile is the switch's own.
     let blocked = found.and_then(|(m, s)| refused(m, s)).filter(|_| free);
     let ready = d.to_send(live).is_some();
@@ -453,7 +444,7 @@ mod tests {
             .agent_accounts(CLAUDE)
             .and_then(|a| a.accounts.iter().find(|a| a.id == "api"))
             .expect("the API connection");
-        assert_eq!(choice_name(api), "社内 · claude-opus-5-5");
+        assert_eq!(account_choice_name(api), "社内 · claude-opus-5-5");
     }
 
     // 「選ぶと確認のダイアログが出て、キャッシュが切れることが書いてある」
