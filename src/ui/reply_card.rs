@@ -112,7 +112,8 @@ pub(super) fn cards_of(live: &Live) -> Option<CardsOf> {
     let (machine, session) = live.open_session()?;
     let detail = live.detail.as_ref()?;
     Some(CardsOf {
-        // "Opus 5.5 CVP" while it runs in the Cyber Verification Program (the Beta feature cvp-model-label).
+        // "Opus 5.5 CVP" while it runs in the Cyber Verification Program on an Opus, a Sonnet or a Mythos (the Beta
+        // feature cvp-model-label).
         model: reply_turns::model_label(session.model.as_deref())
             .map(|name| {
                 let cvp = reply_turns::session_cvp(session, live.machines.beta_enabled(CVP_MODEL_LABEL));

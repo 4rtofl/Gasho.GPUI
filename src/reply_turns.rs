@@ -633,11 +633,27 @@ pub fn session_cvp(session: &SessionInfo, on: bool) -> Option<&SessionCvp> {
         .filter(|cvp| on && cvp.enabled && session.agent() == CLAUDE)
 }
 
-/// The model's name with 「CVP」 after it while the session runs in the Cyber Verification Program ([`session_cvp`]):
-/// "Opus 5.5 CVP". The same on the home's card, the reply cards and the message box's model button.
+/// Whether the program reaches the model of this name (4rtofl/Gasho.Epic#1069): Opus, Sonnet and Mythos ("Opus 5.5",
+/// "Sonnet 5.5", "Mythos 5.2", as Claude Code names them, in any case), not Fable, Haiku or any other.
+pub fn cvp_model(name: &str) -> bool {
+    ["opus", "sonnet", "mythos"].iter().any(|family| {
+        name.get(..family.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(family))
+    })
+}
+
+/// The session's state in the program ([`session_cvp`]) for the model of this name: none where the program does not
+/// reach the model ([`cvp_model`]). The mark follows the model the session runs now.
+pub fn model_cvp<'a>(name: &str, cvp: Option<&'a SessionCvp>) -> Option<&'a SessionCvp> {
+    cvp.filter(|_| cvp_model(name))
+}
+
+/// The model's name with 「CVP」 after it while the session runs in the Cyber Verification Program ([`session_cvp`])
+/// and the program reaches the model ([`model_cvp`]): "Opus 5.5 CVP", but "Haiku 5.5". The same on the home's card,
+/// the reply cards, the message box's model button and each model of its list.
 pub fn cvp_model_label(name: impl Into<String>, cvp: Option<&SessionCvp>) -> String {
     let name = name.into();
-    match cvp {
+    match model_cvp(&name, cvp) {
         Some(_) => format!("{name} CVP"),
         None => name,
     }
@@ -1152,5 +1168,35 @@ mod tests {
             ..on
         };
         assert_eq!(session_cvp(&codex, true), None);
+    }
+
+    // 4rtofl/Gasho.Epic#1069: the program reaches Opus, Sonnet and Mythos alone, so the mark follows the model the
+    // session runs, whatever its account says.
+    #[test]
+    fn only_opus_sonnet_and_mythos_say_cvp_after_their_model() {
+        let account = cvp(true, None, "account");
+        for name in ["Opus 5.5", "Sonnet 5.5", "Mythos 5.2", "opus 4.8", "SONNET 5"] {
+            assert_eq!(cvp_model_label(name, Some(&account)), format!("{name} CVP"));
+            assert_eq!(model_cvp(name, Some(&account)), Some(&account));
+        }
+        for name in ["Fable 5.2", "Haiku 5.5", "Default (recommended)", "", "Op"] {
+            assert_eq!(cvp_model_label(name, Some(&account)), name);
+            assert_eq!(model_cvp(name, Some(&account)), None);
+        }
+        let haiku = SessionInfo {
+            model: Some("Haiku 5.5".into()),
+            ..cvp_session(Some(account.clone()))
+        };
+        assert_eq!(shown(&haiku, true).as_deref(), Some("Haiku 5.5"));
+        let fable = SessionInfo {
+            model: Some("Fable 5.2 (default)".into()),
+            ..cvp_session(Some(account.clone()))
+        };
+        assert_eq!(shown(&fable, true).as_deref(), Some("Fable 5.2"));
+        let mythos = SessionInfo {
+            model: Some("Mythos 5.2".into()),
+            ..cvp_session(Some(account))
+        };
+        assert_eq!(shown(&mythos, true).as_deref(), Some("Mythos 5.2 CVP"));
     }
 }

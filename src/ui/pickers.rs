@@ -15,7 +15,7 @@ use crate::ui::theme::rgb;
 use egpui::{PromptModelList, PromptModelListPlacement, PromptModelRow, PromptToolButton};
 use gasho_gpui::model::{self, Choice, Current, KEEP, OwnSwitch};
 use gasho_gpui::motion::Tween;
-use gasho_gpui::reply_turns::{cvp_model_label, cvp_tip};
+use gasho_gpui::reply_turns::{cvp_model_label, cvp_tip, model_cvp};
 use gasho_gpui::state::{CLAUDE, MachineInfo, SessionCvp, SessionInfo};
 use gpui::{
     AnyElement, ClickEvent, FocusHandle, FontWeight, Hsla, SharedString, Transformation, Window, deferred, div,
@@ -76,7 +76,8 @@ pub(super) struct Pickers {
     /// The effort level is picked from a menu (the session screen's `EffortPicker`), not on a slider (a chat's).
     pub(super) menu: bool,
     /// The session runs in the Cyber Verification Program and the Beta feature cvp-model-label is enabled: the model
-    /// button says 「CVP」 after the model, and why by the pointer ([`super::composer::Buttons::of`]).
+    /// button and the list say 「CVP」 after each Opus, Sonnet and Mythos, and the button why by the pointer
+    /// ([`super::composer::Buttons::of`], [`cvp_name`]).
     pub(super) cvp: Option<SessionCvp>,
 }
 
@@ -500,8 +501,8 @@ pub(super) fn render(
             .find(|m| m.id == pickers.model)
             .or(pickers.models.first());
         let name = shown.map(|m| m.name.clone()).unwrap_or_default();
-        let name = cvp_model_label(name, pickers.cvp.as_ref());
-        let tip = pickers.cvp.as_ref().map(cvp_tip);
+        let (name, cvp) = cvp_name(&name, pickers.cvp.as_ref());
+        let tip = cvp.map(cvp_tip);
         let pending = pickers.model_pending;
         buttons.push(
             div()
@@ -1052,11 +1053,10 @@ fn model_list(
     active: Option<usize>,
     on: &Listeners<Root>,
 ) -> PromptModelList {
-    let rows: Vec<PromptModelRow> = pickers
-        .models
-        .iter()
-        .map(|m| {
-            let mut row = PromptModelRow::new(m.name.clone()).picked(m.id == pickers.model);
+    let rows: Vec<PromptModelRow> = (pickers.models.iter())
+        .zip(row_names(pickers))
+        .map(|(m, name)| {
+            let mut row = PromptModelRow::new(name).picked(m.id == pickers.model);
             if let Some(description) = &m.description {
                 row = row.description(description.clone());
             }
@@ -1111,6 +1111,26 @@ fn model_list(
             s.list = Some("model-picker".into());
             s.row = Some("model-row".into());
         })
+}
+
+/// A model's name in the list or on the button, with 「CVP」 after the model while the session runs in the program
+/// and the program reaches the model ([`cvp_model_label`]), and the state that says why: the default by the model it
+/// runs ("既定（Sonnet 5.5 CVP）"), none where that is not known ("既定").
+fn cvp_name<'a>(name: &str, cvp: Option<&'a SessionCvp>) -> (String, Option<&'a SessionCvp>) {
+    match name.strip_prefix("既定（").and_then(|rest| rest.strip_suffix('）')) {
+        Some(model) => (
+            format!("既定（{}）", cvp_model_label(model, cvp)),
+            model_cvp(model, cvp),
+        ),
+        None => (cvp_model_label(name, cvp), model_cvp(name, cvp)),
+    }
+}
+
+/// The names of the models in the list, as on the button ([`cvp_name`]).
+fn row_names(pickers: &Pickers) -> Vec<String> {
+    (pickers.models.iter())
+        .map(|m| cvp_name(&m.name, pickers.cvp.as_ref()).0)
+        .collect()
 }
 
 /// The model button's chevron, in the button's color `ink`, which turns up while the list is open (`rotate-180`,
@@ -2067,7 +2087,8 @@ mod window_tests {
     }
 
     // 4rtofl/Gasho.Epic#1069: the model button says "Opus 5.5 CVP" while the session runs in the Cyber Verification
-    // Program and the Beta feature cvp-model-label is on, and why by the pointer; else the model alone.
+    // Program and the Beta feature cvp-model-label is on, and why by the pointer, and the list so each Opus, Sonnet
+    // and Mythos but not Haiku or Fable; else the model alone.
     #[test]
     fn the_model_button_says_cvp_while_the_session_runs_in_the_program_with_the_beta_feature_on() {
         let account = SessionCvp {
@@ -2085,10 +2106,32 @@ mod window_tests {
             cvp.as_ref().map(cvp_tip).as_deref(),
             Some("アカウントの設定で CVP が有効")
         );
+        // Each model of the list as the program reaches it: not Haiku.
+        let names = root.read_with(cx, |root, _| {
+            row_names(&root.box_pickers().expect("the buttons are drawn"))
+        });
+        assert_eq!(names, ["既定", "Opus 5.5 CVP", "Sonnet 5.5 CVP", "Haiku 4.5"]);
+
+        // The default by the model it runs, and the button by the model shown.
+        let sonnet = Some(&account);
+        assert_eq!(
+            cvp_name("既定（Sonnet 5.5）", sonnet),
+            ("既定（Sonnet 5.5 CVP）".to_owned(), sonnet)
+        );
+        assert_eq!(
+            cvp_name("既定（Fable 5.2）", sonnet),
+            ("既定（Fable 5.2）".to_owned(), None)
+        );
+        assert_eq!(cvp_name("Mythos 5.2", sonnet), ("Mythos 5.2 CVP".to_owned(), sonnet));
+        assert_eq!(cvp_name("Haiku 4.5", sonnet), ("Haiku 4.5".to_owned(), None));
 
         let mut app = TestAppContext::single();
         let (root, cx) = cvp_window(&mut app, Some(account.clone()), false);
         assert_eq!(shown_cvp(&root, cx), None, "the Beta feature off");
+        let names = root.read_with(cx, |root, _| {
+            row_names(&root.box_pickers().expect("the buttons are drawn"))
+        });
+        assert_eq!(names, ["既定", "Opus 5.5", "Sonnet 5.5", "Haiku 4.5"]);
 
         let mut app = TestAppContext::single();
         let off = SessionCvp {

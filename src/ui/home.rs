@@ -26,7 +26,7 @@ use gasho_gpui::dashboard::{
 };
 use gasho_gpui::local_time;
 use gasho_gpui::motion::Tween;
-use gasho_gpui::reply_turns::{cvp_model_label, cvp_tip, session_cvp};
+use gasho_gpui::reply_turns::{cvp_model_label, cvp_tip, model_cvp, session_cvp};
 use gasho_gpui::state::{
     CVP_MODEL_LABEL, GashoNotification, LatestVersions, MachineHookEvent, MachineInfo, MachineList, Machines,
     PROMPT_TOOLS, SENJU, SessionInfo, SessionStatus, TokenDay,
@@ -1013,8 +1013,8 @@ fn render_sessions<'a>(
 }
 
 /// A session's card, with the Fast chip while the session uses it and `fast` (the Beta feature prompt-tools) is
-/// enabled, and 「CVP」 after its model while it runs in the Cyber Verification Program and `cvp` (the Beta feature
-/// cvp-model-label) is enabled. With `strip` (the session's grants of Senjus' screens, the Beta feature senju), the card is a box with the
+/// enabled, and 「CVP」 after its model (an Opus, a Sonnet or a Mythos) while it runs in the Cyber Verification
+/// Program and `cvp` (the Beta feature cvp-model-label) is enabled. With `strip` (the session's grants of Senjus' screens, the Beta feature senju), the card is a box with the
 /// button that opens the session in it and the strip under it, whose buttons cannot be in that button (gasho-web's
 /// `SessionCard`).
 #[allow(clippy::too_many_arguments)]
@@ -1122,7 +1122,7 @@ fn session_card(
                 .text_color(muted)
                 .when_some(s.model.clone(), |b, model| {
                     let model = model.trim_end_matches(" (default)").to_owned();
-                    match session_cvp(s, cvp) {
+                    match model_cvp(&model, session_cvp(s, cvp)) {
                         // The words of its tier, or where it was known from, by the pointer.
                         Some(cvp) => b.child(
                             div()

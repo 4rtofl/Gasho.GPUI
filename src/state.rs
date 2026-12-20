@@ -732,9 +732,9 @@ pub const REACTIONS: &str = "reactions";
 /// ([`crate::reply_visual::read_block`]). Off, its check does not pass it.
 pub const REPLY_DATA_TABLE: &str = "reply-data-table";
 
-/// The Beta feature that says 「CVP」 after the model of a session in the Cyber Verification Program ("Opus 5.5 CVP",
-/// [`crate::reply_turns::cvp_model_label`]) on its card on the home, its reply cards and its message box's model
-/// button, and has an account of Claude Code set as in it from its 「…」 in the one list of accounts
+/// The Beta feature that says 「CVP」 after the model of a session in the Cyber Verification Program where the model is
+/// an Opus, a Sonnet or a Mythos ("Opus 5.5 CVP", [`crate::reply_turns::cvp_model_label`]) on its card on the home,
+/// its reply cards and its message box's model button and list, and has an account of Claude Code set as in it from its 「…」 in the one list of accounts
 /// (4rtofl/Gasho.Epic#1069). Off, neither is shown.
 pub const CVP_MODEL_LABEL: &str = "cvp-model-label";
 
