@@ -388,6 +388,101 @@ fn home_and_end_go_to_the_ends_of_the_line() {
     assert_eq!(buffer.selected_text(), Some("cde"));
 }
 
+fn multi_at(text: &str, cursor: usize) -> TextBuffer {
+    let mut buffer = multi(text);
+    buffer.set_text_at(text, cursor);
+    buffer
+}
+
+// NSTextView's `moveToBeginningOfParagraph:` and `moveToEndOfParagraph:` (Ctrl+A and Ctrl+E on macOS): from the
+// selection's start or end, and with Shift the selection grows to the line's start or end, keeping its other end.
+#[test]
+fn ctrl_a_and_ctrl_e_go_to_the_ends_of_the_line_from_the_selection() {
+    let mut buffer = multi_at("ab\ncde\nf", 5);
+    buffer.move_to_paragraph_start(false);
+    assert_eq!(buffer.cursor(), 3);
+    buffer.move_to_paragraph_end(false);
+    assert_eq!(buffer.cursor(), 6);
+    buffer.select(1..4, false);
+    buffer.move_to_paragraph_start(false);
+    assert_eq!(buffer.selected_range(), 0..0);
+    buffer.select(1..4, false);
+    buffer.move_to_paragraph_end(false);
+    assert_eq!(buffer.selected_range(), 6..6);
+    buffer.select(4..5, false);
+    buffer.move_to_paragraph_start(true);
+    assert_eq!(buffer.selected_range(), 3..5);
+    assert!(buffer.selection_reversed());
+    buffer.move_to_paragraph_end(true);
+    assert_eq!(buffer.selected_text(), Some("cde"));
+    assert!(!buffer.selection_reversed());
+}
+
+// NSTextView's `deleteToEndOfParagraph:` (Ctrl+K on macOS): to the end of the line, then its line break, or the
+// selection when there is one.
+#[test]
+fn ctrl_k_deletes_to_the_end_of_the_line_then_its_line_break() {
+    let mut buffer = multi_at("abcd\nef", 1);
+    assert_eq!(buffer.delete_to_paragraph_end().as_deref(), Some("bcd"));
+    assert_eq!(buffer.text(), "a\nef");
+    assert!(buffer.undo());
+    assert_eq!(buffer.text(), "abcd\nef");
+    assert!(buffer.redo());
+    assert_eq!(buffer.delete_to_paragraph_end().as_deref(), Some("\n"));
+    assert_eq!(buffer.text(), "aef");
+    assert_eq!(buffer.cursor(), 1);
+    buffer.move_to_paragraph_end(false);
+    assert_eq!(buffer.delete_to_paragraph_end(), None, "nothing after the cursor");
+    buffer.select(0..2, false);
+    assert_eq!(buffer.delete_to_paragraph_end().as_deref(), Some("ae"));
+    assert_eq!(buffer.text(), "f");
+}
+
+// NSTextView's `transpose:` (Ctrl+T on macOS): the characters around the cursor, the cursor going past them; at the
+// end of a line the two before it; nothing with a selection.
+#[test]
+fn ctrl_t_swaps_the_characters_around_the_cursor() {
+    let swapped = |text: &str, cursor: usize| {
+        let mut buffer = multi_at(text, cursor);
+        buffer.transpose();
+        (buffer.text().to_owned(), buffer.cursor())
+    };
+    assert_eq!(swapped("abcd", 2), ("acbd".into(), 3));
+    assert_eq!(swapped("abcd", 4), ("abdc".into(), 4));
+    assert_eq!(swapped("abcd\nef", 4), ("abdc\nef".into(), 4));
+    assert_eq!(
+        swapped("ab\ncd", 3),
+        ("abc\nd".into(), 4),
+        "the line break before the cursor"
+    );
+    assert_eq!(swapped("あいう", 3), ("いあう".into(), 6));
+    assert_eq!(swapped("abcd", 0), ("abcd".into(), 0));
+    assert_eq!(
+        swapped("a\nb", 1),
+        ("a\nb".into(), 1),
+        "one character before the line's end"
+    );
+    let mut buffer = multi("abcd");
+    buffer.select(1..3, false);
+    buffer.transpose();
+    assert_eq!(buffer.text(), "abcd");
+    assert_eq!(buffer.selected_range(), 1..3);
+}
+
+// NSTextView's Ctrl+O (`insertNewlineIgnoringFieldEditor:` then `moveBackward:`): a line break after the cursor, in
+// place of the selection.
+#[test]
+fn ctrl_o_puts_a_line_break_after_the_cursor() {
+    let mut buffer = multi_at("abcd", 2);
+    buffer.open_line();
+    assert_eq!(buffer.text(), "ab\ncd");
+    assert_eq!(buffer.cursor(), 2);
+    buffer.select(1..4, false);
+    buffer.open_line();
+    assert_eq!(buffer.text(), "a\nd");
+    assert_eq!(buffer.cursor(), 1);
+}
+
 #[test]
 fn moving_and_deleting_cross_line_breaks() {
     let mut buffer = multi("あ\nい");

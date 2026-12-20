@@ -139,6 +139,27 @@ impl Root {
         Some((key, started, shown))
     }
 
+    /// Opens the tab of the open worktree that `key` goes to, in the order they show: whether there was one.
+    pub(super) fn open_tab(&mut self, key: super::shortcuts::TabKey, cx: &mut Context<Self>) -> bool {
+        let Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        let Some((machine, open)) = live.open_session() else {
+            return false;
+        };
+        let (machine, open) = (machine.id.clone(), open.session_id.clone());
+        let Some(to) = self
+            .tab_ids()
+            .and_then(|(_, _, shown)| key.pick(&shown, &open).cloned())
+        else {
+            return false;
+        };
+        if to != open {
+            self.open_session(&machine, &to, cx);
+        }
+        true
+    }
+
     /// The mouse pressed the tab of `id` at `at`: it is dragged once the pointer moves.
     fn press_tab(&mut self, id: &str, at: Point<Pixels>) {
         if let Some((key, _, shown)) = self.tab_ids() {
