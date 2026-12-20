@@ -28,7 +28,7 @@ use gpui::{
     SharedString, Stateful, Window, deferred, div, point, prelude::*, px,
 };
 
-use super::accounts::account_name;
+use super::accounts::{account_choice_name, account_name};
 use super::anim::{
     self, GroupHoverExt, HoverColors, HoverColorsExt, Hovered, PressExt, Pressed, Slots, mix_oklab, pressed_icon,
 };
@@ -1053,6 +1053,14 @@ fn history_pickers<'a>(
         .collect()
 }
 
+/// The options of an agent's field above the past conversations: the account each ran with, then those offered, named as
+/// among those to pick from (gasho-web's `<option>`s of `SessionHistory`).
+fn history_options(choices: &[&gasho_gpui::state::AgentAccount]) -> Vec<SelectOption> {
+    std::iter::once(SelectOption::new("会話のときのアカウント"))
+        .chain(choices.iter().map(|a| SelectOption::new(account_choice_name(a))))
+        .collect()
+}
+
 /// The worktree's past conversations, under the history button: above them, the accounts to open each agent's with
 /// where they can be picked; once one opened with something to tell, that and 「開く」 in their place.
 fn render_history(
@@ -1111,9 +1119,7 @@ fn render_history(
                 let selected = picked
                     .and_then(|id| choices.iter().position(|a| a.id == *id))
                     .map_or(0, |i| i + 1);
-                let options = std::iter::once(SelectOption::new("会話のときのアカウント"))
-                    .chain(choices.iter().map(|a| SelectOption::new(account_name(a).to_owned())))
-                    .collect();
+                let options = history_options(&choices);
                 let ids: Vec<String> = choices.iter().map(|a| a.id.clone()).collect();
                 let pick = resuming.is_none().then(|| {
                     let listener = cx.listener(move |this, &i: &usize, _, cx| {

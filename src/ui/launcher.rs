@@ -18,7 +18,7 @@ use gasho_gpui::state::{AgentAccount, CLAUDE, CODEX, ClientToHub, CommandResult,
 use gasho_gpui::usage::{account_usage_line, now_ms};
 use gpui::{AnyElement, App, Context, Entity, FocusHandle, FontWeight, SharedString, Window, div, prelude::*, px};
 
-use super::accounts::account_name;
+use super::accounts::account_choice_name;
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
 use super::dialogs::{Control, DialogFocus, Stop, field_label, modal, notice_box, pressable_button};
 use super::fonts::mono_text;
@@ -469,18 +469,7 @@ fn render_form(
             .or(Some(0));
         let options = accounts
             .iter()
-            .map(|a| {
-                let name = account_name(a);
-                let name = if a.is_default {
-                    format!("{name}（既定）")
-                } else {
-                    name.to_owned()
-                };
-                SelectOption::new(match usage(a) {
-                    Some(usage) => format!("{name} · {usage}"),
-                    None => name,
-                })
-            })
+            .map(|a| SelectOption::new(account_label(a, usage(a))))
             .collect();
         let ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
         form = form.child(field_label("アカウント").child(select(
@@ -847,6 +836,21 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, drawn: &Drawn) ->
                     |this, _, cx| this.trust_launch(cx),
                 )),
         )
+}
+
+/// How the launch form's field names an account: as among those to pick from, the default said so, and its `usage`
+/// beside it where read (gasho-web's `<option>` of `views/launch.tsx`).
+fn account_label(account: &AgentAccount, usage: Option<String>) -> String {
+    let name = account_choice_name(account);
+    let name = if account.is_default {
+        format!("{name}（既定）")
+    } else {
+        name
+    };
+    match usage {
+        Some(usage) => format!("{name} · {usage}"),
+        None => name,
+    }
 }
 
 /// The launcher's tools: a folder made, or a repository cloned, inside the folder picked.

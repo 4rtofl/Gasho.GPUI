@@ -15,7 +15,7 @@ use gasho_gpui::state::{AgentAccount, CODEX, ClientToHub, CommandResult, Machine
 use gpui::{App, Context, FontWeight, SharedString, Window, div, prelude::*};
 
 use super::super::FORK_NAME;
-use super::super::accounts::account_name;
+use super::super::accounts::account_choice_name;
 use super::super::fonts::mono_text;
 use super::super::input::TextInput;
 use super::super::select::{OnPick, SelectOption, select};
@@ -88,11 +88,11 @@ impl SessionFork {
         let accounts = choices
             .iter()
             .map(|a| {
-                let name = account_name(a);
+                let name = account_choice_name(a);
                 let label = if Some(&a.id) == own.as_ref() {
                     format!("{name}（元のセッションと同じ）")
                 } else {
-                    name.to_owned()
+                    name
                 };
                 (a.id.clone(), label.into())
             })

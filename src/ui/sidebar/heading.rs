@@ -299,7 +299,7 @@ pub(in crate::ui) fn launch_menu_items(
             agent,
             account: Some(account.id.clone()),
             label: agent_name(agent).into(),
-            account_name: Some(super::super::accounts::account_name(account).to_owned().into()),
+            account_name: Some(super::super::accounts::account_choice_name(account).into()),
             enabled: true,
         }));
         problems.extend(problem);

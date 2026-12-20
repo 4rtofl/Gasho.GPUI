@@ -15,7 +15,7 @@ use crate::ui::theme::rgb;
 use egpui::{PromptModelList, PromptModelListPlacement, PromptModelRow, PromptToolButton};
 use gasho_gpui::model::{self, Choice, Current, KEEP, OwnSwitch};
 use gasho_gpui::motion::Tween;
-use gasho_gpui::state::{CLAUDE, MachineInfo, SessionInfo};
+use gasho_gpui::state::{ApiConnection, CLAUDE, MachineInfo, SessionInfo};
 use gpui::{
     AnyElement, ClickEvent, FocusHandle, FontWeight, Hsla, SharedString, Transformation, Window, deferred, div,
     percentage, prelude::*, px, rgba,
@@ -226,20 +226,21 @@ pub(super) fn pickers(machine: &MachineInfo, session: &SessionInfo, picks: &Pick
         Some(Current::Model(id)) => Some(id.clone()),
         _ => None,
     };
+    let api = api_connection(machine, session);
     let picked = picks
         .model
         .as_deref()
-        .filter(|m| *m != "default" && (can_pick_fable || *m != "fable"));
-    let models = if offers("model") {
-        model::claude_choices(
+        .filter(|m| api.is_none() && *m != "default" && (can_pick_fable || *m != "fable"));
+    let models = match api {
+        Some(api) => model::api_choices(&api.model),
+        None if offers("model") => model::claude_choices(
             &machine.models,
             current.as_ref(),
             session.model.as_deref(),
             can_pick_fable,
             picked,
-        )
-    } else {
-        Vec::new()
+        ),
+        None => Vec::new(),
     };
     let shown = picked
         .map(str::to_owned)
@@ -315,9 +316,14 @@ pub(super) fn session_pickers(
         Some(Current::Model(id)) => Some(id.clone()),
         _ => None,
     };
-    let picked = picks.model.as_deref().filter(|m| can_pick_fable || *m != "fable");
-    let models = if offers("model") {
-        model::session_choices(
+    let api = api_connection(machine, session);
+    let picked = picks
+        .model
+        .as_deref()
+        .filter(|m| api.is_none() && (can_pick_fable || *m != "fable"));
+    let models = match api {
+        Some(api) => model::api_choices(&api.model),
+        None if offers("model") => model::session_choices(
             &machine.models,
             machine.models_at,
             now,
@@ -325,19 +331,22 @@ pub(super) fn session_pickers(
             session.model.as_deref(),
             can_pick_fable,
             picked,
-        )
-    } else {
-        Vec::new()
+        ),
+        None => Vec::new(),
     };
-    let shown = picked
-        .map(str::to_owned)
-        .or_else(|| {
-            current.as_ref().map(|c| match c {
-                Current::Model(id) => id.clone(),
-                Current::Keep => KEEP.into(),
+    let shown = if api.is_some() {
+        KEEP.into()
+    } else {
+        picked
+            .map(str::to_owned)
+            .or_else(|| {
+                current.as_ref().map(|c| match c {
+                    Current::Model(id) => id.clone(),
+                    Current::Keep => KEEP.into(),
+                })
             })
-        })
-        .unwrap_or_else(|| "default".into());
+            .unwrap_or_else(|| "default".into())
+    };
     let effort = picks.effort.clone().or_else(|| session.effort.clone());
     let efforts = offers("effort").then(|| Slider {
         levels: EFFORTS.iter().map(|(id, ..)| Level::of(id)).collect(),
@@ -377,8 +386,12 @@ pub(super) fn session_pickers(
 }
 
 /// The id of the model of the session screen's list that the next message runs on: the one picked, else the one the
-/// session uses ([`KEEP`] where the list does not have it), else the default.
+/// session uses ([`KEEP`] where the list does not have it), else the default. [`KEEP`] for a session of an API
+/// connection, which runs its own.
 pub(super) fn next_claude_model(machine: &MachineInfo, session: &SessionInfo, picks: &Picks) -> String {
+    if api_connection(machine, session).is_some() {
+        return KEEP.into();
+    }
     picks
         .model
         .clone()
@@ -387,6 +400,12 @@ pub(super) fn next_claude_model(machine: &MachineInfo, session: &SessionInfo, pi
             Some(Current::Keep) => KEEP.into(),
             None => "default".into(),
         })
+}
+
+/// The API connection `session` runs with (gasho-web's `otherAccount(…)?.api`): its model is the only one offered, and
+/// none of Claude Code's is switched to.
+pub(super) fn api_connection<'a>(machine: &'a MachineInfo, session: &SessionInfo) -> Option<&'a ApiConnection> {
+    machine.session_account(session)?.api.as_ref()
 }
 
 /// Whether the session screen's box offers Claude Code's Fast for `session`, the model `shown` picked or used: where

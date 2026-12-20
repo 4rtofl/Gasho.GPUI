@@ -488,6 +488,15 @@ pub(super) fn account_name(account: &AgentAccount) -> &str {
         })
 }
 
+/// What an account is called among those to pick from: an API connection, also by its model (gasho-web's
+/// `accountChoiceName`).
+pub(super) fn account_choice_name(account: &AgentAccount) -> String {
+    match &account.api {
+        Some(api) => format!("{} · {}", api.name, api.model),
+        None => account_name(account).to_owned(),
+    }
+}
+
 /// The turns of Codex that switching its account stops: none where each account has an app-server of its own.
 fn codex_turns(machine: &MachineInfo, agent: &str) -> usize {
     if agent != CODEX || machine.can_pick_codex_account {
