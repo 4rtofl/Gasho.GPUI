@@ -16,11 +16,13 @@
 //! connection); and, in the app's own settings file, when each conversation was last opened (its posts are unread until
 //! then) and which conversation was opened last.
 
+mod at_work;
 mod post;
 mod screen;
 #[cfg(all(test, target_os = "linux"))]
 mod screen_tests;
 
+pub(super) use at_work::AtWork;
 pub(super) use post::{Post, post_page};
 pub(super) use screen::{intro, render};
 

@@ -3668,12 +3668,12 @@ impl HiddenTranscripts {
     }
 }
 
-/// Which conversation gasho-hub was last told is shown (`transcript.watch`), so that it is told again only when that
-/// changes, and again on each connection.
+/// Which conversations gasho-hub was last told are shown (`transcript.watch`): the open one, and those of the sessions
+/// the posts of a Reaction's conversation are at work in. Told again only when they change, and again on each connection.
 #[derive(Debug, Default)]
 pub struct Watching {
     /// `None` until told on this connection.
-    told: Option<Option<(String, String)>>,
+    told: Option<Vec<(String, String)>>,
 }
 
 impl Watching {
@@ -3682,15 +3682,16 @@ impl Watching {
         self.told = None;
     }
 
-    /// The message that tells gasho-hub the conversation `shown` (none: no conversation is shown), unless it was told
-    /// that already.
-    pub fn tell(&mut self, shown: Option<(&str, &str)>) -> Option<ClientToHub> {
-        let shown = shown.map(|(machine, session_id)| (machine.to_owned(), session_id.to_owned()));
+    /// The message that tells gasho-hub the conversations `shown` (machine and session id; none: no conversation is
+    /// shown), unless it was told those already.
+    pub fn tell(&mut self, shown: &[(&str, &str)]) -> Option<ClientToHub> {
+        let shown: Vec<(String, String)> = (shown.iter())
+            .map(|&(machine, session_id)| (machine.to_owned(), session_id.to_owned()))
+            .collect();
         if self.told.as_ref() == Some(&shown) {
             return None;
         }
-        let sessions = shown
-            .iter()
+        let sessions = (shown.iter())
             .map(|(machine, session_id)| WatchedSession {
                 machine: machine.clone(),
                 session_id: session_id.clone(),

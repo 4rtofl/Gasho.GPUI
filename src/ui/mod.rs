@@ -571,8 +571,10 @@ struct Live {
     cloneable: Cloneable,
     /// The transcripts of the sessions no longer open, kept for a minute in case one opens again.
     hidden: HiddenTranscripts,
-    /// Which conversation gasho-hub was told is open.
+    /// Which conversations gasho-hub was told are shown: the open one, and those of the posts at work.
     watching: Watching,
+    /// The conversations of the sessions the posts of the Reaction's conversation open are at work in.
+    at_work: reactions::AtWork,
     /// Which sessions owe the bubble 「✋質問」 under their tabs (the Beta feature tab-question-bubble).
     question_bubbles: QuestionBubbles,
 }
@@ -1700,17 +1702,45 @@ impl Live {
         }
     }
 
-    /// Tells gasho-hub which conversation is open, when it was not told that yet: it sends the appends of that one only.
+    /// Tells gasho-hub which conversations are shown, when it was not told that yet: the open one, and those of the
+    /// sessions the posts at work are in ([`Self::posts_at_work`]); it sends the appends of those only. Then asks for what
+    /// is to be read of those sessions.
     fn sync_watch(&mut self) {
-        let shown = self
-            .detail
-            .as_ref()
-            .map(|d| (d.transcript.machine.as_str(), d.transcript.session_id.as_str()));
-        if let Some(message) = self.watching.tell(shown)
+        let at_work = self.posts_at_work();
+        let open = (self.detail.as_ref()).map(|d| (d.transcript.machine.as_str(), d.transcript.session_id.as_str()));
+        let shown: Vec<(&str, &str)> = (open.into_iter())
+            .chain(
+                at_work
+                    .iter()
+                    .map(|(machine, session_id)| (machine.as_str(), session_id.as_str())),
+            )
+            .collect();
+        if let Some(message) = self.watching.tell(&shown)
             && self.send(&message).is_err()
         {
             self.watching.forget();
         }
+        // Read once watched, so that nothing recorded in between is missed.
+        for message in self.at_work.keep(&at_work) {
+            if self.send(&message).is_err() {
+                self.at_work.forget();
+                break;
+            }
+        }
+    }
+
+    /// The sessions the posts of the Reaction whose conversation is open are at work in, while their working server is
+    /// connected and lists them (gasho-web's `RunWorking`'s `listed`).
+    fn posts_at_work(&self) -> Vec<(String, String)> {
+        let Some((machine, a)) = self.open_reaction().filter(|(m, _)| m.connected) else {
+            return Vec::new();
+        };
+        (self.reaction_records.posts(&machine.id, &a.id).into_iter())
+            .filter(|run| run.working())
+            .filter_map(|run| run.session_id.as_deref())
+            .filter(|&id| (machine.sessions.iter()).any(|s| s.session_id == id && s.managed))
+            .map(|id| (machine.id.clone(), id.to_owned()))
+            .collect()
     }
 
     /// Keeps the open session's transcript for a minute, as the session is left.
@@ -1947,6 +1977,12 @@ impl Live {
 
     /// What a message changes on the open session's screen. Returns `true` when the open transcript changed.
     fn message_for_detail(&mut self, message: HubToClient) -> bool {
+        // A post's session at its work: its conversation is kept apart from the open one, and its post is drawn again
+        // with the screen.
+        if self.at_work.takes(&message) {
+            self.at_work.take(message);
+            return false;
+        }
         let page = matches!(message, HubToClient::TranscriptPage { .. });
         let changed = self.message_for_open_detail(message);
         if page {
@@ -2875,6 +2911,7 @@ impl Root {
             cloneable: Cloneable::default(),
             hidden: HiddenTranscripts::default(),
             watching: Watching::default(),
+            at_work: reactions::AtWork::default(),
             question_bubbles: QuestionBubbles::default(),
         }));
         self.restoring = true;
@@ -3036,6 +3073,7 @@ impl Root {
                     live.send(&ClientToHub::PluginCatalogGet { refresh: false }).ok();
                 }
                 live.watching.forget();
+                live.at_work.forget();
                 live.sync_watch();
                 self.remove_in_turn_lost();
                 self.clear_inflight_inputs();
@@ -7482,16 +7520,25 @@ impl Root {
         build: impl FnOnce(String, String, String) -> ClientToHub,
         cx: &mut Context<Self>,
     ) -> Option<String> {
+        self.send_to_session(what, None, build, cx)
+    }
+
+    /// [`Self::send_for_session`] for the session `to` (its working server and id), or the open one; what went wrong is
+    /// said on the open session's screen.
+    fn send_to_session(
+        &mut self,
+        what: &str,
+        to: Option<(String, String)>,
+        build: impl FnOnce(String, String, String) -> ClientToHub,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
         let request_id = self.request_id();
         let Screen::Connected(live) = &mut self.screen else {
             return None;
         };
         let transcript = &live.detail.as_ref()?.transcript;
-        let message = build(
-            request_id.clone(),
-            transcript.machine.clone(),
-            transcript.session_id.clone(),
-        );
+        let (machine, session_id) = to.unwrap_or_else(|| (transcript.machine.clone(), transcript.session_id.clone()));
+        let message = build(request_id.clone(), machine, session_id);
         let sent = live.send(&message);
         let detail = live.detail.as_mut()?;
         detail.notice = None;
@@ -8164,14 +8211,16 @@ impl Root {
         cx.notify();
     }
 
-    /// Stops a background task of the open session, or all of them.
-    fn stop_task(&mut self, task_id: Option<String>, cx: &mut Context<Self>) {
+    /// Stops a background task of the session `to` (a post's at its work), or of the open session; or all of them. The
+    /// stop on its way and what it said are the open session's screen's, where it was pressed.
+    fn stop_task(&mut self, to: Option<(String, String)>, task_id: Option<String>, cx: &mut Context<Self>) {
         if self.detail_ref().is_none_or(|d| d.stopping.is_some()) {
             return;
         }
         let task = task_id.clone();
-        let sent = self.send_for_session(
+        let sent = self.send_to_session(
             "止められませんでした",
+            to,
             |request_id, machine, session_id| ClientToHub::SessionStopTask {
                 request_id,
                 machine,
@@ -8186,14 +8235,22 @@ impl Root {
         }
     }
 
-    /// What the last stop said is of the work in the background then: once none runs, it is no longer said.
+    /// What the last stop said is of the work in the background then: once none runs, in the open session nor in those
+    /// the posts shown are at work in, it is no longer said.
     fn forget_stop_said(&mut self) {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
+        let at_work = live.posts_at_work();
         let idle = live
             .open_session()
-            .is_none_or(|(_, session)| session.background.is_empty());
+            .is_none_or(|(_, session)| session.background.is_empty())
+            && at_work.iter().all(|(machine, id)| {
+                (live.machines.list.iter())
+                    .filter(|m| m.id == *machine)
+                    .flat_map(|m| &m.sessions)
+                    .all(|s| s.session_id != *id || s.background.is_empty())
+            });
         if let Some(detail) = live.detail.as_mut().filter(|_| idle) {
             detail.stop_said = None;
         }
@@ -9245,6 +9302,7 @@ mod tests {
             cloneable: Cloneable::default(),
             hidden: HiddenTranscripts::default(),
             watching: Watching::default(),
+            at_work: reactions::AtWork::default(),
             question_bubbles: QuestionBubbles::default(),
         };
         cx.observe_self(Root::parts_changed).detach();
