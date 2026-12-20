@@ -94,7 +94,7 @@ fn after_key(root: &Entity<Root>, cx: &mut VisualTestContext, key: &str) -> (Rou
     })
 }
 
-#[cfg(feature = "canary")]
+#[cfg(not(feature = "canary"))]
 fn on_s1() -> Route {
     Route::Session {
         machine: "m1".into(),
