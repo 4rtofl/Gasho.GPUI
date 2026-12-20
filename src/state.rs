@@ -1096,9 +1096,10 @@ pub struct MachineInfo {
     pub plugin_api: Option<String>,
     #[serde(default)]
     pub update: Option<UpdateInfo>,
-    /// The repositories registered with it, whose worktrees the sidebar lists also without sessions.
-    #[serde(default, deserialize_with = "null_as_default")]
-    pub repos: Vec<RegisteredRepo>,
+    /// The repositories registered with it, whose worktrees the sidebar lists also without sessions. None from an
+    /// older gasho-daemon, which cannot register any (gasho-web's `repos === undefined`).
+    #[serde(default)]
+    pub repos: Option<Vec<RegisteredRepo>>,
     /// The repositories of the folders Claude Code trusts there and of its sessions' folders, offered to register.
     #[serde(default)]
     pub folder_repos: Option<Vec<FolderRepo>>,

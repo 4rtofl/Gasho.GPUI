@@ -289,7 +289,6 @@ impl Root {
                     self.files.error = None;
                     self.panel_file_received(file, cx);
                 } else {
-                    self.files.edit_on_load = false;
                     self.files.error = Some(error.unwrap_or_else(|| UNREAD.into()));
                 }
             }
@@ -354,6 +353,12 @@ impl Root {
                         subtitle: None,
                         actions: Vec::new(),
                     };
+                    let name = live
+                        .machines
+                        .list
+                        .iter()
+                        .find(|m| m.id == machine)
+                        .map(|m| m.name.as_str());
                     div()
                         .flex()
                         .flex_col()
@@ -365,12 +370,14 @@ impl Root {
                                 .py_4()
                                 .tw_text_sm()
                                 .text_color(MUTED_FG())
-                                .child("セッションを読み込めませんでした"),
+                                .child(session_not_found(live.machines.received, name)),
                         )
                         .into_any_element()
                 }
             }
-            SidePanel::Folder { .. } | SidePanel::File { .. } => files_panel::render(self, detail, alone, layer, cx),
+            SidePanel::Folder { .. } | SidePanel::File { .. } => {
+                files_panel::render(self, detail, alone, width, layer, cx)
+            }
         };
         Some(body)
     }
@@ -633,6 +640,19 @@ impl Root {
             SidePanel::Folder { .. } | SidePanel::File { .. } => files_panel::heading(self, layer, cx)?,
         };
         Some(heading.in_top_bar(cx))
+    }
+}
+
+/// What the graph of a session not found says (gasho-web's `GraphPanel`): 「読み込み中…」 until the Gasho server's first
+/// snapshot (`synced`), then why, by the name of its working server, `machine`, where it is known.
+fn session_not_found(received: bool, machine: Option<&str>) -> String {
+    if received {
+        format!(
+            "このセッションは見つかりません。終了したか、{} の gasho-daemon が接続していません。",
+            machine.unwrap_or("この working server")
+        )
+    } else {
+        "読み込み中…".into()
     }
 }
 

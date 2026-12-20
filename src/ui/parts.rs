@@ -251,6 +251,12 @@ impl Parts {
         self.conversation_spot.hold().flex_1().min_h_0().into_any_element()
     }
 
+    /// The panel beside the conversation drawn again, as a change it does not hear of shows in it.
+    #[cfg(test)]
+    pub(super) fn redraw_dock(&self, cx: &mut App) {
+        self.dock.update(cx, |_, cx| cx.notify());
+    }
+
     /// Where the panel beside the conversation goes, laid out as `room` lays it out: [`Shell`] draws it there.
     pub(super) fn docked(&self, layout: super::dock_panel::Dock, room: f32) -> AnyElement {
         self.dock_room.set(room);

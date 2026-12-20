@@ -197,12 +197,14 @@ pub fn render(
     inputs: &[Entity<TextInput>],
     focus: &DialogFocus,
     layer: &Slots,
+    window_width: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
+    let drawn = Drawn::new(Some(focus), launcher, window_width, cx);
     modal(
         "launcher",
         576.,
-        content(live, launcher, inputs, Some(focus), true, layer, cx),
+        content(live, launcher, inputs, true, layer, drawn),
         None,
         cx,
     )
@@ -216,8 +218,10 @@ pub(super) fn render_home(
     inputs: &[Entity<TextInput>],
     focus: Option<&DialogFocus>,
     layer: &Slots,
+    window_width: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement {
+    let drawn = Drawn::new(focus, launcher, window_width, cx);
     div()
         .id("home-launch-panel")
         .p_4()
@@ -226,14 +230,30 @@ pub(super) fn render_home(
         .border_color(border())
         .bg(alpha(SURFACE(), 0x80))
         .tw_text_sm()
-        .child(content(live, launcher, inputs, focus, false, layer, cx))
+        .child(content(live, launcher, inputs, false, layer, drawn))
 }
 
 /// What the form is drawn with.
 struct Drawn<'a> {
     focus: Option<&'a DialogFocus>,
     busy: bool,
+    /// The window is as wide as Tailwind's `sm:` at least.
+    wide: bool,
     cx: &'a Context<'a, Root>,
+}
+
+/// Tailwind's `sm:`: the window's width from which gasho-web's form sets the working server and the name side by side.
+const SM: f32 = 640.;
+
+impl<'a> Drawn<'a> {
+    fn new(focus: Option<&'a DialogFocus>, launcher: &Launcher, window_width: f32, cx: &'a Context<'a, Root>) -> Self {
+        Self {
+            focus,
+            busy: launcher.busy(),
+            wide: window_width >= SM,
+            cx,
+        }
+    }
 }
 
 impl Drawn<'_> {
@@ -260,14 +280,11 @@ fn content(
     live: &Live,
     launcher: &Launcher,
     inputs: &[Entity<TextInput>],
-    focus: Option<&DialogFocus>,
     dialog: bool,
     layer: &Slots,
-    cx: &Context<Root>,
+    drawn: Drawn,
 ) -> gpui::Div {
-    let busy = launcher.busy();
     let candidates = candidates(live);
-    let drawn = Drawn { focus, busy, cx };
     // gasho-web's home form `text-sm font-medium` with the description right under it; the dialog's `text-base
     // font-semibold tracking-tight`, 4px over it (`space-y-1`).
     let title = div().child(TITLE).map(|b| {
@@ -415,10 +432,18 @@ fn render_form(
     form = form.child(
         div()
             .flex()
+            .when(!drawn.wide, |b| b.flex_col())
             .gap_3()
-            .child(field_label("working server").flex_1().min_w_0().child(machine_field))
+            .child(
+                field_label("working server")
+                    .debug_selector(|| "launch-machine-label".into())
+                    .flex_1()
+                    .min_w_0()
+                    .child(machine_field),
+            )
             .child(
                 field_label(name_label)
+                    .debug_selector(|| "launch-name-label".into())
                     .flex_1()
                     .min_w_0()
                     .child(inputs[LAUNCH_NAME].clone()),
@@ -1099,8 +1124,8 @@ mod tests {
             cx.simulate_resize(size(px(width), px(900.)));
             root.update(cx, |root, cx| root.new_session(LaunchPlacement::Modal, cx));
             cx.run_until_parked();
-            let machine = cx.debug_bounds("launch-machine-field").expect("the working server");
-            let name = cx.debug_bounds("launch-name-field").expect("the name");
+            let machine = cx.debug_bounds("launch-machine-label").expect("the working server");
+            let name = cx.debug_bounds("launch-name-label").expect("the name");
             if beside {
                 assert_eq!(name.top(), machine.top(), "{width}");
                 assert!(machine.right() < name.left(), "{width}");

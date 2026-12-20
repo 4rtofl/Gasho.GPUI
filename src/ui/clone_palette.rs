@@ -320,6 +320,7 @@ fn known(m: &MachineInfo, path: &str) -> bool {
     m.folders.iter().any(|f| f == path)
         || m.repos
             .iter()
+            .flatten()
             .any(|r| r.path == path || r.worktrees.iter().any(|w| w.path == path))
         || m.folder_repos.iter().flatten().any(|r| r.path == path)
 }
@@ -631,7 +632,7 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
             let q = gasho_gpui::palette::fold(typed);
             let mut offered = 0;
             for m in &usable {
-                let repos: Vec<&str> = m.repos.iter().map(|r| r.path.as_str()).collect();
+                let repos: Vec<&str> = m.repos.iter().flatten().map(|r| r.path.as_str()).collect();
                 let choices: Vec<_> = place_choices(&m.folders, &repos)
                     .into_iter()
                     .filter(|c| gasho_gpui::palette::fold(&c.path).contains(&q))

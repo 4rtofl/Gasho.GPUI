@@ -42,11 +42,13 @@ use super::{
     anim::{self, Slots},
     detail::markdown_body,
     dock_panel::{Heading, panel_button},
+    focus_ring::FocusRingExt,
     fonts::cjk_in_sans,
     icons::icon,
     input::{InputEvent, TextInput},
     lazy_rows::lazy_rows,
     pick_text::Pick,
+    scrollbar::ScrollbarsExt,
     theme::{
         AMBER, AMBER_200, AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG,
         RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, SURFACE_RAISED, alpha, border, border_hover,
@@ -224,7 +226,6 @@ pub(super) struct Files {
     drafts: HashMap<FileKey, Draft>,
     writes: HashMap<String, Write>,
     create: Option<CreateForm>,
-    pub(super) edit_on_load: bool,
     wrap: bool,
     source: bool,
     image: Option<PreviewImage>,
@@ -240,6 +241,10 @@ pub(super) struct Files {
     /// The image's preview, which takes ← → to the other images of its folder.
     image_focus: Option<FocusHandle>,
     focus_image: bool,
+    /// 「新しいファイル」, which gets the focus back as the form it opened closes without a file (gasho-web's
+    /// `FolderPanel`).
+    new_file_focus: Option<FocusHandle>,
+    focus_new_file: bool,
     scroll: ScrollHandle,
     /// What is picked of the text shown, to be copied.
     pick: Pick,
@@ -280,6 +285,20 @@ impl Files {
         self.writes
             .values()
             .any(|write| matches!(write, Write::Save { key: pending, .. } if pending == key))
+    }
+
+    /// What is written in the files of the session `from` of `machine`, put under its new ID `to` (gasho-web's
+    /// `moveFileDrafts`).
+    pub(super) fn move_drafts(&mut self, machine: &str, from: &str, to: &str) {
+        self.drafts = std::mem::take(&mut self.drafts)
+            .into_iter()
+            .map(|(mut key, draft)| {
+                if key.machine == machine && key.session_id == from {
+                    key.session_id = to.to_owned();
+                }
+                (key, draft)
+            })
+            .collect();
     }
 
     fn prune_draft(&mut self, key: &FileKey, cx: &App) {
@@ -386,6 +405,9 @@ impl Root {
         if matches!(&active, Some((file, false)) if is_previewed_image(&file.path)) {
             self.files.image_focus.get_or_insert_with(|| cx.focus_handle());
         }
+        if matches!(&active, Some((_, true))) {
+            self.files.new_file_focus.get_or_insert_with(|| cx.focus_handle());
+        }
         self.files.image_view = None;
         self.files.image_drag = None;
         // What was read there before is shown at once, while it is read again (gasho-web's store keeps it by its key).
@@ -413,7 +435,6 @@ impl Root {
         self.files.error = None;
         self.files.loading = false;
         self.files.create = None;
-        self.files.edit_on_load = false;
         self.files.pick = Pick::default();
         self.files.scroll = ScrollHandle::new();
         if let Some(draft) = self.files.draft() {
@@ -437,9 +458,6 @@ impl Root {
         self.files.file = Some(file);
         self.files.text_focus.get_or_insert_with(|| cx.focus_handle());
         self.draw_panel_picture(image, cx);
-        if std::mem::take(&mut self.files.edit_on_load) {
-            self.edit_panel_file(cx);
-        }
     }
 
     /// Draws the picture of the file read: the image gasho-daemon sent, or an SVG's from its text, as gasho-daemon
@@ -525,6 +543,16 @@ impl Root {
         }
     }
 
+    /// Whether 「新しいファイル」 of the folder shown has the focus.
+    pub(super) fn new_file_button_focused(&self, window: &Window) -> bool {
+        matches!(self.panel, SidePanel::Folder { .. })
+            && self
+                .files
+                .new_file_focus
+                .as_ref()
+                .is_some_and(|focus| focus.is_focused(window))
+    }
+
     pub(super) fn panel_image_focused(&self, window: &Window) -> bool {
         matches!(&self.panel, SidePanel::File { path } if is_previewed_image(path))
             && self
@@ -535,6 +563,12 @@ impl Root {
     }
 
     /// Opens the image `by` steps from the open one in its folder (-1: the one before), if there is one.
+    /// Whether the image shown goes on to other images of its folder: ← → are its keys then, also at the first or the
+    /// last, where they go nowhere (gasho-web's `aria-keyshortcuts`, which `SessionPages` leaves the keys to).
+    pub(super) fn panel_image_has_others(&self) -> bool {
+        matches!(&self.panel, SidePanel::File { path } if self.files.image_nav(path).is_some())
+    }
+
     pub(super) fn step_panel_image(&mut self, by: isize, cx: &mut Context<Self>) -> bool {
         let SidePanel::File { path } = &self.panel else {
             return false;
@@ -709,6 +743,11 @@ impl Root {
         {
             window.focus(focus, cx);
         }
+        if std::mem::take(&mut self.files.focus_new_file)
+            && let Some(focus) = &self.files.new_file_focus
+        {
+            window.focus(focus, cx);
+        }
     }
 
     pub(super) fn cancel_panel_creation(&mut self, cx: &mut Context<Self>) -> bool {
@@ -717,6 +756,7 @@ impl Root {
         }
         if !self.files.creating() {
             self.files.create = None;
+            self.files.focus_new_file = true;
             cx.notify();
         }
         true
@@ -818,6 +858,11 @@ impl Root {
         };
         let original = EditableText::new(text);
         let base_hash = file.hash.clone();
+        self.start_draft(key, original, base_hash, cx);
+    }
+
+    /// Opens the editor of the file at `key` on its text `original`, of the version `base_hash`.
+    fn start_draft(&mut self, key: FileKey, original: EditableText, base_hash: Option<String>, cx: &mut Context<Self>) {
         let wrap = self.files.wrap;
         let scroll = self.files.scroll.clone();
         let input = cx.new(|cx| {
@@ -895,7 +940,11 @@ impl Root {
             Some(Write::Create { folder, path }) if self.files.key(true) == Some(&folder) => {
                 if result.ok {
                     self.open_file(path, cx);
-                    self.files.edit_on_load = self.files.loading;
+                    // gasho-web's `NewFileForm`: the editor opens at once, empty, to save over the version made.
+                    if let Some(key) = self.files.key(false).cloned() {
+                        let base_hash = result.written.as_ref().map(|stamp| stamp.hash.clone());
+                        self.start_draft(key, EditableText::new(""), base_hash, cx);
+                    }
                 } else if let Some(form) = &mut self.files.create {
                     form.error = Some(result.error.clone().unwrap_or_else(|| "作れませんでした。".into()));
                 }
@@ -1077,7 +1126,14 @@ pub(super) fn heading(root: &Root, layer: &Slots, cx: &Context<Root>) -> Option<
 }
 
 /// The files: beside the conversation, under their heading; `alone` in its place, whose heading is in the top bar.
-pub(super) fn render(root: &Root, detail: &Detail, alone: bool, layer: &Slots, cx: &Context<Root>) -> AnyElement {
+pub(super) fn render(
+    root: &Root,
+    detail: &Detail,
+    alone: bool,
+    width: f32,
+    layer: &Slots,
+    cx: &Context<Root>,
+) -> AnyElement {
     let session = match &root.screen {
         Screen::Connected(live) => live.open_session(),
         _ => None,
@@ -1090,6 +1146,7 @@ pub(super) fn render(root: &Root, detail: &Detail, alone: bool, layer: &Slots, c
             .filter(|(machine, _)| !machine.connected)
             .map(|(machine, _)| format!("{} はオフラインです。", machine.name)),
         now: now_ms(),
+        times: shows_times(width),
     };
     let contents = match &root.panel {
         SidePanel::Folder { path } => render_folder(&root.files, path, name, &shown, cx),
@@ -1118,9 +1175,31 @@ pub(super) fn render(root: &Root, detail: &Detail, alone: bool, layer: &Slots, c
                 .track_scroll(&root.files.scroll)
                 .px_4()
                 .py_4()
-                .child(contents),
+                .child(contents)
+                .scrollbars()
+                .handle(&root.files.scroll),
         )
         .into_any_element()
+}
+
+/// The width inside the panel's padding (`px-4`) from which a file's row says when it was changed (gasho-web's `@xs`,
+/// 20rem).
+const TIMES_MIN_WIDTH: f32 = 320.;
+const PADDING: f32 = 16.;
+
+/// Whether a file's row says when it was changed, in a panel `panel_width` wide (gasho-web's `hidden @xs:inline`).
+fn shows_times(panel_width: f32) -> bool {
+    panel_width - PADDING * 2. >= TIMES_MIN_WIDTH
+}
+
+/// What a file's row says of it: its size, and with `times`, when it was changed; nothing of the rest (gasho-web's
+/// `EntryRow`).
+fn entry_facts(entry: &DirEntry, now: f64, times: bool) -> Option<String> {
+    let size = entry.size.filter(|_| entry.kind == "file" && !entry.outside)?;
+    Some(match entry.mtime.filter(|_| times) {
+        Some(at) => format!("{} · {}", format_bytes(size), relative_time(at, now)),
+        None => format_bytes(size),
+    })
 }
 
 /// What the panel's parts are drawn with: whether it can read and write, and what it says of an offline working server.
@@ -1128,6 +1207,8 @@ struct Shows {
     online: bool,
     offline: Option<String>,
     now: f64,
+    /// A file's row says when it was changed.
+    times: bool,
 }
 
 fn folder_actions(root: &Root, online: bool, layer: &Slots, cx: &Context<Root>) -> Vec<AnyElement> {
@@ -1141,6 +1222,8 @@ fn folder_actions(root: &Root, online: bool, layer: &Slots, cx: &Context<Root>) 
             .when(can_create, |b| {
                 b.on_click(cx.listener(|this, _, window, cx| this.start_panel_creation(window, cx)))
             })
+            .when_some(root.files.new_file_focus.as_ref(), |b, focus| b.track_focus(focus))
+            .focus_ring(root.files.new_file_focus.as_ref())
             .into_any_element(),
         reload_button(online, root.files.loading, layer, cx).into_any_element(),
     ]
@@ -1328,11 +1411,13 @@ fn render_folder(files: &Files, path: &str, root: &str, shows: &Shows, cx: &Cont
                         .justify_end()
                         .gap_2()
                         .child(
-                            quiet_button("cancel-file-create", "キャンセル", !busy).when(!busy, |b| {
-                                b.on_click(cx.listener(|this, _, _, cx| {
-                                    this.cancel_panel_creation(cx);
-                                }))
-                            }),
+                            quiet_button("cancel-file-create", "キャンセル", !busy)
+                                .debug_selector(|| "cancel-file-create".into())
+                                .when(!busy, |b| {
+                                    b.on_click(cx.listener(|this, _, _, cx| {
+                                        this.cancel_panel_creation(cx);
+                                    }))
+                                }),
                         )
                         .child(
                             button(
@@ -1358,9 +1443,10 @@ fn render_folder(files: &Files, path: &str, root: &str, shows: &Shows, cx: &Cont
             list = list.child(notice("このフォルダーは空です。", MUTED_FG()));
         } else {
             let path = path.to_owned();
-            let now = shows.now;
+            let (now, times) = (shows.now, shows.times);
             list = list.child(
                 div()
+                    .debug_selector(|| "folder-list".into())
                     .rounded(px(RADIUS_XL))
                     .border_1()
                     .border_color(border())
@@ -1375,7 +1461,7 @@ fn render_folder(files: &Files, path: &str, root: &str, shows: &Shows, cx: &Cont
                             dir.entries[rows]
                                 .iter()
                                 .enumerate()
-                                .map(|(i, entry)| folder_row(&root.files, &path, entry, first + i, now, cx))
+                                .map(|(i, entry)| folder_row(&root.files, &path, entry, first + i, now, times, cx))
                                 .collect()
                         }),
                     )),
@@ -1401,7 +1487,16 @@ fn clock(at: f64) -> String {
 }
 
 /// The row `index` of the list of the folder at `path` (gasho-web's `EntryRow`).
-fn folder_row(files: &Files, path: &str, entry: &DirEntry, index: usize, now: f64, cx: &Context<Root>) -> AnyElement {
+/// `times`: the row says when the file was changed.
+fn folder_row(
+    files: &Files,
+    path: &str,
+    entry: &DirEntry,
+    index: usize,
+    now: f64,
+    times: bool,
+    cx: &Context<Root>,
+) -> AnyElement {
     let folder = entry.kind == "dir";
     let file = entry.kind == "file";
     let next_path = join_path(path, &entry.name);
@@ -1425,10 +1520,7 @@ fn folder_row(files: &Files, path: &str, entry: &DirEntry, index: usize, now: f6
         None
     };
     let open = why.is_none();
-    let metadata = entry.size.filter(|_| file && open).map(|size| match entry.mtime {
-        Some(at) => format!("{} · {}", format_bytes(size), relative_time(at, now)),
-        None => format_bytes(size),
-    });
+    let metadata = entry_facts(entry, now, times);
     let row_icon = match (folder, file, entry.link) {
         (true, _, true) => "folder-symlink",
         (true, _, false) => "folder",
@@ -2990,7 +3082,7 @@ mod tests {
             // Drawn once more, as it finds whether it overflows.
             for _ in 0..2 {
                 root.update(cx, |root, cx| {
-                    root.parts.dock.update(cx, |_, cx| cx.notify());
+                    root.parts.redraw_dock(cx);
                     cx.notify();
                 });
                 cx.run_until_parked();

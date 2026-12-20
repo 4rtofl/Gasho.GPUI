@@ -430,6 +430,7 @@ pub fn render_tabs(
     layers: RootLayers,
     // The row lies at the window's top right, where the window's buttons are ([`super::window_controls`]).
     room: bool,
+    window_width: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let (machine, worktree, sessions) = if let Some((key, machine, tabs)) = worktree_tabs(live) {
@@ -506,6 +507,7 @@ pub fn render_tabs(
         Some(&sort.scroll),
         layers,
         room,
+        window_width,
         cx,
     )
     // Outside the tabs, so it stays in view however far they scroll.
@@ -570,6 +572,7 @@ pub(super) fn render_worktree_tabs(
     machine: &MachineInfo,
     popover: Option<Popover>,
     layers: RootLayers,
+    window_width: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let worktree = match &live.route {
@@ -586,6 +589,7 @@ pub(super) fn render_worktree_tabs(
         None,
         layers,
         super::window_controls::shown(),
+        window_width,
         cx,
     )
 }
@@ -604,11 +608,13 @@ fn tab_bar(
     scroll: Option<&ScrollHandle>,
     layers: RootLayers,
     room: bool,
+    window_width: f32,
     cx: &Context<Root>,
 ) -> gpui::Div {
     let launching = live.tab_launch.is_some();
     let can_launch = !launching && machine.is_some_and(|m| m.connected && m.can_launch);
-    let can_resume = machine.is_some_and(|m| m.connected && m.can_resume);
+    // A past conversation opens again as a session started (gasho-web's `SessionHistory`: `canResume && canLaunch`).
+    let can_resume = machine.is_some_and(|m| m.connected && m.can_resume && m.can_launch);
     let marks = live.machines.shows_agents();
     let history_open = popover == Some(Popover::History);
     // The worktree's folder: its past conversations in folders inside it say where, from it.
@@ -662,6 +668,7 @@ fn tab_bar(
                     row_button("tabs-history", can_resume, history_open, |color| {
                         icon("history", 16., color).into_any_element()
                     })
+                    .debug_selector(|| "tabs-history".into())
                     .when(can_resume, |b| {
                         b.tooltip(super::tooltip::text("過去の会話を開き直す"))
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::History, cx)))
@@ -673,6 +680,7 @@ fn tab_bar(
                         machine,
                         folder.as_deref(),
                         marks,
+                        history_width(window_width),
                         layers.popovers,
                         cx,
                     ))
@@ -1055,11 +1063,18 @@ fn history_pickers<'a>(
 
 /// The worktree's past conversations, under the history button: above them, the accounts to open each agent's with
 /// where they can be picked; once one opened with something to tell, that and 「開く」 in their place.
+/// The past conversations' list: 384px (`w-96`), no wider than the window less 12px on each side
+/// (`max-w-[calc(100vw-24px)]`).
+fn history_width(window_width: f32) -> f32 {
+    384f32.min(window_width - 24.)
+}
+
 fn render_history(
     history: &History,
     machine: Option<&MachineInfo>,
     folder: Option<&str>,
     marks: bool,
+    width: f32,
     over: &Slots,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -1232,10 +1247,11 @@ fn render_history(
     deferred(
         div()
             .id("history-popover")
+            .debug_selector(|| "history-popover".into())
             .absolute()
             .top(px(38.))
             .left_0()
-            .w(px(384.))
+            .w(px(width))
             .flex()
             .flex_col()
             .p(px(6.))

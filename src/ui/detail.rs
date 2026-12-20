@@ -478,6 +478,8 @@ pub struct View<'a> {
     pub(super) tabs: &'a session_tabs::TabSort,
     /// The window is at least 640px wide (Tailwind's `sm:`).
     pub wide: bool,
+    /// The window's width (`100vw`).
+    pub window_width: f32,
     /// The window's height (`100vh`).
     pub tall: Pixels,
     /// The buttons of the message box's toolbar that take the focus.
@@ -573,6 +575,7 @@ pub fn render(
             view.popover,
             view.layers,
             view.controls_room,
+            view.window_width,
             cx,
         ))
         .when(view.header_open, |b| {
