@@ -9,13 +9,13 @@
 //! the tab is in view and the window is seen: a tab scrolled out of the row of tabs, the worktree's tabs not shown, or
 //! the window hidden, keep it owed until then. Drawn over the window, since the row of tabs cuts off what goes out of
 //! it: it follows the tab as the row scrolls, and is not drawn while the tab's middle is out of the row.
+//! As gasho-web makes the tabs anew for each session's page, the bubble showing goes at once as another session is
+//! opened.
 //!
 //! gpui scales no div: the bubble is laid out at the size its scale gives it (its text, padding and corners), about the
 //! arrow's tip, as egpui's AvatarStack lays out its tooltip.
 
 use std::cell::Cell;
-use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 use std::f32::consts::SQRT_2;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -23,10 +23,9 @@ use std::time::{Duration, Instant};
 use egpui::motion::{self, Transition};
 use gasho_gpui::motion::{Spring, Tween, ease};
 use gasho_gpui::question_bubbles::QuestionBubbles;
-use gasho_gpui::state::Machines;
 use gpui::{
-    App, AvailableSpace, Bounds, Context, Div, Empty, FontWeight, PathBuilder, Pixels, Point, RenderOnce, SharedString,
-    Task, Window, WindowVisibility, canvas, deferred, div, point, prelude::*, px, rgba,
+    AnyElement, App, AvailableSpace, Bounds, Context, Div, Entity, FontWeight, PathBuilder, Pixels, Point, RenderOnce,
+    SharedString, Task, WeakEntity, Window, WindowVisibility, canvas, deferred, div, point, prelude::*, px, rgba,
 };
 
 use super::anim;
@@ -61,46 +60,47 @@ const EDGE: u32 = 0xffffff1a;
 /// Over all else, as gasho-web's `z-[110]`.
 const PRIORITY: usize = super::window_controls::PRIORITY + 1;
 
-/// Which tabs owe their bubble, and which show it.
+/// Whether a tab shows its bubble, kept while its tabs are drawn, as gasho-web's QuestionBubble keeps it: the tabs
+/// drawn anew (another session opened, as gasho-web makes them anew for each session's page, or none drawn for a frame)
+/// show none, and one showing goes at once.
 #[derive(Default)]
-pub(super) struct Bubbles {
-    owed: QuestionBubbles,
-    /// The tabs showing theirs, each with what takes it away after [`SHOWN_FOR`].
-    shown: HashMap<(String, String), Task<()>>,
-}
-
-impl Bubbles {
-    /// Follows the working servers as `machines` now has them.
-    pub(super) fn follow(&mut self, machines: &Machines) {
-        self.owed.follow(machines);
-    }
+struct Showing {
+    /// What ends it after [`SHOWN_FOR`], while it shows.
+    ends: Option<Task<()>>,
 }
 
 impl Root {
-    /// The tab of the session `session_id` of `machine` is in view, in a window that is seen: it shows its bubble for
-    /// [`SHOWN_FOR`], if it owes it.
-    fn question_bubble_in_view(&mut self, machine: &str, session_id: &str, cx: &mut Context<Self>) {
+    /// The tab of the session `session_id` of `machine` is in view, in a window that is seen: it shows its bubble
+    /// (`showing`) for [`SHOWN_FOR`], if it owes it.
+    fn question_bubble_in_view(
+        &mut self,
+        machine: &str,
+        session_id: &str,
+        showing: &Entity<Showing>,
+        cx: &mut Context<Self>,
+    ) {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        if !live.question_bubbles.owed.shown(machine, session_id) {
+        if !live.question_bubbles.shown(machine, session_id) {
             return;
         }
-        // One still showing goes on to its end, as gasho-web's.
-        let key = (machine.to_owned(), session_id.to_owned());
-        if let Entry::Vacant(entry) = live.question_bubbles.shown.entry(key.clone()) {
-            entry.insert(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(SHOWN_FOR).await;
-                this.update(cx, |this, cx| {
-                    if let Screen::Connected(live) = &mut this.screen {
-                        live.question_bubbles.shown.remove(&key);
-                    }
-                    cx.notify();
-                })
-                .ok();
-            }));
-            cx.notify();
-        }
+        // Its tab is drawn again as it changes (`Window::use_keyed_state`).
+        showing.update(cx, |showing, cx| {
+            // One still showing goes on to its end, as gasho-web's.
+            if showing.ends.is_none() {
+                showing.ends = Some(cx.spawn(async move |showing, cx| {
+                    cx.background_executor().timer(SHOWN_FOR).await;
+                    showing
+                        .update(cx, |showing, cx| {
+                            showing.ends = None;
+                            cx.notify();
+                        })
+                        .ok();
+                }));
+                cx.notify();
+            }
+        });
     }
 
     /// The window has come to be seen, or is no longer: a tab's bubble waits for it to be seen.
@@ -123,73 +123,107 @@ struct Seen {
     row: Bounds<Pixels>,
 }
 
-/// What the tab of the session `session_id` of `machine` holds while the Beta feature is on: what reads where the tab
-/// is, which has the bubble shown once the tab is in view while it is owed, and the bubble.
+/// What the tab of the session `session_id` of `machine` holds while the Beta feature is on, on the page of the session
+/// `page`: what reads where the tab is, which has the tab show its bubble once it is in view while it owes it, and the
+/// bubble.
 pub(super) fn in_tab(
-    bubbles: &Bubbles,
+    bubbles: &QuestionBubbles,
+    page: &str,
     machine: &str,
     session_id: &str,
     cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    let owed = bubbles.owed.owes(machine, session_id);
-    let shown = bubbles.shown.contains_key(&(machine.to_owned(), session_id.to_owned()));
-    let seen: Rc<Cell<Option<Seen>>> = Rc::default();
-    let read = {
-        let seen = seen.clone();
-        let root = cx.entity().downgrade();
-        let (machine, session_id) = (machine.to_owned(), session_id.to_owned());
-        canvas(
+) -> TabBubble {
+    TabBubble {
+        root: cx.entity().downgrade(),
+        owed: bubbles.owes(machine, session_id),
+        machine: machine.to_owned(),
+        session_id: session_id.to_owned(),
+        page: page.to_owned(),
+    }
+}
+
+/// [`in_tab`].
+#[derive(IntoElement)]
+pub(super) struct TabBubble {
+    root: WeakEntity<Root>,
+    owed: bool,
+    machine: String,
+    session_id: String,
+    page: String,
+}
+
+impl RenderOnce for TabBubble {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self {
+            root,
+            owed,
+            machine,
+            session_id,
+            page,
+        } = self;
+        let key = |part: &str| SharedString::from(format!("question-bubble-{part}-{page}-{session_id}"));
+        let showing = window.use_keyed_state(key("showing"), cx, |_, _| Showing::default());
+        let shown = showing.read(cx).ends.is_some();
+        let reduce = anim::motion_reduced(cx);
+        let transition: Transition = if reduce {
+            motion::Tween::from(FADE).into()
+        } else {
+            motion::Spring::from(SPRING).into()
+        };
+        let look = motion::presence(window, cx, key("presence"), shown, transition)
+            .map(|progress| Look::at(progress, shown, reduce));
+        let follow = look.map(|_| window.use_keyed_state(key("follow"), cx, |_, _| Follow::default()));
+        let seen: Rc<Cell<Option<Seen>>> = Rc::default();
+        let bubble = look.zip(follow).map(|(look, follow)| Bubble {
+            selector: format!("question-bubble-{session_id}"),
+            look,
+            reduce,
+            follow,
+            seen: seen.clone(),
+        });
+        let read = canvas(
             move |tab, window, cx| {
                 // The tab is cut to the part of the row that shows, which scrolls.
                 let row = window.content_mask().bounds;
                 seen.set(Some(Seen { tab, row }));
                 if owed && window.is_visible() && in_view(tab, row) {
                     cx.defer(move |cx| {
-                        root.update(cx, |root, cx| root.question_bubble_in_view(&machine, &session_id, cx))
-                            .ok();
+                        root.update(cx, |root, cx| {
+                            root.question_bubble_in_view(&machine, &session_id, &showing, cx);
+                        })
+                        .ok();
                     });
                 }
             },
             |_, (), _, _| {},
         )
         .absolute()
-        .size_full()
-    };
-    div().absolute().inset_0().child(read).child(Bubble {
-        session_id: session_id.to_owned(),
-        shown,
-        seen,
-    })
+        .size_full();
+        div().absolute().inset_0().child(read).children(bubble)
+    }
 }
 
-/// The bubble of the tab `seen` tells of, while `shown` and as it goes.
+/// The bubble at `look`, under the tab `seen` tells of, where `follow` has it.
 #[derive(IntoElement)]
 struct Bubble {
-    session_id: String,
-    shown: bool,
+    /// Its face's, for the tests.
+    selector: String,
+    look: Look,
+    reduce: bool,
+    follow: Entity<Follow>,
     seen: Rc<Cell<Option<Seen>>>,
 }
 
 impl RenderOnce for Bubble {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let Self {
-            session_id,
-            shown,
+            selector,
+            look,
+            reduce,
+            follow,
             seen,
         } = self;
-        let reduce = anim::motion_reduced(cx);
-        let key = |part: &str| SharedString::from(format!("question-bubble-{part}-{session_id}"));
-        let transition: Transition = if reduce {
-            motion::Tween::from(FADE).into()
-        } else {
-            motion::Spring::from(SPRING).into()
-        };
-        let Some(progress) = motion::presence(window, cx, key("presence"), shown, transition) else {
-            return Empty.into_any_element();
-        };
-        let look = Look::at(progress, shown, reduce);
-        let follow = window.use_keyed_state(key("follow"), cx, |_, _| Follow::default());
-        let place_face = move |window: &mut Window, cx: &mut App| {
+        let place_face = move |window: &mut Window, cx: &mut App| -> Option<AnyElement> {
             let seen = seen.get()?;
             let target = point(seen.tab.center().x, seen.tab.bottom() + px(GAP));
             let now = cx.background_executor().now();
@@ -201,7 +235,7 @@ impl RenderOnce for Bubble {
                 return None;
             }
             let arrow = Rc::new(Cell::new(0.));
-            let mut face = face(&session_id, look, arrow.clone()).into_any_element();
+            let mut face = face(selector, look, arrow.clone()).into_any_element();
             let laid = face.layout_as_root(AvailableSpace::min_size(), window, cx);
             // gasho-web places it by its `offsetWidth`, which its scale leaves as it is.
             let width = f32::from(laid.width) / look.scale;
@@ -224,15 +258,13 @@ impl RenderOnce for Bubble {
             .absolute(),
         )
         .with_priority(PRIORITY)
-        .into_any_element()
     }
 }
 
 /// The bubble's face at `look` (`rounded-md border border-white/10 bg-[#121214] px-3 py-1.5 text-xs font-medium
 /// text-white shadow-xl`), its text, padding and corners scaled; its arrow points up from `arrow` px off its left.
-fn face(session_id: &str, look: Look, arrow: Rc<Cell<f32>>) -> Div {
+fn face(selector: String, look: Look, arrow: Rc<Cell<f32>>) -> Div {
     let k = look.scale;
-    let selector = format!("question-bubble-{session_id}");
     div()
         .debug_selector(move || selector)
         .relative()
@@ -475,8 +507,8 @@ mod in_window {
 
     use gasho_gpui::state::TAB_QUESTION_BUBBLE;
     use gpui::{
-        Bounds, Entity, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, WindowVisibility, point,
-        px, size,
+        Bounds, Entity, Modifiers, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
+        WindowVisibility, point, px, size,
     };
     use serde_json::{Value, json};
 
@@ -663,6 +695,23 @@ mod in_window {
         // Back to the left end: the tab's middle out of the row, the bubble is not drawn.
         wheel(&root, cx, 1000.);
         assert_eq!(bubble(cx, "s12"), None);
+    }
+
+    // gasho-web makes the tabs anew for each session's page: once another session is opened, the bubble showing goes at
+    // once, and the new page's tab owes none, as the bubble was shown.
+    #[test]
+    fn a_bubble_showing_goes_at_once_once_another_session_is_opened() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 3, true, 1200.);
+        tell(&root, cx, machine(3, Some("s2")));
+        wait(&root, cx, 500);
+        assert!(bubble(cx, "s2").is_some(), "it shows");
+        let s3 = tab(cx, "s3");
+        cx.simulate_click(point(s3.left() + px(16.), s3.center().y), Modifiers::none());
+        draw(&root, cx);
+        assert_eq!(bubble(cx, "s2"), None);
+        wait(&root, cx, 1000);
+        assert_eq!(bubble(cx, "s2"), None, "not again");
     }
 
     // As gasho-web's goes with its QuestionBubble once the Beta feature is off: at once, as the tabs are drawn again.

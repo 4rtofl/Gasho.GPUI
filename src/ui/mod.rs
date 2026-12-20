@@ -120,6 +120,7 @@ use gasho_gpui::pending;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::prompt_history::PromptHistory;
 use gasho_gpui::question::QuestionDraft;
+use gasho_gpui::question_bubbles::QuestionBubbles;
 use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
@@ -535,8 +536,8 @@ struct Live {
     hidden: HiddenTranscripts,
     /// Which conversation gasho-hub was told is open.
     watching: Watching,
-    /// The bubbles 「✋質問」 of the sessions' tabs (the Beta feature tab-question-bubble).
-    question_bubbles: question_bubble::Bubbles,
+    /// Which sessions owe the bubble 「✋質問」 under their tabs (the Beta feature tab-question-bubble).
+    question_bubbles: QuestionBubbles,
 }
 
 /// What the launcher makes in the folder picked before starting there.
@@ -2796,7 +2797,7 @@ impl Root {
             cloneable: Cloneable::default(),
             hidden: HiddenTranscripts::default(),
             watching: Watching::default(),
-            question_bubbles: question_bubble::Bubbles::default(),
+            question_bubbles: QuestionBubbles::default(),
         }));
         self.restoring = true;
         self.open_ws(cx);
@@ -9010,7 +9011,7 @@ mod tests {
             cloneable: Cloneable::default(),
             hidden: HiddenTranscripts::default(),
             watching: Watching::default(),
-            question_bubbles: question_bubble::Bubbles::default(),
+            question_bubbles: QuestionBubbles::default(),
         };
         cx.observe_self(Root::parts_changed).detach();
         Root {

@@ -496,7 +496,13 @@ pub fn render_tabs(
                     cx.listener(move |this, event: &MouseDownEvent, _, _| this.press_tab(&pressed, event.position)),
                 )
                 .when_some(bubbles, |tab, bubbles| {
-                    tab.child(question_bubble::in_tab(bubbles, &machine.id, &id, cx))
+                    tab.child(question_bubble::in_tab(
+                        bubbles,
+                        &detail.transcript.session_id,
+                        &machine.id,
+                        &id,
+                        cx,
+                    ))
                 });
                 sort.sort.item(key.clone(), id, generation, tab).into_any_element()
             })

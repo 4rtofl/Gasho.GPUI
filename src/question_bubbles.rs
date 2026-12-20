@@ -29,7 +29,7 @@ impl QuestionBubbles {
     pub fn follow(&mut self, machines: &Machines) {
         let on = machines.beta_enabled(TAB_QUESTION_BUBBLE);
         let mut seen = HashSet::new();
-        for machine in machines.list.iter() {
+        for machine in &machines.list {
             for session in &machine.sessions {
                 let key = (machine.id.clone(), session.session_id.clone());
                 let waits = session.status == SessionStatus::Waiting;
