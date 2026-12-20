@@ -760,7 +760,16 @@ fn what_a_turn_asked_links_to_the_next_turn_past_a_post_between_them(app: &mut T
         let live = live(root);
         let mut asked = turn(0, T - HOUR);
         asked.title = Some(serde_json::from_value(json!({"text": "どちらにしますか", "state": "ask"})).unwrap());
-        live.detail.as_mut().expect("the conversation is open").transcript.turns = Some(vec![asked, turn(4, T + HOUR)]);
+        // Their entries read: the page of what asked has its card.
+        let transcript = &mut live.detail.as_mut().expect("the conversation is open").transcript;
+        transcript.loaded = true;
+        transcript.entries = serde_json::from_value(json!(
+            (0..6)
+                .map(|i| json!({"uuid": format!("u{i}"), "role": "user", "blocks": []}))
+                .collect::<Vec<_>>()
+        ))
+        .unwrap();
+        transcript.turns = Some(vec![asked, turn(4, T + HOUR)]);
         live.reaction_records
             .told("m1", run("p1", T, Some("CI を直しました。")));
     });

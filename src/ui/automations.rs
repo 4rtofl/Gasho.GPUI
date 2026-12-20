@@ -189,6 +189,13 @@ impl Automations {
         };
     }
 
+    /// Why the switch of the automation `id` of `machine` was refused.
+    pub(super) fn error(&self, machine: &str, id: &str) -> Option<&str> {
+        self.errors
+            .get(&(machine.to_owned(), id.to_owned()))
+            .map(String::as_str)
+    }
+
     /// An answer of a working server: whether it was one this screen waited for.
     pub(super) fn result(&mut self, machine: &str, request_id: &str, result: &CommandResult) -> bool {
         if let Some((machine, id)) = self.switching.remove(request_id) {
@@ -405,7 +412,7 @@ pub(super) fn render(live: &Live, page: &Automations, width: f32, cx: &Context<R
     let content = if !live.machines.received {
         content.child(note_box("読み込み中…"))
     } else {
-        let none = machines.iter().all(|(_, a)| a.iter().all(|a| a.defined().is_none()));
+        let none = machines.iter().all(|(_, a)| a.is_empty());
         let list = div()
             .flex()
             .flex_col()
@@ -420,8 +427,7 @@ pub(super) fn render(live: &Live, page: &Automations, width: f32, cx: &Context<R
                 b.children(machines.iter().flat_map(|(m, automations)| {
                     automations
                         .iter()
-                        .filter_map(move |a| automation_card(m, a, many, page, clock, cx))
-                        .map(IntoElement::into_any_element)
+                        .map(move |a| automation_card(m, a, many, page, clock, cx).into_any_element())
                 }))
             });
         content
@@ -475,7 +481,8 @@ fn outline_badge(mark: &'static str, words: &'static str) -> Div {
         .child(words)
 }
 
-/// An automation's card (gasho-web's `AutomationCard`): none for a Reaction's draft, which this screen does not show.
+/// An automation's card (gasho-web's `AutomationCard`). A Reaction's draft has its own, with no event, folder nor text
+/// to send yet, and a switch that cannot be pressed.
 fn automation_card(
     m: &MachineInfo,
     a: &Automation,
@@ -483,12 +490,11 @@ fn automation_card(
     page: &Automations,
     clock: &Clock,
     cx: &Context<Root>,
-) -> Option<Div> {
+) -> Div {
     let busy = (page.switching.values()).any(|(machine, id)| *machine == m.id && *id == a.id);
-    let error = page.errors.get(&(m.id.clone(), a.id.clone())).cloned();
-    let (trigger, folder, prompt) = a.defined()?;
-    let conditions = condition_texts(trigger);
-    let can = !busy && m.connected;
+    let error = page.error(&m.id, &a.id).map(str::to_owned);
+    let conditions = a.trigger.as_ref().map(condition_texts).unwrap_or_default();
+    let can = !busy && m.connected && !a.draft;
     let (machine, id, on) = (m.id.clone(), a.id.clone(), a.enabled);
     let toggle = focusable(
         switch(
@@ -496,25 +502,28 @@ fn automation_card(
             a.enabled,
             can,
         )
+        .debug_selector({
+            let selector = format!("automation-switch-{}-{}", m.id, a.id);
+            move || selector
+        })
         .when(can, |b| {
             b.on_click(cx.listener(move |this, _, _, cx| this.set_automation(&machine, &id, !on, cx)))
         }),
         &page.stops.get(format!("switch-{}-{}", m.id, a.id), cx),
     );
     let term = |text: &'static str| div().text_color(MUTED_FG()).child(text);
-    let mut terms: Vec<(Div, Div)> = vec![
-        (
-            term("フォルダー"),
-            div()
-                .min_w_0()
-                .when(matches!(folder, AutomationFolder::Path { .. }), |b| b.font_family(MONO))
-                .child(folder_text(folder).to_owned()),
-        ),
-        (
-            term("送る文"),
-            div().min_w_0().font_family(MONO).child(prompt.to_owned()),
-        ),
-    ];
+    let mut terms: Vec<(Div, Div)> = vec![(
+        term("フォルダー"),
+        div()
+            .min_w_0()
+            .when(matches!(a.folder, Some(AutomationFolder::Path { .. })), |b| {
+                b.font_family(MONO)
+            })
+            .child(a.folder.as_ref().map_or("まだ決まっていません", folder_text).to_owned()),
+    )];
+    if let Some(prompt) = &a.prompt {
+        terms.push((term("送る文"), div().min_w_0().font_family(MONO).child(prompt.clone())));
+    }
     if show_server {
         terms.push((term("working server"), div().min_w_0().child(m.name.clone())));
     }
@@ -526,7 +535,9 @@ fn automation_card(
         }),
     ));
     let term_width = if show_server { TERM_WIDE } else { TERM_WIDTH };
-    let card = div()
+    let selector = format!("automation-card-{}-{}", m.id, a.id);
+    div()
+        .debug_selector(move || selector)
         .flex()
         .flex_col()
         .gap_2()
@@ -580,7 +591,10 @@ fn automation_card(
                                 .mt_1()
                                 .tw_text_xs()
                                 .text_color(MUTED_FG())
-                                .child(trigger_text(trigger)),
+                                .child(a.trigger.as_ref().map_or_else(
+                                    || "作りかけ（いつ何をするかは、まだ決まっていません）".to_owned(),
+                                    trigger_text,
+                                )),
                         )
                         .when(!conditions.is_empty(), |b| {
                             b.child(
@@ -612,8 +626,7 @@ fn automation_card(
         })
         .when_some(error, |b, e| {
             b.child(div().tw_text_xs().text_color(rgb(RED_400)).child(e))
-        });
-    Some(card)
+        })
 }
 
 /// The width of the first column of a card's `dl` (`grid-cols-[auto_minmax(0,1fr)]`): its widest term in

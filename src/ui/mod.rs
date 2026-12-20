@@ -471,6 +471,8 @@ enum Command {
     #[cfg(feature = "just-chat")]
     Chat,
     Go(Route),
+    /// The Reactions screen, at the one opened last (gasho-web's `go({ name: "automations" })`).
+    Reactions,
     Worktree(String),
     Session(String, String),
 }
@@ -486,6 +488,21 @@ pub struct PaletteEntry {
     /// The keys of its shortcut, each a chip.
     keys: Vec<&'static str>,
     unavailable: Option<String>,
+}
+
+/// A session the tabs' "+" starts, with the page it was begun on (gasho-web's `WorktreeLaunch`): what it starts opens
+/// only while that page shows. Once another page opens, it is dropped: the "+" no longer spins, and the session it
+/// starts does not open. The page shown in place of the session removed takes it over ([`Live::hand_tab_launch`]).
+struct TabLaunch {
+    request_id: String,
+    /// What it starts: sent again with `trust` from the launcher, should Claude Code ask whether to trust the folder.
+    launch: Launch,
+    page: Route,
+    /// What the worktree shows as ([`worktree::WorktreeEntry::title`]), for why it could not start.
+    title: String,
+    /// Taken over by the page shown in place of the session removed, whose tabs were not those it was begun in: why it
+    /// could not start is told at the top of the screen.
+    handed: bool,
 }
 
 /// The connected screen: the machines `/ws/client` tells of, while it is open.
@@ -518,9 +535,8 @@ struct Live {
     removing: Vec<dialogs::Removal>,
     /// The worktrees removed in the background (the Beta feature worktree-remove-background), until they are over.
     remove_in_turn: dialogs::RemoveInTurn,
-    /// The `requestId` of the `session.launch` the tabs' "+" sent, and what it starts: sent again with `trust` from
-    /// the launcher, should Claude Code ask whether to trust the folder.
-    tab_launch: Option<(String, Launch)>,
+    /// The `session.launch` the tabs' "+" sent, until its answer comes or another page opens.
+    tab_launch: Option<TabLaunch>,
     /// The sessions a start from here answered with (`session.launch`, `session.fork`, `session.resume`) that their
     /// working server has not listed yet, and when they were answered (gasho-web's `rememberStarting`).
     starting: HashMap<(String, String), Instant>,
@@ -1505,6 +1521,25 @@ impl Detail {
 }
 
 impl Live {
+    /// Whether the tabs' "+" starts a session from the page shown (gasho-web's `useWorktreeLaunching`).
+    fn tab_launching(&self) -> bool {
+        self.tab_launch.as_ref().is_some_and(|l| l.page == self.route)
+    }
+
+    /// `route` opens: the "+"'s launch begun on another page is dropped (gasho-web's `dropHidden`).
+    fn drop_hidden_launch(&mut self, route: &Route) {
+        self.tab_launch.take_if(|l| l.page != *route);
+    }
+
+    /// `to` opens in place of the page of the session removed: the "+"'s launch begun there goes on in it (gasho-web's
+    /// `leaveRemovedSession`).
+    fn hand_tab_launch(&mut self, to: &Route) {
+        if let Some(l) = self.tab_launch.as_mut().filter(|l| l.page == self.route) {
+            l.page = to.clone();
+            l.handed = true;
+        }
+    }
+
     fn unread_for_open_session(&self) -> Vec<String> {
         let Some((machine, session_id)) = self.route.session_key() else {
             return vec![];
@@ -3121,10 +3156,12 @@ impl Root {
                         None => {}
                     }
                 }
-                // A session the tabs' "+" started opens; a folder it asks to trust is left to the launcher.
+                // A session the tabs' "+" started opens, while the page it was begun on shows; a folder it asks to trust
+                // is left to the launcher.
                 let mut tab_launched = None;
                 if let Some(HubToClient::CommandResult { request_id, result, .. }) = &message
-                    && let Some((_, launch)) = live.tab_launch.take_if(|(r, _)| r == request_id)
+                    && let Some(launch) = live.tab_launch.take_if(|l| l.request_id == *request_id)
+                    && launch.page == live.route
                 {
                     tab_launched = Some((launch, result.clone()));
                 }
@@ -3159,6 +3196,7 @@ impl Root {
                 live.sync_watch();
                 let open_next = live.detail.as_mut().and_then(|d| d.open_next.take());
                 if let Some(route) = leave_to {
+                    live.hand_tab_launch(&route);
                     self.replacing(cx, |this, cx| this.go(route, cx));
                 }
                 if after.machines_changed {
@@ -3196,11 +3234,11 @@ impl Root {
                 if let Some((request_id, result)) = heading_launched {
                     self.heading_launched(&request_id, &result, cx);
                 }
-                if let Some((launch, result)) = tab_launched {
+                if let Some((tab, result)) = tab_launched {
                     match (&result.session_id, result.ok) {
                         // Started without a default its agent does not offer: said at the top of the session it goes to.
                         (Some(session_id), true) => {
-                            self.open_session(&launch.machine, session_id, cx);
+                            self.open_session(&tab.launch.machine, session_id, cx);
                             if let Some(warning) = result.warning.clone() {
                                 self.notice = Some(warning.into());
                             }
@@ -3208,13 +3246,15 @@ impl Root {
                         // Claude Code asks whether to trust the folder: the launcher asks it, with what Claude Code
                         // warned of, and 「信頼して起動する」 there starts the same session (gasho-web's `onAskTrust`).
                         _ if result.needs_trust => {
-                            self.open_failed_launch(launch, None, result.trust_warnings.clone(), cx)
+                            self.open_failed_launch(tab.launch, None, result.trust_warnings.clone(), cx)
                         }
                         (_, true) => {}
                         (_, false) => {
-                            if let Screen::Connected(live) = &mut self.screen {
-                                let error = result.error.as_deref().unwrap_or("起動できませんでした。");
-                                live.tab_launch_error = Some(error.to_owned().into());
+                            let why = result.error.as_deref().unwrap_or("起動できませんでした。");
+                            if tab.handed {
+                                self.notice = Some(format!("「{}」の新しいセッション：{why}", tab.title).into());
+                            } else if let Screen::Connected(live) = &mut self.screen {
+                                live.tab_launch_error = Some(why.to_owned().into());
                             }
                         }
                     }
@@ -3591,6 +3631,7 @@ impl Root {
             return;
         };
         live.tab_launch_error = None;
+        live.drop_hidden_launch(&route);
         if same {
             live.launcher = None;
             live.route = route;
@@ -5638,6 +5679,8 @@ struct ListInputs {
     beta: bool,
     /// The order of the sidebar's items the palette lists its pages in, while the Beta feature `sidebar-items` is on.
     sidebar_items: Option<gasho_gpui::state::SidebarItems>,
+    /// [`reactions::shown`]: the palette has 「Reactions」 in place of 「自動処理」.
+    reactions: bool,
 }
 
 impl ListInputs {
@@ -5670,6 +5713,7 @@ impl ListInputs {
                 .collect(),
             beta: live.machines.beta_features().is_some(),
             sidebar_items: sidebar::items::kept(live).cloned(),
+            reactions: reactions::shown(live),
         }
     }
 
@@ -5697,10 +5741,12 @@ impl ListInputs {
             unread,
             beta,
             sidebar_items,
+            reactions,
         } = self;
         let sidebar = &root.sidebar;
         *machines == live.machines.list.version()
             && *beta == live.machines.beta_features().is_some()
+            && *reactions == reactions::shown(live)
             && sidebar_items.as_ref() == sidebar::items::kept(live)
             && kept_headings.as_deref() == headings(live)
             && *plugins == live.machines.plugins
@@ -6147,6 +6193,7 @@ impl Root {
         if live.route != route {
             live.worktree_history = History::default();
             live.tab_launch_error = None;
+            live.drop_hidden_launch(&route);
             live.route = route;
             self.popover = None;
             self.dismissed = None;
@@ -6837,6 +6884,7 @@ impl Root {
             #[cfg(feature = "just-chat")]
             Command::Chat => self.open_chat(cx),
             Command::Go(route) => self.go(route, cx),
+            Command::Reactions => self.open_reactions(cx),
             Command::Worktree(key) => self.open_worktree(&key, cx),
             Command::Session(machine, session_id) => self.open_session(&machine, &session_id, cx),
         }
@@ -6902,13 +6950,20 @@ impl Root {
             operation("リポジトリを登録・解除…", "folder-git-2", Command::Repos),
             operation("リポジトリを clone…", "book-open", Command::CloneRepo),
         ];
-        // The sidebar's pages, in its order, those hidden in 「その他のツール」 too.
+        // The sidebar's pages, in its order, those hidden in 「その他のツール」 too; its 「Reactions」 while they show; and
+        // 「アカウント」, which a narrow window's sidebar has in place of the button at its foot.
         items.extend(
             sidebar::items::ordered(live)
                 .into_iter()
                 .map(|item| entry("ページ", item.label, String::new(), item.icon, item.open)),
         );
+        if reactions::shown(live) {
+            items.push(entry("ページ", "Reactions", String::new(), "smile", Command::Reactions));
+        }
         items.push(page("設定", "settings", Route::Settings));
+        if self.sidebar.narrow {
+            items.push(page("アカウント", "circle-user-round", Route::Accounts));
+        }
 
         let all = live.machines.list.shared_worktrees();
         fn key<'a>(entry: &'a &WorktreeEntry) -> &'a str {
@@ -7976,7 +8031,7 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        if live.tab_launch.is_some() {
+        if live.tab_launching() {
             return;
         }
         // The agent picked from the menu, else the default one where this working server can start it (gasho-web's
@@ -7990,6 +8045,10 @@ impl Root {
             None => (None, None),
         };
         live.tab_launch_error = None;
+        let key = worktree::key(&machine, &cwd);
+        let title = (live.machines.list.worktrees().iter())
+            .find(|e| e.key == key)
+            .map_or_else(|| worktree::basename(&cwd).to_owned(), |e| e.title().to_owned());
         let launch = Launch {
             machine,
             cwd,
@@ -7998,7 +8057,15 @@ impl Root {
             account,
         };
         match live.send(&launch.message(&request_id, false)) {
-            Ok(()) => live.tab_launch = Some((request_id, launch)),
+            Ok(()) => {
+                live.tab_launch = Some(TabLaunch {
+                    request_id,
+                    launch,
+                    page: live.route.clone(),
+                    title,
+                    handed: false,
+                })
+            }
             Err(e) => live.tab_launch_error = Some(format!("起動できませんでした: {e}").into()),
         }
         cx.notify();

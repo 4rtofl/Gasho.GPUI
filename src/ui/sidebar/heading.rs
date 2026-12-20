@@ -742,7 +742,11 @@ pub(in crate::ui) mod tests {
             tab_answered(root, &wire, json!({"ok": false, "error": "起動できない理由"}), cx);
             assert!(opened(root, "s2"));
             assert_eq!(live(root).tab_launch_error, None);
-            assert_eq!(root.notice, None);
+            assert!(
+                !(root.notice.as_ref()).is_some_and(|n| n.contains("起動できない理由")),
+                "{:?}",
+                root.notice
+            );
         });
     }
 
@@ -760,8 +764,12 @@ pub(in crate::ui) mod tests {
                 machine: "m1".into(),
                 path: "/app-wt".into(),
             };
-            // s1, the only session of /app-wt, removed at once by its "×": the worktree shows in its place.
+            // s1, the only session of /app-wt, removed at once by its "×": the worktree shows in its place, as the list
+            // no longer has it.
             let close = |root: &mut Root, request: &str, cx: &mut Context<Root>| {
+                let mut m = machine();
+                m.sessions.retain(|s| s.session_id != "s1");
+                live(root).machines.list = vec![m].into();
                 live(root).removing.push(crate::ui::dialogs::Removal {
                     request_id: request.into(),
                     machine: "m1".into(),
@@ -786,6 +794,7 @@ pub(in crate::ui) mod tests {
             tab_answered(root, &wire, json!({"ok": true, "sessionId": "s3"}), cx);
             assert!(opened(root, "s3"));
 
+            live(root).machines.list = vec![machine()].into();
             root.open_session("m1", "s1", cx);
             root.launch_in_worktree(cx);
             let wire = sent().expect("session.launch");
