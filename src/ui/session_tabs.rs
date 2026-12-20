@@ -3130,6 +3130,142 @@ mod dragging {
         assert_eq!(notice(&root, cx).as_deref(), Some("タブの固定を解除できませんでした。"));
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
+
+    /// s1 to s4, of which a Reaction started s2 and s4, and `pinned` are pinned.
+    fn reacted(pinned: &[&str]) -> Vec<Value> {
+        FOUR.iter()
+            .map(|id| {
+                let mut s = json!({"sessionId": id, "pinned": pinned.contains(id)});
+                if ["s2", "s4"].contains(id) {
+                    s["reactionId"] = json!("r1");
+                }
+                s
+            })
+            .collect()
+    }
+
+    /// Whether the tabs' "+" lies between the tabs `before` and `after`.
+    fn plus_between(cx: &mut VisualTestContext, before: &str, after: &str) -> bool {
+        let plus = cx.debug_bounds("tabs-launch").expect("the tabs' +");
+        plus.left() >= tab(cx, before).right() && plus.right() <= tab(cx, after).left()
+    }
+
+    // The parent's 「Reaction が起動したセッションのタブが「＋」の右に区切って短い形で並び、通常タブと混ざらない」
+    // (gasho-web's `reactionIds`, 4rtofl/Gasho.Epic#955): after "+", apart behind a line, with their status and agent
+    // only and without their "×" (the menu's 削除 removes them).
+    #[test]
+    fn the_sessions_a_reaction_started_come_after_the_plus_apart_and_short() {
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (_, cx) = window_of(&mut app, &path, &reacted(&[]), 1400., false);
+        assert_eq!(shown(cx, &FOUR), ["s1", "s3", "s2", "s4"]);
+        assert!(plus_between(cx, "s3", "s2"));
+        let plus = cx.debug_bounds("tabs-launch").expect("the tabs' +");
+        let line = cx.debug_bounds("tabs-reactions").expect("the line before them");
+        assert!(line.left() >= plus.right() && line.right() <= tab(cx, "s2").left());
+        for id in ["s2", "s4"] {
+            assert!(
+                has(cx, format!("tab-agent-{id}")),
+                "{id}'s agent, though only Claude Code runs"
+            );
+            assert!(!has(cx, format!("tab-label-{id}")), "{id}'s name");
+            assert!(!has(cx, format!("tab-close-{id}")), "{id}'s ×");
+        }
+        for id in ["s1", "s3"] {
+            assert!(has(cx, format!("tab-label-{id}")), "{id}'s name");
+            assert!(has(cx, format!("tab-close-{id}")), "{id}'s ×");
+        }
+        assert!(tab(cx, "s2").size.width < tab(cx, "s1").size.width);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_worktree_without_sessions_a_reaction_started_shows_no_line_after_the_plus() {
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (_, cx) = window_of(&mut app, &path, &four(&[]), 1400., false);
+        assert!(cx.debug_bounds("tabs-reactions").is_none());
+        assert_eq!(shown(cx, &FOUR), FOUR);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // gasho-web's `isPinned` before `byReaction`: one pinned by an earlier screen goes among the pinned tabs while the
+    // Beta feature session-tab-pin is on; off, it stays after "+".
+    #[test]
+    fn a_session_a_reaction_started_that_was_pinned_goes_among_the_pinned_only_while_the_beta_feature_is_on() {
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_of(&mut app, &path, &reacted(&["s2"]), 1400., true);
+        assert_eq!(shown(cx, &FOUR), ["s2", "s1", "s3", "s4"]);
+        assert!(plus_between(cx, "s3", "s4"));
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            live.machines.beta = None;
+            cx.notify();
+        });
+        settle(&root, cx);
+        assert_eq!(shown(cx, &FOUR), ["s1", "s3", "s2", "s4"]);
+        assert!(plus_between(cx, "s3", "s2"));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // gasho-web's `reactionSort`: a third list dragged apart from the others, in the same order kept.
+    #[test]
+    fn the_sessions_a_reaction_started_are_dragged_among_themselves() {
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_of(&mut app, &path, &reacted(&[]), 1400., false);
+        let [s1, s2, s4] = ["s1", "s2", "s4"].map(|id| tab(cx, id));
+
+        // Past "+", it goes no further than the first of them.
+        let (none, held) = (Modifiers::none(), Some(MouseButton::Left));
+        cx.simulate_mouse_down(s4.center(), MouseButton::Left, none);
+        cx.simulate_mouse_move(s4.center() - point(px(10.), px(0.)), held, none);
+        cx.simulate_mouse_move(s1.center(), held, none);
+        cx.simulate_mouse_move(s1.center(), held, none);
+        assert_eq!(tab(cx, "s4").origin, s2.origin);
+        cx.simulate_mouse_up(s1.center(), MouseButton::Left, none);
+        settle(&root, cx);
+        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s1", "s3", "s4", "s2"]))]));
+        assert_eq!(shown(cx, &FOUR), ["s1", "s3", "s4", "s2"]);
+
+        // Put back in the order they started, the others before them: nothing is kept.
+        drag(&root, cx, "s4", s4.center());
+        assert_eq!(saved(&path), BTreeMap::new());
+        assert_eq!(shown(cx, &FOUR), ["s1", "s3", "s2", "s4"]);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // gasho-web's `pin`: one pinned before, unpinned from its menu, goes back before the other sessions a Reaction
+    // started, not among the sessions a person started.
+    #[test]
+    fn a_session_a_reaction_started_unpinned_goes_back_before_the_others_a_reaction_started() {
+        let (url, next) = ws_hub(&["session.pin"]);
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_of(&mut app, &path, &reacted(&["s2"]), 1400., true);
+        root.update(cx, |root, cx| {
+            connect_for_test(root, &url, cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            enable_tab_pin(&mut live.machines);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(shown(cx, &FOUR), ["s2", "s1", "s3", "s4"]);
+
+        pick_pin(&root, cx, "s2");
+        let sent = next();
+        assert_eq!((&sent["sessionId"], &sent["pinned"]), (&json!("s2"), &json!(false)));
+        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s1", "s3", "s2", "s4"]))]));
+        answer(&root, cx, &sent, json!({"ok": true}), Some(machine_of(&reacted(&[]))));
+        assert_eq!(shown(cx, &FOUR), ["s1", "s3", "s2", "s4"]);
+        assert!(plus_between(cx, "s3", "s2"));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
 }
 
 /// The header's line under the session's name, and whether it shows, as gasho-web's `views/session.tsx` draws them.

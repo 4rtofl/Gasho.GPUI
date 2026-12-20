@@ -3039,6 +3039,23 @@ mod tests {
 
     const MS: Duration = Duration::from_millis(1);
 
+    // The parent's 「`post:` のページの目盛りの見本を Web と同じにする」 (gasho-web's `TickPreview`): a post's says the
+    // event it ran on as it is, not as what the person wrote.
+    #[test]
+    fn a_tick_s_preview_says_what_the_person_wrote_and_a_post_s_event_as_it_is() {
+        let turn = |uuid: &str| TranscriptTurn {
+            index: 0,
+            uuid: uuid.into(),
+            ts: None,
+            prompt: "直して".into(),
+            end_ts: None,
+            answer: None,
+            title: None,
+        };
+        assert_eq!(preview_prompt(&turn("u1")), "あなた: 直して");
+        assert_eq!(preview_prompt(&turn("post:p1")), "直して");
+    }
+
     // gasho-web's `TickPreview` and `TurnList`: from when to when a turn went, and the pause after it.
     #[test]
     fn a_turn_s_preview_and_the_pause_after_it_say_their_times() {
