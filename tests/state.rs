@@ -1000,6 +1000,7 @@ fn session_input_and_permission_answer_are_written_as_gasho_hub_reads_them() {
             agent_model: None,
             agent_effort: None,
             files: None,
+            via: None,
         }),
         json!({"type":"session.input","requestId":"r1","machine":"m1","sessionId":"s1","text":"hello"})
     );
@@ -2529,9 +2530,10 @@ fn the_commands_of_the_session_screen_are_written_as_gasho_hub_reads_them() {
                 name: "a.txt".into(),
                 data: "aGk=".into(),
             }]),
+            via: Some("just-chat".into()),
         }),
         json!({"type":"session.input","requestId":"r1","machine":"m1","sessionId":"s1","text":"hi","model":"opus",
-            "effort":"xhigh","ultracode":true,"fast":false,"files":[{"name":"a.txt","data":"aGk="}]})
+            "effort":"xhigh","ultracode":true,"fast":false,"files":[{"name":"a.txt","data":"aGk="}],"via":"just-chat"})
     );
     assert_eq!(
         sent(&ClientToHub::SessionFork {

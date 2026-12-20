@@ -108,7 +108,7 @@ impl Live {
 pub(super) struct Page {
     /// The feature asked for (gasho-web's `#/beta/<id>`); with none, a computer shows the first.
     asked: Option<String>,
-    scroll: ScrollHandle,
+    pub(super) scroll: ScrollHandle,
     /// The focus of each control the keys come to.
     stops: Stops,
 }
