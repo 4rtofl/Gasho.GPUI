@@ -317,7 +317,10 @@ fn arrow_up(k: f32, at: Rc<Cell<f32>>) -> impl IntoElement {
             }
         },
     )
+    // Without its insets, it would be laid out under the text, where it would be in the bubble's flow.
     .absolute()
+    .top_0()
+    .left_0()
     .size_full()
 }
 
