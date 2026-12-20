@@ -379,6 +379,27 @@ fn lists_the_latest_operations_in_words() {
     );
 }
 
+// A tab pinned or unpinned (gasho-web's `OPERATION_ICONS` and `operationText`, the Beta feature session-tab-pin):
+// listed with the pin, by the session's name, from wherever it was done.
+#[test]
+fn a_tab_pinned_or_unpinned_is_among_the_operations_as_on_gasho_web() {
+    assert_eq!(operation_icon("Gasho:session.pin"), Some("pin"));
+    for (summary, text) in [
+        ("web [pin]", "タブを固定：web"),
+        ("web [unpin]", "タブの固定を解除：web"),
+        ("web [unpin] (by iPhone)", "タブの固定を解除：web"),
+        ("[pin]", "タブを固定"),
+        ("[unpin]", "タブの固定を解除"),
+        ("", "タブを固定"),
+    ] {
+        assert_eq!(
+            operation_text(&operation("Gasho:session.pin", 0., summary)),
+            text,
+            "{summary}"
+        );
+    }
+}
+
 // A plugin's terminal opened, closed and ended (gasho-web's `operationText`): listed, by the plugin's name.
 #[test]
 fn a_plugins_terminal_is_among_the_operations() {

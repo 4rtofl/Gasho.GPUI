@@ -764,6 +764,8 @@ mod tests {
         "pause",
         "pen-line",
         "pencil",
+        "pin",
+        "pin-off",
         "plus",
         "power",
         "puzzle",

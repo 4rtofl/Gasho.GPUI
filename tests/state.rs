@@ -6,10 +6,10 @@ use gasho_gpui::state::{
     AgentDefaultField, AgentStateLine, AntigravityAbsence, AskedOption, AskedQuestion, BETA_FEATURES, BetaConcluded,
     CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MAX_EVENTS,
     MAX_NOTIFICATIONS, MachineHookEvent, MachineInfo, Machines, OTHER_AGENTS, PastConversation, PermissionDecision,
-    PermissionRequestInfo, PlanMode, QuestionAnswer, SentFile, SentFileKind, SentFiles, SessionAwaiting, SessionInfo,
-    SessionProfile, SessionStatus, SkillInfo, TitleState, TokenDay, Transcript, TranscriptBlock, TranscriptEntry,
-    TranscriptRole, TranscriptTurn, WaitingInput, Watching, WorktreeChanges, agent_login_command, agent_name, agent_of,
-    agent_speaker, display_name,
+    PermissionRequestInfo, PlanMode, QuestionAnswer, SESSION_TAB_PIN, SentFile, SentFileKind, SentFiles,
+    SessionAwaiting, SessionInfo, SessionProfile, SessionStatus, SkillInfo, TitleState, TokenDay, Transcript,
+    TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn, WaitingInput, Watching, WorktreeChanges,
+    agent_login_command, agent_name, agent_of, agent_speaker, display_name,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -2008,6 +2008,43 @@ fn session_commands_are_written_as_the_protocol_has_them() {
         }),
         json!({"type":"session.resume","requestId":"r6","machine":"m1","sessionId":"c1"})
     );
+}
+
+// The Beta feature session-tab-pin (4rtofl/Gasho.Epic#800): gasho-daemon keeps which tabs are pinned, for every screen,
+// and tells which sessions a Reaction started, whose menu does not pin them.
+#[test]
+fn a_session_s_tab_is_pinned_and_unpinned_with_session_pin() {
+    assert!(BETA_FEATURES.contains(&SESSION_TAB_PIN));
+    assert_eq!(SESSION_TAB_PIN, "session-tab-pin");
+    for pinned in [true, false] {
+        assert_eq!(
+            sent(&ClientToHub::SessionPin {
+                request_id: "r1".into(),
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                pinned,
+            }),
+            json!({"type":"session.pin","requestId":"r1","machine":"m1","sessionId":"s1","pinned":pinned})
+        );
+    }
+    let machine: MachineInfo = serde_json::from_value(json!({
+        "id": "m1", "name": "box", "connected": true, "canPinSessions": true,
+        "sessions": [
+            {"sessionId": "s1", "cwd": "/a", "pinned": true},
+            {"sessionId": "s2", "cwd": "/a", "reactionId": "a1"},
+            {"sessionId": "s3", "cwd": "/a", "pinned": null, "reactionId": ""}
+        ]
+    }))
+    .unwrap();
+    assert!(machine.can_pin_sessions);
+    let told: Vec<(bool, Option<&str>)> = machine
+        .sessions
+        .iter()
+        .map(|s| (s.pinned, s.reaction_id.as_deref()))
+        .collect();
+    assert_eq!(told, [(true, None), (false, Some("a1")), (false, None)]);
+    let older: MachineInfo = serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true})).unwrap();
+    assert!(!older.can_pin_sessions);
 }
 
 #[test]
