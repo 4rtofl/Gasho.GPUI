@@ -513,6 +513,8 @@ struct Live {
     /// The `session.remove`s not answered yet, kept after their sessions are closed, for a failure that comes after
     /// the list no longer has the session (and to drop its draft on success).
     removing: Vec<dialogs::Removal>,
+    /// The worktrees removed in the background (the Beta feature worktree-remove-background), until they are over.
+    remove_in_turn: dialogs::RemoveInTurn,
     /// The `requestId` of the `session.launch` the tabs' "+" sent, and what it starts: sent again with `trust` from
     /// the launcher, should Claude Code ask whether to trust the folder.
     tab_launch: Option<(String, Launch)>,
@@ -2779,6 +2781,7 @@ impl Root {
             launcher: None,
             home_kept: None,
             removing: Vec::new(),
+            remove_in_turn: dialogs::RemoveInTurn::default(),
             tab_launch: None,
             starting: HashMap::new(),
             heading_launch: None,
@@ -2946,6 +2949,7 @@ impl Root {
                 }
                 live.watching.forget();
                 live.sync_watch();
+                self.remove_in_turn_lost();
                 self.clear_inflight_inputs();
                 self.resends_lost(cx);
                 self.read_failed_media_again(cx);
@@ -2959,6 +2963,7 @@ impl Root {
                 live.beta_disconnected();
                 live.senju.connection_lost();
                 live.connection_lost();
+                self.remove_in_turn_lost();
                 self.clear_inflight_inputs();
                 self.resends_lost(cx);
                 self.panel_connection_lost(cx);
@@ -3220,6 +3225,7 @@ impl Root {
                     self.resend_result(&request_id, &result, cx);
                     self.tool_result(&request_id, &result, cx);
                     self.dialog_result(&request_id, &result, cx);
+                    self.remove_in_turn_result(&request_id, &result, cx);
                     self.senju_result(&request_id, &result, cx);
                     self.clone_palette_result(&request_id, &result, cx);
                     self.panel_file_result(&request_id, &result, cx);
@@ -5139,6 +5145,8 @@ impl Render for Root {
             attachment::set_chat_attachments(live.machines.beta_enabled(gasho_gpui::state::CHAT_ATTACHMENTS));
         }
         self.release_images(cx);
+        // A removal asked again opens once no dialog is open, before the home's form comes back in its place.
+        self.ask_worktree_again(cx);
         self.restore_home_launcher(cx);
         self.working = self.sync_working(cx);
         self.ask_usage_each_minute(cx);
@@ -5837,6 +5845,7 @@ impl Root {
             narrowed: &lists.narrowed,
             several: live.machines.list.len() > 1,
             selection: &self.sidebar.selection,
+            removals: &live.remove_in_turn,
             ordered: self.has_order(self.shown_grouping(live)),
         }
     }
@@ -9006,6 +9015,7 @@ mod tests {
             launcher: None,
             home_kept: None,
             removing: Vec::new(),
+            remove_in_turn: dialogs::RemoveInTurn::default(),
             tab_launch: None,
             starting: HashMap::new(),
             heading_launch: None,

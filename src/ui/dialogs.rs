@@ -39,6 +39,7 @@ use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
 use super::launcher;
+use super::rich_text::{Inlines, Piece, rich_text};
 use super::scrollbar::ScrollbarsExt;
 use super::session_tabs::{pings, session_dot};
 use super::theme::*;
@@ -51,6 +52,7 @@ pub(super) mod account_add;
 mod bulk_remove;
 mod plugin_confirm;
 mod reaction;
+mod remove_in_turn;
 mod repo_unregister;
 pub(super) mod schedule;
 mod screen_grant;
@@ -64,6 +66,7 @@ pub use account_add::AccountAdd;
 use bulk_remove::BulkRemove;
 pub use plugin_confirm::{PluginAsk, PluginConfirm};
 pub use reaction::ReactionDialog;
+pub use remove_in_turn::RemoveInTurn;
 pub use repo_unregister::RepoUnregister;
 pub use schedule::SchedulePick;
 pub use screen_grant::ScreenGrant;
@@ -1803,6 +1806,40 @@ fn changes_text(c: &WorktreeChanges) -> String {
     .join("、")
 }
 
+/// Why the worktree was kept, at its dialog's second press (gasho-web's `changesError`).
+fn changes_error(c: &WorktreeChanges) -> String {
+    format!(
+        "{}があるため、削除していません。削除すると、これらは失われます。",
+        changes_text(c)
+    )
+}
+
+/// Why the worktree cannot be removed now, for people; `None` when it can (gasho-web's `problemOf`).
+pub(super) fn worktree_remove_problem(live: &Live, entry: &worktree::WorktreeEntry) -> Option<String> {
+    if live.remove_in_turn.removing(&entry.key) {
+        return Some("削除しています。".into());
+    }
+    match live.machines.list.iter().find(|m| m.id == entry.machine_id) {
+        Some(machine) => remove_problem(machine, entry),
+        None => Some("working server が一覧から外れました。".into()),
+    }
+}
+
+/// 「ローカルのブランチ `branch` も消す」, the branch in the monospaced font (gasho-web's `<code className="font-mono">`).
+/// GPUI cannot change the size of a run inside a text: it stays the text's, not gasho-web's `0.92em`.
+fn delete_branch_label(branch: &str) -> Inlines {
+    let before = "ローカルのブランチ ";
+    Inlines {
+        text: format!("{before}{branch} も消す").into(),
+        pieces: vec![Piece {
+            range: before.len()..before.len() + branch.len(),
+            style: HighlightStyle::default(),
+            mono: true,
+        }],
+        ..Inlines::default()
+    }
+}
+
 fn render_worktree_remove(
     d: &WorktreeRemove,
     focus: &DialogFocus,
@@ -1888,7 +1925,7 @@ fn render_worktree_remove(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(format!("ローカルのブランチ {branch} も消す")),
+                    .child(rich_text("delete-branch-label", Rc::new(delete_branch_label(&branch)))),
                 cx,
                 Root::toggle_delete_branch,
             ))
@@ -2180,8 +2217,7 @@ pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
             let Some(entry) = entries.iter().find(|e| e.key == *key) else {
                 return vec![];
             };
-            let machine = live.machines.list.iter().find(|m| m.id == entry.machine_id);
-            let removable = machine.is_some_and(|m| remove_problem(m, entry).is_none());
+            let removable = worktree_remove_problem(live, entry).is_none();
             vec![
                 Some(MenuAction::RenameWorktree(key.clone())),
                 removable.then(|| MenuAction::RemoveWorktree(key.clone())),
@@ -2189,7 +2225,8 @@ pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
         }
         Menu::Worktrees(keys) => vec![
             Some(MenuAction::RenameWorktrees(keys.clone())),
-            BulkRemove::can_remove(&live.machines.list, keys).then(|| MenuAction::RemoveWorktrees(keys.clone())),
+            BulkRemove::can_remove(&live.machines.list, &live.remove_in_turn, keys)
+                .then(|| MenuAction::RemoveWorktrees(keys.clone())),
         ],
         Menu::Launch(key) | Menu::TabLaunch(key) => {
             let tabs = matches!(menu, Menu::TabLaunch(_));
@@ -2431,11 +2468,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             let Some(entry_of) = entries.iter().find(|e| e.key == *key) else {
                 return div().into_any_element();
             };
-            let machine = live.machines.list.iter().find(|m| m.id == entry_of.machine_id);
-            let problem = machine.map_or_else(
-                || Some("working server が一覧から外れました。".to_owned()),
-                |m| remove_problem(m, entry_of),
-            );
+            let problem = worktree_remove_problem(live, entry_of);
             div()
                 .child(
                     div()
@@ -3496,12 +3529,12 @@ impl Root {
         let Some(entry) = live.machines.list.worktrees().iter().find(|e| e.key == key).cloned() else {
             return;
         };
+        if worktree_remove_problem(live, &entry).is_some() {
+            return;
+        }
         let Some(machine) = live.machines.list.iter().find(|m| m.id == entry.machine_id) else {
             return;
         };
-        if remove_problem(machine, &entry).is_some() {
-            return;
-        }
         let inside: Vec<&SessionInfo> = machine
             .sessions
             .iter()
@@ -3564,9 +3597,14 @@ impl Root {
         })
     }
 
-    /// Removes the worktree; once it was kept for its changes, with `force`, dropping them.
+    /// Removes the worktree; once it was kept for its changes, with `force`, dropping them. With the Beta feature
+    /// worktree-remove-background, the dialog closes at once and it is removed in the background.
     fn remove_worktree(&mut self, cx: &mut Context<Self>) {
-        let Some(Dialog::WorktreeRemove(d)) = self.live_mut().and_then(|l| l.dialog.as_ref()) else {
+        let background = self.removes_in_background();
+        let Some(live) = self.live_mut() else {
+            return;
+        };
+        let Some(Dialog::WorktreeRemove(d)) = &live.dialog else {
             return;
         };
         if d.busy.is_some() {
@@ -3575,6 +3613,27 @@ impl Root {
         let (machine, path) = (d.machine.clone(), d.path.clone());
         let branch = d.branch.clone().filter(|_| d.delete_branch);
         let force = d.changes.is_some();
+        if background {
+            let delete_branch = d.delete_branch;
+            let key = worktree::key(&machine, &path);
+            let entries = live.machines.list.worktrees();
+            let title = entries
+                .iter()
+                .find(|e| e.key == key)
+                .map_or(path.as_str(), |e| e.title())
+                .to_owned();
+            let what = remove_in_turn::ToRemove {
+                key,
+                machine,
+                path,
+                branch,
+                force,
+                title,
+            };
+            self.close_modal(cx);
+            self.remove_in_turn(vec![what], delete_branch, cx);
+            return;
+        }
         let sent = self.send_worktree_remove(machine, path, branch, force);
         if let Some(Dialog::WorktreeRemove(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
             match sent {
@@ -3904,13 +3963,7 @@ impl Root {
                     d.sessions.retain(|(id, ..)| !result.ended.contains(id));
                     match result.changes {
                         Some(changes) => {
-                            d.error = Some(
-                                format!(
-                                    "{}があるため、削除していません。削除すると、これらは失われます。",
-                                    changes_text(&changes)
-                                )
-                                .into(),
-                            );
+                            d.error = Some(changes_error(&changes).into());
                             d.changes = Some(changes);
                         }
                         None => d.error = Some(failed("削除できませんでした", result)),
@@ -4060,6 +4113,24 @@ fn shows_removed_worktree(route: &Route, machine: &str, path: &str, ended: &[Str
 #[cfg(test)]
 mod tests {
     use super::{menu_step, next_stop};
+
+    // gasho-web's 「ローカルのブランチ <code className="font-mono">…</code> も消す」 of the dialog removing a worktree.
+    #[test]
+    fn the_local_branch_to_delete_is_named_in_the_monospaced_font() {
+        use super::super::rich_text::Piece;
+
+        let label = super::delete_branch_label("feat/615-x");
+        assert_eq!(label.text.as_ref(), "ローカルのブランチ feat/615-x も消す");
+        let at = "ローカルのブランチ ".len();
+        assert_eq!(
+            label.pieces,
+            [Piece {
+                range: at..at + "feat/615-x".len(),
+                style: gpui::HighlightStyle::default(),
+                mono: true,
+            }]
+        );
+    }
 
     // Radix's menus: ↑↓ go past what cannot be used and stop at the ends, Home and End go to the first and the last
     // that can; with none highlighted, ↓ highlights the first and ↑ the last.

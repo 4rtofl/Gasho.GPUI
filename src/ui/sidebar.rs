@@ -27,6 +27,7 @@ use gpui::{
 use gasho_gpui::motion::{Tween, ease};
 
 use super::anim::{self, GroupHoverExt, HoverColors, HoverColorsExt, Hovered, Slots, Turn};
+use super::dialogs::RemoveInTurn;
 use super::icons::icon;
 use super::session_tabs::Unread;
 use super::theme::{
@@ -92,6 +93,8 @@ pub struct List<'a> {
     pub several: bool,
     /// The worktrees selected together, by key.
     pub selection: &'a HashSet<String>,
+    /// The worktrees removed in the background: their rows say 「削除中」.
+    pub removals: &'a RemoveInTurn,
     /// The order shown is one dragged into: 「最後に使った順に戻す」 shows.
     pub ordered: bool,
 }
@@ -1152,6 +1155,7 @@ fn render_row(list: &List, row: &Row, look: Look, several: bool, unread: &Unread
     let style = RowStyle {
         open: list.open == Some(entry.key.as_str()),
         selected: list.selection.contains(&entry.key),
+        removing: list.removals.removing(&entry.key),
         dot: worktree_dot(entry, unread),
         several,
         grouping: list.grouping,
@@ -1201,15 +1205,31 @@ fn render_row(list: &List, row: &Row, look: Look, several: bool, unread: &Unread
 struct RowStyle {
     open: bool,
     selected: bool,
+    removing: bool,
     dot: StatusDot,
     several: bool,
     grouping: Grouping,
+}
+
+/// What a worktree's row tells at its right (gasho-web's `worktreeRow`): that it is removed in the background, that its
+/// working server is offline, or that one of its sessions, or of those folded under it, waits for an answer.
+fn row_badge(entry: &WorktreeEntry, hidden_waiting: bool, removing: bool) -> Option<&'static str> {
+    if removing {
+        Some("削除中")
+    } else if !entry.connected {
+        Some("オフライン")
+    } else if entry.waits() || hidden_waiting {
+        Some("確認")
+    } else {
+        None
+    }
 }
 
 fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &Context<Root>) -> AnyElement {
     let collapsed = look.collapsed;
     let RowStyle {
         selected,
+        removing,
         dot,
         several,
         grouping,
@@ -1224,13 +1244,7 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
                 .join(" · ")
         })
         .filter(|description| !description.is_empty());
-    let badge = if !entry.connected {
-        Some("オフライン")
-    } else if entry.waits() || row.hidden_waiting {
-        Some("確認")
-    } else {
-        None
-    };
+    let badge = row_badge(entry, row.hidden_waiting, removing);
     let key = entry.key.clone();
     let menu_key = key.clone();
     let id = SharedString::from(format!("worktree-{}", entry.key));
@@ -1864,6 +1878,32 @@ pub(super) mod tests {
         assert_eq!(menu.right(), button.right());
         let path = root.read_with(cx, |root, _| root.path.clone().unwrap());
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // gasho-web's row of a worktree (`worktreeRow`'s `badge`): 「削除中」 while it is removed in the background (the Beta
+    // feature worktree-remove-background), before 「オフライン」 and 「確認」.
+    #[test]
+    fn a_row_says_it_is_being_removed_before_it_is_offline_or_waits() {
+        let entry = |connected: bool| {
+            let machine: MachineInfo = serde_json::from_value(serde_json::json!({
+                "id": "m1", "name": "box", "connected": connected,
+                "sessions": [{"sessionId": "s1", "cwd": "/wt", "managed": true, "status": "waiting",
+                              "worktree": {"path": "/wt", "repo": "/repo", "branch": "wt"}}]
+            }))
+            .unwrap();
+            worktree::worktrees(&[machine]).remove(0)
+        };
+        let (online, offline) = (entry(true), entry(false));
+        assert_eq!(row_badge(&online, false, false), Some("確認"));
+        assert_eq!(row_badge(&offline, false, false), Some("オフライン"));
+        assert_eq!(row_badge(&online, false, true), Some("削除中"));
+        assert_eq!(row_badge(&offline, false, true), Some("削除中"));
+        let idle = WorktreeEntry {
+            sessions: vec![],
+            ..online
+        };
+        assert_eq!(row_badge(&idle, false, false), None);
+        assert_eq!(row_badge(&idle, true, false), Some("確認"), "one folded under it waits");
     }
 
     // gasho-web's 端末 badge (`updateToTell`, `hubUpdateToTell`) and プラグイン's (`updateCount` + `notInCatalog`).
