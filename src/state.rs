@@ -675,8 +675,9 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// one list, added from its 「＋」, with [`UNIFIED_ACCOUNTS`]; the button of the tools by the message box's effort
 /// level, with Ultracode and Fast, with [`PROMPT_TOOLS`]; the screens of Senjus, with [`SENJU`]; the automations as
 /// Reactions, each with its conversation, with [`REACTIONS`]; a reply's `data-table` as a figure, with
-/// [`REPLY_DATA_TABLE`]; Qwen Code's sessions, with [`QWEN_CODE`]; the usage limits of Antigravity's accounts, with
-/// [`ANTIGRAVITY_USAGE`]; 「アカウントを切り替え」 in a session's 「＋」, with [`SESSION_ACCOUNT_SWITCH`].
+/// [`REPLY_DATA_TABLE`]; Qwen Code's sessions, with [`QWEN_CODE`]; files attached in a chat's box, with
+/// [`CHAT_ATTACHMENTS`]; the usage limits of Antigravity's accounts, with [`ANTIGRAVITY_USAGE`]; 「アカウントを切り替え」
+/// in a session's 「＋」, with [`SESSION_ACCOUNT_SWITCH`].
 pub const BETA_FEATURES: &[&str] = &[
     SIDEBAR_ITEMS,
     UNIFIED_ACCOUNTS,
@@ -686,6 +687,7 @@ pub const BETA_FEATURES: &[&str] = &[
     REPLY_DATA_TABLE,
     SCHEDULED_MESSAGES,
     QWEN_CODE,
+    CHAT_ATTACHMENTS,
     ANTIGRAVITY_USAGE,
     SESSION_ACCOUNT_SWITCH,
 ];
@@ -724,6 +726,10 @@ pub const SCHEDULED_MESSAGES: &str = "scheduled-messages";
 /// The server needs to know this app supports Qwen Code before it enables the feature. As in gasho-web, the
 /// daemon only reports the agent while the feature is enabled (4rtofl/Gasho.Epic#826).
 pub const QWEN_CODE: &str = "qwen-code";
+
+/// The Beta feature that lets a chat's box (Just Chat, [`SessionProfile::Chat`]) attach files as a session's does
+/// (4rtofl/Gasho.Epic#1002): [`crate::attachment::allows_attachments`]. Off, a chat's box takes none.
+pub const CHAT_ATTACHMENTS: &str = "chat-attachments";
 
 /// The Beta feature that shows the usage limits of Antigravity's accounts (4rtofl/Gasho.Epic#1053): each group of
 /// models' 5-hour and weekly ones in the account list, and those of its model's group in a session's footer. Only with
@@ -3796,6 +3802,11 @@ mod senju_tests {
     #[test]
     fn this_app_says_it_follows_the_beta_feature_senju() {
         assert!(BETA_FEATURES.contains(&SENJU));
+    }
+
+    #[test]
+    fn this_app_says_it_follows_the_beta_feature_chat_attachments() {
+        assert!(BETA_FEATURES.contains(&CHAT_ATTACHMENTS));
     }
 
     #[test]

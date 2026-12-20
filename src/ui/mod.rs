@@ -4554,12 +4554,19 @@ impl Root {
             && transcript_group::is_shell_input(self.inputs[INPUT].read(cx).text())
     }
 
-    /// Whether the currently open session accepts file attachments.
+    /// Whether the currently open session accepts file attachments, where its box is shown: on its screen, or on Just
+    /// Chat's.
     fn can_attach_open(&self) -> bool {
         let Screen::Connected(live) = &self.screen else {
             return false;
         };
-        matches!(live.route, Route::Session { .. })
+        let shown = match live.route {
+            Route::Session { .. } => true,
+            #[cfg(feature = "just-chat")]
+            Route::JustChat => live.chat.conversation_visible(live),
+            _ => false,
+        };
+        shown
             && live
                 .open_session()
                 .is_some_and(|(m, s)| s.managed && m.connected && attachment::allows_attachments(m, s))
@@ -5126,6 +5133,7 @@ impl Render for Root {
         self.parts.root_drawn();
         if let Screen::Connected(live) = &self.screen {
             accounts::set_unified(live.machines.beta_enabled(UNIFIED_ACCOUNTS));
+            attachment::set_chat_attachments(live.machines.beta_enabled(gasho_gpui::state::CHAT_ATTACHMENTS));
         }
         self.release_images(cx);
         self.restore_home_launcher(cx);
