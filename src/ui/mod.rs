@@ -55,6 +55,7 @@ mod plus_menu;
 mod question_bubble;
 mod range;
 mod reactions;
+mod ref_card;
 mod reply_card;
 mod reply_visuals;
 mod resize_edge;
@@ -1233,6 +1234,14 @@ struct Detail {
     asked_files: HashMap<String, (String, u64)>,
     /// The session's folder, as the list of sessions says, from which the images of Claude's replies are found.
     cwd: Option<String>,
+    /// The session's GitHub repository, as the list of sessions says: the one `#123` in its replies is of.
+    github: Option<gasho_gpui::github_refs::Home>,
+    /// What was read of the numbers of issues and pull requests in its replies, for their cards (`github.refs`).
+    github_refs: Rc<gasho_gpui::github_refs::RefCache>,
+    /// The GitHub icons of those who opened them, by their address, once read.
+    ref_avatars: Rc<HashMap<String, Arc<gpui::RenderImage>>>,
+    /// The icons asked for, read or not.
+    asked_avatars: HashSet<String>,
     picks: Picks,
     history: History,
     /// What its Claude Code takes after "/", once read.
@@ -1295,6 +1304,14 @@ struct Detail {
     reply_cards: reply_card::Cards,
     /// What is picked of the conversation's text, to be copied.
     text_picks: conversation_pick::TextPicks,
+}
+
+/// The repository `#123` is of in the replies of `session`: its own on GitHub.
+fn home_of(session: &SessionInfo) -> Option<gasho_gpui::github_refs::Home> {
+    session.github.as_ref().map(|repo| gasho_gpui::github_refs::Home {
+        owner: repo.owner.clone(),
+        name: repo.name.clone(),
+    })
 }
 
 /// An image Claude sent, read through gasho-hub's `/media/` once it is shown.
@@ -1372,6 +1389,10 @@ impl Detail {
             media: Versioned::default(),
             asked_files: HashMap::new(),
             cwd: None,
+            github: None,
+            github_refs: Rc::default(),
+            ref_avatars: Rc::default(),
+            asked_avatars: HashSet::new(),
             picks: Picks::default(),
             history: History::default(),
             skills: None,
@@ -1674,6 +1695,7 @@ impl Live {
                 detail.wake_error = wake_lost;
             }
             detail.connection_lost();
+            detail.github_refs_lost();
         }
         if let Some(launcher) = &mut self.launcher {
             launcher.connection_lost();
@@ -1688,12 +1710,16 @@ impl Live {
     /// is listed.
     fn follow_open_session(&mut self) {
         let cwd = self.open_session().map(|(_, s)| s.cwd.clone());
+        let github = self.open_session().and_then(|(_, s)| home_of(s));
         let listed = cwd.is_some();
         let Some(detail) = &mut self.detail else {
             return;
         };
         if listed && detail.cwd != cwd {
             detail.cwd = cwd;
+        }
+        if listed && detail.github != github {
+            detail.github = github;
         }
         if listed && detail.awaiting {
             detail.awaiting = false;
@@ -3359,6 +3385,7 @@ impl Root {
                     self.remove_in_turn_result(&request_id, &result, cx);
                     self.senju_result(&request_id, &result, cx);
                     self.clone_palette_result(&request_id, &result, cx);
+                    self.github_refs_result(&request_id, &result, cx);
                     self.panel_file_result(&request_id, &result, cx);
                     self.devices_result(&request_id, &result, cx);
                     self.plugins_result(&request_id, &result, cx);
@@ -3735,6 +3762,7 @@ impl Root {
         let mut opened = Detail::new(machine, session_id, awaiting);
         opened.background_open = self.background_open;
         opened.cwd = live.machines.session(machine, session_id).map(|(_, s)| s.cwd.clone());
+        opened.github = live.machines.session(machine, session_id).and_then(|(_, s)| home_of(s));
         if let Some(kept) = live.hidden.show(machine, session_id, Instant::now()) {
             opened.transcript = kept;
         }
@@ -6782,6 +6810,8 @@ impl Root {
                     || self.cancel_tab_drag(cx)
                     || self.cancel_home_tile_drag(cx)
                     || self.cancel_sidebar_item_drag(cx) => {}
+            // The card of a number open in a reply closes first, as a popover does.
+            "escape" if rich_text::close_card(cx) => {}
             "tab" if !m.control && !m.alt && !m.platform && !m.function && self.tab_held(m.shift, window, cx) => {}
             "tab" if self.tab_dialog(m.shift, window, cx) => {}
             "escape" if self.palette.is_some() => self.close_palette(cx),

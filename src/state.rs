@@ -469,6 +469,16 @@ pub enum ClientToHub {
     /// pushed first ([`CommandResult::cloneable`]).
     #[serde(rename = "repo.cloneable", rename_all = "camelCase")]
     RepoCloneable { request_id: String, machine: String },
+    /// GitHub's issues and pull requests of these numbers (1 to [`crate::github_refs::MAX_REFS`]), read with the working
+    /// server's `gh` in one query, for the cards of the numbers in a reply ([`CommandResult::github_refs`], or
+    /// [`CommandResult::github_error`]). Only where [`MachineInfo::can_read_github_refs`] (the Beta feature
+    /// [`GITHUB_REF_CARDS`]).
+    #[serde(rename = "github.refs", rename_all = "camelCase")]
+    GitHubRefs {
+        request_id: String,
+        machine: String,
+        refs: Vec<GitHubRefKey>,
+    },
     /// Registers the repository the folder `path` is in, answered with the repository's folder (`path`).
     #[serde(rename = "repo.register", rename_all = "camelCase")]
     RepoRegister {
@@ -693,7 +703,8 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// [`CHAT_ATTACHMENTS`]; the usage limits of Antigravity's accounts, with [`ANTIGRAVITY_USAGE`]; 「アカウントを切り替え」
 /// in a session's 「＋」, with [`SESSION_ACCOUNT_SWITCH`]; the keys that go over the tabs and open the launch form and
 /// the settings, with [`TAB_SHORTCUTS`]; 「✋質問」 under the tab of a session that comes to wait for an answer, with
-/// [`TAB_QUESTION_BUBBLE`].
+/// [`TAB_QUESTION_BUBBLE`]; the cards of the numbers of issues and pull requests in a reply, with
+/// [`GITHUB_REF_CARDS`].
 pub const BETA_FEATURES: &[&str] = &[
     SIDEBAR_ITEMS,
     UNIFIED_ACCOUNTS,
@@ -710,6 +721,7 @@ pub const BETA_FEATURES: &[&str] = &[
     SESSION_ACCOUNT_SWITCH,
     TAB_SHORTCUTS,
     TAB_QUESTION_BUBBLE,
+    GITHUB_REF_CARDS,
 ];
 
 /// The sidebar's items in the order the settings set, the same for every client, and those of plugins hidden in
@@ -775,6 +787,12 @@ pub const SESSION_ACCOUNT_SWITCH: &str = "session-account-switch";
 /// over the session's tabs, ⌘1–⌘9 to one of them, ⌘N to the launch form and ⌘, to the settings (Ctrl on Windows and
 /// Linux). It requires no part: this app alone has it. Off, the keys do what they did.
 pub const TAB_SHORTCUTS: &str = "tab-shortcuts";
+
+/// The Beta feature of the cards of GitHub's issues and pull requests (4rtofl/Gasho.Epic#1156): the numbers in an
+/// agent's reply (`#123`, `Gasho.Web#123`, `owner/repo#123`, their addresses) are links, and the pointer resting on one
+/// opens its card, read with the working server's `gh` (`github.refs`). Only with a gasho-daemon that says
+/// [`MachineInfo::can_read_github_refs`]. Off: `#123` is text, and an address the link it was.
+pub const GITHUB_REF_CARDS: &str = "github-ref-cards";
 
 /// The Beta feature of the bubble 「✋質問」 under a session's tab, for 5 seconds, when the session comes to wait for an
 /// answer: a question of Claude's or a permission it asks for (4rtofl/Gasho.Epic#958, [`crate::question_bubbles`]).
@@ -1224,6 +1242,10 @@ pub struct MachineInfo {
     /// feature [`SCHEDULED_MESSAGES`] is enabled for it.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_schedule_messages: bool,
+    /// Whether gasho-daemon reads GitHub's issues and pull requests with its `gh` (`github.refs`): while the Beta feature
+    /// [`GITHUB_REF_CARDS`] is enabled for it. Absent from an older one.
+    #[serde(default, rename = "canReadGitHubRefs", deserialize_with = "null_as_default")]
+    pub can_read_github_refs: bool,
     /// The messages to be sent at a time and those that could not be sent, the earliest made first.
     #[serde(default, deserialize_with = "null_as_default")]
     pub scheduled_messages: Vec<ScheduledMessage>,
@@ -2799,6 +2821,134 @@ pub struct CommandResult {
     /// `repo.cloneable`: the repositories, the latest pushed first.
     #[serde(default)]
     pub cloneable: Option<Vec<CloneableRepo>>,
+    /// `github.refs`: what was read of each number asked, each once, in the order asked.
+    #[serde(default)]
+    pub github_refs: Option<Vec<GitHubRefResult>>,
+    /// `github.refs`: why GitHub could not be read (with `error`, and without `github_refs`).
+    #[serde(default)]
+    pub github_error: Option<GitHubRefsError>,
+}
+
+/// An issue or a pull request of a GitHub repository, by its number (`github.refs`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct GitHubRefKey {
+    pub owner: String,
+    pub repo: String,
+    pub number: u64,
+}
+
+/// What `github.refs` read of a number: `item` none when the repository has no issue nor pull request of it (or the
+/// repository cannot be seen).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct GitHubRefResult {
+    pub owner: String,
+    pub repo: String,
+    pub number: u64,
+    #[serde(default)]
+    pub item: Option<GitHubRefItem>,
+}
+
+/// Why `github.refs` could not read GitHub: the working server has no `gh`, it is not logged in, GitHub's API limit was
+/// reached, or something else (as one this app does not know).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GitHubRefsError {
+    GhMissing,
+    GhAuth,
+    RateLimit,
+    #[serde(other)]
+    Failed,
+}
+
+/// An issue or a pull request, as its card shows it (`github.refs`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubRefItem {
+    pub kind: GitHubRefKind,
+    pub title: String,
+    #[serde(default)]
+    pub url: String,
+    pub state: GitHubRefState,
+    /// An issue's: why it was closed, or that it was reopened.
+    #[serde(default)]
+    pub state_reason: Option<GitHubStateReason>,
+    /// A draft pull request (false for an issue).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub draft: bool,
+    /// None when the account is gone ("ghost").
+    #[serde(default)]
+    pub author: Option<GitHubRefAuthor>,
+    /// ISO 8601, as GitHub gives it.
+    pub created_at: String,
+    #[serde(default)]
+    pub closed_at: Option<String>,
+    /// A pull request's, once merged.
+    #[serde(default)]
+    pub merged_at: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub labels: Vec<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub comments: u64,
+    /// An issue's sub-issues: how many are closed as completed, of how many.
+    #[serde(default)]
+    pub sub_issues: Option<GitHubSubIssues>,
+    /// A pull request's lines added and removed, files changed, and branches.
+    #[serde(default)]
+    pub additions: Option<u64>,
+    #[serde(default)]
+    pub deletions: Option<u64>,
+    #[serde(default)]
+    pub changed_files: Option<u64>,
+    #[serde(default)]
+    pub head_ref_name: Option<String>,
+    #[serde(default)]
+    pub base_ref_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GitHubRefKind {
+    Issue,
+    Pr,
+}
+
+/// One this app does not know is read as closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GitHubRefState {
+    Open,
+    Merged,
+    #[serde(other)]
+    Closed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GitHubStateReason {
+    NotPlanned,
+    Reopened,
+    Duplicate,
+    #[serde(other)]
+    Completed,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct GitHubSubIssues {
+    pub completed: u64,
+    pub total: u64,
+}
+
+/// Who opened an issue or a pull request.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubRefAuthor {
+    pub login: String,
+    #[serde(default)]
+    pub avatar_url: String,
+    /// A GitHub App's bot (its icon is shown square).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub bot: bool,
 }
 
 /// A GitHub repository the working server's `gh` can clone (`repo.cloneable`).
