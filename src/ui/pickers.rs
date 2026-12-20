@@ -67,6 +67,8 @@ pub(super) struct Pickers {
     pub(super) models: Vec<Choice>,
     /// Claude Code's other models, which [`MORE`] opens ([`Pickers::opened`]).
     pub(super) more: Vec<Choice>,
+    /// The upper rows while 「その他のモデル」 is open in their place: the button still names the one among them.
+    upper: Vec<Choice>,
     /// The id of the one shown as picked.
     pub(super) model: String,
     /// The model shown is not the session's: it is switched to when sending.
@@ -189,14 +191,19 @@ impl Pickers {
                 description: Some("その他のモデル".into()),
                 now: false,
             };
-            self.models = std::iter::once(back).chain(self.more.iter().cloned()).collect();
+            let opened = std::iter::once(back).chain(self.more.iter().cloned()).collect();
+            self.upper = std::mem::replace(&mut self.models, opened);
         }
         self
     }
 
     /// The model `id` of the list, among its upper rows or its other models.
     pub(super) fn choice(&self, id: &str) -> Option<&Choice> {
-        self.models.iter().chain(&self.more).find(|m| m.id == id)
+        self.models
+            .iter()
+            .chain(&self.upper)
+            .chain(&self.more)
+            .find(|m| m.id == id)
     }
 
     pub(super) fn pick_model(&self, id: &str) -> Pick {
@@ -370,6 +377,7 @@ pub(super) fn pickers(
         note: (model_to.is_some() || effort_to.is_some()).then(|| note(model_name, effort_name)),
         models,
         more,
+        upper: Vec::new(),
         own: false,
         current: current_id,
         ultracode: None,
@@ -502,6 +510,7 @@ pub(super) fn session_pickers(
         note: None,
         models,
         more,
+        upper: Vec::new(),
         own: false,
         current: current_id,
         ultracode,
@@ -605,6 +614,7 @@ fn own_pickers(
         note: (!switch.is_empty()).then(|| note(model_name, effort_name)),
         models,
         more: Vec::new(),
+        upper: Vec::new(),
         own: true,
         current: session.model.clone(),
         ultracode: None,
