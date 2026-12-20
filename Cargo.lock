@@ -1356,7 +1356,8 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 [[package]]
 name = "egpui"
 version = "0.3.5"
-source = "git+https://github.com/4rtofl/EGPUI?branch=feat%2Fgasho-anim#0fbaf990734052e6c14e56754ce42d38ec8ce7b4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "288355df506bb5cbdd1390be46f90dd51f04283dd5e5c98079ca41ac7ffb00bc"
 dependencies = [
  "gpui",
  "image",
