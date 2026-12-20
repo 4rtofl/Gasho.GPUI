@@ -67,6 +67,7 @@ mod session_pages;
 mod session_tabs;
 mod settings;
 mod sheet;
+mod shortcuts;
 mod sidebar;
 mod skeleton;
 mod sortable;
@@ -6526,13 +6527,9 @@ impl Root {
             || self.accounts.open
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.terminal_focused(window) && !event.keystroke.modifiers.platform {
-            return;
-        }
-        // What the IME is converting takes the keys first.
-        if self
-            .visible_fields(cx)
+    /// Whether the field with the focus has what the IME is converting, which takes the keys first.
+    fn composing(&self, window: &Window, cx: &App) -> bool {
+        self.visible_fields(cx)
             .iter()
             .any(|&i| self.focus(i, cx).is_focused(window) && self.inputs[i].read(cx).is_composing())
             || self.additional_fields().any(|field| {
@@ -6543,7 +6540,13 @@ impl Root {
                 let search = search.read(cx);
                 search.focus_handle(cx).is_focused(window) && search.is_composing()
             })
-        {
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.terminal_focused(window) && !event.keystroke.modifiers.platform {
+            return;
+        }
+        if self.composing(window, cx) {
             return;
         }
         if !matches!(self.screen, Screen::Connected(_)) {

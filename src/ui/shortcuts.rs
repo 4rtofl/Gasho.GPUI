@@ -1,0 +1,313 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! The window's keys of a browser and an editor, of the Beta feature [`TAB_SHORTCUTS`] (4rtofl/Gasho.Epic#1097):
+//! Ctrl+Tab and Ctrl+Shift+Tab go over the open worktree's tabs, ⌘1–⌘8 to one of them and ⌘9 to the last, ⌘N opens the
+//! launch form and ⌘, the settings (Ctrl on Windows and Linux).
+
+use gasho_gpui::state::TAB_SHORTCUTS;
+use gpui::{Context, KeyDownEvent, Keystroke, Window};
+
+use super::{LaunchPlacement, Root, Route, Screen, secondary_modifier};
+
+/// Which of the open worktree's tabs a key goes to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TabKey {
+    /// The one after the open one, or before it with `back`: from an end round to the other.
+    Step {
+        back: bool,
+    },
+    /// The one at this place, from 0.
+    At(usize),
+    Last,
+}
+
+impl TabKey {
+    /// The tab this goes to among `tabs`, from `open`'s. With `open` not among them, a step goes to the first, or back
+    /// to the last.
+    pub(super) fn pick<'a>(self, tabs: &'a [String], open: &str) -> Option<&'a String> {
+        match self {
+            Self::Step { back } => {
+                let len = tabs.len();
+                if len == 0 {
+                    return None;
+                }
+                let to = match (tabs.iter().position(|id| id == open), back) {
+                    (Some(i), false) => (i + 1) % len,
+                    (Some(i), true) => (i + len - 1) % len,
+                    (None, false) => 0,
+                    (None, true) => len - 1,
+                };
+                tabs.get(to)
+            }
+            Self::At(i) => tabs.get(i),
+            Self::Last => tabs.last(),
+        }
+    }
+}
+
+/// What a key of the feature does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Shortcut {
+    Tab(TabKey),
+    NewSession,
+    Settings,
+}
+
+impl Shortcut {
+    pub(super) fn of_key(keystroke: &Keystroke) -> Option<Self> {
+        let m = keystroke.modifiers;
+        if keystroke.key == "tab" {
+            // Ctrl on macOS too, as its browsers': ⌘Tab is the system's.
+            return (m.control && !m.alt && !m.platform && !m.function)
+                .then_some(Self::Tab(TabKey::Step { back: m.shift }));
+        }
+        if !secondary_modifier(m) || m.number_of_modifiers() != 1 {
+            return None;
+        }
+        match keystroke.key.as_str() {
+            "n" => Some(Self::NewSession),
+            "," => Some(Self::Settings),
+            "9" => Some(Self::Tab(TabKey::Last)),
+            key => match key.parse::<usize>() {
+                Ok(n @ 1..=8) => Some(Self::Tab(TabKey::At(n - 1))),
+                _ => None,
+            },
+        }
+    }
+}
+
+impl Root {
+    /// The keys of the feature, while it is enabled, taken before the field with the focus, whose Ctrl+Tab would move the
+    /// focus: not while what is open over the screen holds the keys, as [`Self::key_down`] leaves them to it, nor those
+    /// without ⌘ in the terminal, which are the shell's.
+    pub(super) fn shortcut_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(shortcut) = Shortcut::of_key(&event.keystroke) else {
+            return;
+        };
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        if !live.machines.beta_enabled(TAB_SHORTCUTS)
+            || self.keys_owned()
+            || self.detail_ref().is_some_and(|d| d.viewing())
+            || (self.terminal_focused(window) && !event.keystroke.modifiers.platform)
+            || self.composing(window, cx)
+        {
+            return;
+        }
+        match shortcut {
+            Shortcut::Tab(key) => {
+                if !self.open_tab(key, cx) {
+                    return;
+                }
+            }
+            Shortcut::NewSession => self.new_session(LaunchPlacement::Modal, cx),
+            Shortcut::Settings => self.go(Route::Settings, cx),
+        }
+        cx.notify();
+        cx.stop_propagation();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_keys_of_a_browser_go_over_the_tabs_and_open_the_launch_form_and_the_settings() {
+        let key = |key: &str| Shortcut::of_key(&Keystroke::parse(key).unwrap());
+        let held = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+        assert_eq!(key("ctrl-tab"), Some(Shortcut::Tab(TabKey::Step { back: false })));
+        assert_eq!(key("ctrl-shift-tab"), Some(Shortcut::Tab(TabKey::Step { back: true })));
+        for n in 1..=8 {
+            assert_eq!(
+                key(&format!("{held}-{n}")),
+                Some(Shortcut::Tab(TabKey::At(n - 1))),
+                "{n}"
+            );
+        }
+        assert_eq!(key(&format!("{held}-9")), Some(Shortcut::Tab(TabKey::Last)));
+        assert_eq!(key(&format!("{held}-n")), Some(Shortcut::NewSession));
+        assert_eq!(key(&format!("{held}-,")), Some(Shortcut::Settings));
+        let others = ["tab", "shift-tab", "alt-tab", "ctrl-alt-tab", "n", "1", ","]
+            .map(String::from)
+            .into_iter()
+            .chain(["0", "shift-n", "alt-1", "shift-,"].map(|k| format!("{held}-{k}")));
+        for other in others {
+            assert_eq!(key(&other), None, "{other}");
+        }
+        if cfg!(target_os = "macos") {
+            for other in ["ctrl-1", "ctrl-n", "cmd-tab", "cmd-ctrl-1"] {
+                assert_eq!(key(other), None, "{other}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_step_from_an_end_goes_round_to_the_other() {
+        let tabs = ["a", "b", "c"].map(String::from);
+        let pick = |key: TabKey, open: &str| key.pick(&tabs, open).map(String::as_str);
+        let (next, back) = (TabKey::Step { back: false }, TabKey::Step { back: true });
+        assert_eq!(pick(next, "a"), Some("b"));
+        assert_eq!(pick(next, "c"), Some("a"));
+        assert_eq!(pick(back, "b"), Some("a"));
+        assert_eq!(pick(back, "a"), Some("c"));
+        assert_eq!(pick(TabKey::At(0), "b"), Some("a"));
+        assert_eq!(pick(TabKey::At(3), "b"), None, "no fourth");
+        assert_eq!(pick(TabKey::Last, "a"), Some("c"));
+        assert_eq!(pick(next, "gone"), Some("a"));
+        assert_eq!(pick(back, "gone"), Some("c"));
+        for key in [next, back, TabKey::At(0), TabKey::Last] {
+            assert_eq!(key.pick(&[], "a"), None);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    mod in_window {
+        use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
+        use serde_json::{Value, json};
+
+        use super::super::super::dialogs::{Dialog, Repos};
+        use super::super::super::parts::window_for_test;
+        use super::super::super::tests::root_for_test;
+        use super::super::super::{INPUT, Live};
+        use super::super::*;
+
+        fn session(id: &str, started_at: f64) -> Value {
+            json!({"sessionId": id, "cwd": "/repo", "managed": true, "status": "idle", "startedAt": started_at})
+        }
+
+        /// A window on s1 of m1's worktree /repo, whose tabs are s1, s2 and s3 in the order they started, with the
+        /// feature `enabled` or not.
+        fn window(app: &mut TestAppContext, enabled: bool) -> (Entity<Root>, &mut VisualTestContext) {
+            let (root, cx) = window_for_test(app, move |cx| {
+                let mut root = root_for_test("m1", "s1", cx);
+                let live = live(&mut root);
+                live.machines.list = vec![
+                    serde_json::from_value(json!({
+                        "id": "m1", "name": "box", "connected": true, "canLaunch": true, "daemonVersion": "1.60.0",
+                        "sessions": [session("s1", 1.), session("s2", 2.), session("s3", 3.)]
+                    }))
+                    .expect("a machine"),
+                ]
+                .into();
+                live.machines.beta = serde_json::from_value(json!({"channel": "beta", "features": [{
+                    "id": TAB_SHORTCUTS, "name": "タブを移るキー", "description": "", "epic": "4rtofl/Gasho.Epic#1097",
+                    "status": "trial", "default": true, "on": enabled, "chosen": false, "enabled": enabled,
+                }]}))
+                .expect("the Beta features");
+                live.follow_open_session();
+                root
+            });
+            cx.simulate_resize(size(px(1200.), px(900.)));
+            cx.run_until_parked();
+            (root, cx)
+        }
+
+        fn live(root: &mut Root) -> &mut Live {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live
+        }
+
+        fn route(root: &Entity<Root>, cx: &mut VisualTestContext) -> Route {
+            root.update(cx, |root, _| live(root).route.clone())
+        }
+
+        fn on(session_id: &str) -> Route {
+            Route::Session {
+                machine: "m1".into(),
+                session_id: session_id.into(),
+            }
+        }
+
+        /// `key` pressed in the message box.
+        fn in_message_box(root: &Entity<Root>, cx: &mut VisualTestContext, key: &str) {
+            cx.update(|window, cx| root.update(cx, |root, cx| window.focus(&root.focus(INPUT, cx), cx)));
+            cx.simulate_keystrokes(key);
+        }
+
+        fn launching(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+            root.update(cx, |root, _| live(root).launcher_at(LaunchPlacement::Modal).is_some())
+        }
+
+        #[test]
+        fn from_the_message_box_the_keys_go_over_the_tabs_round_from_an_end() {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, true);
+            for (key, to) in [
+                ("ctrl-tab", "s2"),
+                ("ctrl-tab", "s3"),
+                ("ctrl-tab", "s1"),
+                ("ctrl-shift-tab", "s3"),
+                ("ctrl-shift-tab", "s2"),
+                ("ctrl-1", "s1"),
+                ("ctrl-3", "s3"),
+                ("ctrl-2", "s2"),
+                ("ctrl-9", "s3"),
+                ("ctrl-4", "s3"),
+            ] {
+                in_message_box(&root, cx, key);
+                assert_eq!(route(&root, cx), on(to), "{key}");
+            }
+        }
+
+        #[test]
+        fn n_opens_the_launch_form_and_the_comma_the_settings() {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, true);
+            in_message_box(&root, cx, "ctrl-n");
+            assert!(launching(&root, cx));
+            // The form over the screen holds the keys.
+            cx.simulate_keystrokes("ctrl-tab");
+            cx.simulate_keystrokes("ctrl-,");
+            assert_eq!(route(&root, cx), on("s1"));
+
+            root.update(cx, |root, cx| {
+                live(root).launcher = None;
+                cx.notify();
+            });
+            in_message_box(&root, cx, "ctrl-,");
+            assert_eq!(route(&root, cx), Route::Settings);
+        }
+
+        const KEYS: [&str; 6] = ["ctrl-tab", "ctrl-shift-tab", "ctrl-2", "ctrl-9", "ctrl-n", "ctrl-,"];
+
+        #[test]
+        fn over_the_palette_or_a_dialog_the_keys_change_nothing_behind_it() {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, true);
+            for key in KEYS {
+                in_message_box(&root, cx, "ctrl-k");
+                assert!(root.update(cx, |root, _| root.palette.is_some()));
+                cx.simulate_keystrokes(key);
+                assert_eq!(route(&root, cx), on("s1"), "{key} over the palette");
+                assert!(!launching(&root, cx), "{key} over the palette");
+                root.update(cx, |root, cx| root.close_palette(cx));
+            }
+            root.update(cx, |root, cx| {
+                live(root).dialog = Some(Dialog::Repos(Repos::default()));
+                cx.notify();
+            });
+            for key in KEYS {
+                cx.simulate_keystrokes(key);
+                assert_eq!(route(&root, cx), on("s1"), "{key} over a dialog");
+                assert!(!launching(&root, cx), "{key} over a dialog");
+            }
+        }
+
+        #[test]
+        fn off_the_keys_do_what_they_did() {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, false);
+            for key in KEYS {
+                in_message_box(&root, cx, key);
+                assert_eq!(route(&root, cx), on("s1"), "{key}");
+                assert!(!launching(&root, cx), "{key}");
+            }
+        }
+    }
+}
