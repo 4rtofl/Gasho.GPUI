@@ -414,7 +414,8 @@ fn on_a_narrow_window_the_list_and_the_conversation_take_the_width_in_turn(app: 
 }
 
 // The parent's 「会話」: a run is a post, a page among the turns in the order of time (the turn before it ends where
-// the next begins); while its session works, いまの様子; once done, the answer card with its summary.
+// the next begins); while its session works, what it does (here, that it works, as its session is not listed yet); once
+// done, the answer card with its summary.
 #[gpui::test]
 fn a_run_is_a_post_among_the_pages_of_its_conversation(app: &mut TestAppContext) {
     let (root, cx) = window(app, 1280., true, true, Route::Automations);
@@ -863,14 +864,18 @@ fn r1_entries(from: u64, to: u64) -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// `transcript.page` of r1, from `start` of `total`, with the turns when it is the latest page.
-fn r1_page(start: u64, end: u64, total: u64, turns: Option<serde_json::Value>) -> gasho_gpui::state::HubToClient {
+/// `transcript.page` of r1, with the entries `start..end` of `total`, and the turns when it is the latest page.
+fn r1_page_json(start: u64, end: u64, total: u64, turns: Option<serde_json::Value>) -> serde_json::Value {
     let mut page = json!({"type": "transcript.page", "machine": "m1", "sessionId": "r1", "start": start, "total": total,
         "entries": r1_entries(start, end)});
     if let Some(turns) = turns {
         page["turns"] = turns;
     }
-    serde_json::from_value(page).unwrap()
+    page
+}
+
+fn r1_page(start: u64, end: u64, total: u64, turns: Option<serde_json::Value>) -> gasho_gpui::state::HubToClient {
+    serde_json::from_value(r1_page_json(start, end, total, turns)).unwrap()
 }
 
 // The parent's 「作業中の投稿にライブの思考・活動を出す」 (gasho-web's `RunWorking`): the session a post is at work in is
@@ -911,7 +916,9 @@ fn a_post_at_work_shows_what_its_session_does_as_it_goes(app: &mut TestAppContex
     assert!(at(cx, "working-turn").is_none());
 
     let turns = json!([{"index": 0, "uuid": "e0", "ts": iso_time(T), "prompt": "CI を直して"}]);
-    root.update(cx, |root, cx| root.ws_event(r1_page(0, 2, 2, Some(turns)), cx));
+    root.update(cx, |root, cx| {
+        root.ws_event(hub_event(r1_page_json(0, 2, 2, Some(turns))), cx)
+    });
     redraw(&root, cx);
     assert!(at(cx, "post-reading").is_none());
     let card = at(cx, "post-at-work").expect("the card of its latest page");
@@ -928,9 +935,7 @@ fn a_post_at_work_shows_what_its_session_does_as_it_goes(app: &mut TestAppContex
     });
 
     let append = json!({"type": "transcript.append", "machine": "m1", "sessionId": "r1", "entries": r1_entries(2, 4)});
-    root.update(cx, |root, cx| {
-        root.ws_event(serde_json::from_value(append).unwrap(), cx)
-    });
+    root.update(cx, |root, cx| root.ws_event(hub_event(append), cx));
     root.update(cx, |root, _| {
         let kept = live(root).at_work.transcript("m1", "r1").map(|t| t.entries.len());
         assert_eq!(kept, Some(4), "what came of it");
@@ -958,17 +963,17 @@ fn a_post_s_session_is_read_on_from_where_its_latest_turn_began() {
         messages.into_iter().map(|m| serde_json::to_value(m).unwrap()).collect()
     };
     let latest = json!({"type": "transcript.get", "machine": "m1", "sessionId": "r1", "limit": 50, "turns": true});
-    assert_eq!(asked(at_work.keep(&shown)), [latest.clone()]);
+    assert_eq!(asked(at_work.keep(&shown)), vec![latest.clone()]);
     assert!(at_work.keep(&shown).is_empty(), "not asked again while it comes");
 
     let turns = json!([{"index": 4, "uuid": "e4", "ts": iso_time(T), "prompt": "CI を直して"}]);
-    assert!(matches!(at_work.take(r1_page(10, 12, 12, Some(turns))), Ok(true)));
+    assert!(at_work.take(r1_page(10, 12, 12, Some(turns))));
     assert_eq!(
         asked(at_work.keep(&shown)),
         [json!({"type": "transcript.get", "machine": "m1", "sessionId": "r1", "before": 10, "limit": 6})]
     );
     assert!(at_work.keep(&shown).is_empty(), "not asked again while it comes");
-    assert!(matches!(at_work.take(r1_page(4, 10, 12, None)), Ok(true)));
+    assert!(at_work.take(r1_page(4, 10, 12, None)));
     assert!(at_work.keep(&shown).is_empty(), "its latest turn is read whole");
     assert_eq!(
         at_work.transcript("m1", "r1").map(|t| (t.start, t.entries.len())),
@@ -978,7 +983,7 @@ fn a_post_s_session_is_read_on_from_where_its_latest_turn_began() {
     let other: gasho_gpui::state::HubToClient = serde_json::from_value(json!({"type": "transcript.append",
         "machine": "m1", "sessionId": "c1", "entries": r1_entries(0, 1)}))
     .unwrap();
-    assert!(at_work.take(other).is_err(), "the conversation open's");
+    assert!(!at_work.takes(&other), "the conversation open's");
 
     at_work.forget();
     assert_eq!(asked(at_work.keep(&shown)), [latest], "read again on a new connection");
@@ -999,7 +1004,7 @@ fn a_post_at_work_stops_the_work_its_own_session_runs_in_the_background(app: &mu
         );
         live.sync_watch();
         let turns = json!([{"index": 0, "uuid": "e0", "ts": iso_time(T), "prompt": "CI を直して"}]);
-        root.ws_event(r1_page(0, 2, 2, Some(turns)), cx);
+        root.ws_event(hub_event(r1_page_json(0, 2, 2, Some(turns))), cx);
         root.go_page(1, cx);
     });
     redraw(&root, cx);

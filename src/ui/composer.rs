@@ -2101,7 +2101,7 @@ fn render_background(
                         )
                         .debug_selector(|| "stop-all".into())
                         .when(enabled, |b| {
-                            b.on_click(cx.listener(|this, _, _, cx| this.stop_task(None, cx)))
+                            b.on_click(cx.listener(|this, _, _, cx| this.stop_task(None, None, cx)))
                         }),
                     )
                 }),
@@ -2180,7 +2180,9 @@ fn render_background(
                             .border_1()
                             .border_color(rgba(0xffffff14))
                             .when(enabled, |b| {
-                                b.on_click(cx.listener(move |this, _, _, cx| this.stop_task(Some(id.clone()), cx)))
+                                b.on_click(
+                                    cx.listener(move |this, _, _, cx| this.stop_task(None, Some(id.clone()), cx)),
+                                )
                             }),
                         )
                 })),
