@@ -64,6 +64,7 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | qwen-code | 定数 `OTHER_AGENTS`・`offers_agent` | Qwen Code のセッション |
 | chat-attachments | 定数 `CHAT_ATTACHMENTS` | Just Chat の入力欄へのファイルの添付 |
 | antigravity-usage | 定数 `ANTIGRAVITY_USAGE` | Antigravity のプランの使用量 |
+| github-ref-cards | 定数 `GITHUB_REF_CARDS` | 返答の Issue・PR の番号のリンクと、ポインターを置くと出るカード |
 
 gasho-daemon は、どちらのアプリにも同じ `can*` を送ります。Gasho が出さないものは、Gasho の側で出しません（Qwen Code は、gasho-daemon が見つければいつも知らせるので、Gasho は一覧から外します）。
 
