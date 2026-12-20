@@ -9,13 +9,18 @@
 use gasho_gpui::automation::AutomationRun;
 use gasho_gpui::state::TranscriptTurn;
 use gasho_gpui::usage::iso_time;
-use gpui::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, size};
+use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
 use serde_json::json;
 
 use super::super::dialogs::Dialog;
+use super::super::sidebar::heading::tests::connect;
 use super::super::sidebar::items;
 use super::super::theme::SECONDARY;
-use super::super::{Live, Root, Route, Screen, parts::window_for_test, tests::root_for_test};
+use super::super::{
+    Live, Root, Route, Screen,
+    parts::window_for_test,
+    tests::{hub_event, root_for_test},
+};
 use super::Pane;
 
 /// When ci-fix last ran.
@@ -283,6 +288,17 @@ fn the_screen_lists_the_reactions_beside_the_conversation_of_the_one_that_ran_la
             Some("m1/a1"),
             "kept as the one opened last"
         );
+        // gasho-web's `firstPlaceholder`, none for one defined: the box asks to go on, as on any latest page.
+        let live = live(root);
+        assert!(
+            live.pages()
+                .is_some_and(|p| p.turns.is_empty() && p.reaction().is_some_and(|a| a.id == "a1"))
+        );
+        assert_eq!(
+            live.prompt_placeholder().as_ref(),
+            "続けて指示する",
+            "one defined, not begun either"
+        );
     });
 
     let starts_under_its_heading = |cx: &mut VisualTestContext| {
@@ -488,5 +504,335 @@ fn the_dialog_makes_a_reaction_with_a_name_and_an_emoji(app: &mut TestAppContext
         };
         assert_eq!((d.editing.as_deref(), d.emoji.as_deref()), (Some("a1"), Some("🩹")));
         assert!(!d.ready("ci-fix"), "nothing changed yet");
+    });
+}
+
+/// Answers what was sent as `wire` as gasho-hub does.
+fn answer(root: &Entity<Root>, cx: &mut VisualTestContext, wire: &serde_json::Value, result: serde_json::Value) {
+    root.update(cx, |root, cx| {
+        let event =
+            json!({"type": "command.result", "requestId": wire["requestId"], "machine": "m1", "result": result});
+        root.ws_event(hub_event(event), cx);
+    });
+    redraw(root, cx);
+}
+
+// The parent's 「`automation.chat` の失敗に「もう一度」を出す」 (gasho-web's `Conversation`): a conversation that could not
+// be had says so in its place, with why and 「もう一度」, which asks for it again; the heading does not tell it.
+#[gpui::test]
+fn a_conversation_that_could_not_be_had_says_why_in_its_place_with_a_retry(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, true, Route::Automations);
+    let sent = root.update(cx, |root, cx| connect(root, "automation.chat", cx));
+    root.update(cx, |root, cx| {
+        live(root).machines.list[0].automations.as_mut().unwrap()[0].chat_session_id = None;
+        root.sync_reactions(cx);
+    });
+    let wire = sent().expect("automation.chat");
+    assert_eq!((&wire["machine"], &wire["id"]), (&json!("m1"), &json!("a1")));
+    redraw(&root, cx);
+    assert!(at(cx, "reaction-chat-failed").is_none(), "while it is asked for");
+
+    answer(&root, cx, &wire, json!({"ok": false, "error": "会話を作れません"}));
+    assert!(at(cx, "reaction-chat-failed").is_some());
+    assert!(at(cx, "reaction-chat-error").is_some());
+    assert!(at(cx, "reaction-error").is_none(), "not under the heading");
+    root.update(cx, |root, _| {
+        assert_eq!(
+            root.reactions.chat_failed.get("m1/a1").map(String::as_str),
+            Some("会話を作れません")
+        )
+    });
+    let retry = at(cx, "reaction-chat-retry").expect("「もう一度」");
+    cx.simulate_click(retry.center(), Modifiers::none());
+    let wire = sent().expect("asked for again");
+    assert_eq!(&wire["id"], &json!("a1"));
+    redraw(&root, cx);
+    assert!(at(cx, "reaction-chat-failed").is_none(), "asked for again");
+
+    // Failed with no word of why: gasho-web's 「会話を用意できませんでした。」 under the same line.
+    answer(&root, cx, &wire, json!({"ok": false}));
+    root.update(cx, |root, _| {
+        assert_eq!(
+            root.reactions.chat_failed.get("m1/a1").map(String::as_str),
+            Some("会話を用意できませんでした。")
+        )
+    });
+}
+
+// The parent's 「Reaction 自身の `a.error` を見出しの下に出す」 (gasho-web's `error || a.error`): what gasho-daemon tells
+// failed of it, under its heading, with a line under it.
+#[gpui::test]
+fn a_reaction_s_own_error_shows_under_its_heading(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, true, Route::Automations);
+    assert!(at(cx, "reaction-error").is_none());
+    root.update(cx, |root, _| {
+        live(root).machines.list[0].automations.as_mut().unwrap()[0].error = Some("GitHub を読めません".into())
+    });
+    redraw(&root, cx);
+    let heading = at(cx, "reaction-chat-heading").expect("its heading");
+    let error = at(cx, "reaction-error").expect("its error");
+    assert_eq!(error.top(), heading.bottom());
+    // `border-b py-1.5 text-xs`: a line of 16px between 6px above and below, and the line under it.
+    assert_eq!(f32::from(error.size.height), 29.);
+    let conversation = at(cx, "reaction-conversation").expect("its conversation");
+    assert_eq!(conversation.top(), error.bottom());
+}
+
+// The parent's 「実行中（runningNow）は ▷ を押せなくしてスピナーにする」 (gasho-web's `runningNow` and `busy === "run"`):
+// ▷ shows for one that is not a draft; while a post of it works, it cannot be pressed; while what it asked waits for
+// its answer, it spins.
+#[gpui::test]
+fn the_run_button_cannot_be_pressed_while_a_post_works_and_spins_while_asked(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, true, Route::Automations);
+    root.update(cx, |root, _| live(root).reaction_records.told("m1", run("p1", T, None)));
+    redraw(&root, cx);
+    let play = at(cx, "reaction-run").expect("▷ of one not a draft");
+    cx.simulate_click(play.center(), Modifiers::none());
+    root.update(cx, |root, _| {
+        assert_eq!(root.reactions.error("m1/a1"), None, "not pressed: nothing was sent")
+    });
+
+    root.update(cx, |root, _| {
+        live(root)
+            .reaction_records
+            .told("m1", run("p1", T, Some("CI を直しました。")))
+    });
+    redraw(&root, cx);
+    cx.simulate_click(play.center(), Modifiers::none());
+    root.update(cx, |root, _| {
+        assert!(
+            root.reactions.error("m1/a1").is_some(),
+            "pressed: with no gasho-hub, why it was not sent"
+        )
+    });
+
+    root.update(cx, |root, _| {
+        root.reactions.errors.clear();
+        root.reactions
+            .waiting
+            .insert("q1".into(), super::Ask::Run { key: "m1/a1".into() });
+    });
+    redraw(&root, cx);
+    assert!(at(cx, "reaction-run-spinner").is_some());
+
+    root.update(cx, |root, cx| root.open_reaction("m1", "a2", cx));
+    redraw(&root, cx);
+    assert!(at(cx, "reaction-run").is_none(), "a draft has none");
+}
+
+// The parent's 「空の会話の案内を作りかけと定義済みで分ける」 (gasho-web's `empty`).
+#[test]
+fn an_empty_conversation_says_what_to_write_of_a_draft_and_what_can_be_changed_of_one_defined() {
+    let reaction = |draft: bool| -> gasho_gpui::automation::Automation {
+        serde_json::from_value(json!({"id": "a", "name": "n", "enabled": false, "draft": draft})).unwrap()
+    };
+    assert_eq!(
+        super::screen::intro_text(&reaction(true)),
+        "この会話で、いつ何をするかを決めます。たとえば「4rtofl/Gasho.Epic の PR に変更の要求のレビューが付いたら、その worktree で /auto-review-triage を流して」と書いてください。"
+    );
+    assert_eq!(
+        super::screen::intro_text(&reaction(false)),
+        "この会話で、出来事・条件・送る文を変えたり、止めたりできます。動いた結果は、ここに投稿されます。"
+    );
+}
+
+// The parent's 「狭い窓で 0 件の案内を出す」 (gasho-web's `md:hidden` line): a narrow window has no column on the right to
+// say there is no Reaction yet, so its list says so; a wide one says it on the right.
+#[gpui::test]
+fn on_a_narrow_window_the_list_says_there_is_no_reaction_yet(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 600., true, true, Route::Automations);
+    assert!(at(cx, "reactions-list-none").is_none(), "there are some");
+    root.update(cx, |root, cx| {
+        live(root).machines.list[0].automations = Some(Vec::new());
+        root.sync_reactions(cx);
+    });
+    redraw(&root, cx);
+    assert!(at(cx, "reaction-list").is_some());
+    assert!(at(cx, "reactions-list-none").is_some());
+    root.update(cx, |root, _| live(root).machines.received = false);
+    redraw(&root, cx);
+    assert!(at(cx, "reactions-list-none").is_none(), "not read yet");
+    root.update(cx, |root, _| live(root).machines.received = true);
+    cx.simulate_resize(size(gpui::px(1280.), gpui::px(900.)));
+    redraw(&root, cx);
+    assert!(at(cx, "reactions-list-none").is_none());
+    assert!(at(cx, "reactions-none-yet").is_some());
+}
+
+// The parent's 「Reactions がオフのときの自動処理の画面で、作りかけもカードで出す」 (gasho-web's `AutomationCard`): a draft
+// has its card, whose switch cannot be pressed; one not a draft has its card even with no folder or text to send yet.
+#[gpui::test]
+fn off_the_automations_screen_shows_a_draft_s_card_with_a_switch_that_cannot_be_pressed(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, false, Route::Automations);
+    assert!(at(cx, "automation-card-m1-a1").is_some());
+    assert!(at(cx, "automation-card-m1-a2").is_some(), "the draft's");
+    let errors = |root: &Entity<Root>, cx: &mut VisualTestContext, id: &str| {
+        root.read_with(cx, |root, _| root.automations.error("m1", id).map(str::to_owned))
+    };
+    let draft = at(cx, "automation-switch-m1-a2").expect("the draft's switch");
+    cx.simulate_click(draft.center(), Modifiers::none());
+    assert_eq!(errors(&root, cx, "a2"), None, "not pressed: nothing was sent");
+    let defined = at(cx, "automation-switch-m1-a1").expect("its switch");
+    cx.simulate_click(defined.center(), Modifiers::none());
+    assert!(
+        errors(&root, cx, "a1").is_some(),
+        "pressed: with no gasho-hub, why it was not sent"
+    );
+}
+
+/// The palette's 「ページ」, as it lists them with nothing typed.
+fn palette_pages(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<(String, &'static str)> {
+    root.read_with(cx, |root, cx| {
+        root.palette_rows(cx, |entries, rows| {
+            (rows.iter().map(|i| &entries[*i]))
+                .filter(|e| e.item.group == "ページ")
+                .map(|e| (e.item.label.clone(), e.icon))
+                .collect()
+        })
+    })
+}
+
+/// Picks the palette's row of `label`.
+fn pick_in_palette(root: &Entity<Root>, cx: &mut VisualTestContext, label: &str) {
+    root.update_in(cx, |root, window, cx| {
+        let row = root
+            .palette_rows(cx, |entries, rows| {
+                rows.iter().position(|i| entries[*i].item.label == label)
+            })
+            .expect("listed");
+        root.palette = Some(row);
+        root.run_palette_row(row, window, cx);
+    });
+    redraw(root, cx);
+}
+
+// The parent's 「コマンドパレットに「Reactions」と、狭い窓のときの「アカウント」を載せる」 (gasho-web's `paletteItems`):
+// 「Reactions」 after the sidebar's pages while they show, before 「設定」, opening the one that ran last; on a narrow
+// window, 「アカウント」 after 「設定」, as its sidebar has it.
+#[gpui::test]
+fn the_palette_has_the_reactions_and_on_a_narrow_window_the_accounts(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, true, Route::Home);
+    let labels = |pages: Vec<(String, &'static str)>| pages.into_iter().map(|(label, _)| label).collect::<Vec<_>>();
+    let pages = palette_pages(&root, cx);
+    assert_eq!(
+        labels(pages.clone()),
+        ["ホーム", "端末", "プラグイン", "Beta 機能", "Reactions", "設定"]
+    );
+    assert!(pages.contains(&("Reactions".into(), "smile")));
+    root.update(cx, |root, _| root.reactions.pane = Pane::Runs);
+    pick_in_palette(&root, cx, "Reactions");
+    root.update(cx, |root, _| {
+        assert_eq!(live(root).route, Route::Automations);
+        assert_eq!(root.reactions.pane, Pane::Latest);
+    });
+
+    cx.simulate_resize(size(gpui::px(600.), gpui::px(900.)));
+    redraw(&root, cx);
+    let pages = palette_pages(&root, cx);
+    assert_eq!(
+        labels(pages.clone()),
+        [
+            "ホーム",
+            "端末",
+            "プラグイン",
+            "Beta 機能",
+            "Reactions",
+            "設定",
+            "アカウント"
+        ]
+    );
+    assert!(pages.contains(&("アカウント".into(), "circle-user-round")));
+    pick_in_palette(&root, cx, "アカウント");
+    root.update(cx, |root, _| assert_eq!(live(root).route, Route::Accounts));
+
+    // Off, no 「Reactions」: 「自動処理」 is among the sidebar's pages.
+    root.update(cx, |root, _| set_up(live(root), true, false));
+    redraw(&root, cx);
+    let pages = labels(palette_pages(&root, cx));
+    assert!(!pages.iter().any(|p| p == "Reactions"));
+    assert!(pages.iter().any(|p| p == "自動処理"));
+}
+
+/// The page shown, among those of the conversation open.
+fn page_shown(root: &Entity<Root>, cx: &mut VisualTestContext) -> usize {
+    root.update(cx, |root, _| {
+        let live = live(root);
+        let total = live.pages().expect("its pages").turns.len();
+        live.detail.as_ref().expect("open").paging.current(total)
+    })
+}
+
+// The parent's 「`post:` のページの確認リンクの添字を Web と同じにする」 (gasho-web's `numberOf` and `onGo`): what a turn
+// asked is answered by the next turn, past a post between them; that one's page links back to it.
+#[gpui::test]
+fn what_a_turn_asked_links_to_the_next_turn_past_a_post_between_them(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, true, Route::Automations);
+    root.update(cx, |root, _| {
+        let live = live(root);
+        let mut asked = turn(0, T - HOUR);
+        asked.title = Some(serde_json::from_value(json!({"text": "どちらにしますか", "state": "ask"})).unwrap());
+        // Their entries read: the page of what asked has its card.
+        let transcript = &mut live.detail.as_mut().expect("the conversation is open").transcript;
+        transcript.loaded = true;
+        transcript.entries = serde_json::from_value(json!(
+            (0..6)
+                .map(|i| json!({"uuid": format!("u{i}"), "role": "user", "blocks": []}))
+                .collect::<Vec<_>>()
+        ))
+        .unwrap();
+        transcript.turns = Some(vec![asked, turn(4, T + HOUR)]);
+        live.reaction_records
+            .told("m1", run("p1", T, Some("CI を直しました。")));
+    });
+    root.update(cx, |root, cx| root.go_page(0, cx));
+    redraw(&root, cx);
+    let answer = at(cx, "page-answer").expect("the link to its answer");
+    cx.simulate_click(answer.center(), Modifiers::none());
+    redraw(&root, cx);
+    assert_eq!(page_shown(&root, cx), 2, "the turn after the post");
+    let asked = at(cx, "page-asked").expect("the link back to what it answers");
+    cx.simulate_click(asked.center(), Modifiers::none());
+    redraw(&root, cx);
+    assert_eq!(page_shown(&root, cx), 0);
+}
+
+// The parent's 「`post:` のページのページ数を Web と同じにする」 (gasho-web's `liveTurnPage`): the message box tells the
+// number of the page of the latest turn, not the number of the pages, while a post comes after it; on that turn's own
+// page, no number.
+#[gpui::test]
+fn the_message_box_tells_the_page_of_the_latest_turn_past_the_posts_after_it(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, true, Route::Automations);
+    root.update(cx, |root, _| {
+        let live = live(root);
+        live.detail.as_mut().expect("the conversation is open").transcript.turns =
+            Some(vec![turn(0, T - 2. * HOUR), turn(4, T - HOUR)]);
+        live.reaction_records
+            .told("m1", run("p1", T, Some("CI を直しました。")));
+        let c1 = live.machines.list[0]
+            .sessions
+            .iter_mut()
+            .find(|s| s.session_id == "c1")
+            .unwrap();
+        c1.status = gasho_gpui::state::SessionStatus::Busy;
+    });
+    root.update(cx, |root, cx| root.go_page(0, cx));
+    root.update(cx, |root, _| {
+        let live = live(root);
+        assert_eq!(live.prompt_placeholder().as_ref(), "送ると 2 件目の作業に届きます");
+        assert_eq!(live.composer_pages().unwrap().prefix, Some(2));
+    });
+    root.update(cx, |root, cx| root.go_page(1, cx));
+    root.update(cx, |root, _| {
+        assert_eq!(live(root).composer_pages().unwrap().prefix, None, "its own page")
+    });
+    root.update(cx, |root, cx| root.go_page(2, cx));
+    root.update(cx, |root, _| {
+        let live = live(root);
+        assert_eq!(live.composer_pages().unwrap().prefix, Some(2), "the post after it");
+        assert_eq!(
+            live.prompt_placeholder().as_ref(),
+            "割り込んで指示する",
+            "on the latest page"
+        );
     });
 }
