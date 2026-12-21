@@ -713,10 +713,10 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// [`CHAT_ATTACHMENTS`]; the usage limits of Antigravity's accounts, with [`ANTIGRAVITY_USAGE`]; 「アカウントを切り替え」
 /// in a session's 「＋」, with [`SESSION_ACCOUNT_SWITCH`]; 「Ctrl+Enter で送信する」 in the settings' 「一般」, with
 /// [`CTRL_ENTER_SEND`]; the keys that go over the tabs and open the launch form and the settings, with
-/// [`TAB_SHORTCUTS`]; 「✋質問」 under the tab of a session that comes to wait for an answer, with
-/// [`TAB_QUESTION_BUBBLE`]; the cards of the numbers of issues and pull requests in a reply, with
-/// [`GITHUB_REF_CARDS`]; 「CVP」 after the model of a session in the Cyber Verification Program, with
-/// [`CVP_MODEL_LABEL`]; all the models Claude Code offers, with [`MODEL_CATALOG`].
+/// [`TAB_SHORTCUTS`]; all the models Claude Code offers, with [`MODEL_CATALOG`]; 「✋質問」 under the tab of a
+/// session that comes to wait for an answer, with [`TAB_QUESTION_BUBBLE`]; the cards of the numbers of issues and
+/// pull requests in a reply, with [`GITHUB_REF_CARDS`]; 「CVP」 after the model of a session in the
+/// Cyber Verification Program, with [`CVP_MODEL_LABEL`].
 pub const BETA_FEATURES: &[&str] = &[
     SIDEBAR_ITEMS,
     UNIFIED_ACCOUNTS,
@@ -733,10 +733,10 @@ pub const BETA_FEATURES: &[&str] = &[
     SESSION_ACCOUNT_SWITCH,
     CTRL_ENTER_SEND,
     TAB_SHORTCUTS,
+    MODEL_CATALOG,
     TAB_QUESTION_BUBBLE,
     GITHUB_REF_CARDS,
     CVP_MODEL_LABEL,
-    MODEL_CATALOG,
 ];
 
 /// The sidebar's items in the order the settings set, the same for every client, and those of plugins hidden in
@@ -814,6 +814,12 @@ pub const CTRL_ENTER_SEND: &str = "ctrl-enter-send";
 /// Linux). It requires no part: this app alone has it. Off, the keys do what they did.
 pub const TAB_SHORTCUTS: &str = "tab-shortcuts";
 
+/// The Beta feature that lists all the models Claude Code offers an account (4rtofl/Gasho.Epic#1159): the message
+/// box's model list and the settings' default model are made from [`MachineInfo::model_catalog`] (an account's
+/// [`AgentAccount::model_catalog`]), the other models in 「その他のモデル」, and a model is sent by its `value`. Off, and
+/// where no list came, the five aliases as before.
+pub const MODEL_CATALOG: &str = "model-catalog";
+
 /// The Beta feature of the cards of GitHub's issues and pull requests (4rtofl/Gasho.Epic#1156): the numbers in an
 /// agent's reply (`#123`, `Gasho.Web#123`, `owner/repo#123`, their addresses) are links, and the pointer resting on one
 /// opens its card, read with the working server's `gh` (`github.refs`). Only with a gasho-daemon that says
@@ -824,12 +830,6 @@ pub const GITHUB_REF_CARDS: &str = "github-ref-cards";
 /// answer: a question of Claude's or a permission it asks for (4rtofl/Gasho.Epic#958, [`crate::question_bubbles`]).
 /// Off: only its dot tells.
 pub const TAB_QUESTION_BUBBLE: &str = "tab-question-bubble";
-
-/// The Beta feature that lists all the models Claude Code offers an account (4rtofl/Gasho.Epic#1159): the message
-/// box's model list and the settings' default model are made from [`MachineInfo::model_catalog`] (an account's
-/// [`AgentAccount::model_catalog`]), the other models in 「その他のモデル」, and a model is sent by its `value`. Off, and
-/// where no list came, the five aliases as before.
-pub const MODEL_CATALOG: &str = "model-catalog";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BetaInfo {
