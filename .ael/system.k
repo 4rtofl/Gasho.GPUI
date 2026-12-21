@@ -246,21 +246,6 @@ impl.Bind(ref.component("ui")) {
     owns = [impl.glob("src/main.rs"), impl.glob("src/ui/**")]
 }
 
-ael.Component("ui_hub_glue") {
-    title = "接続の道具を持つ画面"
-    statement = "画面の根とアカウントの画面のうち、今は HTTP の crate の型を直に使っているファイルをまとめる。"
-    description = "ui の禁止を受け継ぐが、今は破っている（.ael/changes/ui_uses_http_crates.k）。直したら、このファイルたちを ui に戻す。"
-    parent = ref.component("ui")
-}
-
-impl.Bind(ref.component("ui_hub_glue")) {
-    owns = [
-        impl.glob("src/ui/mod.rs", purpose = "Root が ureq::Agent を持ち、hub の関数に渡す。")
-        impl.glob("src/ui/accounts.rs", purpose = "API の接続の URL を tungstenite::http::Uri で読む。")
-        impl.glob("src/ui/dialogs/account_add.rs", purpose = "API の接続の URL を tungstenite::http::Uri で読む。")
-    ]
-}
-
 # ほかの crate とファイル。
 
 ael.Component("just_chat") {
