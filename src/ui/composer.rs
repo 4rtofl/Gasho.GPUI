@@ -21,8 +21,9 @@ use gasho_gpui::motion::{Spring, Tween};
 use gasho_gpui::reply_turns;
 use gasho_gpui::senju;
 use gasho_gpui::state::{
-    AskedQuestion, BackgroundTask, CLAUDE, MachineInfo, PermissionDecision, PermissionRequestInfo, PlanMode, ScreenAsk,
-    ScreenLevel, SessionInfo, SessionProfile, SessionStatus, SkillInfo, WaitingInput, agent_name, agent_speaker,
+    AskedQuestion, BackgroundTask, CLAUDE, CatalogModel, MachineInfo, PermissionDecision, PermissionRequestInfo,
+    PlanMode, ScreenAsk, ScreenLevel, SessionInfo, SessionProfile, SessionStatus, SkillInfo, WaitingInput, agent_name,
+    agent_speaker,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::now_ms;
@@ -95,12 +96,14 @@ pub fn render(
             )
             .into_any_element(),
         Some((machine, session)) => {
+            let catalog = pickers::catalog_of(machine, session);
             let buttons = Buttons::of(
                 machine,
                 session,
                 detail,
                 gasho_gpui::trial::PROMPT_TOOLS,
                 gasho_gpui::trial::CVP_MODEL_LABEL,
+                catalog,
             );
             let note = buttons.note();
             let background = offers_background(live, paged);
@@ -2365,12 +2368,22 @@ pub(super) enum Buttons {
 }
 
 impl Buttons {
-    pub(super) fn of(machine: &MachineInfo, session: &SessionInfo, detail: &Detail, tools: bool, cvp: bool) -> Self {
+    /// The buttons of `session`'s box, its models from Claude Code's `catalog` where there is one
+    /// ([`pickers::catalog_of`]), with 「その他のモデル」 open in the list where it was opened.
+    pub(super) fn of(
+        machine: &MachineInfo,
+        session: &SessionInfo,
+        detail: &Detail,
+        tools: bool,
+        cvp: bool,
+        catalog: Option<&[CatalogModel]>,
+    ) -> Self {
         let cvp = reply_turns::session_cvp(session, cvp);
+        let more = detail.models_more;
         let with_cvp = |pickers: Option<Pickers>| {
             pickers.map(|mut pickers| {
                 pickers.cvp = cvp.cloned();
-                pickers
+                pickers.opened(more)
             })
         };
         if session.profile != Some(SessionProfile::Chat) {
@@ -2380,9 +2393,10 @@ impl Buttons {
                 &detail.picks,
                 now_ms(),
                 tools,
+                catalog,
             )));
         }
-        Self::Chat(with_cvp(pickers::pickers(machine, session, &detail.picks)))
+        Self::Chat(with_cvp(pickers::pickers(machine, session, &detail.picks, catalog)))
     }
 
     /// The buttons drawn, if any.

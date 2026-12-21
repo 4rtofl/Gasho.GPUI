@@ -1002,6 +1002,11 @@ pub struct MachineInfo {
     /// When gasho-daemon read `models` from the picker, in ms since the epoch.
     #[serde(default)]
     pub models_at: Option<f64>,
+    /// The models Claude Code offers the default account, from its initialize reply (4rtofl/Gasho.Epic#1159): a new
+    /// session's. Absent from an older gasho-daemon, and where it could not read them or
+    /// the trial feature [`MODEL_CATALOG`](crate::trial::MODEL_CATALOG) is not Gasho's.
+    #[serde(default)]
+    pub model_catalog: Option<Vec<CatalogModel>>,
     #[serde(default)]
     pub claude_subscription_type: Option<String>,
     /// What gasho-daemon can switch or carry with an input ("model", "effort", "ultracode", "fast", "files").
@@ -1147,10 +1152,41 @@ pub struct AgentAccount {
     /// runs. It has no email nor plan, and is never the default; its URL and key stay on the working server.
     #[serde(default)]
     pub api: Option<ApiConnection>,
+    /// The models Claude Code offers this account (4rtofl/Gasho.Epic#1159), of an account of Claude Code: absent where
+    /// gasho-daemon has not read them.
+    #[serde(default, rename = "modelCatalog")]
+    pub model_catalog: Option<Vec<CatalogModel>>,
     /// An account of Claude Code (not an API connection's) set as in the Cyber Verification Program (4rtofl/Gasho.Epic#1069):
     /// its sessions are, until Claude Code says otherwise ([`SessionInfo::cvp`]). Absent from an older gasho-daemon.
     #[serde(default)]
     pub cvp: Option<bool>,
+}
+
+/// A model Claude Code offers an account: one of its initialize reply's `models` (4rtofl/Gasho.Epic#1159).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogModel {
+    /// What `--model` and `/model` take: an alias ("default", "opus") or a model ID ("claude-mythos-5-2"). Sent as the
+    /// session's model only where the trial feature [`MODEL_CATALOG`](crate::trial::MODEL_CATALOG) is Gasho's, since an
+    /// older gasho-daemon takes none but the five aliases.
+    pub value: String,
+    /// The model ID it runs on ("claude-opus-5-5").
+    #[serde(default)]
+    pub resolved_model: Option<String>,
+    /// Claude Code's name: "Opus 5.5", "Mythos 5.2"; for "default", "Default (recommended)".
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Claude Code lists it among the other models (claude.ai's 「その他のモデル」).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub overflow: bool,
+    /// Its effort levels, lowest first; absent where it takes none.
+    #[serde(default)]
+    pub effort_levels: Option<Vec<String>>,
+    /// It has Claude Code's Fast.
+    #[serde(default)]
+    pub fast: Option<bool>,
 }
 
 /// Whether a session runs in the Cyber Verification Program ([`SessionInfo::cvp`]).
@@ -1397,6 +1433,16 @@ impl MachineInfo {
     }
 
     /// The account the session runs with, when it is not its agent's default.
+    /// The models Claude Code offers `session`'s account ([`CatalogModel`]): that account's where it runs on another
+    /// than the default, else the working server's; none where they were not read, or are none.
+    pub fn model_catalog_for(&self, session: &SessionInfo) -> Option<&[CatalogModel]> {
+        let catalog = match self.session_account(session) {
+            Some(account) => account.model_catalog.as_deref(),
+            None => self.model_catalog.as_deref(),
+        };
+        catalog.filter(|c| !c.is_empty())
+    }
+
     pub fn session_account(&self, session: &SessionInfo) -> Option<&AgentAccount> {
         let id = session.account.as_deref()?;
         self.agent_accounts(session.agent())?

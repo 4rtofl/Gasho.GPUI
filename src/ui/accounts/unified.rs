@@ -600,6 +600,7 @@ fn dummy() -> AgentAccount {
         plan: None,
         is_default: false,
         api: None,
+        model_catalog: None,
         cvp: None,
     }
 }

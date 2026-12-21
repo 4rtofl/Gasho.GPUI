@@ -57,5 +57,8 @@ pub const CTRL_ENTER_SEND: bool = false;
 /// cvp-model-label: no 「CVP」 after a model, and no account is set as in the Cyber Verification Program from the list.
 pub const CVP_MODEL_LABEL: bool = false;
 
+/// model-catalog: the message box's model list and the settings' default model are the five aliases.
+pub const MODEL_CATALOG: bool = false;
+
 /// github-ref-cards:the numbers in a reply are not read: `#123` is text, and an address the link it was.
 pub const GITHUB_REF_CARDS: bool = false;

@@ -18,7 +18,7 @@ use gasho_gpui::motion::Spring;
 use gasho_gpui::notify;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::state::{
-    ANTIGRAVITY, AgentDefault, AgentDefaultField, AgentModel, CLAUDE, CODEX, ClientToHub, CommandResult,
+    ANTIGRAVITY, AgentDefault, AgentDefaultField, AgentModel, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult,
     MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, QWEN, TranscriptEntry, WorktreeHeading, agent_name,
 };
 use gasho_gpui::transcript_group;
@@ -305,6 +305,8 @@ pub(super) struct Settings {
     plugin_item: Cell<Option<usize>>,
     /// Where the page is scrolled to.
     pub(super) scroll: ScrollHandle,
+    /// The default model's cards show Claude Code's other models after 「その他のモデル」.
+    models_more: bool,
 }
 
 impl Settings {
@@ -1177,6 +1179,8 @@ struct ModelCard {
     name: String,
     description: Option<String>,
     disabled: bool,
+    /// It is pressed also while it is marked: 「その他のモデル」, which opens and closes.
+    toggles: bool,
 }
 
 /// How many columns the model cards are laid in on `page` (gasho-web's `grid-cols-[repeat(auto-fill,minmax(min(13rem,
@@ -1225,7 +1229,7 @@ fn model_cards(
                     |b| b.border_color(border()).bg(BACKGROUND()),
                 )
                 .when(model.disabled, |b| b.cursor_not_allowed())
-                .when(!model.disabled && !on, |b| b.cursor_pointer())
+                .when(!model.disabled && (!on || model.toggles), |b| b.cursor_pointer())
                 .child(
                     div()
                         .flex_1()
@@ -1250,7 +1254,7 @@ fn model_cards(
             if model.disabled {
                 return card.opacity(0.5).into_any_element();
             }
-            let pick = pick.clone().filter(|_| !on);
+            let pick = pick.clone().filter(|_| !on || model.toggles);
             pressable(
                 card,
                 &settings.stops.get(format!("{id}-card-{i}"), cx),
@@ -1264,6 +1268,141 @@ fn model_cards(
         }))
 }
 
+/// The models of the working servers' Claude Codes (their default accounts' lists, 4rtofl/Gasho.Epic#1159), each
+/// once, in the order the first to list it gives: a new session's default model is picked from them. None while none
+/// was read, and the five aliases are offered as before.
+fn default_catalog(machines: &[MachineInfo]) -> Option<Vec<CatalogModel>> {
+    let mut seen = HashSet::new();
+    let catalog: Vec<CatalogModel> = machines
+        .iter()
+        .filter_map(|m| m.model_catalog.as_deref())
+        .flatten()
+        .filter(|m| seen.insert(m.value.clone()))
+        .cloned()
+        .collect();
+    (!catalog.is_empty()).then_some(catalog)
+}
+
+/// What picking a default model's card does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum CardPick {
+    /// Sets the default model: none for Claude Code's own default.
+    Model(Option<String>),
+    /// Opens or closes 「その他のモデル」.
+    More,
+    /// Nothing: the card is not to be picked.
+    Nothing,
+}
+
+/// The default model's cards made from Claude Code's list, what picking each does, and the one picked.
+struct DefaultModelCards {
+    cards: Vec<ModelCard>,
+    picks: Vec<CardPick>,
+    at: Option<usize>,
+}
+
+/// The cards of a new session's default model from the working servers' `catalog` ([`model::arrange`]): 既定, the
+/// upper rows, and 「その他のモデル」 last, after which the other models are shown where `open`; closed, it names and
+/// marks the `current` one where that is among them. A default none of them is comes first, not to be picked.
+fn default_model_cards(catalog: &[CatalogModel], current: Option<&str>, open: bool) -> DefaultModelCards {
+    let (top, more) = model::arrange(catalog);
+    let card = |m: &CatalogModel| ModelCard {
+        name: if m.display_name.is_empty() {
+            m.value.clone()
+        } else {
+            m.display_name.clone()
+        },
+        description: m.description.clone().filter(|d| !d.is_empty()),
+        disabled: false,
+        toggles: false,
+    };
+    let mut list = DefaultModelCards {
+        cards: Vec::new(),
+        picks: Vec::new(),
+        at: None,
+    };
+    let listed = current.is_none_or(|c| c == "default" || catalog.iter().any(|m| m.value == c));
+    if let Some(current) = current.filter(|_| !listed) {
+        list.cards.push(ModelCard {
+            name: current.to_owned(),
+            description: Some("この working server の Claude Code の一覧にありません".into()),
+            disabled: true,
+            toggles: false,
+        });
+        list.picks.push(CardPick::Nothing);
+        list.at = Some(0);
+    }
+    for m in top {
+        if m.value == "default" {
+            list.cards.push(ModelCard {
+                name: "既定".into(),
+                description: Some("working server の Claude Code の設定のまま".into()),
+                disabled: false,
+                toggles: false,
+            });
+            list.picks.push(CardPick::Model(None));
+            if current.is_none_or(|c| c == "default") {
+                list.at = Some(list.cards.len() - 1);
+            }
+            continue;
+        }
+        if current == Some(m.value.as_str()) {
+            list.at = Some(list.cards.len());
+        }
+        list.cards.push(card(m));
+        list.picks.push(CardPick::Model(Some(m.value.clone())));
+    }
+    if more.is_empty() {
+        return list;
+    }
+    let behind = more.iter().find(|m| Some(m.value.as_str()) == current);
+    if !open && behind.is_some() {
+        list.at = Some(list.cards.len());
+    }
+    list.cards.push(ModelCard {
+        name: "その他のモデル".into(),
+        description: behind.filter(|_| !open).map(|m| card(m).name),
+        disabled: false,
+        toggles: true,
+    });
+    list.picks.push(CardPick::More);
+    if open {
+        for m in more {
+            if current == Some(m.value.as_str()) {
+                list.at = Some(list.cards.len());
+            }
+            list.cards.push(card(m));
+            list.picks.push(CardPick::Model(Some(m.value.clone())));
+        }
+    }
+    list
+}
+
+/// The card of the default model, made from the working servers' Claude Code lists (the trial feature
+/// [`MODEL_CATALOG`](gasho_gpui::trial::MODEL_CATALOG)).
+fn catalog_model_cards(catalog: &[CatalogModel], page: &Page, cx: &Context<Root>) -> Div {
+    let settings = page.settings;
+    let current = page
+        .live
+        .machines
+        .server
+        .as_ref()
+        .and_then(|s| s.default_model.as_deref());
+    let list = default_model_cards(catalog, current, settings.models_more);
+    let picks = list.picks;
+    let pending = settings.model.pending.is_some();
+    let listener = cx.listener(move |this, &i: &usize, _, cx| match picks.get(i) {
+        Some(CardPick::More) => {
+            this.settings.models_more = !this.settings.models_more;
+            cx.notify();
+        }
+        Some(CardPick::Model(value)) if !pending => this.set_default(Section::Model, value.as_deref(), cx),
+        _ => {}
+    });
+    let pick = Rc::new(move |i, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as PickCard;
+    model_cards("claude-model", list.cards, list.at, Some(pick), page, cx)
+}
+
 /// Claude Code's category: whether it is the default agent, and the model and effort level its new sessions start
 /// with (gasho-web's `ClaudeDefaults`).
 fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
@@ -1273,6 +1412,7 @@ fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
         return shown;
     };
     let machines = &live.machines.list;
+    let catalog = default_catalog(machines).filter(|_| gasho_gpui::trial::MODEL_CATALOG);
     let offers_fable = offers_fable(machines);
     let has_pro = machines
         .iter()
@@ -1287,6 +1427,7 @@ fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
         name: "Fable".into(),
         description: Some("Pro プランでは使えません".into()),
         disabled: true,
+        toggles: false,
     });
     let first = usize::from(unshown.is_some());
     let values: Vec<Option<&'static str>> = models.iter().map(|&(id, ..)| (id != "default").then_some(id)).collect();
@@ -1300,6 +1441,7 @@ fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
                 description.into()
             }),
             disabled: false,
+            toggles: false,
         }))
         .collect();
     let pick = settings.model.pending.is_none().then(|| {
@@ -1328,8 +1470,12 @@ fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(model_cards("claude-model", cards, at, pick, page, cx))
-                .when(has_pro, |b| {
+                .child(match &catalog {
+                    // Claude Code's list says what each account can use.
+                    Some(catalog) => catalog_model_cards(catalog, page, cx),
+                    None => model_cards("claude-model", cards, at, pick, page, cx),
+                })
+                .when(has_pro && catalog.is_none(), |b| {
                     b.child(div().tw_text_xs().text_color(MUTED_FG()).child(concat!(
                         "Pro プランの working server では Fable を使えません。",
                         "既定のモデルが Fable でも、Claude Code の既定のモデルで起動します。"
@@ -1414,16 +1560,19 @@ fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div>
         name: "既定".into(),
         description: Some(format!("working server の {name} の設定のまま")),
         disabled: false,
+        toggles: false,
     })
     .chain(unlisted.map(|id| ModelCard {
         name: id.to_owned(),
         description: Some("一覧にありません".into()),
         disabled: false,
+        toggles: false,
     }))
     .chain(models.iter().map(|m| ModelCard {
         name: m.name.clone(),
         description: None,
         disabled: false,
+        toggles: false,
     }))
     .collect();
     let at = values.iter().position(|value| value.as_deref() == model);
@@ -2686,6 +2835,105 @@ fn versions(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The model cards' names, the one picked with a "*".
+    fn card_names(list: &DefaultModelCards) -> Vec<String> {
+        list.cards
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                if list.at == Some(i) {
+                    format!("{}*", c.name)
+                } else {
+                    c.name.clone()
+                }
+            })
+            .collect()
+    }
+
+    fn catalog_machine(id: &str, catalog: serde_json::Value) -> MachineInfo {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "name": id, "connected": true, "modelCatalog": catalog
+        }))
+        .expect("a machine")
+    }
+
+    // 「設定の既定のモデルの一覧を、それから作る」: the working servers' lists, the first one's order, with Mythos 5.2
+    // among the upper cards and 「その他のモデル」 as the last, which opens the others after it.
+    #[test]
+    fn with_the_catalog_the_default_model_is_picked_from_it_and_the_other_models_open_from_the_last_card() {
+        let first = catalog_machine(
+            "m1",
+            serde_json::json!([
+                {"value": "default", "displayName": "Default (recommended)"},
+                {"value": "opus", "displayName": "Opus 5.5", "description": "Most capable"},
+                {"value": "claude-opus-4-8", "displayName": "Opus 4.8", "overflow": true},
+                {"value": "claude-mythos-5-2", "displayName": "Mythos 5.2", "overflow": true}
+            ]),
+        );
+        let second = catalog_machine(
+            "m2",
+            serde_json::json!([
+                {"value": "default", "displayName": "Default (recommended)"},
+                {"value": "sonnet", "displayName": "Sonnet 5.5"},
+                {"value": "claude-opus-4-7", "displayName": "Opus 4.7", "overflow": true}
+            ]),
+        );
+        let machines = vec![first, second];
+        let catalog = default_catalog(&machines).expect("the working servers' lists");
+        let list = default_model_cards(&catalog, None, false);
+        assert_eq!(
+            card_names(&list),
+            ["既定*", "Opus 5.5", "Sonnet 5.5", "Mythos 5.2", "その他のモデル"]
+        );
+        assert_eq!(
+            list.cards[0].description.as_deref(),
+            Some("working server の Claude Code の設定のまま")
+        );
+        assert_eq!(list.cards[1].description.as_deref(), Some("Most capable"));
+        assert_eq!(
+            list.picks,
+            [
+                CardPick::Model(None),
+                CardPick::Model(Some("opus".into())),
+                CardPick::Model(Some("sonnet".into())),
+                CardPick::Model(Some("claude-mythos-5-2".into())),
+                CardPick::More,
+            ]
+        );
+        // Opened: the other models after it.
+        let list = default_model_cards(&catalog, Some("claude-opus-4-7"), true);
+        assert_eq!(
+            card_names(&list),
+            [
+                "既定",
+                "Opus 5.5",
+                "Sonnet 5.5",
+                "Mythos 5.2",
+                "その他のモデル",
+                "Opus 4.8",
+                "Opus 4.7*"
+            ]
+        );
+        assert_eq!(list.picks[6], CardPick::Model(Some("claude-opus-4-7".into())));
+        // Closed with one of them picked: the last card names it, marked.
+        let list = default_model_cards(&catalog, Some("claude-opus-4-7"), false);
+        assert_eq!(card_names(&list)[4], "その他のモデル*");
+        assert_eq!(list.cards[4].description.as_deref(), Some("Opus 4.7"));
+        // A default no list has: shown first, not to be picked.
+        let list = default_model_cards(&catalog, Some("claude-gone-1"), false);
+        assert_eq!(card_names(&list)[0], "claude-gone-1*");
+        assert!(list.cards[0].disabled);
+    }
+
+    // 「届いていないとき・Beta が off のときは今の形のまま」: no list read, the five as before.
+    #[test]
+    fn without_a_catalog_the_default_model_is_one_of_the_five() {
+        let old: MachineInfo =
+            serde_json::from_value(serde_json::json!({"id": "m1", "name": "m1", "connected": true})).unwrap();
+        assert_eq!(default_catalog(&[old]), None);
+        assert_eq!(default_catalog(&[]), None);
+    }
 
     fn pending(request_id: &str) -> PendingChange {
         PendingChange {

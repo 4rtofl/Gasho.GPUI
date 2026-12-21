@@ -129,10 +129,10 @@ use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
-    ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES, GashoNotification, HiddenTranscripts,
-    HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode, QuestionAnswer,
-    SentFileKind, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry,
-    TranscriptRole, Watching, WorktreeHeading, agent_of, agent_speaker, display_name,
+    ANTIGRAVITY, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult, FEATURES, GashoNotification,
+    HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode,
+    QuestionAnswer, SentFileKind, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
+    TranscriptEntry, TranscriptRole, Watching, WorktreeHeading, agent_of, agent_speaker, display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::turns;
@@ -865,8 +865,10 @@ pub struct Picks {
 impl Picks {
     /// What the session now runs with is no longer picked: the buttons follow the session again (gasho-web's effects
     /// in `Composer`, `views/session.tsx`).
-    fn settle(&mut self, machine: &MachineInfo, session: &SessionInfo) {
-        let current = model::current(&machine.models, session.model.as_deref());
+    /// The session's model is told by the names of Claude Code's `catalog` where there is one.
+    fn settle(&mut self, machine: &MachineInfo, session: &SessionInfo, catalog: Option<&[CatalogModel]>) {
+        let names = catalog.map_or_else(|| machine.models.clone(), model::catalog_options);
+        let current = model::current(&names, session.model.as_deref());
         if self
             .model
             .as_ref()
@@ -939,7 +941,7 @@ mod picks_tests {
             ..SessionInfo::default()
         };
         let mut picks = sent.clone();
-        picks.settle(&machine, &session);
+        picks.settle(&machine, &session, None);
         assert_eq!((picks.ultracode, picks.fast), (Some(true), None));
     }
 }
@@ -1245,6 +1247,8 @@ struct Detail {
     /// The icons asked for, read or not.
     asked_avatars: HashSet<String>,
     picks: Picks,
+    /// The model list shows 「その他のモデル」 in its place: set as its last row is picked, cleared as it opens.
+    models_more: bool,
     history: History,
     /// What its Claude Code takes after "/", once read.
     skills: Option<Vec<SkillInfo>>,
@@ -1398,6 +1402,7 @@ impl Detail {
             ref_avatars: Rc::default(),
             asked_avatars: HashSet::new(),
             picks: Picks::default(),
+            models_more: false,
             history: History::default(),
             skills: None,
             skills_at: None,
@@ -4172,14 +4177,22 @@ impl Root {
         }
         // Only what differs from what the session uses now is switched; a session of an API connection keeps its model.
         let picks = &detail.picks;
+        let catalog = pickers::catalog_of(machine, session);
+        let names = catalog.map_or_else(|| machine.models.clone(), model::catalog_options);
         let model = picks.model.clone().filter(|id| {
-            pickers::api_connection(machine, session).is_none()
-                && model::switches(&machine.models, session.model.as_deref(), id)
+            pickers::api_connection(machine, session).is_none() && model::switches(&names, session.model.as_deref(), id)
         });
+        // Not an effort level that the model the next reply runs on does not take, by Claude Code's list.
+        let next = pickers::next_claude_model(machine, session, picks, catalog);
+        let takes = |e: &String| {
+            catalog
+                .and_then(|c| model::catalog_efforts(c, &next))
+                .is_none_or(|levels| levels.contains(e))
+        };
         let effort = picks
             .effort
             .clone()
-            .filter(|e| model::supports(&machine.features, "effort") && Some(e) != session.effort.as_ref());
+            .filter(|e| model::supports(&machine.features, "effort") && Some(e) != session.effort.as_ref() && takes(e));
         let ultracode = picks
             .ultracode
             .filter(|u| model::supports(&machine.features, "ultracode") && *u != session.ultracode);
@@ -4187,7 +4200,7 @@ impl Root {
         let fast = picks.fast.filter(|f| {
             *f != session.fast
                 && gasho_gpui::trial::PROMPT_TOOLS
-                && pickers::fast_offered(machine, session, &pickers::next_claude_model(machine, session, picks))
+                && pickers::fast_offered(machine, session, &next, catalog)
         });
         // An agent that lists its own models switches among them instead.
         let own = machine
@@ -4375,11 +4388,13 @@ impl Root {
                 .machines
                 .session(&detail.transcript.machine, &detail.transcript.session_id)
         {
-            detail.picks.settle(machine, session);
+            detail
+                .picks
+                .settle(machine, session, pickers::catalog_of(machine, session));
         }
         self.kept_picks.retain(|(machine, session_id), picks| {
             if let Some((machine, session)) = live.machines.session(machine, session_id) {
-                picks.settle(machine, session);
+                picks.settle(machine, session, pickers::catalog_of(machine, session));
             }
             *picks != Picks::default()
         });
@@ -8283,6 +8298,15 @@ impl Root {
 
     /// Keeps `pick` for the next message, and `close`s the popover it was picked in.
     fn pick(&mut self, pick: pickers::Pick, close: bool, cx: &mut Context<Self>) {
+        if let pickers::Pick::More(more) = pick {
+            // The list stays open, the keys on its first row.
+            if let Some(detail) = self.detail_mut() {
+                detail.models_more = more;
+            }
+            self.list_keys.active = Some(0);
+            cx.notify();
+            return;
+        }
         if let Some(detail) = self.detail_mut() {
             pick.keep(&mut detail.picks);
         }
@@ -8309,7 +8333,8 @@ impl Root {
         let (Some((machine, session)), Some(detail)) = (live.open_session(), &live.detail) else {
             return false;
         };
-        let Some(pickers) = pickers::pickers(machine, session, &detail.picks) else {
+        let catalog = pickers::catalog_of(machine, session);
+        let Some(pickers) = pickers::pickers(machine, session, &detail.picks, catalog) else {
             return false;
         };
         let Some(slider) = &pickers.efforts else {

@@ -67,6 +67,12 @@ pub const CTRL_ENTER_SEND: bool = true;
 /// (an Opus, a Sonnet or a Mythos), and an account of Claude Code set as in it from its 「…」 in the one list of accounts.
 pub const CVP_MODEL_LABEL: bool = true;
 
+/// model-catalog (4rtofl/Gasho.Epic#1159): the message box's model list and the settings' default model are made from
+/// all the models Claude Code offers an account ([`crate::state::MachineInfo::model_catalog`], an account's
+/// [`crate::state::AgentAccount::model_catalog`]), the other models in 「その他のモデル」, and a model is sent by its
+/// `value`. Where no list came, the five aliases as before.
+pub const MODEL_CATALOG: bool = true;
+
 /// github-ref-cards (4rtofl/Gasho.Epic#1156): the numbers of GitHub's issues and pull requests in an agent's reply are
 /// links, and the pointer resting on one opens its card, where gasho-daemon reads GitHub
 /// ([`crate::state::MachineInfo::can_read_github_refs`], [`crate::github_refs::cards_for`]).
