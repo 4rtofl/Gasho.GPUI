@@ -152,3 +152,62 @@ fn with_the_beta_feature_off_no_view_is_added() {
     assert!(BETA_FEATURES.contains(&WASM_PLUGINS));
     assert_eq!(WASM_PLUGINS, "wasm-plugins");
 }
+
+#[test]
+fn a_pick_is_found_in_the_newest_reply_that_has_it() {
+    use gasho_gpui::plugin_views::{AnswerPick, answer_pick};
+    use gasho_gpui::state::TranscriptEntry;
+    let entries: Vec<TranscriptEntry> = serde_json::from_value(json!([
+        {"uuid": "1", "role": "assistant", "blocks": [{"type": "text", "text": "合掌は古い言葉です。"}]},
+        {"uuid": "2", "role": "user", "blocks": [{"type": "text", "text": "合掌とは"}]},
+        {"uuid": "3", "role": "assistant", "blocks": [{"type": "text", "text": "**合掌**は手を合わせること。"}, {"type": "text", "text": "以上です。"}]},
+    ]))
+    .unwrap();
+    assert_eq!(
+        answer_pick(&entries, " 合掌 "),
+        AnswerPick {
+            selected: "合掌".into(),
+            reply: "**合掌**は手を合わせること。\n\n以上です。".into(),
+            before: "**".into(),
+            after: "**は手を合わせること。\n\n以上です。".into(),
+        }
+    );
+    assert_eq!(answer_pick(&entries, "古い言葉").reply, "合掌は古い言葉です。");
+    assert_eq!(answer_pick(&entries, "どこにもない").reply, "どこにもない");
+}
+
+/// The view of a selection carries the session its reply is of (the app part's daemons.call goes to its machine).
+#[test]
+fn a_view_is_opened_with_the_session_and_the_pick() {
+    use gasho_gpui::plugin_views::{AnswerPick, ViewOpen};
+    use gasho_gpui::state::SessionInfo;
+    let open = ViewOpen {
+        slot: "answer-selection".into(),
+        id: "meaning".into(),
+        session: Some(("m1".into(), "s1".into())),
+        pick: Some(AnswerPick {
+            selected: "合掌".into(),
+            reply: "合掌です".into(),
+            before: String::new(),
+            after: "です".into(),
+        }),
+        narrow: false,
+    };
+    assert_eq!(
+        open.to_json(),
+        json!({"slot": "answer-selection", "id": "meaning", "sessionId": "s1", "selectedText": "合掌",
+            "replyText": "合掌です", "textBefore": "", "textAfter": "です",
+            "app": {"kind": "gpui", "revision": 1, "narrow": false, "settings": {}}})
+    );
+    let mut ms = machines();
+    ms[0].sessions = vec![SessionInfo {
+        session_id: "s1".into(),
+        cwd: "/w".into(),
+        ..SessionInfo::default()
+    }];
+    let c = open.to_context(&ms, &serde_json::Map::new());
+    let session = c.session.unwrap();
+    assert_eq!((session.machine.as_str(), session.id.as_str()), ("m1", "s1"));
+    assert_eq!(c.selected_text.as_deref(), Some("合掌"));
+    assert_eq!(c.app.kind, "gpui");
+}
