@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use gasho_gpui::{
-    file_text::parent_path,
+    file_text::{base_name, parent_path},
     state::{ClientToHub, HubToClient},
 };
 use gpui::{
@@ -330,53 +330,47 @@ impl Root {
         } else {
             &self.parts.dock_motion
         };
-        let body = match &self.panel {
-            SidePanel::None => return None,
-            SidePanel::Terminal => AnyView::from(self.parts.terminal.clone()).into_any_element(),
-            SidePanel::Graph { repo } => {
-                if let Some((machine, session)) = live.machines.session(machine, session_id) {
-                    graph_panel::render(
-                        session,
-                        machine.connected && matches!(live.link, Link::Online),
-                        (!machine.connected).then(|| format!("{} はオフラインです。", machine.name)),
-                        repo.as_deref(),
-                        &self.graph,
-                        width,
-                        alone,
-                        layer,
-                        cx,
+        let body = match (&self.panel, live.machines.session(machine, session_id)) {
+            (SidePanel::None, _) => return None,
+            (SidePanel::Terminal, _) => AnyView::from(self.parts.terminal.clone()).into_any_element(),
+            (SidePanel::Graph { repo }, Some((machine, session))) => graph_panel::render(
+                session,
+                machine.connected && matches!(live.link, Link::Online),
+                (!machine.connected).then(|| format!("{} はオフラインです。", machine.name)),
+                repo.as_deref(),
+                &self.graph,
+                width,
+                alone,
+                layer,
+                cx,
+            )
+            .into_any_element(),
+            (SidePanel::Folder { .. } | SidePanel::File { .. }, Some(_)) => {
+                files_panel::render(self, detail, alone, width, layer, cx)
+            }
+            // gasho-web's `Missing` of the graph and of the files: why, in place of what the panel shows.
+            (panel, None) => {
+                let name = live
+                    .machines
+                    .list
+                    .iter()
+                    .find(|m| m.id == machine)
+                    .map(|m| m.name.as_str());
+                div()
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .when(!alone, |b| b.child(not_found_heading(panel).beside(cx)))
+                    .child(
+                        div()
+                            .debug_selector(|| "panel-not-found".into())
+                            .px_4()
+                            .py_4()
+                            .tw_text_sm()
+                            .text_color(MUTED_FG())
+                            .child(session_not_found(live.machines.received, name)),
                     )
                     .into_any_element()
-                } else {
-                    let heading = Heading {
-                        title: graph_panel::TITLE.into(),
-                        subtitle: None,
-                        actions: Vec::new(),
-                    };
-                    let name = live
-                        .machines
-                        .list
-                        .iter()
-                        .find(|m| m.id == machine)
-                        .map(|m| m.name.as_str());
-                    div()
-                        .flex()
-                        .flex_col()
-                        .size_full()
-                        .when(!alone, |b| b.child(heading.beside(cx)))
-                        .child(
-                            div()
-                                .px_4()
-                                .py_4()
-                                .tw_text_sm()
-                                .text_color(MUTED_FG())
-                                .child(session_not_found(live.machines.received, name)),
-                        )
-                        .into_any_element()
-                }
-            }
-            SidePanel::Folder { .. } | SidePanel::File { .. } => {
-                files_panel::render(self, detail, alone, width, layer, cx)
             }
         };
         Some(body)
@@ -619,32 +613,41 @@ impl Root {
             return None;
         };
         let layer = &self.parts.root_motion;
-        let heading = match &self.panel {
-            SidePanel::None => return None,
-            SidePanel::Terminal => terminal::heading(self, cx),
-            SidePanel::Graph { repo } => match live.machines.session(machine, session_id) {
-                Some((machine, session)) => graph_panel::heading(
-                    session,
-                    machine.connected && matches!(live.link, Link::Online),
-                    repo.as_deref(),
-                    &self.graph,
-                    layer,
-                    cx,
-                ),
-                None => Heading {
-                    title: graph_panel::TITLE.into(),
-                    subtitle: None,
-                    actions: Vec::new(),
-                },
-            },
-            SidePanel::Folder { .. } | SidePanel::File { .. } => files_panel::heading(self, layer, cx)?,
+        let heading = match (&self.panel, live.machines.session(machine, session_id)) {
+            (SidePanel::None, _) => return None,
+            (SidePanel::Terminal, _) => terminal::heading(self, cx),
+            (SidePanel::Graph { repo }, Some((machine, session))) => graph_panel::heading(
+                session,
+                machine.connected && matches!(live.link, Link::Online),
+                repo.as_deref(),
+                &self.graph,
+                layer,
+                cx,
+            ),
+            (SidePanel::Folder { .. } | SidePanel::File { .. }, Some(_)) => files_panel::heading(self, layer, cx)?,
+            (panel, None) => not_found_heading(panel),
         };
         Some(heading.in_top_bar(cx))
     }
 }
 
-/// What the graph of a session not found says (gasho-web's `GraphPanel`): 「読み込み中…」 until the Gasho server's first
-/// snapshot (`synced`), then why, by the name of its working server, `machine`, where it is known.
+/// The heading of the graph or the files of a session not found: their title only (gasho-web's `Missing`).
+fn not_found_heading(panel: &SidePanel) -> Heading {
+    let title = match panel {
+        SidePanel::Folder { .. } => files_panel::TITLE.into(),
+        SidePanel::File { path } => base_name(path).to_owned().into(),
+        _ => graph_panel::TITLE.into(),
+    };
+    Heading {
+        title,
+        subtitle: None,
+        actions: Vec::new(),
+    }
+}
+
+/// What the graph or the files of a session not found say (gasho-web's `GraphPanel` and `Missing`): 「読み込み中…」
+/// until the Gasho server's first snapshot (`synced`), then why, by the name of its working server, `machine`, where
+/// it is known.
 fn session_not_found(received: bool, machine: Option<&str>) -> String {
     if received {
         format!(
@@ -701,6 +704,23 @@ mod tests {
             session_not_found(true, None),
             "このセッションは見つかりません。終了したか、この working server の gasho-daemon が接続していません。"
         );
+    }
+
+    // gasho-web's `Missing`: a panel of a session not found keeps its title (「ファイル」 for a folder, a file's name),
+    // without what is said under it and the buttons.
+    #[test]
+    fn a_panel_of_a_session_not_found_keeps_its_title_only() {
+        let file = not_found_heading(&SidePanel::File {
+            path: "docs/a.md".into(),
+        });
+        assert_eq!(
+            (file.title.as_ref(), file.subtitle, file.actions.len()),
+            ("a.md", None, 0)
+        );
+        let folder = not_found_heading(&SidePanel::Folder { path: "docs".into() });
+        assert_eq!(folder.title.as_ref(), "ファイル");
+        let graph = not_found_heading(&SidePanel::Graph { repo: None });
+        assert_eq!(graph.title.as_ref(), graph_panel::TITLE);
     }
 
     #[test]

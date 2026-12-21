@@ -38,8 +38,9 @@ use gasho_gpui::state::{
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, basename, shown_status};
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, ScrollEvent, ScrollHandle,
-    SharedString, Stateful, Window, deferred, div, point, prelude::*, px,
+    AnyElement, App, AvailableSpace, Bounds, Context, Div, FontWeight, MouseButton, MouseDownEvent, Pixels, Point,
+    ScrollEvent, ScrollHandle, SharedString, Size, Stateful, Window, canvas, deferred, div, point, prelude::*, px,
+    size,
 };
 
 use super::accounts::{account_choice_name, account_name};
@@ -642,7 +643,6 @@ pub fn render_tabs(
     layers: RootLayers,
     // The row lies at the window's top right, where the window's buttons are ([`super::window_controls`]).
     room: bool,
-    window_width: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let (machine, worktree, sessions, reactions) = if let Some((key, machine, tabs)) = worktree_tabs(live) {
@@ -742,7 +742,6 @@ pub fn render_tabs(
         Some(&sort.scroll),
         layers,
         room,
-        window_width,
         cx,
     )
     // Outside the tabs, so it stays in view however far they scroll.
@@ -807,7 +806,6 @@ pub(super) fn render_worktree_tabs(
     machine: &MachineInfo,
     popover: Option<Popover>,
     layers: RootLayers,
-    window_width: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let worktree = match &live.route {
@@ -824,7 +822,6 @@ pub(super) fn render_worktree_tabs(
         None,
         layers,
         super::window_controls::shown(),
-        window_width,
         cx,
     )
 }
@@ -850,7 +847,6 @@ fn tab_bar(
     scroll: Option<&ScrollHandle>,
     layers: RootLayers,
     room: bool,
-    window_width: f32,
     cx: &Context<Root>,
 ) -> gpui::Div {
     let launching = live.tab_launching();
@@ -917,15 +913,14 @@ fn tab_bar(
                     }),
                 )
                 .when(history_open, |b| {
-                    b.child(render_history(
+                    b.child(place_history(render_history(
                         history,
                         machine,
                         folder.as_deref(),
                         marks,
-                        history_width(window_width),
                         layers.popovers,
                         cx,
-                    ))
+                    )))
                 }),
         )
         .children(tabbed.sessions)
@@ -1339,23 +1334,62 @@ fn history_options(choices: &[&gasho_gpui::state::AgentAccount]) -> Vec<SelectOp
         .collect()
 }
 
-/// The worktree's past conversations, under the history button: above them, the accounts to open each agent's with
-/// where they can be picked; once one opened with something to tell, that and 「開く」 in their place.
-/// The past conversations' list: 384px (`w-96`), no wider than the window less 12px on each side
-/// (`max-w-[calc(100vw-24px)]`).
-fn history_width(window_width: f32) -> f32 {
-    384f32.min(window_width - 24.)
+/// How far the past conversations' list keeps from the window's edges (`collisionPadding={12}`).
+const HISTORY_EDGE: f32 = 12.;
+/// How far under its button the list opens (`sideOffset={4}`).
+const HISTORY_GAP: f32 = 4.;
+
+/// Where the past conversations' list goes for the history button drawn at `button` in a window `viewport` large, as
+/// Radix's `Popover` places gasho-web's (`align="start"`): the bounds it may fill. 384px wide (`w-96`), no wider than
+/// the window less [`HISTORY_EDGE`] on each side (`max-w-[calc(100vw-24px)]`); [`HISTORY_GAP`] under the button at its
+/// left, moved in to keep [`HISTORY_EDGE`] from the window's sides (`shift`) yet beside the button (`limitShift`, as the
+/// tabs scroll); as high as the room under it less [`HISTORY_EDGE`]
+/// (`max-h-(--radix-popover-content-available-height)`).
+fn history_frame(button: Bounds<Pixels>, viewport: Size<Pixels>) -> Bounds<Pixels> {
+    let edge = px(HISTORY_EDGE);
+    let width = px(384.).min(viewport.width - edge * 2.);
+    let left = button
+        .left()
+        .min(viewport.width - edge - width)
+        .max(edge)
+        .min(button.right())
+        .max(button.left() - width);
+    let top = button.bottom() + px(HISTORY_GAP);
+    Bounds::new(
+        point(left, top),
+        size(width, (viewport.height - edge - top).max(px(0.))),
+    )
 }
 
+/// The past conversations' list, drawn over the window at the place [`history_frame`] finds for it from where the
+/// history button, which this fills, is drawn.
+fn place_history(list: Stateful<Div>) -> impl IntoElement {
+    canvas(
+        move |button, window, cx| {
+            let frame = history_frame(button, window.viewport_size());
+            let mut list = list.w(frame.size.width).max_h(frame.size.height).into_any_element();
+            list.layout_as_root(size(AvailableSpace::MaxContent, AvailableSpace::MaxContent), window, cx);
+            window.defer_draw(list, frame.origin, 1, None);
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// The worktree's past conversations, for [`place_history`] to put under the history button: above them, the accounts
+/// to open each agent's with where they can be picked; once one opened with something to tell, that and 「開く」 in
+/// their place.
 fn render_history(
     history: &History,
     machine: Option<&MachineInfo>,
     folder: Option<&str>,
     marks: bool,
-    width: f32,
     over: &Slots,
     cx: &Context<Root>,
-) -> impl IntoElement + use<> {
+) -> Stateful<Div> {
     let resuming = history.resuming.as_ref().map(|(_, session_id)| session_id.as_str());
     let body = if let Some((_, notice)) = &history.notice {
         div()
@@ -1436,6 +1470,7 @@ fn render_history(
             .id("history-list")
             .debug_selector(|| "history-list".into())
             .max_h(px(384.))
+            .min_h_0()
             .overflow_y_scroll()
             .flex()
             .flex_col()
@@ -1520,47 +1555,40 @@ fn render_history(
     } else {
         div().into_any_element()
     };
-    deferred(
-        div()
-            .id("history-popover")
-            .debug_selector(|| "history-popover".into())
-            .absolute()
-            .top(px(38.))
-            .left_0()
-            .w(px(width))
-            .flex()
-            .flex_col()
-            .p(px(6.))
-            .rounded(px(RADIUS_XL))
-            .border_1()
-            .border_color(border())
-            .bg(SURFACE())
-            .shadow(TwShadow::Xl.layers())
-            .tw_text_sm()
-            .occlude()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))
-            .child(
+    div()
+        .id("history-popover")
+        .debug_selector(|| "history-popover".into())
+        .flex()
+        .flex_col()
+        .p(px(6.))
+        .rounded(px(RADIUS_XL))
+        .border_1()
+        .border_color(border())
+        .bg(SURFACE())
+        .shadow(TwShadow::Xl.layers())
+        .tw_text_sm()
+        .occlude()
+        .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))
+        .child(
+            div()
+                .px_2()
+                .pt_1()
+                .pb(px(6.))
+                .tw_text_xs()
+                .text_color(MUTED_FG())
+                .child("過去の会話"),
+        )
+        .child(body)
+        .when_some(history.error.clone(), |b, error| {
+            b.child(
                 div()
                     .px_2()
-                    .pt_1()
-                    .pb(px(6.))
+                    .pt(px(6.))
                     .tw_text_xs()
-                    .text_color(MUTED_FG())
-                    .child("過去の会話"),
+                    .text_color(DESTRUCTIVE())
+                    .child(error),
             )
-            .child(body)
-            .when_some(history.error.clone(), |b, error| {
-                b.child(
-                    div()
-                        .px_2()
-                        .pt(px(6.))
-                        .tw_text_xs()
-                        .text_color(DESTRUCTIVE())
-                        .child(error),
-                )
-            }),
-    )
-    .with_priority(1)
+        })
 }
 
 pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context<Root>) -> impl IntoElement + use<> {
@@ -2374,6 +2402,81 @@ mod history {
             root.ws_event(ws::Event::Connected, cx);
             assert_eq!(sent(), None, "closed: not read");
         });
+    }
+
+    // Radix's `Popover` as gasho-web's `SessionHistory` places it (`align="start" sideOffset={4}
+    // collisionPadding={12}`, `w-96 max-w-[calc(100vw-24px)]`, `max-h-(--radix-popover-content-available-height)`):
+    // 4px under its button, at its left, moved in to keep 12px from the window's sides even where it would stay in the
+    // window (`shift`), yet beside its button (`limitShift`), and no taller than the room under it less 12px.
+    #[test]
+    fn the_past_conversations_open_under_their_button_12px_inside_the_window() {
+        let window = size(px(1000.), px(600.));
+        let button = |x: f32| gpui::Bounds::new(point(px(x), px(0.)), size(px(36.), px(36.)));
+        let frame = |x: f32| history_frame(button(x), window);
+        assert_eq!(
+            frame(300.),
+            gpui::Bounds::new(point(px(300.), px(40.)), size(px(384.), px(548.))),
+            "room on its right"
+        );
+        assert_eq!(frame(610.).origin.x, px(604.), "6px short of the window's edge");
+        assert_eq!(frame(4.).origin.x, px(12.));
+        assert_eq!(frame(-40.).origin.x, px(-4.), "its button scrolled out at the left");
+        assert_eq!(
+            history_frame(button(16.), size(px(360.), px(600.))),
+            gpui::Bounds::new(point(px(12.), px(40.)), size(px(336.), px(548.))),
+            "a window 360 wide"
+        );
+        assert_eq!(
+            history_frame(button(300.), size(px(1000.), px(300.))).size.height,
+            px(248.)
+        );
+    }
+
+    /// The history button and the past conversations' list, drawn in a window `width` by `height`.
+    fn history_drawn(
+        root: &gpui::Entity<Root>,
+        cx: &mut gpui::VisualTestContext,
+        width: f32,
+        height: f32,
+    ) -> (gpui::Bounds<Pixels>, gpui::Bounds<Pixels>) {
+        cx.simulate_resize(size(px(width), px(height)));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let button = cx.debug_bounds("tabs-history").expect("the button");
+        let list = cx.debug_bounds("history-popover").expect("the list");
+        (button, list)
+    }
+
+    // The list placed as Radix places it, by where its button is drawn: under it at its left in a wide window; in
+    // from the window's edge where it would end 8px short of it; and in a low window, its foot 12px above the
+    // window's, its rows scrolling.
+    #[test]
+    fn the_past_conversations_keep_12px_inside_the_window_where_their_button_is_drawn() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            live(&mut root).machines.list = vec![machine()].into();
+            root.popover = Some(Popover::History);
+            history(&mut root).list = Some((0..12).map(|i| past(&format!("c{i}"), None, "/app-wt")).collect());
+            root
+        });
+        let (button, list) = history_drawn(&root, cx, 1440., 900.);
+        assert_eq!(list.origin, point(button.left(), button.bottom() + px(4.)));
+        assert!(list.bottom() < px(900. - 12.), "room enough: {list:?}");
+
+        let (button, list) = history_drawn(&root, cx, 400., 900.);
+        let unmoved = button.left() + list.size.width;
+        assert!(
+            unmoved > px(388.) && unmoved < px(400.),
+            "it would end in the window: {button:?}"
+        );
+        assert_eq!((list.left(), list.right()), (px(12.), px(388.)));
+
+        let (button, list) = history_drawn(&root, cx, 1440., 400.);
+        assert_eq!(list.top(), button.bottom() + px(4.));
+        assert_eq!(list.bottom(), px(400. - 12.));
+        let rows = cx.debug_bounds("history-list").expect("the rows");
+        assert!(rows.bottom() < list.bottom(), "the rows scroll inside it: {rows:?}");
     }
 }
 

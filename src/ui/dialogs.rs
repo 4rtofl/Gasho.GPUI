@@ -737,7 +737,7 @@ impl Dialog {
                         stops.push((Stop::Search(m.id.clone()), true));
                     }
                     if let Some(field) = focus.repo_fields.get(&m.id) {
-                        stops.push((Stop::RepoField(m.id.clone()), true));
+                        stops.push((Stop::RepoField(m.id.clone()), !busy));
                         stops.push(control(
                             Control::Register(m.id.clone()),
                             repos_ready(d, &m.id, field, cx),
@@ -1572,6 +1572,8 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                                     })
                                     .flex_1()
                                     .min_w_0()
+                                    // `disabled:opacity-60`, while its working server waits.
+                                    .when(d.busy_with(&m.id).is_some(), |b| b.opacity(0.6))
                                     // Tab goes on through the dialog from the field.
                                     .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                                         if event.keystroke.key == "tab"
@@ -3339,34 +3341,56 @@ impl Root {
     }
 
     /// Gives each working server the registering dialog can register with a field of a folder to type in, and takes
-    /// it from those that cannot any longer.
+    /// it from those that cannot any longer. Nothing is typed in a field while its working server waits (gasho-web's
+    /// `disabled={busy !== undefined}`).
     pub(super) fn sync_repo_fields(&mut self, cx: &mut Context<Self>) {
-        let wanted: Vec<String> = match &self.screen {
-            Screen::Connected(live) if matches!(live.dialog, Some(Dialog::Repos(_))) => live
-                .machines
-                .list
-                .iter()
-                .filter(|m| m.connected && m.repos.is_some())
-                .map(|m| m.id.clone())
-                .collect(),
+        let wanted: Vec<(String, bool)> = match &self.screen {
+            Screen::Connected(live) => match &live.dialog {
+                Some(Dialog::Repos(d)) => live
+                    .machines
+                    .list
+                    .iter()
+                    .filter(|m| m.connected && m.repos.is_some())
+                    .map(|m| (m.id.clone(), d.busy_with(&m.id).is_some()))
+                    .collect(),
+                _ => vec![],
+            },
             _ => vec![],
         };
         self.dialog_focus
             .repo_fields
-            .retain(|machine, _| wanted.contains(machine));
-        for machine in wanted {
-            if self.dialog_focus.repo_fields.contains_key(&machine) {
-                continue;
-            }
-            let field = cx.new(|cx| TextInput::new(false, "", super::launcher::FOLDER_PLACEHOLDER, cx));
-            let id = machine.clone();
-            cx.subscribe(&field, move |this, _, event, cx| {
-                if matches!(event, super::input::InputEvent::Submit) {
-                    this.register_typed(&id, cx);
+            .retain(|machine, _| wanted.iter().any(|(wanted, _)| wanted == machine));
+        for (machine, busy) in wanted {
+            let field = match self.dialog_focus.repo_fields.get(&machine) {
+                Some(field) => field.clone(),
+                None => {
+                    let field = cx.new(|cx| TextInput::new(false, "", super::launcher::FOLDER_PLACEHOLDER, cx));
+                    let id = machine.clone();
+                    cx.subscribe(&field, move |this, _, event, cx| {
+                        if matches!(event, super::input::InputEvent::Submit) {
+                            this.register_typed(&id, cx);
+                        }
+                    })
+                    .detach();
+                    self.dialog_focus.repo_fields.insert(machine, field.clone());
+                    field
                 }
-            })
-            .detach();
-            self.dialog_focus.repo_fields.insert(machine, field);
+            };
+            if field.read(cx).is_read_only() != busy {
+                field.update(cx, |field, _| field.set_read_only(busy));
+            }
+        }
+    }
+
+    /// A field of the registering dialog whose working server waits lets the focus go, as Chromium's does a field
+    /// disabled.
+    pub(super) fn blur_waiting_repo_field(&self, window: &mut Window, cx: &mut App) {
+        let waiting = self.dialog_focus.repo_fields.values().any(|field| {
+            let field = field.read(cx);
+            field.is_read_only() && field.focus_handle(cx).is_focused(window)
+        });
+        if waiting {
+            window.blur(cx);
         }
     }
 
@@ -4631,6 +4655,70 @@ mod root_tests {
                 "no field on {m}"
             );
         }
+    }
+
+    // gasho-web's `disabled={busy !== undefined}` on a working server's field: while the server waits to register a
+    // folder or to take a repository off, nothing is typed in the field and a click gives it no focus, Tab passes it
+    // over, and it lets the focus go, as Chromium does a field being disabled; another server's stays usable, and the
+    // field is usable again once the answer comes.
+    #[gpui::test]
+    fn a_server_s_field_takes_nothing_while_the_server_waits(app: &mut gpui::TestAppContext) {
+        use gpui::{Focusable, Modifiers, VisualTestContext};
+
+        use super::super::sidebar::heading::tests::connect_to;
+        use super::super::tests::hub_event;
+
+        let (root, cx) = repos_window(
+            app,
+            vec![
+                json!({"id": "m1", "name": "box", "connected": true, "repos": [{"path": "/r1"}], "folderRepos": []}),
+                json!({"id": "m3", "name": "other", "connected": true, "repos": [], "folderRepos": []}),
+            ],
+        );
+        let field = root.read_with(cx, |root, _| root.dialog_focus.repo_fields["m1"].clone());
+        let waits = |cx: &mut VisualTestContext| field.read_with(cx, |field, _| field.is_read_only());
+        let focused = |cx: &mut VisualTestContext| cx.update(|window, cx| field.focus_handle(cx).is_focused(window));
+        let tab_stops = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, cx| {
+                let stops = root.dialog_stops(cx).expect("the dialog's stops");
+                ["m1", "m3"].map(|m| stops.iter().any(|stop| *stop == (Stop::RepoField(m.to_owned()), true)))
+            })
+        };
+        field.update(cx, |field, cx| field.set_text("/r3", cx));
+        cx.update(|window, cx| window.focus(&field.focus_handle(cx), cx));
+        let sent = root.update(cx, |root, cx| {
+            let sent = connect_to(root, vec!["repo.register", "repo.unregister"], cx);
+            root.register_typed("m1", cx);
+            sent
+        });
+        let asked = sent().expect("repo.register");
+        cx.run_until_parked();
+        assert!(waits(cx), "nothing is typed in it");
+        assert!(!focused(cx), "it lets the focus go");
+        assert_eq!(tab_stops(cx), [false, true], "Tab passes it over, not another server's");
+        let at = cx.debug_bounds("repo-field-m1").expect("drawn");
+        cx.simulate_click(at.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert!(!focused(cx), "a click gives it no focus");
+
+        root.update(cx, |root, cx| {
+            root.ws_event(
+                hub_event(json!({
+                    "type": "command.result", "requestId": asked["requestId"], "machine": "m1",
+                    "result": {"ok": true, "path": "/r3"}
+                })),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        assert!(!waits(cx), "answered");
+        assert_eq!(tab_stops(cx), [true, true]);
+
+        root.update(cx, |root, cx| root.unregister_repo("m1", "/r1", cx));
+        sent().expect("repo.unregister");
+        cx.run_until_parked();
+        assert!(waits(cx), "taking a repository off");
+        assert_eq!(tab_stops(cx), [false, true]);
     }
 
     // gasho-web's `max-h-48` list of the sessions that end with the worktree: past it, the list scrolls in itself, and

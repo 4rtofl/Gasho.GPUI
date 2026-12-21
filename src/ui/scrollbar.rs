@@ -40,6 +40,12 @@ const FIRST_REPEAT: Duration = Duration::from_millis(250);
 /// …and then this often.
 const REPEAT: Duration = Duration::from_millis(50);
 
+/// The room a scroller tracking `handle` gave up to its vertical bar as it was laid out last: the bar's 6px while it
+/// overflowed, else none. What measures the scroller's width as gasho-web's container queries do takes it off.
+pub(super) fn vertical_bar_room(handle: &ScrollHandle) -> f32 {
+    if handle.max_offset().y > px(0.) { THICKNESS } else { 0. }
+}
+
 /// Scrollbars on a scroller, given as it is made.
 pub(super) trait ScrollbarsExt {
     /// Draws the scroller's scrollbars, for the axes it scrolls on (`overflow_y_scroll()` and the like), once it has
