@@ -3057,13 +3057,109 @@ mod tests {
         };
         let size = format_bytes(2048);
         let both = format!("{size} · {}", relative_time(now - 120_000., now));
-        assert_eq!(entry_facts(&entry, now, shows_times(352.)), Some(both));
-        assert_eq!(entry_facts(&entry, now, shows_times(351.)), Some(size));
+        assert_eq!(entry_facts(&entry, now, shows_times(352., 0.)), Some(both.clone()));
+        assert_eq!(entry_facts(&entry, now, shows_times(351., 0.)), Some(size.clone()));
+        // Beside the panel's scrollbar: its body is 6px narrower.
+        assert_eq!(entry_facts(&entry, now, shows_times(358., 6.)), Some(both));
+        assert_eq!(entry_facts(&entry, now, shows_times(357., 6.)), Some(size));
         let folder = DirEntry {
             kind: "dir".into(),
             ..entry
         };
         assert_eq!(entry_facts(&folder, now, true), None);
+    }
+
+    // gasho-web's container query on the panel's body, which gives up the scrollbar's 6px while it overflows: in a
+    // panel 355 wide, a file's row says when it was changed while the folder fits, and not once it overflows.
+    #[test]
+    fn a_file_s_time_goes_once_the_panel_s_scrollbar_takes_its_room() {
+        let mut widths = vec![];
+        for count in [3, 80] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = panel_window(&mut app, false);
+            // Narrow: the panel in the conversation's place, as wide as the window.
+            cx.simulate_resize(size(px(355.), px(900.)));
+            let names: Vec<String> = (0..count).map(|i| format!("f{i:02}.md")).collect();
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            let mut listed = listing("docs", &names);
+            if let HubToClient::Dir { dir: Some(dir), .. } = &mut listed {
+                for entry in &mut dir.entries {
+                    entry.mtime = Some(now_ms() - 120_000.);
+                }
+            }
+            root.update(cx, |root, cx| {
+                root.open_folder("docs".into(), cx);
+                root.panel_message(listed, cx);
+            });
+            // Drawn again as it finds whether it overflows, and again as its rows find their room.
+            for _ in 0..3 {
+                root.update(cx, |_, cx| cx.notify());
+                cx.run_until_parked();
+            }
+            let content = cx.debug_bounds("panel-content").expect("the panel's body");
+            assert_eq!(content.size.width, px(355.), "{count} files");
+            let facts = cx
+                .debug_bounds("file-facts/docs/f00.md")
+                .expect("the first file's size");
+            widths.push(facts.size.width);
+        }
+        assert!(
+            widths[0] > widths[1],
+            "its time beside its size only while the folder fits: {widths:?}"
+        );
+    }
+
+    // gasho-web's `Missing` of the files (`FolderPanel`, `FilePanel`): for a session not found, the panel keeps its
+    // title without its buttons, and says why in place of its files, as the graph does. As gasho-web draws the panels
+    // apart from the session, the panel stays beside the page of the session not shown (`SessionNotShown`) in a wide
+    // window, and in its place in a narrow one.
+    #[test]
+    fn the_files_of_a_session_not_found_say_why_under_their_title_only() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.list =
+                serde_json::from_value(json!([{"id": "m1", "name": "box", "connected": true, "sessions": []}]))
+                    .unwrap();
+            live.machines.received = true;
+            root
+        });
+        for (width, panel) in [
+            (1400., SidePanel::Folder { path: "docs".into() }),
+            (600., SidePanel::Folder { path: "docs".into() }),
+            (
+                1400.,
+                SidePanel::File {
+                    path: "docs/a.md".into(),
+                },
+            ),
+            (
+                600.,
+                SidePanel::File {
+                    path: "docs/a.md".into(),
+                },
+            ),
+        ] {
+            cx.simulate_resize(size(px(width), px(900.)));
+            root.update(cx, |root, cx| {
+                root.open_panel(panel.clone(), cx);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let at = format!("{panel:?} in a window {width} wide");
+            assert!(cx.debug_bounds("panel-not-found").is_some(), "{at}");
+            assert!(cx.debug_bounds("reload-files-panel").is_none(), "no buttons: {at}");
+            assert!(cx.debug_bounds("folder-list").is_none(), "{at}");
+            let page = cx.debug_bounds("session-missing").is_some();
+            assert_eq!(
+                page,
+                width > 1000.,
+                "the page beside it, or the panel in its place: {at}"
+            );
+        }
     }
 
     // gasho-web's scrollbar on the panel's body (`::-webkit-scrollbar`): what it shows gives up the bar's 6px only while

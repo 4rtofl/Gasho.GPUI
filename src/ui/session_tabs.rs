@@ -2375,6 +2375,81 @@ mod history {
             assert_eq!(sent(), None, "closed: not read");
         });
     }
+
+    // Radix's `Popover` as gasho-web's `SessionHistory` places it (`align="start" sideOffset={4}
+    // collisionPadding={12}`, `w-96 max-w-[calc(100vw-24px)]`, `max-h-(--radix-popover-content-available-height)`):
+    // 4px under its button, at its left, moved in to keep 12px from the window's sides even where it would stay in the
+    // window (`shift`), yet beside its button (`limitShift`), and no taller than the room under it less 12px.
+    #[test]
+    fn the_past_conversations_open_under_their_button_12px_inside_the_window() {
+        let window = size(px(1000.), px(600.));
+        let button = |x: f32| gpui::Bounds::new(point(px(x), px(0.)), size(px(36.), px(36.)));
+        let frame = |x: f32| history_frame(button(x), window);
+        assert_eq!(
+            frame(300.),
+            gpui::Bounds::new(point(px(300.), px(40.)), size(px(384.), px(548.))),
+            "room on its right"
+        );
+        assert_eq!(frame(610.).origin.x, px(604.), "6px short of the window's edge");
+        assert_eq!(frame(4.).origin.x, px(12.));
+        assert_eq!(frame(-40.).origin.x, px(-4.), "its button scrolled out at the left");
+        assert_eq!(
+            history_frame(button(16.), size(px(360.), px(600.))),
+            gpui::Bounds::new(point(px(12.), px(40.)), size(px(336.), px(548.))),
+            "a window 360 wide"
+        );
+        assert_eq!(
+            history_frame(button(300.), size(px(1000.), px(300.))).size.height,
+            px(248.)
+        );
+    }
+
+    /// The history button and the past conversations' list, drawn in a window `width` by `height`.
+    fn history_drawn(
+        root: &gpui::Entity<Root>,
+        cx: &mut gpui::VisualTestContext,
+        width: f32,
+        height: f32,
+    ) -> (gpui::Bounds<Pixels>, gpui::Bounds<Pixels>) {
+        cx.simulate_resize(size(px(width), px(height)));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let button = cx.debug_bounds("tabs-history").expect("the button");
+        let list = cx.debug_bounds("history-popover").expect("the list");
+        (button, list)
+    }
+
+    // The list placed as Radix places it, by where its button is drawn: under it at its left in a wide window; in
+    // from the window's edge where it would end 8px short of it; and in a low window, its foot 12px above the
+    // window's, its rows scrolling.
+    #[test]
+    fn the_past_conversations_keep_12px_inside_the_window_where_their_button_is_drawn() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            live(&mut root).machines.list = vec![machine()].into();
+            root.popover = Some(Popover::History);
+            history(&mut root).list = Some((0..12).map(|i| past(&format!("c{i}"), None, "/app-wt")).collect());
+            root
+        });
+        let (button, list) = history_drawn(&root, cx, 1440., 900.);
+        assert_eq!(list.origin, point(button.left(), button.bottom() + px(4.)));
+        assert!(list.bottom() < px(900. - 12.), "room enough: {list:?}");
+
+        let (button, list) = history_drawn(&root, cx, 400., 900.);
+        let unmoved = button.left() + list.size.width;
+        assert!(
+            unmoved > px(388.) && unmoved < px(400.),
+            "it would end in the window: {button:?}"
+        );
+        assert_eq!((list.left(), list.right()), (px(12.), px(388.)));
+
+        let (button, list) = history_drawn(&root, cx, 1440., 400.);
+        assert_eq!(list.top(), button.bottom() + px(4.));
+        assert_eq!(list.bottom(), px(400. - 12.));
+        let rows = cx.debug_bounds("history-list").expect("the rows");
+        assert!(rows.bottom() < list.bottom(), "the rows scroll inside it: {rows:?}");
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

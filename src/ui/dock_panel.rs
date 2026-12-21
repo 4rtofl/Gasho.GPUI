@@ -703,6 +703,23 @@ mod tests {
         );
     }
 
+    // gasho-web's `Missing`: a panel of a session not found keeps its title (「ファイル」 for a folder, a file's name),
+    // without what is said under it and the buttons.
+    #[test]
+    fn a_panel_of_a_session_not_found_keeps_its_title_only() {
+        let file = not_found_heading(&SidePanel::File {
+            path: "docs/a.md".into(),
+        });
+        assert_eq!(
+            (file.title.as_ref(), file.subtitle, file.actions.len()),
+            ("a.md", None, 0)
+        );
+        let folder = not_found_heading(&SidePanel::Folder { path: "docs".into() });
+        assert_eq!(folder.title.as_ref(), "ファイル");
+        let graph = not_found_heading(&SidePanel::Graph { repo: None });
+        assert_eq!(graph.title.as_ref(), graph_panel::TITLE);
+    }
+
     #[test]
     fn panel_minimum_yields_to_a_window_narrower_than_the_panel() {
         assert_eq!(clamp_panel_width(420., 300.), 300.);
