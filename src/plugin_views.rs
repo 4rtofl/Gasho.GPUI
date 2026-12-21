@@ -4,7 +4,7 @@
 
 //! Which part draws a view of a plugin of plugin API 2 (4rtofl/Gasho.Epic#1177): the contribution's `parts`, in their
 //! order, skipping one that cannot draw here and now. The app part (app.wasm, run by this app: src/app_part.rs) while
-//! the Beta feature wasm-plugins is enabled, when this app can run it; the daemon part on a working server that runs
+//! the trial feature wasm-plugins is built in (Gasho Canary), when this app can run it; the daemon part on a working server that runs
 //! its component; the hub part while gasho-hub runs it (4rtofl/Gasho.Epic#1176). A view whose part fails to start goes
 //! to the next ([`ViewParts::next`]).
 
@@ -105,7 +105,7 @@ pub struct Contributed {
 }
 
 /// The contributions of `place` (gasho-plugin.json `wasm.contributes`'s key) of the plugins enabled, in the plugins'
-/// order, then the manifest's. While the Beta feature is Off, none.
+/// order, then the manifest's. Without the trial feature wasm-plugins (`wasm_on`, Gasho), none.
 pub fn contributed(plugins: &[PluginInfo], place: &str, wasm_on: bool) -> Vec<Contributed> {
     if !wasm_on {
         return Vec::new();

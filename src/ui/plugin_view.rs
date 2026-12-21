@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The views of plugins of plugin API 2 on the session's screen, while the Beta feature wasm-plugins is enabled
+//! The views of plugins of plugin API 2 on the session's screen, in Gasho Canary (the trial feature wasm-plugins)
 //! (4rtofl/Gasho.Epic#1177): for now in the place "answerSelection", the bubble over a reply's text picked. Text picked
 //! in the conversation offers what the plugins add there (gasho-plugin.json `wasm.contributes`), each by its label; the
 //! one pressed opens its view in a bubble by the text, drawn from the tree of the first of its parts that can draw it
@@ -23,7 +23,8 @@ use gasho_gpui::app_part::{self, AppHub, AppPartOptions, AppParts, EVENT_WAIT, R
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::plugin_tree::{FieldKind, NodeId, Part, Tree, ViewState};
 use gasho_gpui::plugin_views::{self, Contributed, Source, ViewOpen, ViewParts};
-use gasho_gpui::state::{ClientToHub, HubToClient, WASM_PLUGINS};
+use gasho_gpui::state::{ClientToHub, HubToClient};
+use gasho_gpui::trial;
 use gpui::{
     AnyElement, Context, Entity, FontWeight, MouseButton, Pixels, Point, SharedString, Subscription, Task, Window,
     anchored, deferred, div, point, prelude::*, px,
@@ -138,10 +139,6 @@ fn folders() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
     Some((base.join("components"), base.join("data")))
 }
 
-fn wasm_on(live: &Live) -> bool {
-    live.machines.beta_enabled(WASM_PLUGINS)
-}
-
 fn plugin<'a>(live: &'a Live, id: &str) -> Option<&'a PluginInfo> {
     live.machines.plugins.iter().find(|p| p.id == id)
 }
@@ -226,10 +223,11 @@ impl Root {
         }
     }
 
-    /// The plugins, the working servers or the Beta features changed: the app parts follow, and stop with the feature.
+    /// The plugins or the working servers changed: the app parts follow (and none runs in Gasho, which has no
+    /// wasm-plugins).
     pub(super) fn plugin_views_changed(&mut self, cx: &mut Context<Self>) {
         let Some(live) = self.live_mut() else { return };
-        if !wasm_on(live) {
+        if !trial::WASM_PLUGINS {
             let was_shown = live.plugin_views.shown();
             if let Some(parts) = live.plugin_views.parts.take() {
                 parts.stop_all();
@@ -335,7 +333,7 @@ impl Root {
             .as_ref()
             .and_then(|d| d.text_picks.text())
             .filter(|t| !t.trim().is_empty());
-        let items = if wasm_on(live) {
+        let items = if trial::WASM_PLUGINS {
             plugin_views::contributed(&live.machines.plugins, "answerSelection", true)
         } else {
             Vec::new()

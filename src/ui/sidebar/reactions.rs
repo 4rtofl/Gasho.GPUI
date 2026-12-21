@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The sidebar's Reactions (the Beta feature `reactions`, 4rtofl/Gasho.Epic#823), as gasho-web's
+//! The sidebar's Reactions (the trial feature `reactions`, 4rtofl/Gasho.Epic#823), as gasho-web's
 //! `components/reactions-sidebar.tsx` and its copy of EasyUI's AvatarStack draw them: under the items, the heading
 //! 「Reactions」 (which opens the conversation opened last) with the ▸／▾ that folds what is under it, and the stack
 //! (egpui's AvatarStack) of every working server's Reactions in the order they ran (the latest on the left, on top),

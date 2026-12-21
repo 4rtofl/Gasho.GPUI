@@ -3,12 +3,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Which part draws a plugin's view (src/plugin_views.rs): 4rtofl/Gasho.GPUI#631's completion conditions 6 (a view of
-// parts ["app", "daemon"] whose app part cannot run is drawn by the daemon part) and 9 (with the Beta feature Off,
+// parts ["app", "daemon"] whose app part cannot run is drawn by the daemon part) and 9 (without the trial feature wasm-plugins,
 // nothing changes).
 
 use gasho_gpui::plugin::{PartKind, PluginInfo};
 use gasho_gpui::plugin_views::{Source, ViewParts, contributed, slot, sources};
-use gasho_gpui::state::{BETA_FEATURES, MachineInfo, WASM_PLUGINS};
+use gasho_gpui::state::MachineInfo;
 use serde_json::{Value, json};
 
 fn info(extra: Value) -> PluginInfo {
@@ -140,17 +140,17 @@ fn a_hub_part_draws_only_while_gasho_hub_runs_it() {
     );
 }
 
-/// 完了の条件 9：Beta 機能が Off のとき、GPUI は今と同じに動く（どの場所にも、プラグインの view を足さない）。
+/// 完了の条件 9：wasm-plugins が無いとき（Gasho。trial の機能は Gasho Canary だけ）、GPUI は今と同じに動く（どの場所にも、
+/// プラグインの view を足さない）。
 #[test]
-fn with_the_beta_feature_off_no_view_is_added() {
+fn without_the_trial_feature_no_view_is_added() {
     let plugins = vec![info(json!({}))];
     assert!(contributed(&plugins, "answerSelection", false).is_empty());
     let i = &plugins[0];
     let c = &contributed(&plugins, "answerSelection", true)[0];
     assert!(!sources(i, &c.contribution, c.place_part, false, &machines(), Some("m1")).contains(&Source::App));
-    // It is one of the Beta features this app says it follows.
-    assert!(BETA_FEATURES.contains(&WASM_PLUGINS));
-    assert_eq!(WASM_PLUGINS, "wasm-plugins");
+    // A trial feature: Gasho Canary's alone.
+    assert_eq!(gasho_gpui::trial::WASM_PLUGINS, cfg!(feature = "canary"));
 }
 
 #[test]

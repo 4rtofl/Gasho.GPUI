@@ -38,9 +38,9 @@ fn main() {
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     window_min_size: Some(size(px(720.), px(480.))),
-                    app_id: Some("gasho-gpui".into()),
+                    app_id: Some(gasho_gpui::edition::APP_ID.into()),
                     titlebar: Some(TitlebarOptions {
-                        title: Some("Gasho".into()),
+                        title: Some(gasho_gpui::edition::NAME.into()),
                         // On Windows, the app draws the titlebar in place of the system's (`ui::window_controls`).
                         appears_transparent: ui::window_controls::hides_system_titlebar(),
                         ..Default::default()
@@ -49,7 +49,7 @@ fn main() {
                 },
                 |window, cx| {
                     // gpui's Wayland window leaves the titlebar's title out of its xdg_toplevel: set here, it gets it.
-                    window.set_window_title("Gasho");
+                    window.set_window_title(gasho_gpui::edition::NAME);
                     cx.new(|cx| ui::Shell::new(window, cx))
                 },
             );

@@ -2,12 +2,12 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! Gasho's icon where the OS shows the running app: the Dock and the app switcher on macOS, the taskbar and the app
+//! The app's icon (Gasho's or Gasho Canary's, [`crate::edition`]) where the OS shows the running app: the Dock and the app switcher on macOS, the taskbar and the app
 //! switcher on Linux. Windows takes it from the exe (assets/windows/gasho.rc), and needs nothing here.
 //!
 //! On macOS, the Dock tile is given the picture at launch (`-[NSApplication setApplicationIconImage:]`). On Linux, the
 //! shells find the icon by the desktop entry named as the windows' `app_id` (Wayland) and `WM_CLASS` (X11): the app
-//! puts `gasho-gpui.desktop` and its icon under the user's data folder, `$XDG_DATA_HOME` or `~/.local/share`, writing
+//! puts `<APP_ID>.desktop` and its icon under the user's data folder, `$XDG_DATA_HOME` or `~/.local/share`, writing
 //! each only when it is missing or holds something else, as when the executable has moved.
 
 use std::ffi::OsString;
@@ -15,14 +15,14 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// The windows' `app_id`, and the name of the desktop entry and of its icon.
-pub const APP_ID: &str = "gasho-gpui";
+/// The windows' `app_id`, and the name of the desktop entry and of its icon: the build's own.
+pub const APP_ID: &str = crate::edition::APP_ID;
 
 /// The picture for Linux: `icon-512.png` cut to the hands, as gasho.ico is, at 256 px (REUSE.toml says how).
-pub const LINUX_ICON: &[u8] = include_bytes!("../assets/icon/icon-256.png");
+pub const LINUX_ICON: &[u8] = crate::edition::LINUX_ICON;
 
 /// The picture for the Dock: the same hands at about 80% of the side, in the margin Apple's icons keep.
-pub const MAC_ICON: &[u8] = include_bytes!("../assets/icon/icon-mac-256.png");
+pub const MAC_ICON: &[u8] = crate::edition::MAC_ICON;
 
 /// The icon's folder in the hicolor theme, by `LINUX_ICON`'s size.
 const ICON_SIZE_DIR: &str = "256x256";
@@ -56,16 +56,56 @@ pub fn data_dir(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
 
 /// Where the desktop entry goes under the data folder `data`.
 pub fn desktop_entry_path(data: &Path) -> PathBuf {
-    data.join("applications").join(format!("{APP_ID}.desktop"))
+    entry_path_of(data, APP_ID)
 }
 
 /// Where the icon goes under the data folder `data`.
 pub fn icon_path(data: &Path) -> PathBuf {
+    icon_path_of(data, APP_ID)
+}
+
+fn entry_path_of(data: &Path, app_id: &str) -> PathBuf {
+    data.join("applications").join(format!("{app_id}.desktop"))
+}
+
+fn icon_path_of(data: &Path, app_id: &str) -> PathBuf {
     data.join("icons")
         .join("hicolor")
         .join(ICON_SIZE_DIR)
         .join("apps")
-        .join(format!("{APP_ID}.png"))
+        .join(format!("{app_id}.png"))
+}
+
+/// Gasho Canary where Gasho's executable was replaced by it (the releases before 4rtofl/Gasho.Epic#1017 build one
+/// app): takes away the desktop entry and the icon Gasho wrote under the data folder `data`, when that entry starts
+/// `exe`, so that the menu lists the app once. A Gasho installed elsewhere keeps its own. Gasho takes away nothing.
+/// Whether it took the entry away.
+pub fn remove_replaced(data: &Path, exe: &Path) -> io::Result<bool> {
+    let Some(old) = crate::edition::REPLACES_APP_ID else {
+        return Ok(false);
+    };
+    let Some(exec) = exe.to_str().and_then(exec_value) else {
+        return Ok(false);
+    };
+    let entry = entry_path_of(data, old);
+    let text = match fs::read_to_string(&entry) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    if !text
+        .lines()
+        .any(|line| line.strip_prefix("Exec=") == Some(exec.as_str()))
+    {
+        return Ok(false);
+    }
+    fs::remove_file(&entry)?;
+    if let Err(e) = fs::remove_file(icon_path_of(data, old))
+        && e.kind() != io::ErrorKind::NotFound
+    {
+        return Err(e);
+    }
+    Ok(true)
 }
 
 /// The desktop entry that starts `exe`. `None` when `exe` cannot be written in one (not UTF-8, or a control character).
@@ -74,13 +114,14 @@ pub fn desktop_entry(exe: &Path) -> Option<String> {
     Some(format!(
         "[Desktop Entry]\n\
          Type=Application\n\
-         Name=Gasho\n\
-         Comment=Gasho のネイティブアプリ\n\
+         Name={name}\n\
+         Comment={name} のネイティブアプリ\n\
          Exec={exec}\n\
          Icon={APP_ID}\n\
          StartupWMClass={APP_ID}\n\
          Terminal=false\n\
-         Categories=Development;\n"
+         Categories=Development;\n",
+        name = crate::edition::NAME,
     ))
 }
 
@@ -174,7 +215,9 @@ fn install_here() -> io::Result<Installed> {
     }
     let data = data_dir(|name| std::env::var_os(name))
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "XDG_DATA_HOME も HOME もありません"))?;
-    install(&data, &exe)
+    let installed = install(&data, &exe)?;
+    remove_replaced(&data, &exe)?;
+    Ok(installed)
 }
 
 /// Gives the Dock tile and the app switcher `MAC_ICON`, for as long as the app runs.

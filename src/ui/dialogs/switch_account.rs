@@ -3,16 +3,14 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! 「アカウントを切り替え」 in the 「＋」 of a session started from Gasho (gasho-web's `components/switch-account.tsx`, the
-//! Beta feature session-account-switch, 4rtofl/Gasho.Epic#994): gasho-daemon hibernates a session of Claude Code and
+//! trial feature session-account-switch, 4rtofl/Gasho.Epic#994, Gasho Canary's): gasho-daemon hibernates a session of Claude Code and
 //! wakes it with the account picked, on the same conversation (`session.switchAccount`). The item says why it cannot
 //! be chosen in the words gasho-daemon refuses with; what the screen cannot see (work scheduled in the session, say)
 //! gasho-daemon refuses, and the dialog shows its answer. gasho-web has the same item and dialog, with the same words.
 
 use std::time::Duration;
 
-use gasho_gpui::state::{
-    AgentAccount, CLAUDE, ClientToHub, CommandResult, MachineInfo, SESSION_ACCOUNT_SWITCH, SessionInfo, SessionStatus,
-};
+use gasho_gpui::state::{AgentAccount, CLAUDE, ClientToHub, CommandResult, MachineInfo, SessionInfo, SessionStatus};
 use gpui::{Context, FontWeight, SharedString, Window, div, prelude::*, px};
 
 use super::super::accounts::{account_choice_name, plan_label};
@@ -96,11 +94,11 @@ pub(in crate::ui) fn refused(m: &MachineInfo, s: &SessionInfo) -> Option<&'stati
     targets(m, s).is_empty().then_some(NO_TARGET)
 }
 
-/// The item of the open session's 「＋」, while the Beta feature is enabled and its gasho-daemon switches: none from an
-/// older gasho-daemon, nor for a session not started from Gasho.
+/// The item of the open session's 「＋」, where its gasho-daemon switches: none from an older gasho-daemon, nor for a
+/// session not started from Gasho.
 pub(in crate::ui) fn plus_item(live: &Live) -> Option<PlusItem> {
     let (m, s) = live.open_session()?;
-    let offered = live.machines.beta_enabled(SESSION_ACCOUNT_SWITCH) && m.can_switch_account && s.managed;
+    let offered = m.can_switch_account && s.managed;
     offered.then(|| PlusItem {
         id: "switch-account",
         label: "アカウントを切り替え".into(),
@@ -463,7 +461,6 @@ mod tests {
 mod window_tests {
     use std::time::Duration;
 
-    use gasho_gpui::state::Machines;
     use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, size};
     use serde_json::{Value, json};
 
@@ -473,18 +470,6 @@ mod window_tests {
     use super::*;
 
     const KINDS: &[&str] = &["session.switchAccount"];
-
-    fn enable(machines: &mut Machines, on: bool) {
-        machines.beta = serde_json::from_value(json!({
-            "channel": "beta",
-            "features": [{
-                "id": SESSION_ACCOUNT_SWITCH, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#994",
-                "status": "trial", "default": true, "requires": {}, "on": on, "chosen": true, "enabled": on,
-                "missing": []
-            }]
-        }))
-        .expect("the Beta features");
-    }
 
     fn machine(session: &Value, extra: Value) -> Value {
         let mut m = json!({
@@ -510,13 +495,12 @@ mod window_tests {
         s
     }
 
-    /// A window on the session s1 (`session`) of m1 (with `extra`), the Beta feature `on` or not, connected to a hub:
-    /// what it is sent of [`KINDS`], one by one.
+    /// A window on the session s1 (`session`) of m1 (with `extra`), connected to a hub: what it is sent of [`KINDS`],
+    /// one by one.
     fn window(
         app: &mut TestAppContext,
         session: Value,
         extra: Value,
-        on: bool,
     ) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Value) {
         let (url, next) = ws_hub(KINDS);
         let m = machine(&session, extra);
@@ -531,10 +515,6 @@ mod window_tests {
         });
         root.update(cx, |root, cx| {
             connect_for_test(root, &url, cx);
-            // Connected, the app waits for gasho-hub to tell the Beta features again.
-            if let Screen::Connected(live) = &mut root.screen {
-                enable(&mut live.machines, on);
-            }
             root.sync_forms(cx);
         });
         cx.simulate_resize(size(px(1200.), px(900.)));
@@ -591,29 +571,20 @@ mod window_tests {
         draw(root, cx);
     }
 
-    // 「Beta チャネルで On のとき、Claude Code のセッションの入力欄の『＋』に『アカウントを切り替え』が出る」
+    // 「Canary では、Claude Code のセッションの入力欄の『＋』に『アカウントを切り替え』が出る」 (Gasho has no such module:
+    // [`crate::ui::trial`]'s tests)
     #[gpui::test]
-    fn with_the_beta_feature_on_the_plus_has_the_item(app: &mut TestAppContext) {
-        let (root, cx, _next) = window(app, session(json!({})), json!({}), true);
+    fn the_plus_has_the_item(app: &mut TestAppContext) {
+        let (root, cx, _next) = window(app, session(json!({})), json!({}));
         click(&root, cx, "plus-menu-button");
         assert!(drawn(cx, "plus-switch-account"));
         assert_eq!(item(&root, cx).and_then(|i| i.disabled), None);
     }
 
-    // 「Stable では出ない」: the box keeps its attach button.
-    #[gpui::test]
-    fn with_the_beta_feature_off_there_is_no_item(app: &mut TestAppContext) {
-        let (root, cx, _next) = window(app, session(json!({})), json!({}), false);
-        draw(&root, cx);
-        assert!(item(&root, cx).is_none());
-        assert!(!drawn(cx, "plus-menu-button"));
-        assert!(drawn(cx, "attach-files"));
-    }
-
     // 「古い gasho-daemon では、『アカウントを切り替え』が出ない」
     #[gpui::test]
     fn an_older_gasho_daemon_is_offered_no_item(app: &mut TestAppContext) {
-        let (root, cx, _next) = window(app, session(json!({})), json!({"canSwitchAccount": null}), true);
+        let (root, cx, _next) = window(app, session(json!({})), json!({"canSwitchAccount": null}));
         draw(&root, cx);
         assert!(item(&root, cx).is_none());
         assert!(!drawn(cx, "plus-menu-button"));
@@ -622,7 +593,7 @@ mod window_tests {
     // 「ターンの最中は、『アカウントを切り替え』が押せず、理由が出る」
     #[gpui::test]
     fn mid_turn_the_item_cannot_be_chosen_and_says_why(app: &mut TestAppContext) {
-        let (root, cx, _next) = window(app, session(json!({"status": "busy"})), json!({}), true);
+        let (root, cx, _next) = window(app, session(json!({"status": "busy"})), json!({}));
         assert_eq!(item(&root, cx).and_then(|i| i.disabled).as_deref(), Some(IN_TURN));
         click(&root, cx, "plus-menu-button");
         click(&root, cx, "plus-switch-account");
@@ -633,7 +604,7 @@ mod window_tests {
     // session and the account picked; while it switches, the dialog stays; done, it closes.
     #[gpui::test]
     fn switching_sends_the_session_and_the_account_picked_and_closes_once_done(app: &mut TestAppContext) {
-        let (root, cx, next) = window(app, session(json!({})), json!({}), true);
+        let (root, cx, next) = window(app, session(json!({})), json!({}));
         click(&root, cx, "plus-menu-button");
         click(&root, cx, "plus-switch-account");
         assert_eq!(dialog(&root, cx, |d| d.account.clone()), Some(Some("work".to_owned())));
@@ -655,7 +626,7 @@ mod window_tests {
     // gasho-daemon refuses what the screen cannot see: the dialog stays open with its reason, and can be pressed again.
     #[gpui::test]
     fn when_gasho_daemon_cannot_switch_the_dialog_stays_with_its_reason(app: &mut TestAppContext) {
-        let (root, cx, next) = window(app, session(json!({})), json!({}), true);
+        let (root, cx, next) = window(app, session(json!({})), json!({}));
         click(&root, cx, "plus-menu-button");
         click(&root, cx, "plus-switch-account");
         click(&root, cx, "switch-account-confirm");
@@ -672,7 +643,7 @@ mod window_tests {
     // Unanswered, it says so after the time gasho-web waits too.
     #[gpui::test]
     fn unanswered_it_says_so(app: &mut TestAppContext) {
-        let (root, cx, next) = window(app, session(json!({})), json!({}), true);
+        let (root, cx, next) = window(app, session(json!({})), json!({}));
         click(&root, cx, "plus-menu-button");
         click(&root, cx, "plus-switch-account");
         click(&root, cx, "switch-account-confirm");

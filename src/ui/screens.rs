@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The screens of Senjus (gasho-senju, the Beta feature senju, 4rtofl/Gasho.Epic#782) outside the questions of a
+//! The screens of Senjus (gasho-senju, the trial feature senju, 4rtofl/Gasho.Epic#782) outside the questions of a
 //! session's screen tools (`composer`): a session's grants at the foot of its card on the home (gasho-web's
 //! `components/screen-grants.tsx`), each with 「やめさせる」 (`screen.revoke`), and 「画面を許す」, which opens the dialog
 //! that picks a Senju and a level (`dialogs::screen_grant`); and each Senju on the 端末 screen (gasho-web's
@@ -12,9 +12,7 @@ use std::collections::HashMap;
 
 use crate::ui::theme::rgb;
 use gasho_gpui::senju::{self, POLICIES, SenjuState};
-use gasho_gpui::state::{
-    ClientToHub, CommandResult, MachineInfo, SENJU, ScreenGrant, SenjuInfo, SenjuPolicy, SessionInfo,
-};
+use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, ScreenGrant, SenjuInfo, SenjuPolicy, SessionInfo};
 use gasho_gpui::usage::{now_ms, relative_time};
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px, rgba};
 
@@ -162,11 +160,9 @@ impl Root {
     }
 }
 
-/// The Senjus the 端末 screen and the grant dialog show: none while the Beta feature senju is not enabled.
+/// The Senjus the 端末 screen and the grant dialog show: none while the trial feature senju is not enabled.
 pub(super) fn shown_senju(live: &Live) -> Option<&[SenjuInfo]> {
-    live.machines
-        .beta_enabled(SENJU)
-        .then(|| live.machines.senju.as_deref().unwrap_or_default())
+    gasho_gpui::trial::SENJU.then(|| live.machines.senju.as_deref().unwrap_or_default())
 }
 
 /// A small button of the strip (`rounded-md px-1.5 py-0.5 text-[11px] font-medium`).
@@ -190,7 +186,7 @@ fn strip_button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, 
 
 /// A session's grants at the foot of its card on the home: each Senju with its level and 「やめさせる」, and
 /// 「画面を許す」. Shown only while the session has a grant (the first one comes from the question's
-/// 「このセッションのあいだ」), and while the Beta feature senju is enabled.
+/// 「このセッションのあいだ」), and while the trial feature senju is enabled.
 pub(super) fn grants_strip(
     ops: &SenjuOps,
     machine: &MachineInfo,
@@ -472,32 +468,23 @@ pub(super) fn radio(on: bool) -> Div {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use gasho_gpui::state::Machines;
     use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, size};
     use serde_json::{Value, json};
 
+    #[cfg(feature = "canary")]
+    use super::super::Link;
+    #[cfg(feature = "canary")]
     use super::super::dialogs::Dialog;
     use super::super::parts::window_for_test;
     use super::super::test_hub::ws_hub;
-    use super::super::tests::{connect_for_test, hub_event, root_for_test};
-    use super::super::{Link, Route, Screen};
+    #[cfg(feature = "canary")]
+    use super::super::tests::hub_event;
+    use super::super::tests::{connect_for_test, root_for_test};
+    use super::super::{Route, Screen};
     use super::*;
 
     /// What the app is sent of the Senjus.
     const KINDS: &[&str] = &["permission.answer", "screen.grant", "screen.revoke", "senju.policy.set"];
-
-    /// The Beta feature senju enabled, and no other.
-    fn enable_senju(machines: &mut Machines) {
-        machines.beta = serde_json::from_value(json!({
-            "channel": "beta",
-            "features": [{
-                "id": SENJU, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#782",
-                "status": "trial", "default": false, "requires": {}, "on": true, "chosen": true, "enabled": true,
-                "missing": []
-            }]
-        }))
-        .expect("the Beta features");
-    }
 
     /// DELL-PC, which the session s2 operates, and mac, which no session may use.
     fn devices() -> Value {
@@ -511,13 +498,12 @@ mod tests {
         ])
     }
 
-    /// A window on `route`, with the session s1 (`session`) of the machine m1 and the Senjus of [`devices`], the Beta
-    /// feature senju `on` or not, connected to a hub: what it is sent of [`KINDS`], one by one.
+    /// A window on `route`, with the session s1 (`session`) of the machine m1 and the Senjus of [`devices`], connected to
+    /// a hub: what it is sent of [`KINDS`], one by one.
     fn window(
         app: &mut TestAppContext,
         route: Route,
         session: Value,
-        on: bool,
     ) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Value) {
         let (url, next) = ws_hub(KINDS);
         let mut fields = json!({"sessionId": "s1", "cwd": "/repo", "managed": true, "name": "画面を試す"});
@@ -548,10 +534,6 @@ mod tests {
         });
         root.update(cx, |root, cx| {
             connect_for_test(root, &url, cx);
-            // Connected, the app waits for gasho-hub to tell the Beta features again.
-            if on && let Screen::Connected(live) = &mut root.screen {
-                enable_senju(&mut live.machines);
-            }
             root.sync_forms(cx);
         });
         cx.simulate_resize(size(px(1200.), px(900.)));
@@ -584,6 +566,7 @@ mod tests {
     }
 
     /// The fields of `wire`, besides its `requestId`.
+    #[cfg(feature = "canary")]
     fn fields(wire: &Value) -> Value {
         let mut wire = wire.clone();
         let request_id = wire.as_object_mut().unwrap().remove("requestId");
@@ -606,9 +589,10 @@ mod tests {
         json!({"device": "d1", "deviceName": "DELL-PC", "level": "view"})
     }
 
+    #[cfg(feature = "canary")]
     #[gpui::test]
     fn a_question_of_a_screen_tool_is_allowed_this_once(app: &mut TestAppContext) {
-        let (_root, cx, next) = window(app, session_route(), asking(view()), true);
+        let (_root, cx, next) = window(app, session_route(), asking(view()));
         assert!(drawn(cx, "screen-card"));
         assert!(!drawn(cx, "permission-card"));
         assert!(!drawn(cx, "screen-note"), "viewing says nothing more");
@@ -619,18 +603,20 @@ mod tests {
         assert_eq!(wire["decision"], "allow");
     }
 
+    #[cfg(feature = "canary")]
     #[gpui::test]
     fn a_question_of_a_screen_tool_is_allowed_for_the_session(app: &mut TestAppContext) {
-        let (_root, cx, next) = window(app, session_route(), asking(view()), true);
+        let (_root, cx, next) = window(app, session_route(), asking(view()));
         click(cx, "screen-always-0");
         let wire = next();
         assert_eq!(wire["decision"], "always");
         assert_eq!(wire.get("message"), None);
     }
 
+    #[cfg(feature = "canary")]
     #[gpui::test]
     fn a_question_of_a_screen_tool_is_refused_with_what_is_told_to_the_agent(app: &mut TestAppContext) {
-        let (_root, cx, next) = window(app, session_route(), asking(view()), true);
+        let (_root, cx, next) = window(app, session_route(), asking(view()));
         click(cx, "screen-deny-0");
         assert!(!drawn(cx, "screen-allow-0"), "the field takes the buttons' place");
         cx.simulate_input("今は画面を触らないで");
@@ -640,9 +626,10 @@ mod tests {
         assert_eq!(wire["message"], "今は画面を触らないで");
     }
 
+    #[cfg(feature = "canary")]
     #[gpui::test]
     fn a_question_of_a_screen_tool_is_refused_without_words(app: &mut TestAppContext) {
-        let (_root, cx, next) = window(app, session_route(), asking(view()), true);
+        let (_root, cx, next) = window(app, session_route(), asking(view()));
         click(cx, "screen-deny-0");
         click(cx, "screen-refuse-0");
         let wire = next();
@@ -650,13 +637,14 @@ mod tests {
         assert_eq!(wire.get("message"), None);
     }
 
+    #[cfg(feature = "canary")]
     #[gpui::test]
     fn operating_a_senju_another_session_operates_only_moves_it(app: &mut TestAppContext) {
         let screen = json!({
             "device": "d1", "deviceName": "DELL-PC", "level": "operate",
             "holder": {"machine": "m1", "sessionId": "s2", "name": "build"}
         });
-        let (_root, cx, next) = window(app, session_route(), asking(screen), true);
+        let (_root, cx, next) = window(app, session_route(), asking(screen));
         assert!(!drawn(cx, "screen-allow-0"), "this once is not offered");
         assert!(drawn(cx, "screen-note"), "the session that operates it is named");
         click(cx, "screen-always-0");
@@ -664,9 +652,11 @@ mod tests {
         assert_eq!(wire["decision"], "always");
     }
 
+    // Gasho has no senju.
+    #[cfg(not(feature = "canary"))]
     #[gpui::test]
     fn off_a_question_of_a_screen_tool_is_any_other_permission(app: &mut TestAppContext) {
-        let (_root, cx, next) = window(app, session_route(), asking(view()), false);
+        let (_root, cx, next) = window(app, session_route(), asking(view()));
         assert!(!drawn(cx, "screen-card"));
         assert!(drawn(cx, "permission-card"));
         click(cx, "allow-0");
@@ -677,9 +667,10 @@ mod tests {
         json!({"screenGrants": [{"device": "d1", "deviceName": "DELL-PC", "level": "view"}]})
     }
 
+    #[cfg(feature = "canary")]
     #[gpui::test]
     fn a_grant_on_a_sessions_card_is_taken_back(app: &mut TestAppContext) {
-        let (root, cx, next) = window(app, Route::Home, granted(), true);
+        let (root, cx, next) = window(app, Route::Home, granted());
         assert!(drawn(cx, "screen-grants"));
         click(cx, "screen-revoke-0");
         let wire = next();
@@ -708,9 +699,10 @@ mod tests {
         });
     }
 
+    #[cfg(feature = "canary")]
     #[gpui::test]
     fn a_session_is_granted_a_senju_from_its_card_moving_it_from_the_one_that_operates_it(app: &mut TestAppContext) {
-        let (root, cx, next) = window(app, Route::Home, granted(), true);
+        let (root, cx, next) = window(app, Route::Home, granted());
         click(cx, "screen-grant");
         let dialog = |root: &Entity<Root>, cx: &mut VisualTestContext| {
             root.read_with(cx, |root, _| {
@@ -751,21 +743,25 @@ mod tests {
         assert_eq!(dialog(&root, cx), None, "granted, the dialog closes");
     }
 
+    #[cfg(feature = "canary")]
     #[gpui::test]
     fn a_session_without_grants_has_no_strip(app: &mut TestAppContext) {
-        let (_root, cx, _next) = window(app, Route::Home, json!({}), true);
+        let (_root, cx, _next) = window(app, Route::Home, json!({}));
         assert!(!drawn(cx, "screen-grants"));
     }
 
+    // Gasho has no senju.
+    #[cfg(not(feature = "canary"))]
     #[gpui::test]
     fn off_a_sessions_grants_are_not_shown(app: &mut TestAppContext) {
-        let (_root, cx, _next) = window(app, Route::Home, granted(), false);
+        let (_root, cx, _next) = window(app, Route::Home, granted());
         assert!(!drawn(cx, "screen-grants"));
     }
 
+    #[cfg(feature = "canary")]
     #[gpui::test]
     fn a_senjus_policy_is_picked_on_the_devices_screen(app: &mut TestAppContext) {
-        let (root, cx, next) = window(app, Route::Devices, json!({}), true);
+        let (root, cx, next) = window(app, Route::Devices, json!({}));
         // Tall enough for the Senjus' cards, under the pairing and the updates.
         cx.simulate_resize(size(px(1200.), px(2400.)));
         draw(&root, cx);
@@ -804,9 +800,10 @@ mod tests {
         assert_eq!(next()["policy"], "operate");
     }
 
+    #[cfg(feature = "canary")]
     /// The 端末 screen of [`window`], tall enough for the Senjus' cards under the pairing and the updates.
     fn devices_screen(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
-        let (root, cx, _next) = window(app, Route::Devices, json!({}), true);
+        let (root, cx, _next) = window(app, Route::Devices, json!({}));
         cx.simulate_resize(size(px(1200.), px(2400.)));
         draw(&root, cx);
         (root, cx)
@@ -814,6 +811,7 @@ mod tests {
 
     // gasho-web's 「Senju」 section: headed as the others (`SectionHeading`), and while the Gasho server cannot be
     // reached, saying it shows them once it can (`NOTE_BOX`) in their cards' place.
+    #[cfg(feature = "canary")]
     #[gpui::test]
     fn the_senju_section_is_headed_as_the_others_and_offline_says_it_shows_them_once_connected(
         app: &mut TestAppContext,
@@ -839,6 +837,7 @@ mod tests {
         assert!(!drawn(cx, "senju-card"));
     }
 
+    #[cfg(feature = "canary")]
     /// The device of the dialog open, and what it is to do.
     fn device_dialog(
         root: &Entity<Root>,
@@ -858,6 +857,7 @@ mod tests {
 
     // gasho-web's `SenjuCard`, headed by `CardHeader` with its 「…」: renaming the Senju and revoking its registration, as
     // any device's. One not listed among the devices is taken as a Senju by its name (`{ id, kind: "senju", name }`).
+    #[cfg(feature = "canary")]
     #[gpui::test]
     fn a_senjus_card_menu_renames_it_and_revokes_its_registration(app: &mut TestAppContext) {
         let (root, cx) = devices_screen(app);
@@ -874,9 +874,11 @@ mod tests {
         assert_eq!(device_dialog(&root, cx), senju("revoke"));
     }
 
+    // Gasho has no senju.
+    #[cfg(not(feature = "canary"))]
     #[gpui::test]
     fn off_the_devices_screen_shows_no_senju(app: &mut TestAppContext) {
-        let (_root, cx, _next) = window(app, Route::Devices, json!({}), false);
+        let (_root, cx, _next) = window(app, Route::Devices, json!({}));
         assert!(!drawn(cx, "senju-section"));
     }
 }

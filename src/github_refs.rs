@@ -12,9 +12,10 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::state::{
-    CommandResult, GITHUB_REF_CARDS, GitHubRefItem, GitHubRefKey, GitHubRefKind, GitHubRefState, GitHubRefsError,
-    GitHubStateReason, Machines,
+    CommandResult, GitHubRefItem, GitHubRefKey, GitHubRefKind, GitHubRefState, GitHubRefsError, GitHubStateReason,
+    Machines,
 };
+use crate::trial::GITHUB_REF_CARDS;
 
 /// The most numbers one `github.refs` asks for.
 pub const MAX_REFS: usize = 20;
@@ -29,7 +30,7 @@ pub struct Home {
     pub name: String,
 }
 
-/// The numbers of a session's replies are read: with the Beta feature [`GITHUB_REF_CARDS`], on a working server that
+/// The numbers of a session's replies are read: with the trial feature [`GITHUB_REF_CARDS`], on a working server that
 /// reads GitHub ([`cards_for`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Reading {
@@ -40,7 +41,7 @@ pub struct Reading {
 /// Whether the numbers of the replies of the session `session_id` on `machine` are read, and as of which repository.
 pub fn cards_for(machines: &Machines, machine: &str, session_id: &str) -> Option<Reading> {
     let (machine, session) = machines.session(machine, session_id)?;
-    if !machine.can_read_github_refs || !machines.beta_enabled(GITHUB_REF_CARDS) {
+    if !machine.can_read_github_refs || !GITHUB_REF_CARDS {
         return None;
     }
     Some(Reading {

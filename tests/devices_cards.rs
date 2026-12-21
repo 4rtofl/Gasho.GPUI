@@ -103,7 +103,6 @@ fn of(parts: &[Part]) -> SummaryOf<'_> {
         latest: None,
         logins: &[],
         db_failing: false,
-        ahead: false,
         version: None,
     }
 }
@@ -425,16 +424,15 @@ fn then_the_updates_named_together_those_by_a_command_and_those_updated() {
 #[test]
 fn else_it_says_whether_all_are_the_latest_as_last_looked_up() {
     let parts = [machine_card("m1"), hub_card()];
-    let s = |latest: Option<&LatestVersions>, ahead| {
+    let s = |latest: Option<&LatestVersions>| {
         at_now(&SummaryOf {
             latest,
-            ahead,
             version: Some("1.4.0"),
             ..of(&parts)
         })
     };
     assert_eq!(
-        s(None, false),
+        s(None),
         said(
             SummaryMark::Latest,
             "この Gasho サーバーは、最新のバージョンを調べていません",
@@ -448,7 +446,7 @@ fn else_it_says_whether_all_are_the_latest_as_last_looked_up() {
         ..latest("1.5.0", "1.4.0")
     };
     assert_eq!(
-        s(Some(&error), false),
+        s(Some(&error)),
         said(
             SummaryMark::Warn,
             "最新のバージョンを調べられませんでした",
@@ -462,7 +460,7 @@ fn else_it_says_whether_all_are_the_latest_as_last_looked_up() {
         ..LatestVersions::default()
     };
     assert_eq!(
-        s(Some(&unknown), false),
+        s(Some(&unknown)),
         said(
             SummaryMark::Latest,
             "最新のバージョンは、まだわかりません",
@@ -476,17 +474,7 @@ fn else_it_says_whether_all_are_the_latest_as_last_looked_up() {
         ..latest("1.5.0", "1.4.0")
     };
     assert_eq!(
-        s(Some(&checked), true),
-        said(
-            SummaryMark::Latest,
-            "更新はありません",
-            Some("Stable が追いつくまで、今の版のままです。5 分前に調べました"),
-            false,
-            true
-        )
-    );
-    assert_eq!(
-        s(Some(&checked), false),
+        s(Some(&checked)),
         said(
             SummaryMark::Latest,
             "すべて最新です",
@@ -499,7 +487,7 @@ fn else_it_says_whether_all_are_the_latest_as_last_looked_up() {
         hub_error: Some("npm に届きません".into()),
         ..checked
     };
-    assert_eq!(s(Some(&hub_error), false).sub.as_deref(), Some("npm に届きません"));
+    assert_eq!(s(Some(&hub_error)).sub.as_deref(), Some("npm に届きません"));
 }
 
 #[test]

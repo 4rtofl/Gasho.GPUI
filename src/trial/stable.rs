@@ -1,0 +1,68 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! Gasho's side of [`crate::trial`]: none of the trial features.
+
+use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN};
+
+/// A chat's box (Just Chat) takes no files: a session's alone does ([`crate::attachment::allows_attachments`]).
+pub const CHAT_ATTACHMENTS: bool = false;
+
+/// Sessions are started without asking gasho-daemon to have tables written as `gasho-ui` `data-table` blocks
+/// (`session.launch`'s `tables`), whatever the working server takes.
+pub fn asks_for_tables(_machine: Option<&MachineInfo>) -> bool {
+    false
+}
+
+/// A reply's `data-table` block is not a figure ([`crate::reply_visual::read_block`]).
+pub const DATA_TABLES: bool = false;
+
+/// The agents besides Claude Code the screen shows: not Qwen Code (qwen-code), which gasho-daemon tells of whenever it
+/// finds it.
+pub const OTHER_AGENTS: [&str; 2] = [CODEX, ANTIGRAVITY];
+
+/// Whether the agent `agent` a working server tells of is offered: not Qwen Code.
+pub fn offers_agent(agent: &str) -> bool {
+    agent != QWEN
+}
+
+/// sidebar-items: the sidebar's items stay in their first order, none hidden in 「その他のツール」.
+pub const SIDEBAR_ITEMS: bool = false;
+
+/// unified-accounts: the accounts are listed by agent, each with its own login.
+pub const UNIFIED_ACCOUNTS: bool = false;
+
+/// prompt-tools: Ultracode is in the effort menu, and the message box has no button of the tools nor Fast.
+pub const PROMPT_TOOLS: bool = false;
+
+/// worktree-remove-background: a dialog removing worktrees stays open until gasho-daemon answers.
+pub const WORKTREE_REMOVE_BACKGROUND: bool = false;
+
+/// session-tab-pin: no tab shows pinned, and a tab's menu does not pin it.
+pub const SESSION_TAB_PIN: bool = false;
+
+/// senju: none of the screens of Senjus is shown, and a question of a screen tool is shown as any other permission.
+pub const SENJU: bool = false;
+
+/// reactions: the automations are shown as 「自動処理」.
+pub const REACTIONS: bool = false;
+
+/// antigravity-usage: no usage limits of Antigravity's accounts are read nor shown.
+pub const ANTIGRAVITY_USAGE: bool = false;
+
+/// ctrl-enter-send: neither the settings' 「一般」 nor the choice saved is seen, and Enter sends.
+pub const CTRL_ENTER_SEND: bool = false;
+
+/// cvp-model-label: no 「CVP」 after a model, and no account is set as in the Cyber Verification Program from the list.
+pub const CVP_MODEL_LABEL: bool = false;
+
+/// model-catalog: the message box's model list and the settings' default model are the five aliases.
+pub const MODEL_CATALOG: bool = false;
+
+/// github-ref-cards:the numbers in a reply are not read: `#123` is text, and an address the link it was.
+pub const GITHUB_REF_CARDS: bool = false;
+
+/// wasm-plugins: no plugin's view is offered nor drawn, no app part is run, and the dialog that adds a plugin says
+/// what it said before plugin API 2.
+pub const WASM_PLUGINS: bool = false;

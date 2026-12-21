@@ -4,8 +4,12 @@
 
 # Checks every pull request and every push to main on the three platforms the app is for: the format once, then the
 # lints and the tests on Linux (each a check of its own), macOS and Windows. macOS and Windows run both in one job, since
-# their runners are few. Each builds the tests' app part of plugin API 2 (wasm-probe) for the tests first. GPUI links with each platform's own libraries (Wayland and X11 on Linux, Metal on macOS,
-# DirectX on Windows), so a build on one says little about the others.
+# their runners are few. Each builds the tests' app part of plugin API 2 (wasm-probe) for the tests first. GPUI links
+# with each platform's own libraries (Wayland and X11 on Linux, Metal on macOS, DirectX on Windows), so a build on one
+# says little about the others.
+#
+# Each job lints and tests both apps one commit builds (docs/canary.md): Gasho, the default build, then Gasho Canary,
+# with the cargo feature canary. The checks keep their names, which the ruleset requires.
 #
 # The jobs keep their target/ with Swatinem/rust-cache: only a run on main saves it, and a pull request reads main's. After
 # a run on main, cache-cleanup deletes each job's older caches, so that only the newest stays.
@@ -45,9 +49,13 @@ jobs:
         command: [clippy, test]
         include:
           - command: clippy
-            run: cargo clippy --all-targets --locked -- -D warnings
+            run: |
+              cargo clippy --all-targets --locked -- -D warnings
+              cargo clippy --all-targets --locked --features canary -- -D warnings
           - command: test
-            run: cargo test --locked
+            run: |
+              cargo test --locked
+              cargo test --locked --features canary
     steps:
       - uses: actions/checkout@v4
       - run: >-
@@ -95,6 +103,8 @@ jobs:
           node-version: 24
       - name: clippy
         run: cargo clippy --all-targets --locked -- -D warnings
+      - name: clippy (canary)
+        run: cargo clippy --all-targets --locked --features canary -- -D warnings
       # The tests' app part (wasm-probe), as on Linux: the app parts run with the code wasmtime compiles for each
       # platform (4rtofl/Gasho.GPUI#631's completion condition 11).
       - name: the tests' component
@@ -102,6 +112,8 @@ jobs:
         run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
       - name: test
         run: cargo test --locked
+      - name: test (canary)
+        run: cargo test --locked --features canary
       # darwin-arm64's gasho-gpui, signed as the release signs it (scripts/sign.ts), with the hardened runtime, but with a
       # certificate made for the run (a trial): Developer ID's is a secret of the release alone (release.yml). A dev build,
       # with the dependencies the test built, in a few minutes: only the profile differs from the release's, and it is

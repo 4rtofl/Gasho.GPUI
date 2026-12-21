@@ -37,15 +37,12 @@ const LIGHT: f32 = 0.07;
 pub(super) enum Round {
     /// A radius, in pixels (`rounded-md` is 8, Gasho's `--radius-md`).
     By(f32),
-    /// Half its height or width, whichever is less (`rounded-full`).
-    Full,
 }
 
 impl Round {
-    fn radius(self, bounds: Bounds<Pixels>) -> Pixels {
+    fn radius(self) -> Pixels {
         match self {
             Self::By(radius) => px(radius),
-            Self::Full => bounds.size.width.min(bounds.size.height) / 2.,
         }
     }
 }
@@ -79,7 +76,7 @@ fn band_at(delta: f32) -> f32 {
 
 /// Paints the block at `bounds` and, over it, the band with its left edge `band` widths of the block from its left.
 fn paint(bounds: Bounds<Pixels>, round: Round, band: f32, window: &mut Window) {
-    let corners = Corners::all(round.radius(bounds));
+    let corners = Corners::all(round.radius());
     window.paint_quad(quad(
         bounds,
         corners,
@@ -199,14 +196,10 @@ mod tests {
         }
     }
 
-    // `rounded-full` on the bars of text (`h-2.5 rounded-full`), a radius on the boxes (`rounded-[7px]`).
+    // A radius on the boxes (`rounded-[7px]`).
     #[test]
-    fn a_full_round_is_half_the_shorter_side() {
-        let bounds =
-            |width: f32, height: f32| Bounds::new(gpui::point(px(0.), px(0.)), gpui::size(px(width), px(height)));
-        assert_eq!(Round::Full.radius(bounds(120., 10.)), px(5.));
-        assert_eq!(Round::Full.radius(bounds(44., 44.)), px(22.));
-        assert_eq!(Round::By(7.).radius(bounds(120., 30.)), px(7.));
+    fn a_round_is_its_radius() {
+        assert_eq!(Round::By(7.).radius(), px(7.));
     }
 
     #[gpui::test]

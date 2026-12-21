@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use gasho_gpui::motion::Spring;
 use gasho_gpui::plugin::{self, PluginCatalog, PluginEntry, PluginInfo, PluginTab, Tone};
-use gasho_gpui::state::{ClientToHub, MachineInfo, WASM_PLUGINS};
+use gasho_gpui::state::{ClientToHub, MachineInfo};
 use gpui::Focusable;
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Hsla, SharedString, Stateful, Task, Window, div,
@@ -133,7 +133,7 @@ impl Root {
         else {
             return;
         };
-        let asks = plugin::install_asks(&plugin, live.machines.beta_enabled(WASM_PLUGINS));
+        let asks = plugin::install_asks(&plugin, gasho_gpui::trial::WASM_PLUGINS);
         if !asked && !asks.is_empty() {
             self.open_dialog(
                 Dialog::Plugin(super::dialogs::PluginConfirm::new(PluginAsk::InstallFromGrid(

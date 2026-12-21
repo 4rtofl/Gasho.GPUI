@@ -5,7 +5,7 @@
 //! Which of the /model picker's models a session uses, as gasho-web's `views/session.tsx` (`currentModel`) tells, and
 //! what a message box offers to switch it to (`lib/session-models.ts`, `lib/agents.ts`).
 
-use crate::state::{ANTIGRAVITY, AgentModel, ModelOption, QWEN, SessionInfo};
+use crate::state::{ANTIGRAVITY, AgentModel, CatalogModel, ModelOption, QWEN, SessionInfo};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Current {
@@ -240,6 +240,169 @@ pub fn session_choices(
         );
     }
     choices
+}
+
+/// The family of a model by Claude Code's name for it: its first word, as "mythos" of "Mythos 5.2".
+fn family(name: &str) -> String {
+    name.split_whitespace().next().unwrap_or_default().to_lowercase()
+}
+
+/// The version of a model by Claude Code's name for it, as its numbers: [5, 2] of "Mythos 5.2", [1, 10] of
+/// "Zephyr 1.10" (after [1, 9]). None where the name has none.
+fn version(name: &str) -> Vec<u64> {
+    name.split_whitespace()
+        .skip(1)
+        .find_map(|word| {
+            let numbers: Option<Vec<u64>> = word.split('.').map(|n| n.parse().ok()).collect();
+            numbers.filter(|n| !n.is_empty())
+        })
+        .unwrap_or_default()
+}
+
+/// Claude Code's models in two (4rtofl/Gasho.Epic#1159), as gasho-web and this app list them: the upper rows, those not
+/// among its other models (`overflow`) in its order, then the newest of each family none of them is of (Mythos 5.2);
+/// and the rest, in its order, for 「その他のモデル」. No name, family or order is known beforehand.
+pub fn arrange(catalog: &[CatalogModel]) -> (Vec<&CatalogModel>, Vec<&CatalogModel>) {
+    let mut top: Vec<&CatalogModel> = catalog.iter().filter(|m| !m.overflow).collect();
+    let above: Vec<String> = top.iter().map(|m| family(&m.display_name)).collect();
+    let mut raised: Vec<&CatalogModel> = Vec::new();
+    for model in catalog.iter().filter(|m| m.overflow) {
+        let name = family(&model.display_name);
+        if above.contains(&name) {
+            continue;
+        }
+        match raised.iter_mut().find(|r| family(&r.display_name) == name) {
+            Some(newest) if version(&model.display_name) > version(&newest.display_name) => *newest = model,
+            Some(_) => {}
+            None => raised.push(model),
+        }
+    }
+    let more = catalog
+        .iter()
+        .filter(|m| m.overflow && !raised.iter().any(|r| std::ptr::eq(*r, *m)))
+        .collect();
+    // In Claude Code's order among themselves.
+    raised.sort_by_key(|r| catalog.iter().position(|m| std::ptr::eq(m, *r)));
+    top.extend(raised);
+    (top, more)
+}
+
+/// The catalog's models by the names Claude Code gives them, to tell the session's from its name ([`current`],
+/// [`switches`]).
+pub fn catalog_options(catalog: &[CatalogModel]) -> Vec<ModelOption> {
+    catalog
+        .iter()
+        .map(|m| ModelOption {
+            id: m.value.clone(),
+            name: m.display_name.clone(),
+        })
+        .collect()
+}
+
+/// A list made from Claude Code's models: the upper rows, and those of 「その他のモデル」.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Listed {
+    pub top: Vec<Choice>,
+    pub more: Vec<Choice>,
+}
+
+/// The name of the model the default runs on, by Claude Code's own name for another model on it ("Opus 5.5").
+fn default_runs_on(catalog: &[CatalogModel]) -> Option<&str> {
+    let default = catalog.iter().find(|m| m.value == "default")?;
+    let resolved = default.resolved_model.as_deref()?;
+    catalog
+        .iter()
+        .find(|m| m.value != "default" && m.resolved_model.as_deref() == Some(resolved))
+        .map(|m| m.display_name.as_str())
+        .filter(|name| !name.is_empty())
+}
+
+/// The list of Claude Code's models where it read them ([`arrange`]), with Claude Code's names and descriptions; the
+/// default first among them where `default` (the session screen's, "既定（Opus 5.5）", named by the session's own name
+/// for it while it uses it), and not otherwise (a chat's). The session's model is marked いま, also among the other
+/// models; where the list does not have it, it comes first as [`KEEP`]: on the session screen when its name is known,
+/// in a chat whenever none is marked (as [`claude_choices`] and [`session_choices`] put it).
+pub fn catalog_choices(
+    catalog: &[CatalogModel],
+    current: Option<&Current>,
+    label: Option<&str>,
+    default: bool,
+) -> Listed {
+    let is_current = |id: &str| current == Some(&Current::Model(id.into()));
+    let own_default = label
+        .filter(|_| is_current("default"))
+        .map(without_default)
+        .filter(|name| !name.is_empty());
+    let choice = |m: &CatalogModel| {
+        let name = if m.value == "default" {
+            match own_default.or_else(|| default_runs_on(catalog)) {
+                Some(on) => format!("既定（{on}）"),
+                None => "既定".to_owned(),
+            }
+        } else if m.display_name.is_empty() {
+            m.value.clone()
+        } else {
+            m.display_name.clone()
+        };
+        Choice {
+            id: m.value.clone(),
+            name,
+            description: m.description.clone().filter(|d| !d.is_empty()),
+            now: is_current(&m.value),
+        }
+    };
+    let shown = |m: &&CatalogModel| default || m.value != "default";
+    let (top, more) = arrange(catalog);
+    let mut listed = Listed {
+        top: top.into_iter().filter(shown).map(choice).collect(),
+        more: more.into_iter().filter(shown).map(choice).collect(),
+    };
+    let marked = listed.top.iter().chain(&listed.more).any(|c| c.now);
+    let label = label.map(str::trim).filter(|l| !l.is_empty());
+    let keep = if default {
+        (current == Some(&Current::Keep))
+            .then_some(label)
+            .flatten()
+            .map(str::to_owned)
+    } else if !marked {
+        Some(
+            label
+                .map(without_default)
+                .filter(|name| !name.is_empty())
+                .unwrap_or("いまのモデル")
+                .to_owned(),
+        )
+    } else {
+        None
+    };
+    if let Some(name) = keep {
+        listed.top.insert(
+            0,
+            Choice {
+                id: KEEP.into(),
+                name,
+                description: Some(NOW.into()),
+                now: true,
+            },
+        );
+    }
+    listed
+}
+
+/// The effort levels of the catalog's model `id`, lowest first: none where it takes none. None where the catalog does
+/// not have it ([`KEEP`]): not known, all of them are offered.
+pub fn catalog_efforts<'a>(catalog: &'a [CatalogModel], id: &str) -> Option<&'a [String]> {
+    let model = catalog.iter().find(|m| m.value == id)?;
+    Some(model.effort_levels.as_deref().unwrap_or_default())
+}
+
+/// Whether Claude Code's Fast works on the catalog's model `id`, as it says (`supportsFastMode`). Where the catalog does
+/// not have it ([`KEEP`]), by the session's name for its model (`label`), as [`fast_works`] tells.
+pub fn catalog_fast(catalog: &[CatalogModel], id: &str, label: Option<&str>) -> bool {
+    match catalog.iter().find(|m| m.value == id) {
+        Some(model) => model.fast == Some(true),
+        None => fast_works(&[], KEEP, label),
+    }
 }
 
 /// Claude Code's name for its model without the "(default)" it says after the default was picked.

@@ -674,7 +674,7 @@ fn what_is_to_know_of_a_plugin_comes_most_pressing_first() {
     );
 }
 
-/// 完了の条件 10：入れる前の確認に、process の許可と commands を出す（Beta 機能 wasm-plugins が On のとき）。
+/// 完了の条件 10：入れる前の確認に、process の許可と commands を出す（trial の機能 wasm-plugins のある Gasho Canary）。
 #[test]
 fn the_install_dialog_tells_the_process_permission_and_its_commands() {
     let p: CatalogPlugin = serde_json::from_value(json!({
@@ -688,7 +688,7 @@ fn the_install_dialog_tells_the_process_permission_and_its_commands() {
         install_asks(&p, true),
         vec!["セッションに発言を送る", "コマンドを動かす", "動かすコマンド：gh、git"]
     );
-    // With the Beta feature Off, as now.
+    // Without the trial feature wasm-plugins (Gasho), as now.
     assert_eq!(install_asks(&p, false), vec!["セッションに発言を送る"]);
     // A plugin of plugin API 2 that asks only for "process" is asked about too.
     let only: CatalogPlugin = serde_json::from_value(json!({

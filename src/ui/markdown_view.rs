@@ -66,9 +66,9 @@ pub(super) struct Md<'a> {
     pub(super) look: Look,
     /// An agent's reply, whose `gasho-ui` blocks are figures.
     pub(super) reply: bool,
-    /// A reply's `data-table` is a figure too (the Beta feature `reply-data-table`).
+    /// A reply's `data-table` is a figure too (the trial feature `reply-data-table`).
     pub(super) data_table: bool,
-    /// A reply's numbers of issues and pull requests are links with their cards (the Beta feature `github-ref-cards`,
+    /// A reply's numbers of issues and pull requests are links with their cards (the trial feature `github-ref-cards`,
     /// on a working server that reads GitHub).
     pub(super) github_refs: bool,
     pub(super) visual_turn: VisualTurn,
@@ -397,7 +397,7 @@ impl Md<'_> {
         column.children(row).into_any_element()
     }
 
-    /// How the numbers of issues and pull requests are read in it: only in a reply, with the Beta feature.
+    /// How the numbers of issues and pull requests are read in it: only in a reply, with the trial feature.
     fn reading(&self) -> Option<Reading> {
         (self.reply && self.github_refs).then(|| Reading {
             home: self.detail.github.clone(),
@@ -1634,7 +1634,7 @@ mod tests {
     }
 
     // 4rtofl/Gasho.Epic#1156: in a reply, the numbers are links that open GitHub and peek at their card, without a
-    // `title` (the card is where it would be); in code, they stay as written; without the Beta feature, as before.
+    // `title` (the card is where it would be); in code, they stay as written; without the trial feature, as before.
     #[test]
     fn in_a_reply_the_numbers_are_links_that_peek_and_in_code_they_are_not() {
         let reading = Reading {
@@ -1699,7 +1699,7 @@ mod tests {
         let block = parse("```\n#1122\n```", Html::Skip);
         assert!(matches!(block.as_slice(), [Block::CodeBlock { .. }]));
 
-        // Without the Beta feature, `#1122` is text and an address the link it was.
+        // Without the trial feature, `#1122` is text and an address the link it was.
         let inlines = inlines_with(&card(text), Look::Card, None);
         assert_eq!(
             links_of(&inlines)
@@ -1772,7 +1772,7 @@ mod window_tests {
         }
     }
 
-    // 4rtofl/Gasho.Epic#1156: only an agent's reply has its numbers read, not what the user said; and only with the Beta
+    // 4rtofl/Gasho.Epic#1156: only an agent's reply has its numbers read, not what the user said; and only with the trial
     // feature and a gasho-daemon that reads GitHub (`Files::github_refs`).
     #[test]
     fn only_a_reply_has_its_numbers_read() {
@@ -1811,7 +1811,7 @@ mod window_tests {
                 "a reply drawn as CommonMark reads it"
             );
             assert_eq!(links(false, true, super::Look::Text), 0, "what the user said");
-            assert_eq!(links(true, false, super::Look::Card), 0, "without the Beta feature");
+            assert_eq!(links(true, false, super::Look::Card), 0, "without the trial feature");
         });
     }
 

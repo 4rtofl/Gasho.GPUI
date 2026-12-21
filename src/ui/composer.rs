@@ -18,11 +18,12 @@ use egpui::{
 use gasho_gpui::attachment;
 use gasho_gpui::emoji;
 use gasho_gpui::motion::{Spring, Tween};
+use gasho_gpui::reply_turns;
 use gasho_gpui::senju;
 use gasho_gpui::state::{
-    AskedQuestion, BackgroundTask, CLAUDE, MachineInfo, PROMPT_TOOLS, PermissionDecision, PermissionRequestInfo,
-    PlanMode, SENJU, ScreenAsk, ScreenLevel, SessionInfo, SessionProfile, SessionStatus, SkillInfo, WaitingInput,
-    agent_name, agent_speaker,
+    AskedQuestion, BackgroundTask, CLAUDE, CatalogModel, MachineInfo, PermissionDecision, PermissionRequestInfo,
+    PlanMode, ScreenAsk, ScreenLevel, SessionInfo, SessionProfile, SessionStatus, SkillInfo, WaitingInput, agent_name,
+    agent_speaker,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::now_ms;
@@ -95,7 +96,15 @@ pub fn render(
             )
             .into_any_element(),
         Some((machine, session)) => {
-            let buttons = Buttons::of(machine, session, detail, live.machines.beta_enabled(PROMPT_TOOLS));
+            let catalog = pickers::catalog_of(machine, session);
+            let buttons = Buttons::of(
+                machine,
+                session,
+                detail,
+                gasho_gpui::trial::PROMPT_TOOLS,
+                gasho_gpui::trial::CVP_MODEL_LABEL,
+                catalog,
+            );
             let note = buttons.note();
             let background = offers_background(live, paged);
             let top = pages.map(|pages| page_top(live, machine, session, detail, view, pages.next_number, cx));
@@ -112,7 +121,7 @@ pub fn render(
                 })
                 .children(render_hibernation(machine, session, detail, cx))
                 // Over the card that takes the box's place too, as gasho-web's `ScheduledMessages`.
-                .children(super::scheduled::render(machine, session, detail, carded, cx))
+                .children(super::trial::scheduled_messages(machine, session, detail, carded, cx))
                 .map(|b| match (pages, top) {
                     (Some(pages), Some(top)) if carded => b.child(render_carded(
                         machine,
@@ -301,7 +310,7 @@ fn to_latest_risen(risen: f32) -> (f32, f32) {
 
 /// The cards of the permission requests, oldest first. `prefix`: put before each card's heading (which turn asks,
 /// while the pages show another one).
-/// The cards of the requests, in a window `tall` high. `screens`: the working servers, while the Beta feature senju is
+/// The cards of the requests, in a window `tall` high. `screens`: the working servers, while the trial feature senju is
 /// enabled, for the questions of screen tools to have cards of their own ([`screen_cards`]).
 fn render_requests(
     session: &SessionInfo,
@@ -761,12 +770,12 @@ pub(super) enum PermissionCard<'a> {
     Terminal(&'a str),
     Questions(&'a [AskedQuestion]),
     Plan(&'a str),
-    /// A question of a session's screen tools, while the Beta feature senju is enabled.
+    /// A question of a session's screen tools, while the trial feature senju is enabled.
     Screen(&'a ScreenAsk),
     Permission,
 }
 
-/// The card `request` has. `screens`: the Beta feature senju is enabled, and a question of a screen tool has a card of
+/// The card `request` has. `screens`: the trial feature senju is enabled, and a question of a screen tool has a card of
 /// its own; while it is not, it is shown as any other permission (gasho-web's `PermissionRequests`).
 pub(super) fn permission_card(request: &PermissionRequestInfo, screens: bool) -> PermissionCard<'_> {
     if let Some(reason) = request.unanswerable_reason() {
@@ -1665,12 +1674,10 @@ fn render_question(
         })
 }
 
-/// The working servers while the Beta feature senju is enabled: the questions of screen tools then have cards of their
+/// The working servers while the trial feature senju is enabled: the questions of screen tools then have cards of their
 /// own, which name the sessions by them.
 pub(super) fn screen_cards(live: &Live) -> Option<&[MachineInfo]> {
-    live.machines
-        .beta_enabled(SENJU)
-        .then_some(live.machines.list.as_slice())
+    gasho_gpui::trial::SENJU.then_some(live.machines.list.as_slice())
 }
 
 /// What a question of a screen tool's card shows (gasho-web's `ScreenCard`): its place among the cards, the request and
@@ -2298,7 +2305,7 @@ pub(super) fn box_on_top(live: &Live) -> bool {
     !requests_over_box(session, carded)
         && !background_over_box(session, detail, offers)
         && hibernation_note(machine, session, None).is_none()
-        && !super::scheduled::shown(machine, session, detail, carded)
+        && !super::trial::scheduled_over_box(machine, session, detail, carded)
 }
 
 /// A hibernated session coming back, or why it could not, with a button to try again.
@@ -2352,24 +2359,44 @@ fn render_hibernation(
 }
 
 /// The model and effort buttons of a message box: the session screen's, with the button of the `tools` while the
-/// Beta feature prompt-tools is enabled, or a chat's (gasho-web's MessageInput, `pickers`).
+/// trial feature prompt-tools is enabled, or a chat's (gasho-web's MessageInput, `pickers`). With `cvp` (the trial
+/// feature cvp-model-label), the model button says 「CVP」 after the model of a session in the Cyber Verification
+/// Program.
 pub(super) enum Buttons {
     Session(Option<Pickers>),
     Chat(Option<Pickers>),
 }
 
 impl Buttons {
-    pub(super) fn of(machine: &MachineInfo, session: &SessionInfo, detail: &Detail, tools: bool) -> Self {
+    /// The buttons of `session`'s box, its models from Claude Code's `catalog` where there is one
+    /// ([`pickers::catalog_of`]), with 「その他のモデル」 open in the list where it was opened.
+    pub(super) fn of(
+        machine: &MachineInfo,
+        session: &SessionInfo,
+        detail: &Detail,
+        tools: bool,
+        cvp: bool,
+        catalog: Option<&[CatalogModel]>,
+    ) -> Self {
+        let cvp = reply_turns::session_cvp(session, cvp);
+        let more = detail.models_more;
+        let with_cvp = |pickers: Option<Pickers>| {
+            pickers.map(|mut pickers| {
+                pickers.cvp = cvp.cloned();
+                pickers.opened(more)
+            })
+        };
         if session.profile != Some(SessionProfile::Chat) {
-            return Self::Session(pickers::session_pickers(
+            return Self::Session(with_cvp(pickers::session_pickers(
                 machine,
                 session,
                 &detail.picks,
                 now_ms(),
                 tools,
-            ));
+                catalog,
+            )));
         }
-        Self::Chat(pickers::pickers(machine, session, &detail.picks))
+        Self::Chat(with_cvp(pickers::pickers(machine, session, &detail.picks, catalog)))
     }
 
     /// The buttons drawn, if any.
@@ -2661,7 +2688,7 @@ fn render_prompt(
                     stop,
                     ready,
                     streaming,
-                    send_title(stop, detail.send_at.is_some(), shell),
+                    send_title(stop, super::trial::sends_later(detail), shell),
                     detail,
                     view,
                     cx,
@@ -3486,29 +3513,21 @@ mod chat_box_tests {
     }
 
     // 「Ctrl+Enter で送信する」 (4rtofl/Gasho.Epic#1035): while it is used, the hint says Ctrl (⌘) and ↵ send; otherwise
-    // ↵ alone, and only where its Beta feature is on.
+    // ↵ alone, and only where the trial feature ctrl-enter-send is Gasho's (Gasho Canary).
     #[test]
-    fn the_hint_says_ctrl_enter_sends_while_it_is_chosen_and_its_beta_feature_is_on() {
-        for (chosen, beta, said) in [(false, true, false), (true, false, false), (true, true, true)] {
+    fn the_hint_says_ctrl_enter_sends_while_it_is_chosen_and_its_trial_feature_is_gashos() {
+        for chosen in [false, true] {
+            let said = chosen && gasho_gpui::trial::CTRL_ENTER_SEND;
             let mut app = TestAppContext::single();
             let (root, cx) = window_for_test(&mut app, move |cx| {
                 let mut root = root_for_test("m1", "s1", cx);
                 set_session(&mut root, &json!({}));
                 root.ctrl_enter_send = chosen;
-                let Screen::Connected(live) = &mut root.screen else {
-                    panic!("expected connected screen");
-                };
-                live.machines.beta = serde_json::from_value(json!({"channel": "beta", "features": [{
-                    "id": "ctrl-enter-send", "name": "Ctrl+Enter で送信", "description": "説明",
-                    "epic": "4rtofl/Gasho.Epic#1035", "status": "trial", "default": false,
-                    "on": beta, "chosen": beta, "enabled": beta
-                }]}))
-                .unwrap();
                 root
             });
             cx.simulate_resize(size(px(1200.), px(900.)));
-            assert!(bounds(&root, "hints", cx).is_some(), "{chosen} {beta}");
-            assert_eq!(bounds(&root, "hint-send-key", cx).is_some(), said, "{chosen} {beta}");
+            assert!(bounds(&root, "hints", cx).is_some(), "{chosen}");
+            assert_eq!(bounds(&root, "hint-send-key", cx).is_some(), said, "{chosen}");
         }
     }
 
@@ -3789,7 +3808,10 @@ mod chat_box_tests {
         assert_eq!(send_title(stop, scheduled, shell), "停止（Esc）");
 
         let mut app = TestAppContext::single();
+        #[cfg_attr(not(feature = "canary"), expect(unused_variables))]
         let (root, cx) = window(&mut app, json!({}));
+        // A time picked for the message (scheduled-messages): Gasho Canary's alone.
+        #[cfg(feature = "canary")]
         root.update(cx, |root, cx| {
             root.detail_mut().unwrap().send_at = Some(now_ms() as i64 + 3_600_000);
             cx.notify();

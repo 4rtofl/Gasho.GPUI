@@ -4,7 +4,7 @@
 
 //! The app parts of plugins of plugin API 2 (4rtofl/Gasho.Epic#1177): WebAssembly components of world
 //! gasho:plugin/app-plugin (`app.wasm`), run in this app with wasmtime (gasho-wasm-host, the host gasho-daemon runs the
-//! daemon parts with), while the Beta feature wasm-plugins is enabled. gasho-hub names a plugin's component by its
+//! daemon parts with), in Gasho Canary (the trial feature wasm-plugins). gasho-hub names a plugin's component by its
 //! SHA-256 (`PluginInfo.components`); this app gets it once (GET /plugins/<id>/components/<sha256>, with its cookie),
 //! checks it, keeps it with its compiled code for the version of wasmtime (gasho-wasm-host's cache), and runs each in
 //! a store of its own on a thread of its own: 512 MB at most, its code stopped by the epoch when it runs too long, its
@@ -487,7 +487,7 @@ impl AppParts {
         }
     }
 
-    /// Stops every part (the Beta feature was turned Off, or the app leaves gasho-hub).
+    /// Stops every part (the app leaves gasho-hub).
     pub fn stop_all(&self) {
         let parts: Vec<Part> = self.parts.lock().unwrap().drain().map(|(_, p)| p).collect();
         for p in parts {

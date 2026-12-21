@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The accounts as one list for each working server, with the Beta feature unified-accounts (4rtofl/Gasho.Epic#777), as
+//! The accounts as one list for each working server, with the trial feature unified-accounts (4rtofl/Gasho.Epic#777), as
 //! gasho-web's `components/unified-accounts.tsx` draws them: a row for each account of Claude Code, Codex and
 //! Antigravity and each API connection, by kind and the default first, with its kind's mark, plan and usage; "home" is
 //! one of them, by its address, and is not listed while it is not logged in. What can be done to a row is in its
@@ -12,7 +12,6 @@
 
 use super::super::theme::SURFACE_HOVER;
 use super::*;
-use gasho_gpui::state::ANTIGRAVITY_USAGE;
 use gpui::{Bounds, Pixels};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -191,13 +190,15 @@ pub(super) fn render_machine(
     });
     let disabled = offline || pending.is_some();
     let busy_row = pending.and_then(|(agent, op)| match op {
-        Operation::Logout { account, .. } | Operation::Switch { account, .. } => Some((agent, account.as_str())),
+        Operation::Logout { account, .. } | Operation::Switch { account, .. } | Operation::Cvp { account, .. } => {
+            Some((agent, account.as_str()))
+        }
         _ => None,
     });
     let triggers = &root.accounts.triggers;
     let list = listed(m);
     let usage = m.can_read_account_usage;
-    let agy_usage = m.can_read_antigravity_usage && live.machines.beta_enabled(ANTIGRAVITY_USAGE);
+    let agy_usage = m.can_read_antigravity_usage && gasho_gpui::trial::ANTIGRAVITY_USAGE;
     let machine_id = m.id.clone();
     let add = manages.then(|| {
         let enabled = !offline;
@@ -599,6 +600,8 @@ fn dummy() -> AgentAccount {
         plan: None,
         is_default: false,
         api: None,
+        model_catalog: None,
+        cvp: None,
     }
 }
 
@@ -644,6 +647,26 @@ impl Root {
         } else {
             self.send_account(machine, agent, operation, cx);
         }
+    }
+
+    /// 「CVP が有効」: sent at once, `enabled` what it becomes.
+    pub(in crate::ui) fn account_cvp(
+        &mut self,
+        machine: &str,
+        agent: &'static str,
+        account: &str,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((_, a)) = self.listed_account(machine, agent, account) else {
+            return;
+        };
+        let operation = Operation::Cvp {
+            account: a.id.clone(),
+            name: account_name(a).to_owned(),
+            enabled,
+        };
+        self.send_account(machine, agent, operation, cx);
     }
 
     /// 「ログアウト…」, 「消す…」: asked first.
@@ -756,11 +779,13 @@ mod tests {
             id: "home".into(),
             ..dummy()
         };
-        set_unified(false);
-        assert_eq!(account_name(&home), "この機械の既存のログイン");
-        set_unified(true);
-        assert_eq!(account_name(&home), "アドレスの分からないアカウント");
-        set_unified(false);
+        // unified-accounts is Gasho Canary's alone.
+        let home_name = if cfg!(feature = "canary") {
+            "アドレスの分からないアカウント"
+        } else {
+            "この機械の既存のログイン"
+        };
+        assert_eq!(account_name(&home), home_name);
         let api = AgentAccount {
             api: Some(gasho_gpui::state::ApiConnection {
                 name: "Qwen".into(),
@@ -771,6 +796,6 @@ mod tests {
         assert_eq!(account_name(&api), "Qwen");
         // Among those to pick from, also by its model (gasho-web's `accountChoiceName`).
         assert_eq!(account_choice_name(&api), "Qwen · qwen3");
-        assert_eq!(account_choice_name(&home), "この機械の既存のログイン");
+        assert_eq!(account_choice_name(&home), home_name);
     }
 }

@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The order of the sidebar's items and those hidden in 「その他のツール」 (the Beta feature
-//! [`crate::state::SIDEBAR_ITEMS`], 4rtofl/Gasho.Epic#768), as gasho-web arranges them: what gasho-hub keeps
+//! The order of the sidebar's items and those hidden in 「その他のツール」 (the trial feature
+//! [`crate::trial::SIDEBAR_ITEMS`], 4rtofl/Gasho.Epic#768), as gasho-web arranges them: what gasho-hub keeps
 //! ([`SidebarItems`]) read against the items this app shows, and what is sent back as they are moved or hidden.
 //!
 //! The items are named by gasho-web's ids: `home`, `devices`, `plugins`, `automations`, `beta`, and a plugin's
@@ -111,7 +111,7 @@ mod tests {
 
     #[test]
     fn the_order_kept_comes_first_and_the_others_go_after_the_one_before_them_at_first() {
-        // Chat, put in afterwards, goes after ホーム; Beta 機能 after 自動処理, wherever that is.
+        // Chat, put in afterwards, goes after ホーム; the last after 自動処理, wherever that is.
         let order = ids(&["automations", "home", "devices", "plugins"]);
         assert_eq!(
             arranged(&PRESENT, &order),

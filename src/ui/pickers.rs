@@ -8,14 +8,15 @@
 //! on a slider ([`effort_slider`]). What is picked is kept in the session's [`Picks`] with the session screen's, and
 //! switched to when the next message is sent: Claude Code's `model` and `effort`, or the `agentModel` and `agentEffort`
 //! of an agent that lists its own models (Codex, Antigravity). The session screen's box also has the button of the
-//! tools right of its effort level, with Ultracode and Fast (gasho-web's `ToolsPicker`, the Beta feature
+//! tools right of its effort level, with Ultracode and Fast (gasho-web's `ToolsPicker`, the trial feature
 //! [`PROMPT_TOOLS`](gasho_gpui::state::PROMPT_TOOLS)); without it, Ultracode is in the effort menu.
 
 use crate::ui::theme::rgb;
 use egpui::{PromptModelList, PromptModelListPlacement, PromptModelRow, PromptToolButton};
 use gasho_gpui::model::{self, Choice, Current, KEEP, OwnSwitch};
 use gasho_gpui::motion::Tween;
-use gasho_gpui::state::{ApiConnection, CLAUDE, MachineInfo, SessionInfo};
+use gasho_gpui::reply_turns::{cvp_model_label, cvp_tip, model_cvp};
+use gasho_gpui::state::{ApiConnection, CLAUDE, CatalogModel, MachineInfo, SessionCvp, SessionInfo};
 use gpui::{
     AnyElement, ClickEvent, FocusHandle, FontWeight, Hsla, SharedString, Transformation, Window, deferred, div,
     percentage, prelude::*, px, rgba,
@@ -38,7 +39,14 @@ pub(super) enum Pick {
     /// One of the models of an agent that lists its own, or none to keep the session's.
     AgentModel(Option<String>),
     AgentEffort(String),
+    /// Opens 「その他のモデル」 in the model list's place, or goes back from it: nothing is picked.
+    More(bool),
 }
+
+/// The id of the model list's last row, 「その他のモデル」, which opens Claude Code's other models in its place.
+pub(super) const MORE: &str = "gasho:more";
+/// The id of the first row of 「その他のモデル」, which goes back to the upper rows.
+pub(super) const BACK: &str = "gasho:back";
 
 impl Pick {
     pub(super) fn keep(self, picks: &mut Picks) {
@@ -47,15 +55,21 @@ impl Pick {
             Self::Effort(effort) => picks.effort = Some(effort),
             Self::AgentModel(model) => picks.agent_model = model,
             Self::AgentEffort(effort) => picks.agent_effort = Some(effort),
+            Self::More(_) => {}
         }
     }
 }
 
 /// What the buttons show.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Pickers {
-    /// The models to pick from: none where the working server does not switch the model.
+    /// The models to pick from: none where the working server does not switch the model. Made from Claude Code's list
+    /// (the trial feature [`MODEL_CATALOG`](gasho_gpui::trial::MODEL_CATALOG)), the upper rows, with 「その他のモデル」 ([`MORE`]) last where it has others.
     pub(super) models: Vec<Choice>,
+    /// Claude Code's other models, which [`MORE`] opens ([`Pickers::opened`]).
+    pub(super) more: Vec<Choice>,
+    /// The upper rows while 「その他のモデル」 is open in their place: the button still names the one among them.
+    upper: Vec<Choice>,
     /// The id of the one shown as picked.
     pub(super) model: String,
     /// The model shown is not the session's: it is switched to when sending.
@@ -74,6 +88,10 @@ pub(super) struct Pickers {
     pub(super) tools: Option<Tools>,
     /// The effort level is picked from a menu (the session screen's `EffortPicker`), not on a slider (a chat's).
     pub(super) menu: bool,
+    /// The session runs in the Cyber Verification Program and the trial feature cvp-model-label is `on`: the model
+    /// button and the list say 「CVP」 after each Opus, Sonnet and Mythos, and the button why by the pointer
+    /// ([`super::composer::Buttons::of`], [`cvp_name`]).
+    pub(super) cvp: Option<SessionCvp>,
 }
 
 /// Ultracode or Fast, turned on or off for the next message (gasho-web's `UltracodeChoice`).
@@ -169,7 +187,36 @@ impl Tools {
 }
 
 impl Pickers {
+    /// The list with 「その他のモデル」 open in its place where `more`: 戻る ([`BACK`]), then the other models.
+    pub(super) fn opened(mut self, more: bool) -> Self {
+        if more && !self.more.is_empty() {
+            let back = Choice {
+                id: BACK.into(),
+                name: "戻る".into(),
+                description: Some("その他のモデル".into()),
+                now: false,
+            };
+            let opened = std::iter::once(back).chain(self.more.iter().cloned()).collect();
+            self.upper = std::mem::replace(&mut self.models, opened);
+        }
+        self
+    }
+
+    /// The model `id` of the list, among its upper rows or its other models.
+    pub(super) fn choice(&self, id: &str) -> Option<&Choice> {
+        self.models
+            .iter()
+            .chain(&self.upper)
+            .chain(&self.more)
+            .find(|m| m.id == id)
+    }
+
     pub(super) fn pick_model(&self, id: &str) -> Pick {
+        match id {
+            MORE => return Pick::More(true),
+            BACK => return Pick::More(false),
+            _ => {}
+        }
         let keeps = Some(id) == self.current.as_deref() || !self.own && id == KEEP;
         let model = (!keeps).then(|| id.to_owned());
         if self.own {
@@ -197,9 +244,58 @@ impl Pickers {
     }
 }
 
+/// The models Claude Code offers `session`'s account where the trial feature
+/// [`MODEL_CATALOG`](gasho_gpui::trial::MODEL_CATALOG) is Gasho's ([`MachineInfo::model_catalog_for`]): the lists are
+/// made from them. None where it is not or none came, and the lists are the five of /model as before.
+pub(super) fn catalog_of<'a>(machine: &'a MachineInfo, session: &SessionInfo) -> Option<&'a [CatalogModel]> {
+    machine
+        .model_catalog_for(session)
+        .filter(|_| session.agent() == CLAUDE && gasho_gpui::trial::MODEL_CATALOG)
+}
+
+/// The names to tell the session's model by: the catalog's where there is one, else those /model gave.
+fn model_names<'a>(
+    machine: &'a MachineInfo,
+    catalog: Option<&[CatalogModel]>,
+) -> std::borrow::Cow<'a, [gasho_gpui::state::ModelOption]> {
+    match catalog {
+        Some(catalog) => std::borrow::Cow::Owned(model::catalog_options(catalog)),
+        None => std::borrow::Cow::Borrowed(&machine.models),
+    }
+}
+
+/// The effort levels offered on the model `shown`: those of Claude Code's list for it (none where it takes none), or
+/// all of them where there is no list or it does not have the model.
+fn effort_levels(catalog: Option<&[CatalogModel]>, shown: &str) -> Option<Vec<Level>> {
+    match catalog.and_then(|c| model::catalog_efforts(c, shown)) {
+        Some([]) => None,
+        Some(levels) => Some(levels.iter().map(|id| Level::of(id)).collect()),
+        None => Some(EFFORTS.iter().map(|(id, ..)| Level::of(id)).collect()),
+    }
+}
+
+/// The upper rows of Claude Code's list with 「その他のモデル」 last where there are others, and the others.
+fn with_more(listed: model::Listed) -> (Vec<Choice>, Vec<Choice>) {
+    let mut top = listed.top;
+    if !listed.more.is_empty() {
+        top.push(Choice {
+            id: MORE.into(),
+            name: "その他のモデル".into(),
+            description: None,
+            now: false,
+        });
+    }
+    (top, listed.more)
+}
+
 /// The buttons of `session`'s message box, with what is `picks`ed: none for an agent that neither is Claude Code nor
-/// lists its own models.
-pub(super) fn pickers(machine: &MachineInfo, session: &SessionInfo, picks: &Picks) -> Option<Pickers> {
+/// lists its own models. The models are Claude Code's `catalog` where there is one ([`catalog_of`]).
+pub(super) fn pickers(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    picks: &Picks,
+    catalog: Option<&[CatalogModel]>,
+) -> Option<Pickers> {
     let agent = session.agent();
     let offers = |feature: &str| model::supports(&machine.features, feature) && machine.can_do(agent, feature);
     let own = machine
@@ -213,9 +309,11 @@ pub(super) fn pickers(machine: &MachineInfo, session: &SessionInfo, picks: &Pick
     if agent != CLAUDE {
         return None;
     }
-    let can_pick_fable = machine.claude_subscription_type.as_deref() != Some("pro");
+    let catalog = catalog.filter(|c| !c.is_empty());
+    // Claude Code's list says whether Fable can be picked, where there is one.
+    let can_pick_fable = catalog.is_some() || machine.claude_subscription_type.as_deref() != Some("pro");
     let fable = Current::Model("fable".into());
-    let current = model::current(&machine.models, session.model.as_deref()).map(|current| {
+    let current = model::current(&model_names(machine, catalog), session.model.as_deref()).map(|current| {
         if !can_pick_fable && current == fable {
             Current::Keep
         } else {
@@ -227,54 +325,72 @@ pub(super) fn pickers(machine: &MachineInfo, session: &SessionInfo, picks: &Pick
         _ => None,
     };
     let api = api_connection(machine, session);
-    let picked = picks
-        .model
-        .as_deref()
-        .filter(|m| api.is_none() && *m != "default" && (can_pick_fable || *m != "fable"));
-    let models = match api {
-        Some(api) => model::api_choices(&api.model),
-        None if offers("model") => model::claude_choices(
-            &machine.models,
-            current.as_ref(),
-            session.model.as_deref(),
-            can_pick_fable,
-            picked,
-        ),
-        None => Vec::new(),
+    let picked = picks.model.as_deref().filter(|m| {
+        api.is_none()
+            && *m != "default"
+            && (can_pick_fable || *m != "fable")
+            && catalog.is_none_or(|c| c.iter().any(|listed| listed.value == *m))
+    });
+    let (models, more) = match api {
+        Some(api) => (model::api_choices(&api.model), Vec::new()),
+        None if offers("model") => match catalog {
+            Some(catalog) => with_more(model::catalog_choices(
+                catalog,
+                current.as_ref(),
+                session.model.as_deref(),
+                false,
+            )),
+            None => (
+                model::claude_choices(
+                    &machine.models,
+                    current.as_ref(),
+                    session.model.as_deref(),
+                    can_pick_fable,
+                    picked,
+                ),
+                Vec::new(),
+            ),
+        },
+        None => (Vec::new(), Vec::new()),
     };
+    let listed = |id: &str| models.iter().chain(&more).find(|m| m.id == id);
     let shown = picked
         .map(str::to_owned)
-        .or_else(|| current_id.clone().filter(|id| models.iter().any(|m| m.id == *id)))
+        .or_else(|| current_id.clone().filter(|id| listed(id).is_some()))
         .unwrap_or_else(|| KEEP.into());
     let effort = picks.effort.clone().or_else(|| session.effort.clone());
     let model_to = picked.filter(|m| Some(*m) != current_id.as_deref());
     let effort_to = picks.effort.as_ref().filter(|e| Some(*e) != session.effort.as_ref());
-    let model_name = models.iter().find(|m| m.id == shown).map(|m| m.name.clone());
+    let model_name = listed(&shown).map(|m| m.name.clone());
     let effort_name = EFFORTS
         .iter()
         .find(|(id, ..)| Some(*id) == effort.as_deref())
         .map(|(_, name, _)| (*name).to_owned());
+    let levels = effort_levels(catalog, &shown);
     Some(Pickers {
         model: shown,
         model_pending: model_to.is_some(),
-        efforts: offers("effort").then(|| Slider {
-            levels: EFFORTS.iter().map(|(id, ..)| Level::of(id)).collect(),
+        efforts: offers("effort").then_some(levels).flatten().map(|levels| Slider {
+            levels,
             value: effort,
             current: session.effort.clone(),
         }),
         note: (model_to.is_some() || effort_to.is_some()).then(|| note(model_name, effort_name)),
         models,
+        more,
+        upper: Vec::new(),
         own: false,
         current: current_id,
         ultracode: None,
         tools: None,
         menu: false,
+        cvp: None,
     })
 }
 
 /// The buttons of the session screen's message box (gasho-web's `Composer`, `views/session.tsx`): for Claude Code, its
 /// models with the default among them ([`model::session_choices`]), the one picked or used shown (the default while
-/// that is not known), its effort levels, and Ultracode and Fast on the button of the `tools` (the Beta feature
+/// that is not known), its effort levels, and Ultracode and Fast on the button of the `tools` (the trial feature
 /// [`PROMPT_TOOLS`](gasho_gpui::state::PROMPT_TOOLS)), or else Ultracode in the effort menu; for an agent that lists
 /// its own models, as in a chat. None for another agent, or one whose list did not come through.
 pub(super) fn session_pickers(
@@ -283,6 +399,7 @@ pub(super) fn session_pickers(
     picks: &Picks,
     now: f64,
     tools: bool,
+    catalog: Option<&[CatalogModel]>,
 ) -> Option<Pickers> {
     let agent = session.agent();
     let offers = |feature: &str| model::supports(&machine.features, feature) && machine.can_do(agent, feature);
@@ -303,9 +420,11 @@ pub(super) fn session_pickers(
     if agent != CLAUDE {
         return None;
     }
-    let can_pick_fable = machine.claude_subscription_type.as_deref() != Some("pro");
+    let catalog = catalog.filter(|c| !c.is_empty());
+    // Claude Code's list says whether Fable can be picked, where there is one.
+    let can_pick_fable = catalog.is_some() || machine.claude_subscription_type.as_deref() != Some("pro");
     let fable = Current::Model("fable".into());
-    let current = model::current(&machine.models, session.model.as_deref()).map(|current| {
+    let current = model::current(&model_names(machine, catalog), session.model.as_deref()).map(|current| {
         if !can_pick_fable && current == fable {
             Current::Keep
         } else {
@@ -317,22 +436,34 @@ pub(super) fn session_pickers(
         _ => None,
     };
     let api = api_connection(machine, session);
-    let picked = picks
-        .model
-        .as_deref()
-        .filter(|m| api.is_none() && (can_pick_fable || *m != "fable"));
-    let models = match api {
-        Some(api) => model::api_choices(&api.model),
-        None if offers("model") => model::session_choices(
-            &machine.models,
-            machine.models_at,
-            now,
-            current.as_ref(),
-            session.model.as_deref(),
-            can_pick_fable,
-            picked,
-        ),
-        None => Vec::new(),
+    let picked = picks.model.as_deref().filter(|m| {
+        api.is_none()
+            && (can_pick_fable || *m != "fable")
+            && catalog.is_none_or(|c| c.iter().any(|listed| listed.value == *m))
+    });
+    let (models, more) = match api {
+        Some(api) => (model::api_choices(&api.model), Vec::new()),
+        None if offers("model") => match catalog {
+            Some(catalog) => with_more(model::catalog_choices(
+                catalog,
+                current.as_ref(),
+                session.model.as_deref(),
+                true,
+            )),
+            None => (
+                model::session_choices(
+                    &machine.models,
+                    machine.models_at,
+                    now,
+                    current.as_ref(),
+                    session.model.as_deref(),
+                    can_pick_fable,
+                    picked,
+                ),
+                Vec::new(),
+            ),
+        },
+        None => (Vec::new(), Vec::new()),
     };
     let shown = if api.is_some() {
         KEEP.into()
@@ -348,11 +479,14 @@ pub(super) fn session_pickers(
             .unwrap_or_else(|| "default".into())
     };
     let effort = picks.effort.clone().or_else(|| session.effort.clone());
-    let efforts = offers("effort").then(|| Slider {
-        levels: EFFORTS.iter().map(|(id, ..)| Level::of(id)).collect(),
-        value: effort,
-        current: session.effort.clone(),
-    });
+    let efforts = offers("effort")
+        .then(|| effort_levels(catalog, &shown))
+        .flatten()
+        .map(|levels| Slider {
+            levels,
+            value: effort,
+            current: session.effort.clone(),
+        });
     let ultracode = Switch {
         value: picks.ultracode.unwrap_or(session.ultracode),
         current: session.ultracode,
@@ -364,7 +498,7 @@ pub(super) fn session_pickers(
         };
         let tools = Tools {
             ultracode: offers("ultracode").then_some(ultracode),
-            fast: fast_offered(machine, session, &shown).then_some(fast),
+            fast: fast_offered(machine, session, &shown, catalog).then_some(fast),
         };
         (None, (tools.rows().next().is_some()).then_some(tools))
     } else {
@@ -377,29 +511,36 @@ pub(super) fn session_pickers(
         efforts,
         note: None,
         models,
+        more,
+        upper: Vec::new(),
         own: false,
         current: current_id,
         ultracode,
         tools,
         menu: true,
+        cvp: None,
     })
 }
 
 /// The id of the model of the session screen's list that the next message runs on: the one picked, else the one the
 /// session uses ([`KEEP`] where the list does not have it), else the default. [`KEEP`] for a session of an API
 /// connection, which runs its own.
-pub(super) fn next_claude_model(machine: &MachineInfo, session: &SessionInfo, picks: &Picks) -> String {
+pub(super) fn next_claude_model(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    picks: &Picks,
+    catalog: Option<&[CatalogModel]>,
+) -> String {
     if api_connection(machine, session).is_some() {
         return KEEP.into();
     }
-    picks
-        .model
-        .clone()
-        .unwrap_or_else(|| match model::current(&machine.models, session.model.as_deref()) {
+    picks.model.clone().unwrap_or_else(|| {
+        match model::current(&model_names(machine, catalog), session.model.as_deref()) {
             Some(Current::Model(id)) => id,
             Some(Current::Keep) => KEEP.into(),
             None => "default".into(),
-        })
+        }
+    })
 }
 
 /// The API connection `session` runs with (gasho-web's `otherAccount(…)?.api`): its model is the only one offered, and
@@ -409,14 +550,20 @@ pub(super) fn api_connection<'a>(machine: &'a MachineInfo, session: &SessionInfo
 }
 
 /// Whether the session screen's box offers Claude Code's Fast for `session`, the model `shown` picked or used: where
-/// the working server switches it and not on Sonnet or Haiku ([`model::fast_works`]). What is picked is sent only
-/// then.
-pub(super) fn fast_offered(machine: &MachineInfo, session: &SessionInfo, shown: &str) -> bool {
+/// the working server switches it and not on Sonnet or Haiku ([`model::fast_works`]), or, with Claude Code's
+/// `catalog`, on a model it says has it ([`model::catalog_fast`]). What is picked is sent only then.
+pub(super) fn fast_offered(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    shown: &str,
+    catalog: Option<&[CatalogModel]>,
+) -> bool {
     let agent = session.agent();
-    agent == CLAUDE
-        && model::supports(&machine.features, "fast")
-        && machine.can_do(agent, "fast")
-        && model::fast_works(&machine.models, shown, session.model.as_deref())
+    let works = match catalog.filter(|c| !c.is_empty()) {
+        Some(catalog) => model::catalog_fast(catalog, shown, session.model.as_deref()),
+        None => model::fast_works(&machine.models, shown, session.model.as_deref()),
+    };
+    agent == CLAUDE && model::supports(&machine.features, "fast") && machine.can_do(agent, "fast") && works
 }
 
 /// The buttons of a session of an agent that lists its own models (Codex's, Antigravity's): those models, and the
@@ -469,11 +616,14 @@ fn own_pickers(
         }),
         note: (!switch.is_empty()).then(|| note(model_name, effort_name)),
         models,
+        more: Vec::new(),
+        upper: Vec::new(),
         own: true,
         current: session.model.clone(),
         ultracode: None,
         tools: None,
         menu: false,
+        cvp: None,
     }
 }
 
@@ -506,12 +656,10 @@ pub(super) fn render(
     let mut buttons = Vec::new();
     if !pickers.models.is_empty() {
         let open = popover == Some(Popover::Model);
-        let shown = pickers
-            .models
-            .iter()
-            .find(|m| m.id == pickers.model)
-            .or(pickers.models.first());
+        let shown = pickers.choice(&pickers.model).or(pickers.models.first());
         let name = shown.map(|m| m.name.clone()).unwrap_or_default();
+        let (name, cvp) = cvp_name(&name, pickers.cvp.as_ref());
+        let tip = cvp.map(cvp_tip);
         let pending = pickers.model_pending;
         buttons.push(
             div()
@@ -530,8 +678,10 @@ pub(super) fn render(
                         .content(move |state| {
                             let mut content = vec![
                                 div()
+                                    .id("pick-model-name")
                                     .max_w(px(if wide { 152. } else { 112. }))
                                     .truncate()
+                                    .when_some(tip, |b, tip| b.tooltip(super::tooltip::text(tip)))
                                     .child(name)
                                     .into_any_element(),
                                 model_chevron(open, state.ink).into_any_element(),
@@ -1060,13 +1210,20 @@ fn model_list(
     active: Option<usize>,
     on: &Listeners<Root>,
 ) -> PromptModelList {
-    let rows: Vec<PromptModelRow> = pickers
-        .models
-        .iter()
-        .map(|m| {
-            let mut row = PromptModelRow::new(m.name.clone()).picked(m.id == pickers.model);
-            if let Some(description) = &m.description {
-                row = row.description(description.clone());
+    // 「その他のモデル」 is checked and names the model picked or used where that is among them.
+    let behind = pickers.more.iter().find(|m| m.id == pickers.model);
+    let rows: Vec<PromptModelRow> = (pickers.models.iter())
+        .zip(row_names(pickers))
+        .map(|(m, name)| {
+            let more = m.id == MORE;
+            let mut row = PromptModelRow::new(name).picked(m.id == pickers.model || more && behind.is_some());
+            let description = if more {
+                behind.map(|b| cvp_name(&b.name, pickers.cvp.as_ref()).0)
+            } else {
+                m.description.clone()
+            };
+            if let Some(description) = description {
+                row = row.description(description);
             }
             if m.now {
                 row = row.badge("いま");
@@ -1121,6 +1278,26 @@ fn model_list(
         })
 }
 
+/// A model's name in the list or on the button, with 「CVP」 after the model while the session runs in the program
+/// and the program reaches the model ([`cvp_model_label`]), and the state that says why: the default by the model it
+/// runs ("既定（Sonnet 5.5 CVP）"), none where that is not known ("既定").
+fn cvp_name<'a>(name: &str, cvp: Option<&'a SessionCvp>) -> (String, Option<&'a SessionCvp>) {
+    match name.strip_prefix("既定（").and_then(|rest| rest.strip_suffix('）')) {
+        Some(model) => (
+            format!("既定（{}）", cvp_model_label(model, cvp)),
+            model_cvp(model, cvp),
+        ),
+        None => (cvp_model_label(name, cvp), model_cvp(name, cvp)),
+    }
+}
+
+/// The names of the models in the list, as on the button ([`cvp_name`]).
+fn row_names(pickers: &Pickers) -> Vec<String> {
+    (pickers.models.iter())
+        .map(|m| cvp_name(&m.name, pickers.cvp.as_ref()).0)
+        .collect()
+}
+
 /// The model button's chevron, in the button's color `ink`, which turns up while the list is open (`rotate-180`,
 /// `duration-200`).
 fn model_chevron(open: bool, ink: Hsla) -> impl IntoElement {
@@ -1143,23 +1320,26 @@ fn pending_dot() -> impl IntoElement {
         .bg(rgb(AMBER_400))
 }
 
-/// The Beta feature prompt-tools enabled, and no other: for the window tests, which run on Linux only.
-#[cfg(all(test, target_os = "linux"))]
-pub(super) fn enable_prompt_tools(machines: &mut gasho_gpui::state::Machines) {
-    machines.beta = serde_json::from_value(serde_json::json!({
-        "channel": "beta",
-        "features": [{
-            "id": gasho_gpui::state::PROMPT_TOOLS, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#780",
-            "status": "trial", "default": false, "requires": {}, "on": true, "chosen": true, "enabled": true,
-            "missing": []
-        }]
-    }))
-    .expect("the Beta features");
+/// A catalog of Claude Code with Opus 4.8 and Mythos 5.2 among the other models, for the window tests of Gasho Canary
+/// (model-catalog).
+#[cfg(all(test, target_os = "linux", feature = "canary"))]
+pub(super) fn catalog_json() -> serde_json::Value {
+    serde_json::json!([
+        {"value": "default", "resolvedModel": "claude-opus-5-5", "displayName": "Default (recommended)",
+         "effortLevels": ["low", "medium", "high", "xhigh", "max"], "fast": true},
+        {"value": "opus", "resolvedModel": "claude-opus-5-5", "displayName": "Opus 5.5",
+         "effortLevels": ["low", "medium", "high", "xhigh", "max"], "fast": true},
+        {"value": "sonnet", "displayName": "Sonnet 5.5", "effortLevels": ["low", "medium", "high"]},
+        {"value": "claude-opus-4-8", "displayName": "Opus 4.8", "overflow": true,
+         "effortLevels": ["low", "medium", "high", "max"]},
+        {"value": "claude-mythos-5-2", "displayName": "Mythos 5.2", "overflow": true,
+         "effortLevels": ["low", "medium", "high", "xhigh", "max"]}
+    ])
 }
 
 #[cfg(test)]
 mod tests {
-    use gasho_gpui::state::{ModelOption, SessionProfile};
+    use gasho_gpui::state::{CatalogModel, ModelOption, SessionProfile};
     use serde_json::json;
 
     use super::*;
@@ -1202,7 +1382,7 @@ mod tests {
     fn a_chat_of_claude_code_picks_among_its_models_and_effort_levels_and_says_what_it_switches_when_sending() {
         let m = machine();
         let s = chat("Opus 5.5", Some("high"));
-        let p = pickers(&m, &s, &Picks::default()).unwrap();
+        let p = pickers(&m, &s, &Picks::default(), None).unwrap();
         assert_eq!(ids(&p.models), ["opus*", "sonnet", "haiku"]);
         assert_eq!(
             (p.model.as_str(), p.model_pending, p.note.as_deref()),
@@ -1223,7 +1403,7 @@ mod tests {
             effort: Some("max".into()),
             ..Picks::default()
         };
-        let p = pickers(&m, &s, &picked).unwrap();
+        let p = pickers(&m, &s, &picked, None).unwrap();
         assert_eq!((p.model.as_str(), p.model_pending), ("sonnet", true));
         assert!(p.efforts.as_ref().unwrap().pending());
         assert_eq!(p.note.as_deref(), Some("送るときに Sonnet 5.5・Max に切り替えます"));
@@ -1232,7 +1412,7 @@ mod tests {
             effort: Some("max".into()),
             ..Picks::default()
         };
-        let p = pickers(&m, &s, &effort).unwrap();
+        let p = pickers(&m, &s, &effort, None).unwrap();
         assert!(!p.model_pending);
         assert_eq!(p.note.as_deref(), Some("送るときに Opus 5.5・Max に切り替えます"));
     }
@@ -1241,11 +1421,11 @@ mod tests {
     fn the_buttons_are_of_what_the_working_server_switches_and_fable_only_where_it_can_be_picked() {
         let mut m = machine();
         m.features = vec!["model".into()];
-        let p = pickers(&m, &chat("Opus 5.5", None), &Picks::default()).unwrap();
+        let p = pickers(&m, &chat("Opus 5.5", None), &Picks::default(), None).unwrap();
         assert!(p.efforts.is_none());
         assert!(!p.models.is_empty());
         m.features = vec!["effort".into()];
-        let p = pickers(&m, &chat("Opus 5.5", None), &Picks::default()).unwrap();
+        let p = pickers(&m, &chat("Opus 5.5", None), &Picks::default(), None).unwrap();
         assert!(p.models.is_empty());
         assert!(p.efforts.is_some());
 
@@ -1256,7 +1436,7 @@ mod tests {
             name: "Fable 5".into(),
         });
         pro.claude_subscription_type = Some("pro".into());
-        let p = pickers(&pro, &chat("Fable 5", None), &Picks::default()).unwrap();
+        let p = pickers(&pro, &chat("Fable 5", None), &Picks::default(), None).unwrap();
         assert_eq!(
             ids(&p.models),
             [format!("{KEEP}*"), "opus".into(), "sonnet".into(), "haiku".into()]
@@ -1264,7 +1444,7 @@ mod tests {
         assert_eq!(p.models[0].name, "Fable 5");
         assert_eq!(p.model, KEEP);
         pro.claude_subscription_type = Some("max".into());
-        let p = pickers(&pro, &chat("Fable 5", None), &Picks::default()).unwrap();
+        let p = pickers(&pro, &chat("Fable 5", None), &Picks::default(), None).unwrap();
         assert_eq!(ids(&p.models), ["opus", "fable*", "sonnet", "haiku"]);
 
         // An agent other than Claude Code that lists no models of its own has none.
@@ -1272,7 +1452,7 @@ mod tests {
             agent: Some("codex".into()),
             ..chat("gpt-6", None)
         };
-        assert_eq!(pickers(&machine(), &codex, &Picks::default()), None);
+        assert_eq!(pickers(&machine(), &codex, &Picks::default(), None), None);
     }
 
     #[test]
@@ -1293,7 +1473,7 @@ mod tests {
             agent_effort: Some("low".into()),
             ..chat("a", None)
         };
-        let p = pickers(&m, &s, &Picks::default()).unwrap();
+        let p = pickers(&m, &s, &Picks::default(), None).unwrap();
         assert_eq!(ids(&p.models), ["a*", "b"]);
         assert_eq!(
             (p.model.as_str(), p.model_pending, p.note.as_deref()),
@@ -1311,7 +1491,7 @@ mod tests {
             agent_model: Some("b".into()),
             ..Picks::default()
         };
-        let p = pickers(&m, &s, &b).unwrap();
+        let p = pickers(&m, &s, &b, None).unwrap();
         assert_eq!((p.model.as_str(), p.model_pending), ("b", true));
         let efforts = p.efforts.as_ref().unwrap();
         assert_eq!(names(efforts), ["High", "xHigh"]);
@@ -1323,12 +1503,12 @@ mod tests {
             agent_effort: Some("xhigh".into()),
             ..s.clone()
         };
-        let p = pickers(&m, &xhigh, &Picks::default()).unwrap();
+        let p = pickers(&m, &xhigh, &Picks::default(), None).unwrap();
         assert_eq!(names(p.efforts.as_ref().unwrap()), ["xHigh", "Low", "Medium"]);
 
         // Where Codex switches no effort level, there is no slider.
         m.agents.get_mut("codex").unwrap().operations = Some(vec!["model".into()]);
-        assert_eq!(pickers(&m, &s, &Picks::default()).unwrap().efforts, None);
+        assert_eq!(pickers(&m, &s, &Picks::default(), None).unwrap().efforts, None);
     }
 
     fn session(model: Option<&str>, effort: Option<&str>) -> SessionInfo {
@@ -1352,6 +1532,7 @@ mod tests {
             &Picks::default(),
             now,
             false,
+            None,
         )
         .unwrap();
         assert_eq!(ids(&p.models), ["default", "opus*", "sonnet", "haiku"]);
@@ -1365,7 +1546,7 @@ mod tests {
                 current: false
             })
         );
-        // Without the Beta feature prompt-tools, no button of the tools.
+        // Without the trial feature prompt-tools, no button of the tools.
         assert_eq!(p.tools, None);
         assert_eq!(
             names(p.efforts.as_ref().unwrap()),
@@ -1378,12 +1559,12 @@ mod tests {
             ultracode: Some(true),
             ..Picks::default()
         };
-        let p = session_pickers(&m, &session(Some("Opus 5.5"), Some("high")), &picks, now, false).unwrap();
+        let p = session_pickers(&m, &session(Some("Opus 5.5"), Some("high")), &picks, now, false, None).unwrap();
         assert_eq!((p.model.as_str(), p.model_pending), ("sonnet", false));
         assert!(p.efforts.as_ref().unwrap().pending());
         assert!(p.ultracode.unwrap().pending());
         // Not known yet: the default.
-        let p = session_pickers(&m, &session(None, None), &Picks::default(), now, false).unwrap();
+        let p = session_pickers(&m, &session(None, None), &Picks::default(), now, false, None).unwrap();
         assert_eq!(p.model, "default");
         // The session's own name for the default names it.
         let p = session_pickers(
@@ -1392,6 +1573,7 @@ mod tests {
             &Picks::default(),
             now,
             false,
+            None,
         )
         .unwrap();
         assert_eq!(
@@ -1405,7 +1587,15 @@ mod tests {
             name: "Fable 5.2".into(),
         });
         pro.claude_subscription_type = Some("pro".into());
-        let p = session_pickers(&pro, &session(Some("Fable 5.2"), None), &Picks::default(), now, false).unwrap();
+        let p = session_pickers(
+            &pro,
+            &session(Some("Fable 5.2"), None),
+            &Picks::default(),
+            now,
+            false,
+            None,
+        )
+        .unwrap();
         assert_eq!(
             ids(&p.models),
             [
@@ -1420,7 +1610,15 @@ mod tests {
         // Without "model" among what the working server switches, no model button; without "ultracode", no ultracode.
         let mut old = m.clone();
         old.features = vec!["effort".into()];
-        let p = session_pickers(&old, &session(Some("Opus 5.5"), None), &Picks::default(), now, false).unwrap();
+        let p = session_pickers(
+            &old,
+            &session(Some("Opus 5.5"), None),
+            &Picks::default(),
+            now,
+            false,
+            None,
+        )
+        .unwrap();
         assert!(p.models.is_empty());
         assert_eq!(p.ultracode, None);
     }
@@ -1447,7 +1645,7 @@ mod tests {
             ..session(Some("a"), None)
         };
         let now = gasho_gpui::usage::now_ms();
-        let p = session_pickers(&m, &s, &Picks::default(), now, false).unwrap();
+        let p = session_pickers(&m, &s, &Picks::default(), now, false, None).unwrap();
         assert_eq!(ids(&p.models), ["a*", "b"]);
         assert!(p.menu);
         assert_eq!(p.ultracode, None);
@@ -1456,7 +1654,7 @@ mod tests {
             agent_model: Some("b".into()),
             ..Picks::default()
         };
-        let p = session_pickers(&m, &s, &b, now, false).unwrap();
+        let p = session_pickers(&m, &s, &b, now, false, None).unwrap();
         assert_eq!(
             (p.model.as_str(), p.model_pending, p.note.as_deref()),
             ("b", false, None)
@@ -1470,7 +1668,7 @@ mod tests {
             agent: Some("antigravity".into()),
             ..session(Some("x"), None)
         };
-        assert_eq!(session_pickers(&m, &agy, &Picks::default(), now, false), None);
+        assert_eq!(session_pickers(&m, &agy, &Picks::default(), now, false, None), None);
     }
 
     // 「API 接続のセッションのモデルピッカーに通常の Claude のモデルが出ず、切り替えられない」: gasho-web's
@@ -1500,9 +1698,16 @@ mod tests {
             ..s
         };
         for (p, screen) in [
-            (pickers(&m, &on_api(chat("qwen3", Some("high"))), &opus), false),
+            (pickers(&m, &on_api(chat("qwen3", Some("high"))), &opus, None), false),
             (
-                session_pickers(&m, &on_api(session(Some("qwen3"), Some("high"))), &opus, now, true),
+                session_pickers(
+                    &m,
+                    &on_api(session(Some("qwen3"), Some("high"))),
+                    &opus,
+                    now,
+                    true,
+                    None,
+                ),
                 true,
             ),
         ] {
@@ -1525,11 +1730,27 @@ mod tests {
         }
         // Where the working server does not say it switches the model, the connection's model is still shown.
         m.features = vec!["effort".into()];
-        let p = session_pickers(&m, &on_api(session(Some("qwen3"), None)), &Picks::default(), now, false).unwrap();
+        let p = session_pickers(
+            &m,
+            &on_api(session(Some("qwen3"), None)),
+            &Picks::default(),
+            now,
+            false,
+            None,
+        )
+        .unwrap();
         assert_eq!(ids(&p.models), [format!("{KEEP}*")]);
         // The default account's session lists Claude Code's.
         m.features = vec!["model".into()];
-        let p = session_pickers(&m, &session(Some("Opus 5.5"), None), &Picks::default(), now, false).unwrap();
+        let p = session_pickers(
+            &m,
+            &session(Some("Opus 5.5"), None),
+            &Picks::default(),
+            now,
+            false,
+            None,
+        )
+        .unwrap();
         assert_eq!(ids(&p.models), ["default", "opus*", "sonnet", "haiku"]);
     }
 
@@ -1548,7 +1769,7 @@ mod tests {
             agent_effort: Some("high".into()),
             ..session(Some("plus"), None)
         };
-        let p = session_pickers(&m, &s, &Picks::default(), 0., false).unwrap();
+        let p = session_pickers(&m, &s, &Picks::default(), 0., false, None).unwrap();
         assert_eq!(names(p.efforts.as_ref().unwrap()), ["思考なし", "Low", "High"]);
         assert_eq!(p.pick_effort("none".into()), Pick::AgentEffort("none".into()));
     }
@@ -1563,14 +1784,14 @@ mod tests {
         current: false,
     };
 
-    // gasho-web's `ToolsPicker` (the Beta feature prompt-tools): Ultracode and Fast on the button of the tools, which
+    // gasho-web's `ToolsPicker` (the trial feature prompt-tools): Ultracode and Fast on the button of the tools, which
     // shows what is picked, the session's otherwise, and the dot while they differ; the effort menu has no ultracode.
     #[test]
     fn with_prompt_tools_ultracode_and_fast_are_on_the_button_of_the_tools_rather_than_in_the_effort_menu() {
         let m = machine();
         let now = gasho_gpui::usage::now_ms();
         let opus = session(Some("Opus 5.5"), Some("high"));
-        let p = session_pickers(&m, &opus, &Picks::default(), now, true).unwrap();
+        let p = session_pickers(&m, &opus, &Picks::default(), now, true, None).unwrap();
         assert_eq!(p.ultracode, None);
         assert!(p.efforts.is_some());
         assert_eq!(tools(&p), (Some(OFF), Some(OFF)));
@@ -1581,7 +1802,7 @@ mod tests {
             fast: Some(true),
             ..Picks::default()
         };
-        let p = session_pickers(&m, &opus, &fast, now, true).unwrap();
+        let p = session_pickers(&m, &opus, &fast, now, true, None).unwrap();
         let on = Switch {
             value: true,
             current: false,
@@ -1594,7 +1815,7 @@ mod tests {
             fast: true,
             ..opus.clone()
         };
-        let p = session_pickers(&m, &s, &Picks::default(), now, true).unwrap();
+        let p = session_pickers(&m, &s, &Picks::default(), now, true, None).unwrap();
         let used = Switch {
             value: true,
             current: true,
@@ -1611,8 +1832,13 @@ mod tests {
     fn fast_is_not_offered_on_sonnet_or_haiku() {
         let m = machine();
         let now = gasho_gpui::usage::now_ms();
-        let fast =
-            |s: &SessionInfo, picks: &Picks| session_pickers(&m, s, picks, now, true).unwrap().tools.unwrap().fast;
+        let fast = |s: &SessionInfo, picks: &Picks| {
+            session_pickers(&m, s, picks, now, true, None)
+                .unwrap()
+                .tools
+                .unwrap()
+                .fast
+        };
         let opus = session(Some("Opus 5.5"), None);
         let picked = |id: &str| Picks {
             model: Some(id.into()),
@@ -1632,7 +1858,7 @@ mod tests {
         assert!(fast(&session(Some("Sonnet 5.5"), None), &picked("opus")).is_some());
         assert!(fast(&session(Some("Opus 5.5 (default)"), None), &Picks::default()).is_some());
         // Ultracode stays.
-        let p = session_pickers(&m, &opus, &picked("sonnet"), now, true).unwrap();
+        let p = session_pickers(&m, &opus, &picked("sonnet"), now, true, None).unwrap();
         assert_eq!(tools(&p), (Some(OFF), None));
         assert_eq!(p.tools.unwrap().title(), "Ultracode");
     }
@@ -1645,25 +1871,25 @@ mod tests {
         let opus = session(Some("Opus 5.5"), Some("high"));
         let mut old = machine();
         old.features.retain(|f| f != "fast");
-        let p = session_pickers(&old, &opus, &Picks::default(), now, true).unwrap();
+        let p = session_pickers(&old, &opus, &Picks::default(), now, true, None).unwrap();
         assert_eq!(tools(&p), (Some(OFF), None));
         let mut ops = machine();
         ops.agents = serde_json::from_value(json!({
             "claude": {"status": "available", "canLaunch": true, "operations": ["model", "effort", "ultracode"]}
         }))
         .unwrap();
-        let p = session_pickers(&ops, &opus, &Picks::default(), now, true).unwrap();
+        let p = session_pickers(&ops, &opus, &Picks::default(), now, true, None).unwrap();
         assert_eq!(tools(&p), (Some(OFF), None));
         let mut neither = machine();
         neither.features = vec!["model".into(), "effort".into()];
-        let p = session_pickers(&neither, &opus, &Picks::default(), now, true).unwrap();
+        let p = session_pickers(&neither, &opus, &Picks::default(), now, true, None).unwrap();
         assert_eq!(p.tools, None);
         assert_eq!(p.ultracode, None);
         // An older gasho-daemon (no `features`): neither.
         let mut oldest = machine();
         oldest.features.clear();
         assert_eq!(
-            session_pickers(&oldest, &opus, &Picks::default(), now, true)
+            session_pickers(&oldest, &opus, &Picks::default(), now, true, None)
                 .unwrap()
                 .tools,
             None
@@ -1682,9 +1908,177 @@ mod tests {
             ..session(Some("a"), None)
         };
         assert_eq!(
-            session_pickers(&m, &codex, &Picks::default(), now, true).unwrap().tools,
+            session_pickers(&m, &codex, &Picks::default(), now, true, None)
+                .unwrap()
+                .tools,
             None
         );
+    }
+    /// The list gasho-daemon read of Claude Code (`modelCatalog`, 4rtofl/Gasho.Epic#1159): Haiku takes no effort level,
+    /// Sonnet three and no Fast, and Opus 4.8 and Mythos 5.2 are among the other models.
+    fn catalog() -> Vec<CatalogModel> {
+        serde_json::from_value(json!([
+            {"value": "default", "resolvedModel": "claude-opus-5-5", "displayName": "Default (recommended)",
+             "effortLevels": ["low", "medium", "high", "xhigh", "max"], "fast": true},
+            {"value": "opus", "resolvedModel": "claude-opus-5-5", "displayName": "Opus 5.5",
+             "description": "Most capable", "effortLevels": ["low", "medium", "high", "xhigh", "max"], "fast": true},
+            {"value": "sonnet", "resolvedModel": "claude-sonnet-5-5", "displayName": "Sonnet 5.5",
+             "effortLevels": ["low", "medium", "high"], "fast": false},
+            {"value": "haiku", "resolvedModel": "claude-haiku-5-5", "displayName": "Haiku 5.5"},
+            {"value": "claude-opus-4-8", "displayName": "Opus 4.8", "overflow": true,
+             "effortLevels": ["low", "medium", "high", "max"]},
+            {"value": "claude-mythos-5-2", "displayName": "Mythos 5.2", "overflow": true,
+             "effortLevels": ["low", "medium", "high", "xhigh", "max"]}
+        ]))
+        .unwrap()
+    }
+
+    fn picked(model: &str) -> Picks {
+        Picks {
+            model: Some(model.into()),
+            ..Picks::default()
+        }
+    }
+
+    // 「modelCatalog が届いているときは、入力欄のモデルのピッカー…を、それから作る」: Mythos 5.2 among the upper rows,
+    // and 「その他のモデル」 as the last of them, which opens the others in its place.
+    #[test]
+    fn with_the_catalog_the_session_screen_lists_mythos_above_and_the_other_models_behind_the_last_row() {
+        let m = machine();
+        let catalog = catalog();
+        let now = gasho_gpui::usage::now_ms();
+        let s = session(Some("Opus 5.5"), Some("high"));
+        let p = session_pickers(&m, &s, &Picks::default(), now, true, Some(&catalog)).unwrap();
+        assert_eq!(
+            ids(&p.models),
+            ["default", "opus*", "sonnet", "haiku", "claude-mythos-5-2", MORE]
+        );
+        assert_eq!(p.models[0].name, "既定（Opus 5.5）");
+        assert_eq!(p.models[5].name, "その他のモデル");
+        assert_eq!(ids(&p.more), ["claude-opus-4-8"]);
+        assert_eq!(p.pick_model(MORE), Pick::More(true));
+        // Opened: 戻る, then the other models.
+        let opened = p.opened(true);
+        assert_eq!(ids(&opened.models), [BACK, "claude-opus-4-8"]);
+        // The button still names the session's model, which is among the upper rows.
+        assert_eq!(opened.choice(&opened.model).map(|c| c.name.as_str()), Some("Opus 5.5"));
+        assert_eq!(opened.pick_model(BACK), Pick::More(false));
+        assert_eq!(
+            opened.pick_model("claude-opus-4-8"),
+            Pick::Model(Some("claude-opus-4-8".into()))
+        );
+        // One of the other models picked: the button names it, from either list.
+        let p = session_pickers(&m, &s, &picked("claude-opus-4-8"), now, true, Some(&catalog)).unwrap();
+        assert_eq!(p.model, "claude-opus-4-8");
+        assert_eq!(p.choice(&p.model).map(|c| c.name.as_str()), Some("Opus 4.8"));
+        // A chat's list: no default.
+        let p = pickers(&m, &chat("Mythos 5.2", None), &Picks::default(), Some(&catalog)).unwrap();
+        assert_eq!(ids(&p.models), ["opus", "sonnet", "haiku", "claude-mythos-5-2*", MORE]);
+        assert_eq!(p.model, "claude-mythos-5-2");
+    }
+
+    // 「Effort の段階と Fast の出し方は、選んだモデルの effortLevels・fast に従う（無いモデルでは出さない）」
+    #[test]
+    fn with_the_catalog_the_effort_levels_and_fast_are_those_of_the_model_picked_or_used() {
+        let m = machine();
+        let catalog = catalog();
+        let now = gasho_gpui::usage::now_ms();
+        let s = session(Some("Opus 5.5"), Some("high"));
+        let at = |picks: &Picks| session_pickers(&m, &s, picks, now, true, Some(&catalog)).unwrap();
+        let p = at(&Picks::default());
+        assert_eq!(
+            names(p.efforts.as_ref().unwrap()),
+            ["Low", "Medium", "High", "xHigh", "Max"]
+        );
+        assert!(tools(&p).1.is_some());
+        // Sonnet: three levels, no Fast.
+        let p = at(&picked("sonnet"));
+        assert_eq!(names(p.efforts.as_ref().unwrap()), ["Low", "Medium", "High"]);
+        assert_eq!(tools(&p).1, None);
+        assert!(!fast_offered(&m, &s, "sonnet", Some(&catalog)));
+        // Opus 4.8: its four.
+        let p = at(&picked("claude-opus-4-8"));
+        assert_eq!(names(p.efforts.as_ref().unwrap()), ["Low", "Medium", "High", "Max"]);
+        // Haiku takes none: no effort button.
+        let p = at(&picked("haiku"));
+        assert_eq!(p.efforts, None);
+        // A chat's slider too.
+        let p = pickers(&m, &chat("Haiku 5.5", None), &Picks::default(), Some(&catalog)).unwrap();
+        assert_eq!(p.efforts, None);
+        // A model the list does not have: all of them, as without it.
+        let p = session_pickers(
+            &m,
+            &session(Some("Opus 3"), None),
+            &Picks::default(),
+            now,
+            true,
+            Some(&catalog),
+        )
+        .unwrap();
+        assert_eq!(p.model, KEEP);
+        assert_eq!(p.efforts.as_ref().map(|e| e.levels.len()), Some(5));
+    }
+
+    // 「届いていないとき・model-catalog が無いときは今の形のまま」: without the catalog, the five of /model, Fable only where
+    // it can be picked.
+    #[test]
+    fn without_the_catalog_the_lists_are_the_five_as_before() {
+        let m = machine();
+        let now = gasho_gpui::usage::now_ms();
+        let s = session(Some("Opus 5.5"), Some("high"));
+        let p = session_pickers(&m, &s, &Picks::default(), now, true, None).unwrap();
+        assert_eq!(ids(&p.models), ["default", "opus*", "sonnet", "haiku"]);
+        assert!(p.more.is_empty());
+        assert_eq!(p.clone().opened(true), p);
+        let p = session_pickers(&m, &session(None, None), &Picks::default(), now, true, Some(&[])).unwrap();
+        assert_eq!(ids(&p.models), ["default", "opus", "sonnet", "haiku"]);
+    }
+
+    // 「今の Pro の Fable の扱い（canPickFable）は、一覧があるときは一覧に従う」
+    #[test]
+    fn on_pro_the_catalog_decides_whether_fable_is_offered() {
+        let mut pro = machine();
+        pro.claude_subscription_type = Some("pro".into());
+        let now = gasho_gpui::usage::now_ms();
+        let catalog: Vec<CatalogModel> = serde_json::from_value(json!([
+            {"value": "default", "displayName": "Default (recommended)"},
+            {"value": "fable", "displayName": "Fable 5.2"}
+        ]))
+        .unwrap();
+        let p = session_pickers(
+            &pro,
+            &session(Some("Fable 5.2"), None),
+            &Picks::default(),
+            now,
+            true,
+            Some(&catalog),
+        )
+        .unwrap();
+        assert_eq!(ids(&p.models), ["default", "fable*"]);
+    }
+
+    // The account's list where the session runs on another account; the trial feature model-catalog (Gasho Canary's)
+    // decides whether any is used.
+    #[test]
+    fn the_catalog_is_the_session_account_s_and_only_with_the_trial_feature() {
+        let m: MachineInfo = serde_json::from_value(json!({
+            "id": "m1", "name": "box", "connected": true,
+            "modelCatalog": [{"value": "opus", "displayName": "Opus 5.5"},
+                             {"value": "claude-mythos-5-2", "displayName": "Mythos 5.2", "overflow": true}],
+            "accounts": {"claude": {"accounts": [
+                {"id": "work", "status": "available", "default": false,
+                 "modelCatalog": [{"value": "opus", "displayName": "Opus 5.5"}]}
+            ], "login": null}}
+        }))
+        .unwrap();
+        let s = session(Some("Opus 5.5"), None);
+        let on = gasho_gpui::trial::MODEL_CATALOG;
+        assert_eq!(catalog_of(&m, &s).map(<[_]>::len), on.then_some(2));
+        let work = SessionInfo {
+            account: Some("work".into()),
+            ..s
+        };
+        assert_eq!(catalog_of(&m, &work).map(<[_]>::len), on.then_some(1));
     }
 }
 
@@ -1794,6 +2188,7 @@ mod window_tests {
                     machine,
                     session,
                     &live.detail.as_ref().expect("the session is open").picks,
+                    None,
                 )
                 .and_then(|p| p.note)
             }),
@@ -1884,6 +2279,8 @@ mod window_tests {
     // gasho-web's `Composer`: the session screen's model list is its ModelPicker, 320px wide and 8px over its button,
     // its rows at least 48px high, the default first; its effort level is in a menu (`EffortPicker`, 256px wide), whose
     // levels close it and whose ultracode keeps it open; no line under the box.
+    // Ultracode in the effort menu: Gasho's, without the button of the tools (prompt-tools).
+    #[cfg(not(feature = "canary"))]
     #[test]
     fn the_session_screen_s_model_list_and_effort_menu_are_gasho_web_s() {
         let mut app = TestAppContext::single();
@@ -1908,7 +2305,7 @@ mod window_tests {
         assert_eq!((menu.left(), menu.bottom()), (effort.left(), effort.top() - px(8.)));
         assert!(cx.debug_bounds("effort-slider").is_none());
         let ultracode = cx.debug_bounds("ultracode-row").expect("ultracode is in the menu");
-        // Without the Beta feature prompt-tools: no button of the tools, and no Fast.
+        // Without the trial feature prompt-tools: no button of the tools, and no Fast.
         assert!(cx.debug_bounds("pick-tools").is_none());
         assert!(cx.debug_bounds("fast-row").is_none());
         click(ultracode, cx);
@@ -2068,6 +2465,8 @@ mod window_tests {
 
     // Radix's menu: Enter on the button opens it on its first item; ↑↓ stop at the ends; Enter turns ultracode on and
     // keeps it open, and picks a level, closing it back to the button. Opened with the pointer, nothing is lit.
+    // Ultracode in the effort menu: Gasho's, without the button of the tools (prompt-tools).
+    #[cfg(not(feature = "canary"))]
     #[test]
     fn the_effort_menu_takes_the_keys_as_radix_s() {
         let mut app = TestAppContext::single();
@@ -2100,22 +2499,106 @@ mod window_tests {
         assert!(focused(&root, Stop::Effort, cx));
     }
 
-    /// [`window`], with the Beta feature prompt-tools enabled.
-    fn tools_window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
+    /// [`window`], its session in the Cyber Verification Program as `cvp` says (cvp-model-label, Gasho Canary's).
+    fn cvp_window(app: &mut TestAppContext, cvp: Option<SessionCvp>) -> (Entity<Root>, &mut VisualTestContext) {
         let (root, cx) = window(app, None);
         root.update(cx, |root, cx| {
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!("the tests' window is connected")
             };
-            enable_prompt_tools(&mut live.machines);
+            let mut list: Vec<MachineInfo> = live.machines.list.iter().cloned().collect();
+            list[0].sessions[0].cvp = cvp;
+            live.machines.list = list.into();
             cx.notify();
         });
         cx.run_until_parked();
         (root, cx)
     }
 
+    fn shown_cvp(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<SessionCvp> {
+        root.read_with(cx, |root, _| root.box_pickers().expect("the buttons are drawn").cvp)
+    }
+
+    // 4rtofl/Gasho.Epic#1069: the model button says "Opus 5.5 CVP" while the session runs in the Cyber Verification
+    // Program in Gasho Canary (cvp-model-label), and why by the pointer, and the list so each Opus, Sonnet and
+    // Mythos but not Haiku or Fable; else the model alone.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn the_model_button_says_cvp_while_the_session_runs_in_the_program() {
+        let account = SessionCvp {
+            enabled: true,
+            tier: None,
+            source: "account".into(),
+        };
+        let mut app = TestAppContext::single();
+        let (root, cx) = cvp_window(&mut app, Some(account.clone()));
+        assert!(bounds(&root, "pick-model", cx).is_some());
+        let cvp = shown_cvp(&root, cx);
+        assert_eq!(cvp.as_ref(), Some(&account));
+        assert_eq!(cvp_model_label("Opus 5.5", cvp.as_ref()), "Opus 5.5 CVP");
+        assert_eq!(
+            cvp.as_ref().map(cvp_tip).as_deref(),
+            Some("アカウントの設定で CVP が有効")
+        );
+        // Each model of the list as the program reaches it: not Haiku.
+        let names = root.read_with(cx, |root, _| {
+            row_names(&root.box_pickers().expect("the buttons are drawn"))
+        });
+        assert_eq!(names, ["既定", "Opus 5.5 CVP", "Sonnet 5.5 CVP", "Haiku 4.5"]);
+
+        // The default by the model it runs, and the button by the model shown.
+        let sonnet = Some(&account);
+        assert_eq!(
+            cvp_name("既定（Sonnet 5.5）", sonnet),
+            ("既定（Sonnet 5.5 CVP）".to_owned(), sonnet)
+        );
+        assert_eq!(
+            cvp_name("既定（Fable 5.2）", sonnet),
+            ("既定（Fable 5.2）".to_owned(), None)
+        );
+        assert_eq!(cvp_name("Mythos 5.2", sonnet), ("Mythos 5.2 CVP".to_owned(), sonnet));
+        assert_eq!(cvp_name("Haiku 4.5", sonnet), ("Haiku 4.5".to_owned(), None));
+
+        let mut app = TestAppContext::single();
+        let off = SessionCvp {
+            enabled: false,
+            tier: Some("defense".into()),
+            source: "refusal".into(),
+        };
+        let (root, cx) = cvp_window(&mut app, Some(off));
+        assert_eq!(shown_cvp(&root, cx), None, "Claude Code said it is not in the program");
+        let mut app = TestAppContext::single();
+        let (root, cx) = cvp_window(&mut app, None);
+        assert_eq!(shown_cvp(&root, cx), None);
+    }
+
+    // Gasho has no cvp-model-label: the model alone, whatever the session says.
+    #[cfg(not(feature = "canary"))]
+    #[test]
+    fn gasho_says_the_model_alone_though_the_session_runs_in_the_program() {
+        let account = SessionCvp {
+            enabled: true,
+            tier: None,
+            source: "account".into(),
+        };
+        let mut app = TestAppContext::single();
+        let (root, cx) = cvp_window(&mut app, Some(account));
+        assert_eq!(shown_cvp(&root, cx), None);
+        let names = root.read_with(cx, |root, _| {
+            row_names(&root.box_pickers().expect("the buttons are drawn"))
+        });
+        assert_eq!(names, ["既定", "Opus 5.5", "Sonnet 5.5", "Haiku 4.5"]);
+    }
+
+    /// [`window`], whose box has the button of the tools (prompt-tools, Gasho Canary's).
+    #[cfg(feature = "canary")]
+    fn tools_window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
+        window(app, None)
+    }
+
     // gasho-web's `ToolsPicker`: right of the effort button, a menu 288px wide 8px over it, titled ツール, with
     // Ultracode and Fast, whose switches keep it open; the effort menu has no ultracode.
+    #[cfg(feature = "canary")]
     #[test]
     fn with_prompt_tools_the_button_of_the_tools_is_right_of_the_effort_level_and_its_switches_keep_it_open() {
         let mut app = TestAppContext::single();
@@ -2148,6 +2631,7 @@ mod window_tests {
     }
 
     // On Sonnet, the menu has no Fast.
+    #[cfg(feature = "canary")]
     #[test]
     fn the_menu_of_the_tools_has_no_fast_on_sonnet() {
         let mut app = TestAppContext::single();
@@ -2162,6 +2646,7 @@ mod window_tests {
 
     // Tab goes on from the effort level to the tools; their menu takes the keys as the effort menu, but Enter and
     // Space turn the tool lit on or off and keep it open.
+    #[cfg(feature = "canary")]
     #[test]
     fn the_menu_of_the_tools_takes_the_keys_as_radix_s() {
         let mut app = TestAppContext::single();
@@ -2193,6 +2678,48 @@ mod window_tests {
         assert!(bounds(&root, "tools-picker", cx).is_none());
         assert!(focused(&root, Stop::Tools, cx));
     }
+    // 「「その他のモデル」から Opus 4.8 などを選べる」: the last row opens them in the list's place, 戻る goes back,
+    // and picking one closes the list with it picked.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn the_other_models_open_from_the_last_row_and_one_of_them_is_picked() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, None);
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let mut machine = live.machines.list[0].clone();
+            machine.model_catalog = serde_json::from_value(catalog_json()).expect("the catalog");
+            live.machines.list = vec![machine].into();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let model = bounds(&root, "pick-model", cx).expect("the model button is drawn");
+        click(model, cx);
+        bounds(&root, "model-picker", cx).expect("the list is open");
+        // 既定, Opus 5.5, Sonnet 5.5, Mythos 5.2, その他のモデル.
+        assert!(cx.debug_bounds("model-row-5").is_none());
+        let more = cx.debug_bounds("model-row-4").expect("その他のモデル is the last row");
+        click(more, cx);
+        bounds(&root, "model-picker", cx).expect("the list stays open");
+        assert!(
+            cx.debug_bounds("model-row-3").is_none(),
+            "戻る and the two other models"
+        );
+        let back = cx.debug_bounds("model-row-0").expect("戻る is the first row");
+        click(back, cx);
+        assert!(bounds(&root, "model-row-4", cx).is_some(), "back to the upper rows");
+        click(cx.debug_bounds("model-row-4").unwrap(), cx);
+        let opus_4_8 = bounds(&root, "model-row-1", cx).expect("Opus 4.8 is listed");
+        click(opus_4_8, cx);
+        assert_eq!(picks(&root, cx).model.as_deref(), Some("claude-opus-4-8"));
+        assert!(bounds(&root, "model-picker", cx).is_none());
+        // Opened again, it shows the upper rows.
+        click(model, cx);
+        bounds(&root, "model-picker", cx).expect("the list is open");
+        assert!(cx.debug_bounds("model-row-4").is_some());
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -2207,20 +2734,20 @@ mod send_tests {
     /// What is sent with "hi" from the message box of a chat on `session`, of a working server with `agents`, with
     /// `picks`.
     fn sent(agents: Value, session: Value, picks: Picks) -> Value {
-        sent_from("chat", false, agents, session, picks)
+        sent_from("chat", agents, session, picks)
     }
 
-    /// What is sent from the session screen's message box, with the Beta feature prompt-tools enabled or not.
-    fn sent_with_tools(tools: bool, session: Value, picks: Picks) -> Value {
-        sent_from("default", tools, json!({}), session, picks)
+    /// What is sent from the session screen's message box.
+    fn sent_with_tools(session: Value, picks: Picks) -> Value {
+        sent_from("default", json!({}), session, picks)
     }
 
-    fn sent_from(profile: &'static str, tools: bool, agents: Value, session: Value, picks: Picks) -> Value {
-        sent_on(json!({"agents": agents}), profile, tools, session, picks)
+    fn sent_from(profile: &'static str, agents: Value, session: Value, picks: Picks) -> Value {
+        sent_on(json!({"agents": agents}), profile, session, picks)
     }
 
     /// What is sent from the box of `profile`, of a working server with the fields of `machine` besides its own.
-    fn sent_on(machine: Value, profile: &'static str, tools: bool, session: Value, picks: Picks) -> Value {
+    fn sent_on(machine: Value, profile: &'static str, session: Value, picks: Picks) -> Value {
         let (url, next) = ws_hub(&["session.input"]);
         let (sent_tx, sent_rx) = std::sync::mpsc::channel();
         gpui_platform::headless().run(move |cx| {
@@ -2248,9 +2775,6 @@ mod send_tests {
                     .unwrap()
                     .extend(machine.as_object().unwrap().clone());
                 live.machines.list = vec![serde_json::from_value(fields).expect("a machine")].into();
-                if tools {
-                    enable_prompt_tools(&mut live.machines);
-                }
                 live.follow_open_session();
                 root.detail_mut().expect("the session is open").picks = picks.clone();
                 root.inputs[INPUT].update(cx, |input, cx| input.set_text("hi", cx));
@@ -2264,6 +2788,33 @@ mod send_tests {
             sent.as_object_mut().unwrap().remove(key);
         }
         sent
+    }
+
+    // 「選んだモデルの value を SessionModel として送る」, only with the trial feature model-catalog (Gasho Canary's): an
+    // older gasho-daemon takes none but the five.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn with_the_catalog_the_model_picked_is_sent_by_its_value() {
+        let machine = json!({"modelCatalog": catalog_json()});
+        let opus = json!({"model": "Opus 5.5", "effort": "high"});
+        let mythos = Picks {
+            model: Some("claude-mythos-5-2".into()),
+            ..Picks::default()
+        };
+        assert_eq!(
+            sent_on(machine.clone(), "default", opus.clone(), mythos.clone()),
+            json!({"model": "claude-mythos-5-2"})
+        );
+        // On Mythos already: nothing to switch.
+        let on_mythos = json!({"model": "Mythos 5.2", "effort": "high"});
+        assert_eq!(sent_on(machine.clone(), "default", on_mythos, mythos), json!({}));
+        // An effort level the model picked does not take is not sent.
+        let to_sonnet = Picks {
+            model: Some("sonnet".into()),
+            effort: Some("max".into()),
+            ..Picks::default()
+        };
+        assert_eq!(sent_on(machine, "default", opus, to_sonnet), json!({"model": "sonnet"}));
     }
 
     #[test]
@@ -2307,8 +2858,23 @@ mod send_tests {
         assert_eq!(sent(agents, session, not_a_s), json!({}));
     }
 
-    // `session.input`'s `fast`: sent where it differs from what the session uses, with the button of the tools only,
-    // and not for Sonnet.
+    // Gasho has no button of the tools (prompt-tools): no `fast` is sent.
+    #[cfg(not(feature = "canary"))]
+    #[test]
+    fn gasho_sends_no_fast() {
+        let on = Picks {
+            fast: Some(true),
+            ..Picks::default()
+        };
+        assert_eq!(
+            sent_with_tools(json!({"model": "Opus 5.5", "effort": "high"}), on),
+            json!({})
+        );
+    }
+
+    // `session.input`'s `fast`: sent where it differs from what the session uses, with the button of the tools only
+    // (Gasho Canary's), and not for Sonnet.
+    #[cfg(feature = "canary")]
     #[test]
     fn fast_is_sent_with_the_button_of_the_tools_where_it_differs_from_the_session_s() {
         let on = Picks {
@@ -2316,21 +2882,20 @@ mod send_tests {
             ..Picks::default()
         };
         let opus = json!({"model": "Opus 5.5", "effort": "high"});
-        assert_eq!(sent_with_tools(true, opus.clone(), on.clone()), json!({"fast": true}));
-        assert_eq!(sent_with_tools(false, opus.clone(), on.clone()), json!({}));
+        assert_eq!(sent_with_tools(opus.clone(), on.clone()), json!({"fast": true}));
         let fast = json!({"model": "Opus 5.5", "effort": "high", "fast": true});
-        assert_eq!(sent_with_tools(true, fast.clone(), on.clone()), json!({}));
+        assert_eq!(sent_with_tools(fast.clone(), on.clone()), json!({}));
         let off = Picks {
             fast: Some(false),
             ..Picks::default()
         };
-        assert_eq!(sent_with_tools(true, fast, off), json!({"fast": false}));
+        assert_eq!(sent_with_tools(fast, off), json!({"fast": false}));
         let to_sonnet = Picks {
             model: Some("sonnet".into()),
             ..on.clone()
         };
-        assert_eq!(sent_with_tools(true, opus, to_sonnet), json!({"model": "sonnet"}));
-        assert_eq!(sent_with_tools(true, json!({"model": "Sonnet 5.5"}), on), json!({}));
+        assert_eq!(sent_with_tools(opus, to_sonnet), json!({"model": "sonnet"}));
+        assert_eq!(sent_with_tools(json!({"model": "Sonnet 5.5"}), on), json!({}));
     }
 
     // 「API 接続のセッションのモデルピッカーに通常の Claude のモデルが出ず、切り替えられない」: no `model` is sent for a
@@ -2349,7 +2914,7 @@ mod send_tests {
         let session = json!({"account": "q1", "model": "qwen3", "effort": "high"});
         for profile in ["chat", "default"] {
             assert_eq!(
-                sent_on(machine.clone(), profile, true, session.clone(), picks.clone()),
+                sent_on(machine.clone(), profile, session.clone(), picks.clone()),
                 json!({"effort": "max"}),
                 "{profile}"
             );

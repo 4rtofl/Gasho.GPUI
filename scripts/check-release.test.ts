@@ -6,7 +6,7 @@
 // node --test scripts/*.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { windowsProgramProblems } from "./check-release.ts";
+import { productOf, windowsProgramProblems } from "./check-release.ts";
 import { fakeExe } from "./fake-exe.ts";
 
 test("a program of the GUI with Gasho's version and an icon of ID 1 is taken", () => {
@@ -28,6 +28,17 @@ test("a program without version information, or with another version or product,
   assert.deepEqual(windowsProgramProblems(fakeExe({ strings: { ProductName: "gasho-gpui", FileVersion: "1.8.0" } }), "1.8.0"), [
     'its ProductName is "gasho-gpui", not "Gasho"',
     "its ProductVersion is missing, not \"1.8.0\"",
+  ]);
+});
+
+// Gasho Canary's exe says its own name (build.rs), which the release checks while it builds Gasho Canary.
+test("Gasho Canary's program is taken with its own name, and Gasho's is not", () => {
+  assert.equal(productOf([]), "Gasho");
+  assert.equal(productOf(["canary"]), "Gasho Canary");
+  const canary = fakeExe({ strings: { ProductName: "Gasho Canary", ProductVersion: "1.8.0", FileVersion: "1.8.0" } });
+  assert.deepEqual(windowsProgramProblems(canary, "1.8.0", "Gasho Canary"), []);
+  assert.deepEqual(windowsProgramProblems(fakeExe({ version: "1.8.0" }), "1.8.0", "Gasho Canary"), [
+    'its ProductName is "Gasho", not "Gasho Canary"',
   ]);
 });
 

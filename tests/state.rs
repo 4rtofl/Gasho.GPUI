@@ -3,14 +3,15 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use gasho_gpui::state::{
-    AgentDefaultField, AgentStateLine, AntigravityAbsence, AskedOption, AskedQuestion, BETA_FEATURES, BetaConcluded,
-    CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MAX_EVENTS,
-    MAX_NOTIFICATIONS, MachineHookEvent, MachineInfo, Machines, OTHER_AGENTS, PastConversation, PermissionDecision,
-    PermissionRequestInfo, PlanMode, QuestionAnswer, SESSION_TAB_PIN, SentFile, SentFileKind, SentFiles,
-    SessionAwaiting, SessionInfo, SessionProfile, SessionStatus, SkillInfo, TitleState, TokenDay, Transcript,
-    TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn, WaitingInput, Watching, WorktreeChanges,
-    agent_login_command, agent_name, agent_of, agent_speaker, display_name,
+    AgentDefaultField, AgentStateLine, AntigravityAbsence, AskedOption, AskedQuestion, CODEX, ClientToHub,
+    CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MAX_EVENTS, MAX_NOTIFICATIONS,
+    MachineHookEvent, MachineInfo, Machines, OTHER_AGENTS, PastConversation, PermissionDecision, PermissionRequestInfo,
+    PlanMode, QuestionAnswer, SentFile, SentFileKind, SentFiles, SessionAwaiting, SessionInfo, SessionProfile,
+    SessionStatus, SkillInfo, TitleState, TokenDay, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole,
+    TranscriptTurn, WaitingInput, Watching, WorktreeChanges, agent_of, agent_speaker, display_name,
 };
+#[cfg(feature = "canary")]
+use gasho_gpui::state::{agent_login_command, agent_name};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -41,7 +42,6 @@ fn session(cwd: &str) -> SessionInfo {
 fn snapshot(machines: Vec<MachineInfo>) -> HubToClient {
     HubToClient::Snapshot {
         machines,
-        beta: None,
         heartbeat: false,
         notifications: vec![],
         events: vec![],
@@ -93,101 +93,6 @@ fn reads_a_snapshot_as_gasho_hub_sends_it() {
 #[test]
 fn reads_an_empty_snapshot_from_an_older_hub_without_heartbeat() {
     assert_eq!(read(r#"{"type":"snapshot","machines":[]}"#), snapshot(vec![]));
-}
-
-#[test]
-fn beta_snapshot_and_updates_replace_the_list_and_channel() {
-    let mut machines = Machines::default();
-    let mut beta = json!({
-        "channel": "beta",
-        "features": [{
-            "id": "session-accounts", "name": "セッションのアカウント選択", "description": "起動時に選ぶ",
-            "epic": "4rtofl/Gasho.Epic#498", "status": "trial", "default": true,
-            "requires": {"web":"1.63.0", "daemon":"1.63.0"}, "on": true, "chosen": false, "enabled": false,
-            "missing": [
-                {"part":"web", "need":"1.63.0", "reason":"version"},
-                {"part":"daemon", "need":"1.63.0", "reason":"version", "have":"1.62.0", "machine":"m1", "name":"desk"}
-            ]
-        }],
-        "concluded": []
-    });
-    machines.apply(serde_json::from_value(json!({"type":"snapshot", "machines":[], "beta":beta})).unwrap());
-    let feature = &machines.beta_features().unwrap()[0];
-    assert!(feature.on && feature.default && !feature.chosen && !feature.enabled);
-    assert_eq!(feature.requires.daemon.as_deref(), Some("1.63.0"));
-    assert_eq!(feature.missing[0].part, "web");
-    assert_eq!(feature.missing[1].name.as_deref(), Some("desk"));
-    assert_eq!(feature.missing[1].have.as_deref(), Some("1.62.0"));
-
-    beta["features"][0]["on"] = json!(false);
-    beta["features"][0]["chosen"] = json!(true);
-    beta["features"][0]["missing"] = json!([]);
-    machines.apply(serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
-    let feature = &machines.beta_features().unwrap()[0];
-    assert!(!feature.on && feature.chosen && feature.missing.is_empty());
-
-    for (request, on) in [("on", Some(true)), ("off", Some(false)), ("reset", None)] {
-        let message = machines.beta_set(request.into(), "session-accounts", on).unwrap();
-        assert_eq!(
-            serde_json::to_value(message).unwrap(),
-            json!({"type":"beta.set", "requestId":request, "id":"session-accounts", "on":on})
-        );
-    }
-    assert!(machines.beta_set("r".into(), "unknown", Some(true)).is_none());
-
-    beta["channel"] = json!("stable");
-    machines.apply(serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
-    assert!(machines.beta_features().is_none());
-    assert!(machines.beta_set("r".into(), "session-accounts", Some(true)).is_none());
-    machines.apply(snapshot(vec![]));
-    assert!(machines.beta.is_none());
-    assert!(machines.beta_set("r".into(), "session-accounts", None).is_none());
-
-    machines.apply(read(
-        r#"{"type":"beta","beta":{"channel":"beta","features":[],"concluded":[]}}"#,
-    ));
-    assert_eq!(machines.beta_features(), Some([].as_slice()));
-}
-
-#[test]
-fn beta_snapshot_and_updates_keep_concluded_features() {
-    let mut machines = Machines::default();
-    machines.apply(read(
-        r#"{"type":"snapshot","machines":[],"beta":{"channel":"beta","features":[],"concluded":[{
-            "id":"done","name":"済み","description":"試用を終えた機能","epic":"4rtofl/Gasho.Epic#200",
-            "judge":"4rtofl/Gasho.Epic#201","result":"plugin","reason":"使う人が限られるため","plugin":"done-plugin"
-        }]}}"#,
-    ));
-    assert_eq!(
-        machines.beta.as_ref().unwrap().concluded,
-        [BetaConcluded {
-            id: "done".into(),
-            name: "済み".into(),
-            description: "試用を終えた機能".into(),
-            epic: "4rtofl/Gasho.Epic#200".into(),
-            judge: Some("4rtofl/Gasho.Epic#201".into()),
-            result: "plugin".into(),
-            reason: "使う人が限られるため".into(),
-            plugin: Some("done-plugin".into()),
-        }]
-    );
-    assert!(machines.beta_set("r".into(), "done", Some(true)).is_none());
-
-    machines.apply(read(
-        r#"{"type":"beta","beta":{"channel":"beta","features":[],"concluded":[{
-            "id":"promoted","name":"正規版の機能","description":"試用を終えた機能","epic":"4rtofl/Gasho.Epic#202",
-            "result":"ga","reason":"試用で採用を決めたため"
-        }]}}"#,
-    ));
-    let concluded = &machines.beta.as_ref().unwrap().concluded;
-    assert_eq!(concluded.len(), 1);
-    assert_eq!(concluded[0].id, "promoted");
-    assert_eq!(concluded[0].result, "ga");
-    assert_eq!(concluded[0].judge, None);
-    assert_eq!(concluded[0].plugin, None);
-
-    machines.apply(read(r#"{"type":"beta","beta":{"channel":"beta","features":[]}}"#));
-    assert!(machines.beta.as_ref().unwrap().concluded.is_empty());
 }
 
 #[test]
@@ -942,50 +847,6 @@ fn turns_of(list: &[(u64, &str)]) -> Vec<TranscriptTurn> {
 }
 
 #[test]
-fn a_beta_feature_is_used_on_the_beta_channel_while_on_whatever_gasho_web_needs() {
-    const FEATURE: &str = "some-feature";
-    let mut machines = Machines::default();
-    let mut beta = json!({
-        "channel": "beta",
-        "features": [{
-            "id": "some-feature", "name": "ある機能", "description": "",
-            "epic": "4rtofl/Gasho.Epic#1", "status": "trial", "default": true,
-            "requires": {"web":"1.51.0", "daemon":"1.51.0"}, "on": true, "chosen": false, "enabled": false,
-            "missing": [{"part":"web", "need":"1.51.0", "reason":"version"}]
-        }],
-        "concluded": []
-    });
-    assert!(!machines.beta_enabled(FEATURE));
-    machines.apply(serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
-    // gasho-hub lists gasho-web as missing for this app, which is not gasho-web.
-    assert!(machines.beta_enabled(FEATURE));
-    assert!(!machines.beta_enabled("unknown"));
-
-    // A gasho-daemon that does not have it.
-    beta["features"][0]["missing"] = json!([
-        {"part":"web", "need":"1.51.0", "reason":"version"},
-        {"part":"daemon", "need":"1.51.0", "reason":"undeclared", "have":"1.51.0", "machine":"m1"}
-    ]);
-    machines.apply(serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
-    assert!(!machines.beta_enabled(FEATURE));
-
-    beta["features"][0]["missing"] = json!([]);
-    beta["features"][0]["on"] = json!(false);
-    machines.apply(serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
-    assert!(!machines.beta_enabled(FEATURE));
-
-    beta["features"][0]["on"] = json!(true);
-    beta["features"][0]["enabled"] = json!(true);
-    machines.apply(serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
-    assert!(machines.beta_enabled(FEATURE));
-
-    // Never on the Stable channel.
-    beta["channel"] = json!("stable");
-    machines.apply(serde_json::from_value(json!({"type":"beta", "beta":beta})).unwrap());
-    assert!(!machines.beta_enabled(FEATURE));
-}
-
-#[test]
 fn session_input_and_permission_answer_are_written_as_gasho_hub_reads_them() {
     assert_eq!(
         sent(&ClientToHub::SessionInput {
@@ -1457,14 +1318,13 @@ fn says_the_features_it_takes_and_asks_for_a_machine_again() {
     assert_eq!(
         serde_json::to_value(ClientToHub::Features {
             features: FEATURES.to_vec(),
-            beta: BETA_FEATURES.to_vec(),
         })
         .unwrap(),
-        json!({"type":"features","features":["machine.sessions","plugin.views"],
-            "beta":["sidebar-items","unified-accounts","prompt-tools","worktree-remove-background","session-tab-pin","senju","reactions",
-                "reply-data-table","scheduled-messages","qwen-code","chat-attachments",
-                "antigravity-usage",
-                "session-account-switch","ctrl-enter-send","tab-shortcuts","tab-question-bubble","github-ref-cards","wasm-plugins"]})
+        if gasho_gpui::trial::WASM_PLUGINS {
+            json!({"type":"features","features":["machine.sessions","plugin.views"]})
+        } else {
+            json!({"type":"features","features":["machine.sessions"]})
+        }
     );
     assert_eq!(
         serde_json::to_value(ClientToHub::MachineGet { machine: "m1".into() }).unwrap(),
@@ -1781,6 +1641,7 @@ fn a_launch_carries_its_profile_only_when_it_has_one() {
         model: None,
         effort: None,
         profile,
+        tables: false,
     };
     assert_eq!(
         sent(&launch(Some(SessionProfile::Chat))),
@@ -1965,6 +1826,7 @@ fn session_commands_are_written_as_the_protocol_has_them() {
         model: None,
         effort: None,
         profile: None,
+        tables: false,
     };
     assert_eq!(
         sent(&launch(None, None)),
@@ -2024,12 +1886,10 @@ fn session_commands_are_written_as_the_protocol_has_them() {
     );
 }
 
-// The Beta feature session-tab-pin (4rtofl/Gasho.Epic#800): gasho-daemon keeps which tabs are pinned, for every screen,
-// and tells which sessions a Reaction started, whose menu does not pin them.
+// The trial feature session-tab-pin (4rtofl/Gasho.Epic#800, Gasho Canary's): gasho-daemon keeps which tabs are pinned,
+// for every screen, and tells which sessions a Reaction started, whose menu does not pin them.
 #[test]
 fn a_session_s_tab_is_pinned_and_unpinned_with_session_pin() {
-    assert!(BETA_FEATURES.contains(&SESSION_TAB_PIN));
-    assert_eq!(SESSION_TAB_PIN, "session-tab-pin");
     for pinned in [true, false] {
         assert_eq!(
             sent(&ClientToHub::SessionPin {
@@ -2511,7 +2371,6 @@ fn gives_back_the_messages_not_of_the_machines() {
     for json in [
         r#"{"type":"snapshot","machines":[]}"#,
         r#"{"type":"machine","machine":{"id":"m1","name":"desk","connected":true}}"#,
-        r#"{"type":"beta","beta":{"channel":"beta","features":[]}}"#,
     ] {
         assert_eq!(machines.apply(read(json)), None, "{json}");
     }
@@ -3132,12 +2991,36 @@ fn sessions_show_their_agent_once_antigravity_can_be_used_somewhere() {
     assert_eq!(agent_speaker("antigravity"), "Antigravity");
 }
 
-// Qwen Code (4rtofl/Gasho.Epic#793), told only while the Beta feature qwen-code is on: the app says it knows the
-// feature (else the Gasho server keeps it off, 4rtofl/Gasho.Epic#826), offers it after Antigravity, and names it as
-// gasho-web's `lib/agents.ts` does.
+// Qwen Code (4rtofl/Gasho.Epic#793): Gasho does not show it (4rtofl/Gasho.Epic#826), though gasho-daemon tells of it.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_shows_no_qwen_code() {
+    assert_eq!(OTHER_AGENTS, ["codex", "antigravity"]);
+    let mut machines = Machines::default();
+    machines.apply(snapshot(vec![machine_with_agents(
+        json!({"qwen": {"status":"available","canLaunch":true}}),
+    )]));
+    assert!(!machines.shows_agents());
+    let machine = daemon_with_agents(
+        "1.24.0",
+        json!({"qwen": {"status":"loginRequired","canLaunch":true,"version":"0.18.0"}}),
+    );
+    assert!(!machine.offers("qwen"));
+    assert!(
+        !machine
+            .agent_states(None)
+            .iter()
+            .any(|l| l.agent.starts_with("Qwen Code")),
+        "{:?}",
+        machine.agent_states(None)
+    );
+}
+
+// Qwen Code (4rtofl/Gasho.Epic#793), Gasho Canary's (qwen-code): offered after Antigravity, and named as gasho-web's
+// `lib/agents.ts` does.
+#[cfg(feature = "canary")]
 #[test]
 fn qwen_code_is_offered_and_named_as_gasho_web_does() {
-    assert!(BETA_FEATURES.contains(&"qwen-code"));
     assert_eq!(OTHER_AGENTS, ["codex", "antigravity", "qwen"]);
     assert_eq!(
         (agent_name("qwen"), agent_speaker("qwen"), agent_login_command("qwen")),
@@ -3630,6 +3513,7 @@ fn launch_fork_and_resume_carry_the_account_only_when_one_is_picked() {
             effort: None,
             profile: None,
             account: account.clone(),
+            tables: false,
         }),
         json!({"type":"session.launch","requestId":"r1","machine":"m1","cwd":"/a","account":"a1"})
     );

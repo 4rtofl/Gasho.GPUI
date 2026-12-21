@@ -362,7 +362,7 @@ pub struct CatalogPlugin {
     /// Whether it has a daemon part.
     #[serde(default)]
     pub daemon: bool,
-    /// Its parts of plugin API 2: what the dialog that adds it shows while wasm-plugins is enabled.
+    /// Its parts of plugin API 2: what the dialog that adds it shows in Gasho Canary (the trial feature wasm-plugins).
     #[serde(default)]
     pub wasm: Option<CatalogWasm>,
 }
@@ -414,7 +414,7 @@ pub fn permission_name(permission: &str) -> &str {
 }
 
 /// What a plugin of the catalog asks Gasho to do, for the dialog before it is added: its permissions, and, while the
-/// Beta feature wasm-plugins is enabled (`wasm_on`), those of its parts of plugin API 2 ("process") with the commands
+/// trial feature wasm-plugins is built in (`wasm_on`, Gasho Canary), those of its parts of plugin API 2 ("process") with the commands
 /// they may run on the working servers.
 pub fn install_asks(p: &CatalogPlugin, wasm_on: bool) -> Vec<String> {
     let mut out: Vec<String> = p.permissions.iter().map(|x| permission_name(x).to_owned()).collect();

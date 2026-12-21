@@ -116,7 +116,14 @@ pub(super) fn cards_of(live: &Live) -> Option<CardsOf> {
     let (machine, session) = live.open_session()?;
     let detail = live.detail.as_ref()?;
     Some(CardsOf {
-        model: reply_turns::model_label(session.model.as_deref()).map(Into::into),
+        // "Opus 5.5 CVP" while it runs in the Cyber Verification Program on an Opus, a Sonnet or a Mythos (the Beta
+        // feature cvp-model-label).
+        model: reply_turns::model_label(session.model.as_deref())
+            .map(|name| {
+                let cvp = reply_turns::session_cvp(session, gasho_gpui::trial::CVP_MODEL_LABEL);
+                reply_turns::cvp_model_label(name, cvp)
+            })
+            .map(Into::into),
         speaker: SharedString::from(agent_speaker(session.agent()).to_owned()),
         can_send: machine.connected,
         agent: SharedString::from(session.agent().to_owned()),

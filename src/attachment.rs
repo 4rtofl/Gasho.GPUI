@@ -5,7 +5,6 @@
 //! Composer file attachments: validation, MIME/kind classification, byte formatting and base64 encoding,
 //! matching gasho-web's `ui/prompt-input.tsx` and `views/session.tsx`.
 
-use std::cell::Cell;
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::Read;
@@ -377,22 +376,10 @@ pub fn read_local_batch(
     (accepted, errors)
 }
 
-thread_local! {
-    /// Whether the Beta feature chat-attachments is on, as the window was last drawn ([`set_chat_attachments`]).
-    static CHAT_ON: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Tells [`allows_attachments`] whether the Beta feature chat-attachments ([`crate::state::CHAT_ATTACHMENTS`]) is on.
-/// The window tells it as it is drawn, so that every place that asks (the box, its keys, a drop, a paste, sending)
-/// still asks with the session alone.
-pub fn set_chat_attachments(on: bool) {
-    CHAT_ON.set(on);
-}
-
-/// Whether `session` on `machine` accepts file attachments (`files` feature + agent support): a chat's only while the
-/// Beta feature chat-attachments is on ([`set_chat_attachments`]).
+/// Whether `session` on `machine` accepts file attachments (`files` feature + agent support): a chat's in Gasho Canary
+/// only (the trial feature chat-attachments, [`crate::trial::CHAT_ATTACHMENTS`]).
 pub fn allows_attachments(machine: &MachineInfo, session: &SessionInfo) -> bool {
-    (session.profile != Some(SessionProfile::Chat) || CHAT_ON.get())
+    (session.profile != Some(SessionProfile::Chat) || crate::trial::CHAT_ATTACHMENTS)
         && machine.can_do(session.agent(), "files")
         && model::supports(&machine.features, "files")
 }

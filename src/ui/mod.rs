@@ -13,7 +13,6 @@ mod attached_image;
 mod auth;
 mod automations;
 mod badge;
-mod beta;
 mod builtin_plugins;
 mod cleared;
 mod clock;
@@ -39,7 +38,6 @@ mod input;
 #[cfg(feature = "just-chat")]
 mod just_chat;
 mod launcher;
-mod layout_mark;
 mod lazy_rows;
 mod markdown_view;
 mod md_input;
@@ -54,6 +52,7 @@ mod plugin_view;
 mod plugins;
 mod plugins_grid;
 mod plus_menu;
+#[cfg(feature = "canary")]
 mod question_bubble;
 mod range;
 mod reactions;
@@ -62,6 +61,7 @@ mod reply_card;
 mod reply_visuals;
 mod resize_edge;
 mod rich_text;
+#[cfg(feature = "canary")]
 mod scheduled;
 mod screens;
 mod scrollbar;
@@ -71,6 +71,7 @@ mod session_pages;
 mod session_tabs;
 mod settings;
 mod sheet;
+#[cfg(feature = "canary")]
 mod shortcuts;
 mod sidebar;
 mod skeleton;
@@ -80,7 +81,6 @@ mod spotlight_card;
 mod stat_card;
 mod stepper;
 mod sticky;
-mod stretch_switch;
 mod tab_stops;
 mod tabs;
 mod terminal;
@@ -92,6 +92,7 @@ mod theme;
 mod toolbar_keys;
 mod tooltip;
 mod trail;
+mod trial;
 mod undo_toast;
 pub mod window_controls;
 
@@ -124,16 +125,16 @@ use gasho_gpui::pending;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::prompt_history::PromptHistory;
 use gasho_gpui::question::QuestionDraft;
+#[cfg(feature = "canary")]
 use gasho_gpui::question_bubbles::QuestionBubbles;
 use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
-    ANTIGRAVITY, ANTIGRAVITY_USAGE, BETA_FEATURES, CLAUDE, CODEX, CTRL_ENTER_SEND, ClientToHub, CommandResult,
-    FEATURES, GashoNotification, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PROMPT_TOOLS,
-    PastConversation, PermissionDecision, PlanMode, QuestionAnswer, SENJU, SentFileKind, SessionInfo, SessionProfile,
-    SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, UNIFIED_ACCOUNTS, Watching,
-    WorktreeHeading, agent_of, agent_speaker, display_name,
+    ANTIGRAVITY, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult, FEATURES, GashoNotification,
+    HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode,
+    QuestionAnswer, SentFileKind, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
+    TranscriptEntry, TranscriptRole, Watching, WorktreeHeading, agent_of, agent_speaker, display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::turns;
@@ -247,7 +248,6 @@ pub enum Route {
     Plugins,
     /// The automations of the working servers, shown in the sidebar.
     Automations,
-    Beta,
     #[cfg(feature = "just-chat")]
     JustChat,
     Settings,
@@ -289,7 +289,7 @@ pub struct SidebarState {
     /// The press under way began on the filter's button: it is not one outside its menu.
     filter_pressed: bool,
     /// 「その他のツール」's dropdown is open, the item of it highlighted, and the press under way began on its button
-    /// (the Beta feature `sidebar-items`).
+    /// (the trial feature `sidebar-items`).
     more_open: bool,
     more_highlight: Option<usize>,
     more_pressed: bool,
@@ -440,6 +440,8 @@ fn arrow_step(keystroke: &Keystroke) -> Option<isize> {
     }
 }
 
+/// ⌘ on a Mac, Ctrl elsewhere: the keys of tab-shortcuts are taken with it (Gasho Canary's).
+#[cfg(feature = "canary")]
 fn secondary_modifier(m: gpui::Modifiers) -> bool {
     if APPLE { m.platform } else { m.control }
 }
@@ -533,8 +535,7 @@ struct Live {
     machines: Machines,
     /// The runs of the Reactions, by working server: their posts and the records (4rtofl/Gasho.Epic#823).
     reaction_records: reactions::Records,
-    beta_changes: HashMap<String, beta::Change>,
-    /// What was sent of the Senjus and is not answered yet (the Beta feature senju).
+    /// What was sent of the Senjus and is not answered yet (the trial feature senju).
     senju: screens::SenjuOps,
     route: Route,
     #[cfg(feature = "just-chat")]
@@ -554,7 +555,7 @@ struct Live {
     /// The `session.remove`s not answered yet, kept after their sessions are closed, for a failure that comes after
     /// the list no longer has the session (and to drop its draft on success).
     removing: Vec<dialogs::Removal>,
-    /// The worktrees removed in the background (the Beta feature worktree-remove-background), until they are over.
+    /// The worktrees removed in the background (the trial feature worktree-remove-background), until they are over.
     remove_in_turn: dialogs::RemoveInTurn,
     /// The `session.launch` the tabs' "+" sent, until its answer comes or another page opens.
     tab_launch: Option<TabLaunch>,
@@ -578,9 +579,10 @@ struct Live {
     watching: Watching,
     /// The conversations of the sessions the posts of the Reaction's conversation open are at work in.
     at_work: reactions::AtWork,
-    /// Which sessions owe the bubble 「✋質問」 under their tabs (the Beta feature tab-question-bubble).
+    /// Which sessions owe the bubble 「✋質問」 under their tabs (the trial feature tab-question-bubble, Gasho Canary's).
+    #[cfg(feature = "canary")]
     question_bubbles: QuestionBubbles,
-    /// The plugins' views (plugin API 2) and the app parts that draw them (the Beta feature wasm-plugins).
+    /// The plugins' views (plugin API 2) and the app parts that draw them (the trial feature wasm-plugins).
     plugin_views: plugin_view::Views,
 }
 
@@ -867,8 +869,10 @@ pub struct Picks {
 impl Picks {
     /// What the session now runs with is no longer picked: the buttons follow the session again (gasho-web's effects
     /// in `Composer`, `views/session.tsx`).
-    fn settle(&mut self, machine: &MachineInfo, session: &SessionInfo) {
-        let current = model::current(&machine.models, session.model.as_deref());
+    /// The session's model is told by the names of Claude Code's `catalog` where there is one.
+    fn settle(&mut self, machine: &MachineInfo, session: &SessionInfo, catalog: Option<&[CatalogModel]>) {
+        let names = catalog.map_or_else(|| machine.models.clone(), model::catalog_options);
+        let current = model::current(&names, session.model.as_deref());
         if self
             .model
             .as_ref()
@@ -941,7 +945,7 @@ mod picks_tests {
             ..SessionInfo::default()
         };
         let mut picks = sent.clone();
-        picks.settle(&machine, &session);
+        picks.settle(&machine, &session, None);
         assert_eq!((picks.ultracode, picks.fast), (Some(true), None));
     }
 }
@@ -1247,6 +1251,8 @@ struct Detail {
     /// The icons asked for, read or not.
     asked_avatars: HashSet<String>,
     picks: Picks,
+    /// The model list shows 「その他のモデル」 in its place: set as its last row is picked, cleared as it opens.
+    models_more: bool,
     history: History,
     /// What its Claude Code takes after "/", once read.
     skills: Option<Vec<SkillInfo>>,
@@ -1300,8 +1306,10 @@ struct Detail {
     cancelling: Option<(String, String)>,
     /// When the message being written is sent, picked from ＋'s 「メッセージを予約」 (ms since the epoch): it is then
     /// kept by gasho-daemon (`schedule.create`) instead of sent at once (4rtofl/Gasho.Epic#849).
+    #[cfg(feature = "canary")]
     send_at: Option<i64>,
     /// The `schedule.create` or `schedule.cancel` not answered yet.
+    #[cfg(feature = "canary")]
     scheduling: Option<scheduled::Waiting>,
     transcript_cache: detail::TranscriptCache,
     /// What the reply cards of the conversation keep of their own.
@@ -1398,6 +1406,7 @@ impl Detail {
             ref_avatars: Rc::default(),
             asked_avatars: HashSet::new(),
             picks: Picks::default(),
+            models_more: false,
             history: History::default(),
             skills: None,
             skills_at: None,
@@ -1425,7 +1434,9 @@ impl Detail {
             open_next: None,
             paging: session_pages::Paging::default(),
             cancelling: None,
+            #[cfg(feature = "canary")]
             send_at: None,
+            #[cfg(feature = "canary")]
             scheduling: None,
             transcript_cache: detail::TranscriptCache::default(),
             reply_cards: reply_card::Cards::default(),
@@ -1802,7 +1813,7 @@ impl Live {
     /// Asks for the usage of every account of the working servers that read it per account (only of `machine`, when
     /// given), for the account list and the launch's account picker.
     fn read_account_usage(&mut self, machine: Option<&str>) {
-        let agy = self.machines.beta_enabled(ANTIGRAVITY_USAGE);
+        let agy = gasho_gpui::trial::ANTIGRAVITY_USAGE;
         let messages: Vec<_> = self
             .machines
             .list
@@ -1888,10 +1899,10 @@ impl Live {
     }
 
     /// Whether the open session's footer shows the limits of its account of Antigravity, which its machine reads while
-    /// the Beta feature [`ANTIGRAVITY_USAGE`] is enabled.
+    /// the trial feature [`ANTIGRAVITY_USAGE`](gasho_gpui::trial::ANTIGRAVITY_USAGE) is enabled.
     fn reads_agy_usage(&self) -> bool {
         self.open_session()
-            .is_some_and(|(machine, session)| machine.connected && reads_agy_usage(&self.machines, machine, session))
+            .is_some_and(|(machine, session)| machine.connected && reads_agy_usage(machine, session))
     }
 
     /// Asks for the plan usage the open session's footer shows, unless gasho-hub knows it from within `max_age_ms`.
@@ -2282,24 +2293,22 @@ const DEVICE_NAME: usize = 15;
 const PAGE_QUERY: usize = 16;
 /// 「設定を探す」, on the settings screen.
 const SETTINGS_QUERY: usize = 17;
-/// 「名前や ID で探す」, on the 「Beta 機能」 screen.
-const BETA_QUERY: usize = 18;
 /// The name of a fork, in its dialog.
-const FORK_NAME: usize = 19;
+const FORK_NAME: usize = 18;
 /// The name of a session, in the dialog its menu opens.
-pub(crate) const SESSION_NAME: usize = 20;
+pub(crate) const SESSION_NAME: usize = 19;
 /// The one box of the clone palette: the repository, the place, then the name.
-const CLONE_QUERY: usize = 21;
+const CLONE_QUERY: usize = 20;
 /// The code a login shows, pasted in the dialog that adds an account (unified-accounts).
-const ACCOUNT_CODE: usize = 22;
+const ACCOUNT_CODE: usize = 21;
 /// An API connection's name, URL, model, context and key, in the dialog that registers it (unified-accounts).
-const API_NAME: usize = 23;
-const API_URL: usize = 24;
-const API_MODEL: usize = 25;
-const API_TOKENS: usize = 26;
-const API_KEY: usize = 27;
+const API_NAME: usize = 22;
+const API_URL: usize = 23;
+const API_MODEL: usize = 24;
+const API_TOKENS: usize = 25;
+const API_KEY: usize = 26;
 /// A Reaction's name, in the dialog that makes it and changes it (4rtofl/Gasho.Epic#823).
-pub(crate) const REACTION_NAME: usize = 28;
+pub(crate) const REACTION_NAME: usize = 27;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SidePanel {
@@ -2317,10 +2326,10 @@ pub struct Root {
     screen: Screen,
     /// The fields, by [`URL`], [`NAME`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
     /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`WORKTREE_NAME`], [`HEADING_NEW`],
-    /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`DEVICE_NAME`], [`PAGE_QUERY`], [`SETTINGS_QUERY`], [`BETA_QUERY`],
+    /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`DEVICE_NAME`], [`PAGE_QUERY`], [`SETTINGS_QUERY`],
     /// [`FORK_NAME`], [`SESSION_NAME`], [`CLONE_QUERY`], [`ACCOUNT_CODE`], [`API_NAME`], [`API_URL`], [`API_MODEL`],
     /// [`API_TOKENS`], [`API_KEY`] and [`REACTION_NAME`].
-    inputs: [Entity<TextInput>; 29],
+    inputs: [Entity<TextInput>; 28],
     /// The boxes of the registration code ([`CODE_GROUPS`]); the tests' roots have none unless they make it.
     code: Option<Entity<OTPInput>>,
     /// The fields of [`LAUNCH_FIELDS`] not in [`Self::inputs`] now: the home's form's while a dialog is open over it,
@@ -2448,7 +2457,6 @@ pub struct Root {
     files: files_panel::Files,
     devices: devices::Devices,
     plugins: plugins::Plugins,
-    beta_page: beta::Page,
     /// How many sessions wait for a confirmation, on the app icon.
     app_badge: AppBadge,
     settings: settings::Settings,
@@ -2457,7 +2465,8 @@ pub struct Root {
     reactions: reactions::Reactions,
     chat_text_size: u16,
     notify: config::Notify,
-    /// 「Ctrl+Enter で送信する」 as chosen in 「一般」: used only while the Beta feature [`CTRL_ENTER_SEND`] is on.
+    /// 「Ctrl+Enter で送信する」 as chosen in 「一般」: used only where the trial feature ctrl-enter-send is Gasho's
+    /// ([`gasho_gpui::trial::CTRL_ENTER_SEND`]).
     ctrl_enter_send: bool,
     window_active: bool,
     parts: parts::Parts,
@@ -2466,6 +2475,13 @@ pub struct Root {
 impl Root {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let path = config::path().map_err(|e| e.to_string());
+        // Gasho Canary starts from a copy of Gasho's settings, once, where none is set apart by `GASHO_GPUI_CONFIG`.
+        if let Ok(path) = &path
+            && std::env::var_os(config::PATH_VAR).is_none()
+            && let Err(e) = config::inherit(path)
+        {
+            eprintln!("Gasho の設定を写せませんでした: {e}");
+        }
         let saved = path.as_deref().ok().and_then(|path| config::load(path).ok().flatten());
         // The theme in use when the app was left, from the first frame on (gasho-web's index.html).
         theme::set(saved.as_ref().map_or(&BTreeMap::new(), |c| &c.theme));
@@ -2521,7 +2537,6 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
             cx.new(|cx| TextInput::new(false, "", "指示と 1 行目から絞り込む", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "設定を探す", cx).search().tab_stop()),
-            cx.new(|cx| TextInput::new(false, "", "名前や ID で探す", cx).search().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_chars(dialogs::session_fork::MAX_SESSION_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).palette_box()),
@@ -2573,6 +2588,8 @@ impl Root {
             this.window_activation_changed(window.is_window_active(), cx);
         })
         .detach();
+        // A tab's bubble waits for the window to be seen (tab-question-bubble).
+        #[cfg(feature = "canary")]
         cx.observe_window_visibility(window, Self::window_visibility_changed)
             .detach();
         cx.on_focus_lost(window, Self::focus_lost).detach();
@@ -2669,7 +2686,6 @@ impl Root {
             files: files_panel::Files::new(&panel_flags),
             devices: devices::Devices::new(),
             plugins: plugins::Plugins::new(cx),
-            beta_page: beta::Page::new(),
             app_badge: AppBadge::default(),
             settings,
             accounts: accounts::Accounts::default(),
@@ -2923,7 +2939,6 @@ impl Root {
             link: Link::Stopped,
             machines: Machines::default(),
             reaction_records: reactions::Records::default(),
-            beta_changes: HashMap::new(),
             senju: screens::SenjuOps::default(),
             route: Route::Home,
             #[cfg(feature = "just-chat")]
@@ -2946,6 +2961,7 @@ impl Root {
             hidden: HiddenTranscripts::default(),
             watching: Watching::default(),
             at_work: reactions::AtWork::default(),
+            #[cfg(feature = "canary")]
             question_bubbles: QuestionBubbles::default(),
             plugin_views: plugin_view::Views::default(),
         }));
@@ -3017,6 +3033,7 @@ impl Root {
             self.plugin_views_changed(cx);
         }
         if after.machines_changed {
+            #[cfg(feature = "canary")]
             if let Screen::Connected(live) = &mut self.screen {
                 live.question_bubbles.follow(&live.machines);
             }
@@ -3098,12 +3115,10 @@ impl Root {
             ws::Event::Connecting => live.link = Link::Connecting,
             ws::Event::Connected => {
                 live.link = Link::Online;
-                live.machines.beta = None;
                 live.connection_lost();
                 // Before the open transcript is asked for (with the snapshot): gasho-hub takes them in order.
                 live.send(&ClientToHub::Features {
                     features: FEATURES.to_vec(),
-                    beta: BETA_FEATURES.to_vec(),
                 })
                 .ok();
                 // As gasho-web: connecting again with the plugins screen open reads a catalog older than 10 minutes.
@@ -3124,7 +3139,6 @@ impl Root {
             }
             ws::Event::Reconnecting { .. } => {
                 live.link = Link::Reconnecting;
-                live.beta_disconnected();
                 live.senju.connection_lost();
                 live.plugin_views.connection_lost();
                 live.connection_lost();
@@ -3211,15 +3225,10 @@ impl Root {
                     notify::show(notification.title.clone(), clicked);
                 }
                 after.plugins_changed |= matches!(message, HubToClient::Plugins { .. } | HubToClient::Snapshot { .. });
-                // The Reactions are synced again as the Beta features change, as they are as the machines do.
-                after.machines_changed |= matches!(message, HubToClient::Beta { .. });
                 // What the machines did not take: of the open session, and the answers.
                 let version = live.machines.list.version();
                 let message = live.machines.apply(message);
                 after.machines_changed |= live.machines.list.version() != version;
-                if let Some(HubToClient::ServerResult { request_id, result }) = &message {
-                    live.beta_result(request_id, result);
-                }
                 // A Reaction's run, as it starts and as it ends: kept while the Reactions are shown, else left as the
                 // 「自動処理」 screen reads its records itself (4rtofl/Gasho.Epic#823).
                 if let Some(HubToClient::AutomationRun { machine, run }) = &message
@@ -3228,7 +3237,7 @@ impl Root {
                     live.reaction_records.told(machine, (**run).clone());
                 }
                 if machines_changed {
-                    let unified = live.machines.beta_enabled(UNIFIED_ACCOUNTS);
+                    let unified = gasho_gpui::trial::UNIFIED_ACCOUNTS;
                     self.accounts.sync(&live.machines.list, unified);
                     if let Some(dialogs::Dialog::AccountAdd(d)) = &mut live.dialog {
                         d.sync(&live.machines.list);
@@ -3408,6 +3417,7 @@ impl Root {
                     }
                 }
                 if let Some((request_id, result)) = answered {
+                    #[cfg(feature = "canary")]
                     self.scheduled_result(&request_id, &result, cx);
                     self.handle_input_result(&request_id, &result, cx);
                     self.resend_result(&request_id, &result, cx);
@@ -3496,13 +3506,6 @@ impl Root {
                 }
                 if matches!(live.route, Route::Settings) {
                     return self.settings_fields(live);
-                }
-                if live.route == Route::Beta {
-                    return if self.beta_page.searching(live, self.sidebar.narrow) {
-                        &[BETA_QUERY]
-                    } else {
-                        &[]
-                    };
                 }
                 let listing = self.turn_list_open();
                 match &live.detail {
@@ -3594,7 +3597,7 @@ impl Root {
             // The glyph follows the name written.
             InputEvent::Edited if index == REACTION_NAME => cx.notify(),
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
-            InputEvent::Edited if matches!(index, PAGE_QUERY | SETTINGS_QUERY | BETA_QUERY) => cx.notify(),
+            InputEvent::Edited if matches!(index, PAGE_QUERY | SETTINGS_QUERY) => cx.notify(),
             // A code typed: the page was gone to (gasho-web's `setOpened(true)`).
             InputEvent::Edited if index == ACCOUNT_CODE => self.account_add_opened(cx),
             // The context takes digits alone (`replace(/\D/g, "")`).
@@ -3626,9 +3629,8 @@ impl Root {
                 if index == INPUT && !*back && self.tab_into_toolbar(window, cx) {
                     return;
                 }
-                // Among the controls of the 「Beta 機能」 and settings screens, and of those before the connection, as a
-                // browser's.
-                if matches!(index, BETA_QUERY | SETTINGS_QUERY | HEADING_NEW | HEADING_TITLE)
+                // Among the controls of the settings screen, and of those before the connection, as a browser's.
+                if matches!(index, SETTINGS_QUERY | HEADING_NEW | HEADING_TITLE)
                     || matches!(self.screen, Screen::Pair | Screen::Retry)
                 {
                     if *back {
@@ -3688,7 +3690,6 @@ impl Root {
                 #[cfg(feature = "just-chat")]
                 RENAME if self.chat_open() => self.chat_save_name(cx),
                 SETTINGS_QUERY => self.open_found_setting(cx),
-                BETA_QUERY => {}
                 HEADING_NEW => self.add_heading(cx),
                 HEADING_TITLE => self.submit_heading_title(window, cx),
                 _ => self.send_input(cx),
@@ -4178,7 +4179,8 @@ impl Root {
         if !session.managed || !machine.connected {
             return;
         }
-        if detail.send_at.is_some() {
+        #[cfg(feature = "canary")]
+        if trial::sends_later(detail) {
             self.schedule_input(&text, cx);
             return;
         }
@@ -4202,22 +4204,30 @@ impl Root {
         }
         // Only what differs from what the session uses now is switched; a session of an API connection keeps its model.
         let picks = &detail.picks;
+        let catalog = pickers::catalog_of(machine, session);
+        let names = catalog.map_or_else(|| machine.models.clone(), model::catalog_options);
         let model = picks.model.clone().filter(|id| {
-            pickers::api_connection(machine, session).is_none()
-                && model::switches(&machine.models, session.model.as_deref(), id)
+            pickers::api_connection(machine, session).is_none() && model::switches(&names, session.model.as_deref(), id)
         });
+        // Not an effort level that the model the next reply runs on does not take, by Claude Code's list.
+        let next = pickers::next_claude_model(machine, session, picks, catalog);
+        let takes = |e: &String| {
+            catalog
+                .and_then(|c| model::catalog_efforts(c, &next))
+                .is_none_or(|levels| levels.contains(e))
+        };
         let effort = picks
             .effort
             .clone()
-            .filter(|e| model::supports(&machine.features, "effort") && Some(e) != session.effort.as_ref());
+            .filter(|e| model::supports(&machine.features, "effort") && Some(e) != session.effort.as_ref() && takes(e));
         let ultracode = picks
             .ultracode
             .filter(|u| model::supports(&machine.features, "ultracode") && *u != session.ultracode);
         // Fast only where its switch is drawn: with the button of the tools, and not on Sonnet or Haiku.
         let fast = picks.fast.filter(|f| {
             *f != session.fast
-                && live.machines.beta_enabled(PROMPT_TOOLS)
-                && pickers::fast_offered(machine, session, &pickers::next_claude_model(machine, session, picks))
+                && gasho_gpui::trial::PROMPT_TOOLS
+                && pickers::fast_offered(machine, session, &next, catalog)
         });
         // An agent that lists its own models switches among them instead.
         let own = machine
@@ -4405,11 +4415,13 @@ impl Root {
                 .machines
                 .session(&detail.transcript.machine, &detail.transcript.session_id)
         {
-            detail.picks.settle(machine, session);
+            detail
+                .picks
+                .settle(machine, session, pickers::catalog_of(machine, session));
         }
         self.kept_picks.retain(|(machine, session_id), picks| {
             if let Some((machine, session)) = live.machines.session(machine, session_id) {
-                picks.settle(machine, session);
+                picks.settle(machine, session, pickers::catalog_of(machine, session));
             }
             *picks != Picks::default()
         });
@@ -5083,7 +5095,7 @@ impl Root {
         }
     }
 
-    /// The pick of the conversation's text let go of: the plugins' views offered for it (the Beta feature
+    /// The pick of the conversation's text let go of: the plugins' views offered for it (the trial feature
     /// wasm-plugins).
     fn release_text(&mut self, event: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.text_picked(event.position, cx);
@@ -5344,10 +5356,6 @@ impl Render for Root {
         #[cfg(all(test, target_os = "linux"))]
         parts::drawn::count(cx.entity_id());
         self.parts.root_drawn();
-        if let Screen::Connected(live) = &self.screen {
-            accounts::set_unified(live.machines.beta_enabled(UNIFIED_ACCOUNTS));
-            attachment::set_chat_attachments(live.machines.beta_enabled(gasho_gpui::state::CHAT_ATTACHMENTS));
-        }
         self.release_images(cx);
         // A removal asked again opens once no dialog is open, before the home's form comes back in its place.
         self.ask_worktree_again(cx);
@@ -5402,7 +5410,6 @@ impl Render for Root {
             && !self.clone_palette_focused(window, cx)
             && !self.home_tiles.focused(window)
             && !self.notifications.focused(window, cx)
-            && !self.beta_page.focused(window)
             && !self.settings.focused(window)
             && !self.screen_control_focused(window, cx)
             && !self.edge_focus.has(window)
@@ -5424,8 +5431,7 @@ impl Render for Root {
         {
             // gasho-web's settings put the keys in none of their fields by themselves: their search box lights as it is
             // clicked or tabbed to, and Esc leaves it.
-            let settings =
-                matches!(&self.screen, Screen::Connected(live) if matches!(live.route, Route::Settings | Route::Beta));
+            let settings = matches!(&self.screen, Screen::Connected(live) if matches!(live.route, Route::Settings));
             match visible.first() {
                 // The registration code is the first field of the pairing screen.
                 _ if matches!(self.screen, Screen::Pair) && self.code.is_some() => {
@@ -5478,7 +5484,7 @@ impl Render for Root {
                 window.blur(cx);
             }
         }
-        let ctrl_enter_send = self.ctrl_enter_send && live.machines.beta_enabled(CTRL_ENTER_SEND);
+        let ctrl_enter_send = self.ctrl_enter_send && gasho_gpui::trial::CTRL_ENTER_SEND;
         if self.inputs[INPUT].read(cx).is_ctrl_enter_send() != ctrl_enter_send {
             self.inputs[INPUT].update(cx, |input, _| input.set_ctrl_enter_send(ctrl_enter_send));
         }
@@ -5571,17 +5577,6 @@ impl Render for Root {
             }
             (Route::Automations, _, _) => {
                 automations::render(live, &self.automations, main_width, cx).into_any_element()
-            }
-            (Route::Beta, _, _) => {
-                let query = &self.inputs[BETA_QUERY];
-                beta::render(
-                    live,
-                    &self.beta_page,
-                    query,
-                    self.sidebar.narrow,
-                    &self.parts.root_motion,
-                    cx,
-                )
             }
             #[cfg(feature = "just-chat")]
             (Route::JustChat, _, _) => just_chat::render(self, live, f32::from(window.viewport_size().width), cx),
@@ -5730,13 +5725,9 @@ fn route_worktree_key(live: &Live) -> Option<Option<String>> {
             let path = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
             Some(Some(worktree::key(machine, path)))
         }
-        Route::Home
-        | Route::Devices
-        | Route::Plugins
-        | Route::Automations
-        | Route::Beta
-        | Route::Settings
-        | Route::Accounts => Some(None),
+        Route::Home | Route::Devices | Route::Plugins | Route::Automations | Route::Settings | Route::Accounts => {
+            Some(None)
+        }
         #[cfg(feature = "just-chat")]
         Route::JustChat => Some(None),
     }
@@ -5841,9 +5832,7 @@ struct ListInputs {
     held: Option<sidebar::sorting::Held>,
     /// [`session_tabs::unread_notified`]: with the machines, which of the palette's dots are bells.
     unread: Vec<(String, String)>,
-    /// On the Beta channel: the palette has the page of the Beta features.
-    beta: bool,
-    /// The order of the sidebar's items the palette lists its pages in, while the Beta feature `sidebar-items` is on.
+    /// The order of the sidebar's items the palette lists its pages in, while the trial feature `sidebar-items` is on.
     sidebar_items: Option<gasho_gpui::state::SidebarItems>,
     /// [`reactions::shown`]: the palette has 「Reactions」 in place of 「自動処理」.
     reactions: bool,
@@ -5877,7 +5866,6 @@ impl ListInputs {
             unread: session_tabs::unread_notified(&live.machines)
                 .map(|(machine, session_id)| (machine.to_owned(), session_id.to_owned()))
                 .collect(),
-            beta: live.machines.beta_features().is_some(),
             sidebar_items: sidebar::items::kept(live).cloned(),
             reactions: reactions::shown(live),
         }
@@ -5905,13 +5893,11 @@ impl ListInputs {
             row_order,
             held,
             unread,
-            beta,
             sidebar_items,
             reactions,
         } = self;
         let sidebar = &root.sidebar;
         *machines == live.machines.list.version()
-            && *beta == live.machines.beta_features().is_some()
             && *reactions == reactions::shown(live)
             && sidebar_items.as_ref() == sidebar::items::kept(live)
             && kept_headings.as_deref() == headings(live)
@@ -6300,11 +6286,6 @@ impl Root {
         if self.home_launch_busy() {
             return;
         }
-        if route == Route::Beta
-            && !matches!(&self.screen, Screen::Connected(live) if live.machines.beta_features().is_some())
-        {
-            return;
-        }
         if let Route::Session { machine, session_id } = &route {
             let (machine, session_id) = (machine.clone(), session_id.clone());
             self.show_session(&machine, &session_id, route, cx);
@@ -6341,19 +6322,10 @@ impl Root {
         // The settings open at their list. Opened from another screen, they go back to it, and what was searched for
         // there before is let go.
         let entering_settings = route == Route::Settings && live.route != Route::Settings;
-        // The 「Beta 機能」 screen opens at its list, and forgets what failed there before as it is opened from another.
-        let entering_beta = route == Route::Beta && live.route != Route::Beta;
         // The 「自動処理」 screen reads its record again, and forgets what it showed, as it is opened from another.
         let entering_automations = route == Route::Automations && live.route != Route::Automations;
         let reactions_shown = reactions::shown(live);
         let to_automations = route == Route::Automations;
-        if route == Route::Beta {
-            self.beta_page.open();
-        }
-        if entering_beta {
-            live.beta_changes
-                .retain(|_, change| matches!(change, beta::Change::Pending { .. }));
-        }
         if route == Route::Settings {
             self.settings.nav.open(entering_settings.then(|| live.route.clone()));
         }
@@ -6378,9 +6350,6 @@ impl Root {
         }
         if entering_settings {
             self.set_value(SETTINGS_QUERY, "", cx);
-        }
-        if entering_beta {
-            self.set_value(BETA_QUERY, "", cx);
         }
         if entering_automations {
             self.automations.enter(reactions_shown, cx);
@@ -6416,12 +6385,7 @@ impl Root {
             route: live.route.clone(),
             category,
         });
-        for scroll in [
-            &self.home_scroll,
-            &self.devices.scroll,
-            &self.settings.scroll,
-            &self.beta_page.scroll,
-        ] {
+        for scroll in [&self.home_scroll, &self.devices.scroll, &self.settings.scroll] {
             scroll.set_offset(gpui::Point::default());
         }
     }
@@ -6900,20 +6864,11 @@ impl Root {
                 self.revert_heading_title(cx)
             }
             // gasho-web's search box: Esc clears what was typed, then leaves the box, the window's keys coming here.
-            "escape"
-                if [SETTINGS_QUERY, BETA_QUERY]
-                    .iter()
-                    .any(|&i| self.focus(i, cx).is_focused(window)) =>
-            {
-                let query = if self.focus(SETTINGS_QUERY, cx).is_focused(window) {
-                    SETTINGS_QUERY
-                } else {
-                    BETA_QUERY
-                };
-                if self.inputs[query].read(cx).text().is_empty() {
+            "escape" if self.focus(SETTINGS_QUERY, cx).is_focused(window) => {
+                if self.inputs[SETTINGS_QUERY].read(cx).text().is_empty() {
                     window.focus(&self.focus, cx);
                 } else {
-                    self.set_value(query, "", cx);
+                    self.set_value(SETTINGS_QUERY, "", cx);
                     cx.notify();
                 }
             }
@@ -7461,14 +7416,14 @@ impl Root {
     fn send_for_launcher(
         &mut self,
         what: &str,
-        build: impl FnOnce(&str, &Launcher) -> ClientToHub,
+        build: impl FnOnce(&str, &Launcher, &Machines) -> ClientToHub,
         cx: &mut Context<Self>,
     ) -> Option<String> {
         let request_id = self.request_id();
         let Screen::Connected(live) = &mut self.screen else {
             return None;
         };
-        let message = build(&request_id, live.launcher.as_ref()?);
+        let message = build(&request_id, live.launcher.as_ref()?, &live.machines);
         let sent = live.send(&message);
         let launcher = live.launcher.as_mut()?;
         launcher.notice = None;
@@ -7528,7 +7483,7 @@ impl Root {
         let mut launch = None;
         let sent = self.send_for_launcher(
             "起動できませんでした",
-            |request_id, _| {
+            |request_id, _, machines| {
                 let made = Launch {
                     machine,
                     cwd,
@@ -7536,7 +7491,7 @@ impl Root {
                     agent,
                     account,
                 };
-                let message = made.message(request_id, false);
+                let message = made.message(request_id, false, machines);
                 launch = Some(made);
                 message
             },
@@ -7558,7 +7513,7 @@ impl Root {
         };
         let sent = self.send_for_launcher(
             "起動できませんでした",
-            |request_id, _| launch.message(request_id, true),
+            |request_id, _, machines| launch.message(request_id, true, machines),
             cx,
         );
         if let (Some(request_id), Some(launcher)) = (sent, self.launcher_mut()) {
@@ -7695,7 +7650,7 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        let screens = live.machines.beta_enabled(SENJU);
+        let screens = gasho_gpui::trial::SENJU;
         let requests: Vec<_> = match live.open_session() {
             Some((_, session)) => session
                 .permission_requests
@@ -8269,7 +8224,7 @@ impl Root {
             agent,
             account,
         };
-        match live.send(&launch.message(&request_id, false)) {
+        match live.send(&launch.message(&request_id, false, &live.machines)) {
             Ok(()) => {
                 live.tab_launch = Some(TabLaunch {
                     request_id,
@@ -8377,6 +8332,15 @@ impl Root {
 
     /// Keeps `pick` for the next message, and `close`s the popover it was picked in.
     fn pick(&mut self, pick: pickers::Pick, close: bool, cx: &mut Context<Self>) {
+        if let pickers::Pick::More(more) = pick {
+            // The list stays open, the keys on its first row.
+            if let Some(detail) = self.detail_mut() {
+                detail.models_more = more;
+            }
+            self.list_keys.active = Some(0);
+            cx.notify();
+            return;
+        }
         if let Some(detail) = self.detail_mut() {
             pick.keep(&mut detail.picks);
         }
@@ -8403,7 +8367,8 @@ impl Root {
         let (Some((machine, session)), Some(detail)) = (live.open_session(), &live.detail) else {
             return false;
         };
-        let Some(pickers) = pickers::pickers(machine, session, &detail.picks) else {
+        let catalog = pickers::catalog_of(machine, session);
+        let Some(pickers) = pickers::pickers(machine, session, &detail.picks, catalog) else {
             return false;
         };
         let Some(slider) = &pickers.efforts else {
@@ -8974,9 +8939,9 @@ fn default_download_dir() -> PathBuf {
 }
 
 /// Whether a session's footer shows the limits of its account of Antigravity: one of Antigravity, on a machine that
-/// reads them, while the Beta feature [`ANTIGRAVITY_USAGE`] is enabled.
-pub(crate) fn reads_agy_usage(machines: &Machines, machine: &MachineInfo, session: &SessionInfo) -> bool {
-    session.agent() == ANTIGRAVITY && machine.can_read_antigravity_usage && machines.beta_enabled(ANTIGRAVITY_USAGE)
+/// reads them, in Gasho Canary (antigravity-usage, [`gasho_gpui::trial::ANTIGRAVITY_USAGE`]).
+pub(crate) fn reads_agy_usage(machine: &MachineInfo, session: &SessionInfo) -> bool {
+    session.agent() == ANTIGRAVITY && machine.can_read_antigravity_usage && gasho_gpui::trial::ANTIGRAVITY_USAGE
 }
 
 #[cfg(test)]
@@ -9315,7 +9280,6 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
-            cx.new(|cx| TextInput::new(false, "", "", cx).search().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_chars(dialogs::session_fork::MAX_SESSION_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).palette_box()),
@@ -9344,7 +9308,6 @@ mod tests {
             link: Link::Online,
             machines: Machines::default(),
             reaction_records: reactions::Records::default(),
-            beta_changes: HashMap::new(),
             senju: screens::SenjuOps::default(),
             route: Route::Session {
                 machine: open_machine.into(),
@@ -9377,6 +9340,7 @@ mod tests {
             hidden: HiddenTranscripts::default(),
             watching: Watching::default(),
             at_work: reactions::AtWork::default(),
+            #[cfg(feature = "canary")]
             question_bubbles: QuestionBubbles::default(),
             plugin_views: plugin_view::Views::default(),
         };
@@ -9459,7 +9423,6 @@ mod tests {
             files: files_panel::Files::default(),
             devices: devices::Devices::new(),
             plugins: plugins::Plugins::new(cx),
-            beta_page: beta::Page::new(),
             app_badge: AppBadge::default(),
             settings: settings::Settings::default(),
             accounts: accounts::Accounts::default(),
@@ -11930,9 +11893,9 @@ mod tests {
         });
     }
 
-    // gasho-web's palette: the sidebar's pages, the Beta features' among them on the Beta channel, and no logging out.
+    // gasho-web's palette: the sidebar's pages, and no logging out.
     #[test]
-    fn the_palette_s_pages_are_the_sidebar_s_with_the_beta_features_on_the_beta_channel() {
+    fn the_palette_s_pages_are_the_sidebar_s() {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, _| {
@@ -11952,16 +11915,6 @@ mod tests {
                 let pages = ["ホーム", "端末", "プラグイン", "自動処理", "設定"];
                 assert_eq!(labels(root, "ページ"), pages);
                 assert!(!labels(root, "操作").iter().any(|label| label.contains("ログアウト")));
-
-                let Screen::Connected(live) = &mut root.screen else {
-                    unreachable!();
-                };
-                live.machines.beta = serde_json::from_value(serde_json::json!({"channel": "beta", "features": []}))
-                    .expect("the Beta channel");
-                assert_eq!(
-                    labels(root, "ページ"),
-                    ["ホーム", "端末", "プラグイン", "自動処理", "Beta 機能", "設定"]
-                );
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
