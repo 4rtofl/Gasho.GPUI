@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The times of a message sent later (4rtofl/Gasho.Epic#849, the Beta feature scheduled-messages), as gasho-web's
+//! The times of a message sent later (4rtofl/Gasho.Epic#849, the trial feature scheduled-messages), as gasho-web's
 //! `lib/schedule.ts` has them. A time is one instant, ms since the epoch, as gasho-daemon keeps it; the screen shows
 //! it and cuts it into 15-minute slots by the clock where the app runs, `offset` seconds east of UTC
 //! ([`crate::local_time::offset_seconds`]).

@@ -2,9 +2,12 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The Reactions as they are drawn (4rtofl/Gasho.Epic#823): the sidebar's heading and stack in place of 「自動処理」,
-//! the screen's two columns, the posts among the pages of a conversation, and the dialog that makes one. Off, or
-//! with a gasho-daemon that keeps none, all is as it was.
+//! The Reactions as they are drawn (4rtofl/Gasho.Epic#823, the trial feature reactions, Gasho Canary's): the sidebar's
+//! heading and stack in place of 「自動処理」, the screen's two columns, the posts among the pages of a conversation, and
+//! the dialog that makes one. In Gasho, or with a gasho-daemon that keeps none, all is as it was.
+
+// Gasho has few of these tests: the helpers of the others are not used there.
+#![cfg_attr(not(feature = "canary"), allow(dead_code, unused_imports))]
 
 use gasho_gpui::automation::AutomationRun;
 use gasho_gpui::state::TranscriptTurn;
@@ -35,8 +38,8 @@ fn live(root: &mut Root) -> &mut Live {
 }
 
 /// A working server whose gasho-daemon keeps Reactions (`can`), with ci-fix (🩹, on, its conversation c1) and
-/// epic-review (a draft, its conversation c2), and the Beta feature `reactions` turned `on`.
-fn set_up(live: &mut Live, can: bool, on: bool) {
+/// epic-review (a draft, its conversation c2).
+fn set_up(live: &mut Live, can: bool) {
     live.machines.list = serde_json::from_value(json!([{
         "id": "m1", "name": "box", "connected": true, "canAutomations": true, "canReactions": can,
         "sessions": [
@@ -52,23 +55,12 @@ fn set_up(live: &mut Live, can: bool, on: bool) {
     }]))
     .unwrap();
     live.machines.received = true;
-    live.machines.beta = serde_json::from_value(json!({"channel": "beta", "features": [{
-        "id": "reactions", "name": "Reactions", "description": "説明", "epic": "4rtofl/Gasho.Epic#823",
-        "status": "trial", "default": false, "on": on, "chosen": true, "enabled": on
-    }]}))
-    .unwrap();
 }
 
-fn window(
-    app: &mut TestAppContext,
-    width: f32,
-    can: bool,
-    on: bool,
-    route: Route,
-) -> (Entity<Root>, &mut VisualTestContext) {
+fn window(app: &mut TestAppContext, width: f32, can: bool, route: Route) -> (Entity<Root>, &mut VisualTestContext) {
     let (root, cx) = window_for_test(app, |cx| {
         let mut root = root_for_test("m1", "s1", cx);
-        set_up(live(&mut root), can, on);
+        set_up(live(&mut root), can);
         root.go(route, cx);
         // As the machines come from gasho-hub: the Reactions seen for the first time are taken as read.
         root.sync_reactions(cx);
@@ -113,11 +105,12 @@ fn run(id: &str, at: f64, summary: Option<&str>) -> AutomationRun {
     .unwrap()
 }
 
-// The parent's 「Beta 機能」: on, the sidebar has the heading 「Reactions」 and its stack where 「自動処理」 was, which is
-// in neither the pages nor the settings' order; off, or with a gasho-daemon that keeps none, it is as it was.
+// The parent's: in Gasho Canary, the sidebar has the heading 「Reactions」 and its stack where 「自動処理」 was, which is
+// in neither the pages nor the settings' order; with a gasho-daemon that keeps none, it is as it was.
+#[cfg(feature = "canary")]
 #[gpui::test]
 fn while_on_the_sidebar_has_the_reactions_in_place_of_the_automations(app: &mut TestAppContext) {
-    let (root, cx) = window(app, 1280., true, true, Route::Home);
+    let (root, cx) = window(app, 1280., true, Route::Home);
     assert!(at(cx, "reactions-heading").is_some());
     let first = at(cx, "avatar-stack-item-m1/a1").expect("the one that ran last is drawn");
     let second = at(cx, "avatar-stack-item-m1/a2").expect("the other is drawn");
@@ -134,21 +127,31 @@ fn while_on_the_sidebar_has_the_reactions_in_place_of_the_automations(app: &mut 
         assert_eq!(&order[..4], ["plugins", "home", "automations", "devices"]);
     });
 
-    for (can, on) in [(true, false), (false, true)] {
-        root.update(cx, |root, _| set_up(live(root), can, on));
-        redraw(&root, cx);
-        assert!(at(cx, "reactions-heading").is_none(), "can {can}, on {on}");
-        root.update(cx, |root, _| {
-            assert!(pages(root).contains(&"automations"), "can {can}, on {on}")
-        });
-    }
+    // A gasho-daemon that keeps none.
+    root.update(cx, |root, _| set_up(live(root), false));
+    redraw(&root, cx);
+    assert!(at(cx, "reactions-heading").is_none());
+    root.update(cx, |root, _| assert!(pages(root).contains(&"automations")));
+}
+
+// Gasho has no reactions: 「自動処理」 is among the sidebar's pages and the palette's, and no 「Reactions」.
+#[cfg(not(feature = "canary"))]
+#[gpui::test]
+fn in_gasho_the_sidebar_and_the_palette_have_the_automations(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, Route::Home);
+    assert!(at(cx, "reactions-heading").is_none());
+    root.update(cx, |root, _| assert!(pages(root).contains(&"automations")));
+    let pages: Vec<String> = palette_pages(&root, cx).into_iter().map(|(label, _)| label).collect();
+    assert!(!pages.iter().any(|p| p == "Reactions"));
+    assert!(pages.iter().any(|p| p == "自動処理"));
 }
 
 // 4rtofl/Gasho.Epic#950: the ▸／▾ beside 「Reactions」 folds their stack and unfolds it; the heading still opens the
 // Reactions screen.
+#[cfg(feature = "canary")]
 #[gpui::test]
 fn the_chevron_folds_the_stack_and_the_heading_opens_the_screen(app: &mut TestAppContext) {
-    let (root, cx) = window(app, 1280., true, true, Route::Home);
+    let (root, cx) = window(app, 1280., true, Route::Home);
     let fold = at(cx, "reactions-fold").expect("the chevron is drawn");
     let title = at(cx, "reactions-title").expect("the heading is drawn");
     assert!(fold.left() >= title.right(), "on the heading's right");
@@ -175,9 +178,10 @@ fn the_chevron_folds_the_stack_and_the_heading_opens_the_screen(app: &mut TestAp
 }
 
 // Folded, the Reactions are the smile's row, with the blue dot while one has posts not read.
+#[cfg(feature = "canary")]
 #[gpui::test]
 fn folded_the_reactions_are_a_row_with_the_dot_of_posts_not_read(app: &mut TestAppContext) {
-    let (root, cx) = window(app, 1280., true, true, Route::Home);
+    let (root, cx) = window(app, 1280., true, Route::Home);
     root.update(cx, |root, cx| {
         root.sidebar.collapsed = true;
         cx.notify();
@@ -202,9 +206,10 @@ fn folded_the_reactions_are_a_row_with_the_dot_of_posts_not_read(app: &mut TestA
 // when the pointer leaves, without shaking: frame after frame it is as wide as it is high, its middle stays where it
 // was across, and it rises by whole device pixels. The test's window has a scale factor of 2, and `painted_quads`
 // gives device pixels.
+#[cfg(feature = "canary")]
 #[gpui::test]
 fn a_reactions_circle_keeps_its_middle_while_it_lifts_and_drops(app: &mut TestAppContext) {
-    let (_, cx) = window(app, 1280., true, true, Route::Home);
+    let (_, cx) = window(app, 1280., true, Route::Home);
     let slot = at(cx, "avatar-stack-item-m1/a1").expect("the circle of ci-fix");
     let (slot_x, slot_y) = (f32::from(slot.center().x) * 2., f32::from(slot.center().y) * 2.);
     let ground = gpui::Background::from(gpui::Hsla::from(SECONDARY()));
@@ -265,9 +270,10 @@ fn a_reactions_circle_keeps_its_middle_while_it_lifts_and_drops(app: &mut TestAp
 
 // The prototype's two columns: the list (288 wide) with 「新しい Reaction」, 「記録」 and the groups, beside the
 // conversation of the one that ran last, open on its session.
+#[cfg(feature = "canary")]
 #[gpui::test]
 fn the_screen_lists_the_reactions_beside_the_conversation_of_the_one_that_ran_last(app: &mut TestAppContext) {
-    let (root, cx) = window(app, 1280., true, true, Route::Automations);
+    let (root, cx) = window(app, 1280., true, Route::Automations);
     let list = at(cx, "reaction-list").expect("the list is drawn");
     assert_eq!(f32::from(list.size.width), 288.);
     for drawn in [
@@ -360,13 +366,14 @@ fn the_screen_lists_the_reactions_beside_the_conversation_of_the_one_that_ran_la
 // A conversation opened reads its posts up to its last run, where the working server's clock is ahead of this one's
 // (gasho-web's `Math.max(Date.now(), lastRunAt)`); a working server with an older gasho-daemon is told of, its
 // automations left out.
+#[cfg(feature = "canary")]
 #[gpui::test]
 fn the_list_tells_of_an_older_gasho_daemon_and_reading_follows_a_clock_ahead(app: &mut TestAppContext) {
     let ahead = gasho_gpui::usage::now_ms() + 24. * HOUR;
     let (root, cx) = window_for_test(app, |cx| {
         let mut root = root_for_test("m1", "s1", cx);
         let live = live(&mut root);
-        set_up(live, true, true);
+        set_up(live, true);
         live.machines.list[0].automations.as_mut().unwrap()[0].last_run_at = Some(ahead);
         let older: gasho_gpui::state::MachineInfo = serde_json::from_value(json!({
             "id": "m2", "name": "linux", "connected": true, "canAutomations": true,
@@ -392,9 +399,10 @@ fn the_list_tells_of_an_older_gasho_daemon_and_reading_follows_a_clock_ahead(app
 }
 
 // Narrow, as Just Chat's: the list alone, then what is picked alone with the arrow back.
+#[cfg(feature = "canary")]
 #[gpui::test]
 fn on_a_narrow_window_the_list_and_the_conversation_take_the_width_in_turn(app: &mut TestAppContext) {
-    let (root, cx) = window(app, 600., true, true, Route::Automations);
+    let (root, cx) = window(app, 600., true, Route::Automations);
     assert!(at(cx, "reaction-list").is_some());
     assert!(at(cx, "reaction-chat").is_none());
     root.update(cx, |root, cx| root.open_reaction("m1", "a1", cx));
@@ -416,9 +424,10 @@ fn on_a_narrow_window_the_list_and_the_conversation_take_the_width_in_turn(app: 
 // The parent's 「会話」: a run is a post, a page among the turns in the order of time (the turn before it ends where
 // the next begins); while its session works, what it does (here, that it works, as its session is not listed yet); once
 // done, the answer card with its summary.
+#[cfg(feature = "canary")]
 #[gpui::test]
 fn a_run_is_a_post_among_the_pages_of_its_conversation(app: &mut TestAppContext) {
-    let (root, cx) = window(app, 1280., true, true, Route::Automations);
+    let (root, cx) = window(app, 1280., true, Route::Automations);
     root.update(cx, |root, _| {
         let live = live(root);
         live.detail.as_mut().expect("the conversation is open").transcript.turns =
@@ -469,9 +478,10 @@ fn a_run_is_a_post_among_the_pages_of_its_conversation(app: &mut TestAppContext)
 }
 
 // The parent's Modal: the glyph, the name and the emoji, 「絵文字なし」 first; 「作成する」 once a name is written.
+#[cfg(feature = "canary")]
 #[gpui::test]
 fn the_dialog_makes_a_reaction_with_a_name_and_an_emoji(app: &mut TestAppContext) {
-    let (root, cx) = window(app, 1280., true, true, Route::Automations);
+    let (root, cx) = window(app, 1280., true, Route::Automations);
     root.update_in(cx, |root, window, cx| root.open_reaction_dialog(None, window, cx));
     redraw(&root, cx);
     for drawn in [
@@ -520,9 +530,10 @@ fn answer(root: &Entity<Root>, cx: &mut VisualTestContext, wire: &serde_json::Va
 
 // The parent's 「`automation.chat` の失敗に「もう一度」を出す」 (gasho-web's `Conversation`): a conversation that could not
 // be had says so in its place, with why and 「もう一度」, which asks for it again; the heading does not tell it.
+#[cfg(feature = "canary")]
 #[gpui::test]
 fn a_conversation_that_could_not_be_had_says_why_in_its_place_with_a_retry(app: &mut TestAppContext) {
-    let (root, cx) = window(app, 1280., true, true, Route::Automations);
+    let (root, cx) = window(app, 1280., true, Route::Automations);
     let sent = root.update(cx, |root, cx| connect(root, "automation.chat", cx));
     root.update(cx, |root, cx| {
         live(root).machines.list[0].automations.as_mut().unwrap()[0].chat_session_id = None;
@@ -562,9 +573,10 @@ fn a_conversation_that_could_not_be_had_says_why_in_its_place_with_a_retry(app: 
 
 // The parent's 「Reaction 自身の `a.error` を見出しの下に出す」 (gasho-web's `error || a.error`): what gasho-daemon tells
 // failed of it, under its heading, with a line under it.
+#[cfg(feature = "canary")]
 #[gpui::test]
 fn a_reaction_s_own_error_shows_under_its_heading(app: &mut TestAppContext) {
-    let (root, cx) = window(app, 1280., true, true, Route::Automations);
+    let (root, cx) = window(app, 1280., true, Route::Automations);
     assert!(at(cx, "reaction-error").is_none());
     root.update(cx, |root, _| {
         live(root).machines.list[0].automations.as_mut().unwrap()[0].error = Some("GitHub を読めません".into())
@@ -582,9 +594,10 @@ fn a_reaction_s_own_error_shows_under_its_heading(app: &mut TestAppContext) {
 // The parent's 「実行中（runningNow）は ▷ を押せなくしてスピナーにする」 (gasho-web's `runningNow` and `busy === "run"`):
 // ▷ shows for one that is not a draft; while a post of it works, it cannot be pressed; while what it asked waits for
 // its answer, it spins.
+#[cfg(feature = "canary")]
 #[gpui::test]
 fn the_run_button_cannot_be_pressed_while_a_post_works_and_spins_while_asked(app: &mut TestAppContext) {
-    let (root, cx) = window(app, 1280., true, true, Route::Automations);
+    let (root, cx) = window(app, 1280., true, Route::Automations);
     root.update(cx, |root, _| live(root).reaction_records.told("m1", run("p1", T, None)));
     redraw(&root, cx);
     let play = at(cx, "reaction-run").expect("▷ of one not a draft");
@@ -639,9 +652,10 @@ fn an_empty_conversation_says_what_to_write_of_a_draft_and_what_can_be_changed_o
 
 // The parent's 「狭い窓で 0 件の案内を出す」 (gasho-web's `md:hidden` line): a narrow window has no column on the right to
 // say there is no Reaction yet, so its list says so; a wide one says it on the right.
+#[cfg(feature = "canary")]
 #[gpui::test]
 fn on_a_narrow_window_the_list_says_there_is_no_reaction_yet(app: &mut TestAppContext) {
-    let (root, cx) = window(app, 600., true, true, Route::Automations);
+    let (root, cx) = window(app, 600., true, Route::Automations);
     assert!(at(cx, "reactions-list-none").is_none(), "there are some");
     root.update(cx, |root, cx| {
         live(root).machines.list[0].automations = Some(Vec::new());
@@ -662,9 +676,10 @@ fn on_a_narrow_window_the_list_says_there_is_no_reaction_yet(app: &mut TestAppCo
 
 // The parent's 「Reactions がオフのときの自動処理の画面で、作りかけもカードで出す」 (gasho-web's `AutomationCard`): a draft
 // has its card, whose switch cannot be pressed; one not a draft has its card even with no folder or text to send yet.
+#[cfg(not(feature = "canary"))]
 #[gpui::test]
-fn off_the_automations_screen_shows_a_draft_s_card_with_a_switch_that_cannot_be_pressed(app: &mut TestAppContext) {
-    let (root, cx) = window(app, 1280., true, false, Route::Automations);
+fn in_gasho_the_automations_screen_shows_a_draft_s_card_with_a_switch_that_cannot_be_pressed(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, Route::Automations);
     assert!(at(cx, "automation-card-m1-a1").is_some());
     assert!(at(cx, "automation-card-m1-a2").is_some(), "the draft's");
     let errors = |root: &Entity<Root>, cx: &mut VisualTestContext, id: &str| {
@@ -710,14 +725,15 @@ fn pick_in_palette(root: &Entity<Root>, cx: &mut VisualTestContext, label: &str)
 // The parent's 「コマンドパレットに「Reactions」と、狭い窓のときの「アカウント」を載せる」 (gasho-web's `paletteItems`):
 // 「Reactions」 after the sidebar's pages while they show, before 「設定」, opening the one that ran last; on a narrow
 // window, 「アカウント」 after 「設定」, as its sidebar has it.
+#[cfg(feature = "canary")]
 #[gpui::test]
 fn the_palette_has_the_reactions_and_on_a_narrow_window_the_accounts(app: &mut TestAppContext) {
-    let (root, cx) = window(app, 1280., true, true, Route::Home);
+    let (root, cx) = window(app, 1280., true, Route::Home);
     let labels = |pages: Vec<(String, &'static str)>| pages.into_iter().map(|(label, _)| label).collect::<Vec<_>>();
     let pages = palette_pages(&root, cx);
     assert_eq!(
         labels(pages.clone()),
-        ["ホーム", "端末", "プラグイン", "Beta 機能", "Reactions", "設定"]
+        ["ホーム", "端末", "プラグイン", "Reactions", "設定"]
     );
     assert!(pages.contains(&("Reactions".into(), "smile")));
     root.update(cx, |root, _| root.reactions.pane = Pane::Runs);
@@ -732,26 +748,11 @@ fn the_palette_has_the_reactions_and_on_a_narrow_window_the_accounts(app: &mut T
     let pages = palette_pages(&root, cx);
     assert_eq!(
         labels(pages.clone()),
-        [
-            "ホーム",
-            "端末",
-            "プラグイン",
-            "Beta 機能",
-            "Reactions",
-            "設定",
-            "アカウント"
-        ]
+        ["ホーム", "端末", "プラグイン", "Reactions", "設定", "アカウント"]
     );
     assert!(pages.contains(&("アカウント".into(), "circle-user-round")));
     pick_in_palette(&root, cx, "アカウント");
     root.update(cx, |root, _| assert_eq!(live(root).route, Route::Accounts));
-
-    // Off, no 「Reactions」: 「自動処理」 is among the sidebar's pages.
-    root.update(cx, |root, _| set_up(live(root), true, false));
-    redraw(&root, cx);
-    let pages = labels(palette_pages(&root, cx));
-    assert!(!pages.iter().any(|p| p == "Reactions"));
-    assert!(pages.iter().any(|p| p == "自動処理"));
 }
 
 /// The page shown, among those of the conversation open.
@@ -765,9 +766,10 @@ fn page_shown(root: &Entity<Root>, cx: &mut VisualTestContext) -> usize {
 
 // The parent's 「`post:` のページの確認リンクの添字を Web と同じにする」 (gasho-web's `numberOf` and `onGo`): what a turn
 // asked is answered by the next turn, past a post between them; that one's page links back to it.
+#[cfg(feature = "canary")]
 #[gpui::test]
 fn what_a_turn_asked_links_to_the_next_turn_past_a_post_between_them(app: &mut TestAppContext) {
-    let (root, cx) = window(app, 1280., true, true, Route::Automations);
+    let (root, cx) = window(app, 1280., true, Route::Automations);
     root.update(cx, |root, _| {
         let live = live(root);
         let mut asked = turn(0, T - HOUR);
@@ -800,9 +802,10 @@ fn what_a_turn_asked_links_to_the_next_turn_past_a_post_between_them(app: &mut T
 // The parent's 「`post:` のページのページ数を Web と同じにする」 (gasho-web's `liveTurnPage`): the message box tells the
 // number of the page of the latest turn, not the number of the pages, while a post comes after it; on that turn's own
 // page, no number.
+#[cfg(feature = "canary")]
 #[gpui::test]
 fn the_message_box_tells_the_page_of_the_latest_turn_past_the_posts_after_it(app: &mut TestAppContext) {
-    let (root, cx) = window(app, 1280., true, true, Route::Automations);
+    let (root, cx) = window(app, 1280., true, Route::Automations);
     root.update(cx, |root, _| {
         let live = live(root);
         live.detail.as_mut().expect("the conversation is open").transcript.turns =
@@ -882,9 +885,10 @@ fn r1_page(start: u64, end: u64, total: u64, turns: Option<serde_json::Value>) -
 // watched and read with the conversation open, apart from it; until it is read, the post says so; then it shows what the
 // session does now as the latest page of a session does, and goes on with what comes of it. Once the post is done, its
 // session is no longer watched nor kept.
+#[cfg(feature = "canary")]
 #[gpui::test]
 fn a_post_at_work_shows_what_its_session_does_as_it_goes(app: &mut TestAppContext) {
-    let (root, cx) = window(app, 1280., true, true, Route::Automations);
+    let (root, cx) = window(app, 1280., true, Route::Automations);
     let sent = root.update(cx, |root, cx| {
         connect_to(root, vec!["transcript.watch", "transcript.get"], cx)
     });
@@ -992,9 +996,10 @@ fn a_post_s_session_is_read_on_from_where_its_latest_turn_began() {
 }
 
 // The card's 「止める」 stops the work the post's session runs in the background, and not the conversation open's.
+#[cfg(feature = "canary")]
 #[gpui::test]
 fn a_post_at_work_stops_the_work_its_own_session_runs_in_the_background(app: &mut TestAppContext) {
-    let (root, cx) = window(app, 1280., true, true, Route::Automations);
+    let (root, cx) = window(app, 1280., true, Route::Automations);
     let sent = root.update(cx, |root, cx| connect_to(root, vec!["session.stopTask"], cx));
     root.update(cx, |root, cx| {
         let live = live(root);

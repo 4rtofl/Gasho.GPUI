@@ -293,7 +293,8 @@ fn call(machine: &str, method: &str, params: Value, summary: Option<&str>) -> Pl
     call
 }
 
-fn launch_command(request_id: String, key: &Key, chat: &Chat) -> ClientToHub {
+/// The launch of `chat`; `tables`: [`gasho_gpui::trial::asks_for_tables`] of its working server.
+fn launch_command(request_id: String, key: &Key, chat: &Chat, tables: bool) -> ClientToHub {
     ClientToHub::SessionLaunch {
         request_id,
         machine: key.machine.clone(),
@@ -305,6 +306,7 @@ fn launch_command(request_id: String, key: &Key, chat: &Chat) -> ClientToHub {
         effort: chat.options.effort.clone(),
         profile: Some(SessionProfile::Chat),
         account: None,
+        tables,
     }
 }
 
@@ -707,7 +709,12 @@ impl Root {
             return;
         }
         live.chat.conversation.phase = Phase::Starting;
-        self.chat_command(Operation::Launch(key.clone()), |id| launch_command(id, &key, &chat), cx);
+        let tables = gasho_gpui::trial::asks_for_tables(machine(live, &key.machine));
+        self.chat_command(
+            Operation::Launch(key.clone()),
+            |id| launch_command(id, &key, &chat, tables),
+            cx,
+        );
     }
 
     fn chat_attach(&mut self, key: Key, session_id: String, cx: &mut Context<Self>) {
@@ -1421,7 +1428,7 @@ mod tests {
                 assert!(retained.session_id.is_none());
                 assert!(matches!(&live.chat.conversation.phase, Phase::StartFailed(reason) if !reason.is_empty()));
                 assert_eq!(
-                    serde_json::to_value(launch_command("retry".into(), &key, retained)).unwrap(),
+                    serde_json::to_value(launch_command("retry".into(), &key, retained, false)).unwrap(),
                     json!({
                         "type": "session.launch", "requestId": "retry", "machine": "machine",
                         "cwd": "/just-chat/chats/chat", "agent": "codex", "effort": "high",
@@ -1512,24 +1519,10 @@ mod tests {
         assert_eq!(session(&machine, chat.session_id.as_deref()).unwrap().session_id, "new");
     }
 
-    /// The Beta feature chat-attachments as gasho-hub tells it, `on` or not.
+    /// Just Chat with its chat open on the session of Claude Code, on a working server that takes files.
+    /// [`Root::chat_sync`] shows the session.
     #[cfg(target_os = "linux")]
-    fn chat_attachments(on: bool) -> gasho_gpui::state::BetaInfo {
-        serde_json::from_value(json!({
-            "channel": "beta",
-            "features": [{
-                "id": gasho_gpui::state::CHAT_ATTACHMENTS, "name": "チャットの添付", "description": "チャットにファイルを添付する",
-                "epic": "4rtofl/Gasho.Epic#1002", "status": "trial", "default": false, "on": on, "chosen": on,
-                "enabled": on
-            }]
-        }))
-        .unwrap()
-    }
-
-    /// Just Chat with its chat open on the session of Claude Code, on a working server that takes files, the Beta
-    /// feature chat-attachments `on` or not. [`Root::chat_sync`] shows the session.
-    #[cfg(target_os = "linux")]
-    fn open_chat_taking_files(root: &mut Root, on: bool) {
+    fn open_chat_taking_files(root: &mut Root) {
         let live = prepare(root);
         live.link = Link::Online;
         live.machines.list = vec![
@@ -1545,7 +1538,6 @@ mod tests {
             .unwrap(),
         ]
         .into();
-        live.machines.beta = Some(chat_attachments(on));
         let mut chat = chat();
         chat["agent"] = json!("claude");
         chat["sessionId"] = json!("session");
@@ -1566,16 +1558,16 @@ mod tests {
         note
     }
 
-    // As a session's box, a chat's takes files from its button, a drop and a paste while chat-attachments is on, and
-    // none while it is off, as before (4rtofl/Gasho.GPUI#560).
+    // As a session's box, a chat's takes files from its button, a drop and a paste in Gasho Canary (chat-attachments,
+    // 4rtofl/Gasho.GPUI#560), and none in Gasho, as before.
     #[cfg(target_os = "linux")]
     #[gpui::test]
-    fn a_chat_s_box_takes_files_only_while_chat_attachments_is_on(app: &mut gpui::TestAppContext) {
+    fn a_chat_s_box_takes_files_only_in_gasho_canary(app: &mut gpui::TestAppContext) {
         use super::super::toolbar_keys::Stop;
 
         let (root, cx) = crate::ui::parts::window_for_test(app, |cx| {
             let mut root = super::super::tests::root_for_test("", "", cx);
-            open_chat_taking_files(&mut root, false);
+            open_chat_taking_files(&mut root);
             root
         });
         root.update(cx, |root, cx| root.chat_sync(cx));
@@ -1597,18 +1589,14 @@ mod tests {
                 (root.toolbar_stops(cx).contains(&Stop::Attach), files)
             })
         };
-        assert_eq!(attach(&root, cx), (false, Vec::<String>::new()));
-
-        // Turned on, the window tells it as it is drawn.
-        root.update(cx, |root, cx| {
-            root.chat_live().unwrap().machines.beta = Some(chat_attachments(true));
-            cx.notify();
-        });
-        cx.run_until_parked();
-        assert_eq!(
-            attach(&root, cx),
-            (true, vec!["note.txt".to_owned(), "image.png".to_owned()])
-        );
+        if cfg!(feature = "canary") {
+            assert_eq!(
+                attach(&root, cx),
+                (true, vec!["note.txt".to_owned(), "image.png".to_owned()])
+            );
+        } else {
+            assert_eq!(attach(&root, cx), (false, Vec::<String>::new()));
+        }
         std::fs::remove_dir_all(note.parent().unwrap()).ok();
     }
 
@@ -1621,7 +1609,7 @@ mod tests {
         let (root, cx) = crate::ui::parts::window_for_test(app, |cx| super::super::tests::root_for_test("", "", cx));
         root.update(cx, |root, cx| {
             super::super::tests::connect_for_test(root, &url, cx);
-            open_chat_taking_files(root, false);
+            open_chat_taking_files(root);
             root.chat_sync(cx);
             cx.notify();
         });
@@ -1636,15 +1624,15 @@ mod tests {
 
     // The files go with the text as a session's do, and the conversation shows them. Refused (gasho-daemon says why:
     // Antigravity's chat takes images only, a chat started before it could read files), the text and the files come
-    // back in the box, and why is said.
-    #[cfg(target_os = "linux")]
+    // back in the box, and why is said (chat-attachments, Gasho Canary's).
+    #[cfg(all(target_os = "linux", feature = "canary"))]
     #[gpui::test]
     fn a_chat_sends_its_files_and_gets_them_back_in_its_box_when_refused(app: &mut gpui::TestAppContext) {
         let (url, next) = super::super::test_hub::ws_hub(&["session.input"]);
         let (root, cx) = crate::ui::parts::window_for_test(app, |cx| super::super::tests::root_for_test("", "", cx));
         root.update(cx, |root, cx| {
             super::super::tests::connect_for_test(root, &url, cx);
-            open_chat_taking_files(root, true);
+            open_chat_taking_files(root);
             root.chat_sync(cx);
             cx.notify();
         });

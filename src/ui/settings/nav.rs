@@ -12,7 +12,7 @@ use crate::ui::theme::NEUTRAL_300;
 use crate::ui::theme::rgb;
 use egpui::{SidebarLook, SidebarRow};
 use gasho_gpui::config;
-use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, CTRL_ENTER_SEND, OTHER_AGENTS, QWEN, agent_name};
+use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, OTHER_AGENTS, QWEN, agent_name};
 use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, SharedString, Window, div, prelude::*, px};
 use std::rc::Rc;
 
@@ -74,7 +74,7 @@ impl Category {
             }
             // Found by the plugins' names and their settings' too (`Row::words`).
             Self::Plugins => "プラグインの設定",
-            Self::About => "バージョン gasho-hub gasho-daemon gasho-gpui コピー Beta を有効にする Stable チャネル 更新",
+            Self::About => "バージョン gasho-hub gasho-daemon gasho-gpui コピー 更新",
         }
     }
 }
@@ -160,8 +160,8 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
     let default_agent = server
         .and_then(|s| s.default_agent.as_deref())
         .filter(|_| shows_default_agent(live));
-    // It has only 「Ctrl+Enter で送信する」, so it is there only with the Beta feature of it.
-    let general = live.machines.beta_enabled(CTRL_ENTER_SEND).then(|| Row {
+    // It has only 「Ctrl+Enter で送信する」, so it is there only where the trial feature ctrl-enter-send is Gasho's.
+    let general = gasho_gpui::trial::CTRL_ENTER_SEND.then(|| Row {
         id: Category::General,
         name: "一般",
         icon: "settings",
@@ -873,8 +873,8 @@ mod tests {
         assert_eq!(ids(&search(&rows, "ｵﾌ")), [Category::Notify]);
         assert_eq!(ids(&search(&rows, "ﾊﾞｰｼﾞｮﾝ")), [Category::About]);
         assert_eq!(fold("ｶﾞｷﾞﾂﾞﾃﾞﾄﾞﾊﾟﾋﾟﾌﾞｳﾞﾝﾞ①⑳｡"), "ガギヅデドパピブヴン\u{3099}120。");
-        assert_eq!(ids(&search(&rows, "Stable")), [Category::About]);
-        assert!(search(&rows, "見本 Stable").is_empty());
+        assert_eq!(ids(&search(&rows, "gasho-gpui")), [Category::About]);
+        assert!(search(&rows, "見本 バージョン").is_empty());
     }
 
     #[test]
@@ -957,11 +957,17 @@ mod tests {
                     replaces_list(&page)
                 };
 
+                // The first category: 「一般」 in Gasho Canary, where it has 「Ctrl+Enter で送信する」, 「表示」 in Gasho.
+                let first = if gasho_gpui::trial::CTRL_ENTER_SEND {
+                    Category::General
+                } else {
+                    Category::Display
+                };
                 root.set_value(SETTINGS_QUERY, "前に探したもの", cx);
                 root.go(Route::Settings, cx);
                 assert_eq!(root.value(SETTINGS_QUERY, cx), "");
                 // A wide window: the first category, and 「設定を探す」 in the sidebar.
-                assert_eq!(shown(root), Some(Category::Display));
+                assert_eq!(shown(root), Some(first));
                 assert_eq!(root.visible_fields(cx), [SETTINGS_QUERY]);
                 assert!(draws(root, cx));
                 root.pick_settings_category(Category::Sidebar, cx);
@@ -972,7 +978,7 @@ mod tests {
                 assert!(draws(root, cx));
                 // Opened again from the sidebar, at the first category; where they were opened from stays.
                 root.go(Route::Settings, cx);
-                assert_eq!(shown(root), Some(Category::Display));
+                assert_eq!(shown(root), Some(first));
                 assert_eq!(root.value(SETTINGS_QUERY, cx), "ホームに出す");
 
                 // A narrow window: the list first, a category alone, and back to the list.
@@ -1020,7 +1026,7 @@ mod tests {
             live.machines.server = Some(
                 serde_json::from_value(json!({
                     "version": "1.0.0", "headings": [], "defaultAgent": "claude", "homeNotificationKinds": ["done"],
-                    "agentDefaults": {}, "releaseChannel": "beta"
+                    "agentDefaults": {}
                 }))
                 .unwrap(),
             );
@@ -1069,8 +1075,12 @@ mod tests {
                 vec!["default-agent-qwen".into(), key(Section::Qwen), "qwen-effort".into()],
             ),
             (Category::Sidebar, vec![key(Section::Headings)]),
-            (Category::About, vec![key(Section::Versions), key(Section::Channel)]),
+            (Category::About, vec![key(Section::Versions)]),
         ];
+        // Gasho offers no Qwen Code (the trial feature qwen-code), and so has no category of it.
+        let shown: Vec<_> = (shown.into_iter())
+            .filter(|(category, _)| gasho_gpui::trial::offers_agent(QWEN) || !matches!(category, Category::Qwen))
+            .collect();
         for width in [2464., 480.] {
             cx.simulate_resize(size(px(width), px(1400.)));
             for (category, cards) in &shown {
@@ -1295,7 +1305,7 @@ mod tests {
     }
 
     // 4rtofl/Gasho.GPUI#464: gasho-hub sends no `sidebarItems` until they are first set, and none again once they are
-    // put back, yet keeps them while the Beta feature is on: the category 「サイドバー」 is listed then, with no
+    // put back, yet keeps them while the trial feature is on: the category 「サイドバー」 is listed then, with no
     // headings too, as they are at first; off, it is not.
     #[cfg(target_os = "linux")]
     #[test]
@@ -1319,19 +1329,15 @@ mod tests {
                         .map(|row| row.value)
                 };
                 live.machines.server = Some(serde_json::from_value(json!({"version": "1.30.0"})).unwrap());
-                for on in [true, false] {
-                    live.machines.beta = serde_json::from_value(json!({"channel": "beta", "features": [{
-                        "id": "sidebar-items", "name": "サイドバーの項目の並べ替えとその他のツール",
-                        "description": "説明", "epic": "4rtofl/Gasho.Epic#768", "status": "trial", "default": true,
-                        "on": on, "chosen": false, "enabled": on
-                    }]}))
-                    .unwrap();
-                    if on {
-                        let count = items::first(live).len();
-                        assert_eq!(sidebar(live), Some(format!("項目 {count} 個・隠した 0 個")), "on");
-                    } else {
-                        assert_eq!(sidebar(live), None, "off");
-                    }
+                if cfg!(feature = "canary") {
+                    let count = items::first(live).len();
+                    assert_eq!(
+                        sidebar(live),
+                        Some(format!("項目 {count} 個・隠した 0 個")),
+                        "Gasho Canary's"
+                    );
+                } else {
+                    assert_eq!(sidebar(live), None, "Gasho's");
                 }
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
@@ -1381,7 +1387,8 @@ mod tests {
                         .iter()
                         .all(|row| row.id != Category::Qwen)
                 );
-                // Qwen Code's row comes last of the agents' (here after Codex's), on gasho-web's violet-700 tile.
+                // Qwen Code's row comes last of the agents' (here after Codex's), on gasho-web's violet-700 tile, in
+                // Gasho Canary; Gasho has no Qwen Code (the trial feature qwen-code), though gasho-daemon tells of it.
                 live.machines.list[0].agents.insert(
                     QWEN.to_owned(),
                     serde_json::from_value(json!({"canLaunch": true, "models": [
@@ -1396,6 +1403,10 @@ mod tests {
                     .unwrap(),
                 );
                 let rows = categories(live, size, &notify, false);
+                if !cfg!(feature = "canary") {
+                    assert!(rows.iter().all(|row| row.id != Category::Qwen));
+                    return;
+                }
                 let qwen = rows
                     .iter()
                     .find(|row| row.id == Category::Qwen)

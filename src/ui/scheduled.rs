@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! Messages sent at a time chosen from the chat box's ＋ (4rtofl/Gasho.Epic#849, the Beta feature scheduled-messages),
+//! Messages sent at a time chosen from the chat box's ＋ (4rtofl/Gasho.Epic#849, the trial feature scheduled-messages, Gasho Canary's),
 //! as gasho-web's `components/schedule-message.tsx` has them: ＋'s 「メッセージを予約」, which picks when the message
 //! being written is sent ([`super::dialogs::SchedulePick`]); the line over the box saying it while one is picked, the
 //! message then sent as `schedule.create`; and the session's messages gasho-daemon keeps, waiting or failed with why,
@@ -37,9 +37,9 @@ fn offset(at: i64) -> i64 {
     offset_seconds(at.div_euclid(1000))
 }
 
-/// ＋'s 「メッセージを予約」: where the Beta feature is enabled and the working server keeps scheduled messages.
-pub(super) fn plus_item(machine: &MachineInfo, beta: bool) -> Option<PlusItem> {
-    (beta && machine.can_schedule_messages).then(|| PlusItem {
+/// ＋'s 「メッセージを予約」: where the working server keeps scheduled messages.
+pub(super) fn plus_item(machine: &MachineInfo) -> Option<PlusItem> {
+    machine.can_schedule_messages.then(|| PlusItem {
         id: "schedule",
         label: "メッセージを予約".into(),
         icon: "calendar-days",
@@ -343,17 +343,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn plus_has_the_item_only_where_the_beta_feature_is_on_and_the_working_server_keeps_them() {
+    fn plus_has_the_item_only_where_the_working_server_keeps_them() {
         let keeps = MachineInfo {
             can_schedule_messages: true,
             ..MachineInfo::default()
         };
         assert!(
-            plus_item(&keeps, true)
-                .is_some_and(|item| item.id == "schedule" && item.label.as_ref() == "メッセージを予約")
+            plus_item(&keeps).is_some_and(|item| item.id == "schedule" && item.label.as_ref() == "メッセージを予約")
         );
-        assert!(plus_item(&keeps, false).is_none());
-        assert!(plus_item(&MachineInfo::default(), true).is_none());
+        assert!(plus_item(&MachineInfo::default()).is_none());
     }
 
     #[test]

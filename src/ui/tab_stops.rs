@@ -523,7 +523,7 @@ impl Root {
 pub(super) fn tabs_controls(route: &Route) -> bool {
     matches!(
         route,
-        Route::Beta | Route::Settings | Route::Devices | Route::Plugins | Route::Automations | Route::Accounts
+        Route::Settings | Route::Devices | Route::Plugins | Route::Automations | Route::Accounts
     )
 }
 
@@ -535,7 +535,10 @@ mod tests {
     use super::super::dialogs::Dialog;
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
-    use super::super::{INPUT, Root, Route, Screen};
+    // The message box: in the test of the accounts by agent, Gasho's.
+    #[cfg(not(feature = "canary"))]
+    use super::super::INPUT;
+    use super::super::{Root, Route, Screen};
     use super::Stops;
 
     /// A window on the session s1 or on `route`, its working server m1 with Codex's accounts home (the default) and
@@ -620,6 +623,8 @@ mod tests {
 
     // gasho-web's popover takes the focus as it opens and holds it while it is open: Tab goes round the accounts'
     // controls alone, even over a session; closed, it gives the focus back, and Tab on the session is left as it was.
+    // The accounts by agent, Gasho's (Gasho Canary lists them by working server: the trial feature unified-accounts).
+    #[cfg(not(feature = "canary"))]
     #[gpui::test]
     fn tab_goes_round_the_open_accounts_alone_and_is_the_session_s_again_once_they_close(app: &mut TestAppContext) {
         let (root, cx) = window(app, None);
@@ -1372,7 +1377,7 @@ mod presses_tests {
     }
 
     // A `button` acts once as Enter or Space goes down, and not again as gpui clicks it as the key is let go; a link
-    // takes Enter alone. A click acts once. The controls of 「Beta 機能」, the settings and the conversation
+    // takes Enter alone. A click acts once. The controls of the settings and the conversation
     // (`pressable` and `Stop::presses`) are made so.
     #[gpui::test]
     fn a_control_acts_once_by_each_key_it_takes_and_once_by_a_click(app: &mut TestAppContext) {

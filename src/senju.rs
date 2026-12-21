@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The words the screen uses for Senjus (gasho-senju, the Beta feature [`SENJU`](crate::state::SENJU),
+//! The words the screen uses for Senjus (gasho-senju, the trial feature [`SENJU`](crate::trial::SENJU),
 //! 4rtofl/Gasho.Epic#782), as gasho-web's `lib/senju.ts` has them: the levels of a session's screen tools, a Senju's
 //! policy, its desktop and how it stands; and what a question with `screen` offers to answer.
 

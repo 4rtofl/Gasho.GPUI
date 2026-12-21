@@ -19,7 +19,7 @@ use super::{
 
 /// Removing the worktrees selected together, one after another (gasho-web's `BatchRemoveDialog`). Those that cannot be
 /// removed are left out, with why. Those with changes that would be lost stay, with how many, and only a second press
-/// ("変更を捨てて削除") removes them all the same. Once all are gone, it closes. With the Beta feature
+/// ("変更を捨てて削除") removes them all the same. Once all are gone, it closes. With the trial feature
 /// worktree-remove-background, it closes once pressed and they are removed in the background ([`RemoveInTurn`]).
 pub struct BulkRemove {
     targets: Vec<Target>,
@@ -617,7 +617,9 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "linux")]
+    // The dialog that stays open until each is answered: Gasho's (Gasho Canary's closes at once, the trial feature
+    // worktree-remove-background, below).
+    #[cfg(all(target_os = "linux", not(feature = "canary")))]
     #[test]
     fn sends_one_request_at_a_time_and_retries_only_the_failed_worktree() {
         use crate::ui::tests::root_for_test;
@@ -749,13 +751,14 @@ mod tests {
         server.join().unwrap();
     }
 
-    // gasho-web's `BatchRemoveDialog` with the Beta feature worktree-remove-background: it closes once pressed, the
+    // gasho-web's `BatchRemoveDialog` with the trial feature worktree-remove-background (Gasho Canary's): it closes once
+    // pressed, the
     // worktrees go one after another on their working server, those being removed are left out of another selection's
     // dialog, and those with changes that would be lost are asked again together, at the second press.
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "canary"))]
     #[test]
-    fn with_the_beta_feature_the_selection_is_removed_in_turn_and_asked_again_together() {
-        use super::super::remove_in_turn::tests::live::{answer, background, hub, next_removal, working_server};
+    fn in_gasho_canary_the_selection_is_removed_in_turn_and_asked_again_together() {
+        use super::super::remove_in_turn::tests::live::{answer, hub, next_removal, working_server};
         use crate::ui::tests::root_for_test;
         use serde_json::json;
 
@@ -766,7 +769,6 @@ mod tests {
                 let live = root.live_mut().unwrap();
                 live.route = Route::Home;
                 live.machines.list = vec![working_server()].into();
-                live.machines.beta = Some(background(true));
                 live.ws = Some((client, cx.spawn(async |_, _| {})));
                 let keys = ["/first", "/second"].map(|path| worktree::key("m1", path));
                 root.open_bulk_remove(&keys, cx);

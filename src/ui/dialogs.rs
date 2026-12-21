@@ -19,8 +19,8 @@ use gasho_gpui::bulk_update::UpdateTarget;
 use gasho_gpui::folders::daemon_at_least;
 use gasho_gpui::outside;
 use gasho_gpui::state::{
-    AgentAccount, CLAUDE, CVP_MODEL_LABEL, ClientToHub, CommandResult, FolderRepo, MachineInfo, Machines,
-    SESSION_TAB_PIN, ScreenLevel, SessionInfo, SessionStatus, WorktreeChanges, display_name,
+    AgentAccount, CLAUDE, ClientToHub, CommandResult, FolderRepo, MachineInfo, ScreenLevel, SessionInfo, SessionStatus,
+    WorktreeChanges, display_name,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, Renamed, basename, is_inside, remove_problem, rename_by_replacing, shown_status};
@@ -54,12 +54,13 @@ mod plugin_confirm;
 mod reaction;
 mod remove_in_turn;
 mod repo_unregister;
+#[cfg(feature = "canary")]
 pub(super) mod schedule;
 mod screen_grant;
 pub(super) mod session_fork;
 mod session_remove;
 mod session_rename;
-mod stable_confirm;
+#[cfg(feature = "canary")]
 pub(super) mod switch_account;
 use super::accounts::unified::{self, Provider};
 pub use account_add::AccountAdd;
@@ -68,12 +69,13 @@ pub use plugin_confirm::{PluginAsk, PluginConfirm};
 pub use reaction::ReactionDialog;
 pub use remove_in_turn::RemoveInTurn;
 pub use repo_unregister::RepoUnregister;
+#[cfg(feature = "canary")]
 pub use schedule::SchedulePick;
 pub use screen_grant::ScreenGrant;
 pub use session_fork::SessionFork;
 pub use session_remove::{Removal, RemovalAnswer, SessionRemove};
 pub use session_rename::SessionRename;
-pub use stable_confirm::StableConfirm;
+#[cfg(feature = "canary")]
 pub use switch_account::SwitchAccount;
 
 /// red-600, the ground of the button that removes.
@@ -115,20 +117,20 @@ pub enum Dialog {
     SessionRemove(SessionRemove),
     SessionFork(SessionFork),
     SessionRename(SessionRename),
-    /// 「Beta を Off にしますか？」 of the settings.
-    StableConfirm(StableConfirm),
     /// Adding, removing and updating plugins, from the plugins screen.
     Plugin(PluginConfirm),
     /// The detail of a plugin of the grid of cards, by id (`plugins_grid` draws it).
     PluginDetail(String),
-    /// 「画面を許す」 of a session's card on the home (the Beta feature senju).
+    /// 「画面を許す」 of a session's card on the home (the trial feature senju).
     ScreenGrant(ScreenGrant),
     /// Making a Reaction, and changing its name and emoji (4rtofl/Gasho.Epic#823).
     Reaction(ReactionDialog),
-    /// Picking when a message is sent, from the chat box's ＋ or a kept message's 変更 (the Beta feature
+    /// Picking when a message is sent, from the chat box's ＋ or a kept message's 変更 (the trial feature
     /// scheduled-messages, 4rtofl/Gasho.Epic#849).
+    #[cfg(feature = "canary")]
     Schedule(SchedulePick),
-    /// 「アカウントを切り替え」 of a session's 「＋」 (the Beta feature session-account-switch, 4rtofl/Gasho.Epic#994).
+    /// 「アカウントを切り替え」 of a session's 「＋」 (the trial feature session-account-switch, 4rtofl/Gasho.Epic#994).
+    #[cfg(feature = "canary")]
     SwitchAccount(SwitchAccount),
 }
 
@@ -378,9 +380,10 @@ impl Dialog {
             Self::SessionRemove(d) => d.busy.is_some(),
             Self::SessionRename(d) => d.busy.is_some(),
             Self::Reaction(d) => d.busy.is_some(),
+            #[cfg(feature = "canary")]
             Self::Schedule(d) => d.busy.is_some(),
-            Self::StableConfirm(d) => d.busy.is_some(),
             Self::ScreenGrant(d) => d.busy.is_some(),
+            #[cfg(feature = "canary")]
             Self::SwitchAccount(d) => d.busy.is_some(),
             Self::Plugin(_) | Self::PluginDetail(_) => false,
         }
@@ -431,9 +434,10 @@ impl Dialog {
             Self::AccountAdd(d) => d.connection_lost(),
             Self::SessionRename(d) => d.connection_lost(),
             Self::Reaction(d) => d.connection_lost(),
+            #[cfg(feature = "canary")]
             Self::Schedule(d) => d.connection_lost(),
-            Self::StableConfirm(d) => d.connection_lost(),
             Self::ScreenGrant(d) => d.connection_lost(),
+            #[cfg(feature = "canary")]
             Self::SwitchAccount(d) => d.connection_lost(),
             Self::Plugin(_) | Self::PluginDetail(_) => {}
         }
@@ -484,6 +488,7 @@ pub enum Control {
     /// A level of it.
     ScreenLevel(ScreenLevel),
     /// An account to switch a session to, by its id.
+    #[cfg(feature = "canary")]
     SwitchTarget(String),
     /// The registration's 「コードを発行」 and 「新しいコードを発行」.
     Issue,
@@ -495,9 +500,12 @@ pub enum Control {
     /// The registration's command for a working server, which copies it.
     Command,
     /// The month before (false) or after (true) of the calendar picking when a message is sent.
+    #[cfg(feature = "canary")]
     ScheduleMonth(bool),
     /// A day of it (days since 1970-01-01), and the slot of the day picked.
+    #[cfg(feature = "canary")]
     ScheduleDay(i64),
+    #[cfg(feature = "canary")]
     ScheduleTime,
 }
 
@@ -675,6 +683,15 @@ fn repos_ready(d: &Repos, machine: &str, field: &Entity<TextInput>, cx: &App) ->
 }
 
 impl Dialog {
+    /// Whether it picks when a message is sent (scheduled-messages, Gasho Canary's): what had the focus gets it back as
+    /// it closes.
+    fn picks_a_time(&self) -> bool {
+        #[cfg(feature = "canary")]
+        return matches!(self, Self::Schedule(_));
+        #[cfg(not(feature = "canary"))]
+        false
+    }
+
     /// Whether it asks to confirm what was picked (gasho-web's `AlertDialog`): its cancel has the focus as it opens.
     fn confirms(&self) -> bool {
         matches!(
@@ -686,7 +703,6 @@ impl Dialog {
                 | Self::DeviceUpdate(_)
                 | Self::RepoUnregister(_)
                 | Self::SessionRemove(_)
-                | Self::StableConfirm(_)
                 | Self::Plugin(_)
         )
     }
@@ -800,11 +816,6 @@ impl Dialog {
                     d.ready(field.text()) && !field.is_composing(),
                 ));
             }
-            Self::StableConfirm(d) => {
-                let free = d.busy.is_none();
-                stops.push(control(Control::Cancel, free));
-                stops.push(control(Control::Confirm, free));
-            }
             Self::Reaction(d) => {
                 let field = inputs[REACTION_NAME].read(cx);
                 let free = d.busy.is_none();
@@ -816,6 +827,7 @@ impl Dialog {
                     d.ready(field.text()) && !field.is_composing(),
                 ));
             }
+            #[cfg(feature = "canary")]
             Self::Schedule(d) => {
                 let free = d.busy.is_none();
                 let today = gasho_gpui::schedule::day_of(d.now, d.offset);
@@ -840,6 +852,7 @@ impl Dialog {
                 stops.push(control(Control::Confirm, true));
             }
             Self::ScreenGrant(d) => stops.extend(d.stops(live).into_iter().map(|(c, usable)| control(c, usable))),
+            #[cfg(feature = "canary")]
             Self::SwitchAccount(d) => stops.extend(d.stops(live).into_iter().map(|(c, usable)| control(c, usable))),
             _ => return None,
         }
@@ -1304,7 +1317,6 @@ pub fn render(
             cx,
         ),
         Dialog::RepoUnregister(d) => modal("repo-unregister", 448., repo_unregister::render(d, focus, cx), None, cx),
-        Dialog::StableConfirm(d) => modal("stable-confirm", 448., stable_confirm::render(d, focus, cx), None, cx),
         Dialog::ScreenGrant(d) => modal(
             "screen-grant",
             448.,
@@ -1312,6 +1324,7 @@ pub fn render(
             panel,
             cx,
         ),
+        #[cfg(feature = "canary")]
         Dialog::SwitchAccount(d) => modal(
             "switch-account",
             448.,
@@ -1338,6 +1351,7 @@ pub fn render(
             None,
             cx,
         ),
+        #[cfg(feature = "canary")]
         Dialog::Schedule(d) => modal("schedule-dialog", 352., schedule::render(d, focus, cx), None, cx),
         Dialog::Reaction(d) => modal(
             "reaction-dialog",
@@ -2286,7 +2300,7 @@ pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
             if m.can_do(s.agent(), "fork") {
                 actions.push((ok && m.can_launch).then(|| action(SessionAction::Fork)));
             }
-            if let Some(pin) = pin_action(&live.machines, s) {
+            if let Some(pin) = pin_action(s) {
                 actions.push((m.connected && m.can_pin_sessions).then(|| action(pin)));
             }
             actions.push(ok.then(|| action(SessionAction::Remove)));
@@ -2322,7 +2336,7 @@ pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
                     account: account.clone(),
                 }));
             }
-            if let Some(on) = account_cvp(&live.machines, machine, agent, a) {
+            if let Some(on) = account_cvp(&live.machines, machine, agent, a, gasho_gpui::trial::CVP_MODEL_LABEL) {
                 actions.push(Some(MenuAction::AccountCvp {
                     machine: machine.clone(),
                     agent,
@@ -2349,12 +2363,17 @@ fn account_of<'a>(live: &'a Live, machine: &str, agent: &str, account: &str) -> 
 }
 
 /// Whether the account is set as in the Cyber Verification Program, where its 「…」 switches it: Claude Code's, not an
-/// API connection, on a working server that keeps it ([`MachineInfo::can_set_account_cvp`]), while the Beta feature
-/// cvp-model-label is enabled (4rtofl/Gasho.Epic#1069).
-fn account_cvp(machines: &Machines, machine: &str, agent: &str, a: &AgentAccount) -> Option<bool> {
+/// API connection, on a working server that keeps it ([`MachineInfo::can_set_account_cvp`]), while the trial feature
+/// cvp-model-label is `on` ([`gasho_gpui::trial::CVP_MODEL_LABEL`], 4rtofl/Gasho.Epic#1069).
+fn account_cvp(
+    machines: &gasho_gpui::state::Machines,
+    machine: &str,
+    agent: &str,
+    a: &AgentAccount,
+    on: bool,
+) -> Option<bool> {
     let keeps = machines.list.iter().any(|m| m.id == machine && m.can_set_account_cvp);
-    (keeps && agent == CLAUDE && a.api.is_none() && machines.beta_enabled(CVP_MODEL_LABEL))
-        .then(|| a.cvp.unwrap_or(false))
+    (keeps && agent == CLAUDE && a.api.is_none() && on).then(|| a.cvp.unwrap_or(false))
 }
 
 /// Whether an account can be made its kind's default from its 「…」: logged in, not the default, not an API connection.
@@ -2616,7 +2635,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             };
             let unavailable = session_actions_unavailable(m);
             let fork = m.can_do(s.agent(), "fork");
-            let pin = pin_action(&live.machines, s).is_some();
+            let pin = pin_action(s).is_some();
             let pin_at = 1 + usize::from(fork);
             let remove = pin_at + usize::from(pin);
             div()
@@ -2712,7 +2731,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             };
             let api = a.api.is_some();
             let default = account_can_default(a);
-            let cvp = account_cvp(&live.machines, machine, agent, a);
+            let cvp = account_cvp(&live.machines, machine, agent, a, gasho_gpui::trial::CVP_MODEL_LABEL);
             let cvp_at = usize::from(default);
             let logout = cvp_at + usize::from(cvp.is_some());
             let provider = live
@@ -2938,18 +2957,18 @@ impl Root {
 pub enum SessionAction {
     Rename,
     Fork,
-    /// Pins the session's tab, at once, without a dialog (the Beta feature session-tab-pin).
+    /// Pins the session's tab, at once, without a dialog (the trial feature session-tab-pin).
     Pin,
     /// Unpins it, the same way.
     Unpin,
     Remove,
 }
 
-/// What the menu of a session's tab has between 「フォーク…」 and 「削除…」 (gasho-web's `onPin`), while the Beta
-/// feature session-tab-pin is enabled: 「固定を解除」 on a pinned tab, else 「タブを固定」, but none on the tab of a
+/// What the menu of a session's tab has between 「フォーク…」 and 「削除…」 (gasho-web's `onPin`), in Gasho Canary
+/// (session-tab-pin): 「固定を解除」 on a pinned tab, else 「タブを固定」, but none on the tab of a
 /// session a Reaction started, which is not pinned from it.
-fn pin_action(machines: &Machines, session: &SessionInfo) -> Option<SessionAction> {
-    if !machines.beta_enabled(SESSION_TAB_PIN) {
+fn pin_action(session: &SessionInfo) -> Option<SessionAction> {
+    if !gasho_gpui::trial::SESSION_TAB_PIN {
         None
     } else if session.pinned {
         Some(SessionAction::Unpin)
@@ -3026,7 +3045,8 @@ impl Root {
             if live.dialog.as_ref().is_some_and(|d| matches!(d,
                 Dialog::Repos(_) | Dialog::ClonePalette(_) | Dialog::WorktreeName(_)
                     | Dialog::DeviceRename(_) | Dialog::DeviceRegister(_) | Dialog::SessionRename(_)
-                    | Dialog::Reaction(_) | Dialog::Schedule(_))
+                    | Dialog::Reaction(_))
+                || d.picks_a_time()
                 || d.confirms()))
     }
 
@@ -3650,7 +3670,7 @@ impl Root {
         })
     }
 
-    /// Removes the worktree; once it was kept for its changes, with `force`, dropping them. With the Beta feature
+    /// Removes the worktree; once it was kept for its changes, with `force`, dropping them. With the trial feature
     /// worktree-remove-background, the dialog closes at once and it is removed in the background.
     fn remove_worktree(&mut self, cx: &mut Context<Self>) {
         let background = self.removes_in_background();
@@ -4116,16 +4136,12 @@ impl Root {
             },
             // [`Root::clone_palette_result`].
             Dialog::ClonePalette(_) => return,
-            Dialog::StableConfirm(d) => match d.answered(request_id, result) {
-                None => return,
-                Some(true) => live.dialog = None,
-                Some(false) => {}
-            },
             Dialog::ScreenGrant(d) => match d.answered(request_id, result) {
                 None => return,
                 Some(true) => live.dialog = None,
                 Some(false) => {}
             },
+            #[cfg(feature = "canary")]
             Dialog::SwitchAccount(d) => match d.answered(request_id, result) {
                 None => return,
                 Some(true) => live.dialog = None,
@@ -4133,6 +4149,7 @@ impl Root {
             },
             // Answered in `plugins`, which waits for every plugin's command.
             Dialog::Plugin(_) | Dialog::PluginDetail(_) => return,
+            #[cfg(feature = "canary")]
             Dialog::Schedule(d) => match d.answered(request_id, result) {
                 None => return,
                 Some(true) => live.dialog = None,
@@ -4166,12 +4183,12 @@ fn shows_removed_worktree(route: &Route, machine: &str, path: &str, ended: &[Str
 #[cfg(test)]
 mod tests {
     use super::{account_cvp, menu_step, next_stop};
-    use gasho_gpui::state::{CVP_MODEL_LABEL, Machines};
+    use gasho_gpui::state::Machines;
     use serde_json::json;
 
     /// A working server with Claude Code's account c1 (`cvp` as given), an API connection and Codex's account, whose
-    /// gasho-daemon keeps the program where `keeps`, with the Beta feature cvp-model-label `on`.
-    fn cvp_machines(keeps: bool, on: bool, cvp: Option<bool>) -> Machines {
+    /// gasho-daemon keeps the program where `keeps`.
+    fn cvp_machines(keeps: bool, cvp: Option<bool>) -> Machines {
         let mut machines = Machines::default();
         machines.list = vec![
             serde_json::from_value(json!({
@@ -4188,46 +4205,37 @@ mod tests {
             .expect("a machine"),
         ]
         .into();
-        machines.beta = serde_json::from_value(json!({
-            "channel": "beta",
-            "features": [{
-                "id": CVP_MODEL_LABEL, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#1069",
-                "status": "trial", "default": false, "requires": {}, "on": on, "chosen": on, "enabled": on,
-                "missing": []
-            }]
-        }))
-        .expect("the Beta features");
         machines
     }
 
-    fn cvp_of(machines: &Machines, agent: &str, account: &str) -> Option<bool> {
+    fn cvp_of(machines: &Machines, agent: &str, account: &str, on: bool) -> Option<bool> {
         let m = &machines.list[0];
         let a = m.agent_accounts(agent)?.accounts.iter().find(|a| a.id == account)?;
-        account_cvp(machines, "m1", agent, a)
+        account_cvp(machines, "m1", agent, a, on)
     }
 
     // 4rtofl/Gasho.Epic#1069: 「CVP が有効」 is in the 「…」 of Claude Code's accounts alone, where gasho-daemon keeps
-    // it and the Beta feature cvp-model-label is on, checked as the account is set.
+    // it and the trial feature cvp-model-label is on, checked as the account is set.
     #[test]
-    fn claude_code_s_accounts_switch_the_cyber_verification_program_with_the_beta_feature_on() {
+    fn claude_code_s_accounts_switch_the_cyber_verification_program_with_the_trial_feature_on() {
         assert_eq!(
-            cvp_of(&cvp_machines(true, true, Some(true)), "claude", "c1"),
+            cvp_of(&cvp_machines(true, Some(true)), "claude", "c1", true),
             Some(true)
         );
-        assert_eq!(cvp_of(&cvp_machines(true, true, None), "claude", "c1"), Some(false));
-        let machines = cvp_machines(true, true, Some(false));
-        assert_eq!(cvp_of(&machines, "claude", "c1"), Some(false));
-        assert_eq!(cvp_of(&machines, "claude", "q1"), None, "not an API connection");
-        assert_eq!(cvp_of(&machines, "codex", "home"), None, "not Codex");
+        assert_eq!(cvp_of(&cvp_machines(true, None), "claude", "c1", true), Some(false));
+        let machines = cvp_machines(true, Some(false));
+        assert_eq!(cvp_of(&machines, "claude", "c1", true), Some(false));
+        assert_eq!(cvp_of(&machines, "claude", "q1", true), None, "not an API connection");
+        assert_eq!(cvp_of(&machines, "codex", "home", true), None, "not Codex");
         assert_eq!(
-            cvp_of(&cvp_machines(false, true, Some(true)), "claude", "c1"),
+            cvp_of(&cvp_machines(false, Some(true)), "claude", "c1", true),
             None,
             "an older gasho-daemon"
         );
         assert_eq!(
-            cvp_of(&cvp_machines(true, false, Some(true)), "claude", "c1"),
+            cvp_of(&cvp_machines(true, Some(true)), "claude", "c1", false),
             None,
-            "the Beta feature off"
+            "the trial feature off"
         );
     }
 

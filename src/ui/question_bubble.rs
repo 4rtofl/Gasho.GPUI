@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The bubble 「✋質問」 under a session's tab, for 5 seconds, when the session comes to wait for an answer, as
-//! gasho-web's `components/question-bubble.tsx` (the Beta feature tab-question-bubble, 4rtofl/Gasho.Epic#958); which
+//! gasho-web's `components/question-bubble.tsx` (the trial feature tab-question-bubble, 4rtofl/Gasho.Epic#958, Gasho Canary's); which
 //! sessions owe one is [`QuestionBubbles`]. It is the tooltip of EasyUI's AvatarStack turned to come down from the tab:
 //! its arrow points up at the tab's middle, and stays there when the bubble keeps within the window. It shows only once
 //! the tab is in view and the window is seen: a tab scrolled out of the row of tabs, the worktree's tabs not shown, or
@@ -123,8 +123,7 @@ struct Seen {
     row: Bounds<Pixels>,
 }
 
-/// What the tab of the session `session_id` of `machine` holds while the Beta feature is on, on the page of the session
-/// `page`: what reads where the tab is, which has the tab show its bubble once it is in view while it owes it, and the
+/// What the tab of the session `session_id` of `machine` holds, on the page of the session `page`: what reads where the tab is, which has the tab show its bubble once it is in view while it owes it, and the
 /// bubble.
 pub(super) fn in_tab(
     bubbles: &QuestionBubbles,
@@ -508,7 +507,6 @@ mod tests {
 mod in_window {
     use std::time::Duration;
 
-    use gasho_gpui::state::TAB_QUESTION_BUBBLE;
     use gpui::{
         Bounds, Entity, Modifiers, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
         WindowVisibility, point, px, size,
@@ -516,10 +514,8 @@ mod in_window {
     use serde_json::{Value, json};
 
     use super::super::parts::window_for_test;
-    use super::super::session_tabs::{Unread, session_status_dot};
     use super::super::tests::root_for_test;
-    use super::super::theme::{Ping, StatusDot};
-    use super::super::{Root, Screen, anim, ws};
+    use super::super::{Root, anim, ws};
     use super::*;
 
     /// m1, connected, whose worktree /repo runs s1 to s`count` in the order they started, idle but `waiting`.
@@ -560,25 +556,10 @@ mod in_window {
         }
     }
 
-    /// The Beta features, with tab-question-bubble `on` or not.
-    fn beta(on: bool) -> Value {
-        json!({"channel": "beta", "features": [{
-            "id": TAB_QUESTION_BUBBLE, "name": "タブの吹き出し", "description": "", "epic": "4rtofl/Gasho.Epic#958",
-            "status": "trial", "default": false, "on": on, "chosen": on, "enabled": on,
-        }]})
-    }
-
     /// A window `width` wide on s1 of m1, whose worktree /repo runs s1 to s`count`, all idle as gasho-hub first tells
-    /// them, with the Beta feature `on` or not.
-    fn window(app: &mut TestAppContext, count: usize, on: bool, width: f32) -> (Entity<Root>, &mut VisualTestContext) {
-        let (root, cx) = window_for_test(app, move |cx| {
-            let mut root = root_for_test("m1", "s1", cx);
-            let Screen::Connected(live) = &mut root.screen else {
-                unreachable!("the tests' window is connected")
-            };
-            live.machines.beta = serde_json::from_value(beta(on)).expect("the Beta features");
-            root
-        });
+    /// them.
+    fn window(app: &mut TestAppContext, count: usize, width: f32) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx) = window_for_test(app, move |cx| root_for_test("m1", "s1", cx));
         cx.simulate_resize(size(px(width), px(900.)));
         tell(&root, cx, machine(count, None));
         (root, cx)
@@ -615,7 +596,7 @@ mod in_window {
     #[test]
     fn a_session_that_comes_to_wait_shows_the_bubble_under_its_tab_for_5_seconds() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 3, true, 1200.);
+        let (root, cx) = window(&mut app, 3, 1200.);
         assert_eq!(bubble(cx, "s2"), None);
         tell(&root, cx, machine(3, Some("s2")));
         draw(&root, cx);
@@ -639,41 +620,13 @@ mod in_window {
         assert!(bubble(cx, "s2").is_some());
     }
 
-    // Off, only the session's dot tells, pinging in amber as before.
-    #[test]
-    fn with_the_beta_feature_off_only_the_dot_tells() {
-        let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 3, false, 1200.);
-        tell(&root, cx, machine(3, Some("s2")));
-        wait(&root, cx, 500);
-        assert_eq!(bubble(cx, "s2"), None);
-        let dot = root.read_with(cx, |root, _| {
-            let Screen::Connected(live) = &root.screen else {
-                unreachable!("the tests' window is connected")
-            };
-            let machine = &live.machines.list[0];
-            let session = machine.sessions.iter().find(|s| s.session_id == "s2").expect("s2");
-            session_status_dot(machine, session, &Unread::of(&live.machines))
-        });
-        assert!(
-            matches!(
-                dot,
-                StatusDot::Dot {
-                    ping: Ping::Pinging,
-                    ..
-                }
-            ),
-            "{dot:?}"
-        );
-    }
-
     // As gasho-web's waits for its IntersectionObserver: out of the row's view, the bubble waits for its tab to be
     // scrolled into it. It then follows the tab as the row scrolls, catching up with it (at once with less motion), and
     // is not drawn while the tab's middle is out of the row.
     #[test]
     fn the_bubble_waits_for_its_tab_to_come_into_the_row_s_view_and_follows_it_as_the_row_scrolls() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 12, true, 900.);
+        let (root, cx) = window(&mut app, 12, 900.);
         let row = cx.debug_bounds("tabs").expect("the tabs' row");
         assert!(tab(cx, "s12").left() > row.right(), "out of view");
         tell(&root, cx, machine(12, Some("s12")));
@@ -705,7 +658,7 @@ mod in_window {
     #[test]
     fn a_bubble_showing_goes_at_once_once_another_session_is_opened() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 3, true, 1200.);
+        let (root, cx) = window(&mut app, 3, 1200.);
         tell(&root, cx, machine(3, Some("s2")));
         wait(&root, cx, 500);
         assert!(bubble(cx, "s2").is_some(), "it shows");
@@ -717,28 +670,11 @@ mod in_window {
         assert_eq!(bubble(cx, "s2"), None, "not again");
     }
 
-    // As gasho-web's goes with its QuestionBubble once the Beta feature is off: at once, as the tabs are drawn again.
-    #[test]
-    fn a_bubble_showing_goes_at_once_once_the_beta_feature_is_off() {
-        let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 3, true, 1200.);
-        tell(&root, cx, machine(3, Some("s2")));
-        wait(&root, cx, 500);
-        assert!(bubble(cx, "s2").is_some(), "it shows");
-        let off = json!({"type": "beta", "beta": beta(false)});
-        tell(
-            &root,
-            cx,
-            ws::Event::Message(serde_json::from_value(off).expect("the Beta features")),
-        );
-        assert_eq!(bubble(cx, "s2"), None);
-    }
-
     // As gasho-web's waits for `document.visibilityState`: while the window is not seen, the bubble waits.
     #[test]
     fn the_bubble_waits_for_the_window_to_be_seen() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 3, true, 1200.);
+        let (root, cx) = window(&mut app, 3, 1200.);
         cx.simulate_visibility_change(WindowVisibility::Hidden);
         tell(&root, cx, machine(3, Some("s2")));
         wait(&root, cx, 6000);

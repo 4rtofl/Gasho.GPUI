@@ -624,7 +624,7 @@ pub fn model_label(model: Option<&str>) -> Option<String> {
     (!name.is_empty()).then(|| name.to_owned())
 }
 
-/// The session's state in the Cyber Verification Program, where the Beta feature cvp-model-label is `on` and it runs in
+/// The session's state in the Cyber Verification Program, where the trial feature cvp-model-label is `on` and it runs in
 /// it: Claude Code's sessions only (4rtofl/Gasho.Epic#1069).
 pub fn session_cvp(session: &SessionInfo, on: bool) -> Option<&SessionCvp> {
     session

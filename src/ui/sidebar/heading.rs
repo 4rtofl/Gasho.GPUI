@@ -358,7 +358,7 @@ impl Root {
             account: launch_account(machine, agent, account.as_deref()),
         };
         let key = target.key.clone();
-        match live.send(&launch.message(&request_id, false)) {
+        match live.send(&launch.message(&request_id, false, &live.machines)) {
             Ok(()) => {
                 live.heading_launch = Some(Launching {
                     request_id,

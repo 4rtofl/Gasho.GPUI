@@ -3,11 +3,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The sidebar's items above 「設定」, in the order set on gasho-hub and with those of plugins hidden in 「その他のツール」
-//! (the Beta feature [`SIDEBAR_ITEMS`], 4rtofl/Gasho.Epic#768), as gasho-web shows them. Off, they are in their first
+//! (the trial feature [`SIDEBAR_ITEMS`](gasho_gpui::trial::SIDEBAR_ITEMS), 4rtofl/Gasho.Epic#768), as gasho-web shows them. Off, they are in their first
 //! order and none is hidden.
 
 use gasho_gpui::sidebar_items;
-use gasho_gpui::state::{SIDEBAR_ITEMS, SidebarItems};
+use gasho_gpui::state::SidebarItems;
 
 use super::super::{Command, Live, Route};
 
@@ -71,10 +71,10 @@ pub(in crate::ui) fn ordered_with(live: &Live, kept: Option<&SidebarItems>) -> V
     }
 }
 
-/// What gasho-hub keeps of the items, while the Beta feature is on: `None` off, and the sidebar is as it was.
+/// What gasho-hub keeps of the items, while the trial feature is on: `None` off, and the sidebar is as it was.
 ///
-/// On, gasho-hub keeps them: the Beta features are its features.json's, and only a gasho-hub that keeps them
-/// (4rtofl/Gasho.Hub#199) knows `sidebar-items`. It sends none until they are first set, and none again once they are
+/// In Gasho Canary, gasho-hub keeps them: only a gasho-hub that keeps them (4rtofl/Gasho.Hub#199) knows
+/// `sidebar-items`. It sends none until they are first set, and none again once they are
 /// put back as they were at first (its `docs/sidebar-items.md`): they are the first order, none hidden, then
 /// (4rtofl/Gasho.GPUI#464).
 pub(in crate::ui) fn kept(live: &Live) -> Option<&SidebarItems> {
@@ -83,7 +83,7 @@ pub(in crate::ui) fn kept(live: &Live) -> Option<&SidebarItems> {
         order: Vec::new(),
         hidden: Vec::new(),
     };
-    live.machines.beta_enabled(SIDEBAR_ITEMS).then_some(())?;
+    gasho_gpui::trial::SIDEBAR_ITEMS.then_some(())?;
     Some(
         live.machines
             .server
@@ -94,7 +94,7 @@ pub(in crate::ui) fn kept(live: &Live) -> Option<&SidebarItems> {
 }
 
 /// The items this app shows, in their first order (gasho-web's: ホーム, the plugins' items, 端末, プラグイン,
-/// 自動処理, Beta 機能).
+/// 自動処理).
 pub(in crate::ui) fn first(live: &Live) -> Vec<Item> {
     let unread = live.machines.unread();
     let page = |id: &'static str, label: &'static str, icon: &'static str, route: Route, badge: Option<String>| Item {
@@ -150,9 +150,6 @@ pub(in crate::ui) fn first(live: &Live) -> Vec<Item> {
     // was ([`sidebar_items::full_order`]), for when they are not.
     if !super::super::reactions::shown(live) {
         items.push(page("automations", "自動処理", "bot", Route::Automations, None));
-    }
-    if live.machines.beta_features().is_some() {
-        items.push(page("beta", "Beta 機能", "flask-conical", Route::Beta, None));
     }
     items
 }

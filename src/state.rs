@@ -26,16 +26,7 @@ use crate::worktree::{self, WorktreeEntry};
 pub enum ClientToHub {
     /// What this app takes beyond what every client does, said when it connects. An older gasho-hub ignores it.
     #[serde(rename = "features")]
-    Features {
-        features: Vec<&'static str>,
-        beta: Vec<&'static str>,
-    },
-    #[serde(rename = "beta.set", rename_all = "camelCase")]
-    BetaSet {
-        request_id: String,
-        id: String,
-        on: Option<bool>,
-    },
+    Features { features: Vec<&'static str> },
     /// Sends the working server again with `machine`, after a `machine.sessions` that could not be applied.
     #[serde(rename = "machine.get")]
     MachineGet { machine: String },
@@ -154,7 +145,7 @@ pub enum ClientToHub {
     },
     /// Lets a session use a Senju's screens at `level` for the rest of the session ([`SessionInfo::screen_grants`]),
     /// as an answer "always" does; operate moves the grant from the session that had it ([`SenjuInfo::operator`]).
-    /// The Beta feature [`SENJU`]: only to a gasho-daemon that has it enabled (an older one does not answer). Nothing
+    /// The trial feature senju: only to a gasho-daemon that has it enabled (an older one does not answer). Nothing
     /// but these fields: gasho-daemon drops a message with a field it does not know.
     #[serde(rename = "screen.grant", rename_all = "camelCase")]
     ScreenGrant {
@@ -342,6 +333,11 @@ pub enum ClientToHub {
         /// The account to start it with (only where [`MachineInfo::can_pick`]); the agent's default when absent.
         #[serde(skip_serializing_if = "Option::is_none")]
         account: Option<String>,
+        /// Asks gasho-daemon to tell the agent to write tables as `gasho-ui` `data-table` blocks, kept with the session
+        /// ([`crate::trial::asks_for_tables`]): Gasho Canary's only, where [`MachineInfo::can_launch_tables`]. An older
+        /// gasho-daemon refuses a launch that has it.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        tables: bool,
     },
     #[serde(rename = "session.interrupt", rename_all = "camelCase")]
     SessionInterrupt {
@@ -375,7 +371,7 @@ pub enum ClientToHub {
         name: String,
     },
     /// Pins the session's tab or unpins it ([`SessionInfo::pinned`]), for every screen (where
-    /// [`MachineInfo::can_pin_sessions`]). Refused while the Beta feature [`SESSION_TAB_PIN`] is not enabled.
+    /// [`MachineInfo::can_pin_sessions`]). Refused while the trial feature session-tab-pin is not enabled.
     #[serde(rename = "session.pin", rename_all = "camelCase")]
     SessionPin {
         request_id: String,
@@ -481,8 +477,8 @@ pub enum ClientToHub {
     RepoCloneable { request_id: String, machine: String },
     /// GitHub's issues and pull requests of these numbers (1 to [`crate::github_refs::MAX_REFS`]), read with the working
     /// server's `gh` in one query, for the cards of the numbers in a reply ([`CommandResult::github_refs`], or
-    /// [`CommandResult::github_error`]). Only where [`MachineInfo::can_read_github_refs`] (the Beta feature
-    /// [`GITHUB_REF_CARDS`]).
+    /// [`CommandResult::github_error`]). Only where [`MachineInfo::can_read_github_refs`] (the trial feature
+    /// [`GITHUB_REF_CARDS`](crate::trial::GITHUB_REF_CARDS)).
     #[serde(rename = "github.refs", rename_all = "camelCase")]
     GitHubRefs {
         request_id: String,
@@ -575,12 +571,7 @@ pub enum ClientToHub {
     },
     #[serde(rename = "defaultAgent.set", rename_all = "camelCase")]
     DefaultAgentSet { request_id: String, agent: String },
-    /// Changes the release channel (`ServerInfo::release_channel`), for every client: answered with `server.result`,
-    /// and every client gets the server, the Beta features and the latest versions of the channel again. An older
-    /// gasho-hub does not answer it.
-    #[serde(rename = "server.channel.set", rename_all = "camelCase")]
-    ServerChannelSet { request_id: String, channel: &'static str },
-    /// Changes what a Senju lets sessions do without asking ([`SenjuInfo::policy`], the Beta feature [`SENJU`]):
+    /// Changes what a Senju lets sessions do without asking ([`SenjuInfo::policy`], the trial feature senju):
     /// answered with `server.result`, and every client and gasho-daemon gets `senju` again. An older gasho-hub does
     /// not answer it.
     #[serde(rename = "senju.policy.set", rename_all = "camelCase")]
@@ -606,7 +597,7 @@ pub enum ClientToHub {
     #[serde(rename = "homeNotificationKinds.set", rename_all = "camelCase")]
     HomeNotificationKindsSet { request_id: String, kinds: Vec<String> },
     /// Changes the order of the sidebar's items and those hidden in 「その他のツール」, for every client
-    /// (`ServerInfo::sidebar_items`, the Beta feature [`SIDEBAR_ITEMS`]); empty `order` and `hidden` put them back as
+    /// (`ServerInfo::sidebar_items`, the trial feature sidebar-items); empty `order` and `hidden` put them back as
     /// they were at first. Answered with `server.result`, and every client gets the server again.
     #[serde(rename = "sidebarItems.set", rename_all = "camelCase")]
     SidebarItemsSet {
@@ -702,182 +693,6 @@ pub struct WatchedSession {
 /// The `features` this app says: only the sessions that changed, rather than the whole machine.
 pub const FEATURES: &[&str] = &["machine.sessions"];
 
-/// The Beta features this app has followed, which it says to gasho-hub (`features`'s `beta`): the sidebar's items in
-/// the order set and some of them in 「その他のツール」 with [`SIDEBAR_ITEMS`]; the accounts of each working server in
-/// one list, added from its 「＋」, with [`UNIFIED_ACCOUNTS`]; the button of the tools by the message box's effort
-/// level, with Ultracode and Fast, with [`PROMPT_TOOLS`]; the worktrees removed in the background, with
-/// [`WORKTREE_REMOVE_BACKGROUND`]; the session's tabs pinned from their menu, with
-/// [`SESSION_TAB_PIN`]; the screens of Senjus, with [`SENJU`]; the automations as
-/// Reactions, each with its conversation, with [`REACTIONS`]; a reply's `data-table` as a figure, with
-/// [`REPLY_DATA_TABLE`]; Qwen Code's sessions, with [`QWEN_CODE`]; files attached in a chat's box, with
-/// [`CHAT_ATTACHMENTS`]; the usage limits of Antigravity's accounts, with [`ANTIGRAVITY_USAGE`]; 「アカウントを切り替え」
-/// in a session's 「＋」, with [`SESSION_ACCOUNT_SWITCH`]; 「Ctrl+Enter で送信する」 in the settings' 「一般」, with
-/// [`CTRL_ENTER_SEND`]; the keys that go over the tabs and open the launch form and the settings, with
-/// [`TAB_SHORTCUTS`]; 「✋質問」 under the tab of a session that comes to wait for an answer, with
-/// [`TAB_QUESTION_BUBBLE`]; the cards of the numbers of issues and pull requests in a reply, with
-/// [`GITHUB_REF_CARDS`]; 「CVP」 after the model of a session in the Cyber Verification Program, with
-/// [`CVP_MODEL_LABEL`].
-pub const BETA_FEATURES: &[&str] = &[
-    SIDEBAR_ITEMS,
-    UNIFIED_ACCOUNTS,
-    PROMPT_TOOLS,
-    WORKTREE_REMOVE_BACKGROUND,
-    SESSION_TAB_PIN,
-    SENJU,
-    REACTIONS,
-    REPLY_DATA_TABLE,
-    SCHEDULED_MESSAGES,
-    QWEN_CODE,
-    CHAT_ATTACHMENTS,
-    ANTIGRAVITY_USAGE,
-    SESSION_ACCOUNT_SWITCH,
-    CTRL_ENTER_SEND,
-    TAB_SHORTCUTS,
-    TAB_QUESTION_BUBBLE,
-    GITHUB_REF_CARDS,
-    CVP_MODEL_LABEL,
-];
-
-/// The sidebar's items in the order the settings set, the same for every client, and those of plugins hidden in
-/// 「その他のツール」 above 「設定」 (4rtofl/Gasho.Epic#768, 4rtofl/Gasho.GPUI#451): [`crate::sidebar_items`].
-pub const SIDEBAR_ITEMS: &str = "sidebar-items";
-
-/// The Beta feature that lists the accounts of a working server in one list, adds them from its 「＋」 and draws
-/// Antigravity's mark in its colors (4rtofl/Gasho.Epic#777).
-pub const UNIFIED_ACCOUNTS: &str = "unified-accounts";
-
-/// The Beta feature that has the session screen's message box switch Ultracode and Fast with a button of the tools by
-/// the effort level, rather than Ultracode in the effort menu (4rtofl/Gasho.Epic#780).
-pub const PROMPT_TOOLS: &str = "prompt-tools";
-
-/// The Beta feature that removes a worktree in the background (4rtofl/Gasho.Epic#804): the dialogs removing worktrees
-/// close once pressed, each working server removes one at a time, and the row says 「削除中」 until gasho-daemon
-/// answers. Off: the dialog stays open until then.
-pub const WORKTREE_REMOVE_BACKGROUND: &str = "worktree-remove-background";
-
-/// The Beta feature that pins a session's tab from its menu (4rtofl/Gasho.Epic#800): the pinned tabs come first, with
-/// their status and agent only, and without their "×" ([`SessionInfo::pinned`]). gasho-daemon keeps which are pinned,
-/// the same for every screen. Off: no tab shows pinned, and the menu does not pin them.
-pub const SESSION_TAB_PIN: &str = "session-tab-pin";
-
-/// The Beta feature of the screens of Senjus (gasho-senju, 4rtofl/Gasho.Epic#782): the questions of a session's screen
-/// tools ([`PermissionRequestInfo::screen`]), a session's grants of them on its card on the home
-/// ([`SessionInfo::screen_grants`]), and each Senju on the 端末 screen with its policy ([`Machines::senju`]). Off: none
-/// of them is shown, and a question with `screen` is shown as any other permission.
-pub const SENJU: &str = "senju";
-/// The Beta feature that shows the automations as Reactions (4rtofl/Gasho.Epic#823): an emoji's stack of them in the
-/// sidebar in the place of 「自動処理」, and a screen of two columns where each has its conversation, which defines it
-/// and where its runs are posted. Only with a gasho-daemon that says [`MachineInfo::can_reactions`].
-pub const REACTIONS: &str = "reactions";
-
-/// The Beta feature that has a reply's `gasho-ui` block of a `data-table` (4rtofl/Gasho.Epic#851) a figure
-/// ([`crate::reply_visual::read_block`]). Off, its check does not pass it.
-pub const REPLY_DATA_TABLE: &str = "reply-data-table";
-
-/// The Beta feature that says 「CVP」 after the model of a session in the Cyber Verification Program where the model is
-/// an Opus, a Sonnet or a Mythos ("Opus 5.5 CVP", [`crate::reply_turns::cvp_model_label`]) on its card on the home,
-/// its reply cards and its message box's model button and list, and has an account of Claude Code set as in it from its 「…」 in the one list of accounts
-/// (4rtofl/Gasho.Epic#1069). Off, neither is shown.
-pub const CVP_MODEL_LABEL: &str = "cvp-model-label";
-
-/// The Beta feature of messages sent at a time chosen from the chat box's ＋ (4rtofl/Gasho.Epic#849): gasho-daemon keeps
-/// them ([`MachineInfo::scheduled_messages`]) and sends them then, also while no screen is open. Off, and with a
-/// gasho-daemon that does not tell [`MachineInfo::can_schedule_messages`]: ＋ has no 「メッセージを予約」.
-pub const SCHEDULED_MESSAGES: &str = "scheduled-messages";
-
-/// The server needs to know this app supports Qwen Code before it enables the feature. As in gasho-web, the
-/// daemon only reports the agent while the feature is enabled (4rtofl/Gasho.Epic#826).
-pub const QWEN_CODE: &str = "qwen-code";
-
-/// The Beta feature that lets a chat's box (Just Chat, [`SessionProfile::Chat`]) attach files as a session's does
-/// (4rtofl/Gasho.Epic#1002): [`crate::attachment::allows_attachments`]. Off, a chat's box takes none.
-pub const CHAT_ATTACHMENTS: &str = "chat-attachments";
-
-/// The Beta feature that shows the usage limits of Antigravity's accounts (4rtofl/Gasho.Epic#1053): each group of
-/// models' 5-hour and weekly ones in the account list, and those of its model's group in a session's footer. Only with
-/// a gasho-daemon that says [`MachineInfo::can_read_antigravity_usage`].
-pub const ANTIGRAVITY_USAGE: &str = "antigravity-usage";
-
-/// The Beta feature of 「アカウントを切り替え」 in the 「＋」 of a session started from Gasho (4rtofl/Gasho.Epic#994):
-/// gasho-daemon hibernates a session of Claude Code and wakes it with another account, on the same conversation. Only
-/// with a gasho-daemon that says [`MachineInfo::can_switch_account`]. Off: no such item.
-pub const SESSION_ACCOUNT_SWITCH: &str = "session-account-switch";
-
-/// The Beta feature of the settings' 「一般」 and its 「Ctrl+Enter で送信する」 (4rtofl/Gasho.Epic#1035): on there, the
-/// message box puts in a line break with Enter and sends with Ctrl+Enter (⌘+Enter). Off, neither the category nor the
-/// choice saved is seen, and Enter sends.
-pub const CTRL_ENTER_SEND: &str = "ctrl-enter-send";
-
-/// The Beta feature of the window's keys of a browser and an editor (4rtofl/Gasho.Epic#1097): Ctrl+Tab and Ctrl+Shift+Tab
-/// over the session's tabs, ⌘1–⌘9 to one of them, ⌘N to the launch form and ⌘, to the settings (Ctrl on Windows and
-/// Linux). It requires no part: this app alone has it. Off, the keys do what they did.
-pub const TAB_SHORTCUTS: &str = "tab-shortcuts";
-
-/// The Beta feature of the cards of GitHub's issues and pull requests (4rtofl/Gasho.Epic#1156): the numbers in an
-/// agent's reply (`#123`, `Gasho.Web#123`, `owner/repo#123`, their addresses) are links, and the pointer resting on one
-/// opens its card, read with the working server's `gh` (`github.refs`). Only with a gasho-daemon that says
-/// [`MachineInfo::can_read_github_refs`]. Off: `#123` is text, and an address the link it was.
-pub const GITHUB_REF_CARDS: &str = "github-ref-cards";
-
-/// The Beta feature of the bubble 「✋質問」 under a session's tab, for 5 seconds, when the session comes to wait for an
-/// answer: a question of Claude's or a permission it asks for (4rtofl/Gasho.Epic#958, [`crate::question_bubbles`]).
-/// Off: only its dot tells.
-pub const TAB_QUESTION_BUBBLE: &str = "tab-question-bubble";
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct BetaInfo {
-    pub channel: String,
-    pub features: Vec<BetaFeature>,
-    #[serde(default)]
-    pub concluded: Vec<BetaConcluded>,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct BetaFeature {
-    pub id: String,
-    pub name: String,
-    pub description: String,
-    pub epic: String,
-    pub judge: Option<String>,
-    pub status: String,
-    pub default: bool,
-    pub on: bool,
-    pub chosen: bool,
-    pub enabled: bool,
-    #[serde(default, deserialize_with = "null_as_default")]
-    pub requires: BetaRequirements,
-    #[serde(default, deserialize_with = "null_as_default")]
-    pub missing: Vec<BetaMissing>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-pub struct BetaRequirements {
-    pub web: Option<String>,
-    pub daemon: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct BetaMissing {
-    pub part: String,
-    pub need: String,
-    pub reason: String,
-    pub have: Option<String>,
-    pub machine: Option<String>,
-    pub name: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct BetaConcluded {
-    pub id: String,
-    pub name: String,
-    pub description: String,
-    pub epic: String,
-    pub judge: Option<String>,
-    pub result: String,
-    pub reason: String,
-    pub plugin: Option<String>,
-}
-
 /// A file sent with an input: its name and its bytes in base64.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InputFile {
@@ -962,8 +777,6 @@ pub enum HubToClient {
     #[serde(rename = "snapshot")]
     Snapshot {
         machines: Vec<MachineInfo>,
-        #[serde(default)]
-        beta: Option<Box<BetaInfo>>,
         /// gasho-hub answers `{"type":"ping"}` with `{"type":"pong"}` (absent from an older one, which ignores ping).
         #[serde(default)]
         heartbeat: bool,
@@ -995,18 +808,16 @@ pub enum HubToClient {
         /// The catalog of plugins that can be added, as last read.
         #[serde(default)]
         catalog: Option<Box<PluginCatalog>>,
-        /// The Senjus (the Beta feature [`SENJU`]; absent while it is disabled, and from an older gasho-hub).
+        /// The Senjus (the trial feature senju; absent while it is disabled, and from an older gasho-hub).
         #[serde(default, deserialize_with = "readable_senju")]
         senju: Option<Vec<SenjuInfo>>,
     },
-    /// The Senjus, whenever one changes (the Beta feature [`SENJU`]).
+    /// The Senjus, whenever one changes (the trial feature senju).
     #[serde(rename = "senju")]
     Senju {
         #[serde(default, deserialize_with = "readable_list")]
         devices: Vec<SenjuInfo>,
     },
-    #[serde(rename = "beta")]
-    Beta { beta: BetaInfo },
     /// Boxed: a working server's whole state is much larger than the other messages.
     #[serde(rename = "machine")]
     Machine { machine: Box<MachineInfo> },
@@ -1218,10 +1029,10 @@ pub struct MachineInfo {
     pub can_manage_accounts: bool,
     pub accounts: Option<Box<MachineAccounts>>,
     /// Whether a Claude Code session can be started with a chosen account (`session.launch`'s `account`). Only while
-    /// gasho-daemon's Beta feature `session-accounts` is on.
+    /// gasho-daemon's trial feature `session-accounts` is on.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_pick_account: bool,
-    /// The same for Codex (Beta feature `codex-account-servers`).
+    /// The same for Codex (trial feature `codex-account-servers`).
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_pick_codex_account: bool,
     /// Whether it answers Antigravity's `account.*` and tells its accounts (`accounts.antigravity`). Absent from an
@@ -1241,11 +1052,11 @@ pub struct MachineInfo {
     /// Whether `usage.get` reads the usage of any account of Claude Code and Codex.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_read_account_usage: bool,
-    /// …and of Antigravity's (`agent` antigravity), while the Beta feature [`ANTIGRAVITY_USAGE`] is enabled for it.
+    /// …and of Antigravity's (`agent` antigravity), while the trial feature antigravity-usage is enabled for it.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_read_antigravity_usage: bool,
     /// Whether it switches a running session of Claude Code to another account (`session.switchAccount`). Only while
-    /// gasho-daemon's Beta feature [`SESSION_ACCOUNT_SWITCH`] is on.
+    /// gasho-daemon's trial feature session-account-switch is on.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_switch_account: bool,
     /// Whether it pins a session's tab and unpins it (`session.pin`).
@@ -1261,20 +1072,24 @@ pub struct MachineInfo {
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_automations: bool,
     /// Whether gasho-daemon answers `automation.create`, `.edit`, `.remove`, `.run` and `.chat`, and tells the runs
-    /// as they come (`automationRun`): the screens show its automations as Reactions ([`REACTIONS`]).
+    /// as they come (`automationRun`): the screens show its automations as Reactions (reactions).
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_reactions: bool,
     /// Its automations, in the order they were added: absent until its gasho-daemon tells them, and from an older one.
     #[serde(default, deserialize_with = "crate::automation::readable")]
     pub automations: Option<Vec<Automation>>,
-    /// Whether gasho-daemon keeps messages to send at a time (`schedule.create`, `.edit`, `.cancel`): while the Beta
-    /// feature [`SCHEDULED_MESSAGES`] is enabled for it.
+    /// Whether gasho-daemon keeps messages to send at a time (`schedule.create`, `.edit`, `.cancel`): while the trial
+    /// feature scheduled-messages is enabled for it.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_schedule_messages: bool,
-    /// Whether gasho-daemon reads GitHub's issues and pull requests with its `gh` (`github.refs`): while the Beta feature
-    /// [`GITHUB_REF_CARDS`] is enabled for it. Absent from an older one.
+    /// Whether gasho-daemon reads GitHub's issues and pull requests with its `gh` (`github.refs`): while the trial feature
+    /// [`GITHUB_REF_CARDS`](crate::trial::GITHUB_REF_CARDS) is enabled for it. Absent from an older one.
     #[serde(default, rename = "canReadGitHubRefs", deserialize_with = "null_as_default")]
     pub can_read_github_refs: bool,
+    /// Whether gasho-daemon takes `session.launch`'s `tables` (4rtofl/Gasho.Daemon#352): an older one refuses a launch
+    /// that has it. Absent from an older one.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_launch_tables: bool,
     /// The messages to be sent at a time and those that could not be sent, the earliest made first.
     #[serde(default, deserialize_with = "null_as_default")]
     pub scheduled_messages: Vec<ScheduledMessage>,
@@ -1407,11 +1222,13 @@ pub struct AgentModel {
 pub const CLAUDE: &str = "claude";
 pub const CODEX: &str = "codex";
 pub const ANTIGRAVITY: &str = "antigravity";
-/// Qwen Code (`qwen --acp`), told only while the Beta feature [`QWEN_CODE`] is on.
+/// Qwen Code (`qwen --acp`): Gasho Canary's alone (the trial feature qwen-code), though gasho-daemon tells of it
+/// wherever it finds it.
 pub const QWEN: &str = "qwen";
 
-/// The agents besides Claude Code, which every gasho-daemon starts, in the order the screen offers them.
-pub const OTHER_AGENTS: [&str; 3] = [CODEX, ANTIGRAVITY, QWEN];
+/// The agents besides Claude Code, which every gasho-daemon starts, in the order the screen offers them: Qwen Code
+/// among them in Gasho Canary only ([`crate::trial::OTHER_AGENTS`]).
+pub use crate::trial::OTHER_AGENTS;
 
 /// The first gasho-daemon that knows Antigravity (4rtofl/Gasho.Daemon#130): an older one never lists it.
 pub const ANTIGRAVITY_DAEMON_VERSION: &str = "1.23.2";
@@ -1590,8 +1407,9 @@ impl MachineInfo {
 
     /// Whether the agent can be picked as the default here: it is installed, and its gasho-daemon starts it. Claude
     /// Code always is.
+    /// Gasho offers no Qwen Code (the trial feature qwen-code, [`crate::trial::offers_agent`]).
     pub fn offers(&self, agent: &str) -> bool {
-        agent == CLAUDE || self.agents.get(agent).is_some_and(|a| a.can_launch)
+        agent == CLAUDE || (crate::trial::offers_agent(agent) && self.agents.get(agent).is_some_and(|a| a.can_launch))
     }
 
     /// Whether the agent is offered here and logged in.
@@ -2089,13 +1907,9 @@ pub struct ServerInfo {
     /// Notifications of the other kinds are still kept and read as before. Absent from an older gasho-hub: all.
     #[serde(default)]
     pub home_notification_kinds: Option<Vec<String>>,
-    /// The release channel (4rtofl/Gasho.Epic#261), the same for every client: "beta" (the latest releases) or
-    /// "stable" (the versions 4rtofl/Gasho.Epic's stable.json names). Absent from an older gasho-hub, which is on Beta.
-    #[serde(default)]
-    pub release_channel: Option<String>,
-    /// The order of the sidebar's items and those hidden in 「その他のツール」, the same for every client (the Beta
-    /// feature [`SIDEBAR_ITEMS`]). Absent until they are first set and once they are put back as they were at first,
-    /// as from an older gasho-hub, which keeps none; while the Beta feature is on, gasho-hub keeps them, and absent is
+    /// The order of the sidebar's items and those hidden in 「その他のツール」, the same for every client (the trial
+    /// feature sidebar-items). Absent until they are first set and once they are put back as they were at first,
+    /// as from an older gasho-hub, which keeps none; while the trial feature is on, gasho-hub keeps them, and absent is
     /// the first order, none hidden.
     #[serde(default)]
     pub sidebar_items: Option<SidebarItems>,
@@ -2195,19 +2009,12 @@ pub struct UpdateRollback {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LatestVersions {
-    /// The channel the versions are of (`ServerInfo::release_channel`). Absent from an older gasho-hub: Beta.
-    #[serde(default)]
-    pub channel: Option<String>,
-    /// On Stable, the version stable.json names, which may be older than the one running.
     #[serde(default)]
     pub daemon: Option<String>,
     #[serde(default)]
     pub hub: Option<String>,
     #[serde(default)]
     pub hub_error: Option<String>,
-    /// On Stable: the running gasho-hub is newer than Stable's (`hub`). It stays as it is until Stable catches up.
-    #[serde(default, deserialize_with = "null_as_default")]
-    pub hub_ahead: bool,
     #[serde(default)]
     pub checked_at: Option<f64>,
     #[serde(default)]
@@ -2342,7 +2149,7 @@ pub struct SessionInfo {
     /// The id of the account it runs with, for a session started from Gasho on a working server that can pick one.
     #[serde(default)]
     pub account: Option<String>,
-    /// The screens of Senjus the session may use now (the Beta feature [`SENJU`]), one per Senju, for its card to
+    /// The screens of Senjus the session may use now (the trial feature senju), one per Senju, for its card to
     /// show: gasho-hub does not take them as leave to pass a call on. Empty when there are none, and from a
     /// gasho-daemon before them; a grant this app cannot read is left out.
     #[serde(default, deserialize_with = "readable_list")]
@@ -2351,7 +2158,7 @@ pub struct SessionInfo {
     #[serde(default, deserialize_with = "empty_as_none")]
     pub automation_id: Option<String>,
     /// The session's tab is pinned (`session.pin`): the tabs put it at the left end, with its status and its agent only.
-    /// gasho-daemon keeps it, the same for every screen, while the Beta feature [`SESSION_TAB_PIN`] is enabled.
+    /// gasho-daemon keeps it, the same for every screen, while the trial feature session-tab-pin is enabled.
     #[serde(default, deserialize_with = "null_as_default")]
     pub pinned: bool,
     /// The automation (a Reaction) that started this session when it ran (4rtofl/Gasho.Epic#955), not the one whose
@@ -2422,7 +2229,7 @@ pub struct PermissionRequestInfo {
     pub answer_as_message: bool,
     #[serde(default)]
     pub unanswerable: Option<String>,
-    /// A question gasho-daemon asks itself before a session's screen tool uses a Senju (the Beta feature [`SENJU`]):
+    /// A question gasho-daemon asks itself before a session's screen tool uses a Senju (the trial feature senju):
     /// "allow" this call only, "always" this level for the rest of the session (with `holder`: moves the grant to
     /// operate to this session, and "allow" is not offered), "deny" refuses it, with a `message` told to the agent.
     /// Absent for the rest, and when this app cannot read it (it is then shown as any other permission).
@@ -3066,7 +2873,6 @@ pub enum SessionStatus {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Machines {
     pub list: MachineList,
-    pub beta: Option<BetaInfo>,
     /// Whether a `snapshot` has come: until then, no machines says nothing yet.
     pub received: bool,
     pub notifications: Vec<GashoNotification>,
@@ -3100,7 +2906,7 @@ pub struct Machines {
     pub plugins: Vec<PluginInfo>,
     /// The catalog of plugins, as gasho-hub last read it.
     pub catalog: Option<PluginCatalog>,
-    /// The Senjus, as gasho-hub last told them (the Beta feature [`SENJU`]): absent while it is disabled, and from an
+    /// The Senjus, as gasho-hub last told them (the trial feature senju): absent while it is disabled, and from an
     /// older gasho-hub.
     pub senju: Option<Vec<SenjuInfo>>,
 }
@@ -3267,41 +3073,12 @@ impl Machines {
             })
     }
 
-    pub fn beta_features(&self) -> Option<&[BetaFeature]> {
-        let beta = self.beta.as_ref().filter(|beta| beta.channel == "beta")?;
-        Some(&beta.features)
-    }
-
-    /// Whether this app uses the Beta feature `id`: on the Beta channel, on, and every part it needs there but
-    /// gasho-web. gasho-hub judges a screen by the version of the gasho-web that served it, which this app is not:
-    /// for this app it lists `web` as missing whatever it says, so that is left out here, as the gasho-daemons are
-    /// judged without it.
-    pub fn beta_enabled(&self, id: &str) -> bool {
-        self.beta_features()
-            .into_iter()
-            .flatten()
-            .find(|feature| feature.id == id)
-            .is_some_and(|feature| {
-                feature.enabled || (feature.on && feature.missing.iter().all(|missing| missing.part == "web"))
-            })
-    }
-
-    pub fn beta_set(&self, request_id: String, id: &str, on: Option<bool>) -> Option<ClientToHub> {
-        self.beta_features()?.iter().find(|feature| feature.id == id)?;
-        Some(ClientToHub::BetaSet {
-            request_id,
-            id: id.to_owned(),
-            on,
-        })
-    }
-
     /// Takes `message` in, when it tells of the machines or what gasho-hub tells besides them: the others are given
     /// back, to be read by what they are for.
     pub fn apply(&mut self, message: HubToClient) -> Option<HubToClient> {
         match message {
             HubToClient::Snapshot {
                 machines,
-                beta,
                 notifications,
                 events,
                 operations,
@@ -3321,7 +3098,6 @@ impl Machines {
                     self.upsert(machine);
                 }
                 self.received = true;
-                self.beta = beta.map(|b| *b);
                 self.notifications = notifications;
                 self.memory = memory;
                 self.usage = usage;
@@ -3344,7 +3120,6 @@ impl Machines {
                 self.trim_sent();
                 self.asked_again.clear();
             }
-            HubToClient::Beta { beta } => self.beta = Some(beta),
             HubToClient::Senju { devices } => self.senju = Some(devices),
             HubToClient::Machine { machine } => {
                 self.asked_again.remove(&machine.id);
@@ -3902,7 +3677,7 @@ impl Watching {
     }
 }
 
-/// The Senjus' messages (the Beta feature [`SENJU`]): read with their fields and without them, and sent with no field
+/// The Senjus' messages (the trial feature senju): read with their fields and without them, and sent with no field
 /// gasho-daemon does not know.
 #[cfg(test)]
 mod senju_tests {
@@ -4053,30 +3828,7 @@ mod senju_tests {
     }
 
     #[test]
-    fn this_app_says_it_follows_the_beta_feature_senju() {
-        assert!(BETA_FEATURES.contains(&SENJU));
-    }
-
-    #[test]
-    fn this_app_says_it_follows_the_beta_feature_chat_attachments() {
-        assert!(BETA_FEATURES.contains(&CHAT_ATTACHMENTS));
-    }
-
-    #[test]
-    fn this_app_says_it_follows_the_beta_feature_tab_question_bubble() {
-        assert!(BETA_FEATURES.contains(&TAB_QUESTION_BUBBLE));
-        assert_eq!(TAB_QUESTION_BUBBLE, "tab-question-bubble");
-    }
-
-    #[test]
-    fn this_app_says_it_follows_the_beta_feature_worktree_remove_background() {
-        assert_eq!(WORKTREE_REMOVE_BACKGROUND, "worktree-remove-background");
-        assert!(BETA_FEATURES.contains(&WORKTREE_REMOVE_BACKGROUND));
-    }
-
-    #[test]
     fn a_session_is_switched_to_another_account_with_session_switch_account() {
-        assert!(BETA_FEATURES.contains(&SESSION_ACCOUNT_SWITCH));
         let switch = ClientToHub::SessionSwitchAccount {
             request_id: "r1".into(),
             machine: "m1".into(),

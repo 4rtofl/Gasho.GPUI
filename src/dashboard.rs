@@ -471,8 +471,8 @@ pub const OPERATION_ICONS: &[(&str, &str)] = &[
     ("Gasho:terminal.end", "square-terminal"),
 ];
 
-/// The calls of a session's screen tools gasho-daemon records (`Gasho:screen.<command>`, the Beta feature
-/// [`SENJU`](crate::state::SENJU)), with the icon each shows.
+/// The calls of a session's screen tools gasho-daemon records (`Gasho:screen.<command>`, the trial feature
+/// [`SENJU`](crate::trial::SENJU)), with the icon each shows.
 pub const SCREEN_OPERATION_ICONS: &[(&str, &str)] = &[
     ("Gasho:screen.screenshot", "camera"),
     ("Gasho:screen.zoom", "zoom-in"),
@@ -535,7 +535,7 @@ impl<'a> OperationRow<'a> {
     }
 }
 
-/// The latest `n` rows of the operations the home screen lists, the latest first. With `screens` (the Beta feature
+/// The latest `n` rows of the operations the home screen lists, the latest first. With `screens` (the trial feature
 /// senju enabled), the screen operations are listed too, those of a session in a row as one row.
 pub fn recent_operations(operations: &[MachineHookEvent], n: usize, screens: bool) -> Vec<OperationRow<'_>> {
     let mut rows: Vec<OperationRow> = Vec::new();

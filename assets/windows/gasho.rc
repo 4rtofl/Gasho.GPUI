@@ -2,8 +2,9 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// What gasho-gpui.exe carries for Windows, linked by build.rs: the app icon and the version Explorer shows in the
-// file's properties. gasho-version.h is written by build.rs from Cargo.toml's version.
+// What gasho-gpui.exe carries for Windows, linked by build.rs: the app icon, the app's name and the version Explorer
+// shows in the file's properties. gasho-version.h is written by build.rs from Cargo.toml's version and the app built
+// (Gasho, or Gasho Canary with the feature `canary`, whose gasho.ico is assets/icon-canary's).
 //
 // gasho.ico (assets/icon) is icon-512.png cut to the hands and drawn at each size, with ImageMagick:
 //   convert icon-512.png -trim +repage -background none -gravity center -extent 360x360 hands.png
@@ -32,12 +33,12 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "CompanyName", "4rtofl"
-      VALUE "FileDescription", "Gasho"
+      VALUE "FileDescription", GASHO_NAME
       VALUE "FileVersion", GASHO_VERSION
       VALUE "InternalName", "gasho-gpui"
       VALUE "LegalCopyright", "Copyright (C) 2026 4rtofl"
       VALUE "OriginalFilename", "gasho-gpui.exe"
-      VALUE "ProductName", "Gasho"
+      VALUE "ProductName", GASHO_NAME
       VALUE "ProductVersion", GASHO_VERSION
     END
   END

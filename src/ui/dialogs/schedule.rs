@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! Picking when a message is sent (4rtofl/Gasho.Epic#849, the Beta feature scheduled-messages), as gasho-web's
+//! Picking when a message is sent (4rtofl/Gasho.Epic#849, the trial feature scheduled-messages), as gasho-web's
 //! `SchedulePicker` (`components/schedule-message.tsx`): a calendar of days and the 15-minute slots of the day picked,
 //! none before now. For the message being written, the time is kept with the chat box until it is sent
 //! (`schedule.create`); one gasho-daemon keeps is moved (`schedule.edit`).

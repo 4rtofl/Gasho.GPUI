@@ -30,7 +30,7 @@ pub fn should_show(settings: &Notify, notification: &GashoNotification, window_a
 pub fn show(title: String, clicked: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || {
         let mut notification = notify_rust::Notification::new();
-        notification.appname("Gasho").summary(&title);
+        notification.appname(crate::edition::NAME).summary(&title);
         // The action a click on its body takes, where the notification service asks for one (XDG's "default").
         #[cfg(all(unix, not(target_os = "macos")))]
         notification.action("default", "開く");

@@ -4,18 +4,17 @@
 
 //! The accounts of the agents on each working server, beside the sidebar's アカウント button (gasho-web's
 //! `components/accounts.tsx`), or on a screen of their own, which a narrow window's drawer opens (gasho-web's
-//! `views/accounts.tsx`): by agent, each with its own login. With the Beta feature unified-accounts
+//! `views/accounts.tsx`): by agent, each with its own login. With the trial feature unified-accounts
 //! (4rtofl/Gasho.Epic#777), one list for each working server, added to from its 「＋」 ([`unified`]).
 
 use crate::ui::theme::Tint;
 use crate::ui::theme::rgb;
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::time::Duration;
 
 use gasho_gpui::state::{
-    ANTIGRAVITY, ANTIGRAVITY_USAGE, AccountLogin, AgentAccount, AgentAccounts, CLAUDE, CODEX, ClientToHub,
-    CommandResult, MachineInfo, Machines, SessionStatus, agent_name, display_name,
+    ANTIGRAVITY, AccountLogin, AgentAccount, AgentAccounts, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo,
+    Machines, SessionStatus, agent_name, display_name,
 };
 use gasho_gpui::usage::{account_usage_line, antigravity_usage_lines, now_ms};
 use gpui::{
@@ -40,20 +39,10 @@ pub(super) mod unified;
 const AGENTS: [&str; 2] = [CLAUDE, CODEX];
 const NO_REPLY: &str = "応答がありませんでした。";
 
-thread_local! {
-    /// Whether the Beta feature unified-accounts is on, as the window was last drawn: what the accounts are called and
-    /// how Antigravity's mark looks follow it wherever they are drawn.
-    static UNIFIED: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Whether the Beta feature unified-accounts is on ([`set_unified`]).
+/// Whether the trial feature unified-accounts is Gasho's ([`gasho_gpui::trial::UNIFIED_ACCOUNTS`]): what the accounts
+/// are called and how Antigravity's mark looks follow it wherever they are drawn.
 pub(super) fn unified() -> bool {
-    UNIFIED.get()
-}
-
-/// Told as the window is drawn.
-pub(super) fn set_unified(on: bool) {
-    UNIFIED.set(on);
+    gasho_gpui::trial::UNIFIED_ACCOUNTS
 }
 
 #[derive(Default)]
@@ -404,9 +393,9 @@ impl Accounts {
 }
 
 /// The logged-in accounts whose usage the list shows, as gasho-web's `usageTargets`: of the connected working servers
-/// whose gasho-daemon reads it; Antigravity's too while the Beta feature [`ANTIGRAVITY_USAGE`] is enabled.
+/// whose gasho-daemon reads it; Antigravity's too in Gasho Canary ([`gasho_gpui::trial::ANTIGRAVITY_USAGE`]).
 fn usage_targets(machines: &Machines) -> Vec<(String, &'static str, String)> {
-    let agy = machines.beta_enabled(ANTIGRAVITY_USAGE);
+    let agy = gasho_gpui::trial::ANTIGRAVITY_USAGE;
     machines
         .list
         .iter()
@@ -1889,9 +1878,9 @@ mod tests {
     }
 
     // gasho-web's `usageTargets` (4rtofl/Gasho.Epic#1053): Antigravity's accounts too, of a gasho-daemon that reads
-    // them, while the Beta feature antigravity-usage is enabled.
+    // them, in Gasho Canary (antigravity-usage).
     #[test]
-    fn the_usage_of_antigravity_s_accounts_is_read_while_the_beta_feature_is_on() {
+    fn the_usage_of_antigravity_s_accounts_is_read_in_gasho_canary_only() {
         let server: MachineInfo = serde_json::from_value(json!({
             "id": "server", "name": "server", "connected": true, "canReadAccountUsage": true,
             "canReadAntigravityUsage": true,
@@ -1900,20 +1889,14 @@ mod tests {
         .unwrap();
         let mut machines = Machines::default();
         machines.list = vec![server].into();
-        let beta = |on: bool| {
-            serde_json::from_value(json!({"channel": "beta", "features": [{
-                "id": ANTIGRAVITY_USAGE, "name": "", "description": "", "epic": "", "status": "trial",
-                "default": true, "on": on, "chosen": false, "enabled": on,
-            }]}))
-            .unwrap()
-        };
-        machines.beta = Some(beta(false));
-        assert!(usage_targets(&machines).is_empty());
-        machines.beta = Some(beta(true));
-        assert_eq!(
-            usage_targets(&machines),
-            [("server".to_owned(), ANTIGRAVITY, "home".to_owned())]
-        );
+        if cfg!(feature = "canary") {
+            assert_eq!(
+                usage_targets(&machines),
+                [("server".to_owned(), ANTIGRAVITY, "home".to_owned())]
+            );
+        } else {
+            assert!(usage_targets(&machines).is_empty());
+        }
     }
 
     // Shown nowhere, what the list said and asked goes; closed beside the button while its screen is shown, it stays.
