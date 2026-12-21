@@ -57,3 +57,20 @@ path = "assets/marks/antigravity-color.svg"
 precedence = "override"
 SPDX-FileCopyrightText = "2023 LobeHub"
 SPDX-License-Identifier = "MIT"
+
+# AEL's agent skills, as 0xff-ai/ael v0.3.0's skills/<name>/SKILL.md, unchanged (4rtofl/Gasho.Epic#1200), where `ael setup`
+# puts them for Claude Code and for the other agents.
+[[annotations]]
+path = [
+  ".agents/skills/ael-*/SKILL.md",
+  ".claude/skills/ael-*/SKILL.md",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 0xff-ai and the AEL contributors (https://github.com/0xff-ai/ael)"
+SPDX-License-Identifier = "Apache-2.0"
+
+# The hashes `ael pin` writes (CONTRIBUTING.md, "AEL"), which cannot hold a comment.
+[[annotations]]
+path = ".ael/ael.pins"
+SPDX-FileCopyrightText = "2026 4rtofl"
+SPDX-License-Identifier = "MPL-2.0"
