@@ -3144,6 +3144,9 @@ fn render_hints(
     let text = input.read(cx).text();
     let count = input_len(text);
     let shell = session.allows_shell(machine) && is_shell_input(text);
+    // 「Ctrl+Enter で送信する」: Ctrl (⌘) and ↵ send, ↵ breaks the line.
+    let ctrl_enter_send = input.read(cx).is_ctrl_enter_send();
+    let send_key = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
     let key = |label: &'static str| {
         div()
             .flex_none()
@@ -3180,6 +3183,7 @@ fn render_hints(
             // gasho-web's on a desktop: `<Kbd>↵</Kbd> で送信<span class="ml-2" /><Kbd>⇧</Kbd><Kbd>↵</Kbd> で改行`, as
             // the items of `Hint`'s `flex items-center gap-1`.
             .gap_1()
+            .children(ctrl_enter_send.then(|| key(send_key).debug_selector(|| "hint-send-key".into())))
             .child(key("↵"))
             .child(div().flex_none().whitespace_nowrap().child(if shell {
                 "でシェルのコマンドを実行"
@@ -3187,7 +3191,7 @@ fn render_hints(
                 "で送信"
             }))
             .child(div().flex_none().ml_2())
-            .child(key("⇧"))
+            .children((!ctrl_enter_send).then(|| key("⇧")))
             .child(key("↵"))
             .child(div().min_w_0().truncate().child("で改行"))
             .into_any_element()
@@ -3476,6 +3480,25 @@ mod chat_box_tests {
         root.update(cx, |root, cx| {
             root.inputs[INPUT].update(cx, |input, cx| input.set_text(text, cx));
         });
+    }
+
+    // 「Ctrl+Enter で送信する」 (4rtofl/Gasho.Epic#1035): while it is used, the hint says Ctrl (⌘) and ↵ send; otherwise
+    // ↵ alone, and only where the trial feature ctrl-enter-send is Gasho's (Gasho Canary).
+    #[test]
+    fn the_hint_says_ctrl_enter_sends_while_it_is_chosen_and_its_trial_feature_is_gashos() {
+        for chosen in [false, true] {
+            let said = chosen && gasho_gpui::trial::CTRL_ENTER_SEND;
+            let mut app = TestAppContext::single();
+            let (root, cx) = window_for_test(&mut app, move |cx| {
+                let mut root = root_for_test("m1", "s1", cx);
+                set_session(&mut root, &json!({}));
+                root.ctrl_enter_send = chosen;
+                root
+            });
+            cx.simulate_resize(size(px(1200.), px(900.)));
+            assert!(bounds(&root, "hints", cx).is_some(), "{chosen}");
+            assert_eq!(bounds(&root, "hint-send-key", cx).is_some(), said, "{chosen}");
+        }
     }
 
     // Just Chat's MessageInput: `PromptInput` with `hint={false}`, in `px-3 pb-3`; the count beside the send button

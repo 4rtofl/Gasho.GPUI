@@ -59,6 +59,10 @@ pub const REACTIONS: bool = true;
 /// them ([`crate::state::MachineInfo::can_read_antigravity_usage`]).
 pub const ANTIGRAVITY_USAGE: bool = true;
 
+/// ctrl-enter-send (4rtofl/Gasho.Epic#1035): the settings' 「一般」 and its 「Ctrl+Enter で送信する」: on there, the message
+/// box puts in a line break with Enter and sends with Ctrl+Enter (⌘+Enter).
+pub const CTRL_ENTER_SEND: bool = true;
+
 /// github-ref-cards (4rtofl/Gasho.Epic#1156): the numbers of GitHub's issues and pull requests in an agent's reply are
 /// links, and the pointer resting on one opens its card, where gasho-daemon reads GitHub
 /// ([`crate::state::MachineInfo::can_read_github_refs`], [`crate::github_refs::cards_for`]).

@@ -51,5 +51,8 @@ pub const REACTIONS: bool = false;
 /// antigravity-usage: no usage limits of Antigravity's accounts are read nor shown.
 pub const ANTIGRAVITY_USAGE: bool = false;
 
-/// github-ref-cards: the numbers in a reply are not read: `#123` is text, and an address the link it was.
+/// ctrl-enter-send: neither the settings' 「一般」 nor the choice saved is seen, and Enter sends.
+pub const CTRL_ENTER_SEND: bool = false;
+
+/// github-ref-cards:the numbers in a reply are not read: `#123` is text, and an address the link it was.
 pub const GITHUB_REF_CARDS: bool = false;

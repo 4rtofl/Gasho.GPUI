@@ -83,6 +83,11 @@ pub struct Config {
     /// Kept through a logout, as the sidebar is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub session_header_hidden: bool,
+    /// The message box puts in a line break with Enter and sends with Ctrl+Enter (⌘+Enter), as chosen in 「一般」 while
+    /// the trial feature [`crate::trial::CTRL_ENTER_SEND`] is Gasho's (gasho-web's `gasho.ctrlEnterSend`). Kept through a
+    /// logout, as the sidebar is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ctrl_enter_send: bool,
 }
 
 /// How the panels beside a session were left showing what they show; absent, as a computer's gasho-web shows it first.
