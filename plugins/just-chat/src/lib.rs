@@ -5,6 +5,8 @@
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+#[allow(unused_imports)]
+use gasho_gpui::state::DirEntry;
 
 pub struct JustChat;
 
