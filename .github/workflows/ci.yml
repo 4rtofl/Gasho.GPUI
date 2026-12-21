@@ -119,7 +119,8 @@ jobs:
       # with the dependencies the test built, in a few minutes: only the profile differs from the release's, and it is
       # signed and checked the same way (scripts/native.ts). Unpacked from its archive, it is started paired with a
       # stand-in gasho-hub, and must connect, open its window and keep running under the hardened runtime
-      # (scripts/check-launch.ts).
+      # (scripts/check-launch.ts). It is Gasho Canary, as the release builds it until 4rtofl/Gasho.Epic#1017 and as the
+      # app parts of plugin API 2 need (the trial feature wasm-plugins): its dependencies are the canary test's.
       - if: matrix.platform == 'darwin-arm64'
         name: sign
         run: node --test scripts/sign.test.ts
@@ -129,20 +130,22 @@ jobs:
         env:
           GASHO_SIGNING: trial
           GASHO_NATIVE_PROFILE: dev
+          GASHO_NATIVE_FEATURES: canary
       - if: matrix.platform == 'darwin-arm64'
         name: archive
         run: node scripts/pack.ts && node scripts/check-release.ts
         env:
           GASHO_SIGNING_REQUIRED: trial
+          GASHO_NATIVE_FEATURES: canary
       - if: matrix.platform == 'darwin-arm64'
         name: launch
         run: |
           mkdir -p dist/launch
           tar -xzf dist/release/gasho-gpui-darwin-arm64.tar.gz -C dist/launch
           node scripts/check-launch.ts dist/launch/gasho-gpui
-      # The signed gasho-gpui runs an app part, with the code wasmtime compiles, under the hardened runtime: the
-      # entitlement allow-jit lets it (scripts/gasho-gpui.entitlements). It draws the tests' component's view and
-      # handles a press of its button (`gasho-gpui wasm-check`).
+      # The signed gasho-gpui (Gasho Canary) runs an app part, with the code wasmtime compiles, under the hardened
+      # runtime: the entitlement allow-jit lets it (scripts/gasho-gpui.entitlements). It draws the tests' component's
+      # view and handles an event of it (`gasho-gpui wasm-check`).
       - if: matrix.platform == 'darwin-arm64'
         name: wasm (signed)
         run: |

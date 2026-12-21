@@ -24,7 +24,6 @@ use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::plugin_tree::{FieldKind, NodeId, Part, Tree, ViewState};
 use gasho_gpui::plugin_views::{self, Contributed, Source, ViewOpen, ViewParts};
 use gasho_gpui::state::{ClientToHub, HubToClient};
-use gasho_gpui::trial;
 use gpui::{
     AnyElement, Context, Entity, FontWeight, MouseButton, Pixels, Point, SharedString, Subscription, Task, Window,
     anchored, deferred, div, point, prelude::*, px,
@@ -223,21 +222,9 @@ impl Root {
         }
     }
 
-    /// The plugins or the working servers changed: the app parts follow (and none runs in Gasho, which has no
-    /// wasm-plugins).
-    pub(super) fn plugin_views_changed(&mut self, cx: &mut Context<Self>) {
+    /// The plugins or the working servers changed: the app parts follow.
+    pub(super) fn plugin_views_changed(&mut self, _: &mut Context<Self>) {
         let Some(live) = self.live_mut() else { return };
-        if !trial::WASM_PLUGINS {
-            let was_shown = live.plugin_views.shown();
-            if let Some(parts) = live.plugin_views.parts.take() {
-                parts.stop_all();
-            }
-            live.plugin_views = Views::default();
-            if was_shown {
-                self.redraw_views(cx);
-            }
-            return;
-        }
         let Some(parts) = live.plugin_views.parts.clone() else {
             return;
         };
@@ -333,11 +320,7 @@ impl Root {
             .as_ref()
             .and_then(|d| d.text_picks.text())
             .filter(|t| !t.trim().is_empty());
-        let items = if trial::WASM_PLUGINS {
-            plugin_views::contributed(&live.machines.plugins, "answerSelection", true)
-        } else {
-            Vec::new()
-        };
+        let items = plugin_views::contributed(&live.machines.plugins, "answerSelection", true);
         if let (Some(text), Some(detail), false) = (picked, live.detail.as_ref(), items.is_empty()) {
             let pick = plugin_views::answer_pick(&detail.transcript.entries, &text);
             let session = Some((detail.transcript.machine.clone(), detail.transcript.session_id.clone()));

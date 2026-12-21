@@ -4,8 +4,8 @@
 
 //! Gasho's side of [`super`]: none of the trial features.
 
-use gasho_gpui::state::{MachineInfo, SessionInfo};
-use gpui::{AnyElement, Context, Entity, InteractiveElement, Window};
+use gasho_gpui::state::{HubToClient, MachineInfo, SessionInfo};
+use gpui::{AnyElement, Context, Entity, InteractiveElement, Pixels, Point, Window};
 
 use super::super::plus_menu::PlusItem;
 use super::super::{Detail, Live, Root};
@@ -49,4 +49,30 @@ pub(in crate::ui) fn take_keys<E: InteractiveElement>(shell: E, _: &Entity<Root>
 /// The message written is sent at once.
 pub(in crate::ui) fn sends_later(_: &Detail) -> bool {
     false
+}
+
+/// No plugin's view of plugin API 2 is drawn, and no app part runs (no wasm-plugins): nothing is kept for them.
+#[derive(Default)]
+pub(in crate::ui) struct PluginViews;
+
+impl PluginViews {
+    pub(in crate::ui) fn connection_lost(&self) {}
+}
+
+/// The plugins or the working servers changed: no app part follows them.
+pub(in crate::ui) fn plugin_views_changed(_: &mut Root, _: &mut Context<Root>) {}
+
+/// What gasho-hub says of plugins' views is none of this app's, which asks for none: it goes on its way.
+pub(in crate::ui) fn plugin_view_message(_: &mut Root, _: &HubToClient, _: &mut Context<Root>) -> bool {
+    false
+}
+
+/// The conversation's text picked offers no plugin's view.
+pub(in crate::ui) fn text_picked(_: &mut Root, _: Point<Pixels>, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn close_plugin_views(_: &mut Root, _: &mut Context<Root>) {}
+
+/// Nothing over the conversation.
+pub(in crate::ui) fn plugin_bubble(_: &Live, _: &Window, _: &mut Context<Root>) -> Option<AnyElement> {
+    None
 }

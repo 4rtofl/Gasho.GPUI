@@ -8,6 +8,9 @@
 // interfaces put in the linker by hand (app-host, daemons) are of the WIT's shape. Without GASHO_APP_PROBE the tests
 // pass on a machine of a person, and fail in CI.
 
+// Gasho Canary's alone, as the trial feature wasm-plugins is (docs/canary.md).
+#![cfg(feature = "canary")]
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

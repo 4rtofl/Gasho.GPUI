@@ -6,6 +6,9 @@
 // completion conditions 3 (each part of revision 1 shows what it should) and 4 (a button sends its action and its
 // node's key to `handle`).
 
+// Gasho Canary's alone, as the trial feature wasm-plugins is (docs/canary.md).
+#![cfg(feature = "canary")]
+
 use gasho_gpui::plugin_tree::{BAD_TREE, Drawn, PARTS, Part, TimeFormat, Tree, UNKNOWN_PART, ViewState, drawn, event};
 use serde_json::{Value, json};
 

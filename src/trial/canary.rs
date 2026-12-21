@@ -82,3 +82,26 @@ pub const GITHUB_REF_CARDS: bool = true;
 /// bubble of a reply's text picked), and their app parts run in this app ([`crate::app_part`], [`crate::plugin_views`]);
 /// and the dialog that adds a plugin says what its parts of plugin API 2 are let do ([`crate::plugin::install_asks`]).
 pub const WASM_PLUGINS: bool = true;
+
+/// …and `gasho-gpui wasm-check <app.wasm>` runs a component as an app part, with no window, and says as JSON what it
+/// drew ([`crate::app_part::check_main`]): CI checks with it that the signed build of macOS runs the code wasmtime
+/// compiles. The code to exit with, when `args` are that command's; none, when the app is to start.
+pub fn wasm_check(args: &[String]) -> Option<i32> {
+    if args.get(1).map(String::as_str) != Some("wasm-check") {
+        return None;
+    }
+    let Some(file) = args.get(2) else {
+        eprintln!("usage: gasho-gpui wasm-check <app.wasm>");
+        return Some(2);
+    };
+    match crate::app_part::check_main(file) {
+        Ok(drawn) => {
+            println!("{drawn}");
+            Some(0)
+        }
+        Err(why) => {
+            eprintln!("wasm-check: {why}");
+            Some(1)
+        }
+    }
+}

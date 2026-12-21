@@ -8,6 +8,9 @@
 pub mod api_account;
 pub mod app_badge;
 pub mod app_icon;
+// The app parts of plugins of plugin API 2, run with wasmtime: Gasho Canary's alone (the trial feature wasm-plugins,
+// docs/canary.md).
+#[cfg(feature = "canary")]
 pub mod app_part;
 pub mod attachment;
 pub mod automation;
@@ -38,7 +41,11 @@ pub mod palette;
 pub mod pending;
 pub mod plugin;
 pub mod plugin_call;
+// The trial feature wasm-plugins' (docs/canary.md): the trees of plugins' views, and the places and parts they are
+// drawn by. Gasho Canary's alone, as the app parts are.
+#[cfg(feature = "canary")]
 pub mod plugin_tree;
+#[cfg(feature = "canary")]
 pub mod plugin_views;
 pub mod prompt_history;
 pub mod question;

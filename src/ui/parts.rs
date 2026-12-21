@@ -696,7 +696,7 @@ fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root
         .on_mouse_up(MouseButton::Left, cx.listener(Root::release_text))
         .on_mouse_down_out(cx.listener(Root::press_out_of_text))
         .child(area)
-        .children(super::plugin_view::bubble(live, window, cx));
+        .children(super::trial::plugin_bubble(live, window, cx));
     // The pages go on under the message box's top corners, which takes the pointer there.
     detail::hit_above(conversation.into_any_element(), detail::under_composer(live))
 }

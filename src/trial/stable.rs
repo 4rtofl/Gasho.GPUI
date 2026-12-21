@@ -66,3 +66,8 @@ pub const GITHUB_REF_CARDS: bool = false;
 /// wasm-plugins: no plugin's view is offered nor drawn, no app part is run, and the dialog that adds a plugin says
 /// what it said before plugin API 2.
 pub const WASM_PLUGINS: bool = false;
+
+/// …and no command runs a component: the app starts, whatever its arguments.
+pub fn wasm_check(_args: &[String]) -> Option<i32> {
+    None
+}

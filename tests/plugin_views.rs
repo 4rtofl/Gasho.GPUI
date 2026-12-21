@@ -6,6 +6,9 @@
 // parts ["app", "daemon"] whose app part cannot run is drawn by the daemon part) and 9 (without the trial feature wasm-plugins,
 // nothing changes).
 
+// Gasho Canary's alone, as the trial feature wasm-plugins is (docs/canary.md).
+#![cfg(feature = "canary")]
+
 use gasho_gpui::plugin::{PartKind, PluginInfo};
 use gasho_gpui::plugin_views::{Source, ViewParts, contributed, slot, sources};
 use gasho_gpui::state::MachineInfo;
