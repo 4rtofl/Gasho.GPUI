@@ -477,6 +477,41 @@ fn a_run_is_a_post_among_the_pages_of_its_conversation(app: &mut TestAppContext)
     });
 }
 
+// gasho-web's `RunPost`: the line of its event under its heading is `text-[15px]` at the conversation's `leading-[1.8]`,
+// 27px high whatever the conversation's text size, then 24px (`mb-6`) to what its session does.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn a_post_s_event_is_a_line_of_15px_text_at_1_8(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, Route::Automations);
+    root.update(cx, |root, _| {
+        let live = live(root);
+        live.detail.as_mut().expect("the conversation is open").transcript.turns =
+            Some(vec![turn(0, T - HOUR), turn(4, T + HOUR)]);
+        live.reaction_records.told("m1", run("p1", T, None));
+    });
+    root.update(cx, |root, cx| root.go_page(1, cx));
+    redraw(&root, cx);
+    let event = at(cx, "post-event").expect("its event");
+    assert_eq!(f32::from(event.size.height), 27.);
+    let working = at(cx, "post-working").expect("what its session does");
+    assert_eq!(working.top(), event.bottom() + gpui::px(24.));
+}
+
+// gasho-web's `ReactionsView`: 「この Reaction は見つかりません。…」 is a line at the top left of the right (`p-6`),
+// across all of it, not a `Notice` in the middle of a 512px column.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn a_reaction_not_found_is_said_at_the_top_left_of_the_right(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, Route::Automations);
+    root.update(cx, |root, cx| root.open_reaction("m1", "gone", cx));
+    redraw(&root, cx);
+    let screen = at(cx, "reactions").expect("the screen");
+    let list = at(cx, "reaction-list").expect("the list");
+    let note = at(cx, "reactions-note").expect("見つかりません");
+    assert_eq!((note.left(), note.top()), (list.right(), screen.top()));
+    assert_eq!(note.right(), screen.right());
+}
+
 // The parent's Modal: the glyph, the name and the emoji, 「絵文字なし」 first; 「作成する」 once a name is written.
 #[cfg(feature = "canary")]
 #[gpui::test]
@@ -555,6 +590,7 @@ fn a_conversation_that_could_not_be_had_says_why_in_its_place_with_a_retry(app: 
         )
     });
     let retry = at(cx, "reaction-chat-retry").expect("「もう一度」");
+    assert_eq!(f32::from(retry.size.height), 36., "`BUTTON_PRIMARY`, `h-9`");
     cx.simulate_click(retry.center(), Modifiers::none());
     let wire = sent().expect("asked for again");
     assert_eq!(&wire["id"], &json!("a1"));

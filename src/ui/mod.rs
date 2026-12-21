@@ -972,12 +972,15 @@ impl History {
         }
     }
 
+    /// Takes the answer to `id`: the list read, or the session resumed to go to. What failed says why as the server
+    /// says it, else as gasho-web's `SessionHistory` does.
     fn result(&mut self, id: &str, result: &CommandResult) -> Option<String> {
+        let said = |otherwise: &str| -> SharedString { result.error.as_deref().unwrap_or(otherwise).to_owned().into() };
         if self.reading.take_if(|r| r == id).is_some() {
             if result.ok {
                 self.list = Some(result.history.clone().unwrap_or_default());
             } else {
-                self.error = Some(failed("履歴を読めませんでした", result));
+                self.error = Some(said("過去の会話を読み込めませんでした。"));
             }
         } else if self.resuming.take_if(|(r, _)| r == id).is_some() {
             match (result.ok, &result.session_id) {
@@ -986,7 +989,7 @@ impl History {
                     Some(warning) => self.notice = Some((session_id.clone(), warning.clone().into())),
                     None => return Some(session_id.clone()),
                 },
-                _ => self.error = Some(failed("再開できませんでした", result)),
+                _ => self.error = Some(said("会話を開き直せませんでした。")),
             }
         }
         None
@@ -8974,6 +8977,36 @@ mod shortcut_tests {
         };
         assert_eq!(palette::shortcut_keys(true, "W"), remove);
         assert_eq!(palette::shortcut_keys(false, "K"), palette);
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::{CommandResult, History};
+
+    // gasho-web's `SessionHistory`: what the server says of why the list or a resume failed, as it says it; else its
+    // own words.
+    #[test]
+    fn the_history_says_why_as_the_server_says_it_else_gasho_web_s_words() {
+        for (resuming, error, said) in [
+            (false, Some("読めません"), "読めません"),
+            (false, None, "過去の会話を読み込めませんでした。"),
+            (true, Some("開けません"), "開けません"),
+            (true, None, "会話を開き直せませんでした。"),
+        ] {
+            let mut history = History::default();
+            if resuming {
+                history.resuming = Some(("r".into(), "c".into()));
+            } else {
+                history.reading = Some("r".into());
+            }
+            let failed = CommandResult {
+                error: error.map(str::to_owned),
+                ..CommandResult::default()
+            };
+            assert_eq!(history.result("r", &failed), None);
+            assert_eq!(history.error.as_deref(), Some(said), "resuming: {resuming}");
+        }
     }
 }
 

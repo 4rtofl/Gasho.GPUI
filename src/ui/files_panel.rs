@@ -51,8 +51,8 @@ use super::{
     scrollbar::{ScrollbarsExt, vertical_bar_room},
     theme::{
         AMBER, AMBER_200, AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG,
-        RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, SURFACE_RAISED, alpha, border, border_hover,
-        button, edge, quiet_button, soft,
+        RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, SURFACE_RAISED, alpha, border, border_hover, edge,
+        soft,
     },
     tooltip,
 };
@@ -1414,21 +1414,21 @@ fn render_folder(files: &Files, path: &str, root: &str, shows: &Shows, cx: &Cont
                         .flex()
                         .justify_end()
                         .gap_2()
+                        // `BUTTON_SECONDARY` and `BUTTON_PRIMARY`, as gasho-web's dialogs.
                         .child(
-                            quiet_button("cancel-file-create", "キャンセル", !busy)
-                                .debug_selector(|| "cancel-file-create".into())
-                                .when(!busy, |b| {
-                                    b.on_click(cx.listener(|this, _, _, cx| {
-                                        this.cancel_panel_creation(cx);
-                                    }))
-                                }),
+                            super::dialogs::secondary("cancel-file-create", "キャンセル", !busy).when(!busy, |b| {
+                                b.on_click(cx.listener(|this, _, _, cx| {
+                                    this.cancel_panel_creation(cx);
+                                }))
+                            }),
                         )
                         .child(
-                            button(
+                            super::dialogs::primary(
                                 "submit-file-create",
                                 if busy { "作っています…" } else { "作る" },
                                 can_create,
                             )
+                            .debug_selector(|| "submit-file-create".into())
                             .when(can_create, |b| {
                                 b.on_click(cx.listener(|this, _, _, cx| this.create_panel_file(cx)))
                             }),
@@ -3040,6 +3040,22 @@ mod tests {
                 root.files.new_file_focus.clone().expect("the button's focus")
             });
             assert!(cx.update(|window, _| button.is_focused(window)), "by key: {by_key}");
+        }
+    }
+
+    // gasho-web's `NewFileForm`: キャンセル and 作る are its dialogs' `BUTTON_SECONDARY` and `BUTTON_PRIMARY`, 36px high
+    // (`h-9`), 14px at their sides.
+    #[test]
+    fn the_new_file_form_s_buttons_are_gasho_web_s_dialog_buttons() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        root.update(cx, |root, cx| root.open_folder("docs".into(), cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| root.update(cx, |root, cx| root.start_panel_creation(window, cx)));
+        cx.run_until_parked();
+        for name in ["cancel-file-create", "submit-file-create"] {
+            let button = cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is drawn"));
+            assert_eq!(button.size.height, px(36.), "{name}");
         }
     }
 

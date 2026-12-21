@@ -845,29 +845,7 @@ fn table(
             .children(more)
     } else {
         let scrolled = page.table_scroll.offset().y < px(-2.);
-        div()
-            .flex()
-            .flex_col()
-            .rounded(px(RADIUS_2XL))
-            .overflow_hidden()
-            .bg(BACKGROUND())
-            // `ring-1` is a box-shadow, which the table's own `boxShadow` takes the place of: no ring shows.
-            .shadow(vec![
-                BoxShadow {
-                    color: hsla(0., 0., 0., 0.04),
-                    offset: point(px(0.), px(1.)),
-                    blur_radius: px(2.),
-                    spread_radius: px(0.),
-                    inset: false,
-                },
-                BoxShadow {
-                    color: hsla(0., 0., 0., 0.2),
-                    offset: point(px(0.), px(24.)),
-                    blur_radius: px(48.),
-                    spread_radius: px(-32.),
-                    inset: false,
-                },
-            ])
+        table_frame()
             .child(table_header(page, scrolled, reactions, cx))
             .child(
                 div()
@@ -959,6 +937,40 @@ fn table_header(page: &Automations, scrolled: bool, reactions: bool, cx: &Contex
         .child(cell(Some(grows(reactions)[0]), sortable(Column::Name)).h_full())
         .child(cell(Some(grows(reactions)[1]), plain("出来事")).h_full())
         .child(cell(Some(grows(reactions)[2]), plain("結果")).h_full())
+}
+
+/// The frame of the table (`DataTable`'s, not as cards): its corners, its ground, its `shadow-[…]` and its `ring-1`, a
+/// 1px line round it, which Tailwind 4 draws as a box-shadow over the others.
+fn table_frame() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .rounded(px(RADIUS_2XL))
+        .overflow_hidden()
+        .bg(BACKGROUND())
+        .shadow(vec![
+            BoxShadow {
+                color: hsla(0., 0., 0., 0.04),
+                offset: point(px(0.), px(1.)),
+                blur_radius: px(2.),
+                spread_radius: px(0.),
+                inset: false,
+            },
+            BoxShadow {
+                color: hsla(0., 0., 0., 0.2),
+                offset: point(px(0.), px(24.)),
+                blur_radius: px(48.),
+                spread_radius: px(-32.),
+                inset: false,
+            },
+            BoxShadow {
+                color: hairline().into(),
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(0.),
+                spread_radius: px(1.),
+                inset: false,
+            },
+        ])
 }
 
 /// The cards' header: the column to sort by, and which way (`DataTable`'s `select` and its button).
@@ -1308,6 +1320,21 @@ mod tests {
             assert_eq!(page.runs_error.as_deref(), Some("読めません"));
             assert!(!page.result("m2", "r3", &failed));
         });
+    }
+
+    // `DataTable`'s frame of the table, `ring-1 ring-white/[0.07]` besides its `shadow-[…]`: Tailwind 4 draws both,
+    // the ring a 1px line round the frame, as a box-shadow over the other.
+    #[test]
+    fn the_table_s_frame_has_gasho_web_s_ring_round_it() {
+        let mut frame = table_frame();
+        let shadows = frame.style().box_shadow.clone().expect("it has shadows");
+        let ring = shadows.last().expect("the ring, over the others");
+        assert_eq!(
+            (ring.offset, ring.blur_radius, ring.spread_radius, ring.inset),
+            (point(px(0.), px(0.)), px(0.), px(1.), false),
+            "{shadows:?}"
+        );
+        assert_eq!(ring.color, hairline().into());
     }
 
     #[test]

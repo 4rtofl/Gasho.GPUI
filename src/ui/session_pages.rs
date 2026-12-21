@@ -5126,6 +5126,28 @@ mod card_tests {
         assert!(!drawn(cx, "waiting-steps-aside"));
     }
 
+    // gasho-web's `StepsList`: a step before the last is as high as its mark and the line down to the next
+    // (`my-[3px] min-h-3.5`), 40px, though its words take 34px with the room under them (`pb-3.5`).
+    #[test]
+    fn a_step_before_the_last_is_as_high_as_its_mark_and_the_line_down() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, "idle", false);
+        let turn = waiting_turn(
+            "a",
+            "任せて",
+            &[
+                ("起票", "completed"),
+                ("マージを待つ", "in_progress"),
+                ("報告", "pending"),
+            ],
+            "任せました。",
+        );
+        show(&root, cx, "idle", true, &[turn]);
+        let first = bounds(cx, "waiting-step-0");
+        assert_eq!(first.size.height, px(20. + 3. + 14. + 3.), "{first:?}");
+        assert_eq!(bounds(cx, "waiting-step-1").top(), first.bottom());
+    }
+
     /// A window on the pages of s1 of m1, a session of `agent` (none: Claude Code's) stopped: a turn whose answer asked,
     /// then one whose answer was done, each titled from the mark its answer began with.
     fn of_agent<'a>(app: &'a mut TestAppContext, agent: Option<&str>) -> (Entity<Root>, &'a mut VisualTestContext) {

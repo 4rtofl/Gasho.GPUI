@@ -274,7 +274,8 @@ pub fn machine_part(m: &MachineInfo, o: &PartOf, t: &impl Times) -> Part {
     part
 }
 
-/// The Gasho server, as [`machine_part`] (gasho-web's `hubPart`).
+/// The Gasho server, as [`machine_part`] (gasho-web's `hubPart`). While it cannot be reached, it tells no version
+/// 「すべて更新」 would take it to (gasho-web's `hubTo`).
 pub fn hub_part(server: Option<&ServerInfo>, connected: bool, o: &PartOf, t: &impl Times) -> Part {
     let update = server.and_then(|s| s.update.as_ref());
     let progress = update.and_then(|u| u.progress.as_ref());
@@ -282,7 +283,7 @@ pub fn hub_part(server: Option<&ServerInfo>, connected: bool, o: &PartOf, t: &im
     let mut part = Part {
         machine: None,
         name: "Gasho サーバー".into(),
-        to: o.to.clone(),
+        to: o.to.clone().filter(|_| connected),
         ..Part::default()
     };
     follow(&mut part, progress, connected, &HUB_STEP_LABEL, t);

@@ -791,7 +791,8 @@ enum Press {
 }
 
 /// 「入れる」 or 「更新」, and what they are doing and did (as EasyUI's Morphing Button changes its label in place);
-/// 「入れている」 opens the detail. 「入れる」 and its states show only an icon, their name in the tooltip.
+/// 「入れている」 opens the detail. 「入れる」 and its states show only an icon, their name in the tooltip;
+/// 「入れました」 is drawn as 「入れている」, so that nothing moves when its time is up.
 fn card_button(
     e: &PluginEntry,
     state: &CardState,
@@ -813,7 +814,7 @@ fn card_button(
             Press::Update,
             busy != Some(Op::Enable) && !state.updating_all,
         ),
-        _ if e.info.is_some() => (5, "入れている", Look::Plain, Press::Open, true),
+        _ if e.info.is_some() => (2, "入れている", Look::Plain, Press::Open, true),
         _ => (6, "入れる", Look::Primary, Press::Install, installable),
     };
     let enabled = enabled && (press == Press::Open || online);
@@ -865,7 +866,7 @@ fn card_button(
                     .over(&layer)
                     .into_any_element(),
                 ),
-                2 | 5 => Some(icon("check", 16., MUTED_FG()).into_any_element()),
+                2 => Some(icon("check", 16., MUTED_FG()).into_any_element()),
                 3 => Some(icon("check", 14., MUTED_FG()).into_any_element()),
                 6 => Some(icon("plus", 16., BACKGROUND()).into_any_element()),
                 _ => None,
@@ -1353,6 +1354,24 @@ mod tests {
             root.update(cx, |root, cx| root.close_modal(cx));
             redraw(&root, cx);
         }
+    }
+
+    // gasho-web's `CardButton`: 「入れている」 shows its icon alone, its name in the tooltip, as 「入れました」 does
+    // (`key.startsWith("install")`).
+    #[gpui::test]
+    fn an_installed_plugin_s_button_shows_its_icon_alone(app: &mut TestAppContext) {
+        let (root, cx) = window(app);
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.catalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+                {"id": "a", "version": "1.0.0", "api": "1.0"}]}))
+            .unwrap();
+        });
+        advance(&root, cx, Duration::from_secs(1));
+        let label = cx.debug_bounds("plugin-card-label-a").expect("drawn");
+        assert!(label.size.width <= px(16.), "the check alone, no words: {label:?}");
     }
 
     // gasho-web's 「入れました」「更新しました」 stay on a card's button for 2 seconds (`DONE_MS`).

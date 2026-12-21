@@ -1609,6 +1609,7 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
         .and_then(|(m, s)| other_account(m, s))
         .map(|a| account_name(a).to_owned());
     div()
+        .debug_selector(|| "session-header".into())
         .flex_none()
         .flex()
         .flex_col()
@@ -1617,19 +1618,24 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
         .py_3()
         .border_b_1()
         .border_color(border())
+        // gasho-web's `BackLink` is an `inline-flex` button on a line of the header's own text (16px,
+        // `leading-normal`): the line is 18.5px high, the button 2.5px down it.
         .child(
-            div()
-                .id("back-home")
-                .flex()
-                .items_center()
-                .gap_1()
-                .tw_text_xs()
-                .text_color(MUTED_FG())
-                .cursor_pointer()
-                .hover_now(|b| b.text_color(FOREGROUND()))
-                .on_click(cx.listener(|this, _, _, cx| this.close_session(cx)))
-                .child(icon("arrow-left", 14., MUTED_FG()))
-                .child("ホーム"),
+            div().flex().h(px(18.5)).pt(px(2.5)).child(
+                div()
+                    .id("back-home")
+                    .debug_selector(|| "back-home".into())
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .tw_text_xs()
+                    .text_color(MUTED_FG())
+                    .cursor_pointer()
+                    .hover_now(|b| b.text_color(FOREGROUND()))
+                    .on_click(cx.listener(|this, _, _, cx| this.close_session(cx)))
+                    .child(icon("arrow-left", 14., MUTED_FG()))
+                    .child("ホーム"),
+            ),
         )
         .child(
             div()
@@ -3612,6 +3618,29 @@ mod header_tests {
             assert!(titled(cx, selector), "{selector}");
         }
         assert!(!titled(cx, "meta-repo"), "the repository has none");
+    }
+
+    // gasho-web's `BackLink` is an `inline-flex` button on a line of the header's own text (16px, `leading-normal`):
+    // that line is 18.5px high, the button 2.5px down it, so that what follows it in the header (`space-y-2`) comes
+    // 2.5px lower than under a button of 16px alone.
+    #[test]
+    fn the_header_s_lines_are_where_gasho_web_s_are() {
+        let mut app = TestAppContext::single();
+        let (_, cx) = on(&mut app, WIDE, machine("0.11.0", json!({})), None);
+        let header = cx.debug_bounds("session-header").expect("the header");
+        let home = cx.debug_bounds("back-home").expect("ホーム");
+        let place = cx.debug_bounds("header-place").expect("the place");
+        assert_eq!(
+            home.top() - header.top(),
+            px(12. + 2.5),
+            "`py-3`, then 2.5px down its line"
+        );
+        assert_eq!(home.size.height, px(16.));
+        assert_eq!(
+            place.top() - header.top(),
+            px(12. + 18.5 + 8. + 28.),
+            "under the line, `space-y-2` and the name"
+        );
     }
 
     fn config_file() -> PathBuf {

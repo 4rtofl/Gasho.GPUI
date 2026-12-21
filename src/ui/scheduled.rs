@@ -37,12 +37,15 @@ fn offset(at: i64) -> i64 {
     offset_seconds(at.div_euclid(1000))
 }
 
+/// The icon of scheduled messages, gasho-web's `CalendarClock`.
+const ICON: &str = "calendar-clock";
+
 /// ＋'s 「メッセージを予約」: where the working server keeps scheduled messages.
 pub(super) fn plus_item(machine: &MachineInfo) -> Option<PlusItem> {
     machine.can_schedule_messages.then(|| PlusItem {
         id: "schedule",
         label: "メッセージを予約".into(),
-        icon: "calendar-days",
+        icon: ICON,
         disabled: None,
         run: |root, window, cx| root.open_schedule(None, window, cx),
     })
@@ -122,7 +125,7 @@ pub(super) fn render(
             .child(
                 div()
                     .mt(px(1.))
-                    .child(icon("calendar-days", 14., rgb(if failed { RED_400 } else { SKY_300 }))),
+                    .child(icon(ICON, 14., rgb(if failed { RED_400 } else { SKY_300 }))),
             )
             .child(
                 div()
@@ -157,7 +160,7 @@ pub(super) fn render(
         row(false)
             .items_center()
             .debug_selector(|| "schedule-chosen".into())
-            .child(icon("calendar-days", 14., rgb(SKY_300)))
+            .child(icon(ICON, 14., rgb(SKY_300)))
             .child(
                 div()
                     .flex_1()
@@ -342,6 +345,7 @@ impl Root {
 mod tests {
     use super::*;
 
+    // gasho-web's 「メッセージを予約」, with `CalendarClock` as the messages over the box have.
     #[test]
     fn plus_has_the_item_only_where_the_working_server_keeps_them() {
         let keeps = MachineInfo {
@@ -351,6 +355,7 @@ mod tests {
         assert!(
             plus_item(&keeps).is_some_and(|item| item.id == "schedule" && item.label.as_ref() == "メッセージを予約")
         );
+        assert_eq!(plus_item(&keeps).map(|item| item.icon), Some("calendar-clock"));
         assert!(plus_item(&MachineInfo::default()).is_none());
     }
 
