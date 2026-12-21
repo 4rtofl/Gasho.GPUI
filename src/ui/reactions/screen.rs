@@ -96,7 +96,14 @@ fn reaction_list(
             .debug_selector(move || selector.clone())
             .on_click(cx.listener(move |this, _, _, cx| this.open_reaction(&machine, &id, cx)))
             .child(row_glyph(&text, emoji, super::dim(r.automation)))
-            .child(div().flex_1().min_w_0().truncate().child(r.automation.name.clone()))
+            .child(
+                div()
+                    .when(current, |b| b.debug_selector(|| "reaction-current".into()))
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(r.automation.name.clone()),
+            )
             .when(root.reactions.is_unread(r), |b| {
                 b.child(
                     div()

@@ -851,6 +851,7 @@ pub(super) fn render_page(root: &Root, live: &Live, narrow: bool, cx: &Context<R
                 .tw_text_sm()
                 .child(
                     div()
+                        .debug_selector(|| "accounts-title".into())
                         .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("アカウント"))
                         .child(div().text_color(MUTED_FG()).child(note)),
                 )
@@ -1942,5 +1943,45 @@ mod tests {
         let [hint, command] = ["login-hint", "login-command"]
             .map(|name| cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is drawn")));
         assert_eq!(command.top() - hint.bottom(), px(6.));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod window_tests {
+    use gpui::{TestAppContext, size};
+
+    use super::super::parts::window_for_test;
+    use super::super::tests::root_for_test;
+    use super::*;
+
+    // The parent's 2: gasho-web's `AccountsView` is `p-4 md:p-6`, 16px in from its page in a window narrower than
+    // 768px and 24px from there, by the window's width.
+    #[test]
+    fn the_screen_is_16px_in_below_768px_and_24px_from_there() {
+        for (width, padding) in [(720., 16.), (767., 16.), (768., 24.), (1280., 24.)] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window_for_test(&mut app, |cx| {
+                let mut root = root_for_test("m1", "s1", cx);
+                root.go(super::super::Route::Accounts, cx);
+                root
+            });
+            cx.simulate_resize(size(px(width), px(900.)));
+            for _ in 0..2 {
+                root.update(cx, |_, cx| cx.notify());
+                cx.run_until_parked();
+            }
+            let page = cx.debug_bounds("accounts-page").expect("the screen is drawn");
+            let title = cx.debug_bounds("accounts-title").expect("its title is drawn");
+            let padding = px(padding);
+            assert_eq!(
+                (
+                    title.left() - page.left(),
+                    title.top() - page.top(),
+                    page.right() - title.right()
+                ),
+                (padding, padding, padding),
+                "{width}"
+            );
+        }
     }
 }

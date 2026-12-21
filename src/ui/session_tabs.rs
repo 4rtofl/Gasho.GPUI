@@ -2765,6 +2765,42 @@ mod dragging {
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
+    // The parent's 5 (gasho-web's tabs' `nav`, `px-2 md:px-4`): the row's first button is 8px in from its start in a
+    // window narrower than 768px, 16px from there, on a session's page and on a worktree's alike.
+    #[test]
+    fn the_tabs_are_8px_in_from_the_row_s_start_below_768px_and_16px_from_there() {
+        for (width, inset) in [(720., 8.), (767., 8.), (768., 16.), (1280., 16.)] {
+            let path = config_file(BTreeMap::new());
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &path, &S, width);
+            let inset = px(inset);
+            let row = cx.debug_bounds("tabs").expect("the tabs' row");
+            let history = cx.debug_bounds("tabs-history").expect("the history's button");
+            assert_eq!(history.left() - row.left(), inset, "{width}, a session's");
+            root.update(cx, |root, cx| {
+                root.go(
+                    Route::Worktree {
+                        machine: "m1".into(),
+                        path: "/repo".into(),
+                    },
+                    cx,
+                )
+            });
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            assert!(
+                cx.debug_bounds("worktree-name").is_some(),
+                "{width}: the worktree's page"
+            );
+            let row = cx.debug_bounds("tabs").expect("the tabs' row");
+            let history = cx.debug_bounds("tabs-history").expect("the history's button");
+            assert_eq!(history.left() - row.left(), inset, "{width}, a worktree's");
+            std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        }
+    }
+
     #[test]
     fn the_tab_of_the_session_opened_is_scrolled_into_view_from_the_start_of_the_row() {
         let path = config_file(BTreeMap::new());

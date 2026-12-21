@@ -3248,6 +3248,7 @@ fn render_hints(
         .when(session.managed, |b| {
             b.child(
                 div()
+                    .debug_selector(|| "hints-count".into())
                     .flex_none()
                     .tabular_nums()
                     // gasho-web's `over && "text-rose-500"`: red only past the limit.
@@ -3470,12 +3471,17 @@ mod chat_box_tests {
 
     /// A window 1200px wide on the session s1, idle, with what `session` says of it besides.
     fn window(app: &mut TestAppContext, session: Value) -> (Entity<Root>, &mut VisualTestContext) {
+        window_at(app, 1200., session)
+    }
+
+    /// [`window`], `width` wide.
+    fn window_at(app: &mut TestAppContext, width: f32, session: Value) -> (Entity<Root>, &mut VisualTestContext) {
         let (root, cx) = window_for_test(app, move |cx| {
             let mut root = root_for_test("m1", "s1", cx);
             set_session(&mut root, &session);
             root
         });
-        cx.simulate_resize(size(px(1200.), px(900.)));
+        cx.simulate_resize(size(px(width), px(900.)));
         cx.run_until_parked();
         (root, cx)
     }
@@ -3563,6 +3569,50 @@ mod chat_box_tests {
         assert_eq!(count.right() + px(8.), send.left());
         // `text-[11.5px]` on the page's lines of 1.5 (17.25px), on whole pixels.
         assert_eq!(count.size.height, px(17.));
+    }
+
+    // gasho-web's session screen in a window narrower than `DESKTOP` (768px): `PromptInput` with `showCount={!phone}` and
+    // `hint={phone ? false : undefined}`. Under the box, no line of the keys and the count: what the session says follows
+    // the box (`mt-1.5`), and the count shows beside the send button once the text passes 85% of the limit
+    // (`nearLimit && !showCount`). The box's own error still takes the line (`min-h-[1.5rem] pt-2`), with no count. From
+    // 768px, the line of the keys and the count, and none beside the send button.
+    #[test]
+    fn below_768px_the_box_has_no_keys_nor_count_under_it_and_the_count_shows_beside_send_near_the_limit() {
+        for width in [720., 767.] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window_at(&mut app, width, json!({"pendingInputs": 1}));
+            let message_box = bounds(&root, "message-box", cx).expect("the box is drawn");
+            assert!(cx.debug_bounds("hints").is_none(), "{width}");
+            let status = cx.debug_bounds("session-status").expect("the status is drawn");
+            assert_eq!(status.top(), message_box.bottom() + px(6.), "{width}");
+            type_in(&root, &"a".repeat(17_000), cx);
+            assert!(bounds(&root, "chat-count", cx).is_none(), "{width}");
+            type_in(&root, &"a".repeat(17_001), cx);
+            let count = bounds(&root, "chat-count", cx).expect("the count is drawn");
+            let send = cx.debug_bounds("send").expect("the send button is drawn");
+            assert_eq!(count.right() + px(8.), send.left(), "{width}");
+            assert!(cx.debug_bounds("hints").is_none(), "{width}");
+
+            let failed: CommandResult =
+                serde_json::from_value(json!({"ok": false, "error": "セッションが見つかりません。"}))
+                    .expect("a result");
+            root.update(cx, |root, cx| {
+                root.sending_inputs.push(Sending::for_test(("m1", "s1"), "r1", "hi"));
+                root.handle_input_result("r1", &failed, cx);
+            });
+            let message_box = bounds(&root, "message-box", cx).expect("the box is drawn");
+            let line = cx.debug_bounds("hints").expect("the error's line");
+            assert_eq!(line.top(), message_box.bottom(), "{width}");
+            assert!(cx.debug_bounds("send-failed").is_some(), "{width}");
+            assert!(cx.debug_bounds("hints-count").is_none(), "{width}");
+        }
+
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_at(&mut app, 768., json!({}));
+        assert!(bounds(&root, "hints", cx).is_some());
+        assert!(cx.debug_bounds("hints-count").is_some());
+        type_in(&root, &"a".repeat(17_001), cx);
+        assert!(bounds(&root, "chat-count", cx).is_none(), "it is under the box");
     }
 
     // gasho-web's PromptInput says 「送れませんでした。入力は欄に戻しました。」 for 5 seconds on its line under the box,
