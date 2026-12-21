@@ -127,8 +127,8 @@ use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
-    ANTIGRAVITY, ANTIGRAVITY_USAGE, BETA_FEATURES, CLAUDE, CODEX, ClientToHub, CommandResult, FEATURES,
-    GashoNotification, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PROMPT_TOOLS,
+    ANTIGRAVITY, ANTIGRAVITY_USAGE, BETA_FEATURES, CLAUDE, CODEX, CTRL_ENTER_SEND, ClientToHub, CommandResult,
+    FEATURES, GashoNotification, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PROMPT_TOOLS,
     PastConversation, PermissionDecision, PlanMode, QuestionAnswer, SENJU, SentFileKind, SessionInfo, SessionProfile,
     SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, UNIFIED_ACCOUNTS, Watching,
     WorktreeHeading, agent_of, agent_speaker, display_name,
@@ -2453,6 +2453,8 @@ pub struct Root {
     reactions: reactions::Reactions,
     chat_text_size: u16,
     notify: config::Notify,
+    /// 「Ctrl+Enter で送信する」 as chosen in 「一般」: used only while the Beta feature [`CTRL_ENTER_SEND`] is on.
+    ctrl_enter_send: bool,
     window_active: bool,
     parts: parts::Parts,
 }
@@ -2470,6 +2472,7 @@ impl Root {
             .unwrap_or(config::CHAT_TEXT_DEFAULT)
             .clamp(config::CHAT_TEXT_MIN, config::CHAT_TEXT_MAX);
         let notify = saved.as_ref().and_then(|c| c.notify.clone()).unwrap_or_default();
+        let ctrl_enter_send = saved.as_ref().is_some_and(|c| c.ctrl_enter_send);
         let settings = settings::Settings::opened(saved.as_ref().map_or(&[], |c| &c.settings_open));
         let home_tiles = home::TileOrder::new(saved.as_ref().map_or(&[], |c| &c.home_tile_order), cx);
         let tab_sort = session_tabs::TabSort::new(saved.as_ref().map(|c| c.tab_order.clone()).unwrap_or_default());
@@ -2670,6 +2673,7 @@ impl Root {
             reactions,
             chat_text_size,
             notify,
+            ctrl_enter_send,
             window_active: window.is_window_active(),
             parts: parts::Parts::new(cx),
         };
@@ -5440,6 +5444,10 @@ impl Render for Root {
                 window.blur(cx);
             }
         }
+        let ctrl_enter_send = self.ctrl_enter_send && live.machines.beta_enabled(CTRL_ENTER_SEND);
+        if self.inputs[INPUT].read(cx).is_ctrl_enter_send() != ctrl_enter_send {
+            self.inputs[INPUT].update(cx, |input, _| input.set_ctrl_enter_send(ctrl_enter_send));
+        }
         let lists = self.lists(live);
         let main_width = self.room();
         // While the window is narrow, the files or the Git graph take the conversation's place, as on gasho-web.
@@ -6239,6 +6247,7 @@ impl Root {
             live,
             size: self.chat_text_size,
             notify: &self.notify,
+            ctrl_enter_send: self.ctrl_enter_send,
             settings: &self.settings,
             inputs: &self.inputs,
             narrow: self.sidebar.narrow,
@@ -9082,6 +9091,7 @@ mod tests {
                             reactions_opened: Default::default(),
                             reactions_last: None,
                             session_header_hidden: false,
+                            ctrl_enter_send: false,
                         },
                     )
                     .unwrap();
@@ -9422,6 +9432,7 @@ mod tests {
             reactions: reactions::Reactions::default(),
             chat_text_size: config::CHAT_TEXT_DEFAULT,
             notify: config::Notify::default(),
+            ctrl_enter_send: false,
             window_active: false,
             parts: parts::Parts::new(cx),
         }

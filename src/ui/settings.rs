@@ -76,6 +76,7 @@ enum Section {
     Channel,
     SidebarItems,
     Qwen,
+    CtrlEnterSend,
 }
 
 impl Section {
@@ -170,6 +171,14 @@ impl Section {
                 concat!(
                     "On のあいだは、公開された新しいバージョンと Beta 機能を受け取ります（Beta）。",
                     "Off にすると、Beta で試し終えたバージョンだけを受け取ります（Stable）。どの端末でも同じです。"
+                ),
+            ),
+            Self::CtrlEnterSend => (
+                "keyboard",
+                "Ctrl+Enter で送信する",
+                concat!(
+                    "オンのときは、入力欄で Enter は改行になり、Ctrl+Enter（macOS は ⌘+Enter）で送信します。",
+                    "オフのときは、Enter で送信し、Shift+Enter で改行します。"
                 ),
             ),
             Self::Versions => (
@@ -277,6 +286,7 @@ impl HeadingChanges {
 pub(super) struct Settings {
     text_error: Option<SharedString>,
     notify_error: Option<SharedString>,
+    ctrl_enter_send_error: Option<SharedString>,
     agent: Change,
     model: Change,
     effort: Change,
@@ -477,6 +487,18 @@ impl Root {
             .save_config(|saved| saved.chat_text_size = (size != CHAT_TEXT_DEFAULT).then_some(size))
             .err()
             .map(|e| format!("文字の大きさを保存できませんでした。{e}").into());
+        cx.notify();
+    }
+
+    fn set_ctrl_enter_send(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.task.is_some() {
+            return;
+        }
+        self.ctrl_enter_send = on;
+        self.settings.ctrl_enter_send_error = self
+            .save_config(|saved| saved.ctrl_enter_send = on)
+            .err()
+            .map(|e| format!("送信のしかたを保存できませんでした。{e}").into());
         cx.notify();
     }
 
@@ -878,6 +900,8 @@ pub(super) struct Page<'a> {
     pub(super) live: &'a Live,
     pub(super) size: u16,
     pub(super) notify: &'a config::Notify,
+    /// 「Ctrl+Enter で送信する」 as chosen.
+    pub(super) ctrl_enter_send: bool,
     pub(super) settings: &'a Settings,
     pub(super) inputs: &'a [Entity<TextInput>],
     /// The window is narrower than [`super::sidebar::NARROW`].
@@ -952,6 +976,14 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
         _ => {}
     }
     let mut shown = Vec::new();
+    if wanted(Category::General) {
+        shown.push(unbodied(
+            Section::CtrlEnterSend,
+            Section::CtrlEnterSend.heading().2.into(),
+            ctrl_enter_send_switch(page.ctrl_enter_send, settings, cx),
+            notes(error(settings.ctrl_enter_send_error.as_ref())),
+        ));
+    }
     if wanted(Category::Display) {
         shown.push(accordion(
             Section::Text,
@@ -1610,6 +1642,21 @@ fn accordion_described(
     notes: Option<Div>,
     body_of: impl FnOnce() -> Div,
 ) -> Div {
+    let index = section as usize;
+    // Columns, not blocks: in the app, a block gave its body the width of the body's content instead of the card's,
+    // so the rows were squeezed or ran out of the card.
+    let body = div()
+        .flex()
+        .flex_col()
+        .px_4()
+        .pb_4()
+        .child(body_of().debug_selector(move || format!("settings-body-{index}")));
+    unbodied(section, description, action, notes).child(body)
+}
+
+/// A section of the settings with nothing under its heading and its notes (gasho-web's `SettingsCard` without
+/// `children`, whose body is `empty:hidden`).
+fn unbodied(section: Section, description: SharedString, action: AnyElement, notes: Option<Div>) -> Div {
     let (glyph, title, _) = section.heading();
     let index = section as usize;
     let title = div()
@@ -1629,17 +1676,6 @@ fn accordion_described(
                 .children(section.scope().map(nav::scope_chip)),
         )
         .child(div().mt(px(2.)).tw_text_xs().text_color(MUTED_FG()).child(description));
-    // Columns, not blocks: in the app, a block gave its body the width of the body's content instead of the card's,
-    // so the rows were squeezed or ran out of the card.
-    let body = |body: Div| {
-        div()
-            .flex()
-            .flex_col()
-            .px_4()
-            .pb_4()
-            .child(body.debug_selector(move || format!("settings-body-{index}")))
-            .into_any_element()
-    };
     div()
         .flex()
         .flex_col()
@@ -1677,7 +1713,6 @@ fn accordion_described(
                 ),
         )
         .children(notes)
-        .child(body(body_of()))
 }
 
 /// The stop of the name of the heading `id`, which the keys come back to as its field is left by Enter.
@@ -1916,6 +1951,18 @@ fn notify_switch(notify: &config::Notify, settings: &Settings, cx: &Context<Root
         &settings.stops.get("notify-enabled", cx),
         BUTTON_KEYS,
         Some(act(cx, move |this, _, cx| this.switch_notify(!on, cx))),
+    )
+}
+
+/// The switch beside 「Ctrl+Enter で送信する」.
+fn ctrl_enter_send_switch(on: bool, settings: &Settings, cx: &Context<Root>) -> AnyElement {
+    pressable(
+        switch("ctrl-enter-send", on, true)
+            .debug_selector(|| "ctrl-enter-send".into())
+            .tooltip(tooltip::text("Ctrl+Enter で送信する")),
+        &settings.stops.get("ctrl-enter-send", cx),
+        BUTTON_KEYS,
+        Some(act(cx, move |this, _, cx| this.set_ctrl_enter_send(!on, cx))),
     )
 }
 
@@ -3928,6 +3975,73 @@ mod screen_tests {
         assert_eq!(after.0, before.0.map(|n| n + 1), "the sample's fold");
         assert_eq!(after.1, before.1, "not the session's");
     }
+    // 「一般」's 「Ctrl+Enter で送信する」 (4rtofl/Gasho.Epic#1035): shown, and used by the message box, only while its
+    // Beta feature is on; the switch saves it for the next run, and it is kept while the feature is off.
+    #[gpui::test]
+    fn ctrl_enter_send_is_switched_in_general_while_its_beta_feature_is_on(app: &mut TestAppContext) {
+        use super::super::INPUT;
+
+        let path = config_path();
+        let (root, cx) = screen(app, json!({"version": "1.0.0"}), machine(&[], &json!([])));
+        root.update(cx, |root, _| root.path = Ok(path.clone()));
+        let beta = |root: &Entity<Root>, cx: &mut VisualTestContext, on: bool| {
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.beta = serde_json::from_value(json!({"channel": "beta", "features": [{
+                    "id": "ctrl-enter-send", "name": "Ctrl+Enter で送信", "description": "説明",
+                    "epic": "4rtofl/Gasho.Epic#1035", "status": "trial", "default": false,
+                    "on": on, "chosen": on, "enabled": on
+                }]}))
+                .unwrap();
+                root.settings.nav.category = Some(Category::General);
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+        // Whether 「一般」 is listed first, what it says, what is chosen, and how the message box sends.
+        let state = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, cx| {
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                let rows = nav::categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
+                let general = rows.first().filter(|row| row.id == Category::General);
+                (
+                    general.map(|row| row.value.clone()),
+                    root.ctrl_enter_send,
+                    root.inputs[INPUT].read(cx).is_ctrl_enter_send(),
+                )
+            })
+        };
+        let switch = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            let at = at(cx, "ctrl-enter-send").center();
+            cx.simulate_click(at, gpui::Modifiers::none());
+            redraw(root, cx);
+        };
+        let saved = || config::load(&path).unwrap().expect("written").ctrl_enter_send;
+
+        let (off, on) = (
+            Some("Ctrl+Enter で送信 オフ".to_owned()),
+            Some("Ctrl+Enter で送信 オン".to_owned()),
+        );
+        beta(&root, cx, false);
+        assert_eq!(state(&root, cx), (None, false, false), "Stable or Off: not listed");
+        beta(&root, cx, true);
+        assert_eq!(state(&root, cx), (off.clone(), false, false), "off at first");
+        switch(&root, cx);
+        assert_eq!(state(&root, cx), (on.clone(), true, true));
+        assert!(saved());
+        beta(&root, cx, false);
+        assert_eq!(state(&root, cx), (None, true, false), "kept, but not used");
+        beta(&root, cx, true);
+        assert_eq!(state(&root, cx), (on, true, true));
+        switch(&root, cx);
+        assert_eq!(state(&root, cx), (off, false, false));
+        assert!(!saved());
+    }
+
     // gasho-web's `gasho.settingsOpen`: the plugins' sections left open are kept, by their keys, as other settings are
     // saved.
     #[gpui::test]
