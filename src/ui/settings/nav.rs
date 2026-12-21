@@ -12,7 +12,7 @@ use crate::ui::theme::NEUTRAL_300;
 use crate::ui::theme::rgb;
 use egpui::{SidebarLook, SidebarRow};
 use gasho_gpui::config;
-use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, OTHER_AGENTS, QWEN, agent_name};
+use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, CTRL_ENTER_SEND, OTHER_AGENTS, QWEN, agent_name};
 use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, SharedString, Window, div, prelude::*, px};
 use std::rc::Rc;
 
@@ -44,6 +44,8 @@ pub(in crate::ui) enum Category {
     Sidebar,
     Plugins,
     About,
+    /// Last, though listed first: a category's controls are known by its number here.
+    General,
 }
 
 impl Category {
@@ -60,6 +62,7 @@ impl Category {
     /// `CATEGORY_WORDS` with this app's settings.
     fn words(self) -> &'static str {
         match self {
+            Self::General => "Ctrl+Enter で送信する Enter 改行 送信",
             Self::Display => "会話の文字の大きさ 見本 標準に戻す",
             Self::Notify => "デスクトップ通知 この端末に通知する ホームに出す通知 完了 確認待ち 入力待ち エラー",
             Self::Claude => "既定のエージェント 既定のモデル 既定の Effort Opus Fable Sonnet Haiku",
@@ -80,6 +83,9 @@ impl Category {
 pub(super) const THIS_DEVICE: &str = "この端末だけ";
 pub(super) const EVERY_DEVICE: &str = "どの端末でも同じ";
 
+/// neutral-600: the tiles of 「一般」 and 「バージョン」.
+const NEUTRAL_600: u32 = 0x525252;
+
 /// fuchsia-700: the tile of 「プラグイン」.
 const FUCHSIA_700: u32 = 0xa800b7;
 /// violet-700: the tile of Qwen Code's defaults.
@@ -90,7 +96,7 @@ const AGENTS_HEADING: &str = "新しいセッションの既定";
 
 /// The groups the categories are listed in, apart; the agents' under a heading of their own.
 const GROUPS: [(Option<&str>, &[Category]); 4] = [
-    (None, &[Category::Display, Category::Notify]),
+    (None, &[Category::General, Category::Display, Category::Notify]),
     (
         Some(AGENTS_HEADING),
         &[Category::Claude, Category::Codex, Category::Antigravity, Category::Qwen],
@@ -107,7 +113,7 @@ pub(super) struct Row {
     /// The color of its icon's tile.
     tile: u32,
     /// What it is set to now: its row's second line.
-    value: String,
+    pub(super) value: String,
     /// 「既定」 on the default agent's row.
     default: bool,
     scope: Option<&'static str>,
@@ -148,13 +154,25 @@ impl Nav {
 }
 
 /// The categories shown, in their order: those whose settings this Gasho server and its working servers have.
-fn categories(live: &Live, size: u16, notify: &config::Notify) -> Vec<Row> {
+pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_enter_send: bool) -> Vec<Row> {
     let server = live.machines.server.as_ref();
     let machines = &live.machines.list;
     let default_agent = server
         .and_then(|s| s.default_agent.as_deref())
         .filter(|_| shows_default_agent(live));
-    let mut rows = vec![
+    // It has only 「Ctrl+Enter で送信する」, so it is there only with the Beta feature of it.
+    let general = live.machines.beta_enabled(CTRL_ENTER_SEND).then(|| Row {
+        id: Category::General,
+        name: "一般",
+        icon: "settings",
+        tile: NEUTRAL_600,
+        value: format!("Ctrl+Enter で送信 {}", if ctrl_enter_send { "オン" } else { "オフ" }),
+        default: false,
+        scope: Some(THIS_DEVICE),
+        words: String::new(),
+    });
+    let mut rows: Vec<Row> = general.into_iter().collect();
+    rows.extend([
         Row {
             id: Category::Display,
             name: "表示",
@@ -179,7 +197,7 @@ fn categories(live: &Live, size: u16, notify: &config::Notify) -> Vec<Row> {
             scope: None,
             words: String::new(),
         },
-    ];
+    ]);
     if let Some(server) = server {
         let (model, model_name) = selected_model(server.default_model.as_deref(), offers_fable(machines));
         let effort = EFFORTS
@@ -273,7 +291,7 @@ fn categories(live: &Live, size: u16, notify: &config::Notify) -> Vec<Row> {
         id: Category::About,
         name: "バージョン",
         icon: "info",
-        tile: 0x525252,
+        tile: NEUTRAL_600,
         value: format!("gasho-gpui {}", env!("CARGO_PKG_VERSION")),
         default: false,
         scope: None,
@@ -404,7 +422,7 @@ impl Root {
         let super::super::Screen::Connected(live) = &self.screen else {
             return;
         };
-        let rows = categories(live, self.chat_text_size, &self.notify);
+        let rows = categories(live, self.chat_text_size, &self.notify, self.ctrl_enter_send);
         if let Some(first) = search(&rows, &query(&self.inputs, cx)).first() {
             let id = first.id;
             self.pick_settings_category(id, cx);
@@ -414,7 +432,7 @@ impl Root {
     /// The fields the settings screen shows, in Tab order: 「設定を探す」 while it is shown (in the sidebar on a wide
     /// window, over the list on a narrow one) and the headings' while their category is.
     pub(in crate::ui) fn settings_fields(&self, live: &Live) -> &'static [usize] {
-        let rows = categories(live, self.chat_text_size, &self.notify);
+        let rows = categories(live, self.chat_text_size, &self.notify, self.ctrl_enter_send);
         let shown = self.settings.nav.shown(&rows, self.sidebar.narrow);
         let search = if self.sidebar.narrow {
             shown.is_none()
@@ -436,7 +454,7 @@ impl Root {
 /// The page of the settings: the sections of the category shown, or, on a narrow window, the list of the categories
 /// first.
 pub(super) fn render(page: &Page, cx: &Context<Root>) -> AnyElement {
-    let rows = categories(page.live, page.size, page.notify);
+    let rows = categories(page.live, page.size, page.notify, page.ctrl_enter_send);
     let Some(shown) = page.settings.nav.shown(&rows, page.narrow) else {
         return list(page, &rows, cx);
     };
@@ -563,7 +581,7 @@ fn category_stop(id: Category) -> String {
 
 /// The category row of the sidebar open: the one shown, whose ground glides to it.
 pub(super) fn open_row(page: &Page) -> Option<SharedString> {
-    let rows = categories(page.live, page.size, page.notify);
+    let rows = categories(page.live, page.size, page.notify, page.ctrl_enter_send);
     page.settings
         .nav
         .shown(&rows, false)
@@ -575,7 +593,7 @@ pub(super) fn open_row(page: &Page) -> Option<SharedString> {
 /// in its own.
 pub(super) fn render_sidebar_top(page: &Page, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
     let collapsed = look.collapsed;
-    let rows = categories(page.live, page.size, page.notify);
+    let rows = categories(page.live, page.size, page.notify, page.ctrl_enter_send);
     let query = query(page.inputs, cx);
     let found = search(&rows, &query);
     // The narrow window's list has its own 「戻る」 in place of this one: the two are not drawn at once.
@@ -649,7 +667,7 @@ fn pressed_row(row: SidebarRow, focus: &FocusHandle, act: impl Fn(&mut Window, &
 /// as the sidebar's rows do.
 pub(super) fn render_sidebar_list(page: &Page, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
     let (collapsed, labels) = (look.collapsed, look.labels);
-    let rows = categories(page.live, page.size, page.notify);
+    let rows = categories(page.live, page.size, page.notify, page.ctrl_enter_send);
     let query = query(page.inputs, cx);
     let found = search(&rows, &query);
     let item = |row: &Row| {
@@ -926,7 +944,7 @@ mod tests {
                     let Screen::Connected(live) = &root.screen else {
                         panic!("expected connected screen");
                     };
-                    let rows = categories(live, root.chat_text_size, &root.notify);
+                    let rows = categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
                     root.settings.nav.shown(&rows, root.sidebar.narrow).map(|row| row.id)
                 };
                 // Every page of it is drawn, and the sidebar is the categories' on a wide window only.
@@ -1295,7 +1313,7 @@ mod tests {
                     panic!("expected connected screen");
                 };
                 let sidebar = |live: &Live| {
-                    categories(live, size, &notify)
+                    categories(live, size, &notify, false)
                         .into_iter()
                         .find(|row| row.id == Category::Sidebar)
                         .map(|row| row.value)
@@ -1352,14 +1370,14 @@ mod tests {
                     live.machines.server = Some(
                         serde_json::from_value(json!({"version": "1.0.0", "agentDefaults": {"codex": saved}})).unwrap(),
                     );
-                    let row = categories(live, size, &notify)
+                    let row = categories(live, size, &notify, false)
                         .into_iter()
                         .find(|row| row.id == Category::Codex)
                         .map(|row| row.value);
                     assert_eq!(row.as_deref(), Some(value), "{saved}");
                 }
                 assert!(
-                    categories(live, size, &notify)
+                    categories(live, size, &notify, false)
                         .iter()
                         .all(|row| row.id != Category::Qwen)
                 );
@@ -1377,7 +1395,7 @@ mod tests {
                     }}))
                     .unwrap(),
                 );
-                let rows = categories(live, size, &notify);
+                let rows = categories(live, size, &notify, false);
                 let qwen = rows
                     .iter()
                     .find(|row| row.id == Category::Qwen)
