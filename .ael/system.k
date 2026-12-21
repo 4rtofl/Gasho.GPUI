@@ -233,7 +233,7 @@ ael.Component("ui") {
     satisfies = [ref.requirement("work_with_sessions"), ref.requirement("same_answers_as_gasho_web")]
     consumes = [ref.interface("hub_api")]
     uses = [
-        ael.Use(ref.component("library")) {purpose = "状態・接続・設定・計算を使う。"}
+        ael.Use(ref.component("library_crate")) {purpose = "状態・接続・設定・計算を `gasho_gpui::…` で使う。"}
         ael.Use(ref.component("gpui")) {purpose = "窓を開いて描く。"}
     ]
     preserves = [ref.invariant("only_hub_client_speaks_http")]
@@ -304,7 +304,7 @@ impl.Bind(ref.component("install_worker")) {
 ael.Component("bench") {
     title = "速さの計測"
     statement = "ライブラリの重い計算の速さを、cargo の example として測る。"
-    uses = [ael.Use(ref.component("library")) {purpose = "計る計算を呼ぶ。"}]
+    uses = [ael.Use(ref.component("library_crate")) {purpose = "計る計算を `gasho_gpui::…` で呼ぶ。"}]
 }
 
 impl.Bind(ref.component("bench")) {
