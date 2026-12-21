@@ -904,6 +904,19 @@ impl TextInput {
         self
     }
 
+    /// Whether the message box sends only with Ctrl+Enter (⌘+Enter), Enter putting in a line break (「Ctrl+Enter で
+    /// 送信する」), rather than with Enter too (gasho-web's `enterToSend`).
+    pub fn set_ctrl_enter_send(&mut self, on: bool) {
+        if self.prompt {
+            self.send_with_modifier = on;
+            self.enter_sends = !on;
+        }
+    }
+
+    pub fn is_ctrl_enter_send(&self) -> bool {
+        self.send_with_modifier && !self.enter_sends
+    }
+
     pub fn question(mut self) -> Self {
         self.send_with_modifier = true;
         self.question = true;
@@ -2659,6 +2672,55 @@ mod tests {
                 "Alt+Enter breaks the line, as CodeMirror's"
             );
             assert_eq!(prompt.read(cx).text(), "hi\n\n");
+        });
+    }
+
+    // 「Ctrl+Enter で送信する」 (4rtofl/Gasho.Epic#1035): Enter and Shift+Enter put in a line break, Ctrl+Enter
+    // (⌘+Enter) sends; turned off again, Enter sends as before.
+    #[test]
+    fn prompt_with_ctrl_enter_send_breaks_the_line_on_enter_and_sends_on_ctrl_enter() {
+        with_prompt("hi", |prompt, cx, events| {
+            prompt.update(cx, |p, cx| {
+                p.set_ctrl_enter_send(true);
+                p.key_down(&key("enter"), cx);
+            });
+            assert_eq!(*events.borrow(), vec!["edited"]);
+            assert_eq!(prompt.read(cx).text(), "hi\n");
+
+            events.borrow_mut().clear();
+            prompt.update(cx, |p, cx| p.key_down(&key("shift-enter"), cx));
+            assert_eq!(*events.borrow(), vec!["edited"]);
+            assert_eq!(prompt.read(cx).text(), "hi\n\n");
+
+            events.borrow_mut().clear();
+            prompt.update(cx, |p, cx| p.key_down(&key("ctrl-enter"), cx));
+            assert_eq!(*events.borrow(), vec!["submit"]);
+            assert_eq!(prompt.read(cx).text(), "hi\n\n");
+
+            events.borrow_mut().clear();
+            prompt.update(cx, |p, cx| {
+                p.set_ctrl_enter_send(false);
+                p.key_down(&key("enter"), cx);
+            });
+            assert_eq!(*events.borrow(), vec!["submit"]);
+            assert_eq!(prompt.read(cx).text(), "hi\n\n");
+        });
+    }
+
+    // The IME's Enter confirms what is being converted, sending nothing, whichever way the box sends.
+    #[test]
+    fn prompt_sends_nothing_while_converting() {
+        with_prompt("", |prompt, cx, events| {
+            prompt.update(cx, |p, cx| p.apply_replace_and_mark_text(None, "あ", None, cx));
+            for ctrl_enter_send in [false, true] {
+                prompt.update(cx, |p, cx| {
+                    p.set_ctrl_enter_send(ctrl_enter_send);
+                    p.key_down(&key("enter"), cx);
+                    p.key_down(&key("ctrl-enter"), cx);
+                });
+                assert!(!events.borrow().contains(&"submit"), "{ctrl_enter_send}");
+                assert!(prompt.read(cx).is_composing());
+            }
         });
     }
 

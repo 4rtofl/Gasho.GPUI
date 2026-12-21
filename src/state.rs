@@ -711,8 +711,9 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// Reactions, each with its conversation, with [`REACTIONS`]; a reply's `data-table` as a figure, with
 /// [`REPLY_DATA_TABLE`]; Qwen Code's sessions, with [`QWEN_CODE`]; files attached in a chat's box, with
 /// [`CHAT_ATTACHMENTS`]; the usage limits of Antigravity's accounts, with [`ANTIGRAVITY_USAGE`]; 「アカウントを切り替え」
-/// in a session's 「＋」, with [`SESSION_ACCOUNT_SWITCH`]; the keys that go over the tabs and open the launch form and
-/// the settings, with [`TAB_SHORTCUTS`]; 「✋質問」 under the tab of a session that comes to wait for an answer, with
+/// in a session's 「＋」, with [`SESSION_ACCOUNT_SWITCH`]; 「Ctrl+Enter で送信する」 in the settings' 「一般」, with
+/// [`CTRL_ENTER_SEND`]; the keys that go over the tabs and open the launch form and the settings, with
+/// [`TAB_SHORTCUTS`]; 「✋質問」 under the tab of a session that comes to wait for an answer, with
 /// [`TAB_QUESTION_BUBBLE`]; the cards of the numbers of issues and pull requests in a reply, with
 /// [`GITHUB_REF_CARDS`]; 「CVP」 after the model of a session in the Cyber Verification Program, with
 /// [`CVP_MODEL_LABEL`].
@@ -730,6 +731,7 @@ pub const BETA_FEATURES: &[&str] = &[
     CHAT_ATTACHMENTS,
     ANTIGRAVITY_USAGE,
     SESSION_ACCOUNT_SWITCH,
+    CTRL_ENTER_SEND,
     TAB_SHORTCUTS,
     TAB_QUESTION_BUBBLE,
     GITHUB_REF_CARDS,
@@ -800,6 +802,11 @@ pub const ANTIGRAVITY_USAGE: &str = "antigravity-usage";
 /// gasho-daemon hibernates a session of Claude Code and wakes it with another account, on the same conversation. Only
 /// with a gasho-daemon that says [`MachineInfo::can_switch_account`]. Off: no such item.
 pub const SESSION_ACCOUNT_SWITCH: &str = "session-account-switch";
+
+/// The Beta feature of the settings' 「一般」 and its 「Ctrl+Enter で送信する」 (4rtofl/Gasho.Epic#1035): on there, the
+/// message box puts in a line break with Enter and sends with Ctrl+Enter (⌘+Enter). Off, neither the category nor the
+/// choice saved is seen, and Enter sends.
+pub const CTRL_ENTER_SEND: &str = "ctrl-enter-send";
 
 /// The Beta feature of the window's keys of a browser and an editor (4rtofl/Gasho.Epic#1097): Ctrl+Tab and Ctrl+Shift+Tab
 /// over the session's tabs, ⌘1–⌘9 to one of them, ⌘N to the launch form and ⌘, to the settings (Ctrl on Windows and
