@@ -437,6 +437,43 @@ mod not_shown_tests {
         assert_eq!(said.top() - home.top(), px(20. + 16.));
     }
 
+    // gasho-web's `WorktreeView` of a worktree in the sidebar puts 「ホーム」 under `space-y-4`: the button's own
+    // margin ends the line it is on, so the worktree's name begins 32px under the button's top, not 36.
+    #[test]
+    fn a_worktree_s_name_begins_under_home_and_its_margin() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, true, json!([]));
+        root.update(cx, |root, cx| {
+            let kept = gasho_gpui::worktree::Kept {
+                worktrees: vec![gasho_gpui::worktree::Remembered {
+                    machine: "m1".into(),
+                    path: "/work/docs".into(),
+                    label: "docs".into(),
+                    repo: None,
+                    git: true,
+                    branch: Some("docs".into()),
+                    repo_folder: None,
+                }],
+                parents: Vec::new(),
+            };
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list.keep(kept.clone());
+            live.route = Route::Worktree {
+                machine: "m1".into(),
+                path: "/work/docs".into(),
+            };
+            root.sidebar.kept = kept;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let home = cx.debug_bounds("worktree-home").expect("「ホーム」 is drawn");
+        let name = cx.debug_bounds("worktree-name").expect("the worktree's name");
+        assert_eq!(home.size.height, px(16.));
+        assert_eq!(name.top() - home.top(), px(16. + 16.));
+    }
+
     // gasho-web's `startingSession`: a session a start from here answered with says it is starting for 30 seconds
     // while its working server does not list it, and then that it is not found; an offline one's is not found at once.
     #[test]
