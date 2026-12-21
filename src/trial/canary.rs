@@ -63,6 +63,10 @@ pub const ANTIGRAVITY_USAGE: bool = true;
 /// box puts in a line break with Enter and sends with Ctrl+Enter (⌘+Enter).
 pub const CTRL_ENTER_SEND: bool = true;
 
+/// cvp-model-label (4rtofl/Gasho.Epic#1069): 「CVP」 after the model of a session in the Cyber Verification Program
+/// (an Opus, a Sonnet or a Mythos), and an account of Claude Code set as in it from its 「…」 in the one list of accounts.
+pub const CVP_MODEL_LABEL: bool = true;
+
 /// github-ref-cards (4rtofl/Gasho.Epic#1156): the numbers of GitHub's issues and pull requests in an agent's reply are
 /// links, and the pointer resting on one opens its card, where gasho-daemon reads GitHub
 /// ([`crate::state::MachineInfo::can_read_github_refs`], [`crate::github_refs::cards_for`]).

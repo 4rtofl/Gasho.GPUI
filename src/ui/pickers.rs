@@ -15,7 +15,8 @@ use crate::ui::theme::rgb;
 use egpui::{PromptModelList, PromptModelListPlacement, PromptModelRow, PromptToolButton};
 use gasho_gpui::model::{self, Choice, Current, KEEP, OwnSwitch};
 use gasho_gpui::motion::Tween;
-use gasho_gpui::state::{ApiConnection, CLAUDE, MachineInfo, SessionInfo};
+use gasho_gpui::reply_turns::{cvp_model_label, cvp_tip, model_cvp};
+use gasho_gpui::state::{ApiConnection, CLAUDE, MachineInfo, SessionCvp, SessionInfo};
 use gpui::{
     AnyElement, ClickEvent, FocusHandle, FontWeight, Hsla, SharedString, Transformation, Window, deferred, div,
     percentage, prelude::*, px, rgba,
@@ -74,6 +75,10 @@ pub(super) struct Pickers {
     pub(super) tools: Option<Tools>,
     /// The effort level is picked from a menu (the session screen's `EffortPicker`), not on a slider (a chat's).
     pub(super) menu: bool,
+    /// The session runs in the Cyber Verification Program and the trial feature cvp-model-label is `on`: the model
+    /// button and the list say 「CVP」 after each Opus, Sonnet and Mythos, and the button why by the pointer
+    /// ([`super::composer::Buttons::of`], [`cvp_name`]).
+    pub(super) cvp: Option<SessionCvp>,
 }
 
 /// Ultracode or Fast, turned on or off for the next message (gasho-web's `UltracodeChoice`).
@@ -269,6 +274,7 @@ pub(super) fn pickers(machine: &MachineInfo, session: &SessionInfo, picks: &Pick
         ultracode: None,
         tools: None,
         menu: false,
+        cvp: None,
     })
 }
 
@@ -382,6 +388,7 @@ pub(super) fn session_pickers(
         ultracode,
         tools,
         menu: true,
+        cvp: None,
     })
 }
 
@@ -474,6 +481,7 @@ fn own_pickers(
         ultracode: None,
         tools: None,
         menu: false,
+        cvp: None,
     }
 }
 
@@ -512,6 +520,8 @@ pub(super) fn render(
             .find(|m| m.id == pickers.model)
             .or(pickers.models.first());
         let name = shown.map(|m| m.name.clone()).unwrap_or_default();
+        let (name, cvp) = cvp_name(&name, pickers.cvp.as_ref());
+        let tip = cvp.map(cvp_tip);
         let pending = pickers.model_pending;
         buttons.push(
             div()
@@ -530,8 +540,10 @@ pub(super) fn render(
                         .content(move |state| {
                             let mut content = vec![
                                 div()
+                                    .id("pick-model-name")
                                     .max_w(px(if wide { 152. } else { 112. }))
                                     .truncate()
+                                    .when_some(tip, |b, tip| b.tooltip(super::tooltip::text(tip)))
                                     .child(name)
                                     .into_any_element(),
                                 model_chevron(open, state.ink).into_any_element(),
@@ -1060,11 +1072,10 @@ fn model_list(
     active: Option<usize>,
     on: &Listeners<Root>,
 ) -> PromptModelList {
-    let rows: Vec<PromptModelRow> = pickers
-        .models
-        .iter()
-        .map(|m| {
-            let mut row = PromptModelRow::new(m.name.clone()).picked(m.id == pickers.model);
+    let rows: Vec<PromptModelRow> = (pickers.models.iter())
+        .zip(row_names(pickers))
+        .map(|(m, name)| {
+            let mut row = PromptModelRow::new(name).picked(m.id == pickers.model);
             if let Some(description) = &m.description {
                 row = row.description(description.clone());
             }
@@ -1119,6 +1130,26 @@ fn model_list(
             s.list = Some("model-picker".into());
             s.row = Some("model-row".into());
         })
+}
+
+/// A model's name in the list or on the button, with 「CVP」 after the model while the session runs in the program
+/// and the program reaches the model ([`cvp_model_label`]), and the state that says why: the default by the model it
+/// runs ("既定（Sonnet 5.5 CVP）"), none where that is not known ("既定").
+fn cvp_name<'a>(name: &str, cvp: Option<&'a SessionCvp>) -> (String, Option<&'a SessionCvp>) {
+    match name.strip_prefix("既定（").and_then(|rest| rest.strip_suffix('）')) {
+        Some(model) => (
+            format!("既定（{}）", cvp_model_label(model, cvp)),
+            model_cvp(model, cvp),
+        ),
+        None => (cvp_model_label(name, cvp), model_cvp(name, cvp)),
+    }
+}
+
+/// The names of the models in the list, as on the button ([`cvp_name`]).
+fn row_names(pickers: &Pickers) -> Vec<String> {
+    (pickers.models.iter())
+        .map(|m| cvp_name(&m.name, pickers.cvp.as_ref()).0)
+        .collect()
 }
 
 /// The model button's chevron, in the button's color `ink`, which turns up while the list is open (`rotate-180`,
@@ -2088,6 +2119,97 @@ mod window_tests {
         assert_eq!(picks(&root, cx).effort.as_deref(), Some("max"));
         assert!(bounds(&root, "effort-picker", cx).is_none());
         assert!(focused(&root, Stop::Effort, cx));
+    }
+
+    /// [`window`], its session in the Cyber Verification Program as `cvp` says (cvp-model-label, Gasho Canary's).
+    fn cvp_window(app: &mut TestAppContext, cvp: Option<SessionCvp>) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx) = window(app, None);
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let mut list: Vec<MachineInfo> = live.machines.list.iter().cloned().collect();
+            list[0].sessions[0].cvp = cvp;
+            live.machines.list = list.into();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        (root, cx)
+    }
+
+    fn shown_cvp(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<SessionCvp> {
+        root.read_with(cx, |root, _| root.box_pickers().expect("the buttons are drawn").cvp)
+    }
+
+    // 4rtofl/Gasho.Epic#1069: the model button says "Opus 5.5 CVP" while the session runs in the Cyber Verification
+    // Program in Gasho Canary (cvp-model-label), and why by the pointer, and the list so each Opus, Sonnet and
+    // Mythos but not Haiku or Fable; else the model alone.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn the_model_button_says_cvp_while_the_session_runs_in_the_program() {
+        let account = SessionCvp {
+            enabled: true,
+            tier: None,
+            source: "account".into(),
+        };
+        let mut app = TestAppContext::single();
+        let (root, cx) = cvp_window(&mut app, Some(account.clone()));
+        assert!(bounds(&root, "pick-model", cx).is_some());
+        let cvp = shown_cvp(&root, cx);
+        assert_eq!(cvp.as_ref(), Some(&account));
+        assert_eq!(cvp_model_label("Opus 5.5", cvp.as_ref()), "Opus 5.5 CVP");
+        assert_eq!(
+            cvp.as_ref().map(cvp_tip).as_deref(),
+            Some("アカウントの設定で CVP が有効")
+        );
+        // Each model of the list as the program reaches it: not Haiku.
+        let names = root.read_with(cx, |root, _| {
+            row_names(&root.box_pickers().expect("the buttons are drawn"))
+        });
+        assert_eq!(names, ["既定", "Opus 5.5 CVP", "Sonnet 5.5 CVP", "Haiku 4.5"]);
+
+        // The default by the model it runs, and the button by the model shown.
+        let sonnet = Some(&account);
+        assert_eq!(
+            cvp_name("既定（Sonnet 5.5）", sonnet),
+            ("既定（Sonnet 5.5 CVP）".to_owned(), sonnet)
+        );
+        assert_eq!(
+            cvp_name("既定（Fable 5.2）", sonnet),
+            ("既定（Fable 5.2）".to_owned(), None)
+        );
+        assert_eq!(cvp_name("Mythos 5.2", sonnet), ("Mythos 5.2 CVP".to_owned(), sonnet));
+        assert_eq!(cvp_name("Haiku 4.5", sonnet), ("Haiku 4.5".to_owned(), None));
+
+        let mut app = TestAppContext::single();
+        let off = SessionCvp {
+            enabled: false,
+            tier: Some("defense".into()),
+            source: "refusal".into(),
+        };
+        let (root, cx) = cvp_window(&mut app, Some(off));
+        assert_eq!(shown_cvp(&root, cx), None, "Claude Code said it is not in the program");
+        let mut app = TestAppContext::single();
+        let (root, cx) = cvp_window(&mut app, None);
+        assert_eq!(shown_cvp(&root, cx), None);
+    }
+
+    // Gasho has no cvp-model-label: the model alone, whatever the session says.
+    #[cfg(not(feature = "canary"))]
+    #[test]
+    fn gasho_says_the_model_alone_though_the_session_runs_in_the_program() {
+        let account = SessionCvp {
+            enabled: true,
+            tier: None,
+            source: "account".into(),
+        };
+        let mut app = TestAppContext::single();
+        let (root, cx) = cvp_window(&mut app, Some(account));
+        assert_eq!(shown_cvp(&root, cx), None);
+        let names = root.read_with(cx, |root, _| {
+            row_names(&root.box_pickers().expect("the buttons are drawn"))
+        });
+        assert_eq!(names, ["既定", "Opus 5.5", "Sonnet 5.5", "Haiku 4.5"]);
     }
 
     /// [`window`], whose box has the button of the tools (prompt-tools, Gasho Canary's).

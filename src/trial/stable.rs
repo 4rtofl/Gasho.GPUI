@@ -54,5 +54,8 @@ pub const ANTIGRAVITY_USAGE: bool = false;
 /// ctrl-enter-send: neither the settings' 「一般」 nor the choice saved is seen, and Enter sends.
 pub const CTRL_ENTER_SEND: bool = false;
 
+/// cvp-model-label: no 「CVP」 after a model, and no account is set as in the Cyber Verification Program from the list.
+pub const CVP_MODEL_LABEL: bool = false;
+
 /// github-ref-cards:the numbers in a reply are not read: `#123` is text, and an address the link it was.
 pub const GITHUB_REF_CARDS: bool = false;
