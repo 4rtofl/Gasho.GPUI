@@ -759,6 +759,7 @@ fn sends_the_session_commands_and_reads_their_results() {
             model: None,
             effort: None,
             profile: None,
+            tables: false,
         },
         ClientToHub::SessionInterrupt {
             request_id: "r2".into(),
@@ -828,7 +829,7 @@ fn sends_the_session_commands_and_reads_their_results() {
             name: None,
             agent: Some("codex".into()),
         }
-        .message("r10", false),
+        .message("r10", false, &Machines::default()),
     ];
     for command in &commands {
         client.send(command).unwrap();
@@ -884,7 +885,9 @@ fn sends_the_session_commands_and_reads_their_results() {
 
 /// Sends the launch as the launcher does: through the flow.
 fn send_launch(client: &Client, flow: &mut LaunchFlow, launch: Launch, request_id: &str, trust: bool) {
-    client.send(&launch.message(request_id, trust)).unwrap();
+    client
+        .send(&launch.message(request_id, trust, &Machines::default()))
+        .unwrap();
     flow.sent(launch, request_id.into(), trust);
 }
 

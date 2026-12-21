@@ -17,10 +17,9 @@ use gasho_gpui::model;
 use gasho_gpui::motion::Spring;
 use gasho_gpui::notify;
 use gasho_gpui::plugin::PluginInfo;
-use gasho_gpui::release_channel::{self, AHEAD_TEXT, BETA, STABLE};
 use gasho_gpui::state::{
     ANTIGRAVITY, AgentDefault, AgentDefaultField, AgentModel, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult,
-    MAX_HEADING_TITLE, MODEL_CATALOG, MachineInfo, OTHER_AGENTS, QWEN, TranscriptEntry, WorktreeHeading, agent_name,
+    MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, QWEN, TranscriptEntry, WorktreeHeading, agent_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::usage::now_ms;
@@ -73,7 +72,6 @@ enum Section {
     Headings,
     Home,
     Antigravity,
-    Channel,
     SidebarItems,
     Qwen,
     CtrlEnterSend,
@@ -165,14 +163,6 @@ impl Section {
                     "「設定」の上の「その他のツール」から開けます。"
                 ),
             ),
-            Self::Channel => (
-                "flask-conical",
-                "Beta を有効にする",
-                concat!(
-                    "On のあいだは、公開された新しいバージョンと Beta 機能を受け取ります（Beta）。",
-                    "Off にすると、Beta で試し終えたバージョンだけを受け取ります（Stable）。どの端末でも同じです。"
-                ),
-            ),
             Self::CtrlEnterSend => (
                 "keyboard",
                 "Ctrl+Enter で送信する",
@@ -195,7 +185,7 @@ impl Section {
     fn scope(self) -> Option<&'static str> {
         match self {
             Self::Notify => Some(nav::THIS_DEVICE),
-            Self::Home | Self::Channel => Some(nav::EVERY_DEVICE),
+            Self::Home => Some(nav::EVERY_DEVICE),
             _ => None,
         }
     }
@@ -294,9 +284,8 @@ pub(super) struct Settings {
     antigravity: Change,
     qwen: Change,
     headings: HeadingChanges,
-    channel: Change,
     home_kinds: HomeKinds,
-    /// The changes of the sidebar's items (the Beta feature `sidebar-items`).
+    /// The changes of the sidebar's items (the trial feature `sidebar-items`).
     items: items::ItemChanges,
     /// The id of the heading whose name is being changed in [`HEADING_TITLE`].
     pub(super) renaming: Option<String>,
@@ -429,7 +418,6 @@ impl Settings {
             &mut self.codex,
             &mut self.antigravity,
             &mut self.qwen,
-            &mut self.channel,
         ] {
             if let Some(pending) = change.pending.take_if(|pending| pending.request_id == id) {
                 change.error = error;
@@ -447,7 +435,6 @@ impl Settings {
             &mut self.codex,
             &mut self.antigravity,
             &mut self.qwen,
-            &mut self.channel,
         ] {
             if change.pending.take().is_some() {
                 change.error = Some("設定の変更中に接続が切れました。".into());
@@ -815,31 +802,6 @@ impl Root {
         self.send_heading(|request_id| ClientToHub::HeadingRemove { request_id, id }, cx);
     }
 
-    /// What the switch of 「Beta を有効にする」 does, as gasho-web's does: Beta at once, Stable once asked in a dialog of
-    /// the app (`ConfirmStable`).
-    fn switch_release_channel(&mut self, to: &'static str, cx: &mut Context<Self>) {
-        if to == BETA {
-            return self.set_release_channel(BETA, cx);
-        }
-        self.open_dialog(super::dialogs::Dialog::StableConfirm(Default::default()), cx);
-    }
-
-    /// Puts gasho-hub on the release channel `to`, for every client, unless it is on it already or knows none.
-    fn set_release_channel(&mut self, to: &'static str, cx: &mut Context<Self>) {
-        let request_id = self.request_id();
-        let Screen::Connected(live) = &self.screen else {
-            return;
-        };
-        if release_channel::channel_of(live.machines.server.as_ref()).is_none_or(|now| now == to) {
-            return;
-        }
-        let message = ClientToHub::ServerChannelSet {
-            request_id: request_id.clone(),
-            channel: to,
-        };
-        send_change(live, &mut self.settings.channel, request_id, &message, false, cx);
-    }
-
     /// The 端末 screen, at its updates (gasho-web's `go({ name: "devices", section: "updates" })`).
     fn open_updates(&mut self, cx: &mut Context<Self>) {
         self.devices.show_updates();
@@ -1008,7 +970,7 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
             || text_size(size, settings, cx).children(error(settings.text_error.as_ref())),
         ));
     }
-    // Above the headings, while the Beta feature `sidebar-items` is on, gasho-hub's items set or not.
+    // Above the headings, while the trial feature `sidebar-items` is on, gasho-hub's items set or not.
     if wanted(Category::Sidebar) && super::sidebar::items::kept(live).is_some() {
         shown.push(accordion_described(
             Section::SidebarItems,
@@ -1069,7 +1031,6 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
     }
     if wanted(Category::About) {
         shown.push(versions(live, settings, cx));
-        shown.extend(release_channel_section(live, settings, cx));
     }
     shown
 }
@@ -1417,8 +1378,8 @@ fn default_model_cards(catalog: &[CatalogModel], current: Option<&str>, open: bo
     list
 }
 
-/// The card of the default model, made from the working servers' Claude Code lists (the Beta feature
-/// [`MODEL_CATALOG`]).
+/// The card of the default model, made from the working servers' Claude Code lists (the trial feature
+/// [`MODEL_CATALOG`](gasho_gpui::trial::MODEL_CATALOG)).
 fn catalog_model_cards(catalog: &[CatalogModel], page: &Page, cx: &Context<Root>) -> Div {
     let settings = page.settings;
     let current = page
@@ -1451,7 +1412,7 @@ fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
         return shown;
     };
     let machines = &live.machines.list;
-    let catalog = default_catalog(machines).filter(|_| live.machines.beta_enabled(MODEL_CATALOG));
+    let catalog = default_catalog(machines).filter(|_| gasho_gpui::trial::MODEL_CATALOG);
     let offers_fable = offers_fable(machines);
     let has_pro = machines
         .iter()
@@ -2656,114 +2617,6 @@ fn agent_effort_picker(
     effort_tabs("agent-effort", gauge_steps, at, own, pick, &focus)
 }
 
-/// 「Beta を有効にする」: gasho-hub's release channel, as gasho-web's `release-channel-settings.tsx` has it. Not shown
-/// with an older gasho-hub, which knows no channel.
-fn release_channel_section(live: &Live, settings: &Settings, cx: &Context<Root>) -> Option<Div> {
-    let channel = release_channel::channel_of(live.machines.server.as_ref())?;
-    let beta = channel == BETA;
-    let enabled = matches!(live.link, Link::Online) && settings.channel.pending.is_none();
-    let action = pressable(
-        switch("release-channel", beta, enabled).tooltip(tooltip::text("Beta を有効にする")),
-        &settings.stops.get("release-channel", cx),
-        BUTTON_KEYS,
-        enabled.then(|| {
-            act(cx, move |this, _, cx| {
-                this.switch_release_channel(if beta { STABLE } else { BETA }, cx)
-            })
-        }),
-    );
-    let section = accordion_described(
-        Section::Channel,
-        Section::Channel.heading().2.into(),
-        action,
-        notes(error(settings.channel.error.as_ref())),
-        || {
-            if beta {
-                div()
-                    .tw_text_sm()
-                    .text_color(MUTED_FG())
-                    .child("Beta です。公開された最新のバージョンを、更新として受け取ります。")
-            } else {
-                stable_versions(live)
-            }
-        },
-    );
-    Some(section)
-}
-
-/// Stable's version of gasho-hub and gasho-daemon, and which runs a newer one (it stays until Stable catches up).
-fn stable_versions(live: &Live) -> Div {
-    let server = live.machines.server.as_ref();
-    let Some(latest) = live
-        .machines
-        .latest
-        .as_ref()
-        .filter(|l| release_channel::latest_on_stable(Some(l)))
-    else {
-        return div()
-            .tw_text_sm()
-            .text_color(MUTED_FG())
-            .child("Stable のバージョンを調べています…");
-    };
-    let rows = std::iter::once((
-        "Gasho サーバー".to_owned(),
-        latest.hub.as_deref(),
-        release_channel::hub_ahead(server, Some(latest)),
-    ))
-    .chain(live.machines.list.iter().map(|m| {
-        (
-            format!("gasho-daemon（{}）", m.name),
-            latest.daemon.as_deref(),
-            release_channel::daemon_ahead(m, Some(latest)),
-        )
-    }));
-    let note = |text: &String| div().tw_text_xs().text_color(MUTED_FG()).child(text.clone());
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(
-            div()
-                .tw_text_xs()
-                .text_color(MUTED_FG())
-                .child("Stable の今のバージョン"),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .rounded(px(RADIUS_XL))
-                .bg(BACKGROUND())
-                .border_1()
-                .border_color(border())
-                .children(rows.enumerate().map(|(i, (name, version, ahead))| {
-                    div()
-                        .p_3()
-                        .when(i != 0, |b| b.border_t_1().border_color(border()))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap_2()
-                                .child(div().tw_text_sm().font_weight(FontWeight::MEDIUM).child(name))
-                                .child(
-                                    div()
-                                        .font_family(MONO)
-                                        .tw_text_xs()
-                                        .text_color(MUTED_FG())
-                                        .child(mono_text(version.unwrap_or("まだ公開されていません").to_owned())),
-                                ),
-                        )
-                        .when(ahead, |b| {
-                            b.child(div().mt_0p5().tw_text_xs().text_color(MUTED_FG()).child(AHEAD_TEXT))
-                        })
-                })),
-        )
-        .children(latest.hub_error.as_ref().map(note))
-        .children(latest.error.as_ref().map(note))
-}
-
 /// A version the settings list (gasho-web's `VersionRow`, `lib/versions.ts`): what it is of, the version, what is said
 /// beside it, and a newer one published, with whether it can be updated to from Gasho now.
 #[derive(Debug, PartialEq)]
@@ -3367,240 +3220,6 @@ mod tests {
         });
     }
 
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn the_release_channel_is_switched_on_gasho_hub_and_says_why_it_was_not() {
-        use std::{net::TcpListener, sync::mpsc, thread};
-
-        use gasho_gpui::ws;
-        use serde_json::Value;
-
-        use super::super::tests::root_for_test;
-
-        gpui_platform::headless().run(|cx| {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let addr = listener.local_addr().unwrap();
-            let (sent_tx, sent_rx) = mpsc::channel();
-            let server = thread::spawn(move || {
-                let (stream, _) = listener.accept().unwrap();
-                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-                let mut socket = tungstenite::accept(stream).unwrap();
-                for _ in 0..3 {
-                    let wire: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
-                    sent_tx.send(wire).unwrap();
-                }
-            });
-            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
-            root.update(cx, |root, cx| {
-                let on = |root: &mut Root, channel: &str| {
-                    let Screen::Connected(live) = &mut root.screen else {
-                        panic!("expected connected screen");
-                    };
-                    live.machines.server = Some(
-                        serde_json::from_value(serde_json::json!({"version": "1.41.0", "releaseChannel": channel}))
-                            .unwrap(),
-                    );
-                };
-                let Screen::Connected(live) = &mut root.screen else {
-                    panic!("expected connected screen");
-                };
-                let (connected_tx, connected_rx) = mpsc::channel();
-                let client = ws::Client::start(
-                    &format!("http://{addr}"),
-                    &live.connected.device,
-                    ws::Options::default(),
-                    move |event| {
-                        if event == ws::Event::Connected {
-                            let _ = connected_tx.send(());
-                        }
-                    },
-                )
-                .unwrap();
-                connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-                live.ws = Some((client, cx.spawn(async |_, _| {})));
-
-                // An older gasho-hub knows no channel: nothing is sent.
-                live.machines.server = Some(serde_json::from_value(serde_json::json!({"version": "1.30.0"})).unwrap());
-                root.set_release_channel(STABLE, cx);
-                assert!(root.settings.channel.pending.is_none());
-
-                // Beta to Stable (asked first, by the switch).
-                on(root, BETA);
-                root.set_release_channel(BETA, cx);
-                assert!(root.settings.channel.pending.is_none(), "it is on Beta already");
-                root.set_release_channel(STABLE, cx);
-                let wire: Value = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-                assert_eq!(
-                    (&wire["type"], &wire["channel"]),
-                    (&"server.channel.set".into(), &"stable".into())
-                );
-                let id = wire["requestId"].as_str().unwrap().to_owned();
-                assert_eq!(
-                    root.settings.channel.pending.as_ref().map(|p| p.request_id.as_str()),
-                    Some(id.as_str())
-                );
-                let ok = CommandResult {
-                    ok: true,
-                    ..Default::default()
-                };
-                root.settings_result(&id, &ok, cx);
-                assert!(root.settings.channel.pending.is_none());
-                assert!(root.settings.channel.error.is_none());
-
-                // gasho-hub sends the server again on Stable; back to Beta, which gasho-hub refuses.
-                on(root, STABLE);
-                root.set_release_channel(BETA, cx);
-                let wire: Value = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-                assert_eq!(wire["channel"], "beta");
-                let refused = CommandResult {
-                    ok: false,
-                    error: Some("チャネルの指定が正しくありません（beta か stable）。".into()),
-                    ..Default::default()
-                };
-                root.settings_result(wire["requestId"].as_str().unwrap(), &refused, cx);
-                assert_eq!(
-                    root.settings.channel.error.as_ref().map(SharedString::as_str),
-                    Some("設定を変更できませんでした: チャネルの指定が正しくありません（beta か stable）。")
-                );
-
-                // Tried again, it goes through; the error goes once it is sent.
-                root.set_release_channel(BETA, cx);
-                assert!(root.settings.channel.error.is_none());
-                let wire: Value = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-                assert_eq!(wire["channel"], "beta");
-                root.settings.connection_lost();
-                assert_eq!(
-                    root.settings.channel.error.as_ref().map(SharedString::as_str),
-                    Some("設定の変更中に接続が切れました。")
-                );
-
-                if let Screen::Connected(live) = &mut root.screen
-                    && let Some((client, _)) = live.ws.take()
-                {
-                    client.join();
-                }
-            });
-            server.join().unwrap();
-            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
-        });
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn beta_is_turned_off_only_once_off_is_chosen_in_a_dialog_of_the_app() {
-        use std::{net::TcpListener, sync::mpsc, thread};
-
-        use gasho_gpui::ws;
-        use serde_json::Value;
-
-        use super::super::tests::root_for_test;
-
-        gpui_platform::headless().run(|cx| {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let addr = listener.local_addr().unwrap();
-            let (sent_tx, sent_rx) = mpsc::channel();
-            let server = thread::spawn(move || {
-                let (stream, _) = listener.accept().unwrap();
-                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-                let mut socket = tungstenite::accept(stream).unwrap();
-                // Everything sent, until the client goes.
-                while let Ok(tungstenite::Message::Text(text)) = socket.read() {
-                    sent_tx.send(serde_json::from_str::<Value>(&text).unwrap()).unwrap();
-                }
-            });
-            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
-            root.update(cx, |root, cx| {
-                let Screen::Connected(live) = &mut root.screen else {
-                    panic!("expected connected screen");
-                };
-                let (connected_tx, connected_rx) = mpsc::channel();
-                let client = ws::Client::start(
-                    &format!("http://{addr}"),
-                    &live.connected.device,
-                    ws::Options::default(),
-                    move |event| {
-                        if event == ws::Event::Connected {
-                            let _ = connected_tx.send(());
-                        }
-                    },
-                )
-                .unwrap();
-                connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-                live.ws = Some((client, cx.spawn(async |_, _| {})));
-                live.machines.server = Some(
-                    serde_json::from_value(serde_json::json!({"version": "1.41.0", "releaseChannel": BETA})).unwrap(),
-                );
-            });
-            root.update(cx, |root, cx| {
-                let dialog = |root: &Root| match &root.screen {
-                    Screen::Connected(live) => match &live.dialog {
-                        Some(super::super::dialogs::Dialog::StableConfirm(d)) => {
-                            Some((d.busy.clone(), d.error.clone()))
-                        }
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                // Turning Beta off asks first, in a dialog of the app; 「キャンセル」 closes it, sending nothing.
-                root.switch_release_channel(STABLE, cx);
-                assert_eq!(dialog(root), Some((None, None)));
-                root.close_modal(cx);
-                assert_eq!(dialog(root), None);
-
-                // 「Off にする」 says it is switching, and the dialog stays until gasho-hub answers: it cannot be closed.
-                root.switch_release_channel(STABLE, cx);
-                root.confirm_stable(cx);
-                let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-                assert_eq!(
-                    (&wire["type"], &wire["channel"]),
-                    (&"server.channel.set".into(), &"stable".into())
-                );
-                let id = wire["requestId"].as_str().unwrap().to_owned();
-                assert_eq!(dialog(root), Some((Some(id.clone()), None)));
-                root.close_modal(cx);
-                assert!(dialog(root).is_some());
-
-                // Refused, it says why in the dialog, and can be tried again; once gasho-hub agrees, it closes.
-                let refused = CommandResult {
-                    ok: false,
-                    error: Some("チャネルを変えられません。".into()),
-                    ..Default::default()
-                };
-                root.dialog_result(&id, &refused, cx);
-                assert_eq!(dialog(root), Some((None, Some("チャネルを変えられません。".into()))));
-                root.confirm_stable(cx);
-                let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-                let ok = CommandResult {
-                    ok: true,
-                    ..Default::default()
-                };
-                root.dialog_result(wire["requestId"].as_str().unwrap(), &ok, cx);
-                assert_eq!(dialog(root), None);
-
-                // Beta is turned on at once.
-                if let Screen::Connected(live) = &mut root.screen {
-                    live.machines.server = Some(
-                        serde_json::from_value(serde_json::json!({"version": "1.41.0", "releaseChannel": STABLE}))
-                            .unwrap(),
-                    );
-                }
-                root.switch_release_channel(BETA, cx);
-                assert_eq!(dialog(root), None);
-                let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-                assert_eq!(wire["channel"], "beta");
-
-                if let Screen::Connected(live) = &mut root.screen
-                    && let Some((client, _)) = live.ws.take()
-                {
-                    client.join();
-                }
-            });
-            server.join().unwrap();
-            assert_eq!(sent_rx.try_iter().collect::<Vec<_>>(), Vec::<Value>::new());
-            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
-        });
-    }
-
     #[test]
     fn home_kinds_are_turned_on_and_off_in_the_order_listed_and_summed_up() {
         let kinds = |list: &[&str]| list.iter().map(|&k| k.to_owned()).collect::<Vec<_>>();
@@ -4078,6 +3697,8 @@ mod screen_tests {
         let (root, cx) = screen(app, json!({"version": "1.0.0"}), machine(&[], &json!([])));
         cx.simulate_resize(size(px(1280.), px(300.)));
         redraw(&root, cx);
+        // 「表示」, long enough to scroll: in Gasho Canary the settings open at 「一般」, too short to.
+        show(&root, cx, Category::Display);
         let at = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.settings.scroll.offset().y);
         root.update(cx, |root, _| {
             root.settings.scroll.set_offset(gpui::point(px(0.), px(-120.)))
@@ -4224,30 +3845,20 @@ mod screen_tests {
         assert_eq!(after.1, before.1, "not the session's");
     }
     // 「一般」's 「Ctrl+Enter で送信する」 (4rtofl/Gasho.Epic#1035): shown, and used by the message box, only while its
-    // Beta feature is on; the switch saves it for the next run, and it is kept while the feature is off.
+    // trial feature is Gasho's (Gasho Canary); the switch saves it for the next run. Gasho has neither the category nor
+    // the use of what was saved.
     #[gpui::test]
-    fn ctrl_enter_send_is_switched_in_general_while_its_beta_feature_is_on(app: &mut TestAppContext) {
+    fn ctrl_enter_send_is_switched_in_general_where_its_trial_feature_is_gashos(app: &mut TestAppContext) {
         use super::super::INPUT;
 
         let path = config_path();
         let (root, cx) = screen(app, json!({"version": "1.0.0"}), machine(&[], &json!([])));
         root.update(cx, |root, _| root.path = Ok(path.clone()));
-        let beta = |root: &Entity<Root>, cx: &mut VisualTestContext, on: bool| {
-            root.update(cx, |root, cx| {
-                let Screen::Connected(live) = &mut root.screen else {
-                    panic!("expected connected screen");
-                };
-                live.machines.beta = serde_json::from_value(json!({"channel": "beta", "features": [{
-                    "id": "ctrl-enter-send", "name": "Ctrl+Enter で送信", "description": "説明",
-                    "epic": "4rtofl/Gasho.Epic#1035", "status": "trial", "default": false,
-                    "on": on, "chosen": on, "enabled": on
-                }]}))
-                .unwrap();
-                root.settings.nav.category = Some(Category::General);
-                cx.notify();
-            });
-            cx.run_until_parked();
-        };
+        root.update(cx, |root, cx| {
+            root.settings.nav.category = Some(Category::General);
+            cx.notify();
+        });
+        cx.run_until_parked();
         // Whether 「一般」 is listed first, what it says, what is chosen, and how the message box sends.
         let state = |root: &Entity<Root>, cx: &mut VisualTestContext| {
             root.read_with(cx, |root, cx| {
@@ -4274,17 +3885,20 @@ mod screen_tests {
             Some("Ctrl+Enter で送信 オフ".to_owned()),
             Some("Ctrl+Enter で送信 オン".to_owned()),
         );
-        beta(&root, cx, false);
-        assert_eq!(state(&root, cx), (None, false, false), "Stable or Off: not listed");
-        beta(&root, cx, true);
+        if !cfg!(feature = "canary") {
+            assert_eq!(state(&root, cx), (None, false, false), "Gasho: not listed");
+            root.update(cx, |root, cx| {
+                root.ctrl_enter_send = true;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            assert_eq!(state(&root, cx), (None, true, false), "kept, but not used");
+            return;
+        }
         assert_eq!(state(&root, cx), (off.clone(), false, false), "off at first");
         switch(&root, cx);
         assert_eq!(state(&root, cx), (on.clone(), true, true));
         assert!(saved());
-        beta(&root, cx, false);
-        assert_eq!(state(&root, cx), (None, true, false), "kept, but not used");
-        beta(&root, cx, true);
-        assert_eq!(state(&root, cx), (on, true, true));
         switch(&root, cx);
         assert_eq!(state(&root, cx), (off, false, false));
         assert!(!saved());
@@ -4437,22 +4051,25 @@ mod screen_tests {
             redraw(root, cx);
             focused_stop(root, cx)
         };
+        // The first two categories: 「一般」 (the last of the enum's) and 「表示」 in Gasho Canary, 「表示」 and 「通知」 in Gasho.
+        let (first, second, opened) = if gasho_gpui::trial::CTRL_ENTER_SEND {
+            ("settings-category-9", "settings-category-0", nav::Category::Display)
+        } else {
+            ("settings-category-0", "settings-category-1", nav::Category::Notify)
+        };
         root.update(cx, |root, cx| root.go(Route::Settings, cx));
         redraw(&root, cx);
         to_field(&root, cx, SETTINGS_QUERY);
         assert_eq!(
             tab_from(&root, cx, SETTINGS_QUERY, false).as_deref(),
-            Some("settings-category-0"),
+            Some(first),
             "the sidebar's search, then its categories, as gasho-web's buttons"
         );
         // Enter opens the category the keys are on.
         cx.simulate_keystrokes("tab enter");
         redraw(&root, cx);
-        assert_eq!(focused_stop(&root, cx).as_deref(), Some("settings-category-1"));
-        assert!(matches!(
-            &root.read_with(cx, |root, _| root.settings.nav.category),
-            Some(nav::Category::Notify)
-        ));
+        assert_eq!(focused_stop(&root, cx).as_deref(), Some(second));
+        assert_eq!(root.read_with(cx, |root, _| root.settings.nav.category), Some(opened));
         to_field(&root, cx, SETTINGS_QUERY);
         cx.simulate_keystrokes("tab shift-tab");
         redraw(&root, cx);

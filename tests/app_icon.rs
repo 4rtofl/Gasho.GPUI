@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use gasho_gpui::app_icon::{
     APP_ID, Installed, LINUX_ICON, MAC_ICON, data_dir, desktop_entry, desktop_entry_path, icon_path, install,
 };
+use gasho_gpui::edition;
 
 fn env<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
     move |name| vars.iter().find(|(n, _)| *n == name).map(|(_, v)| OsString::from(v))
@@ -48,32 +49,33 @@ fn the_data_folder_is_xdg_data_home_when_absolute_else_under_home() {
 #[test]
 fn the_entry_and_the_icon_go_where_the_shells_look_for_the_app_id() {
     let data = Path::new("/home/u/.local/share");
-    assert_eq!(APP_ID, "gasho-gpui");
+    assert_eq!(APP_ID, edition::APP_ID);
     assert_eq!(
         desktop_entry_path(data),
-        PathBuf::from("/home/u/.local/share/applications/gasho-gpui.desktop")
+        PathBuf::from(format!("/home/u/.local/share/applications/{APP_ID}.desktop"))
     );
     assert_eq!(
         icon_path(data),
-        PathBuf::from("/home/u/.local/share/icons/hicolor/256x256/apps/gasho-gpui.png")
+        PathBuf::from(format!("/home/u/.local/share/icons/hicolor/256x256/apps/{APP_ID}.png"))
     );
 }
 
 #[test]
 fn the_entry_starts_the_executable_with_the_app_ids_icon() {
     assert_eq!(
-        desktop_entry(Path::new("/opt/gasho/gasho-gpui")).as_deref(),
-        Some(
+        desktop_entry(Path::new("/opt/gasho/gasho-gpui")),
+        Some(format!(
             "[Desktop Entry]\n\
              Type=Application\n\
-             Name=Gasho\n\
-             Comment=Gasho のネイティブアプリ\n\
+             Name={name}\n\
+             Comment={name} のネイティブアプリ\n\
              Exec=/opt/gasho/gasho-gpui\n\
-             Icon=gasho-gpui\n\
-             StartupWMClass=gasho-gpui\n\
+             Icon={APP_ID}\n\
+             StartupWMClass={APP_ID}\n\
              Terminal=false\n\
-             Categories=Development;\n"
-        )
+             Categories=Development;\n",
+            name = edition::NAME,
+        ))
     );
 }
 
@@ -139,12 +141,18 @@ fn install_writes_what_is_missing_and_nothing_when_it_is_there() {
 
     // Nothing is left beside them.
     let names = |dir: PathBuf| {
-        let mut names: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
         names.sort();
         names
     };
-    assert_eq!(names(data.join("applications")), ["gasho-gpui.desktop"]);
-    assert_eq!(names(icon_path(&data).parent().unwrap().to_owned()), ["gasho-gpui.png"]);
+    assert_eq!(names(data.join("applications")), [format!("{APP_ID}.desktop")]);
+    assert_eq!(
+        names(icon_path(&data).parent().unwrap().to_owned()),
+        [format!("{APP_ID}.png")]
+    );
 }
 
 #[test]
@@ -190,4 +198,53 @@ fn install_refuses_an_executable_no_entry_can_start_and_writes_nothing() {
     assert!(install(&data, Path::new("/opt/a\nb/gasho-gpui")).is_err());
     assert!(!data.join("applications").exists());
     assert!(!data.join("icons").exists());
+}
+
+/// Gasho Canary built where Gasho was, from the same executable (the releases before 4rtofl/Gasho.Epic#1017): the
+/// entry Gasho wrote for it, which starts this executable, and its icon go, so that the menu lists the app once.
+#[cfg(feature = "canary")]
+#[test]
+fn canary_takes_away_gasho_s_entry_for_the_same_executable() {
+    use gasho_gpui::app_icon::remove_replaced;
+
+    let data = common::temp_dir("app-icon-replaced");
+    let exe = Path::new("/opt/gasho/gasho-gpui");
+    let old_entry = data.join("applications").join("gasho-gpui.desktop");
+    let old_icon = data.join("icons/hicolor/256x256/apps/gasho-gpui.png");
+    fs::create_dir_all(old_entry.parent().unwrap()).unwrap();
+    fs::create_dir_all(old_icon.parent().unwrap()).unwrap();
+    fs::write(
+        &old_entry,
+        "[Desktop Entry]\nName=Gasho\nExec=/opt/gasho/gasho-gpui\nIcon=gasho-gpui\n",
+    )
+    .unwrap();
+    fs::write(&old_icon, b"Gasho's picture").unwrap();
+
+    assert!(remove_replaced(&data, exe).unwrap());
+    assert!(!old_entry.exists());
+    assert!(!old_icon.exists());
+    assert!(!remove_replaced(&data, exe).unwrap(), "nothing left to take away");
+}
+
+/// Gasho installed elsewhere keeps its entry: Canary takes away none it did not replace.
+#[cfg(feature = "canary")]
+#[test]
+fn canary_leaves_the_entry_of_a_gasho_installed_elsewhere() {
+    use gasho_gpui::app_icon::remove_replaced;
+
+    let data = common::temp_dir("app-icon-elsewhere");
+    let old_entry = data.join("applications").join("gasho-gpui.desktop");
+    let old_icon = data.join("icons/hicolor/256x256/apps/gasho-gpui.png");
+    fs::create_dir_all(old_entry.parent().unwrap()).unwrap();
+    fs::create_dir_all(old_icon.parent().unwrap()).unwrap();
+    fs::write(
+        &old_entry,
+        "[Desktop Entry]\nName=Gasho\nExec=/opt/stable/gasho-gpui\nIcon=gasho-gpui\n",
+    )
+    .unwrap();
+    fs::write(&old_icon, b"Gasho's picture").unwrap();
+
+    assert!(!remove_replaced(&data, Path::new("/opt/canary/gasho-gpui")).unwrap());
+    assert!(old_entry.exists());
+    assert!(old_icon.exists());
 }

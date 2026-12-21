@@ -9,7 +9,6 @@
 //! gasho-web's own card is not here: this app has none.
 
 use crate::bulk_update::version_key;
-use crate::release_channel::AHEAD_TEXT;
 use crate::state::{
     ANTIGRAVITY, ANTIGRAVITY_HUB_VERSION, AntigravityAbsence, CLAUDE, CODEX, LatestVersions, MachineInfo, OTHER_AGENTS,
     ServerInfo, UpdateFailure, UpdateInfo, UpdateProgress, UpdateRollback, agent_login_command, agent_name,
@@ -388,8 +387,6 @@ pub struct SummaryOf<'a> {
     pub logins: &'a [LoginProblem],
     /// The Gasho server cannot write its database.
     pub db_failing: bool,
-    /// On Stable, a part runs a newer version than Stable's.
-    pub ahead: bool,
     /// The Gasho server's version.
     pub version: Option<&'a str>,
 }
@@ -569,15 +566,6 @@ pub fn summarize(o: &SummaryOf, t: &impl Times) -> Summary {
     // gasho-web's `relativeTime` says "-" of no time.
     let ago = latest.checked_at.map_or_else(|| "-".to_owned(), |at| t.ago(at));
     let checked = format!("{ago}に調べました");
-    if o.ahead {
-        return says(
-            Latest,
-            "更新はありません",
-            Some(format!("{AHEAD_TEXT}{checked}")),
-            false,
-            true,
-        );
-    }
     let sub = latest.hub_error.clone().unwrap_or_else(|| {
         (o.version.filter(|v| !v.is_empty()).into_iter())
             .chain([checked.as_str()])

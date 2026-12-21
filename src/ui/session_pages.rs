@@ -16,8 +16,8 @@ use gasho_gpui::motion::{Spring, SpringRun, Tween};
 use gasho_gpui::reply_turns;
 use gasho_gpui::senju;
 use gasho_gpui::state::{
-    CODEX, MachineHookEvent, MachineInfo, PermissionDecision, PermissionRequestInfo, SENJU, SessionInfo,
-    SessionProfile, SessionStatus, SkillInfo, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn,
+    CODEX, MachineHookEvent, MachineInfo, PermissionDecision, PermissionRequestInfo, SessionInfo, SessionProfile,
+    SessionStatus, SkillInfo, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
@@ -529,7 +529,7 @@ impl Live {
         (!turns.iter().any(|t| t.index >= sent.turn.index)).then_some(sent)
     }
 
-    /// Whether the page shown is the latest turn's, its answer in a card (or what Claude does on it) where the Beta
+    /// Whether the page shown is the latest turn's, its answer in a card (or what Claude does on it) where the trial
     /// feature ai-response-cards has them: not a slash or shell command's, its entries loaded.
     pub(super) fn latest_page_in_card(&self) -> bool {
         let (Some(pages), Some(detail)) = (self.pages(), self.detail.as_ref()) else {
@@ -892,7 +892,7 @@ impl Root {
             return false;
         };
         let id = request.id.clone();
-        let decision = match permission_card(request, live.machines.beta_enabled(SENJU)) {
+        let decision = match permission_card(request, gasho_gpui::trial::SENJU) {
             PermissionCard::Terminal(_) => return false,
             // Not while what to tell the agent is being written.
             PermissionCard::Screen(_) if self.revising(&id) => return false,
@@ -3363,6 +3363,7 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod layer_tests {
+    #[cfg(feature = "canary")]
     use gasho_gpui::state::ScheduledMessage;
     use gpui::{Modifiers, ScrollDelta, TestAppContext, VisualTestContext, size};
     use serde_json::json;
@@ -3919,7 +3920,8 @@ mod layer_tests {
     }
 
     /// Sets s1's messages kept to send at a time to `kept` (their ids, an hour from now), and the time picked for the
-    /// message being written to `picked`.
+    /// message being written to `picked` (scheduled-messages, Gasho Canary's).
+    #[cfg(feature = "canary")]
     fn schedule(root: &Entity<Root>, cx: &mut VisualTestContext, kept: &[&str], picked: bool) {
         let at = now_ms() as i64 + 3_600_000;
         root.update(cx, |root, cx| {
@@ -3944,6 +3946,7 @@ mod layer_tests {
 
     // 4rtofl/Gasho.Epic#1139: the messages kept to send at a time and the time picked for the one being written are over
     // the box, as the note is (gasho-web's box is not at the footer's top then): the page stops above them.
+    #[cfg(feature = "canary")]
     #[test]
     fn the_page_stops_above_the_scheduled_messages_over_the_message_box() {
         let mut app = TestAppContext::single();
@@ -3975,6 +3978,7 @@ mod layer_tests {
 
     // 4rtofl/Gasho.Epic#1139: gasho-web's `ScheduledMessages` is over the card that takes the box's place too, and the
     // page stops above it; `ChosenSendAt` is not (`!carded`), and is back with 指示を書く.
+    #[cfg(feature = "canary")]
     #[test]
     fn the_scheduled_messages_stay_over_the_card_that_takes_the_message_box_s_place() {
         let mut app = TestAppContext::single();

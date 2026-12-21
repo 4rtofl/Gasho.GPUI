@@ -351,7 +351,7 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
             })
             .when(!collapsed, |b| b.when_some(badge, |b, badge| b.child(count(badge))))
     };
-    // In the order set, without those hidden in 「その他のツール」 (the Beta feature `sidebar-items`).
+    // In the order set, without those hidden in 「その他のツール」 (the trial feature `sidebar-items`).
     let items = items::items(live);
     let page = |item: &items::Item| {
         let open = item.open.clone();
@@ -951,7 +951,6 @@ fn route_page(route: &Route) -> Option<&'static str> {
         Route::Devices => Some("devices"),
         Route::Plugins => Some("plugins"),
         Route::Automations => Some("automations"),
-        Route::Beta => Some("beta"),
         Route::Settings => Some("settings"),
         Route::Accounts => Some("accounts"),
         Route::Session { .. } | Route::Worktree { .. } => None,
@@ -1880,7 +1879,7 @@ pub(super) mod tests {
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
-    // gasho-web's row of a worktree (`worktreeRow`'s `badge`): 「削除中」 while it is removed in the background (the Beta
+    // gasho-web's row of a worktree (`worktreeRow`'s `badge`): 「削除中」 while it is removed in the background (the trial
     // feature worktree-remove-background), before 「オフライン」 and 「確認」.
     #[test]
     fn a_row_says_it_is_being_removed_before_it_is_offline_or_waits() {

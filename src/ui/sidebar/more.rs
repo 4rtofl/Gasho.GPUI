@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! 「その他のツール」 right above 「設定」 (the Beta feature `sidebar-items`, 4rtofl/Gasho.Epic#768): shown while some
+//! 「その他のツール」 right above 「設定」 (the trial feature `sidebar-items`, 4rtofl/Gasho.Epic#768): shown while some
 //! items of plugins are hidden from the sidebar, it opens at its right a dropdown in EasyUI's panel (its title and how
 //! many, a row with a tile for each hidden item, and 「サイドバーの項目を設定する」 under them), as gasho-web's. Picking a
 //! row opens its page. Pressing outside it, or its button again, closes it; ↑↓, Home, End, Enter and Space go through
@@ -339,6 +339,10 @@ impl Root {
 
 #[cfg(all(test, target_os = "linux", feature = "just-chat"))]
 mod tests {
+    // 「その他のツール」 is sidebar-items', Gasho Canary's: Gasho has one test of these, without the helpers of the
+    // others.
+    #![cfg_attr(not(feature = "canary"), allow(dead_code, unused_imports))]
+
     use gpui::{Bounds, Entity, Modifiers, MouseButton, Pixels, VisualTestContext, point, prelude::*, px, size};
     use serde_json::{Value, json};
 
@@ -347,21 +351,14 @@ mod tests {
 
     const CHAT: &str = "plugin:just-chat:chat";
 
-    /// Just Chat installed, on the Beta channel with `sidebar-items` turned `on`, and gasho-hub keeping `kept`
-    /// (`None`: it sends none, as before they are first set).
-    fn set_up(live: &mut Live, on: bool, kept: Option<Value>) {
+    /// Just Chat installed, and gasho-hub keeping `kept` (`None`: it sends none, as before they are first set).
+    fn set_up(live: &mut Live, kept: Option<Value>) {
         live.machines.plugins = vec![
             serde_json::from_value(json!({
                 "id": "just-chat", "enabled": true, "manifest": { "api": "1.30", "name": "Just Chat" }
             }))
             .unwrap(),
         ];
-        live.machines.beta = serde_json::from_value(json!({"channel": "beta", "features": [{
-            "id": "sidebar-items", "name": "サイドバーの項目の並べ替えとその他のツール", "description": "説明",
-            "epic": "4rtofl/Gasho.Epic#768", "status": "trial", "default": true, "on": on, "chosen": false,
-            "enabled": on
-        }]}))
-        .unwrap();
         live.machines.server = Some(
             serde_json::from_value(match kept {
                 Some(kept) => json!({ "sidebarItems": kept }),
@@ -404,10 +401,10 @@ mod tests {
     }
 
     // gasho-web's: in the order kept, those not in it after the one before them at first, those this app does not show
-    // skipped, and the plugins' hidden ones in 「その他のツール」; the palette lists them all in that order. Off, or with
-    // none sent (none set yet, 4rtofl/Gasho.GPUI#464), as at first.
+    // skipped, and the plugins' hidden ones in 「その他のツール」; the palette lists them all in that order. In Gasho
+    // (no sidebar-items), or with none sent (none set yet, 4rtofl/Gasho.GPUI#464), as at first.
     #[test]
-    fn the_items_show_in_the_order_set_without_those_hidden_only_while_on() {
+    fn the_items_show_in_the_order_set_without_those_hidden_only_in_gasho_canary() {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, _| {
@@ -415,25 +412,26 @@ mod tests {
                     "order": ["plugin:kanban:board", "devices", "home"],
                     "hidden": [CHAT, "plugin:kanban:board"]
                 });
-                set_up(live(root), true, Some(kept.clone()));
+                let first = ["home", "chat", "devices", "plugins", "automations"];
+                set_up(live(root), Some(kept));
                 let shown = items::items(live(root));
-                assert_eq!(
-                    pages(&shown.shown),
-                    ["devices", "plugins", "automations", "beta", "home"]
-                );
-                assert_eq!(pages(&shown.hidden), ["chat"]);
-                assert_eq!(shown.hidden[0].plugin.as_deref(), Some("Just Chat"));
-                assert!(shown.hides(Some("chat")) && !shown.hides(Some("home")));
-                assert_eq!(
-                    palette_pages(root),
-                    ["端末", "プラグイン", "自動処理", "Beta 機能", "ホーム", "Chat", "設定"]
-                );
-
-                let first = ["home", "chat", "devices", "plugins", "automations", "beta"];
-                set_up(live(root), false, Some(kept));
-                let off = items::items(live(root));
-                assert_eq!((pages(&off.shown), off.hidden.len()), (first.to_vec(), 0), "off");
-                set_up(live(root), true, None);
+                if cfg!(feature = "canary") {
+                    assert_eq!(pages(&shown.shown), ["devices", "plugins", "automations", "home"]);
+                    assert_eq!(pages(&shown.hidden), ["chat"]);
+                    assert_eq!(shown.hidden[0].plugin.as_deref(), Some("Just Chat"));
+                    assert!(shown.hides(Some("chat")) && !shown.hides(Some("home")));
+                    assert_eq!(
+                        palette_pages(root),
+                        ["端末", "プラグイン", "自動処理", "ホーム", "Chat", "設定"]
+                    );
+                } else {
+                    assert_eq!(
+                        (pages(&shown.shown), shown.hidden.len()),
+                        (first.to_vec(), 0),
+                        "Gasho's"
+                    );
+                }
+                set_up(live(root), None);
                 let none = items::items(live(root));
                 assert_eq!(
                     (pages(&none.shown), none.hidden.len()),
@@ -442,7 +440,7 @@ mod tests {
                 );
                 assert_eq!(
                     palette_pages(root),
-                    ["ホーム", "Chat", "端末", "プラグイン", "自動処理", "Beta 機能", "設定"]
+                    ["ホーム", "Chat", "端末", "プラグイン", "自動処理", "設定"]
                 );
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
@@ -463,12 +461,13 @@ mod tests {
     // 「その他のツール」 right above 「設定」 while an item is hidden, folded to icons too; its dropdown at its right
     // with the hidden items and 「サイドバーの項目を設定する」; Chat picked in it opens, and 「その他のツール」 shows as
     // picked meanwhile. None hidden, it is not there.
+    #[cfg(feature = "canary")]
     #[test]
     fn more_shows_above_settings_while_an_item_is_hidden_and_opens_it_from_its_dropdown() {
         let mut app = gpui::TestAppContext::single();
         let (root, cx) = window_for_test(&mut app, |cx| {
             let mut root = root_for_test("", "", cx);
-            set_up(live(&mut root), true, Some(json!({"order": [], "hidden": [CHAT]})));
+            set_up(live(&mut root), Some(json!({"order": [], "hidden": [CHAT]})));
             live(&mut root).route = Route::Home;
             root
         });
@@ -477,8 +476,8 @@ mod tests {
         assert!(laid(&root, cx, "nav-chat").is_none(), "Chat is hidden");
         let more = laid(&root, cx, "sidebar-more").expect("「その他のツール」 shows");
         let settings = laid(&root, cx, "nav-settings").unwrap();
-        let beta = laid(&root, cx, "nav-beta").unwrap();
-        assert_eq!(more.top(), beta.bottom() + px(2.));
+        let automations = laid(&root, cx, "nav-automations").unwrap();
+        assert_eq!(more.top(), automations.bottom() + px(2.));
         assert_eq!(settings.top(), more.bottom() + px(2.));
 
         press(cx, more.center());
@@ -529,7 +528,7 @@ mod tests {
         cx.executor().advance_clock(std::time::Duration::from_millis(800));
         assert!(laid(&root, cx, "sidebar-more").is_some(), "folded");
         root.update(cx, |root, cx| {
-            set_up(live(root), true, Some(json!({"order": [], "hidden": []})));
+            set_up(live(root), Some(json!({"order": [], "hidden": []})));
             cx.notify();
         });
         cx.run_until_parked();

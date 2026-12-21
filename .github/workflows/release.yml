@@ -98,9 +98,12 @@ jobs:
           libx11-xcb-dev libfontconfig-dev libfreetype-dev
       # For release, on a runner of the machine. darwin-arm64's is signed (and notarized) here, or left ad hoc with a
       # warning (above); the step's output `signing` says which.
+      # Gasho Canary, until 4rtofl/Gasho.Epic#1017 releases the two apps apart: the release had the Beta features on for
+      # everyone, and Gasho (the default build) has none of them (docs/canary.md).
       - id: native
         run: node scripts/native.ts ${{ matrix.platform }}
         env:
+          GASHO_NATIVE_FEATURES: canary
           APPLE_DEVELOPER_ID_P12: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_DEVELOPER_ID_P12 || '' }}
           APPLE_DEVELOPER_ID_PASSWORD: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_DEVELOPER_ID_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_TEAM_ID || '' }}
@@ -152,7 +155,10 @@ jobs:
       - run: node scripts/release.ts apply
       # The archives and manifest.json in dist/release, checked as what downloads them reads them.
       - run: node scripts/release.ts pack
+      # The programs are Gasho Canary's, as the native job builds them.
       - run: node scripts/check-release.ts
+        env:
+          GASHO_NATIVE_FEATURES: canary
       - id: newtag
         if: needs.plan.outputs.release == 'true'
         run: node scripts/release.ts tag

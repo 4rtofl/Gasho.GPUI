@@ -5,7 +5,7 @@
 //! The automations of a working server (4rtofl/Gasho.Epic#251; docs/automations.md
 //! of 4rtofl/Gasho.Hub): what gasho-daemon tells of them ([`crate::state::MachineInfo::automations`]), what each run
 //! started or let pass (`automation.runs`), and what the 「自動処理」 screen says of them, as gasho-web's
-//! `lib/automations.ts`. With the Beta feature [`crate::state::REACTIONS`] (4rtofl/Gasho.Epic#823), the screens call
+//! `lib/automations.ts`. With the trial feature [`crate::trial::REACTIONS`] (4rtofl/Gasho.Epic#823), the screens call
 //! them Reactions: each has a name and an emoji, its own conversation, and its runs posted in it.
 
 use serde::{Deserialize, Deserializer};

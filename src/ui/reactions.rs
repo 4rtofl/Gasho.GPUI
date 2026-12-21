@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The automations as Reactions (the Beta feature [`REACTIONS`], 4rtofl/Gasho.Epic#823), as gasho-web shows them
+//! The automations as Reactions (the trial feature [`REACTIONS`](gasho_gpui::trial::REACTIONS), 4rtofl/Gasho.Epic#823), as gasho-web shows them
 //! (`lib/reactions.ts`, `lib/reaction-store.ts`): an automation is a Reaction, shown by its emoji or its name's initials.
 //! Under the sidebar's items, the heading 「Reactions」 and EasyUI's AvatarStack of every working server's Reactions in
 //! the order they ran ([`stack`]); the Reactions screen, a list and the conversation of each, where what it does is
@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use gasho_gpui::automation::{Automation, AutomationFolder, AutomationRun, by_run, month_day_time};
-use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, REACTIONS, SessionInfo, SessionStatus};
+use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, SessionInfo, SessionStatus};
 use gasho_gpui::usage::now_ms;
 use gpui::Context;
 
@@ -57,10 +57,10 @@ pub(super) fn key(machine: &str, id: &str) -> String {
     format!("{machine}/{id}")
 }
 
-/// Whether the screen shows the automations as Reactions: the Beta feature is on, and a working server's gasho-daemon
+/// Whether the screen shows the automations as Reactions: the trial feature is on, and a working server's gasho-daemon
 /// keeps them (gasho-web's `showsReactions`).
 pub(super) fn shown(live: &Live) -> bool {
-    live.machines.beta_enabled(REACTIONS) && live.machines.list.iter().any(|m| m.can_reactions)
+    gasho_gpui::trial::REACTIONS && live.machines.list.iter().any(|m| m.can_reactions)
 }
 
 /// The working servers whose gasho-daemon is older than the Reactions, with automations: theirs are not shown, and the

@@ -1,0 +1,84 @@
+<!--
+SPDX-FileCopyrightText: 2026 4rtofl
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+# Gasho と Gasho Canary
+
+Gasho.GPUI は、1 つのコミットから 2 つのアプリを組みます（[4rtofl/Gasho.Epic#1016](https://github.com/4rtofl/Gasho.Epic/issues/1016)、[4rtofl/Gasho.GPUI#630](https://github.com/4rtofl/Gasho.GPUI/issues/630)）。
+
+- **Gasho**：正規版です。`cargo build` で組みます。trial の機能は 1 つも持ちません
+- **Gasho Canary**：試す人のための版です。cargo の feature `canary` を付けて組みます（`cargo build --features canary`）。trial の機能を持ちます
+
+どちらで組むかは、組むときに決まります。アプリの中に Beta と Stable の切り替えや「Beta 機能」の画面はありません。gasho-hub の `features` の `beta`、`beta.set`、`server.channel.set` も送りません。gasho-hub が送る `beta` は読まずに捨てます。
+
+## 2 つのアプリで違うもの
+
+2 つは 1 台の機械に並べて入れ、同時に動かせます。名前・ID・設定の置き場が違うので、片方の設定や窓がもう片方とぶつかりません。どちらも同じ gasho-hub につなげます。
+
+| | Gasho | Gasho Canary |
+| --- | --- | --- |
+| 名前（窓の題、通知、デスクトップのエントリー、Windows の製品名） | `Gasho` | `Gasho Canary` |
+| 窓の `app_id`（Wayland）・`WM_CLASS`（X11）、デスクトップのエントリーとアイコンの名前 | `gasho-gpui` | `gasho-gpui-canary` |
+| macOS の bundle id（定数だけ。署名の identifier は [#1017](https://github.com/4rtofl/Gasho.Epic/issues/1017) まで `org.4rtofl.gasho-gpui` のまま） | `org.4rtofl.gasho-gpui` | `org.4rtofl.gasho-gpui-canary` |
+| 設定ファイル（`gasho/` の下） | `gpui.json` | `gpui-canary.json` |
+| アイコン | `assets/icon/` | `assets/icon-canary/`（色相を回した仮の絵） |
+
+値は `src/edition.rs` にまとまっています。Windows の exe の名前とアイコンは、`build.rs` が `CARGO_FEATURE_CANARY` を見て選びます。
+
+### Gasho Canary を初めて開いたとき
+
+Gasho Canary は、自分の設定ファイル（`gpui-canary.json`）がまだ無く、同じフォルダーに Gasho の `gpui.json` があれば、それを写して始めます（`config::inherit`）。同じ gasho-hub に、同じ端末の登録のままつながります。写すのは 1 度だけで、そのあとは自分のファイルだけを使います。Gasho の `gpui.json` は変えません。`GASHO_GPUI_CONFIG` でファイルを指したときは写しません。
+
+同じ端末の登録で 2 つのアプリがつながると、gasho-hub は両方の接続を受け付け、どちらにも snapshot と更新を送ります。ただし、次の 2 つは端末ごとにまとまります。
+
+- どちらかのアプリが前に出ていれば、もう片方が裏にあっても、その端末には Web Push の通知が飛びません
+- 操作の記録の「誰が」は同じ端末名になり、Gasho と Gasho Canary の区別はつきません
+
+### Linux のデスクトップのエントリー
+
+Gasho Canary は、`gasho-gpui-canary.desktop` とそのアイコンを置きます。前のリリース（1 つのアプリだったころ）が置いた `gasho-gpui.desktop` が、Gasho Canary と同じ実行ファイルを指しているときは、それとそのアイコンを消します（`app_icon::remove_replaced`）。別の場所に入れた Gasho のエントリーは残します。
+
+## trial の機能の分け方
+
+trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Canary だけが持ちます。分け方は 2 つあります。
+
+1. **Canary だけのモジュール**：機能が丸ごと 1 つのモジュールにまとまるものは、そのモジュールを `#[cfg(feature = "canary")]` で Gasho Canary だけに組みます。Stable の画面のファイルは、`src/ui/trial.rs` の関数（`src/ui/trial/stable.rs` と `src/ui/trial/canary.rs`）を呼ぶだけで、どちらのアプリかを見ません
+2. **ビルドで決まる定数**：画面のあちこちに枝が散っている機能は、`src/trial.rs` の定数（`src/trial/stable.rs` では `false`、`src/trial/canary.rs` では `true`）で分けます。ソースは共通のファイルに残します。各機能の判定（正規版にする・廃止する）の PR で、Canary だけのファイルへ移すか、消します
+
+| 機能 | 分け方 | Gasho Canary にあるもの |
+| --- | --- | --- |
+| scheduled-messages | Canary だけのモジュール（`ui/scheduled.rs`・`ui/dialogs/schedule.rs`） | 入力欄の「＋」の「メッセージを予約」と、予約したメッセージの一覧 |
+| session-account-switch | Canary だけのモジュール（`ui/dialogs/switch_account.rs`） | 入力欄の「＋」の「アカウントを切り替え」 |
+| tab-shortcuts | Canary だけのモジュール（`ui/shortcuts.rs`） | Ctrl+Tab・⌘1〜⌘9 でタブを移る、⌘N・⌘, のキー |
+| tab-question-bubble | Canary だけのモジュール（`ui/question_bubble.rs`・`question_bubbles.rs`） | 質問を待つセッションのタブの下の「✋質問」 |
+| sidebar-items | 定数 `SIDEBAR_ITEMS` | サイドバーの項目の並べ替え・隠す・「その他のツール」 |
+| unified-accounts | 定数 `UNIFIED_ACCOUNTS` | working server ごとにまとめたアカウントの一覧 |
+| prompt-tools | 定数 `PROMPT_TOOLS` | 入力欄のツールのボタン（Ultracode と Fast） |
+| worktree-remove-background | 定数 `WORKTREE_REMOVE_BACKGROUND` | worktree の削除を裏で進める |
+| session-tab-pin | 定数 `SESSION_TAB_PIN` | タブの固定 |
+| senju | 定数 `SENJU` | Senju の画面と、画面のツールの質問のカード |
+| reactions | 定数 `REACTIONS` | 「自動処理」に代わる Reactions |
+| reply-data-table | `asks_for_tables`・定数 `DATA_TABLES` | 表を `data-table` で書かせ（`session.launch` の `tables`。`canLaunchTables` を言う gasho-daemon にだけ送る）、表として描く |
+| qwen-code | 定数 `OTHER_AGENTS`・`offers_agent` | Qwen Code のセッション |
+| chat-attachments | 定数 `CHAT_ATTACHMENTS` | Just Chat の入力欄へのファイルの添付 |
+| antigravity-usage | 定数 `ANTIGRAVITY_USAGE` | Antigravity のプランの使用量 |
+| ctrl-enter-send | 定数 `CTRL_ENTER_SEND` | 設定の「一般」の「Ctrl+Enter で送信する」 |
+| github-ref-cards | 定数 `GITHUB_REF_CARDS` | 返答の Issue・PR の番号のリンクと、ポインターを置くと出るカード |
+| cvp-model-label | 定数 `CVP_MODEL_LABEL` | Cyber Verification Program のセッションのモデル名の後ろの「CVP」と、アカウントの一覧の「CVP が有効」 |
+
+gasho-daemon は、どちらのアプリにも同じ `can*` を送ります。Gasho が出さないものは、Gasho の側で出しません（Qwen Code は、gasho-daemon が見つければいつも知らせるので、Gasho は一覧から外します）。
+
+## 組み方と試験
+
+```sh
+cargo build                       # Gasho
+cargo build --features canary     # Gasho Canary
+```
+
+CI（`ci.yml`）は、`clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`windows-x64` のそれぞれで、Gasho と Gasho Canary の両方を clippy と test にかけます。チェックの名前は変わりません。試験のうち、片方のアプリだけのものは `#[cfg(feature = "canary")]` か `#[cfg(not(feature = "canary"))]` で分け、同じ窓を 2 つのアプリで描いて違いを確かめる試験は `src/ui/trial/tests.rs` にあります。
+
+`build.yml` は、Artifact `build-linux-x64`（Gasho）と `build-linux-x64-canary`（Gasho Canary）を作ります。
+
+リリース（`release.yml`）は、2 つのアプリを別々に出す [4rtofl/Gasho.Epic#1017](https://github.com/4rtofl/Gasho.Epic/issues/1017) まで、Gasho Canary を組みます（`GASHO_NATIVE_FEATURES=canary`）。これまでのリリースでは Beta の機能をみなが使えたので、trial の機能を持たない Gasho に替えると、使っていた機能が消えるためです。

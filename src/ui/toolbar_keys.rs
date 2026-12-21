@@ -146,9 +146,9 @@ impl Root {
         };
         let (machine, session) = live.open_session()?;
         let detail = live.detail.as_ref()?;
-        let tools = live.machines.beta_enabled(gasho_gpui::state::PROMPT_TOOLS);
-        let catalog = super::pickers::catalog_of(&live.machines, machine, session);
-        let cvp = live.machines.beta_enabled(gasho_gpui::state::CVP_MODEL_LABEL);
+        let tools = gasho_gpui::trial::PROMPT_TOOLS;
+        let catalog = super::pickers::catalog_of(machine, session);
+        let cvp = gasho_gpui::trial::CVP_MODEL_LABEL;
         super::composer::Buttons::of(machine, session, detail, tools, cvp, catalog).pickers()
     }
 

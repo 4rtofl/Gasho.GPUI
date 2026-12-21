@@ -164,9 +164,9 @@ fn row(item: PlusItem, at: usize, lit: bool, on: &Listeners<Root>) -> gpui::Stat
 }
 
 impl Root {
-    /// The items other features add to the open session's "＋" menu after "ファイルを添付", each while its Beta
-    /// feature is enabled and the working server answers it: on the session screen only (gasho-web's `Composer`), not
-    /// in Just Chat's box nor a Reaction's. With none, the menu's place is the attach button.
+    /// The items other features add to the open session's "＋" menu after "ファイルを添付" (Gasho Canary's trial
+    /// features, [`super::trial::plus_items`]): on the session screen only (gasho-web's `Composer`), not in Just Chat's
+    /// box nor a Reaction's. With none, the menu's place is the attach button.
     pub(super) fn plus_items(&self) -> Vec<PlusItem> {
         let Screen::Connected(live) = &self.screen else {
             return Vec::new();
@@ -178,13 +178,7 @@ impl Root {
         if !self.plus_for_test.is_empty() {
             return self.plus_for_test.clone();
         }
-        let beta = live.machines.beta_enabled(gasho_gpui::state::SCHEDULED_MESSAGES);
-        (live
-            .open_session()
-            .and_then(|(machine, _)| super::scheduled::plus_item(machine, beta)))
-        .into_iter()
-        .chain(super::dialogs::switch_account::plus_item(live))
-        .collect()
+        super::trial::plus_items(live)
     }
 
     /// The rows of the open session's "＋" menu, as drawn: none while it shows the attach button.

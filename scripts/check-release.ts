@@ -10,7 +10,8 @@
 //   - each archive has the program of its machine (gasho-gpui, or gasho-gpui.exe on Windows) at its top and the licenses
 //     of pack.ts's LICENSES, and nothing else; a .zip has each entry's CRC-32 checked too
 //   - gasho-gpui.exe, read as Windows reads it (its PE headers and resources), opens no console window, and has the
-//     version and the icon build.rs links: ProductName Gasho and the version in Cargo.toml, and an icon of ID 1
+//     version and the icon build.rs links: ProductName Gasho (Gasho Canary with GASHO_NATIVE_FEATURES=canary, as the
+//     release builds it until 4rtofl/Gasho.Epic#1017) and the version in Cargo.toml, and an icon of ID 1
 //   - on macOS, darwin-arm64's gasho-gpui, unpacked, has its designated requirement (`codesign -d -r-`) and flags said;
 //     with GASHO_SIGNING_REQUIRED, its signature must be as sign.ts signs it: trial (CI's: the identifier, a certificate
 //     and the hardened runtime) or developer-id (the release's, with APPLE_TEAM_ID: Developer ID of that team, the
@@ -21,7 +22,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { binaryName, RELEASE_TARGETS, ROOT } from "./native.ts";
+import { binaryName, featuresOf, RELEASE_TARGETS, ROOT } from "./native.ts";
 import { designated, details, IDENTIFIER, signedProblems } from "./sign.ts";
 import { archiveEntries, archiveName, gpuiVersion, MANIFEST, type Manifest, OUT, readManifest, readZip, sha256 } from "./pack.ts";
 
@@ -76,7 +77,7 @@ export function check(dir: string, root = ROOT, env: NodeJS.ProcessEnv = process
     }
     const want = archiveEntries(platform);
     if (names.join(" ") !== want.join(" ")) problems.push(`${platform}: ${p.file} has ${names.join(", ") || "nothing"}, not ${want.join(", ")}`);
-    if (exe) for (const problem of windowsProgramProblems(exe, version)) problems.push(`${platform}: ${WINDOWS_PROGRAM}: ${problem}`);
+    if (exe) for (const problem of windowsProgramProblems(exe, version, productOf(featuresOf(env)))) problems.push(`${platform}: ${WINDOWS_PROGRAM}: ${problem}`);
     console.log(`${platform}: ${p.file} ${size} bytes, sha256 ${hash}`);
     if (platform === MAC && process.platform === "darwin") problems.push(...macSignatureProblems(file, required, env.APPLE_TEAM_ID?.trim()));
   }
@@ -115,7 +116,12 @@ const RT_VERSION = 16;
 const RT_GROUP_ICON = 14;
 
 /** What is wrong with `exe` as the Windows program of the release of `version`: nothing when it is empty. */
-export function windowsProgramProblems(exe: Buffer, version: string): string[] {
+/** The name Explorer shows for the app built with features (native.ts): Gasho, or Gasho Canary (docs/canary.md). */
+export function productOf(features: string[]): string {
+  return features.includes("canary") ? "Gasho Canary" : "Gasho";
+}
+
+export function windowsProgramProblems(exe: Buffer, version: string, product = "Gasho"): string[] {
   let pe: PortableExecutable;
   try {
     pe = readPortableExecutable(exe);
@@ -136,7 +142,7 @@ export function windowsProgramProblems(exe: Buffer, version: string): string[] {
       const plain = version.split(/[-+]/)[0].split(".").map(Number);
       const wantNumbers = [...plain, 0].join(".");
       if (numbers !== wantNumbers) problems.push(`its file version is ${numbers}, not ${wantNumbers}`);
-      const want: Record<string, string> = { ProductName: "Gasho", ProductVersion: version, FileVersion: version };
+      const want: Record<string, string> = { ProductName: product, ProductVersion: version, FileVersion: version };
       for (const [key, value] of Object.entries(want)) {
         if (strings[key] !== value) problems.push(`its ${key} is ${strings[key] === undefined ? "missing" : JSON.stringify(strings[key])}, not ${JSON.stringify(value)}`);
       }

@@ -8,6 +8,8 @@ SPDX-License-Identifier: MPL-2.0
 
 [Gasho](https://github.com/4rtofl/Gasho.Epic) のネイティブアプリです。[GPUI](https://www.gpui.rs/)（crates.io の `gpui`）で作ります。macOS・Linux・Windows で動かします。
 
+1 つのコミットから、正規版の **Gasho**（`cargo build`）と、trial の機能を持つ **Gasho Canary**（`cargo build --features canary`）の 2 つのアプリを組みます。名前・ID・設定の置き場が違うので、1 台の機械で同時に動かせます。分け方は [docs/canary.md](docs/canary.md) にあります。
+
 ## Gasho サーバーへのつなぎ方
 
 アプリを開き、Gasho サーバーの URL（gasho-hub の既定ポートは 7742）、この端末の名前、登録コードを入力します。登録コードは、接続済みの端末の「端末」画面から発行できます。
@@ -37,15 +39,20 @@ SPDX-License-Identifier: MPL-2.0
 - macOS は `~/Library/Application Support/gasho/gpui.json`
 - Windows は `%APPDATA%\gasho\gpui.json`
 
+Gasho Canary は、同じフォルダーの `gpui-canary.json` に保存します。初めて開いたときに `gpui-canary.json` が無ければ、Gasho の `gpui.json` を写して始めます（[docs/canary.md](docs/canary.md)）。
+
 ## 開発
 
 Rust は `rust-toolchain.toml` の版を使います。
 
 ```sh
-cargo run                                              # アプリを開く
+cargo run                                              # Gasho を開く
+cargo run --features canary                            # Gasho Canary を開く
 cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
+cargo clippy --all-targets --locked --features canary -- -D warnings
 cargo test --locked
+cargo test --locked --features canary
 ```
 
 Linux では GPUI の build に次のライブラリーが要ります（Debian・Ubuntu の名前）。
@@ -64,9 +71,9 @@ UI は、Web 版と同じ Gen Interface JP（Inter と Noto Sans JP を合わせ
 
 ### アイコンと Windows の exe、macOS の Dock、Linux のタスクバー
 
-アプリのアイコンは、Web 版のホーム画面のアイコンと同じ Noto Emoji の 🙏（SIL OFL 1.1）です。元の絵 `assets/icon/icon-512.png` は Gasho.Web の `apps/web/public/icons/icon-512.png` そのままで、Windows の `assets/icon/gasho.ico` は、それを手の所で切り詰め、16・32・48・256 px で描いたものです（作り方は `assets/windows/gasho.rc` にある）。使用許諾の文面は `assets/licenses/noto-emoji-OFL.txt` にあり、リリースのアーカイブにも入ります。
+アプリのアイコンは、Web 版のホーム画面のアイコンと同じ Noto Emoji の 🙏（SIL OFL 1.1）です。元の絵 `assets/icon/icon-512.png` は Gasho.Web の `apps/web/public/icons/icon-512.png` そのままで、Windows の `assets/icon/gasho.ico` は、それを手の所で切り詰め、16・32・48・256 px で描いたものです（作り方は `assets/windows/gasho.rc` にある）。使用許諾の文面は `assets/licenses/noto-emoji-OFL.txt` にあり、リリースのアーカイブにも入ります。Gasho Canary のアイコン（`assets/icon-canary/`）は、同じ絵の色相を回した仮のものです（作り方は `REUSE.toml` にある）。
 
-Windows では、`build.rs` が `assets/windows/gasho.rc` を `embed-resource` で exe にリンクします。ID 1 のアイコン（GPUI がウィンドウとタスクバーに使う）と、エクスプローラーのプロパティの「詳細」に出る版の情報（製品名 `Gasho`、版は `Cargo.toml` の `gasho-gpui` のもの）が入ります。リリースのビルド（`--release`）はコンソール窓を出さない GUI のアプリになり、`cargo run` の開発時は今までどおりコンソールに出します。macOS と Linux では、`build.rs` は何もしません。
+Windows では、`build.rs` が `assets/windows/gasho.rc` を `embed-resource` で exe にリンクします。ID 1 のアイコン（GPUI がウィンドウとタスクバーに使う）と、エクスプローラーのプロパティの「詳細」に出る版の情報（製品名 `Gasho`、Gasho Canary では `Gasho Canary`。版は `Cargo.toml` の `gasho-gpui` のもの）が入ります。Gasho Canary のアイコンは `assets/icon-canary/gasho.ico` です。リリースのビルド（`--release`）はコンソール窓を出さない GUI のアプリになり、`cargo run` の開発時は今までどおりコンソールに出します。macOS と Linux では、`build.rs` は何もしません。
 
 macOS と Linux では、起動したときにアプリがアイコンを出します（`src/app_icon.rs`）。手の所で切り詰めた絵を、Linux 用の `assets/icon/icon-256.png` と、Apple のアイコンの余白（1024 の中に 824）に合わせて 205 px で真ん中に置いた macOS 用の `assets/icon/icon-mac-256.png` にしてあります（作り方は `REUSE.toml` の注にある）。
 
@@ -93,7 +100,7 @@ macOS と Linux では、起動したときにアプリがアイコンを出し�
 - gitlink のコミットがこの仕組みより前のとき（その `scripts/release.ts` が `GASHO_GITLINK_URL` を読まないとき）も、何も公開せずに成功で終わります。plan のあとの job は gitlink のコミットのスクリプトを動かすので、古いものだと版を main にコミットしてしまうためです
 - リリースの本文には、前のタグからの PR と、わかれば gitlink を進めた Gasho.Epic の PR とその Issue を書きます
 - タグを push したのに公開できなかった版は、次の起動でその版だけを公開します
-- マシンごとに、その OS のランナーで `scripts/native.ts` が `cargo build --release --locked` します。darwin-arm64 の `gasho-gpui` は、そのあと Developer ID で署名し、公証に通します（下の「署名」）。`scripts/pack.ts` が `dist/release/` に次のファイルを作り、`scripts/check-release.ts` が大きさ・SHA-256・中身を確かめます。`gasho-gpui.exe` は PE のヘッダーとリソースを読み、サブシステムが GUI であること、版の情報（製品名 `Gasho` と版）と ID 1 のアイコンがあることも確かめます
+- マシンごとに、その OS のランナーで `scripts/native.ts` が `cargo build --release --locked --features canary` します。2 つのアプリを別々に出す [4rtofl/Gasho.Epic#1017](https://github.com/4rtofl/Gasho.Epic/issues/1017) まで、リリースは Gasho Canary です（`GASHO_NATIVE_FEATURES=canary`、[docs/canary.md](docs/canary.md)）。darwin-arm64 の `gasho-gpui` は、そのあと Developer ID で署名し、公証に通します（下の「署名」）。`scripts/pack.ts` が `dist/release/` に次のファイルを作り、`scripts/check-release.ts` が大きさ・SHA-256・中身を確かめます。`gasho-gpui.exe` は PE のヘッダーとリソースを読み、サブシステムが GUI であること、版の情報（製品名 `Gasho Canary` と版）と ID 1 のアイコンがあることも確かめます
   - `gasho-gpui-darwin-arm64.tar.gz`・`gasho-gpui-linux-x64.tar.gz`（`gasho-gpui` と、同梱のフォントとアイコンの使用許諾 `licenses/gen-interface-jp-OFL.txt`・`licenses/noto-emoji-OFL.txt` が入る）
   - `gasho-gpui-windows-x64.zip`（`gasho-gpui.exe` と、同じ 2 つの使用許諾が入る）
   - `manifest.json`（版と、ファイルごとの名前・SHA-256・大きさ）

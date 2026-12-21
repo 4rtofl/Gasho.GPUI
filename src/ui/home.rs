@@ -28,8 +28,8 @@ use gasho_gpui::local_time;
 use gasho_gpui::motion::Tween;
 use gasho_gpui::reply_turns::{cvp_model_label, cvp_tip, model_cvp, session_cvp};
 use gasho_gpui::state::{
-    CVP_MODEL_LABEL, GashoNotification, LatestVersions, MachineHookEvent, MachineInfo, MachineList, Machines,
-    PROMPT_TOOLS, SENJU, SessionInfo, SessionStatus, TokenDay,
+    GashoNotification, LatestVersions, MachineHookEvent, MachineInfo, MachineList, Machines, SessionInfo,
+    SessionStatus, TokenDay,
 };
 use gasho_gpui::usage::relative_time;
 use gasho_gpui::worktree::basename;
@@ -592,9 +592,9 @@ pub fn render_home(
                 live.machines.received,
                 &root.parts.root_motion,
                 root.home_tiles.all_sessions,
-                live.machines.beta_enabled(PROMPT_TOOLS),
-                live.machines.beta_enabled(CVP_MODEL_LABEL),
-                live.machines.beta_enabled(SENJU).then_some(&live.senju),
+                gasho_gpui::trial::PROMPT_TOOLS,
+                gasho_gpui::trial::CVP_MODEL_LABEL,
+                gasho_gpui::trial::SENJU.then_some(&live.senju),
                 buttons,
                 cx,
             ))
@@ -1018,9 +1018,10 @@ fn render_sessions<'a>(
         .into_any_element()
 }
 
-/// A session's card, with the Fast chip while the session uses it and `fast` (the Beta feature prompt-tools) is
+/// A session's card, with the Fast chip while the session uses it and `fast` (the trial feature prompt-tools) is
 /// enabled, and 「CVP」 after its model (an Opus, a Sonnet or a Mythos) while it runs in the Cyber Verification
-/// Program and `cvp` (the Beta feature cvp-model-label) is enabled. With `strip` (the session's grants of Senjus' screens, the Beta feature senju), the card is a box with the
+/// Program and `cvp` (the trial feature cvp-model-label) is enabled. With `strip` (the session's grants of Senjus'
+/// screens, the trial feature senju), the card is a box with the
 /// button that opens the session in it and the strip under it, whose buttons cannot be in that button (gasho-web's
 /// `SessionCard`).
 #[allow(clippy::too_many_arguments)]
@@ -1747,7 +1748,7 @@ fn screen_row_key(calls: &[&MachineHookEvent]) -> String {
     format!("{}/{}/{}", first.machine, first.session_id, first.at)
 }
 
-/// The latest operations (gasho-web's `OperationsList`): a session's screen operations in a row (the Beta feature
+/// The latest operations (gasho-web's `OperationsList`): a session's screen operations in a row (the trial feature
 /// senju) as one row, which `open` keeps open, listing each call under it.
 fn render_operations(
     live: &Live,
@@ -1756,11 +1757,7 @@ fn render_operations(
     buttons: &RefCell<Buttons>,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let rows = recent_operations(
-        &live.machines.operations,
-        OPERATIONS_SHOWN,
-        live.machines.beta_enabled(SENJU),
-    );
+    let rows = recent_operations(&live.machines.operations, OPERATIONS_SHOWN, gasho_gpui::trial::SENJU);
     if rows.is_empty() {
         return div()
             .tw_text_sm()
@@ -2602,7 +2599,7 @@ mod home_window_tests {
         cx.update(|_, cx| cx.quit());
     }
 
-    // A session's screen operations in a row (the Beta feature senju) are one row, which opens and closes; each call in
+    // A session's screen operations in a row (the trial feature senju) are one row, which opens and closes; each call in
     // it opens the session.
     // gasho-web's `main`, whose `scrollTop` goes back to 0 as `pageOf(route)` changes: the home and the devices'
     // screen open at their tops again once another page showed, and stay where they are scrolled meanwhile.
@@ -2668,6 +2665,8 @@ mod home_window_tests {
         );
     }
 
+    // The operations of screens are senju's, Gasho Canary's.
+    #[cfg(feature = "canary")]
     #[test]
     fn a_row_of_screen_operations_opens_and_its_calls_open_the_session() {
         let mut app = TestAppContext::single();
@@ -2676,15 +2675,6 @@ mod home_window_tests {
             let Screen::Connected(live) = &mut root.screen else {
                 panic!("expected connected screen");
             };
-            live.machines.beta = serde_json::from_value(json!({
-                "channel": "beta",
-                "features": [{
-                    "id": SENJU, "name": "", "description": "", "epic": "4rtofl/Gasho.Epic#782",
-                    "status": "trial", "default": false, "requires": {}, "on": true, "chosen": true,
-                    "enabled": true, "missing": []
-                }]
-            }))
-            .unwrap();
             live.machines.list = vec![
                 serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true, "sessions": [
                     {"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}
