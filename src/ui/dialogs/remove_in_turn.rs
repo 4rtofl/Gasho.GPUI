@@ -4,16 +4,22 @@
 
 //! Removing worktrees in the background, with the trial feature worktree-remove-background (gasho-web's `removeInTurn`,
 //! `lib/worktree-remove.ts`, and the dialogs of `components/worktree-menu.tsx`): the dialogs close once pressed, each
-//! working server removes one worktree at a time, the row says 「削除中」 meanwhile, what failed is told at the top of
-//! the window, and those with changes that would be lost open the dialog again, one ask after another.
+//! working server removes one worktree at a time, the row says 「削除中」 meanwhile, an answer is waited for 160 seconds
+//! at most, what failed is told at the top of the window, and those with changes that would be lost open the dialog
+//! again, one ask after another.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::time::Duration;
 
 use gasho_gpui::state::{CommandResult, WorktreeChanges};
 use gasho_gpui::worktree::is_inside;
 use gpui::Context;
 
 use super::{Dialog, LOST, LaunchPlacement, Root, Route, Screen, changes_error, shows_removed_worktree};
+
+/// How long a removal is waited for: a little longer than the Gasho server waits, the sessions ending, then git deleting
+/// the folder (gasho-web's `REMOVE_WAIT_MS`).
+const REMOVE_WAIT: Duration = Duration::from_secs(160);
 
 /// A worktree to remove, as its dialog was pressed.
 pub struct ToRemove {
@@ -258,12 +264,12 @@ impl Root {
             return;
         };
         live.remove_in_turn.ask(what, delete_branch);
-        self.send_in_turn();
+        self.send_in_turn(cx);
         cx.notify();
     }
 
     /// Sends the removals whose turn it is.
-    fn send_in_turn(&mut self) {
+    fn send_in_turn(&mut self, cx: &mut Context<Self>) {
         while let Some(live) = self.live_mut() {
             let Some(next) = live.remove_in_turn.next() else {
                 return;
@@ -286,7 +292,20 @@ impl Root {
                 return;
             };
             match sent {
-                Ok(request_id) => live.remove_in_turn.sent(&machine, request_id, sessions),
+                Ok(request_id) => {
+                    live.remove_in_turn.sent(&machine, request_id.clone(), sessions);
+                    // `sendCommand`'s timeout: no answer by then, and it is over as one that had none.
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(REMOVE_WAIT).await;
+                        let none = CommandResult {
+                            error: Some("応答がありませんでした。".into()),
+                            ..CommandResult::default()
+                        };
+                        this.update(cx, |this, cx| this.remove_in_turn_result(&request_id, &none, cx))
+                            .ok();
+                    })
+                    .detach();
+                }
                 Err(error) => {
                     if let Some(notice) = live.remove_in_turn.not_sent(&machine, error.into()) {
                         self.notice = Some(notice.into());
@@ -323,7 +342,7 @@ impl Root {
         if let Some(notice) = answer.notice {
             self.notice = Some(notice.into());
         }
-        self.send_in_turn();
+        self.send_in_turn(cx);
         cx.notify();
     }
 
@@ -754,6 +773,46 @@ pub(super) mod tests {
                 cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
             });
             server.join().unwrap();
+        }
+
+        // gasho-web's `REMOVE_WAIT_MS`: a removal in the background unanswered for 160 seconds is over. It is told at
+        // the top of the window as having had no answer, and the next one of its working server is sent.
+        #[cfg(feature = "canary")]
+        #[gpui::test]
+        fn a_removal_unanswered_for_160_seconds_is_told_and_the_next_one_is_sent(app: &mut gpui::TestAppContext) {
+            use crate::ui::test_hub::ws_hub;
+            use crate::ui::tests::{connect_for_test, root_for_test};
+
+            let (url, next) = ws_hub(&["worktree.remove"]);
+            let root = app.new(|cx| root_for_test("m1", "s1", cx));
+            let (first, second) = (worktree::key("m1", "/first"), worktree::key("m1", "/second"));
+            root.update(app, |root, cx| {
+                connect_for_test(root, &url, cx);
+                let live = root.live_mut().unwrap();
+                live.route = Route::Home;
+                live.machines.list = vec![working_server()].into();
+                for key in [&first, &second] {
+                    root.open_worktree_remove(key, cx);
+                    root.remove_worktree(cx);
+                }
+            });
+            assert_eq!(next()["path"], "/first");
+            let removing = |app: &mut gpui::TestAppContext, key: &str| {
+                root.update(app, |root, _| root.live_mut().unwrap().remove_in_turn.removing(key))
+            };
+            let notice = |app: &mut gpui::TestAppContext| root.read_with(app, |root, _| root.notice.clone());
+
+            app.executor().advance_clock(Duration::from_secs(159));
+            app.run_until_parked();
+            assert!(removing(app, &first), "still waited for");
+            assert_eq!(notice(app), None);
+
+            app.executor().advance_clock(Duration::from_secs(1));
+            app.run_until_parked();
+            assert!(!removing(app, &first));
+            assert_eq!(notice(app).as_deref(), Some("「first」：応答がありませんでした。"));
+            assert_eq!(next()["path"], "/second", "then the next one");
+            assert!(removing(app, &second));
         }
 
         // In Gasho, the dialog stays open until gasho-daemon answers, as before.

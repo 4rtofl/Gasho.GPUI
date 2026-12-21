@@ -291,11 +291,13 @@ fn state_dot(state: SenjuState) -> gpui::Hsla {
 
 /// A Senju's card on the 端末 screen: whether it is connected, stopped or waits for the person (its words), the session
 /// that operates it, and its policy, which gasho-hub keeps and tells every client and gasho-daemon again once changed.
-/// It is headed as a working server's, with the 「…」 that renames it and revokes its registration.
+/// It is headed as a working server's, with the 「…」 that renames it and revokes its registration. From gasho-web's
+/// `sm:` (`wide`), its notes are in under its name and its policies two in a row.
 pub(super) fn senju_card(
     live: &Live,
     devices: &devices::Devices,
     s: &SenjuInfo,
+    wide: bool,
     over: &Slots,
     cx: &Context<Root>,
 ) -> AnyElement {
@@ -312,13 +314,6 @@ pub(super) fn senju_card(
     }];
     parts.extend(s.platform.as_deref().and_then(senju::platform_text).map(str::to_owned));
     parts.extend(s.version.as_ref().map(|v| format!("gasho-senju {v}")));
-    let mut notes = vec![];
-    if state == SenjuState::Stopped {
-        notes.push("止めるスイッチが入っています。画面の道具の呼び出しはすべて断り、許可も消えました。".to_owned());
-    }
-    if let Some(needs) = s.needs_human.as_ref().filter(|_| s.connected) {
-        notes.push(format!("人の操作が要ります：{needs}"));
-    }
     let id = s.id.clone();
     let option = |at: usize, policy: &senju::Policy| {
         let on = shown == policy.id;
@@ -391,18 +386,7 @@ pub(super) fn senju_card(
             cards::card_menu(live, devices, Some(s.id.as_str()), cx),
             over,
         ))
-        .children(notes.into_iter().map(|text| {
-            div()
-                .mx_4()
-                .mb_3()
-                .px_3()
-                .py_2()
-                .rounded(px(RADIUS_LG))
-                .bg(soft(AMBER))
-                .tw_text_xs()
-                .text_color(rgb(AMBER_200))
-                .child(text)
-        }))
+        .children(cards::notes(&format!("senju-{}", s.id), senju::notes(s), wide))
         .when_some(s.operator.as_ref(), |b, operator| {
             b.child(
                 div()
@@ -440,7 +424,7 @@ pub(super) fn senju_card(
                 .child(
                     div()
                         .grid()
-                        .grid_cols(2)
+                        .grid_cols(if wide { 2 } else { 1 })
                         .gap(px(6.))
                         .children(POLICIES.iter().enumerate().map(|(at, p)| option(at, p))),
                 )
@@ -807,6 +791,71 @@ mod tests {
         cx.simulate_resize(size(px(1200.), px(2400.)));
         draw(&root, cx);
         (root, cx)
+    }
+
+    #[cfg(feature = "canary")]
+    fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> gpui::Bounds<gpui::Pixels> {
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"))
+    }
+
+    #[cfg(feature = "canary")]
+    /// The window `width` wide, tall enough for the Senjus' cards, drawn in the room it leaves.
+    fn resize(root: &Entity<Root>, cx: &mut VisualTestContext, width: f32) {
+        cx.simulate_resize(size(px(width), px(2400.)));
+        draw(root, cx);
+        draw(root, cx);
+    }
+
+    // gasho-web's `Notes`, as the other cards have them: what a Senju waits for the person to do is in amber words, not
+    // in a box, in under its name from 640px (`sm:pl-12`) and at the card's padding (`px-4`) below it.
+    #[cfg(feature = "canary")]
+    #[gpui::test]
+    fn a_senjus_notes_are_its_cards_words_in_under_its_name_as_the_others(app: &mut TestAppContext) {
+        let (root, cx) = devices_screen(app);
+        root.update(cx, |root, _| {
+            if let Screen::Connected(live) = &mut root.screen
+                && let Some(senju) = live.machines.senju.as_mut()
+            {
+                senju[0].needs_human = Some("UAC の確認に答えてください".into());
+            }
+        });
+        for (width, indent) in [(1200., 32.), (639., 0.)] {
+            resize(&root, cx, width);
+            let (note, option) = (bounds(cx, "senju-d1-note-0"), bounds(cx, "senju-policy-d1-0"));
+            assert_eq!(
+                note.left() - option.left(),
+                px(indent),
+                "{width}px wide: the note from {note:?}, the first policy from {option:?}"
+            );
+        }
+    }
+
+    // gasho-web's `grid gap-1.5 sm:grid-cols-2`: the policies two in a row from 640px, one under another below it.
+    #[cfg(feature = "canary")]
+    #[gpui::test]
+    fn a_senjus_policies_lie_two_in_a_row_from_640px_and_one_under_another_below_it(app: &mut TestAppContext) {
+        let (root, cx) = devices_screen(app);
+        for width in [640., 1200.] {
+            resize(&root, cx, width);
+            let (first, second) = (bounds(cx, "senju-policy-d1-0"), bounds(cx, "senju-policy-d1-1"));
+            assert_eq!(first.top(), second.top(), "{width}px wide");
+            assert_eq!(second.left() - first.right(), px(6.), "{width}px wide");
+        }
+        resize(&root, cx, 639.);
+        let policies: Vec<_> = [
+            "senju-policy-d1-0",
+            "senju-policy-d1-1",
+            "senju-policy-d1-2",
+            "senju-policy-d1-3",
+        ]
+        .into_iter()
+        .map(|selector| bounds(cx, selector))
+        .collect();
+        for pair in policies.windows(2) {
+            assert_eq!(pair[0].left(), pair[1].left(), "one column: {pair:?}");
+            assert_eq!(pair[1].top() - pair[0].bottom(), px(6.), "one under another: {pair:?}");
+        }
     }
 
     // gasho-web's 「Senju」 section: headed as the others (`SectionHeading`), and while the Gasho server cannot be
