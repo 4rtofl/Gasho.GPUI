@@ -9,8 +9,9 @@ use std::collections::HashSet;
 use gasho_gpui::plugin::{
     ABSORBED_NOTE, CatalogPlugin, PluginCatalog, PluginDaemonState, PluginGenre, PluginInfo, PluginTab, SettingKind,
     Tone, UpdateAll, UpdateTarget, WEB_PART_NOTE, api_supported, available, by_genre, compare_versions, enabled_themes,
-    filter_entries, genre_name, genre_of, installed, monogram, not_in_catalog, parse_number, permissions_text,
-    plugin_entries, plugin_note, setting_text, setting_value, status_of, tab_counts, update_targets, updates_of,
+    filter_entries, genre_name, genre_of, install_asks, installed, monogram, not_in_catalog, parse_number,
+    permissions_text, plugin_entries, plugin_note, setting_text, setting_value, status_of, tab_counts, update_targets,
+    updates_of,
 };
 use gasho_gpui::state::{ClientToHub, HubToClient, Machines};
 use serde_json::{Value, json};
@@ -671,4 +672,66 @@ fn what_is_to_know_of_a_plugin_comes_most_pressing_first() {
             Tone::Warning
         )]
     );
+}
+
+/// 完了の条件 10：入れる前の確認に、process の許可と commands を出す（Beta 機能 wasm-plugins が On のとき）。
+#[test]
+fn the_install_dialog_tells_the_process_permission_and_its_commands() {
+    let p: CatalogPlugin = serde_json::from_value(json!({
+        "id": "runner", "name": "Runner", "version": "1.0.0", "api": "1.21", "daemon": true,
+        "permissions": ["session.input"],
+        "wasm": {"api": "2.0", "permissions": ["process"], "commands": ["gh", "git"]},
+        "release": "r", "file": "f", "sha256": "0", "size": 1,
+    }))
+    .unwrap();
+    assert_eq!(
+        install_asks(&p, true),
+        vec!["セッションに発言を送る", "コマンドを動かす", "動かすコマンド：gh、git"]
+    );
+    // With the Beta feature Off, as now.
+    assert_eq!(install_asks(&p, false), vec!["セッションに発言を送る"]);
+    // A plugin of plugin API 2 that asks only for "process" is asked about too.
+    let only: CatalogPlugin = serde_json::from_value(json!({
+        "id": "runner", "name": "Runner", "version": "1.0.0", "api": "1.21", "daemon": true,
+        "wasm": {"api": "2.0", "permissions": ["process"], "commands": ["make"]},
+        "release": "r", "file": "f", "sha256": "0", "size": 1,
+    }))
+    .unwrap();
+    assert_eq!(
+        install_asks(&only, true),
+        vec!["コマンドを動かす", "動かすコマンド：make"]
+    );
+    assert!(install_asks(&only, false).is_empty());
+}
+
+#[test]
+fn a_plugin_of_plugin_api_2_is_read_with_its_components_and_contributions() {
+    let i = info(json!({
+        "id": "word-meaning", "enabled": true,
+        "manifest": {"id": "word-meaning", "version": "1.2.0", "api": "1.21",
+            "wasm": {"api": "2.0", "daemon": "daemon.wasm", "app": "app.wasm",
+                "contributes": {"answerSelection": [{"id": "meaning", "label": "意味を調べる", "icon": "book-open", "parts": ["app", "daemon", "hologram"]}]}}},
+        "components": [{"part": "app", "sha256": "ab", "size": 12}],
+        "daemon": {"m1": {"state": "running", "wasm": true}},
+        "hub": {"state": "running"},
+    }));
+    let wasm = i.manifest.wasm.as_ref().unwrap();
+    assert_eq!(wasm.app.as_deref(), Some("app.wasm"));
+    let c = &wasm.contributes["answerSelection"][0];
+    assert_eq!(
+        c.parts,
+        Some(vec![
+            gasho_gpui::plugin::PartKind::App,
+            gasho_gpui::plugin::PartKind::Daemon,
+            gasho_gpui::plugin::PartKind::Unknown
+        ])
+    );
+    assert_eq!(i.components[0].sha256, "ab");
+    assert_eq!(i.components[0].size, 12);
+    assert!(i.daemon["m1"].wasm);
+    assert_eq!(i.hub.as_ref().unwrap().state, PluginDaemonState::Running);
+    // A plugin of plugin API 1 only has none of them.
+    let old = info(json!({"id": "x", "daemon": {"m1": {"state": "running"}}}));
+    assert!(old.manifest.wasm.is_none() && old.components.is_empty() && old.hub.is_none());
+    assert!(!old.daemon["m1"].wasm);
 }

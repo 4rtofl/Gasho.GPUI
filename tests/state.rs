@@ -1460,11 +1460,11 @@ fn says_the_features_it_takes_and_asks_for_a_machine_again() {
             beta: BETA_FEATURES.to_vec(),
         })
         .unwrap(),
-        json!({"type":"features","features":["machine.sessions"],
+        json!({"type":"features","features":["machine.sessions","plugin.views"],
             "beta":["sidebar-items","unified-accounts","prompt-tools","worktree-remove-background","session-tab-pin","senju","reactions",
                 "reply-data-table","scheduled-messages","qwen-code","chat-attachments",
                 "antigravity-usage",
-                "session-account-switch","ctrl-enter-send","tab-shortcuts","tab-question-bubble","github-ref-cards"]})
+                "session-account-switch","ctrl-enter-send","tab-shortcuts","tab-question-bubble","github-ref-cards","wasm-plugins"]})
     );
     assert_eq!(
         serde_json::to_value(ClientToHub::MachineGet { machine: "m1".into() }).unwrap(),

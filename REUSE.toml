@@ -5,6 +5,7 @@ version = 1
 path = [
   "**/*.json",
   "Cargo.lock",
+  "wasm-probe/Cargo.lock",
   "tests/fixtures/**",
 ]
 SPDX-FileCopyrightText = "2026 4rtofl"
