@@ -1320,11 +1320,7 @@ fn says_the_features_it_takes_and_asks_for_a_machine_again() {
             features: FEATURES.to_vec(),
         })
         .unwrap(),
-        if gasho_gpui::trial::WASM_PLUGINS {
-            json!({"type":"features","features":["machine.sessions","plugin.views"]})
-        } else {
-            json!({"type":"features","features":["machine.sessions"]})
-        }
+        json!({"type":"features","features":["machine.sessions"]})
     );
     assert_eq!(
         serde_json::to_value(ClientToHub::MachineGet { machine: "m1".into() }).unwrap(),

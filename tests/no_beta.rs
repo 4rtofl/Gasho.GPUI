@@ -64,14 +64,10 @@ fn the_features_said_name_no_beta_features() {
         features: FEATURES.to_vec(),
     })
     .unwrap();
-    // Gasho Canary also says it draws plugins' views (the trial feature wasm-plugins, Gasho.Hub#341): not a Beta
-    // feature's name.
-    let features = if gasho_gpui::trial::WASM_PLUGINS {
-        serde_json::json!(["machine.sessions", "plugin.views"])
-    } else {
-        serde_json::json!(["machine.sessions"])
-    };
-    assert_eq!(said, serde_json::json!({"type": "features", "features": features}));
+    assert_eq!(
+        said,
+        serde_json::json!({"type": "features", "features": ["machine.sessions"]})
+    );
 }
 
 // What gasho-hub still tells of the Beta features and the channel, for the apps that read them (Gasho.Mobile), is

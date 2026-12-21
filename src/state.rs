@@ -722,17 +722,8 @@ pub struct WatchedSession {
     pub session_id: String,
 }
 
-/// The `features` this app says: only the sessions that changed, rather than the whole machine; and, in Gasho Canary
-/// (the trial feature wasm-plugins, [`crate::trial::WASM_PLUGINS`]), that it draws plugins' views from their trees
-/// (`plugin.view.*`), which gasho-hub then carries to it (Gasho.Hub#341).
-pub const FEATURES: &[&str] = if crate::trial::WASM_PLUGINS {
-    &["machine.sessions", PLUGIN_VIEWS]
-} else {
-    &["machine.sessions"]
-};
-
-/// The feature that says this app draws plugins' views from their trees (Gasho.Hub#341).
-pub const PLUGIN_VIEWS: &str = "plugin.views";
+/// The `features` this app says: only the sessions that changed, rather than the whole machine.
+pub const FEATURES: &[&str] = &["machine.sessions"];
 
 /// A file sent with an input: its name and its bytes in base64.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

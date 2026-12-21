@@ -67,7 +67,7 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | ctrl-enter-send | 定数 `CTRL_ENTER_SEND` | 設定の「一般」の「Ctrl+Enter で送信する」 |
 | github-ref-cards | 定数 `GITHUB_REF_CARDS` | 返答の Issue・PR の番号のリンクと、ポインターを置くと出るカード |
 | cvp-model-label | 定数 `CVP_MODEL_LABEL` | Cyber Verification Program のセッションのモデル名の後ろの「CVP」と、アカウントの一覧の「CVP が有効」 |
-| wasm-plugins | Canary だけのモジュール（`app_part`・`plugin_tree`・`plugin_views`・`ui/plugin_view.rs`・`ui/plugin_tree_view.rs`。依存の gasho-wasm-host（wasmtime）も feature `canary` だけで入る）と、定数 `WASM_PLUGINS` | plugin API 2 のプラグインの view（回答の文字を選んだときの吹き出し）と、アプリで動かす app の部分（wasmtime）、入れる前の確認の `process` の許可と `commands`。gasho-hub に `features` の `plugin.views` を言う |
+| wasm-plugins | Canary だけのモジュール（`app_part`・`plugin_tree`・`plugin_views`・`ui/plugin_view.rs`・`ui/plugin_tree_view.rs`。依存の gasho-wasm-host（wasmtime）も feature `canary` だけで入る）と、定数 `WASM_PLUGINS` | plugin API 2 のプラグインの view（回答の文字を選んだときの吹き出し）と、アプリで動かす app の部分（wasmtime）、入れる前の確認の `process` の許可と `commands` |
 
 gasho-daemon は、どちらのアプリにも同じ `can*` を送ります。Gasho が出さないものは、Gasho の側で出しません（Qwen Code は、gasho-daemon が見つければいつも知らせるので、Gasho は一覧から外します）。
 
