@@ -160,7 +160,6 @@ impl.Bind(ref.component("pure_logic")) {
         impl.glob("src/emoji.rs")
         impl.glob("src/file_text.rs")
         impl.glob("src/folders.rs")
-        impl.glob("src/image_view.rs")
         impl.glob("src/markdown.rs")
         impl.glob("src/markdown/**")
         impl.glob("src/md_looks.rs")
@@ -170,6 +169,17 @@ impl.Bind(ref.component("pure_logic")) {
         impl.glob("src/reply_visual.rs")
         impl.glob("src/reply_visual/**")
     ]
+}
+
+ael.Component("image_view") {
+    title = "画像の拡大と移動"
+    statement = "ファイルパネルの画像の置き場所・ホイールとドラッグでの拡大と移動・同じフォルダーの画像の行き来を求める。"
+    description = "gasho-web の lib/image-preview（Image Preview プラグイン 1.1.0、4rtofl/Gasho.Epic#222）の写し。pure_logic の禁止を受け継ぐが、今は src/state.rs の DirEntry を読んでいる（.ael/changes/image_view_reads_dir_entry.k）。"
+    parent = ref.component("pure_logic")
+}
+
+impl.Bind(ref.component("image_view")) {
+    owns = [impl.glob("src/image_view.rs")]
 }
 
 ael.Component("ui_support") {
@@ -225,12 +235,30 @@ ael.Component("ui") {
     uses = [
         ael.Use(ref.component("library")) {purpose = "状態・接続・設定・計算を使う。"}
         ael.Use(ref.component("gpui")) {purpose = "窓を開いて描く。"}
-        ael.Use(ref.component("http_stack")) {purpose = "今は ureq::Agent を持ち、URL を tungstenite::http::Uri で読む（only_hub_client_speaks_http の Gap）。"}
+    ]
+    preserves = [ref.invariant("only_hub_client_speaks_http")]
+    forbids = [
+        ael.Forbid(ref.component("http_stack")) {per = [ref.decision("hub_only_connection")]}
     ]
 }
 
 impl.Bind(ref.component("ui")) {
     owns = [impl.glob("src/main.rs"), impl.glob("src/ui/**")]
+}
+
+ael.Component("ui_hub_glue") {
+    title = "接続の道具を持つ画面"
+    statement = "画面の根とアカウントの画面のうち、今は HTTP の crate の型を直に使っているファイルをまとめる。"
+    description = "ui の禁止を受け継ぐが、今は破っている（.ael/changes/ui_uses_http_crates.k）。直したら、このファイルたちを ui に戻す。"
+    parent = ref.component("ui")
+}
+
+impl.Bind(ref.component("ui_hub_glue")) {
+    owns = [
+        impl.glob("src/ui/mod.rs", purpose = "Root が ureq::Agent を持ち、hub の関数に渡す。")
+        impl.glob("src/ui/accounts.rs", purpose = "API の接続の URL を tungstenite::http::Uri で読む。")
+        impl.glob("src/ui/dialogs/account_add.rs", purpose = "API の接続の URL を tungstenite::http::Uri で読む。")
+    ]
 }
 
 # ほかの crate とファイル。

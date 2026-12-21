@@ -65,14 +65,15 @@ jobs:
           git fetch --no-tags origin "refs/heads/$BASE:refs/remotes/origin/$BASE"
           git merge-base --is-ancestor "origin/$BASE" HEAD
           ael check --allow-spec-edit --incremental --base "origin/$BASE" --strict </dev/null
-          # Exit 70: the base's .ael/ does not compile with this version (none yet, or one written for an older AEL).
-          # There is no design to compare with, so the diff is left to the review.
-          status=0
-          ael diff --base "origin/$BASE" --fail-on-breaking HEAD </dev/null || status=$?
-          if [ "$status" -eq 70 ]; then
-            echo "::warning::ael diff: the base's .ael/ could not be compiled, so nothing was compared"
-          elif [ "$status" -ne 0 ]; then
-            exit "$status"
+          # The first pull request that brings .ael/ has no design at its base to compare with: there `ael diff` always
+          # fails on breaking (the `[ael] ignore` of kcl.mod counts as an added ignore pattern), so it only shows the
+          # diff, and whether the first design is accepted is decided by a person in the review of the Epic's pull
+          # request (4rtofl/Gasho.Epic#1200). Once the base has .ael/kcl.mod, a breaking change fails the job.
+          if git cat-file -e "origin/$BASE:.ael/kcl.mod" 2>/dev/null; then
+            ael diff --base "origin/$BASE" --fail-on-breaking HEAD </dev/null
+          else
+            echo "::notice::The base has no .ael/: ael diff is shown, not enforced"
+            ael diff --base "origin/$BASE" HEAD </dev/null || true
           fi
 
       - name: Check main

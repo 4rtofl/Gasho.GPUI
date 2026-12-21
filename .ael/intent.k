@@ -100,12 +100,12 @@ ael.Invariant("only_hub_client_speaks_http") {
     title = "HTTP の crate は接続だけが使う"
     category = "consistency"
     statement = "HTTP・WebSocket の crate（ureq・tungstenite など）を使うのは gasho-hub との接続の component だけにする。"
-    description = "ライブラリの中では forbids で確かめている。バイナリの ui は今これを破っているので、ui には forbids を置いていない。"
+    description = "ライブラリの中と ui は forbids で確かめる。ui の 3 つのファイル（component.ui_hub_glue）は今これを破っていて、.ael/changes/ui_uses_http_crates.k の Waiver で見送っている。"
     scope = [ref.component("hub_client"), ref.component("ui")]
 }
 
 impl.Bind(ref.invariant("only_hub_client_speaks_http")) {
     unverified = [
-        impl.Gap {reason = "今のコードが破っている：src/ui/mod.rs の Root が ureq::Agent を持ち、hub の関数に渡している。src/ui/accounts.rs と src/ui/dialogs/account_add.rs は URL を tungstenite::http::Uri で読む。直すまで ui に http_stack の forbids を置けない。"}
+        impl.Gap {reason = "試験ではなく forbids の import の検査だけで確かめる。component.ui_hub_glue の 3 つのファイルは Waiver で見送っている。"}
     ]
 }

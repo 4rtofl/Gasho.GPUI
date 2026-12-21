@@ -1,0 +1,45 @@
+{
+  "entities": {
+    "invariant.config_readable_only_by_the_user": {
+      "verifier_symbols": {
+        "tests::config::only_the_user_can_read_it": {
+          "file": "tests/config.rs",
+          "signature_hash": "9f17846c56c9d5427dba1e71a98433f59a103f30199137a9fcc3188f10abb22c",
+          "body_hash": "1ce77e7abe24a7315c03e4667e49142c6ce8ed92412ccc03bd713e7ff5d57b93"
+        }
+      }
+    },
+    "invariant.no_stale_commands_after_reconnect": {
+      "verifier_symbols": {
+        "tests::ws::a_command_queued_on_a_lost_connection_is_not_sent_on_the_next": {
+          "file": "tests/ws.rs",
+          "signature_hash": "9899904896c46caaabd50e17ce5684e7772a203ae2f1851f1c4c3a3ec6a56248",
+          "body_hash": "00eb77845da8fdb6dc52d5b09b460d07b2da901b185c0c029372743b256c2509"
+        }
+      }
+    },
+    "invariant.stop_when_unauthorized": {
+      "verifier_symbols": {
+        "tests::ws::stops_at_401_from_the_handshake": {
+          "file": "tests/ws.rs",
+          "signature_hash": "808d377ea1381072dbdc15b0d6f05769b7df19d46f37c447b5f997f97e951062",
+          "body_hash": "4a687a3fecbf3c645632d94b5236f4b94152df644bc12845c8367b88c893f24c"
+        },
+        "tests::ws::stops_at_close_4401": {
+          "file": "tests/ws.rs",
+          "signature_hash": "c842c4e763ad3d109f88ccfa5cf0017bb514c22378f5145e4354e20f72931908",
+          "body_hash": "f632001d4e6ae6d8638a9a4aba58fe5c2dbd3fff8733467cadb7560aff1a31f1"
+        }
+      }
+    },
+    "invariant.well_known_asked_once": {
+      "verifier_symbols": {
+        "tests::hub::follows_the_well_known_once": {
+          "file": "tests/hub.rs",
+          "signature_hash": "0af4cdd0eebcbeff7af172924dd82a5704591bb056fc1f021fa2dcbcf5ee2f80",
+          "body_hash": "810bd59dec0b3ff9fa08379f17575fd622840af0030d604601f021544fa1fb13"
+        }
+      }
+    }
+  }
+}

@@ -86,7 +86,7 @@ gh api repos/4rtofl/Gasho.GPUI/actions/caches -q '.actions_caches[] | [.key, .re
 
 CI の `ael`（`.github/workflows/ael.yml`）は、`ael check` で、`.ael/` とコードを構文木で突き合わせます。LLM は呼びません。禁じた依存を破る import を足すと、理由の Decision を添えて落ちます。
 
-- PR では、base の先端とのマージを `ael check --allow-spec-edit --incremental --base origin/<base> --strict` と `ael diff --base origin/<base> --fail-on-breaking HEAD` で確かめます。base に無かった指摘だけで落ちます。`--allow-spec-edit` は、`.ael/` の変更をコードと一緒に確かめるためのもので、変更を受け入れることではありません
+- PR では、base の先端とのマージを `ael check --allow-spec-edit --incremental --base origin/<base> --strict` と `ael diff --base origin/<base> --fail-on-breaking HEAD` で確かめます。base に無かった指摘だけで落ちます。base に `.ael/kcl.mod` が無い PR（初めて `.ael/` を入れる PR）では、`ael diff` は表示だけにします（`[ael] ignore` が「足した ignore」と数えられて必ず落ちるため。初稿の受け入れは、Epic の PR の人のレビューで決めます）。`--allow-spec-edit` は、`.ael/` の変更をコードと一緒に確かめるためのもので、変更を受け入れることではありません
 - main への push では、`ael check --strict` で全体を確かめます
 - 使う版は、`ael.yml` の `AEL_VERSION` の 1 か所です。リリースの `ael-x86_64-unknown-linux-gnu.tar.gz` を、同じリリースの `SHA256SUMS` で確かめてから使い、合わなければ落ちます。版を上げるのは、それだけの PR にします
 - 必須のチェックには、まだ入れていません。2 週の様子見のあとに、別の Issue で決めます
