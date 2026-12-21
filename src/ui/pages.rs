@@ -55,7 +55,7 @@ pub(super) fn render_worktree(
                             .gap_4()
                             .tw_text_sm()
                             .text_color(MUTED_FG())
-                            .child(home_link("worktree-home", cx))
+                            .child(home_link("worktree-home", LINE, cx))
                             .child(if live.machines.received {
                                 "この worktree はサイドバーにありません。"
                             } else {
@@ -79,8 +79,8 @@ pub(super) fn render_worktree(
         .when_some(machine, |b, machine| b.child(session_tabs::render_worktree_tabs(live, machine, popover, layers, cx)))
         .child(div().id("worktree-page").flex_1().min_h_0().overflow_y_scroll().child(
             div().mx_auto().w_full().max_w(px(768.)).p_6().flex().flex_col().gap_4().tw_text_sm().text_color(MUTED_FG())
-                .child(home_link("worktree-home", cx))
-                .child(div().min_w_0()
+                .child(home_link("worktree-home", SPACED, cx))
+                .child(div().min_w_0().debug_selector(|| "worktree-name".into())
                     .child(div().truncate().tw_text_lg().font_weight(FontWeight::SEMIBOLD).text_color(FOREGROUND()).child(entry.title().to_owned()))
                     .child(div().truncate().tw_text_xs().child(worktree_place(entry))))
                 .child("この worktree にセッションはありません。タブの右の「＋」で新しいセッションを起動するか、左の履歴から過去の会話を開き直せます。")
@@ -151,7 +151,7 @@ pub(super) fn render_session_not_shown(why: &NotShown, layers: &RootLayers<'_>, 
                         .p_6()
                         .tw_text_sm()
                         .text_color(MUTED_FG())
-                        .child(home_link("session-home", cx))
+                        .child(home_link("session-home", LINE, cx))
                         .child(said.mt_4()),
                 )
                 .scrollbars(),
@@ -159,10 +159,15 @@ pub(super) fn render_session_not_shown(why: &NotShown, layers: &RootLayers<'_>, 
         .into_any_element()
 }
 
-/// 「ホーム」 above the page (gasho-web's `HomeLink` and `BackLink`): an `inline-flex` button at the top of a line of the
-/// page's `text-sm`, 20px high.
-fn home_link(id: &'static str, cx: &Context<Root>) -> impl IntoElement + use<> {
-    div().flex().items_start().h(px(20.)).child(
+/// The line 「ホーム」 is on where a paragraph follows it with `mt-4`: one of the page's `text-sm`.
+const LINE: f32 = 20.;
+/// …and where it is under `space-y-4`: the button's own margin ends the line, as high as the button.
+const SPACED: f32 = 16.;
+
+/// 「ホーム」 above the page (gasho-web's `HomeLink` and `BackLink`): an `inline-flex` button at the top of the line it
+/// is on, `line` high.
+fn home_link(id: &'static str, line: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
+    div().flex().items_start().h(px(line)).child(
         div()
             .id(id)
             .debug_selector(move || id.into())
