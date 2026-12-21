@@ -8,6 +8,7 @@
 pub mod api_account;
 pub mod app_badge;
 pub mod app_icon;
+pub mod app_part;
 pub mod attachment;
 pub mod automation;
 pub mod bulk_update;
@@ -36,6 +37,8 @@ pub mod palette;
 pub mod pending;
 pub mod plugin;
 pub mod plugin_call;
+pub mod plugin_tree;
+pub mod plugin_views;
 pub mod prompt_history;
 pub mod question;
 pub mod question_bubbles;

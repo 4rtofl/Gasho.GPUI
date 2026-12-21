@@ -16,8 +16,9 @@ use super::{Control, DialogFocus, Root, pressable_button, primary, secondary};
 /// What the dialog asks.
 pub enum PluginAsk {
     UpdateAll(Vec<UpdateTarget>),
-    /// The grid's: a plugin that asks Gasho to do something, before its card adds it.
-    InstallFromGrid(Box<CatalogPlugin>),
+    /// The grid's: a plugin that asks Gasho to do something (what [`plugin::install_asks`] tells), before its card
+    /// adds it.
+    InstallFromGrid(Box<CatalogPlugin>, Vec<String>),
 }
 
 pub struct PluginConfirm {
@@ -114,7 +115,7 @@ pub(super) fn render(d: &PluginConfirm, focus: &DialogFocus, cx: &Context<Root>)
             "キャンセル",
             "更新する",
         ),
-        PluginAsk::InstallFromGrid(p) => (
+        PluginAsk::InstallFromGrid(p, asks) => (
             format!("{} を入れますか？", p.name),
             lines()
                 .gap_3()
@@ -132,7 +133,7 @@ pub(super) fn render(d: &PluginConfirm, focus: &DialogFocus, cx: &Context<Root>)
                             div()
                                 .mt_1()
                                 .text_color(FOREGROUND())
-                                .children(p.permissions.iter().map(|x| div().child(plugin::permission_name(x).to_owned()))),
+                                .children(asks.iter().map(|x| div().child(x.clone()))),
                         ),
                 )
                 .child("入れると、すぐに有効になります。プラグインは、Gasho の画面と同じ権限で動きます。")

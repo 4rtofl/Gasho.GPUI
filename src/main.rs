@@ -10,6 +10,23 @@ mod ui;
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 
 fn main() {
+    // `gasho-gpui wasm-check <app.wasm>`: runs a component as an app part and says what it drew (src/app_part.rs's
+    // `check_main`), with no window: CI checks with it that the signed build of macOS runs the code wasmtime compiles.
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("wasm-check") {
+        let Some(file) = args.get(2) else {
+            eprintln!("usage: gasho-gpui wasm-check <app.wasm>");
+            std::process::exit(2);
+        };
+        match gasho_gpui::app_part::check_main(file) {
+            Ok(drawn) => println!("{drawn}"),
+            Err(why) => {
+                eprintln!("wasm-check: {why}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     gpui_platform::application()
         .with_assets(ui::icons::Icons)
         .run(|cx: &mut App| {

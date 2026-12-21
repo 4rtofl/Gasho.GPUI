@@ -4,7 +4,7 @@
 
 # Checks every pull request and every push to main on the three platforms the app is for: the format once, then the
 # lints and the tests on Linux (each a check of its own), macOS and Windows. macOS and Windows run both in one job, since
-# their runners are few. GPUI links with each platform's own libraries (Wayland and X11 on Linux, Metal on macOS,
+# their runners are few. Each builds the tests' app part of plugin API 2 (wasm-probe) for the tests first. GPUI links with each platform's own libraries (Wayland and X11 on Linux, Metal on macOS,
 # DirectX on Windows), so a build on one says little about the others.
 #
 # The jobs keep their target/ with Swatinem/rust-cache: only a run on main saves it, and a pull request reads main's. After
@@ -57,6 +57,18 @@ jobs:
         with:
           key: ${{ matrix.command }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: |
+            .
+            wasm-probe
+      # The tests' app part of plugin API 2 (wasm-probe), for wasm32-wasip3, with the WIT of the gasho-wasm-host that
+      # Cargo.lock pins: tests/app_part.rs runs it (GASHO_APP_PROBE), and fails without it in CI.
+      - if: matrix.command == 'test'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - if: matrix.command == 'test'
+        name: the tests' component
+        run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
       - run: ${{ matrix.run }}
 
   other:
@@ -75,8 +87,19 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: |
+            .
+            wasm-probe
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: clippy
         run: cargo clippy --all-targets --locked -- -D warnings
+      # The tests' app part (wasm-probe), as on Linux: the app parts run with the code wasmtime compiles for each
+      # platform (4rtofl/Gasho.GPUI#631's completion condition 11).
+      - name: the tests' component
+        shell: bash
+        run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
       - name: test
         run: cargo test --locked
       # darwin-arm64's gasho-gpui, signed as the release signs it (scripts/sign.ts), with the hardened runtime, but with a
@@ -85,10 +108,6 @@ jobs:
       # signed and checked the same way (scripts/native.ts). Unpacked from its archive, it is started paired with a
       # stand-in gasho-hub, and must connect, open its window and keep running under the hardened runtime
       # (scripts/check-launch.ts).
-      - if: matrix.platform == 'darwin-arm64'
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
       - if: matrix.platform == 'darwin-arm64'
         name: sign
         run: node --test scripts/sign.test.ts
@@ -109,6 +128,15 @@ jobs:
           mkdir -p dist/launch
           tar -xzf dist/release/gasho-gpui-darwin-arm64.tar.gz -C dist/launch
           node scripts/check-launch.ts dist/launch/gasho-gpui
+      # The signed gasho-gpui runs an app part, with the code wasmtime compiles, under the hardened runtime: the
+      # entitlement allow-jit lets it (scripts/gasho-gpui.entitlements). It draws the tests' component's view and
+      # handles a press of its button (`gasho-gpui wasm-check`).
+      - if: matrix.platform == 'darwin-arm64'
+        name: wasm (signed)
+        run: |
+          out=$(dist/launch/gasho-gpui wasm-check "$GASHO_APP_PROBE")
+          echo "$out"
+          node -e 'const v = JSON.parse(process.argv[1]); if (!v.tree?.nodes?.length) throw new Error("no tree");' "$out"
 
   # The Cloudflare Worker of gasho.4rtofl.org/gpui/ (infra/install): its tests, on Node.js 24's own test runner, need
   # no npm install.

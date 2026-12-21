@@ -20,9 +20,11 @@
 //               and the notarization differ
 //   ad-hoc      left as the linker signed it, with no warning
 //
-// No entitlement is given: gasho-gpui makes no code as it runs (no JIT; Metal's shaders are built with it), loads no
-// library but the system's, and reads no DYLD_* variable. Its window, its connection to gasho-hub and its notifications
-// (notify-rust) ask for none under the hardened runtime (README.md, 署名).
+// One entitlement is given (ENTITLEMENTS): com.apple.security.cs.allow-jit, for wasmtime to run the code it compiles of
+// the plugins' app parts (plugin API 2, 4rtofl/Gasho.Epic#1177), as gasho-daemon has it (Gasho.Daemon#355). Otherwise
+// gasho-gpui makes no code as it runs (Metal's shaders are built with it), loads no library but the system's, and reads
+// no DYLD_* variable. Its window, its connection to gasho-hub and its notifications (notify-rust) ask for none under the
+// hardened runtime (README.md, 署名).
 //
 //   node scripts/sign.ts <dir>     signs <dir>/gasho-gpui so. One at a time: it changes the keychain search list while
 //                                  it signs
@@ -35,6 +37,11 @@ import path from "node:path";
 export const IDENTIFIER = "org.4rtofl.gasho-gpui";
 /** The programs signed, and the identifier of each. */
 export const SIGNED: Record<string, string> = { "gasho-gpui": IDENTIFIER };
+/** The entitlements of the programs that need any: gasho-gpui runs the code wasmtime compiles (the plugins' app parts
+ * of plugin API 2), which the hardened runtime refuses without com.apple.security.cs.allow-jit. */
+export const ENTITLEMENTS: Record<string, string> = {
+  "gasho-gpui": path.join(import.meta.dirname, "gasho-gpui.entitlements"),
+};
 /** The Actions secrets of Developer ID and of Apple's notary service (README.md「公開に要る設定」), as Gasho.Hub,
  * Gasho.Daemon and Gasho.Senju name them: the organization's, the same for all. */
 export const APPLE_SECRETS = [
@@ -157,9 +164,23 @@ export function signedProblems(file: string, identifier: string, mode: "trial" |
   return [...(problem ? [problem] : []), ...signatureProblems(details(file), mode === "developer-id", opts.team)];
 }
 
-/** codesign's arguments to sign file: the hardened runtime, the identifier, and Apple's timestamp or none. */
-export function codesignArgs(file: string, identifier: string, hash: string, keychain: string, timestamp: boolean): string[] {
-  return ["--force", "--options", "runtime", timestamp ? "--timestamp" : "--timestamp=none", "--identifier", identifier, "--keychain", keychain, "--sign", hash, file];
+/** codesign's arguments to sign file: the hardened runtime, the identifier, Apple's timestamp or none, and the
+ * `entitlements` (a plist) when it needs any. */
+export function codesignArgs(file: string, identifier: string, hash: string, keychain: string, timestamp: boolean, entitlements?: string): string[] {
+  return [
+    "--force",
+    "--options",
+    "runtime",
+    timestamp ? "--timestamp" : "--timestamp=none",
+    "--identifier",
+    identifier,
+    ...(entitlements ? ["--entitlements", entitlements] : []),
+    "--keychain",
+    keychain,
+    "--sign",
+    hash,
+    file,
+  ];
 }
 
 /** The App Store Connect API key notarytool signs in with: the .p8's file, its ID and its issuer's. */
@@ -260,7 +281,7 @@ export function sign(dir: string, how: { kind: "developer-id"; keys: AppleKeys }
     try {
       security("list-keychains", "-d", "user", "-s", keychain, ...saved);
       for (const [name, identifier] of Object.entries(SIGNED)) {
-        execFileSync("codesign", codesignArgs(path.join(dir, name), identifier, hash, keychain, how.kind === "developer-id"), { stdio: "inherit" });
+        execFileSync("codesign", codesignArgs(path.join(dir, name), identifier, hash, keychain, how.kind === "developer-id", ENTITLEMENTS[name]), { stdio: "inherit" });
       }
     } finally {
       security("list-keychains", "-d", "user", "-s", ...saved);

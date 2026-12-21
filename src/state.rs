@@ -621,10 +621,12 @@ pub enum ClientToHub {
     },
     /// Calls a method of a plugin's daemon part on a working server, answered with `plugin.response`. `summary` is what
     /// the operations log records for a `write` method.
+    /// With no `machine` (empty), a method of its hub part beside gasho-hub (4rtofl/Gasho.Epic#1176).
     #[serde(rename = "plugin.request", rename_all = "camelCase")]
     PluginRequest {
         request_id: String,
         plugin: String,
+        #[serde(skip_serializing_if = "String::is_empty")]
         machine: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         session_id: Option<String>,
@@ -658,6 +660,36 @@ pub enum ClientToHub {
         key: String,
         value: Value,
     },
+    /// The tree of a view of a plugin's component (plugin API 2), answered with `plugin.view.tree`: of its daemon part on
+    /// `machine`, or of its hub part with none. `instance`: the view's id on this app, which gasho-hub keeps apart from
+    /// other screens'; `view`: protocol's `PluginViewContext`.
+    #[serde(rename = "plugin.view.render", rename_all = "camelCase")]
+    PluginViewRender {
+        request_id: String,
+        plugin: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
+        instance: String,
+        view: Value,
+    },
+    /// What the person did in a view (`event`: protocol's `PluginUiEvent`), answered with `plugin.view.result`.
+    #[serde(rename = "plugin.view.event", rename_all = "camelCase")]
+    PluginViewEvent {
+        request_id: String,
+        plugin: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
+        instance: String,
+        event: Value,
+    },
+    /// The view is no longer shown.
+    #[serde(rename = "plugin.view.close", rename_all = "camelCase")]
+    PluginViewClose {
+        plugin: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
+        instance: String,
+    },
     /// Adds a plugin of the catalog and enables it.
     #[serde(rename = "plugin.install", rename_all = "camelCase")]
     PluginInstall { request_id: String, plugin: String },
@@ -689,8 +721,13 @@ pub struct WatchedSession {
     pub session_id: String,
 }
 
-/// The `features` this app says: only the sessions that changed, rather than the whole machine.
-pub const FEATURES: &[&str] = &["machine.sessions"];
+/// The `features` this app says: only the sessions that changed, rather than the whole machine; and that it decides
+/// itself whether it asks for the trees of plugins' views (`plugin.view.*`, while [`WASM_PLUGINS`] is enabled for it),
+/// which gasho-hub then carries to it without judging it as a page of gasho-web (Gasho.Hub#341).
+pub const FEATURES: &[&str] = &["machine.sessions", PLUGIN_VIEWS];
+
+/// The feature that says this app draws plugins' views from their trees (Gasho.Hub#341).
+pub const PLUGIN_VIEWS: &str = "plugin.views";
 
 /// The Beta features this app has followed, which it says to gasho-hub (`features`'s `beta`): the sidebar's items in
 /// the order set and some of them in 「その他のツール」 with [`SIDEBAR_ITEMS`]; the accounts of each working server in
@@ -724,7 +761,12 @@ pub const BETA_FEATURES: &[&str] = &[
     TAB_SHORTCUTS,
     TAB_QUESTION_BUBBLE,
     GITHUB_REF_CARDS,
+    WASM_PLUGINS,
 ];
+
+/// The Beta feature that runs plugins' parts of plugin API 2 (4rtofl/Gasho.Epic#1175, #1177): this app runs their app
+/// parts (app.wasm) and draws the trees of their views (src/app_part.rs, src/plugin_tree.rs).
+pub const WASM_PLUGINS: &str = "wasm-plugins";
 
 /// The sidebar's items in the order the settings set, the same for every client, and those of plugins hidden in
 /// 「その他のツール」 above 「設定」 (4rtofl/Gasho.Epic#768, 4rtofl/Gasho.GPUI#451): [`crate::sidebar_items`].
@@ -1117,6 +1159,44 @@ pub enum HubToClient {
         result: Option<Value>,
         #[serde(default)]
         error: Option<String>,
+    },
+    /// The tree `plugin.view.render` asked for (protocol's `PluginTree`, in jco's shape), with the revision of its
+    /// parts, or why there is none.
+    #[serde(rename = "plugin.view.tree", rename_all = "camelCase")]
+    PluginViewTree {
+        request_id: String,
+        #[serde(default)]
+        revision: Option<u32>,
+        #[serde(default)]
+        tree: Option<Value>,
+        #[serde(default)]
+        error: Option<String>,
+    },
+    /// How `plugin.view.event` was handled: what to do on the screen (protocol's `PluginScreenAction`, in order), or why
+    /// it failed.
+    #[serde(rename = "plugin.view.result", rename_all = "camelCase")]
+    PluginViewResult {
+        request_id: String,
+        #[serde(default, deserialize_with = "null_as_default")]
+        screen: Vec<Value>,
+        #[serde(default)]
+        error: Option<String>,
+    },
+    /// A view to be drawn again: of the daemon part on `machine`, or of the hub part with none.
+    #[serde(rename = "plugin.view.invalidate", rename_all = "camelCase")]
+    PluginViewInvalidate {
+        plugin: String,
+        #[serde(default)]
+        machine: Option<String>,
+        instance: String,
+    },
+    /// A plugin's views and contributions to be read again: its daemon part (on `machine`) or its hub part changed what
+    /// they show.
+    #[serde(rename = "plugin.view.refresh", rename_all = "camelCase")]
+    PluginViewRefresh {
+        plugin: String,
+        #[serde(default)]
+        machine: Option<String>,
     },
     /// A run of an automation, as it was added or as its summary came (where [`MachineInfo::can_reactions`]).
     #[serde(rename = "automationRun")]
@@ -3414,6 +3494,10 @@ impl Machines {
             | HubToClient::ServerResult { .. }
             | HubToClient::PluginResult { .. }
             | HubToClient::PluginResponse { .. }
+            | HubToClient::PluginViewTree { .. }
+            | HubToClient::PluginViewResult { .. }
+            | HubToClient::PluginViewInvalidate { .. }
+            | HubToClient::PluginViewRefresh { .. }
             | HubToClient::AutomationRun { .. }
             | HubToClient::Unrecognized => return Some(message),
         }

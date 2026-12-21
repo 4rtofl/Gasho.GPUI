@@ -49,6 +49,8 @@ mod parts;
 mod peek_card;
 mod pick_text;
 mod pickers;
+mod plugin_tree_view;
+mod plugin_view;
 mod plugins;
 mod plugins_grid;
 mod plus_menu;
@@ -578,6 +580,8 @@ struct Live {
     at_work: reactions::AtWork,
     /// Which sessions owe the bubble 「✋質問」 under their tabs (the Beta feature tab-question-bubble).
     question_bubbles: QuestionBubbles,
+    /// The plugins' views (plugin API 2) and the app parts that draw them (the Beta feature wasm-plugins).
+    plugin_views: plugin_view::Views,
 }
 
 /// What the launcher makes in the folder picked before starting there.
@@ -2943,6 +2947,7 @@ impl Root {
             watching: Watching::default(),
             at_work: reactions::AtWork::default(),
             question_bubbles: QuestionBubbles::default(),
+            plugin_views: plugin_view::Views::default(),
         }));
         self.restoring = true;
         self.open_ws(cx);
@@ -3007,6 +3012,9 @@ impl Root {
         if after.plugins_changed {
             self.apply_theme(cx);
             self.plugin_fields(cx);
+        }
+        if after.plugins_changed || after.machines_changed {
+            self.plugin_views_changed(cx);
         }
         if after.machines_changed {
             if let Screen::Connected(live) = &mut self.screen {
@@ -3118,6 +3126,9 @@ impl Root {
                 live.link = Link::Reconnecting;
                 live.beta_disconnected();
                 live.senju.connection_lost();
+                if let Some(parts) = &live.plugin_views.parts {
+                    parts.connection_lost();
+                }
                 live.connection_lost();
                 self.remove_in_turn_lost();
                 self.clear_inflight_inputs();
@@ -3135,6 +3146,24 @@ impl Root {
                 self.tab_sort.connection_lost();
             }
             ws::Event::Message(message) => {
+                // The plugins' views' trees and answers, and the answers to their app parts' calls.
+                if matches!(
+                    message,
+                    HubToClient::PluginViewTree { .. }
+                        | HubToClient::PluginViewResult { .. }
+                        | HubToClient::PluginViewInvalidate { .. }
+                        | HubToClient::PluginViewRefresh { .. }
+                ) {
+                    self.plugin_view_message(&message, cx);
+                    return;
+                }
+                if matches!(
+                    message,
+                    HubToClient::PluginResponse { .. } | HubToClient::PluginResult { .. }
+                ) && self.plugin_view_message(&message, cx)
+                {
+                    return;
+                }
                 if matches!(
                     message,
                     HubToClient::GitGraph { .. } | HubToClient::Dir { .. } | HubToClient::File { .. }
@@ -5041,6 +5070,7 @@ impl Root {
     /// pressed, for Ctrl+C to copy what is picked and not to interrupt; what else has it keeps it, as what is pressed
     /// may have just taken it (a field, a link).
     fn press_text(&mut self, event: &gpui::MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_plugin_views(cx);
         let Some(detail) = self.detail_ref() else {
             return;
         };
@@ -5053,6 +5083,12 @@ impl Root {
         if self.terminal_focused(window) {
             window.focus(&self.focus, cx);
         }
+    }
+
+    /// The pick of the conversation's text let go of: the plugins' views offered for it (the Beta feature
+    /// wasm-plugins).
+    fn release_text(&mut self, event: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.text_picked(event.position, cx);
     }
 
     /// A press out of the conversation lets go of what was picked of it, as a press elsewhere in a page does.

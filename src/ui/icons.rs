@@ -716,6 +716,11 @@ impl AssetSource for Icons {
 }
 
 /// The icon `name`, `size_px` square, in `color`.
+/// The icon of `name` (a plugin's, given as text), when there is one of that name.
+pub fn named(name: &str) -> Option<&'static str> {
+    ICONS.iter().find(|(n, _)| *n == name).map(|(n, _)| *n)
+}
+
 pub fn icon(name: &'static str, size_px: f32, color: impl Into<Hsla>) -> Svg {
     svg()
         .path(format!("icons/{name}.svg"))

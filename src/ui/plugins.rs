@@ -584,7 +584,7 @@ impl Root {
         };
         match d.ask {
             PluginAsk::UpdateAll(targets) => self.start_plugin_update_all(targets, cx),
-            PluginAsk::InstallFromGrid(p) => self.grid_install(&p.id, true, false, cx),
+            PluginAsk::InstallFromGrid(p, _) => self.grid_install(&p.id, true, false, cx),
         }
         cx.notify();
     }
