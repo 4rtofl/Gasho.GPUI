@@ -1,0 +1,93 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Checks the code against the design in .ael/ with AEL (https://ael.sh/, 0xff-ai/ael), without calling a model: the
+# components and the files they own, the dependencies they forbid and why, the tests bound to what they promise
+# (4rtofl/Gasho.Epic#1200). Not among main's required checks (CONTRIBUTING.md, "AEL").
+#
+# On a pull request, the merge with the base's tip is checked, and only the findings the base does not already have fail
+# it. `--allow-spec-edit` lets a change to .ael/ be checked with the code: whether the change is accepted is decided by
+# a person, in the review of the Epic's pull request, not by this job. On main, the whole check.
+#
+# Last, whatever the check said, `ael pin` writes .ael/ael.pins again and the job uploads it as the Artifact `ael-pins`:
+# the hashes of the bound signatures and tests are made only by `ael`, which the sessions do not run on their machines.
+name: AEL
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ael-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The one place of AEL's version. Raising it is a change of its own (CONTRIBUTING.md, "AEL").
+  AEL_VERSION: v0.3.0
+
+jobs:
+  ael:
+    name: ael
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # `ael history` and the comparison with the base read the commits.
+          fetch-depth: 0
+
+      # The release's archive is used only once its SHA-256 is the one the release's SHA256SUMS gives for it.
+      - name: Install AEL
+        run: |
+          dir="$RUNNER_TEMP/ael"
+          mkdir -p "$dir"
+          cd "$dir"
+          archive=ael-x86_64-unknown-linux-gnu.tar.gz
+          base="https://github.com/0xff-ai/ael/releases/download/$AEL_VERSION"
+          curl -fsSL --retry 3 -o "$archive" "$base/$archive"
+          curl -fsSL --retry 3 -o SHA256SUMS "$base/SHA256SUMS"
+          grep -E "^[0-9a-f]{64}  $archive\$" SHA256SUMS > expected
+          sha256sum --check --strict expected
+          tar -xzf "$archive" ael
+          echo "$dir" >> "$GITHUB_PATH"
+
+      - run: ael --version
+
+      - name: Check the pull request against its base
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags origin "refs/heads/$BASE:refs/remotes/origin/$BASE"
+          git merge-base --is-ancestor "origin/$BASE" HEAD
+          ael check --allow-spec-edit --incremental --base "origin/$BASE" --strict </dev/null
+          # Exit 70: the base's .ael/ does not compile with this version (none yet, or one written for an older AEL).
+          # There is no design to compare with, so the diff is left to the review.
+          status=0
+          ael diff --base "origin/$BASE" --fail-on-breaking HEAD </dev/null || status=$?
+          if [ "$status" -eq 70 ]; then
+            echo "::warning::ael diff: the base's .ael/ could not be compiled, so nothing was compared"
+          elif [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+
+      - name: Check main
+        if: github.event_name == 'push'
+        run: ael check --strict </dev/null
+
+      - name: Write the pins again
+        if: always()
+        continue-on-error: true
+        run: ael pin </dev/null
+
+      - name: Upload the pins
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ael-pins
+          path: .ael/ael.pins
+          if-no-files-found: warn

@@ -1,0 +1,93 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# 今の作りを決めた理由（Decision）と、確かめていない前提（Assumption）。
+
+import ael
+import ael.ref
+
+ael.Decision("hub_only_connection") {
+    title = "gasho-hub に直接つなぐ"
+    statement = "アプリは gasho-web と同じく gasho-hub の /api/ と /ws/client に直接つなぎ、端末は登録コードで pair する。"
+    description = "4rtofl/Gasho.Epic#4 で決め、4rtofl/Gasho.GPUI#1 に Org の合意とともに書いた（2026-12-07）。"
+    rationale = "gasho-web と同じ登録とトークンを使えば、端末の管理とログアウトが一か所で済み、gasho-daemon の口を外に開かずに済む。"
+    governs = [ref.component("hub_client"), ref.component("ui"), ref.interface("hub_api")]
+    motivated_by = [ref.constraint("hub_only"), ref.requirement("pair_and_stay_connected")]
+    rejected_alternatives = {
+        connect_daemon_directly = "gasho-daemon をマシンの外に開くことになり、端末の登録と取り消しを gasho-hub と別に持つことになる。"
+    }
+}
+
+ael.Decision("handwritten_protocol_types") {
+    title = "protocol の型を手で写す"
+    statement = "/ws/client の HubToClient・ClientToHub は、gasho-web の packages/protocol を写して src/state.rs に手で書く。"
+    description = "4rtofl/Gasho.GPUI#1・#2 で決めた。4rtofl/Gasho.Hub#1 で protocol の crate ができたら、それに替える。"
+    rationale = "使える protocol の crate がまだ無い。Gasho.Daemon の仮の gasho-protocol は gasho-daemon との間の型しかなく、HubToClient・ClientToHub を持たない。"
+    governs = [ref.component("screen_state"), ref.interface("hub_api")]
+    motivated_by = [ref.requirement("work_with_sessions")]
+    rejected_alternatives = {
+        use_daemon_protocol_crate = "Gasho.Daemon の gasho-protocol には、このアプリが使う HubToClient・ClientToHub が無い。"
+    }
+}
+
+ael.Decision("connection_on_its_own_thread") {
+    title = "接続は画面と別のスレッドで"
+    statement = "/ws/client の接続は専用のスレッドで動き、届いたものをイベントとして画面に渡し、gpui を知らない。"
+    description = "4rtofl/Gasho.GPUI#19（PR #20）で、ws::Client を専用スレッドとチャネルで作った。画面は cx.spawn でイベントを受け、接続はタスクと一緒に捨てる。"
+    rationale = "つなぎ直し・ping・送るものの待ち行列を、窓を開かない試験（tests/ws.rs）で、間隔を短くして確かめられる。画面の都合で接続が止まらない。"
+    governs = [ref.component("hub_client"), ref.component("ui_support"), ref.component("platform")]
+    motivated_by = [ref.requirement("pair_and_stay_connected"), ref.invariant("no_stale_commands_after_reconnect")]
+    rejected_alternatives = {
+        connect_in_gpui_executor = "接続の試験に窓と gpui の実行器が要り、画面の遅れがつなぎ直しや pong の待ちに響く。"
+    }
+}
+
+ael.Decision("state_without_io") {
+    title = "状態は通信をしない"
+    statement = "画面に出す状態と設定は、届いたメッセージを当てて値を求めるだけで、自分では gasho-hub と通信しない。"
+    description = "4rtofl/Gasho.GPUI#19・#21（PR #20・#22）から、state.rs の Machines::apply・Transcript::apply_page のように、JSON を当てる形で作ってきた。Epic の Issue で決めたものではなく、今のコードと試験の形から書いた。理由は Epic の PR のレビューで確かめる。"
+    rationale = "tests/state.rs などが、ソケットも窓も使わずに JSON を当てて状態を確かめられる。通信は hub_client の一か所に集まる。"
+    governs = [ref.component("screen_state"), ref.component("local_config")]
+    motivated_by = [ref.requirement("work_with_sessions")]
+    rejected_alternatives = {
+        state_sends_its_own_requests = "状態の試験に gasho-hub の偽物が要り、通信の失敗とつなぎ直しの扱いが散らばる。"
+    }
+}
+
+ael.Decision("pure_logic_apart") {
+    title = "gasho-web と同じ計算を切り離す"
+    statement = "gasho-web の lib の関数を写した計算は、状態・通信・OS・gpui に依らない関数として、ライブラリの別のファイルに置く。"
+    description = "1 つの Issue で決めたのではない。reply_visual（4rtofl/Gasho.Epic#647）、image_view（#222）、reply_image（#576）、api_account（#777）などが、gasho-web の lib/*.ts の写しとして同じ形をとってきた。理由は Epic の PR のレビューで確かめる。"
+    rationale = "gasho-web と同じ入力と答えを、tests/ の試験でそのまま比べられる。画面や状態の作りを変えても、写しの答えは変わらない。"
+    governs = [ref.component("pure_logic")]
+    motivated_by = [ref.requirement("same_answers_as_gasho_web")]
+    rejected_alternatives = {
+        compute_in_the_view = "画面の中で計算すると、答えを確かめるのに窓が要り、gasho-web の試験と比べにくい。"
+    }
+}
+
+ael.Decision("just_chat_crate_apart") {
+    title = "Just Chat の型を別の crate に"
+    statement = "Just Chat のプラグインの名前・API の版・状態の判断は、アプリに依らない crate gasho-gpui-just-chat に置き、機能 just-chat で入れる。"
+    description = "4rtofl/Gasho.Epic#177（4rtofl/Gasho.GPUI PR #84）で決めた。"
+    rationale = "組み込みのプラグインを、機能を切ったとき（--no-default-features）にアプリから外せる。crate がアプリを名指しすると、その切り離しが崩れる。"
+    governs = [ref.component("just_chat")]
+    motivated_by = [ref.requirement("work_with_sessions")]
+}
+
+ael.Decision("crate_names_by_package") {
+    title = "crate の名前の回り道"
+    statement = "package 名がディレクトリ名と違う crate には、package 名を packages に持つ外の子の component を置き、forbids は親を指す。"
+    description = "AEL v0.3.0 は、ワークスペースの crate の名前を Cargo.toml の package 名でなくディレクトリ名から引く。gasho_gpui_just_chat（plugins/just-chat）と、バイナリから使う gasho_gpui（根の crate）への use は外の crate の import になり、中の component の forbids に当たらない。0xff-ai/ael#138。4rtofl/Gasho.Epic#1200 で 4 つの Rust のリポジトリに揃えた。"
+    rationale = "子の外の component への依存も、親の子孫への依存として arch/forbidden-dep で落ちる。forbids を親に向けたままにしておけば、AEL が直ったときに子を消すだけで済む。"
+    governs = [ref.component("library_crate"), ref.component("just_chat_crate")]
+    assumes = [ref.assumption("ael_reads_directory_names")]
+}
+
+ael.Assumption("ael_reads_directory_names") {
+    title = "AEL がディレクトリ名を引く"
+    statement = "AEL v0.3.0 は、Rust のワークスペースの crate の名前を Cargo.toml でなくディレクトリ名から引く。"
+    description = "AEL が Cargo の package 名を読むようになったら（0xff-ai/ael#138。main では #149 で直り、まだリリースに入っていない）、library_crate と just_chat_crate を外す。"
+    if_broken = "AEL が package 名を読むようになると、外の子の component と中の component の両方に同じ import が結ばれ、回り道が要らなくなる。"
+}
