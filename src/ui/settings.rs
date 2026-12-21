@@ -3449,6 +3449,8 @@ mod screen_tests {
         let (root, cx) = screen(app, json!({"version": "1.0.0"}), machine(&[], &json!([])));
         cx.simulate_resize(size(px(1280.), px(300.)));
         redraw(&root, cx);
+        // 「表示」, long enough to scroll: in Gasho Canary the settings open at 「一般」, too short to.
+        show(&root, cx, Category::Display);
         let at = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.settings.scroll.offset().y);
         root.update(cx, |root, _| {
             root.settings.scroll.set_offset(gpui::point(px(0.), px(-120.)))
@@ -3801,22 +3803,25 @@ mod screen_tests {
             redraw(root, cx);
             focused_stop(root, cx)
         };
+        // The first two categories: 「一般」 (the last of the enum's) and 「表示」 in Gasho Canary, 「表示」 and 「通知」 in Gasho.
+        let (first, second, opened) = if gasho_gpui::trial::CTRL_ENTER_SEND {
+            ("settings-category-9", "settings-category-0", nav::Category::Display)
+        } else {
+            ("settings-category-0", "settings-category-1", nav::Category::Notify)
+        };
         root.update(cx, |root, cx| root.go(Route::Settings, cx));
         redraw(&root, cx);
         to_field(&root, cx, SETTINGS_QUERY);
         assert_eq!(
             tab_from(&root, cx, SETTINGS_QUERY, false).as_deref(),
-            Some("settings-category-0"),
+            Some(first),
             "the sidebar's search, then its categories, as gasho-web's buttons"
         );
         // Enter opens the category the keys are on.
         cx.simulate_keystrokes("tab enter");
         redraw(&root, cx);
-        assert_eq!(focused_stop(&root, cx).as_deref(), Some("settings-category-1"));
-        assert!(matches!(
-            &root.read_with(cx, |root, _| root.settings.nav.category),
-            Some(nav::Category::Notify)
-        ));
+        assert_eq!(focused_stop(&root, cx).as_deref(), Some(second));
+        assert_eq!(root.read_with(cx, |root, _| root.settings.nav.category), Some(opened));
         to_field(&root, cx, SETTINGS_QUERY);
         cx.simulate_keystrokes("tab shift-tab");
         redraw(&root, cx);

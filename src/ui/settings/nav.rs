@@ -957,11 +957,17 @@ mod tests {
                     replaces_list(&page)
                 };
 
+                // The first category: 「一般」 in Gasho Canary, where it has 「Ctrl+Enter で送信する」, 「表示」 in Gasho.
+                let first = if gasho_gpui::trial::CTRL_ENTER_SEND {
+                    Category::General
+                } else {
+                    Category::Display
+                };
                 root.set_value(SETTINGS_QUERY, "前に探したもの", cx);
                 root.go(Route::Settings, cx);
                 assert_eq!(root.value(SETTINGS_QUERY, cx), "");
                 // A wide window: the first category, and 「設定を探す」 in the sidebar.
-                assert_eq!(shown(root), Some(Category::Display));
+                assert_eq!(shown(root), Some(first));
                 assert_eq!(root.visible_fields(cx), [SETTINGS_QUERY]);
                 assert!(draws(root, cx));
                 root.pick_settings_category(Category::Sidebar, cx);
@@ -972,7 +978,7 @@ mod tests {
                 assert!(draws(root, cx));
                 // Opened again from the sidebar, at the first category; where they were opened from stays.
                 root.go(Route::Settings, cx);
-                assert_eq!(shown(root), Some(Category::Display));
+                assert_eq!(shown(root), Some(first));
                 assert_eq!(root.value(SETTINGS_QUERY, cx), "ホームに出す");
 
                 // A narrow window: the list first, a category alone, and back to the list.
