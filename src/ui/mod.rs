@@ -3171,11 +3171,7 @@ impl Root {
                     trial::plugin_view_message(self, &message, cx);
                     return;
                 }
-                if matches!(
-                    message,
-                    HubToClient::PluginResponse { .. } | HubToClient::PluginResult { .. }
-                ) && trial::plugin_view_message(self, &message, cx)
-                {
+                if live.plugin_views.answer(&message) {
                     return;
                 }
                 if matches!(

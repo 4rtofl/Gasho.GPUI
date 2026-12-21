@@ -56,6 +56,11 @@ pub(in crate::ui) fn sends_later(_: &Detail) -> bool {
 pub(in crate::ui) struct PluginViews;
 
 impl PluginViews {
+    /// No app part waits for an answer of gasho-hub's.
+    pub(in crate::ui) fn answer(&self, _: &HubToClient) -> bool {
+        false
+    }
+
     pub(in crate::ui) fn connection_lost(&self) {}
 }
 

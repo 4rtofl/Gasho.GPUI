@@ -76,8 +76,8 @@ pub(in crate::ui) fn plugin_views_changed(root: &mut Root, cx: &mut Context<Root
     root.plugin_views_changed(cx);
 }
 
-/// What gasho-hub said that is the plugins' views' (their trees, their handlers' answers, and the answers to their app
-/// parts' calls): whether it was.
+/// What gasho-hub said that is the plugins' views' (their trees, their handlers' answers, what changed of them):
+/// whether it was.
 pub(in crate::ui) fn plugin_view_message(root: &mut Root, message: &HubToClient, cx: &mut Context<Root>) -> bool {
     root.plugin_view_message(message, cx)
 }

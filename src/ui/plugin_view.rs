@@ -123,6 +123,14 @@ impl Views {
         self.menu.is_some() || self.open.is_some()
     }
 
+    /// Takes the answer `message` is to a call of an app part (`plugin.response`, `plugin.result`): whether it was one.
+    pub(super) fn answer(&self, message: &HubToClient) -> bool {
+        matches!(
+            message,
+            HubToClient::PluginResponse { .. } | HubToClient::PluginResult { .. }
+        ) && self.parts.as_ref().is_some_and(|p| p.answer(message))
+    }
+
     /// The connection to gasho-hub ended: the app parts' calls waiting have no answer to come.
     pub(super) fn connection_lost(&self) {
         if let Some(parts) = &self.parts {
@@ -243,9 +251,6 @@ impl Root {
     pub(super) fn plugin_view_message(&mut self, message: &HubToClient, cx: &mut Context<Self>) -> bool {
         let Some(live) = self.live_mut() else { return false };
         match message {
-            HubToClient::PluginResponse { .. } | HubToClient::PluginResult { .. } => {
-                live.plugin_views.parts.as_ref().is_some_and(|p| p.answer(message))
-            }
             HubToClient::PluginViewTree {
                 request_id,
                 tree,
