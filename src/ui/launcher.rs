@@ -1124,7 +1124,7 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod window_tests {
-    use gpui::{TestAppContext, size};
+    use gpui::{TestAppContext, VisualTestContext, size};
     use serde_json::json;
 
     use super::super::parts::window_for_test;
@@ -1132,26 +1132,32 @@ mod window_tests {
     use super::super::{LaunchPlacement, Screen};
     use super::*;
 
+    /// The launch form in its dialog, in a window `width` wide, on m1, which can launch in /repo.
+    fn form(app: &mut TestAppContext, width: f32) -> &mut VisualTestContext {
+        let (root, cx) = window_for_test(app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.list = serde_json::from_value(json!([{
+                "id": "m1", "name": "box", "connected": true, "canLaunch": true, "folders": ["/repo"]
+            }]))
+            .unwrap();
+            root
+        });
+        cx.simulate_resize(size(px(width), px(900.)));
+        root.update(cx, |root, cx| root.new_session(LaunchPlacement::Modal, cx));
+        cx.run_until_parked();
+        cx
+    }
+
     // gasho-web's `grid gap-3 sm:grid-cols-2`: the working server and the name side by side in a window 640px wide or
     // wider (`sm:`), one under the other, 12px apart, in a narrower one.
     #[test]
     fn the_working_server_and_the_name_stand_side_by_side_only_in_a_window_640_wide() {
         for (width, beside) in [(640., true), (639., false)] {
             let mut app = TestAppContext::single();
-            let (root, cx) = window_for_test(&mut app, |cx| {
-                let mut root = root_for_test("m1", "s1", cx);
-                let Screen::Connected(live) = &mut root.screen else {
-                    panic!("expected connected screen");
-                };
-                live.machines.list = serde_json::from_value(json!([{
-                    "id": "m1", "name": "box", "connected": true, "canLaunch": true, "folders": ["/repo"]
-                }]))
-                .unwrap();
-                root
-            });
-            cx.simulate_resize(size(px(width), px(900.)));
-            root.update(cx, |root, cx| root.new_session(LaunchPlacement::Modal, cx));
-            cx.run_until_parked();
+            let cx = form(&mut app, width);
             let machine = cx.debug_bounds("launch-machine-label").expect("the working server");
             let name = cx.debug_bounds("launch-name-label").expect("the name");
             if beside {
@@ -1162,5 +1168,14 @@ mod window_tests {
                 assert_eq!(name.left(), machine.left(), "{width}");
             }
         }
+    }
+
+    // gasho-web's 「起動する」: `rounded-lg px-3 py-2 text-sm`, 36px high, its icon 6px before its words (`gap-1.5`).
+    #[test]
+    fn the_launch_button_is_as_high_as_gasho_web_s() {
+        let mut app = TestAppContext::single();
+        let cx = form(&mut app, 1280.);
+        let button = cx.debug_bounds("launch").expect("起動する");
+        assert_eq!(button.size.height, px(36.));
     }
 }

@@ -1355,6 +1355,24 @@ mod tests {
         }
     }
 
+    // gasho-web's `CardButton`: 「入れている」 shows its icon alone, its name in the tooltip, as 「入れました」 does
+    // (`key.startsWith("install")`).
+    #[gpui::test]
+    fn an_installed_plugin_s_button_shows_its_icon_alone(app: &mut TestAppContext) {
+        let (root, cx) = window(app);
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.catalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+                {"id": "a", "version": "1.0.0", "api": "1.0"}]}))
+            .unwrap();
+        });
+        advance(&root, cx, Duration::from_secs(1));
+        let label = cx.debug_bounds("plugin-card-label-a").expect("drawn");
+        assert!(label.size.width <= px(16.), "the check alone, no words: {label:?}");
+    }
+
     // gasho-web's 「入れました」「更新しました」 stay on a card's button for 2 seconds (`DONE_MS`).
     #[gpui::test]
     fn what_was_done_stays_on_a_card_2_seconds(app: &mut TestAppContext) {

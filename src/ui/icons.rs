@@ -728,8 +728,9 @@ pub fn icon(name: &'static str, size_px: f32, color: impl Into<Hsla>) -> Svg {
 mod tests {
     use super::*;
 
-    /// Every Lucide icon gasho-web draws (its `lucide-react` imports in `apps/web/src`, at 42765dd), by the name it is
-    /// kept under here: the kebab case of the name gasho-web imports it by, the first of them where it has several.
+    /// Every Lucide icon gasho-web draws (its `lucide-react` imports in `apps/web/src`, at 42765dd, and the
+    /// `CalendarClock` of its scheduled messages, from 4b488b1), by the name it is kept under here: the kebab case of the
+    /// name gasho-web imports it by, the first of them where it has several.
     const GASHO_WEB_DRAWS: &[&str] = &[
         "app-window",
         "arrow-down",
@@ -740,6 +741,7 @@ mod tests {
         "book",
         "book-open",
         "bot",
+        "calendar-clock",
         "calendar-days",
         "check",
         "chevron-down",

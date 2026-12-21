@@ -342,6 +342,7 @@ impl Root {
 mod tests {
     use super::*;
 
+    // gasho-web's 「メッセージを予約」, with `CalendarClock` as the messages over the box have.
     #[test]
     fn plus_has_the_item_only_where_the_working_server_keeps_them() {
         let keeps = MachineInfo {
@@ -351,6 +352,7 @@ mod tests {
         assert!(
             plus_item(&keeps).is_some_and(|item| item.id == "schedule" && item.label.as_ref() == "メッセージを予約")
         );
+        assert_eq!(plus_item(&keeps).map(|item| item.icon), Some("calendar-clock"));
         assert!(plus_item(&MachineInfo::default()).is_none());
     }
 

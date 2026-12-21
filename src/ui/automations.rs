@@ -1310,6 +1310,21 @@ mod tests {
         });
     }
 
+    // `DataTable`'s frame of the table, `ring-1 ring-white/[0.07]` besides its `shadow-[…]`: Tailwind 4 draws both,
+    // the ring a 1px line round the frame, as a box-shadow over the other.
+    #[test]
+    fn the_table_s_frame_has_gasho_web_s_ring_round_it() {
+        let mut frame = table_frame();
+        let shadows = frame.style().box_shadow.clone().expect("it has shadows");
+        let ring = shadows.last().expect("the ring, over the others");
+        assert_eq!(
+            (ring.offset, ring.blur_radius, ring.spread_radius, ring.inset),
+            (point(px(0.), px(0.)), px(0.), px(1.), false),
+            "{shadows:?}"
+        );
+        assert_eq!(ring.color, hairline().into());
+    }
+
     #[test]
     fn a_switch_refused_says_why_on_its_card() {
         with_page(|page| {

@@ -3043,6 +3043,22 @@ mod tests {
         }
     }
 
+    // gasho-web's `NewFileForm`: キャンセル and 作る are its dialogs' `BUTTON_SECONDARY` and `BUTTON_PRIMARY`, 36px high
+    // (`h-9`), 14px at their sides.
+    #[test]
+    fn the_new_file_form_s_buttons_are_gasho_web_s_dialog_buttons() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        root.update(cx, |root, cx| root.open_folder("docs".into(), cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| root.update(cx, |root, cx| root.start_panel_creation(window, cx)));
+        cx.run_until_parked();
+        for name in ["cancel-file-create", "submit-file-create"] {
+            let button = cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is drawn"));
+            assert_eq!(button.size.height, px(36.), "{name}");
+        }
+    }
+
     fn open_folder_path(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
         root.read_with(cx, |root, _| match &root.panel {
             SidePanel::Folder { path } => path.clone(),

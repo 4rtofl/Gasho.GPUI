@@ -423,6 +423,19 @@ mod not_shown_tests {
         });
     }
 
+    // gasho-web's `BackLink` and `HomeLink` are `inline-flex` buttons on a line of the page's `text-sm`, 20px high, at
+    // its top: what follows them (`mt-4`, `space-y-4`) begins 36px under the button's top.
+    #[test]
+    fn what_follows_home_begins_under_the_line_it_is_on() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, true, json!([]));
+        assert_eq!(shown(&root, cx), [false, false, true, false]);
+        let home = cx.debug_bounds("session-home").expect("「ホーム」 is drawn");
+        let said = cx.debug_bounds("session-missing").expect("why it is not shown");
+        assert_eq!(home.size.height, px(16.));
+        assert_eq!(said.top() - home.top(), px(20. + 16.));
+    }
+
     // gasho-web's `startingSession`: a session a start from here answered with says it is starting for 30 seconds
     // while its working server does not list it, and then that it is not found; an offline one's is not found at once.
     #[test]

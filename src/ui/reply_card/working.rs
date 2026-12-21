@@ -892,6 +892,23 @@ mod window_tests {
         assert!(moving(&root, cx).is_empty(), "no orb");
     }
 
+    // gasho-web's `line-clamp-4` on what Claude said last: four lines at most, a text of more lines cut after its
+    // fourth.
+    #[test]
+    fn what_claude_said_last_shows_four_lines_at_most() {
+        let mut app = TestAppContext::single();
+        let mut entries = conversation(false);
+        let lines: Vec<String> = (1..=8).map(|i| format!("{i} 行目")).collect();
+        entries[7]["blocks"][0]["text"] = json!(lines.join("\n"));
+        let (_, cx) = window(&mut app, session("busy", false, false), entries);
+        let said = cx.debug_bounds("working-said").expect("what it said last");
+        let line = 14. * RELAXED;
+        assert!(
+            (said.size.height - px(4. * line)).abs() < px(line / 2.),
+            "four lines: {said:?}"
+        );
+    }
+
     // `showsWorking` once the turn is done: the latest turn, whose agent said it waits, shows what it waits for and,
     // folded under its heading, what it wrote; a turn before it shows its card.
     #[test]
