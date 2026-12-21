@@ -128,7 +128,7 @@ pub fn notes(senju: &SenjuInfo) -> Vec<CardNote> {
         ));
     }
     if let Some(needs) = senju.needs_human.as_ref().filter(|_| senju.connected) {
-        notes.push(warn(format!("人の操作が要ります：{needs}")));
+        notes.push(warn(needs.clone()));
     }
     notes
 }

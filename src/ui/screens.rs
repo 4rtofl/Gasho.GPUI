@@ -291,11 +291,13 @@ fn state_dot(state: SenjuState) -> gpui::Hsla {
 
 /// A Senju's card on the 端末 screen: whether it is connected, stopped or waits for the person (its words), the session
 /// that operates it, and its policy, which gasho-hub keeps and tells every client and gasho-daemon again once changed.
-/// It is headed as a working server's, with the 「…」 that renames it and revokes its registration.
+/// It is headed as a working server's, with the 「…」 that renames it and revokes its registration. From gasho-web's
+/// `sm:` (`wide`), its notes are in under its name and its policies two in a row.
 pub(super) fn senju_card(
     live: &Live,
     devices: &devices::Devices,
     s: &SenjuInfo,
+    wide: bool,
     over: &Slots,
     cx: &Context<Root>,
 ) -> AnyElement {
@@ -312,7 +314,6 @@ pub(super) fn senju_card(
     }];
     parts.extend(s.platform.as_deref().and_then(senju::platform_text).map(str::to_owned));
     parts.extend(s.version.as_ref().map(|v| format!("gasho-senju {v}")));
-    let notes = senju::notes(s);
     let id = s.id.clone();
     let option = |at: usize, policy: &senju::Policy| {
         let on = shown == policy.id;
@@ -385,18 +386,7 @@ pub(super) fn senju_card(
             cards::card_menu(live, devices, Some(s.id.as_str()), cx),
             over,
         ))
-        .children(notes.into_iter().map(|note| {
-            div()
-                .mx_4()
-                .mb_3()
-                .px_3()
-                .py_2()
-                .rounded(px(RADIUS_LG))
-                .bg(soft(AMBER))
-                .tw_text_xs()
-                .text_color(rgb(AMBER_200))
-                .child(note.text)
-        }))
+        .children(cards::notes(&format!("senju-{}", s.id), senju::notes(s), wide))
         .when_some(s.operator.as_ref(), |b, operator| {
             b.child(
                 div()
@@ -434,7 +424,7 @@ pub(super) fn senju_card(
                 .child(
                     div()
                         .grid()
-                        .grid_cols(2)
+                        .grid_cols(if wide { 2 } else { 1 })
                         .gap(px(6.))
                         .children(POLICIES.iter().enumerate().map(|(at, p)| option(at, p))),
                 )

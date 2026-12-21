@@ -4,16 +4,22 @@
 
 //! Removing worktrees in the background, with the trial feature worktree-remove-background (gasho-web's `removeInTurn`,
 //! `lib/worktree-remove.ts`, and the dialogs of `components/worktree-menu.tsx`): the dialogs close once pressed, each
-//! working server removes one worktree at a time, the row says 「削除中」 meanwhile, what failed is told at the top of
-//! the window, and those with changes that would be lost open the dialog again, one ask after another.
+//! working server removes one worktree at a time, the row says 「削除中」 meanwhile, an answer is waited for 160 seconds
+//! at most, what failed is told at the top of the window, and those with changes that would be lost open the dialog
+//! again, one ask after another.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::time::Duration;
 
 use gasho_gpui::state::{CommandResult, WorktreeChanges};
 use gasho_gpui::worktree::is_inside;
 use gpui::Context;
 
 use super::{Dialog, LOST, LaunchPlacement, Root, Route, Screen, changes_error, shows_removed_worktree};
+
+/// How long a removal is waited for: a little longer than the Gasho server waits, the sessions ending, then git deleting
+/// the folder (gasho-web's `REMOVE_WAIT_MS`).
+const REMOVE_WAIT: Duration = Duration::from_secs(160);
 
 /// A worktree to remove, as its dialog was pressed.
 pub struct ToRemove {
@@ -258,12 +264,12 @@ impl Root {
             return;
         };
         live.remove_in_turn.ask(what, delete_branch);
-        self.send_in_turn();
+        self.send_in_turn(cx);
         cx.notify();
     }
 
     /// Sends the removals whose turn it is.
-    fn send_in_turn(&mut self) {
+    fn send_in_turn(&mut self, cx: &mut Context<Self>) {
         while let Some(live) = self.live_mut() {
             let Some(next) = live.remove_in_turn.next() else {
                 return;
@@ -286,7 +292,20 @@ impl Root {
                 return;
             };
             match sent {
-                Ok(request_id) => live.remove_in_turn.sent(&machine, request_id, sessions),
+                Ok(request_id) => {
+                    live.remove_in_turn.sent(&machine, request_id.clone(), sessions);
+                    // `sendCommand`'s timeout: no answer by then, and it is over as one that had none.
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(REMOVE_WAIT).await;
+                        let none = CommandResult {
+                            error: Some("応答がありませんでした。".into()),
+                            ..CommandResult::default()
+                        };
+                        this.update(cx, |this, cx| this.remove_in_turn_result(&request_id, &none, cx))
+                            .ok();
+                    })
+                    .detach();
+                }
                 Err(error) => {
                     if let Some(notice) = live.remove_in_turn.not_sent(&machine, error.into()) {
                         self.notice = Some(notice.into());
@@ -323,7 +342,7 @@ impl Root {
         if let Some(notice) = answer.notice {
             self.notice = Some(notice.into());
         }
-        self.send_in_turn();
+        self.send_in_turn(cx);
         cx.notify();
     }
 

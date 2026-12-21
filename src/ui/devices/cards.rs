@@ -244,7 +244,10 @@ pub(in crate::ui) fn render(
                 .flex()
                 .flex_col()
                 .gap_3()
-                .children(list.iter().map(|s| screens::senju_card(live, devices, s, over, cx)))
+                .children(
+                    list.iter()
+                        .map(|s| screens::senju_card(live, devices, s, wide, over, cx)),
+                )
                 .into_any_element()
         };
         section(section_heading("Senju", None, devices, connected, cx), body)
@@ -614,7 +617,12 @@ fn summary_panel(
     if wide {
         panel.child(sentence.children(updates).children(check))
     } else {
-        panel.child(sentence.children(check)).children(updates)
+        // Laid out from the bottom: drawn before the sentence's line, the two under it come before 「今すぐ調べる」 for
+        // Tab, which goes in the order drawn, as gasho-web's DOM has them.
+        panel
+            .flex_col_reverse()
+            .children(updates)
+            .child(sentence.children(check))
     }
     .into_any_element()
 }
@@ -710,7 +718,7 @@ pub(in crate::ui) fn card_header(
 }
 
 /// What a card says when something is to be done about it (gasho-web's `Notes`).
-fn notes(id: &str, notes: Vec<CardNote>, wide: bool) -> Option<Div> {
+pub(in crate::ui) fn notes(id: &str, notes: Vec<CardNote>, wide: bool) -> Option<Div> {
     (!notes.is_empty()).then(|| {
         div()
             .flex()
