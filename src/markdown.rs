@@ -12,8 +12,6 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use ::markdown::{ParseOptions, mdast};
-#[allow(unused_imports)]
-use crate::state::DirEntry;
 
 pub mod card;
 
