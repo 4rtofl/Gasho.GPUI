@@ -208,6 +208,16 @@ pub enum ClientToHub {
         agent: &'static str,
         account: String,
     },
+    /// Says whether Claude Code's account `account` is in the Cyber Verification Program ([`AgentAccount::cvp`]),
+    /// where [`MachineInfo::can_set_account_cvp`]: answered as `account.default.set`, the accounts told again.
+    #[serde(rename = "account.cvp.set", rename_all = "camelCase")]
+    AccountCvpSet {
+        request_id: String,
+        machine: String,
+        agent: &'static str,
+        account: String,
+        enabled: bool,
+    },
     /// Adds an API connection of Claude Code (where [`MachineInfo::can_add_api_account`]), answered with its id
     /// ([`CommandResult::account`]). gasho-daemon checks it as `gasho-daemon account add-api` does.
     #[serde(rename = "account.api.add", rename_all = "camelCase")]
@@ -705,7 +715,8 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// [`CTRL_ENTER_SEND`]; the keys that go over the tabs and open the launch form and the settings, with
 /// [`TAB_SHORTCUTS`]; 「✋質問」 under the tab of a session that comes to wait for an answer, with
 /// [`TAB_QUESTION_BUBBLE`]; the cards of the numbers of issues and pull requests in a reply, with
-/// [`GITHUB_REF_CARDS`].
+/// [`GITHUB_REF_CARDS`]; 「CVP」 after the model of a session in the Cyber Verification Program, with
+/// [`CVP_MODEL_LABEL`].
 pub const BETA_FEATURES: &[&str] = &[
     SIDEBAR_ITEMS,
     UNIFIED_ACCOUNTS,
@@ -724,6 +735,7 @@ pub const BETA_FEATURES: &[&str] = &[
     TAB_SHORTCUTS,
     TAB_QUESTION_BUBBLE,
     GITHUB_REF_CARDS,
+    CVP_MODEL_LABEL,
 ];
 
 /// The sidebar's items in the order the settings set, the same for every client, and those of plugins hidden in
@@ -761,6 +773,12 @@ pub const REACTIONS: &str = "reactions";
 /// The Beta feature that has a reply's `gasho-ui` block of a `data-table` (4rtofl/Gasho.Epic#851) a figure
 /// ([`crate::reply_visual::read_block`]). Off, its check does not pass it.
 pub const REPLY_DATA_TABLE: &str = "reply-data-table";
+
+/// The Beta feature that says 「CVP」 after the model of a session in the Cyber Verification Program where the model is
+/// an Opus, a Sonnet or a Mythos ("Opus 5.5 CVP", [`crate::reply_turns::cvp_model_label`]) on its card on the home,
+/// its reply cards and its message box's model button and list, and has an account of Claude Code set as in it from its 「…」 in the one list of accounts
+/// (4rtofl/Gasho.Epic#1069). Off, neither is shown.
+pub const CVP_MODEL_LABEL: &str = "cvp-model-label";
 
 /// The Beta feature of messages sent at a time chosen from the chat box's ＋ (4rtofl/Gasho.Epic#849): gasho-daemon keeps
 /// them ([`MachineInfo::scheduled_messages`]) and sends them then, also while no screen is open. Off, and with a
@@ -1216,6 +1234,10 @@ pub struct MachineInfo {
     /// Whether it answers `account.api.add`.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_add_api_account: bool,
+    /// Whether it answers `account.cvp.set` and keeps whether each account of Claude Code is in the Cyber Verification
+    /// Program ([`AgentAccount::cvp`]). Absent from an older gasho-daemon.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_set_account_cvp: bool,
     /// Whether `usage.get` reads the usage of any account of Claude Code and Codex.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_read_account_usage: bool,
@@ -1310,6 +1332,23 @@ pub struct AgentAccount {
     /// runs. It has no email nor plan, and is never the default; its URL and key stay on the working server.
     #[serde(default)]
     pub api: Option<ApiConnection>,
+    /// An account of Claude Code (not an API connection's) set as in the Cyber Verification Program (4rtofl/Gasho.Epic#1069):
+    /// its sessions are, until Claude Code says otherwise ([`SessionInfo::cvp`]). Absent from an older gasho-daemon.
+    #[serde(default)]
+    pub cvp: Option<bool>,
+}
+
+/// Whether a session runs in the Cyber Verification Program ([`SessionInfo::cvp`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct SessionCvp {
+    pub enabled: bool,
+    /// Its tier, as Claude Code said it when the API refused a request: known only then.
+    #[serde(default)]
+    pub tier: Option<String>,
+    /// Where it was known from: "account" (the account set as in it, [`AgentAccount::cvp`]) or "refusal" (what Claude
+    /// Code wrote of a refusal, which comes before the account's).
+    #[serde(default)]
+    pub source: String,
 }
 
 /// What an API connection is called and the model it runs ([`AgentAccount::api`]).
@@ -2252,6 +2291,10 @@ pub struct SessionInfo {
     /// Claude Code's Fast is on, for this session.
     #[serde(default, deserialize_with = "null_as_default")]
     pub fast: bool,
+    /// Whether the session runs in the Cyber Verification Program: absent where its account is not set as in it and
+    /// Claude Code has not said (4rtofl/Gasho.Epic#1069).
+    #[serde(default)]
+    pub cvp: Option<SessionCvp>,
     /// A session of an agent that lists its models ([`AgentInfo::models`]): the effort level it uses, as the agent
     /// names it. Its `model` is then the model's id.
     #[serde(default)]

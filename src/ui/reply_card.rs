@@ -30,8 +30,8 @@ use egpui::ai_response::{AIResponse, AIResponseActions, AIResponseHeader, AIResp
 use gasho_gpui::markdown::js_space;
 use gasho_gpui::reply_turns::{self, ReplyStatus, Step as TurnStep};
 use gasho_gpui::state::{
-    BackgroundTask, CLAUDE, ClientToHub, CommandResult, MachineInfo, SessionAwaiting, SessionInfo, SessionStatus,
-    TranscriptBlock, TranscriptEntry, TurnTitle, agent_speaker,
+    BackgroundTask, CLAUDE, CVP_MODEL_LABEL, ClientToHub, CommandResult, MachineInfo, SessionAwaiting, SessionInfo,
+    SessionStatus, TranscriptBlock, TranscriptEntry, TurnTitle, agent_speaker,
 };
 use gasho_gpui::transcript_group::{Call, CallState, Item, is_shell_input};
 use gasho_gpui::turns;
@@ -116,7 +116,14 @@ pub(super) fn cards_of(live: &Live) -> Option<CardsOf> {
     let (machine, session) = live.open_session()?;
     let detail = live.detail.as_ref()?;
     Some(CardsOf {
-        model: reply_turns::model_label(session.model.as_deref()).map(Into::into),
+        // "Opus 5.5 CVP" while it runs in the Cyber Verification Program on an Opus, a Sonnet or a Mythos (the Beta
+        // feature cvp-model-label).
+        model: reply_turns::model_label(session.model.as_deref())
+            .map(|name| {
+                let cvp = reply_turns::session_cvp(session, live.machines.beta_enabled(CVP_MODEL_LABEL));
+                reply_turns::cvp_model_label(name, cvp)
+            })
+            .map(Into::into),
         speaker: SharedString::from(agent_speaker(session.agent()).to_owned()),
         can_send: machine.connected,
         agent: SharedString::from(session.agent().to_owned()),

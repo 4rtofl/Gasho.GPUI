@@ -26,9 +26,10 @@ use gasho_gpui::dashboard::{
 };
 use gasho_gpui::local_time;
 use gasho_gpui::motion::Tween;
+use gasho_gpui::reply_turns::{cvp_model_label, cvp_tip, model_cvp, session_cvp};
 use gasho_gpui::state::{
-    GashoNotification, LatestVersions, MachineHookEvent, MachineInfo, MachineList, Machines, PROMPT_TOOLS, SENJU,
-    SessionInfo, SessionStatus, TokenDay,
+    CVP_MODEL_LABEL, GashoNotification, LatestVersions, MachineHookEvent, MachineInfo, MachineList, Machines,
+    PROMPT_TOOLS, SENJU, SessionInfo, SessionStatus, TokenDay,
 };
 use gasho_gpui::usage::relative_time;
 use gasho_gpui::worktree::basename;
@@ -592,6 +593,7 @@ pub fn render_home(
                 &root.parts.root_motion,
                 root.home_tiles.all_sessions,
                 live.machines.beta_enabled(PROMPT_TOOLS),
+                live.machines.beta_enabled(CVP_MODEL_LABEL),
                 live.machines.beta_enabled(SENJU).then_some(&live.senju),
                 buttons,
                 cx,
@@ -922,6 +924,7 @@ fn render_sessions<'a>(
     over: &Slots,
     all: bool,
     fast: bool,
+    cvp: bool,
     grants: Option<&SenjuOps>,
     buttons: &RefCell<Buttons>,
     cx: &Context<Root>,
@@ -983,7 +986,7 @@ fn render_sessions<'a>(
                     .borrow_mut()
                     .button("sessions", format!("card-{}-{}", m.id, s.session_id), cx);
                 let strip = grants.and_then(|ops| screens::grants_strip(ops, m, s, cx));
-                session_card(m, s, now, card_width, over, fast, strip, &focus, cx)
+                session_card(m, s, now, card_width, over, fast, cvp, strip, &focus, cx)
             }),
         ))
         // `mt-3 text-xs text-muted-foreground hover:text-foreground`.
@@ -1016,7 +1019,8 @@ fn render_sessions<'a>(
 }
 
 /// A session's card, with the Fast chip while the session uses it and `fast` (the Beta feature prompt-tools) is
-/// enabled. With `strip` (the session's grants of Senjus' screens, the Beta feature senju), the card is a box with the
+/// enabled, and 「CVP」 after its model (an Opus, a Sonnet or a Mythos) while it runs in the Cyber Verification
+/// Program and `cvp` (the Beta feature cvp-model-label) is enabled. With `strip` (the session's grants of Senjus' screens, the Beta feature senju), the card is a box with the
 /// button that opens the session in it and the strip under it, whose buttons cannot be in that button (gasho-web's
 /// `SessionCard`).
 #[allow(clippy::too_many_arguments)]
@@ -1027,6 +1031,7 @@ fn session_card(
     width: f32,
     over: &Slots,
     fast: bool,
+    cvp: bool,
     strip: Option<AnyElement>,
     focus: &ScrollFocus,
     cx: &Context<Root>,
@@ -1123,7 +1128,17 @@ fn session_card(
                 .text_color(muted)
                 .when_some(s.model.clone(), |b, model| {
                     let model = model.trim_end_matches(" (default)").to_owned();
-                    b.child(chip(model, white(0x0f), MUTED_FG()))
+                    match model_cvp(&model, session_cvp(s, cvp)) {
+                        // The words of its tier, or where it was known from, by the pointer.
+                        Some(cvp) => b.child(
+                            div()
+                                .id("card-model")
+                                .flex_none()
+                                .tooltip(tooltip::text(cvp_tip(cvp)))
+                                .child(chip(cvp_model_label(model, Some(cvp)), white(0x0f), MUTED_FG())),
+                        ),
+                        None => b.child(chip(model, white(0x0f), MUTED_FG())),
+                    }
                 })
                 .when_some(s.effort.as_deref().and_then(effort_name), |b, effort| {
                     b.child(chip(effort, white(0x0f), MUTED_FG()))
