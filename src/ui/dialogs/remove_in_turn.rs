@@ -756,6 +756,46 @@ pub(super) mod tests {
             server.join().unwrap();
         }
 
+        // gasho-web's `REMOVE_WAIT_MS`: a removal in the background unanswered for 160 seconds is over. It is told at
+        // the top of the window as having had no answer, and the next one of its working server is sent.
+        #[cfg(feature = "canary")]
+        #[gpui::test]
+        fn a_removal_unanswered_for_160_seconds_is_told_and_the_next_one_is_sent(app: &mut gpui::TestAppContext) {
+            use crate::ui::test_hub::ws_hub;
+            use crate::ui::tests::{connect_for_test, root_for_test};
+
+            let (url, next) = ws_hub(&["worktree.remove"]);
+            let root = app.new(|cx| root_for_test("m1", "s1", cx));
+            let (first, second) = (worktree::key("m1", "/first"), worktree::key("m1", "/second"));
+            root.update(app, |root, cx| {
+                connect_for_test(root, &url, cx);
+                let live = root.live_mut().unwrap();
+                live.route = Route::Home;
+                live.machines.list = vec![working_server()].into();
+                for key in [&first, &second] {
+                    root.open_worktree_remove(key, cx);
+                    root.remove_worktree(cx);
+                }
+            });
+            assert_eq!(next()["path"], "/first");
+            let removing = |app: &mut gpui::TestAppContext, key: &str| {
+                root.update(app, |root, _| root.live_mut().unwrap().remove_in_turn.removing(key))
+            };
+            let notice = |app: &mut gpui::TestAppContext| root.read_with(app, |root, _| root.notice.clone());
+
+            app.executor().advance_clock(Duration::from_secs(159));
+            app.run_until_parked();
+            assert!(removing(app, &first), "still waited for");
+            assert_eq!(notice(app), None);
+
+            app.executor().advance_clock(Duration::from_secs(1));
+            app.run_until_parked();
+            assert!(!removing(app, &first));
+            assert_eq!(notice(app).as_deref(), Some("「first」：応答がありませんでした。"));
+            assert_eq!(next()["path"], "/second", "then the next one");
+            assert!(removing(app, &second));
+        }
+
         // In Gasho, the dialog stays open until gasho-daemon answers, as before.
         #[cfg(not(feature = "canary"))]
         #[test]

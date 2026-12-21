@@ -1777,6 +1777,27 @@ mod dialog_tests {
         assert_eq!(all.left() - changes.right(), px(8.));
     }
 
+    // gasho-web's `SummaryPanel` goes by its DOM: Tab goes 「変更を見る」, 「すべて更新」, then 「今すぐ調べる」, also under
+    // 40rem, where 「今すぐ調べる」 stays on the sentence's line above the other two.
+    #[gpui::test]
+    fn tab_goes_from_the_changes_to_update_all_then_to_check_now_however_wide(app: &mut gpui::TestAppContext) {
+        let (root, cx) = screen(app);
+        for width in [560., 1600.] {
+            offer_updates(&root, cx, width);
+            let changes = root.read_with(cx, |root, cx| root.devices.stops.get("changes", cx));
+            cx.update(|window, cx| window.focus(&changes, cx));
+            let mut gone = vec!["changes".to_owned()];
+            for _ in 0..2 {
+                cx.simulate_keystrokes("tab");
+                redraw(&root, cx);
+                gone.extend(
+                    cx.update(|window, cx| root.read(cx).devices.stops.focused_id(window).map(|id| id.to_string())),
+                );
+            }
+            assert_eq!(gone, ["changes", "update-all", "latest"], "{width}px wide");
+        }
+    }
+
     // gasho-web's sizes: the sentence's mark `size-11`, a card's head `min-h-[60px]` in its border, a 「＋」 `size-8`, a
     // 「…」 `size-9`.
     #[gpui::test]
