@@ -57,6 +57,8 @@ pub const VIOLET_300: u32 = 0xc4b4ff;
 pub const VIOLET_400: u32 = 0xa684ff;
 pub const VIOLET_600: u32 = 0x7f22fe;
 pub const INDIGO_600: u32 = 0x4f39f6;
+pub const BLUE_300: u32 = 0x8ec5ff;
+pub const BLUE_400: u32 = 0x51a2ff;
 // red-400 is DESTRUCTIVE.
 pub const RED_300: u32 = 0xffa2a2;
 pub const RED_400: u32 = 0xff6467;

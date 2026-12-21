@@ -131,6 +131,9 @@ pub enum ClientToHub {
         /// Files sent with it, which gasho-daemon saves and names in the input.
         #[serde(skip_serializing_if = "Option::is_none")]
         files: Option<Vec<InputFile>>,
+        /// The plugin it is sent from (its id), for the operations log.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        via: Option<String>,
     },
     #[serde(rename = "permission.answer", rename_all = "camelCase")]
     PermissionAnswer {
@@ -204,6 +207,16 @@ pub enum ClientToHub {
         machine: String,
         agent: &'static str,
         account: String,
+    },
+    /// Says whether Claude Code's account `account` is in the Cyber Verification Program ([`AgentAccount::cvp`]),
+    /// where [`MachineInfo::can_set_account_cvp`]: answered as `account.default.set`, the accounts told again.
+    #[serde(rename = "account.cvp.set", rename_all = "camelCase")]
+    AccountCvpSet {
+        request_id: String,
+        machine: String,
+        agent: &'static str,
+        account: String,
+        enabled: bool,
     },
     /// Adds an API connection of Claude Code (where [`MachineInfo::can_add_api_account`]), answered with its id
     /// ([`CommandResult::account`]). gasho-daemon checks it as `gasho-daemon account add-api` does.
@@ -361,6 +374,15 @@ pub enum ClientToHub {
         session_id: String,
         name: String,
     },
+    /// Pins the session's tab or unpins it ([`SessionInfo::pinned`]), for every screen (where
+    /// [`MachineInfo::can_pin_sessions`]). Refused while the Beta feature [`SESSION_TAB_PIN`] is not enabled.
+    #[serde(rename = "session.pin", rename_all = "camelCase")]
+    SessionPin {
+        request_id: String,
+        machine: String,
+        session_id: String,
+        pinned: bool,
+    },
     /// Starts a copy of a session started from Gasho, with its conversation so far, answered with its `sessionId`.
     #[serde(rename = "session.fork", rename_all = "camelCase")]
     SessionFork {
@@ -457,6 +479,16 @@ pub enum ClientToHub {
     /// pushed first ([`CommandResult::cloneable`]).
     #[serde(rename = "repo.cloneable", rename_all = "camelCase")]
     RepoCloneable { request_id: String, machine: String },
+    /// GitHub's issues and pull requests of these numbers (1 to [`crate::github_refs::MAX_REFS`]), read with the working
+    /// server's `gh` in one query, for the cards of the numbers in a reply ([`CommandResult::github_refs`], or
+    /// [`CommandResult::github_error`]). Only where [`MachineInfo::can_read_github_refs`] (the Beta feature
+    /// [`GITHUB_REF_CARDS`]).
+    #[serde(rename = "github.refs", rename_all = "camelCase")]
+    GitHubRefs {
+        request_id: String,
+        machine: String,
+        refs: Vec<GitHubRefKey>,
+    },
     /// Registers the repository the folder `path` is in, answered with the repository's folder (`path`).
     #[serde(rename = "repo.register", rename_all = "camelCase")]
     RepoRegister {
@@ -673,16 +705,24 @@ pub const FEATURES: &[&str] = &["machine.sessions"];
 /// The Beta features this app has followed, which it says to gasho-hub (`features`'s `beta`): the sidebar's items in
 /// the order set and some of them in 「その他のツール」 with [`SIDEBAR_ITEMS`]; the accounts of each working server in
 /// one list, added from its 「＋」, with [`UNIFIED_ACCOUNTS`]; the button of the tools by the message box's effort
-/// level, with Ultracode and Fast, with [`PROMPT_TOOLS`]; the screens of Senjus, with [`SENJU`]; the automations as
+/// level, with Ultracode and Fast, with [`PROMPT_TOOLS`]; the worktrees removed in the background, with
+/// [`WORKTREE_REMOVE_BACKGROUND`]; the session's tabs pinned from their menu, with
+/// [`SESSION_TAB_PIN`]; the screens of Senjus, with [`SENJU`]; the automations as
 /// Reactions, each with its conversation, with [`REACTIONS`]; a reply's `data-table` as a figure, with
 /// [`REPLY_DATA_TABLE`]; Qwen Code's sessions, with [`QWEN_CODE`]; files attached in a chat's box, with
 /// [`CHAT_ATTACHMENTS`]; the usage limits of Antigravity's accounts, with [`ANTIGRAVITY_USAGE`]; 「アカウントを切り替え」
-/// in a session's 「＋」, with [`SESSION_ACCOUNT_SWITCH`]; the keys that go over the tabs and open the launch form and
-/// the settings, with [`TAB_SHORTCUTS`]; all the models Claude Code offers, with [`MODEL_CATALOG`].
+/// in a session's 「＋」, with [`SESSION_ACCOUNT_SWITCH`]; 「Ctrl+Enter で送信する」 in the settings' 「一般」, with
+/// [`CTRL_ENTER_SEND`]; the keys that go over the tabs and open the launch form and the settings, with
+/// [`TAB_SHORTCUTS`]; 「✋質問」 under the tab of a session that comes to wait for an answer, with
+/// [`TAB_QUESTION_BUBBLE`]; the cards of the numbers of issues and pull requests in a reply, with
+/// [`GITHUB_REF_CARDS`]; 「CVP」 after the model of a session in the Cyber Verification Program, with
+/// [`CVP_MODEL_LABEL`]; all the models Claude Code offers, with [`MODEL_CATALOG`].
 pub const BETA_FEATURES: &[&str] = &[
     SIDEBAR_ITEMS,
     UNIFIED_ACCOUNTS,
     PROMPT_TOOLS,
+    WORKTREE_REMOVE_BACKGROUND,
+    SESSION_TAB_PIN,
     SENJU,
     REACTIONS,
     REPLY_DATA_TABLE,
@@ -691,7 +731,11 @@ pub const BETA_FEATURES: &[&str] = &[
     CHAT_ATTACHMENTS,
     ANTIGRAVITY_USAGE,
     SESSION_ACCOUNT_SWITCH,
+    CTRL_ENTER_SEND,
     TAB_SHORTCUTS,
+    TAB_QUESTION_BUBBLE,
+    GITHUB_REF_CARDS,
+    CVP_MODEL_LABEL,
     MODEL_CATALOG,
 ];
 
@@ -707,6 +751,16 @@ pub const UNIFIED_ACCOUNTS: &str = "unified-accounts";
 /// the effort level, rather than Ultracode in the effort menu (4rtofl/Gasho.Epic#780).
 pub const PROMPT_TOOLS: &str = "prompt-tools";
 
+/// The Beta feature that removes a worktree in the background (4rtofl/Gasho.Epic#804): the dialogs removing worktrees
+/// close once pressed, each working server removes one at a time, and the row says 「削除中」 until gasho-daemon
+/// answers. Off: the dialog stays open until then.
+pub const WORKTREE_REMOVE_BACKGROUND: &str = "worktree-remove-background";
+
+/// The Beta feature that pins a session's tab from its menu (4rtofl/Gasho.Epic#800): the pinned tabs come first, with
+/// their status and agent only, and without their "×" ([`SessionInfo::pinned`]). gasho-daemon keeps which are pinned,
+/// the same for every screen. Off: no tab shows pinned, and the menu does not pin them.
+pub const SESSION_TAB_PIN: &str = "session-tab-pin";
+
 /// The Beta feature of the screens of Senjus (gasho-senju, 4rtofl/Gasho.Epic#782): the questions of a session's screen
 /// tools ([`PermissionRequestInfo::screen`]), a session's grants of them on its card on the home
 /// ([`SessionInfo::screen_grants`]), and each Senju on the 端末 screen with its policy ([`Machines::senju`]). Off: none
@@ -720,6 +774,12 @@ pub const REACTIONS: &str = "reactions";
 /// The Beta feature that has a reply's `gasho-ui` block of a `data-table` (4rtofl/Gasho.Epic#851) a figure
 /// ([`crate::reply_visual::read_block`]). Off, its check does not pass it.
 pub const REPLY_DATA_TABLE: &str = "reply-data-table";
+
+/// The Beta feature that says 「CVP」 after the model of a session in the Cyber Verification Program where the model is
+/// an Opus, a Sonnet or a Mythos ("Opus 5.5 CVP", [`crate::reply_turns::cvp_model_label`]) on its card on the home,
+/// its reply cards and its message box's model button and list, and has an account of Claude Code set as in it from its 「…」 in the one list of accounts
+/// (4rtofl/Gasho.Epic#1069). Off, neither is shown.
+pub const CVP_MODEL_LABEL: &str = "cvp-model-label";
 
 /// The Beta feature of messages sent at a time chosen from the chat box's ＋ (4rtofl/Gasho.Epic#849): gasho-daemon keeps
 /// them ([`MachineInfo::scheduled_messages`]) and sends them then, also while no screen is open. Off, and with a
@@ -744,10 +804,26 @@ pub const ANTIGRAVITY_USAGE: &str = "antigravity-usage";
 /// with a gasho-daemon that says [`MachineInfo::can_switch_account`]. Off: no such item.
 pub const SESSION_ACCOUNT_SWITCH: &str = "session-account-switch";
 
+/// The Beta feature of the settings' 「一般」 and its 「Ctrl+Enter で送信する」 (4rtofl/Gasho.Epic#1035): on there, the
+/// message box puts in a line break with Enter and sends with Ctrl+Enter (⌘+Enter). Off, neither the category nor the
+/// choice saved is seen, and Enter sends.
+pub const CTRL_ENTER_SEND: &str = "ctrl-enter-send";
+
 /// The Beta feature of the window's keys of a browser and an editor (4rtofl/Gasho.Epic#1097): Ctrl+Tab and Ctrl+Shift+Tab
 /// over the session's tabs, ⌘1–⌘9 to one of them, ⌘N to the launch form and ⌘, to the settings (Ctrl on Windows and
 /// Linux). It requires no part: this app alone has it. Off, the keys do what they did.
 pub const TAB_SHORTCUTS: &str = "tab-shortcuts";
+
+/// The Beta feature of the cards of GitHub's issues and pull requests (4rtofl/Gasho.Epic#1156): the numbers in an
+/// agent's reply (`#123`, `Gasho.Web#123`, `owner/repo#123`, their addresses) are links, and the pointer resting on one
+/// opens its card, read with the working server's `gh` (`github.refs`). Only with a gasho-daemon that says
+/// [`MachineInfo::can_read_github_refs`]. Off: `#123` is text, and an address the link it was.
+pub const GITHUB_REF_CARDS: &str = "github-ref-cards";
+
+/// The Beta feature of the bubble 「✋質問」 under a session's tab, for 5 seconds, when the session comes to wait for an
+/// answer: a question of Claude's or a permission it asks for (4rtofl/Gasho.Epic#958, [`crate::question_bubbles`]).
+/// Off: only its dot tells.
+pub const TAB_QUESTION_BUBBLE: &str = "tab-question-bubble";
 
 /// The Beta feature that lists all the models Claude Code offers an account (4rtofl/Gasho.Epic#1159): the message
 /// box's model list and the settings' default model are made from [`MachineInfo::model_catalog`] (an account's
@@ -1103,9 +1179,10 @@ pub struct MachineInfo {
     pub plugin_api: Option<String>,
     #[serde(default)]
     pub update: Option<UpdateInfo>,
-    /// The repositories registered with it, whose worktrees the sidebar lists also without sessions.
-    #[serde(default, deserialize_with = "null_as_default")]
-    pub repos: Vec<RegisteredRepo>,
+    /// The repositories registered with it, whose worktrees the sidebar lists also without sessions. None from an
+    /// older gasho-daemon, which cannot register any (gasho-web's `repos === undefined`).
+    #[serde(default)]
+    pub repos: Option<Vec<RegisteredRepo>>,
     /// The repositories of the folders Claude Code trusts there and of its sessions' folders, offered to register.
     #[serde(default)]
     pub folder_repos: Option<Vec<FolderRepo>>,
@@ -1169,6 +1246,10 @@ pub struct MachineInfo {
     /// Whether it answers `account.api.add`.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_add_api_account: bool,
+    /// Whether it answers `account.cvp.set` and keeps whether each account of Claude Code is in the Cyber Verification
+    /// Program ([`AgentAccount::cvp`]). Absent from an older gasho-daemon.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_set_account_cvp: bool,
     /// Whether `usage.get` reads the usage of any account of Claude Code and Codex.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_read_account_usage: bool,
@@ -1179,6 +1260,9 @@ pub struct MachineInfo {
     /// gasho-daemon's Beta feature [`SESSION_ACCOUNT_SWITCH`] is on.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_switch_account: bool,
+    /// Whether it pins a session's tab and unpins it (`session.pin`).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_pin_sessions: bool,
     /// The profiles it starts sessions with (`session.launch`'s `profile`). Absent from a gasho-daemon that starts none.
     #[serde(default, deserialize_with = "null_as_default")]
     pub profiles: Vec<SessionProfile>,
@@ -1199,6 +1283,10 @@ pub struct MachineInfo {
     /// feature [`SCHEDULED_MESSAGES`] is enabled for it.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_schedule_messages: bool,
+    /// Whether gasho-daemon reads GitHub's issues and pull requests with its `gh` (`github.refs`): while the Beta feature
+    /// [`GITHUB_REF_CARDS`] is enabled for it. Absent from an older one.
+    #[serde(default, rename = "canReadGitHubRefs", deserialize_with = "null_as_default")]
+    pub can_read_github_refs: bool,
     /// The messages to be sent at a time and those that could not be sent, the earliest made first.
     #[serde(default, deserialize_with = "null_as_default")]
     pub scheduled_messages: Vec<ScheduledMessage>,
@@ -1260,6 +1348,10 @@ pub struct AgentAccount {
     /// gasho-daemon has not read them.
     #[serde(default, rename = "modelCatalog")]
     pub model_catalog: Option<Vec<CatalogModel>>,
+    /// An account of Claude Code (not an API connection's) set as in the Cyber Verification Program (4rtofl/Gasho.Epic#1069):
+    /// its sessions are, until Claude Code says otherwise ([`SessionInfo::cvp`]). Absent from an older gasho-daemon.
+    #[serde(default)]
+    pub cvp: Option<bool>,
 }
 
 /// A model Claude Code offers an account: one of its initialize reply's `models` (4rtofl/Gasho.Epic#1159).
@@ -1287,6 +1379,19 @@ pub struct CatalogModel {
     /// It has Claude Code's Fast.
     #[serde(default)]
     pub fast: Option<bool>,
+}
+
+/// Whether a session runs in the Cyber Verification Program ([`SessionInfo::cvp`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct SessionCvp {
+    pub enabled: bool,
+    /// Its tier, as Claude Code said it when the API refused a request: known only then.
+    #[serde(default)]
+    pub tier: Option<String>,
+    /// Where it was known from: "account" (the account set as in it, [`AgentAccount::cvp`]) or "refusal" (what Claude
+    /// Code wrote of a refusal, which comes before the account's).
+    #[serde(default)]
+    pub source: String,
 }
 
 /// What an API connection is called and the model it runs ([`AgentAccount::api`]).
@@ -2239,6 +2344,10 @@ pub struct SessionInfo {
     /// Claude Code's Fast is on, for this session.
     #[serde(default, deserialize_with = "null_as_default")]
     pub fast: bool,
+    /// Whether the session runs in the Cyber Verification Program: absent where its account is not set as in it and
+    /// Claude Code has not said (4rtofl/Gasho.Epic#1069).
+    #[serde(default)]
+    pub cvp: Option<SessionCvp>,
     /// A session of an agent that lists its models ([`AgentInfo::models`]): the effort level it uses, as the agent
     /// names it. Its `model` is then the model's id.
     #[serde(default)]
@@ -2294,6 +2403,14 @@ pub struct SessionInfo {
     /// The automation whose conversation it is ([`crate::automation::Automation::chat_session_id`]).
     #[serde(default, deserialize_with = "empty_as_none")]
     pub automation_id: Option<String>,
+    /// The session's tab is pinned (`session.pin`): the tabs put it at the left end, with its status and its agent only.
+    /// gasho-daemon keeps it, the same for every screen, while the Beta feature [`SESSION_TAB_PIN`] is enabled.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub pinned: bool,
+    /// The automation (a Reaction) that started this session when it ran (4rtofl/Gasho.Epic#955), not the one whose
+    /// conversation it is ([`Self::automation_id`]): its tab's menu does not pin it.
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub reaction_id: Option<String>,
 }
 
 impl SessionInfo {
@@ -2807,6 +2924,134 @@ pub struct CommandResult {
     /// `repo.cloneable`: the repositories, the latest pushed first.
     #[serde(default)]
     pub cloneable: Option<Vec<CloneableRepo>>,
+    /// `github.refs`: what was read of each number asked, each once, in the order asked.
+    #[serde(default)]
+    pub github_refs: Option<Vec<GitHubRefResult>>,
+    /// `github.refs`: why GitHub could not be read (with `error`, and without `github_refs`).
+    #[serde(default)]
+    pub github_error: Option<GitHubRefsError>,
+}
+
+/// An issue or a pull request of a GitHub repository, by its number (`github.refs`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct GitHubRefKey {
+    pub owner: String,
+    pub repo: String,
+    pub number: u64,
+}
+
+/// What `github.refs` read of a number: `item` none when the repository has no issue nor pull request of it (or the
+/// repository cannot be seen).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct GitHubRefResult {
+    pub owner: String,
+    pub repo: String,
+    pub number: u64,
+    #[serde(default)]
+    pub item: Option<GitHubRefItem>,
+}
+
+/// Why `github.refs` could not read GitHub: the working server has no `gh`, it is not logged in, GitHub's API limit was
+/// reached, or something else (as one this app does not know).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GitHubRefsError {
+    GhMissing,
+    GhAuth,
+    RateLimit,
+    #[serde(other)]
+    Failed,
+}
+
+/// An issue or a pull request, as its card shows it (`github.refs`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubRefItem {
+    pub kind: GitHubRefKind,
+    pub title: String,
+    #[serde(default)]
+    pub url: String,
+    pub state: GitHubRefState,
+    /// An issue's: why it was closed, or that it was reopened.
+    #[serde(default)]
+    pub state_reason: Option<GitHubStateReason>,
+    /// A draft pull request (false for an issue).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub draft: bool,
+    /// None when the account is gone ("ghost").
+    #[serde(default)]
+    pub author: Option<GitHubRefAuthor>,
+    /// ISO 8601, as GitHub gives it.
+    pub created_at: String,
+    #[serde(default)]
+    pub closed_at: Option<String>,
+    /// A pull request's, once merged.
+    #[serde(default)]
+    pub merged_at: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub labels: Vec<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub comments: u64,
+    /// An issue's sub-issues: how many are closed as completed, of how many.
+    #[serde(default)]
+    pub sub_issues: Option<GitHubSubIssues>,
+    /// A pull request's lines added and removed, files changed, and branches.
+    #[serde(default)]
+    pub additions: Option<u64>,
+    #[serde(default)]
+    pub deletions: Option<u64>,
+    #[serde(default)]
+    pub changed_files: Option<u64>,
+    #[serde(default)]
+    pub head_ref_name: Option<String>,
+    #[serde(default)]
+    pub base_ref_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GitHubRefKind {
+    Issue,
+    Pr,
+}
+
+/// One this app does not know is read as closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GitHubRefState {
+    Open,
+    Merged,
+    #[serde(other)]
+    Closed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GitHubStateReason {
+    NotPlanned,
+    Reopened,
+    Duplicate,
+    #[serde(other)]
+    Completed,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct GitHubSubIssues {
+    pub completed: u64,
+    pub total: u64,
+}
+
+/// Who opened an issue or a pull request.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubRefAuthor {
+    pub login: String,
+    #[serde(default)]
+    pub avatar_url: String,
+    /// A GitHub App's bot (its icon is shown square).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub bot: bool,
 }
 
 /// A GitHub repository the working server's `gh` can clone (`repo.cloneable`).
@@ -3676,12 +3921,12 @@ impl HiddenTranscripts {
     }
 }
 
-/// Which conversation gasho-hub was last told is shown (`transcript.watch`), so that it is told again only when that
-/// changes, and again on each connection.
+/// Which conversations gasho-hub was last told are shown (`transcript.watch`): the open one, and those of the sessions
+/// the posts of a Reaction's conversation are at work in. Told again only when they change, and again on each connection.
 #[derive(Debug, Default)]
 pub struct Watching {
     /// `None` until told on this connection.
-    told: Option<Option<(String, String)>>,
+    told: Option<Vec<(String, String)>>,
 }
 
 impl Watching {
@@ -3690,15 +3935,16 @@ impl Watching {
         self.told = None;
     }
 
-    /// The message that tells gasho-hub the conversation `shown` (none: no conversation is shown), unless it was told
-    /// that already.
-    pub fn tell(&mut self, shown: Option<(&str, &str)>) -> Option<ClientToHub> {
-        let shown = shown.map(|(machine, session_id)| (machine.to_owned(), session_id.to_owned()));
+    /// The message that tells gasho-hub the conversations `shown` (machine and session id; none: no conversation is
+    /// shown), unless it was told those already.
+    pub fn tell(&mut self, shown: &[(&str, &str)]) -> Option<ClientToHub> {
+        let shown: Vec<(String, String)> = (shown.iter())
+            .map(|&(machine, session_id)| (machine.to_owned(), session_id.to_owned()))
+            .collect();
         if self.told.as_ref() == Some(&shown) {
             return None;
         }
-        let sessions = shown
-            .iter()
+        let sessions = (shown.iter())
             .map(|(machine, session_id)| WatchedSession {
                 machine: machine.clone(),
                 session_id: session_id.clone(),
@@ -3867,6 +4113,18 @@ mod senju_tests {
     #[test]
     fn this_app_says_it_follows_the_beta_feature_chat_attachments() {
         assert!(BETA_FEATURES.contains(&CHAT_ATTACHMENTS));
+    }
+
+    #[test]
+    fn this_app_says_it_follows_the_beta_feature_tab_question_bubble() {
+        assert!(BETA_FEATURES.contains(&TAB_QUESTION_BUBBLE));
+        assert_eq!(TAB_QUESTION_BUBBLE, "tab-question-bubble");
+    }
+
+    #[test]
+    fn this_app_says_it_follows_the_beta_feature_worktree_remove_background() {
+        assert_eq!(WORKTREE_REMOVE_BACKGROUND, "worktree-remove-background");
+        assert!(BETA_FEATURES.contains(&WORKTREE_REMOVE_BACKGROUND));
     }
 
     #[test]

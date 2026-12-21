@@ -52,8 +52,10 @@ mod pickers;
 mod plugins;
 mod plugins_grid;
 mod plus_menu;
+mod question_bubble;
 mod range;
 mod reactions;
+mod ref_card;
 mod reply_card;
 mod reply_visuals;
 mod resize_edge;
@@ -75,6 +77,7 @@ mod split_button;
 mod spotlight_card;
 mod stat_card;
 mod stepper;
+mod sticky;
 mod stretch_switch;
 mod tab_stops;
 mod tabs;
@@ -119,15 +122,16 @@ use gasho_gpui::pending;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::prompt_history::PromptHistory;
 use gasho_gpui::question::QuestionDraft;
+use gasho_gpui::question_bubbles::QuestionBubbles;
 use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
-    ANTIGRAVITY, ANTIGRAVITY_USAGE, BETA_FEATURES, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult, FEATURES,
-    GashoNotification, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PROMPT_TOOLS,
-    PastConversation, PermissionDecision, PlanMode, QuestionAnswer, SENJU, SentFileKind, SessionInfo, SessionProfile,
-    SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, UNIFIED_ACCOUNTS, Watching,
-    WorktreeHeading, agent_of, agent_speaker, display_name,
+    ANTIGRAVITY, ANTIGRAVITY_USAGE, BETA_FEATURES, CLAUDE, CODEX, CTRL_ENTER_SEND, CatalogModel, ClientToHub,
+    CommandResult, FEATURES, GashoNotification, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines,
+    PROMPT_TOOLS, PastConversation, PermissionDecision, PlanMode, QuestionAnswer, SENJU, SentFileKind, SessionInfo,
+    SessionProfile, SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole,
+    UNIFIED_ACCOUNTS, Watching, WorktreeHeading, agent_of, agent_speaker, display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::turns;
@@ -256,6 +260,14 @@ impl Route {
             _ => None,
         }
     }
+}
+
+/// The page a route shows (gasho-web's `pageOf`): another starts at its top. The settings' category is a page of its
+/// own, as gasho-web's `#/settings/<category>`.
+#[derive(Debug)]
+struct ShownPage {
+    route: Route,
+    category: Option<settings::Category>,
 }
 
 /// How the sidebar is drawn, kept while the app runs.
@@ -427,17 +439,27 @@ fn arrow_step(keystroke: &Keystroke) -> Option<isize> {
 }
 
 fn secondary_modifier(m: gpui::Modifiers) -> bool {
-    if cfg!(target_os = "macos") {
-        m.platform
+    if APPLE { m.platform } else { m.control }
+}
+
+/// Whether the keys are a Mac's (gasho-web's `appleBrowser`).
+const APPLE: bool = cfg!(target_os = "macos");
+
+/// The key the screen's shortcuts of gasho-web's `shortcutOf` (the palette, the sidebar, the next worktree, the
+/// removal) are taken with: ⌘ on a Mac (`apple`), and Ctrl too but not in a box that text is written in (`typing`),
+/// where Ctrl with a letter moves the cursor; Ctrl elsewhere.
+fn shortcut_modifier(m: gpui::Modifiers, apple: bool, typing: bool) -> bool {
+    if apple {
+        m.platform || (m.control && !typing)
     } else {
         m.control
     }
 }
 
 /// Ctrl+Alt+↑/↓ (⌘⌥ on macOS), without Shift as gasho-web's: the worktree over (-1) or under (1) the open one opens.
-fn worktree_key(keystroke: &Keystroke) -> Option<isize> {
+fn worktree_key(keystroke: &Keystroke, apple: bool, typing: bool) -> Option<isize> {
     let m = keystroke.modifiers;
-    (secondary_modifier(m) && m.alt && !m.shift)
+    (shortcut_modifier(m, apple, typing) && m.alt && !m.shift)
         .then(|| arrow_step(keystroke))
         .flatten()
 }
@@ -450,9 +472,9 @@ fn sort_key(keystroke: &Keystroke) -> Option<isize> {
         .flatten()
 }
 
-fn remove_session_key(keystroke: &Keystroke) -> bool {
+fn remove_session_key(keystroke: &Keystroke, apple: bool, typing: bool) -> bool {
     let m = keystroke.modifiers;
-    keystroke.key == "w" && secondary_modifier(m) && m.alt && m.number_of_modifiers() == 2
+    keystroke.key == "w" && shortcut_modifier(m, apple, typing) && m.alt && m.number_of_modifiers() == 2
 }
 
 /// What a row of the command palette does.
@@ -468,6 +490,8 @@ enum Command {
     #[cfg(feature = "just-chat")]
     Chat,
     Go(Route),
+    /// The Reactions screen, at the one opened last (gasho-web's `go({ name: "automations" })`).
+    Reactions,
     Worktree(String),
     Session(String, String),
 }
@@ -483,6 +507,21 @@ pub struct PaletteEntry {
     /// The keys of its shortcut, each a chip.
     keys: Vec<&'static str>,
     unavailable: Option<String>,
+}
+
+/// A session the tabs' "+" starts, with the page it was begun on (gasho-web's `WorktreeLaunch`): what it starts opens
+/// only while that page shows. Once another page opens, it is dropped: the "+" no longer spins, and the session it
+/// starts does not open. The page shown in place of the session removed takes it over ([`Live::hand_tab_launch`]).
+struct TabLaunch {
+    request_id: String,
+    /// What it starts: sent again with `trust` from the launcher, should Claude Code ask whether to trust the folder.
+    launch: Launch,
+    page: Route,
+    /// What the worktree shows as ([`worktree::WorktreeEntry::title`]), for why it could not start.
+    title: String,
+    /// Taken over by the page shown in place of the session removed, whose tabs were not those it was begun in: why it
+    /// could not start is told at the top of the screen.
+    handed: bool,
 }
 
 /// The connected screen: the machines `/ws/client` tells of, while it is open.
@@ -513,9 +552,10 @@ struct Live {
     /// The `session.remove`s not answered yet, kept after their sessions are closed, for a failure that comes after
     /// the list no longer has the session (and to drop its draft on success).
     removing: Vec<dialogs::Removal>,
-    /// The `requestId` of the `session.launch` the tabs' "+" sent, and what it starts: sent again with `trust` from
-    /// the launcher, should Claude Code ask whether to trust the folder.
-    tab_launch: Option<(String, Launch)>,
+    /// The worktrees removed in the background (the Beta feature worktree-remove-background), until they are over.
+    remove_in_turn: dialogs::RemoveInTurn,
+    /// The `session.launch` the tabs' "+" sent, until its answer comes or another page opens.
+    tab_launch: Option<TabLaunch>,
     /// The sessions a start from here answered with (`session.launch`, `session.fork`, `session.resume`) that their
     /// working server has not listed yet, and when they were answered (gasho-web's `rememberStarting`).
     starting: HashMap<(String, String), Instant>,
@@ -532,8 +572,12 @@ struct Live {
     cloneable: Cloneable,
     /// The transcripts of the sessions no longer open, kept for a minute in case one opens again.
     hidden: HiddenTranscripts,
-    /// Which conversation gasho-hub was told is open.
+    /// Which conversations gasho-hub was told are shown: the open one, and those of the posts at work.
     watching: Watching,
+    /// The conversations of the sessions the posts of the Reaction's conversation open are at work in.
+    at_work: reactions::AtWork,
+    /// Which sessions owe the bubble 「✋質問」 under their tabs (the Beta feature tab-question-bubble).
+    question_bubbles: QuestionBubbles,
 }
 
 /// What the launcher makes in the folder picked before starting there.
@@ -1192,6 +1236,14 @@ struct Detail {
     asked_files: HashMap<String, (String, u64)>,
     /// The session's folder, as the list of sessions says, from which the images of Claude's replies are found.
     cwd: Option<String>,
+    /// The session's GitHub repository, as the list of sessions says: the one `#123` in its replies is of.
+    github: Option<gasho_gpui::github_refs::Home>,
+    /// What was read of the numbers of issues and pull requests in its replies, for their cards (`github.refs`).
+    github_refs: Rc<gasho_gpui::github_refs::RefCache>,
+    /// The GitHub icons of those who opened them, by their address, once read.
+    ref_avatars: Rc<HashMap<String, Arc<gpui::RenderImage>>>,
+    /// The icons asked for, read or not.
+    asked_avatars: HashSet<String>,
     picks: Picks,
     /// The model list shows 「その他のモデル」 in its place: set as its last row is picked, cleared as it opens.
     models_more: bool,
@@ -1234,6 +1286,8 @@ struct Detail {
     send_hovered: bool,
     /// The `requestId` of the `session.wake` not answered yet.
     waking: Option<String>,
+    /// Why the last `session.wake` failed, said in the note of the hibernated session.
+    wake_error: Option<composer::WakeError>,
     /// The code block copied last, by its key, while its button says so.
     copied: Option<String>,
     /// Ends what [`Detail::copied`] says, once its time is up.
@@ -1254,6 +1308,14 @@ struct Detail {
     reply_cards: reply_card::Cards,
     /// What is picked of the conversation's text, to be copied.
     text_picks: conversation_pick::TextPicks,
+}
+
+/// The repository `#123` is of in the replies of `session`: its own on GitHub.
+fn home_of(session: &SessionInfo) -> Option<gasho_gpui::github_refs::Home> {
+    session.github.as_ref().map(|repo| gasho_gpui::github_refs::Home {
+        owner: repo.owner.clone(),
+        name: repo.name.clone(),
+    })
 }
 
 /// An image Claude sent, read through gasho-hub's `/media/` once it is shown.
@@ -1331,6 +1393,10 @@ impl Detail {
             media: Versioned::default(),
             asked_files: HashMap::new(),
             cwd: None,
+            github: None,
+            github_refs: Rc::default(),
+            ref_avatars: Rc::default(),
+            asked_avatars: HashSet::new(),
             picks: Picks::default(),
             models_more: false,
             history: History::default(),
@@ -1354,6 +1420,7 @@ impl Detail {
             background_open: true,
             send_hovered: false,
             waking: None,
+            wake_error: None,
             copied: None,
             copied_until: None,
             open_next: None,
@@ -1503,6 +1570,25 @@ impl Detail {
 }
 
 impl Live {
+    /// Whether the tabs' "+" starts a session from the page shown (gasho-web's `useWorktreeLaunching`).
+    fn tab_launching(&self) -> bool {
+        self.tab_launch.as_ref().is_some_and(|l| l.page == self.route)
+    }
+
+    /// `route` opens: the "+"'s launch begun on another page is dropped (gasho-web's `dropHidden`).
+    fn drop_hidden_launch(&mut self, route: &Route) {
+        self.tab_launch.take_if(|l| l.page != *route);
+    }
+
+    /// `to` opens in place of the page of the session removed: the "+"'s launch begun there goes on in it (gasho-web's
+    /// `leaveRemovedSession`).
+    fn hand_tab_launch(&mut self, to: &Route) {
+        if let Some(l) = self.tab_launch.as_mut().filter(|l| l.page == self.route) {
+            l.page = to.clone();
+            l.handed = true;
+        }
+    }
+
     fn unread_for_open_session(&self) -> Vec<String> {
         let Some((machine, session_id)) = self.route.session_key() else {
             return vec![];
@@ -1600,8 +1686,21 @@ impl Live {
         self.tab_launch = None;
         self.heading_launch = None;
         self.worktree_history.connection_lost();
+        // gasho-web's HibernationNotice: a wake left without its answer is said in the session's note, not under the box.
+        let wake_lost = match (&self.detail, self.open_session()) {
+            (Some(detail), Some((_, session))) if detail.waking.is_some() => Some(composer::WakeError::new(
+                "接続が切れたため、再開できたかを確かめられませんでした".into(),
+                session,
+            )),
+            _ => None,
+        };
         if let Some(detail) = &mut self.detail {
+            if wake_lost.is_some() {
+                detail.waking = None;
+                detail.wake_error = wake_lost;
+            }
             detail.connection_lost();
+            detail.github_refs_lost();
         }
         if let Some(launcher) = &mut self.launcher {
             launcher.connection_lost();
@@ -1616,12 +1715,16 @@ impl Live {
     /// is listed.
     fn follow_open_session(&mut self) {
         let cwd = self.open_session().map(|(_, s)| s.cwd.clone());
+        let github = self.open_session().and_then(|(_, s)| home_of(s));
         let listed = cwd.is_some();
         let Some(detail) = &mut self.detail else {
             return;
         };
         if listed && detail.cwd != cwd {
             detail.cwd = cwd;
+        }
+        if listed && detail.github != github {
+            detail.github = github;
         }
         if listed && detail.awaiting {
             detail.awaiting = false;
@@ -1630,17 +1733,45 @@ impl Live {
         }
     }
 
-    /// Tells gasho-hub which conversation is open, when it was not told that yet: it sends the appends of that one only.
+    /// Tells gasho-hub which conversations are shown, when it was not told that yet: the open one, and those of the
+    /// sessions the posts at work are in ([`Self::posts_at_work`]); it sends the appends of those only. Then asks for what
+    /// is to be read of those sessions.
     fn sync_watch(&mut self) {
-        let shown = self
-            .detail
-            .as_ref()
-            .map(|d| (d.transcript.machine.as_str(), d.transcript.session_id.as_str()));
-        if let Some(message) = self.watching.tell(shown)
+        let at_work = self.posts_at_work();
+        let open = (self.detail.as_ref()).map(|d| (d.transcript.machine.as_str(), d.transcript.session_id.as_str()));
+        let shown: Vec<(&str, &str)> = (open.into_iter())
+            .chain(
+                at_work
+                    .iter()
+                    .map(|(machine, session_id)| (machine.as_str(), session_id.as_str())),
+            )
+            .collect();
+        if let Some(message) = self.watching.tell(&shown)
             && self.send(&message).is_err()
         {
             self.watching.forget();
         }
+        // Read once watched, so that nothing recorded in between is missed.
+        for message in self.at_work.keep(&at_work) {
+            if self.send(&message).is_err() {
+                self.at_work.forget();
+                break;
+            }
+        }
+    }
+
+    /// The sessions the posts of the Reaction whose conversation is open are at work in, while their working server is
+    /// connected and lists them (gasho-web's `RunWorking`'s `listed`).
+    fn posts_at_work(&self) -> Vec<(String, String)> {
+        let Some((machine, a)) = self.open_reaction().filter(|(m, _)| m.connected) else {
+            return Vec::new();
+        };
+        (self.reaction_records.posts(&machine.id, &a.id).into_iter())
+            .filter(|run| run.working())
+            .filter_map(|run| run.session_id.as_deref())
+            .filter(|&id| (machine.sessions.iter()).any(|s| s.session_id == id && s.managed))
+            .map(|id| (machine.id.clone(), id.to_owned()))
+            .collect()
     }
 
     /// Keeps the open session's transcript for a minute, as the session is left.
@@ -1877,6 +2008,12 @@ impl Live {
 
     /// What a message changes on the open session's screen. Returns `true` when the open transcript changed.
     fn message_for_detail(&mut self, message: HubToClient) -> bool {
+        // A post's session at its work: its conversation is kept apart from the open one, and its post is drawn again
+        // with the screen.
+        if self.at_work.takes(&message) {
+            self.at_work.take(message);
+            return false;
+        }
         let page = matches!(message, HubToClient::TranscriptPage { .. });
         let changed = self.message_for_open_detail(message);
         if page {
@@ -1995,9 +2132,15 @@ impl Live {
                         let error = result.error.as_deref().unwrap_or("止められませんでした。");
                         Some((error.to_owned().into(), true))
                     };
-                } else if detail.waking.take_if(|r| *r == request_id).is_some()
-                    || detail.cancelling.take_if(|(r, _)| *r == request_id).is_some()
-                {
+                } else if detail.waking.take_if(|r| *r == request_id).is_some() {
+                    // In the note of the hibernated session, as gasho-web's HibernationNotice says it.
+                    let session = self
+                        .machines
+                        .session(&detail.transcript.machine, &detail.transcript.session_id);
+                    if let (false, Some(error), Some((_, session))) = (result.ok, &result.error, session) {
+                        detail.wake_error = Some(composer::WakeError::new(error.clone(), session));
+                    }
+                } else if detail.cancelling.take_if(|(r, _)| *r == request_id).is_some() {
                     detail.result(&result, "");
                 } else if detail.history.reading.as_deref() == Some(&request_id)
                     || detail.history.resuming.as_ref().is_some_and(|(r, _)| *r == request_id)
@@ -2127,39 +2270,37 @@ const CLONE_REPO: usize = 8;
 const CLONE_AS: usize = 9;
 /// The fields of the launch form, which the home's form keeps while a dialog is open over it.
 const LAUNCH_FIELDS: [usize; 5] = [FOLDER, LAUNCH_NAME, FOLDER_NAME, CLONE_REPO, CLONE_AS];
-/// The folder to register a repository by, in the repositories' dialog.
-const REPO_PATH: usize = 10;
-const WORKTREE_NAME: usize = 11;
+const WORKTREE_NAME: usize = 10;
 /// The name of a heading to add, and of the heading being renamed, on the settings screen.
-const HEADING_NEW: usize = 12;
-const HEADING_TITLE: usize = 13;
+const HEADING_NEW: usize = 11;
+const HEADING_TITLE: usize = 12;
 /// The text to replace in the names of the worktrees selected together, and what to replace it with.
-const NAMES_SEARCH: usize = 14;
-const NAMES_REPLACE: usize = 15;
+const NAMES_SEARCH: usize = 13;
+const NAMES_REPLACE: usize = 14;
 /// A registered device's new name, in its dialog on the devices' screen.
-const DEVICE_NAME: usize = 16;
+const DEVICE_NAME: usize = 15;
 /// What narrows the list of the turns, on the session's pages.
-const PAGE_QUERY: usize = 17;
+const PAGE_QUERY: usize = 16;
 /// 「設定を探す」, on the settings screen.
-const SETTINGS_QUERY: usize = 18;
+const SETTINGS_QUERY: usize = 17;
 /// 「名前や ID で探す」, on the 「Beta 機能」 screen.
-const BETA_QUERY: usize = 19;
+const BETA_QUERY: usize = 18;
 /// The name of a fork, in its dialog.
-const FORK_NAME: usize = 20;
+const FORK_NAME: usize = 19;
 /// The name of a session, in the dialog its menu opens.
-pub(crate) const SESSION_NAME: usize = 21;
+pub(crate) const SESSION_NAME: usize = 20;
 /// The one box of the clone palette: the repository, the place, then the name.
-const CLONE_QUERY: usize = 22;
+const CLONE_QUERY: usize = 21;
 /// The code a login shows, pasted in the dialog that adds an account (unified-accounts).
-const ACCOUNT_CODE: usize = 23;
+const ACCOUNT_CODE: usize = 22;
 /// An API connection's name, URL, model, context and key, in the dialog that registers it (unified-accounts).
-const API_NAME: usize = 24;
-const API_URL: usize = 25;
-const API_MODEL: usize = 26;
-const API_TOKENS: usize = 27;
-const API_KEY: usize = 28;
+const API_NAME: usize = 23;
+const API_URL: usize = 24;
+const API_MODEL: usize = 25;
+const API_TOKENS: usize = 26;
+const API_KEY: usize = 27;
 /// A Reaction's name, in the dialog that makes it and changes it (4rtofl/Gasho.Epic#823).
-pub(crate) const REACTION_NAME: usize = 29;
+pub(crate) const REACTION_NAME: usize = 28;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SidePanel {
@@ -2176,11 +2317,11 @@ pub struct Root {
     path: Result<PathBuf, String>,
     screen: Screen,
     /// The fields, by [`URL`], [`NAME`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
-    /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`REPO_PATH`], [`WORKTREE_NAME`], [`HEADING_NEW`],
+    /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`WORKTREE_NAME`], [`HEADING_NEW`],
     /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`DEVICE_NAME`], [`PAGE_QUERY`], [`SETTINGS_QUERY`], [`BETA_QUERY`],
     /// [`FORK_NAME`], [`SESSION_NAME`], [`CLONE_QUERY`], [`ACCOUNT_CODE`], [`API_NAME`], [`API_URL`], [`API_MODEL`],
     /// [`API_TOKENS`], [`API_KEY`] and [`REACTION_NAME`].
-    inputs: [Entity<TextInput>; 30],
+    inputs: [Entity<TextInput>; 29],
     /// The boxes of the registration code ([`CODE_GROUPS`]); the tests' roots have none unless they make it.
     code: Option<Entity<OTPInput>>,
     /// The fields of [`LAUNCH_FIELDS`] not in [`Self::inputs`] now: the home's form's while a dialog is open over it,
@@ -2300,6 +2441,8 @@ pub struct Root {
     replace_moves: bool,
     notifications: home::Notifications,
     home_scroll: ScrollHandle,
+    /// The page drawn last ([`Self::top_of_page`]).
+    drawn_page: Option<ShownPage>,
     home_tiles: home::TileOrder,
     tab_sort: session_tabs::TabSort,
     graph: graph_panel::GraphPanel,
@@ -2315,6 +2458,8 @@ pub struct Root {
     reactions: reactions::Reactions,
     chat_text_size: u16,
     notify: config::Notify,
+    /// 「Ctrl+Enter で送信する」 as chosen in 「一般」: used only while the Beta feature [`CTRL_ENTER_SEND`] is on.
+    ctrl_enter_send: bool,
     window_active: bool,
     parts: parts::Parts,
 }
@@ -2332,6 +2477,7 @@ impl Root {
             .unwrap_or(config::CHAT_TEXT_DEFAULT)
             .clamp(config::CHAT_TEXT_MIN, config::CHAT_TEXT_MAX);
         let notify = saved.as_ref().and_then(|c| c.notify.clone()).unwrap_or_default();
+        let ctrl_enter_send = saved.as_ref().is_some_and(|c| c.ctrl_enter_send);
         let settings = settings::Settings::opened(saved.as_ref().map_or(&[], |c| &c.settings_open));
         let home_tiles = home::TileOrder::new(saved.as_ref().map_or(&[], |c| &c.home_tile_order), cx);
         let tab_sort = session_tabs::TabSort::new(saved.as_ref().map(|c| c.tab_order.clone()).unwrap_or_default());
@@ -2368,7 +2514,6 @@ impl Root {
             cx.new(|cx| launch_field(FOLDER_NAME, cx)),
             cx.new(|cx| launch_field(CLONE_REPO, cx)),
             cx.new(|cx| launch_field(CLONE_AS, cx)),
-            cx.new(|cx| TextInput::new(false, "", "/home/me/repos/…（絶対パス）", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
             cx.new(|cx| TextInput::new(false, "", "新しい見出しの名前", cx).field().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "見出しの名前", cx).field().tab_stop()),
@@ -2429,6 +2574,8 @@ impl Root {
             this.window_activation_changed(window.is_window_active(), cx);
         })
         .detach();
+        cx.observe_window_visibility(window, Self::window_visibility_changed)
+            .detach();
         cx.on_focus_lost(window, Self::focus_lost).detach();
         anim::read_reduced_motion(cx);
         // Closed while a file is not saved, the window asks first, as gasho-web's `beforeunload` has the browser ask.
@@ -2516,6 +2663,7 @@ impl Root {
             replace_moves: false,
             notifications: home::Notifications::new(cx),
             home_scroll: ScrollHandle::new(),
+            drawn_page: None,
             home_tiles,
             tab_sort,
             graph: graph_panel::GraphPanel::new(!panel_flags.branches_folded),
@@ -2530,6 +2678,7 @@ impl Root {
             reactions,
             chat_text_size,
             notify,
+            ctrl_enter_send,
             window_active: window.is_window_active(),
             parts: parts::Parts::new(cx),
         };
@@ -2787,6 +2936,7 @@ impl Root {
             launcher: None,
             home_kept: None,
             removing: Vec::new(),
+            remove_in_turn: dialogs::RemoveInTurn::default(),
             tab_launch: None,
             starting: HashMap::new(),
             heading_launch: None,
@@ -2796,6 +2946,8 @@ impl Root {
             cloneable: Cloneable::default(),
             hidden: HiddenTranscripts::default(),
             watching: Watching::default(),
+            at_work: reactions::AtWork::default(),
+            question_bubbles: QuestionBubbles::default(),
         }));
         self.restoring = true;
         self.open_ws(cx);
@@ -2862,6 +3014,9 @@ impl Root {
             self.plugin_fields(cx);
         }
         if after.machines_changed {
+            if let Screen::Connected(live) = &mut self.screen {
+                live.question_bubbles.follow(&live.machines);
+            }
             self.remember_worktrees();
             self.forget_stop_said();
             self.settle_picks();
@@ -2953,16 +3108,23 @@ impl Root {
                     live.send(&ClientToHub::PluginCatalogGet { refresh: false }).ok();
                 }
                 live.watching.forget();
+                live.at_work.forget();
                 live.sync_watch();
+                self.remove_in_turn_lost();
                 self.clear_inflight_inputs();
                 self.resends_lost(cx);
                 self.read_failed_media_again(cx);
+                // gasho-web's `SessionHistory`: the past conversations open are read again as the connection comes back.
+                if self.popover == Some(Popover::History) {
+                    self.read_tab_history(cx);
+                }
             }
             ws::Event::Reconnecting { .. } => {
                 live.link = Link::Reconnecting;
                 live.beta_disconnected();
                 live.senju.connection_lost();
                 live.connection_lost();
+                self.remove_in_turn_lost();
                 self.clear_inflight_inputs();
                 self.resends_lost(cx);
                 self.panel_connection_lost(cx);
@@ -2975,6 +3137,7 @@ impl Root {
                 #[cfg(feature = "just-chat")]
                 self.chat_disconnected(cx);
                 self.sidebar.placing.clear();
+                self.tab_sort.connection_lost();
             }
             ws::Event::Message(message) => {
                 if matches!(
@@ -3108,10 +3271,12 @@ impl Root {
                         None => {}
                     }
                 }
-                // A session the tabs' "+" started opens; a folder it asks to trust is left to the launcher.
+                // A session the tabs' "+" started opens, while the page it was begun on shows; a folder it asks to trust
+                // is left to the launcher.
                 let mut tab_launched = None;
                 if let Some(HubToClient::CommandResult { request_id, result, .. }) = &message
-                    && let Some((_, launch)) = live.tab_launch.take_if(|(r, _)| r == request_id)
+                    && let Some(launch) = live.tab_launch.take_if(|l| l.request_id == *request_id)
+                    && launch.page == live.route
                 {
                     tab_launched = Some((launch, result.clone()));
                 }
@@ -3146,6 +3311,7 @@ impl Root {
                 live.sync_watch();
                 let open_next = live.detail.as_mut().and_then(|d| d.open_next.take());
                 if let Some(route) = leave_to {
+                    live.hand_tab_launch(&route);
                     self.replacing(cx, |this, cx| this.go(route, cx));
                 }
                 if after.machines_changed {
@@ -3183,11 +3349,11 @@ impl Root {
                 if let Some((request_id, result)) = heading_launched {
                     self.heading_launched(&request_id, &result, cx);
                 }
-                if let Some((launch, result)) = tab_launched {
+                if let Some((tab, result)) = tab_launched {
                     match (&result.session_id, result.ok) {
                         // Started without a default its agent does not offer: said at the top of the session it goes to.
                         (Some(session_id), true) => {
-                            self.open_session(&launch.machine, session_id, cx);
+                            self.open_session(&tab.launch.machine, session_id, cx);
                             if let Some(warning) = result.warning.clone() {
                                 self.notice = Some(warning.into());
                             }
@@ -3195,13 +3361,15 @@ impl Root {
                         // Claude Code asks whether to trust the folder: the launcher asks it, with what Claude Code
                         // warned of, and 「信頼して起動する」 there starts the same session (gasho-web's `onAskTrust`).
                         _ if result.needs_trust => {
-                            self.open_failed_launch(launch, None, result.trust_warnings.clone(), cx)
+                            self.open_failed_launch(tab.launch, None, result.trust_warnings.clone(), cx)
                         }
                         (_, true) => {}
                         (_, false) => {
-                            if let Screen::Connected(live) = &mut self.screen {
-                                let error = result.error.as_deref().unwrap_or("起動できませんでした。");
-                                live.tab_launch_error = Some(error.to_owned().into());
+                            let why = result.error.as_deref().unwrap_or("起動できませんでした。");
+                            if tab.handed {
+                                self.notice = Some(format!("「{}」の新しいセッション：{why}", tab.title).into());
+                            } else if let Screen::Connected(live) = &mut self.screen {
+                                live.tab_launch_error = Some(why.to_owned().into());
                             }
                         }
                     }
@@ -3223,8 +3391,10 @@ impl Root {
                     self.resend_result(&request_id, &result, cx);
                     self.tool_result(&request_id, &result, cx);
                     self.dialog_result(&request_id, &result, cx);
+                    self.remove_in_turn_result(&request_id, &result, cx);
                     self.senju_result(&request_id, &result, cx);
                     self.clone_palette_result(&request_id, &result, cx);
+                    self.github_refs_result(&request_id, &result, cx);
                     self.panel_file_result(&request_id, &result, cx);
                     self.devices_result(&request_id, &result, cx);
                     self.plugins_result(&request_id, &result, cx);
@@ -3232,6 +3402,7 @@ impl Root {
                     self.place_result(&request_id, &result, cx);
                     self.worktree_history_result(&request_id, &result, cx);
                     self.reactions_result(&request_id, &result, cx);
+                    self.pin_result(&request_id, &result, cx);
                     #[cfg(feature = "just-chat")]
                     self.chat_command_result(&request_id, &result, cx);
                 }
@@ -3285,7 +3456,7 @@ impl Root {
             Screen::Retry => &[URL],
             Screen::Connected(live) => {
                 if let Some(dialog) = &live.dialog {
-                    return dialog.visible_fields(live);
+                    return dialog.visible_fields();
                 }
                 if let Some(launcher) = &live.launcher {
                     return launcher::visible_fields(live, launcher, &self.inputs, cx);
@@ -3479,7 +3650,6 @@ impl Root {
                 FOLDER | LAUNCH_NAME => self.launch(cx),
                 FOLDER_NAME => self.make_folder(cx),
                 CLONE_REPO | CLONE_AS => self.clone_in_launcher(cx),
-                REPO_PATH => self.register_typed(cx),
                 WORKTREE_NAME => self.save_worktree_name(false, cx),
                 FORK_NAME => self.send_fork(cx),
                 ACCOUNT_CODE => self.send_account_code(cx),
@@ -3577,6 +3747,7 @@ impl Root {
             return;
         };
         live.tab_launch_error = None;
+        live.drop_hidden_launch(&route);
         if same {
             live.launcher = None;
             live.route = route;
@@ -3600,6 +3771,7 @@ impl Root {
         let mut opened = Detail::new(machine, session_id, awaiting);
         opened.background_open = self.background_open;
         opened.cwd = live.machines.session(machine, session_id).map(|(_, s)| s.cwd.clone());
+        opened.github = live.machines.session(machine, session_id).and_then(|(_, s)| home_of(s));
         if let Some(kept) = live.hidden.show(machine, session_id, Instant::now()) {
             opened.transcript = kept;
         }
@@ -4056,6 +4228,11 @@ impl Root {
         let page = live.sends_new_page() && turns::begins_turn(&text);
         let (machine_id, session_id, input) = (key.0.clone(), key.1.clone(), text.clone());
         let input_request = request_id.clone();
+        // Just Chat's box sends as a plugin's does in gasho-web (`sendFromPlugin`), which the operations log names.
+        #[cfg(feature = "just-chat")]
+        let via = (live.route == Route::JustChat).then(|| gasho_gpui_just_chat::JustChat::ID.to_owned());
+        #[cfg(not(feature = "just-chat"))]
+        let via = None;
         // Up to 10 MB of files, encoded where the screen does not wait for them.
         let sent = live.send_with(move || ClientToHub::SessionInput {
             request_id: input_request,
@@ -4069,6 +4246,7 @@ impl Root {
             agent_model: own.model,
             agent_effort: own.effort,
             files: attachments.map(|a| a.to_input_files()),
+            via,
         });
         let Some(detail) = &mut live.detail else {
             return;
@@ -5152,10 +5330,14 @@ impl Render for Root {
             attachment::set_chat_attachments(live.machines.beta_enabled(gasho_gpui::state::CHAT_ATTACHMENTS));
         }
         self.release_images(cx);
+        // A removal asked again opens once no dialog is open, before the home's form comes back in its place.
+        self.ask_worktree_again(cx);
         self.restore_home_launcher(cx);
         self.working = self.sync_working(cx);
         self.ask_usage_each_minute(cx);
         self.sync_sent_page();
+        // The fields first: 「登録する」 beside each is a control of the dialog.
+        self.sync_repo_fields(cx);
         self.sync_dialog_focus(cx);
         self.sync_offer_lists(window, cx);
         self.sync_menu_focus(window, cx);
@@ -5179,6 +5361,7 @@ impl Render for Root {
             detail.transcript_cache.sweep(conversation);
         }
         self.sync_accounts_page();
+        self.top_of_page();
         self.accounts.prepare_inputs(cx);
         if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing()) {
             self.focus_panel_file_input(window, cx);
@@ -5193,6 +5376,7 @@ impl Render for Root {
                 .additional_fields()
                 .any(|f| f.read(cx).focus_handle(cx).is_focused(window))
             && !self.panel_image_focused(window)
+            && !self.new_file_button_focused(window)
             && !self.revise_focused(window)
             && !self.terminal_focused(window)
             && !self.dialog_control_focused(window, cx)
@@ -5275,6 +5459,10 @@ impl Render for Root {
                 window.blur(cx);
             }
         }
+        let ctrl_enter_send = self.ctrl_enter_send && live.machines.beta_enabled(CTRL_ENTER_SEND);
+        if self.inputs[INPUT].read(cx).is_ctrl_enter_send() != ctrl_enter_send {
+            self.inputs[INPUT].update(cx, |input, _| input.set_ctrl_enter_send(ctrl_enter_send));
+        }
         let lists = self.lists(live);
         let main_width = self.room();
         // While the window is narrow, the files or the Git graph take the conversation's place, as on gasho-web.
@@ -5324,6 +5512,7 @@ impl Render for Root {
                     layers: self.parts.layers(),
                     tabs: &self.tab_sort,
                     wide: window.viewport_size().width >= px(reply_card::WIDE),
+                    window_width: self.sidebar.window_width,
                     tall: window.viewport_size().height,
                     toolbar: &self.toolbar_focus,
                     list_active: self.list_keys.active,
@@ -5345,12 +5534,14 @@ impl Render for Root {
                 let entry = live.machines.list.worktrees().iter().find(|e| e.key == key);
                 let outside_banner = self.outside_banner_for(live, machine, path);
                 let layers = self.parts.layers();
-                pages::render_worktree(live, machine, entry, self.popover, outside_banner, layers, cx)
+                let width = self.sidebar.window_width;
+                pages::render_worktree(live, machine, entry, self.popover, outside_banner, layers, width, cx)
                     .into_any_element()
             }
             (Route::Devices, _, _) => {
                 let viewport = f32::from(window.viewport_size().width);
-                devices::render(live, &self.devices, viewport, &self.parts.root_motion, cx).into_any_element()
+                devices::render(live, &self.devices, viewport, main_width, &self.parts.root_motion, cx)
+                    .into_any_element()
             }
             (Route::Plugins, _, _) => {
                 plugins::render(live, &self.plugins, main_width, &self.parts.root_motion, window, cx).into_any_element()
@@ -5363,7 +5554,15 @@ impl Render for Root {
                 automations::render(live, &self.automations, main_width, cx).into_any_element()
             }
             (Route::Beta, _, _) => {
-                beta::render(live, &self.beta_page, &self.inputs[BETA_QUERY], self.sidebar.narrow, cx)
+                let query = &self.inputs[BETA_QUERY];
+                beta::render(
+                    live,
+                    &self.beta_page,
+                    query,
+                    self.sidebar.narrow,
+                    &self.parts.root_motion,
+                    cx,
+                )
             }
             #[cfg(feature = "just-chat")]
             (Route::JustChat, _, _) => just_chat::render(self, live, f32::from(window.viewport_size().width), cx),
@@ -5457,6 +5656,7 @@ impl Render for Root {
                 &self.inputs,
                 &self.dialog_focus,
                 &self.parts.modal_motion,
+                self.sidebar.window_width,
                 cx,
             )),
             (None, None) => None,
@@ -5626,6 +5826,8 @@ struct ListInputs {
     beta: bool,
     /// The order of the sidebar's items the palette lists its pages in, while the Beta feature `sidebar-items` is on.
     sidebar_items: Option<gasho_gpui::state::SidebarItems>,
+    /// [`reactions::shown`]: the palette has 「Reactions」 in place of 「自動処理」.
+    reactions: bool,
 }
 
 impl ListInputs {
@@ -5658,6 +5860,7 @@ impl ListInputs {
                 .collect(),
             beta: live.machines.beta_features().is_some(),
             sidebar_items: sidebar::items::kept(live).cloned(),
+            reactions: reactions::shown(live),
         }
     }
 
@@ -5685,10 +5888,12 @@ impl ListInputs {
             unread,
             beta,
             sidebar_items,
+            reactions,
         } = self;
         let sidebar = &root.sidebar;
         *machines == live.machines.list.version()
             && *beta == live.machines.beta_features().is_some()
+            && *reactions == reactions::shown(live)
             && sidebar_items.as_ref() == sidebar::items::kept(live)
             && kept_headings.as_deref() == headings(live)
             && *plugins == live.machines.plugins
@@ -5844,6 +6049,7 @@ impl Root {
             narrowed: &lists.narrowed,
             several: live.machines.list.len() > 1,
             selection: &self.sidebar.selection,
+            removals: &live.remove_in_turn,
             ordered: self.has_order(self.shown_grouping(live)),
         }
     }
@@ -6056,6 +6262,7 @@ impl Root {
             live,
             size: self.chat_text_size,
             notify: &self.notify,
+            ctrl_enter_send: self.ctrl_enter_send,
             settings: &self.settings,
             inputs: &self.inputs,
             narrow: self.sidebar.narrow,
@@ -6134,6 +6341,7 @@ impl Root {
         if live.route != route {
             live.worktree_history = History::default();
             live.tab_launch_error = None;
+            live.drop_hidden_launch(&route);
             live.route = route;
             self.popover = None;
             self.dismissed = None;
@@ -6169,6 +6377,34 @@ impl Root {
         #[cfg(feature = "just-chat")]
         self.chat_sync(cx);
         cx.notify();
+    }
+
+    /// The pages back at their tops as another shows, as gasho-web's `main`, which they all scroll in: before a page
+    /// scrolls to a part of itself as it is drawn (the devices' updates, a plugin's settings).
+    fn top_of_page(&mut self) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let category = self.settings.category().filter(|_| live.route == Route::Settings);
+        if self
+            .drawn_page
+            .as_ref()
+            .is_some_and(|drawn| drawn.route == live.route && drawn.category == category)
+        {
+            return;
+        }
+        self.drawn_page = Some(ShownPage {
+            route: live.route.clone(),
+            category,
+        });
+        for scroll in [
+            &self.home_scroll,
+            &self.devices.scroll,
+            &self.settings.scroll,
+            &self.beta_page.scroll,
+        ] {
+            scroll.set_offset(gpui::Point::default());
+        }
     }
 
     /// Takes the worktree the route opens as the one to open again when the app starts. Returns whether it changed.
@@ -6544,17 +6780,27 @@ impl Root {
 
     /// Whether the field with the focus has what the IME is converting, which takes the keys first.
     fn composing_in_focus(&self, window: &Window, cx: &App) -> bool {
-        self.visible_fields(cx)
+        self.field_in_focus(window, cx) == Some(true)
+    }
+
+    /// Whether the box that text is written in with the focus has what the IME is converting: none while no box has
+    /// the focus (gasho-web's `typingIn`).
+    fn field_in_focus(&self, window: &Window, cx: &App) -> Option<bool> {
+        let own = self
+            .visible_fields(cx)
             .iter()
-            .any(|&i| self.focus(i, cx).is_focused(window) && self.inputs[i].read(cx).is_composing())
-            || self.additional_fields().any(|field| {
-                let field = field.read(cx);
-                field.focus_handle(cx).is_focused(window) && field.is_composing()
-            })
-            || self.dialog_focus.searches(cx).any(|search| {
-                let search = search.read(cx);
-                search.focus_handle(cx).is_focused(window) && search.is_composing()
-            })
+            .map(|&i| &self.inputs[i])
+            .chain(self.additional_fields())
+            .find(|field| field.read(cx).focus_handle(cx).is_focused(window))
+            .or_else(|| self.dialog_focus.focused_repo_field(window, cx))
+            .map(|field| field.read(cx).is_composing());
+        own.or_else(|| {
+            self.dialog_focus
+                .searches(cx)
+                .map(|search| search.read(cx))
+                .find(|search| search.focus_handle(cx).is_focused(window))
+                .map(|search| search.is_composing())
+        })
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -6570,9 +6816,10 @@ impl Root {
         }
         let keystroke = &event.keystroke;
         let m = keystroke.modifiers;
-        let only_secondary = m.secondary(cx) && !m.alt && !m.shift;
+        let typing = APPLE && self.field_in_focus(window, cx).is_some();
+        let only_secondary = shortcut_modifier(m, APPLE, typing) && !m.alt && !m.shift;
         let up = keystroke.key == "up";
-        let worktree = worktree_key(keystroke);
+        let worktree = worktree_key(keystroke, APPLE, typing);
         let sorting = sort_key(keystroke);
         let viewing = self.palette.is_none() && !self.modal_open() && self.detail_ref().is_some_and(|d| d.viewing());
         let in_prompt = self.in_prompt(self.focus(INPUT, cx).is_focused(window));
@@ -6587,6 +6834,8 @@ impl Root {
                     || self.cancel_tab_drag(cx)
                     || self.cancel_home_tile_drag(cx)
                     || self.cancel_sidebar_item_drag(cx) => {}
+            // The card of a number open in a reply closes first, as a popover does.
+            "escape" if rich_text::close_card(cx) => {}
             "tab" if !m.control && !m.alt && !m.platform && !m.function && self.tab_held(m.shift, window, cx) => {}
             "tab" if self.tab_dialog(m.shift, window, cx) => {}
             "escape" if self.palette.is_some() => self.close_palette(cx),
@@ -6608,7 +6857,10 @@ impl Root {
                     && self.palette.is_none()
                     && !self.modal_open()
                     && self.panel_image_focused(window)
-                    && self.step_panel_image(if keystroke.key == "left" { -1 } else { 1 }, cx) => {}
+                    && self.panel_image_has_others() =>
+            {
+                self.step_panel_image(if keystroke.key == "left" { -1 } else { 1 }, cx);
+            }
             // The buttons under the message box and their lists (gasho-web's `ModelPicker`, Radix's menu).
             _ if self.toolbar_key(keystroke, window, cx) => {}
             "tab" if !m.control && !m.alt && !m.platform && !m.function && self.tab_session(m.shift, window, cx) => {}
@@ -6652,7 +6904,7 @@ impl Root {
             // The palette closes with it as it opened: it is the palette's own key.
             "k" if only_secondary && self.palette.is_some() => self.close_palette(cx),
             "k" if only_secondary && !self.keys_owned() => self.toggle_palette(window, cx),
-            "w" if remove_session_key(keystroke)
+            "w" if remove_session_key(keystroke, APPLE, typing)
                 && !self.keys_owned()
                 && self.detail_ref().is_none_or(|d| !d.viewing()) =>
             {
@@ -6817,6 +7069,7 @@ impl Root {
             #[cfg(feature = "just-chat")]
             Command::Chat => self.open_chat(cx),
             Command::Go(route) => self.go(route, cx),
+            Command::Reactions => self.open_reactions(cx),
             Command::Worktree(key) => self.open_worktree(&key, cx),
             Command::Session(machine, session_id) => self.open_session(&machine, &session_id, cx),
         }
@@ -6882,13 +7135,20 @@ impl Root {
             operation("リポジトリを登録・解除…", "folder-git-2", Command::Repos),
             operation("リポジトリを clone…", "book-open", Command::CloneRepo),
         ];
-        // The sidebar's pages, in its order, those hidden in 「その他のツール」 too.
+        // The sidebar's pages, in its order, those hidden in 「その他のツール」 too; its 「Reactions」 while they show; and
+        // 「アカウント」, which a narrow window's sidebar has in place of the button at its foot.
         items.extend(
             sidebar::items::ordered(live)
                 .into_iter()
                 .map(|item| entry("ページ", item.label, String::new(), item.icon, item.open)),
         );
+        if reactions::shown(live) {
+            items.push(entry("ページ", "Reactions", String::new(), "smile", Command::Reactions));
+        }
         items.push(page("設定", "settings", Route::Settings));
+        if self.sidebar.narrow {
+            items.push(page("アカウント", "circle-user-round", Route::Accounts));
+        }
 
         let all = live.machines.list.shared_worktrees();
         fn key<'a>(entry: &'a &WorktreeEntry) -> &'a str {
@@ -7314,16 +7574,25 @@ impl Root {
         build: impl FnOnce(String, String, String) -> ClientToHub,
         cx: &mut Context<Self>,
     ) -> Option<String> {
+        self.send_to_session(what, None, build, cx)
+    }
+
+    /// [`Self::send_for_session`] for the session `to` (its working server and id), or the open one; what went wrong is
+    /// said on the open session's screen.
+    fn send_to_session(
+        &mut self,
+        what: &str,
+        to: Option<(String, String)>,
+        build: impl FnOnce(String, String, String) -> ClientToHub,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
         let request_id = self.request_id();
         let Screen::Connected(live) = &mut self.screen else {
             return None;
         };
         let transcript = &live.detail.as_ref()?.transcript;
-        let message = build(
-            request_id.clone(),
-            transcript.machine.clone(),
-            transcript.session_id.clone(),
-        );
+        let (machine, session_id) = to.unwrap_or_else(|| (transcript.machine.clone(), transcript.session_id.clone()));
+        let message = build(request_id.clone(), machine, session_id);
         let sent = live.send(&message);
         let detail = live.detail.as_mut()?;
         detail.notice = None;
@@ -7956,7 +8225,7 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        if live.tab_launch.is_some() {
+        if live.tab_launching() {
             return;
         }
         // The agent picked from the menu, else the default one where this working server can start it (gasho-web's
@@ -7970,6 +8239,10 @@ impl Root {
             None => (None, None),
         };
         live.tab_launch_error = None;
+        let key = worktree::key(&machine, &cwd);
+        let title = (live.machines.list.worktrees().iter())
+            .find(|e| e.key == key)
+            .map_or_else(|| worktree::basename(&cwd).to_owned(), |e| e.title().to_owned());
         let launch = Launch {
             machine,
             cwd,
@@ -7978,20 +8251,30 @@ impl Root {
             account,
         };
         match live.send(&launch.message(&request_id, false)) {
-            Ok(()) => live.tab_launch = Some((request_id, launch)),
+            Ok(()) => {
+                live.tab_launch = Some(TabLaunch {
+                    request_id,
+                    launch,
+                    page: live.route.clone(),
+                    title,
+                    handed: false,
+                })
+            }
             Err(e) => live.tab_launch_error = Some(format!("起動できませんでした: {e}").into()),
         }
         cx.notify();
     }
 
-    /// Stops a background task of the open session, or all of them.
-    fn stop_task(&mut self, task_id: Option<String>, cx: &mut Context<Self>) {
+    /// Stops a background task of the session `to` (a post's at its work), or of the open session; or all of them. The
+    /// stop on its way and what it said are the open session's screen's, where it was pressed.
+    fn stop_task(&mut self, to: Option<(String, String)>, task_id: Option<String>, cx: &mut Context<Self>) {
         if self.detail_ref().is_none_or(|d| d.stopping.is_some()) {
             return;
         }
         let task = task_id.clone();
-        let sent = self.send_for_session(
+        let sent = self.send_to_session(
             "止められませんでした",
+            to,
             |request_id, machine, session_id| ClientToHub::SessionStopTask {
                 request_id,
                 machine,
@@ -8006,14 +8289,22 @@ impl Root {
         }
     }
 
-    /// What the last stop said is of the work in the background then: once none runs, it is no longer said.
+    /// What the last stop said is of the work in the background then: once none runs, in the open session nor in those
+    /// the posts shown are at work in, it is no longer said.
     fn forget_stop_said(&mut self) {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
+        let at_work = live.posts_at_work();
         let idle = live
             .open_session()
-            .is_none_or(|(_, session)| session.background.is_empty());
+            .is_none_or(|(_, session)| session.background.is_empty())
+            && at_work.iter().all(|(machine, id)| {
+                (live.machines.list.iter())
+                    .filter(|m| m.id == *machine)
+                    .flat_map(|m| &m.sessions)
+                    .all(|s| s.session_id != *id || s.background.is_empty())
+            });
         if let Some(detail) = live.detail.as_mut().filter(|_| idle) {
             detail.stop_said = None;
         }
@@ -8031,23 +8322,38 @@ impl Root {
         cx.notify();
     }
 
-    /// Brings back a hibernated session that could not be.
+    /// Brings back a hibernated session that could not be. Why it could not be sent, or why it failed, is said in the
+    /// session's note in place of what it says, until it is asked again (gasho-web's HibernationNotice).
     fn wake(&mut self, cx: &mut Context<Self>) {
-        if self.detail_ref().is_none_or(|d| d.waking.is_some()) {
+        let request_id = self.request_id();
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let (Some((_, session)), Some(detail)) = (live.open_session(), &live.detail) else {
+            return;
+        };
+        if detail.waking.is_some() {
             return;
         }
-        let sent = self.send_for_session(
-            "再開できませんでした",
-            |request_id, machine, session_id| ClientToHub::SessionWake {
-                request_id,
-                machine,
-                session_id,
-            },
-            cx,
-        );
-        if let (Some(request_id), Some(detail)) = (sent, self.detail_mut()) {
-            detail.waking = Some(request_id);
+        let message = ClientToHub::SessionWake {
+            request_id: request_id.clone(),
+            machine: detail.transcript.machine.clone(),
+            session_id: detail.transcript.session_id.clone(),
+        };
+        let sent = live
+            .send(&message)
+            .map_err(|e| composer::WakeError::new(e.to_string(), session));
+        let Some(detail) = &mut live.detail else {
+            return;
+        };
+        match sent {
+            Ok(()) => {
+                detail.waking = Some(request_id);
+                detail.wake_error = None;
+            }
+            Err(error) => detail.wake_error = Some(error),
         }
+        cx.notify();
     }
 
     /// Keeps `pick` for the next message, and `close`s the popover it was picked in.
@@ -8666,24 +8972,58 @@ pub(crate) fn reads_agy_usage(machines: &Machines, machine: &MachineInfo, sessio
 
 #[cfg(test)]
 mod shortcut_tests {
-    use super::{Keystroke, palette, remove_session_key};
+    use super::{Keystroke, palette, remove_session_key, shortcut_modifier, worktree_key};
 
     #[test]
     fn remove_shortcut_requires_alt_and_the_platform_modifier() {
-        let mac = cfg!(target_os = "macos");
-        for (key, matches) in [
-            ("cmd-alt-w", mac),
-            ("ctrl-alt-w", !mac),
-            ("cmd-w", false),
-            ("ctrl-w", false),
-            ("cmd-alt-shift-w", false),
-            ("ctrl-alt-shift-w", false),
-            ("ctrl-cmd-alt-w", false),
-            ("cmd-alt-q", false),
-            ("ctrl-alt-q", false),
-        ] {
-            assert_eq!(remove_session_key(&Keystroke::parse(key).unwrap()), matches, "{key}");
+        for apple in [false, true] {
+            for (key, matches) in [
+                ("cmd-alt-w", apple),
+                ("ctrl-alt-w", true),
+                ("cmd-w", false),
+                ("ctrl-w", false),
+                ("cmd-alt-shift-w", false),
+                ("ctrl-alt-shift-w", false),
+                ("ctrl-cmd-alt-w", false),
+                ("cmd-alt-q", false),
+                ("ctrl-alt-q", false),
+            ] {
+                let keystroke = Keystroke::parse(key).unwrap();
+                assert_eq!(
+                    remove_session_key(&keystroke, apple, false),
+                    matches,
+                    "{key}, apple: {apple}"
+                );
+            }
         }
+    }
+
+    // gasho-web's `shortcutOf`: on a Mac, ⌘ or Ctrl, but not Ctrl in a box that text is written in, where Ctrl with a
+    // letter moves the cursor; elsewhere Ctrl alone.
+    #[test]
+    fn a_mac_takes_ctrl_for_the_shortcuts_outside_a_box_text_is_written_in() {
+        let modifiers = |key: &'static str| Keystroke::parse(key).unwrap().modifiers;
+        for (key, apple, typing, takes) in [
+            ("cmd-k", true, false, true),
+            ("cmd-k", true, true, true),
+            ("ctrl-k", true, false, true),
+            ("ctrl-k", true, true, false),
+            ("ctrl-k", false, false, true),
+            ("ctrl-k", false, true, true),
+            ("cmd-k", false, false, false),
+        ] {
+            assert_eq!(
+                shortcut_modifier(modifiers(key), apple, typing),
+                takes,
+                "{key}, apple: {apple}, typing: {typing}"
+            );
+        }
+        let keystroke = |key: &'static str| Keystroke::parse(key).unwrap();
+        assert_eq!(worktree_key(&keystroke("ctrl-alt-up"), true, false), Some(-1));
+        assert_eq!(worktree_key(&keystroke("ctrl-alt-down"), true, true), None);
+        assert_eq!(worktree_key(&keystroke("cmd-alt-down"), true, true), Some(1));
+        assert!(remove_session_key(&keystroke("ctrl-alt-w"), true, false));
+        assert!(!remove_session_key(&keystroke("ctrl-alt-w"), true, true));
     }
 
     // gasho-web's `shortcutKeys`: each key a chip of its own.
@@ -8776,6 +9116,7 @@ mod tests {
                             reactions_opened: Default::default(),
                             reactions_last: None,
                             session_header_hidden: false,
+                            ctrl_enter_send: false,
                         },
                     )
                     .unwrap();
@@ -8958,7 +9299,6 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
@@ -9017,6 +9357,7 @@ mod tests {
             launcher: None,
             home_kept: None,
             removing: Vec::new(),
+            remove_in_turn: dialogs::RemoveInTurn::default(),
             tab_launch: None,
             starting: HashMap::new(),
             heading_launch: None,
@@ -9026,6 +9367,8 @@ mod tests {
             cloneable: Cloneable::default(),
             hidden: HiddenTranscripts::default(),
             watching: Watching::default(),
+            at_work: reactions::AtWork::default(),
+            question_bubbles: QuestionBubbles::default(),
         };
         cx.observe_self(Root::parts_changed).detach();
         Root {
@@ -9099,6 +9442,7 @@ mod tests {
             replace_moves: false,
             notifications: home::Notifications::new(cx),
             home_scroll: ScrollHandle::new(),
+            drawn_page: None,
             home_tiles: home::TileOrder::new(&[], cx),
             tab_sort: session_tabs::TabSort::new(BTreeMap::new()),
             graph: graph_panel::GraphPanel::default(),
@@ -9113,6 +9457,7 @@ mod tests {
             reactions: reactions::Reactions::default(),
             chat_text_size: config::CHAT_TEXT_DEFAULT,
             notify: config::Notify::default(),
+            ctrl_enter_send: false,
             window_active: false,
             parts: parts::Parts::new(cx),
         }

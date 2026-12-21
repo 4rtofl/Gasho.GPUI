@@ -18,11 +18,12 @@ use egpui::{
 use gasho_gpui::attachment;
 use gasho_gpui::emoji;
 use gasho_gpui::motion::{Spring, Tween};
+use gasho_gpui::reply_turns;
 use gasho_gpui::senju;
 use gasho_gpui::state::{
-    AskedQuestion, BackgroundTask, CLAUDE, CatalogModel, MachineInfo, PROMPT_TOOLS, PermissionDecision,
-    PermissionRequestInfo, PlanMode, SENJU, ScreenAsk, ScreenLevel, SessionInfo, SessionProfile, SessionStatus,
-    SkillInfo, WaitingInput, agent_name, agent_speaker,
+    AskedQuestion, BackgroundTask, CLAUDE, CVP_MODEL_LABEL, CatalogModel, MachineInfo, PROMPT_TOOLS,
+    PermissionDecision, PermissionRequestInfo, PlanMode, SENJU, ScreenAsk, ScreenLevel, SessionInfo, SessionProfile,
+    SessionStatus, SkillInfo, WaitingInput, agent_name, agent_speaker,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::usage::now_ms;
@@ -101,6 +102,7 @@ pub fn render(
                 session,
                 detail,
                 live.machines.beta_enabled(PROMPT_TOOLS),
+                live.machines.beta_enabled(CVP_MODEL_LABEL),
                 catalog,
             );
             let note = buttons.note();
@@ -2108,7 +2110,7 @@ fn render_background(
                         )
                         .debug_selector(|| "stop-all".into())
                         .when(enabled, |b| {
-                            b.on_click(cx.listener(|this, _, _, cx| this.stop_task(None, cx)))
+                            b.on_click(cx.listener(|this, _, _, cx| this.stop_task(None, None, cx)))
                         }),
                     )
                 }),
@@ -2187,7 +2189,9 @@ fn render_background(
                             .border_1()
                             .border_color(rgba(0xffffff14))
                             .when(enabled, |b| {
-                                b.on_click(cx.listener(move |this, _, _, cx| this.stop_task(Some(id.clone()), cx)))
+                                b.on_click(
+                                    cx.listener(move |this, _, _, cx| this.stop_task(None, Some(id.clone()), cx)),
+                                )
                             }),
                         )
                 })),
@@ -2241,16 +2245,43 @@ fn task_line(task: &BackgroundTask, now: f64) -> Div {
         }))
 }
 
-/// What the message box says over it of a hibernated session being brought back, and whether it could not be.
-fn hibernation_note(machine: &MachineInfo, session: &SessionInfo) -> Option<(String, bool)> {
+/// Why a hibernated session could not be brought back as it was asked here, with what the session said then
+/// (gasho-web's HibernationNotice's `error`, with its `state`).
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct WakeError {
+    text: String,
+    hibernation: Option<String>,
+    resume_error: Option<String>,
+}
+
+impl WakeError {
+    pub(super) fn new(text: String, session: &SessionInfo) -> Self {
+        Self {
+            text,
+            hibernation: session.hibernation.clone(),
+            resume_error: session.resume_error.clone(),
+        }
+    }
+
+    /// What it says of `session`: nothing once the session came back or failed again since.
+    fn of(&self, session: &SessionInfo) -> Option<&str> {
+        (self.hibernation == session.hibernation && self.resume_error == session.resume_error).then_some(&self.text)
+    }
+}
+
+/// What the message box says over it of a hibernated session being brought back, and whether it could not be: why
+/// it could not be as it was `asked` here, while the session is as it was then, in place of what the session says.
+fn hibernation_note(machine: &MachineInfo, session: &SessionInfo, asked: Option<&WakeError>) -> Option<(String, bool)> {
     if !machine.connected {
         return None;
     }
-    match (session.hibernation.as_deref(), &session.resume_error) {
-        (Some("resuming"), _) => Some((format!("{} を再開しています。", agent_name(session.agent())), false)),
-        (Some("hibernated"), Some(error)) => Some((format!("再開できませんでした：{error}"), true)),
-        _ => None,
-    }
+    let (note, failed) = match (session.hibernation.as_deref(), &session.resume_error) {
+        (Some("resuming"), _) => (format!("{} を再開しています。", agent_name(session.agent())), false),
+        (Some("hibernated"), Some(error)) => (format!("再開できませんでした：{error}"), true),
+        _ => return None,
+    };
+    let text = asked.and_then(|asked| asked.of(session)).map_or(note, str::to_owned);
+    Some((text, failed))
 }
 
 /// Claude's requests are in cards over the message box: not where one takes its place (`carded`).
@@ -2275,7 +2306,7 @@ pub(super) fn box_on_top(live: &Live) -> bool {
     let offers = offers_background(live, true);
     !requests_over_box(session, carded)
         && !background_over_box(session, detail, offers)
-        && hibernation_note(machine, session).is_none()
+        && hibernation_note(machine, session, None).is_none()
         && !super::scheduled::shown(machine, session, detail, carded)
 }
 
@@ -2286,7 +2317,7 @@ fn render_hibernation(
     detail: &Detail,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
-    let (text, failed) = hibernation_note(machine, session)?;
+    let (text, failed) = hibernation_note(machine, session, detail.wake_error.as_ref())?;
     let waking = detail.waking.is_some();
     Some(
         div()
@@ -2330,7 +2361,9 @@ fn render_hibernation(
 }
 
 /// The model and effort buttons of a message box: the session screen's, with the button of the `tools` while the
-/// Beta feature prompt-tools is enabled, or a chat's (gasho-web's MessageInput, `pickers`).
+/// Beta feature prompt-tools is enabled, or a chat's (gasho-web's MessageInput, `pickers`). With `cvp` (the Beta
+/// feature cvp-model-label), the model button says 「CVP」 after the model of a session in the Cyber Verification
+/// Program.
 pub(super) enum Buttons {
     Session(Option<Pickers>),
     Chat(Option<Pickers>),
@@ -2344,16 +2377,28 @@ impl Buttons {
         session: &SessionInfo,
         detail: &Detail,
         tools: bool,
+        cvp: bool,
         catalog: Option<&[CatalogModel]>,
     ) -> Self {
+        let cvp = reply_turns::session_cvp(session, cvp);
         let more = detail.models_more;
+        let with_cvp = |pickers: Option<Pickers>| {
+            pickers.map(|mut pickers| {
+                pickers.cvp = cvp.cloned();
+                pickers.opened(more)
+            })
+        };
         if session.profile != Some(SessionProfile::Chat) {
-            return Self::Session(
-                pickers::session_pickers(machine, session, &detail.picks, now_ms(), tools, catalog)
-                    .map(|p| p.opened(more)),
-            );
+            return Self::Session(with_cvp(pickers::session_pickers(
+                machine,
+                session,
+                &detail.picks,
+                now_ms(),
+                tools,
+                catalog,
+            )));
         }
-        Self::Chat(pickers::pickers(machine, session, &detail.picks, catalog).map(|p| p.opened(more)))
+        Self::Chat(with_cvp(pickers::pickers(machine, session, &detail.picks, catalog)))
     }
 
     /// The buttons drawn, if any.
@@ -3131,6 +3176,9 @@ fn render_hints(
     let text = input.read(cx).text();
     let count = input_len(text);
     let shell = session.allows_shell(machine) && is_shell_input(text);
+    // 「Ctrl+Enter で送信する」: Ctrl (⌘) and ↵ send, ↵ breaks the line.
+    let ctrl_enter_send = input.read(cx).is_ctrl_enter_send();
+    let send_key = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
     let key = |label: &'static str| {
         div()
             .flex_none()
@@ -3167,6 +3215,7 @@ fn render_hints(
             // gasho-web's on a desktop: `<Kbd>↵</Kbd> で送信<span class="ml-2" /><Kbd>⇧</Kbd><Kbd>↵</Kbd> で改行`, as
             // the items of `Hint`'s `flex items-center gap-1`.
             .gap_1()
+            .children(ctrl_enter_send.then(|| key(send_key).debug_selector(|| "hint-send-key".into())))
             .child(key("↵"))
             .child(div().flex_none().whitespace_nowrap().child(if shell {
                 "でシェルのコマンドを実行"
@@ -3174,7 +3223,7 @@ fn render_hints(
                 "で送信"
             }))
             .child(div().flex_none().ml_2())
-            .child(key("⇧"))
+            .children((!ctrl_enter_send).then(|| key("⇧")))
             .child(key("↵"))
             .child(div().min_w_0().truncate().child("で改行"))
             .into_any_element()
@@ -3281,6 +3330,28 @@ mod tests {
             "{scale} {below}"
         );
         assert_eq!(to_latest_risen(1.), (1., 0.));
+    }
+
+    // gasho-web's `error.state === state`: why a wake failed is said only while the session is as it was asked in;
+    // once it comes back, or fails again, what the session says shows.
+    #[test]
+    fn why_a_wake_failed_is_said_while_the_session_is_as_it_was_asked() {
+        let machine: MachineInfo =
+            serde_json::from_value(serde_json::json!({"id": "m1", "name": "box", "connected": true})).unwrap();
+        let session = |state: serde_json::Value| -> SessionInfo {
+            let mut info = serde_json::json!({"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"});
+            info.as_object_mut().unwrap().extend(state.as_object().unwrap().clone());
+            serde_json::from_value(info).unwrap()
+        };
+        let failed = session(serde_json::json!({"hibernation": "hibernated", "resumeError": "起動できません"}));
+        let asked = WakeError::new("作業用のフォルダーがありません".into(), &failed);
+        let note = |session: &SessionInfo| hibernation_note(&machine, session, Some(&asked));
+        assert_eq!(note(&failed), Some(("作業用のフォルダーがありません".into(), true)));
+        let again = session(serde_json::json!({"hibernation": "hibernated", "resumeError": "別の理由"}));
+        assert_eq!(note(&again), Some(("再開できませんでした：別の理由".into(), true)));
+        let resuming = session(serde_json::json!({"hibernation": "resuming"}));
+        assert_eq!(note(&resuming), Some(("Claude Code を再開しています。".into(), false)));
+        assert_eq!(note(&session(serde_json::json!({}))), None, "back");
     }
 }
 
@@ -3443,6 +3514,33 @@ mod chat_box_tests {
         });
     }
 
+    // 「Ctrl+Enter で送信する」 (4rtofl/Gasho.Epic#1035): while it is used, the hint says Ctrl (⌘) and ↵ send; otherwise
+    // ↵ alone, and only where its Beta feature is on.
+    #[test]
+    fn the_hint_says_ctrl_enter_sends_while_it_is_chosen_and_its_beta_feature_is_on() {
+        for (chosen, beta, said) in [(false, true, false), (true, false, false), (true, true, true)] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window_for_test(&mut app, move |cx| {
+                let mut root = root_for_test("m1", "s1", cx);
+                set_session(&mut root, &json!({}));
+                root.ctrl_enter_send = chosen;
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.beta = serde_json::from_value(json!({"channel": "beta", "features": [{
+                    "id": "ctrl-enter-send", "name": "Ctrl+Enter で送信", "description": "説明",
+                    "epic": "4rtofl/Gasho.Epic#1035", "status": "trial", "default": false,
+                    "on": beta, "chosen": beta, "enabled": beta
+                }]}))
+                .unwrap();
+                root
+            });
+            cx.simulate_resize(size(px(1200.), px(900.)));
+            assert!(bounds(&root, "hints", cx).is_some(), "{chosen} {beta}");
+            assert_eq!(bounds(&root, "hint-send-key", cx).is_some(), said, "{chosen} {beta}");
+        }
+    }
+
     // Just Chat's MessageInput: `PromptInput` with `hint={false}`, in `px-3 pb-3`; the count beside the send button
     // once the text passes 85% of the limit.
     #[test]
@@ -3594,7 +3692,9 @@ mod chat_box_tests {
         type_in(&root, "one", cx);
         root.update(cx, |root, cx| root.send_input(cx));
         cx.run_until_parked();
-        assert_eq!(next()["text"], "one");
+        let sent = next();
+        assert_eq!(sent["text"], "one");
+        assert_eq!(sent.get("via"), None, "the session screen's own, from no plugin");
         root.read_with(cx, |root, cx| {
             assert_eq!(root.inputs[INPUT].read(cx).text(), "");
             let key = ("m1".to_owned(), "s1".to_owned());
@@ -3870,6 +3970,77 @@ mod chat_box_tests {
             let placeholder = root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).placeholder().to_owned());
             assert_eq!(placeholder, asks, "{profile}");
         }
+    }
+
+    // gasho-web's `HibernationNotice`: why a hibernated session could not be brought back as it was asked here is said
+    // in the note over the box, in place of what the session says, not under the box.
+    #[test]
+    fn why_a_wake_failed_is_said_in_the_note_over_the_box() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                set_session(
+                    root,
+                    &json!({"hibernation": "hibernated", "resumeError": "起動できません"}),
+                );
+                let said = |root: &Root| {
+                    let Screen::Connected(live) = &root.screen else {
+                        unreachable!("the tests' window is connected")
+                    };
+                    let (machine, session) = live.open_session().expect("the session is open");
+                    let detail = live.detail.as_ref().expect("the session is open");
+                    let note = hibernation_note(machine, session, detail.wake_error.as_ref());
+                    (note.map(|(text, _)| text), detail.error.clone().map(|e| e.to_string()))
+                };
+                assert_eq!(said(root), (Some("再開できませんでした：起動できません".into()), None));
+
+                // Not connected: why it could not be sent.
+                root.wake(cx);
+                assert_eq!(said(root), (Some("gasho-hub に接続していません".into()), None));
+
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!("the tests' window is connected")
+                };
+                live.detail.as_mut().expect("the session is open").waking = Some("r1".into());
+                live.message_for_open_detail(HubToClient::CommandResult {
+                    request_id: "r1".into(),
+                    machine: "m1".into(),
+                    result: serde_json::from_value(json!({"ok": false, "error": "作業用のフォルダーがありません"}))
+                        .expect("a result"),
+                });
+                assert_eq!(said(root), (Some("作業用のフォルダーがありません".into()), None));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // gasho-web's `HibernationNotice`: a wake whose answer could not come, as the connection was lost, is said in the
+    // note over the box too, not under the box with the other commands waited for.
+    #[test]
+    fn a_wake_the_connection_was_lost_in_is_said_in_the_note_over_the_box() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, _| {
+                set_session(
+                    root,
+                    &json!({"hibernation": "hibernated", "resumeError": "起動できません"}),
+                );
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!("the tests' window is connected")
+                };
+                live.detail.as_mut().expect("the session is open").waking = Some("r1".into());
+                live.connection_lost();
+                let (machine, session) = live.open_session().expect("the session is open");
+                let detail = live.detail.as_ref().expect("the session is open");
+                assert_eq!(detail.waking, None, "no answer comes");
+                assert_eq!(
+                    hibernation_note(machine, session, detail.wake_error.as_ref()),
+                    Some(("接続が切れたため、再開できたかを確かめられませんでした".into(), true))
+                );
+                assert_eq!(detail.error.clone().map(|e| e.to_string()), None, "not under the box");
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
     }
 
     // gasho-web's MessageInput says nothing of a stop that went well, and of one that did not what went wrong.

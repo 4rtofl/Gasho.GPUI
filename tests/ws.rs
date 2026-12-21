@@ -486,6 +486,7 @@ fn input(request_id: &str, text: &str) -> ClientToHub {
         agent_model: None,
         agent_effort: None,
         files: None,
+        via: None,
     }
 }
 
@@ -982,6 +983,7 @@ fn sends_the_commands_of_the_session_controls_and_takes_their_skills() {
                 name: "log.txt".into(),
                 data: "eA==".into(),
             }]),
+            via: None,
         })
         .unwrap();
     client

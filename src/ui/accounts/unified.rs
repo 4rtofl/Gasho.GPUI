@@ -191,7 +191,9 @@ pub(super) fn render_machine(
     });
     let disabled = offline || pending.is_some();
     let busy_row = pending.and_then(|(agent, op)| match op {
-        Operation::Logout { account, .. } | Operation::Switch { account, .. } => Some((agent, account.as_str())),
+        Operation::Logout { account, .. } | Operation::Switch { account, .. } | Operation::Cvp { account, .. } => {
+            Some((agent, account.as_str()))
+        }
         _ => None,
     });
     let triggers = &root.accounts.triggers;
@@ -600,6 +602,7 @@ fn dummy() -> AgentAccount {
         is_default: false,
         api: None,
         model_catalog: None,
+        cvp: None,
     }
 }
 
@@ -645,6 +648,26 @@ impl Root {
         } else {
             self.send_account(machine, agent, operation, cx);
         }
+    }
+
+    /// 「CVP が有効」: sent at once, `enabled` what it becomes.
+    pub(in crate::ui) fn account_cvp(
+        &mut self,
+        machine: &str,
+        agent: &'static str,
+        account: &str,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((_, a)) = self.listed_account(machine, agent, account) else {
+            return;
+        };
+        let operation = Operation::Cvp {
+            account: a.id.clone(),
+            name: account_name(a).to_owned(),
+            enabled,
+        };
+        self.send_account(machine, agent, operation, cx);
     }
 
     /// 「ログアウト…」, 「消す…」: asked first.

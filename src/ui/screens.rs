@@ -18,8 +18,8 @@ use gasho_gpui::state::{
 use gasho_gpui::usage::{now_ms, relative_time};
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px, rgba};
 
-use super::anim::HoverColorsExt;
-use super::devices;
+use super::anim::{HoverColorsExt, Slots};
+use super::devices::{self, cards};
 use super::icons::icon;
 use super::theme::*;
 use super::{Live, Root, Screen};
@@ -293,42 +293,16 @@ fn state_dot(state: SenjuState) -> gpui::Hsla {
     }
 }
 
-/// The Senjus on the 端末 screen, while the Beta feature senju is enabled: a card for each, or what tells there is none.
-pub(super) fn senju_section(live: &Live, cx: &Context<Root>) -> Option<AnyElement> {
-    let list = shown_senju(live)?;
-    let heading = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .tw_text_sm()
-        .font_weight(FontWeight::MEDIUM)
-        .child(icon("monitor-smartphone", 16., FOREGROUND()))
-        .child("Senju");
-    let body = if list.is_empty() {
-        devices::note("Senju はまだありません").into_any_element()
-    } else {
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .children(list.iter().map(|s| senju_card(live, s, cx)))
-            .into_any_element()
-    };
-    Some(
-        div()
-            .debug_selector(|| "senju-section".into())
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(heading)
-            .child(body)
-            .into_any_element(),
-    )
-}
-
-/// A Senju's card: whether it is connected, stopped or waits for the person (its words), the session that operates it,
-/// and its policy, which gasho-hub keeps and tells every client and gasho-daemon again once changed.
-fn senju_card(live: &Live, s: &SenjuInfo, cx: &Context<Root>) -> AnyElement {
+/// A Senju's card on the 端末 screen: whether it is connected, stopped or waits for the person (its words), the session
+/// that operates it, and its policy, which gasho-hub keeps and tells every client and gasho-daemon again once changed.
+/// It is headed as a working server's, with the 「…」 that renames it and revokes its registration.
+pub(super) fn senju_card(
+    live: &Live,
+    devices: &devices::Devices,
+    s: &SenjuInfo,
+    over: &Slots,
+    cx: &Context<Root>,
+) -> AnyElement {
     let state = senju::senju_state(s);
     let sending = live.senju.policy_sending(&s.id);
     let shown = sending.unwrap_or_else(|| senju::policy_of(s));
@@ -403,44 +377,24 @@ fn senju_card(live: &Live, s: &SenjuInfo, cx: &Context<Root>) -> AnyElement {
             )
     };
     let error = live.senju.policy_errors.get(&s.id).cloned();
-    devices::card()
+    let status = div()
+        .flex()
+        .min_w_0()
+        .items_center()
+        .gap(px(6.))
+        .child(div().flex_none().size(px(6.)).rounded_full().bg(state_dot(state)))
+        .child(div().min_w_0().truncate().child(parts.join("・")));
+    cards::card()
         .debug_selector(|| "senju-card".into())
-        .gap_0()
-        .p_0()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .px_4()
-                .py_3()
-                .child(icon("monitor-smartphone", 18., FOREGROUND()))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .truncate()
-                                .tw_text_sm()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(s.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .min_w_0()
-                                .items_center()
-                                .gap(px(6.))
-                                .tw_text_xs()
-                                .text_color(MUTED_FG())
-                                .child(div().flex_none().size(px(6.)).rounded_full().bg(state_dot(state)))
-                                .child(div().min_w_0().truncate().child(parts.join("・"))),
-                        ),
-                ),
-        )
+        .child(cards::card_header(
+            &s.id,
+            "monitor-smartphone",
+            s.name.clone(),
+            status.into_any_element(),
+            None,
+            cards::card_menu(live, devices, Some(s.id.as_str()), cx),
+            over,
+        ))
         .children(notes.into_iter().map(|text| {
             div()
                 .mx_4()
@@ -526,7 +480,7 @@ mod tests {
     use super::super::parts::window_for_test;
     use super::super::test_hub::ws_hub;
     use super::super::tests::{connect_for_test, hub_event, root_for_test};
-    use super::super::{Route, Screen};
+    use super::super::{Link, Route, Screen};
     use super::*;
 
     /// What the app is sent of the Senjus.
@@ -848,6 +802,76 @@ mod tests {
         // mac's is off already; operating:
         click(cx, "senju-policy-d2-3");
         assert_eq!(next()["policy"], "operate");
+    }
+
+    /// The 端末 screen of [`window`], tall enough for the Senjus' cards under the pairing and the updates.
+    fn devices_screen(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx, _next) = window(app, Route::Devices, json!({}), true);
+        cx.simulate_resize(size(px(1200.), px(2400.)));
+        draw(&root, cx);
+        (root, cx)
+    }
+
+    // gasho-web's 「Senju」 section: headed as the others (`SectionHeading`), and while the Gasho server cannot be
+    // reached, saying it shows them once it can (`NOTE_BOX`) in their cards' place.
+    #[gpui::test]
+    fn the_senju_section_is_headed_as_the_others_and_offline_says_it_shows_them_once_connected(
+        app: &mut TestAppContext,
+    ) {
+        let (root, cx) = devices_screen(app);
+        let (senju, browsers) = (
+            cx.debug_bounds("devices-heading-Senju")
+                .expect("the Senjus' heading is drawn"),
+            cx.debug_bounds("devices-heading-ブラウザ")
+                .expect("the browsers' heading is drawn"),
+        );
+        assert_eq!((senju.left(), senju.size), (browsers.left(), browsers.size));
+        assert!(drawn(cx, "senju-card"));
+        assert!(!drawn(cx, "senju-offline"));
+        root.update(cx, |root, _| {
+            if let Screen::Connected(live) = &mut root.screen {
+                live.link = Link::Reconnecting;
+            }
+        });
+        draw(&root, cx);
+        assert!(drawn(cx, "senju-section"));
+        assert!(drawn(cx, "senju-offline"));
+        assert!(!drawn(cx, "senju-card"));
+    }
+
+    /// The device of the dialog open, and what it is to do.
+    fn device_dialog(
+        root: &Entity<Root>,
+        cx: &mut VisualTestContext,
+    ) -> Option<(&'static str, String, String, String)> {
+        root.read_with(cx, |root, _| {
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!("connected")
+            };
+            match &live.dialog {
+                Some(Dialog::DeviceRename(d)) => Some(("rename", d.id.clone(), d.kind.clone(), d.name.clone())),
+                Some(Dialog::DeviceRevoke(d)) => Some(("revoke", d.id.clone(), d.kind.clone(), d.name.clone())),
+                _ => None,
+            }
+        })
+    }
+
+    // gasho-web's `SenjuCard`, headed by `CardHeader` with its 「…」: renaming the Senju and revoking its registration, as
+    // any device's. One not listed among the devices is taken as a Senju by its name (`{ id, kind: "senju", name }`).
+    #[gpui::test]
+    fn a_senjus_card_menu_renames_it_and_revokes_its_registration(app: &mut TestAppContext) {
+        let (root, cx) = devices_screen(app);
+        let senju = |action| Some((action, "d1".to_owned(), "senju".to_owned(), "DELL-PC".to_owned()));
+        click(cx, "devices-card-menu-d1");
+        cx.simulate_keystrokes("down enter");
+        draw(&root, cx);
+        assert_eq!(device_dialog(&root, cx), senju("rename"));
+        root.update(cx, |root, cx| root.close_modal(cx));
+        draw(&root, cx);
+        click(cx, "devices-card-menu-d1");
+        cx.simulate_keystrokes("down down enter");
+        draw(&root, cx);
+        assert_eq!(device_dialog(&root, cx), senju("revoke"));
     }
 
     #[gpui::test]

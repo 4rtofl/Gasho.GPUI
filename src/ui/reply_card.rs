@@ -16,6 +16,7 @@
 //! What a card keeps of its own (gasho-web's state of each `ReplyCard`) is kept here by the card's key, for the session
 //! open ([`Cards`]): which of its steps are open, whether it is sending its message again, and why that failed.
 
+mod waiting;
 mod working;
 
 pub(super) use working::task_words;
@@ -29,16 +30,16 @@ use egpui::ai_response::{AIResponse, AIResponseActions, AIResponseHeader, AIResp
 use gasho_gpui::markdown::js_space;
 use gasho_gpui::reply_turns::{self, ReplyStatus, Step as TurnStep};
 use gasho_gpui::state::{
-    BackgroundTask, ClientToHub, CommandResult, SessionAwaiting, SessionStatus, TranscriptBlock, TranscriptEntry,
-    TurnTitle, agent_speaker,
+    BackgroundTask, CLAUDE, CVP_MODEL_LABEL, ClientToHub, CommandResult, MachineInfo, SessionAwaiting, SessionInfo,
+    SessionStatus, TranscriptBlock, TranscriptEntry, TurnTitle, agent_speaker,
 };
 use gasho_gpui::transcript_group::{Call, CallState, Item, is_shell_input};
 use gasho_gpui::turns;
 use gasho_gpui::usage::now_ms;
 use gasho_gpui::work_steps::{self, StepCall, WorkStep};
 use gpui::{
-    Animation, AnyElement, App, Bounds, ContentMask, Context, FontWeight, Hsla, Pixels, SharedString, TextRun,
-    Transformation, Window, canvas, div, point, prelude::*, px, size,
+    Animation, AnyElement, App, Bounds, ContentMask, Context, FontWeight, Hsla, Pixels, ScrollHandle, SharedString,
+    TextRun, Transformation, Window, canvas, div, point, prelude::*, px, size,
 };
 
 use super::agent_activity::{self, Part, Status, Title};
@@ -87,6 +88,9 @@ pub(super) struct LiveTurn {
     pub(super) stopping: Option<Option<String>>,
     /// What the last stop said, and whether it failed.
     pub(super) stop_said: Option<(SharedString, bool)>,
+    /// The session the work in the background is stopped in (its working server and id): a post's at its work, or none
+    /// for the open session.
+    pub(super) session: Option<(String, String)>,
 }
 
 /// Whether the conversation shows the work the open session runs in the background, in its latest turn
@@ -112,7 +116,14 @@ pub(super) fn cards_of(live: &Live) -> Option<CardsOf> {
     let (machine, session) = live.open_session()?;
     let detail = live.detail.as_ref()?;
     Some(CardsOf {
-        model: reply_turns::model_label(session.model.as_deref()).map(Into::into),
+        // "Opus 5.5 CVP" while it runs in the Cyber Verification Program on an Opus, a Sonnet or a Mythos (the Beta
+        // feature cvp-model-label).
+        model: reply_turns::model_label(session.model.as_deref())
+            .map(|name| {
+                let cvp = reply_turns::session_cvp(session, live.machines.beta_enabled(CVP_MODEL_LABEL));
+                reply_turns::cvp_model_label(name, cvp)
+            })
+            .map(Into::into),
         speaker: SharedString::from(agent_speaker(session.agent()).to_owned()),
         can_send: machine.connected,
         agent: SharedString::from(session.agent().to_owned()),
@@ -122,8 +133,29 @@ pub(super) fn cards_of(live: &Live) -> Option<CardsOf> {
             connected: machine.connected,
             stopping: detail.stopping.as_ref().map(|(_, task)| task.clone()),
             stop_said: detail.stop_said.clone(),
+            session: None,
         },
     })
+}
+
+/// What the card of a post says of the session `session` it is at work in (gasho-web's `RunPost`'s `cards`): Claude
+/// answers, with the session's model; the work it runs in the background is stopped in it, from the screen of the
+/// conversation open (`detail`).
+pub(super) fn cards_of_post(machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> CardsOf {
+    CardsOf {
+        model: reply_turns::model_label(session.model.as_deref()).map(Into::into),
+        speaker: SharedString::from(agent_speaker(CLAUDE).to_owned()),
+        can_send: false,
+        agent: SharedString::from(CLAUDE),
+        live: LiveTurn {
+            awaiting: session.awaiting.clone(),
+            background: session.background.clone(),
+            connected: machine.connected,
+            stopping: detail.stopping.as_ref().map(|(_, task)| task.clone()),
+            stop_said: detail.stop_said.clone(),
+            session: Some((machine.id.clone(), session.session_id.clone())),
+        },
+    }
 }
 
 /// What a card keeps of its own, by its key.
@@ -142,6 +174,9 @@ struct CardState {
     told_open: bool,
     /// While the agent works on its turn, the Stepper of the steps it wrote.
     stepper: StepperState,
+    /// While the agent waits, the line over the card opened the list of the steps beside it (where the pages' box is
+    /// narrow).
+    steps_line_open: bool,
 }
 
 /// What the cards of the session open keep of their own, by their keys.
@@ -191,6 +226,8 @@ pub(super) struct Turn<'a> {
     pub(super) title: Option<&'a TurnTitle>,
     /// The steps it goes on with from the turns before it (the latest turn's).
     pub(super) carried: Option<Vec<WorkStep<WorkCall<'a>>>>,
+    /// The steps its card shows beside it while the agent waits to go on (the latest page's, [`Turn::waiting_steps`]).
+    pub(super) waiting: Option<Vec<WorkStep<WorkCall<'a>>>>,
 }
 
 /// A tool call as the steps of the agent's work take it: its tool, its input, and how
@@ -211,6 +248,23 @@ impl<'a> WorkCall<'a> {
             input: shown.input,
             summary: shown.summary,
             state: call.state(at_work),
+        }
+    }
+
+    /// A call of a turn before the latest, as its result says among `results` (whether it is an error, by the id of the
+    /// call); without one, it has stopped.
+    fn carried(call: &Call, entries: &'a [TranscriptEntry], results: &HashMap<&str, bool>) -> Self {
+        let shown = call_of(call, entries);
+        let state = match shown.id.and_then(|id| results.get(id)) {
+            Some(true) => CallState::Error,
+            Some(false) => CallState::Success,
+            None => CallState::Stopped,
+        };
+        Self {
+            name: shown.name,
+            input: shown.input,
+            summary: shown.summary,
+            state,
         }
     }
 }
@@ -235,16 +289,30 @@ pub(super) const CARRIED: usize = 8;
 
 /// The steps the latest turn goes on with (`carriedInto`): those of the turns before it,
 /// oldest first (each its steps and the entries they index), when the one just before waited with steps not done.
+/// Their calls are as their results among `results` say (the entries of the turns before and of the latest one, where
+/// a call's result may come in a later page than the call, gasho-web's `toolResultsOf` with `before`,
+/// 4rtofl/Gasho.Epic#1005); one without its result has stopped, as it is not one of the latest turn's.
 pub(super) fn carried<'a>(
     turns: impl IntoIterator<Item = (Vec<TurnStep>, &'a [TranscriptEntry])>,
-    at_work: bool,
+    results: &[&[TranscriptEntry]],
 ) -> Option<Vec<WorkStep<WorkCall<'a>>>> {
+    let results: HashMap<&str, bool> = (results.iter().copied().flatten())
+        .flat_map(|entry| entry.blocks.iter())
+        .filter_map(|block| match block {
+            TranscriptBlock::ToolResult {
+                tool_use_id: Some(id),
+                is_error,
+                ..
+            } => Some((id.as_str(), *is_error)),
+            _ => None,
+        })
+        .collect();
     let calls: Vec<Vec<WorkCall<'a>>> = turns
         .into_iter()
         .map(|(steps, entries)| {
             (steps.iter())
                 .filter_map(|step| match step {
-                    TurnStep::Call(call) => Some(WorkCall::of(call, entries, at_work)),
+                    TurnStep::Call(call) => Some(WorkCall::carried(call, entries, &results)),
                     TurnStep::Said(_) => None,
                 })
                 .collect()
@@ -262,7 +330,7 @@ pub(super) enum Of<'a> {
     Page { answers: &'a [usize] },
 }
 
-impl Turn<'_> {
+impl<'a> Turn<'a> {
     fn generating(&self) -> bool {
         self.latest && self.at_work
     }
@@ -288,14 +356,35 @@ impl Turn<'_> {
         }
     }
 
-    /// Whether it shows what the agent does in place of its card (`showsWorking`): while the agent works on it, or once it is over but the agent said it waits to go on.
-    /// A turn stopped or failed shows its card.
+    /// Whether it shows what the agent does in place of its card (`showsWorking`): while the agent works on it, or once
+    /// it is over but the agent said it waits to go on, unless its card shows the steps beside it then
+    /// ([`Self::waiting`]). A turn stopped or failed shows its card.
     pub(super) fn shows_working(&self, cards: &CardsOf) -> bool {
         match self.status() {
             ReplyStatus::Generating => true,
-            ReplyStatus::Complete => self.latest && cards.live.awaiting.is_some(),
+            ReplyStatus::Complete => self.latest && cards.live.awaiting.is_some() && self.waiting.is_none(),
             ReplyStatus::Cancelled | ReplyStatus::Error => false,
         }
+    }
+
+    /// The steps a page's card shows beside it once the turn is over while the agent waits to go on (`waitsWithSteps`,
+    /// `waitingSteps`, 4rtofl/Gasho.Epic#734): those of the page's calls over the steps it goes on with
+    /// ([`Self::carried`]), when some are not done. None for a turn of the conversation shown whole.
+    pub(super) fn waiting_steps(&self, cards: &CardsOf) -> Option<Vec<WorkStep<WorkCall<'a>>>> {
+        let waits = matches!(self.of, Of::Page { .. })
+            && self.latest
+            && cards.live.awaiting.is_some()
+            && self.status() == ReplyStatus::Complete;
+        if !waits {
+            return None;
+        }
+        let calls: Vec<WorkCall<'a>> = (reply_turns::page_steps(self.entries, &[], true).iter())
+            .filter_map(|step| match step {
+                TurnStep::Call(call) => Some(WorkCall::of(call, self.entries, self.at_work)),
+                TurnStep::Said(_) => None,
+            })
+            .collect();
+        work_steps::waiting_steps(&calls, self.carried.as_deref())
     }
     /// The entries it copies Claude's texts of (`entriesOf`, a page's entries), by their numbers in the whole
     /// conversation.
@@ -326,6 +415,17 @@ pub(super) struct Drawn<'a> {
     /// The session open, and how its rows are drawn: for what the agent wrote while it waits.
     pub(super) detail: &'a Detail,
     pub(super) files: Files,
+    /// The pages' box, by which the steps beside a page's card are laid out (none for the conversation shown whole).
+    pub(super) pages: Option<PagesBox<'a>>,
+}
+
+/// The box the pages scroll in (gasho-web's `@container/chat`): how wide it is decides where the steps beside a card
+/// are, and they stick to its top.
+#[derive(Clone, Copy)]
+pub(super) struct PagesBox<'a> {
+    pub(super) scroll: &'a ScrollHandle,
+    /// How far it goes on under the message box (`--under-chat-box`).
+    pub(super) under: f32,
 }
 
 /// A turn's card (`TurnCard`): its header, `body` (the rows of its answer), and its buttons; what the agent does in
@@ -346,6 +446,14 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
         .then(|| turn.prompt.and_then(reply_turns::prompt_text))
         .flatten();
     let scale = drawn.scale;
+    // While the agent waits with steps not done, the steps beside the card (`CardWithSteps`), and its header says since
+    // when it works and not when the turn ended.
+    let waiting = (turn.waiting.as_deref()).zip(drawn.cards.live.awaiting.as_ref());
+    // `statusLabel ?? STATUS_LABELS[status]`.
+    let label: SharedString = match waiting {
+        Some((_, awaiting)) => waiting::label(awaiting, drawn.clock).into(),
+        None => turn.label.unwrap_or_else(|| status_label(shown)).into(),
+    };
     let ai_status = match shown {
         ReplyStatus::Generating => AIResponseStatus::Generating,
         ReplyStatus::Complete => AIResponseStatus::Complete,
@@ -354,8 +462,8 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
     };
     let mut header = AIResponseHeader::new()
         .title(drawn.cards.speaker.clone())
-        .state(state(turn, shown, drawn, cx));
-    if let Some(at) = turn.timestamp.clone() {
+        .state(state(turn, shown, label, drawn, cx));
+    if let Some(at) = turn.timestamp.clone().filter(|_| waiting.is_none()) {
         header = header.timestamp(at).timestamp_always(true);
     }
     // `icon ?? <Orb />`: the agent's mark (`size-[18px]`). An agent this app has no mark for has none.
@@ -488,7 +596,10 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
                 .into_any_element(),
         );
     }
-    card.into_any_element()
+    match waiting {
+        Some((steps, awaiting)) => waiting::card_with_steps(turn, steps, awaiting, card.into_any_element(), drawn, cx),
+        None => card.into_any_element(),
+    }
 }
 
 /// `rounded-[20px]`.
@@ -564,8 +675,9 @@ fn first_line(text: &str) -> &str {
     }
 }
 
-/// A call's tool, its input and its result, as the conversation has them.
+/// A call's id, its tool, its input and its result, as the conversation has them.
 struct CallOf<'a> {
+    id: Option<&'a str>,
     name: &'a str,
     input: &'a str,
     summary: Option<&'a str>,
@@ -579,14 +691,20 @@ fn call_of<'a>(call: &Call, entries: &'a [TranscriptEntry]) -> CallOf<'a> {
     });
     match &entries[call.at.entry].blocks[call.at.block] {
         TranscriptBlock::ToolUse {
-            name, input, summary, ..
+            id,
+            name,
+            input,
+            summary,
+            ..
         } => CallOf {
+            id: id.as_deref(),
             name,
             input,
             summary: summary.as_deref(),
             result,
         },
         _ => CallOf {
+            id: None,
             name: "",
             input: "",
             summary: None,
@@ -665,12 +783,16 @@ fn step_parts(step: &TurnStep, entries: &[TranscriptEntry]) -> Vec<Part> {
 }
 
 /// What the header says of how the turn goes, at its right before the time: the pulse and the shimmer while it is
-/// generated, or its state in words.
-fn state(turn: &Turn<'_>, status: ReplyStatus, drawn: &Drawn<'_>, cx: &Context<Root>) -> AnyElement {
+/// generated, or its state in words (`label`).
+fn state(
+    turn: &Turn<'_>,
+    status: ReplyStatus,
+    label: SharedString,
+    drawn: &Drawn<'_>,
+    cx: &Context<Root>,
+) -> AnyElement {
     let key = turn.key.as_str();
     let reduced = motion_reduced(cx);
-    // `statusLabel ?? STATUS_LABELS[status]`.
-    let label = turn.label.unwrap_or_else(|| status_label(status));
     let words = match status {
         ReplyStatus::Generating => div()
             .flex()
@@ -757,9 +879,9 @@ const SHIMMER_ROUND: Duration = Duration::from_millis(1800);
 
 /// `Shimmer`: `label` in the muted color, with the light of the text's color running over it. Where the OS asks for
 /// less motion, still where it starts (`background-position: 0% 0%`).
-fn shimmer(id: SharedString, label: &'static str, reduced: bool, layer: Option<&Slots>) -> AnyElement {
+fn shimmer(id: SharedString, label: SharedString, reduced: bool, layer: Option<&Slots>) -> AnyElement {
     let draw = move |position: f32| {
-        let word = SharedString::from(label);
+        let word = label.clone();
         div()
             .relative()
             .flex_none()
@@ -884,6 +1006,16 @@ impl Root {
         cx.notify();
     }
 
+    /// Opens or closes the list of the steps under the line over the card `key` while the agent waits.
+    pub(super) fn toggle_steps_line(&mut self, key: &str, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut() {
+            detail
+                .reply_cards
+                .change(key, |state| state.steps_line_open = !state.steps_line_open);
+        }
+        cx.notify();
+    }
+
     /// The Markdown of the agent's texts in the entries `numbers` (`replyMarkdown`), which a card's copy button copies.
     fn reply_text(&self, numbers: &[u64]) -> String {
         let Some(detail) = self.detail_ref() else {
@@ -933,6 +1065,7 @@ impl Root {
             agent_model: None,
             agent_effort: None,
             files: None,
+            via: None,
         });
         let Some(detail) = &mut live.detail else {
             return;
@@ -1164,6 +1297,90 @@ mod tests {
         assert_eq!(first_line("  ## 調べる\n本文"), "調べる");
         assert_eq!(first_line("確かめます。\n次"), "確かめます。");
         assert_eq!(first_line("#タグ"), "タグ");
+    }
+
+    // gasho-web's `toolResultsOf(entries, generating, before)` (4rtofl/Gasho.Epic#1005): the calls the latest page goes
+    // on with from the page before are as their results say, wherever those came, there or on the latest page; one
+    // without its result has stopped, though the latest page is at work and nothing was written after it on its page.
+    #[test]
+    fn the_calls_carried_from_the_page_before_are_as_their_results_say_wherever_those_came() {
+        let call = |uuid: &str, id: &str, name: &str, input: String| {
+            serde_json::json!({"uuid": uuid, "role": "assistant", "blocks": [
+                {"type": "tool_use", "id": id, "name": name, "input": input}
+            ]})
+        };
+        let bash = |uuid: &str, id: &str, command: &str| {
+            call(uuid, id, "Bash", serde_json::json!({ "command": command }).to_string())
+        };
+        let set_steps = |uuid: &str, id: &str, now: usize| {
+            let status = |i: usize| match i.cmp(&now) {
+                std::cmp::Ordering::Less => "completed",
+                std::cmp::Ordering::Equal => "in_progress",
+                std::cmp::Ordering::Greater => "pending",
+            };
+            let steps = serde_json::json!({"steps": [
+                {"title": "PR を出す", "status": status(0)},
+                {"title": "CI を待つ", "status": status(1)}
+            ]});
+            call(uuid, id, "mcp__gasho__set_steps", steps.to_string())
+        };
+        let result = |uuid: &str, id: &str, error: bool| {
+            serde_json::json!({"uuid": uuid, "role": "user", "blocks": [
+                {"type": "tool_result", "toolUseId": id, "content": "x", "isError": error}
+            ]})
+        };
+        let before = entries(serde_json::json!([
+            {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "出して"}]},
+            set_steps("e1", "s1", 0),
+            result("e2", "s1", false),
+            bash("e3", "c1", "gh pr create"),
+            result("e4", "c1", true),
+            // Its result comes on the latest page.
+            bash("e5", "c2", "gh pr create --draft"),
+            set_steps("e6", "s2", 1),
+            result("e7", "s2", false),
+            // It never gets its result.
+            bash("e8", "c3", "gh run watch"),
+            bash("e9", "w1", "gasho-daemon session wait --for CI --then 報告"),
+            result("e10", "w1", false)
+        ]));
+        let page = entries(serde_json::json!([
+            {"uuid": "p0", "role": "user", "blocks": [{"type": "text", "text": "CI が終わりました"}]},
+            result("p1", "c2", false),
+            bash("p2", "c4", "gh run view")
+        ]));
+        let steps = carried(
+            [(reply_turns::page_steps(&before, &[], true), &before[..])],
+            &[&before[..], &page[..]],
+        )
+        .expect("the steps of the page before, not all done");
+        let states: Vec<(&str, Vec<CallState>)> = (steps.iter())
+            .map(|step| (step.title.as_str(), step.calls.iter().map(|call| call.state).collect()))
+            .collect();
+        assert_eq!(
+            states,
+            [
+                ("PR を出す", vec![CallState::Error, CallState::Success]),
+                ("CI を待つ", vec![CallState::Stopped]),
+            ]
+        );
+    }
+
+    // gasho-web's `waitingLabel`: while the agent waits with steps not done, the card's header says since when it
+    // works, from the time of day it said it waits.
+    #[test]
+    fn while_the_agent_waits_with_steps_the_card_s_header_says_since_when_it_works() {
+        let clock = Clock::new(now_ms());
+        let at = 1_797_131_040_000.;
+        let awaiting = SessionAwaiting {
+            waits_for: "CI".into(),
+            then: "報告".into(),
+            at,
+        };
+        assert_eq!(
+            waiting::label(&awaiting, &clock),
+            format!("作業中 · {} から", clock.time_of_day(at))
+        );
     }
 }
 

@@ -60,6 +60,19 @@ chmod +x build-linux-x64/gasho-gpui  # Artifact では実行の権限が落ち�
 3. 録画をコマ送りし、前の範囲が追加される直前と直後を比べます。会話欄の上端付近で見えていた同じ発言が、追加された最初のフレームから会話欄の上端に対して同じ高さにあることを確かめます。前の範囲が追加されたことは、そのあとさらに上へスクロールして確かめられます。
 4. ページの境目にツールの呼び出しと結果がまたがる会話でも繰り返します。先頭に見えていた結果が、追加された呼び出しと同じ行にまとまる場合は、その後ろで追加の前後両方に見えている最初の行の高さを比べます。
 
+## CI のキャッシュ
+
+`ci.yml` の `clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`windows-x64` は、`target/` を [Swatinem/rust-cache](https://github.com/Swatinem/rust-cache) でキャッシュします。キャッシュを保存するのは main への push の CI だけで、PR の CI は main のキャッシュを読むだけです。リポジトリのキャッシュの上限は 10 GB で、1 つが 0.5〜1.7 GB あります。
+
+main への push の CI では、この 4 つの job のあとに `cache-cleanup` が動き、main のキャッシュのうち、job ごとに最新の 1 つだけを残して、古いものを消します（`scripts/cache-cleanup.ts`。試験は `scripts/cache-cleanup.test.ts`）。job は、rust-cache のキーから末尾の 2 つのハッシュを除いた前置き（`v0-rust-test-linux-Linux-x64` など）で見分けます。main 以外の ref のキャッシュと、rust-cache 以外のキャッシュ（`setup-node` のものなど）は消しません。キャッシュを消せる権限（`actions: write`）は、この job にだけ付けます。PR の CI では `cache-cleanup` は skipped になり、何も消しません。
+
+消すものを、消さずに確かめるには、`--dry-run` を付けて流します。
+
+```sh
+GITHUB_TOKEN=$(gh auth token) GITHUB_REPOSITORY=4rtofl/Gasho.GPUI node scripts/cache-cleanup.ts --dry-run
+gh api repos/4rtofl/Gasho.GPUI/actions/caches -q '.actions_caches[] | [.key, .ref, .created_at] | @tsv'
+```
+
 ## 著作権とライセンスの表示
 
 全てのファイルに、[REUSE](https://reuse.software/) の形で著作権とライセンスを書きます。CI の `fmt` が `reuse lint` で確かめ、表示の無いファイルがあると落ちます。

@@ -10,7 +10,7 @@
 use std::ops::Range;
 
 use crate::markdown::js_space;
-use crate::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
+use crate::state::{CLAUDE, SessionCvp, SessionInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
 use crate::transcript_group::{self, At, Call, Item, Part};
 
 /// What a card's header says of its turn.
@@ -624,6 +624,61 @@ pub fn model_label(model: Option<&str>) -> Option<String> {
     (!name.is_empty()).then(|| name.to_owned())
 }
 
+/// The session's state in the Cyber Verification Program, where the Beta feature cvp-model-label is `on` and it runs in
+/// it: Claude Code's sessions only (4rtofl/Gasho.Epic#1069).
+pub fn session_cvp(session: &SessionInfo, on: bool) -> Option<&SessionCvp> {
+    session
+        .cvp
+        .as_ref()
+        .filter(|cvp| on && cvp.enabled && session.agent() == CLAUDE)
+}
+
+/// Whether the program reaches the model of this name (4rtofl/Gasho.Epic#1069): Opus, Sonnet and Mythos ("Opus 5.5",
+/// "Sonnet 5.5", "Mythos 5.2", as Claude Code names them, in any case), not Fable, Haiku or any other.
+pub fn cvp_model(name: &str) -> bool {
+    ["opus", "sonnet", "mythos"].iter().any(|family| {
+        name.get(..family.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(family))
+    })
+}
+
+/// The session's state in the program ([`session_cvp`]) for the model of this name: none where the program does not
+/// reach the model ([`cvp_model`]). The mark follows the model the session runs now.
+pub fn model_cvp<'a>(name: &str, cvp: Option<&'a SessionCvp>) -> Option<&'a SessionCvp> {
+    cvp.filter(|_| cvp_model(name))
+}
+
+/// The model's name with 「CVP」 after it while the session runs in the Cyber Verification Program ([`session_cvp`])
+/// and the program reaches the model ([`model_cvp`]): "Opus 5.5 CVP", but "Haiku 5.5". The same on the home's card,
+/// the reply cards, the message box's model button and each model of its list.
+pub fn cvp_model_label(name: impl Into<String>, cvp: Option<&SessionCvp>) -> String {
+    let name = name.into();
+    match model_cvp(&name, cvp) {
+        Some(_) => format!("{name} CVP"),
+        None => name,
+    }
+}
+
+/// What the pointer resting on a model with 「CVP」 says, as gasho-web's: its tier where Claude Code said it
+/// ("CVP（Defense Access）"), else where it was known from.
+pub fn cvp_tip(cvp: &SessionCvp) -> String {
+    match cvp.tier.as_deref().and_then(cvp_tier_name) {
+        Some(tier) => format!("CVP（{tier}）"),
+        None if cvp.source == "account" => "アカウントの設定で CVP が有効".to_owned(),
+        None => "CVP が有効".to_owned(),
+    }
+}
+
+/// A tier as gasho-daemon tells it, in words.
+fn cvp_tier_name(tier: &str) -> Option<&'static str> {
+    Some(match tier {
+        "defense" => "Defense Access",
+        "red_team" => "Red Team Access",
+        "specialized" => "Specialized Access",
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1049,5 +1104,99 @@ mod tests {
                 .iter()
                 .all(|s| matches!(s, Step::Call(_)))
         );
+    }
+
+    fn cvp_session(cvp: Option<SessionCvp>) -> SessionInfo {
+        SessionInfo {
+            model: Some("Opus 5.5 (default)".into()),
+            cvp,
+            ..SessionInfo::default()
+        }
+    }
+
+    fn cvp(enabled: bool, tier: Option<&str>, source: &str) -> SessionCvp {
+        SessionCvp {
+            enabled,
+            tier: tier.map(Into::into),
+            source: source.into(),
+        }
+    }
+
+    fn shown(session: &SessionInfo, on: bool) -> Option<String> {
+        model_label(session.model.as_deref()).map(|name| cvp_model_label(name, session_cvp(session, on)))
+    }
+
+    #[test]
+    fn a_session_in_the_cyber_verification_program_says_cvp_after_its_model_while_the_beta_feature_is_on() {
+        let on = cvp_session(Some(cvp(true, None, "account")));
+        assert_eq!(shown(&on, true).as_deref(), Some("Opus 5.5 CVP"));
+        assert_eq!(
+            session_cvp(&on, true).map(cvp_tip).as_deref(),
+            Some("アカウントの設定で CVP が有効")
+        );
+        let refused = cvp_session(Some(cvp(true, Some("defense"), "refusal")));
+        assert_eq!(shown(&refused, true).as_deref(), Some("Opus 5.5 CVP"));
+        assert_eq!(
+            session_cvp(&refused, true).map(cvp_tip).as_deref(),
+            Some("CVP（Defense Access）")
+        );
+        assert_eq!(
+            cvp_tip(&cvp(true, Some("red_team"), "refusal")),
+            "CVP（Red Team Access）"
+        );
+        assert_eq!(
+            cvp_tip(&cvp(true, Some("specialized"), "refusal")),
+            "CVP（Specialized Access）"
+        );
+        assert_eq!(cvp_tip(&cvp(true, None, "refusal")), "CVP が有効");
+        assert_eq!(
+            cvp_tip(&cvp(true, Some("other"), "account")),
+            "アカウントの設定で CVP が有効"
+        );
+    }
+
+    #[test]
+    fn a_session_off_the_program_or_with_the_beta_feature_off_says_its_model_alone() {
+        let off = cvp_session(Some(cvp(false, Some("defense"), "refusal")));
+        assert_eq!(shown(&off, true).as_deref(), Some("Opus 5.5"));
+        assert_eq!(shown(&cvp_session(None), true).as_deref(), Some("Opus 5.5"));
+        let on = cvp_session(Some(cvp(true, None, "account")));
+        assert_eq!(shown(&on, false).as_deref(), Some("Opus 5.5"));
+        assert_eq!(session_cvp(&on, false), None);
+        let codex = SessionInfo {
+            agent: Some("codex".into()),
+            ..on
+        };
+        assert_eq!(session_cvp(&codex, true), None);
+    }
+
+    // 4rtofl/Gasho.Epic#1069: the program reaches Opus, Sonnet and Mythos alone, so the mark follows the model the
+    // session runs, whatever its account says.
+    #[test]
+    fn only_opus_sonnet_and_mythos_say_cvp_after_their_model() {
+        let account = cvp(true, None, "account");
+        for name in ["Opus 5.5", "Sonnet 5.5", "Mythos 5.2", "opus 4.8", "SONNET 5"] {
+            assert_eq!(cvp_model_label(name, Some(&account)), format!("{name} CVP"));
+            assert_eq!(model_cvp(name, Some(&account)), Some(&account));
+        }
+        for name in ["Fable 5.2", "Haiku 5.5", "Default (recommended)", "", "Op"] {
+            assert_eq!(cvp_model_label(name, Some(&account)), name);
+            assert_eq!(model_cvp(name, Some(&account)), None);
+        }
+        let haiku = SessionInfo {
+            model: Some("Haiku 5.5".into()),
+            ..cvp_session(Some(account.clone()))
+        };
+        assert_eq!(shown(&haiku, true).as_deref(), Some("Haiku 5.5"));
+        let fable = SessionInfo {
+            model: Some("Fable 5.2 (default)".into()),
+            ..cvp_session(Some(account.clone()))
+        };
+        assert_eq!(shown(&fable, true).as_deref(), Some("Fable 5.2"));
+        let mythos = SessionInfo {
+            model: Some("Mythos 5.2".into()),
+            ..cvp_session(Some(account))
+        };
+        assert_eq!(shown(&mythos, true).as_deref(), Some("Mythos 5.2 CVP"));
     }
 }

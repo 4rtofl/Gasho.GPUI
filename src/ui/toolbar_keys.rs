@@ -148,7 +148,8 @@ impl Root {
         let detail = live.detail.as_ref()?;
         let tools = live.machines.beta_enabled(gasho_gpui::state::PROMPT_TOOLS);
         let catalog = super::pickers::catalog_of(&live.machines, machine, session);
-        super::composer::Buttons::of(machine, session, detail, tools, catalog).pickers()
+        let cvp = live.machines.beta_enabled(gasho_gpui::state::CVP_MODEL_LABEL);
+        super::composer::Buttons::of(machine, session, detail, tools, cvp, catalog).pickers()
     }
 
     /// The buttons of the toolbar that the focus can come to, in their order: those drawn and not disabled.

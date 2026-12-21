@@ -26,6 +26,7 @@ use super::dock_panel::{Heading, panel_button};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::lazy_rows::lazy_rows;
+use super::scrollbar::ScrollbarsExt;
 use super::theme::{
     AMBER, AMBER_300, BACKGROUND, EMERALD, EMERALD_300, EMERALD_400, EMERALD_950, FOREGROUND, MONO, MUTED_FG,
     RADIUS_SM, RADIUS_XL, RED_400, SKY, SKY_300, SURFACE_RAISED, TwText, alpha, border,
@@ -246,7 +247,8 @@ pub(super) fn render(
                                         .child(commits(&shown.graph, columns, cx))
                                 }),
                         ),
-                ),
+                )
+                .scrollbars(),
         )
 }
 

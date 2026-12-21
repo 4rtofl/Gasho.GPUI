@@ -6,10 +6,10 @@ use gasho_gpui::state::{
     AgentDefaultField, AgentStateLine, AntigravityAbsence, AskedOption, AskedQuestion, BETA_FEATURES, BetaConcluded,
     CODEX, ClientToHub, CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MAX_EVENTS,
     MAX_NOTIFICATIONS, MachineHookEvent, MachineInfo, Machines, OTHER_AGENTS, PastConversation, PermissionDecision,
-    PermissionRequestInfo, PlanMode, QuestionAnswer, SentFile, SentFileKind, SentFiles, SessionAwaiting, SessionInfo,
-    SessionProfile, SessionStatus, SkillInfo, TitleState, TokenDay, Transcript, TranscriptBlock, TranscriptEntry,
-    TranscriptRole, TranscriptTurn, WaitingInput, Watching, WorktreeChanges, agent_login_command, agent_name, agent_of,
-    agent_speaker, display_name,
+    PermissionRequestInfo, PlanMode, QuestionAnswer, SESSION_TAB_PIN, SentFile, SentFileKind, SentFiles,
+    SessionAwaiting, SessionInfo, SessionProfile, SessionStatus, SkillInfo, TitleState, TokenDay, Transcript,
+    TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn, WaitingInput, Watching, WorktreeChanges,
+    agent_login_command, agent_name, agent_of, agent_speaker, display_name,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -1000,6 +1000,7 @@ fn session_input_and_permission_answer_are_written_as_gasho_hub_reads_them() {
             agent_model: None,
             agent_effort: None,
             files: None,
+            via: None,
         }),
         json!({"type":"session.input","requestId":"r1","machine":"m1","sessionId":"s1","text":"hello"})
     );
@@ -1411,29 +1412,42 @@ fn a_hidden_transcript_is_replaced_by_the_same_session_hidden_again() {
     assert_eq!(uuids(&back), ["new"]);
 }
 
+// The open conversation, and the sessions the posts of a Reaction's conversation are at work in (gasho-web's
+// `showTranscript` of `RunWorking`), told together.
 #[test]
-fn gasho_hub_is_told_the_open_conversation_only_when_it_changes_and_again_on_each_connection() {
+fn gasho_hub_is_told_the_conversations_shown_only_when_they_change_and_again_on_each_connection() {
     let mut watching = Watching::default();
     let watch = |sessions: serde_json::Value| json!({"type":"transcript.watch","sessions":sessions});
     let sent = |m: Option<ClientToHub>| m.map(|m| serde_json::to_value(m).unwrap());
     // Told first even when none is open: gasho-hub sends all of them to a page that never said.
-    assert_eq!(sent(watching.tell(None)), Some(watch(json!([]))));
-    assert_eq!(sent(watching.tell(None)), None);
+    assert_eq!(sent(watching.tell(&[])), Some(watch(json!([]))));
+    assert_eq!(sent(watching.tell(&[])), None);
     assert_eq!(
-        sent(watching.tell(Some(("m1", "s1")))),
+        sent(watching.tell(&[("m1", "s1")])),
         Some(watch(json!([{"machine":"m1","sessionId":"s1"}])))
     );
-    assert_eq!(sent(watching.tell(Some(("m1", "s1")))), None);
+    assert_eq!(sent(watching.tell(&[("m1", "s1")])), None);
     assert_eq!(
-        sent(watching.tell(Some(("m1", "s2")))),
+        sent(watching.tell(&[("m1", "s2")])),
         Some(watch(json!([{"machine":"m1","sessionId":"s2"}])))
     );
-    assert_eq!(sent(watching.tell(None)), Some(watch(json!([]))));
+    assert_eq!(
+        sent(watching.tell(&[("m1", "s2"), ("m1", "r1")])),
+        Some(watch(
+            json!([{"machine":"m1","sessionId":"s2"},{"machine":"m1","sessionId":"r1"}])
+        ))
+    );
+    assert_eq!(sent(watching.tell(&[("m1", "s2"), ("m1", "r1")])), None);
+    assert_eq!(
+        sent(watching.tell(&[("m1", "s2")])),
+        Some(watch(json!([{"machine":"m1","sessionId":"s2"}])))
+    );
+    assert_eq!(sent(watching.tell(&[])), Some(watch(json!([]))));
     // A new connection: gasho-hub knows nothing of it.
-    watching.tell(Some(("m1", "s2")));
+    watching.tell(&[("m1", "s2")]);
     watching.forget();
     assert_eq!(
-        sent(watching.tell(Some(("m1", "s2")))),
+        sent(watching.tell(&[("m1", "s2")])),
         Some(watch(json!([{"machine":"m1","sessionId":"s2"}])))
     );
 }
@@ -1447,10 +1461,10 @@ fn says_the_features_it_takes_and_asks_for_a_machine_again() {
         })
         .unwrap(),
         json!({"type":"features","features":["machine.sessions"],
-            "beta":["sidebar-items","unified-accounts","prompt-tools","senju","reactions",
+            "beta":["sidebar-items","unified-accounts","prompt-tools","worktree-remove-background","session-tab-pin","senju","reactions",
                 "reply-data-table","scheduled-messages","qwen-code","chat-attachments",
                 "antigravity-usage",
-                "session-account-switch","tab-shortcuts","model-catalog"]})
+                "session-account-switch","ctrl-enter-send","tab-shortcuts","tab-question-bubble","github-ref-cards","cvp-model-label","model-catalog"]})
     );
     assert_eq!(
         serde_json::to_value(ClientToHub::MachineGet { machine: "m1".into() }).unwrap(),
@@ -2010,6 +2024,43 @@ fn session_commands_are_written_as_the_protocol_has_them() {
     );
 }
 
+// The Beta feature session-tab-pin (4rtofl/Gasho.Epic#800): gasho-daemon keeps which tabs are pinned, for every screen,
+// and tells which sessions a Reaction started, whose menu does not pin them.
+#[test]
+fn a_session_s_tab_is_pinned_and_unpinned_with_session_pin() {
+    assert!(BETA_FEATURES.contains(&SESSION_TAB_PIN));
+    assert_eq!(SESSION_TAB_PIN, "session-tab-pin");
+    for pinned in [true, false] {
+        assert_eq!(
+            sent(&ClientToHub::SessionPin {
+                request_id: "r1".into(),
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                pinned,
+            }),
+            json!({"type":"session.pin","requestId":"r1","machine":"m1","sessionId":"s1","pinned":pinned})
+        );
+    }
+    let machine: MachineInfo = serde_json::from_value(json!({
+        "id": "m1", "name": "box", "connected": true, "canPinSessions": true,
+        "sessions": [
+            {"sessionId": "s1", "cwd": "/a", "pinned": true},
+            {"sessionId": "s2", "cwd": "/a", "reactionId": "a1"},
+            {"sessionId": "s3", "cwd": "/a", "pinned": null, "reactionId": ""}
+        ]
+    }))
+    .unwrap();
+    assert!(machine.can_pin_sessions);
+    let told: Vec<(bool, Option<&str>)> = machine
+        .sessions
+        .iter()
+        .map(|s| (s.pinned, s.reaction_id.as_deref()))
+        .collect();
+    assert_eq!(told, [(true, None), (false, Some("a1")), (false, None)]);
+    let older: MachineInfo = serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true})).unwrap();
+    assert!(!older.can_pin_sessions);
+}
+
 #[test]
 fn permission_answer_carries_answers_a_mode_or_a_message() {
     let answer = |decision, answers, mode, message| ClientToHub::PermissionAnswer {
@@ -2274,8 +2325,9 @@ fn reads_every_field_gasho_web_sends_of_a_machine_and_tolerates_an_older_hub() {
     .unwrap();
     assert_eq!(full.daemon_version.as_deref(), Some("0.9.0"));
     assert_eq!(full.last_seen, Some(1_700_000_000_000.0));
-    assert_eq!(full.repos[0].worktrees[1].branch, None);
-    assert_eq!(full.repos[0].github.as_ref().unwrap().name, "app");
+    let repos = full.repos.as_deref().expect("its repositories");
+    assert_eq!(repos[0].worktrees[1].branch, None);
+    assert_eq!(repos[0].github.as_ref().unwrap().name, "app");
     assert_eq!(full.worktree_names["/r/app"], "本体");
     assert_eq!(full.models[0].name, "Opus 5.5");
     assert_eq!(full.features, ["model", "effort", "files"]);
@@ -2290,6 +2342,11 @@ fn reads_every_field_gasho_web_sends_of_a_machine_and_tolerates_an_older_hub() {
     let absent: MachineInfo = serde_json::from_str(r#"{"id":"m1","name":"desk","connected":true}"#).unwrap();
     assert_eq!(null, machine("m1", "desk"));
     assert_eq!(absent, machine("m1", "desk"));
+    // gasho-web's `repos === undefined`: an older gasho-daemon tells no repositories, which is not none registered.
+    assert_eq!(absent.repos, None);
+    let none: MachineInfo =
+        serde_json::from_value(json!({"id": "m1", "name": "desk", "connected": true, "repos": []})).unwrap();
+    assert_eq!(none.repos, Some(vec![]));
 }
 
 #[test]
@@ -2486,9 +2543,10 @@ fn the_commands_of_the_session_screen_are_written_as_gasho_hub_reads_them() {
                 name: "a.txt".into(),
                 data: "aGk=".into(),
             }]),
+            via: Some("just-chat".into()),
         }),
         json!({"type":"session.input","requestId":"r1","machine":"m1","sessionId":"s1","text":"hi","model":"opus",
-            "effort":"xhigh","ultracode":true,"fast":false,"files":[{"name":"a.txt","data":"aGk="}]})
+            "effort":"xhigh","ultracode":true,"fast":false,"files":[{"name":"a.txt","data":"aGk="}],"via":"just-chat"})
     );
     assert_eq!(
         sent(&ClientToHub::SessionFork {

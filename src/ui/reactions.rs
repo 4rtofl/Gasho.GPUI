@@ -16,15 +16,17 @@
 //! connection); and, in the app's own settings file, when each conversation was last opened (its posts are unread until
 //! then) and which conversation was opened last.
 
+mod at_work;
 mod post;
 mod screen;
 #[cfg(all(test, target_os = "linux"))]
 mod screen_tests;
 
+pub(super) use at_work::AtWork;
 pub(super) use post::{Post, post_page};
 pub(super) use screen::{intro, render};
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use gasho_gpui::automation::{Automation, AutomationFolder, AutomationRun, by_run, month_day_time};
@@ -378,8 +380,9 @@ pub(super) struct Reactions {
     /// The sessions `automation.chat` answered with, by the Reaction's key: its conversation, until the Reaction tells
     /// it.
     chats: HashMap<String, String>,
-    /// The Reactions whose conversation could not be had: not asked again until it is opened again.
-    chat_failed: HashSet<String>,
+    /// Why a Reaction's conversation could not be had, by its key: said in its place, with 「もう一度」; not asked again
+    /// until then, or until it is opened again.
+    chat_failed: HashMap<String, String>,
     /// The Reaction whose 「削除」 is being confirmed, by its key.
     pub(super) confirm_remove: Option<String>,
     /// The dropdown of "+N" is open, the row highlighted, and the press under way began on its button.
@@ -411,6 +414,16 @@ impl Reactions {
 
     pub(super) fn error(&self, key: &str) -> Option<&str> {
         self.errors.get(key).map(String::as_str)
+    }
+
+    /// Why the conversation of `key` could not be had, while it is not asked for again.
+    pub(super) fn chat_error(&self, key: &str) -> Option<&str> {
+        self.chat_failed.get(key).map(String::as_str)
+    }
+
+    /// Whether ▷ waits for its answer.
+    pub(super) fn running(&self, key: &str) -> bool {
+        (self.waiting.values()).any(|ask| matches!(ask, Ask::Run { key: k } if k == key))
     }
 
     /// Whether something asked of `key` waits for its answer: the switch, ▷ or 「削除する」.
@@ -484,7 +497,7 @@ impl Reactions {
                     self.errors.insert(key, LOST.into());
                 }
                 Ask::Chat { machine, id } => {
-                    self.errors.insert(self::key(&machine, &id), LOST.into());
+                    self.chat_failed.insert(self::key(&machine, &id), LOST.into());
                 }
                 Ask::Runs { .. } => {}
             }
@@ -667,7 +680,7 @@ impl Root {
             _ => {
                 self.leave_reaction_chat(cx);
                 let asked = self.reactions.preparing(&machine, &id);
-                if !asked && connected && online && !self.reactions.chat_failed.contains(&key) {
+                if !asked && connected && online && !self.reactions.chat_failed.contains_key(&key) {
                     self.ask_reaction_chat(machine, id, cx);
                 }
             }
@@ -794,10 +807,15 @@ impl Root {
             cx,
         );
         if let Err(error) = sent {
-            self.reactions.errors.insert(key.clone(), error);
-            self.reactions.chat_failed.insert(key);
+            self.reactions.chat_failed.insert(key, error);
         }
         cx.notify();
+    }
+
+    /// 「もう一度」 where its conversation could not be had: asks for it again.
+    pub(super) fn retry_reaction_chat(&mut self, machine: &str, id: &str, cx: &mut Context<Self>) {
+        self.reactions.chat_failed.remove(&key(machine, id));
+        self.ask_reaction_chat(machine.to_owned(), id.to_owned(), cx);
     }
 
     /// Pauses or resumes a Reaction (`automation.set`).
@@ -924,8 +942,8 @@ impl Root {
                         self.sync_reactions(cx);
                     }
                     None => {
-                        self.reactions.chat_failed.insert(key.clone());
-                        self.reactions.errors.insert(key, failed());
+                        let why = result.error.as_deref().unwrap_or("会話を用意できませんでした。");
+                        self.reactions.chat_failed.insert(key, why.to_owned());
                     }
                 }
             }
