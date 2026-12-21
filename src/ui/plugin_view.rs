@@ -34,7 +34,7 @@ use super::icons::{self, icon};
 use super::input::{InputEvent, TextInput};
 use super::plugin_tree_view::{Act, Drawing};
 use super::theme::*;
-use super::{Live, Root, Screen};
+use super::{Live, Root};
 
 /// The width of the bubble.
 const WIDTH: f32 = 340.;
@@ -122,6 +122,13 @@ impl Views {
     pub(super) fn shown(&self) -> bool {
         self.menu.is_some() || self.open.is_some()
     }
+
+    /// The connection to gasho-hub ended: the app parts' calls waiting have no answer to come.
+    pub(super) fn connection_lost(&self) {
+        if let Some(parts) = &self.parts {
+            parts.connection_lost();
+        }
+    }
 }
 
 /// Where the app parts keep their components and their files: by the app's settings.
@@ -140,13 +147,6 @@ fn plugin<'a>(live: &'a Live, id: &str) -> Option<&'a PluginInfo> {
 }
 
 impl Root {
-    fn live_mut(&mut self) -> Option<&mut Live> {
-        match &mut self.screen {
-            Screen::Connected(live) => Some(&mut **live),
-            _ => None,
-        }
-    }
-
     fn redraw_views(&self, cx: &mut Context<Self>) {
         self.parts.conversation.update(cx, |_, cx| cx.notify());
     }
@@ -435,7 +435,7 @@ impl Root {
             None
         };
         let Some(live) = self.live_mut() else { return };
-        let machines = live.machines.list.clone();
+        let machines = live.machines.list.to_vec();
         let infos = live.machines.plugins.clone();
         let Some(open) = live.plugin_views.open.as_mut() else {
             return;
@@ -530,7 +530,7 @@ impl Root {
                 "plugin {} の app の部分を使えないので、次の部分で描きます: {why}",
                 open.plugin
             );
-            open.parts.next();
+            open.parts.next_source();
             self.render_view(cx);
             return;
         }

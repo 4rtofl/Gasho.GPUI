@@ -104,8 +104,8 @@ fn a_view_whose_app_part_cannot_run_is_drawn_by_its_daemon_part() {
         Some("m1"),
     ));
     assert_eq!(parts.current(), Some(&Source::App));
-    assert_eq!(parts.next(), Some(&Source::Daemon("m1".into())));
-    assert_eq!(parts.next(), None);
+    assert_eq!(parts.next_source(), Some(&Source::Daemon("m1".into())));
+    assert_eq!(parts.next_source(), None);
     // The session's working server is not connected: another that runs the daemon part draws.
     let mut ms = machines();
     ms[0].connected = false;

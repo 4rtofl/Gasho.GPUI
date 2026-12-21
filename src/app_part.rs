@@ -556,7 +556,7 @@ impl Job {
         *self.status.lock().unwrap() = PartStatus::Failed(why.clone());
         // What was asked meanwhile, and what is asked after, gets why.
         rx.close();
-        while let Ok(Some(req)) = rx.try_next() {
+        while let Ok(req) = rx.try_recv() {
             req.fail(&why);
         }
     }
@@ -903,7 +903,6 @@ pub fn check_main(file: &str) -> Result<Value, String> {
             futures::executor::block_on(r).unwrap_or_else(|_| Err(STOPPED.into()))
         };
         let tree = wait(parts.render("wasm-check", "check", view))?;
-        let parsed = crate::plugin_tree::Tree::from_json(&tree)?;
         crate::plugin_tree::Tree::from_json(&tree)?;
         // An event its handler answers without asking the working servers, which wasm-check has none of.
         let event = crate::plugin_tree::event("press", Some("check"), serde_json::json!({"tag": "none"}));

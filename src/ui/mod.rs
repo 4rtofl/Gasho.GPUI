@@ -3126,9 +3126,7 @@ impl Root {
                 live.link = Link::Reconnecting;
                 live.beta_disconnected();
                 live.senju.connection_lost();
-                if let Some(parts) = &live.plugin_views.parts {
-                    parts.connection_lost();
-                }
+                live.plugin_views.connection_lost();
                 live.connection_lost();
                 self.remove_in_turn_lost();
                 self.clear_inflight_inputs();
@@ -9380,6 +9378,7 @@ mod tests {
             watching: Watching::default(),
             at_work: reactions::AtWork::default(),
             question_bubbles: QuestionBubbles::default(),
+            plugin_views: plugin_view::Views::default(),
         };
         cx.observe_self(Root::parts_changed).detach();
         Root {

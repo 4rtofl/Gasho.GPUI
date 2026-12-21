@@ -149,7 +149,7 @@ impl ViewParts {
     }
 
     /// The current part cannot draw (it does not start, or it ended): the next, if there is one.
-    pub fn next(&mut self) -> Option<&Source> {
+    pub fn next_source(&mut self) -> Option<&Source> {
         if self.at < self.sources.len() {
             self.at += 1;
         }
