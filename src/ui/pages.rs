@@ -159,9 +159,10 @@ pub(super) fn render_session_not_shown(why: &NotShown, layers: &RootLayers<'_>, 
         .into_any_element()
 }
 
-/// 「ホーム」 above the page (gasho-web's `HomeLink` and `BackLink`).
+/// 「ホーム」 above the page (gasho-web's `HomeLink` and `BackLink`): an `inline-flex` button at the top of a line of the
+/// page's `text-sm`, 20px high.
 fn home_link(id: &'static str, cx: &Context<Root>) -> impl IntoElement + use<> {
-    div().flex().child(
+    div().flex().items_start().h(px(20.)).child(
         div()
             .id(id)
             .debug_selector(move || id.into())

@@ -730,17 +730,20 @@ fn render_form(
             let ready = !busy && !composing && !cwd.is_empty();
             form.child(
                 div().flex().child(pressable_button(
-                    button(
+                    // `rounded-lg px-3 py-2 text-sm`, its icon 6px before its words (`gap-1.5`).
+                    button_marked(
                         "launch",
                         if launcher.flow.is_sending() {
                             "起動しています…（最大30秒）"
                         } else {
                             "起動する"
                         },
+                        Some(icon("plus", 16., PRIMARY_FG()).into_any_element()),
                         ready,
                     )
-                    .flex_row_reverse()
-                    .child(icon("plus", 16., PRIMARY_FG())),
+                    .debug_selector(|| "launch".into())
+                    .h_9()
+                    .rounded(px(RADIUS_LG)),
                     drawn.get(Control::Launch),
                     ready,
                     cx,

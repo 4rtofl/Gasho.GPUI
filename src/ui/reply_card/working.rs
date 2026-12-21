@@ -113,7 +113,9 @@ pub(super) fn render(
             }
             None => div()
                 .debug_selector(|| "working-said".into())
+                // gpui cuts lines broken at `\n` only with an ellipsis set.
                 .line_clamp(4)
+                .text_ellipsis()
                 .text_size(chat_px(14., drawn.scale))
                 .line_height(relative(RELAXED))
                 .text_color(FOREGROUND())

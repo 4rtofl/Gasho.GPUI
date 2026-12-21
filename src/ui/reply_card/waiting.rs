@@ -306,15 +306,21 @@ fn list(
     let last = steps.len().saturating_sub(1);
     let rows = steps.iter().enumerate().map(|(i, step)| {
         let now = step.status == WorkStepStatus::InProgress;
-        // `my-[3px] min-h-3.5 w-0.5 flex-1 rounded-full`, the part under a step done lit.
+        // `my-[3px] min-h-3.5 w-0.5 flex-1 rounded-full`, the part under a step done lit. Grown from 14px, not from 0
+        // as `flex-1`: taffy leaves `min-h` out of the column's own height, which the row would then take.
         let down = (i < last).then(|| {
-            div().my(px(3.)).min_h(px(14.)).w(px(2.)).flex_1().rounded_full().bg(
-                if step.status == WorkStepStatus::Completed {
+            div()
+                .my(px(3.))
+                .min_h(px(14.))
+                .w(px(2.))
+                .flex_grow(1.)
+                .flex_basis(px(14.))
+                .rounded_full()
+                .bg(if step.status == WorkStepStatus::Completed {
                     alpha(FOREGROUND(), 0x40)
                 } else {
                     border()
-                },
-            )
+                })
         });
         let title = div()
             .text_size(chat_px(13., scale))

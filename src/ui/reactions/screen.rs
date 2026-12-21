@@ -25,7 +25,7 @@ use super::super::sidebar;
 use super::super::sidebar::reactions::row_glyph;
 use super::super::theme::{
     AMBER_400, BACKGROUND, DESTRUCTIVE, EMERALD, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, RED_500, SKY_400, SURFACE,
-    SURFACE_HOVER, TwText, alpha, border, button, rgb, switch,
+    SURFACE_HOVER, TwText, alpha, border, rgb, switch,
 };
 use super::super::window_controls;
 use super::super::{Detail, INPUT, Link, Live, PAGE_QUERY, Root};
@@ -44,7 +44,7 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, width: 
     let picked = root.reactions.picked(&list);
     let pane = &root.reactions.pane;
     let main = if !live.machines.received {
-        notice("読み込み中…").into_any_element()
+        note("読み込み中…").into_any_element()
     } else {
         match (pane, picked) {
             (Pane::Runs, _) => runs_pane(root, live, narrow, width, cx),
@@ -53,7 +53,7 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, width: 
                 notice("会話を用意しています…").into_any_element()
             }
             (Pane::Chat { .. }, None) => {
-                notice("この Reaction は見つかりません。削除されたか、その working server がオフラインです。")
+                note("この Reaction は見つかりません。削除されたか、その working server がオフラインです。")
                     .into_any_element()
             }
             (Pane::Latest, None) => none_yet(cx),
@@ -256,6 +256,16 @@ fn new_button(id: &'static str, mark: &'static str, start: bool, cx: &Context<Ro
         .on_click(cx.listener(|this, _, window, cx| this.open_reaction_dialog(None, window, cx)))
         .child(icon(mark, 16., FOREGROUND()))
         .child("新しい Reaction")
+}
+
+/// A line at the top left of the right, across it (gasho-web's `<p className="p-6 text-sm …">`).
+fn note(text: &'static str) -> Div {
+    div()
+        .debug_selector(|| "reactions-note".into())
+        .p_6()
+        .tw_text_sm()
+        .text_color(MUTED_FG())
+        .child(text)
 }
 
 /// A note in the middle of the right (Just Chat's `Notice`).
@@ -713,7 +723,7 @@ fn chat_failed(why: &str, machine: String, id: String, cx: &Context<Root>) -> Di
         )
         .child(
             div().mt_3().flex().child(
-                button("reaction-chat-retry", "もう一度", true)
+                super::super::dialogs::primary("reaction-chat-retry", "もう一度", true)
                     .debug_selector(|| "reaction-chat-retry".into())
                     .on_click(cx.listener(move |this, _, _, cx| this.retry_reaction_chat(&machine, &id, cx))),
             ),

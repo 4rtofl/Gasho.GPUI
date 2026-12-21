@@ -1609,6 +1609,7 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
         .and_then(|(m, s)| other_account(m, s))
         .map(|a| account_name(a).to_owned());
     div()
+        .debug_selector(|| "session-header".into())
         .flex_none()
         .flex()
         .flex_col()
@@ -1617,19 +1618,24 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
         .py_3()
         .border_b_1()
         .border_color(border())
+        // gasho-web's `BackLink` is an `inline-flex` button on a line of the header's own text (16px,
+        // `leading-normal`): the line is 18.5px high, the button 2.5px down it.
         .child(
-            div()
-                .id("back-home")
-                .flex()
-                .items_center()
-                .gap_1()
-                .tw_text_xs()
-                .text_color(MUTED_FG())
-                .cursor_pointer()
-                .hover_now(|b| b.text_color(FOREGROUND()))
-                .on_click(cx.listener(|this, _, _, cx| this.close_session(cx)))
-                .child(icon("arrow-left", 14., MUTED_FG()))
-                .child("ホーム"),
+            div().flex().h(px(18.5)).pt(px(2.5)).child(
+                div()
+                    .id("back-home")
+                    .debug_selector(|| "back-home".into())
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .tw_text_xs()
+                    .text_color(MUTED_FG())
+                    .cursor_pointer()
+                    .hover_now(|b| b.text_color(FOREGROUND()))
+                    .on_click(cx.listener(|this, _, _, cx| this.close_session(cx)))
+                    .child(icon("arrow-left", 14., MUTED_FG()))
+                    .child("ホーム"),
+            ),
         )
         .child(
             div()

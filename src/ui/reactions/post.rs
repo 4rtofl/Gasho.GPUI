@@ -43,16 +43,17 @@ pub(in crate::ui) fn post_page(
     cx: &Context<Root>,
 ) -> AnyElement {
     let run = post.run;
+    // `text-[15px]` whatever the conversation's text size, at the page's `leading-[1.8]`.
     let event = div()
         .debug_selector(|| "post-event".into())
         .mb_6()
         .flex()
         .items_start()
         .gap_2()
-        .text_size(chat_px(14., scale))
-        .line_height(gpui::relative(1.625))
+        .text_size(px(15.))
+        .line_height(gpui::relative(1.8))
         .text_color(alpha(FOREGROUND(), 0xb3))
-        .child(div().mt(px(4.)).child(icon("zap", 16., MUTED_FG())))
+        .child(div().mt(px(6.)).child(icon("zap", 16., MUTED_FG())))
         .child(
             div()
                 .flex_1()
