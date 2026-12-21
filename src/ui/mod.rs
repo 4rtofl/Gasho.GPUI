@@ -5331,6 +5331,7 @@ impl Render for Root {
         self.sync_sent_page();
         // The fields first: 「登録する」 beside each is a control of the dialog.
         self.sync_repo_fields(cx);
+        self.blur_waiting_repo_field(window, cx);
         self.sync_dialog_focus(cx);
         self.sync_offer_lists(window, cx);
         self.sync_menu_focus(window, cx);
@@ -5459,11 +5460,12 @@ impl Render for Root {
         // While the window is narrow, the files or the Git graph take the conversation's place, as on gasho-web.
         let alone = self.alone_panel(main_width, cx);
         let main = match (&live.route, &live.detail, alone) {
-            // gasho-web's `SessionNotShown`, in place of all of the session's screen.
+            // In its place also while the session is not shown: gasho-web draws the panels apart from the session.
+            (Route::Session { .. }, Some(_), Some(alone)) => alone,
+            // gasho-web's `SessionNotShown`, in place of the rest of the session's screen.
             (Route::Session { .. }, Some(_), _) if let Some(why) = &not_shown => {
                 pages::render_session_not_shown(why, &self.parts.layers(), cx)
             }
-            (Route::Session { .. }, Some(_), Some(alone)) => alone,
             (Route::Session { .. }, Some(detail), None) => {
                 let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
                 let pending = self.pending_inputs.get(&key).map_or(&[][..], Vec::as_slice);
@@ -5503,7 +5505,6 @@ impl Render for Root {
                     layers: self.parts.layers(),
                     tabs: &self.tab_sort,
                     wide: window.viewport_size().width >= px(reply_card::WIDE),
-                    window_width: self.sidebar.window_width,
                     tall: window.viewport_size().height,
                     toolbar: &self.toolbar_focus,
                     list_active: self.list_keys.active,
@@ -5525,8 +5526,7 @@ impl Render for Root {
                 let entry = live.machines.list.worktrees().iter().find(|e| e.key == key);
                 let outside_banner = self.outside_banner_for(live, machine, path);
                 let layers = self.parts.layers();
-                let width = self.sidebar.window_width;
-                pages::render_worktree(live, machine, entry, self.popover, outside_banner, layers, width, cx)
+                pages::render_worktree(live, machine, entry, self.popover, outside_banner, layers, cx)
                     .into_any_element()
             }
             (Route::Devices, _, _) => {
@@ -5552,10 +5552,8 @@ impl Render for Root {
                 home::render_home(live, self, main_width, window, cx).into_any_element()
             }
         };
-        // The page of a session not shown has no panel beside it (gasho-web's `SessionNotShown` takes the session's place).
         let dock = self
             .dock_layout(main_width)
-            .filter(|_| not_shown.is_none())
             .map(|layout| self.parts.docked(layout, main_width));
         let main = div()
             .flex_1()

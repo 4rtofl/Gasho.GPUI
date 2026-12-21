@@ -48,7 +48,7 @@ use super::{
     input::{InputEvent, TextInput},
     lazy_rows::lazy_rows,
     pick_text::Pick,
-    scrollbar::ScrollbarsExt,
+    scrollbar::{ScrollbarsExt, vertical_bar_room},
     theme::{
         AMBER, AMBER_200, AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG,
         RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, SURFACE_RAISED, alpha, border, border_hover,
@@ -59,6 +59,9 @@ use super::{
 
 /// Beyond this many lines, a text is shown without line numbers (gasho-web's `MAX_NUMBERED_LINES`).
 const MAX_NUMBERED_LINES: usize = 5000;
+
+/// The title of a folder's panel, as gasho-web's.
+pub(super) const TITLE: &str = "ファイル";
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct FileKey {
@@ -1111,7 +1114,7 @@ pub(super) fn heading(root: &Root, layer: &Slots, cx: &Context<Root>) -> Option<
     let subtitle = session.map(|(machine, session)| format!("{} · {}", machine.name, session.cwd).into());
     let online = root.files_online();
     let (title, actions) = match &root.panel {
-        SidePanel::Folder { .. } => ("ファイル".into(), folder_actions(root, online, layer, cx)),
+        SidePanel::Folder { .. } => (TITLE.into(), folder_actions(root, online, layer, cx)),
         SidePanel::File { path } => (
             base_name(path).to_owned().into(),
             file_actions(&root.files, online, layer, cx),
@@ -1146,7 +1149,7 @@ pub(super) fn render(
             .filter(|(machine, _)| !machine.connected)
             .map(|(machine, _)| format!("{} はオフラインです。", machine.name)),
         now: now_ms(),
-        times: shows_times(width),
+        times: shows_times(width, vertical_bar_room(&root.files.scroll)),
     };
     let contents = match &root.panel {
         SidePanel::Folder { path } => render_folder(&root.files, path, name, &shown, cx),
@@ -1187,9 +1190,10 @@ pub(super) fn render(
 const TIMES_MIN_WIDTH: f32 = 320.;
 const PADDING: f32 = 16.;
 
-/// Whether a file's row says when it was changed, in a panel `panel_width` wide (gasho-web's `hidden @xs:inline`).
-fn shows_times(panel_width: f32) -> bool {
-    panel_width - PADDING * 2. >= TIMES_MIN_WIDTH
+/// Whether a file's row says when it was changed, in a panel `panel_width` wide whose body gives up `bar` to its
+/// scrollbar (gasho-web's `hidden @xs:inline`, measured on the body less its bar).
+fn shows_times(panel_width: f32, bar: f32) -> bool {
+    panel_width - PADDING * 2. - bar >= TIMES_MIN_WIDTH
 }
 
 /// What a file's row says of it: its size, and with `times`, when it was changed; nothing of the rest (gasho-web's
@@ -1563,6 +1567,10 @@ fn folder_row(
                 .when_some(metadata, |b, metadata| {
                     b.child(
                         message(metadata, MUTED_FG())
+                            .debug_selector({
+                                let id = format!("file-facts/{next_path}");
+                                move || id
+                            })
                             .flex_none()
                             .whitespace_nowrap()
                             .tabular_nums(),

@@ -737,7 +737,7 @@ impl Dialog {
                         stops.push((Stop::Search(m.id.clone()), true));
                     }
                     if let Some(field) = focus.repo_fields.get(&m.id) {
-                        stops.push((Stop::RepoField(m.id.clone()), true));
+                        stops.push((Stop::RepoField(m.id.clone()), !busy));
                         stops.push(control(
                             Control::Register(m.id.clone()),
                             repos_ready(d, &m.id, field, cx),
@@ -1572,6 +1572,8 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                                     })
                                     .flex_1()
                                     .min_w_0()
+                                    // `disabled:opacity-60`, while its working server waits.
+                                    .when(d.busy_with(&m.id).is_some(), |b| b.opacity(0.6))
                                     // Tab goes on through the dialog from the field.
                                     .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                                         if event.keystroke.key == "tab"
@@ -3339,34 +3341,56 @@ impl Root {
     }
 
     /// Gives each working server the registering dialog can register with a field of a folder to type in, and takes
-    /// it from those that cannot any longer.
+    /// it from those that cannot any longer. Nothing is typed in a field while its working server waits (gasho-web's
+    /// `disabled={busy !== undefined}`).
     pub(super) fn sync_repo_fields(&mut self, cx: &mut Context<Self>) {
-        let wanted: Vec<String> = match &self.screen {
-            Screen::Connected(live) if matches!(live.dialog, Some(Dialog::Repos(_))) => live
-                .machines
-                .list
-                .iter()
-                .filter(|m| m.connected && m.repos.is_some())
-                .map(|m| m.id.clone())
-                .collect(),
+        let wanted: Vec<(String, bool)> = match &self.screen {
+            Screen::Connected(live) => match &live.dialog {
+                Some(Dialog::Repos(d)) => live
+                    .machines
+                    .list
+                    .iter()
+                    .filter(|m| m.connected && m.repos.is_some())
+                    .map(|m| (m.id.clone(), d.busy_with(&m.id).is_some()))
+                    .collect(),
+                _ => vec![],
+            },
             _ => vec![],
         };
         self.dialog_focus
             .repo_fields
-            .retain(|machine, _| wanted.contains(machine));
-        for machine in wanted {
-            if self.dialog_focus.repo_fields.contains_key(&machine) {
-                continue;
-            }
-            let field = cx.new(|cx| TextInput::new(false, "", super::launcher::FOLDER_PLACEHOLDER, cx));
-            let id = machine.clone();
-            cx.subscribe(&field, move |this, _, event, cx| {
-                if matches!(event, super::input::InputEvent::Submit) {
-                    this.register_typed(&id, cx);
+            .retain(|machine, _| wanted.iter().any(|(wanted, _)| wanted == machine));
+        for (machine, busy) in wanted {
+            let field = match self.dialog_focus.repo_fields.get(&machine) {
+                Some(field) => field.clone(),
+                None => {
+                    let field = cx.new(|cx| TextInput::new(false, "", super::launcher::FOLDER_PLACEHOLDER, cx));
+                    let id = machine.clone();
+                    cx.subscribe(&field, move |this, _, event, cx| {
+                        if matches!(event, super::input::InputEvent::Submit) {
+                            this.register_typed(&id, cx);
+                        }
+                    })
+                    .detach();
+                    self.dialog_focus.repo_fields.insert(machine, field.clone());
+                    field
                 }
-            })
-            .detach();
-            self.dialog_focus.repo_fields.insert(machine, field);
+            };
+            if field.read(cx).is_read_only() != busy {
+                field.update(cx, |field, _| field.set_read_only(busy));
+            }
+        }
+    }
+
+    /// A field of the registering dialog whose working server waits lets the focus go, as Chromium's does a field
+    /// disabled.
+    pub(super) fn blur_waiting_repo_field(&self, window: &mut Window, cx: &mut App) {
+        let waiting = self.dialog_focus.repo_fields.values().any(|field| {
+            let field = field.read(cx);
+            field.is_read_only() && field.focus_handle(cx).is_focused(window)
+        });
+        if waiting {
+            window.blur(cx);
         }
     }
 

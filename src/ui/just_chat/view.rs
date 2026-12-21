@@ -709,7 +709,6 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         layers: root.parts.layers(),
         tabs: &root.tab_sort,
         wide,
-        window_width: root.sidebar.window_width,
         tall: px(root.sidebar.window_height),
         toolbar: &root.toolbar_focus,
         list_active: root.list_keys.active,
