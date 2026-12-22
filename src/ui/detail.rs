@@ -4343,7 +4343,7 @@ mod layer_tests {
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
     use super::super::Screen;
-    use super::super::parts::window_for_test;
+    use super::super::parts::{Written, window_for_test};
     use super::super::tests::root_for_test;
     use super::*;
 
@@ -4993,61 +4993,6 @@ mod layer_tests {
         }
     }
 
-    /// The test platform's text system, which writes down each line it is asked to lay out: what the window draws.
-    #[derive(Default)]
-    struct Written(std::sync::Mutex<Vec<String>>);
-
-    impl gpui::PlatformTextSystem for Written {
-        fn add_fonts(&self, fonts: Vec<std::borrow::Cow<'static, [u8]>>) -> gpui::Result<()> {
-            gpui::NoopTextSystem.add_fonts(fonts)
-        }
-
-        fn all_font_names(&self) -> Vec<String> {
-            gpui::NoopTextSystem.all_font_names()
-        }
-
-        fn font_id(&self, descriptor: &gpui::Font) -> gpui::Result<gpui::FontId> {
-            gpui::NoopTextSystem.font_id(descriptor)
-        }
-
-        fn font_metrics(&self, font_id: gpui::FontId) -> gpui::FontMetrics {
-            gpui::NoopTextSystem.font_metrics(font_id)
-        }
-
-        fn typographic_bounds(&self, font_id: gpui::FontId, glyph_id: gpui::GlyphId) -> gpui::Result<Bounds<f32>> {
-            gpui::NoopTextSystem.typographic_bounds(font_id, glyph_id)
-        }
-
-        fn advance(&self, font_id: gpui::FontId, glyph_id: gpui::GlyphId) -> gpui::Result<gpui::Size<f32>> {
-            gpui::NoopTextSystem.advance(font_id, glyph_id)
-        }
-
-        fn glyph_for_char(&self, font_id: gpui::FontId, ch: char) -> Option<gpui::GlyphId> {
-            gpui::NoopTextSystem.glyph_for_char(font_id, ch)
-        }
-
-        fn glyph_raster_bounds(&self, params: &gpui::RenderGlyphParams) -> gpui::Result<Bounds<gpui::DevicePixels>> {
-            gpui::NoopTextSystem.glyph_raster_bounds(params)
-        }
-
-        fn rasterize_glyph(
-            &self,
-            params: &gpui::RenderGlyphParams,
-            raster_bounds: Bounds<gpui::DevicePixels>,
-        ) -> gpui::Result<(gpui::Size<gpui::DevicePixels>, Vec<u8>)> {
-            gpui::NoopTextSystem.rasterize_glyph(params, raster_bounds)
-        }
-
-        fn layout_line(&self, text: &str, font_size: Pixels, runs: &[gpui::FontRun]) -> gpui::LineLayout {
-            self.0.lock().expect("not poisoned").push(text.to_owned());
-            gpui::NoopTextSystem.layout_line(text, font_size, runs)
-        }
-
-        fn recommended_rendering_mode(&self, font_id: gpui::FontId, font_size: Pixels) -> gpui::TextRenderingMode {
-            gpui::NoopTextSystem.recommended_rendering_mode(font_id, font_size)
-        }
-    }
-
     // 4rtofl/Gasho.Epic#1073: a candlestick chart names the company and the exchange its block writes, and no others
     // (gasho-web's `{name && …}` and `{exchange && …}`): not egpui's 「NVIDIA Corporation」 and 「NASDAQ」.
     #[test]
@@ -5072,7 +5017,7 @@ mod layer_tests {
                 cx.debug_bounds("figure-candlestick-chart").is_some(),
                 "the chart is drawn"
             );
-            let lines = written.0.lock().expect("not poisoned").clone();
+            let lines = written.lines.lock().expect("not poisoned").clone();
             assert!(lines.iter().any(|line| line == "XMPL"), "the symbol: {lines:?}");
             for name in shown {
                 assert!(lines.iter().any(|line| line == name), "{name}: {lines:?}");

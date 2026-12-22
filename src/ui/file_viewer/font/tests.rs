@@ -1,0 +1,186 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! What is read of a font, on the fonts of `tests/fixtures/font`, made for these tests: their characters are boxes and
+//! triangles that are told by their corners. How it is drawn is tried in `file_viewer/tests.rs`.
+
+use super::super::formats::Contents;
+use super::{BROKEN, Font, Line, ONLY_IMAGES, Segment, Wrap, read};
+
+const TTF: &[u8] = include_bytes!("../../../../tests/fixtures/font/sample.ttf");
+const OTF: &[u8] = include_bytes!("../../../../tests/fixtures/font/sample.otf");
+const WOFF2: &[u8] = include_bytes!("../../../../tests/fixtures/font/sample.woff2");
+/// Of the same name as the app's own font, of a weight that can be changed, with A and B alone.
+const SAME_NAME: &[u8] = include_bytes!("../../../../tests/fixtures/font/same-name.ttf");
+/// With two characters of the private use area alone.
+const ICONS: &[u8] = include_bytes!("../../../../tests/fixtures/font/icons.ttf");
+
+fn contents(file: &[u8], typed: &str) -> Contents {
+    let mut bytes = file.to_vec();
+    bytes.extend_from_slice(typed.as_bytes());
+    read(bytes, typed.len())
+}
+
+fn font(file: &[u8], typed: &str) -> Font {
+    match contents(file, typed) {
+        Contents::Font(font) => *font,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The outline of the character `at` of the first line.
+fn outline(font: &Font, at: usize) -> &[Segment] {
+    let outline = font.specimen.lines[0].glyphs[at].outline.expect("the font has it");
+    &font.specimen.outlines[outline]
+}
+
+/// The corners of an outline of lines, the first not said again where it closes.
+fn corners(outline: &[Segment]) -> Vec<[f32; 2]> {
+    let mut corners: Vec<[f32; 2]> = Vec::new();
+    for segment in outline {
+        if let Segment::Move(to) | Segment::Line(to) = *segment
+            && corners.first() != Some(&to)
+        {
+            corners.push(to);
+        }
+    }
+    corners
+}
+
+fn missing(line: &Line) -> usize {
+    line.glyphs.iter().filter(|glyph| glyph.outline.is_none()).count()
+}
+
+// Condition 1.
+#[test]
+fn a_ttf_an_otf_and_a_woff2_are_read_into_what_they_say_of_themselves_and_their_outlines() {
+    for (kind, file) in [("ttf", TTF), ("otf", OTF), ("woff2", WOFF2)] {
+        let read = font(file, "AC");
+        assert_eq!(read.name, "ガショー見本 Bold（Gasho Sample Bold）", "{kind}");
+        assert_eq!(read.weight, "Bold（700）", "{kind}");
+        assert_eq!(read.maker.as_deref(), Some("見本の作者・4rtofl"), "{kind}");
+        assert_eq!(
+            read.license.as_deref(),
+            Some("Mozilla Public License 2.0 https://mozilla.org/MPL/2.0/"),
+            "{kind}"
+        );
+        assert_eq!(read.specimen.units, 1000., "{kind}");
+        let mut triangle = corners(outline(&read, 0));
+        triangle.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        assert_eq!(triangle, [[100., 0.], [300., 700.], [500., 0.]], "{kind}");
+        assert!(
+            outline(&read, 1)
+                .iter()
+                .any(|segment| matches!(segment, Segment::Quad(..) | Segment::Cubic(..))),
+            "{kind}: its curves"
+        );
+    }
+}
+
+// Condition 1.
+#[test]
+fn the_specimen_is_the_fonts_name_letters_digits_hiragana_and_kanji() {
+    let specimen = font(TTF, "").specimen;
+    let counts: Vec<usize> = specimen.lines.iter().map(|line| line.glyphs.len()).collect();
+    // The name it has the characters of, 「Gasho Sample Bold」, and no kanji.
+    assert_eq!(counts, [17, 26, 26, 10, 46]);
+    assert!(specimen.lines.iter().all(|line| missing(line) == 0));
+    assert_eq!(specimen.absent, ["漢字"]);
+    assert!(!specimen.colored);
+}
+
+#[test]
+fn a_font_says_the_weights_it_can_be_given_and_nothing_of_what_it_does_not_say() {
+    let read = font(SAME_NAME, "");
+    assert_eq!(read.name, "Gen Interface JP");
+    assert_eq!(read.weight, "100〜900（見本は 400）");
+    assert_eq!((read.maker, read.license), (None, None));
+    // Neither its name nor any small letter is in it.
+    let lines: Vec<(usize, usize)> = (read.specimen.lines.iter())
+        .map(|line| (line.glyphs.len(), missing(line)))
+        .collect();
+    assert_eq!(lines, [(26, 24), (26, 26)]);
+    assert_eq!(read.specimen.absent, ["数字", "ひらがな", "漢字"]);
+}
+
+#[test]
+fn a_font_of_other_characters_shows_some_of_those() {
+    let specimen = font(ICONS, "").specimen;
+    assert_eq!(specimen.absent, ["英字", "数字", "ひらがな", "漢字"]);
+    assert_eq!(specimen.lines.len(), 1);
+    assert_eq!((specimen.lines[0].glyphs.len(), missing(&specimen.lines[0])), (2, 0));
+}
+
+// Condition 2.
+#[test]
+fn a_text_typed_is_set_in_the_font() {
+    for (kind, file) in [("ttf", TTF), ("otf", OTF), ("woff2", WOFF2)] {
+        let read = font(file, "BA B");
+        assert_eq!(read.name, "ガショー見本 Bold（Gasho Sample Bold）", "{kind}");
+        assert_eq!(read.specimen.lines.len(), 1, "{kind}");
+        assert_eq!(read.specimen.absent, [""; 0], "{kind}");
+        let line = &read.specimen.lines[0];
+        let advances: Vec<i32> = line.glyphs.iter().map(|glyph| glyph.advance).collect();
+        assert_eq!(advances, [400, 600, 300, 400], "{kind}");
+        assert_eq!(
+            line.glyphs[0].outline, line.glyphs[3].outline,
+            "{kind}: B is sent once"
+        );
+        assert!(outline(&read, 2).is_empty(), "{kind}: a space");
+    }
+}
+
+#[test]
+fn a_text_goes_to_the_next_row_between_its_words_or_else_between_its_characters() {
+    let line = &font(TTF, "AB あい").specimen.lines[0];
+    let wraps: Vec<Wrap> = line.glyphs.iter().skip(1).map(|glyph| glyph.wrap).collect();
+    assert_eq!(wraps, [Wrap::Tight, Wrap::Tight, Wrap::Free, Wrap::Free]);
+}
+
+#[test]
+fn a_text_read_from_right_to_left_is_kept_in_the_order_it_is_read() {
+    let line = &font(TTF, "اب").specimen.lines[0];
+    assert!(line.rtl);
+    let advances: Vec<i32> = line.glyphs.iter().map(|glyph| glyph.advance).collect();
+    assert_eq!(advances, [300, 700]);
+    assert!(!font(TTF, "AB").specimen.lines[0].rtl);
+}
+
+// Condition 3.
+#[test]
+fn a_character_the_font_lacks_is_told_apart_and_is_no_glyph_of_the_font() {
+    for (kind, file) in [("ttf", TTF), ("otf", OTF), ("woff2", WOFF2)] {
+        let read = font(file, "B漢A");
+        let line = &read.specimen.lines[0];
+        let has: Vec<bool> = line.glyphs.iter().map(|glyph| glyph.outline.is_some()).collect();
+        assert_eq!(has, [true, false, true], "{kind}");
+        assert!(line.glyphs[1].advance > 0, "{kind}: there is room for its mark");
+        assert_eq!(read.specimen.outlines.len(), 2, "{kind}: B and A, not what the font draws for it");
+    }
+}
+
+// Condition 5.
+#[test]
+fn a_broken_font_is_refused() {
+    for (kind, bytes) in [
+        ("half a ttf", &TTF[..TTF.len() / 2]),
+        ("half an otf", &OTF[..OTF.len() / 2]),
+        ("half a woff2", &WOFF2[..WOFF2.len() / 2]),
+        ("the start of a ttf", &TTF[..20]),
+        ("nothing", &b""[..]),
+        ("a text", &b"not a font"[..]),
+        ("zeros", &[0; 64][..]),
+    ] {
+        assert_eq!(contents(bytes, ""), Contents::Refused(BROKEN.into()), "{kind}");
+        assert_eq!(contents(bytes, "あ"), Contents::Refused(BROKEN.into()), "{kind}");
+    }
+}
+
+#[test]
+fn a_font_of_images_alone_is_said_to_be_one() {
+    let mut bytes = TTF.to_vec();
+    let table = bytes.windows(4).position(|tag| tag == b"glyf").expect("it has outlines");
+    bytes[table..table + 4].copy_from_slice(b"CBDT");
+    assert_eq!(contents(&bytes, ""), Contents::Refused(ONLY_IMAGES.into()));
+}

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The conditions of 4rtofl/Gasho.GPUI#661, tried on Gasho Canary's window through a gasho-hub of the test's own
-//! (Linux), and on the parts under it.
+//! (Linux), and on the parts under it; and those of 4rtofl/Gasho.GPUI#725, on a font.
 
 use super::formats::{Contents, Format, kind};
 use super::local::{is_program, keep, local_name};
@@ -103,8 +103,21 @@ fn a_file_over_50_mb_is_read_by_no_format() {
 }
 
 #[test]
+fn a_font_is_read_as_one_whatever_the_case_of_its_name() {
+    for (name, id) in [
+        ("a.ttf", "font"),
+        ("見本.OTF", "font"),
+        ("a.woff2", "font"),
+        ("a.ttf.txt", "text"),
+        ("ttf", "text"),
+    ] {
+        assert_eq!(Format::of(name).map(|format| format.id), Some(id), "{name}");
+    }
+}
+
+#[test]
 fn a_text_is_told_by_its_bytes_and_any_other_file_is_not_read_as_one() {
-    let read = |bytes: &[u8]| (Format::by_id("text").unwrap().read)(bytes.to_vec());
+    let read = |bytes: &[u8]| (Format::by_id("text").unwrap().read)(bytes.to_vec(), 0);
     assert_eq!(read("こんにちは\n".as_bytes()), Contents::Text("こんにちは\n".into()));
     assert_eq!(read(b"PK\x03\x04\x00\x00"), Contents::Unknown, "a NUL");
     assert_eq!(read(b"\x82\xb1\x82\xf1"), Contents::Unknown, "Shift_JIS");
@@ -132,7 +145,7 @@ mod reading {
     }
 
     fn read_by(command: Command, bytes: usize, within: Duration) -> Result<Contents, Failure> {
-        read(command, vec![b'a'; bytes], within, &AtomicBool::new(false))
+        read(command, Arc::new(vec![b'a'; bytes]), within, &AtomicBool::new(false))
     }
 
     #[test]
@@ -204,7 +217,10 @@ mod reading {
             closing.store(true, Ordering::Relaxed);
         });
         let started = Instant::now();
-        assert_eq!(read(endless(), vec![b'a'], WITHIN, &stop), Err(Failure::Stopped));
+        assert_eq!(
+            read(endless(), Arc::new(vec![b'a']), WITHIN, &stop),
+            Err(Failure::Stopped)
+        );
         assert!(started.elapsed() < Duration::from_secs(10), "it was ended");
         closed.join().unwrap();
     }
@@ -217,13 +233,15 @@ mod window {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
-    use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+    use gpui::{Entity, Modifiers, TestAppContext, TestDispatcher, VisualTestContext, px, size};
     use serde_json::json;
 
-    use super::super::super::parts::window_for_test;
+    use super::super::super::parts::{Written, window_for_test};
     use super::super::super::test_hub::{Reply, Server};
     use super::super::super::tests::root_for_test;
     use super::super::super::{Root, Screen};
+    use super::super::font::{self, Segment};
+    use super::super::font_pane::{Ink, PAINTED};
     use super::super::reader::READER;
     use super::super::{MAX_BYTES, Stage};
 
@@ -653,5 +671,178 @@ mod window {
         ));
         close(&root, cx);
         assert!(drawn(cx, "panel-file-viewer"), "it can be tried again");
+    }
+
+    const SAMPLE: &[u8] = include_bytes!("../../../tests/fixtures/font/sample.ttf");
+    /// Of the same name as the app's own font, with A and B alone.
+    const SAME_NAME: &[u8] = include_bytes!("../../../tests/fixtures/font/same-name.ttf");
+
+    /// A process that answers what the app reads the font `file` into, for each of the texts `typed`: it is told how
+    /// many of the last bytes it is given are the text. The file on the test's gasho-hub is not looked at.
+    fn reads_font(file: &[u8], typed: &[&str]) -> Command {
+        let answers: String = (typed.iter())
+            .map(|typed| {
+                let mut bytes = file.to_vec();
+                bytes.extend_from_slice(typed.as_bytes());
+                let answer = serde_json::to_string(&font::read(bytes, typed.len())).expect("it is told as JSON");
+                format!("'{typed}') printf %s '{answer}' ;;\n")
+            })
+            .collect();
+        sh(&format!(
+            r#"sent=$(mktemp); cat > "$sent"; typed=$(tail -c "$0" "$sent"); rm "$sent"
+            case "$typed" in
+            {answers}
+            esac"#
+        ))
+    }
+
+    /// The font Claude sent is open in the Viewer.
+    fn font_opened<'a>(
+        app: &'a mut TestAppContext,
+        hub: &Server,
+        reader: fn() -> Command,
+    ) -> (Entity<Root>, &'a mut VisualTestContext) {
+        let (root, cx) = window(app, hub, reader);
+        sent(&root, cx, "/repo/a.ttf");
+        click(&root, cx, "sent-file-chip");
+        (root, cx)
+    }
+
+    /// `text` is typed in the field of the specimen, which has the keys.
+    fn type_text(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str) {
+        cx.simulate_input(text);
+        redraw(root, cx);
+        PAINTED.take();
+        redraw(root, cx);
+    }
+
+    /// The only row of what was typed, as it is drawn 48px high, and the corners it is drawn between, in px.
+    fn largest_row() -> (Ink, [f32; 2]) {
+        let mut rows = PAINTED.take();
+        assert_eq!(
+            rows.keys().copied().collect::<Vec<_>>(),
+            [(14, 0), (20, 0), (32, 0), (48, 0)],
+            "one row at each size"
+        );
+        let ink = rows.remove(&(48, 0)).expect("it is drawn");
+        // A and B are made of lines alone.
+        let points: Vec<[f32; 2]> = (ink.outlines.iter())
+            .filter_map(|segment| match *segment {
+                Segment::Move(to) | Segment::Line(to) => Some(to),
+                _ => None,
+            })
+            .collect();
+        let span = |axis: usize| {
+            let along = || points.iter().map(|point| point[axis]);
+            along().fold(f32::MIN, f32::max) - along().fold(f32::MAX, f32::min)
+        };
+        let drawn = [span(0), span(1)];
+        (ink, drawn)
+    }
+
+    fn near(drawn: [f32; 2], expected: [f32; 2]) -> bool {
+        drawn
+            .iter()
+            .zip(expected)
+            .all(|(drawn, expected)| (drawn - expected).abs() < 0.01)
+    }
+
+    // Conditions 1, 2 and 3 of #725. What is read of an otf and a woff2 is tried in `font/tests.rs`.
+    #[test]
+    fn a_font_shows_what_it_says_of_itself_and_what_is_typed_in_its_own_characters() {
+        let hub = hub(&[("a.ttf", "font")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = font_opened(&mut app, &hub, || reads_font(SAMPLE, &["", "A", "AB", "AB漢"]));
+        for part in [
+            "file-viewer-facts TTF ファイル · 4 B",
+            "font-name ガショー見本 Bold（Gasho Sample Bold）",
+            "font-fact 太さ Bold（700）",
+            "font-fact 作った人 見本の作者・4rtofl",
+            "font-fact ライセンス Mozilla Public License 2.0 https://mozilla.org/MPL/2.0/",
+            "font-size 14",
+            "font-size 48",
+            "font-note 漢字は、このフォントに入っていません。",
+        ] {
+            assert!(drawn(cx, part), "{part}");
+        }
+        let rows = PAINTED.take();
+        assert!(rows.contains_key(&(14, 4)), "its name, letters, digits and hiragana");
+        assert!(rows.values().all(|ink| ink.missing.is_empty()));
+
+        click(&root, cx, "font-field");
+        type_text(&root, cx, "A");
+        let (ink, drawn_at) = largest_row();
+        assert!(near(drawn_at, [19.2, 33.6]), "the triangle of A: {drawn_at:?}");
+        assert!(ink.missing.is_empty());
+        // The field keeps the keys as the window is drawn again.
+        type_text(&root, cx, "B");
+        let (ink, drawn_at) = largest_row();
+        assert!(near(drawn_at, [38.4, 33.6]), "from A to the end of B: {drawn_at:?}");
+        assert!(ink.missing.is_empty());
+        assert!(!drawn(cx, "font-note 漢字は、このフォントに入っていません。"));
+
+        type_text(&root, cx, "漢");
+        let (ink, drawn_at) = largest_row();
+        assert!(
+            near(drawn_at, [38.4, 33.6]),
+            "nothing else is drawn as a character: {drawn_at:?}"
+        );
+        assert_eq!(ink.missing.len(), 1);
+        assert!(drawn(cx, "font-note □ は、このフォントに無い文字です。"));
+        assert_eq!(
+            hub.routes().iter().filter(|route| route.starts_with("GET")).count(),
+            1,
+            "the file is fetched once"
+        );
+
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"));
+    }
+
+    // Condition 4 of #725: gpui cannot take back a font it was given, and one of the same name as the app's own could
+    // then be used for the app's text. None is given to it.
+    #[test]
+    fn a_font_of_the_same_name_as_the_apps_own_is_not_given_to_gpui() {
+        let written = Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, written.clone());
+        let hub = hub(&[("a.ttf", "font")]);
+        let (root, cx) = font_opened(&mut app, &hub, || reads_font(SAME_NAME, &["", "A"]));
+        assert!(drawn(cx, "font-name Gen Interface JP"));
+        assert!(drawn(cx, "font-fact 作った人 記載なし"));
+        click(&root, cx, "font-field");
+        type_text(&root, cx, "A");
+        assert!(near(largest_row().1, [19.2, 33.6]));
+        close(&root, cx);
+        assert_eq!(written.added.load(Ordering::Relaxed), 0);
+    }
+
+    // Condition 5 of #725.
+    #[test]
+    fn a_broken_font_says_so_and_the_app_goes_on() {
+        let hub = hub(&[("a.ttf", "font")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = font_opened(&mut app, &hub, || reads_font(&SAMPLE[..100], &[""]));
+        assert!(drawn(
+            cx,
+            "file-viewer-said ファイルを開けませんでした。壊れているか、フォントのファイルではありません。"
+        ));
+        assert!(drawn(cx, "file-viewer-open-elsewhere"));
+        close(&root, cx);
+
+        // One that crashes what reads it, once a text is typed.
+        READER.set(Some(|| reads_font(SAMPLE, &["", "AB"])));
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "font-size 48"));
+        click(&root, cx, "font-field");
+        type_text(&root, cx, "A");
+        assert!(drawn(
+            cx,
+            "font-said ファイルを開けませんでした。中身を読み取る処理が、途中で止まりました。"
+        ));
+        assert!(drawn(cx, "font-fact 太さ Bold（700）"));
+        type_text(&root, cx, "B");
+        assert!(drawn(cx, "font-size 48"), "the next text is read all the same");
+        close(&root, cx);
     }
 }
