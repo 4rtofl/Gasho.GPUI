@@ -1538,7 +1538,7 @@ pub(super) mod tests {
     use std::time::Duration;
 
     use gasho_gpui::config;
-    use gasho_gpui::state::{CommandResult, MachineInfo, SessionStatus};
+    use gasho_gpui::state::{CommandResult, MachineInfo, NOT_CONNECTED, SessionStatus};
     use gasho_gpui::worktree::{self, grouping};
     use gasho_gpui::ws;
     use gpui::{Entity, Keystroke, MouseMoveEvent, Point, point};
@@ -3979,7 +3979,7 @@ pub(super) mod tests {
                 assert!(root.escape_last(true, cx));
                 assert!(root.sidebar.drawer);
                 let error = root.detail_ref().and_then(|d| d.error.clone()).unwrap_or_default();
-                assert!(error.starts_with("中断できませんでした"), "{error}");
+                assert_eq!(error, NOT_CONNECTED);
 
                 // Once the session stopped, Esc closes the drawer, even from the message box, and the panel stays.
                 let Screen::Connected(live) = &mut root.screen else {

@@ -257,7 +257,7 @@ fn protocol_text(mismatch: ProtocolMismatch) -> &'static str {
 }
 
 /// The band that tells gasho-hub and this app do not go together: the screen is used all the same. Its button opens
-/// the 端末 screen, where gasho-hub is updated (not shown there), or this app's releases.
+/// the 端末 screen at its updates, where gasho-hub is updated (not shown there), or this app's releases.
 pub(super) fn render_protocol(
     mismatch: ProtocolMismatch,
     route: &Route,
@@ -282,7 +282,7 @@ pub(super) fn render_protocol(
     };
     let action = match mismatch {
         ProtocolMismatch::HubTooOld(_) => (*route != Route::Devices)
-            .then(|| button("端末の画面を開く").on_click(cx.listener(|this, _, _, cx| this.go(Route::Devices, cx)))),
+            .then(|| button("端末の画面を開く").on_click(cx.listener(|this, _, _, cx| this.open_updates(cx)))),
         ProtocolMismatch::HubTooNew(_) => {
             Some(button("GPUI アプリのリリースを開く").on_click(|_, _, cx| cx.open_url(RELEASES)))
         }

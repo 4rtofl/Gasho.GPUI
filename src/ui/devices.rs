@@ -11,7 +11,7 @@ use std::{
 use gasho_gpui::{
     bulk_update::{self, UpdateAll, UpdateTarget},
     hub::{self, DeviceInfo, PairingCode},
-    state::{ClientToHub, CommandResult},
+    state::{ClientToHub, CommandResult, NOT_CONNECTED},
     usage::now_ms,
 };
 use gpui::{
@@ -533,10 +533,10 @@ impl Root {
         }
         let request_id = self.request_id();
         let Screen::Connected(live) = &self.screen else {
-            return Err("gasho-hub に接続していません".into());
+            return Err(NOT_CONNECTED.into());
         };
         if !matches!(live.link, Link::Online) {
-            return Err("gasho-hub に接続していません".into());
+            return Err(NOT_CONNECTED.into());
         }
         let message = match &target.machine {
             Some(machine) => ClientToHub::DaemonUpdate {
@@ -1342,7 +1342,7 @@ mod dialog_tests {
                 assert_eq!(dialog(root), Some((None, None)));
                 // Not connected: it says so in the dialog, which stays open.
                 root.run_device_update(cx);
-                assert_eq!(dialog(root), Some((None, Some("gasho-hub に接続していません".into()))));
+                assert_eq!(dialog(root), Some((None, Some(NOT_CONNECTED.into()))));
 
                 // Sent: 「始めています…」 until the answer comes; a refusal shows in the dialog.
                 root.devices.pending.insert("r1".into(), (target.clone(), now_ms()));
@@ -1542,7 +1542,7 @@ mod dialog_tests {
                 assert!(open_rename(root).busy);
 
                 // gasho-hub refuses: the dialog stays, saying why, and the name can be sent again.
-                let refusal = "gasho-hub が 400 を返しました: 名前が長すぎます";
+                let refusal = "Gasho サーバーが 400 を返しました: 名前が長すぎます";
                 answer(root, Err(refusal.into()), cx);
                 let d = open_rename(root);
                 assert!(!d.busy);
@@ -1592,7 +1592,7 @@ mod dialog_tests {
                 root.close_modal(cx);
                 assert!(open_revoke(root).busy);
 
-                let refusal = "gasho-hub が 404 を返しました: 端末が見つかりません";
+                let refusal = "Gasho サーバーが 404 を返しました: 端末が見つかりません";
                 answer(root, Err(refusal.into()), cx);
                 let d = open_revoke(root);
                 assert!(!d.busy);
@@ -1899,9 +1899,7 @@ mod dialog_tests {
         let (root, cx) = screen(app);
         type Fail = fn(&mut Root, &mut Context<Root>);
         let failures: [(&str, Fail); 3] = [
-            ("gasho-hub に接続していません", |root, cx| {
-                root.check_latest(cx)
-            }),
+            (NOT_CONNECTED, |root, cx| root.check_latest(cx)),
             (
                 "更新を始められませんでした: 処理中の命令があります",
                 |root, cx| {
