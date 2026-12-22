@@ -107,9 +107,13 @@ fn round(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
     panic!("Tab did not come round: {gone:?}");
 }
 
-/// The controls around the conversation among where Tab went.
+/// The controls around the conversation among where Tab went, but the button to the latest: it shows once Tab has taken
+/// the conversation up to a control there.
 fn over(gone: &[String]) -> Vec<&str> {
-    gone.iter().filter_map(|at| at.strip_prefix("over:")).collect()
+    gone.iter()
+        .filter_map(|at| at.strip_prefix("over:"))
+        .filter(|id| *id != "to-latest")
+        .collect()
 }
 
 fn bash(id: &str) -> Value {
