@@ -24,15 +24,15 @@ use gasho_gpui::{
     },
     local_time,
     markdown::{Block, Html, parse},
-    state::{ClientToHub, CommandResult, DirEntry, DirListing, FileContent, FileImage},
+    state::{ClientToHub, CommandResult, DirEntry, DirListing, FileContent, FileImage, RESULT_LOST},
     usage::{now_ms, relative_time},
     worktree::basename,
 };
 use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, Entity, FocusHandle, Focusable, Font, FontWeight,
-    Image, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, PinchEvent, Pixels,
-    PromptButton, PromptLevel, RenderImage, ScrollEvent, ScrollHandle, SharedString, Subscription, Task, TextRun,
-    Window, canvas, div, img, prelude::*, px, relative, rgba,
+    AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, Entity, FocusHandle, Focusable, Font,
+    FontWeight, Image, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
+    PinchEvent, Pixels, PromptButton, PromptLevel, RenderImage, ScrollEvent, ScrollHandle, SharedString, Subscription,
+    Task, TextRun, Window, canvas, div, img, prelude::*, px, relative, rgba,
 };
 
 use super::anim::{GroupHoverExt, HoverColorsExt, Hovered};
@@ -40,6 +40,7 @@ use super::theme::TwText;
 use super::{
     Detail, Link, Root, Screen, SidePanel,
     anim::{self, Slots},
+    conversation_pick::TextPicks,
     detail::markdown_body,
     dock_panel::{Heading, panel_button},
     focus_ring::FocusRingExt,
@@ -49,6 +50,7 @@ use super::{
     lazy_rows::lazy_rows,
     pick_text::Pick,
     scrollbar::{ScrollbarsExt, vertical_bar_room},
+    tab_stops::{LINK_KEYS, Stops, act},
     theme::{
         AMBER, AMBER_200, AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG,
         RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, SURFACE_RAISED, alpha, border, border_hover, edge,
@@ -251,8 +253,12 @@ pub(super) struct Files {
     scroll: ScrollHandle,
     /// What is picked of the text shown, to be copied.
     pick: Pick,
+    /// What is picked of the Markdown shown, to be copied.
+    picks: TextPicks,
     /// The text shown, which takes Ctrl+C once it is clicked.
     text_focus: Option<FocusHandle>,
+    /// The folders over the list or the file, and the rows of the list.
+    pub(super) stops: Stops,
 }
 
 impl Files {
@@ -263,6 +269,18 @@ impl Files {
             source: flags.files_source,
             ..Self::default()
         }
+    }
+
+    /// The row of the list of the folder at `path` that has the focus.
+    fn focused_entry(&self, path: &str, window: &Window) -> Option<usize> {
+        let focused = self.stops.focused_id(window)?;
+        let entry = focused.strip_prefix(ENTRY)?;
+        (self.dir.as_ref()?.entries.iter()).position(|e| join_path(path, &e.name) == entry)
+    }
+
+    /// What is picked of the Markdown shown.
+    pub(super) fn picked_text(&self) -> Option<String> {
+        self.picks.text()
     }
 
     fn key(&self, folder: bool) -> Option<&FileKey> {
@@ -367,6 +385,17 @@ impl Root {
         self.open_panel(SidePanel::Folder { path }, cx);
     }
 
+    /// Opens the file or the `folder` at `path` from its row.
+    fn open_entry(&mut self, path: &str, folder: bool, cx: &mut Context<Self>) {
+        if folder {
+            self.open_folder(path.to_owned(), cx);
+        } else {
+            // As on gasho-web, ← → then go on to the next image.
+            self.files.focus_image = is_previewed_image(path);
+            self.open_file(path.to_owned(), cx);
+        }
+    }
+
     pub(super) fn open_file(&mut self, path: String, cx: &mut Context<Self>) {
         self.open_panel(SidePanel::File { path }, cx);
     }
@@ -439,6 +468,7 @@ impl Root {
         self.files.loading = false;
         self.files.create = None;
         self.files.pick = Pick::default();
+        self.files.picks = TextPicks::default();
         self.files.scroll = ScrollHandle::new();
         if let Some(draft) = self.files.draft() {
             let wrap = self.files.wrap;
@@ -713,17 +743,16 @@ impl Root {
 
     pub(super) fn panel_file_connection_lost(&mut self, cx: &mut Context<Self>) {
         self.files.loading = false;
-        let uncertain = "接続が切れたため、書き込み結果を確認できませんでした。";
         for (_, write) in std::mem::take(&mut self.files.writes) {
             match write {
                 Write::Create { folder, .. } if self.files.key(true) == Some(&folder) => {
                     if let Some(form) = &mut self.files.create {
-                        form.error = Some(uncertain.into());
+                        form.error = Some(RESULT_LOST.into());
                     }
                 }
                 Write::Save { key, .. } => {
                     if let Some(draft) = self.files.drafts.get_mut(&key) {
-                        draft.error = Some(uncertain.into());
+                        draft.error = Some(RESULT_LOST.into());
                     }
                 }
                 _ => {}
@@ -1065,7 +1094,31 @@ impl Root {
         if self.files.source != source {
             self.files.source = source;
             self.files.pick.ends = None;
+            self.files.picks = TextPicks::default();
             self.keep_file_flags();
+            cx.notify();
+        }
+    }
+
+    /// A press in a file's Markdown starts picking its text, as [`Root::press_text`] does the conversation's.
+    fn press_file_text(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.let_go_of_text(cx);
+        (self.files.picks).press(event.position, event.modifiers.shift, event.click_count);
+        if self.terminal_focused(window) {
+            window.focus(&self.focus, cx);
+        }
+        cx.notify();
+    }
+
+    /// A press out of it lets go of what was picked of it.
+    fn press_out_of_file_text(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if event.button == MouseButton::Left {
+            self.let_go_of_file_text(cx);
+        }
+    }
+
+    pub(super) fn let_go_of_file_text(&mut self, cx: &mut Context<Self>) {
+        if self.files.picks.clear() {
             cx.notify();
         }
     }
@@ -1311,7 +1364,13 @@ fn reload_button(online: bool, loading: bool, layer: &Slots, cx: &Context<Root>)
 
 /// Where the folder (and the file) is (gasho-web's `Breadcrumbs`): the session's folder, then each folder on the way,
 /// each opening its folder, but the one shown.
-fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>) -> impl IntoElement + use<> {
+fn breadcrumbs(
+    files: &Files,
+    root: &str,
+    folder: &str,
+    file: Option<&str>,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let mut crumbs = vec![(root, "")];
     crumbs.extend(path_steps(folder));
     let separator = || icon("chevron-right", 14., MUTED_FG());
@@ -1328,6 +1387,7 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
             let current = file.is_none() && path == folder;
             let path = path.to_owned();
             let group = SharedString::from(format!("files-crumb/{path}"));
+            let stop = files.stops.stop_in(group.clone(), &files.scroll, cx);
             let color = if current { FOREGROUND() } else { MUTED_FG() };
             div()
                 .flex_none()
@@ -1338,7 +1398,8 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
                 .child(
                     div()
                         .id(group.clone())
-                        .max_w_full()
+                        .debug_selector(move || format!("files-crumb-{index}"))
+                        .min_w_0()
                         .flex()
                         .items_center()
                         .gap(px(6.))
@@ -1362,20 +1423,27 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
                             }
                         })
                         .when(!current, |b| {
+                            let by_key = path.clone();
                             b.cursor_pointer()
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_folder(path.clone(), cx)))
+                                .child(stop.holder(
+                                    LINK_KEYS,
+                                    act(cx, move |this, _, cx| this.open_folder(by_key.clone(), cx)),
+                                ))
                         })
-                        .child(div().max_w_full().truncate().child(name.to_owned())),
+                        .child(div().min_w_0().child(name.to_owned()))
+                        .focus_ring(Some(&stop.focus))
+                        .button_outline(),
                 )
         }))
         .when_some(file, |b, file| {
             b.child(separator()).child(
                 div()
+                    .debug_selector(|| "files-crumb-file".into())
                     .flex_none()
                     .max_w_full()
                     .px_1()
                     .py(px(2.))
-                    .truncate()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(FOREGROUND())
                     .child(file.to_owned()),
@@ -1384,7 +1452,7 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
 }
 
 fn render_folder(files: &Files, path: &str, root: &str, shows: &Shows, cx: &Context<Root>) -> AnyElement {
-    let mut body = div().flex().flex_col().child(breadcrumbs(root, path, None, cx));
+    let mut body = div().flex().flex_col().child(breadcrumbs(files, root, path, None, cx));
     if let Some(form) = &files.create {
         let busy = files.creating();
         // As gasho-web's, 作る waits for a name.
@@ -1448,6 +1516,7 @@ fn render_folder(files: &Files, path: &str, root: &str, shows: &Shows, cx: &Cont
         } else {
             let path = path.to_owned();
             let (now, times) = (shows.now, shows.times);
+            let (listed, view) = (path.clone(), cx.entity());
             list = list.child(
                 div()
                     .debug_selector(|| "folder-list".into())
@@ -1455,20 +1524,23 @@ fn render_folder(files: &Files, path: &str, root: &str, shows: &Shows, cx: &Cont
                     .border_1()
                     .border_color(border())
                     .overflow_hidden()
-                    .child(lazy_rows(
-                        dir.entries.len(),
-                        cx.processor(move |root: &mut Root, rows: Range<usize>, _, cx| {
-                            let Some(dir) = &root.files.dir else {
-                                return Vec::new();
-                            };
-                            let first = rows.start;
-                            dir.entries[rows]
-                                .iter()
-                                .enumerate()
-                                .map(|(i, entry)| folder_row(&root.files, &path, entry, first + i, now, times, cx))
-                                .collect()
-                        }),
-                    )),
+                    .child(
+                        lazy_rows(
+                            dir.entries.len(),
+                            cx.processor(move |root: &mut Root, rows: Range<usize>, _, cx| {
+                                let Some(dir) = &root.files.dir else {
+                                    return Vec::new();
+                                };
+                                let first = rows.start;
+                                dir.entries[rows]
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(i, entry)| folder_row(&root.files, &path, entry, first + i, now, times, cx))
+                                    .collect()
+                            }),
+                        )
+                        .focused_from(move |window, cx| view.read(cx).files.focused_entry(&listed, window)),
+                    ),
             );
         }
         if dir.truncated {
@@ -1490,6 +1562,9 @@ fn clock(at: f64) -> String {
     local_time::clock_time(at, local_time::offset_seconds((at / 1000.) as i64))
 }
 
+/// What the id of a row of a folder's list begins with, before where its entry is.
+const ENTRY: &str = "file-tree-entry/";
+
 /// The row `index` of the list of the folder at `path` (gasho-web's `EntryRow`).
 /// `times`: the row says when the file was changed.
 fn folder_row(
@@ -1504,6 +1579,7 @@ fn folder_row(
     let folder = entry.kind == "dir";
     let file = entry.kind == "file";
     let next_path = join_path(path, &entry.name);
+    let stop = (files.stops).stop_in(format!("{ENTRY}{next_path}"), &files.scroll, cx);
     let dirty = files.key(true).is_some_and(|origin| {
         let key = FileKey {
             path: next_path.clone(),
@@ -1534,7 +1610,7 @@ fn folder_row(
         _ => "file-question-mark",
     };
     div()
-        .id(SharedString::from(format!("file-tree-entry/{next_path}")))
+        .id(SharedString::from(format!("{ENTRY}{next_path}")))
         .relative()
         // `divide-y`: a line between the rows, the rows all as high (as the list measures them by the first).
         .pt(px(1.))
@@ -1582,16 +1658,16 @@ fn folder_row(
         })
         .hover_now(move |b| if open { b.bg(SURFACE_RAISED()) } else { b })
         .when(open, |b| {
-            b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                if folder {
-                    this.open_folder(next_path.clone(), cx);
-                } else {
-                    // As on gasho-web, ← → then go on to the next image.
-                    this.files.focus_image = is_previewed_image(&next_path);
-                    this.open_file(next_path.clone(), cx);
-                }
-            }))
+            let by_key = next_path.clone();
+            b.cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.open_entry(&next_path, folder, cx)))
+                .child(stop.holder(
+                    LINK_KEYS,
+                    act(cx, move |this, _, cx| this.open_entry(&by_key, folder, cx)),
+                ))
         })
+        .focus_ring(Some(&stop.focus))
+        .button_outline()
         .into_any_element()
 }
 
@@ -1624,10 +1700,11 @@ fn render_file(
     let file = files.file.as_ref();
     let draft = files.draft();
     let dirty = draft.is_some_and(|draft| draft.dirty(cx));
-    let mut body = div()
-        .flex()
-        .flex_col()
-        .child(breadcrumbs(root, parent_path(path), Some(base_name(path)), cx));
+    let mut body =
+        div()
+            .flex()
+            .flex_col()
+            .child(breadcrumbs(files, root, parent_path(path), Some(base_name(path)), cx));
 
     if let Some(file) = file {
         let shown = files.shown.as_ref();
@@ -1930,6 +2007,7 @@ fn file_view(
         return notice("空のファイルです。", MUTED_FG()).into_any_element();
     }
     if is_markdown(path) && !files.source {
+        files.picks.forget_drawn();
         return div()
             .min_w_0()
             .px_4()
@@ -1940,8 +2018,11 @@ fn file_view(
             .child(if shown.text.trim().is_empty() {
                 notice("空のファイルです。", MUTED_FG()).into_any_element()
             } else {
-                markdown_body("dock-file", shown.markdown(text), detail, 1., cx).into_any_element()
+                markdown_body("dock-file", shown.markdown(text), detail, 1., &files.picks, cx)
             })
+            .on_mouse_down(MouseButton::Left, cx.listener(Root::press_file_text))
+            .on_mouse_down_out(cx.listener(Root::press_out_of_file_text))
+            .child(files.picks.over(files.scroll.clone()))
             .into_any_element();
     }
     text_view(files, shown, cx)
@@ -1963,6 +2044,8 @@ fn gutter_width(lines: usize) -> f32 {
 fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
     let numbered = shown.line_count <= MAX_NUMBERED_LINES;
     let wrap = files.wrap;
+    let lines = shown.lines();
+    let pieces = if wrap && !numbered { 1 } else { lines.lines.len() };
     let viewer = div()
         .id("panel-file-text")
         .debug_selector(|| "panel-file-text".into())
@@ -1979,40 +2062,26 @@ fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
         .line_height(px(LINE_HEIGHT))
         .cursor(CursorStyle::IBeam)
         .when(!wrap, |b| b.whitespace_nowrap())
-        .child(files.pick.frame())
+        .child(files.pick.frame(pieces))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, event: &MouseDownEvent, window, cx| {
                 if let Some(focus) = &this.files.text_focus {
                     window.focus(focus, cx);
                 }
-                this.files.pick.press(event.position, event.modifiers.shift);
+                (this.files.pick).press(event.position, event.modifiers.shift, event.click_count);
                 cx.notify();
             }),
         )
-        .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-            if event.pressed_button != Some(MouseButton::Left) {
-                this.files.pick.dragging = false;
-            } else if this.files.pick.drag(event.position) {
-                cx.notify();
-            }
-        }))
-        .on_mouse_up(
-            MouseButton::Left,
-            cx.listener(|this, _, _, _| this.files.pick.dragging = false),
-        )
-        .on_mouse_up_out(
-            MouseButton::Left,
-            cx.listener(|this, _, _, _| this.files.pick.dragging = false),
-        )
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.panel_text_key(event, cx)));
-    let lines = shown.lines();
+    let follow = follow_pick(cx);
     if !numbered {
         // Too many lines to number (as gasho-web's `pre`).
         if wrap {
             return viewer
                 .px_3()
                 .child(files.pick.piece(0, shown.text.clone()))
+                .child(follow)
                 .into_any_element();
         }
         let widest = lines.clone();
@@ -2026,6 +2095,7 @@ fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
                     .width_from(move |window, _| widest.widest(window)),
                 ),
             )
+            .child(follow)
             .into_any_element();
     }
     let gutter = gutter_width(lines.lines.len());
@@ -2041,6 +2111,7 @@ fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
                     .child(line_number(i, gutter))
                     .child(div().flex_1().min_w_0().pr_4().child(files.pick.piece(i, line.clone())))
             }))
+            .child(follow)
             .into_any_element();
     }
     // The numbers apart from the lines, which scroll sideways under none of them (`sticky left-0`).
@@ -2064,7 +2135,48 @@ fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
                 .width_from(move |window, _| widest.widest(window)),
             ),
         )
+        .child(follow)
         .into_any_element()
+}
+
+/// Moves the end of the text's pick as the pointer drags it anywhere in the window, until the button is let go, and
+/// scrolls the panel at each frame while it is near or past its top or bottom edge: drawn after the text's lines.
+fn follow_pick(cx: &Context<Root>) -> impl IntoElement + use<> {
+    let root = cx.weak_entity();
+    let (moving, letting_go) = (root.clone(), root.clone());
+    canvas(
+        move |_, window, cx| {
+            let follow = |root: &mut Root, _: &mut Context<Root>| root.files.pick.follow(&root.files.scroll);
+            // The panel is gone with the window: nothing to follow.
+            if root.update(cx, follow).unwrap_or(false) {
+                window.request_animation_frame();
+            }
+        },
+        move |_, (), window, _| {
+            let view = window.current_view();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                let moved = moving.update(cx, |root, _| {
+                    let Files { pick, scroll, .. } = &mut root.files;
+                    if event.pressed_button != Some(MouseButton::Left) {
+                        pick.release();
+                    }
+                    pick.drag(event.position) || pick.to_scroll(scroll).is_some()
+                });
+                if moved.unwrap_or(false) {
+                    cx.notify(view);
+                }
+            });
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                    letting_go.update(cx, |root, _| root.files.pick.release()).ok();
+                }
+            });
+        },
+    )
+    .absolute()
 }
 
 /// A box of lines that scroll sideways, and not the wheel's way: the wheel scrolls the panel.
@@ -2106,6 +2218,11 @@ fn line_number(i: usize, width: f32) -> gpui::Div {
         .text_color(alpha(MUTED_FG(), 0x80))
         .child((i + 1).to_string())
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod key_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod picked;
 
 #[cfg(all(test, target_os = "linux"))]
 mod svg_tests {
@@ -2486,6 +2603,7 @@ fn image_preview(
                 .items_center()
                 .gap_x_3()
                 .gap_y_2()
+                .text_color(MUTED_FG())
                 .when_some(natural, |b, natural| {
                     b.child(message(format!("{} × {} px", natural.width, natural.height), MUTED_FG()).tabular_nums())
                 })
@@ -2597,8 +2715,21 @@ mod tests {
                     "counted again once edited"
                 );
 
-                // Saved, the text written is shown.
+                // The connection lost while it is saved, whether it was is not known: the text written stays.
                 let key = root.files.key(false).unwrap().clone();
+                root.files.writes.insert(
+                    "lost".into(),
+                    Write::Save {
+                        key: key.clone(),
+                        value: "1\n2\n3\n4".into(),
+                    },
+                );
+                root.panel_file_connection_lost(cx);
+                let draft = root.files.draft().unwrap();
+                assert_eq!(draft.error.as_deref(), Some(RESULT_LOST));
+                assert_eq!(draft.input.read(cx).text(), "1\n2\n3\n4");
+
+                // Saved, the text written is shown.
                 root.files.writes.insert(
                     "save".into(),
                     Write::Save {
@@ -2941,6 +3072,106 @@ mod tests {
         );
     }
 
+    /// The pages of s1 in the window of [`panel_window`], Claude asking for the permission p1: its card takes the place
+    /// of the message box.
+    fn asking_window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx) = panel_window(app, true);
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.list = serde_json::from_value(json!([{
+                "id": "m1", "name": "box", "connected": true,
+                "sessions": [{
+                    "sessionId": "s1", "cwd": "/repo", "managed": true, "status": "waiting",
+                    "permissionRequests": [{"id": "p1", "toolName": "Bash", "input": "{}", "always": "Bash(ls:*)"}]
+                }]
+            }]))
+            .unwrap();
+        });
+        cx.run_until_parked();
+        assert!(root.read_with(cx, |root, _| root.card_keyed("p1")));
+        (root, cx)
+    }
+
+    /// Whether an answer to the session's permission requests was asked to be sent (here none can be: no connection).
+    fn answered(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+        root.read_with(cx, |root, _| !root.detail_ref().unwrap().answers.is_empty())
+    }
+
+    // 4rtofl/Gasho.Epic#1234 (2-1), as gasho-web's `useCardKeys` (`typing`): while a permission's card is there, 1, 2
+    // and 3 typed in the file open beside the conversation are written in it, and answer nothing.
+    #[gpui::test]
+    fn the_permission_card_s_keys_are_written_in_the_file_being_edited(app: &mut TestAppContext) {
+        let (root, cx) = asking_window(app);
+        root.update(cx, |root, cx| {
+            root.open_file("notes.md".into(), cx);
+            root.panel_message(file("notes.md", "本文"), cx);
+            root.edit_panel_file(cx);
+        });
+        cx.run_until_parked();
+        let editor = root.read_with(cx, |root, _| root.files.draft().expect("the editor").input.clone());
+        cx.update(|window, cx| {
+            let focus = editor.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+        });
+        cx.run_until_parked();
+        let before = editor.read_with(cx, |input, _| input.text().to_owned());
+        cx.simulate_keystrokes("1 2 3");
+        assert!(!answered(&root, cx), "nothing is answered");
+        let written = editor.read_with(cx, |input, _| input.text().to_owned());
+        assert_eq!(written.len(), before.len() + 3);
+        assert!(written.contains("123"), "{written:?}");
+    }
+
+    // The same in the name of a new file, in the panel of a folder.
+    #[gpui::test]
+    fn the_permission_card_s_keys_are_written_in_a_new_file_s_name(app: &mut TestAppContext) {
+        let (root, cx) = asking_window(app);
+        root.update(cx, |root, cx| {
+            root.open_folder("src".into(), cx);
+            root.panel_message(listing("src", &["a.rs"]), cx);
+        });
+        cx.update(|window, cx| root.update(cx, |root, cx| root.start_panel_creation(window, cx)));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("1 2 3");
+        assert!(!answered(&root, cx), "nothing is answered");
+        let name = root.read_with(cx, |root, cx| {
+            let form = root.files.create.as_ref().expect("the new file's form");
+            form.input.read(cx).text().to_owned()
+        });
+        assert_eq!(name, "123");
+    }
+
+    // With the same file being edited beside the conversation, but no field with the keys, they answer as before.
+    #[gpui::test]
+    fn the_permission_card_s_keys_answer_while_no_field_has_them(app: &mut TestAppContext) {
+        let (root, cx) = asking_window(app);
+        let sent = root.update(cx, |root, cx| {
+            root.open_file("notes.md".into(), cx);
+            root.panel_message(file("notes.md", "本文"), cx);
+            root.edit_panel_file(cx);
+            super::super::sidebar::heading::tests::connect(root, "permission.answer", cx)
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let focus = root.read(cx).focus.clone();
+            window.focus(&focus, cx);
+        });
+        cx.run_until_parked();
+        for (key, decision) in [("1", "allow"), ("2", "always"), ("3", "deny")] {
+            cx.simulate_keystrokes(key);
+            let answer = sent().unwrap_or_else(|| panic!("{key} answers"));
+            assert_eq!(answer["permissionId"], "p1");
+            assert_eq!(answer["decision"], decision, "{key}");
+            root.update(cx, |root, _| root.detail_mut().unwrap().answers.clear());
+        }
+        let text = root.read_with(cx, |root, cx| {
+            root.files.draft().expect("the editor").input.read(cx).text().to_owned()
+        });
+        assert_eq!(text, "本文", "nothing is written in the file");
+    }
+
     // gasho-web's `moveFileDrafts`: after /clear (s1 goes on as s2), what is written in the session's files goes with it
     // to its new ID, also in those not open; the panel stays on the file it shows (`App.tsx`'s `movedTo`).
     #[test]
@@ -3056,6 +3287,34 @@ mod tests {
         for name in ["cancel-file-create", "submit-file-create"] {
             let button = cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is drawn"));
             assert_eq!(button.size.height, px(36.), "{name}");
+        }
+    }
+
+    // gasho-web's `Breadcrumbs`: a name longer than the panel goes on to the next line (`break-all`), inside the panel.
+    #[test]
+    fn a_name_longer_than_the_panel_wraps_in_the_breadcrumbs() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        let name = format!("{}.md", "a-long-name-".repeat(20));
+        root.update(cx, |root, cx| {
+            root.open_file(format!("{name}/{name}"), cx);
+            root.panel_message(file(&format!("{name}/{name}"), "本文\n"), cx);
+        });
+        cx.run_until_parked();
+        let panel = cx.debug_bounds("panel-heading").expect("the panel's heading");
+        for crumb in ["files-crumb-1", "files-crumb-file"] {
+            let crumb = cx.debug_bounds(crumb).unwrap_or_else(|| panic!("{crumb} is drawn"));
+            assert!(
+                crumb.left() >= panel.left() && crumb.right() <= panel.right(),
+                "{crumb:?} in {panel:?}"
+            );
+            // All of it, on lines of 20px in `py-0.5`: one line holds no more characters than the panel is wide by 5px
+            // each, the narrowest the test's font could be.
+            let lines = (f32::from(crumb.size.height) - 4.) / 20.;
+            assert!(
+                lines >= (name.len() as f32 * 5. / f32::from(panel.size.width)).ceil() && lines >= 2.,
+                "{crumb:?}"
+            );
         }
     }
 

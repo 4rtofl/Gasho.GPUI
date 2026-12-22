@@ -31,8 +31,8 @@ use super::super::theme::{
 };
 use super::super::{HEADING_NEW, HEADING_TITLE, Live, Root, Route, SETTINGS_QUERY, headings};
 use super::{
-    EFFORTS, Page, agent_effort_name, agent_efforts, agent_models, offers, offers_fable, scrolled_page, sections,
-    selected_model, shows_default_agent,
+    EFFORTS, Page, agent_effort_name, agent_efforts, agent_models, default_model_name, offers, scrolled_page, sections,
+    shows_default_agent,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,7 +66,7 @@ impl Category {
         let words = match self {
             Self::General => "Ctrl+Enter で送信する Enter 改行 送信",
             Self::Display => return i18n::text("settings-display-words"),
-            Self::Notify => "デスクトップ通知 この端末に通知する ホームに出す通知 完了 確認待ち 入力待ち エラー",
+            Self::Notify => "ベル デスクトップ通知 この端末に通知する ホームに出す通知 完了 確認待ち 入力待ち エラー",
             Self::Claude => "既定のエージェント 既定のモデル 既定の Effort Opus Fable Sonnet Haiku",
             Self::Codex => "既定のエージェント モデル Effort",
             Self::Antigravity => "既定のエージェント モデル Effort",
@@ -76,7 +76,7 @@ impl Category {
             }
             // Found by the plugins' names and their settings' too (`Row::words`).
             Self::Plugins => "プラグインの設定",
-            Self::About => "バージョン gasho-hub gasho-daemon gasho-gpui コピー 更新",
+            Self::About => "バージョン gasho-hub gasho-daemon gasho-gpui プラグインの API コピー 更新",
         };
         words.into()
     }
@@ -204,7 +204,7 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
         },
     ]);
     if let Some(server) = server {
-        let (model, model_name) = selected_model(server.default_model.as_deref(), offers_fable(machines));
+        let model = default_model_name(machines, server.default_model.as_deref());
         let effort = EFFORTS
             .iter()
             .find(|(id, ..)| Some(*id) == server.default_effort.as_deref())
@@ -214,7 +214,7 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             name: agent_name(CLAUDE).into(),
             icon: "square-terminal",
             tile: ORANGE_700,
-            value: defaults_text(CLAUDE, model.map(|_| model_name), effort),
+            value: defaults_text(CLAUDE, model.as_deref(), effort),
             default: default_agent == Some(CLAUDE),
             scope: Some(EVERY_DEVICE.into()),
             words: String::new(),
@@ -269,8 +269,13 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             tile: VIOLET_600,
             value,
             default: false,
-            scope: Some(EVERY_DEVICE.into()),
-            words: String::new(),
+            // With the card of how the items show, which this device keeps, each card says where it is kept.
+            scope: (!super::super::trial::ITEM_LOOK).then(|| EVERY_DEVICE.into()),
+            words: if super::super::trial::ITEM_LOOK {
+                "サイドバーの項目の表示 名前も出す アイコンだけ タイル".to_owned()
+            } else {
+                String::new()
+            },
         });
     }
     let plugins = super::super::plugins::with_settings(live);
@@ -879,6 +884,8 @@ mod tests {
         assert_eq!(ids(&search(&rows, "opus")), [Category::Claude]);
         assert_eq!(ids(&search(&rows, "ＥＦＦＯＲＴ　ｆａｂｌｅ")), [Category::Claude]);
         assert_eq!(ids(&search(&rows, "15px 見本")), [Category::Display]);
+        assert_eq!(ids(&search(&rows, "ベル")), [Category::Notify]);
+        assert_eq!(ids(&search(&rows, "プラグインの API")), [Category::About]);
         // NFKC, as gasho-web's: half-width katakana, with their (han)dakuten, and circled numbers.
         assert_eq!(ids(&search(&rows, "ｵﾌ")), [Category::Notify]);
         assert_eq!(ids(&search(&rows, "ﾊﾞｰｼﾞｮﾝ")), [Category::About]);
