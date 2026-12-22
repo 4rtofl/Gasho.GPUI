@@ -1364,11 +1364,13 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod window_tests {
+    use gasho_gpui::local_time;
     use gpui::{TestAppContext, size};
     use serde_json::json;
 
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
+    use super::super::tooltip::said_over;
     use super::*;
 
     // The parent's 2 and 3: gasho-web's `AutomationsView` is `p-4 md:p-6`, 16px in from its page in a window narrower
@@ -1410,6 +1412,59 @@ mod window_tests {
             let search = cx.debug_bounds("records-search").expect("the search box is drawn");
             assert_eq!(search.size.height, px(36.), "{width}");
             assert!(cx.debug_bounds("records-count").is_some(), "{width}");
+        }
+    }
+
+    // 4rtofl/Gasho.Epic#1239 (6-12), as gasho-web's `title`s: the mark of Claude in Chrome says what it is, the switch
+    // whether the automation is on, and the time of a record its date and seconds, in the table and in a card.
+    #[test]
+    fn the_marks_the_switches_and_the_times_say_what_they_are_under_the_pointer() {
+        const AT: f64 = 1_796_447_040_000.;
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list = serde_json::from_value(json!([{
+                "id": "m1", "name": "box", "connected": true, "canAutomations": true,
+                "automations": [
+                    {"id": "a1", "name": "ci-fix", "enabled": true, "chrome": true},
+                    {"id": "a2", "name": "nightly", "enabled": false}
+                ]
+            }]))
+            .expect("a machine");
+            live.machines.received = true;
+            root.go(Route::Automations, cx);
+            root.automations.runs = Some(vec![RunRow {
+                machine: "m1".into(),
+                run: serde_json::from_value(json!({
+                    "id": "p1", "automationId": "a1", "name": "ci-fix", "at": AT,
+                    "event": {"kind": "manual", "at": AT}
+                }))
+                .expect("a run"),
+            }]);
+            root
+        });
+        let time = local_time::date_time(AT, local_time::offset_seconds((AT / 1000.) as i64));
+        for width in [1280., 640.] {
+            cx.simulate_resize(size(px(width), px(900.)));
+            for _ in 0..2 {
+                root.update(cx, |_, cx| cx.notify());
+                cx.run_until_parked();
+            }
+            for (part, said) in [
+                (
+                    "automation-chrome-m1-a1",
+                    "起動するセッションに Claude in Chrome が付きます",
+                ),
+                ("automation-switch-m1-a1", "有効"),
+                ("automation-switch-m1-a2", "停止中"),
+                ("automation-run-at-m1-p1", time.as_str()),
+            ] {
+                let (says, _) = said_over(cx, part).unwrap_or_else(|| panic!("{part} says something"));
+                assert_eq!(says, said, "{part} at {width}");
+            }
         }
     }
 }
