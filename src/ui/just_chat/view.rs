@@ -712,6 +712,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         tall: px(root.sidebar.window_height),
         toolbar: &root.toolbar_focus,
         list_active: root.list_keys.active,
+        list_scroll: &root.list_keys.scroll,
         plus: Vec::new(),
         // The screen keeps the keys in the box: it is left only as the conversation is clicked.
         focus_within: !detail.left_box,
