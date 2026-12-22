@@ -736,7 +736,7 @@ fn commit_row(
         .child(
             div()
                 .id(("graph-commit-time", index))
-                .min_w(px(64.))
+                .w(px(time_width()))
                 .flex_none()
                 .whitespace_nowrap()
                 .text_right()
@@ -758,6 +758,13 @@ fn commit_row(
                     .child(short_hash(graph, commit, index)),
             )
         })
+}
+
+/// The width of the commits' times, one for all of them so that the authors stay in a column: more where the language
+/// says a time at length (“59 minutes ago”).
+fn time_width() -> f32 {
+    let long = relative_time(0., 59. * 60_000.).chars().count() > 8;
+    if long { 90. } else { 64. }
 }
 
 fn short_hash(graph: &GitGraph, commit: &GitCommit, index: usize) -> Hovered<Stateful<Div>> {
