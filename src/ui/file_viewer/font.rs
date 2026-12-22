@@ -168,11 +168,12 @@ type Says = fn(&FontRef<'_>, StringId) -> Option<String>;
 
 fn in_japanese(font: &FontRef<'_>, id: StringId) -> Option<String> {
     font.localized_strings(id)
-        .find(|text| {
+        .filter(|text| {
             text.language()
                 .is_some_and(|language| language == "ja" || language.starts_with("ja-"))
         })
-        .and_then(|text| tidy(&text.to_string()))
+        // The first may be one for the Mac, in Shift_JIS, which skrifa reads as nothing.
+        .find_map(|text| tidy(&text.to_string()))
 }
 
 /// In English, or in what it says it in.
