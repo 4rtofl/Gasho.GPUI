@@ -74,7 +74,7 @@ fn local_image(src: &str, cwd: Option<&str>) -> Option<(String, Option<String>)>
     if p.is_empty() {
         return None;
     }
-    if p.len() >= 7 && p[..7].eq_ignore_ascii_case("file://") {
+    if p.get(..7).is_some_and(|head| head.eq_ignore_ascii_case("file://")) {
         p = &p[7..];
         if !p.starts_with('/') {
             return None;
