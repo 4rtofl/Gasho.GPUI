@@ -1,0 +1,188 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+### 設定 (src/ui/settings.rs, src/ui/settings/nav.rs).
+
+## The list of the settings (src/ui/settings/nav.rs)
+
+settings-title = Innstillinger
+settings-none-found = Ingen innstillinger samsvarer.
+settings-agents-heading = Standard for nye økter
+settings-every-device = Likt på alle enheter
+
+## 一般
+
+settings-general = Generelt
+settings-general-value-on = Send med Ctrl+Enter: På
+settings-general-value-off = Send med Ctrl+Enter: Av
+settings-general-words = send sende med Ctrl+Enter ny linje linjeskift Return retur
+
+settings-ctrl-enter-send = Send med Ctrl+Enter
+settings-ctrl-enter-send-description = Når dette er på, starter Enter en ny linje i meldingsfeltet, og Ctrl+Enter (⌘+Enter på macOS) sender. Når det er av, sender Enter, og Shift+Enter starter en ny linje.
+settings-ctrl-enter-send-not-saved = Kunne ikke lagre hvordan meldinger sendes. { $error }
+
+## 表示
+
+settings-display = Visning
+settings-display-value = Samtaletekst { $size }px
+settings-display-words = tekststørrelse i samtaler skriftstørrelse skrift eksempel tilbakestill til standard
+settings-this-device = Bare denne enheten
+
+settings-text-size = Tekststørrelse i samtaler
+settings-text-size-description = Teksten i samtalen på øktsiden. Meldingsfeltet endres ikke.
+settings-text-size-standard = { " " }(standard)
+settings-text-size-reset = Tilbakestill til standard
+settings-text-size-smaller = Mindre
+settings-text-size-larger = Større
+settings-text-size-sample = Eksempel
+settings-text-size-not-saved = Kunne ikke lagre tekststørrelsen. { $error }
+
+settings-sample-request = Noen ganger går det ikke an å trykke på innloggingsknappen. Finn ut hvorfor, og fiks det
+settings-sample-cause = Årsaken var betingelsen som deaktiverer knappen. En e-postadresse med **mellomrom** foran eller bak ble regnet som ugyldig.
+settings-sample-trimmed = Mellomrom foran og bak adressen fjernes nå før sjekken
+settings-sample-tested = La til en test av `LoginForm`
+
+## 通知
+
+settings-notifications = Varsler
+settings-notifications-on = { $count ->
+    [one] På · { $count } type
+   *[other] På · { $count } typer
+}
+settings-notifications-off = Av
+settings-notifications-words = skrivebordsvarsler varsle på denne enheten varsler på Hjem ferdig venter på deg klar for ny prompt feil
+
+settings-notify = Varsle på denne enheten
+settings-notify-description = Mens Gasho kjører, viser systemvarsler bare navnet på økten og typen varsel, aldri hva som står i samtalen. Denne enheten varsles ikke mens Gasho ligger fremst.
+settings-notify-choose = Slå på dette for å velge hva du blir varslet om.
+settings-notify-not-saved = Kunne ikke lagre varselinnstillingene. { $error }
+
+settings-home-notify = Varsler på Hjem
+settings-home-notify-description = Typene som vises på listen på Hjem, i tallet ved siden av «Hjem» og på bjellene i sidepanelet og fanene. Likt på alle enheter. Varsler av typene du slår av, beholdes likevel. «Varsle på denne enheten» bestemmer hvilke som når denne enheten.
+
+settings-notify-done = Ferdig
+settings-notify-done-note = Når agenten er ferdig med svaret
+settings-notify-permission = Venter på deg
+settings-notify-permission-note = Når en forespørsel om tillatelse, et spørsmål eller en plan trenger svar fra deg
+settings-notify-idle = Klar for ny prompt
+settings-notify-idle-note = Når du ikke har skrevet noe på en stund etter et svar
+settings-notify-error = Feil
+settings-notify-error-note = Når en økt stopper med en feil
+
+## The agents' defaults
+
+settings-agent-default = Standard for { $agent }
+settings-no-effort = Ingen Effort
+settings-claude-words = standardagent standardmodell standard Effort Opus Fable Sonnet Haiku
+settings-agent-words = standardagent modell Effort
+settings-qwen-words = standardagent modell Effort uten tenking
+
+settings-default-agent = Gjør til standardagent
+settings-default-agent-claude = «+» starter Claude Code. Dette slås av når du gjør en annen agent til standard.
+settings-default-agent-other = «+» starter { $agent }, eller Claude Code på en arbeidsserver som ikke kan bruke { $agent }. Slå av dette for å gå tilbake til Claude Code.
+
+settings-claude-model-description = Modellen for nye Claude Code-økter, enten de startes fra appen, en plugin eller gasho-daemon session launch. Når en økt er startet, kan du bytte modellen for den i meldingsfeltet. Brukes ikke når du åpner en økt på nytt eller forker den.
+settings-claude-effort-description = Effort for nye Claude Code-økter. Hvis modellen ikke har dette nivået, starter økten med det nærmeste den har. Brukes ikke når du åpner en økt på nytt eller forker den.
+settings-agent-model-description = Modellen og Effort for nye { $agent }-økter, enten de startes fra appen, en plugin eller gasho-daemon session launch. Hvis { $agent } på arbeidsserveren mangler en av dem, starter økten uten den, og det vises på skjermen. Brukes ikke når du åpner en økt på nytt eller forker den.
+settings-agent-model-description-near = Modellen og Effort for nye { $agent }-økter, enten de startes fra appen, en plugin eller gasho-daemon session launch. Hvis { $agent } på arbeidsserveren ikke har modellen, starter økten uten den. Hvis modellen ikke har det valgte Effort-nivået, brukes det nærmeste. I begge tilfeller vises det på skjermen. Brukes ikke når du åpner en økt på nytt eller forker den.
+
+settings-model-own = Som angitt i { $agent } på arbeidsserveren
+settings-model-not-listed = Ikke på listen
+settings-model-not-listed-claude = Ikke på listen til Claude Code på denne arbeidsserveren
+settings-model-not-on-pro = Ikke tilgjengelig med Pro-abonnementet
+settings-more-models = Andre modeller
+settings-no-fable-on-pro = Fable kan ikke brukes på en arbeidsserver med Pro-abonnementet. Selv om Fable er standardmodellen, starter økter der med standardmodellen til Claude Code.
+settings-no-models-yet = Åpne en { $agent }-økt, så kan du velge blant modellene til { $agent } her.
+
+settings-claude-effort-own = Starter som angitt i Claude Code på arbeidsserveren (effortLevel).
+settings-agent-effort-own = Starter som angitt i { $agent }.
+settings-model-without-effort = { $model } har ingen Effort-nivåer.
+settings-effort-none = Uten tenking
+settings-effort-none-note = Svarer uten å tenke
+settings-effort-minimal-note = Svarer nesten uten å tenke
+settings-effort-ultra-note = Tenker lengst og deler opp arbeidet på egen hånd
+
+settings-default-model-gone = Standardmodellen «{ $model }» er ikke på listen til { $agent } på noen arbeidsserver. Økter starter med standardmodellen til { $agent } i stedet.
+settings-default-effort-without = { $model } har ingen Effort-nivåer. Økter starter uten standard Effort «{ $effort }».
+settings-default-effort-near = { $model } har ikke standard Effort «{ $effort }». Økter starter med det nærmeste nivået modellen har.
+settings-default-effort-not-on-model = Standard Effort «{ $effort }» kan ikke brukes med { $model }. Økter starter med standard Effort for { $agent } i stedet.
+settings-default-effort-not-on-any = Standard Effort «{ $effort }» kan ikke brukes med noen av modellene til { $agent }. Økter starter med standard Effort for { $agent } i stedet.
+
+## サイドバー
+
+settings-sidebar = Sidepanel
+settings-sidebar-value-no-headings = Ingen worktree-overskrifter
+settings-sidebar-value-headings = { $count ->
+    [one] { $count } worktree-overskrift
+   *[other] { $count } worktree-overskrifter
+}
+settings-sidebar-value-items = { $count ->
+    [one] { $count } element · { $hidden } skjult
+   *[other] { $count } elementer · { $hidden } skjult
+}
+settings-sidebar-words = worktree-overskrifter egne statuser elementer i sidepanelet endre rekkefølge flere verktøy gjenopprett opprinnelig rekkefølge
+
+settings-items = Elementer i sidepanelet
+settings-items-description = Dra eller bruk ↑↓ for å endre rekkefølgen. Slå av et element en plugin har lagt til, for å skjule det fra sidepanelet; du kan fortsatt åpne det fra «Flere verktøy» over «Innstillinger».
+settings-items-reset = Gjenopprett opprinnelig rekkefølge
+settings-items-drag = Dra for å endre rekkefølgen
+settings-items-show = Vis { $item } i sidepanelet
+settings-items-of-gasho = En del av Gasho
+settings-items-of-plugin = Pluginen { $plugin }
+settings-items-of-plugin-hidden = Pluginen { $plugin } · Under «Flere verktøy»
+settings-items-more = Flere verktøy
+settings-items-more-holds = { $count ->
+    [one] Har { $count } skjult element. Alltid over «Innstillinger»
+   *[other] Har { $count } skjulte elementer. Alltid over «Innstillinger»
+}
+settings-items-more-empty = Vises bare når elementer er skjult
+settings-items-last = Alltid sist
+
+settings-headings = Worktree-overskrifter
+settings-headings-description = Overskriftene som brukes når sidepanelet grupperer worktreer etter «Egne statuser». Likt på alle enheter.
+settings-headings-count = { $count ->
+    [one] { $count } overskrift
+   *[other] { $count } overskrifter
+}
+settings-headings-help = Hvis du vil se overskriftene i denne rekkefølgen, åpner du ▤-menyen på worktree-listen i sidepanelet og grupperer etter «Egne statuser». Dra et worktree til en overskrift for å legge det der. Worktreer du ikke har lagt under en overskrift, og de som lå under en overskrift som er slettet, står under «Andre» til slutt. Overskriftene og worktreene under dem er like på alle enheter.
+settings-headings-none = Ingen overskrifter ennå. Alle worktreer står under «Andre».
+settings-headings-add = Legg til overskrift
+settings-headings-delete = Slett
+settings-headings-too-long = Navnet på en overskrift kan ha opptil { $max } tegn.
+settings-move-up = Flytt opp
+settings-move-down = Flytt ned
+
+## プラグイン
+
+settings-plugins = Pluginer
+settings-plugins-words = innstillinger for pluginer plugininnstillinger
+settings-plugin-description = Innstillingene for pluginen.
+
+## バージョン
+
+settings-versions = Versjoner
+settings-versions-words = versjoner gasho-hub gasho-daemon gasho-gpui kopier oppdater
+settings-versions-description = Versjonene av Gasho som kjører nå. Når du melder fra om et problem, kopierer du alle og limer dem inn.
+settings-versions-hub = Gasho-server (gasho-hub)
+settings-versions-build = Appbygg
+settings-versions-plugin-api = Plugin-API
+settings-versions-daemon = gasho-daemon ({ $name })
+settings-versions-plugin-api-of = Plugin-API { $version }
+settings-versions-line = { $version } ({ $details })
+settings-versions-copy = Kopier versjoner
+settings-versions-copied = Kopiert
+settings-versions-update = Oppdater til { $version }
+settings-versions-newer = { $version } er ute
+settings-versions-open-updates = Åpne oppdateringene under Enheter
+
+## Errors
+
+settings-file-missing = Fant ikke innstillingsfilen.
+settings-not-changed = Kunne ikke endre innstillingen
+settings-not-changed-because = Kunne ikke endre innstillingen. { $error }
+settings-change-timed-out = Endringen av innstillingen fikk tidsavbrudd.
+settings-change-connection-lost = Tilkoblingen ble brutt mens innstillingen ble endret.
+settings-not-saved = Kunne ikke lagre: { $error }
+settings-refused = Gasho-serveren avviste det.
+settings-no-answer = Det kom ikke noe svar.

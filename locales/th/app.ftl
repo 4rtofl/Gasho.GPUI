@@ -1,0 +1,250 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+### The app as a whole: connecting, registering, launching, the command palette, errors.
+
+## Desktop notifications (src/notify.rs)
+
+app-notification-done = { $session } ทำงานเสร็จแล้ว
+app-notification-error = { $session } หยุดเพราะเกิดข้อผิดพลาด
+app-notification-question = { $session } มีคำถามถึงคุณ
+app-notification-plan = { $session } รอให้คุณอนุมัติแผน
+app-notification-permission = { $session } รอให้คุณอนุญาต
+app-notification-idle = { $session } พร้อมรับคำสั่ง
+app-notification-open = เปิด
+
+## Before the connection (src/ui/auth.rs)
+
+app-connecting = กำลังเชื่อมต่อกับ gasho-hub…
+app-connect-failed = เชื่อมต่อกับ gasho-hub ไม่ได้
+app-connect-failed-note = ตรวจสอบ URL ของเซิร์ฟเวอร์ แล้วเชื่อมต่ออีกครั้ง
+app-server-url = URL ของเซิร์ฟเวอร์
+app-reconnect = เชื่อมต่อใหม่
+app-register-again = ลงทะเบียนใหม่
+app-register-title = ลงทะเบียนอุปกรณ์นี้
+app-register-note = หากต้องการใช้ Gasho ให้ลงทะเบียนอุปกรณ์นี้ ด้วยรหัสลงทะเบียน
+app-registration-code = รหัสลงทะเบียน
+app-device-name = ชื่ออุปกรณ์นี้
+app-code-how = ขอรหัสลงทะเบียนได้ ด้วยวิธีใดวิธีหนึ่งต่อไปนี้ รหัสใช้ได้ครั้งเดียว ภายใน 10 นาที
+app-code-by-command = รัน { $command } ในเซิร์ฟเวอร์ Gasho
+app-code-by-device = เปิดหน้าอุปกรณ์ของ Gasho ในอุปกรณ์ที่ลงทะเบียนแล้ว
+app-connects-to = เซิร์ฟเวอร์: { $url }
+app-change-server = เปลี่ยน
+
+## Over the page: the app and the Gasho server do not go together (src/ui/pages.rs)
+
+app-hub-outdated = เซิร์ฟเวอร์ Gasho (gasho-hub) เก่ากว่าแอปนี้ บางส่วนจึงอาจทำงานไม่ถูกต้อง อัปเดตเซิร์ฟเวอร์ Gasho ได้ในหน้าอุปกรณ์
+app-outdated = แอป GPUI (gasho-gpui) เก่ากว่าเซิร์ฟเวอร์ Gasho บางส่วนจึงอาจทำงานไม่ถูกต้อง โปรดอัปเดตแอป GPUI
+app-open-devices = เปิดหน้าอุปกรณ์
+app-open-releases = เปิดหน้ารีลีสของแอป GPUI
+
+## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
+
+app-home = หน้าแรก
+app-worktree-not-listed = worktree นี้ไม่อยู่ในแถบข้าง
+app-worktree-empty = worktree นี้ไม่มีเซสชัน เริ่มเซสชันใหม่ได้ด้วยปุ่ม + ทางขวาของแท็บ หรือเปิดบทสนทนาที่ผ่านมาอีกครั้ง จากประวัติทางซ้าย
+app-worktree-of-registered = นี่คือ worktree ของรีโพที่คุณเพิ่มไว้ จึงอยู่ในแถบข้าง ตราบเท่าที่ยังอยู่ในรายการของ Git
+app-worktree-of-registered-named = นี่คือ worktree ของรีโพที่คุณเพิ่มไว้ ({ $repo }) จึงอยู่ในแถบข้าง ตราบเท่าที่ยังอยู่ในรายการของ Git
+app-worktree-forget = นำออกจากแถบข้าง
+app-session-starting = กำลังเริ่มเซสชัน อีกสักครู่จะแสดงที่นี่
+app-session-not-gasho = ไม่แสดงเซสชันนี้ เพราะไม่ได้เริ่มจาก Gasho
+app-session-missing = ไม่พบเซสชันนี้ อาจสิ้นสุดไปแล้ว หรือ gasho-daemon ในเครื่องรันงานนี้ไม่ได้เชื่อมต่อ
+app-session-missing-on = ไม่พบเซสชันนี้ อาจสิ้นสุดไปแล้ว หรือ gasho-daemon ใน { $server } ไม่ได้เชื่อมต่อ
+
+## The command palette (src/ui/palette.rs, src/ui/mod.rs)
+
+app-palette-search = ค้นหา worktree เซสชัน และการดำเนินการ
+app-palette-none = ไม่มีรายการที่ตรงกับ “{ $query }”
+app-palette-move = เลื่อน
+app-palette-run = รัน
+app-palette-toggle = เปิดหรือปิด
+app-palette-actions = การดำเนินการ
+app-palette-pages = หน้า
+app-palette-worktrees = Worktree
+app-palette-sessions = เซสชัน
+app-palette-open-sidebar = เปิดแถบข้าง
+app-palette-fold-sidebar = ยุบแถบข้าง
+app-palette-next = ไปที่ worktree ถัดไป
+app-palette-no-next = นี่คือ worktree ล่างสุดในแถบข้าง
+app-palette-previous = ไปที่ worktree ก่อนหน้า
+app-palette-no-previous = นี่คือ worktree บนสุดในแถบข้าง
+app-palette-delete-session = ลบเซสชันที่เปิดอยู่…
+app-palette-no-session = ใช้ได้เมื่อเปิดเซสชันอยู่
+app-palette-new-session = เซสชันใหม่…
+app-palette-repos = เพิ่มหรือนำรีโพออก…
+app-palette-clone = โคลนรีโพ…
+app-palette-settings = การตั้งค่า
+app-palette-accounts = บัญชี
+app-palette-branch = แบรนช์ { $branch }
+app-palette-folder = โฟลเดอร์ { $folder }
+
+## The fields made with the window (src/ui/mod.rs): what each says while it is empty
+
+app-new-name = ชื่อใหม่
+app-new-heading-name = ชื่อหัวข้อใหม่
+app-heading-name = ชื่อหัวข้อ
+app-filter-conversations = กรองด้วยพรอมต์หรือบรรทัดแรก
+app-search-settings = ค้นหาการตั้งค่า
+app-login-code = รหัส
+app-api-name = ตัวอย่าง: เซิร์ฟเวอร์อนุมานของบริษัท
+app-reaction-name = ตัวอย่าง: epic-review
+app-folder-name = ตัวอย่าง: my-workspace
+app-clone-repo = owner/name หรือ URL ของ GitHub
+app-clone-folder = ถ้าเว้นว่าง จะใช้ชื่อรีโพ
+app-other-answer = อื่นๆ (ตอบด้วยคำพูดของคุณเอง)
+app-plan-feedback = เขียนสิ่งที่อยากให้แก้ แล้ว Claude จะวางแผนใหม่
+app-screen-feedback = บอก { $agent } ว่าปฏิเสธเพราะอะไร หรืออยากให้ทำอะไรแทน (ไม่บังคับ)
+
+## Starting a session (src/launch.rs, src/ui/mod.rs)
+
+app-agent-needs-model = หากต้องการใช้ ให้ตั้งโมเดลและคีย์ API ใน ~/.qwen/ ของ { $server }
+app-agent-needs-login = หากต้องการใช้ ให้รัน { $command } ใน { $server }
+app-agent-not-checked = ตรวจสอบ { $agent } ใน { $server } ไม่ได้
+app-launch-tip = { $action }: { $agent } (คลิกขวาหรือกดค้างเพื่อเลือกเอเจนต์)
+app-no-server-launches = ไม่มีเครื่องรันงานที่เริ่มเซสชันได้
+app-folder-missing = ป้อนโฟลเดอร์
+app-launched = เริ่มแล้ว
+app-launched-warning = เริ่มแล้ว ({ $warning })
+app-launch-failed = เริ่มไม่ได้
+app-launch-failed-why = เริ่มไม่ได้: { $error }
+app-not-launched = เริ่มไม่ได้
+app-not-launched-in = เซสชันใหม่ใน “{ $worktree }”: { $why }
+app-unknown-reason = ไม่ทราบสาเหตุ
+app-register-folder-in-panel = เพิ่มโฟลเดอร์นี้ได้จาก “เพิ่มรีโพ” ในแถบข้าง
+app-register-folder-in-menu = เพิ่มโฟลเดอร์นี้ได้จาก “เพิ่มหรือนำรีโพออก…” ในเมนูตัวกรอง
+
+## The open session (src/ui/mod.rs)
+
+app-result-lost = การเชื่อมต่อขาดหาย จึงยืนยันผลลัพธ์ไม่ได้ ถ้ายังส่งไม่ถึง ให้ส่งอีกครั้ง
+app-refused = gasho-hub ไม่รับ: { $error }
+app-send-failed = ส่งไม่ได้
+app-send-failed-why = ส่งไม่ได้: { $error }
+app-not-sent = ส่งไม่ได้
+app-sent-unknown = การเชื่อมต่อกับเซิร์ฟเวอร์ Gasho ขาดหาย พรอมต์จึงอาจยังไม่ได้ส่ง พรอมต์ที่ไปถึงระหว่างที่ Claude ทำงาน จะแสดงในบทสนทนา หลังจากทำงานเสร็จ ถ้าไม่แสดง ให้นำกลับมาใส่ช่องข้อความ แล้วส่งอีกครั้ง
+app-sent-unknown-unread = การเชื่อมต่อกับเซิร์ฟเวอร์ Gasho ขาดหาย พรอมต์จึงอาจยังไม่ได้ส่ง พรอมต์ที่ไปถึงระหว่างที่ Claude ทำงาน จะแสดงในบทสนทนา หลังจากทำงานเสร็จ เลื่อนขึ้นเพื่อโหลดบทสนทนา ในช่วงที่ขาดการเชื่อมต่อ ถ้าไม่มีในนั้นด้วย ให้นำกลับมาใส่ช่องข้อความ แล้วส่งอีกครั้ง
+app-hub-connection-lost = การเชื่อมต่อกับ gasho-hub ขาดหาย
+app-resume-unknown = การเชื่อมต่อขาดหาย เซสชันจึงอาจยังไม่ได้ทำต่อ
+app-stopped = หยุดกลางคันแล้ว
+app-stop-failed = หยุดไม่ได้
+app-task-not-stopped = หยุดไม่ได้
+app-task-stop-failed = หยุดไม่ได้
+app-not-answered = ส่งคำตอบไม่ได้
+app-cancel-failed = ยกเลิกไม่ได้
+app-background-not-kept = บันทึกการเปิดปิดรายการเบื้องหลังไม่ได้ { $error }
+app-skills-outdated = gasho-daemon ในเครื่องรันงานนี้เก่าเกินไป จึงแนะนำสกิลไม่ได้ โปรดอัปเดต gasho-daemon
+app-skills-failed = โหลดสกิลไม่ได้: { $error }
+app-skills-not-loaded = ไม่ทราบสาเหตุ
+app-skills-loading = กำลังโหลดสกิล…
+
+## Files attached and saved (src/ui/mod.rs)
+
+app-attach-unavailable = แนบไฟล์ในเซสชันนี้ไม่ได้
+app-attach-remove = แนบไฟล์ในเซสชันนี้ไม่ได้ ให้นำไฟล์แนบออก
+app-attach-pick = เลือกไฟล์ที่จะแนบ
+app-attach-pick-failed = เปิดหน้าต่างเลือกไฟล์ไม่ได้: { $error }
+app-save-where-failed = เปิดหน้าต่างบันทึกไม่ได้: { $error }
+app-file-saved = บันทึกแล้ว: { $path }
+app-file-not-saved = บันทึกไม่ได้: { $error }
+
+## Past conversations (src/ui/mod.rs)
+
+app-history-not-loaded = โหลดบทสนทนาที่ผ่านมาไม่ได้
+app-history-not-reopened = เปิดบทสนทนาอีกครั้งไม่ได้
+app-history-read-failed = โหลดประวัติไม่ได้ { $error }
+app-history-resume-failed = ทำต่อไม่ได้ { $error }
+
+## Told over the page (src/ui/mod.rs)
+
+app-log-out-failed = ออกจากระบบไม่ได้: { $error }
+app-not-marked-read = ทำเครื่องหมายว่าอ่านแล้วไม่ได้: { $error }
+app-worktree-not-moved = ย้าย “{ $worktree }” ไม่ได้ ({ $reason })
+app-sidebar-not-kept = บันทึกสถานะของแถบข้างไม่ได้ { $error }
+
+## An agent on a working server (src/state.rs)
+
+app-agent-available = พร้อมใช้
+app-agent-logged-out = ยังไม่ได้เข้าสู่ระบบ
+app-agent-unknown = ตรวจสอบสถานะไม่ได้
+app-agy-missing = ไม่พบ agy (วางไว้ใน PATH หรือชี้ GASHO_AGY_BIN ไปที่ไฟล์นั้น)
+app-agy-hub-outdated = อัปเดตเซิร์ฟเวอร์ Gasho เป็น { $version } ขึ้นไป จึงจะใช้ได้
+
+## The card of an issue or a pull request of GitHub (src/github_refs.rs)
+
+app-ref-done = เสร็จแล้ว
+app-ref-not-planned = ไม่มีแผนจะทำ
+app-ref-merged = ผสานแล้ว
+app-ref-closed = ปิดแล้ว
+app-ref-issue-opened = เปิดเมื่อ { $date }
+app-ref-pr-opened = เปิดเมื่อ { $date }
+app-ref-pr-merged = · ปิดเมื่อ { $date }
+app-ref-files = { $count } ไฟล์
+app-ref-no-changes = ไม่มีการเปลี่ยนแปลง
+app-ref-sub-issues = sub-issue { $done }/{ $total }
+app-ref-no-sub-issues = ไม่มี sub-issue
+app-ref-comments = { $count } คอมเมนต์
+app-ref-closed-on = ปิดเมื่อ { $date }
+app-ref-missing = ไม่พบ #{ $number }
+app-ref-failed = โหลดจาก GitHub ไม่ได้
+app-ref-gh-logged-out = gh ในเครื่องนี้ยังไม่ได้เข้าสู่ระบบ รัน gh auth login ในเทอร์มินัล แล้วจะแสดงที่นี่
+app-ref-rate-limit = ถึงขีดจำกัดของ API แล้ว ลองอีกครั้งในภายหลัง
+app-ref-gh-missing = ยังไม่ได้ติดตั้ง gh ในเครื่องนี้
+
+## Small parts
+
+app-resize-tip = ลากเพื่อปรับความกว้าง (ดับเบิลคลิกเพื่อคืนค่าเดิม)
+app-undo = เลิกทำ
+app-badge = { $count } เซสชันรอคุณตอบ
+app-desktop-comment = แอปเนทีฟของ { $name }
+
+## Errors of the settings file (src/config.rs, src/session.rs)
+
+app-config-no-place = ระบุตำแหน่งของไฟล์การตั้งค่าไม่ได้ (ตั้งค่า { $variable })
+app-config-failed = อ่านหรือเขียนไฟล์การตั้งค่าไม่ได้: { $error }
+
+## Errors of gasho-hub's answers (src/hub.rs)
+
+app-hub-unauthorized = การลงทะเบียนของอุปกรณ์นี้ใช้ไม่ได้แล้ว โปรดลงทะเบียนใหม่
+app-hub-too-old = gasho-hub นี้เก่าเกินไป ใช้โปรโตคอล { $protocol } แต่แอปนี้รองรับ { $from }–{ $to }
+app-hub-too-new = แอป GPUI นี้เก่าเกินไป gasho-hub ใช้โปรโตคอล { $protocol } แต่แอปนี้รองรับ { $from }–{ $to }
+app-hub-url = URL ต้องขึ้นต้นด้วย http:// หรือ https://: { $url }
+app-hub-not-there = { $url } ไม่ได้ตอบแบบ gasho-hub ({ $why }) { $then }
+app-hub-not-where-told = { $hub } ที่ { $url } ชี้ไป ไม่ได้ตอบแบบ gasho-hub ({ $why })
+app-hub-no-answer = เชื่อมต่อไม่ได้: { $error }
+app-hub-unreachable = เชื่อมต่อกับ gasho-hub ไม่ได้: { $error }
+app-hub-status = { $what } ส่งกลับ { $status }
+app-hub-status-why = gasho-hub ส่งกลับ { $status }: { $why }
+app-hub-odd-answer = คำตอบจาก { $path } ไม่ใช่รูปแบบของ gasho-hub
+app-hub-not-ok = { $path } ส่งกลับ ok: false
+app-hub-path-unread = อ่าน { $path } ไม่ได้: { $error }
+app-hub-not-json = คำตอบจาก { $path } ไม่ใช่ JSON ที่มี { "{" }"hub"{ "}" }
+app-hub-not-url = hub ใน { $path } ไม่ใช่ URL: { $value }
+app-hub-no-cookie = คำตอบของ gasho-hub ไม่มีคุกกี้ gasho_device
+app-hub-answer-unread = อ่านคำตอบไม่ได้: { $error }
+app-hub-file-unread = อ่านไฟล์ไม่ได้ ({ $status })
+app-hub-file-unread-why = อ่านไฟล์ไม่ได้ ({ $status }): { $why }
+app-hub-file-cut = อ่านไฟล์ได้ไม่ครบ: { $error }
+app-hub-file-too-large = ไฟล์ใหญ่เกินไป (ไม่เกิน { $limit } MiB)
+app-hub-image-failed = อ่านรูปภาพไม่ได้: { $error }
+app-hub-image-unread = อ่านรูปภาพไม่ได้ ({ $status })
+app-hub-download-failed = ดาวน์โหลดไฟล์ไม่ได้ ({ $status })
+app-hub-download-failed-why = ดาวน์โหลดไฟล์ไม่ได้ ({ $status }): { $why }
+app-hub-save-cut = บันทึกไฟล์ได้ไม่ครบ: { $error }
+app-hub-save-not-placed = วางไฟล์ในตำแหน่งที่จะบันทึกไม่ได้: { $error }
+app-hub-no-temporary = สร้างไฟล์ชั่วคราวไม่ได้
+app-hub-no-temporary-why = สร้างไฟล์ชั่วคราวไม่ได้: { $error }
+
+## Errors of the connection to gasho-hub (src/ws.rs)
+
+app-ws-url = เชื่อมต่อกับ { $url } ไม่ได้: { $error }
+app-ws-cookie = ใส่โทเค็นที่บันทึกไว้ลงในคุกกี้ไม่ได้
+app-ws-no-wait = ตั้งค่าการรอ WebSocket ไม่ได้: { $error }
+app-ws-no-thread = เริ่มเธรดของ WebSocket ไม่ได้: { $error }
+app-ws-over = การเชื่อมต่อกับ gasho-hub ปิดไปแล้ว
+app-ws-handshake = แฮนด์เชกหมดเวลา
+app-ws-ping = gasho-hub ไม่ตอบ ping
+app-ws-closed = gasho-hub ปิดการเชื่อมต่อ
+app-ws-closed-code = gasho-hub ปิดการเชื่อมต่อ ({ $code })
+app-ws-closed-why = gasho-hub ปิดการเชื่อมต่อ ({ $code }: { $reason })
+app-ws-kind = รอการเชื่อมต่อชนิดนี้ไม่ได้
+app-ws-address = ไม่พบที่อยู่ของ { $host }

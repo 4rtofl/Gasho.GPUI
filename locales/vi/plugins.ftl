@@ -1,0 +1,124 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+### プラグイン.
+
+## The tabs, and what is under them while there is none to show
+
+plugins-title = Plugin
+plugins-search = Tìm theo tên hoặc tính năng
+plugins-tab-installed = Đã cài
+plugins-tab-find = Khám phá
+plugins-tab-updates = Bản cập nhật
+plugins-none-match = Không có plugin nào khớp.
+plugins-none-to-update = Không có plugin nào cần cập nhật.
+plugins-none-installed = Chưa cài plugin nào.
+plugins-no-catalog = Không có danh mục GashoPlugins.
+plugins-catalog-loading = Đang tải danh mục…
+plugins-catalog-empty = GashoPlugins không có plugin nào.
+plugins-catalog-not-loaded = Danh mục chưa được tải.
+plugins-on-server = Các plugin đã cài trên máy chủ Gasho.
+plugins-catalog-failed = Không thể tải danh mục: { $why }
+
+## Updating them all
+
+plugins-update-all = Cập nhật tất cả ({ $count })
+plugins-updating-all = Đang cập nhật ({ $index }/{ $total }): { $name }
+plugins-update-all-ask = Cập nhật { $count } plugin?
+plugins-update-all-how = Lần lượt từng plugin một, phiên bản mới được tải từ GashoPlugins và thay cho phiên bản cũ. Phiên bản mới chạy ngay trên các màn hình đang mở và trong gasho-daemon.
+plugins-update-all-failed-one = Plugin nào không cập nhật được sẽ được giữ nguyên và các plugin còn lại vẫn tiếp tục.
+plugins-update-all-leaving = Nếu bạn rời màn hình này, plugin đang cập nhật sẽ hoàn tất, nhưng các plugin sau đó sẽ không được cập nhật.
+plugins-confirm-update = Cập nhật
+
+## A card and its button
+
+plugins-actions = { $count } thao tác
+plugins-asks = Các thao tác plugin nhờ Gasho thực hiện
+plugins-install = Cài
+plugins-installing = Đang cài…
+plugins-installed = Đã cài
+plugins-is-installed = Đã cài
+plugins-update = Cập nhật
+plugins-updating = Đang cập nhật…
+plugins-updated = Đã cập nhật
+
+## What a plugin may do, one to a line
+
+plugins-may-input = Gửi tin nhắn đến phiên
+plugins-may-launch = Bắt đầu phiên
+plugins-may-remove-session = Xóa phiên
+plugins-may-remove-worktree = Xóa worktree
+plugins-may-notification = Nhận thông báo của phiên
+plugins-may-terminal = Mở terminal
+plugins-permissions = Quyền: { $permissions }
+
+## What is to know of a plugin, on its card and in its detail
+
+plugins-not-running = Không chạy trên máy chủ làm việc.
+plugins-old-daemon = Có máy chủ làm việc dùng gasho-daemon cũ.
+plugins-not-in-catalog = Không có trong danh mục GashoPlugins.
+plugins-absorbed = Nay đã là một phần của Gasho. Hãy gỡ plugin.
+plugins-two-themes = Có từ hai chủ đề trở lên đang bật và { $theme } là chủ đề đang được dùng. Hãy tắt những chủ đề bạn không dùng.
+plugins-version-needs-api = { $version } cần API { $api }.
+plugins-needs-api = Gasho này không dùng được (cần API plugin { $api }).
+plugins-disabled = Đang tắt.
+plugins-in-development = Đang phát triển (liên kết từ thư mục)
+plugins-web-part = Phần thêm vào màn hình không chạy trong ứng dụng máy tính (hãy dùng Gasho trên trình duyệt).
+
+## Its detail
+
+plugins-asks-nothing = Không thao tác với phiên hay worktree
+plugins-where = Nơi chạy
+plugins-where-everywhere = Trong ứng dụng và trên mọi máy chủ làm việc
+plugins-where-app = Chỉ trong ứng dụng
+plugins-open-settings = Mở cài đặt của plugin này
+plugins-enabled-at-once = Plugin được bật ngay sau khi cài.
+plugins-detail-installing = Đang cài…
+plugins-detail-updating = Đang cập nhật…
+plugins-detail-changing = Đang thay đổi…
+plugins-update-to = Cập nhật lên v{ $version }
+plugins-enable = Bật
+plugins-disable = Tắt
+plugins-remove = Gỡ
+plugins-remove-link = Gỡ (xóa liên kết)
+plugins-disabled-everywhere = Plugin đang tắt nên không chạy trên máy chủ làm việc nào.
+plugins-no-working-servers = Chưa đăng ký máy chủ làm việc nào.
+
+## How its part on a working server stands
+
+plugins-state-running = Đang chạy
+plugins-state-stopped = Đang khởi động
+plugins-state-off = Tắt
+plugins-state-old = gasho-daemon đã cũ
+plugins-state-failed = Thất bại
+
+## Before it is installed
+
+plugins-install-ask = Cài { $name }?
+plugins-version-description = { $version } · { $description }
+plugins-install-note = Plugin được bật ngay sau khi cài. Plugin chạy với cùng các quyền như màn hình của chính Gasho.
+plugins-install-servers = Phần chạy trên máy chủ làm việc sẽ chạy trên tất cả các máy chủ làm việc, kể cả những máy bạn đăng ký sau này.
+
+## Removing it, with 元に戻す
+
+plugins-removed = Đã gỡ { $name }
+plugins-restored = Đã khôi phục { $name }
+
+## Its settings
+
+plugins-setting-shared = Dùng chung cho mọi thiết bị
+plugins-not-a-number = Hãy nhập một số.
+
+## Errors
+
+plugins-not-installed-now = Không thể cài.
+plugins-not-updated = Không thể cập nhật.
+plugins-not-updated-to = Không thể cập nhật lên { $version }.
+plugins-not-removed = Không thể gỡ.
+plugins-failed-why = { $failed } { $why }
+plugins-waiting = Một thay đổi khác vẫn đang được thực hiện.
+plugins-is-missing = Plugin chưa được cài.
+plugins-is-disabled = Plugin đang tắt.
+plugins-api-unsupported = Phiên bản API plugin này không được hỗ trợ.
+plugins-result-unknown = Đã mất kết nối với máy chủ Gasho nên không rõ kết quả.

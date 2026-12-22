@@ -8,9 +8,9 @@
 
 use std::time::Duration;
 
-#[cfg(feature = "canary")]
-use gasho_gpui::i18n::ENGLISH;
 use gasho_gpui::i18n::JAPANESE;
+#[cfg(feature = "canary")]
+use gasho_gpui::i18n::{ENGLISH, FRENCH};
 #[cfg(not(feature = "canary"))]
 use gasho_gpui::worktree;
 use gasho_gpui::worktree::grouping::Grouping;
@@ -121,7 +121,8 @@ fn gasho_canary_opens_in_the_language_picked_or_the_os_s() {
         (Some("ja"), Some("en-US"), &JAPANESE),
         (None, Some("ja-JP"), &JAPANESE),
         (None, Some("en-GB"), &ENGLISH),
-        (None, Some("fr-FR"), &ENGLISH),
+        (None, Some("fr-FR"), &FRENCH),
+        (None, Some("sw-KE"), &ENGLISH),
     ] {
         assert_eq!(
             language_at_start(Some(&picked(saved)), os),

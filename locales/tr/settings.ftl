@@ -1,0 +1,173 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+### 設定 (src/ui/settings.rs, src/ui/settings/nav.rs).
+
+## The list of the settings (src/ui/settings/nav.rs)
+
+settings-title = Ayarlar
+settings-none-found = Eşleşen ayar yok.
+settings-agents-heading = Yeni oturumların varsayılanları
+settings-every-device = Tüm cihazlarda aynı
+
+## 一般
+
+settings-general = Genel
+settings-general-value-on = Ctrl+Enter ile gönder: Açık
+settings-general-value-off = Ctrl+Enter ile gönder: Kapalı
+settings-general-words = Ctrl+Enter ile gönder Enter yeni satır satır sonu Return gönderme
+
+settings-ctrl-enter-send = Ctrl+Enter ile gönder
+settings-ctrl-enter-send-description = Açıkken, mesaj kutusunda Enter yeni satıra geçer, Ctrl+Enter (macOS’te ⌘+Enter) gönderir. Kapalıyken Enter gönderir, Shift+Enter yeni satıra geçer.
+settings-ctrl-enter-send-not-saved = Mesajların nasıl gönderileceği kaydedilemedi. { $error }
+
+## 表示
+
+settings-display = Görünüm
+settings-display-value = Konuşma metni { $size }px
+settings-display-words = konuşma metni boyutu yazı tipi yazı boyutu örnek varsayılana dön
+settings-this-device = Yalnızca bu cihaz
+
+settings-text-size = Konuşma metni boyutu
+settings-text-size-description = Oturum ekranındaki konuşmanın metni. Mesaj kutusu değişmez.
+settings-text-size-standard = { " " }(varsayılan)
+settings-text-size-reset = Varsayılana dön
+settings-text-size-smaller = Küçült
+settings-text-size-larger = Büyüt
+settings-text-size-sample = Örnek
+settings-text-size-not-saved = Metin boyutu kaydedilemedi. { $error }
+
+settings-sample-request = Giriş düğmesine bazen basılamıyor. Nedenini bulup düzelt
+settings-sample-cause = Sorun, düğmeyi devre dışı bırakan koşuldan kaynaklanıyormuş. Başında veya sonunda **boşluk** olan bir e-posta adresi geçersiz sayılıyordu.
+settings-sample-trimmed = Artık denetimden önce adresin başındaki ve sonundaki boşluklar siliniyor
+settings-sample-tested = `LoginForm` için bir test eklendi
+
+## 通知
+
+settings-notifications = Bildirimler
+settings-notifications-on = Açık · { $count } tür
+settings-notifications-off = Kapalı
+settings-notifications-words = masaüstü bildirimleri bu cihazda bildirim göster ana sayfadaki bildirimler tamamlandı sizi bekliyor yeni istem için hazır hata
+
+settings-notify = Bu cihazda bildirim göster
+settings-notify-description = Gasho çalışırken sistem bildirimlerinde yalnızca oturumun adı ve bildirimin türü gösterilir, konuşmanın içeriği gösterilmez. Gasho öndeyken bu cihaza bildirim gönderilmez.
+settings-notify-choose = Hangi bildirimleri alacağınızı seçmek için bunu açın.
+settings-notify-not-saved = Bildirim ayarları kaydedilemedi. { $error }
+
+settings-home-notify = Ana sayfadaki bildirimler
+settings-home-notify-description = Ana sayfadaki listede, “Ana sayfa” yanındaki sayıda ve kenar çubuğu ile sekmelerdeki zillerde gösterilen türler. Tüm cihazlarda aynıdır. Kapattığınız türlerdeki bildirimler yine de saklanır. Bu cihaza hangilerinin ulaşacağını “Bu cihazda bildirim göster” belirler.
+
+settings-notify-done = Tamamlandı
+settings-notify-done-note = Ajan yanıtını bitirdiğinde
+settings-notify-permission = Sizi bekliyor
+settings-notify-permission-note = Bir izin isteği, soru veya plan cevabınızı beklediğinde
+settings-notify-idle = Yeni istem için hazır
+settings-notify-idle-note = Yanıttan sonra bir süre yeni istem gelmediğinde
+settings-notify-error = Hata
+settings-notify-error-note = Bir oturum hatayla durduğunda
+
+## The agents' defaults
+
+settings-agent-default = { $agent } varsayılanı
+settings-no-effort = Effort yok
+settings-claude-words = varsayılan ajan varsayılan model varsayılan Effort Opus Fable Sonnet Haiku
+settings-agent-words = varsayılan ajan model Effort
+settings-qwen-words = varsayılan ajan model Effort düşünme yok
+
+settings-default-agent = Varsayılan ajan yap
+settings-default-agent-claude = “+” Claude Code’u başlatır. Başka bir ajanı varsayılan yaptığınızda bu kapanır.
+settings-default-agent-other = “+” { $agent } ile, { $agent } kullanamayan iş sunucularında ise Claude Code ile oturum başlatır. Claude Code’a dönmek için bunu kapatın.
+
+settings-claude-model-description = Yeni Claude Code oturumlarının modeli (ekrandan, bir eklentiden veya gasho-daemon session launch ile başlatılanlar). Oturum başladıktan sonra modelini mesaj kutusundan değiştirebilirsiniz. Bir oturumu yeniden açarken veya çatallarken kullanılmaz.
+settings-claude-effort-description = Yeni Claude Code oturumlarının Effort düzeyi. Modelde bu düzey yoksa oturum, modeldeki en yakın düzeyle başlar. Bir oturumu yeniden açarken veya çatallarken kullanılmaz.
+settings-agent-model-description = Yeni { $agent } oturumlarının modeli ve Effort düzeyi (ekrandan, bir eklentiden veya gasho-daemon session launch ile başlatılanlar). İş sunucusundaki { $agent } bunlardan birini desteklemiyorsa oturum onsuz başlar ve bu, ekranda belirtilir. Bir oturumu yeniden açarken veya çatallarken kullanılmaz.
+settings-agent-model-description-near = Yeni { $agent } oturumlarının modeli ve Effort düzeyi (ekrandan, bir eklentiden veya gasho-daemon session launch ile başlatılanlar). İş sunucusundaki { $agent } bu modeli desteklemiyorsa oturum onsuz başlar. Modelde bu Effort düzeyi yoksa en yakın düzey kullanılır. Her iki durum da ekranda belirtilir. Bir oturumu yeniden açarken veya çatallarken kullanılmaz.
+
+settings-model-own = İş sunucusundaki { $agent } ayarı
+settings-model-not-listed = Listede yok
+settings-model-not-listed-claude = Bu iş sunucusundaki Claude Code’un listesinde yok
+settings-model-not-on-pro = Pro planında kullanılamaz
+settings-more-models = Diğer modeller
+settings-no-fable-on-pro = Pro planındaki bir iş sunucusunda Fable kullanılamaz. Varsayılan model Fable olsa bile oradaki oturumlar Claude Code’un varsayılan modeliyle başlar.
+settings-no-models-yet = Bir { $agent } oturumu açtığınızda { $agent } modelleri arasından burada seçim yapabilirsiniz.
+
+settings-claude-effort-own = İş sunucusundaki Claude Code ayarıyla (effortLevel) başlar.
+settings-agent-effort-own = { $agent } ayarıyla başlar.
+settings-model-without-effort = { $model } modelinde Effort düzeyi yok.
+settings-effort-none = Düşünme yok
+settings-effort-none-note = Düşünmeden yanıtlar
+settings-effort-minimal-note = Neredeyse hiç düşünmeden yanıtlar
+settings-effort-ultra-note = En uzun düşünür ve işi kendiliğinden bölüp yürütür
+
+settings-default-model-gone = Varsayılan model “{ $model }” hiçbir iş sunucusundaki { $agent } listesinde yok. Oturumlar bunun yerine { $agent } ajanının kendi varsayılan modeliyle başlar.
+settings-default-effort-without = { $model } modelinde Effort düzeyi yok. Oturumlar varsayılan “{ $effort }” Effort düzeyi olmadan başlar.
+settings-default-effort-near = { $model } modelinde varsayılan “{ $effort }” Effort düzeyi yok. Oturumlar modeldeki en yakın düzeyle başlar.
+settings-default-effort-not-on-model = Varsayılan “{ $effort }” Effort düzeyi { $model } ile kullanılamaz. Oturumlar bunun yerine { $agent } ajanının kendi varsayılan Effort düzeyiyle başlar.
+settings-default-effort-not-on-any = Varsayılan “{ $effort }” Effort düzeyi hiçbir { $agent } modeliyle kullanılamaz. Oturumlar bunun yerine { $agent } ajanının kendi varsayılan Effort düzeyiyle başlar.
+
+## サイドバー
+
+settings-sidebar = Kenar çubuğu
+settings-sidebar-value-no-headings = Worktree başlığı yok
+settings-sidebar-value-headings = { $count } worktree başlığı
+settings-sidebar-value-items = { $count } öğe · { $hidden } gizli
+settings-sidebar-words = worktree başlıkları kendi durumlarınız kenar çubuğu öğeleri yeniden sırala diğer araçlar ilk sırayı geri yükle
+
+settings-items = Kenar çubuğu öğeleri
+settings-items-description = Yeniden sıralamak için sürükleyin veya ↑↓ kullanın. Bir eklentinin eklediği öğeyi kenar çubuğunda gizlemek için kapatın; öğeyi yine “Ayarlar” üstündeki “Diğer araçlar” içinden açabilirsiniz.
+settings-items-reset = İlk sırayı geri yükle
+settings-items-drag = Yeniden sıralamak için sürükleyin
+settings-items-show = { $item } öğesini kenar çubuğunda göster
+settings-items-of-gasho = Gasho’nun parçası
+settings-items-of-plugin = { $plugin } eklentisi
+settings-items-of-plugin-hidden = { $plugin } eklentisi · “Diğer araçlar” içinde
+settings-items-more = Diğer araçlar
+settings-items-more-holds = { $count } gizli öğe içerir. Her zaman “Ayarlar” üstündedir
+settings-items-more-empty = Yalnızca gizli öğe varsa görünür
+settings-items-last = Her zaman en sonda
+
+settings-headings = Worktree başlıkları
+settings-headings-description = Kenar çubuğunda worktree’ler “Kendi durumlarınız” seçeneğiyle gruplandığında kullanılan başlıklar. Tüm cihazlarda aynıdır.
+settings-headings-count = { $count } başlık
+settings-headings-help = Başlıkları bu sırayla görmek için kenar çubuğundaki worktree listesinin ▤ menüsünü açıp “Kendi durumlarınız” seçeneğiyle gruplayın. Bir worktree’yi bir başlığın altına koymak için başlığın üzerine sürükleyin. Başlık altına koymadığınız ve başlığı silinen worktree’ler en sondaki “Diğer” altında listelenir. Başlıklar ve altlarındaki worktree’ler tüm cihazlarda aynıdır.
+settings-headings-none = Henüz başlık yok. Tüm worktree’ler “Diğer” altında listelenir.
+settings-headings-add = Başlık ekle
+settings-headings-delete = Sil
+settings-headings-too-long = Başlığın adı en fazla { $max } karakter olabilir.
+settings-move-up = Yukarı taşı
+settings-move-down = Aşağı taşı
+
+## プラグイン
+
+settings-plugins = Eklentiler
+settings-plugins-words = eklenti ayarları
+settings-plugin-description = Eklentinin ayarları.
+
+## バージョン
+
+settings-versions = Sürümler
+settings-versions-words = sürümler gasho-hub gasho-daemon gasho-gpui kopyala güncelle
+settings-versions-description = Gasho’nun şu anda çalışan sürümleri. Bir sorun bildirirken tümünü kopyalayıp yapıştırın.
+settings-versions-hub = Gasho sunucusu (gasho-hub)
+settings-versions-build = Uygulama derlemesi
+settings-versions-plugin-api = Eklenti API
+settings-versions-daemon = gasho-daemon ({ $name })
+settings-versions-plugin-api-of = Eklenti API { $version }
+settings-versions-line = { $version } ({ $details })
+settings-versions-copy = Sürümleri kopyala
+settings-versions-copied = Kopyalandı
+settings-versions-update = { $version } sürümüne güncelle
+settings-versions-newer = { $version } yayımlandı
+settings-versions-open-updates = Cihazlar ekranındaki güncellemeleri aç
+
+## Errors
+
+settings-file-missing = Ayar dosyası bulunamadı.
+settings-not-changed = Ayar değiştirilemedi
+settings-not-changed-because = Ayar değiştirilemedi. { $error }
+settings-change-timed-out = Ayarın değiştirilmesi zaman aşımına uğradı.
+settings-change-connection-lost = Ayar değiştirilirken bağlantı kesildi.
+settings-not-saved = Kaydedilemedi: { $error }
+settings-refused = Gasho sunucusu reddetti.
+settings-no-answer = Yanıt gelmedi.

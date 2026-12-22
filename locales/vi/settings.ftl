@@ -1,0 +1,173 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+### 設定 (src/ui/settings.rs, src/ui/settings/nav.rs).
+
+## The list of the settings (src/ui/settings/nav.rs)
+
+settings-title = Cài đặt
+settings-none-found = Không có cài đặt nào khớp.
+settings-agents-heading = Mặc định cho phiên mới
+settings-every-device = Giống nhau trên mọi thiết bị
+
+## 一般
+
+settings-general = Chung
+settings-general-value-on = Gửi bằng Ctrl+Enter: Bật
+settings-general-value-off = Gửi bằng Ctrl+Enter: Tắt
+settings-general-words = gửi bằng Ctrl+Enter xuống dòng dòng mới Return
+
+settings-ctrl-enter-send = Gửi bằng Ctrl+Enter
+settings-ctrl-enter-send-description = Khi bật, Enter xuống dòng trong ô nhập, còn Ctrl+Enter (⌘+Enter trên macOS) sẽ gửi. Khi tắt, Enter sẽ gửi, còn Shift+Enter xuống dòng.
+settings-ctrl-enter-send-not-saved = Không thể lưu cách gửi tin nhắn. { $error }
+
+## 表示
+
+settings-display = Hiển thị
+settings-display-value = Chữ trò chuyện { $size }px
+settings-display-words = cỡ chữ cuộc trò chuyện phông chữ mẫu đặt lại về mặc định
+settings-this-device = Chỉ thiết bị này
+
+settings-text-size = Cỡ chữ cuộc trò chuyện
+settings-text-size-description = Chữ của cuộc trò chuyện trên màn hình phiên. Chữ trong ô nhập không thay đổi.
+settings-text-size-standard = { " " }(mặc định)
+settings-text-size-reset = Đặt lại về mặc định
+settings-text-size-smaller = Nhỏ hơn
+settings-text-size-larger = Lớn hơn
+settings-text-size-sample = Mẫu
+settings-text-size-not-saved = Không thể lưu cỡ chữ. { $error }
+
+settings-sample-request = Nút đăng nhập đôi khi không bấm được. Hãy tìm nguyên nhân và sửa giúp tôi
+settings-sample-cause = Nguyên nhân là điều kiện vô hiệu hóa nút. Địa chỉ email có **dấu cách** ở đầu hoặc cuối bị coi là không hợp lệ.
+settings-sample-trimmed = Dấu cách ở đầu và cuối địa chỉ nay được loại bỏ trước khi kiểm tra
+settings-sample-tested = Đã thêm một bài kiểm thử cho `LoginForm`
+
+## 通知
+
+settings-notifications = Thông báo
+settings-notifications-on = Bật · { $count } loại
+settings-notifications-off = Tắt
+settings-notifications-words = thông báo trên máy tính thông báo trên thiết bị này thông báo trên trang chủ xong chờ bạn sẵn sàng nhận prompt lỗi
+
+settings-notify = Thông báo trên thiết bị này
+settings-notify-description = Khi Gasho đang chạy, thông báo của hệ thống chỉ hiển thị tên phiên và loại thông báo, không hiển thị nội dung cuộc trò chuyện. Thiết bị này không nhận thông báo khi Gasho đang ở phía trước.
+settings-notify-choose = Bật để chọn những loại bạn muốn được thông báo.
+settings-notify-not-saved = Không thể lưu cài đặt thông báo. { $error }
+
+settings-home-notify = Thông báo trên Trang chủ
+settings-home-notify-description = Các loại hiển thị trong danh sách trên Trang chủ, trong con số bên cạnh “Trang chủ” và trên biểu tượng chuông trong thanh bên và các tab. Giống nhau trên mọi thiết bị. Thông báo thuộc loại bạn tắt vẫn được giữ lại. “Thông báo trên thiết bị này” quyết định loại nào được gửi đến thiết bị này.
+
+settings-notify-done = Xong
+settings-notify-done-note = Khi agent phản hồi xong
+settings-notify-permission = Chờ bạn
+settings-notify-permission-note = Khi một yêu cầu cấp quyền, câu hỏi hoặc kế hoạch cần bạn trả lời
+settings-notify-idle = Sẵn sàng nhận prompt
+settings-notify-idle-note = Khi không có prompt mới trong một lúc sau phản hồi
+settings-notify-error = Lỗi
+settings-notify-error-note = Khi một phiên dừng vì lỗi
+
+## The agents' defaults
+
+settings-agent-default = Mặc định của { $agent }
+settings-no-effort = Không có Effort
+settings-claude-words = agent mặc định mô hình mặc định Effort mặc định Opus Fable Sonnet Haiku
+settings-agent-words = agent mặc định mô hình Effort
+settings-qwen-words = agent mặc định mô hình Effort không suy nghĩ
+
+settings-default-agent = Đặt làm agent mặc định
+settings-default-agent-claude = “+” sẽ khởi chạy Claude Code. Mục này tự tắt khi bạn đặt agent khác làm mặc định.
+settings-default-agent-other = “+” sẽ khởi chạy { $agent }, hoặc Claude Code trên máy chủ làm việc không dùng được { $agent }. Tắt mục này để trở lại Claude Code.
+
+settings-claude-model-description = Mô hình cho các phiên Claude Code mới, dù bắt đầu từ màn hình, từ plugin hay bằng gasho-daemon session launch. Sau khi phiên bắt đầu, bạn có thể chuyển mô hình của phiên đó ở ô nhập. Không áp dụng khi mở lại hoặc fork phiên.
+settings-claude-effort-description = Effort cho các phiên Claude Code mới. Nếu mô hình không có mức này, phiên sẽ bắt đầu với mức gần nhất mà mô hình có. Không áp dụng khi mở lại hoặc fork phiên.
+settings-agent-model-description = Mô hình và Effort cho các phiên { $agent } mới, dù bắt đầu từ màn hình, từ plugin hay bằng gasho-daemon session launch. Nếu { $agent } trên máy chủ làm việc không có mô hình hoặc Effort đó, phiên sẽ bắt đầu mà không dùng mục đó và cho biết điều này trên màn hình. Không áp dụng khi mở lại hoặc fork phiên.
+settings-agent-model-description-near = Mô hình và Effort cho các phiên { $agent } mới, dù bắt đầu từ màn hình, từ plugin hay bằng gasho-daemon session launch. Nếu { $agent } trên máy chủ làm việc không có mô hình đó, phiên sẽ bắt đầu mà không dùng mô hình đó. Nếu mô hình không có Effort đó, mức gần nhất sẽ được dùng. Cả hai trường hợp đều được cho biết trên màn hình. Không áp dụng khi mở lại hoặc fork phiên.
+
+settings-model-own = Theo cài đặt trong { $agent } trên máy chủ làm việc
+settings-model-not-listed = Không có trong danh sách
+settings-model-not-listed-claude = Không có trong danh sách của Claude Code trên máy chủ làm việc này
+settings-model-not-on-pro = Không dùng được với gói Pro
+settings-more-models = Mô hình khác
+settings-no-fable-on-pro = Không thể dùng Fable trên máy chủ làm việc thuộc gói Pro. Dù mô hình mặc định là Fable, các phiên ở đó vẫn bắt đầu với mô hình mặc định của Claude Code.
+settings-no-models-yet = Hãy mở một phiên { $agent } để chọn từ danh sách mô hình của { $agent } tại đây.
+
+settings-claude-effort-own = Bắt đầu theo cài đặt của Claude Code trên máy chủ làm việc (effortLevel).
+settings-agent-effort-own = Bắt đầu theo cài đặt của { $agent }.
+settings-model-without-effort = { $model } không có các mức Effort.
+settings-effort-none = Không suy nghĩ
+settings-effort-none-note = Trả lời mà không suy nghĩ
+settings-effort-minimal-note = Trả lời gần như không suy nghĩ
+settings-effort-ultra-note = Suy nghĩ lâu nhất và tự chia nhỏ công việc
+
+settings-default-model-gone = Mô hình mặc định “{ $model }” không có trong danh sách của { $agent } trên máy chủ làm việc nào. Thay vào đó, các phiên sẽ bắt đầu với mô hình mặc định của { $agent }.
+settings-default-effort-without = { $model } không có các mức Effort. Các phiên sẽ bắt đầu mà không dùng Effort mặc định “{ $effort }”.
+settings-default-effort-near = { $model } không có Effort mặc định “{ $effort }”. Các phiên sẽ bắt đầu với mức gần nhất mà mô hình có.
+settings-default-effort-not-on-model = Không thể dùng Effort mặc định “{ $effort }” với { $model }. Thay vào đó, các phiên sẽ bắt đầu với Effort mặc định của { $agent }.
+settings-default-effort-not-on-any = Không thể dùng Effort mặc định “{ $effort }” với bất kỳ mô hình nào của { $agent }. Thay vào đó, các phiên sẽ bắt đầu với Effort mặc định của { $agent }.
+
+## サイドバー
+
+settings-sidebar = Thanh bên
+settings-sidebar-value-no-headings = Không có đề mục worktree
+settings-sidebar-value-headings = { $count } đề mục worktree
+settings-sidebar-value-items = { $count } mục · { $hidden } mục ẩn
+settings-sidebar-words = đề mục worktree trạng thái tự đặt mục trong thanh bên đổi thứ tự công cụ khác khôi phục thứ tự ban đầu
+
+settings-items = Các mục trong thanh bên
+settings-items-description = Kéo hoặc dùng ↑↓ để đổi thứ tự. Tắt một mục do plugin thêm để ẩn mục đó khỏi thanh bên; bạn vẫn có thể mở từ “Công cụ khác” phía trên “Cài đặt”.
+settings-items-reset = Khôi phục thứ tự ban đầu
+settings-items-drag = Kéo để đổi thứ tự
+settings-items-show = Hiện { $item } trong thanh bên
+settings-items-of-gasho = Thuộc Gasho
+settings-items-of-plugin = Plugin { $plugin }
+settings-items-of-plugin-hidden = Plugin { $plugin } · Trong “Công cụ khác”
+settings-items-more = Công cụ khác
+settings-items-more-holds = Chứa { $count } mục ẩn. Luôn ở phía trên “Cài đặt”
+settings-items-more-empty = Chỉ xuất hiện khi có mục ẩn
+settings-items-last = Luôn ở cuối
+
+settings-headings = Đề mục worktree
+settings-headings-description = Các đề mục dùng khi thanh bên nhóm worktree theo “Trạng thái tự đặt”. Giống nhau trên mọi thiết bị.
+settings-headings-count = { $count } đề mục
+settings-headings-help = Để xem các đề mục theo thứ tự này, hãy mở menu ▤ của danh sách worktree trong thanh bên và nhóm theo “Trạng thái tự đặt”. Kéo worktree vào một đề mục để đặt vào đó. Các worktree chưa thuộc đề mục nào và các worktree có đề mục đã bị xóa nằm trong “Khác” ở cuối. Các đề mục và worktree trong đó giống nhau trên mọi thiết bị.
+settings-headings-none = Chưa có đề mục nào. Mọi worktree đều nằm trong “Khác”.
+settings-headings-add = Thêm đề mục
+settings-headings-delete = Xóa
+settings-headings-too-long = Tên đề mục chỉ được dài tối đa { $max } ký tự.
+settings-move-up = Di chuyển lên
+settings-move-down = Di chuyển xuống
+
+## プラグイン
+
+settings-plugins = Plugin
+settings-plugins-words = cài đặt plugin
+settings-plugin-description = Cài đặt của plugin.
+
+## バージョン
+
+settings-versions = Phiên bản
+settings-versions-words = phiên bản gasho-hub gasho-daemon gasho-gpui sao chép cập nhật
+settings-versions-description = Các phiên bản Gasho đang chạy. Khi báo lỗi, hãy sao chép tất cả và dán vào.
+settings-versions-hub = Máy chủ Gasho (gasho-hub)
+settings-versions-build = Bản dựng ứng dụng
+settings-versions-plugin-api = API plugin
+settings-versions-daemon = gasho-daemon ({ $name })
+settings-versions-plugin-api-of = API plugin { $version }
+settings-versions-line = { $version } ({ $details })
+settings-versions-copy = Sao chép phiên bản
+settings-versions-copied = Đã sao chép
+settings-versions-update = Cập nhật lên { $version }
+settings-versions-newer = Đã có { $version }
+settings-versions-open-updates = Mở phần cập nhật trong màn hình “Thiết bị”
+
+## Errors
+
+settings-file-missing = Không tìm thấy tệp cài đặt.
+settings-not-changed = Không thể thay đổi cài đặt
+settings-not-changed-because = Không thể thay đổi cài đặt. { $error }
+settings-change-timed-out = Đã hết thời gian chờ khi thay đổi cài đặt.
+settings-change-connection-lost = Đã mất kết nối trong khi thay đổi cài đặt.
+settings-not-saved = Không thể lưu: { $error }
+settings-refused = Máy chủ Gasho đã từ chối.
+settings-no-answer = Không nhận được phản hồi.

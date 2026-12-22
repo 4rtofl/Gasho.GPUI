@@ -1,0 +1,262 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+### The app as a whole: connecting, registering, launching, the command palette, errors.
+
+## Desktop notifications (src/notify.rs)
+
+app-notification-done = { $session } a terminat
+app-notification-error = { $session } s-a oprit din cauza unei erori
+app-notification-question = { $session } are o întrebare
+app-notification-plan = { $session } așteaptă aprobarea planului
+app-notification-permission = { $session } așteaptă o permisiune
+app-notification-idle = { $session } este gata de un nou prompt
+app-notification-open = Deschide
+
+## Before the connection (src/ui/auth.rs)
+
+app-connecting = Se conectează la gasho-hub…
+app-connect-failed = Nu se poate realiza conexiunea la gasho-hub
+app-connect-failed-note = Verificați URL-ul serverului, apoi încercați din nou.
+app-server-url = URL-ul serverului
+app-reconnect = Reconectează
+app-register-again = Înregistrează din nou
+app-register-title = Înregistrează acest dispozitiv
+app-register-note = Pentru a folosi Gasho, înregistrați acest dispozitiv cu un cod de înregistrare.
+app-registration-code = Cod de înregistrare
+app-device-name = Numele acestui dispozitiv
+app-code-how = Obțineți un cod de înregistrare într-unul dintre aceste moduri. Codul este valabil 10 minute și poate fi folosit o singură dată.
+app-code-by-command = Rulați { $command } pe serverul Gasho
+app-code-by-device = Pe un dispozitiv înregistrat, deschideți ecranul Dispozitive din Gasho
+app-connects-to = Server: { $url }
+app-change-server = Modifică
+
+## Over the page: the app and the Gasho server do not go together (src/ui/pages.rs)
+
+app-hub-outdated = Serverul Gasho (gasho-hub) are o versiune mai veche decât această aplicație, așa că unele funcții nu vor funcționa corect. Actualizați serverul Gasho din ecranul Dispozitive.
+app-outdated = Aplicația GPUI (gasho-gpui) are o versiune mai veche decât serverul Gasho, așa că unele funcții nu vor funcționa corect. Actualizați aplicația GPUI.
+app-open-devices = Deschide Dispozitive
+app-open-releases = Deschide versiunile aplicației GPUI
+
+## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
+
+app-home = Acasă
+app-worktree-not-listed = Acest worktree nu este în bara laterală.
+app-worktree-empty = Acest worktree nu are sesiuni. Porniți una cu „+” din dreapta filelor sau redeschideți o conversație anterioară din istoricul din stânga.
+app-worktree-of-registered = Este un worktree al unui depozit adăugat, așa că rămâne în bara laterală cât timp apare în lista Git.
+app-worktree-of-registered-named = Este un worktree al unui depozit adăugat ({ $repo }), așa că rămâne în bara laterală cât timp apare în lista Git.
+app-worktree-forget = Elimină din bara laterală
+app-session-starting = Sesiunea pornește. Va apărea în scurt timp.
+app-session-not-gasho = Această sesiune nu este afișată, pentru că nu a fost pornită din Gasho.
+app-session-missing = Această sesiune nu a fost găsită. S-a încheiat sau gasho-daemon de pe acest server de lucru nu este conectat.
+app-session-missing-on = Această sesiune nu a fost găsită. S-a încheiat sau gasho-daemon de pe { $server } nu este conectat.
+
+## The command palette (src/ui/palette.rs, src/ui/mod.rs)
+
+app-palette-search = Caută worktree-uri, sesiuni și acțiuni
+app-palette-none = Niciun rezultat pentru „{ $query }”
+app-palette-move = Navighează
+app-palette-run = Execută
+app-palette-toggle = Deschide sau închide
+app-palette-actions = Acțiuni
+app-palette-pages = Pagini
+app-palette-worktrees = Worktree-uri
+app-palette-sessions = Sesiuni
+app-palette-open-sidebar = Deschide bara laterală
+app-palette-fold-sidebar = Restrânge bara laterală
+app-palette-next = Mergi la worktree-ul următor
+app-palette-no-next = Acesta este ultimul worktree din bara laterală.
+app-palette-previous = Mergi la worktree-ul anterior
+app-palette-no-previous = Acesta este primul worktree din bara laterală.
+app-palette-delete-session = Șterge sesiunea deschisă…
+app-palette-no-session = Disponibil când este deschisă o sesiune.
+app-palette-new-session = Sesiune nouă…
+app-palette-repos = Adaugă sau elimină depozite…
+app-palette-clone = Clonează un depozit…
+app-palette-settings = Setări
+app-palette-accounts = Conturi
+app-palette-branch = Ramura { $branch }
+app-palette-folder = Folderul { $folder }
+
+## The fields made with the window (src/ui/mod.rs): what each says while it is empty
+
+app-new-name = Nume nou
+app-new-heading-name = Numele noii secțiuni
+app-heading-name = Numele secțiunii
+app-filter-conversations = Filtrează după prompt sau prima linie
+app-search-settings = Caută în setări
+app-login-code = Cod
+app-api-name = Exemplu: Server de inferență al firmei
+app-reaction-name = Exemplu: epic-review
+app-folder-name = Exemplu: my-workspace
+app-clone-repo = owner/name sau un URL GitHub
+app-clone-folder = Dacă e gol, numele depozitului
+app-other-answer = Altceva (răspundeți cu propriile cuvinte)
+app-plan-feedback = Spuneți ce trebuie schimbat, iar Claude va reface planul
+app-screen-feedback = Spuneți-i agentului { $agent } motivul sau ce să facă în schimb (opțional)
+
+## Starting a session (src/launch.rs, src/ui/mod.rs)
+
+app-agent-needs-model = Pentru a-l folosi, setați un model și o cheie API în ~/.qwen/ pe { $server }.
+app-agent-needs-login = Pentru a-l folosi, rulați { $command } pe { $server }.
+app-agent-not-checked = Nu se poate verifica { $agent } pe { $server }.
+app-launch-tip = { $action }: { $agent } (clic dreapta sau apăsare lungă pentru a alege un agent)
+app-no-server-launches = Niciun server de lucru nu poate porni o sesiune.
+app-folder-missing = Introduceți un folder.
+app-launched = Sesiune pornită
+app-launched-warning = Sesiune pornită ({ $warning })
+app-launch-failed = Nu s-a putut porni
+app-launch-failed-why = Nu s-a putut porni: { $error }
+app-not-launched = Nu s-a putut porni.
+app-not-launched-in = Sesiune nouă în „{ $worktree }”: { $why }
+app-unknown-reason = motiv necunoscut
+app-register-folder-in-panel = Puteți adăuga acest folder cu „Adaugă un depozit”, din bara laterală.
+app-register-folder-in-menu = Puteți adăuga acest folder cu „Adaugă sau elimină depozite…”, din meniul de filtrare.
+
+## The open session (src/ui/mod.rs)
+
+app-result-lost = Conexiunea s-a pierdut înainte de primirea rezultatului. Dacă mesajul nu a ajuns, trimiteți-l din nou.
+app-refused = gasho-hub nu a acceptat cererea: { $error }
+app-send-failed = Nu s-a putut trimite
+app-send-failed-why = Nu s-a putut trimite: { $error }
+app-not-sent = Nu s-a putut trimite.
+app-sent-unknown = Conexiunea la serverul Gasho s-a pierdut, așa că este posibil ca promptul să nu fi fost trimis. Un prompt care ajunge în timp ce Claude lucrează apare în conversație după ce Claude termină. Dacă nu apare, puneți-l înapoi în caseta de mesaj și trimiteți-l din nou.
+app-sent-unknown-unread = Conexiunea la serverul Gasho s-a pierdut, așa că este posibil ca promptul să nu fi fost trimis. Un prompt care ajunge în timp ce Claude lucrează apare în conversație după ce Claude termină. Derulați în sus pentru a încărca ce s-a spus cât timp nu a existat conexiune. Dacă nu apare nici acolo, puneți-l înapoi în caseta de mesaj și trimiteți-l din nou.
+app-hub-connection-lost = Conexiunea la gasho-hub s-a pierdut.
+app-resume-unknown = Conexiunea s-a pierdut, așa că este posibil ca sesiunea să nu fi fost reluată.
+app-stopped = Întrerupt
+app-stop-failed = Nu s-a putut întrerupe
+app-task-not-stopped = Nu s-a putut opri.
+app-task-stop-failed = Nu s-a putut opri
+app-not-answered = Nu s-a putut trimite răspunsul.
+app-cancel-failed = Nu s-a putut anula
+app-background-not-kept = Nu s-a putut salva dacă lista activităților din fundal este deschisă. { $error }
+app-skills-outdated = gasho-daemon de pe acest server de lucru este prea vechi pentru a sugera abilități. Actualizați gasho-daemon.
+app-skills-failed = Nu s-au putut încărca abilitățile: { $error }
+app-skills-not-loaded = motiv necunoscut
+app-skills-loading = Se încarcă abilitățile…
+
+## Files attached and saved (src/ui/mod.rs)
+
+app-attach-unavailable = În această sesiune nu se pot atașa fișiere.
+app-attach-remove = În această sesiune nu se pot atașa fișiere. Eliminați atașamentele.
+app-attach-pick = Alegeți fișierele de atașat
+app-attach-pick-failed = Nu s-a putut deschide selectorul de fișiere: { $error }
+app-save-where-failed = Nu s-a putut deschide dialogul de salvare: { $error }
+app-file-saved = Salvat: { $path }
+app-file-not-saved = Nu s-a putut salva: { $error }
+
+## Past conversations (src/ui/mod.rs)
+
+app-history-not-loaded = Nu s-au putut încărca conversațiile anterioare.
+app-history-not-reopened = Nu s-a putut redeschide conversația.
+app-history-read-failed = Nu s-a putut încărca istoricul. { $error }
+app-history-resume-failed = Nu s-a putut relua. { $error }
+
+## Told over the page (src/ui/mod.rs)
+
+app-log-out-failed = Nu s-a putut ieși din cont: { $error }
+app-not-marked-read = Nu s-a putut marca drept citit: { $error }
+app-worktree-not-moved = Nu s-a putut muta „{ $worktree }” ({ $reason }).
+app-sidebar-not-kept = Nu s-a putut salva starea barei laterale. { $error }
+
+## An agent on a working server (src/state.rs)
+
+app-agent-available = Disponibil
+app-agent-logged-out = Neautentificat
+app-agent-unknown = Nu s-a putut verifica
+app-agy-missing = agy nu a fost găsit (puneți-l în PATH sau indicați-l prin GASHO_AGY_BIN)
+app-agy-hub-outdated = Pentru a-l folosi, actualizați serverul Gasho la { $version } sau la o versiune ulterioară
+
+## The card of an issue or a pull request of GitHub (src/github_refs.rs)
+
+app-ref-done = Finalizat
+app-ref-not-planned = Neplanificat
+app-ref-merged = Îmbinat
+app-ref-closed = Închis
+app-ref-issue-opened = a deschis acest issue pe { $date }
+app-ref-pr-opened = a deschis acest PR pe { $date }
+app-ref-pr-merged = · închis pe { $date }
+app-ref-files = { $count ->
+    [one] { $count } fișier
+    [few] { $count } fișiere
+   *[other] { $count } de fișiere
+}
+app-ref-no-changes = Fără modificări
+app-ref-sub-issues = Sub-issue-uri { $done }/{ $total }
+app-ref-no-sub-issues = Fără sub-issue-uri
+app-ref-comments = { $count ->
+    [one] { $count } comentariu
+    [few] { $count } comentarii
+   *[other] { $count } de comentarii
+}
+app-ref-closed-on = Închis pe { $date }
+app-ref-missing = #{ $number } nu a fost găsit
+app-ref-failed = Nu s-a putut încărca de pe GitHub
+app-ref-gh-logged-out = gh nu este autentificat pe acest server de lucru. Pentru a vedea conținutul, rulați acolo gh auth login, într-un terminal.
+app-ref-rate-limit = S-a atins limita API-ului. Încercați din nou peste un timp.
+app-ref-gh-missing = gh nu este instalat pe acest server de lucru.
+
+## Small parts
+
+app-resize-tip = Trageți pentru a modifica lățimea (dublu clic pentru lățimea inițială)
+app-undo = Anulează acțiunea
+app-badge = { $count ->
+    [one] { $count } sesiune vă așteaptă
+    [few] { $count } sesiuni vă așteaptă
+   *[other] { $count } de sesiuni vă așteaptă
+}
+app-desktop-comment = Aplicația nativă { $name }
+
+## Errors of the settings file (src/config.rs, src/session.rs)
+
+app-config-no-place = Nu se poate stabili locul fișierului de setări (setați { $variable })
+app-config-failed = Fișierul de setări nu poate fi citit sau scris: { $error }
+
+## Errors of gasho-hub's answers (src/hub.rs)
+
+app-hub-unauthorized = Înregistrarea acestui dispozitiv nu mai este valabilă. Înregistrați-l din nou.
+app-hub-too-old = Acest gasho-hub este prea vechi. Protocolul lui este { $protocol }, iar această aplicație funcționează cu { $from }–{ $to }.
+app-hub-too-new = Această aplicație GPUI este prea veche. Protocolul gasho-hub este { $protocol }, iar această aplicație funcționează cu { $from }–{ $to }.
+app-hub-url = URL-ul trebuie să înceapă cu http:// sau https://: { $url }
+app-hub-not-there = { $url } nu răspunde ca gasho-hub ({ $why }). { $then }
+app-hub-not-where-told = { $hub }, adresa indicată de { $url }, nu răspunde ca gasho-hub ({ $why })
+app-hub-no-answer = Nu se poate realiza conexiunea: { $error }
+app-hub-unreachable = Nu se poate realiza conexiunea la gasho-hub: { $error }
+app-hub-status = { $what } a returnat { $status }
+app-hub-status-why = gasho-hub a returnat { $status }: { $why }
+app-hub-odd-answer = Răspunsul de la { $path } nu are forma unui răspuns gasho-hub
+app-hub-not-ok = { $path } a returnat ok: false
+app-hub-path-unread = Nu se poate citi { $path }: { $error }
+app-hub-not-json = Răspunsul de la { $path } nu este JSON cu { "{" }"hub"{ "}" }
+app-hub-not-url = Valoarea hub din { $path } nu este un URL: { $value }
+app-hub-no-cookie = Răspunsul gasho-hub nu conține cookie-ul gasho_device
+app-hub-answer-unread = Nu se poate citi răspunsul: { $error }
+app-hub-file-unread = Nu s-a putut citi fișierul ({ $status })
+app-hub-file-unread-why = Nu s-a putut citi fișierul ({ $status }): { $why }
+app-hub-file-cut = Nu s-a putut citi tot fișierul: { $error }
+app-hub-file-too-large = Fișierul este prea mare (limită: { $limit } MiB)
+app-hub-image-failed = Nu s-a putut citi imaginea: { $error }
+app-hub-image-unread = Nu s-a putut citi imaginea ({ $status })
+app-hub-download-failed = Nu s-a putut descărca fișierul ({ $status })
+app-hub-download-failed-why = Nu s-a putut descărca fișierul ({ $status }): { $why }
+app-hub-save-cut = Nu s-a putut salva tot fișierul: { $error }
+app-hub-save-not-placed = Nu s-a putut pune fișierul în locul ales pentru salvare: { $error }
+app-hub-no-temporary = Nu s-a putut crea un fișier temporar
+app-hub-no-temporary-why = Nu s-a putut crea un fișier temporar: { $error }
+
+## Errors of the connection to gasho-hub (src/ws.rs)
+
+app-ws-url = Nu se poate realiza conexiunea la { $url }: { $error }
+app-ws-cookie = Tokenul salvat nu poate fi pus într-un cookie
+app-ws-no-wait = Nu se poate pregăti așteptarea pentru WebSocket: { $error }
+app-ws-no-thread = Nu se poate porni firul de execuție pentru WebSocket: { $error }
+app-ws-over = Conexiunea la gasho-hub este închisă
+app-ws-handshake = Handshake-ul a expirat
+app-ws-ping = gasho-hub nu răspunde la ping
+app-ws-closed = gasho-hub a închis conexiunea
+app-ws-closed-code = gasho-hub a închis conexiunea ({ $code })
+app-ws-closed-why = gasho-hub a închis conexiunea ({ $code }: { $reason })
+app-ws-kind = Nu se poate aștepta pe acest tip de conexiune
+app-ws-address = Nu s-a găsit nicio adresă pentru { $host }

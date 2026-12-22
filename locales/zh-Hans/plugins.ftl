@@ -1,0 +1,124 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+### プラグイン.
+
+## The tabs, and what is under them while there is none to show
+
+plugins-title = 插件
+plugins-search = 按名称或功能搜索
+plugins-tab-installed = 已安装
+plugins-tab-find = 浏览
+plugins-tab-updates = 更新
+plugins-none-match = 没有匹配的插件。
+plugins-none-to-update = 没有可更新的插件。
+plugins-none-installed = 尚未安装插件。
+plugins-no-catalog = 没有 GashoPlugins 的插件列表。
+plugins-catalog-loading = 正在加载插件列表…
+plugins-catalog-empty = GashoPlugins 中没有插件。
+plugins-catalog-not-loaded = 尚未加载插件列表。
+plugins-on-server = Gasho 服务器上已安装的插件。
+plugins-catalog-failed = 无法加载插件列表：{ $why }
+
+## Updating them all
+
+plugins-update-all = 全部更新（{ $count }）
+plugins-updating-all = 正在更新（{ $index }/{ $total }）：{ $name }
+plugins-update-all-ask = 要更新 { $count } 个插件吗？
+plugins-update-all-how = 逐个从 GashoPlugins 下载新版本并替换。替换后，已打开的界面和 gasho-daemon 会立即运行新版本。
+plugins-update-all-failed-one = 无法更新的插件保持不变，其余的继续更新。
+plugins-update-all-leaving = 如果离开此页面，正在更新的插件会完成更新，但其后的插件不再更新。
+plugins-confirm-update = 更新
+
+## A card and its button
+
+plugins-actions = { $count } 种操作
+plugins-asks = 它会请求 Gasho 执行的操作
+plugins-install = 安装
+plugins-installing = 正在安装…
+plugins-installed = 已安装
+plugins-is-installed = 已安装
+plugins-update = 更新
+plugins-updating = 正在更新…
+plugins-updated = 已更新
+
+## What a plugin may do, one to a line
+
+plugins-may-input = 向会话发送消息
+plugins-may-launch = 启动会话
+plugins-may-remove-session = 删除会话
+plugins-may-remove-worktree = 删除 worktree
+plugins-may-notification = 接收会话通知
+plugins-may-terminal = 打开终端
+plugins-permissions = 权限：{ $permissions }
+
+## What is to know of a plugin, on its card and in its detail
+
+plugins-not-running = 未在工作服务器上运行。
+plugins-old-daemon = 有工作服务器的 gasho-daemon 版本过旧。
+plugins-not-in-catalog = 不在 GashoPlugins 的插件列表中。
+plugins-absorbed = 此功能已并入 Gasho。请卸载该插件。
+plugins-two-themes = 启用了两个或更多主题，当前使用的是 { $theme }。请禁用不使用的主题。
+plugins-version-needs-api = { $version } 需要 API { $api }。
+plugins-needs-api = 此版本的 Gasho 无法使用该插件（需要插件 API { $api }）。
+plugins-disabled = 已禁用。
+plugins-in-development = 开发中（从文件夹链接）
+plugins-web-part = 它为界面添加的部分无法在 Gasho 桌面应用中运行（请在浏览器中使用 Gasho）。
+
+## Its detail
+
+plugins-asks-nothing = 不会操作会话或 worktree
+plugins-where = 运行位置
+plugins-where-everywhere = 应用内和所有工作服务器
+plugins-where-app = 仅在应用内
+plugins-open-settings = 打开此插件的设置
+plugins-enabled-at-once = 安装后立即启用。
+plugins-detail-installing = 正在安装…
+plugins-detail-updating = 正在更新…
+plugins-detail-changing = 正在更改…
+plugins-update-to = 更新到 v{ $version }
+plugins-enable = 启用
+plugins-disable = 禁用
+plugins-remove = 卸载
+plugins-remove-link = 卸载（删除链接）
+plugins-disabled-everywhere = 已禁用，因此未在任何工作服务器上运行。
+plugins-no-working-servers = 还没有注册工作服务器。
+
+## How its part on a working server stands
+
+plugins-state-running = 正在运行
+plugins-state-stopped = 正在启动
+plugins-state-off = 不运行
+plugins-state-old = gasho-daemon 版本过旧
+plugins-state-failed = 失败
+
+## Before it is installed
+
+plugins-install-ask = 要安装 { $name } 吗？
+plugins-version-description = { $version } · { $description }
+plugins-install-note = 安装后立即启用。插件以与 Gasho 自身界面相同的权限运行。
+plugins-install-servers = 在工作服务器上运行的部分，会在所有工作服务器上运行（包括以后注册的）。
+
+## Removing it, with 元に戻す
+
+plugins-removed = 已卸载 { $name }
+plugins-restored = 已恢复 { $name }
+
+## Its settings
+
+plugins-setting-shared = 所有设备共用
+plugins-not-a-number = 请输入数字。
+
+## Errors
+
+plugins-not-installed-now = 安装失败。
+plugins-not-updated = 更新失败。
+plugins-not-updated-to = 无法更新到 { $version }。
+plugins-not-removed = 卸载失败。
+plugins-failed-why = { $failed }{ $why }
+plugins-waiting = 另一项更改仍在进行中。
+plugins-is-missing = 未安装该插件。
+plugins-is-disabled = 该插件已禁用。
+plugins-api-unsupported = 不支持此版本的插件 API。
+plugins-result-unknown = 与 Gasho 服务器的连接已断开，结果未知。

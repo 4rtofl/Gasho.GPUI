@@ -1,0 +1,188 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+### 設定 (src/ui/settings.rs, src/ui/settings/nav.rs).
+
+## The list of the settings (src/ui/settings/nav.rs)
+
+settings-title = Ρυθμίσεις
+settings-none-found = Δεν ταιριάζει καμία ρύθμιση.
+settings-agents-heading = Προεπιλογές για νέες συνεδρίες
+settings-every-device = Ίδιο σε κάθε συσκευή
+
+## 一般
+
+settings-general = Γενικά
+settings-general-value-on = Αποστολή με Ctrl+Enter: Ναι
+settings-general-value-off = Αποστολή με Ctrl+Enter: Όχι
+settings-general-words = αποστολή με Ctrl+Enter νέα γραμμή αλλαγή γραμμής Return
+
+settings-ctrl-enter-send = Αποστολή με Ctrl+Enter
+settings-ctrl-enter-send-description = Όταν είναι ενεργό, το Enter αλλάζει γραμμή στο πλαίσιο μηνύματος και το Ctrl+Enter (⌘+Enter στο macOS) στέλνει το μήνυμα. Όταν είναι ανενεργό, το Enter στέλνει το μήνυμα και το Shift+Enter αλλάζει γραμμή.
+settings-ctrl-enter-send-not-saved = Δεν ήταν δυνατή η αποθήκευση του τρόπου αποστολής. { $error }
+
+## 表示
+
+settings-display = Εμφάνιση
+settings-display-value = Κείμενο συνομιλίας: { $size }px
+settings-display-words = κείμενο συνομιλίας μέγεθος γραμματοσειρά δείγμα επαναφορά προεπιλογής
+settings-this-device = Μόνο σε αυτή τη συσκευή
+
+settings-text-size = Μέγεθος κειμένου συνομιλίας
+settings-text-size-description = Το κείμενο της συνομιλίας στην οθόνη συνεδρίας. Το πλαίσιο μηνύματος δεν αλλάζει.
+settings-text-size-standard = { " " }(προεπιλογή)
+settings-text-size-reset = Επαναφορά προεπιλογής
+settings-text-size-smaller = Μικρότερο
+settings-text-size-larger = Μεγαλύτερο
+settings-text-size-sample = Δείγμα
+settings-text-size-not-saved = Δεν ήταν δυνατή η αποθήκευση του μεγέθους κειμένου. { $error }
+
+settings-sample-request = Μερικές φορές το κουμπί σύνδεσης δεν πατιέται. Βρες γιατί και διόρθωσέ το
+settings-sample-cause = Η αιτία ήταν η συνθήκη που απενεργοποιεί το κουμπί. Μια διεύθυνση email με **κενά** πριν ή μετά θεωρούνταν μη έγκυρη.
+settings-sample-trimmed = Τα κενά πριν και μετά τη διεύθυνση αφαιρούνται πλέον πριν από τον έλεγχο
+settings-sample-tested = Προστέθηκε ένα τεστ για το `LoginForm`
+
+## 通知
+
+settings-notifications = Ειδοποιήσεις
+settings-notifications-on = { $count ->
+    [one] Ενεργές · { $count } είδος
+   *[other] Ενεργές · { $count } είδη
+}
+settings-notifications-off = Ανενεργές
+settings-notifications-words = ειδοποιήσεις επιφάνειας εργασίας ειδοποίηση σε αυτή τη συσκευή ειδοποιήσεις στην Αρχική ολοκληρώθηκε σας περιμένει έτοιμη για προτροπή σφάλμα
+
+settings-notify = Ειδοποίηση σε αυτή τη συσκευή
+settings-notify-description = Όσο εκτελείται το Gasho, οι ειδοποιήσεις συστήματος δείχνουν μόνο το όνομα της συνεδρίας και το είδος της ειδοποίησης, ποτέ το περιεχόμενο της συνομιλίας. Αυτή η συσκευή δεν ειδοποιείται όσο το Gasho είναι σε πρώτο πλάνο.
+settings-notify-choose = Ενεργοποιήστε το για να επιλέξετε για τι θα λαμβάνετε ειδοποιήσεις.
+settings-notify-not-saved = Δεν ήταν δυνατή η αποθήκευση των ρυθμίσεων ειδοποιήσεων. { $error }
+
+settings-home-notify = Ειδοποιήσεις στην Αρχική
+settings-home-notify-description = Τα είδη που εμφανίζονται στη λίστα της Αρχικής, στον αριθμό δίπλα στην «Αρχική» και στα καμπανάκια της πλαϊνής γραμμής και των καρτελών. Ισχύουν σε κάθε συσκευή. Οι ειδοποιήσεις των ειδών που απενεργοποιείτε διατηρούνται. Ποιες φτάνουν σε αυτή τη συσκευή ορίζεται στην «Ειδοποίηση σε αυτή τη συσκευή».
+
+settings-notify-done = Ολοκληρώθηκε
+settings-notify-done-note = Όταν ο πράκτορας ολοκληρώνει την απάντησή του
+settings-notify-permission = Σας περιμένει
+settings-notify-permission-note = Όταν ένα αίτημα άδειας, μια ερώτηση ή ένα σχέδιο χρειάζεται την απάντησή σας
+settings-notify-idle = Έτοιμη για προτροπή
+settings-notify-idle-note = Όταν δεν στέλνετε κάτι για λίγη ώρα μετά από μια απάντηση
+settings-notify-error = Σφάλμα
+settings-notify-error-note = Όταν μια συνεδρία σταματά με σφάλμα
+
+## The agents' defaults
+
+settings-agent-default = Προεπιλογή { $agent }
+settings-no-effort = Χωρίς Effort
+settings-claude-words = προεπιλεγμένος πράκτορας προεπιλεγμένο μοντέλο προεπιλεγμένο Effort Opus Fable Sonnet Haiku
+settings-agent-words = προεπιλεγμένος πράκτορας μοντέλο Effort
+settings-qwen-words = προεπιλεγμένος πράκτορας μοντέλο Effort χωρίς σκέψη
+
+settings-default-agent = Ορισμός ως προεπιλεγμένου πράκτορα
+settings-default-agent-claude = Το «+» ξεκινά το Claude Code. Απενεργοποιείται όταν ορίσετε άλλον πράκτορα ως προεπιλογή.
+settings-default-agent-other = Το «+» ξεκινά το { $agent }, ή το Claude Code σε διακομιστή εργασίας που δεν μπορεί να χρησιμοποιήσει το { $agent }. Απενεργοποιήστε το για να επιστρέψετε στο Claude Code.
+
+settings-claude-model-description = Το μοντέλο για νέες συνεδρίες Claude Code, είτε ξεκινούν από την οθόνη, είτε από πρόσθετο, είτε με gasho-daemon session launch. Αφού ξεκινήσει μια συνεδρία, μπορείτε να αλλάξετε το μοντέλο της στο πλαίσιο μηνύματος. Δεν χρησιμοποιείται όταν ανοίγετε ξανά ή διακλαδώνετε μια συνεδρία.
+settings-claude-effort-description = Το Effort για νέες συνεδρίες Claude Code. Αν το μοντέλο δεν το διαθέτει, η συνεδρία ξεκινά με το πλησιέστερο που έχει το μοντέλο. Δεν χρησιμοποιείται όταν ανοίγετε ξανά ή διακλαδώνετε μια συνεδρία.
+settings-agent-model-description = Το μοντέλο και το Effort για νέες συνεδρίες { $agent }, είτε ξεκινούν από την οθόνη, είτε από πρόσθετο, είτε με gasho-daemon session launch. Αν το { $agent } στον διακομιστή εργασίας δεν διαθέτει κάποιο από τα δύο, η συνεδρία ξεκινά χωρίς αυτό και εμφανίζεται σχετική ένδειξη στην οθόνη. Δεν χρησιμοποιούνται όταν ανοίγετε ξανά ή διακλαδώνετε μια συνεδρία.
+settings-agent-model-description-near = Το μοντέλο και το Effort για νέες συνεδρίες { $agent }, είτε ξεκινούν από την οθόνη, είτε από πρόσθετο, είτε με gasho-daemon session launch. Αν το { $agent } στον διακομιστή εργασίας δεν διαθέτει το μοντέλο, η συνεδρία ξεκινά χωρίς αυτό. Αν το μοντέλο δεν διαθέτει το Effort, χρησιμοποιείται το πλησιέστερο. Και στις δύο περιπτώσεις εμφανίζεται σχετική ένδειξη στην οθόνη. Δεν χρησιμοποιούνται όταν ανοίγετε ξανά ή διακλαδώνετε μια συνεδρία.
+
+settings-model-own = Όπως έχει οριστεί στο { $agent } στον διακομιστή εργασίας
+settings-model-not-listed = Δεν είναι στη λίστα
+settings-model-not-listed-claude = Δεν είναι στη λίστα του Claude Code σε αυτόν τον διακομιστή εργασίας
+settings-model-not-on-pro = Δεν διατίθεται στο πρόγραμμα Pro
+settings-more-models = Άλλα μοντέλα
+settings-no-fable-on-pro = Το Fable δεν μπορεί να χρησιμοποιηθεί σε διακομιστή εργασίας με πρόγραμμα Pro. Ακόμη και αν το προεπιλεγμένο μοντέλο είναι το Fable, οι συνεδρίες εκεί ξεκινούν με το προεπιλεγμένο μοντέλο του Claude Code.
+settings-no-models-yet = Ανοίξτε μια συνεδρία { $agent } για να επιλέγετε εδώ από τα μοντέλα του { $agent }.
+
+settings-claude-effort-own = Ξεκινά όπως έχει οριστεί στο Claude Code στον διακομιστή εργασίας (effortLevel).
+settings-agent-effort-own = Ξεκινά όπως έχει οριστεί στο { $agent }.
+settings-model-without-effort = Το { $model } δεν έχει επίπεδα Effort.
+settings-effort-none = Χωρίς σκέψη
+settings-effort-none-note = Απαντά χωρίς να σκεφτεί
+settings-effort-minimal-note = Απαντά σχεδόν χωρίς να σκεφτεί
+settings-effort-ultra-note = Σκέφτεται περισσότερο από κάθε άλλο και μοιράζει μόνο του την εργασία
+
+settings-default-model-gone = Το προεπιλεγμένο μοντέλο «{ $model }» δεν υπάρχει στη λίστα του { $agent } σε κανέναν διακομιστή εργασίας. Οι συνεδρίες ξεκινούν με το προεπιλεγμένο μοντέλο του ίδιου του { $agent }.
+settings-default-effort-without = Το { $model } δεν έχει επίπεδα Effort. Οι συνεδρίες ξεκινούν χωρίς το προεπιλεγμένο Effort «{ $effort }».
+settings-default-effort-near = Το { $model } δεν έχει το προεπιλεγμένο Effort «{ $effort }». Οι συνεδρίες ξεκινούν με το πλησιέστερο που έχει.
+settings-default-effort-not-on-model = Το προεπιλεγμένο Effort «{ $effort }» δεν μπορεί να χρησιμοποιηθεί με το { $model }. Οι συνεδρίες ξεκινούν με το προεπιλεγμένο Effort του ίδιου του { $agent }.
+settings-default-effort-not-on-any = Το προεπιλεγμένο Effort «{ $effort }» δεν μπορεί να χρησιμοποιηθεί με κανένα μοντέλο του { $agent }. Οι συνεδρίες ξεκινούν με το προεπιλεγμένο Effort του ίδιου του { $agent }.
+
+## サイドバー
+
+settings-sidebar = Πλαϊνή γραμμή
+settings-sidebar-value-no-headings = Χωρίς επικεφαλίδες worktree
+settings-sidebar-value-headings = { $count ->
+    [one] { $count } επικεφαλίδα worktree
+   *[other] { $count } επικεφαλίδες worktree
+}
+settings-sidebar-value-items = { $count ->
+    [one] { $count } στοιχείο · κρυφά: { $hidden }
+   *[other] { $count } στοιχεία · κρυφά: { $hidden }
+}
+settings-sidebar-words = επικεφαλίδες worktree δικές σας καταστάσεις στοιχεία πλαϊνής γραμμής αναδιάταξη άλλα εργαλεία επαναφορά αρχικής σειράς
+
+settings-items = Στοιχεία πλαϊνής γραμμής
+settings-items-description = Αναδιατάξτε με σύρσιμο ή με τα ↑↓. Απενεργοποιήστε ένα στοιχείο που πρόσθεσε κάποιο πρόσθετο για να το κρύψετε από την πλαϊνή γραμμή· θα το ανοίγετε από τα «Άλλα εργαλεία», πάνω από τις «Ρυθμίσεις».
+settings-items-reset = Επαναφορά αρχικής σειράς
+settings-items-drag = Σύρετε για αναδιάταξη
+settings-items-show = Εμφάνιση στην πλαϊνή γραμμή: { $item }
+settings-items-of-gasho = Μέρος του Gasho
+settings-items-of-plugin = Πρόσθετο { $plugin }
+settings-items-of-plugin-hidden = Πρόσθετο { $plugin } · Στα «Άλλα εργαλεία»
+settings-items-more = Άλλα εργαλεία
+settings-items-more-holds = { $count ->
+    [one] Περιέχει { $count } κρυφό στοιχείο. Πάντα πάνω από τις «Ρυθμίσεις»
+   *[other] Περιέχει { $count } κρυφά στοιχεία. Πάντα πάνω από τις «Ρυθμίσεις»
+}
+settings-items-more-empty = Εμφανίζεται μόνο όταν υπάρχουν κρυφά στοιχεία
+settings-items-last = Πάντα τελευταίο
+
+settings-headings = Επικεφαλίδες worktree
+settings-headings-description = Οι επικεφαλίδες που χρησιμοποιούνται όταν η πλαϊνή γραμμή ομαδοποιεί τα worktree με τις «Δικές σας καταστάσεις». Είναι ίδιες σε κάθε συσκευή.
+settings-headings-count = { $count ->
+    [one] { $count } επικεφαλίδα
+   *[other] { $count } επικεφαλίδες
+}
+settings-headings-help = Για να δείτε τις επικεφαλίδες με αυτή τη σειρά, ανοίξτε το μενού ▤ της λίστας worktree στην πλαϊνή γραμμή και επιλέξτε ομαδοποίηση με τις «Δικές σας καταστάσεις». Σύρετε ένα worktree σε μια επικεφαλίδα για να το βάλετε εκεί. Όσα worktree δεν έχετε βάλει σε επικεφαλίδα, και όσα είχαν επικεφαλίδα που διαγράφηκε, εμφανίζονται στο τέλος, στα «Άλλα». Οι επικεφαλίδες και τα worktree τους είναι ίδια σε κάθε συσκευή.
+settings-headings-none = Δεν υπάρχουν ακόμη επικεφαλίδες. Όλα τα worktree εμφανίζονται στα «Άλλα».
+settings-headings-add = Προσθήκη επικεφαλίδας
+settings-headings-delete = Διαγραφή
+settings-headings-too-long = Το όνομα μιας επικεφαλίδας μπορεί να έχει έως { $max } χαρακτήρες.
+settings-move-up = Μετακίνηση πάνω
+settings-move-down = Μετακίνηση κάτω
+
+## プラグイン
+
+settings-plugins = Πρόσθετα
+settings-plugins-words = ρυθμίσεις προσθέτων
+settings-plugin-description = Οι ρυθμίσεις του προσθέτου.
+
+## バージョン
+
+settings-versions = Εκδόσεις
+settings-versions-words = εκδόσεις gasho-hub gasho-daemon gasho-gpui αντιγραφή ενημέρωση
+settings-versions-description = Οι εκδόσεις του Gasho που εκτελούνται τώρα. Όταν αναφέρετε ένα πρόβλημα, αντιγράψτε τις όλες μαζί και επικολλήστε τις.
+settings-versions-hub = Διακομιστής Gasho (gasho-hub)
+settings-versions-build = Build εφαρμογής
+settings-versions-plugin-api = API προσθέτων
+settings-versions-daemon = gasho-daemon ({ $name })
+settings-versions-plugin-api-of = API προσθέτων { $version }
+settings-versions-line = { $version } ({ $details })
+settings-versions-copy = Αντιγραφή εκδόσεων
+settings-versions-copied = Αντιγράφηκαν
+settings-versions-update = Ενημέρωση στην { $version }
+settings-versions-newer = Κυκλοφόρησε η { $version }
+settings-versions-open-updates = Άνοιγμα των ενημερώσεων στην οθόνη «Συσκευές»
+
+## Errors
+
+settings-file-missing = Το αρχείο ρυθμίσεων δεν βρέθηκε.
+settings-not-changed = Δεν ήταν δυνατή η αλλαγή της ρύθμισης
+settings-not-changed-because = Δεν ήταν δυνατή η αλλαγή της ρύθμισης. { $error }
+settings-change-timed-out = Έληξε ο χρόνος για την αλλαγή της ρύθμισης.
+settings-change-connection-lost = Η σύνδεση χάθηκε κατά την αλλαγή της ρύθμισης.
+settings-not-saved = Η αποθήκευση απέτυχε: { $error }
+settings-refused = Ο διακομιστής Gasho το απέρριψε.
+settings-no-answer = Δεν ήρθε απάντηση.

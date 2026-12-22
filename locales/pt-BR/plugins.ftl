@@ -1,0 +1,130 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+### プラグイン.
+
+## The tabs, and what is under them while there is none to show
+
+plugins-title = Plugins
+plugins-search = Buscar por nome ou recurso
+plugins-tab-installed = Instalados
+plugins-tab-find = Explorar
+plugins-tab-updates = Atualizações
+plugins-none-match = Nenhum plugin corresponde.
+plugins-none-to-update = Não há plugins para atualizar.
+plugins-none-installed = Nenhum plugin instalado ainda.
+plugins-no-catalog = Não há catálogo do GashoPlugins.
+plugins-catalog-loading = Carregando o catálogo…
+plugins-catalog-empty = O GashoPlugins não tem plugins.
+plugins-catalog-not-loaded = O catálogo ainda não foi carregado.
+plugins-on-server = Os plugins instalados no servidor Gasho.
+plugins-catalog-failed = Não foi possível carregar o catálogo: { $why }
+
+## Updating them all
+
+plugins-update-all = Atualizar todos ({ $count })
+plugins-updating-all = Atualizando ({ $index }/{ $total }): { $name }
+plugins-update-all-ask = { $count ->
+    [one] Atualizar { $count } plugin?
+   *[other] Atualizar { $count } plugins?
+}
+plugins-update-all-how = As novas versões são baixadas do GashoPlugins e substituem as atuais, uma de cada vez. Cada uma começa a rodar na hora, nas telas abertas e no gasho-daemon.
+plugins-update-all-failed-one = Se um plugin não puder ser atualizado, ele fica como está, e os demais continuam.
+plugins-update-all-leaving = Se você sair desta tela, a atualização em andamento termina, mas os plugins seguintes não são atualizados.
+plugins-confirm-update = Atualizar
+
+## A card and its button
+
+plugins-actions = { $count ->
+    [one] { $count } ação
+   *[other] { $count } ações
+}
+plugins-asks = O que ele pede ao Gasho
+plugins-install = Instalar
+plugins-installing = Instalando…
+plugins-installed = Instalado
+plugins-is-installed = Instalado
+plugins-update = Atualizar
+plugins-updating = Atualizando…
+plugins-updated = Atualizado
+
+## What a plugin may do, one to a line
+
+plugins-may-input = Enviar mensagens para sessões
+plugins-may-launch = Iniciar sessões
+plugins-may-remove-session = Excluir sessões
+plugins-may-remove-worktree = Excluir worktrees
+plugins-may-notification = Receber notificações das sessões
+plugins-may-terminal = Abrir terminais
+plugins-permissions = Permissões: { $permissions }
+
+## What is to know of a plugin, on its card and in its detail
+
+plugins-not-running = Falhou em um servidor de trabalho.
+plugins-old-daemon = Servidor de trabalho com gasho-daemon antigo.
+plugins-not-in-catalog = Não está no catálogo do GashoPlugins.
+plugins-absorbed = Agora faz parte do Gasho. Remova o plugin.
+plugins-two-themes = Há dois ou mais temas ativados, e o que está em uso é { $theme }. Desative os que você não usa.
+plugins-version-needs-api = { $version } requer a API { $api }.
+plugins-needs-api = Não funciona neste Gasho (requer a API de plugins { $api }).
+plugins-disabled = Está desativado.
+plugins-in-development = Em desenvolvimento (vinculado a uma pasta)
+plugins-web-part = O que ele adiciona às telas não funciona no app para desktop (use o Gasho no navegador).
+
+## Its detail
+
+plugins-asks-nothing = Não realiza ações em sessões nem em worktrees
+plugins-where = Onde roda
+plugins-where-everywhere = No app e em todos os servidores de trabalho
+plugins-where-app = Só no app
+plugins-open-settings = Abrir as configurações deste plugin
+plugins-enabled-at-once = Ele é ativado assim que é instalado.
+plugins-detail-installing = Instalando…
+plugins-detail-updating = Atualizando…
+plugins-detail-changing = Alterando…
+plugins-update-to = Atualizar para v{ $version }
+plugins-enable = Ativar
+plugins-disable = Desativar
+plugins-remove = Remover
+plugins-remove-link = Remover (excluir o vínculo)
+plugins-disabled-everywhere = Está desativado, então não roda em nenhum servidor de trabalho.
+plugins-no-working-servers = Nenhum servidor de trabalho registrado ainda.
+
+## How its part on a working server stands
+
+plugins-state-running = Em execução
+plugins-state-stopped = Iniciando
+plugins-state-off = Desligado
+plugins-state-old = gasho-daemon desatualizado
+plugins-state-failed = Falhou
+
+## Before it is installed
+
+plugins-install-ask = Instalar { $name }?
+plugins-version-description = { $version } · { $description }
+plugins-install-note = Ele é ativado assim que é instalado. Os plugins rodam com as mesmas permissões das telas do próprio Gasho.
+plugins-install-servers = A parte que roda em servidores de trabalho roda em todos eles, inclusive nos que você registrar depois.
+
+## Removing it, with 元に戻す
+
+plugins-removed = { $name } foi removido
+plugins-restored = { $name } foi restaurado
+
+## Its settings
+
+plugins-setting-shared = Igual em todos os dispositivos
+plugins-not-a-number = Digite um número.
+
+## Errors
+
+plugins-not-installed-now = Não foi possível instalar.
+plugins-not-updated = Não foi possível atualizar.
+plugins-not-updated-to = Não foi possível atualizar para { $version }.
+plugins-not-removed = Não foi possível remover.
+plugins-failed-why = { $failed } { $why }
+plugins-waiting = Outra alteração ainda está em andamento.
+plugins-is-missing = O plugin não está instalado.
+plugins-is-disabled = O plugin está desativado.
+plugins-api-unsupported = Esta versão da API de plugins não é compatível.
+plugins-result-unknown = A conexão com o servidor Gasho caiu, então o resultado é desconhecido.

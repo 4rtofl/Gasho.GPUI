@@ -1,0 +1,193 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+### 設定 (src/ui/settings.rs, src/ui/settings/nav.rs).
+
+## The list of the settings (src/ui/settings/nav.rs)
+
+settings-title = Nastavení
+settings-none-found = Žádné odpovídající nastavení.
+settings-agents-heading = Výchozí pro nové relace
+settings-every-device = Stejné na všech zařízeních
+
+## 一般
+
+settings-general = Obecné
+settings-general-value-on = Ctrl+Enter odesílá: zapnuto
+settings-general-value-off = Ctrl+Enter odesílá: vypnuto
+settings-general-words = odesílat pomocí Ctrl+Enter nový řádek konec řádku Return
+
+settings-ctrl-enter-send = Odesílat pomocí Ctrl+Enter
+settings-ctrl-enter-send-description = Když je zapnuto, Enter v poli pro zprávu vloží nový řádek a Ctrl+Enter (v macOS ⌘+Enter) zprávu odešle. Když je vypnuto, Enter zprávu odešle a Shift+Enter vloží nový řádek.
+settings-ctrl-enter-send-not-saved = Způsob odesílání zpráv se nepodařilo uložit. { $error }
+
+## 表示
+
+settings-display = Zobrazení
+settings-display-value = Text konverzace { $size } px
+settings-display-words = velikost textu konverzace písmo ukázka obnovit výchozí
+settings-this-device = Jen toto zařízení
+
+settings-text-size = Velikost textu konverzace
+settings-text-size-description = Text konverzace na obrazovce relace. Pole pro zprávu se nemění.
+settings-text-size-standard = { " " }(výchozí)
+settings-text-size-reset = Obnovit výchozí
+settings-text-size-smaller = Zmenšit
+settings-text-size-larger = Zvětšit
+settings-text-size-sample = Ukázka
+settings-text-size-not-saved = Velikost textu se nepodařilo uložit. { $error }
+
+settings-sample-request = Přihlašovací tlačítko někdy nejde stisknout. Zjisti proč a oprav to
+settings-sample-cause = Příčinou byla podmínka, která tlačítko vypíná. E-mailová adresa s **mezerami** na začátku nebo na konci se vyhodnotila jako neplatná.
+settings-sample-trimmed = Mezery na začátku a na konci adresy se teď před kontrolou odstraní
+settings-sample-tested = Přidán test pro `LoginForm`
+
+## 通知
+
+settings-notifications = Oznámení
+settings-notifications-on = { $count ->
+    [one] Zapnuto · { $count } druh
+    [few] Zapnuto · { $count } druhy
+   *[other] Zapnuto · { $count } druhů
+}
+settings-notifications-off = Vypnuto
+settings-notifications-words = oznámení na ploše upozorňovat na tomto zařízení oznámení na obrazovce Domů hotovo čeká na vás připraveno na prompt chyba
+
+settings-notify = Upozorňovat na tomto zařízení
+settings-notify-description = Když Gasho běží, systémová oznámení ukazují jen název relace a druh oznámení, nikdy obsah konverzace. Dokud je Gasho v popředí, na tomto zařízení se neupozorňuje.
+settings-notify-choose = Po zapnutí si můžete vybrat, na co chcete upozorňovat.
+settings-notify-not-saved = Nastavení oznámení se nepodařilo uložit. { $error }
+
+settings-home-notify = Oznámení na obrazovce Domů
+settings-home-notify-description = Druhy, které se objeví v seznamu na obrazovce Domů, v čísle vedle „Domů“ a na zvonečcích v bočním panelu a na kartách. Na všech zařízeních stejné. Oznámení druhů, které vypnete, se dál uchovávají. O tom, která dorazí na toto zařízení, rozhoduje „Upozorňovat na tomto zařízení“.
+
+settings-notify-done = Hotovo
+settings-notify-done-note = Když agent dokončí odpověď
+settings-notify-permission = Čeká na vás
+settings-notify-permission-note = Když žádost o povolení, otázka nebo plán potřebuje vaši odpověď
+settings-notify-idle = Připraveno na prompt
+settings-notify-idle-note = Když po odpovědi chvíli nepřijde žádný vstup
+settings-notify-error = Chyba
+settings-notify-error-note = Když se relace zastaví kvůli chybě
+
+## The agents' defaults
+
+settings-agent-default = Výchozí pro { $agent }
+settings-no-effort = Bez Effort
+settings-claude-words = výchozí agent výchozí model výchozí Effort Opus Fable Sonnet Haiku
+settings-agent-words = výchozí agent model Effort
+settings-qwen-words = výchozí agent model Effort bez přemýšlení
+
+settings-default-agent = Nastavit jako výchozího agenta
+settings-default-agent-claude = Tlačítko „+“ spouští Claude Code. Vypne se, když nastavíte jako výchozího jiného agenta.
+settings-default-agent-other = Tlačítko „+“ spouští { $agent }, nebo Claude Code na pracovním serveru, který { $agent } použít nemůže. Vypnutím se vrátíte ke Claude Code.
+
+settings-claude-model-description = Model pro nové relace Claude Code, ať už spuštěné z obrazovky, z pluginu, nebo příkazem gasho-daemon session launch. Po spuštění můžete model relace přepnout v poli pro zprávu. Nepoužije se, když relaci znovu otevřete nebo vytvoříte její fork.
+settings-claude-effort-description = Effort pro nové relace Claude Code. Pokud ho model nemá, relace se spustí s nejbližším, který má. Nepoužije se, když relaci znovu otevřete nebo vytvoříte její fork.
+settings-agent-model-description = Model a Effort pro nové relace agenta { $agent }, ať už spuštěné z obrazovky, z pluginu, nebo příkazem gasho-daemon session launch. Pokud { $agent } na pracovním serveru některý z nich nemá, relace se spustí bez něj a na obrazovce se to uvede. Nepoužijí se, když relaci znovu otevřete nebo vytvoříte její fork.
+settings-agent-model-description-near = Model a Effort pro nové relace agenta { $agent }, ať už spuštěné z obrazovky, z pluginu, nebo příkazem gasho-daemon session launch. Pokud { $agent } na pracovním serveru model nemá, relace se spustí bez něj. Pokud model nemá daný Effort, použije se nejbližší. V obou případech se to uvede na obrazovce. Nepoužijí se, když relaci znovu otevřete nebo vytvoříte její fork.
+
+settings-model-own = Podle nastavení agenta { $agent } na pracovním serveru
+settings-model-not-listed = Není v seznamu
+settings-model-not-listed-claude = Není v seznamu Claude Code na tomto pracovním serveru
+settings-model-not-on-pro = V plánu Pro není k dispozici
+settings-more-models = Další modely
+settings-no-fable-on-pro = Na pracovním serveru s plánem Pro nelze používat Fable. I když je Fable výchozí model, relace se tam spustí s výchozím modelem Claude Code.
+settings-no-models-yet = Otevřete relaci agenta { $agent } a budete tu moct vybírat z jeho modelů.
+
+settings-claude-effort-own = Spustí se podle nastavení Claude Code na pracovním serveru (effortLevel).
+settings-agent-effort-own = Spustí se podle nastavení agenta { $agent }.
+settings-model-without-effort = { $model } nemá úrovně Effort.
+settings-effort-none = Bez přemýšlení
+settings-effort-none-note = Odpovídá bez přemýšlení
+settings-effort-minimal-note = Odpovídá téměř bez přemýšlení
+settings-effort-ultra-note = Přemýšlí nejdéle a práci si sám rozdělí
+
+settings-default-model-gone = Výchozí model „{ $model }“ není v seznamu agenta { $agent } na žádném pracovním serveru. Relace se místo něj spustí s výchozím modelem agenta { $agent }.
+settings-default-effort-without = { $model } nemá úrovně Effort. Relace se spustí bez výchozího Effort „{ $effort }“.
+settings-default-effort-near = { $model } nemá výchozí Effort „{ $effort }“. Relace se spustí s nejbližším, který má.
+settings-default-effort-not-on-model = Výchozí Effort „{ $effort }“ nelze s modelem { $model } použít. Relace se místo něj spustí s výchozím Effort agenta { $agent }.
+settings-default-effort-not-on-any = Výchozí Effort „{ $effort }“ nelze použít se žádným modelem agenta { $agent }. Relace se místo něj spustí s výchozím Effort agenta { $agent }.
+
+## サイドバー
+
+settings-sidebar = Boční panel
+settings-sidebar-value-no-headings = Žádné sekce worktree
+settings-sidebar-value-headings = { $count ->
+    [one] { $count } sekce worktree
+    [few] { $count } sekce worktree
+   *[other] { $count } sekcí worktree
+}
+settings-sidebar-value-items = { $count ->
+    [one] { $count } položka · skryto { $hidden }
+    [few] { $count } položky · skryto { $hidden }
+   *[other] { $count } položek · skryto { $hidden }
+}
+settings-sidebar-words = sekce worktree vlastní stavy položky bočního panelu změnit pořadí další nástroje obnovit původní pořadí
+
+settings-items = Položky bočního panelu
+settings-items-description = Pořadí změníte přetažením nebo pomocí ↑↓. Když vypnete položku přidanou pluginem, skryje se z bočního panelu, ale dál ji otevřete přes „Další nástroje“ nad „Nastavení“.
+settings-items-reset = Obnovit původní pořadí
+settings-items-drag = Přetažením změníte pořadí
+settings-items-show = Zobrazit { $item } v bočním panelu
+settings-items-of-gasho = Součást Gasho
+settings-items-of-plugin = Plugin { $plugin }
+settings-items-of-plugin-hidden = Plugin { $plugin } · V části „Další nástroje“
+settings-items-more = Další nástroje
+settings-items-more-holds = { $count ->
+    [one] Obsahuje { $count } skrytou položku. Vždy nad „Nastavení“
+    [few] Obsahuje { $count } skryté položky. Vždy nad „Nastavení“
+   *[other] Obsahuje { $count } skrytých položek. Vždy nad „Nastavení“
+}
+settings-items-more-empty = Zobrazí se, jen když jsou některé položky skryté
+settings-items-last = Vždy na konci
+
+settings-headings = Sekce worktree
+settings-headings-description = Sekce, do kterých boční panel řadí worktree při seskupení „Vlastní stavy“. Na všech zařízeních stejné.
+settings-headings-count = { $count ->
+    [one] { $count } sekce
+    [few] { $count } sekce
+   *[other] { $count } sekcí
+}
+settings-headings-help = Chcete-li sekce vidět v tomto pořadí, otevřete nabídku ▤ u seznamu worktree v bočním panelu a zvolte seskupení „Vlastní stavy“. Worktree zařadíte tak, že ho přetáhnete na sekci. Worktree, které jste do žádné sekce nezařadili, a ty, jejichž sekce byla smazána, jsou na konci v části „Ostatní“. Sekce i worktree v nich jsou na všech zařízeních stejné.
+settings-headings-none = Zatím žádné sekce. Všechny worktree jsou v části „Ostatní“.
+settings-headings-add = Přidat sekci
+settings-headings-delete = Smazat
+settings-headings-too-long = Název sekce může mít nejvýše { $max } znaků.
+settings-move-up = Posunout nahoru
+settings-move-down = Posunout dolů
+
+## プラグイン
+
+settings-plugins = Pluginy
+settings-plugins-words = nastavení pluginů
+settings-plugin-description = Nastavení pluginu.
+
+## バージョン
+
+settings-versions = Verze
+settings-versions-words = verze gasho-hub gasho-daemon gasho-gpui kopírovat aktualizovat
+settings-versions-description = Verze Gasho, které právě běží. Když hlásíte problém, zkopírujte je všechny a vložte je do hlášení.
+settings-versions-hub = Server Gasho (gasho-hub)
+settings-versions-build = Sestavení aplikace
+settings-versions-plugin-api = API pluginů
+settings-versions-daemon = gasho-daemon ({ $name })
+settings-versions-plugin-api-of = API pluginů { $version }
+settings-versions-line = { $version } ({ $details })
+settings-versions-copy = Kopírovat verze
+settings-versions-copied = Zkopírováno
+settings-versions-update = Lze aktualizovat na { $version }
+settings-versions-newer = Vyšla verze { $version }
+settings-versions-open-updates = Otevřít aktualizace na obrazovce Zařízení
+
+## Errors
+
+settings-file-missing = Soubor nastavení nebyl nalezen.
+settings-not-changed = Nastavení se nepodařilo změnit
+settings-not-changed-because = Nastavení se nepodařilo změnit. { $error }
+settings-change-timed-out = Vypršel časový limit pro změnu nastavení.
+settings-change-connection-lost = Během změny nastavení se přerušilo spojení.
+settings-not-saved = Uložení se nezdařilo: { $error }
+settings-refused = Server Gasho změnu odmítl.
+settings-no-answer = Nepřišla žádná odpověď.

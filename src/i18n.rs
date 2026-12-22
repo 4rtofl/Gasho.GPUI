@@ -73,6 +73,43 @@ macro_rules! language {
 pub static ENGLISH: Language = language!("en", "English");
 pub static JAPANESE: Language = language!("ja", "日本語");
 
+/// Gasho Canary's besides (4rtofl/Gasho.Epic#1291).
+#[cfg(feature = "canary")]
+mod canary {
+    use super::Language;
+
+    pub static BENGALI: Language = language!("bn", "বাংলা");
+    pub static BRAZILIAN_PORTUGUESE: Language = language!("pt-BR", "Português (Brasil)");
+    pub static CZECH: Language = language!("cs", "Čeština");
+    pub static DANISH: Language = language!("da", "Dansk");
+    pub static DUTCH: Language = language!("nl", "Nederlands");
+    pub static EUROPEAN_PORTUGUESE: Language = language!("pt-PT", "Português (Portugal)");
+    pub static FINNISH: Language = language!("fi", "Suomi");
+    pub static FRENCH: Language = language!("fr", "Français");
+    pub static GERMAN: Language = language!("de", "Deutsch");
+    pub static GREEK: Language = language!("el", "Ελληνικά");
+    pub static HINDI: Language = language!("hi", "हिन्दी");
+    pub static HUNGARIAN: Language = language!("hu", "Magyar");
+    pub static INDONESIAN: Language = language!("id", "Bahasa Indonesia");
+    pub static ITALIAN: Language = language!("it", "Italiano");
+    pub static KOREAN: Language = language!("ko", "한국어");
+    pub static MALAY: Language = language!("ms", "Bahasa Melayu");
+    pub static NORWEGIAN: Language = language!("nb", "Norsk bokmål");
+    pub static POLISH: Language = language!("pl", "Polski");
+    pub static ROMANIAN: Language = language!("ro", "Română");
+    pub static RUSSIAN: Language = language!("ru", "Русский");
+    pub static SIMPLIFIED_CHINESE: Language = language!("zh-Hans", "简体中文");
+    pub static SPANISH: Language = language!("es", "Español");
+    pub static SWEDISH: Language = language!("sv", "Svenska");
+    pub static THAI: Language = language!("th", "ไทย");
+    pub static TRADITIONAL_CHINESE: Language = language!("zh-Hant", "繁體中文");
+    pub static TURKISH: Language = language!("tr", "Türkçe");
+    pub static UKRAINIAN: Language = language!("uk", "Українська");
+    pub static VIETNAMESE: Language = language!("vi", "Tiếng Việt");
+}
+#[cfg(feature = "canary")]
+pub use canary::*;
+
 thread_local! {
     /// The language of the text being put together, for the numbers in it: what writes them is a function that can hold
     /// nothing ([`FluentBundle::set_formatter`]).
