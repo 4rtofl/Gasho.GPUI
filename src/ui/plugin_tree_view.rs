@@ -24,6 +24,13 @@ use super::theme::*;
 pub(super) enum Act {
     /// An event for the part (protocol's `PluginUiEvent`).
     Event(serde_json::Value),
+    /// A button's event, sent once the person says yes to `text` (its `confirm`): `label` and `danger` are the button's.
+    Ask {
+        text: String,
+        label: String,
+        danger: bool,
+        event: serde_json::Value,
+    },
     /// The tab `tab` of the tabs `id` picked.
     PickTab(NodeId, String),
     /// The disclosure (or group) `id` opened or closed.
@@ -350,6 +357,8 @@ impl Drawing<'_> {
                 ..
             } => {
                 let event = self.state.button_event(self.tree, id, None);
+                let ask = self.tree.confirm_of(id).map(str::to_owned);
+                let (asked, danger) = (label.clone(), matches!(style, ButtonStyle::Danger));
                 small_button(
                     self.id("button", id),
                     label.clone(),
@@ -357,7 +366,17 @@ impl Drawing<'_> {
                     *style,
                     !*disabled,
                 )
-                .when_some(event, |b, e| b.on_click(self.act(move || Act::Event(e.clone()))))
+                .when_some(event, |b, e| {
+                    b.on_click(self.act(move || match &ask {
+                        Some(text) => Act::Ask {
+                            text: text.clone(),
+                            label: asked.clone(),
+                            danger,
+                            event: e.clone(),
+                        },
+                        None => Act::Event(e.clone()),
+                    }))
+                })
                 .into_any_element()
             }
             Part::Link { label, url } => {

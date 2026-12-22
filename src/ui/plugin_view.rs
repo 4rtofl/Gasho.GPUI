@@ -31,6 +31,7 @@ use gpui::{
 use serde_json::Value;
 
 use super::anim::HoverColorsExt;
+use super::dialogs::{Dialog, PluginButtonAsk};
 use super::icons::icon;
 use super::input::{InputEvent, TextInput};
 use super::plugin_tree_view::{Act, Drawing};
@@ -625,12 +626,24 @@ impl Root {
     }
 
     fn view_act(&mut self, act: Act, cx: &mut Context<Self>) {
+        if let Act::Ask {
+            text,
+            label,
+            danger,
+            event,
+        } = act
+        {
+            self.ask_before_button(text, label, danger, event, cx);
+            return;
+        }
         let Some(open) = self.live_mut().and_then(|l| l.plugin_views.open.as_mut()) else {
             return;
         };
         let Some(tree) = open.tree.clone() else { return };
         let event = match act {
             Act::Event(e) => Some(e),
+            // Asked above.
+            Act::Ask { .. } => None,
             Act::PickTab(id, tab) => open.state.pick_tab(&tree, id, &tab),
             Act::Toggle(id) => {
                 open.state.toggle(&tree, id);
@@ -649,6 +662,43 @@ impl Root {
         match event {
             Some(e) => self.send_view_event(e, cx),
             None => self.redraw_views(cx),
+        }
+    }
+
+    /// A button with `confirm` pressed: the person is asked first ([`super::dialogs::PluginButtonAsk`]).
+    fn ask_before_button(&mut self, text: String, label: String, danger: bool, event: Value, cx: &mut Context<Self>) {
+        let Some(live) = self.live_mut() else { return };
+        let Some(open) = live.plugin_views.open.as_ref() else {
+            return;
+        };
+        let instance = open.instance.clone();
+        let plugin = plugin(live, &open.plugin).map_or_else(|| open.plugin.clone(), |p| p.name().to_owned());
+        self.open_dialog(
+            Dialog::PluginButton(PluginButtonAsk {
+                instance,
+                plugin,
+                text,
+                label,
+                danger,
+                event,
+            }),
+            cx,
+        );
+    }
+
+    /// The person said yes to a button's `confirm`: its event goes to the view, if it is still the one open.
+    pub(in crate::ui) fn plugin_button_yes(&mut self, cx: &mut Context<Self>) {
+        let Some(Dialog::PluginButton(d)) = self.live_mut().and_then(|l| l.dialog.as_ref()) else {
+            return;
+        };
+        let (instance, event) = (d.instance.clone(), d.event.clone());
+        self.close_modal(cx);
+        let open = self
+            .live_mut()
+            .and_then(|l| l.plugin_views.open.as_ref())
+            .is_some_and(|o| o.instance == instance);
+        if open {
+            self.send_view_event(event, cx);
         }
     }
 
