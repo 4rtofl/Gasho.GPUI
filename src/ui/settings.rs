@@ -729,10 +729,11 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let Some(at) = self.settings.stops.focused_id(window) else {
-            return;
+        let there = |h: &&WorktreeHeading| {
+            let stop = self.settings.stops.get(heading_name_stop(&h.id), cx);
+            stop.is_focused(window)
         };
-        let heading = headings(live).and_then(|hs| hs.iter().find(|h| at == heading_name_stop(&h.id)));
+        let heading = headings(live).and_then(|hs| hs.iter().find(there));
         let Some((id, title)) = heading.map(|h| (h.id.clone(), self.settings.headings.title(h).to_owned())) else {
             return;
         };
