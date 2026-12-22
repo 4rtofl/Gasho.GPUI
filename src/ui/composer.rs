@@ -4198,7 +4198,6 @@ mod chat_box_tests {
         });
     }
 
-    // gasho-web's MessageInput says nothing of a stop that went well, and of one that did not what went wrong.
     // gasho-web's `stop` and `WaitingInputs`: nothing of what went well, and what went wrong as gasho-daemon says it.
     #[test]
     fn a_stop_and_a_taking_back_say_only_what_went_wrong_in_gasho_s_words() {
@@ -4402,9 +4401,8 @@ mod question_tests {
         settle(&root, cx);
         let (frame, text) = (at(cx, "question-preview-0"), at(cx, "question-preview-text-0"));
         assert!(text.size.width > frame.size.width, "{text:?} in {frame:?}");
-        // Three lines of `text-[11px] leading-relaxed` in `py-2`.
-        let lines = px(3. * 11. * 1.625 + 16.);
-        assert!((frame.size.height - lines).abs() < px(1.5), "{frame:?}");
+        // Three lines of `text-[11px] leading-relaxed`.
+        assert!((text.size.height - px(3. * 11. * 1.625)).abs() < px(1.5), "{text:?}");
         // From the frame's corner: the cards' own box may scroll with it.
         let scrolled =
             |cx: &mut VisualTestContext| at(cx, "question-preview-text-0").origin - at(cx, "question-preview-0").origin;
