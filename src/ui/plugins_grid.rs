@@ -9,7 +9,7 @@
 //! what it asks Gasho to do, where it runs, how it stands on each working server, and one button to update, disable or
 //! enable it, with removing beside it. A removal waits while 「元に戻す」 is offered and is never sent if it is pressed.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{HIGHLIGHT, rgb};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
@@ -41,7 +41,7 @@ use super::tab_stops::{Stops, focusable};
 use super::tabs::{ListTab, animated_tab_list};
 use super::theme::{
     AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, RED_400,
-    SURFACE_RAISED, TwText, alpha, border, border_hover,
+    TwText, alpha, border, border_hover,
 };
 use super::undo_toast::UndoToast;
 use super::{Link, Live, Root, Screen};
@@ -622,7 +622,7 @@ fn tile(name: &str, large: bool) -> Div {
         .rounded(px(radius))
         .border_1()
         .border_color(alpha_hsla(border_hover(), 0.6))
-        .bg(SURFACE_RAISED())
+        .bg(HIGHLIGHT())
         .text_size(px(text))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(FOREGROUND())
@@ -1007,7 +1007,7 @@ fn detail_body(
                         .justify_center()
                         .rounded(px(RADIUS_LG))
                         .cursor_pointer()
-                        .hover_now(|b| b.bg(SURFACE_RAISED()))
+                        .hover_now(|b| b.bg(HIGHLIGHT()))
                         .child(icon("x", 18., MUTED_FG()))
                         .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                     &stops.get("detail-close", cx),

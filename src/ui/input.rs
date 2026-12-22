@@ -5,7 +5,7 @@
 //! A text field the platform's IME writes into: each field is an entity that takes keys while focused, and hands
 //! the IME its text, selection and where to show its window through `gpui::EntityInputHandler`.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{HIGHLIGHT, overlay, rgb, well};
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use gasho_gpui::md_looks::{self, LineStyle, Look};
@@ -16,15 +16,15 @@ use gpui::{
     GlobalElementId, Image, KeyDownEvent, Keystroke, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PaintQuad, Pixels, Point, ScrollHandle, SharedString, StrikethroughStyle, Style, Subscription,
     TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, WrappedLine, div, fill, point, prelude::*, px,
-    relative, rgba, size,
+    relative, size,
 };
 
 use super::fonts::cjk_in_sans;
 use super::md_input::{self, DisplayLine};
 use super::theme::NEUTRAL_500;
 use super::theme::{
-    BACKGROUND, FOREGROUND, MONO, MUTED_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL, SUBTLE_FG, SURFACE, SURFACE_RAISED,
-    TwText, border, border_hover, input_border,
+    BACKGROUND, FOREGROUND, MONO, MUTED_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL, SUBTLE_FG, SURFACE, TwText, border,
+    border_hover, input_border,
 };
 
 pub(super) fn clipboard_images(item: ClipboardItem) -> Vec<Image> {
@@ -390,7 +390,7 @@ fn line_runs(
                 }),
             };
             if selected.as_ref().is_some_and(|r| r.start <= from && to <= r.end) {
-                run.background_color = Some(rgba(0xffffff33).into());
+                run.background_color = Some(overlay(0x33).into());
             }
             if marked.as_ref().is_some_and(|r| r.start <= from && to <= r.end) {
                 run.underline = Some(UnderlineStyle {
@@ -1759,7 +1759,7 @@ impl TextInput {
                     run.color = gpui::transparent_black();
                 }
                 if selected.start <= start && end <= selected.end {
-                    run.background_color = Some(rgba(0xffffff33).into());
+                    run.background_color = Some(overlay(0x33).into());
                 }
                 if marked.as_ref().is_some_and(|m| m.start <= start && end <= m.end) {
                     run.underline = Some(UnderlineStyle {
@@ -1985,8 +1985,8 @@ impl Render for TextInput {
                     .px(px(10.))
                     .py(px(6.))
                     .rounded(px(RADIUS_LG))
-                    .border_color(rgba(if focused { 0xffffff33 } else { 0xffffff14 }))
-                    .bg(rgba(0x0000004d))
+                    .border_color(overlay(if focused { 0x33 } else { 0x14 }))
+                    .bg(well(0x4d))
                     .text_size(px(13.5))
                     .line_height(px(20.))
             })
@@ -2232,7 +2232,7 @@ fn paint_styled(
         window.paint_quad(
             fill(
                 Bounds::new(origin + point(border_width, px(0.)), size(width - border_width, height)),
-                SURFACE_RAISED(),
+                HIGHLIGHT(),
             )
             .corner_radii(gpui::Corners {
                 top_left: top,
@@ -2263,11 +2263,7 @@ fn paint_styled(
             if to_x > from.x {
                 let at = text_origin + point(from.x, from.y + px(2.));
                 window.paint_quad(
-                    fill(
-                        Bounds::new(at, size(to_x - from.x, row_height - px(4.))),
-                        SURFACE_RAISED(),
-                    )
-                    .corner_radii(px(6.)),
+                    fill(Bounds::new(at, size(to_x - from.x, row_height - px(4.))), HIGHLIGHT()).corner_radii(px(6.)),
                 );
             }
         };

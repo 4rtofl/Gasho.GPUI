@@ -7,7 +7,7 @@
 //! them, the larger of two that meet. In a card of a reply, as the card's own
 //! `MarkdownBlocks` draws them ([`Look::Card`]).
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{EMERALD_TEXT, HIGHLIGHT, Shade, alpha, overlay, rgb};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -491,7 +491,7 @@ impl Md<'_> {
         let label = if copied { "コピーしました" } else { "コピー" };
         let (copy_key, copy_code) = (key.to_owned(), code.to_owned());
         let group = SharedString::from(format!("{key}-copy"));
-        let color = if copied { rgb(EMERALD) } else { MUTED_FG() };
+        let color = if copied { rgb(EMERALD_TEXT) } else { MUTED_FG() };
         let stops = &self.detail.stops;
         let (copy_stop, code_stop) = (
             stops.stop(format!("copy-{key}"), self.cx),
@@ -790,9 +790,9 @@ pub(super) fn swipe_taken(event: &ScrollEvent, cx: &mut App) -> bool {
 
 /// The colors of Chromium's disabled checkbox in the dark (`color-scheme: dark`): its edge, and its ground when checked;
 /// its ground when not; its check.
-const TASK_BOX_EDGE: u32 = 0x9b9b9b;
-const TASK_BOX_GROUND: u32 = 0xaaaaaa;
-const TASK_BOX_CHECK: u32 = 0xd7d7d7;
+const TASK_BOX_EDGE: Shade = Shade::new(0x9b9b9b, 0x8f8f8f);
+const TASK_BOX_GROUND: Shade = Shade::new(0xaaaaaa, 0xffffff);
+const TASK_BOX_CHECK: Shade = Shade::new(0xd7d7d7, 0xffffff);
 
 /// The width of a space in Gen Interface JP, to its size: what follows a task's box before its text.
 const SPACE_EM: f32 = 0.28125;
@@ -933,7 +933,7 @@ impl TableFit {
             div()
                 .flex()
                 .when(head, |row| {
-                    row.bg(if figure { SURFACE() } else { SURFACE_RAISED() })
+                    row.bg(if figure { SURFACE() } else { HIGHLIGHT() })
                         .when(figure, |row| row.text_color(MUTED_FG()))
                         .rounded_t(px(RADIUS_LG - 1.))
                         .font_weight(FontWeight::MEDIUM)
@@ -981,7 +981,7 @@ impl TableFit {
 
 /// `border-border/60`: a body row's line, white at 6%.
 fn border_60() -> gpui::Rgba {
-    alpha(0xffffff, 0x0f)
+    overlay(0x0f)
 }
 
 impl Element for TableFit {

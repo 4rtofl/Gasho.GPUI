@@ -7,7 +7,7 @@
 //! line is a phone's: numbers only, the memory opening the details too. What does not fit its width wraps onto a
 //! second line, which its height keeps out of sight.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER, AMBER_400, RED_400, alpha, rgb};
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, MachineInfo, MachineMemory, MachineUsage, SessionInfo};
 use gasho_gpui::usage::{
     LimitRow, LimitSource, LimitsView, Tone, agy_model_name, antigravity_rows, clamp_percent, codex_plan_name,
@@ -20,7 +20,7 @@ use gpui::{
 };
 
 use super::anim::HoverColorsExt;
-use super::stat_card::CHART_BLUE;
+use super::stat_card::{CHART_AMBER, CHART_BLUE, CHART_RED};
 use super::theme::*;
 use super::tooltip;
 use super::trial;
@@ -82,11 +82,11 @@ fn tone_bar(tone: Tone) -> gpui::Rgba {
 
 /// The bar of the memory in use, in the colors gasho-web writes for it (`MEMORY_LEVELS`, `memory-meters.tsx`).
 fn memory_bar(tone: Tone) -> gpui::Rgba {
-    rgb(match tone {
-        Tone::Normal => CHART_BLUE,
-        Tone::Warn => 0xf59e0b,
-        Tone::Danger => 0xef4444,
-    })
+    match tone {
+        Tone::Normal => rgb(CHART_BLUE),
+        Tone::Warn => rgb(CHART_AMBER),
+        Tone::Danger => rgb(CHART_RED),
+    }
 }
 
 /// A short bar of a share.

@@ -5,7 +5,8 @@
 //! gasho-web's dark theme (`.dark` of `apps/web/src/index.css`, its oklch values in sRGB) and the few pieces every
 //! screen is drawn with: neutral grounds, white text, a white primary button, and amber, emerald, sky and violet only
 //! for the states of sessions. The colors a theme plugin can set (`--background` …, the neutral grays) are read as the
-//! screen is drawn ([`palette`]); Tailwind's other colors are the constants here.
+//! screen is drawn ([`palette`]); Tailwind's other colors are the constants here, each with what Light has in its place
+//! ([`Shade`]).
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
@@ -28,51 +29,53 @@ pub use palette::*;
 pub use shades::*;
 
 /// amber-500: working, waiting for an answer.
-pub const AMBER: u32 = 0xfe9a00;
+pub const AMBER: Shade = Shade::washing(0xfe9a00, 0xe17100);
 /// emerald-500: idle, online.
-pub const EMERALD: u32 = 0x00bc7d;
+pub const EMERALD: Shade = Shade::washing(0x00bc7d, 0x009966);
 /// sky-500: a question (AskUserQuestion), work in the background.
-pub const SKY: u32 = 0x00a6f4;
+pub const SKY: Shade = Shade::washing(0x00a6f4, 0x0084d1);
 /// violet-500: a plan (ExitPlanMode).
-pub const VIOLET: u32 = 0x8e51ff;
-/// Words in amber-500 and emerald-500.
-pub const AMBER_TEXT: u32 = AMBER;
-pub const EMERALD_TEXT: u32 = EMERALD;
+pub const VIOLET: Shade = Shade::washing(0x8e51ff, 0x7f22fe);
+/// amber-500 and emerald-500 of words, which Light draws deeper than a dot or an icon.
+pub const AMBER_TEXT: Shade = Shade::washing(0xfe9a00, 0xbb4d00);
+pub const EMERALD_TEXT: Shade = Shade::washing(0x00bc7d, 0x007a55);
 
-// The other shades of Tailwind 4's palette gasho-web draws with: `tailwindcss/theme.css` 4.3.5, its oklch in sRGB.
-pub const AMBER_50: u32 = 0xfffbeb;
-pub const AMBER_100: u32 = 0xfef3c6;
-pub const AMBER_200: u32 = 0xfee685;
-pub const AMBER_300: u32 = 0xffd230;
-pub const AMBER_400: u32 = 0xffb900;
-pub const AMBER_900: u32 = 0x7b3306;
-pub const AMBER_950: u32 = 0x461901;
-pub const CYAN: u32 = 0x00b8db;
-pub const CYAN_200: u32 = 0xa2f4fd;
-pub const CYAN_300: u32 = 0x53eafd;
-pub const EMERALD_300: u32 = 0x5ee9b5;
-pub const EMERALD_400: u32 = 0x00d492;
+// The other shades of Tailwind 4's palette gasho-web draws with: `tailwindcss/theme.css` 4.3.5, its oklch in sRGB. In
+// Light each is another step of its color: for text one that has 4.5:1 on the grounds, on the color's own `soft` too, and
+// for a ground or a border a pale one. Those that are numbers are grounds of white icons and words, in every theme.
+pub const AMBER_50: Shade = Shade::new(0xfffbeb, 0x461901);
+pub const AMBER_100: Shade = Shade::new(0xfef3c6, 0x7b3306);
+pub const AMBER_200: Shade = Shade::new(0xfee685, 0x973c00);
+pub const AMBER_300: Shade = Shade::washing(0xffd230, 0x973c00);
+pub const AMBER_400: Shade = Shade::washing(0xffb900, 0xbb4d00);
+pub const AMBER_900: Shade = Shade::new(0x7b3306, 0xfee685);
+pub const AMBER_950: Shade = Shade::new(0x461901, 0xfef3c6);
+pub const CYAN: Shade = Shade::washing(0x00b8db, 0x0092b8);
+pub const CYAN_200: Shade = Shade::new(0xa2f4fd, 0x005f78);
+pub const CYAN_300: Shade = Shade::washing(0x53eafd, 0x007595);
+pub const EMERALD_300: Shade = Shade::washing(0x5ee9b5, 0x007a55);
+pub const EMERALD_400: Shade = Shade::washing(0x00d492, 0x007a55);
 pub const EMERALD_700: u32 = 0x007a55;
-pub const EMERALD_950: u32 = 0x002c22;
-pub const SKY_200: u32 = 0xb8e6fe;
-pub const SKY_300: u32 = 0x74d4ff;
-pub const SKY_400: u32 = 0x00bcff;
+pub const EMERALD_950: Shade = Shade::new(0x002c22, 0xd0fae5);
+pub const SKY_200: Shade = Shade::new(0xb8e6fe, 0x00598a);
+pub const SKY_300: Shade = Shade::washing(0x74d4ff, 0x0069a8);
+pub const SKY_400: Shade = Shade::washing(0x00bcff, 0x0084d1);
 pub const SKY_600: u32 = 0x0084d1;
-pub const SKY_900: u32 = 0x024a70;
-pub const SKY_950: u32 = 0x052f4a;
-pub const VIOLET_200: u32 = 0xddd6ff;
-pub const VIOLET_300: u32 = 0xc4b4ff;
-pub const VIOLET_400: u32 = 0xa684ff;
+pub const SKY_900: Shade = Shade::new(0x024a70, 0xb8e6fe);
+pub const SKY_950: Shade = Shade::new(0x052f4a, 0xf0f9ff);
+pub const VIOLET_200: Shade = Shade::new(0xddd6ff, 0x5d0ec0);
+pub const VIOLET_300: Shade = Shade::washing(0xc4b4ff, 0x7008e7);
+pub const VIOLET_400: Shade = Shade::washing(0xa684ff, 0x7f22fe);
 pub const VIOLET_600: u32 = 0x7f22fe;
 pub const INDIGO_600: u32 = 0x4f39f6;
-pub const BLUE_300: u32 = 0x8ec5ff;
-pub const BLUE_400: u32 = 0x51a2ff;
+pub const BLUE_300: Shade = Shade::washing(0x8ec5ff, 0x1447e6);
+pub const BLUE_400: Shade = Shade::washing(0x51a2ff, 0x155dfc);
 // red-400 is DESTRUCTIVE.
-pub const RED_300: u32 = 0xffa2a2;
-pub const RED_400: u32 = 0xff6467;
-pub const RED_500: u32 = 0xfb2c36;
+pub const RED_300: Shade = Shade::washing(0xffa2a2, 0xc10007);
+pub const RED_400: Shade = Shade::washing(0xff6467, 0xc10007);
+pub const RED_500: Shade = Shade::washing(0xfb2c36, 0xe7000b);
 pub const RED_600: u32 = 0xe7000b;
-pub const ROSE_500: u32 = 0xff2056;
+pub const ROSE_500: Shade = Shade::washing(0xff2056, 0xc70036);
 pub const ROSE_600: u32 = 0xec003f;
 pub const ORANGE_700: u32 = 0xca3500;
 pub const RADIUS_SM: f32 = 6.0;
@@ -177,6 +180,11 @@ pub(super) fn set_egpui_theme(cx: &mut App) {
 fn egpui_theme() -> egpui::Theme {
     let ring = alpha(RING(), 0x80).into();
     let primary = Hsla::from(PRIMARY());
+    let base = if is_light() {
+        egpui::Theme::light()
+    } else {
+        egpui::Theme::dark()
+    };
     egpui::Theme {
         bg: BACKGROUND().into(),
         surface: SURFACE().into(),
@@ -200,13 +208,13 @@ fn egpui_theme() -> egpui::Theme {
         font_mono: MONO.into(),
         // egpui's `rounded_sm` to `rounded_2xl` are then Gasho's `RADIUS_SM` to `RADIUS_2XL`.
         radius: px(RADIUS_LG),
-        ..egpui::Theme::dark()
+        ..base
     }
 }
 
 /// `color` at `alpha` of 255, as Tailwind's `/10` … (`bg-amber-500/30` is `alpha(AMBER, 0x4d)`).
 pub fn alpha(color: impl Tint, alpha: u8) -> Rgba {
-    let color = color.tint();
+    let color = color.wash();
     Rgba {
         a: color.a * f32::from(alpha) / 255.,
         ..color
@@ -391,7 +399,11 @@ pub fn quiet_button(
     label: impl Into<SharedString>,
     enabled: bool,
 ) -> Hovered<gpui::Stateful<gpui::Div>> {
-    let hovered = if enabled { rgb(0x303030) } else { SECONDARY() };
+    let hovered = if enabled {
+        rgb(Shade::new(0x303030, 0xd4d4d4))
+    } else {
+        SECONDARY()
+    };
     button_base(id, label, None)
         .text_color(FOREGROUND())
         .when(!enabled, |b| b.opacity(0.5))
@@ -727,7 +739,7 @@ mod tests {
             assert_eq!(overlay(0x12), gpui::rgba(0xffffff12));
             assert_eq!(overlay(0xff), gpui::rgb(0xffffff));
             assert_eq!(well(0x4d), gpui::rgba(0x0000004d));
-            assert_eq!(shadow(0.6), hsla(0., 0., 0., 0.6));
+            assert_eq!(shadow(hsla(0., 0., 0., 0.6)), hsla(0., 0., 0., 0.6));
         }
     }
 
@@ -800,6 +812,7 @@ mod tests {
             ("red-400", rgb(RED_400)),
             ("rose-500", rgb(ROSE_500)),
         ];
+        read("foreground", FOREGROUND(), HIGHLIGHT());
         for ground in grounds {
             for (name, text) in texts {
                 read(name, text, ground);
@@ -818,6 +831,7 @@ mod tests {
                 ("red-300", rgb(RED_300), alpha(RED_500, 0x33)),
                 ("red-400", rgb(RED_400), alpha(RED_500, 0x1a)),
                 ("red-400", rgb(RED_400), alpha(ROSE_500, 0x1a)),
+                ("destructive", DESTRUCTIVE_ON_RED(), alpha(RED_500, 0x1a)),
             ] {
                 read(name, text, drawn_on(ground, mark));
             }

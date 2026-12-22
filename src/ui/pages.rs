@@ -5,10 +5,10 @@
 //! The worktree landing page, the page of a session that is not shown, the bands above the page, and the padding of
 //! the pages.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER, AMBER_100, AMBER_200, Shade, alpha, edge, rgb, soft};
 use gasho_gpui::hub::ProtocolMismatch;
 use gasho_gpui::worktree::WorktreeEntry;
-use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px, rgba};
+use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px};
 use std::time::Duration;
 
 use super::anim::{HoverColorsExt, spinner};
@@ -201,14 +201,10 @@ fn worktree_place(entry: &WorktreeEntry) -> String {
     }
 }
 
-/// Tailwind 4's amber-500 at 30%, 40% and 10%: the border, a button's border and the ground of a band above the page.
-const BAND_BORDER: u32 = 0xfe9a004d;
-const BAND_BUTTON_BORDER: u32 = 0xfe9a0066;
-const BAND_BG: u32 = 0xfe9a001a;
-/// amber-200: a band's text.
-const BAND_TEXT: u32 = 0xfee685;
-/// amber-100: a band's buttons.
-const BAND_BUTTON: u32 = 0xfef3c6;
+/// The colors of a band above the page: its text, and its buttons'. Its ground is amber-500 at 10%, its border at 30% and
+/// a button's at 40%.
+const BAND_TEXT: Shade = AMBER_200;
+const BAND_BUTTON: Shade = AMBER_100;
 /// The releases of this app, where a newer one is got.
 const RELEASES: &str = "https://github.com/4rtofl/Gasho.GPUI/releases/latest";
 
@@ -226,8 +222,8 @@ fn band(narrow: bool) -> Div {
         })
         .py_2()
         .border_b_1()
-        .border_color(rgba(BAND_BORDER))
-        .bg(rgba(BAND_BG))
+        .border_color(alpha(AMBER, 0x4d))
+        .bg(soft(AMBER))
         .tw_text_xs()
 }
 
@@ -261,11 +257,11 @@ pub(super) fn render_protocol(
             .py_1()
             .rounded(px(RADIUS_MD))
             .border_1()
-            .border_color(rgba(BAND_BUTTON_BORDER))
+            .border_color(edge(AMBER))
             .font_weight(FontWeight::MEDIUM)
             .text_color(rgb(BAND_BUTTON))
             .cursor_pointer()
-            .hover_now(|b| b.bg(rgba(BAND_BG)))
+            .hover_now(|b| b.bg(soft(AMBER)))
             .child(label)
     };
     let action = match mismatch {
@@ -314,7 +310,7 @@ pub(super) fn render_notice(notice: SharedString, narrow: bool, cx: &Context<Roo
                 .justify_center()
                 .rounded(px(RADIUS_MD))
                 .cursor_pointer()
-                .hover_now(|b| b.bg(rgba(BAND_BG)))
+                .hover_now(|b| b.bg(soft(AMBER)))
                 .child(icon("x", 14., rgb(BAND_BUTTON)))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.notice = None;

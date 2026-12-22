@@ -11,7 +11,7 @@
 //! tools right of its effort level, with Ultracode and Fast (gasho-web's `ToolsPicker`, the trial feature
 //! [`PROMPT_TOOLS`](gasho_gpui::state::PROMPT_TOOLS)); without it, Ultracode is in the effort menu.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER_400, Shade, overlay, rgb};
 use egpui::{PromptModelList, PromptModelListPlacement, PromptModelRow, PromptToolButton};
 use gasho_gpui::model::{self, Choice, Current, KEEP, OwnSwitch};
 use gasho_gpui::motion::Tween;
@@ -19,7 +19,7 @@ use gasho_gpui::reply_turns::{cvp_model_label, cvp_tip, model_cvp};
 use gasho_gpui::state::{ApiConnection, CLAUDE, CatalogModel, MachineInfo, SessionCvp, SessionInfo};
 use gpui::{
     AnyElement, ClickEvent, FocusHandle, FontWeight, Hsla, SharedString, Transformation, Window, deferred, div,
-    percentage, prelude::*, px, rgba,
+    percentage, prelude::*, px,
 };
 
 use super::anim::{Listeners, TransitionExt as _};
@@ -133,7 +133,7 @@ impl Tool {
     }
 
     /// The color of its icon and its switch while it is on.
-    fn colors(self) -> (u32, u32) {
+    fn colors(self) -> (Shade, Shade) {
         match self {
             Self::Ultracode => (VIOLET_300, VIOLET),
             Self::Fast => (CYAN_300, CYAN),
@@ -1017,7 +1017,7 @@ fn effort_menu(
     let ultracode_row = slider.levels.len();
     let ultracode = pickers.ultracode.map(|u| {
         div()
-            .child(div().mx_1().my(px(6.)).h(px(1.)).bg(rgba(0xffffff14)))
+            .child(div().mx_1().my(px(6.)).h(px(1.)).bg(overlay(0x14)))
             // Stays open: the effort level can be picked after it.
             .child(tool_row(
                 Tool::Ultracode,
@@ -1053,16 +1053,13 @@ fn effort_menu(
 }
 
 /// The text of the menu's names (`text-neutral-100`).
-const MENU_FG: u32 = 0xf5f5f5;
+const MENU_FG: Shade = Shade::new(0xf5f5f5, 0x171717);
 
 /// The ring of a button of the toolbar that the keyboard brought the focus to (`focusRing`, the effort button's
 /// `focus-visible:ring-white/40`).
-pub(super) const RING_WHITE: gpui::Rgba = gpui::Rgba {
-    r: 1.,
-    g: 1.,
-    b: 1.,
-    a: 0.4,
-};
+pub(super) fn ring_white() -> gpui::Rgba {
+    overlay(0x66)
+}
 
 /// An item of the effort menu (gasho-web's `ITEM`): lit while the keys or the pointer are on it
 /// (`data-[highlighted]:bg-white/[0.06]`). Its id's number is its row among the menu's items.
@@ -1077,7 +1074,7 @@ pub(super) fn menu_item(id: (&'static str, usize), lit: bool, on: &Listeners<Roo
         .rounded(px(12.))
         .px(px(10.))
         .py_2()
-        .when(lit, |b| b.bg(rgba(0xffffff0f)))
+        .when(lit, |b| b.bg(overlay(0x0f)))
         .on_hover(on.listener(move |this: &mut Root, hovered: &bool, _, cx| this.hover_list_row(row, *hovered, cx)))
 }
 
@@ -1104,7 +1101,7 @@ fn now_badge(text: &'static str) -> impl IntoElement {
     div()
         .flex_none()
         .rounded_full()
-        .bg(rgba(0xffffff14))
+        .bg(overlay(0x14))
         .px(px(6.))
         .py(px(1.))
         .text_size(px(10.5))
@@ -1131,11 +1128,7 @@ fn switch_look(tool: Tool, on: bool) -> impl IntoElement {
             Tween::TRANSITION,
             move |track, along| {
                 track
-                    .bg(super::anim::mix_oklab(
-                        rgba(0xffffff1f).into(),
-                        rgb(color).into(),
-                        along,
-                    ))
+                    .bg(super::anim::mix_oklab(overlay(0x1f).into(), rgb(color).into(), along))
                     .child(
                         div()
                             .absolute()
@@ -1173,10 +1166,10 @@ fn button(
         .lit(open)
         .focus_handle(focus)
         .colors(|c| {
-            c.ground = rgba(0xffffff12).into();
+            c.ground = overlay(0x12).into();
             c.ink = SUBTLE_FG().into();
             c.ink_active = NEUTRAL_100().into();
-            c.ring = RING_WHITE.into();
+            c.ring = ring_white().into();
             c.outline = None;
         })
         .metrics(move |m| {
@@ -1253,10 +1246,10 @@ fn model_list(
             c.background = CARD().into();
             c.ring = None;
             c.border = Some(border().into());
-            c.highlight = rgba(0xffffff12).into();
+            c.highlight = overlay(0x12).into();
             c.name = NEUTRAL_100().into();
             c.description = NEUTRAL_500().into();
-            c.badge_background = rgba(0xffffff14).into();
+            c.badge_background = overlay(0x14).into();
             c.badge = NEUTRAL_500().into();
         })
         .metrics(move |m| {

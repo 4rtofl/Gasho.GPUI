@@ -7,8 +7,8 @@
 //! used (the last 24 hours, by kind, and a year of days as a heatmap), then the latest operations, the working servers
 //! and their memory. As many columns as the home's width holds, from two to five.
 
-use crate::ui::theme::rgb;
 use crate::ui::theme::{NEUTRAL_50, NEUTRAL_100, NEUTRAL_700, Tint};
+use crate::ui::theme::{RED_400, Shade, overlay, rgb, shadow};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -34,8 +34,8 @@ use gasho_gpui::state::{
 use gasho_gpui::usage::relative_time;
 use gasho_gpui::worktree::basename;
 use gpui::{
-    AnyElement, App, Context, CursorStyle, FocusHandle, FontWeight, Hsla, Keystroke, MouseButton, MouseDownEvent,
-    Pixels, Point, Rgba, SharedString, Window, div, prelude::*, px, relative, rgba,
+    AnyElement, App, Context, CursorStyle, FocusHandle, FontWeight, Keystroke, MouseButton, MouseDownEvent, Pixels,
+    Point, Rgba, SharedString, Window, div, prelude::*, px, relative,
 };
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots, TransitionExt, Transitioned, mix_oklab};
@@ -47,7 +47,7 @@ use super::pages;
 use super::screens::{self, SenjuOps};
 use super::scrollbar::ScrollbarsExt;
 use super::sortable::{Mode, Sorter};
-use super::stat_card::{self, CHART_BLUE, CardTrend, StatCard, stat_card, tile_surface};
+use super::stat_card::{self, CHART_AMBER, CHART_BLUE, CHART_RED, CardTrend, StatCard, stat_card, tile_surface};
 use super::tab_stops;
 use super::theme::{
     AMBER, AMBER_300, AMBER_400, EMERALD, FOREGROUND, MUTED_FG, NEUTRAL_400, PRIMARY, PRIMARY_FG, RADIUS_2XL,
@@ -58,8 +58,8 @@ use super::tooltip;
 use super::{LaunchPlacement, Live, Root, Route, Screen, ScrollFocus, launcher};
 
 /// The meters of the number tiles: the state's share of the sessions, in the colors of its dot elsewhere.
-const METER_AMBER: u32 = 0xf59e0b;
-const METER_EMERALD: u32 = 0x10b981;
+const METER_AMBER: Shade = CHART_AMBER;
+const METER_EMERALD: Shade = Shade::new(0x10b981, 0x059669);
 /// A meter's fill as its share changes (`transition-[width] duration-500`, `stat-card.tsx`, `memory-meters.tsx`).
 const METER: Tween = Tween::TRANSITION.lasting(500);
 const GAP: f32 = 16.;
@@ -381,10 +381,6 @@ fn collapse_spaces(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn white(alpha: u8) -> Rgba {
-    rgba(0xffffff00 | alpha as u32)
-}
-
 pub fn render_home(
     live: &Live,
     root: &Root,
@@ -501,7 +497,7 @@ pub fn render_home(
 
     let wide = window.viewport_size().width >= px(stat_card::NARROW);
     let reduced = anim::motion_reduced(cx);
-    let stat = |label: &'static str, name: &'static str, count: &dashboard::StateCount, color: u32| {
+    let stat = |label: &'static str, name: &'static str, count: &dashboard::StateCount, color: Shade| {
         stat_card(
             StatCard {
                 label,
@@ -742,16 +738,12 @@ pub fn render_home(
                 // `dark:hover:bg-white/[0.06] dark:hover:text-neutral-200`, over `transition-[color,background-color]`.
                 .hover_along(|grip, along| {
                     let color = mix_oklab(NEUTRAL_500().into(), NEUTRAL_200().into(), along);
-                    grip.bg(mix_oklab(
-                        alpha(0xffffff, 0).into(),
-                        alpha(0xffffff, 0x0f).into(),
-                        along,
-                    ))
-                    .child(icon("grip-horizontal", 16., color))
+                    grip.bg(mix_oklab(overlay(0).into(), overlay(0x0f).into(), along))
+                        .child(icon("grip-horizontal", 16., color))
                 })
                 // `dark:focus-visible:ring-white/40`.
                 .focus_ring(Some(&focus.handle))
-                .ring_color(alpha(0xffffff, 0x66));
+                .ring_color(overlay(0x66));
             // gasho-web's BentoItem: the tile, which moves while dragged, with its handle at the middle of its top
             // edge, shown while the pointer is over the tile (`group-hover/tile:opacity-100`) and while it is dragged.
             let body = div()
@@ -766,9 +758,9 @@ pub fn render_home(
                 // `shadow-2xl ring-1 shadow-black/50 dark:ring-white/20`.
                 .when(lifted, |b| {
                     b.shadow(with_ring(
-                        TwShadow::Xl2.colored(alpha(0x000000, 0x80)),
+                        TwShadow::Xl2.colored(shadow(alpha(0x000000, 0x80))),
                         1.,
-                        alpha(0xffffff, 0x33),
+                        overlay(0x33),
                     ))
                 })
                 .hover_along(move |body, along| {
@@ -807,7 +799,7 @@ pub fn render_home(
                             .rounded(px(RADIUS_2XL))
                             .border_1()
                             .border_dashed()
-                            .border_color(alpha(0xffffff, 0x33)),
+                            .border_color(overlay(0x33)),
                     )
                 })
                 .child(sort.item((), id, generation, body))
@@ -947,7 +939,7 @@ fn render_sessions<'a>(
             .rounded(px(RADIUS_XL))
             .border_1()
             .border_dashed()
-            .border_color(white(0x1a))
+            .border_color(overlay(0x1a))
             .child(div().tw_text_sm().text_color(MUTED_FG()).child(if received {
                 "Gasho から起動したセッションはまだありません。"
             } else {
@@ -963,10 +955,10 @@ fn render_sessions<'a>(
                     .py(px(6.))
                     .rounded(px(RADIUS_LG))
                     .border_1()
-                    .border_color(white(0x1a))
+                    .border_color(overlay(0x1a))
                     .tw_text_sm()
                     .cursor_pointer()
-                    .hover_now(|b| b.border_color(white(0x38)))
+                    .hover_now(|b| b.border_color(overlay(0x38)))
                     .child(icon("rocket", 16., FOREGROUND()))
                     .child("セッションを起動する"),
                 &buttons.borrow_mut().button("sessions", "launch-empty".into(), cx),
@@ -1063,9 +1055,9 @@ fn session_card(
                     .border_color(alpha(AMBER, 0x66))
                     .hover_now(|b| b.border_color(alpha(AMBER, 0x99)))
             } else {
-                b.bg(white(0x08))
-                    .border_color(white(0x0f))
-                    .hover_now(|b| b.bg(white(0x0d)).border_color(white(0x1f)))
+                b.bg(overlay(0x08))
+                    .border_color(overlay(0x0f))
+                    .hover_now(|b| b.bg(overlay(0x0d)).border_color(overlay(0x1f)))
             }
         })
     };
@@ -1140,13 +1132,13 @@ fn session_card(
                                 .id("card-model")
                                 .flex_none()
                                 .tooltip(tooltip::text(cvp_tip(cvp)))
-                                .child(chip(cvp_model_label(model, Some(cvp)), white(0x0f), MUTED_FG())),
+                                .child(chip(cvp_model_label(model, Some(cvp)), overlay(0x0f), MUTED_FG())),
                         ),
-                        None => b.child(chip(model, white(0x0f), MUTED_FG())),
+                        None => b.child(chip(model, overlay(0x0f), MUTED_FG())),
                     }
                 })
                 .when_some(s.effort.as_deref().and_then(effort_name), |b, effort| {
-                    b.child(chip(effort, white(0x0f), MUTED_FG()))
+                    b.child(chip(effort, overlay(0x0f), MUTED_FG()))
                 })
                 .when(s.ultracode, |b| {
                     b.child(chip("Ultracode", alpha(VIOLET, 0x26), VIOLET_200))
@@ -1569,9 +1561,9 @@ fn render_notifications(
             c.title = FOREGROUND().into();
             c.time = NEUTRAL_500().into();
             c.description = NEUTRAL_400().into();
-            c.success_icon = gpui::rgb(0xffffff).into();
+            c.success_icon = overlay(0xff).into();
             c.info_icon = NEUTRAL_200().into();
-            c.warning_icon = gpui::rgb(AMBER_400).into();
+            c.warning_icon = rgb(AMBER_400).into();
             c.dismiss = NEUTRAL_600().into();
             c.dismiss_hover = NEUTRAL_50().into();
             c.heading = NEUTRAL_400().into();
@@ -1686,7 +1678,7 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
                     ),
             )
             .child(
-                div().h(px(8.)).rounded_r(px(4.)).bg(white(0x0a)).child(
+                div().h(px(8.)).rounded_r(px(4.)).bg(overlay(0x0a)).child(
                     div()
                         .h_full()
                         .w(gpui::relative(fill))
@@ -1818,7 +1810,7 @@ fn render_operations(
         Some((machine_id, session_id)) => {
             let focus = buttons.borrow_mut().button("operations", key, cx);
             focusable_button(
-                row.cursor_pointer().hover_now(|b| b.bg(white(0x0a))),
+                row.cursor_pointer().hover_now(|b| b.bg(overlay(0x0a))),
                 &focus,
                 move |this, _, cx| this.open_session(&machine_id, &session_id, cx),
                 cx,
@@ -1849,7 +1841,7 @@ fn render_operations(
                 line(format!("operation-{i}").into(), row.icon(), row.text(), under, false)
                     .debug_selector(|| "screen-operations".into())
                     .cursor_pointer()
-                    .hover_now(|b| b.bg(white(0x0a)))
+                    .hover_now(|b| b.bg(overlay(0x0a)))
                     .child(div().mt(px(2.)).child(icon(
                         if shown { "chevron-down" } else { "chevron-right" },
                         14.,
@@ -1880,7 +1872,7 @@ fn render_operations(
                             .ml_6()
                             .pl_1()
                             .border_l_1()
-                            .border_color(white(0x0f))
+                            .border_color(overlay(0x0f))
                             .flex()
                             .flex_col()
                             .gap(px(2.))
@@ -2006,10 +1998,10 @@ fn render_memory(live: &Live) -> AnyElement {
                     );
             };
             let meter = memory_meter(memory);
-            let (color, text): (u32, Hsla) = match meter.level {
-                MemoryLevel::Normal => (CHART_BLUE, FOREGROUND().into()),
-                MemoryLevel::Caution => (0xf59e0b, rgb(AMBER_400).into()),
-                MemoryLevel::Warning => (0xef4444, rgb(0xff6467).into()),
+            let (color, text) = match meter.level {
+                MemoryLevel::Normal => (rgb(CHART_BLUE), FOREGROUND()),
+                MemoryLevel::Caution => (rgb(CHART_AMBER), rgb(AMBER_400)),
+                MemoryLevel::Warning => (rgb(CHART_RED), rgb(RED_400)),
             };
             div()
                 .flex()
@@ -2041,7 +2033,7 @@ fn render_memory(live: &Live) -> AnyElement {
                         .h(px(6.))
                         .rounded_full()
                         .overflow_hidden()
-                        .bg(white(0x0f))
+                        .bg(overlay(0x0f))
                         .child(meter_fill(
                             SharedString::from(format!("memory-{}", m.id)),
                             meter.percent as f32 / 100.,

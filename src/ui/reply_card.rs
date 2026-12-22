@@ -21,7 +21,7 @@ mod working;
 
 pub(super) use working::task_words;
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER_TEXT, EMERALD_TEXT, alpha, rgb};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -499,7 +499,7 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
             // `ring-1 ring-border`.
             c.ring = border().into();
             c.shadow = Vec::new();
-            c.copied = rgb(EMERALD).into();
+            c.copied = rgb(EMERALD_TEXT).into();
             c.button_hover_background = SURFACE_HOVER().into();
             c.button_text = MUTED_FG().into();
             c.button_hover_text = FOREGROUND().into();
@@ -812,7 +812,7 @@ fn state(
                 drawn.layer,
             )),
         ReplyStatus::Error => div().text_color(DESTRUCTIVE()).child(label),
-        ReplyStatus::Cancelled => div().text_color(rgb(AMBER)).child(label),
+        ReplyStatus::Cancelled => div().text_color(rgb(AMBER_TEXT)).child(label),
         ReplyStatus::Complete => div().child(label),
     };
     words.debug_selector(|| "reply-card-status".into()).into_any_element()

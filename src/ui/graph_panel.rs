@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-use crate::ui::theme::Tint;
 use crate::ui::theme::rgb;
+use crate::ui::theme::{EMERALD_TEXT, HIGHLIGHT, Shade, Tint};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -29,7 +29,7 @@ use super::lazy_rows::lazy_rows;
 use super::scrollbar::ScrollbarsExt;
 use super::theme::{
     AMBER, AMBER_300, BACKGROUND, EMERALD, EMERALD_300, EMERALD_400, EMERALD_950, FOREGROUND, MONO, MUTED_FG,
-    RADIUS_SM, RADIUS_XL, RED_400, SKY, SKY_300, SURFACE_RAISED, TwText, alpha, border,
+    RADIUS_SM, RADIUS_XL, RED_400, SKY, SKY_300, TwText, alpha, border,
 };
 use super::tooltip;
 
@@ -37,7 +37,11 @@ const LANE_WIDTH: f32 = 14.;
 const LANE_PAD: f32 = 4.;
 const ROW_HEIGHT: f32 = 32.;
 const MID: f32 = ROW_HEIGHT / 2.;
-const HEAD_BACKGROUND: u32 = 0x091612;
+const HEAD_BACKGROUND: Shade = Shade::new(0x091612, 0xecfdf5);
+/// The lanes' colors in Light, in the order of [`LANE_COLORS`]: each hue deep enough to be seen on white.
+const LIGHT_LANES: [u32; LANE_COLORS.len()] = [
+    0x2563eb, 0x059669, 0xdb2777, 0xd97706, 0x7c3aed, 0x0891b2, 0xea580c, 0x65a30d,
+];
 /// The panel body's padding on each side (`p_4`); the commit rows get the panel's width less these.
 const BODY_PADDING: f32 = 16.;
 /// From this body width the short id gets a column (gasho-web's `@md`, 28rem).
@@ -507,7 +511,7 @@ fn branch_row(graph: &GitGraph, branch: &GitBranch, index: usize, head: bool) ->
                             .rounded(px(RADIUS_SM))
                             .tooltip(tooltip::text("GitHub で開く"))
                             .hover_group(link.clone())
-                            .hover_now(|button| button.bg(SURFACE_RAISED()))
+                            .hover_now(|button| button.bg(HIGHLIGHT()))
                             .child(
                                 icon("external-link", 14., MUTED_FG())
                                     .group_hover_now(link, |icon| icon.text_color(FOREGROUND())),
@@ -871,7 +875,7 @@ fn refs(
 fn badge((commit, at): (usize, usize), label: String, tone: &str, on_remote: bool, title: String) -> Stateful<Div> {
     // The ground, the text and the ring of each tone (gasho-web's `TONE`).
     let (ground, text, ring) = match tone {
-        "head" => (rgb(EMERALD), EMERALD_950, rgb(EMERALD_400)),
+        "head" => (rgb(EMERALD_TEXT), EMERALD_950, rgb(EMERALD_400)),
         "local" => (alpha(EMERALD, 0x1a), EMERALD_300, alpha(EMERALD, 0x4d)),
         "remote" => (alpha(SKY, 0x1a), SKY_300, alpha(SKY, 0x40)),
         _ => (alpha(AMBER, 0x1a), AMBER_300, alpha(AMBER, 0x40)),
@@ -914,7 +918,7 @@ fn lanes(row: GraphRow, lane_count: usize, head: bool) -> impl IntoElement {
                 draw_edge(window, at(edge.from, MID), at(edge.to, ROW_HEIGHT), edge.color);
             }
             let center = at(row.lane, MID);
-            let color = LANE_COLORS[row.color];
+            let color = lane_color(row.color);
             let background = if head { rgb(HEAD_BACKGROUND) } else { BACKGROUND() };
             if head {
                 // A ring of radius 7.5, its line 1.5 wide, at 60% (`r={7.5} strokeWidth={1.5} opacity={0.6}`).
@@ -943,6 +947,10 @@ fn lanes(row: GraphRow, lane_count: usize, head: bool) -> impl IntoElement {
     .flex_none()
 }
 
+fn lane_color(lane: usize) -> Shade {
+    Shade::new(LANE_COLORS[lane], LIGHT_LANES[lane])
+}
+
 fn draw_edge(window: &mut Window, from: Point<Pixels>, to: Point<Pixels>, color: usize) {
     let mut path = PathBuilder::stroke(px(2.));
     path.move_to(from);
@@ -952,7 +960,7 @@ fn draw_edge(window: &mut Window, from: Point<Pixels>, to: Point<Pixels>, color:
         path.cubic_bezier_to(to, point(from.x, to.y), point(to.x, from.y));
     }
     if let Ok(path) = path.build() {
-        window.paint_path(path, rgb(LANE_COLORS[color]));
+        window.paint_path(path, rgb(lane_color(color)));
     }
 }
 

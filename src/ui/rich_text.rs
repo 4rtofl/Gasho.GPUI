@@ -9,7 +9,7 @@
 //! request opens its card, as gasho-web's Peek Card opens, once the pointer rests on it or the keys bring the focus to
 //! it ([`RichText::peeks`], 4rtofl/Gasho.Epic#1156).
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{HIGHLIGHT, rgb, shadow};
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::{Rc, Weak};
@@ -491,7 +491,7 @@ impl RichText {
                         .border_1()
                         .border_color(border())
                         .bg(SURFACE_RAISED())
-                        .shadow(vec![css_shadow(0., 16., 40., 0., rgba(0x00000099))]),
+                        .shadow(vec![css_shadow(0., 16., 40., 0., shadow(rgba(0x00000099)))]),
                 ),
             )
             .child(div().relative().child((peeks.content)(&key, window, cx)));
@@ -779,7 +779,7 @@ impl Element for RichText {
                         point(line.left, line.baseline - ascent),
                         point(line.right, line.baseline + descent),
                     );
-                    window.paint_quad(fill(ground, SURFACE_RAISED()).corner_radii(px(RADIUS_MD)));
+                    window.paint_quad(fill(ground, HIGHLIGHT()).corner_radii(px(RADIUS_MD)));
                 }
             }
         }

@@ -9,7 +9,7 @@
 //! stop button (`BackgroundList`, `components/background-tasks.tsx`), and the rows of the turn that are not steps. Its
 //! calls of `gasho-daemon session wait` are neither shown nor counted.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER_TEXT, DESTRUCTIVE_ON_RED, RED_400, Shade, alpha, overlay, rgb};
 use std::time::Instant;
 
 use gasho_gpui::reply_turns::{self, Step as TurnStep};
@@ -213,7 +213,7 @@ fn failed(calls: &[WorkCall<'_>]) -> usize {
 }
 
 /// `text-red-600 dark:text-red-400`.
-const RED: u32 = RED_400;
+const RED: Shade = RED_400;
 
 /// A step's calls as its row says them (`StepCount`): 「ツール 3 件」, and 「 · エラー 1 件」 in red when some failed.
 fn step_count(calls: usize, errors: usize, scale: f32) -> gpui::Div {
@@ -518,7 +518,7 @@ fn told_fold(key: &str, told: &str, open: bool, drawn: &Drawn<'_>, cx: &Context<
         .mt_2()
         .border_t_1()
         // `border-border/60`.
-        .border_color(gpui::rgba(0xffffff0f))
+        .border_color(overlay(0x0f))
         .pt(px(6.))
         .flex()
         .flex_col()
@@ -621,7 +621,7 @@ pub(super) fn background_list(
         div()
             .debug_selector(|| "background-list-said".into())
             .tw_text_xs_by(scale)
-            .text_color(rgb(if *error { DESTRUCTIVE() } else { rgb(AMBER) }))
+            .text_color(if *error { DESTRUCTIVE() } else { rgb(AMBER_TEXT) })
             .child(words.clone())
     });
     Some(
@@ -633,7 +633,7 @@ pub(super) fn background_list(
             .rounded(px(RADIUS_XL))
             .border_1()
             // `border-border/70`.
-            .border_color(gpui::rgba(0xffffff12))
+            .border_color(overlay(0x12))
             .bg(alpha(FOREGROUND(), 0x05))
             .px_3()
             .py_2()
@@ -701,7 +701,7 @@ fn stop_button(
         .hover_along(move |b, along| {
             let along = if enabled { along } else { 0. };
             b.bg(mix_oklab(gpui::transparent_black(), alpha(RED_500, 0x1a).into(), along))
-                .text_color(mix_oklab(FOREGROUND().into(), DESTRUCTIVE().into(), along))
+                .text_color(mix_oklab(FOREGROUND().into(), DESTRUCTIVE_ON_RED().into(), along))
                 .child(if stopping { "止めています…" } else { "止める" })
         })
         // `focus-visible:ring-2 focus-visible:ring-ring`.

@@ -4,7 +4,7 @@
 
 //! Settings shared with gasho-hub and the conversation text size for this device.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER_400, EMERALD_TEXT, HIGHLIGHT, alpha, rgb};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -1234,7 +1234,7 @@ fn model_cards(
                 .min_w_0()
                 .when_else(
                     on,
-                    |b| b.border_color(alpha(FOREGROUND(), 0xb3)).bg(SURFACE_RAISED()),
+                    |b| b.border_color(alpha(FOREGROUND(), 0xb3)).bg(HIGHLIGHT()),
                     |b| b.border_color(border()).bg(BACKGROUND()),
                 )
                 .when(model.disabled, |b| b.cursor_not_allowed())
@@ -2755,7 +2755,7 @@ fn copy_button(text: String, copied: bool, settings: &Settings, cx: &Context<Roo
             Spring::SNAPPY,
             move |label, along| {
                 let (glyph, words, color) = if copied {
-                    ("check", "コピーしました", rgb(EMERALD))
+                    ("check", "コピーしました", rgb(EMERALD_TEXT))
                 } else {
                     ("copy", "バージョンをコピー", FOREGROUND())
                 };

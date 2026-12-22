@@ -121,7 +121,7 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
                 .when(!enabled, |b| b.opacity(0.3))
                 .when(enabled, |b| b.cursor_pointer())
                 .child(icon(name, 16., MUTED_FG()))
-                .hover_now(move |s| if enabled { s.bg(SURFACE_RAISED()) } else { s }),
+                .hover_now(move |s| if enabled { s.bg(HIGHLIGHT()) } else { s }),
             focus.get(&Control::ScheduleMonth(by > 0)),
             enabled && !busy,
             cx,
@@ -175,7 +175,7 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
                     .when(day < today, |b| b.opacity(0.3))
                     .when(enabled && !on, |b| b.cursor_pointer())
                     .child(date.to_string())
-                    .hover_now(move |s| if enabled && !on { s.bg(SURFACE_RAISED()) } else { s }),
+                    .hover_now(move |s| if enabled && !on { s.bg(HIGHLIGHT()) } else { s }),
                 focus.get(&Control::ScheduleDay(day)),
                 enabled,
                 cx,

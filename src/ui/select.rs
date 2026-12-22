@@ -8,7 +8,7 @@
 //! outside closes the list. An option that is not enabled is shown but not picked. gasho-web's settings draw it as
 //! `FIELD` (`views/settings.tsx`); the list is drawn here, where a browser has the OS draw it.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{HIGHLIGHT, rgb};
 use std::rc::Rc;
 
 use gpui::{
@@ -16,9 +16,7 @@ use gpui::{
 };
 
 use super::icons::icon;
-use super::theme::{
-    BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, SURFACE_RAISED, TwShadow, TwText, border, border_hover,
-};
+use super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, TwShadow, TwText, border, border_hover};
 
 /// What is done with the option picked, by its index.
 pub(super) type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -256,7 +254,7 @@ impl RenderOnce for Select {
                     .px_3()
                     .py(px(6.))
                     .rounded(px(6.))
-                    .when(i == highlight && option.enabled, |row| row.bg(SURFACE_RAISED()))
+                    .when(i == highlight && option.enabled, |row| row.bg(HIGHLIGHT()))
                     .text_color(rgb(if option.enabled { FOREGROUND() } else { MUTED_FG() }))
                     .child(option.label);
                 if !option.enabled {

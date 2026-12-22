@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-use crate::ui::theme::Tint;
 use crate::ui::theme::rgb;
+use crate::ui::theme::{HIGHLIGHT, Tint, overlay};
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
@@ -32,7 +32,7 @@ use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, Entity, FocusHandle, Focusable, Font, FontWeight,
     Image, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, PinchEvent, Pixels,
     PromptButton, PromptLevel, RenderImage, ScrollEvent, ScrollHandle, SharedString, Subscription, Task, TextRun,
-    Window, canvas, div, img, prelude::*, px, relative, rgba,
+    Window, canvas, div, img, prelude::*, px, relative,
 };
 
 use super::anim::{GroupHoverExt, HoverColorsExt, Hovered};
@@ -51,8 +51,7 @@ use super::{
     scrollbar::{ScrollbarsExt, vertical_bar_room},
     theme::{
         AMBER, AMBER_200, AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG,
-        RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, SURFACE_RAISED, alpha, border, border_hover, edge,
-        soft,
+        RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, alpha, border, border_hover, edge, soft,
     },
     tooltip,
 };
@@ -1358,7 +1357,7 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
                             if current {
                                 b
                             } else {
-                                b.bg(SURFACE_RAISED()).text_color(FOREGROUND())
+                                b.bg(HIGHLIGHT()).text_color(FOREGROUND())
                             }
                         })
                         .when(!current, |b| {
@@ -1580,7 +1579,7 @@ fn folder_row(
         .when(entry.outside, |b| {
             b.tooltip(tooltip::text("セッションのフォルダーの外を指すリンクは開けません。"))
         })
-        .hover_now(move |b| if open { b.bg(SURFACE_RAISED()) } else { b })
+        .hover_now(move |b| if open { b.bg(HIGHLIGHT()) } else { b })
         .when(open, |b| {
             b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
                 if folder {
@@ -1765,7 +1764,7 @@ fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root>) -> impl 
                                 .py_1()
                                 .when(source, |b| b.border_l_1().border_color(border()))
                                 .text_color(rgb(if on { FOREGROUND() } else { MUTED_FG() }))
-                                .when(on, |b| b.bg(SURFACE_RAISED()))
+                                .when(on, |b| b.bg(HIGHLIGHT()))
                                 .cursor_pointer()
                                 .hover_group(group.clone())
                                 .hover_now(|b| b.text_color(FOREGROUND()))
@@ -1783,7 +1782,7 @@ fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root>) -> impl 
             panel_button("file-wrap", true)
                 .tooltip(tooltip::text("長い行を折り返す"))
                 .text_color(rgb(if wrap { FOREGROUND() } else { MUTED_FG() }))
-                .when(wrap, |b| b.border_color(border_hover()).bg(SURFACE_RAISED()))
+                .when(wrap, |b| b.border_color(border_hover()).bg(HIGHLIGHT()))
                 .child(icon(
                     "wrap-text",
                     14.,
@@ -1863,7 +1862,7 @@ fn checkerboard() -> impl IntoElement {
                 for column in (row % 2..columns).step_by(2) {
                     let origin = bounds.origin + gpui::point(px(column as f32 * CELL), px(row as f32 * CELL));
                     let cell = Bounds::new(origin, gpui::size(px(CELL), px(CELL))).intersect(&bounds);
-                    window.paint_quad(gpui::fill(cell, rgba(0xffffff0d)));
+                    window.paint_quad(gpui::fill(cell, overlay(0x0d)));
                 }
             }
         },
@@ -2460,7 +2459,7 @@ fn image_preview(
                 .border_1()
                 .border_color(border())
                 .bg(alpha(BACKGROUND(), 0xcc))
-                .hover_now(move |b| if enabled { b.bg(SURFACE_RAISED()) } else { b })
+                .hover_now(move |b| if enabled { b.bg(HIGHLIGHT()) } else { b })
                 .when(enabled, |b| {
                     b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
                         this.step_panel_image(by, cx);

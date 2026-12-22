@@ -9,7 +9,7 @@
 //! (`components/session-menu.tsx`), and renaming a registered device and revoking its registration
 //! (`views/devices.tsx`), which `devices` opens and answers.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{DESTRUCTIVE_ON_RED, HIGHLIGHT, RED_400, Shade, alpha, rgb, soft};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -78,8 +78,10 @@ pub use session_rename::SessionRename;
 #[cfg(feature = "canary")]
 pub use switch_account::SwitchAccount;
 
-/// red-600, the ground of the button that removes.
+/// red-600, the ground of the button that removes, and red-500, its ground under the pointer: in Light a deeper one, for
+/// its white words to be read as well.
 const DANGER: u32 = RED_600;
+const DANGER_HOVER: Shade = Shade::new(0xfb2c36, 0xc10007);
 
 pub(super) fn session_actions_unavailable(machine: &MachineInfo) -> Option<String> {
     if !machine.connected {
@@ -619,7 +621,7 @@ fn offer_combobox(machine: String, window: &mut Window, cx: &mut Context<Root>) 
                 c.search_text = FOREGROUND().into();
                 c.placeholder = MUTED_FG().into();
                 c.field_outline = gpui::transparent_black();
-                c.highlight = SURFACE_RAISED().into();
+                c.highlight = HIGHLIGHT().into();
                 c.option_text = FOREGROUND().into();
                 c.option_text_active = FOREGROUND().into();
                 c.match_text = FOREGROUND().into();
@@ -1037,7 +1039,7 @@ pub(super) const MODAL_PRIORITY: usize = 2;
 pub(super) const BACKDROP: u32 = 0x00000080;
 
 /// The sky the border of the control with the focus shows, as the question cards' controls show it.
-const FOCUS_RING: u32 = SKY_400;
+const FOCUS_RING: Shade = SKY_400;
 
 /// `el`, pressed by a click and, with the focus, by Enter or Space, as a button of gasho-web is; with `focus`, Tab
 /// reaches it, and its border shows the focus. Nothing presses it while it cannot be used.
@@ -1222,8 +1224,8 @@ pub(super) fn secondary(
         .when(!enabled, |b| b.opacity(0.5))
         .when(enabled, |b| b.cursor_pointer())
         .hover_colors(HoverColors::default().bg(
-            alpha(SURFACE_RAISED(), 0),
-            alpha(SURFACE_RAISED(), if enabled { 0xff } else { 0 }),
+            alpha(HIGHLIGHT(), 0),
+            alpha(HIGHLIGHT(), if enabled { 0xff } else { 0 }),
         ))
 }
 
@@ -1255,7 +1257,7 @@ pub(super) fn danger(
         .child(label.into())
         .when(!enabled, |b| b.opacity(0.5))
         .when(enabled, |b| b.cursor_pointer())
-        .hover_colors(HoverColors::default().bg(rgb(DANGER), rgb(if enabled { RED_500 } else { DANGER })))
+        .hover_colors(HoverColors::default().bg(rgb(DANGER), if enabled { rgb(DANGER_HOVER) } else { rgb(DANGER) }))
 }
 
 pub(super) fn error_text(error: Option<SharedString>) -> Option<impl IntoElement> {
@@ -2442,8 +2444,8 @@ fn text_item(
         .child(div().min_w_0().truncate().child(label))
         .when(!enabled, |b| b.opacity(0.4))
         .when(enabled, |b| b.cursor_pointer())
-        .when(highlighted, |b| b.bg(SURFACE_RAISED()))
-        .hover_now(move |b| if enabled { b.bg(SURFACE_RAISED()) } else { b })
+        .when(highlighted, |b| b.bg(HIGHLIGHT()))
+        .hover_now(move |b| if enabled { b.bg(HIGHLIGHT()) } else { b })
 }
 
 /// The top of a worktree's menu: its name, and what the name stands in for, as gasho-web's menu shows it where no
@@ -2476,11 +2478,15 @@ fn menu_item(
     destructive: bool,
     highlighted: bool,
 ) -> Hovered<gpui::Stateful<gpui::Div>> {
-    let color = if destructive { DESTRUCTIVE() } else { FOREGROUND() };
+    let color = if destructive {
+        DESTRUCTIVE_ON_RED()
+    } else {
+        FOREGROUND()
+    };
     let lit = match (enabled, destructive) {
         (false, _) => None,
         (true, true) => Some(soft(RED_500)),
-        (true, false) => Some(SURFACE_RAISED()),
+        (true, false) => Some(HIGHLIGHT()),
     };
     div()
         .id(id)
@@ -2783,8 +2789,8 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                         )
                         .when(!can, |b| b.opacity(0.6))
                         .when(can, |b| b.cursor_pointer())
-                        .when(can && lit(i), |b| b.bg(SURFACE_RAISED()))
-                        .hover_now(move |b| if can { b.bg(SURFACE_RAISED()) } else { b });
+                        .when(can && lit(i), |b| b.bg(HIGHLIGHT()))
+                        .hover_now(move |b| if can { b.bg(HIGHLIGHT()) } else { b });
                     entry(item, i)
                 }))
         }

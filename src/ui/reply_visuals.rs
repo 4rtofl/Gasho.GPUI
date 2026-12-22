@@ -33,7 +33,7 @@ const ERRORS_SHOWN: usize = 3;
 
 /// A tile's ring (`TILE`'s `ring-1 ring-white/[0.07]`), where nothing else sets the tile's shadow.
 pub(super) fn tile_ring() -> Vec<BoxShadow> {
-    with_ring(Vec::new(), 1., alpha(0xffffff, 0x12))
+    with_ring(Vec::new(), 1., overlay(0x12))
 }
 
 /// A figure's tile: `TILE`'s ring over `TILE_SHADOW`, `0 1px 2px rgba(0,0,0,0.04), 0 18px 36px -28px rgba(0,0,0,0.2)`,
@@ -45,7 +45,7 @@ pub(super) fn tile_shadow() -> Vec<BoxShadow> {
             css_shadow(0., 1., 2., 0., gpui::hsla(0., 0., 0., 0.04)),
         ],
         1.,
-        alpha(0xffffff, 0x12),
+        overlay(0x12),
     )
 }
 
@@ -419,7 +419,7 @@ fn reason(at: &str, message: &str, md: &Md) -> AnyElement {
             .px(px(4.))
             .py(px(CODE_Y))
             .rounded(px(4.))
-            .bg(SURFACE_RAISED())
+            .bg(HIGHLIGHT())
             .font_family(MONO)
             .text_size(size)
             .line_height(ascent + descent)

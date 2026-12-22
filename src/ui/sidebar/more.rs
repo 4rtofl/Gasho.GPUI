@@ -15,8 +15,8 @@ use super::super::anim::HoverColorsExt;
 use super::super::enter;
 use super::super::icons::icon;
 use super::super::theme::{
-    FOREGROUND, MUTED_FG, RADIUS_2XL, RADIUS_LG, RADIUS_XL, SUBTLE_FG, SURFACE, SURFACE_RAISED, TwShadow, TwText,
-    alpha, border, rgb,
+    FOREGROUND, HIGHLIGHT, MUTED_FG, RADIUS_2XL, RADIUS_LG, RADIUS_XL, SUBTLE_FG, SURFACE, TwShadow, TwText, alpha,
+    border, rgb,
 };
 use super::super::{Command, Root, Route, Screen};
 use super::items::{Item, Items};
@@ -146,8 +146,8 @@ fn menu(hidden: &[Item], below: bool, highlight: Option<usize>, cx: &Context<Roo
             .py(px(6.))
             .rounded(px(RADIUS_XL))
             .cursor_pointer()
-            .when(highlight == Some(at), |b| b.bg(SURFACE_RAISED()))
-            .hover_now(|b| b.bg(SURFACE_RAISED()))
+            .when(highlight == Some(at), |b| b.bg(HIGHLIGHT()))
+            .hover_now(|b| b.bg(HIGHLIGHT()))
             .on_mouse_move(hovered(at))
             .on_click(cx.listener(move |this, _, window, cx| this.run_more_item(what.clone(), window, cx)))
             .child(
@@ -249,9 +249,9 @@ fn menu(hidden: &[Item], below: bool, highlight: Option<usize>, cx: &Context<Roo
                     .rounded(px(RADIUS_LG))
                     .cursor_pointer()
                     .text_size(px(12.5))
-                    .when(highlight == Some(settings_at), |b| b.bg(SURFACE_RAISED()))
+                    .when(highlight == Some(settings_at), |b| b.bg(HIGHLIGHT()))
                     .hover_colors(super::super::anim::HoverColors::default().text(rgb(MUTED_FG()), rgb(FOREGROUND())))
-                    .hover_now(|b| b.bg(SURFACE_RAISED()))
+                    .hover_now(|b| b.bg(HIGHLIGHT()))
                     .on_mouse_move(hovered(settings_at))
                     .on_click(cx.listener(|this, _, window, cx| this.run_more_item(MoreItem::Settings, window, cx)))
                     .child(icon("settings", 14., MUTED_FG()))

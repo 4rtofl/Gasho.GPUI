@@ -20,7 +20,7 @@
 //! earlier version of the screen) still goes among the pinned tabs, and its menu unpins it, back before the other
 //! sessions a Reaction started.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER, AMBER_200, AMBER_400, HIGHLIGHT, alpha, overlay, rgb};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -481,7 +481,7 @@ pub(super) fn render_outside_banner(banner: OutsideBanner, room: bool, cx: &Cont
                         .border_color(border())
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(FOREGROUND())
-                        .hover_now(move |b| if usable { b.bg(SURFACE_RAISED()) } else { b })
+                        .hover_now(move |b| if usable { b.bg(HIGHLIGHT()) } else { b })
                         .when(usable, |b| {
                             b.cursor_pointer().on_click(
                                 cx.listener(move |this, _, _, cx| {
@@ -541,7 +541,7 @@ fn icon_face(id: impl Into<gpui::ElementId>, box_px: f32) -> gpui::Stateful<gpui
 
 /// [`icon_box`] under the pointer.
 fn lit_icon_box(b: gpui::StyleRefinement) -> gpui::StyleRefinement {
-    b.bg(SURFACE_RAISED()).text_color(FOREGROUND())
+    b.bg(HIGHLIGHT()).text_color(FOREGROUND())
 }
 
 /// A loader turning (`animate-spin`): [`spinning`]'s `loader-circle`.
@@ -784,22 +784,18 @@ pub(super) fn header_toggle(id: &'static str, header_open: bool, cx: &Context<Ro
         .tooltip(super::tooltip::text(label))
         .on_click(cx.listener(|this, _, _, cx| this.toggle_header(cx)))
         .hover_along(move |b, along| {
-            b.bg(mix_oklab(
-                alpha(SURFACE_RAISED(), 0).into(),
-                SURFACE_RAISED().into(),
-                along,
-            ))
-            .child(rest)
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .opacity(along)
-                    .child(lit),
-            )
+            b.bg(mix_oklab(alpha(HIGHLIGHT(), 0).into(), HIGHLIGHT().into(), along))
+                .child(rest)
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .opacity(along)
+                        .child(lit),
+                )
         })
 }
 
@@ -1217,7 +1213,7 @@ fn render_tab(
                     .hover_along(move |b, along| {
                         let along = if can_close { along } else { 0. };
                         b.opacity(close_opacity + (1. - close_opacity) * along)
-                            .bg(gpui::hsla(0., 0., 1., 0.15 * along))
+                            .bg(gpui::Hsla::from(overlay(0xff)).opacity(0.15 * along))
                     }),
             )
         })
@@ -1850,7 +1846,7 @@ fn render_meta(
                                 .tooltip(tooltip::text("GitHub で開く"))
                                 .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
                                 .hover_group("meta-branch-link")
-                                .hover_now(|b| b.bg(SURFACE_RAISED()))
+                                .hover_now(|b| b.bg(HIGHLIGHT()))
                                 .child(
                                     icon("external-link", 12., MUTED_FG())
                                         .group_hover_now("meta-branch-link", |icon| icon.text_color(FOREGROUND())),
@@ -1945,7 +1941,7 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
                 .debug_selector(move || format!("repo-pick-{i}"))
                 .rounded(px(RADIUS_LG))
                 .cursor_pointer()
-                .hover_now(|b| b.bg(SURFACE_RAISED()))
+                .hover_now(|b| b.bg(HIGHLIGHT()))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.open_url(&url);
                     this.close_popover(cx);

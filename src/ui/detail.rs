@@ -5,7 +5,7 @@
 //! The session screen, as gasho-web's `views/session.tsx` lays it out: the tabs and the header, the transcript in a
 //! column in the middle, the message box floating under it, and the footer.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER_400, HIGHLIGHT, Shade, alpha, overlay, rgb, shadow, well};
 use gasho_gpui::attachment::{MessagePart, message_parts, sent_attachment};
 use gasho_gpui::emoji;
 use gasho_gpui::image_view::{self, is_attached_image};
@@ -539,7 +539,7 @@ pub(super) const RISE: Tween = Tween::new(160, ease::FRAMER_EASE_IN_OUT);
 
 /// The borders and grounds of the folds of tool calls.
 fn fold_border() -> gpui::Rgba {
-    rgba(0xffffff0f)
+    overlay(0x0f)
 }
 
 fn fold_ground() -> gpui::Rgba {
@@ -1406,9 +1406,9 @@ fn render_sent_prompts(
                 .bg(alpha(SURFACE(), 0xf2))
                 // `shadow-[0_10px_30px_rgba(0,0,0,0.6)]` under `ring-1 ring-white/5`.
                 .shadow(with_ring(
-                    vec![css_shadow(0., 10., 30., 0., alpha(0x000000, 0x99))],
+                    vec![css_shadow(0., 10., 30., 0., shadow(alpha(0x000000, 0x99)))],
                     1.,
-                    alpha(0xffffff, 0x0d),
+                    overlay(0x0d),
                 ))
                 .text_size(chat_px(12., scale))
                 .text_color(FOREGROUND())
@@ -1549,7 +1549,7 @@ fn render_sent_prompts(
                             } else {
                                 gpui::transparent_black().into()
                             })
-                            .when(current, |b| b.bg(SURFACE_RAISED()))
+                            .when(current, |b| b.bg(HIGHLIGHT()))
                             .when(highlight == Some(shown), |b| b.bg(SURFACE_HOVER()))
                             // Radix's item takes the highlight as the pointer moves on it, and gives it up as it leaves.
                             .on_mouse_move(move |_, _, cx| {
@@ -1753,9 +1753,10 @@ pub(super) fn render_working(work: &Working, now: f64, scale: f32, shown: Shown)
         })
 }
 
-/// Claude's orange, of the star and the word (`.dark .pondering`), and the lighter orange of the light over the word.
-const PONDERING_INK: u32 = 0xd77757;
-const PONDERING_SHINE: u32 = 0xf6cbb7;
+/// Claude's orange, of the star and the word (`.dark .pondering`), and the lighter orange of the light over the word;
+/// in Light, `.pondering`'s.
+const PONDERING_INK: Shade = Shade::new(0xd77757, 0xb5502f);
+const PONDERING_SHINE: Shade = Shade::new(0xf6cbb7, 0xf0a383);
 
 /// Claude Code's star, there and back (`.pondering-glyph`). ✳ asks for its text form (U+FE0E), not to be an emoji.
 const STAR: [&str; 10] = ["·", "✢", "✳\u{fe0e}", "✶", "✻", "✽", "✻", "✶", "✳\u{fe0e}", "✢"];
@@ -2368,7 +2369,7 @@ fn attachment_thumbnail(
     .rounded(px(RADIUS_LG))
     .border_1()
     .border_color(fold_border())
-    .bg(rgba(0xffffff0f))
+    .bg(overlay(0x0f))
     .cursor_pointer()
     .hover_now(|b| b.border_color(border()))
     .when_some(
@@ -2430,11 +2431,11 @@ fn attachment_chip(
         .px_2()
         .py_1()
         .rounded(px(RADIUS_LG))
-        .bg(rgba(0xffffff0f))
+        .bg(overlay(0x0f))
         .tw_text_xs_by(scale)
         .child(icon("paperclip", 14., FOREGROUND()))
         .child(div().min_w_0().truncate().child(name.to_owned()))
-        .hover_now(move |b| if image { b.bg(rgba(0xffffff1a)) } else { b })
+        .hover_now(move |b| if image { b.bg(overlay(0x1a)) } else { b })
         .focus_ring(image.then_some(&stop.focus))
 }
 
@@ -2510,7 +2511,7 @@ fn render_pending(key: &str, pending: &Pending, detail: &Detail, scale: f32, cx:
                                     .px_2()
                                     .py_1()
                                     .rounded(px(RADIUS_MD))
-                                    .bg(alpha(0xffffff, 0x0f))
+                                    .bg(overlay(0x0f))
                                     .tw_text_xs_by(scale)
                                     .child(icon("paperclip", 14., FOREGROUND()))
                                     .child(div().min_w_0().truncate().child(name.clone()))
@@ -2587,7 +2588,7 @@ fn shell_card(
                         .px(px(14.))
                         .py(px(10.))
                         .when(has_command, |b| b.border_t_1().border_color(fold_border()))
-                        .bg(alpha(0x000000, 0x40))
+                        .bg(well(0x40))
                         .font_family(MONO)
                         .tw_text_xs_by(scale)
                         .leading_relaxed()
@@ -3048,7 +3049,7 @@ fn status_icon(state: CallState, key: &str, layer: Option<&Slots>) -> impl IntoE
             .child(icon("circle-alert", 14., DESTRUCTIVE())),
         CallState::Stopped => mark
             .border_1()
-            .border_color(alpha(0xffffff, 0x14))
+            .border_color(overlay(0x14))
             .child(icon("pause", 12., MUTED_FG())),
     };
     div().flex_none().rounded_full().bg(SURFACE()).child(mark)
@@ -3152,8 +3153,8 @@ fn timeline_step(
                                     .p(px(10.))
                                     .rounded(px(RADIUS_MD))
                                     .border_1()
-                                    .border_color(alpha(0xffffff, 0x0a))
-                                    .bg(alpha(SURFACE_RAISED(), 0x80)),
+                                    .border_color(overlay(0x0a))
+                                    .bg(alpha(HIGHLIGHT(), 0x80)),
                             )
                     })),
             )
@@ -3525,9 +3526,9 @@ fn file_chip(
         .px_2()
         .py_1()
         .rounded(px(RADIUS_LG))
-        .bg(rgba(0xffffff0f))
+        .bg(overlay(0x0f))
         .tw_text_xs_by(scale)
-        .hover_now(move |b| if pressed { b.bg(rgba(0xffffff1a)) } else { b })
+        .hover_now(move |b| if pressed { b.bg(overlay(0x1a)) } else { b })
         // A `<button>` that opens it, or an `<a download>` that saves it: the keys come to it (Enter alone, to a link).
         .map(|b| match press {
             Some(ChipPress::Open((paths, index))) => stop
@@ -3610,7 +3611,7 @@ fn sent_picture(
         .debug_selector(|| "sent-slot".into())
         .h(px(slot_height(cell, narrow)))
         .w_full()
-        .when(cell, |b| b.rounded(px(RADIUS_LG)).bg(rgba(0xffffff08)));
+        .when(cell, |b| b.rounded(px(RADIUS_LG)).bg(overlay(0x08)));
     match entry {
         None | Some(MediaEntry::Loading(_)) => slot.into_any_element(),
         Some(MediaEntry::Loaded(image)) => {
@@ -3721,7 +3722,7 @@ fn unavailable(id: &str, path: &str, why: &str, cell: bool, narrow: bool, scale:
                     .items_center()
                     .justify_center()
                     .text_center()
-                    .bg(rgba(0xffffff08))
+                    .bg(overlay(0x08))
             } else {
                 b.items_center()
             }

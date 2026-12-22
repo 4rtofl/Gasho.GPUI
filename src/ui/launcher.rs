@@ -7,7 +7,7 @@
 //! a folder or clone a repository into the chosen one first, and Claude Code's question whether to trust the folder.
 //! Tab goes through all of them in the order they show (gasho-web's form is all HTML controls).
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER, AMBER_100, AMBER_200, HIGHLIGHT, alpha, rgb, soft, well};
 use std::rc::Rc;
 
 use gasho_gpui::folders::{
@@ -546,14 +546,14 @@ fn render_form(
                     .rounded(px(RADIUS_LG))
                     .border_1()
                     .border_color(if on { border_hover() } else { border() })
-                    .when(on, |b| b.bg(SURFACE_RAISED()))
+                    .when(on, |b| b.bg(HIGHLIGHT()))
                     .tw_text_xs()
                     .text_color(rgb(if on { FOREGROUND() } else { MUTED_FG() }))
                     .when(!enabled, |b| b.opacity(0.5))
                     .when(enabled, |b| b.cursor_pointer())
                     .hover_now(move |b| {
                         if enabled {
-                            b.bg(SURFACE_RAISED()).text_color(FOREGROUND())
+                            b.bg(HIGHLIGHT()).text_color(FOREGROUND())
                         } else {
                             b
                         }
@@ -831,7 +831,7 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, drawn: &Drawn) ->
                             .px_2()
                             .py(px(6.))
                             .rounded(px(RADIUS_SM))
-                            .bg(gpui::rgba(0x00000033))
+                            .bg(well(0x33))
                             .tw_text_xs()
                             .text_color(alpha(AMBER_50, 0xe6))
                             .child(w.clone())

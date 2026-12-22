@@ -30,8 +30,8 @@ use super::super::icons::icon;
 use super::super::input::{InputEvent, TextInput};
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::{
-    EMERALD_400, FOREGROUND, MONO, MUTED_FG, NEUTRAL_400, RADIUS_LG, RADIUS_MD, RADIUS_XL, RED_300, SUBTLE_FG, SURFACE,
-    SURFACE_RAISED, TwShadow, TwText, alpha, border, rgb,
+    EMERALD_400, FOREGROUND, HIGHLIGHT, MONO, MUTED_FG, NEUTRAL_400, RADIUS_LG, RADIUS_MD, RADIUS_XL, RED_300,
+    SUBTLE_FG, SURFACE, SURFACE_RAISED, TwShadow, TwText, alpha, border, rgb,
 };
 use super::super::tooltip;
 use super::super::{Live, Root, Screen, SidebarState, settings};
@@ -509,7 +509,7 @@ pub(in crate::ui) fn button(root: &Root, live: &Live, ordered: bool, cx: &Contex
         .relative()
         .flex_none()
         .rounded(px(RADIUS_MD))
-        .when(open, |b| b.bg(SURFACE_RAISED()))
+        .when(open, |b| b.bg(HIGHLIGHT()))
         .child(
             section_button("repo-add", "folder-plus", open, open)
                 .debug_selector(|| "repo-add".into())
@@ -603,8 +603,8 @@ fn panel(state: &SidebarState, live: &Live, ordered: bool, cx: &Context<Root>) -
                     .cursor_pointer()
                     .text_size(px(13.))
                     .text_color(MUTED_FG())
-                    .when(active == Some(Pick::Clone), |b| b.bg(SURFACE_RAISED()))
-                    .hover_now(|b| b.bg(SURFACE_RAISED()))
+                    .when(active == Some(Pick::Clone), |b| b.bg(HIGHLIGHT()))
+                    .hover_now(|b| b.bg(HIGHLIGHT()))
                     .on_mouse_move(highlights(Pick::Clone, cx))
                     .on_click(cx.listener(|this, _, window, cx| this.run_add_repo(Pick::Clone, window, cx)))
                     .child(icon("download", 16., MUTED_FG()))
@@ -694,7 +694,7 @@ fn line(line: &Line, live: &Live, active: Option<&Pick>, cx: &Context<Root>) -> 
             .items_center()
             .rounded(px(ROW_RADIUS))
             .when(matches!(active, Some(Pick::Repo(active)) if active == repo), |b| {
-                b.bg(SURFACE_RAISED())
+                b.bg(HIGHLIGHT())
             })
             .on_mouse_move(highlights(Pick::Repo(repo.clone()), cx))
     };
@@ -777,7 +777,7 @@ fn line(line: &Line, live: &Live, active: Option<&Pick>, cx: &Context<Root>) -> 
                 .gap_3()
                 .px(px(10.))
                 .cursor_pointer()
-                .hover_now(|b| b.bg(SURFACE_RAISED()))
+                .hover_now(|b| b.bg(HIGHLIGHT()))
                 .tooltip(tooltip::text(repo.path.clone()))
                 .on_click(runs(repo))
                 .child(name_column().child(name))

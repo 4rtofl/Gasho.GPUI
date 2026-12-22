@@ -5,7 +5,7 @@
 //! gasho-web's Activity Heatmap (`components/ui/activity-heatmap.tsx`): egpui's, a calendar with a cell for each day,
 //! colored by the quarter of the days with use it is in, which the pointer or the arrow keys point at.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{Shade, overlay, rgb};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -18,10 +18,16 @@ use gasho_gpui::state::TokenDay;
 use gpui::{AnyElement, App, Hsla, Window, div, prelude::*};
 
 use super::ScrollFocus;
-use super::theme::{NEUTRAL_100, NEUTRAL_500, alpha};
+use super::theme::{NEUTRAL_100, NEUTRAL_500};
 
 /// The colors of a cell: without use, then by the quarter of the days with use it is in.
-const LEVELS: [u32; 5] = [0x191919, 0x1c398e, 0x1447e6, 0x2b7fff, 0x8ec5ff];
+const LEVELS: [Shade; 5] = [
+    Shade::new(0x191919, 0xf2f2f2),
+    Shade::new(0x1c398e, 0xbedbff),
+    Shade::new(0x1447e6, 0x51a2ff),
+    Shade::new(0x2b7fff, 0x155dfc),
+    Shade::new(0x8ec5ff, 0x193cb8),
+];
 const WEEKS: usize = 53;
 const WEEKDAYS: [&str; 7] = ["日", "月", "火", "水", "木", "金", "土"];
 const MONTHS: [&str; 12] = [
@@ -121,8 +127,8 @@ fn colors(c: &mut ActivityHeatmapColors) {
     c.levels = LEVELS.map(|color| Hsla::from(rgb(color)));
     c.summary = NEUTRAL_100().into();
     c.muted = NEUTRAL_500().into();
-    c.cursor = Hsla::from(rgb(0xffffff));
-    c.focus_ring = alpha(0xffffff, 0x4d).into();
+    c.cursor = overlay(0xff).into();
+    c.focus_ring = overlay(0x4d).into();
     c.focus_outline = gpui::transparent_black();
 }
 

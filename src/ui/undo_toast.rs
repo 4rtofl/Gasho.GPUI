@@ -20,7 +20,7 @@ use egpui::undo_toast::{UndoToast as EgpuiUndoToast, UndoToastColors, UndoToastM
 use gpui::{App, Context, IntoElement, Render, SharedString, Styled, Window, px};
 
 use super::dialogs::MODAL_PRIORITY;
-use super::theme::{BACKGROUND, EMERALD_400, FOREGROUND, MUTED_FG, RING, SURFACE_RAISED, alpha, rgb};
+use super::theme::{BACKGROUND, EMERALD_400, FOREGROUND, HIGHLIGHT, MUTED_FG, RING, alpha, rgb};
 
 /// What is done as 「元に戻す」 is pressed, or as the count ends.
 pub(super) type Act = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -123,13 +123,13 @@ fn metrics(m: &mut UndoToastMetrics) {
 }
 
 fn colors(c: &mut UndoToastColors) {
-    c.icon_background = SURFACE_RAISED().into();
+    c.icon_background = HIGHLIGHT().into();
     c.restored_icon = FOREGROUND().into();
-    c.undo_background_hover = SURFACE_RAISED().into();
+    c.undo_background_hover = HIGHLIGHT().into();
     c.undo_icon = MUTED_FG().into();
     c.close_icon = MUTED_FG().into();
     c.close_icon_hover = FOREGROUND().into();
-    c.close_background_hover = SURFACE_RAISED().into();
+    c.close_background_hover = HIGHLIGHT().into();
     c.progress_track = BACKGROUND().into();
     c.progress = rgb(EMERALD_400).into();
     c.focus_ring = alpha(RING(), 0x80).into();

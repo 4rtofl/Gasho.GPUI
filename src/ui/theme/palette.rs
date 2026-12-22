@@ -297,9 +297,14 @@ fn pack(r: f64, g: f64, b: f64, alpha: f64) -> u32 {
         .fold(0, |packed, &x| (packed << 8) | (x.clamp(0., 1.) * 255.).round() as u32)
 }
 
-/// What a color can be given as: a constant of Tailwind's palette (0xRRGGBB) or one of a theme's.
+/// What a color can be given as: a constant (0xRRGGBB, or a [`super::Shade`]) or one of a theme's.
 pub trait Tint: Copy + 'static {
     fn tint(self) -> Rgba;
+
+    /// The color to lay translucent over a ground ([`super::alpha`]).
+    fn wash(self) -> Rgba {
+        self.tint()
+    }
 }
 
 impl Tint for u32 {
@@ -387,6 +392,27 @@ colors! {
     NEUTRAL_DOT = Neutral500;
     /// A state not known, as while its working server is offline (neutral-700).
     UNKNOWN_DOT = Neutral700;
+}
+
+/// The ground that sets a row, a chip or a button off from the surface it is on: `--surface-raised`, and in Light, where
+/// that is as white as the surface, `--surface-hover`.
+#[allow(non_snake_case)]
+pub fn HIGHLIGHT() -> Rgba {
+    color(if is_light() {
+        Var::SurfaceHover
+    } else {
+        Var::SurfaceRaised
+    })
+}
+
+/// `--destructive` of words on a red ground, which in Light has too little contrast there: red-700.
+#[allow(non_snake_case)]
+pub fn DESTRUCTIVE_ON_RED() -> Rgba {
+    if is_light() {
+        super::RED_400.tint()
+    } else {
+        DESTRUCTIVE()
+    }
 }
 
 /// `--border`: white at 10%.

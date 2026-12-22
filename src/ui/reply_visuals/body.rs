@@ -19,11 +19,19 @@ use serde_json::Value;
 use super::data_table;
 use crate::ui::detail::VisualTurn;
 use crate::ui::markdown_view::Md;
-use crate::ui::theme::{BACKGROUND, alpha, css_shadow, rgb, with_ring};
+use crate::ui::theme::{BACKGROUND, Shade, css_shadow, overlay, rgb, with_ring};
 use crate::ui::{anim, focus_ring, heatmap, stat_card, tooltip};
 
-pub(super) const SERIES: [u32; MAX_SERIES] = [
-    0x338ced, 0xe76624, 0x00a888, 0xd28e05, 0xe24d8b, 0x0aac23, 0x9887ef, 0xeb6263,
+/// The colors of the series, in this order (gasho-web's `SERIES`, `reply-visuals/env.ts`).
+pub(super) const SERIES: [Shade; MAX_SERIES] = [
+    Shade::new(0x338ced, 0x257de0),
+    Shade::new(0xe76624, 0xf47230),
+    Shade::new(0x00a888, 0x00b894),
+    Shade::new(0xd28e05, 0xf2a600),
+    Shade::new(0xe24d8b, 0xee7fac),
+    Shade::new(0x0aac23, 0x008a17),
+    Shade::new(0x9887ef, 0x6a4ce2),
+    Shade::new(0xeb6263, 0xec4647),
 ];
 
 /// What a chart says when it has nothing to draw.
@@ -185,7 +193,7 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
                 .height(200.)
                 .value_size(if md.wide { 40. } else { 36. })
                 .background(BACKGROUND())
-                .ring(alpha(0xffffff, 0x12))
+                .ring(overlay(0x12))
                 .empty_label("データが足りません")
                 .show_legend(channels.len() > 1)
                 .animated(animate)
@@ -265,7 +273,7 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
                         css_shadow(0., 28., 56., -36., hsla(0., 0., 0., 0.25)),
                     ],
                     1.,
-                    alpha(0xffffff, 0x12),
+                    overlay(0x12),
                 ))
                 .compact(!md.wide)
                 .animated(animate)

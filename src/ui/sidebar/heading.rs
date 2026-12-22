@@ -9,7 +9,7 @@
 //! that takes it off its working server. Folded to icons, a folded category is one icon that opens the sidebar with it
 //! unfolded, and an unfolded one is a line above its rows.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{Shade, rgb};
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, SharedString, div, prelude::*, px,
 };
@@ -29,7 +29,7 @@ use super::sorting::SortList;
 use super::{Look, item_row, slot};
 
 /// gasho-web's `text-neutral-300` of a heading's count.
-const COUNT_TEXT: u32 = 0xd4d4d4;
+const COUNT_TEXT: Shade = Shade::new(0xd4d4d4, 0x404040);
 
 /// A session a category's 「＋」 started, until its answer comes (gasho-web's `launchingIn`).
 pub struct Launching {

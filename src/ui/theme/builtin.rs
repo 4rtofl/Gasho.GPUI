@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The themes picked from in 設定 › 表示 (the trial feature theme-setting, 4rtofl/Gasho.Epic#1255, Gasho Canary's alone):
-//! Gasho's own colors, and those of the theme plugins ayu-dark and vscode-dark-2026 of Gasho.Plugins, which need not be
-//! installed.
+//! Gasho's own colors, Light (4rtofl/Gasho.Epic#1256), and those of the theme plugins ayu-dark and vscode-dark-2026 of
+//! Gasho.Plugins, which need not be installed.
 
 use std::collections::BTreeMap;
 
@@ -24,9 +24,10 @@ pub(in crate::ui) enum BuiltinTheme {
 
 impl BuiltinTheme {
     /// In the order they are offered.
-    pub(in crate::ui) const ALL: [Self; 3] = [Self::Gasho, Self::AyuDark, Self::VscodeDark2026];
+    pub(in crate::ui) const ALL: [Self; 4] = [Self::Gasho, Self::Light, Self::AyuDark, Self::VscodeDark2026];
 
-    /// What the settings keep it by ([`gasho_gpui::config::Config::picked_theme`]): the id of the plugin with its colors.
+    /// What the settings keep it by ([`gasho_gpui::config::Config::picked_theme`]): the id of the plugin with its
+    /// colors, where there is one.
     pub(in crate::ui) fn id(self) -> &'static str {
         match self {
             Self::Gasho => "gasho",

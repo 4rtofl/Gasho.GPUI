@@ -10,13 +10,14 @@ use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
     App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, Point,
-    SharedString, Styled, TextLayout, Window, fill, point, px, rgba, size,
+    SharedString, Styled, TextLayout, Window, fill, point, px, size,
 };
 
 use super::fonts::{MonoText, mono_text};
+use super::theme::overlay;
 
 /// The ground of what is picked, as the text fields draw it (white at 20%).
-pub(super) const PICKED: u32 = 0xffffff33;
+pub(super) const PICKED: u8 = 0x33;
 /// How far a picked line break reaches past its line's end, as a browser marks it.
 pub(super) const LINE_BREAK: f32 = 6.;
 
@@ -220,7 +221,7 @@ impl Element for PickText {
         if let Some((from, to, line_break)) = self.picked {
             let layout = self.text.layout();
             for quad in picked_quads(layout, bounds, from, to, line_break) {
-                window.paint_quad(fill(quad, rgba(PICKED)));
+                window.paint_quad(fill(quad, overlay(PICKED)));
             }
         }
         self.text.paint(id, inspector_id, bounds, state, prepaint, window, cx);

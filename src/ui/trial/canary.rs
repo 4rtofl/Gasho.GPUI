@@ -158,8 +158,8 @@ pub(in crate::ui) fn theme_in_use(root: &Root, plugins: &[PluginInfo]) -> BTreeM
 }
 
 /// Whether a theme's `values` are a light one's: Light's.
-pub(in crate::ui) fn is_light(_values: &BTreeMap<String, String>) -> bool {
-    false
+pub(in crate::ui) fn is_light(values: &BTreeMap<String, String>) -> bool {
+    values.get("color-scheme").is_some_and(|scheme| scheme == "light")
 }
 
 /// The card to pick it in 設定 › 表示, which is found by these words too.
@@ -167,7 +167,7 @@ pub(in crate::ui) fn theme_card(page: &Page, cx: &Context<Root>) -> Option<Div> 
     Some(themes::card(page, cx))
 }
 
-pub(in crate::ui) const THEME_WORDS: &str = "テーマ 配色 Gasho（標準） ayu Dark VS Code Dark 2026";
+pub(in crate::ui) const THEME_WORDS: &str = "テーマ 配色 Gasho（標準） ライト ayu Dark VS Code Dark 2026";
 
 /// What the card of the plugin `entry` says of it on the plugins screen, `status` making it with the note on it
 /// ([`plugin::plugin_note`]): a theme's says where themes are picked, in place of which of two enabled is in use.

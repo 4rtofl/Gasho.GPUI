@@ -18,8 +18,8 @@ use gasho_gpui::hub;
 use gasho_gpui::local_time;
 use gasho_gpui::state::{ClientToHub, CommandResult, GitHubRefKey};
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Context, Div, FontWeight, Hsla, ParentElement, RenderImage, Styled,
-    Window, div, img, prelude::*, px, relative, rgba,
+    Animation, AnimationExt, AnyElement, App, Context, Div, FontWeight, Hsla, ParentElement, RenderImage, Rgba, Styled,
+    Window, div, img, prelude::*, px, relative,
 };
 
 use super::anim::motion_reduced;
@@ -29,18 +29,17 @@ use super::theme::*;
 use super::{Detail, MediaEntry, Root};
 
 /// The colors of a state's icon, and of its pill's ground and words.
-fn colors(look: Look) -> (u32, u32, Hsla) {
-    let gray = || rgb(MUTED_FG()).into();
+fn colors(look: Look) -> (Rgba, Rgba, Rgba) {
     match look {
-        Look::IssueOpen | Look::PrOpen => (EMERALD, 0x00bc7d24, rgb(EMERALD_300).into()),
-        Look::IssueDone | Look::PrMerged => (VIOLET_400, 0x8e51ff29, rgb(VIOLET_300).into()),
-        Look::PrClosed => (RED_400, 0xff646721, rgb(RED_300).into()),
-        Look::IssueNotPlanned | Look::PrDraft => (to_hex(SUBTLE_FG()), 0xffffff0f, gray()),
+        Look::IssueOpen | Look::PrOpen => (rgb(EMERALD), alpha(EMERALD, 0x24), rgb(EMERALD_300)),
+        Look::IssueDone | Look::PrMerged => (rgb(VIOLET_400), alpha(VIOLET, 0x29), rgb(VIOLET_300)),
+        Look::PrClosed => (rgb(RED_400), alpha(RED_400, 0x21), rgb(RED_300)),
+        Look::IssueNotPlanned | Look::PrDraft => (SUBTLE_FG(), overlay(0x0f), MUTED_FG()),
     }
 }
 
 /// The colors the initial of an author without an icon is drawn on, by its name.
-const HUES: [u32; 6] = [SKY_300, EMERALD_300, AMBER_300, VIOLET_300, RED_300, CYAN_300];
+const HUES: [Shade; 6] = [SKY_300, EMERALD_300, AMBER_300, VIOLET_300, RED_300, CYAN_300];
 
 /// A row of the card's small words (`text-xs`, the muted color).
 fn row() -> Div {
@@ -120,7 +119,7 @@ fn item(card: &ItemCard, avatar: Option<Arc<RenderImage>>) -> AnyElement {
                 .text_size(px(9.))
                 .line_height(px(16.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(0x0a0a0a))
+                .text_color(rgb(Shade::new(0x0a0a0a, 0xffffff)))
                 .child(
                     author
                         .name
@@ -140,7 +139,7 @@ fn item(card: &ItemCard, avatar: Option<Arc<RenderImage>>) -> AnyElement {
         .h(px(20.))
         .px(px(8.))
         .rounded_full()
-        .bg(rgba(ground))
+        .bg(ground)
         .text_color(words)
         .text_size(px(11.))
         .font_weight(FontWeight::MEDIUM)
@@ -150,11 +149,11 @@ fn item(card: &ItemCard, avatar: Option<Arc<RenderImage>>) -> AnyElement {
         (Some(pr), _) => {
             let squares = div().flex().gap(px(2.)).children(pr.blocks.iter().map(|square| {
                 let color = match square {
-                    Block::Added => EMERALD,
-                    Block::Deleted => RED_400,
-                    Block::Empty => to_hex(NEUTRAL_700()),
+                    Block::Added => rgb(EMERALD),
+                    Block::Deleted => rgb(RED_400),
+                    Block::Empty => NEUTRAL_700(),
                 };
-                div().size(px(8.)).rounded(px(2.)).bg(rgb(color))
+                div().size(px(8.)).rounded(px(2.)).bg(color)
             }));
             let lines = pr.changed.then(|| {
                 div()

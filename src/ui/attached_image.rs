@@ -15,7 +15,7 @@ use gpui::{
 
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
-use super::theme::{MUTED_FG, RADIUS_XL, TwText, border};
+use super::theme::{MUTED_FG, RADIUS_XL, TwText, border, overlay};
 use super::{MediaEntry, Root, Screen, enter, icons::icon, tooltip};
 
 /// What is said when the image cannot be shown (gasho-web's `AttachedImage`).
@@ -224,7 +224,7 @@ pub(super) fn render(
                 },
                 // Squares of 8px where the image is transparent, as gasho-web's `BOX`.
                 |bounds, _, window, _| {
-                    let squares = checkerboard(rgba(0xffffff0d), 8. * window.scale_factor());
+                    let squares = checkerboard(overlay(0x0d), 8. * window.scale_factor());
                     window.paint_quad(fill(bounds, squares).corner_radii(px(RADIUS_XL)));
                 },
             )

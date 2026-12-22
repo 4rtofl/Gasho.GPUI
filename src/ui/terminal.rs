@@ -6,7 +6,7 @@
 //! the shell of the session's folder in the side panel, drawn from [`Terminal`]'s screen. Keys go to the shell as they
 //! are typed (IME commits through the platform's input handler); those with ⌘ (the platform key) stay the window's.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{is_light, rgb};
 use std::{
     cell::Cell,
     cmp::Ordering,
@@ -603,7 +603,7 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
                             .py_2()
                             .bg(alpha(0x000000, 0xbf))
                             .tw_text_xs()
-                            .text_color(NEUTRAL_100())
+                            .text_color(over_colors().0)
                             .child(said)
                             .when(ended, |b| b.child(retry_button(cx))),
                     )
@@ -618,7 +618,7 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
                             .px_3()
                             .py_2()
                             .tw_text_xs()
-                            .text_color(NEUTRAL_400())
+                            .text_color(over_colors().1)
                             .child("開いています…"),
                     )
                 }),
@@ -635,8 +635,13 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
 }
 
 /// The colors of what is said over the terminal: of how its shell ended, and of its opening.
+/// In Light, whose grays are for a pale ground, they are Gasho's own.
 fn over_colors() -> (gpui::Rgba, gpui::Rgba) {
-    (NEUTRAL_100(), NEUTRAL_400())
+    if is_light() {
+        (rgb(0xf5f5f5), rgb(0xa1a1a1))
+    } else {
+        (NEUTRAL_100(), NEUTRAL_400())
+    }
 }
 
 /// "開き直す", after the shell ended (`rounded-md border border-white/30 px-2 py-0.5 hover:bg-white/10`).

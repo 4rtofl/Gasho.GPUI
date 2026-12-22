@@ -14,8 +14,8 @@ use gasho_gpui::motion::{CubicBezier, Tween};
 use gasho_gpui::worktree::RepoChoice;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    Anchor, AnyElement, Context, Div, ElementId, MouseButton, SharedString, Transformation, anchored, deferred, div,
-    point, prelude::*, px, size,
+    Anchor, AnyElement, Context, Div, ElementId, MouseButton, Rgba, SharedString, Transformation, anchored, deferred,
+    div, point, prelude::*, px, size,
 };
 
 use super::super::anim::{self, HoverColorsExt, Timing, TransitionExt, mix_oklab};
@@ -23,7 +23,8 @@ use super::super::enter;
 use super::super::icons::icon;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::{
-    FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, SURFACE, SURFACE_RAISED, TwShadow, TwText, border,
+    FOREGROUND, HIGHLIGHT, MUTED_FG, NEUTRAL_600, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, SURFACE, SURFACE_RAISED,
+    TwShadow, TwText, border, is_light,
 };
 use super::super::{Root, trial};
 
@@ -153,8 +154,8 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
             .px(px(10.))
             .py(px(6.))
             .rounded(px(RADIUS_LG))
-            .when(at.is_some() && at == highlight, |b| b.bg(SURFACE_RAISED()))
-            .hover_now(|b| b.bg(SURFACE_RAISED()))
+            .when(at.is_some() && at == highlight, |b| b.bg(HIGHLIGHT()))
+            .hover_now(|b| b.bg(HIGHLIGHT()))
             // The pointer over it highlights it, from where the keys go on (Radix's `onPointerMove`).
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 if at.is_some() && this.sidebar.filter_highlight != at {
@@ -404,7 +405,7 @@ fn checkbox(id: impl Into<ElementId>, checked: bool, still: bool) -> impl IntoEl
                 .size(px(side))
                 .rounded(px(4. * box_scale))
                 .border_1()
-                .border_color(mix_oklab(border().into(), PRIMARY().into(), color))
+                .border_color(mix_oklab(mark_edge().into(), PRIMARY().into(), color))
                 .bg(mix_oklab(SURFACE_RAISED().into(), PRIMARY().into(), color))
                 .flex()
                 .items_center()
@@ -443,6 +444,12 @@ fn checkbox(id: impl Into<ElementId>, checked: bool, still: bool) -> impl IntoEl
     )
 }
 
+/// The edge of a box or a circle not picked (`border-border`); in Light, whose border is nearly as pale as the mark and
+/// the menu, a deeper gray.
+fn mark_edge() -> Rgba {
+    if is_light() { NEUTRAL_600() } else { border() }
+}
+
 /// gasho-web's `RadioMark`: round, and filled with a dot for the grouping in use.
 fn radio(id: impl Into<ElementId>, checked: bool) -> impl IntoElement {
     let on = if checked { 1. } else { 0. };
@@ -456,7 +463,7 @@ fn radio(id: impl Into<ElementId>, checked: bool) -> impl IntoElement {
         .justify_center()
         .when(checked, |b| b.child(div().size(px(6.)).rounded_full().bg(PRIMARY_FG())))
         .with_transition(id, on, Tween::TRANSITION, |mark, color| {
-            mark.border_color(mix_oklab(border().into(), PRIMARY().into(), color))
+            mark.border_color(mix_oklab(mark_edge().into(), PRIMARY().into(), color))
                 .bg(mix_oklab(SURFACE_RAISED().into(), PRIMARY().into(), color))
         })
 }

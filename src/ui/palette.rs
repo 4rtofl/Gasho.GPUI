@@ -29,7 +29,7 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::scrollbar::{ListScroll, list_scrollbars};
 use super::theme::{
-    FOREGROUND, MUTED_FG, RADIUS_2XL, RADIUS_LG, SURFACE, SURFACE_RAISED, TwShadow, TwText, border, status_dot,
+    FOREGROUND, HIGHLIGHT, MUTED_FG, RADIUS_2XL, RADIUS_LG, SURFACE, TwShadow, TwText, border, status_dot,
 };
 use super::{PaletteEntry, Root};
 
@@ -182,7 +182,7 @@ pub(super) fn highlight(id: &'static str, list: impl IntoElement, radius: f32, c
         .spring(Spring::new(520., 40., 0.6))
         .animated(!motion_reduced(cx))
         .colors(|c| {
-            c.background = SURFACE_RAISED().into();
+            c.background = HIGHLIGHT().into();
             c.border = None;
         })
         .metrics(move |m| m.radius = px(radius))

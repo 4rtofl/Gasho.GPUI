@@ -343,7 +343,7 @@ fn chat_button(
     let base = match kind {
         Kind::Plain => base.border_color(border()).text_color(FOREGROUND()),
         Kind::Primary => base.text_color(PRIMARY_FG()),
-        Kind::Danger => base.border_color(alpha(RED_500, 0x66)).text_color(DESTRUCTIVE()),
+        Kind::Danger => base.border_color(alpha(RED_500, 0x66)).text_color(DESTRUCTIVE_ON_RED()),
     };
     base.when(!enabled, |b| b.opacity(0.5))
         .hover_now(move |b| match (enabled, kind) {

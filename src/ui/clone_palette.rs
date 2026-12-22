@@ -14,7 +14,7 @@
 //! ([`palette::highlight`]), Enter running it; EasyUI's Skeleton while the repositories are read. The repositories are
 //! those each working server's `gh` can clone (`repo.cloneable`), kept a minute ([`gasho_gpui::cloneable`]).
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{HIGHLIGHT, rgb};
 use crate::ui::theme::{NEUTRAL_600, NEUTRAL_700};
 use std::cell::Cell;
 use std::time::{Duration, Instant};
@@ -41,12 +41,12 @@ use super::palette;
 use super::skeleton::{Round, skeleton};
 use super::theme::{
     AMBER, AMBER_300, AMBER_400, EMERALD_400, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_LG, RED_300, RED_400,
-    SURFACE, SURFACE_HOVER, SURFACE_RAISED, TwShadow, TwText, alpha, border,
+    SURFACE, SURFACE_HOVER, Shade, TwShadow, TwText, alpha, border,
 };
 use super::{CLONE_QUERY, LaunchPlacement, Live, Root, Screen, trial};
 
 /// The one colour besides black and greys: the mark of the row picked, what goes on, and the steps done (`ACCENT`).
-pub(super) const ACCENT: u32 = EMERALD_400;
+pub(super) const ACCENT: Shade = EMERALD_400;
 /// The steps under the list.
 pub(super) const STEPS: [&str; 4] = ["リポジトリ", "置き場所", "名前", "clone"];
 const TYPE_TO_CLONE: &str = "owner/name か URL を入れると、そのまま clone できます。";
@@ -1511,7 +1511,7 @@ fn chip(id: &'static str, label: String, back: Option<(&'static str, Action)>, c
         .rounded(px(RADIUS_LG))
         .border_1()
         .border_color(border())
-        .bg(SURFACE_RAISED())
+        .bg(HIGHLIGHT())
         .font_family(MONO)
         .tw_text_xs()
         .when(has_back, |b| b.pl(px(10.)).pr_1())
@@ -1557,7 +1557,7 @@ fn row_icon(icon_name: &'static str, accent: bool, on: bool, key: &str) -> impl 
     let (color, ground) = match (accent, on) {
         (true, false) => (rgb(ACCENT), alpha(rgb(ACCENT), 0x1a)),
         (true, true) => (rgb(ACCENT), alpha(rgb(ACCENT), 0x33)),
-        (false, false) => (MUTED_FG(), SURFACE_RAISED()),
+        (false, false) => (MUTED_FG(), HIGHLIGHT()),
         (false, true) => (MUTED_FG(), SURFACE_HOVER()),
     };
     let ground: gpui::Hsla = ground.into();
@@ -1761,7 +1761,7 @@ fn render_row(
                         .items_center()
                         .justify_center()
                         .rounded(px(RADIUS_LG))
-                        .bg(SURFACE_RAISED())
+                        .bg(HIGHLIGHT())
                         .child(mark),
                 )
                 .child(text_13(div().flex_1().min_w_0().truncate(), *mono).child(label.clone()))
@@ -1800,7 +1800,7 @@ fn render_row(
             let (edge, ground, text) = match tone {
                 Tone::Red => (alpha(rgb(RED_400), 0x4d), alpha(rgb(RED_400), 0x1a), rgb(RED_300)),
                 Tone::Amber => (alpha(rgb(AMBER), 0x4d), alpha(rgb(AMBER), 0x1a), rgb(AMBER_300)),
-                Tone::Plain => (border(), SURFACE_RAISED(), FOREGROUND()),
+                Tone::Plain => (border(), HIGHLIGHT(), FOREGROUND()),
             };
             let plain = *tone == Tone::Plain;
             let key = key.clone();

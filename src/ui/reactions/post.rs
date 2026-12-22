@@ -17,7 +17,7 @@ use super::super::badge::{Tone, badge};
 use super::super::detail::{self, chat_px};
 use super::super::icons::icon;
 use super::super::session_tabs::mark_of;
-use super::super::theme::{AMBER_400, FOREGROUND, MUTED_FG, Ping, TwText, alpha, rgb};
+use super::super::theme::{AMBER_400, FOREGROUND, MUTED_FG, Ping, Shade, TwText, alpha, rgb};
 use super::super::{Detail, Root};
 
 /// What a post's page shows of its run.
@@ -238,7 +238,7 @@ fn answer(post: &Post<'_>, detail: &Detail, scale: f32, cx: &Context<Root>) -> i
     div()
         .debug_selector(|| "post-answer".into())
         .rounded(px(20.))
-        .bg(rgb(0x121212))
+        .bg(rgb(Shade::new(0x121212, 0xffffff)))
         .border_1()
         .border_color(alpha(FOREGROUND(), 0x1a))
         .p_4()
@@ -299,5 +299,5 @@ fn card_button(id: SharedString) -> anim::Hovered<gpui::Stateful<gpui::Div>> {
         .justify_center()
         .rounded(px(10.))
         .cursor_pointer()
-        .hover_now(|s| s.bg(gpui::rgb(0x242424)))
+        .hover_now(|s| s.bg(rgb(Shade::new(0x242424, 0xf2f2f2))))
 }

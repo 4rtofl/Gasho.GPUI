@@ -7,8 +7,8 @@
 //! `views/accounts.tsx`): by agent, each with its own login. With the trial feature unified-accounts
 //! (4rtofl/Gasho.Epic#777), one list for each working server, added to from its 「＋」 ([`unified`]).
 
-use crate::ui::theme::Tint;
 use crate::ui::theme::rgb;
+use crate::ui::theme::{EMERALD_TEXT, HIGHLIGHT, Tint};
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -28,8 +28,8 @@ use super::input::{InputEvent, TextInput};
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stops, focusable};
 use super::theme::{
-    AMBER, AMBER_400, BACKGROUND, EMERALD, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL,
-    RED_400, SURFACE, SURFACE_RAISED, TwShadow, TwText, alpha, border, border_hover, command_line,
+    AMBER, AMBER_400, BACKGROUND, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL, RED_400,
+    SURFACE, TwShadow, TwText, alpha, border, border_hover, command_line,
 };
 use super::{Link, Live, Root, Route, Screen, sidebar};
 
@@ -926,7 +926,7 @@ fn render_machine(
                         div()
                             .flex_none()
                             .rounded_full()
-                            .bg(SURFACE_RAISED())
+                            .bg(HIGHLIGHT())
                             .px(px(6.))
                             .py(px(2.))
                             .text_size(px(10.))
@@ -1136,7 +1136,7 @@ fn render_agent(
                         .px(px(6.))
                         .py_1()
                         .rounded(px(RADIUS_LG))
-                        .hover_colors(HoverColors::default().bg(alpha(SURFACE_RAISED(), 0), SURFACE_RAISED()))
+                        .hover_colors(HoverColors::default().bg(alpha(HIGHLIGHT(), 0), HIGHLIGHT()))
                         .child(
                             div()
                                 .flex_1()
@@ -1281,7 +1281,7 @@ fn render_agent(
         })
         .when_some(ui.and_then(|row| row.notice.as_ref()), |b, notice| {
             let (text, color) = match notice {
-                Ok(text) => (text, EMERALD),
+                Ok(text) => (text, EMERALD_TEXT),
                 Err(text) => (text, RED_400),
             };
             b.child(div().mt(px(6.)).tw_text_xs().text_color(rgb(color)).child(text.clone()))

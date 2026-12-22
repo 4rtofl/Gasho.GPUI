@@ -10,7 +10,7 @@
 //! and the list stay. The skills used in a turn show as tags of their names on its page, as gasho-web's
 //! `components/skill-tags.tsx` shows them (4rtofl/Gasho.Epic#322, #405).
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER_400, Shade, alpha, overlay, rgb, shadow};
 use gasho_gpui::automation::{Automation, AutomationRun, event_text, month_day_time};
 use gasho_gpui::motion::{Spring, SpringRun, Tween};
 use gasho_gpui::reply_turns;
@@ -1361,6 +1361,17 @@ fn timestamp(ts: Option<&str>, clock: &Clock) -> Option<String> {
     ts.and_then(parse_iso).map(|at| clock.time_of_day(at))
 }
 
+/// The color of a turn's state ([`TurnState::color`]), and in Light a deeper one of its hue.
+fn turn_color(state: TurnState) -> Shade {
+    let light = match state {
+        TurnState::Done => 0x1a7f37,
+        TurnState::Ask | TurnState::Wait | TurnState::Post => 0x0969da,
+        TurnState::Work | TurnState::Progress | TurnState::Posting => 0x9a6700,
+        TurnState::None => 0x6e6e77,
+    };
+    Shade::washing(state.color(), light)
+}
+
 fn state_badge(state: TurnState) -> impl IntoElement {
     div()
         .flex_none()
@@ -1369,8 +1380,8 @@ fn state_badge(state: TurnState) -> impl IntoElement {
         .rounded_full()
         .text_size(px(13.))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(state.color()))
-        .bg(rgba((state.color() << 8) | 0x1f))
+        .text_color(rgb(turn_color(state)))
+        .bg(alpha(turn_color(state), 0x1f))
         .child(state.label())
 }
 
@@ -2077,6 +2088,10 @@ fn sent_error<'a>(entries: &'a [TranscriptEntry], id: Option<&str>) -> Option<&'
     })
 }
 
+/// The words of a skill's purple box, and its edge while it is lit.
+const SKILL_INK: Shade = Shade::new(0xcdbbff, 0x7008e7);
+const SKILL_LIT: Shade = Shade::new(0x6d5aa8, 0xa684ff);
+
 /// A skill's name in a small purple box; `book` puts a book before it.
 fn skill_tag(name: &str, book: bool, scale: f32) -> Div {
     div()
@@ -2089,14 +2104,14 @@ fn skill_tag(name: &str, book: bool, scale: f32) -> Div {
         .py(px(1.))
         .rounded(px(6.))
         .border_1()
-        .border_color(rgb(0x3d3160))
-        .bg(rgb(0x1e1830))
+        .border_color(rgb(Shade::new(0x3d3160, 0xddd6ff)))
+        .bg(rgb(Shade::new(0x1e1830, 0xf5f3ff)))
         .font_family(MONO)
         .text_size(chat_px(12., scale))
         // `leading-5`, a size of the spacing's, which the text's size does not change.
         .line_height(px(20.))
-        .text_color(rgb(0xcdbbff))
-        .when(book, |b| b.child(icon("book-open", 12., rgb(0xcdbbff))))
+        .text_color(rgb(SKILL_INK))
+        .when(book, |b| b.child(icon("book-open", 12., rgb(SKILL_INK))))
         .child(div().min_w_0().truncate().child(mono_text(name.to_owned())))
 }
 
@@ -2187,7 +2202,7 @@ fn used_skills(
                 .children(uses.iter().enumerate().map(|(k, u)| {
                     let tag = skill_tag(&u.skill.name, false, scale).id(("used-skill-tag", k));
                     let tag = if open == Some(k) {
-                        tag.border_color(rgb(0x6d5aa8)).bg(rgb(0x2d2448))
+                        tag.border_color(rgb(SKILL_LIT)).bg(rgb(Shade::new(0x2d2448, 0xede9fe)))
                     } else {
                         tag
                     };
@@ -2201,7 +2216,7 @@ fn used_skills(
                         .rounded(px(6.))
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_skill(place, k, cx)))
-                        .child(tag.hover_now(|b| b.border_color(rgb(0x6d5aa8))))
+                        .child(tag.hover_now(|b| b.border_color(rgb(SKILL_LIT))))
                 })),
         )
         .children(shown.map(|u| {
@@ -2212,10 +2227,10 @@ fn used_skills(
                 .py(px(10.))
                 .rounded(px(10.))
                 .border_1()
-                .border_color(rgb(0x2f2f36))
-                .bg(rgb(0x141417))
+                .border_color(rgb(Shade::new(0x2f2f36, 0xe5e5e5)))
+                .bg(rgb(Shade::new(0x141417, 0xffffff)))
                 // `shadow-[0_8px_24px_rgba(0,0,0,0.45)]`.
-                .shadow(vec![css_shadow(0., 8., 24., 0., rgba(0x00000073))])
+                .shadow(vec![css_shadow(0., 8., 24., 0., shadow(rgba(0x00000073)))])
                 .child(
                     div()
                         .flex()
@@ -2227,7 +2242,7 @@ fn used_skills(
                                 .font_family(MONO)
                                 .text_size(px(13.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(0xcdbbff))
+                                .text_color(rgb(SKILL_INK))
                                 .child(mono_text(u.skill.name.clone())),
                         )
                         .child(
@@ -2452,7 +2467,7 @@ fn tick_mark(
             .w(px(w))
             .h(px(h))
             .rounded(px(TICK_RADIUS))
-            .bg(rgb(state.color()))
+            .bg(rgb(turn_color(state)))
     };
     if current {
         return ringed(mark(), w, h, TICK_RADIUS).into_any_element();
@@ -2489,7 +2504,7 @@ fn ringed(mark: Div, w: f32, h: f32, radius: f32) -> Div {
     around(RING)
         .debug_selector(|| "tick-ring".into())
         .m(px(-RING))
-        .bg(rgb(0xededed))
+        .bg(rgb(Shade::new(0xededed, 0x171717)))
         .child(around(RING - 1.).bg(SURFACE()).child(mark))
 }
 
@@ -2641,14 +2656,14 @@ fn controls(
                         .py_3()
                         .rounded(px(RADIUS_XL))
                         .border_1()
-                        .border_color(rgba(0xffffff1a))
+                        .border_color(overlay(0x1a))
                         .bg(NEUTRAL_900())
                         .shadow(TwShadow::Xl.layers())
                         .child(
                             div()
                                 .mb_1()
                                 .tw_text_xs()
-                                .text_color(rgb(state.color()))
+                                .text_color(rgb(turn_color(state)))
                                 .child(preview_line(turn, i, state, clock)),
                         )
                         .child(
@@ -2692,7 +2707,7 @@ fn controls(
                     .h_full()
                     .flex_1()
                     .min_w(px(1.))
-                    .bg(rgb(state.color()))
+                    .bg(rgb(turn_color(*state)))
                     .opacity(if from + k == cur { 1. } else { 0.35 })
             }))
             .into_any_element()
@@ -2800,7 +2815,7 @@ fn controls(
                 .gap(px(2.))
                 .px(px(6.))
                 .border_b_1()
-                .border_color(rgba(0xffffff0f))
+                .border_color(overlay(0x0f))
                 .child(arrow("page-prev", "chevron-left", cur.checked_sub(1), cx))
                 .child(row)
                 .child(
@@ -2820,7 +2835,7 @@ fn controls(
                     (cur + 1 < count).then_some(cur + 1),
                     cx,
                 ))
-                .child(div().flex_none().mx_1().w(px(1.)).h(px(20.)).bg(rgba(0xffffff1a)))
+                .child(div().flex_none().mx_1().w(px(1.)).h(px(20.)).bg(overlay(0x1a)))
                 .child(
                     div()
                         .id("turn-list-toggle")
@@ -2928,7 +2943,7 @@ pub(super) fn turn_sheet(
                             .max_h(most)
                             .rounded_t(px(RADIUS_2XL))
                             .border_t_1()
-                            .border_color(rgba(0xffffff1a))
+                            .border_color(overlay(0x1a))
                             .bg(SURFACE())
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -2949,7 +2964,7 @@ pub(super) fn turn_sheet(
                                     .h_1()
                                     .w(px(40.))
                                     .rounded_full()
-                                    .bg(rgba(0xffffff33)),
+                                    .bg(overlay(0x33)),
                             )
                             .child(list),
                     ),
@@ -2990,7 +3005,7 @@ fn turn_list(
         .max_h(px(360.))
         .min_h_0()
         .border_b_1()
-        .border_color(rgba(0xffffff0f))
+        .border_color(overlay(0x0f))
         .child(
             div()
                 .flex()
@@ -3039,8 +3054,8 @@ fn turn_list(
                                 .py(px(6.))
                                 .rounded(px(RADIUS_LG))
                                 .cursor_pointer()
-                                .when(i == cur, |b| b.bg(rgba(0xffffff0f)))
-                                .hover_now(move |b| if i != cur { b.bg(rgba(0xffffff0a)) } else { b })
+                                .when(i == cur, |b| b.bg(overlay(0x0f)))
+                                .hover_now(move |b| if i != cur { b.bg(overlay(0x0a)) } else { b })
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.go_page(i, cx);
                                     window.focus(&this.focus(INPUT, cx), cx);
@@ -3095,8 +3110,8 @@ fn turn_list(
                                             .px_2()
                                             .rounded_full()
                                             .tw_text_xs()
-                                            .text_color(rgb(state.color()))
-                                            .bg(rgba((state.color() << 8) | 0x1f))
+                                            .text_color(rgb(turn_color(state)))
+                                            .bg(alpha(turn_color(state), 0x1f))
                                             .child(state.label()),
                                     )
                                 })

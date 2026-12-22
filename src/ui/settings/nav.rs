@@ -8,8 +8,8 @@
 //! shows the sections of the one picked. On a narrow one the page lists them first, with 「戻る」 over them, and a
 //! category's sections go back to the list with 「設定」. The sections are those of the page of them all, always open.
 
-use crate::ui::theme::NEUTRAL_300;
 use crate::ui::theme::rgb;
+use crate::ui::theme::{HIGHLIGHT, NEUTRAL_300};
 use egpui::{SidebarLook, SidebarRow};
 use gasho_gpui::config;
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, OTHER_AGENTS, QWEN, agent_name};
@@ -25,7 +25,7 @@ use super::super::sidebar::{button_row, item_row, slot};
 use super::super::tab_stops::{BUTTON_KEYS, act, pressable};
 use super::super::theme::{
     EMERALD_700, FOREGROUND, INDIGO_600, MUTED_FG, ORANGE_700, RADIUS_MD, RADIUS_XL, ROSE_600, SECONDARY, SKY_600,
-    SUBTLE_FG, SURFACE_RAISED, TwText, VIOLET_600, border,
+    SUBTLE_FG, TwText, VIOLET_600, border,
 };
 use super::super::{HEADING_NEW, HEADING_TITLE, Live, Root, Route, SETTINGS_QUERY, headings};
 use super::{
@@ -550,7 +550,7 @@ fn list_row(row: &Row, page: &Page, cx: &Context<Root>) -> AnyElement {
         .py(px(6.))
         .rounded(px(RADIUS_XL))
         .cursor_pointer()
-        .hover_now(|b| b.bg(SURFACE_RAISED()))
+        .hover_now(|b| b.bg(HIGHLIGHT()))
         .child(tile(row, 32., 18.))
         .child(
             div()

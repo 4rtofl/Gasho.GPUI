@@ -7,7 +7,7 @@
 //! opens (or the one under way taken up) and cancelled if it closes before it is done; or an API connection's form,
 //! whose key is sent once, to the working server, and not kept here once it is added.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{HIGHLIGHT, RED_400, alpha, rgb};
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -295,12 +295,8 @@ pub(super) fn render(
                 .rounded(px(RADIUS_MD))
                 .when(busy, |b| b.opacity(0.4))
                 .hover_colors(HoverColors::default().bg(
-                    alpha(SURFACE_RAISED(), 0),
-                    if busy {
-                        alpha(SURFACE_RAISED(), 0)
-                    } else {
-                        SURFACE_RAISED()
-                    },
+                    alpha(HIGHLIGHT(), 0),
+                    if busy { alpha(HIGHLIGHT(), 0) } else { HIGHLIGHT() },
                 ))
                 .when(!busy, |b| {
                     b.cursor_pointer()

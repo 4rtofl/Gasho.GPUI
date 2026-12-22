@@ -24,6 +24,9 @@ use super::{
 };
 use crate::ui::REACTION_NAME;
 
+/// The ground of an emoji picked, or under the pointer.
+const CELL_LIT: Shade = Shade::new(0x1b1b1b, 0xf2f2f2);
+
 pub struct ReactionDialog {
     /// The Reaction whose name and emoji change; none while one is made.
     pub editing: Option<String>,
@@ -184,10 +187,10 @@ pub(super) fn render(
             .rounded(px(10.))
             .cursor_pointer()
             .when(on, |b| {
-                b.bg(rgb(0x1b1b1b)).border_1().border_color(alpha(FOREGROUND(), 0x38))
+                b.bg(rgb(CELL_LIT)).border_1().border_color(alpha(FOREGROUND(), 0x38))
             })
             .when(!on, |b| b.border_1().border_color(gpui::transparent_black()))
-            .hover_now(|b| b.bg(rgb(0x1b1b1b)))
+            .hover_now(|b| b.bg(rgb(CELL_LIT)))
             .tooltip(super::super::tooltip::text(label))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(Dialog::Reaction(d)) = this.live_mut().and_then(|l| l.dialog.as_mut()) {

@@ -5,8 +5,8 @@
 //! gasho-web's Stat Card (`components/ui/stat-card.tsx`): egpui's, a number tile with a meter or with a trend, which
 //! the pointer or the arrow keys scrub along.
 
-use crate::ui::theme::NEUTRAL_300;
 use crate::ui::theme::rgb;
+use crate::ui::theme::{NEUTRAL_300, Shade, overlay};
 
 use egpui::motion::{Easing, Tween};
 use gasho_gpui::dashboard::{compact, grouped};
@@ -20,6 +20,11 @@ use super::tooltip;
 
 /// The accent of a single series (`CHART_BLUE`).
 pub const CHART_BLUE: u32 = 0x3987e5;
+/// The accents of a meter that asks for attention, a deeper amber and red on Light's pale track.
+pub const CHART_AMBER: Shade = Shade::new(0xf59e0b, 0xd97706);
+pub const CHART_RED: Shade = Shade::new(0xef4444, 0xdc2626);
+/// The number.
+const VALUE: Shade = Shade::new(0xfafafa, 0x0a0a0a);
 /// The number, but on a narrow window (`text-[28px] sm:text-[30px]`).
 const VALUE_SIZE: f32 = 30.;
 const NARROW_VALUE_SIZE: f32 = 28.;
@@ -37,7 +42,7 @@ fn tile_shadow() -> Vec<BoxShadow> {
 /// A tile's frame and shadow, both box-shadows as gasho-web draws them (4rtofl/Gasho.Web#348): `TILE`'s `ring-1
 /// dark:ring-white/[0.07]`, out from its edge, over [`tile_shadow`].
 pub(super) fn tile_frame() -> Vec<BoxShadow> {
-    with_ring(tile_shadow(), 1., alpha(0xffffff, 0x12))
+    with_ring(tile_shadow(), 1., overlay(0x12))
 }
 
 /// A number tile's frame, `along` of the way to the ring a key's focus puts in place of `TILE`'s (gasho-web's
@@ -46,7 +51,7 @@ fn card_frame(along: f32) -> Vec<BoxShadow> {
     with_ring(
         tile_shadow(),
         1. + along,
-        mix_oklab(alpha(0xffffff, 0x12).into(), alpha(0xffffff, 0x66).into(), along),
+        mix_oklab(overlay(0x12).into(), overlay(0x66).into(), along),
     )
 }
 
@@ -73,11 +78,11 @@ pub(super) struct StatCard {
     /// How the number is written, as it counts too.
     pub(super) format: fn(f64) -> String,
     /// A color for a number that asks for attention.
-    pub(super) value_color: Option<u32>,
+    pub(super) value_color: Option<Shade>,
     /// The line under the number.
     pub(super) period: SharedString,
     /// Without a trend: a thin meter at the bottom, `value` out of a total, in a color.
-    pub(super) meter: Option<(usize, u32)>,
+    pub(super) meter: Option<(usize, Shade)>,
     pub(super) trend: Option<CardTrend>,
 }
 
@@ -128,12 +133,12 @@ fn styled_tile(
             c.background = ground.into();
             c.text = text.into();
             c.label = subtle.into();
-            c.value = rgb(0xfafafa).into();
+            c.value = rgb(VALUE).into();
             c.sub = subtle.into();
             c.flat = subtle.into();
-            c.flat_background = alpha(0xffffff, 0x0f).into();
+            c.flat_background = overlay(0x0f).into();
             edit(c);
-            c.cursor_line = Hsla::from(rgb(0xffffff)).opacity(0.2);
+            c.cursor_line = Hsla::from(overlay(0xff)).opacity(0.2);
         })
         .motion(|m| {
             m.area_ease = Easing::EASE_OUT;
@@ -168,7 +173,7 @@ pub(super) fn framed_tile(
 /// The tile of `card`, its number smaller on a narrow window; still where the OS asks for less motion.
 pub(super) fn stat_card(card: StatCard, wide: bool, reduced: bool) -> AnyElement {
     let label = card.label;
-    let value_color = rgb(card.value_color.unwrap_or(0xfafafa));
+    let value_color = rgb(card.value_color.unwrap_or(VALUE));
     let keyed = card.trend.as_ref().is_some_and(|trend| trend.keyed);
     let mut tile = egpui::StatCard::new(SharedString::from(format!("stat-{label}")), label, card.value as f64)
         .color(Hsla::from(rgb(CHART_BLUE)))
