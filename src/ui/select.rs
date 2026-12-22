@@ -15,6 +15,7 @@ use gpui::{
     AnyElement, App, FocusHandle, KeyDownEvent, MouseButton, SharedString, Window, deferred, div, prelude::*, px,
 };
 
+use super::dialogs::MENU_PRIORITY;
 use super::icons::icon;
 use super::theme::{
     BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, SURFACE_RAISED, TwShadow, TwText, border, border_hover,
@@ -116,7 +117,6 @@ impl RenderOnce for Select {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| Open::default());
         let Open { open, highlight } = *state.read(cx);
-        let open = open && self.pick.is_some();
         let enabled: Rc<[bool]> = self.options.iter().map(|option| option.enabled).collect();
         let selected = self.selected;
         let label = selected
@@ -125,6 +125,8 @@ impl RenderOnce for Select {
             .unwrap_or_default();
         let id = self.id.clone();
         let focused = self.focus.is_focused(window);
+        // Not left over a dialog that opened meanwhile and took the focus.
+        let open = open && focused && self.pick.is_some();
         let opening = {
             let state = state.clone();
             let enabled = enabled.clone();
@@ -237,9 +239,12 @@ impl RenderOnce for Select {
                     };
                     field
                         .cursor_pointer()
-                        .on_click(move |_, window, cx| {
-                            window.focus(&focus, cx);
-                            if open { closing(cx) } else { opening(cx) }
+                        .on_click(move |event, window, cx| {
+                            // Enter and Space did theirs as they were pressed: let go, they would close the list again.
+                            if !event.is_keyboard() {
+                                window.focus(&focus, cx);
+                                if open { closing(cx) } else { opening(cx) }
+                            }
                         })
                         .on_key_down(keys)
                 }
@@ -310,7 +315,7 @@ impl RenderOnce for Select {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .children(options),
             )
-            .with_priority(1)
+            .with_priority(MENU_PRIORITY)
         });
         div().id(self.id).relative().w_full().child(field).children(list)
     }
@@ -375,10 +380,16 @@ mod tests {
         (field, cx)
     }
 
-    fn press(field: &Entity<Field>, cx: &mut VisualTestContext, keys: &str) -> (Vec<usize>, bool) {
-        cx.simulate_keystrokes(keys);
-        field.update(cx, |_, cx| cx.notify());
-        cx.run_until_parked();
+    /// `keys` pressed and let go one after another, as GPUI clicks what has the focus as Enter and Space are let go.
+    fn press(field: &Entity<Field>, cx: &mut VisualTestContext, keys: &'static str) -> (Vec<usize>, bool) {
+        for key in keys.split(' ') {
+            cx.simulate_keystrokes(key);
+            cx.simulate_event(gpui::KeyUpEvent {
+                keystroke: gpui::Keystroke::parse(key).unwrap(),
+            });
+            field.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
         let picked = field.read_with(cx, |field, _| field.picked.clone());
         (picked, cx.debug_bounds("s-list").is_some())
     }
@@ -407,6 +418,17 @@ mod tests {
         ] {
             assert_eq!(press(&field, cx, keys), want, "{keys}");
         }
+    }
+
+    // Drawn over the dialogs, the list is not left over one that takes the focus as it opens (Ctrl+N's launch form).
+    #[gpui::test]
+    fn the_list_goes_as_the_focus_leaves_the_field(app: &mut TestAppContext) {
+        let (field, cx) = field(app);
+        assert!(press(&field, cx, "enter").1);
+        cx.update(|window, cx| window.blur(cx));
+        field.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("s-list").is_none());
     }
 
     // Pressed, the field opens its list under it; an option not enabled is not picked, and a press outside closes it.
