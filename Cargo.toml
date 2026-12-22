@@ -44,9 +44,10 @@ serde = { version = "1", features = ["derive"] }
 # order, the numbers to the last bit. gpui 0.3.0 already has `preserve_order` on.
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
-# The runtime an app part's store runs on, a thread of its own each (src/app_part.rs): wasmtime-wasi's files and timers
-# need tokio's. The version and the features gasho-wasm-host already brings in Cargo.lock. Gasho Canary's alone.
-tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"], optional = true }
+# The runtime an app part's store runs on, a thread of its own each (src/app_part.rs): wasmtime-wasi's files, sockets
+# and timers need tokio's. The version and the features gasho-wasm-host already brings in Cargo.lock. Gasho Canary's
+# alone.
+tokio = { version = "1", default-features = false, features = ["net", "rt", "sync", "time"], optional = true }
 ureq = "3"
 url = "2.5"
 vt100 = "0.18.1"

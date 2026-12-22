@@ -19,7 +19,7 @@ mod imports;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -57,6 +57,8 @@ pub const EVENT_WAIT: Duration = Duration::from_secs(70);
 pub const NO_COMPONENT: &str = "このプラグインには、アプリで動く component（app）がありません。";
 pub const STOPPED: &str = "プラグインが止まりました。";
 pub const NO_VIEW: &str = "この view はありません。開き直してください。";
+/// Why a part ended whose host panicked on its thread.
+const PANICKED: &str = "プラグインを動かす所で問題が起きたので止めました。";
 const FAILED: &str = "処理に失敗しました。詳しくは、Gasho のログを見てください。";
 
 /// Gets a component from gasho-hub, blocking: (plugin, sha256) -> its bytes, or why not.
@@ -249,6 +251,71 @@ impl Req {
                 let _ = done.send(());
             }
             Req::Close { .. } | Req::Changed { .. } => {}
+        }
+    }
+}
+
+/// What a part's store took to do: [`Req`], its answer held by [`Pending`] while it is done.
+enum Held {
+    Render {
+        instance: String,
+        view: Box<ViewContext>,
+        id: u64,
+    },
+    Event {
+        instance: String,
+        event: Value,
+        id: u64,
+    },
+    Close {
+        instance: String,
+    },
+}
+
+/// The answers a part's store owes, held out of it: a part that traps, or a thread that panics, drops what it was
+/// doing, and each of them is answered with why instead.
+#[derive(Default)]
+struct Pending {
+    next: AtomicU64,
+    renders: Mutex<HashMap<u64, Reply<Value>>>,
+    events: Mutex<HashMap<u64, Reply<Vec<Value>>>>,
+}
+
+impl Pending {
+    fn hold(&self, req: Req) -> Option<Held> {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        match req {
+            Req::Render { instance, view, reply } => {
+                self.renders.lock().unwrap().insert(id, reply);
+                Some(Held::Render { instance, view, id })
+            }
+            Req::Event { instance, event, reply } => {
+                self.events.lock().unwrap().insert(id, reply);
+                Some(Held::Event { instance, event, id })
+            }
+            Req::Close { instance } => Some(Held::Close { instance }),
+            Req::Changed { .. } | Req::Stop { .. } => None,
+        }
+    }
+
+    fn render(&self, id: u64, r: Result<Value, String>) {
+        if let Some(reply) = self.renders.lock().unwrap().remove(&id) {
+            let _ = reply.send(r);
+        }
+    }
+
+    fn event(&self, id: u64, r: Result<Vec<Value>, String>) {
+        if let Some(reply) = self.events.lock().unwrap().remove(&id) {
+            let _ = reply.send(r);
+        }
+    }
+
+    fn fail_all(&self, why: &str) {
+        for (_, reply) in self.renders.lock().unwrap().drain() {
+            let _ = reply.send(Err(why.to_owned()));
+        }
+        for (_, reply) in self.events.lock().unwrap().drain() {
+            let _ = reply.send(Err(why.to_owned()));
         }
     }
 }
@@ -551,18 +618,23 @@ struct Job {
 
 impl Job {
     fn run(self, mut rx: mpsc::UnboundedReceiver<Req>) {
-        let why = self.serve(&mut rx);
+        let pending = Pending::default();
+        // A panic of the host on its thread ends the part, not the app.
+        let why = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.serve(&mut rx, &pending)))
+            .unwrap_or_else(|_| PANICKED.to_owned());
         log_line(&self.ctx, "warn", &format!("its app part stopped: {why}"));
         *self.status.lock().unwrap() = PartStatus::Failed(why.clone());
-        // What was asked meanwhile, and what is asked after, gets why.
+        // What it was doing, what was asked meanwhile, and what is asked after, gets why.
+        pending.fail_all(&why);
         rx.close();
         while let Ok(req) = rx.try_recv() {
             req.fail(&why);
         }
     }
 
-    fn serve(&self, rx: &mut mpsc::UnboundedReceiver<Req>) -> String {
-        let rt = match tokio::runtime::Builder::new_current_thread().enable_time().build() {
+    fn serve(&self, rx: &mut mpsc::UnboundedReceiver<Req>, pending: &Pending) -> String {
+        // Its timers, and its WASI's files and sockets (refused, but asked through tokio's IO), as gasho-daemon's.
+        let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
             Ok(rt) => rt,
             Err(e) => return format!("プラグインを動かす仕組みを作れません：{e}"),
         };
@@ -629,6 +701,7 @@ impl Job {
                 watch: watch.clone(),
                 exceeded: exceeded.clone(),
                 status: self.status.clone(),
+                pending,
             };
             serve.run(store, rx).await
         })
@@ -695,15 +768,16 @@ fn visible(ctx: &PartCtx, e: PluginError) -> String {
 }
 
 /// A part's store, serving what is asked of it until it is stopped or traps.
-struct Serve {
+struct Serve<'p> {
     lifecycle: lifecycle::Guest,
     ui: ui::Guest,
     watch: Watch,
     exceeded: Arc<AtomicBool>,
     status: Arc<Mutex<PartStatus>>,
+    pending: &'p Pending,
 }
 
-impl Serve {
+impl Serve<'_> {
     fn why(&self, e: &wasmtime::Error) -> String {
         if self.exceeded.load(Ordering::Relaxed) {
             MEMORY_EXCEEDED.into()
@@ -751,7 +825,16 @@ impl Serve {
                                     let _ = done.send(());
                                     return Ok(STOPPED.into());
                                 }
-                                Some(req) => tasks.push(Box::pin(me.handle(a, ctx, views, req))),
+                                // What changed reaches the part before what is asked after it.
+                                Some(Req::Changed { what, key }) => {
+                                    let _g = me.watch.begin(RENDER_LIMIT);
+                                    me.lifecycle.call_changed(a, what, key).await?;
+                                }
+                                Some(req) => {
+                                    if let Some(held) = me.pending.hold(req) {
+                                        tasks.push(Box::pin(me.handle(a, ctx, views, held)));
+                                    }
+                                }
                             },
                         }
                     }
@@ -769,10 +852,11 @@ impl Serve {
         a: &Accessor<PartState>,
         ctx: &PartCtx,
         views: &Mutex<HashMap<String, ResourceAny>>,
-        req: Req,
+        held: Held,
     ) -> Result<(), wasmtime::Error> {
-        match req {
-            Req::Render { instance, view, reply } => {
+        let pending = self.pending;
+        match held {
+            Held::Render { instance, view, id } => {
                 let _g = self.watch.begin(RENDER_LIMIT);
                 let known = views.lock().unwrap().get(&instance).copied();
                 let v = match known {
@@ -782,7 +866,7 @@ impl Serve {
                         let v = match self.ui.view().call_constructor(a, instance.clone(), context).await {
                             Ok(v) => v,
                             Err(e) => {
-                                let _ = reply.send(Err(self.why(&e)));
+                                pending.render(id, Err(self.why(&e)));
                                 return Err(e);
                             }
                         };
@@ -791,53 +875,42 @@ impl Serve {
                     }
                 };
                 match self.ui.view().call_render(a, v).await {
-                    Ok(t) => {
-                        let _ = reply.send(tree::check(&t, false));
-                    }
+                    Ok(t) => pending.render(id, tree::check(&t, false)),
                     Err(e) => {
-                        let _ = reply.send(Err(self.why(&e)));
+                        pending.render(id, Err(self.why(&e)));
                         return Err(e);
                     }
                 }
             }
-            Req::Event { instance, event, reply } => {
+            Held::Event { instance, event, id } => {
                 let _g = self.watch.begin(HANDLE_LIMIT);
                 let event = match tree::event_from_json(&event) {
                     Ok(e) => e,
                     Err(why) => {
-                        let _ = reply.send(Err(why));
+                        pending.event(id, Err(why));
                         return Ok(());
                     }
                 };
                 let Some(v) = views.lock().unwrap().get(&instance).copied() else {
-                    let _ = reply.send(Err(NO_VIEW.into()));
+                    pending.event(id, Err(NO_VIEW.into()));
                     return Ok(());
                 };
                 let screen = Screen::default();
                 let actions = screen.clone();
                 let screen = a.with(|mut s| s.get().core.table.push(screen))?;
                 match self.ui.view().call_handle(a, v, event, screen).await {
-                    Ok(r) => {
-                        let _ = reply.send(r.map(|()| actions.taken()).map_err(|e| visible(ctx, e)));
-                    }
+                    Ok(r) => pending.event(id, r.map(|()| actions.taken()).map_err(|e| visible(ctx, e))),
                     Err(e) => {
-                        let _ = reply.send(Err(self.why(&e)));
+                        pending.event(id, Err(self.why(&e)));
                         return Err(e);
                     }
                 }
             }
-            Req::Close { instance } => {
+            Held::Close { instance } => {
                 let v = views.lock().unwrap().remove(&instance);
                 if let Some(v) = v {
                     v.resource_drop_concurrent(a).await?;
                 }
-            }
-            Req::Changed { what, key } => {
-                let _g = self.watch.begin(RENDER_LIMIT);
-                self.lifecycle.call_changed(a, what, key).await?;
-            }
-            Req::Stop { done } => {
-                let _ = done.send(());
             }
         }
         Ok(())
