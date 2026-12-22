@@ -746,7 +746,7 @@ impl Launcher {
                 self.notice = Some(with_warning("起動しました", &result.warning))
             }
             LaunchOutcome::NeedsTrust => {}
-            LaunchOutcome::Failed(error) => self.error = Some(format!("起動できませんでした: {error}").into()),
+            LaunchOutcome::Failed(error) => self.error = Some(error.into()),
         }
         None
     }
@@ -1248,8 +1248,16 @@ struct Detail {
     /// The forms of the permission requests that ask questions or a plan, kept in step with the session's.
     forms: Vec<PermissionForm>,
     permission_scroll: ScrollHandle,
+    /// The list of the work in the background, over the message box.
+    background_scroll: ScrollHandle,
     /// The controls of the conversation the keys come to, by their id (gasho-web's buttons and links in it).
     stops: tab_stops::Stops,
+    /// Those around the conversation: over the message box, its pages' and the cards of what is asked.
+    over: tab_stops::Stops,
+    /// Those of the image open over the whole window.
+    viewer_stops: tab_stops::Stops,
+    /// What had the focus as that image opened, to give it back to as it closes.
+    viewer_opener: Option<FocusHandle>,
     /// The marks of the controls of egpui's in the conversation, which have a focus of their own: the steps of its
     /// activities.
     marks: tab_stops::Stops,
@@ -1370,6 +1378,8 @@ struct Detail {
     reply_cards: reply_card::Cards,
     /// What is picked of the conversation's text, to be copied.
     text_picks: conversation_pick::TextPicks,
+    /// What is picked of the text of the cards over the message box, which does not go on into the conversation.
+    card_picks: conversation_pick::TextPicks,
 }
 
 /// The repository `#123` is of in the replies of `session`: its own on GitHub.
@@ -1435,7 +1445,11 @@ impl Detail {
             answers: HashMap::new(),
             forms: vec![],
             permission_scroll: ScrollHandle::new(),
+            background_scroll: ScrollHandle::new(),
             stops: tab_stops::Stops::default(),
+            over: tab_stops::Stops::default(),
+            viewer_stops: tab_stops::Stops::default(),
+            viewer_opener: None,
             marks: tab_stops::Stops::default(),
             figures: tab_stops::Stops::default(),
             interrupting: None,
@@ -1497,7 +1511,13 @@ impl Detail {
             transcript_cache: detail::TranscriptCache::default(),
             reply_cards: reply_card::Cards::default(),
             text_picks: conversation_pick::TextPicks::default(),
+            card_picks: conversation_pick::TextPicks::default(),
         }
+    }
+
+    /// The button of the card of `permission_id` that opens the field of what to change, or of why it is refused.
+    fn revise_stop(&self, permission_id: &str, cx: &App) -> tab_stops::Stop {
+        (self.over).stop_in(format!("revise-{permission_id}"), &self.permission_scroll, cx)
     }
 
     /// Whether an image is open over the whole window.
@@ -2550,7 +2570,7 @@ impl Root {
             }),
             cx.new(|cx| launch_field(FOLDER, cx)),
             cx.new(|cx| launch_field(LAUNCH_NAME, cx)),
-            cx.new(|cx| TextInput::new(false, "", "新しい名前", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx).chat_name()),
             cx.new(|cx| TextInput::new(false, "", "worktree・セッション・操作を検索", cx).bare()),
             cx.new(|cx| launch_field(FOLDER_NAME, cx)),
             cx.new(|cx| launch_field(CLONE_REPO, cx)),
@@ -3573,8 +3593,8 @@ impl Root {
     }
 
     /// Brings the control of the open session's screen that has the focus into view, as a browser does as Tab brings it
-    /// there: one of the conversation in it, one of a card of questions in its list of questions and in the list of
-    /// the cards.
+    /// there: one of the conversation in it, one over the message box in the list it is in, one of a card of questions
+    /// in its list of questions and in the list of the cards.
     fn reveal_focused(&self, window: &Window, cx: &App) {
         let Screen::Connected(live) = &self.screen else {
             return;
@@ -3590,6 +3610,8 @@ impl Root {
                 &detail.scroll
             };
             tab_stops::reveal(stop.bounds(), [scroll]);
+        } else if let Some(stop) = detail.over.focused_stop(window) {
+            tab_stops::reveal(stop.bounds(), &stop.within);
         } else if let Some((focus, inner)) = detail.focused_question(window) {
             tab_stops::reveal(
                 focus.layout.bounds(),
@@ -3617,7 +3639,7 @@ impl Root {
             InputEvent::Edited if index == SESSION_NAME => self.session_name_edited(cx),
             InputEvent::Edited if index == WORKTREE_NAME => self.worktree_name_edited(cx),
             // The glyph follows the name written.
-            InputEvent::Edited if index == REACTION_NAME => cx.notify(),
+            InputEvent::Edited if index == REACTION_NAME => self.reaction_name_edited(cx),
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
             InputEvent::Edited if matches!(index, PAGE_QUERY | SETTINGS_QUERY) => cx.notify(),
             // A code typed: the page was gone to (gasho-web's `setOpened(true)`).
@@ -5096,6 +5118,8 @@ impl Root {
     /// text is once the focus goes to a field.
     fn back_in_box(&mut self, cx: &mut Context<Self>) {
         self.let_go_of_text(cx);
+        self.let_go_of_card(cx);
+        self.let_go_of_file_text(cx);
         if let Some(detail) = self.detail_mut()
             && detail.left_box
         {
@@ -5112,7 +5136,9 @@ impl Root {
         let Some(detail) = self.detail_ref() else {
             return;
         };
-        if detail
+        if self.on_message_box(event.position) {
+            self.let_go_of_text(cx);
+        } else if detail
             .text_picks
             .press(event.position, event.modifiers.shift, event.click_count)
         {
@@ -5136,8 +5162,9 @@ impl Root {
         }
     }
 
-    /// Ctrl+C (⌘C) copies what is picked of the conversation, before what has the keys takes them: the page's
-    /// selection is the one copied, once the conversation was pressed. The terminal keeps its Ctrl+C, an interrupt.
+    /// Ctrl+C (⌘C) copies what is picked of the conversation, a card or a file's Markdown, before what has the keys
+    /// takes them: the page's selection is the one copied, once its text was pressed. The terminal keeps its Ctrl+C, an
+    /// interrupt.
     fn copy_picked(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
@@ -5150,7 +5177,7 @@ impl Root {
         {
             return;
         }
-        let Some(text) = self.detail_ref().and_then(|detail| detail.text_picks.text()) else {
+        let Some(text) = self.picked_text() else {
             return;
         };
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
@@ -5383,6 +5410,8 @@ impl Render for Root {
         // The fields first: 「登録する」 beside each is a control of the dialog.
         self.sync_repo_fields(cx);
         self.sync_name_fields(cx);
+        #[cfg(feature = "just-chat")]
+        self.sync_chat_name(cx);
         self.blur_waiting_fields(window, cx);
         self.sync_dialog_focus(cx);
         self.sync_offer_lists(window, cx);
@@ -5390,6 +5419,7 @@ impl Render for Root {
         #[cfg(feature = "canary")]
         self.sync_add_repo(window, cx);
         self.sync_accounts_focus(window, cx);
+        self.sync_viewer_focus(window, cx);
         self.focus_opened_dialog(window, cx);
         if let Some(opener) = self.closed_opener() {
             self.focus_back(&opener, window, cx);
@@ -6374,6 +6404,9 @@ impl Root {
         let to_automations = route == Route::Automations;
         if route == Route::Settings {
             self.settings.nav.open(entering_settings.then(|| live.route.clone()));
+        }
+        if entering_automations {
+            live.reaction_records.retry_failed();
         }
         if live.route != route {
             live.worktree_history = History::default();
@@ -7424,17 +7457,24 @@ impl Root {
         cx.notify();
     }
 
-    /// Picks another machine in the open launcher: its first folder, and the default agent there.
+    /// Picks another machine in the open launcher: its first folder, and the default agent there. What is typed in the
+    /// form's fields and the tool open stay (gasho-web's `onChange`).
     fn launcher_machine(&mut self, machine: &str, cx: &mut Context<Self>) {
-        let Some(launcher) = self.launcher_mut().filter(|l| !l.busy() && l.machine != machine) else {
+        let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        let placement = launcher.placement;
-        let made = std::mem::take(&mut launcher.made);
-        self.open_launcher(machine, "", placement, cx);
-        if let Some(launcher) = self.launcher_mut() {
-            launcher.made = made;
-        }
+        let Some(launcher) = (live.launcher.as_mut()).filter(|l| !l.busy() && l.machine != machine) else {
+            return;
+        };
+        let picked = live.machines.list.iter().find(|m| m.id == machine);
+        *launcher = Launcher {
+            folder: (machine.into(), picked.and_then(|m| m.folders.first().cloned())),
+            tool: launcher.tool,
+            made: std::mem::take(&mut launcher.made),
+            ..Launcher::new(machine, launcher.placement)
+        };
+        live.read_account_usage(Some(machine));
+        cx.notify();
     }
 
     /// Closes the launcher, unless something waits for its answer: it stays open to show it.
@@ -7467,7 +7507,6 @@ impl Root {
     /// Sends what `build` makes of a new `requestId` for the launcher: the `requestId`, once sent.
     fn send_for_launcher(
         &mut self,
-        what: &str,
         build: impl FnOnce(&str, &Launcher, &Machines) -> ClientToHub,
         cx: &mut Context<Self>,
     ) -> Option<String> {
@@ -7486,7 +7525,7 @@ impl Root {
                 Some(request_id)
             }
             Err(e) => {
-                launcher.error = Some(format!("{what}: {e}").into());
+                launcher.error = Some(e.to_string().into());
                 None
             }
         }
@@ -7534,7 +7573,6 @@ impl Root {
         }
         let mut launch = None;
         let sent = self.send_for_launcher(
-            "起動できませんでした",
             |request_id, _, machines| {
                 let made = Launch {
                     machine,
@@ -7563,11 +7601,7 @@ impl Root {
         else {
             return;
         };
-        let sent = self.send_for_launcher(
-            "起動できませんでした",
-            |request_id, _, machines| launch.message(request_id, true, machines),
-            cx,
-        );
+        let sent = self.send_for_launcher(|request_id, _, machines| launch.message(request_id, true, machines), cx);
         if let (Some(request_id), Some(launcher)) = (sent, self.launcher_mut()) {
             launcher.flow.sent(launch, request_id, true);
         }
@@ -7779,6 +7813,7 @@ impl Root {
                             cx,
                         )
                         .send_with_modifier()
+                        .pass_tab()
                     });
                     let permission = request.id.clone();
                     cx.subscribe(&field, move |this, _, event, cx| {
@@ -7792,14 +7827,18 @@ impl Root {
                         draft: QuestionDraft::default(),
                         fields: vec![field],
                         question: None,
-                        revise: Some(cx.focus_handle()),
+                        revise: Some(detail.revise_stop(&request.id, cx).focus),
                     }
                 }
                 PermissionCard::Screen(_) => {
                     // 断る opens it; Ctrl+Enter (⌘+Enter) refuses with what was written, as 断る does.
                     let placeholder =
                         format!("断る理由や、代わりにしてほしいことを {speaker} に伝えます（書かなくても断れます）");
-                    let field = cx.new(|cx| TextInput::new(true, "", placeholder, cx).send_with_modifier());
+                    let field = cx.new(|cx| {
+                        TextInput::new(true, "", placeholder, cx)
+                            .send_with_modifier()
+                            .pass_tab()
+                    });
                     let permission = request.id.clone();
                     cx.subscribe(&field, move |this, _, event, cx| {
                         if matches!(event, InputEvent::Submit) {
@@ -7812,7 +7851,7 @@ impl Root {
                         draft: QuestionDraft::default(),
                         fields: vec![field],
                         question: None,
-                        revise: Some(cx.focus_handle()),
+                        revise: Some(detail.revise_stop(&request.id, cx).focus),
                     }
                 }
                 PermissionCard::Terminal(_) | PermissionCard::Permission => continue,
@@ -8275,7 +8314,7 @@ impl Root {
                     handed: false,
                 })
             }
-            Err(e) => live.tab_launch_error = Some(format!("起動できませんでした: {e}").into()),
+            Err(e) => live.tab_launch_error = Some(e.to_string().into()),
         }
         cx.notify();
     }
@@ -8563,6 +8602,16 @@ impl Root {
         if open {
             // As Radix gives its menu the focus: the keys go to the list, not to the message box.
             window.focus(&self.focus, cx);
+        }
+    }
+
+    /// Opens it as a key pressed on the pill does, its first item highlighted, as Radix's menu: the pill keeps the focus,
+    /// and the keys go on from it to the list ([`Self::sent_prompts_key`]).
+    fn open_sent_prompts_by_key(&mut self, cx: &mut Context<Self>) {
+        self.toggle_popover(Popover::SentPrompts, cx);
+        if let Some(detail) = self.detail_mut() {
+            detail.sent_highlight = Some(0);
+            detail.sent_center.set(true);
         }
     }
 
@@ -9377,7 +9426,7 @@ mod tests {
             cx.new(|cx| TextInput::new(true, "", "", cx).prompt().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx)),
+            cx.new(|cx| TextInput::new(false, "", "", cx).chat_name()),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),

@@ -344,6 +344,24 @@ fn work_steps_view(
                 StepState::Current if !open => step_now(&row_key, &s.calls, drawn).map(IntoElement::into_any_element),
                 _ => None,
             };
+            let description = if s.calls.is_empty() {
+                description
+            } else {
+                // egpui's row takes the focus itself: it is marked inside it, from its title's line, above this, for Tab
+                // to bring it into view.
+                let id = format!("work-step-{row_key}");
+                let mark = drawn.detail.marks.stop(id.clone(), cx);
+                let row = mark
+                    .drawn(div().id(SharedString::from(id.clone())))
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .top(px(-24. * drawn.scale))
+                    .child(mark.mark(format!("{id}-mark").into()));
+                let description = div().relative().flex().flex_col().children(description).child(row);
+                Some(description.into_any_element())
+            };
             let opens = (!s.calls.is_empty()).then(|| {
                 let (card, step) = (turn_key.to_owned(), key.clone());
                 let content = state.drawn_open(&key, now).then(|| {
@@ -454,6 +472,7 @@ fn activity_of(
         hidden: before,
         wide: drawn.wide,
         scale: drawn.scale,
+        picks: drawn.detail.text_picks.clone(),
     }
 }
 
@@ -499,6 +518,8 @@ fn told_fold(key: &str, told: &str, open: bool, drawn: &Drawn<'_>, cx: &Context<
     };
     let scale = drawn.scale;
     let toggle = key.to_owned();
+    let id = SharedString::from(format!("working-told-{key}"));
+    let stop = drawn.detail.stops.stop(id.clone(), cx);
     let blocks = drawn.detail.transcript_cache.card_markdown(told);
     let body = div()
         .text_size(chat_px(14., scale))
@@ -513,31 +534,32 @@ fn told_fold(key: &str, told: &str, open: bool, drawn: &Drawn<'_>, cx: &Context<
             scale,
             cx,
         ));
-    div()
+    let fold = smooth_accordion(
+        id.clone(),
+        div()
+            .w_full()
+            .min_w_0()
+            .truncate()
+            .text_size(chat_px(14., scale))
+            .font_weight(FontWeight::NORMAL)
+            .line_height(relative(RELAXED))
+            .child(title),
+        open,
+        true,
+        cx.listener(move |this, _, _, cx| this.toggle_told(&toggle, cx)),
+        body,
+        cx,
+    )
+    .focus_handle(&stop.focus);
+    stop.drawn(div().id(SharedString::from(format!("{id}-line"))))
         .debug_selector(|| "working-told".into())
         .mt_2()
         .border_t_1()
-        // `border-border/60`.
-        .border_color(gpui::rgba(0xffffff0f))
+        .border_color(border_60())
         .pt(px(6.))
         .flex()
         .flex_col()
-        .child(smooth_accordion(
-            SharedString::from(format!("working-told-{key}")),
-            div()
-                .w_full()
-                .min_w_0()
-                .truncate()
-                .text_size(chat_px(14., scale))
-                .font_weight(FontWeight::NORMAL)
-                .line_height(relative(RELAXED))
-                .child(title),
-            open,
-            true,
-            cx.listener(move |this, _, _, cx| this.toggle_told(&toggle, cx)),
-            body,
-            cx,
-        ))
+        .child(fold)
 }
 
 /// The work the session runs in the background, in the conversation (`BackgroundList`), under `title`: each with how
@@ -796,6 +818,7 @@ mod window_tests {
 
     use super::super::super::anim;
     use super::super::super::parts::window_for_test;
+    use super::super::super::tab_stops::session_tests::{at, press_and_let_go, tab};
     use super::super::super::tests::{hub_event, root_for_test};
     use super::super::window_tests::{click, moving, redraw, set_with};
     use super::*;
@@ -933,6 +956,46 @@ mod window_tests {
         change(&root, cx, session("idle", true, false), conversation(true));
         assert!(!drawn(cx, "working-turn"));
         assert!(drawn(cx, "reply-card"), "a turn before the latest");
+    }
+
+    // 4rtofl/Gasho.Epic#1239 (2-17): gasho-web's `border-border/60` and `bg-border/60`, which a theme's `--border` colors.
+    #[test]
+    fn the_thin_lines_of_a_turn_are_60_percent_of_the_theme_s_border() {
+        use super::super::super::parts::painted_lines;
+
+        const THEME_60: u32 = 0x33669999;
+        super::super::super::theme::set(&[("border".to_owned(), "#336699".to_owned())].into());
+        let mut app = TestAppContext::single();
+        let (_, cx) = window(&mut app, session("idle", true, false), conversation(false));
+        let told = cx.debug_bounds("working-told").expect("what it wrote");
+        // Painted at whole pixels of the screen.
+        let near = |a: gpui::Pixels, b: gpui::Pixels| (a - b).abs() < px(1.);
+        let lines = painted_lines(cx);
+        assert!(
+            (lines.iter()).any(|(line, color)| *color == THEME_60
+                && line.size.height == px(1.)
+                && near(line.top(), told.top())
+                && near(line.left(), told.left())),
+            "over what it wrote, at {told:?}: {lines:?}"
+        );
+
+        // A step open: the timeline's line, and the edge of the step's parts.
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, session("busy", false, false), conversation(false));
+        click(cx, "activity-step");
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        redraw(&root, cx);
+        let parts = cx.debug_bounds("activity-parts").expect("the step is open");
+        let lines = painted_lines(cx);
+        let beside_parts: Vec<bool> = (lines.iter())
+            .filter(|(line, color)| *color == THEME_60 && line.size.width == px(1.))
+            .map(|(line, _)| near(line.left(), parts.left()))
+            .collect();
+        assert!(
+            beside_parts.contains(&true),
+            "beside its parts, at {parts:?}: {lines:?}"
+        );
+        assert!(beside_parts.contains(&false), "the timeline's: {lines:?}");
     }
 
     // gasho-web's `VisualSkeleton` in what the agent wrote while it waits (`ReplyVisuals` under `VisualTurnOf`): while
@@ -1151,6 +1214,61 @@ mod window_tests {
         redraw(&root, cx);
         assert!(work_open(&root, cx).is_empty());
         assert!(!drawn(cx, "work-calls"));
+    }
+
+    /// Where Tab goes round the window, of the places that begin with `to`.
+    fn tab_through(root: &Entity<Root>, cx: &mut VisualTestContext, to: &str) -> Vec<String> {
+        let mut gone = Vec::new();
+        for _ in 0..40 {
+            tab(root, cx, false);
+            let now = at(root, cx);
+            if gone.first() == Some(&now) {
+                break;
+            }
+            gone.push(now);
+        }
+        gone.retain(|at| at.starts_with(to));
+        gone
+    }
+
+    // gasho-web's `Stepper`: the row of a step that has calls is a `<button>`, and Enter opens them.
+    #[test]
+    fn tab_comes_to_the_steps_with_calls_and_enter_opens_them() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, session("busy", false, false), Value::Array(working()));
+        let steps = tab_through(&root, cx, "step:work-step-");
+        assert_eq!(
+            steps,
+            ["step:work-step-0-0:読む", "step:work-step-0-1:書く"],
+            "not the one to come, which has none"
+        );
+        while at(&root, cx) != steps[1] {
+            tab(&root, cx, false);
+        }
+        assert!(work_open(&root, cx).is_empty());
+        press_and_let_go(&root, cx, "enter");
+        assert_eq!(work_open(&root, cx), ["1:書く"]);
+        assert!(drawn(cx, "work-calls"));
+        assert_eq!(at(&root, cx), steps[1], "open, it keeps the focus");
+    }
+
+    // gasho-web's `SmoothAccordionItem` is a `<button>`: Tab comes to what the agent wrote while it waits, and Enter
+    // unfolds it.
+    #[test]
+    fn tab_comes_to_what_the_waiting_agent_wrote_and_enter_unfolds_it() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, session("idle", true, false), conversation(false));
+        assert_eq!(
+            tab_through(&root, cx, "session:working-told"),
+            ["session:working-told-0"]
+        );
+        while at(&root, cx) != "session:working-told-0" {
+            tab(&root, cx, false);
+        }
+        press_and_let_go(&root, cx, "enter");
+        assert_eq!(state(&root, cx), (false, true), "open");
+        press_and_let_go(&root, cx, "enter");
+        assert_eq!(state(&root, cx), (false, false), "folded again");
     }
 
     // The ring shows only while the latest call of the step now runs.

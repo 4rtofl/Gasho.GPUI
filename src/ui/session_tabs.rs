@@ -532,13 +532,24 @@ fn icon_box(id: impl Into<gpui::ElementId>, box_px: f32) -> Hovered<gpui::Statef
     icon_face(id, box_px).hover_now(lit_icon_box)
 }
 
-/// The banner's `x` (`DismissButton`, `components/outside-sessions.tsx`): an [`icon_button`] that shrinks to 95% while
-/// pressed (`active:scale-95` over `transition`).
+/// The banner's `x` (`DismissButton`, `components/outside-sessions.tsx`): its icon and what is under it brighten under
+/// the pointer (`hover:bg-white/10 hover:text-foreground`), and it shrinks to 95% while pressed (`active:scale-95`),
+/// over `transition`.
 fn dismiss_button(id: &'static str) -> Hovered<Pressed<gpui::Stateful<gpui::Div>>> {
     icon_face(id, 24.)
         .press(0.95, Tween::TRANSITION)
-        .hover_now(lit_icon_box)
-        .child(pressed_icon(icon("x", 14., MUTED_FG())))
+        .hover_along(|b, along| {
+            b.bg(mix_oklab(
+                alpha(0xffffff, 0).into(),
+                alpha(0xffffff, 0x1a).into(),
+                along,
+            ))
+            .child(pressed_icon(icon(
+                "x",
+                14.,
+                mix_oklab(MUTED_FG().into(), FOREGROUND().into(), along),
+            )))
+        })
 }
 
 /// [`icon_box`] at rest.
@@ -1513,18 +1524,23 @@ fn render_history(
                     .gap_2()
                     .px_2()
                     .py(px(6.))
-                    .rounded(px(RADIUS_MD))
+                    .rounded(px(RADIUS_LG))
                     // Another being opened: the rest are drawn at half (`opacity-50`).
                     .when(resuming.is_some_and(|r| r != c.session_id), |b| b.opacity(0.5))
                     .hover_now({
                         let usable = resuming.is_none();
-                        move |b| if usable { b.bg(SURFACE_HOVER()) } else { b }
+                        move |b| if usable { b.bg(SURFACE_RAISED()) } else { b }
                     })
                     .when(resuming.is_none(), |b| {
                         b.cursor_pointer()
+                            .when_some(c.title.clone(), |b, title| b.tooltip(tooltip::text(title)))
                             .on_click(cx.listener(move |this, _, _, cx| this.resume_from_tabs(&id, cx)))
                     })
-                    .when_some(c.title.clone(), |b, title| b.tooltip(tooltip::text(title)))
+                    .children(
+                        marks
+                            .then(|| agent_mark("agent", agent_of(c.agent.as_deref())))
+                            .flatten(),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -1533,20 +1549,8 @@ fn render_history(
                             .flex_col()
                             .child(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .children(
-                                        marks
-                                            .then(|| agent_mark("agent", agent_of(c.agent.as_deref())))
-                                            .flatten(),
-                                    )
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .truncate()
-                                            .child(c.title.clone().unwrap_or_else(|| "（題のない会話）".into())),
-                                    ),
+                                    .truncate()
+                                    .child(c.title.clone().unwrap_or_else(|| "（題のない会話）".into())),
                             )
                             .child(div().truncate().tw_text_xs().text_color(MUTED_FG()).child(second)),
                     )
@@ -2377,6 +2381,29 @@ mod history {
         root.update(cx, |root, _| {
             assert!(matches!(&live(root).route, Route::Session { session_id, .. } if session_id == "s2"));
             assert_eq!(root.popover, None);
+        });
+    }
+
+    // gasho-web's `sendCommand` answers what it cannot send with the reason alone: the tabs' 「＋」 and a heading's tell
+    // it with no words of their own before it.
+    #[test]
+    fn a_launch_that_cannot_be_sent_from_a_plus_says_only_why() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| root_for_test("m1", "s1", cx));
+        root.update(cx, |root, cx| {
+            live(root).machines.list = vec![machine()].into();
+            let unsent = live(root);
+            let why = unsent
+                .send(&gasho_gpui::launch::Launch::at("m1", "/app-wt").message("r", false, &unsent.machines))
+                .expect_err("no gasho-hub in a test")
+                .to_string();
+            let why = Some(why.as_str());
+
+            root.launch_in_worktree_as(None, None, cx);
+            assert_eq!(live(root).tab_launch_error.as_deref(), why);
+            root.launch_in(&worktree::key("m1", "/app"), None, None, cx);
+            let launcher = live(root).launcher.as_ref().expect("the launch form");
+            assert_eq!(launcher.error.as_deref(), why);
         });
     }
 

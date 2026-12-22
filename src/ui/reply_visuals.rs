@@ -16,12 +16,12 @@ use std::time::Duration;
 
 use gasho_gpui::reply_visual::{LANG, Read, Visual};
 use gpui::{
-    AnyElement, Bounds, BoxShadow, FontWeight, Hsla, PathBuilder, Pixels, SharedString, Window, canvas, div, font,
-    point, prelude::*, px, relative,
+    AnyElement, Bounds, BoxShadow, FontWeight, Hsla, PathBuilder, Pixels, SharedString, StyledText, Window, canvas,
+    div, font, point, prelude::*, px, relative,
 };
 
 use super::anim::{self, HoverColorsExt, Slots, mix_oklab};
-use super::conversation_pick::Path;
+use super::conversation_pick::{Copied, Kind, Mark, Path};
 use super::detail::place;
 use super::focus_ring::FocusRingExt;
 use super::fonts::{mono_text, sans};
@@ -103,8 +103,9 @@ pub(super) fn table_key(key: &str) -> String {
 /// none where the part shows the title), the part on a tile (`p-4 sm:p-5`) where it has no surface of its own; under
 /// it (`mt-1.5 gap-x-3 gap-y-1 px-1 text-[11.5px]`), where its numbers come from, 「表で見る」 and 「JSON をコピー」; the
 /// table, once it is opened (`mt-2`).
-pub(super) fn figure(key: &str, visual: &Visual, spec: &serde_json::Value, md: &Md) -> AnyElement {
+pub(super) fn figure(key: &str, visual: &Visual, spec: &serde_json::Value, md: &Md, path: &Path) -> AnyElement {
     let layout = layout(&visual.component);
+    let path = path.inside(key.to_owned(), Kind::Block);
     let header = (!layout.self_titled && (visual.title.is_some() || visual.caption.is_some())).then(|| {
         div()
             .debug_selector(|| "figure-header".to_owned())
@@ -125,7 +126,7 @@ pub(super) fn figure(key: &str, visual: &Visual, spec: &serde_json::Value, md: &
                     .line_height(relative(1.375))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(FOREGROUND())
-                    .child(title)
+                    .child(said(md, &path, Kind::Paragraph, format!("{key}-title"), title))
             }))
             .children(visual.caption.clone().map(|caption| {
                 div()
@@ -134,17 +135,17 @@ pub(super) fn figure(key: &str, visual: &Visual, spec: &serde_json::Value, md: &
                     .text_size(px(12.))
                     .line_height(px(16.))
                     .text_color(MUTED_FG())
-                    .child(caption)
+                    .child(said(md, &path, Kind::Paragraph, format!("{key}-caption"), caption))
             }))
     });
-    let body = match body::draw(key, spec, md) {
+    let body = match body::draw(key, spec, md, &path) {
         // Its controls take the focus themselves: the keys stay on them, and Tab brings the figure into view.
         Some(body) => {
             let id = SharedString::from(format!("{key}-figure"));
             let figure = md.detail.figures.stop(id.clone(), md.cx);
             (figure.around(div().id(id)).min_w_0().flex().flex_col().child(body)).into_any_element()
         }
-        None => figure_table(&format!("{key}-part"), &visual.table).into_any_element(),
+        None => figure_table(&format!("{key}-part"), &visual.table, md.picks, &path).into_any_element(),
     };
     let part = div().min_w_0().flex().flex_col().children(header).child(body);
     let part = if layout.surface {
@@ -169,18 +170,29 @@ pub(super) fn figure(key: &str, visual: &Visual, spec: &serde_json::Value, md: &
         .gap_y(px(4.))
         .text_size(px(11.5))
         .text_color(MUTED_FG())
-        .when(layout.self_titled, |under| under.children(visual.caption.clone()))
+        .when(layout.self_titled, |under| {
+            let caption = visual.caption.clone();
+            under.children(caption.map(|caption| said(md, &path, Kind::Block, format!("{key}-caption"), caption)))
+        })
         .children(visual.source.clone().map(|source| {
             // A text keeps one size in GPUI: the source is a box of its own beside 「出どころ：」, set down to its
             // baseline.
-            let (said, code) = (px(11.5), px(SOURCE_SIZE));
-            let shift = baseline(md, sans(), said, said * LEADING) - baseline(md, MONO, code, code * LEADING);
+            let (text, code) = (px(11.5), px(SOURCE_SIZE));
+            let shift = baseline(md, sans(), text, text * LEADING) - baseline(md, MONO, code, code * LEADING);
+            let path = path.inside(format!("{key}-source"), Kind::Block);
+            let label = SharedString::from("出どころ：");
+            let label = md.piece(
+                StyledText::new(label.clone()),
+                Mark::new(format!("{key}-source-label"), label, path.clone(), Copied::Drawn),
+            );
+            let source = SharedString::from(source);
+            let mark = Mark::new(format!("{key}-source"), source.clone(), path, Copied::Drawn);
             div()
                 .debug_selector(|| "figure-source".to_owned())
                 .min_w_0()
                 .flex()
                 .items_start()
-                .child(div().flex_none().child("出どころ："))
+                .child(div().flex_none().child(label))
                 .child(
                     div()
                         .debug_selector(|| "figure-source-code".to_owned())
@@ -188,7 +200,7 @@ pub(super) fn figure(key: &str, visual: &Visual, spec: &serde_json::Value, md: &
                         .mt(shift)
                         .font_family(MONO)
                         .text_size(code)
-                        .child(mono_text(source)),
+                        .child(md.piece(mono_text(source), mark)),
                 )
         }))
         .child(
@@ -231,12 +243,19 @@ pub(super) fn figure(key: &str, visual: &Visual, spec: &serde_json::Value, md: &
         .child(caption)
         .when(open, |figure| {
             figure.child(
-                figure_table(&format!("{key}-shown"), &visual.table)
+                figure_table(&format!("{key}-shown"), &visual.table, md.picks, &path)
                     .debug_selector(|| "figure-shown-table".to_owned())
                     .mt(px(8.)),
             )
         })
         .into_any_element()
+}
+
+/// `text`, a text of a figure in a box of its own, `key`, of `kind`, in `path`, to be picked from.
+fn said(md: &Md, path: &Path, kind: Kind, key: String, text: impl Into<SharedString>) -> AnyElement {
+    let (key, text) = (SharedString::from(key), text.into());
+    let mark = Mark::new(key.clone(), text.clone(), path.inside(key, kind), Copied::Drawn);
+    md.piece(StyledText::new(text), mark)
 }
 
 /// A button under a figure (`ACTION`): its mark (`h-3.5 w-3.5`), in the text's color unless given its own, and what it
@@ -364,6 +383,7 @@ pub(super) fn source_key(key: &str) -> String {
 /// read, and 「元のブロックを見る」, which opens the block as code.
 pub(super) fn not_drawn(key: &str, read: &Read, code: &str, md: &Md, path: &Path) -> AnyElement {
     let errors = &read.check.errors;
+    let inside = path.inside(key.to_owned(), Kind::Block);
     let heading = div()
         .flex()
         .items_center()
@@ -371,7 +391,13 @@ pub(super) fn not_drawn(key: &str, read: &Read, code: &str, md: &Md, path: &Path
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(AMBER_300))
         .child(icon("triangle-alert", 14., rgb(AMBER_300)).flex_none())
-        .child(not_drawn_heading(read.check.component.as_deref()));
+        .child(said(
+            md,
+            &inside,
+            Kind::Paragraph,
+            format!("{key}-not-drawn"),
+            not_drawn_heading(read.check.component.as_deref()),
+        ));
     let reasons = div()
         .mt(px(6.))
         .flex()
@@ -382,9 +408,12 @@ pub(super) fn not_drawn(key: &str, read: &Read, code: &str, md: &Md, path: &Path
             errors
                 .iter()
                 .take(ERRORS_SHOWN)
-                .map(|issue| reason(&issue.path, &issue.message, md)),
+                .enumerate()
+                .map(|(i, issue)| reason(&format!("{key}-reason-{i}"), &issue.path, &issue.message, md, &inside)),
         )
-        .children(more_reasons(errors.len()));
+        .children(
+            more_reasons(errors.len()).map(|more| said(md, &inside, Kind::Block, format!("{key}-more-reasons"), more)),
+        );
     div()
         .debug_selector(|| "visual-not-drawn".to_owned())
         .min_w_0()
@@ -398,7 +427,9 @@ pub(super) fn not_drawn(key: &str, read: &Read, code: &str, md: &Md, path: &Path
         .text_size(px(12.5))
         .child(heading)
         .child(reasons)
-        .children((read.loose.as_ref()).map(|table| figure_table(key, table).mt(px(10.)).bg(BACKGROUND())))
+        .children(
+            (read.loose.as_ref()).map(|table| figure_table(key, table, md.picks, &inside).mt(px(10.)).bg(BACKGROUND())),
+        )
         .child(source(key, code, md, path))
         .into_any_element()
 }
@@ -406,7 +437,8 @@ pub(super) fn not_drawn(key: &str, read: &Read, code: &str, md: &Md, path: &Path
 /// A reason a block cannot be drawn: where it is, as code (`rounded bg-surface-raised px-1 py-0.5 font-mono
 /// text-[11px] text-foreground/80`, `mr-1`), and what is wrong there. A text keeps one size in GPUI: the code is a box
 /// of its own beside the text, set down to the text's baseline.
-fn reason(at: &str, message: &str, md: &Md) -> AnyElement {
+fn reason(key: &str, at: &str, message: &str, md: &Md, path: &Path) -> AnyElement {
+    let path = path.inside(key.to_owned(), Kind::Block);
     let code = (!at.is_empty()).then(|| {
         let system = md.cx.text_system();
         let mono = system.resolve_font(&font(MONO));
@@ -426,13 +458,21 @@ fn reason(at: &str, message: &str, md: &Md) -> AnyElement {
             .text_size(size)
             .line_height(ascent + descent)
             .text_color(alpha(FOREGROUND(), 0xcc))
-            .child(mono_text(at.to_owned()))
+            .child({
+                let at = SharedString::from(at.to_owned());
+                let mark = Mark::new(format!("{key}-at"), at.clone(), path.clone(), Copied::Drawn);
+                md.piece(mono_text(at), mark)
+            })
     });
     div()
         .flex()
         .items_start()
         .children(code)
-        .child(div().flex_1().min_w_0().child(message.to_owned()))
+        .child(div().flex_1().min_w_0().child({
+            let message = SharedString::from(message.to_owned());
+            let mark = Mark::new(format!("{key}-message"), message.clone(), path, Copied::Drawn);
+            md.piece(StyledText::new(message), mark)
+        }))
         .into_any_element()
 }
 

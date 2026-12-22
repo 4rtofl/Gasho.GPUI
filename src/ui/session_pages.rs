@@ -17,15 +17,15 @@ use gasho_gpui::reply_turns;
 use gasho_gpui::senju;
 use gasho_gpui::state::{
     CODEX, MachineHookEvent, MachineInfo, PermissionDecision, PermissionRequestInfo, SessionInfo, SessionProfile,
-    SessionStatus, SkillInfo, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn,
+    SessionStatus, SkillInfo, TitleState, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn, TurnTitle,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
 use gasho_gpui::usage::{iso_time, now_ms, parse_iso};
 use gpui::{
-    Anchor, Animation, AnimationExt, AnyElement, Bounds, Context, Div, ElementId, Entity, FontWeight,
+    Anchor, Animation, AnimationExt, AnyElement, App, Bounds, Context, Div, ElementId, Entity, FontWeight,
     HoverListenerMode, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    ScrollEvent, ScrollHandle, SharedString, StyleRefinement, WeakEntity, Window, anchored, deferred, div, point,
+    ScrollEvent, ScrollHandle, SharedString, Stateful, StyleRefinement, Window, anchored, deferred, div, point,
     prelude::*, px, rgba,
 };
 use std::borrow::Cow;
@@ -36,6 +36,7 @@ use std::time::{Duration, Instant};
 use super::anim::{self, Course, GroupHoverExt, HoverColorsExt, Slots, Timing};
 use super::clock::Clock;
 use super::composer::{CHAT_PLACEHOLDER, PROMPT_PLACEHOLDER, PermissionCard, permission_card};
+use super::conversation_pick::Kind;
 use super::detail::{self, COLUMN, chat_px, column};
 use super::fonts::mono_text;
 use super::icons::icon;
@@ -44,6 +45,7 @@ use super::markdown_view::{self, Look};
 use super::reactions;
 use super::reply_card::{self, CardsOf};
 use super::scrollbar::ScrollbarsExt;
+use super::tab_stops::{Stop, act};
 use super::theme::*;
 use super::{Detail, INPUT, Live, PAGE_QUERY, Pending, PendingState, Root, Route, Screen, trial};
 
@@ -303,16 +305,21 @@ fn turn_after(turns: &[TranscriptTurn], i: usize) -> Option<usize> {
 }
 
 /// A post as the pages take it: a turn that begins where the next turn does (`index`), so that the turn before it
-/// ends there; its time, the event as what it was asked, and the session's last reply as its answer.
-fn post_turn(run: &AutomationRun, index: u64, offset: i64) -> TranscriptTurn {
+/// ends there; its time, and what its tick and its row in the list say: 「{name} が動いた」 of the Reaction `name`, over
+/// 「出来事：…」 (gasho-web's `PagePost`).
+fn post_turn(run: &AutomationRun, name: &str, index: u64, offset: i64) -> TranscriptTurn {
     TranscriptTurn {
         index,
         uuid: format!("{POST_UUID}{}", run.id),
         ts: Some(iso_time(run.at)),
-        prompt: event_text(&run.event, offset),
+        prompt: format!("出来事：{}", event_text(&run.event, offset)),
         end_ts: run.finished_at.map(iso_time),
         answer: run.summary.clone(),
-        title: None,
+        title: Some(TurnTitle {
+            text: format!("{name} が動いた"),
+            state: TitleState::Done,
+            by: "haiku".into(),
+        }),
     }
 }
 
@@ -481,6 +488,7 @@ impl Live {
         let at: Vec<Option<f64>> = turns.iter().map(|t| t.ts.as_deref().and_then(parse_iso)).collect();
         let order = reactions::interleave(&at, &posts.iter().map(|r| r.at).collect::<Vec<_>>());
         let offset = gasho_gpui::local_time::offset_seconds((now_ms() / 1000.) as i64);
+        let name = reaction.map_or("", |(_, a)| a.name.as_str());
         let mut pages = Vec::with_capacity(order.len() + 1);
         let mut places = Vec::with_capacity(order.len() + 1);
         for (k, item) in order.iter().enumerate() {
@@ -494,7 +502,7 @@ impl Live {
                         reactions::Item::Turn(j) => Some(turns[j].index),
                         reactions::Item::Post(_) => None,
                     });
-                    pages.push(post_turn(posts[p], next.unwrap_or(u64::MAX), offset));
+                    pages.push(post_turn(posts[p], name, next.unwrap_or(u64::MAX), offset));
                     places.push(Some(posts[p]));
                 }
             }
@@ -1188,7 +1196,8 @@ pub(super) fn render(
         )
         // Over the message box, which has the ticks at its top: over the end of the page.
         .when_some(pill, |b, pill| {
-            let root = cx.entity().downgrade();
+            let stop = detail.over.stop("page-latest", cx);
+            let go = Rc::new(act(cx, |this, _, cx| this.go_page(usize::MAX, cx)));
             b.child(
                 div()
                     .absolute()
@@ -1205,16 +1214,26 @@ pub(super) fn render(
                                 .flex()
                                 .justify_center()
                                 .mb(px(PILL_GAP))
-                                .child(trial::over_the_images(move || latest_pill(&pill, &root), layer)),
+                                .child(trial::over_the_images(
+                                    move || {
+                                        let go = go.clone();
+                                        stop.button(
+                                            latest_pill(&pill),
+                                            Some(move |window: &mut Window, cx: &mut App| go(window, cx)),
+                                        )
+                                        .button_outline()
+                                        .into_any_element()
+                                    },
+                                    layer,
+                                )),
                         ),
                     ),
             )
         })
 }
 
-/// The way to the latest page, which says `said` of its turn.
-fn latest_pill(said: &str, root: &WeakEntity<Root>) -> AnyElement {
-    let root = root.clone();
+/// The way to the latest page, which says `said` of its turn; its tab stop adds the press.
+fn latest_pill(said: &str) -> egpui::hover::Hovered<Stateful<Div>> {
     div()
         .id("page-latest")
         .debug_selector(|| "page-latest".into())
@@ -1233,12 +1252,8 @@ fn latest_pill(said: &str, root: &WeakEntity<Root>) -> AnyElement {
         .text_color(alpha(FOREGROUND(), 0xd9))
         .cursor_pointer()
         .hover_now(|b| b.text_color(FOREGROUND()))
-        .on_click(move |_, _, cx| {
-            root.update(cx, |root, cx| root.go_page(usize::MAX, cx)).ok();
-        })
         .child(said.to_owned())
         .child(icon("chevron-right", 14., MUTED_FG()))
-        .into_any_element()
 }
 
 /// The pages' row at the top of the message box (gasho-web's `PageControls`), with the list over it while it is open:
@@ -1261,7 +1276,7 @@ pub(super) fn page_controls(
         states: &states,
         queued_next,
     };
-    Some(controls(&shown, &detail.paging, query, narrow, Some(layer), &clock, cx).into_any_element())
+    Some(controls(&shown, detail, query, narrow, Some(layer), &clock, cx).into_any_element())
 }
 
 /// The page at `place`, coming in from the side it was turned to as it is first drawn ([`turning`]); where the OS
@@ -1529,20 +1544,21 @@ fn page_view(
                 }),
         )
         .when_some(asked, |b, asked| {
-            b.child(
-                div()
-                    .id("page-asked")
-                    .debug_selector(|| "page-asked".into())
-                    .flex()
-                    .items_center()
-                    .min_h(px(28.))
-                    .text_size(px(13.))
-                    .text_color(rgb(SKY_300))
-                    .cursor_pointer()
-                    .hover_now(|b| b.underline())
-                    .on_click(cx.listener(move |this, _, _, cx| this.go_page(asked, cx)))
-                    .child(format!("{} 件目の確認への答え", asked + 1)),
-            )
+            let link = div()
+                .id("page-asked")
+                .debug_selector(|| "page-asked".into())
+                .flex()
+                .items_center()
+                .min_h(px(28.))
+                .text_size(px(13.))
+                .text_color(rgb(SKY_300))
+                .cursor_pointer()
+                .hover_now(|b| b.underline())
+                .child(format!("{} 件目の確認への答え", asked + 1));
+            // Of this page alone: the one it goes to may have its own.
+            let stop = detail.stops.stop(format!("page-asked-{i}"), cx);
+            let go = act(cx, move |this, _, cx| this.go_page(asked, cx));
+            b.child(stop.button(link, Some(go)).button_outline())
         });
     // The sizes given in px are as they are; those of Tailwind's scale are multiplied (gasho-web's `.chat-text`).
     let mut page = div()
@@ -1570,15 +1586,28 @@ fn page_view(
             .gap(px(2.))
             .tw_text_xs_by(scale)
             .text_color(MUTED_FG())
-            .children(
-                answered
-                    .into_iter()
-                    .map(|(at, text)| div().child(format!("{} {text}", clock.time_of_day(at)))),
-            )
+            .children(answered.into_iter().enumerate().map(|(i, (at, text))| {
+                let said = format!("{} {text}", clock.time_of_day(at));
+                div().child((detail.text_picks).text_in(
+                    Kind::Paragraph,
+                    format!("page-answered-{}-{i}", turn.uuid),
+                    said,
+                ))
+            }))
     });
     let (Some(entries), Some(parts), Some(range)) = (entries, parts, range) else {
         // Its entries are older than those loaded: they are read.
         let older_error = detail.older_error.clone().filter(|_| detail.can_load_older());
+        let retry_stop = detail.stops.stop(format!("page-retry-{i}"), cx);
+        let retry = act(cx, |this, _, cx| {
+            if let Screen::Connected(live) = &mut this.screen {
+                if let Some(detail) = &mut live.detail {
+                    detail.older_error = None;
+                }
+                live.load_for_page();
+            }
+            cx.notify();
+        });
         return page
             .child(
                 div()
@@ -1605,29 +1634,25 @@ fn page_view(
                             .child(format!("会話を読み込めませんでした：{error}")),
                     )
                     .child(
-                        div()
-                            .id("page-retry")
-                            .debug_selector(|| "page-retry".into())
-                            .flex_none()
-                            .rounded_full()
-                            .border_1()
-                            .border_color(border())
-                            .px(px(10.))
-                            .py(px(2.))
-                            .tw_text_xs()
-                            .text_color(MUTED_FG())
-                            .cursor_pointer()
-                            .hover_now(|b| b.text_color(FOREGROUND()))
-                            .child("もう一度")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Screen::Connected(live) = &mut this.screen {
-                                    if let Some(detail) = &mut live.detail {
-                                        detail.older_error = None;
-                                    }
-                                    live.load_for_page();
-                                }
-                                cx.notify();
-                            })),
+                        retry_stop
+                            .button(
+                                div()
+                                    .id("page-retry")
+                                    .debug_selector(|| "page-retry".into())
+                                    .flex_none()
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(border())
+                                    .px(px(10.))
+                                    .py(px(2.))
+                                    .tw_text_xs()
+                                    .text_color(MUTED_FG())
+                                    .cursor_pointer()
+                                    .hover_now(|b| b.text_color(FOREGROUND()))
+                                    .child("もう一度"),
+                                Some(retry),
+                            )
+                            .button_outline(),
                     ),
                 None => div()
                     .flex()
@@ -1776,7 +1801,11 @@ fn page_view(
                                     .child("✦"),
                             )
                         })
-                        .child(turns::heading_of(turn).to_owned()),
+                        .child((detail.text_picks).text_in(
+                            Kind::Block,
+                            format!("page-heading-{}", turn.uuid),
+                            turns::heading_of(turn).to_owned(),
+                        )),
                 )
                 .child(
                     div()
@@ -1785,10 +1814,10 @@ fn page_view(
                         .children(answers(&parts, entries, first, mark, detail, files, layer, scale, cx)),
                 )
                 .when(!uses.is_empty(), |b| {
-                    b.child(used_skills(&uses, i, &detail.paging, scale, clock, cx))
+                    b.child(used_skills(&uses, i, detail, scale, clock, cx))
                 })
                 .when_some(next.filter(|_| state == TurnState::Ask), |b, next| {
-                    b.child(answer_link(&turns[next], next, scale, cx))
+                    b.child(answer_link(&turns[next], next, &answer_stop(i, detail, cx), scale, cx))
                 })
             }
         };
@@ -1861,9 +1890,22 @@ fn end_time(turn: &TranscriptTurn, clock: &Clock) -> Option<String> {
     })
 }
 
-/// The button to the page `at`, of the turn `next` that answers what the page asks (`AnswerLink`).
-fn answer_link(next: &TranscriptTurn, at: usize, scale: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
-    div()
+/// What the keys come by to the link of the page at `place` to its answer: of that page alone, as the one it goes to may
+/// have its own.
+fn answer_stop(place: usize, detail: &Detail, cx: &Context<Root>) -> Stop {
+    detail.stops.stop(format!("page-answer-{place}"), cx)
+}
+
+/// The button to the page `at`, of the turn `next` that answers what the page asks (`AnswerLink`), which the keys come
+/// to by `stop`.
+fn answer_link(
+    next: &TranscriptTurn,
+    at: usize,
+    stop: &Stop,
+    scale: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let link = div()
         .id("page-answer")
         .debug_selector(|| "page-answer".into())
         .mt_4()
@@ -1881,14 +1923,15 @@ fn answer_link(next: &TranscriptTurn, at: usize, scale: f32, cx: &Context<Root>)
         .text_color(rgb(SKY_200))
         .cursor_pointer()
         .hover_now(|b| b.bg(rgb(SKY_950)))
-        .on_click(cx.listener(move |this, _, _, cx| this.go_page(at, cx)))
         .child(
             div()
                 .min_w_0()
                 .truncate()
                 .child(format!("この確認への答え: 「{}」（{} 件目）", next.prompt, at + 1)),
         )
-        .child(icon("chevron-right", 14., rgb(SKY_200)))
+        .child(icon("chevron-right", 14., rgb(SKY_200)));
+    stop.button(link, Some(act(cx, move |this, _, cx| this.go_page(at, cx))))
+        .button_outline()
 }
 
 /// A page's turn, its entries loaded.
@@ -1994,10 +2037,10 @@ fn page_card(
     };
     let awaiting = cards.live.awaiting.is_some() && latest;
     let skills = (!uses.is_empty() && !live && !awaiting)
-        .then(|| used_skills(uses, i, &detail.paging, shown.scale, shown.clock, cx).into_any_element());
+        .then(|| used_skills(uses, i, detail, shown.scale, shown.clock, cx).into_any_element());
     let link = turn_after(turns, i)
         .filter(|_| state == TurnState::Ask)
-        .map(|next| answer_link(&turns[next], next, shown.scale, cx).into_any_element());
+        .map(|next| answer_link(&turns[next], next, &answer_stop(i, detail, cx), shown.scale, cx).into_any_element());
     [Some(reply_card::render(&card, body, &drawn, cx)), skills, link]
         .into_iter()
         .flatten()
@@ -2195,12 +2238,12 @@ fn skill_trail(uses: &[SkillUse], scale: f32) -> impl IntoElement + use<> {
 fn used_skills(
     uses: &[SkillUse],
     place: usize,
-    paging: &Paging,
+    detail: &Detail,
     scale: f32,
     clock: &Clock,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let open = paging.skill_open.filter(|&(at, _)| at == place).map(|(_, k)| k);
+    let open = detail.paging.skill_open.filter(|&(at, _)| at == place).map(|(_, k)| k);
     let shown = open.and_then(|k| uses.get(k));
     div()
         .mt_4()
@@ -2222,7 +2265,7 @@ fn used_skills(
                     } else {
                         tag
                     };
-                    div()
+                    let button = div()
                         .id(("used-skill", k))
                         .debug_selector(move || format!("used-skill-{k}"))
                         .flex()
@@ -2231,8 +2274,12 @@ fn used_skills(
                         .items_center()
                         .rounded(px(6.))
                         .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_skill(place, k, cx)))
-                        .child(tag.hover_now(|b| b.border_color(rgb(0x6d5aa8))))
+                        .child(tag.hover_now(|b| b.border_color(rgb(0x6d5aa8))));
+                    let stop = detail.stops.stop(format!("used-skill-{place}-{k}"), cx);
+                    stop.button(
+                        button,
+                        Some(act(cx, move |this, _, cx| this.toggle_skill(place, k, cx))),
+                    )
                 })),
         )
         .children(shown.map(|u| {
@@ -2532,8 +2579,14 @@ fn tick_pulses(state: TurnState, current: bool) -> bool {
     matches!(state, TurnState::Work | TurnState::Wait | TurnState::Posting) && !current
 }
 
-fn arrow(id: &'static str, name: &'static str, to: Option<usize>, cx: &Context<Root>) -> impl IntoElement + use<> {
-    div()
+fn arrow(
+    id: &'static str,
+    name: &'static str,
+    to: Option<usize>,
+    detail: &Detail,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let button = div()
         .id(id)
         .flex_none()
         .w(px(36.))
@@ -2541,14 +2594,13 @@ fn arrow(id: &'static str, name: &'static str, to: Option<usize>, cx: &Context<R
         .flex()
         .items_center()
         .justify_center()
-        .when_some(to, |b, to| {
-            b.cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| this.go_page(to, cx)))
-        })
+        .when(to.is_some(), |b| b.cursor_pointer())
         // `hover:text-foreground` with `disabled:opacity-30`: a button that goes nowhere brightens too.
         .when(to.is_none(), |b| b.opacity(0.3))
         .child(icon(name, 18., alpha(FOREGROUND(), 0xbf)).group_hover_now(id, lit))
-        .hover_group(id)
+        .hover_group(id);
+    let go = to.map(|to| act(cx, move |this, _, cx| this.go_page(to, cx)));
+    detail.over.stop(id, cx).button(button, go).button_outline()
 }
 
 /// `hover:text-foreground`.
@@ -2624,7 +2676,7 @@ fn preview_line(turn: &TranscriptTurn, i: usize, state: TurnState, clock: &Clock
 /// The ticks (a thin bar while the window is narrow), the page's number, ‹ › and the list, over the message box.
 fn controls(
     ticked: &Ticked<'_>,
-    paging: &Paging,
+    detail: &Detail,
     query: Entity<TextInput>,
     narrow: bool,
     layer: Option<&Slots>,
@@ -2636,6 +2688,7 @@ fn controls(
         states,
         queued_next,
     } = *ticked;
+    let paging = &detail.paging;
     let count = turns.len();
     let cur = paging.current(count);
     let from = count.saturating_sub(turns::MAX_TICKS);
@@ -2746,47 +2799,52 @@ fn controls(
                 }
             }))
             .when(from > 0, |b| {
+                let more = div()
+                    .id("ticks-more")
+                    .debug_selector(|| "ticks-more".into())
+                    .mr_auto()
+                    .flex_none()
+                    .px(px(6.))
+                    .tw_text_xs()
+                    .text_color(MUTED_FG())
+                    .cursor_pointer()
+                    .hover_now(|b| b.text_color(FOREGROUND()))
+                    .child(format!("前の {from} 件"));
+                let open = act(cx, |this, window, cx| this.open_turn_list(window, cx));
                 b.child(
-                    div()
-                        .id("ticks-more")
-                        .debug_selector(|| "ticks-more".into())
-                        .mr_auto()
-                        .flex_none()
-                        .px(px(6.))
-                        .tw_text_xs()
-                        .text_color(MUTED_FG())
-                        .cursor_pointer()
-                        .hover_now(|b| b.text_color(FOREGROUND()))
-                        .on_click(cx.listener(|this, _, window, cx| this.open_turn_list(window, cx)))
-                        .child(format!("前の {from} 件")),
+                    detail
+                        .over
+                        .stop("ticks-more", cx)
+                        .button(more, Some(open))
+                        .button_outline(),
                 )
             })
             .children((from..count).map(|i| {
                 let gap = i > from && turns::gap_before(turns, i).is_some();
+                let tick = div()
+                    .id(("tick", i))
+                    .debug_selector(move || format!("tick-{i}"))
+                    .w(px(width))
+                    .h(px(44.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        if *hovered {
+                            this.hover_tick(Some(i), cx);
+                        }
+                    }))
+                    .child(tick_mark(("tick-mark", i), states[i], i == cur, width, layer));
+                let stop = detail.over.stop(format!("tick-{i}"), cx);
+                let go = act(cx, move |this, _, cx| this.go_page(i, cx));
                 div()
                     .flex_none()
                     .flex()
                     .items_center()
                     .when(gap, |b| b.child(div().w(px(if width >= 8. { 12. } else { 8. }))))
-                    .child(
-                        div()
-                            .id(("tick", i))
-                            .debug_selector(move || format!("tick-{i}"))
-                            .w(px(width))
-                            .h(px(44.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| this.go_page(i, cx)))
-                            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
-                            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                                if *hovered {
-                                    this.hover_tick(Some(i), cx);
-                                }
-                            }))
-                            .child(tick_mark(("tick-mark", i), states[i], i == cur, width, layer)),
-                    )
+                    .child(stop.button(tick, Some(go)).button_outline())
             }))
             // What waits to begin turns of its own, dashed.
             .children((0..queued_next).map(|k| {
@@ -2815,6 +2873,24 @@ fn controls(
     } else {
         alpha(FOREGROUND(), 0xbf)
     };
+    let toggle = div()
+        .id("turn-list-toggle")
+        .debug_selector(|| "turn-list-toggle".into())
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .h(px(44.))
+        .px(px(10.))
+        .text_size(px(13.))
+        .text_color(list_color)
+        .cursor_pointer()
+        // In the text's color (`currentColor`), as it brightens under the pointer.
+        .child(icon("list", 16., list_color).group_hover_now("turn-list-toggle", lit))
+        .child("一覧")
+        .hover_group("turn-list-toggle")
+        .hover_now(lit);
+    let toggle_stop = detail.over.stop("turn-list-toggle", cx);
     div()
         .relative()
         .flex()
@@ -2822,7 +2898,7 @@ fn controls(
         .children(preview)
         // While narrow, it is a sheet over the window ([`turn_sheet`]).
         .when(paging.list_open && !narrow, |b| {
-            b.child(turn_list(turns, states, paging, query, layer, clock, cx))
+            b.child(turn_list(turns, states, detail, query, layer, clock, cx))
         })
         .child(
             div()
@@ -2833,7 +2909,7 @@ fn controls(
                 .px(px(6.))
                 .border_b_1()
                 .border_color(rgba(0xffffff0f))
-                .child(arrow("page-prev", "chevron-left", cur.checked_sub(1), cx))
+                .child(arrow("page-prev", "chevron-left", cur.checked_sub(1), detail, cx))
                 .child(row)
                 .child(
                     div()
@@ -2850,28 +2926,17 @@ fn controls(
                     "page-next",
                     "chevron-right",
                     (cur + 1 < count).then_some(cur + 1),
+                    detail,
                     cx,
                 ))
                 .child(div().flex_none().mx_1().w(px(1.)).h(px(20.)).bg(rgba(0xffffff1a)))
                 .child(
-                    div()
-                        .id("turn-list-toggle")
-                        .debug_selector(|| "turn-list-toggle".into())
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .h(px(44.))
-                        .px(px(10.))
-                        .text_size(px(13.))
-                        .text_color(list_color)
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, window, cx| this.toggle_turn_list(window, cx)))
-                        // In the text's color (`currentColor`), as it brightens under the pointer.
-                        .child(icon("list", 16., list_color).group_hover_now("turn-list-toggle", lit))
-                        .child("一覧")
-                        .hover_group("turn-list-toggle")
-                        .hover_now(lit),
+                    toggle_stop
+                        .button(
+                            toggle,
+                            Some(act(cx, |this, window, cx| this.toggle_turn_list(window, cx))),
+                        )
+                        .button_outline(),
                 ),
         )
 }
@@ -2900,15 +2965,7 @@ pub(super) fn turn_sheet(
     let states = pages.states(live.open_status());
     // The list shows the times of day only, which a later time does not change.
     let clock = Clock::new(now_ms());
-    let list = turn_list(
-        &pages.turns,
-        &states,
-        &detail.paging,
-        query.clone(),
-        Some(layer),
-        &clock,
-        cx,
-    );
+    let list = turn_list(&pages.turns, &states, detail, query.clone(), Some(layer), &clock, cx);
     let most = window.viewport_size().height * 0.75;
     // `y: "100%"`, of its own height as it was laid out last; before that, of the most it can be, which is below the
     // window too.
@@ -3001,12 +3058,13 @@ fn gap_line(turn: &TranscriptTurn, next: &TranscriptTurn, clock: &Clock) -> Stri
 fn turn_list(
     turns: &[TranscriptTurn],
     states: &[TurnState],
-    paging: &Paging,
+    detail: &Detail,
     query: Entity<TextInput>,
     layer: Option<&Slots>,
     clock: &Clock,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
+    let paging = &detail.paging;
     let typed = query.read(cx).text().trim().to_owned();
     let rows = turns::listed(turns, &typed);
     let cur = paging.current(turns.len());
@@ -3047,6 +3105,11 @@ fn turn_list(
                     let turn = &turns[i];
                     let state = states[i];
                     let gap = typed.is_empty() && turns::gap_before(turns, i + 1).is_some();
+                    let stop = (detail.over).stop_in(format!("turn-row-{i}"), &paging.list_scroll, cx);
+                    let pick = act(cx, move |this, window, cx| {
+                        this.go_page(i, cx);
+                        window.focus(&this.focus(INPUT, cx), cx);
+                    });
                     div()
                         .when(gap, |b| {
                             b.child(
@@ -3061,81 +3124,81 @@ fn turn_list(
                             )
                         })
                         .child(
-                            div()
-                                .id(("turn-row", i))
-                                .flex()
-                                .items_center()
-                                .gap(px(10.))
-                                .min_h(px(48.))
-                                .px(px(10.))
-                                .py(px(6.))
-                                .rounded(px(RADIUS_LG))
-                                .cursor_pointer()
-                                .when(i == cur, |b| b.bg(rgba(0xffffff0f)))
-                                .hover_now(move |b| if i != cur { b.bg(rgba(0xffffff0a)) } else { b })
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.go_page(i, cx);
-                                    window.focus(&this.focus(INPUT, cx), cx);
-                                }))
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .w(px(24.))
-                                        .flex()
-                                        .justify_end()
-                                        .font_family(MONO)
-                                        .tw_text_xs()
-                                        .text_color(MUTED_FG())
-                                        .child((i + 1).to_string()),
-                                )
-                                .child(div().flex_none().w(px(12.)).flex().justify_center().child(tick_mark(
-                                    ("listed-tick-mark", i),
-                                    state,
-                                    false,
-                                    8.,
-                                    layer,
-                                )))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .flex()
-                                        .flex_col()
-                                        .child(
-                                            div()
-                                                .truncate()
-                                                .tw_text_sm()
-                                                .text_color(if turn.title.is_some() {
-                                                    FOREGROUND()
-                                                } else {
-                                                    alpha(FOREGROUND(), 0x99)
-                                                })
-                                                .child(turns::heading_of(turn).to_owned()),
-                                        )
-                                        .child(
-                                            div()
-                                                .truncate()
-                                                .tw_text_xs()
-                                                .text_color(MUTED_FG())
-                                                .child(turn.prompt.clone()),
-                                        ),
-                                )
-                                .when(state != TurnState::Done && !state.label().is_empty(), |b| {
-                                    b.child(
+                            stop.button(
+                                div()
+                                    .id(("turn-row", i))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(10.))
+                                    .min_h(px(48.))
+                                    .px(px(10.))
+                                    .py(px(6.))
+                                    .rounded(px(RADIUS_LG))
+                                    .cursor_pointer()
+                                    .when(i == cur, |b| b.bg(rgba(0xffffff0f)))
+                                    .hover_now(move |b| if i != cur { b.bg(rgba(0xffffff0a)) } else { b })
+                                    .child(
                                         div()
                                             .flex_none()
-                                            .px_2()
-                                            .rounded_full()
+                                            .w(px(24.))
+                                            .flex()
+                                            .justify_end()
+                                            .font_family(MONO)
                                             .tw_text_xs()
-                                            .text_color(rgb(state.color()))
-                                            .bg(rgba((state.color() << 8) | 0x1f))
-                                            .child(state.label()),
+                                            .text_color(MUTED_FG())
+                                            .child((i + 1).to_string()),
                                     )
-                                })
-                                .children(
-                                    timestamp(turn.ts.as_deref(), clock)
-                                        .map(|at| div().flex_none().tw_text_xs().text_color(MUTED_FG()).child(at)),
-                                ),
+                                    .child(div().flex_none().w(px(12.)).flex().justify_center().child(tick_mark(
+                                        ("listed-tick-mark", i),
+                                        state,
+                                        false,
+                                        8.,
+                                        layer,
+                                    )))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .flex()
+                                            .flex_col()
+                                            .child(
+                                                div()
+                                                    .truncate()
+                                                    .tw_text_sm()
+                                                    .text_color(if turn.title.is_some() {
+                                                        FOREGROUND()
+                                                    } else {
+                                                        alpha(FOREGROUND(), 0x99)
+                                                    })
+                                                    .child(turns::heading_of(turn).to_owned()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .truncate()
+                                                    .tw_text_xs()
+                                                    .text_color(MUTED_FG())
+                                                    .child(turn.prompt.clone()),
+                                            ),
+                                    )
+                                    .when(state != TurnState::Done && !state.label().is_empty(), |b| {
+                                        b.child(
+                                            div()
+                                                .flex_none()
+                                                .px_2()
+                                                .rounded_full()
+                                                .tw_text_xs()
+                                                .text_color(rgb(state.color()))
+                                                .bg(rgba((state.color() << 8) | 0x1f))
+                                                .child(state.label()),
+                                        )
+                                    })
+                                    .children(
+                                        timestamp(turn.ts.as_deref(), clock)
+                                            .map(|at| div().flex_none().tw_text_xs().text_color(MUTED_FG()).child(at)),
+                                    ),
+                                Some(pick),
+                            )
+                            .button_outline(),
                         )
                 }))
                 .when(empty, |b| {
