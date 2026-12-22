@@ -392,8 +392,21 @@ impl Root {
             }
         }
         if let Some(detail) = &live.detail {
-            if let Some(id) = detail.stops.focused_id(window) {
-                return format!("session:{id}");
+            let stops = [
+                ("session", &detail.stops),
+                ("over", &detail.over),
+                ("viewer", &detail.viewer_stops),
+            ];
+            for (name, stops) in stops {
+                if let Some(id) = stops.focused_id(window) {
+                    return format!("{name}:{id}");
+                }
+            }
+            // What to change in a plan, or why a screen is refused, being written.
+            let written = (detail.forms.iter().filter(|form| form.question.is_none()))
+                .find(|form| form.fields.iter().any(|f| f.read(cx).focus_handle(cx) == focused));
+            if let Some(form) = written {
+                return format!("form:{}", form.permission_id);
             }
             let marks = detail.marks.0.borrow();
             let marked = marks.iter().find(|(_, mark)| {
@@ -526,6 +539,9 @@ pub(super) fn tabs_controls(route: &Route) -> bool {
         Route::Settings | Route::Devices | Route::Plugins | Route::Automations | Route::Accounts
     )
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod conversation_tests;
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
@@ -705,7 +721,7 @@ mod tests {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod session_tests {
+pub(super) mod session_tests {
     use gpui::{
         Bounds, Entity, Hsla, KeyUpEvent, Keystroke, Modifiers, Pixels, TestAppContext, VisualTestContext, px, size,
     };
@@ -717,11 +733,11 @@ mod session_tests {
     use super::super::test_hub::ws_hub;
     use super::super::tests::{connect_for_test, root_for_test};
     use super::super::theme::{RING, alpha};
-    use super::super::{INPUT, Root, Screen, SidePanel};
+    use super::super::{INPUT, PAGE_QUERY, Root, Screen, SidePanel};
 
     /// A window on the session s1, its conversation `entries` loaded, and what it asks (`requests`). Not `listed`, the
     /// working server does not list it: the conversation is drawn without cards, and with no message box.
-    fn session(
+    pub(in crate::ui) fn session(
         app: &mut TestAppContext,
         listed: bool,
         entries: Value,
@@ -758,7 +774,7 @@ mod session_tests {
     }
 
     /// The window drawn again, the conversation with it: gpui keeps where a part it does not draw again was drawn.
-    fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    pub(in crate::ui) fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
         root.update(cx, |root, cx| {
             root.parts.conversation.update(cx, |_, cx| cx.notify());
             cx.notify();
@@ -766,17 +782,23 @@ mod session_tests {
         cx.run_until_parked();
     }
 
-    fn at(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
+    pub(in crate::ui) fn at(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
         cx.update(|window, cx| root.read(cx).focus_described(window, cx))
     }
 
-    /// Tab (Shift+Tab, `back`) pressed: in the message box, its own, which the tests' window does not hear from it.
-    fn tab(root: &Entity<Root>, cx: &mut VisualTestContext, back: bool) {
-        let in_box = cx.update(|window, cx| root.read(cx).focus(INPUT, cx).is_focused(window));
-        if in_box {
+    /// Tab (Shift+Tab, `back`) pressed: in the message box and in the field of the list of the turns, their own, which
+    /// the tests' window does not hear from them.
+    pub(in crate::ui) fn tab(root: &Entity<Root>, cx: &mut VisualTestContext, back: bool) {
+        let field = cx.update(|window, cx| {
+            let root = root.read(cx);
+            [INPUT, PAGE_QUERY]
+                .into_iter()
+                .find(|&i| root.focus(i, cx).is_focused(window))
+        });
+        if let Some(field) = field {
             cx.update(|window, cx| {
                 root.update(cx, |root, cx| {
-                    root.input_event(INPUT, &InputEvent::Tab { back }, window, cx);
+                    root.input_event(field, &InputEvent::Tab { back }, window, cx);
                 });
             });
         } else {
@@ -786,7 +808,7 @@ mod session_tests {
     }
 
     /// A key pressed and let go, as gpui clicks a focused control with it.
-    fn press_and_let_go(root: &Entity<Root>, cx: &mut VisualTestContext, key: &'static str) {
+    pub(in crate::ui) fn press_and_let_go(root: &Entity<Root>, cx: &mut VisualTestContext, key: &'static str) {
         cx.simulate_keystrokes(key);
         cx.simulate_event(KeyUpEvent {
             keystroke: Keystroke::parse(key).unwrap(),
@@ -795,7 +817,11 @@ mod session_tests {
     }
 
     /// Where Tab (Shift+Tab, `back`) goes from the message box, round to it.
-    fn round_from_the_box(root: &Entity<Root>, cx: &mut VisualTestContext, back: bool) -> Vec<String> {
+    pub(in crate::ui) fn round_from_the_box(
+        root: &Entity<Root>,
+        cx: &mut VisualTestContext,
+        back: bool,
+    ) -> Vec<String> {
         let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
         cx.update(|window, cx| window.focus(&message, cx));
         redraw(root, cx);

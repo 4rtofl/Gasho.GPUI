@@ -1220,6 +1220,10 @@ struct Detail {
     permission_scroll: ScrollHandle,
     /// The controls of the conversation the keys come to, by their id (gasho-web's buttons and links in it).
     stops: tab_stops::Stops,
+    /// Those around the conversation: over the message box, its pages' and the cards of what is asked.
+    over: tab_stops::Stops,
+    /// Those of the image open over the whole window.
+    viewer_stops: tab_stops::Stops,
     /// The marks of the controls of egpui's in the conversation, which have a focus of their own: the steps of its
     /// activities.
     marks: tab_stops::Stops,
@@ -1402,6 +1406,8 @@ impl Detail {
             forms: vec![],
             permission_scroll: ScrollHandle::new(),
             stops: tab_stops::Stops::default(),
+            over: tab_stops::Stops::default(),
+            viewer_stops: tab_stops::Stops::default(),
             marks: tab_stops::Stops::default(),
             figures: tab_stops::Stops::default(),
             interrupting: None,
