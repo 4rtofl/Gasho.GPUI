@@ -13,7 +13,11 @@
 //!
 //! As in Chromium, a double click picks a word and a triple click a paragraph, and a drag from them goes on by words
 //! or paragraphs ([`Unit`]); a drag near or past the conversation's top or bottom edge scrolls it
-//! ([`autoscroll_step`]).
+//! ([`autoscroll_step`]). A box in it that scrolls on its own (a tool's result, a command's output) is scrolled first by
+//! a drag from its text.
+//!
+//! The cards over the message box and a file's Markdown have picks of their own ([`TextPicks`]): one of a card does not
+//! go on into the conversation. They draw what is picked themselves ([`TextPicks::over`]).
 //!
 //! What is copied is what Chromium copies (`FrameSelection::SelectedTextForClipboard`, which `TextIterator` writes):
 //! a block's text is on lines of its own, a paragraph is followed by an empty line, a table's cells are apart by a tab,
@@ -26,15 +30,15 @@ use std::rc::Rc;
 
 use gpui::{
     App, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Element, ElementId, EntityId, GlobalElementId,
-    Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, Render, ScrollHandle, SharedString, Styled, StyledText, TextAlign, TextLayout, WeakEntity, Window,
-    canvas, fill, point, px, size,
+    Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, Styled, StyledText, TextAlign, TextLayout,
+    WeakEntity, Window, canvas, fill, point, px, size,
 };
 use icu_segmenter::WordSegmenter;
 use icu_segmenter::options::WordBreakInvariantOptions;
 
 use super::Root;
-use super::fonts::MonoText;
+use super::fonts::{MonoText, mono_text};
 use super::pick_text::{LINE_BREAK, PICKED};
 use super::rich_text::{CODE_ROOM, Inlines, RichText, index_at, lines_of};
 use super::theme::overlay;
@@ -264,11 +268,22 @@ impl Spot {
 
 /// What a press picks, by how many clicks it is (Chromium's `TextGranularity`), and a drag from it goes on by.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Unit {
+pub(super) enum Unit {
     #[default]
     Character,
     Word,
     Paragraph,
+}
+
+impl Unit {
+    /// What a press of `clicks` clicks picks.
+    pub(super) fn of(clicks: usize) -> Self {
+        match clicks {
+            0 | 1 => Self::Character,
+            2 => Self::Word,
+            _ => Self::Paragraph,
+        }
+    }
 }
 
 /// A piece of text where the conversation drew it.
@@ -281,6 +296,8 @@ struct Drawn {
     align: TextAlign,
     /// What it is cut to: what it is in scrolls.
     clip: Bounds<Pixels>,
+    /// The boxes it is in that scroll on their own ([`TextPicks::within`]).
+    boxes: Rc<[ScrollHandle]>,
     /// A button's text, which a double or a triple click does not pick (Chromium's `HandleDoubleClick` on a button).
     in_button: bool,
 }
@@ -316,7 +333,7 @@ impl Drawn {
 
 /// The place `at` in `text`, or the start of the character it is in: a text written on may have changed before it
 /// (a reply's Markdown, as it comes).
-fn boundary(text: &str, at: usize) -> usize {
+pub(super) fn boundary(text: &str, at: usize) -> usize {
     let mut at = at.min(text.len());
     while !text.is_char_boundary(at) {
         at -= 1;
@@ -342,6 +359,19 @@ fn words(text: &str) -> Vec<usize> {
     bounds
 }
 
+/// The word of `text` at `at`: the one after a place between two, but the one before at the end of a line that wraps
+/// (`upstream`) or of the text. None in an empty one.
+pub(super) fn word_in(text: &str, at: usize, upstream: bool) -> Option<Range<usize>> {
+    let bounds = words(text);
+    let before = (upstream || at == text.len()) && at > 0;
+    let k = if before {
+        bounds.iter().rposition(|&b| b < at)?
+    } else {
+        bounds.iter().rposition(|&b| b <= at)?
+    };
+    Some(bounds[k]..bounds.get(k + 1).copied().unwrap_or(text.len()))
+}
+
 /// How far into a box from its edges a pick's end dragged scrolls it (`kAutoscrollBeltSize`).
 const BELT: f32 = 20.;
 
@@ -360,7 +390,7 @@ pub(super) fn autoscroll_step(top: Pixels, bottom: Pixels, y: Pixels) -> Pixels 
 }
 
 /// Where `scroll` is scrolled to after a frame's step for a pick's end dragged at `pointer`, if it moves.
-fn autoscrolled_to(scroll: &ScrollHandle, pointer: Point<Pixels>) -> Option<Pixels> {
+pub(super) fn autoscrolled_to(scroll: &ScrollHandle, pointer: Point<Pixels>) -> Option<Pixels> {
     let bounds = scroll.bounds();
     let step = autoscroll_step(bounds.top(), bounds.bottom(), pointer.y);
     let y = scroll.offset().y;
@@ -402,6 +432,11 @@ struct State {
     pointer: Option<Point<Pixels>>,
     /// What the conversation scrolls in, and the view that draws it, as it was drawn last.
     scroller: Option<(ScrollHandle, EntityId)>,
+    /// The boxes the press was in, of those that scroll on their own, the innermost first: a drag scrolls them before
+    /// the conversation, as Chromium goes up from the box pressed (`LayoutBox::FindAutoscrollable`).
+    pressed_in: Vec<ScrollHandle>,
+    /// How far each box is scrolled, by its key, and whether it was drawn since the pieces were last forgotten.
+    boxes: HashMap<SharedString, (ScrollHandle, bool)>,
 }
 
 /// The ends of a pick in the pieces drawn, in the order of the text: a piece and a byte of it.
@@ -448,15 +483,8 @@ impl State {
         if let Some(next) = next.filter(|_| at == text.len()) {
             return Some((Spot::new(&piece.key, at), Spot::outside(&next.key)));
         }
-        let bounds = words(text);
-        let before = (upstream || at == text.len()) && at > 0;
-        let k = if before {
-            bounds.iter().rposition(|&b| b < at)?
-        } else {
-            bounds.iter().rposition(|&b| b <= at)?
-        };
-        let to = bounds.get(k + 1).copied().unwrap_or(text.len());
-        Some((Spot::new(&piece.key, bounds[k]), Spot::new(&piece.key, to)))
+        let word = word_in(text, at, upstream)?;
+        Some((Spot::new(&piece.key, word.start), Spot::new(&piece.key, word.end)))
     }
 
     /// The paragraph at `spot`, as Chromium's `ExpandWithGranularity` takes it (`kParagraph`): from after the line break
@@ -526,21 +554,65 @@ impl State {
                 let (a, b) = (distance(a.shown(), position), distance(b.shown(), position));
                 a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
             })?;
+        // Out of its box, the text beside the box's edge, and not the text scrolled out of it there.
+        let position = if piece.boxes.is_empty() {
+            position
+        } else {
+            let shown = piece.shown();
+            point(position.x, position.y.min(shown.bottom() - px(1.)).max(shown.top()))
+        };
         let (at, upstream) = index_at(&piece.layout, piece.align, piece.layout.bounds(), position);
         Some((Spot::new(&piece.key, at.min(piece.text.len())), upstream))
     }
+
+    /// What the pointer dragging would scroll, and where to: the innermost box pressed in that can go on, or the
+    /// conversation.
+    fn to_scroll(&self) -> Option<(&ScrollHandle, Pixels)> {
+        let pointer = self.pointer.filter(|_| self.dragging)?;
+        let conversation = self.scroller.as_ref().map(|(scroll, _)| scroll);
+        (self.pressed_in.iter().chain(conversation))
+            .find_map(|scroll| Some((scroll, autoscrolled_to(scroll, pointer)?)))
+    }
 }
 
-/// What is picked of the conversation's text, and where its pieces were drawn, for the mouse to pick by.
+/// What is picked of a text (the conversation's, the cards' over the message box, or a file's Markdown), and where its
+/// pieces were drawn, for the mouse to pick by.
 #[derive(Clone, Default)]
-pub(super) struct TextPicks(Rc<RefCell<State>>);
+pub(super) struct TextPicks {
+    state: Rc<RefCell<State>>,
+    /// The boxes that scroll on their own that the pieces made with this are in, the innermost first.
+    boxes: Rc<[ScrollHandle]>,
+}
 
 impl TextPicks {
     /// Forgets where the pieces were drawn: run as the conversation is drawn again, which draws those it still has.
     pub(super) fn forget_drawn(&self) {
-        let mut state = self.0.borrow_mut();
+        let mut state = self.state.borrow_mut();
         state.drawn.clear();
         state.places.clear();
+        // A box no longer drawn starts from its top when it is again, as gpui forgets an element's scrolling.
+        state.boxes.retain(|_, (_, drawn)| std::mem::take(drawn));
+    }
+
+    /// What the box `key` scrolls by, one that scrolls on its own: kept while it is drawn.
+    pub(super) fn scroll_of(&self, key: impl Into<SharedString>) -> ScrollHandle {
+        let mut state = self.state.borrow_mut();
+        let (scroll, drawn) = state.boxes.entry(key.into()).or_default();
+        *drawn = true;
+        scroll.clone()
+    }
+
+    /// These, for the pieces in the box that `scroll` scrolls.
+    pub(super) fn within(&self, scroll: &ScrollHandle) -> Self {
+        Self {
+            state: self.state.clone(),
+            boxes: std::iter::once(scroll).chain(&*self.boxes).cloned().collect(),
+        }
+    }
+
+    /// Which these are, apart from the others.
+    pub(super) fn place(&self) -> usize {
+        Rc::as_ptr(&self.state).addr()
     }
 
     /// `element`, a piece of text of `mark`, to be picked from.
@@ -552,8 +624,25 @@ impl TextPicks {
         }
     }
 
+    /// `text` in a box of its own, `key`, of `kind`.
+    pub(super) fn text_in(
+        &self,
+        kind: Kind,
+        key: impl Into<SharedString>,
+        text: impl Into<SharedString>,
+    ) -> Picked<StyledText> {
+        let text = text.into();
+        self.piece(StyledText::new(text.clone()), Mark::of(kind, key, text))
+    }
+
+    /// `text` in the monospace font, in a block of its own, `key`.
+    pub(super) fn mono_block(&self, key: impl Into<SharedString>, text: impl Into<SharedString>) -> Picked<MonoText> {
+        let text = text.into();
+        self.piece(mono_text(text.clone()), Mark::of(Kind::Block, key, text))
+    }
+
     fn drawn(&self, piece: Drawn) {
-        let mut state = self.0.borrow_mut();
+        let mut state = self.state.borrow_mut();
         // Drawn again in the same frame (laid out once more), where it was drawn first in the text.
         if let Some(&i) = state.places.get(&piece.key) {
             state.drawn[i] = piece;
@@ -567,16 +656,12 @@ impl TextPicks {
     /// Starts a pick at `position`: a place, or with two clicks a word, with three or more a paragraph; or with
     /// `extend`, moves the pick's end there. Whether what is picked changed.
     pub(super) fn press(&self, position: Point<Pixels>, extend: bool, clicks: usize) -> bool {
-        let mut state = self.0.borrow_mut();
+        let mut state = self.state.borrow_mut();
         let before = state.range();
         match state.spot_at(position) {
             Some((spot, upstream)) if extend && state.ends.is_some() => state.extend_to(spot, upstream),
             Some((spot, upstream)) => {
-                state.unit = match clicks {
-                    0 | 1 => Unit::Character,
-                    2 => Unit::Word,
-                    _ => Unit::Paragraph,
-                };
+                state.unit = Unit::of(clicks);
                 state.base = state.unit_at(state.unit, &spot, upstream);
                 state.ends = Some(state.base.clone().unwrap_or_else(|| (spot.clone(), spot)));
             }
@@ -585,14 +670,25 @@ impl TextPicks {
                 state.base = None;
             }
         }
+        let pressed = |piece: &&Drawn| (piece.boxes.first()).is_some_and(|scroll| scroll.bounds().contains(&position));
+        state.pressed_in = (state.drawn.iter().filter(pressed))
+            .map(|piece| piece.boxes.to_vec())
+            .max_by_key(Vec::len)
+            .unwrap_or_default();
         state.dragging = state.ends.is_some();
-        state.pointer = state.dragging.then_some(position);
+        // Nothing scrolls for a press alone, near an edge as it may be: what was pressed would move from under it.
+        state.pointer = None;
         state.range() != before
+    }
+
+    /// Whether `position` is on a piece that can be seen.
+    fn on_text(&self, position: Point<Pixels>) -> bool {
+        (self.state.borrow().drawn.iter()).any(|piece| piece.shown().contains(&position))
     }
 
     /// Moves the pick's end to `position` while it is dragged. Whether what is picked changed.
     pub(super) fn drag(&self, position: Point<Pixels>) -> bool {
-        let mut state = self.0.borrow_mut();
+        let mut state = self.state.borrow_mut();
         if !state.dragging {
             return false;
         }
@@ -606,18 +702,18 @@ impl TextPicks {
 
     /// The pick is let go of: the pointer moves it no more.
     pub(super) fn release(&self) {
-        let mut state = self.0.borrow_mut();
+        let mut state = self.state.borrow_mut();
         state.dragging = false;
         state.pointer = None;
     }
 
     pub(super) fn dragging(&self) -> bool {
-        self.0.borrow().dragging
+        self.state.borrow().dragging
     }
 
     /// Picks nothing. Whether something was picked.
     pub(super) fn clear(&self) -> bool {
-        let mut state = self.0.borrow_mut();
+        let mut state = self.state.borrow_mut();
         let picked = state.range().is_some();
         state.ends = None;
         state.base = None;
@@ -643,29 +739,47 @@ impl TextPicks {
         .absolute()
     }
 
-    /// Scrolls `scroll`, the box `view` draws, by a frame's step under the pointer dragging. Whether it scrolled.
+    /// Scrolls by a frame's step under the pointer dragging: the boxes pressed in, or `scroll`, the box `view` draws.
+    /// Whether it scrolled.
     fn autoscroll(&self, scroll: &ScrollHandle, view: EntityId) -> bool {
-        let mut state = self.0.borrow_mut();
+        let mut state = self.state.borrow_mut();
         state.scroller = Some((scroll.clone(), view));
-        let Some(to) = (state.pointer.filter(|_| state.dragging)).and_then(|pointer| autoscrolled_to(scroll, pointer))
-        else {
+        let Some((scroll, to)) = state.to_scroll() else {
             return false;
         };
         scroll.set_offset(point(scroll.offset().x, to));
         true
     }
 
-    /// The view that draws the box the conversation scrolls in, while the pointer dragging would scroll it.
+    /// The view that draws the box the conversation scrolls in, while the pointer dragging would scroll it or a box in
+    /// it.
     fn to_autoscroll(&self) -> Option<EntityId> {
-        let state = self.0.borrow();
-        let pointer = state.pointer.filter(|_| state.dragging)?;
-        let (scroll, view) = state.scroller.as_ref()?;
-        autoscrolled_to(scroll, pointer).map(|_| *view)
+        let state = self.state.borrow();
+        state.to_scroll()?;
+        state.scroller.as_ref().map(|&(_, view)| view)
+    }
+
+    /// Draws what is picked over the text it is drawn after, in the box `scroll` scrolls, and moves the pick's end as
+    /// the pointer drags it: for a text drawn by one view with its picks, which the pick's changes draw again.
+    pub(super) fn over(&self, scroll: ScrollHandle) -> impl IntoElement + use<> {
+        let (picks, over) = (self.clone(), self.clone());
+        canvas(
+            move |_, window, _| {
+                if picks.autoscroll(&scroll, window.current_view()) {
+                    window.request_animation_frame();
+                }
+            },
+            move |_, (), window, _| {
+                over.paint(window);
+                over.listen(window);
+            },
+        )
+        .absolute()
     }
 
     /// The text picked, as Chromium copies it.
     pub(super) fn text(&self) -> Option<String> {
-        let state = self.0.borrow();
+        let state = self.state.borrow();
         let range @ ((first, _), (last, _)) = state.range()?;
         let mut writer = Writer::default();
         let (starts_outside, ends_outside) = state.outside();
@@ -690,11 +804,11 @@ impl TextPicks {
     /// Draws the grounds of what is picked, each cut to what its piece is cut to; while it is dragged, its end moved
     /// first to the pointer in the text as the conversation was drawn (scrolled under it).
     fn paint(&self, window: &mut Window) {
-        let pointer = self.0.borrow().pointer;
+        let pointer = self.state.borrow().pointer;
         if let Some(pointer) = pointer {
             self.drag(pointer);
         }
-        let state = self.0.borrow();
+        let state = self.state.borrow();
         let Some(range @ ((first, _), (last, _))) = state.range() else {
             return;
         };
@@ -750,12 +864,24 @@ impl TextPicks {
 
 #[cfg(all(test, target_os = "linux"))]
 impl TextPicks {
+    /// The text of each piece drawn, in order.
+    pub(super) fn pieces(&self) -> Vec<SharedString> {
+        let state = self.state.borrow();
+        state.drawn.iter().map(|piece| piece.text.clone()).collect()
+    }
+
     /// Where the byte `at` of the piece drawing `text` was drawn, halfway down its line.
     pub(super) fn place_in(&self, text: &str, at: usize) -> Option<Point<Pixels>> {
-        let state = self.0.borrow();
+        let state = self.state.borrow();
         let piece = state.drawn.iter().find(|piece| piece.text.as_ref() == text)?;
-        let place = piece.layout.position_for_index(at)?;
-        Some(point(place.x, place.y + piece.layout.line_height() / 2.))
+        let (start, place) = (
+            piece.layout.position_for_index(0)?,
+            piece.layout.position_for_index(at)?,
+        );
+        // GPUI's place is in a text at the left of its box, however it is aligned.
+        let lines = lines_of(&piece.layout, text, 0..text.len(), piece.align, piece.layout.bounds());
+        let shift = lines.first().map_or(px(0.), |line| line.left - start.x);
+        Some(point(place.x + shift, place.y + piece.layout.line_height() / 2.))
     }
 }
 
@@ -811,6 +937,12 @@ impl Mark {
         }
     }
 
+    /// `text`, in a box of its own, `key`, of `kind`.
+    fn of(kind: Kind, key: impl Into<SharedString>, text: SharedString) -> Self {
+        let key = key.into();
+        Self::new(key.clone(), text, Path::new(key, kind), Copied::Drawn)
+    }
+
     /// A button's text: the pointer over it is the button's, as a browser's is, and not the text cursor.
     pub(super) fn in_button(self) -> Self {
         Self {
@@ -862,9 +994,14 @@ impl<E: Laid> Element for Picked<E> {
         let layout = self.element.laid().clone();
         let align = window.text_style().text_align;
         let text = &self.mark.text;
-        // As over a browser's text: over its lines, and not beside them.
-        let lines = if self.mark.text_cursor {
-            lines_of(&layout, text, 0..text.len(), align, layout.bounds())
+        let clip = window.content_mask().bounds;
+        // As over a browser's text: over its lines, and not beside them. Those that can be seen alone: a long result is
+        // mostly scrolled out of its box.
+        let shown = layout.bounds().intersect(&clip);
+        let lines = if self.mark.text_cursor && shown.size.height > px(0.) {
+            let at = |place| index_at(&layout, align, layout.bounds(), place).0.min(text.len());
+            let last = point(shown.right(), shown.bottom() - px(1.));
+            lines_of(&layout, text, at(shown.origin)..at(last), align, layout.bounds())
         } else {
             Vec::new()
         };
@@ -882,7 +1019,8 @@ impl<E: Laid> Element for Picked<E> {
             copied: self.mark.copied.clone(),
             layout,
             align,
-            clip: window.content_mask().bounds,
+            clip,
+            boxes: self.picks.boxes.clone(),
             in_button: !self.mark.text_cursor,
         });
         (prepainted, hitboxes)
@@ -904,6 +1042,55 @@ impl<E: Laid> Element for Picked<E> {
         }
         self.element
             .paint(id, inspector_id, bounds, state, prepainted, window, cx);
+    }
+}
+
+impl Root {
+    /// A press in the cards over the message box starts picking their text, as [`Root::press_text`] does the
+    /// conversation's; in a field of theirs, the field picks its own.
+    pub(super) fn press_card_text(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let in_field = self.form_fields().any(|field| field.read(cx).selecting());
+        self.let_go_of_text(cx);
+        let Some(detail) = self.detail_ref() else {
+            return;
+        };
+        if in_field {
+            detail.card_picks.clear();
+        } else {
+            // A button or an answer pressed twice picks no word of the text nearest to it.
+            let clicks = if detail.card_picks.on_text(event.position) {
+                event.click_count
+            } else {
+                1
+            };
+            (detail.card_picks).press(event.position, event.modifiers.shift, clicks);
+        }
+        if self.terminal_focused(window) {
+            window.focus(&self.focus, cx);
+        }
+        cx.notify();
+    }
+
+    /// A press out of the cards lets go of what was picked of them.
+    pub(super) fn press_out_of_card(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if event.button == MouseButton::Left {
+            self.let_go_of_card(cx);
+        }
+    }
+
+    pub(super) fn let_go_of_card(&mut self, cx: &mut Context<Self>) {
+        if self.detail_ref().is_some_and(|detail| detail.card_picks.clear()) {
+            cx.notify();
+        }
+    }
+
+    /// What is picked of the conversation, of the cards over the message box, or of the file shown as Markdown: of one
+    /// of them, as a press in one lets go of what was picked of the others.
+    pub(super) fn picked_text(&self) -> Option<String> {
+        let detail = self.detail_ref();
+        (detail.and_then(|detail| detail.text_picks.text()))
+            .or_else(|| detail?.card_picks.text())
+            .or_else(|| self.files.picked_text())
     }
 }
 
@@ -938,6 +1125,9 @@ impl Render for Layer {
         .inset_0()
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod window_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1181,6 +1371,7 @@ mod tests {
                 layout: TextLayout::default(),
                 align: TextAlign::Left,
                 clip: Bounds::default(),
+                boxes: Rc::default(),
                 in_button: buttons.contains(key),
             });
         }
@@ -1191,7 +1382,7 @@ mod tests {
     /// `upstream`.
     fn picked(picks: &TextPicks, unit: Unit, (key, at): (&'static str, usize), upstream: bool) -> String {
         {
-            let mut state = picks.0.borrow_mut();
+            let mut state = picks.state.borrow_mut();
             let ends = state.unit_at(unit, &Spot::new(&SharedString::from(key), at), upstream);
             state.ends = ends;
         }
@@ -1285,7 +1476,7 @@ mod tests {
         );
         let drag = |unit, (key, at): (&'static str, usize), (to_key, to): (&'static str, usize)| {
             {
-                let mut state = picks.0.borrow_mut();
+                let mut state = picks.state.borrow_mut();
                 state.unit = unit;
                 state.base = state.unit_at(unit, &Spot::new(&SharedString::from(key), at), false);
                 state.ends = state.base.clone();

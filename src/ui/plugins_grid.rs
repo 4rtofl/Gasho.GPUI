@@ -26,6 +26,7 @@ use gpui::{
 use super::anim::{self, HoverColorsExt, Hovered, Slots, Timing, Way, swap};
 use super::devices::row;
 use super::dialogs::{Dialog, PluginAsk, modal};
+use super::focus_ring::FocusRingExt;
 use super::gauge::Pick;
 use super::icons::icon;
 use super::peek_card::peek_card;
@@ -275,8 +276,10 @@ impl Root {
         }
     }
 
-    fn open_plugin_detail(&mut self, id: &str, cx: &mut Context<Self>) {
+    fn open_plugin_detail(&mut self, id: &str, window: &Window, cx: &mut Context<Self>) {
+        let opener = self.dialog_opener_now(window, cx);
         self.open_dialog(Dialog::PluginDetail(id.to_owned()), cx);
+        self.dialog_opener = opener;
     }
 }
 
@@ -649,7 +652,7 @@ fn plugin_card(
     let id = e.id.clone();
     let open = cx.listener({
         let id = id.clone();
-        move |this, _, _, cx| this.open_plugin_detail(&id, cx)
+        move |this, _, window, cx| this.open_plugin_detail(&id, window, cx)
     });
     let top = div()
         .id(SharedString::from(format!("plugin-card-open-{}", e.id)))
@@ -722,7 +725,7 @@ fn plugin_card(
             .cursor_pointer()
             .child(icon("lock", 12., MUTED_FG()))
             .child(format!("操作 {count}"));
-        peek_card(SharedString::from(format!("plugin-peek-{}", e.id)), chip, move || {
+        let card = peek_card(SharedString::from(format!("plugin-peek-{}", e.id)), chip, move || {
             div()
                 .child(
                     div()
@@ -740,7 +743,15 @@ fn plugin_card(
                         .children(permissions.iter().map(|p| div().child(p.clone()))),
                 )
                 .into_any_element()
-        })
+        });
+        // egpui's keeps the focus of its button to itself: what is around it tells that it has the keys.
+        let peeked = stops.stop(format!("card-peek-{}", e.id), cx);
+        (peeked.around(div().id(SharedString::from(format!("plugin-card-peeked-{}", e.id)))))
+            .flex()
+            .rounded_full()
+            .child(card)
+            .focus_ring(Some(&peeked.focus))
+            .around()
     });
     let bottom = row()
         .flex_wrap()
@@ -899,8 +910,8 @@ fn card_button(e: &PluginEntry, state: &CardState, layer: &Slots, cx: &Context<R
         .child(content)
         .when(enabled, |b| {
             b.cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| match press {
-                    Press::Open => this.open_plugin_detail(&id, cx),
+                .on_click(cx.listener(move |this, _, window, cx| match press {
+                    Press::Open => this.open_plugin_detail(&id, window, cx),
                     Press::Install => this.grid_install(&id, false, true, cx),
                     Press::Update => this.update_plugin(&id, cx),
                 }))
@@ -1238,7 +1249,11 @@ fn machine_states(info: &PluginInfo, machines: &[MachineInfo]) -> Div {
 
 // Linux only, as `ui::tests`, whose Root these use.
 #[cfg(all(test, target_os = "linux"))]
+mod key_tests;
+
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use gasho_gpui::state::{NOT_CONNECTED, RESULT_LOST};
     use gpui::{TestAppContext, VisualTestContext, size};
     use serde_json::json;
 
@@ -1486,7 +1501,7 @@ mod tests {
 
         remove(cx);
         root.update(cx, |root, _| root.plugins.connection_lost());
-        assert_eq!(why(cx).as_deref(), Some("接続が切れました。"));
+        assert_eq!(why(cx).as_deref(), Some(RESULT_LOST));
         assert_eq!(root.read_with(cx, |root, _| on_installed_tab(root)), ["a"]);
     }
 
@@ -1550,9 +1565,6 @@ mod tests {
         redraw(&root, cx);
         assert!(targets(cx).is_empty());
     }
-
-    /// Why a card's button did nothing without a connection to gasho-hub.
-    const NOT_CONNECTED: &str = "Gasho サーバーにつながっていません。";
 
     // 4rtofl/Gasho.Epic#1239 (6-7), as gasho-web's buttons, which are pressed without a connection too: 「入れる」,
     // 「更新」 and 「無効にする」 say on the plugin's card why nothing was done.
@@ -1680,7 +1692,7 @@ mod tests {
             .unwrap();
         });
         for (id, linked) in [("just-chat", true), ("kept", true), ("browser", false), ("off", false)] {
-            root.update(cx, |root, cx| root.open_plugin_detail(id, cx));
+            cx.update(|window, cx| root.update(cx, |root, cx| root.open_plugin_detail(id, window, cx)));
             redraw(&root, cx);
             assert!(root.read_with(cx, |root, _| root.modal_open()), "{id}'s detail is open");
             assert_eq!(cx.debug_bounds("plugin-detail-settings").is_some(), linked, "{id}");

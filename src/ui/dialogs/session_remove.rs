@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use gasho_gpui::dashboard::session_label;
 use gasho_gpui::state::{
-    ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, CommandResult, QWEN, SessionInfo, SessionStatus, agent_name,
+    ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, CommandResult, NOT_CONNECTED, QWEN, SessionInfo, SessionStatus, agent_name,
 };
 use gasho_gpui::worktree::{self, shown_status};
 use gpui::{Context, FontWeight, HighlightStyle, SharedString, div, prelude::*, px};
@@ -268,9 +268,7 @@ impl Root {
     /// as the tabs are before it goes.
     fn send_removal(&mut self, machine: &str, session_id: &str, asked: bool) -> Result<String, SharedString> {
         let (label, after) = {
-            let live = self
-                .live_mut()
-                .ok_or_else(|| SharedString::from("gasho-hub に接続していません"))?;
+            let live = self.live_mut().ok_or_else(|| SharedString::from(NOT_CONNECTED))?;
             let (m, session) = live
                 .machines
                 .session(machine, session_id)

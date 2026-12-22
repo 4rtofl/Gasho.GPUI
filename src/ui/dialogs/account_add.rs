@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use gasho_gpui::api_account::{self, ApiForm};
 use gasho_gpui::state::{AccountLogin, AgentAccount, ApiKey, ClientToHub, CommandResult, MachineInfo};
-use gpui::{ClipboardItem, Context, Entity, FontWeight, Window, div, prelude::*, px};
+use gpui::{App, ClipboardItem, Context, Entity, FontWeight, Window, div, prelude::*, px};
 
 use super::super::accounts::unified::{Provider, provider_mark};
 use super::super::accounts::{account_name, primary_button, small_button, spaced};
@@ -23,7 +23,7 @@ use super::super::input::TextInput;
 use super::super::stepper::{self, Step, StepState};
 use super::super::theme::*;
 use super::super::{ACCOUNT_CODE, API_KEY, API_MODEL, API_NAME, API_TOKENS, API_URL};
-use super::{Dialog, LOST, Root, Screen, primary, secondary};
+use super::{Control, Dialog, DialogFocus, LOST, Root, Screen, Stop, pressable_button, primary, secondary};
 
 /// How long the answers are waited for (gasho-web's `LOGIN_START_WAIT_MS`, `LOGIN_CODE_WAIT_MS`, `ACCOUNT_WAIT_MS`).
 const START_WAIT: Duration = Duration::from_secs(25);
@@ -85,7 +85,7 @@ pub struct AccountAdd {
     /// `account.api.add` not answered yet, with what was typed, and why it failed.
     api_request: Option<(String, ApiForm)>,
     api_error: Option<String>,
-    key_shown: bool,
+    pub(super) key_shown: bool,
     /// What was added: shown in place of the steps or the form.
     pub added: Option<Added>,
     /// What was added was said under the working server's rows.
@@ -197,6 +197,62 @@ impl AccountAdd {
         }
     }
 
+    /// Whether 「送る」 sends the code written in `field`.
+    fn can_send(&self, online: bool, field: &TextInput) -> bool {
+        self.login().is_some()
+            && online
+            && self.code_request.is_none()
+            && !field.text().trim().is_empty()
+            && !field.is_composing()
+    }
+
+    /// Whether 「登録する」 sends the form.
+    fn can_add(&self, online: bool, inputs: &[Entity<TextInput>], cx: &App) -> bool {
+        api_ready(inputs, cx) && !self.busy() && online
+    }
+
+    /// What Tab goes through, in the order it shows, each with whether it can be used now.
+    pub(super) fn stops(&self, online: bool, inputs: &[Entity<TextInput>], cx: &App) -> Vec<(Stop, bool)> {
+        let control = |c: Control, usable: bool| (Stop::Control(c), usable);
+        let free = !self.busy();
+        let mut stops = vec![control(Control::Close, free)];
+        if self.added.is_some() {
+            stops.push(control(Control::Confirm, true));
+            return stops;
+        }
+        let fields = self.fields().iter().map(|&field| (Stop::Field(field), true));
+        if self.api() {
+            stops.extend(fields);
+            stops.push(control(Control::AccountKeyShown, true));
+            stops.push(control(Control::Cancel, free));
+            stops.push(control(Control::Confirm, self.can_add(online, inputs, cx)));
+            return stops;
+        }
+        let login = self.login();
+        if self.start_error.is_some() {
+            stops.push(control(Control::AccountRestart, online));
+        } else if let Some(login) = login {
+            if opens(login) {
+                stops.push(control(Control::AccountPage, true));
+            }
+            stops.push(control(Control::AccountCopy, true));
+        }
+        match login {
+            Some(login) if !login.needs_code => {
+                if login.user_code.is_some() {
+                    stops.push(control(Control::AccountDeviceCode, true));
+                }
+            }
+            _ => {
+                stops.extend(fields);
+                let can_send = self.can_send(online, inputs[ACCOUNT_CODE].read(cx));
+                stops.push(control(Control::AccountSend, can_send));
+            }
+        }
+        stops.push(control(Control::Cancel, true));
+        stops
+    }
+
     /// The answer to `request_id`, if it is one of its own.
     fn answered(&mut self, machines: &[MachineInfo], request_id: &str, result: &CommandResult) -> bool {
         if self.start_request.take_if(|r| r == request_id).is_some() {
@@ -250,11 +306,20 @@ impl AccountAdd {
     }
 }
 
+/// Whether the page of `login` is one to open: https, on a host.
+fn opens(login: &AccountLogin) -> bool {
+    login
+        .url
+        .parse::<tungstenite::http::Uri>()
+        .is_ok_and(|u| u.scheme_str() == Some("https") && u.host().is_some())
+}
+
 /// The dialog: its kind's mark and title, where it is saved, then what was added, the API form or the login's steps.
 pub(super) fn render(
     d: &AccountAdd,
     inputs: &[Entity<TextInput>],
     online: bool,
+    focus: &DialogFocus,
     layer: &Slots,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -282,7 +347,7 @@ pub(super) fn render(
                         .child(format!("{} に保存します", d.machine_name)),
                 ),
         )
-        .child(
+        .child(pressable_button(
             div()
                 .id("account-add-close")
                 .mt(px(-4.))
@@ -298,23 +363,24 @@ pub(super) fn render(
                     alpha(HIGHLIGHT(), 0),
                     if busy { alpha(HIGHLIGHT(), 0) } else { HIGHLIGHT() },
                 ))
-                .when(!busy, |b| {
-                    b.cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))
-                })
+                .when(!busy, |b| b.cursor_pointer())
                 .child(icon("x", 16., MUTED_FG())),
-        );
+            focus.get(&Control::Close),
+            !busy,
+            cx,
+            |this, _, cx| this.close_modal(cx),
+        ));
     let body = if let Some(added) = &d.added {
-        render_added(added, cx).into_any_element()
+        render_added(added, focus, cx).into_any_element()
     } else if d.api() {
-        render_api(d, inputs, online, cx).into_any_element()
+        render_api(d, inputs, online, focus, cx).into_any_element()
     } else {
-        render_login(d, &inputs[ACCOUNT_CODE], online, layer, cx).into_any_element()
+        render_login(d, &inputs[ACCOUNT_CODE], online, focus, layer, cx).into_any_element()
     };
     div().flex().flex_col().child(header).child(div().mt_5().child(body))
 }
 
-fn render_added(added: &Added, cx: &Context<Root>) -> gpui::Div {
+fn render_added(added: &Added, focus: &DialogFocus, cx: &Context<Root>) -> gpui::Div {
     div()
         .child(
             div()
@@ -356,9 +422,13 @@ fn render_added(added: &Added, cx: &Context<Root>) -> gpui::Div {
                         ),
                 ),
         )
-        .child(div().mt_5().flex().justify_end().child(
-            primary("account-add-done", "閉じる", true).on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
-        ))
+        .child(div().mt_5().flex().justify_end().child(pressable_button(
+            primary("account-add-done", "閉じる", true),
+            focus.get(&Control::Confirm),
+            true,
+            cx,
+            |this, _, cx| this.close_modal(cx),
+        )))
 }
 
 /// The login's steps (gasho-web's `LoginFlow`): the page, then the code pasted here (Claude Code, Antigravity), or
@@ -367,6 +437,7 @@ fn render_login(
     d: &AccountAdd,
     code: &Entity<TextInput>,
     online: bool,
+    focus: &DialogFocus,
     layer: &Slots,
     cx: &Context<Root>,
 ) -> gpui::Div {
@@ -379,18 +450,15 @@ fn render_login(
             .items_center()
             .gap(px(6.))
             .child(div().w_full().tw_text_xs().text_color(rgb(RED_400)).child(error))
-            .child(
-                small_button("account-add-restart", "もう一度始める", None, online).when(online, |b| {
-                    b.on_click(cx.listener(|this, _, _, cx| this.start_account_login(cx)))
-                }),
-            )
+            .child(pressable_button(
+                small_button("account-add-restart", "もう一度始める", None, online),
+                focus.get(&Control::AccountRestart),
+                online,
+                cx,
+                |this, _, cx| this.start_account_login(cx),
+            ))
     } else if let Some(l) = login {
-        let link = l
-            .url
-            .parse::<tungstenite::http::Uri>()
-            .ok()
-            .filter(|u| u.scheme_str() == Some("https") && u.host().is_some())
-            .is_some();
+        let link = opens(l);
         let url = l.url.clone();
         let copy = l.url.clone();
         div()
@@ -399,18 +467,21 @@ fn render_login(
             .items_center()
             .gap(px(6.))
             .when(link, |b| {
-                b.child(
+                b.child(pressable_button(
                     primary_button(
                         "account-add-page",
                         "認証のページを開く",
                         Some(icon("external-link", 12., PRIMARY_FG()).into_any_element()),
                         true,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    ),
+                    focus.get(&Control::AccountPage),
+                    true,
+                    cx,
+                    move |this, _, cx| {
                         cx.open_url(&url);
                         this.account_add_opened(cx);
-                    })),
-                )
+                    },
+                ))
             })
             .when(!link, |b| {
                 b.child(
@@ -423,19 +494,22 @@ fn render_login(
                         .child(l.url.clone()),
                 )
             })
-            .child(
+            .child(pressable_button(
                 small_button(
                     "account-add-copy",
                     "URL をコピー",
                     Some(icon("copy", 12., FOREGROUND()).into_any_element()),
                     true,
                 )
-                .tooltip(super::super::tooltip::text(l.url.clone()))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .tooltip(super::super::tooltip::text(l.url.clone())),
+                focus.get(&Control::AccountCopy),
+                true,
+                cx,
+                move |this, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
                     this.account_add_opened(cx);
-                })),
-            )
+                },
+            ))
     } else {
         div()
             .flex()
@@ -478,28 +552,34 @@ fn render_login(
                 state: next,
                 description: l.user_code.clone().map(|user_code| {
                     let copied = user_code.clone();
-                    div()
-                        .id("account-add-device-code")
-                        .mt_2()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .self_start()
-                        .px_2()
-                        .py_1()
-                        .rounded(px(RADIUS_MD))
-                        .border_1()
-                        .border_color(border())
-                        .bg(BACKGROUND())
-                        .font_family(MONO)
-                        .tw_text_base()
-                        .cursor_pointer()
-                        .hover_colors(HoverColors::default().border(border(), border_hover()))
-                        .tooltip(super::super::tooltip::text("コピー"))
-                        .child(spaced(&user_code))
-                        .child(icon("copy", 14., MUTED_FG()))
-                        .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone())))
-                        .into_any_element()
+                    pressable_button(
+                        div()
+                            .id("account-add-device-code")
+                            .mt_2()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .self_start()
+                            .px_2()
+                            .py_1()
+                            .rounded(px(RADIUS_MD))
+                            .border_1()
+                            .border_color(border())
+                            .bg(BACKGROUND())
+                            .font_family(MONO)
+                            .tw_text_base()
+                            .cursor_pointer()
+                            .hover_colors(HoverColors::default().border(border(), border_hover()))
+                            .tooltip(super::super::tooltip::text("コピー"))
+                            .child(spaced(&user_code))
+                            .child(icon("copy", 14., MUTED_FG())),
+                        focus.get(&Control::AccountDeviceCode),
+                        true,
+                        cx,
+                        move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone())),
+                    )
+                    .button_outline()
+                    .into_any_element()
                 }),
                 opens: None,
             },
@@ -522,10 +602,8 @@ fn render_login(
             },
         ],
         _ => {
-            let field = code.read(cx);
             let sending = d.code_request.is_some();
-            let can_send =
-                login.is_some() && online && !sending && !field.text().trim().is_empty() && !field.is_composing();
+            let can_send = d.can_send(online, code.read(cx));
             vec![
                 page,
                 Step {
@@ -548,7 +626,7 @@ fn render_login(
                                     .when(login.is_none(), |b| b.opacity(0.5))
                                     .child(code.clone()),
                             )
-                            .child(
+                            .child(pressable_button(
                                 primary_button(
                                     "account-add-send-code",
                                     "送る",
@@ -558,11 +636,12 @@ fn render_login(
                                             .into_any_element()
                                     }),
                                     can_send,
-                                )
-                                .when(can_send, |b| {
-                                    b.on_click(cx.listener(|this, _, _, cx| this.send_account_code(cx)))
-                                }),
-                            )
+                                ),
+                                focus.get(&Control::AccountSend),
+                                can_send,
+                                cx,
+                                |this, _, cx| this.send_account_code(cx),
+                            ))
                             .into_any_element(),
                     ),
                     opens: None,
@@ -577,12 +656,13 @@ fn render_login(
         .when_some(problem, |b, problem| {
             b.child(div().mt_3().tw_text_xs().text_color(rgb(RED_400)).child(problem))
         })
-        .child(
-            div().mt_6().flex().justify_end().child(
-                secondary("account-add-cancel", "取り消す", true)
-                    .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
-            ),
-        )
+        .child(div().mt_6().flex().justify_end().child(pressable_button(
+            secondary("account-add-cancel", "取り消す", true),
+            focus.get(&Control::Cancel),
+            true,
+            cx,
+            |this, _, cx| this.close_modal(cx),
+        )))
 }
 
 /// A field of the form: its label over it, and what it is for under it (gasho-web's `Field`).
@@ -612,34 +692,43 @@ pub(super) fn api_ready(inputs: &[Entity<TextInput>], cx: &gpui::App) -> bool {
 }
 
 /// An API connection's form (gasho-web's `ApiForm`).
-fn render_api(d: &AccountAdd, inputs: &[Entity<TextInput>], online: bool, cx: &Context<Root>) -> gpui::Div {
+fn render_api(
+    d: &AccountAdd,
+    inputs: &[Entity<TextInput>],
+    online: bool,
+    focus: &DialogFocus,
+    cx: &Context<Root>,
+) -> gpui::Div {
     let busy = d.busy();
-    let ready = api_ready(inputs, cx) && !busy && online;
+    let ready = d.can_add(online, inputs, cx);
     let shown = d.key_shown;
     let eye = div()
-        .id("account-add-key-shown")
         .absolute()
         .top_0()
         .bottom_0()
         .right(px(6.))
         .flex()
         .items_center()
-        .child(
+        .child(pressable_button(
             div()
+                .id("account-add-key-shown")
                 .size_6()
                 .flex()
                 .items_center()
                 .justify_center()
                 .rounded(px(RADIUS_SM))
                 .cursor_pointer()
-                .child(icon(if shown { "eye-off" } else { "eye" }, 14., MUTED_FG())),
-        )
-        .tooltip(super::super::tooltip::text(if shown {
-            "キーを隠す"
-        } else {
-            "キーを見る"
-        }))
-        .on_click(cx.listener(|this, _, _, cx| this.toggle_api_key(cx)));
+                .child(icon(if shown { "eye-off" } else { "eye" }, 14., MUTED_FG()))
+                .tooltip(super::super::tooltip::text(if shown {
+                    "キーを隠す"
+                } else {
+                    "キーを見る"
+                })),
+            focus.get(&Control::AccountKeyShown),
+            true,
+            cx,
+            |this, _, cx| this.toggle_api_key(cx),
+        ));
     div()
         .flex()
         .flex_col()
@@ -680,12 +769,14 @@ fn render_api(d: &AccountAdd, inputs: &[Entity<TextInput>], online: bool, cx: &C
                 .flex()
                 .justify_end()
                 .gap_2()
-                .child(
-                    secondary("account-add-api-cancel", "キャンセル", !busy).when(!busy, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))
-                    }),
-                )
-                .child(
+                .child(pressable_button(
+                    secondary("account-add-api-cancel", "キャンセル", !busy),
+                    focus.get(&Control::Cancel),
+                    !busy,
+                    cx,
+                    |this, _, cx| this.close_modal(cx),
+                ))
+                .child(pressable_button(
                     primary(
                         "account-add-api-send",
                         if busy {
@@ -694,17 +785,19 @@ fn render_api(d: &AccountAdd, inputs: &[Entity<TextInput>], online: bool, cx: &C
                             "登録する"
                         },
                         ready,
-                    )
-                    .when(ready, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| this.send_api_account(cx)))
-                    }),
-                ),
+                    ),
+                    focus.get(&Control::Confirm),
+                    ready,
+                    cx,
+                    |this, _, cx| this.send_api_account(cx),
+                )),
         )
 }
 
 impl Root {
     /// Opens the dialog that adds an account of `provider` to `machine`: a login starts at once, unless one is under
-    /// way; the API form's name takes the focus.
+    /// way; the API form's name takes the focus, and otherwise the window's keys, so that none goes to what it was
+    /// opened from.
     pub(in crate::ui) fn open_account_add(
         &mut self,
         machine: &str,
@@ -724,12 +817,15 @@ impl Root {
             self.set_value(field, "", cx);
         }
         self.inputs[API_KEY].update(cx, |field, cx| field.set_masked(true, cx));
-        let opener = window.focused(cx);
+        let opener = self.dialog_opener_now(window, cx);
         self.open_dialog(Dialog::AccountAdd(Box::new(dialog)), cx);
         self.dialog_opener = opener;
         if provider == Provider::Api {
             window.focus(&self.focus(API_NAME, cx), cx);
-        } else if !takes_up {
+            return;
+        }
+        window.focus(&self.focus, cx);
+        if !takes_up {
             self.start_account_login(cx);
         }
     }

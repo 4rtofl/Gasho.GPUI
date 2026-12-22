@@ -14,6 +14,7 @@ use gpui::{Anchor, AnyElement, Context, MouseButton, SharedString, anchored, def
 use super::super::anim::HoverColorsExt;
 use super::super::enter;
 use super::super::icons::icon;
+use super::super::tab_stops::{KeyedExt, Stop, act};
 use super::super::theme::{
     FOREGROUND, HIGHLIGHT, MUTED_FG, RADIUS_2XL, RADIUS_LG, RADIUS_XL, SUBTLE_FG, SURFACE, TwShadow, TwText, alpha,
     border, rgb,
@@ -60,7 +61,7 @@ pub(super) struct More<'a> {
 }
 
 /// 「その他のツール」's row, with its dropdown while it is open.
-pub(super) fn render(more: More, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
+pub(super) fn render(more: More, look: &SidebarLook, stop: &Stop, cx: &Context<Root>) -> AnyElement {
     let More {
         items,
         open,
@@ -95,6 +96,14 @@ pub(super) fn render(more: More, look: &SidebarLook, cx: &Context<Root>) -> AnyE
             cx.listener(|this, _, _, cx| {
                 this.sidebar.more_pressed = false;
                 this.toggle_more(cx);
+            }),
+        )
+        .keyed(
+            stop,
+            act(cx, |this, _, cx| {
+                this.toggle_more(cx);
+                // Opened by a key, its first item is highlighted, as Radix's menu.
+                this.sidebar.more_highlight = Some(0);
             }),
         );
     // Pressed with the dropdown open, the press is not one outside it ([`menu`]): it closes by its button.

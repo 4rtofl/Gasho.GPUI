@@ -75,6 +75,8 @@ pub const RED_300: Shade = Shade::washing(0xffa2a2, 0xc10007);
 pub const RED_400: Shade = Shade::washing(0xff6467, 0xc10007);
 pub const RED_500: Shade = Shade::washing(0xfb2c36, 0xe7000b);
 pub const RED_600: u32 = 0xe7000b;
+#[cfg(any(test, feature = "canary"))]
+pub const ROSE_300: Shade = Shade::new(0xffa1ad, 0xc70036);
 pub const ROSE_500: Shade = Shade::washing(0xff2056, 0xc70036);
 pub const ROSE_600: u32 = 0xec003f;
 pub const ORANGE_700: u32 = 0xca3500;
@@ -717,6 +719,7 @@ mod tests {
                 ("red-400", rgb(RED_400), (0.704, 0.191, 22.216)),
                 ("red-500", rgb(RED_500), (0.637, 0.237, 25.331)),
                 ("red-600", rgb(RED_600), (0.577, 0.245, 27.325)),
+                ("rose-300", rgb(ROSE_300), (0.81, 0.117, 11.638)),
                 ("rose-500", rgb(ROSE_500), (0.645, 0.246, 16.439)),
                 ("rose-600", rgb(ROSE_600), (0.586, 0.253, 17.585)),
                 ("orange-700", rgb(ORANGE_700), (0.553, 0.195, 38.402)),

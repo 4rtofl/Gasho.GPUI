@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The card 「サイドバーの項目」 of 設定 › サイドバー (the trial feature `sidebar-items`, 4rtofl/Gasho.Epic#768), as
-//! gasho-web's: the sidebar's items in their order, each moved by dragging its handle or by its ↑↓, a switch on those of
+//! gasho-web's: the sidebar's items in their order, each moved by dragging its row or by its ↑↓, a switch on those of
 //! plugins that hides them in 「その他のツール」, 「その他のツール」 and 「設定」 under them as rows that do not move, and
 //! 「はじめの並びに戻す」 while they are not as they were at first. Each change is sent at once (`sidebarItems.set`), and
 //! shown so while gasho-hub's is still the one it was made from, as the home's kinds are.
@@ -12,12 +12,13 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use gasho_gpui::sidebar_items;
-use gasho_gpui::state::{ClientToHub, SidebarItems};
+use gasho_gpui::state::{ClientToHub, RESULT_LOST, SidebarItems};
 use gpui::{
     AnyElement, App, Context, CursorStyle, Div, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window, div,
     prelude::*, px,
 };
 
+use super::super::anim::{GroupHoverExt, HoverColors, HoverColorsExt};
 use super::super::icons::icon;
 use super::super::sidebar::items::{self, Item};
 use super::super::sortable::{Mode, Sorter};
@@ -58,14 +59,14 @@ impl ItemChanges {
     }
 
     /// Takes the answer to `id`, if it is one of these changes; a failure shows gasho-hub's again and says why.
-    pub(super) fn answered(&mut self, id: &str, error: Option<SharedString>) -> bool {
+    pub(super) fn answered(&mut self, id: &str, error: Option<&str>) -> bool {
         let Some(at) = self.pending.iter().position(|(pending, _)| pending == id) else {
             return false;
         };
         drop(self.pending.remove(at));
-        if error.is_some() {
+        if let Some(error) = error {
             self.sent = None;
-            self.error = error;
+            self.error = Some(not_kept(error));
         }
         true
     }
@@ -74,9 +75,14 @@ impl ItemChanges {
         if !self.pending.is_empty() {
             self.pending.clear();
             self.sent = None;
-            self.error = Some("設定の変更中に接続が切れました。".into());
+            self.error = Some(not_kept(RESULT_LOST));
         }
     }
+}
+
+/// What the card says of a change that was not made, and why.
+fn not_kept(why: &str) -> SharedString {
+    format!("保存できませんでした：{why}").into()
 }
 
 /// The ids of the items this app shows, in their first order.
@@ -138,7 +144,7 @@ impl Root {
                 });
                 changes.pending.push((request_id, timeout));
             }
-            Err(e) => changes.error = Some(format!("設定を変更できませんでした。{e}").into()),
+            Err(e) => changes.error = Some(not_kept(&e.to_string())),
         }
         cx.notify();
     }
@@ -169,7 +175,7 @@ impl Root {
         self.set_sidebar_items(SidebarItems::default(), cx);
     }
 
-    /// The mouse pressed the handle of the item `id` at `at`: it is dragged once the pointer moves.
+    /// The mouse pressed the row of the item `id` at `at`: it is dragged once the pointer moves.
     fn press_sidebar_item(&mut self, id: &str, at: Point<Pixels>) {
         let Screen::Connected(live) = &self.screen else {
             return;
@@ -248,6 +254,47 @@ pub(super) fn reset_action(live: &Live, settings: &Settings, cx: &Context<Root>)
         .into_any_element()
 }
 
+/// An item's 「上へ」 or 「下へ」 (gasho-web's `QUIET`): `size-7 rounded-md text-muted-foreground`, lit under the pointer
+/// (`hover:bg-surface-hover hover:text-foreground`), its icon 14px; at 30% where it cannot go (`act` is none), and the
+/// keys stay on it there.
+fn step_button(
+    id: String,
+    glyph: &'static str,
+    title: &'static str,
+    act: Option<impl Fn(&mut Window, &mut App) + 'static>,
+    settings: &Settings,
+    cx: &App,
+) -> AnyElement {
+    let id = SharedString::from(id);
+    let enabled = act.is_some();
+    let button = div()
+        .id(id.clone())
+        .debug_selector({
+            let id = id.to_string();
+            move || id
+        })
+        .flex_none()
+        .size(px(28.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(RADIUS_MD))
+        .when_else(
+            enabled,
+            |b| b.cursor_pointer().tooltip(tooltip::text(title)),
+            |b| b.opacity(0.3),
+        )
+        .child(icon(glyph, 14., MUTED_FG()).group_hover_now(id.clone(), move |s| {
+            s.text_color(if enabled { FOREGROUND() } else { MUTED_FG() })
+        }))
+        .hover_colors(HoverColors::default().bg(
+            alpha(SURFACE_HOVER(), 0x00),
+            alpha(SURFACE_HOVER(), if enabled { 0xff } else { 0x00 }),
+        ))
+        .hover_group(id.clone());
+    pressable(button, &settings.stops.get(id.to_string(), cx), BUTTON_KEYS, act)
+}
+
 /// The card's body: the items, then 「その他のツール」 and 「設定」, which stay last.
 pub(super) fn body(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div {
     let Some(told) = items::kept(live) else {
@@ -298,26 +345,14 @@ pub(super) fn body(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div 
             .justify_center()
             .when(online, |b| b.cursor(CursorStyle::OpenHand))
             .tooltip(tooltip::text("ドラッグして並べ替え"))
-            .when(online, |b| {
-                b.on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                        this.press_sidebar_item(id, event.position);
-                        cx.notify();
-                    }),
-                )
-            })
             .child(icon("grip-vertical", 16., SUBTLE_FG()));
         let step = |glyph: &'static str, title: &'static str, to: Option<usize>| {
-            heading_button(
-                SharedString::from(format!("sidebar-item-{glyph}-{id}")),
+            step_button(
+                format!("sidebar-item-{glyph}-{id}"),
                 glyph,
-                None,
-                Some(title),
-                false,
+                title,
                 to.filter(|_| online)
                     .map(|to| act(cx, move |this, _, cx| this.move_sidebar_item(id, to, cx))),
-                format!("sidebar-item-{glyph}-{id}"),
                 settings,
                 cx,
             )
@@ -349,7 +384,23 @@ pub(super) fn body(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div 
             .pr(px(10.))
             .bg(BACKGROUND())
             .when(i != 0, |b| b.border_t_1().border_color(border()))
-            .when(lifted, |b| b.bg(SURFACE()).opacity(0.6))
+            .when(lifted, |b| {
+                b.bg(SURFACE())
+                    .rounded(px(RADIUS_LG))
+                    .shadow(with_ring(TwShadow::Lg.layers(), 1., overlay(0x1a)))
+            })
+            // Pressed anywhere but on its buttons, which take the press, it is dragged.
+            .when(online, |b| {
+                b.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        if !window.default_prevented() {
+                            this.press_sidebar_item(id, event.position);
+                            cx.notify();
+                        }
+                    }),
+                )
+            })
             .child(grip)
             .child(icon(item.icon, 18., if hidden { SUBTLE_FG() } else { FOREGROUND() }))
             .child(
@@ -359,7 +410,13 @@ pub(super) fn body(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div 
                     .flex()
                     .flex_col()
                     .child(div().tw_text_sm().text_color(fg).truncate().child(item.label))
-                    .child(div().tw_text_xs().text_color(SUBTLE_FG()).truncate().child(note)),
+                    .child(
+                        div()
+                            .debug_selector(move || format!("sidebar-item-note-{id}"))
+                            .tw_text_xs()
+                            .text_color(SUBTLE_FG())
+                            .child(note),
+                    ),
             )
             .child(step("chevron-up", "上へ", at.checked_sub(1)))
             .child(step("chevron-down", "下へ", (at < last).then_some(at + 1)))
@@ -436,13 +493,14 @@ mod tests {
     use std::time::Duration;
 
     use gasho_gpui::sidebar_items;
-    use gasho_gpui::state::SidebarItems;
+    use gasho_gpui::state::{CommandResult, SidebarItems};
     use gasho_gpui::ws;
-    use gpui::{VisualTestContext, prelude::*, px, size};
+    use gpui::{Task, VisualTestContext, prelude::*, px, size};
     use serde_json::{Value, json};
 
     use super::super::super::sidebar::items;
     use super::super::super::{Live, Root, Route, Screen, parts::window_for_test, tests::root_for_test};
+    use super::super::Settings;
 
     const CHAT: &str = "plugin:just-chat:chat";
 
@@ -548,9 +606,7 @@ mod tests {
 
                 // Refused: gasho-hub's shows again, and why is said.
                 let id = wire["requestId"].as_str().unwrap().to_owned();
-                root.settings
-                    .items
-                    .answered(&id, Some("設定を変更できませんでした: 断りました。".into()));
+                root.settings.items.answered(&id, Some("断りました。"));
                 assert_eq!(json!(shown(root).order), json!(["plugin:kanban:board", "home"]));
                 assert!(root.settings.items.error.is_some());
 
@@ -560,6 +616,61 @@ mod tests {
             });
             server.join().unwrap();
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // gasho-web's 「保存できませんでした：{error}」, whatever kept a change from being made.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn a_change_that_was_not_kept_says_that_it_was_not_and_why() {
+        let mut app = gpui::TestAppContext::single();
+        let root = app.new(|cx| root_for_test("m1", "s1", cx));
+        root.update(&mut app, |root, cx| {
+            set_up(live(root), json!({"order": [], "hidden": []}));
+            // What the card says once `answer` is what came of a change sent.
+            let mut said = |answer: &dyn Fn(&mut Settings)| {
+                root.settings.items.pending.push(("sent".into(), Task::ready(())));
+                answer(&mut root.settings);
+                assert!(root.settings.items.pending.is_empty());
+                root.settings.items.error.take().map(String::from)
+            };
+            let refused = |error: Option<&str>| CommandResult {
+                ok: false,
+                error: error.map(str::to_owned),
+                ..Default::default()
+            };
+            assert_eq!(
+                said(&|settings: &mut Settings| {
+                    settings.result("sent", &refused(Some("項目が多すぎます。")));
+                })
+                .as_deref(),
+                Some("保存できませんでした：項目が多すぎます。")
+            );
+            assert_eq!(
+                said(&|settings: &mut Settings| {
+                    settings.result("sent", &refused(None));
+                })
+                .as_deref(),
+                Some("保存できませんでした：Gasho サーバーが断りました。")
+            );
+            assert_eq!(
+                said(&|settings: &mut Settings| {
+                    settings.timeout("sent");
+                })
+                .as_deref(),
+                Some("保存できませんでした：応答がありませんでした。")
+            );
+            assert_eq!(
+                said(&Settings::connection_lost).as_deref(),
+                Some("保存できませんでした：Gasho サーバーとの接続が切れたので、結果が分かりません。")
+            );
+
+            // Not connected: it is not sent.
+            root.switch_sidebar_item(CHAT, true, cx);
+            assert_eq!(
+                root.settings.items.error.take().as_deref(),
+                Some("保存できませんでした：Gasho サーバーにつながっていません。")
+            );
         });
     }
 
@@ -626,6 +737,62 @@ mod tests {
             items::first(live).iter().map(|item| item.id).collect::<Vec<_>>()
         });
         assert!(!sidebar_items::changed(&first, &SidebarItems::default()));
+    }
+
+    // gasho-web's `sort.item(id)` on the whole row, but its `button`s: pressed anywhere else, it is dragged.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn an_item_is_dragged_by_any_part_of_its_row_but_its_buttons() {
+        use gpui::{Bounds, Modifiers, MouseButton, Pixels, point};
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| {
+            let mut root = root_for_test("", "", cx);
+            set_up(live(&mut root), json!({"order": [], "hidden": []}));
+            root
+        });
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        root.update(cx, |root, cx| {
+            root.go(Route::Settings, cx);
+            root.settings.show_sidebar();
+        });
+        let redraw = |cx: &mut VisualTestContext| {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        };
+        redraw(cx);
+        let bounds = |cx: &mut VisualTestContext, id: &str| -> Bounds<Pixels> {
+            let selector = format!("sidebar-item-{id}");
+            cx.debug_bounds(selector.clone().leak())
+                .unwrap_or_else(|| panic!("{selector} is drawn"))
+        };
+        let chat = bounds(cx, CHAT).center();
+        // The order it would be dropped in, dragged from `from` to where Chat's row is.
+        let dragged = |cx: &mut VisualTestContext, from: Bounds<Pixels>| -> Option<Vec<String>> {
+            let (none, held) = (Modifiers::none(), Some(MouseButton::Left));
+            cx.simulate_mouse_down(from.center(), MouseButton::Left, none);
+            cx.simulate_mouse_move(from.center() + point(px(0.), px(10.)), held, none);
+            for _ in 0..2 {
+                cx.simulate_mouse_move(point(from.center().x, chat.y), held, none);
+                redraw(cx);
+            }
+            let order = root.read_with(cx, |root, _| {
+                root.settings.items.sort.order(&()).map(<[String]>::to_vec)
+            });
+            root.update(cx, |root, cx| root.cancel_sidebar_item_drag(cx));
+            cx.simulate_mouse_up(point(px(1.), px(1.)), MouseButton::Left, none);
+            redraw(cx);
+            order
+        };
+        // In the middle of the row is its name.
+        let row = bounds(cx, "home");
+        let order = dragged(cx, row).expect("dragged by its name");
+        assert_eq!(order[..2], [CHAT, "home"]);
+        for button in ["chevron-down-home", &format!("switch-{CHAT}")] {
+            let button = bounds(cx, button);
+            assert_eq!(dragged(cx, button), None, "{button:?}");
+        }
     }
 
     // 4rtofl/Gasho.GPUI#464: gasho-hub sends no `sidebarItems` until they are first set, and none again once they are

@@ -20,6 +20,7 @@ use super::super::fonts::mono_text;
 use super::super::input::TextInput;
 use super::super::select::{OnPick, SelectOption, select};
 use super::super::theme::*;
+use super::super::tooltip;
 use super::{Control, Dialog, DialogFocus, LOST, Root, error_text, field_label, pressable_button, primary, secondary};
 
 /// The most a session's name takes, as gasho-daemon and the Gasho server check it (gasho-web's `MAX_SESSION_NAME`).
@@ -228,9 +229,12 @@ pub(super) fn render(
                 .child("会話をここまで引き継いだ新しいセッションを、同じフォルダーで起動します。元のセッションは、そのまま続けられます。")
                 .child(
                     div()
+                        .id("session-fork-place")
+                        .debug_selector(|| "session-fork-place".into())
                         .truncate()
                         .font_family(MONO)
                         .tw_text_xs()
+                        .tooltip(tooltip::text(d.cwd.clone()))
                         .child(mono_text(format!("{} · {}", d.machine_name, d.cwd))),
                 ),
         )
@@ -287,7 +291,7 @@ impl Root {
         let dialog = SessionFork::new(m, session);
         self.set_value(FORK_NAME, &name, cx);
         self.inputs[FORK_NAME].update(cx, |field, cx| field.select_all(cx));
-        let opener = window.focused(cx);
+        let opener = self.dialog_opener_now(window, cx);
         self.open_dialog(Dialog::SessionFork(dialog), cx);
         self.dialog_opener = opener;
         window.focus(&self.focus(FORK_NAME, cx), cx);

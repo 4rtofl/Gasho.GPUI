@@ -22,11 +22,12 @@ use super::super::anim::{self, HoverColorsExt, Timing, TransitionExt, mix_oklab}
 use super::super::enter;
 use super::super::icons::icon;
 use super::super::scrollbar::ScrollbarsExt;
+use super::super::tab_stops::{KeyedExt, Stop, act};
 use super::super::theme::{
     FOREGROUND, HIGHLIGHT, MUTED_FG, NEUTRAL_600, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, SURFACE, SURFACE_RAISED,
     TwShadow, TwText, border, is_light,
 };
-use super::super::{Root, trial};
+use super::super::{Root, tooltip, trial};
 
 /// The room between the menu and its button, and between the menu and the window's edges (gasho-web's `GAP`, `EDGE`).
 const GAP: f32 = 4.;
@@ -87,8 +88,31 @@ pub(in crate::ui) fn items(choices: &[RepoChoice], manual_offered: bool) -> Vec<
         .collect()
 }
 
-/// The menu's button, `on` while the list is narrowed or grouped, with the menu while `open`.
-pub(super) fn button(on: bool, open: Option<Filter>, cx: &Context<Root>) -> impl IntoElement + use<> {
+/// What the menu's button says of itself: what the list is narrowed to and how it is grouped, where it is.
+pub(super) fn label(choices: &[RepoChoice], narrowed: &HashSet<String>, grouping: Grouping) -> String {
+    let picked: Vec<&str> = choices
+        .iter()
+        .filter(|c| narrowed.contains(&c.key))
+        .map(|c| c.name.as_str())
+        .collect();
+    let picked = (!picked.is_empty()).then(|| format!("絞り込み：{}", picked.join("、")));
+    let grouped = groupings(true)
+        .find(|(g, ..)| *g == grouping && *g != Grouping::Flat)
+        .map(|(.., name)| format!("分け方：{name}"));
+    match picked.into_iter().chain(grouped).collect::<Vec<_>>().join("、") {
+        states if states.is_empty() => "絞り込みと分け方".into(),
+        states => format!("絞り込みと分け方（{states}）"),
+    }
+}
+
+/// The menu's button, `on` while the list is narrowed or grouped, saying `label`, with the menu while `open`.
+pub(super) fn button(
+    on: bool,
+    label: String,
+    open: Option<Filter>,
+    stop: &Stop,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let below = open.as_ref().is_some_and(|f| f.below);
     div()
         .relative()
@@ -96,6 +120,7 @@ pub(super) fn button(on: bool, open: Option<Filter>, cx: &Context<Root>) -> impl
         .child(
             super::section_button("repo-filter", "list-filter", on, open.is_some())
                 .debug_selector(|| "repo-filter".into())
+                .when(open.is_none(), |b| b.tooltip(tooltip::text(label)))
                 // Pressed with the menu open, the press is not one outside it ([`menu`]): the menu closes as Radix's
                 // does, by its button.
                 .capture_any_mouse_down(cx.listener(|this, _, _, _| this.sidebar.filter_pressed = true))
@@ -104,6 +129,14 @@ pub(super) fn button(on: bool, open: Option<Filter>, cx: &Context<Root>) -> impl
                     cx.listener(|this, _, _, cx| {
                         this.sidebar.filter_pressed = false;
                         this.toggle_filter(cx);
+                    }),
+                )
+                .keyed(
+                    stop,
+                    act(cx, |this, _, cx| {
+                        this.toggle_filter(cx);
+                        // Opened by a key, its first item is highlighted, as Radix's menu.
+                        this.sidebar.filter_highlight = Some(0);
                     }),
                 ),
         )

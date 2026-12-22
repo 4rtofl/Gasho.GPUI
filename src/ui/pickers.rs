@@ -2788,6 +2788,59 @@ mod window_tests {
         assert!(bounds(&root, "tools-picker", cx).is_none());
         assert!(focused(&root, Stop::Tools, cx));
     }
+
+    // gasho-web's `onListKey`: → on 「その他のモデル」 opens the others, lit at the one picked, else at the first. ← and Esc
+    // go back from them to 「その他のモデル」, and Esc closes the upper rows.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn the_arrows_open_the_other_models_and_go_back_as_esc_does_before_it_closes_the_list() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, None);
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let mut machine = live.machines.list[0].clone();
+            let mut catalog = catalog_json();
+            let other = json!({"value": "claude-opus-4-6", "displayName": "Opus 4.6", "overflow": true});
+            catalog.as_array_mut().expect("a list").push(other);
+            machine.model_catalog = serde_json::from_value(catalog).expect("the catalog");
+            live.machines.list = vec![machine].into();
+        });
+        let model = bounds(&root, "pick-model", cx).expect("the model button is drawn");
+        click(model, cx);
+        bounds(&root, "model-picker", cx).expect("the list is open");
+        // 既定, Opus 5.5, Sonnet 5.5, Mythos 5.2, その他のモデル; or 戻る, Opus 4.8, Opus 4.6.
+        let within = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            bounds(root, "model-picker", cx).expect("the list is open");
+            cx.debug_bounds("model-row-3").is_none()
+        };
+        cx.simulate_keystrokes("home right left");
+        assert_eq!(
+            (within(&root, cx), active(&root, cx)),
+            (false, Some(0)),
+            "no other row opens"
+        );
+        for back in ["left", "escape"] {
+            cx.simulate_keystrokes("end right");
+            assert_eq!((within(&root, cx), active(&root, cx)), (true, Some(1)));
+            cx.simulate_keystrokes("right");
+            assert_eq!((within(&root, cx), active(&root, cx)), (true, Some(1)));
+            cx.simulate_keystrokes(back);
+            assert_eq!((within(&root, cx), active(&root, cx)), (false, Some(4)), "{back}");
+        }
+        cx.simulate_keystrokes("escape");
+        assert!(bounds(&root, "model-picker", cx).is_none());
+        assert!(focused(&root, Stop::Model, cx));
+
+        // One of them picked is the one lit as they open again.
+        cx.simulate_keystrokes("enter end right down enter");
+        assert!(bounds(&root, "model-picker", cx).is_none());
+        assert_eq!(picks(&root, cx).model.as_deref(), Some("claude-opus-4-6"));
+        cx.simulate_keystrokes("enter end right");
+        assert_eq!((within(&root, cx), active(&root, cx)), (true, Some(2)));
+    }
+
     // 「「その他のモデル」から Opus 4.8 などを選べる」: the last row opens them in the list's place, 戻る goes back,
     // and picking one closes the list with it picked.
     #[cfg(feature = "canary")]

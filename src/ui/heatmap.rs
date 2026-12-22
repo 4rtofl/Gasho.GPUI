@@ -5,7 +5,7 @@
 //! gasho-web's Activity Heatmap (`components/ui/activity-heatmap.tsx`): egpui's, a calendar with a cell for each day,
 //! colored by the quarter of the days with use it is in, which the pointer or the arrow keys point at.
 
-use crate::ui::theme::{Shade, overlay, rgb};
+use crate::ui::theme::{Shade, is_light, overlay, rgb};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -20,14 +20,15 @@ use gpui::{AnyElement, App, Hsla, Window, div, prelude::*};
 use super::ScrollFocus;
 use super::theme::{NEUTRAL_100, NEUTRAL_500};
 
-/// The colors of a cell: without use, then by the quarter of the days with use it is in.
-const LEVELS: [Shade; 5] = [
-    Shade::new(0x191919, 0xf2f2f2),
+/// The colors of a cell with use, by the quarter of the days with use it is in.
+const LEVELS: [Shade; 4] = [
     Shade::new(0x1c398e, 0xbedbff),
     Shade::new(0x1447e6, 0x51a2ff),
     Shade::new(0x2b7fff, 0x155dfc),
     Shade::new(0x8ec5ff, 0x193cb8),
 ];
+/// How much white a cell without use has over its ground, which a theme colors (`fill-white/[0.06]`): in Light, black.
+const EMPTY: f32 = 0.06;
 const WEEKS: usize = 53;
 const WEEKDAYS: [&str; 7] = ["日", "月", "火", "水", "木", "金", "土"];
 const MONTHS: [&str; 12] = [
@@ -124,7 +125,9 @@ fn summary(total: &str, weeks: usize, unit: &str) -> String {
 }
 
 fn colors(c: &mut ActivityHeatmapColors) {
-    c.levels = LEVELS.map(|color| Hsla::from(rgb(color)));
+    let [low, middle, high, top] = LEVELS.map(|color| Hsla::from(rgb(color)));
+    let empty = if is_light() { gpui::black() } else { gpui::white() };
+    c.levels = [empty.opacity(EMPTY), low, middle, high, top];
     c.summary = NEUTRAL_100().into();
     c.muted = NEUTRAL_500().into();
     c.cursor = overlay(0xff).into();
@@ -141,5 +144,25 @@ mod tests {
         assert_eq!(summary("1.2億", 53, "トークン"), "過去1年で 1.2億 トークン");
         assert_eq!(summary("3", 26, "トークン"), "過去 6 か月で 3 トークン");
         assert_eq!(summary("3", 5, "トークン"), "過去 5 週間で 3 トークン");
+    }
+
+    // 4rtofl/Gasho.Epic#1239 (4-18): gasho-web's `fill-white/[0.06]`, over whatever ground a theme gives.
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn a_day_without_use_is_white_at_6_percent_over_its_ground(app: &mut gpui::TestAppContext) {
+        struct Weeks;
+        impl gpui::Render for Weeks {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let days = vec![HeatDay::new("2026-12-21", 3.)];
+                let map = calendar("weeks", days, "2026-12-22".into(), 8, "件".into(), false);
+                div().size_full().child(map)
+            }
+        }
+        let (_, cx) = app.add_window_view(|_, _| Weeks);
+        cx.run_until_parked();
+        let boxes = crate::ui::parts::painted_boxes(cx);
+        // Seven weeks and the days of this one, but the day with use.
+        let empty = boxes.iter().filter(|b| b.ground == 0xffffff0f).count();
+        assert!(empty >= 7 * 7, "{empty} of {boxes:?}");
     }
 }

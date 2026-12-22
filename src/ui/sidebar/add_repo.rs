@@ -29,6 +29,7 @@ use super::super::fonts::mono_text;
 use super::super::icons::icon;
 use super::super::input::{InputEvent, TextInput};
 use super::super::scrollbar::ScrollbarsExt;
+use super::super::tab_stops::{KeyedExt, act};
 use super::super::theme::{
     EMERALD_400, FOREGROUND, HIGHLIGHT, MONO, MUTED_FG, NEUTRAL_400, RADIUS_LG, RADIUS_MD, RADIUS_XL, RED_300,
     SUBTLE_FG, SURFACE, SURFACE_RAISED, TwShadow, TwText, alpha, border, rgb,
@@ -526,6 +527,11 @@ pub(in crate::ui) fn button(root: &Root, live: &Live, ordered: bool, cx: &Contex
                             this.open_add_repo(cx);
                         }
                     }),
+                )
+                // While the panel is open, the keys are its own.
+                .keyed(
+                    &state.stops.stop("repo-add", cx),
+                    act(cx, |this, _, cx| this.open_add_repo(cx)),
                 ),
         )
         .when(open, |b| b.child(at.child(panel(state, live, ordered, cx))))

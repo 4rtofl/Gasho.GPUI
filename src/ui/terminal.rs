@@ -17,7 +17,7 @@ use std::{
 
 use gasho_gpui::{
     plugin::{PluginInfo, installed_builtin},
-    state::{ClientToHub, HubToClient},
+    state::{ClientToHub, HubToClient, NOT_CONNECTED},
     terminal::{REQUEST_PREFIX, Size, Status, Terminal},
 };
 use gpui::{
@@ -183,7 +183,7 @@ impl Root {
 
     fn terminal_problem(&self, panel: &Panel) -> Option<String> {
         let Screen::Connected(live) = &self.screen else {
-            return Some("Gasho サーバーにつながっていません。".into());
+            return Some(NOT_CONNECTED.into());
         };
         if self.terminal_reconnecting(panel) {
             return Some(RECONNECTING.into());
@@ -274,9 +274,7 @@ impl Root {
         {
             return live.send(message);
         }
-        Err(gasho_gpui::hub::Error::Other(
-            "Gasho サーバーにつながっていません。".into(),
-        ))
+        Err(gasho_gpui::hub::Error::Other(NOT_CONNECTED.into()))
     }
 
     pub(super) fn terminal_message(&mut self, message: HubToClient, cx: &mut Context<Self>) {
