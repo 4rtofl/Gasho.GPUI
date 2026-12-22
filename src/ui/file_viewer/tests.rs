@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The conditions of 4rtofl/Gasho.GPUI#661, tried on Gasho Canary's window through a gasho-hub of the test's own
-//! (Linux), and on the parts under it.
+//! (Linux), and on the parts under it; and of 4rtofl/Gasho.GPUI#708, in the modules named `pages`.
 
-use super::formats::{Contents, Format, kind};
+use super::formats::{Contents, Format, Reads, kind};
 use super::local::{is_program, keep, local_name};
 use super::{MAX_BYTES, TOO_LARGE, format_for};
 
@@ -104,7 +104,10 @@ fn a_file_over_50_mb_is_read_by_no_format() {
 
 #[test]
 fn a_text_is_told_by_its_bytes_and_any_other_file_is_not_read_as_one() {
-    let read = |bytes: &[u8]| (Format::by_id("text").unwrap().read)(bytes.to_vec());
+    let Reads::Whole(read) = Format::by_id("text").unwrap().reads else {
+        panic!("a text is read at once")
+    };
+    let read = |bytes: &[u8]| read(bytes.to_vec());
     assert_eq!(read("こんにちは\n".as_bytes()), Contents::Text("こんにちは\n".into()));
     assert_eq!(read(b"PK\x03\x04\x00\x00"), Contents::Unknown, "a NUL");
     assert_eq!(read(b"\x82\xb1\x82\xf1"), Contents::Unknown, "Shift_JIS");
@@ -207,6 +210,93 @@ mod reading {
         assert_eq!(read(endless(), vec![b'a'], WITHIN, &stop), Err(Failure::Stopped));
         assert!(started.elapsed() < Duration::from_secs(10), "it was ended");
         closed.join().unwrap();
+    }
+}
+
+/// What draws the pages of a file apart from the app. The app itself, started to draw them, is tried in
+/// `tests/file_viewer.rs`, and the window that shows them in `window::pages`.
+#[cfg(unix)]
+mod pages {
+    use std::process::Command;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
+
+    use super::super::pages::{PageSize, Pages, Part, open};
+    use super::super::reader::{Failure, WITHIN};
+
+    /// A process that reads the file, tells of three pages, and draws any but the second, which it meets with `second`.
+    fn three_pages(second: &str) -> Command {
+        let size = r#"{"width":1,"height":1}"#;
+        let opened = format!(r#"{{"Ok":[{size},{size},{size}]}}"#);
+        let script = format!(
+            r#"read -r size; head -c "$size" > /dev/null; printf '%s\n%s' {} '{opened}'
+            while read -r page rest; do [ "$page" = 1 ] && {second}; printf '4\nabcd'; done"#,
+            opened.len()
+        );
+        let mut command = Command::new("sh");
+        command.args(["-c", &script]);
+        command
+    }
+
+    fn opened(second: &'static str) -> Pages {
+        // More than a pipe holds.
+        let file = vec![b'a'; 1024 * 1024];
+        let (pages, sizes) = open(move || three_pages(second), file, WITHIN, Arc::default()).unwrap();
+        let size = PageSize { width: 1., height: 1. };
+        assert_eq!(sizes, [size; 3]);
+        pages
+    }
+
+    /// One pixel of `page`, given `within`.
+    fn draw(pages: &mut Pages, page: usize, within: Duration, unwanted: bool) -> Result<Vec<u8>, Failure> {
+        let part = Part {
+            page,
+            scale: 1.,
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+        };
+        pages.draw(&part, within, &AtomicBool::new(unwanted))
+    }
+
+    // Condition 6.
+    #[test]
+    fn a_page_that_takes_30_seconds_is_given_up_and_the_others_are_drawn() {
+        assert_eq!(WITHIN, Duration::from_secs(30));
+        let mut pages = opened("exec sleep 60");
+        assert_eq!(draw(&mut pages, 0, WITHIN, false), Ok(b"abcd".to_vec()));
+        let started = Instant::now();
+        assert_eq!(
+            draw(&mut pages, 1, Duration::from_millis(200), false),
+            Err(Failure::TimedOut)
+        );
+        assert!(started.elapsed() >= Duration::from_millis(200));
+        assert!(started.elapsed() < Duration::from_secs(10), "its process was ended");
+        assert_eq!(draw(&mut pages, 2, WITHIN, false), Ok(b"abcd".to_vec()));
+    }
+
+    #[test]
+    fn a_page_that_crashes_the_process_is_given_up_and_the_others_are_drawn() {
+        let mut pages = opened("kill -SEGV $$");
+        assert_eq!(draw(&mut pages, 0, WITHIN, false), Ok(b"abcd".to_vec()));
+        assert_eq!(draw(&mut pages, 1, WITHIN, false), Err(Failure::Crashed));
+        assert_eq!(draw(&mut pages, 2, WITHIN, false), Ok(b"abcd".to_vec()));
+    }
+
+    // The pages gone to do not wait for one that takes long.
+    #[test]
+    fn a_page_out_of_view_is_given_up_before_that() {
+        let mut pages = opened("exec sleep 60");
+        assert_eq!(draw(&mut pages, 0, WITHIN, true), Ok(b"abcd".to_vec()), "drawn at once");
+        let started = Instant::now();
+        assert_eq!(draw(&mut pages, 1, WITHIN, true), Err(Failure::Stopped));
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(
+            draw(&mut pages, 1, Duration::from_millis(200), false),
+            Err(Failure::TimedOut)
+        );
     }
 }
 
@@ -653,5 +743,183 @@ mod window {
         ));
         close(&root, cx);
         assert!(drawn(cx, "panel-file-viewer"), "it can be tried again");
+    }
+
+    /// The conditions of 4rtofl/Gasho.GPUI#708, with a process that draws pages of nothing.
+    mod pages {
+        use std::path::PathBuf;
+
+        use gpui::{ScrollDelta, ScrollEvent, point};
+
+        use super::*;
+
+        /// Where the process of the test `name` writes down the parts it is asked for.
+        fn asked_file(name: &str) -> PathBuf {
+            std::env::temp_dir().join(format!("gasho-pages-{}-{name}", std::process::id()))
+        }
+
+        /// A process that tells of `count` pages of 600 by 800 points and draws them black, but the page `broken` (from
+        /// 1), which crashes it.
+        fn drawer(name: &str, count: usize, broken: usize) -> Command {
+            let sizes = vec![r#"{"width":600,"height":800}"#; count].join(",");
+            let opened = format!(r#"{{"Ok":[{sizes}]}}"#);
+            let mut command = sh(r#"read -r size; head -c "$size" > /dev/null
+                printf '%s\n%s' "${#OPENED}" "$OPENED"
+                while read -r page scale x y width height; do
+                    echo "$page $scale" >> "$ASKED"
+                    [ "$((page + 1))" = "$BROKEN" ] && exit 3
+                    bytes=$((width * height * 4)); echo "$bytes"; head -c "$bytes" /dev/zero
+                done"#);
+            command
+                .env("OPENED", opened)
+                .env("ASKED", asked_file(name))
+                .env("BROKEN", broken.to_string());
+            command
+        }
+
+        /// The parts asked for since this was asked last: their pages (from 1), and at which scale.
+        fn asked(name: &str) -> Vec<(usize, f32)> {
+            let file = asked_file(name);
+            let asked = std::fs::read_to_string(&file).unwrap_or_default();
+            let _ = std::fs::remove_file(file);
+            asked
+                .lines()
+                .map(|line| {
+                    let (page, scale) = line.split_once(' ').expect("a part");
+                    (page.parse::<usize>().unwrap() + 1, scale.parse().unwrap())
+                })
+                .collect()
+        }
+
+        fn open(root: &Entity<Root>, cx: &mut VisualTestContext) {
+            sent(root, cx, "/repo/a.PDF");
+            click(root, cx, "sent-file-chip");
+        }
+
+        fn scroll(root: &Entity<Root>, cx: &mut VisualTestContext, up: f32, modifiers: Modifiers) {
+            let at = cx
+                .debug_bounds("file-viewer-pages")
+                .expect("the pages are drawn")
+                .center();
+            cx.simulate_event(ScrollEvent {
+                position: at,
+                delta: ScrollDelta::Pixels(point(px(0.), px(up))),
+                modifiers,
+                ..ScrollEvent::default()
+            });
+            redraw(root, cx);
+        }
+
+        // Condition 1.
+        #[test]
+        fn a_pdf_of_three_pages_opens_at_the_first_and_scrolls_to_the_third() {
+            let hub = hub(&[("a.PDF", "%PDF")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("scrolled", 3, 0));
+            open(&root, cx);
+            assert!(drawn(cx, "file-viewer-facts PDF ファイル · 4 B"));
+            assert!(drawn(cx, "file-viewer-place 1 / 3"));
+            assert!(drawn(cx, "file-viewer-page 1"));
+            assert_eq!(asked("scrolled").first().map(|(page, _)| *page), Some(1));
+            scroll(&root, cx, -1300., Modifiers::none());
+            assert!(drawn(cx, "file-viewer-place 2 / 3"));
+            scroll(&root, cx, -9000., Modifiers::none());
+            assert!(drawn(cx, "file-viewer-place 3 / 3"));
+            assert!(asked("scrolled").iter().any(|(page, _)| *page == 3));
+            assert!(drawn(cx, "file-viewer-save") && drawn(cx, "file-viewer-open-elsewhere"));
+            close(&root, cx);
+        }
+
+        // Condition 2.
+        #[test]
+        fn the_page_in_view_is_drawn_again_as_large_as_it_is_zoomed() {
+            let hub = hub(&[("a.PDF", "%PDF")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("zoomed", 3, 0));
+            open(&root, cx);
+            assert!(drawn(cx, "file-viewer-zoom 100%"), "no larger than it is");
+            let device = cx.update(|window, _| window.scale_factor());
+            let scale = |zoom: f32| zoom * 96. / 72. * device;
+            let only = |zoom: f32, asked: Vec<(usize, f32)>| {
+                assert_eq!(asked.first().map(|(page, _)| *page), Some(1), "{zoom}");
+                assert!(asked.iter().all(|(_, at)| (at - scale(zoom)).abs() < 0.01), "{asked:?}");
+            };
+            only(1., asked("zoomed"));
+
+            click(&root, cx, "file-viewer-zoom-in");
+            assert!(drawn(cx, "file-viewer-zoom 110%"));
+            only(1.1, asked("zoomed"));
+            click(&root, cx, "file-viewer-zoom-out");
+            click(&root, cx, "file-viewer-zoom-out");
+            assert!(drawn(cx, "file-viewer-zoom 90%"));
+            asked("zoomed");
+
+            click(&root, cx, "file-viewer-zoom-width");
+            let (page, pages) = (
+                cx.debug_bounds("file-viewer-page 1").unwrap(),
+                cx.debug_bounds("file-viewer-pages").unwrap(),
+            );
+            assert!(pages.size.width - page.size.width < px(40.), "as wide as the box");
+            only(f32::from(page.size.width) / 800., asked("zoomed"));
+
+            scroll(&root, cx, 50., Modifiers::control());
+            let zoomed = cx.debug_bounds("file-viewer-page 1").unwrap();
+            assert!(zoomed.size.width > page.size.width, "Ctrl and the wheel");
+            only(f32::from(zoomed.size.width) / 800., asked("zoomed"));
+            close(&root, cx);
+        }
+
+        // Condition 3.
+        #[test]
+        fn of_500_pages_only_those_near_the_view_are_drawn() {
+            let hub = hub(&[("a.PDF", "%PDF")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("many", 500, 0));
+            open(&root, cx);
+            assert!(drawn(cx, "file-viewer-place 1 / 500"));
+            let pages = |asked: Vec<(usize, f32)>| asked.into_iter().map(|(page, _)| page).collect::<Vec<_>>();
+            assert_eq!(pages(asked("many")), [1]);
+            // The top of the page 251, 800 px a hundred percent of its 600 points wide.
+            scroll(&root, cx, -(250. * (800. * 96. / 72. + 12.)), Modifiers::none());
+            let middle = pages(asked("many"));
+            assert!(middle.contains(&251), "{middle:?}");
+            assert!(middle.iter().all(|page| (250..=252).contains(page)), "{middle:?}");
+            assert!(!drawn(cx, "file-viewer-page 1"));
+            // Back at the first, which was let go of.
+            scroll(&root, cx, 1_000_000., Modifiers::none());
+            assert_eq!(pages(asked("many")), [1]);
+            close(&root, cx);
+        }
+
+        // Conditions 4, 5 and 6: what the process answers is tried in `tests/file_viewer.rs`.
+        #[test]
+        fn why_a_pdf_or_one_of_its_pages_is_not_shown_is_said() {
+            let hub = hub(&[("a.PDF", "%PDF")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || {
+                sh(r#"read -r size; printf '28\n{"Err":"開けないわけ"}'; cat > /dev/null"#)
+            });
+            open(&root, cx);
+            assert!(drawn(cx, "file-viewer-said 開けないわけ"));
+            assert!(drawn(cx, "file-viewer-save") && drawn(cx, "file-viewer-open-elsewhere"));
+            close(&root, cx);
+
+            READER.set(Some(|| drawer("broken", 3, 1)));
+            open(&root, cx);
+            assert!(drawn(
+                cx,
+                "file-viewer-page 1 このページは表示できません。描く処理が、途中で止まりました。"
+            ));
+            asked("broken");
+            redraw(&root, cx);
+            assert!(asked("broken").is_empty(), "it is not tried again and again");
+            scroll(&root, cx, -9000., Modifiers::none());
+            assert!(drawn(cx, "file-viewer-place 3 / 3"));
+            assert!(
+                asked("broken").iter().any(|(page, _)| *page == 3),
+                "the others are drawn"
+            );
+            close(&root, cx);
+        }
     }
 }

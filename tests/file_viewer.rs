@@ -2,13 +2,16 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! Gasho Canary's own app, started to read one file for the Viewer (`src/ui/file_viewer/reader.rs`): it reads its
-//! standard input and answers on its standard output, and opens no window.
+//! Gasho Canary's own app, started to read one file for the Viewer (`src/ui/file_viewer/reader.rs`), or to draw the
+//! pages of one (`src/ui/file_viewer/pages.rs`): it reads its standard input and answers on its standard output, and
+//! opens no window.
 
 #![cfg(feature = "canary")]
 
-use std::io::Write;
-use std::process::{Command, Output, Stdio};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
+
+use serde_json::{Value, json};
 
 const GIB: &str = "1073741824";
 
@@ -54,4 +57,201 @@ fn a_format_it_does_not_have_is_an_error_and_opens_no_window() {
         assert_eq!(read.status.code(), Some(1), "{args:?}");
         assert!(read.stdout.is_empty(), "{args:?}");
     }
+}
+
+/// A PDF of pages of these sizes (in points) and contents, with the font `F1`, which is not in it, as the objects `font`
+/// (from the third on) give it.
+fn pdf_with(font: &[String], pages: &[(u32, u32, String)]) -> Vec<u8> {
+    let first = 3 + font.len();
+    let kids: Vec<String> = (0..pages.len()).map(|k| format!("{} 0 R", first + 2 * k)).collect();
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        format!("<< /Type /Pages /Count {} /Kids [{}] >>", pages.len(), kids.join(" ")),
+    ];
+    objects.extend_from_slice(font);
+    for (k, (width, height, contents)) in pages.iter().enumerate() {
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] /Contents {} 0 R \
+             /Resources << /Font << /F1 3 0 R >> >> >>",
+            first + 2 * k + 1
+        ));
+        objects.push(format!(
+            "<< /Length {} >>\nstream\n{contents}\nendstream",
+            contents.len()
+        ));
+    }
+    let mut file = "%PDF-1.7\n".to_owned();
+    let mut table = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+    for (k, object) in objects.iter().enumerate() {
+        table += &format!("{:010} 00000 n \n", file.len());
+        file += &format!("{} 0 obj\n{object}\nendobj\n", k + 1);
+    }
+    let start = file.len();
+    file += &format!(
+        "{table}trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n",
+        objects.len() + 1
+    );
+    file.into_bytes()
+}
+
+fn pdf(pages: &[(u32, u32, String)]) -> Vec<u8> {
+    pdf_with(
+        &["<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into()],
+        pages,
+    )
+}
+
+/// The app, with a PDF open to have its pages drawn.
+struct Drawer {
+    app: Child,
+    input: Option<ChildStdin>,
+    output: BufReader<ChildStdout>,
+}
+
+impl Drawer {
+    /// The app given the PDF `file`, and what it answers of it.
+    fn open(file: &[u8]) -> (Self, Value) {
+        let mut app = Command::new(env!("CARGO_BIN_EXE_gasho-gpui"))
+            .args(["--read-file", "pdf", GIB])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = app.stdin.take().unwrap();
+        writeln!(input, "{}", file.len()).unwrap();
+        input.write_all(file).unwrap();
+        let output = BufReader::new(app.stdout.take().unwrap());
+        let mut drawer = Self {
+            app,
+            input: Some(input),
+            output,
+        };
+        let opened = serde_json::from_slice(&drawer.answer()).unwrap();
+        (drawer, opened)
+    }
+
+    fn answer(&mut self) -> Vec<u8> {
+        let mut size = String::new();
+        self.output.read_line(&mut size).unwrap();
+        let mut answer = vec![0; size.trim_end().parse().unwrap()];
+        self.output.read_exact(&mut answer).unwrap();
+        answer
+    }
+
+    /// The part at `x` and `y` of the page `page` (from 0), `width` by `height`, at `scale`: how dark each pixel is.
+    fn draw(&mut self, page: usize, scale: f32, [x, y, width, height]: [u32; 4]) -> Vec<Vec<u8>> {
+        writeln!(self.input.as_mut().unwrap(), "{page} {scale} {x} {y} {width} {height}").unwrap();
+        let pixels = self.answer();
+        assert_eq!(pixels.len(), (width * height * 4) as usize);
+        assert!(pixels.chunks(4).all(|pixel| pixel[3] == 255), "on white");
+        pixels
+            .chunks((width * 4) as usize)
+            .map(|row| row.chunks(4).map(|pixel| 255 - pixel[1]).collect())
+            .collect()
+    }
+
+    /// Closes the file, which ends the app.
+    fn close(mut self) {
+        drop(self.input.take());
+        assert!(self.app.wait().unwrap().success());
+    }
+}
+
+// Conditions 1 and 2 of 4rtofl/Gasho.GPUI#708.
+#[test]
+fn the_pages_of_a_pdf_are_told_by_their_size_and_drawn_as_large_as_asked() {
+    // A square of 10 points on each, its left edge at 10, 20 and 30 points and its top at 20 from the page's.
+    let square = |k: u32| format!("0 g {} 170 10 10 re f", 10 * k);
+    let file = pdf(&[(100, 200, square(1)), (300, 200, square(2)), (100, 200, square(3))]);
+    let (mut drawer, opened) = Drawer::open(&file);
+    let size = |width: f32| json!({"width": width, "height": 200.});
+    assert_eq!(opened, json!({"Ok": [size(100.), size(300.), size(100.)]}));
+    for (page, left) in [(2, 30), (0, 10), (1, 20)] {
+        for scale in [1, 3] {
+            let drawn = drawer.draw(page, scale as f32, [0, 0, 100 * scale, 200 * scale]);
+            for (y, row) in drawn.iter().enumerate() {
+                for (x, dark) in row.iter().enumerate() {
+                    let on = |at: usize, from: u32| (from * scale..(from + 10) * scale).contains(&(at as u32));
+                    let black = on(x, left) && on(y, 20);
+                    assert!(
+                        if black { *dark > 250 } else { *dark < 5 },
+                        "{page} at {scale}: {x}, {y}: {dark}"
+                    );
+                }
+            }
+        }
+    }
+    // A part of a page alone.
+    let part = drawer.draw(0, 3., [30, 60, 40, 2]);
+    assert!(part.iter().all(|row| row[..30].iter().all(|dark| *dark > 250)));
+    assert!(part.iter().all(|row| row[30..].iter().all(|dark| *dark < 5)));
+    drawer.close();
+}
+
+// Condition 3.
+#[test]
+fn a_page_of_a_pdf_of_500_is_drawn_without_the_others() {
+    let pages: Vec<_> = (0..500)
+        .map(|k| (100, 100, format!("0 g {} 0 1 100 re f", k % 100)))
+        .collect();
+    let (mut drawer, opened) = Drawer::open(&pdf(&pages));
+    assert_eq!(opened["Ok"].as_array().unwrap().len(), 500);
+    let last = drawer.draw(499, 1., [0, 0, 100, 100]);
+    assert_eq!(last[50].iter().position(|dark| *dark > 250), Some(99));
+    drawer.close();
+}
+
+// Conditions 4 and 5.
+#[test]
+fn a_pdf_that_does_not_open_is_told_why() {
+    let broken = "ファイルを開けませんでした。PDF として読めません。壊れている可能性があります。";
+    let locked = "パスワードが付いているので、開けません。";
+    for (file, why) in [
+        (&b""[..], broken),
+        (&b"%PDF-1.7\n%%EOF\n"[..], broken),
+        (&b"PK\x03\x04\x00\x00"[..], broken),
+        (&pdf(&[(100, 100, String::new())])[..150], broken),
+        (&include_bytes!("fixtures/locked.pdf")[..], locked),
+    ] {
+        let (drawer, opened) = Drawer::open(file);
+        assert_eq!(opened, json!({"Err": why}));
+        drawer.close();
+    }
+}
+
+// Condition 8: the font is not one the machine has, but the app's own.
+#[test]
+fn japanese_whose_font_is_not_in_the_pdf_is_drawn() {
+    let font = |encoding: &str| {
+        [
+            format!(
+                "<< /Type /Font /Subtype /Type0 /BaseFont /MS-Mincho /Encoding /{encoding} /DescendantFonts [4 0 R] >>"
+            ),
+            "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /MS-Mincho /DW 1000 /FontDescriptor 5 0 R \
+             /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 2 >> >>"
+                .to_owned(),
+            "<< /Type /FontDescriptor /FontName /MS-Mincho /Flags 4 /FontBBox [0 -137 1000 859] /ItalicAngle 0 \
+             /Ascent 859 /Descent -137 /CapHeight 709 /StemV 80 >>"
+                .to_owned(),
+        ]
+    };
+    // 日, 本 and 語, each on a page.
+    let drawn = |encoding: &str, texts: [&str; 3]| {
+        let pages = texts.map(|text| (50, 50, format!("BT /F1 40 Tf 5 10 Td <{text}> Tj ET")));
+        let (mut drawer, _) = Drawer::open(&pdf_with(&font(encoding), &pages));
+        let drawn = [0, 1, 2].map(|page| drawer.draw(page, 2., [0, 0, 100, 100]).concat());
+        drawer.close();
+        drawn
+    };
+    let [sun, book, word] = drawn("90ms-RKSJ-H", ["93FA", "967B", "8CEA"]);
+    for ink in [&sun, &book, &word] {
+        let dark = ink.iter().filter(|dark| **dark > 128).count();
+        assert!((300..5000).contains(&dark), "{dark} dark pixels of 10000");
+    }
+    // Not the same box in place of each.
+    assert!(sun != book && book != word && word != sun);
+    assert!(
+        drawn("UniJIS-UTF16-H", ["65E5", "672C", "8A9E"]) == [sun, book, word],
+        "whatever its encoding"
+    );
 }
