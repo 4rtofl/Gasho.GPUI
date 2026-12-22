@@ -4,6 +4,9 @@
 
 //! The parts of Web's `Body`, from the spec already normalized by `check_visual`.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use egpui::{
     AreaGoodWhen, BarChart, BarChartVariant, BarDatum, BarSeries, CandlestickBar, CandlestickChart, CandlestickLocale,
     CandlestickTimeframe, ChartPoint, DonutChart, DonutChartVariant, DonutDatum, Earnings, EarningsPeriod,
@@ -13,12 +16,12 @@ use egpui::{
 use gasho_gpui::dashboard::civil_from_days;
 use gasho_gpui::reply_visual::{Format, MAX_SERIES, Style, currency_digits};
 use gasho_gpui::usage::parse_iso;
-use gpui::{AnyElement, App, SharedString, Window, canvas, div, hsla, prelude::*, px};
+use gpui::{AnyElement, App, ScrollHandle, SharedString, Window, canvas, div, hsla, point, prelude::*, px};
 use serde_json::Value;
 
 use super::data_table;
 use crate::ui::detail::VisualTurn;
-use crate::ui::markdown_view::Md;
+use crate::ui::markdown_view::{Md, sideways_only};
 use crate::ui::theme::{BACKGROUND, alpha, css_shadow, rgb, with_ring};
 use crate::ui::{anim, focus_ring, heatmap, stat_card, tooltip};
 
@@ -55,8 +58,9 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
         }
         "donut-chart" => {
             let format = Format::read(spec.get("format"))?;
-            let data = spec["data"]
-                .as_array()?
+            let data = spec["data"].as_array()?;
+            let numbers = donut_numbers(&data.iter().map(|d| number(&d["value"])).collect::<Vec<_>>());
+            let data = data
                 .iter()
                 .enumerate()
                 .map(|(i, d)| DonutDatum::new(text(d, "label"), number(&d["value"])).color(rgb(SERIES[i])))
@@ -69,7 +73,7 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
                     DonutChartVariant::Donut
                 })
                 .center_label(spec["centerLabel"].as_str().unwrap_or("合計").to_owned())
-                .format_value(move |n| format.full(n))
+                .format_value(move |n| format.full(total_or_part(n, &numbers)))
                 .size(200.)
                 .animated(animate)
                 .into_any_element()
@@ -85,18 +89,12 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
                 .collect();
             let unit = spec["unit"].as_str().unwrap_or("件").to_owned();
             let map = heatmap::calendar(id.clone(), data, end, weeks, unit, animate).format(move |n| format.full(n));
-            // EGPUI drops weeks that do not fit, including them neither in the cells nor in the total.
-            div()
-                .id(id)
-                .debug_selector(|| "heatmap-box".into())
-                .overflow_x_scroll()
-                .child(
-                    div()
-                        .debug_selector(|| "heatmap-weeks".into())
-                        .min_w(px(20. + 14. * weeks as f32 - 3.))
-                        .child(heatmap::growing(SharedString::from(format!("{key}-born")), map)),
-                )
-                .into_any_element()
+            Weeks {
+                map: heatmap::growing(SharedString::from(format!("{key}-born")), map),
+                id,
+                weeks,
+            }
+            .into_any_element()
         }
         "bar-chart" => {
             let format = Format::read(spec.get("format"))?;
@@ -166,11 +164,9 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
             let format = Format::read(spec.get("format"))?;
             let channels = spec["channels"].as_array()?;
             let ids: Vec<String> = channels.iter().map(|c| text(c, "id")).collect();
-            let ranges = spec["ranges"]
-                .as_array()?
-                .iter()
-                .map(|r| traffic_range(r, &ids))
-                .collect::<Option<_>>()?;
+            let ranges = spec["ranges"].as_array()?;
+            let numbers = traffic_numbers(ranges, &ids);
+            let ranges = ranges.iter().map(|r| traffic_range(r, &ids)).collect::<Option<_>>()?;
             let (title, unit) = traffic_words(spec);
             TrafficCard::new(id)
                 .ranges(ranges)
@@ -183,7 +179,7 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
                 )
                 .title(title)
                 .unit(unit)
-                .format(move |n| format.full(n))
+                .format(move |n| format.full(total_or_part(n, &numbers)))
                 .height(200.)
                 .value_size(if md.wide { 40. } else { 36. })
                 .background(BACKGROUND())
@@ -334,7 +330,11 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
                     .map(|(label, bars)| CandlestickTimeframe::new(label, bars))
                     .collect(),
             );
-            if all { chart.default_timeframe(ALL_BARS) } else { chart }.into_any_element()
+            let chart = if all { chart.default_timeframe(ALL_BARS) } else { chart };
+            // Web's `rounded-[20px] ring-1 ring-[var(--cc-border)]`, over the card's own shadows.
+            let ring = egpui::focus::outline(px(20.), 1., 0., alpha(0xffffff, 0x14).into())
+                .debug_selector(|| "candlestick-ring".into());
+            div().relative().child(chart).child(ring).into_any_element()
         }
         "data-table" => data_table::TableFigure {
             id,
@@ -483,29 +483,55 @@ fn candle_frames(bars: usize) -> Vec<(&'static str, Option<usize>)> {
     frames
 }
 
-/// The number `n` stands for, of `numbers`.
-fn settled(n: f64, _numbers: &[f64]) -> f64 {
-    n
+/// The number EGPUI counted up to: it counts in `f32`s, and stops at the nearest to it (123,456,792 for 123,456,789).
+/// The first of `numbers` that `n` is the nearest `f32` to; `n` itself on the way to one.
+fn settled(n: f64, numbers: &[f64]) -> f64 {
+    let stops_at = |number: &f64| f64::from(*number as f32) == n;
+    numbers.iter().copied().find(stops_at).unwrap_or(n)
 }
 
-/// The numbers a number tile counts to.
-fn stat_numbers(_s: &Value) -> Vec<f64> {
-    Vec::new()
+/// The numbers a number tile counts to: its value, and the points of its trend.
+fn stat_numbers(s: &Value) -> Vec<f64> {
+    let trend = s["trend"].as_array().into_iter().flatten();
+    std::iter::once(&s["value"]).chain(trend).map(number).collect()
 }
 
-/// As [`settled`], where a part's numbers come as they are, and its totals counted up.
-fn total_or_part(n: f64, _numbers: &[f64]) -> f64 {
-    n
+/// As [`settled`], in a part whose total alone is counted up to: its other numbers come as they are.
+fn total_or_part(n: f64, numbers: &[f64]) -> f64 {
+    if numbers.contains(&n) { n } else { settled(n, numbers) }
 }
 
-/// The numbers a donut writes.
-fn donut_numbers(_values: &[f64]) -> Vec<f64> {
-    Vec::new()
+/// The numbers a donut writes: the total of those of `values` its legend leaves on, all of them first, and each of
+/// them. At most [`MAX_SERIES`], so 255 totals.
+fn donut_numbers(values: &[f64]) -> Vec<f64> {
+    let total = |off: usize| -> f64 {
+        let on = values.iter().enumerate().filter(|(i, _)| off & (1 << i) == 0);
+        on.map(|(_, value)| value).sum()
+    };
+    // The last, with none of them on, is not to be had.
+    (0..(1 << values.len()) - 1)
+        .map(total)
+        .chain(values.iter().copied())
+        .collect()
 }
 
-/// The numbers a traffic card writes.
-fn traffic_numbers(_ranges: &[Value], _ids: &[String]) -> Vec<f64> {
-    Vec::new()
+/// The numbers a traffic card writes: the total of each of its `ranges`, and of each of their points, and the value of
+/// each channel (`ids`) there.
+fn traffic_numbers(ranges: &[Value], ids: &[String]) -> Vec<f64> {
+    let points = |range: &Value| -> Vec<Vec<f64>> {
+        let points = range["points"].as_array().into_iter().flatten();
+        points
+            .map(|p| ids.iter().map(|id| number(&p["values"][id])).collect())
+            .collect()
+    };
+    let ranges: Vec<_> = ranges.iter().map(points).collect();
+    let point_total = |point: &Vec<f64>| point.iter().sum::<f64>();
+    let totals = ranges.iter().map(|points| points.iter().map(point_total).sum::<f64>());
+    let parts = ranges
+        .iter()
+        .flatten()
+        .flat_map(|point| point.iter().copied().chain([point_total(point)]));
+    totals.chain(parts).collect()
 }
 
 fn weeks(first: &str, last: &str) -> Option<usize> {
@@ -548,10 +574,10 @@ struct Stat {
 
 fn stat(id: SharedString, s: &Value, spec: &Value, animate: bool) -> Stat {
     let format = Format::read(s.get("format").or_else(|| spec.get("format"))).unwrap_or_default();
+    let numbers = stat_numbers(s);
     let mut card = StatCard::new(id.clone(), text(s, "label"), number(&s["value"]))
         .color(rgb(SERIES[0]))
-        .format(move |n| format.full(n))
-        .period(text(s, "period"))
+        .format(move |n| format.full(settled(n, &numbers)))
         .animated(animate)
         .good_when(if s["goodWhen"] == "down" {
             GoodWhen::Down
@@ -559,13 +585,18 @@ fn stat(id: SharedString, s: &Value, spec: &Value, animate: bool) -> Stat {
             GoodWhen::Up
         })
         .delta_pill(false);
+    card = match s["period"].as_str() {
+        Some(period) if !period.is_empty() => card.period(period.to_owned()),
+        _ => card.without_period(),
+    };
     if let Some(delta) = delta(s) {
         card = card
             .delta(delta)
             .delta_pill(true)
             .delta_tooltip(tooltip::text("前の期間と比べて"));
     }
-    if let Some(trend) = s["trend"].as_array() {
+    // One point makes no line.
+    if let Some(trend) = s["trend"].as_array().filter(|trend| trend.len() > 1) {
         card = card
             .trend(trend.iter().map(number).collect())
             .trend_labels(trend_labels(s, trend.len()));
@@ -577,6 +608,56 @@ fn stat(id: SharedString, s: &Value, spec: &Value, animate: bool) -> Stat {
         id,
         card,
         neutral: s["goodWhen"] == "neither",
+    }
+}
+
+/// A calendar's weeks where they do not fit, scrolled sideways: from the latest of them as it is first laid out, and
+/// again as its width or its weeks change (Web's `el.scrollLeft = el.scrollWidth`). EGPUI would drop those that do not
+/// fit, including them neither in the cells nor in the total.
+#[derive(IntoElement)]
+struct Weeks {
+    id: SharedString,
+    weeks: usize,
+    map: AnyElement,
+}
+
+impl RenderOnce for Weeks {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self { id, weeks, map } = self;
+        let kept = window.use_keyed_state(SharedString::from(format!("{id}-scroll")), cx, |_, _| {
+            (ScrollHandle::new(), Rc::new(Cell::new(None)))
+        });
+        let (scroll, laid_out) = kept.read(cx).clone();
+        // Before the box in the frame, whose prepaint then holds it at the end of its weeks.
+        let to_the_latest = canvas(
+            {
+                let scroll = scroll.clone();
+                move |bounds, _, _| {
+                    let now = Some((bounds.size.width, weeks));
+                    if laid_out.replace(now) != now {
+                        scroll.set_offset(point(px(f32::MIN), px(0.)));
+                    }
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0();
+        div().relative().min_w_0().flex().flex_col().child(to_the_latest).child(
+            div()
+                .id(id)
+                .debug_selector(|| "heatmap-box".into())
+                .track_scroll(&scroll)
+                .min_w_0()
+                .overflow_x_scroll()
+                .map(sideways_only)
+                .child(
+                    div()
+                        .debug_selector(|| "heatmap-weeks".into())
+                        .min_w(px(20. + 14. * weeks as f32 - 3.))
+                        .child(map),
+                ),
+        )
     }
 }
 

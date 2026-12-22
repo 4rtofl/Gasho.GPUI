@@ -50,8 +50,8 @@ use super::sortable::{Mode, Sorter};
 use super::stat_card::{self, CHART_BLUE, CardTrend, StatCard, stat_card, tile_surface};
 use super::tab_stops;
 use super::theme::{
-    AMBER, AMBER_300, AMBER_400, EMERALD, FOREGROUND, MUTED_FG, NEUTRAL_400, PRIMARY, PRIMARY_FG, RADIUS_2XL,
-    RADIUS_LG, RADIUS_XL, RING, SURFACE, TwShadow, TwText, VIOLET, VIOLET_200, alpha, with_ring,
+    AMBER, AMBER_300, AMBER_400, BACKGROUND, EMERALD, FOREGROUND, MUTED_FG, NEUTRAL_400, PRIMARY, PRIMARY_FG,
+    RADIUS_2XL, RADIUS_LG, RADIUS_XL, RING, SURFACE, TwShadow, TwText, VIOLET, VIOLET_200, alpha, with_ring,
 };
 use super::theme::{CYAN, CYAN_200, NEUTRAL_200, NEUTRAL_500, NEUTRAL_600, NEUTRAL_800};
 use super::tooltip;
@@ -1612,6 +1612,7 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
         tokens.by_kind.cache_read,
     ];
     let whole = div()
+        .relative()
         .flex()
         .h(px(8.))
         .gap(px(2.))
@@ -1628,7 +1629,9 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
                         .flex_basis(px(*n as f32 / tokens.total as f32 * width))
                         .bg(rgb(color))
                 }),
-        );
+        )
+        // gpui cuts to a rectangle only: the tile's ground over the corners `rounded-full` cuts.
+        .child(egpui::focus::outline(px(4.), 4., 0., BACKGROUND().into()));
     let legend = div()
         .flex()
         .flex_col()
