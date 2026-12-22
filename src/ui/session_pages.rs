@@ -5369,9 +5369,16 @@ mod content_tests {
                 detail.transcript.start = 9;
                 detail.older_error = Some(why.into());
                 root.go_page(0, cx);
-                root.parts.conversation.update(cx, |_, cx| cx.notify());
             });
-            cx.run_until_parked();
+            // Until the page has come in.
+            for _ in 0..2 {
+                root.update(cx, |root, cx| {
+                    root.parts.conversation.update(cx, |_, cx| cx.notify());
+                    cx.notify();
+                });
+                cx.run_until_parked();
+                cx.executor().advance_clock(Duration::from_secs(1));
+            }
             ["page-failed", "page-error", "page-retry"].map(|part| cx.debug_bounds(part).expect(part))
         };
         let [_, error, retry] = read_wrong("切れました".into());
@@ -5406,7 +5413,7 @@ mod content_tests {
         let (root, cx) = window(
             &mut app,
             json!([
-                {"uuid": "e0", "role": "user", "blocks": [
+                {"uuid": "e0", "role": "system", "blocks": [
                     {"type": "text", "text": "<command-name>/check</command-name>"}
                 ]},
                 {"uuid": "e1", "role": "assistant", "blocks": [
