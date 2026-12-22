@@ -152,7 +152,7 @@ mod tests {
     use super::super::tests::{hub_event, root_for_test};
     use super::super::trail::Way;
     use super::super::{
-        CLONE_REPO, FOLDER, FOLDER_NAME, LAUNCH_NAME, LaunchPlacement, Launcher, Placing, Root, Route, Screen, Tool,
+        CLONE_REPO, FOLDER, FOLDER_NAME, LAUNCH_NAME, LaunchPlacement, Placing, Root, Route, Screen, Tool,
     };
 
     fn lost(root: &mut Root, cx: &mut Context<Root>) {
