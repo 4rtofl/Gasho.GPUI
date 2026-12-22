@@ -160,17 +160,19 @@ impl Drawing {
         let mut steps = Vec::with_capacity(segments.len());
         let mut numbers = vec![opacity, look.width * scale];
         for segment in segments {
-            let (step, points): (Step, &[At]) = match segment {
-                Segment::Move(p) => (Step::Move, &[*p]),
-                Segment::Line(p) => (Step::Line, &[*p]),
-                Segment::Curve(a, b, p) => (Step::Curve, &[*a, *b, *p]),
-                Segment::Close => (Step::Close, &[]),
+            let mut put = |step: Step, points: &[At]| {
+                steps.push(step);
+                numbers.extend(points.iter().flat_map(|p| {
+                    let (x, y) = at(*p);
+                    [x, y]
+                }));
             };
-            steps.push(step);
-            numbers.extend(points.iter().flat_map(|p| {
-                let (x, y) = at(*p);
-                [x, y]
-            }));
+            match segment {
+                Segment::Move(p) => put(Step::Move, &[*p]),
+                Segment::Line(p) => put(Step::Line, &[*p]),
+                Segment::Curve(a, b, p) => put(Step::Curve, &[*a, *b, *p]),
+                Segment::Close => put(Step::Close, &[]),
+            }
         }
         let form = Drawn::Path {
             steps,

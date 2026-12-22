@@ -34,14 +34,6 @@ impl Themed {
     }
 }
 
-impl IntoElement for Themed {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Themed {
     type RequestLayoutState = ();
     type PrepaintState = ();

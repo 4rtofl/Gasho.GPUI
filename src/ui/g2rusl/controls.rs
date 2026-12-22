@@ -258,7 +258,7 @@ pub(super) fn select(ui: &Ui, choices: &Choices) -> AnyElement {
         .map(|option| SelectOption::new(option.label.to_string()));
     let values: Vec<Scalar> = choices.options.iter().map(|option| option.value.clone()).collect();
     let (card, name) = (ui.card.clone(), choices.name.clone());
-    let pick: OnPick = Rc::new(move |at, _, cx| {
+    let pick: OnPick = Rc::new(move |at: usize, _: &mut Window, cx: &mut App| {
         if let Some(value) = values.get(at) {
             card.change(cx, |state| state.set(&name, value.clone()));
         }
@@ -339,7 +339,7 @@ fn pressed(ui: &Ui, id: &SharedString, control: Stateful<Div>, set: Set) -> Stat
 
 fn setter(name: &Arc<str>, value: impl Into<Value>) -> Set {
     let (name, value) = (name.clone(), value.into());
-    Rc::new(move |state| state.set(&name, value.clone()))
+    Rc::new(move |state: &mut State| state.set(&name, value.clone()))
 }
 
 /// The mark of a row that is picked: round for one of several, square for each on its own.
@@ -457,7 +457,7 @@ pub(super) fn choice(ui: &Ui, choices: &Choices) -> AnyElement {
         .collect();
     let name = choices.name.clone();
     let written = choices.other.clone().unwrap_or_default();
-    let set_other: Set = Rc::new(move |state| state.set_other(&name, &written));
+    let set_other: Set = Rc::new(move |state: &mut State| state.set_other(&name, &written));
     let sets = (choices.options.iter())
         .map(|option| setter(&choices.name, option.value.clone()))
         .chain((choices.takes_other).then_some(set_other));
@@ -523,7 +523,7 @@ pub(super) fn checklist(ui: &Ui, checklist: &Checklist) -> AnyElement {
     let drawn = checklist.options.iter().enumerate().map(|(i, option)| {
         let (name, value) = (checklist.name.clone(), option.value.clone());
         // In or out of the list, the others staying.
-        let set: Set = Rc::new(move |state| state.press(&name, value.clone()));
+        let set: Set = Rc::new(move |state: &mut State| state.press(&name, value.clone()));
         let on = checklist.value.contains(&option.value);
         let id = ui.id(&format!("{}-{i}", checklist.name));
         pick(ui, id, (Mark::Each, on), Says::of(option), set, None)

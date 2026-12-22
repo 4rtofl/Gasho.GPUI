@@ -408,7 +408,7 @@ impl Ui<'_> {
                 return div().min_w_0().max_w_full().child(self.node(id)).into_any_element();
             }
             self.room.set(each);
-            let part = div().w(px(each)).max_w_full().flex_grow().child(self.node(id));
+            let part = div().w(px(each)).max_w_full().flex_grow(1.).child(self.node(id));
             self.room.set(room);
             part.into_any_element()
         });
