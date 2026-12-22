@@ -2076,6 +2076,108 @@ pub(super) mod tests {
         assert_eq!(folded.size, size(px(56. - 2. * 8.), px(44.)), "folded");
     }
 
+    // gasho-web's `title`s of the buttons beside the worktrees' title: the filter's tells what the list is narrowed to
+    // and how it is grouped.
+    #[test]
+    fn the_buttons_beside_the_list_s_title_say_what_they_do_under_the_pointer() {
+        use super::super::tooltip::said_over;
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = heading_window(&mut app, Grouping::Flat);
+        let says = |cx: &mut gpui::VisualTestContext, button: &'static str| {
+            laid(&root, cx, button.into());
+            said_over(cx, button).map(|(text, _)| text)
+        };
+        assert_eq!(says(cx, "repo-filter").as_deref(), Some("絞り込みと分け方"));
+        // Gasho Canary has 「リポジトリを追加」 there.
+        #[cfg(not(feature = "canary"))]
+        assert_eq!(says(cx, "repo-clone").as_deref(), Some("リポジトリを clone"));
+
+        root.update(cx, |root, cx| {
+            root.pick_repo(Some(&worktree::key("m1", "/r2")), cx);
+            root.pick_repo(Some(&worktree::key("m1", "/r1")), cx);
+        });
+        assert_eq!(
+            says(cx, "repo-filter").as_deref(),
+            Some("絞り込みと分け方（絞り込み：gasho、Tools）")
+        );
+        root.update(cx, |root, cx| {
+            root.pick_grouping(Grouping::Repo, cx);
+            root.sidebar
+                .group_order
+                .insert(Grouping::Repo, vec![worktree::key("m1", "/r2")]);
+        });
+        assert_eq!(
+            says(cx, "repo-filter").as_deref(),
+            Some("絞り込みと分け方（絞り込み：gasho、Tools、分け方：リポジトリごと）")
+        );
+        assert_eq!(says(cx, "order-reset").as_deref(), Some("最後に使った順に戻す"));
+
+        root.update(cx, |root, cx| root.toggle_filter(cx));
+        assert_eq!(says(cx, "repo-filter"), None, "its menu is open");
+        let path = root.read_with(cx, |root, _| root.path.clone().unwrap());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // gasho-web's drawer (motion's `drag="x"`): pulled to the left by more than 80px and let go, it closes. A press on
+    // what is sorted is that one's alone (`stopPropagation`).
+    #[test]
+    fn the_drawer_pulled_to_the_left_closes_but_not_by_what_is_sorted() {
+        use gpui::{Modifiers, MouseButton, VisualTestContext, size};
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = heading_window(&mut app, Grouping::Repo);
+        cx.simulate_resize(size(px(740.), px(900.)));
+        let redraw = |cx: &mut VisualTestContext| {
+            for _ in 0..2 {
+                root.update(cx, |_, cx| cx.notify());
+                cx.run_until_parked();
+            }
+        };
+        let open = |cx: &mut VisualTestContext| {
+            redraw(cx);
+            root.update(cx, |root, cx| root.open_drawer(cx));
+            redraw(cx);
+            // Once it has slid in.
+            cx.executor().advance_clock(Duration::from_millis(800));
+            redraw(cx);
+        };
+        // Pulled by `by` px in 0.8 s, too slow for its speed to close it; whether it is open then.
+        let pulled = |cx: &mut VisualTestContext, from: Point<Pixels>, by: f32| {
+            let (none, held) = (Modifiers::none(), Some(MouseButton::Left));
+            cx.simulate_mouse_down(from, MouseButton::Left, none);
+            for step in 1..=4 {
+                cx.executor().advance_clock(Duration::from_millis(200));
+                cx.simulate_mouse_move(from - point(px(by * step as f32 / 4.), px(0.)), held, none);
+            }
+            cx.simulate_mouse_up(from - point(px(by), px(0.)), MouseButton::Left, none);
+            redraw(cx);
+            root.read_with(cx, |root, _| root.sidebar.drawer)
+        };
+
+        open(cx);
+        // Under the rows, where nothing is.
+        let empty = point(px(150.), px(800.));
+        assert!(pulled(cx, empty, 60.), "not far enough");
+        cx.executor().advance_clock(Duration::from_millis(800));
+        assert!(!pulled(cx, empty, 100.), "closed");
+
+        for sorted in [
+            format!("sortable-{}", worktree::key("m1", "/r1")),
+            format!("heading-{}", worktree::key("m1", "/r1")),
+        ] {
+            open(cx);
+            let at = laid(&root, cx, sorted.clone()).center();
+            cx.update(|window, _| window.blur());
+            assert!(pulled(cx, at, 100.), "{sorted}");
+            // Pressed, it still takes the focus from the field it was in, as what is around it does.
+            let focused = cx.update(|window, cx| root.read(cx).focus.is_focused(window));
+            assert!(focused, "{sorted}");
+        }
+        let path = root.read_with(cx, |root, _| root.path.clone().unwrap());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
     // gasho-web's sidebar on a phone: the drawer has no foot, and アカウント is the last of its pages, under 設定, with
     // 「要ログイン」 while a login is needed; it opens the accounts' screen and closes the drawer. A wide window keeps
     // the button at the sidebar's foot, and its pages have no アカウント.
@@ -3084,6 +3186,82 @@ pub(super) mod tests {
                 assert_eq!(shown_groups(root), groups_of(&[("h1", &["/a"]), ("h2", &["/b", "/c"])]));
                 root.hold_list(false);
                 assert_eq!(shown_groups(root), groups_of(&[("h1", &["/a"]), ("h2", &["/b", "/c"])]));
+
+                if let Screen::Connected(live) = &mut root.screen
+                    && let Some((client, _)) = live.ws.take()
+                {
+                    client.join();
+                }
+                server.join().unwrap();
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // gasho-web's `moveRow`: once each of a drop is answered, those refused are told together, each reason once, and
+    // stand where they were.
+    #[test]
+    fn the_rows_refused_of_a_drop_are_told_together_and_stand_where_they_were() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                with_headings(root);
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.machines.list[0].worktree_headings.clear();
+                }
+                root.pick_grouping(Grouping::Manual, cx);
+                let [a, b, c] = ["/a", "/b", "/c"].map(|p| worktree::key("m1", p));
+                root.sidebar.selection = HashSet::from([b.clone(), c.clone()]);
+                root.hold_list(true);
+                let dropped = |root: &mut Root, cx: &mut Context<Root>| {
+                    let next = moving(&[("h1", &[&b]), ("h2", &[]), (grouping::OTHER, &[&a, &c])]);
+                    root.reorder(SortList::Moving, next, cx);
+                };
+                let told = |root: &Root| root.sidebar.move_error.as_ref().map(|(text, _)| text.to_string());
+                let before = groups_of(&[("h1", &[]), ("h2", &[]), (grouping::OTHER, &["/a", "/b", "/c"])]);
+                assert_eq!(shown_groups(root), before);
+
+                // Not connected: neither is sent.
+                dropped(root, cx);
+                let error = told(root).expect("why neither was sent");
+                assert!(error.starts_with("「b」「c」を移せませんでした（"), "{error}");
+                assert_eq!(shown_groups(root), before);
+
+                let (sent, server) = connected_hub(root, 4, cx);
+                let answers = [
+                    (
+                        ["見出しがありません"; 2],
+                        "「b」「c」を移せませんでした（見出しがありません）。",
+                    ),
+                    (
+                        ["見出しがありません", "書き込めません"],
+                        "「b」「c」を移せませんでした（見出しがありません、書き込めません）。",
+                    ),
+                ];
+                for (reasons, sentence) in answers {
+                    dropped(root, cx);
+                    let asked: [serde_json::Value; 2] =
+                        std::array::from_fn(|_| sent.recv_timeout(Duration::from_secs(5)).unwrap());
+                    assert_eq!([&asked[0]["path"], &asked[1]["path"]], ["/b", "/c"]);
+                    assert_eq!(
+                        shown_groups(root),
+                        groups_of(&[("h1", &["/b", "/c"]), ("h2", &[]), (grouping::OTHER, &["/a"])])
+                    );
+                    // The answers come in another order.
+                    for i in [1, 0] {
+                        assert_eq!(told(root), None, "one is not answered yet");
+                        let refused = CommandResult {
+                            ok: false,
+                            error: Some(reasons[i].into()),
+                            ..Default::default()
+                        };
+                        root.place_result(asked[i]["requestId"].as_str().unwrap(), &refused, cx);
+                    }
+                    assert_eq!(told(root).as_deref(), Some(sentence));
+                    assert_eq!(shown_groups(root), before);
+                }
 
                 if let Screen::Connected(live) = &mut root.screen
                     && let Some((client, _)) = live.ws.take()

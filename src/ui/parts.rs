@@ -1602,6 +1602,27 @@ mod tests {
         assert_eq!(root.read_with(cx, |root, _| root.palette_scroll.item_count()), 0);
     }
 
+    // gasho-web's `title` of a row's second line, which is cut at the palette's width.
+    #[test]
+    fn a_row_of_the_palette_tells_its_second_line_in_full_under_the_pointer() {
+        let folder = format!("/home/me/{}", "とても長い名前のフォルダー".repeat(6));
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            let mut session = idle();
+            session["cwd"] = json!(folder);
+            session["name"] = json!("会話の名前");
+            serving(root, session);
+            root.palette = Some(0);
+        });
+        root.update(cx, |root, cx| root.set_value(PALETTE, "会話の名前", cx));
+        cx.run_until_parked();
+        let shown = cx.debug_bounds("palette-row-0").expect("the session's row");
+        let (said, _) = super::super::tooltip::said_over(cx, "palette-note-0").expect("its second line in full");
+        assert!(said.contains(gasho_gpui::worktree::basename(&folder)), "{said}");
+        let note = cx.debug_bounds("palette-note-0").expect("drawn");
+        assert!(note.right() <= shown.right(), "cut in the row: {note:?} in {shown:?}");
+    }
+
     #[test]
     fn the_palette_s_rows_fill_its_width_inside_the_padding() {
         let mut app = TestAppContext::single();

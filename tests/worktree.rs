@@ -1466,3 +1466,48 @@ fn the_deepest_git_folder_wins_at_component_boundaries_on_either_platform() {
         assert_eq!(found[&key("m", child)], key("m", parent));
     }
 }
+
+// gasho-web's `isReactionFolder`: a folder kept while its session was not yet known as a Reaction's conversation.
+#[test]
+fn a_kept_folder_of_a_reaction_s_conversation_is_not_listed() {
+    let machine: MachineInfo = serde_json::from_value(serde_json::json!({
+        "id": "m1", "name": "box", "connected": true,
+        "sessions": [
+            {"sessionId": "c1", "cwd": "/state/reactions/a1", "managed": true, "status": "idle", "automationId": "a1"},
+            {"sessionId": "c2", "cwd": "/chats/two", "managed": true, "status": "idle"}
+        ],
+        "automations": [
+            {"id": "a1", "name": "ci-fix", "enabled": true, "chatSessionId": "c1"},
+            {"id": "a2", "name": "review", "enabled": true, "chatSessionId": "c2"},
+            {"id": "a3", "name": "tidy", "enabled": true}
+        ]
+    }))
+    .unwrap();
+    let kept = Kept {
+        worktrees: [
+            "/state/reactions/a1",
+            // The conversation of a2, which only a2 tells yet.
+            "/chats/two",
+            // Beside another's conversation: a Reaction's removed since.
+            "/state/reactions/gone",
+            // Named for a Reaction.
+            "/old/reactions/a3",
+            "/old/reactions/notes",
+            "/repo/a3",
+            "/loose",
+        ]
+        .map(|path| Remembered {
+            machine: "m1".into(),
+            path: path.into(),
+            label: basename(path).into(),
+            repo: None,
+            git: false,
+            branch: None,
+            repo_folder: None,
+        })
+        .into(),
+        parents: vec![],
+    };
+    let listed: Vec<String> = worktrees_with(&[machine], &kept).into_iter().map(|e| e.path).collect();
+    assert_eq!(listed, ["/old/reactions/notes", "/repo/a3", "/loose"]);
+}

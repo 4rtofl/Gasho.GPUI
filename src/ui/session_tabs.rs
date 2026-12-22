@@ -3258,8 +3258,8 @@ mod dragging {
     }
 
     // gasho-web's `pin` and `pinSession` (4rtofl/Gasho.Web#370): pinned, a tab goes after the pinned ones; unpinned,
-    // before the others, at once; gasho-daemon keeps which are, for every screen. Refused, the tabs go back to the order
-    // they were in, and why shows at the top of the screen.
+    // before the others, at once; gasho-daemon keeps which are, for every screen. Refused, the tab goes back where it
+    // was, and why shows at the top of the screen.
     #[cfg(feature = "canary")]
     #[test]
     fn a_tab_pinned_from_its_menu_goes_after_the_pinned_and_back_where_it_was_when_that_is_refused() {
@@ -3314,9 +3314,39 @@ mod dragging {
         assert_eq!((&sent["sessionId"], &sent["pinned"]), (&json!("s1"), &json!(false)));
         assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s3", "s1", "s2"]))]));
         answer(&root, cx, &sent, json!({"ok": false}), None);
-        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s1", "s3", "s2"]))]));
+        // The order they start in, the pinned ones first: nothing is kept.
+        assert_eq!(saved(&path), BTreeMap::new());
         assert_eq!(shown(cx, &three), ["s1", "s3", "s2"]);
         assert_eq!(notice(&root, cx).as_deref(), Some("タブの固定を解除できませんでした。"));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // gasho-web's `putBack`: refused, only the tab pinned goes back, before the one it was before; the others stay in
+    // the order they were dragged into while the answer was awaited.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn a_tab_refused_to_be_pinned_goes_back_alone_among_the_tabs_moved_meanwhile() {
+        let (url, next) = ws_hub(&["session.pin"]);
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_of(&mut app, &path, &four(&[]), 1400.);
+        root.update(cx, |root, cx| {
+            connect_for_test(root, &url, cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+
+        pick_pin(&root, cx, "s3");
+        let sent = next();
+        assert_eq!(shown(cx, &FOUR), ["s3", "s1", "s2", "s4"]);
+        let s2 = tab(cx, "s2").center();
+        drag(&root, cx, "s1", s2);
+        assert_eq!(shown(cx, &FOUR), ["s3", "s2", "s1", "s4"]);
+
+        answer(&root, cx, &sent, json!({"ok": false}), None);
+        settle(&root, cx);
+        assert_eq!(shown(cx, &FOUR), ["s2", "s1", "s3", "s4"]);
+        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s2", "s1", "s3", "s4"]))]));
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 

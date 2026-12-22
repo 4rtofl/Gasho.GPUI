@@ -628,6 +628,62 @@ mod tests {
         assert!(!sidebar_items::changed(&first, &SidebarItems::default()));
     }
 
+    // gasho-web's `sort.item(id)` on the whole row, but its `button`s: pressed anywhere else, it is dragged.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn an_item_is_dragged_by_any_part_of_its_row_but_its_buttons() {
+        use gpui::{Bounds, Modifiers, MouseButton, Pixels, point};
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| {
+            let mut root = root_for_test("", "", cx);
+            set_up(live(&mut root), json!({"order": [], "hidden": []}));
+            root
+        });
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        root.update(cx, |root, cx| {
+            root.go(Route::Settings, cx);
+            root.settings.show_sidebar();
+        });
+        let redraw = |cx: &mut VisualTestContext| {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        };
+        redraw(cx);
+        let bounds = |cx: &mut VisualTestContext, id: &str| -> Bounds<Pixels> {
+            let selector = format!("sidebar-item-{id}");
+            cx.debug_bounds(selector.clone().leak())
+                .unwrap_or_else(|| panic!("{selector} is drawn"))
+        };
+        let chat = bounds(cx, CHAT).center();
+        // The order it would be dropped in, dragged from `from` to where Chat's row is.
+        let dragged = |cx: &mut VisualTestContext, from: Bounds<Pixels>| -> Option<Vec<String>> {
+            let (none, held) = (Modifiers::none(), Some(MouseButton::Left));
+            cx.simulate_mouse_down(from.center(), MouseButton::Left, none);
+            cx.simulate_mouse_move(from.center() + point(px(0.), px(10.)), held, none);
+            for _ in 0..2 {
+                cx.simulate_mouse_move(point(from.center().x, chat.y), held, none);
+                redraw(cx);
+            }
+            let order = root.read_with(cx, |root, _| {
+                root.settings.items.sort.order(&()).map(<[String]>::to_vec)
+            });
+            root.update(cx, |root, cx| root.cancel_sidebar_item_drag(cx));
+            cx.simulate_mouse_up(point(px(1.), px(1.)), MouseButton::Left, none);
+            redraw(cx);
+            order
+        };
+        // In the middle of the row is its name.
+        let row = bounds(cx, "home");
+        let order = dragged(cx, row).expect("dragged by its name");
+        assert_eq!(order[..2], [CHAT, "home"]);
+        for button in ["chevron-down-home", &format!("switch-{CHAT}")] {
+            let button = bounds(cx, button);
+            assert_eq!(dragged(cx, button), None, "{button:?}");
+        }
+    }
+
     // 4rtofl/Gasho.GPUI#464: gasho-hub sends no `sidebarItems` until they are first set, and none again once they are
     // put back. The first change from there is sent and shown at once, the sidebar follows gasho-hub's once it sends
     // it, and once put back the card stays, gasho-hub sending none again.

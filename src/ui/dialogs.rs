@@ -62,6 +62,8 @@ mod session_remove;
 mod session_rename;
 #[cfg(feature = "canary")]
 pub(super) mod switch_account;
+#[cfg(all(test, target_os = "linux"))]
+mod text_tests;
 use super::accounts::unified::{self, Provider};
 pub use account_add::AccountAdd;
 use bulk_remove::BulkRemove;
