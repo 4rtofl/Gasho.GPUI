@@ -1152,6 +1152,26 @@ fn a_record_s_event_takes_no_one_back_who_went_elsewhere_before_the_turns_came(a
     }
 }
 
+// 4rtofl/Gasho.Epic#1234 (6-13): nor is one who went back to the list of a narrow window, once it is wide again and
+// opens the conversation by itself.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn a_record_s_event_is_forgotten_once_back_at_the_list_of_a_narrow_window(app: &mut TestAppContext) {
+    let (root, cx) = records_with_two_posts(app);
+    cx.simulate_resize(size(gpui::px(600.), gpui::px(900.)));
+    redraw(&root, cx);
+    root.update(cx, |root, cx| root.open_reaction_post("m1", "a1", "p1", cx));
+    redraw(&root, cx);
+    let back = at(cx, "reactions-back").expect("the arrow back");
+    cx.simulate_click(back.center(), Modifiers::none());
+    redraw(&root, cx);
+    assert!(at(cx, "reaction-chat").is_none(), "the list alone");
+    cx.simulate_resize(size(gpui::px(1280.), gpui::px(900.)));
+    redraw(&root, cx);
+    c1_turns_come(&root, cx);
+    assert_eq!(post_shown(&root, cx), (Some("p2".to_owned()), 4));
+}
+
 /// `transcript.page` of r1, with the entries `start..end` of `total`, and the turns when it is the latest page.
 fn r1_page_json(start: u64, end: u64, total: u64, turns: Option<serde_json::Value>) -> serde_json::Value {
     let mut page = json!({"type": "transcript.page", "machine": "m1", "sessionId": "r1", "start": start, "total": total,
