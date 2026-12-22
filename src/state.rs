@@ -3222,7 +3222,7 @@ impl Machines {
                 match self.notifications.iter_mut().find(|n| n.id == notification.id) {
                     Some(known) => *known = notification,
                     None => {
-                        self.notifications.push(notification);
+                        self.notifications.insert(0, notification);
                         self.trim_notifications();
                     }
                 }
