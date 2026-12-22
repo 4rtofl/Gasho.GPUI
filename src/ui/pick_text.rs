@@ -269,7 +269,7 @@ impl PickText {
     #[cfg(feature = "canary")]
     pub(super) fn colored(self, colors: Vec<(std::ops::Range<usize>, gpui::Hsla)>) -> Self {
         Self {
-            text: self.text.colored(colors),
+            drawn: self.drawn.colored(colors),
             ..self
         }
     }
