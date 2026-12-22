@@ -325,6 +325,8 @@ impl<E: Styled + IntoElement + 'static> Element for Ringed<E> {
                 vec![(outer, corners, self.color)]
             };
             for (outer, corners, color) in rings {
+                #[cfg(test)]
+                drawn::rounded(corners);
                 window.paint_quad(quad(
                     outer,
                     corners,
@@ -338,23 +340,32 @@ impl<E: Styled + IntoElement + 'static> Element for Ringed<E> {
     }
 }
 
-/// How many rings were drawn, and in what color the last: the tests' measure of them.
+/// How many rings were drawn, and in what color and how round the last: the tests' measure of them.
 #[cfg(test)]
 pub(super) mod drawn {
     use std::cell::Cell;
 
-    use gpui::Hsla;
+    use gpui::{Corners, Hsla, Pixels};
 
     thread_local! {
         static TIMES: Cell<usize> = const { Cell::new(0) };
         static LAST: Cell<Option<Hsla>> = const { Cell::new(None) };
         static OUTLINE: Cell<bool> = const { Cell::new(false) };
+        static CORNERS: Cell<Option<Corners<Pixels>>> = const { Cell::new(None) };
     }
 
     pub(super) fn count(color: Hsla, outline: bool) {
         OUTLINE.set(outline);
         TIMES.set(TIMES.get() + 1);
         LAST.set(Some(color));
+    }
+
+    pub(super) fn rounded(corners: Corners<Pixels>) {
+        CORNERS.set(Some(corners));
+    }
+
+    pub(super) fn last_corners() -> Option<Corners<Pixels>> {
+        CORNERS.get()
     }
 
     pub(in crate::ui) fn times() -> usize {
@@ -504,6 +515,7 @@ mod tests {
 
     struct Button {
         focus: FocusHandle,
+        radius: Pixels,
     }
 
     impl Render for Button {
@@ -513,7 +525,7 @@ mod tests {
                     .id("button")
                     .debug_selector(|| "button".into())
                     .size_20()
-                    .rounded(px(10.))
+                    .rounded(self.radius)
                     .track_focus(&self.focus)
                     .focus_ring(Some(&self.focus)),
             )
@@ -525,6 +537,7 @@ mod tests {
         let mut app = TestAppContext::single();
         let (button, cx) = app.add_window_view(|_, cx| Button {
             focus: cx.focus_handle(),
+            radius: px(10.),
         });
         let rings = |cx: &mut gpui::VisualTestContext| {
             let before = drawn::times();
@@ -547,5 +560,21 @@ mod tests {
 
         cx.simulate_click(at, Modifiers::none());
         assert_eq!(rings(cx), 0, "clicked again");
+    }
+
+    // `rounded_full` is a radius of 9999px, which gpui cuts to the control's own as it draws it: a ring with corners
+    // larger than itself is not seen.
+    #[test]
+    fn the_ring_of_a_round_button_is_as_round_as_the_button_is_drawn() {
+        let mut app = TestAppContext::single();
+        let (button, cx) = app.add_window_view(|_, cx| Button {
+            focus: cx.focus_handle(),
+            radius: px(9999.),
+        });
+        cx.simulate_keystrokes("tab");
+        cx.update(|window, cx| window.focus(&button.read(cx).focus.clone(), cx));
+        cx.update(|_, cx| cx.notify(button.entity_id()));
+        let size = cx.debug_bounds("button").expect("drawn").size;
+        assert_eq!(drawn::last_corners(), Some(Corners::all(size.height / 2. + px(2.))));
     }
 }
