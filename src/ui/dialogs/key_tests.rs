@@ -81,7 +81,7 @@ fn draw(root: &Entity<Root>, cx: &mut VisualTestContext) {
 }
 
 /// `keys` pressed and let go one after another, as GPUI clicks what has the focus as Enter and Space are let go.
-fn press(root: &Entity<Root>, cx: &mut VisualTestContext, keys: &str) {
+fn press(root: &Entity<Root>, cx: &mut VisualTestContext, keys: &'static str) {
     for key in keys.split(' ') {
         cx.simulate_keystrokes(key);
         cx.simulate_event(gpui::KeyUpEvent {
