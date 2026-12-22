@@ -1616,16 +1616,16 @@ mod tests {
             let chats = &root.chat_live().unwrap().chat.chats;
             chats[&key].error.clone().expect("it is told")
         };
-        let starts: [(fn(Key) -> Operation, &str); 2] = [
-            (Operation::Launch, "セッションは起動しましたが、"),
-            (Operation::Resume, "会話は再開しましたが、"),
+        let starts = [
+            (Operation::Launch(key.clone()), "セッションは起動しましたが、"),
+            (Operation::Resume(key.clone()), "会話は再開しましたが、"),
         ];
         for (start, before) in starts {
             let root = app.new(|cx| super::super::tests::root_for_test("", "", cx));
             root.update(app, |root, cx| {
                 open_chat_taking_files(root);
                 let pending = &mut root.chat_live().unwrap().chat.pending;
-                pending.insert("start".into(), start(key.clone()));
+                pending.insert("start".into(), start);
                 // Nothing is connected: what would keep it cannot be asked.
                 root.chat_result("start", Ok(json!("started")), cx);
                 assert_eq!(told(root), format!("{before}{WHY}"));
