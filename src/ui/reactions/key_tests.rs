@@ -87,6 +87,20 @@ fn enter_opens_the_conversation_or_the_records_of_the_row_tab_comes_to(app: &mut
 }
 
 #[gpui::test]
+fn enter_goes_back_to_the_list_of_a_narrow_window(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 600., true, Route::Automations);
+    cx.update(|window, _| window.activate_window());
+    settle(&root, cx);
+    tab_to(&root, cx, "automations:reaction-row-m1/a2");
+    press_and_let_go(&root, cx, "enter");
+    assert_eq!(open(&root, cx).as_deref(), Some("a2"));
+    settle(&root, cx);
+    tab_to(&root, cx, "automations:reactions-back");
+    press_and_let_go(&root, cx, "enter");
+    assert!(root.read_with(cx, |root, _| root.reactions.pane == Pane::Latest));
+}
+
+#[gpui::test]
 fn the_buttons_of_the_heading_are_pressed_by_the_keys(app: &mut TestAppContext) {
     let (root, cx) = screen(app);
     let sent = root.update(cx, |root, cx| {
@@ -131,7 +145,11 @@ fn the_buttons_of_the_heading_are_pressed_by_the_keys(app: &mut TestAppContext) 
     press_and_let_go(&root, cx, "enter");
     settle(&root, cx);
     press_and_let_go(&root, cx, "enter");
-    assert!(asked(&root, cx), "Enter again removes nothing");
+    assert!(asked(&root, cx));
+    assert!(
+        !root.read_with(cx, |root, _| root.reactions.removing("m1/a1")),
+        "Enter again removes nothing"
+    );
     tab(&root, cx, false);
     assert_eq!(at(&root, cx), "automations:reaction-remove-yes");
     tab(&root, cx, false);
@@ -226,7 +244,7 @@ fn tab_comes_to_the_controls_of_a_post_and_enter_presses_them(app: &mut TestAppC
     );
     let copied = |root: &Entity<Root>, cx: &mut VisualTestContext| {
         root.read_with(cx, |root, _| {
-            root.detail_ref().and_then(|detail| detail.copied.clone()).is_some()
+            root.detail_ref().is_some_and(|detail| detail.copied.is_some())
         })
     };
     assert!(!copied(&root, cx));
