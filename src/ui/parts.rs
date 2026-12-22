@@ -391,7 +391,6 @@ impl Render for Shell {
                 this.drag_edges(event, cx);
                 this.drag_panel_image(event, cx);
                 this.drag_attached_image(event, cx);
-                this.drag_sorted(event.position, cx);
                 this.drag_tab(event.position, cx);
                 this.drag_home_tile(event.position, cx);
                 this.drag_sidebar_item(event.position, cx);
@@ -414,7 +413,6 @@ impl Render for Shell {
                     this.release_edges(cx);
                     this.stop_panel_image_drag(cx);
                     this.stop_attached_image_drag(cx);
-                    this.release_sorted(cx);
                     this.release_tab(cx);
                     this.release_home_tile(cx);
                     this.release_sidebar_item(cx);
@@ -424,6 +422,8 @@ impl Render for Shell {
             .size_full()
             .bg(BACKGROUND())
             .map(window_text)
+            // Before all the rest, for a click to know the drag it ends: gpui tells the last drawn of the mouse first.
+            .child(follow_sorted(&self.root))
             .child(Beneath {
                 over: AnyView::from(self.root.clone())
                     .cached(StyleRefinement::default().size_full())
@@ -473,6 +473,29 @@ impl Render for Shell {
                 )
             })
     }
+}
+
+/// Follows the row of the sidebar held wherever the mouse goes in the window, as gasho-web's listeners on `window`: the
+/// drawer of a narrow window and its backdrop keep the mouse from what they are drawn over, the window's view too.
+fn follow_sorted(root: &Entity<Root>) -> impl IntoElement {
+    let (moved, released) = (root.clone(), root.clone());
+    canvas(
+        |_, _, _| {},
+        move |_, (), window, _| {
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase.bubble() {
+                    moved.update(cx, |this, cx| this.drag_sorted(event.position, cx));
+                }
+            });
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                if phase.bubble() && event.button == MouseButton::Left {
+                    released.update(cx, |this, cx| this.release_sorted(cx));
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 /// `over` laid out and prepainted first, and `under` after it, once `over` has laid out where it goes; `under` painted
@@ -1602,6 +1625,27 @@ mod tests {
         assert_eq!(root.read_with(cx, |root, _| root.palette_scroll.item_count()), 0);
     }
 
+    // gasho-web's `title` of a row's second line, which is cut at the palette's width.
+    #[test]
+    fn a_row_of_the_palette_tells_its_second_line_in_full_under_the_pointer() {
+        let folder = format!("/home/me/{}", "とても長い名前のフォルダー".repeat(6));
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1400., |root| {
+            let mut session = idle();
+            session["cwd"] = json!(folder);
+            session["name"] = json!("会話の名前");
+            serving(root, session);
+            root.palette = Some(0);
+        });
+        root.update(cx, |root, cx| root.set_value(PALETTE, "会話の名前", cx));
+        cx.run_until_parked();
+        let shown = cx.debug_bounds("palette-row-0").expect("the session's row");
+        let (said, _) = super::super::tooltip::said_over(cx, "palette-note-0").expect("its second line in full");
+        assert!(said.contains(gasho_gpui::worktree::basename(&folder)), "{said}");
+        let note = cx.debug_bounds("palette-note-0").expect("drawn");
+        assert!(note.right() <= shown.right(), "cut in the row: {note:?} in {shown:?}");
+    }
+
     #[test]
     fn the_palette_s_rows_fill_its_width_inside_the_padding() {
         let mut app = TestAppContext::single();
@@ -2612,6 +2656,34 @@ mod tests {
                 |root, _| matches!(&root.screen, Screen::Connected(live) if live.protocol.is_some())
             ),
             "told until a connection says otherwise"
+        );
+    }
+
+    // gasho-web's `go({ name: "devices", section: "updates" })`, which the band's button does.
+    #[test]
+    fn the_band_s_button_opens_the_devices_at_their_updates() {
+        let mut app = TestAppContext::single();
+        // Low, so that the screen has more than it shows.
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(root, idle());
+            live(root).protocol = Some(ProtocolMismatch::HubTooOld(0));
+        });
+        cx.simulate_resize(size(px(1400.), px(400.)));
+        root.update(cx, |root, cx| root.go(Route::Devices, cx));
+        cx.run_until_parked();
+        let top = cx.debug_bounds("devices-summary").expect("the updates are drawn").top();
+
+        root.update(cx, |root, cx| root.go(Route::Home, cx));
+        cx.run_until_parked();
+        let action = cx.debug_bounds("protocol-action").expect("the band has its button");
+        cx.simulate_click(action.center(), gpui::Modifiers::none());
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(route(&root, cx), Route::Devices);
+        let updates = cx.debug_bounds("devices-summary").expect("the updates are drawn").top();
+        assert!(
+            updates < top,
+            "{updates:?}, and {top:?} where the screen opens at its top"
         );
     }
 

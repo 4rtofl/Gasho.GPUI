@@ -32,6 +32,7 @@ use super::fonts::{is_cjk, mono_text};
 use super::icons::icon;
 use super::reply_visuals;
 use super::rich_text::{CODE_ROOM, Inlines, Link, Piece, RichText, Title, rich_text, runs_of};
+use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{BUTTON_KEYS, Stop, act};
 use super::theme::*;
 use super::{Detail, MediaEntry, Root};
@@ -620,6 +621,8 @@ impl Md<'_> {
                                 self.piece(mono_text(drawn), mark)
                             }),
                     )
+                    .scrollbars()
+                    .handle(code_stop.scroll())
                     .focus_ring(Some(&code_stop.focus))
                     .ring_color(RING())
                     .inset(),
@@ -702,6 +705,7 @@ impl Md<'_> {
                 outline: self.look == Look::Text,
                 picks: (self.picks).map(|picks| (picks.clone(), path.inside(key.to_owned(), Kind::Block))),
             })
+            .scrollbars()
     }
 }
 
@@ -749,7 +753,8 @@ pub(super) fn figure_table(key: &str, table: &reply_visual::Table) -> Div {
                     rows: table.rows.iter().map(|row| cells(row)).collect(),
                     outline: false,
                     picks: None,
-                }),
+                })
+                .scrollbars(),
         )
         .when_some(table.note.clone(), |frame, note| {
             frame.child(
@@ -767,7 +772,7 @@ pub(super) fn figure_table(key: &str, table: &reply_visual::Table) -> Div {
 
 /// A box that scrolls sideways (`overflow-x-auto`) only for a sideways scroll: the wheel scrolls what it is in. It
 /// takes the trackpad's swipes ([`takes_swipes`]).
-fn sideways_only(mut scroll: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
+pub(super) fn sideways_only(mut scroll: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
     scroll.style().restrict_scroll_to_axis = Some(true);
     takes_swipes(scroll)
 }

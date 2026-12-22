@@ -321,6 +321,7 @@ fn content(
         .child(close_button(&drawn));
     let body = match selected_machine(live, launcher) {
         None => div()
+            .debug_selector(|| "launcher-no-machine".into())
             .tw_text_sm()
             .text_color(MUTED_FG())
             .child("起動できる working server がありません。接続していて、セッションの端末を作れる working server が必要です（gasho-daemon の doctor の「端末」）。")
@@ -1152,6 +1153,30 @@ mod window_tests {
         root.update(cx, |root, cx| root.new_session(LaunchPlacement::Modal, cx));
         cx.run_until_parked();
         cx
+    }
+
+    // gasho-web's `LaunchDialog`: with no working server to start on, it opens and says what is needed.
+    #[test]
+    fn with_no_working_server_to_start_on_the_dialog_says_what_is_needed() {
+        for machines in [
+            json!([]),
+            json!([{"id": "m1", "name": "box", "connected": true, "canLaunch": false}]),
+        ] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window_for_test(&mut app, |cx| {
+                let mut root = root_for_test("m1", "s1", cx);
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list = serde_json::from_value(machines.clone()).unwrap();
+                root
+            });
+            cx.simulate_resize(size(px(1280.), px(900.)));
+            root.update(cx, |root, cx| root.new_session(LaunchPlacement::Modal, cx));
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("launcher-no-machine").is_some(), "{machines}");
+            assert_eq!(root.read_with(cx, |root, _| root.notice.clone()), None, "{machines}");
+        }
     }
 
     // gasho-web's `grid gap-3 sm:grid-cols-2`: the working server and the name side by side in a window 640px wide or
