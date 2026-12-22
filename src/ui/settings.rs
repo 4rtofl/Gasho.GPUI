@@ -3709,6 +3709,59 @@ mod screen_tests {
         assert_eq!(at(cx), px(0.));
     }
 
+    // 4rtofl/Gasho.Epic#1234 (5-1), as gasho-web's `useDefaultModel`: the row 「Claude Code」 of the list says the default
+    // model picked by the name it has where it is picked from (Claude Code's list, in Gasho Canary), as it is kept where
+    // it is not there, and 「既定」 for Claude Code's own alone.
+    #[gpui::test]
+    fn the_list_names_the_default_model_picked(app: &mut TestAppContext) {
+        let machine = |plan: &str, catalog: Value| {
+            json!({"id": "m1", "name": "作業用", "connected": true,
+                "claudeSubscriptionType": plan, "modelCatalog": catalog})
+        };
+        let catalog = json!([
+            {"value": "default", "displayName": "Default (recommended)"},
+            {"value": "opus", "displayName": "Opus 5.5"},
+            {"value": "claude-opus-4-8", "displayName": "Opus 4.8", "overflow": true}
+        ]);
+        let (root, cx) = screen(app, json!({"version": "1.0.0"}), machine("max", Value::Null));
+        let mut says = |default_model: Value, machine: Value| {
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                let server = json!({"version": "1.0.0", "defaultModel": default_model});
+                live.machines.server = Some(serde_json::from_value(server).unwrap());
+                live.machines.list = serde_json::from_value(json!([machine])).unwrap();
+                nav::categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send)
+                    .into_iter()
+                    .find(|row| row.id == Category::Claude)
+                    .expect("its row")
+                    .value
+            })
+        };
+        // Gasho has no list to pick from: the five aliases alone.
+        let (picked, alias) = if gasho_gpui::trial::MODEL_CATALOG {
+            ("Opus 4.8・既定", "Opus 5.5・既定")
+        } else {
+            ("claude-opus-4-8・既定", "Opus・既定")
+        };
+        let listed = || machine("max", catalog.clone());
+        assert_eq!(says(json!("claude-opus-4-8"), listed()), picked);
+        assert_eq!(says(json!("opus"), listed()), alias);
+        assert_eq!(says(json!("claude-opus-4-1"), listed()), "claude-opus-4-1・既定");
+        assert_eq!(says(json!("default"), listed()), "Claude Code の既定");
+        assert_eq!(says(Value::Null, listed()), "Claude Code の既定");
+
+        // No list was read: the aliases, Fable among them unless every working server is on the Pro plan.
+        assert_eq!(says(json!("sonnet"), machine("max", Value::Null)), "Sonnet・既定");
+        assert_eq!(says(json!("fable"), machine("max", Value::Null)), "Fable・既定");
+        assert_eq!(says(json!("fable"), machine("pro", Value::Null)), "fable・既定");
+        assert_eq!(
+            says(json!("claude-opus-4-8"), machine("max", Value::Null)),
+            "claude-opus-4-8・既定"
+        );
+    }
+
     // gasho-web's `useDefaultAgent`: the section shows once an agent besides Claude Code can be started somewhere, with
     // Claude Code and those agents to pick from; its description names the one other agent, or says 「選んだエージェント」.
     #[gpui::test]

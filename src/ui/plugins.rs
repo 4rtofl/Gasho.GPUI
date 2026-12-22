@@ -626,6 +626,7 @@ pub(super) fn update_all_button(label: String, running: bool, enabled: bool, lay
     };
     row()
         .id("plugins-update-all")
+        .debug_selector(|| "plugins-update-all".into())
         .max_w_full()
         .min_w_0()
         .gap(px(6.))
@@ -899,9 +900,11 @@ fn setting_row(
 // Linux only, as `ui::tests`, whose Root these use.
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use gpui::TestAppContext;
     use serde_json::json;
 
     use super::super::dialogs::PluginConfirm;
+    use super::super::sidebar::heading::tests::connect_to;
     use super::super::tests::root_for_test;
     use super::*;
 
@@ -1031,6 +1034,154 @@ mod tests {
                 assert!(root.plugins.errors.is_empty());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    /// The answer to a command taken from what [`connect_to`] hands over.
+    fn answer(root: &mut Root, wire: &Value, ok: bool, cx: &mut Context<Root>) {
+        let request_id = wire["requestId"].as_str().expect("its request").to_owned();
+        let answer = if ok {
+            json!({"ok": true})
+        } else {
+            json!({"ok": false, "error": "10 以下にしてください。"})
+        };
+        root.plugins_result(&request_id, &result(answer), cx);
+    }
+
+    /// gasho-hub keeps `value` for the setting `key` of the first plugin, and tells it (`plugins`).
+    fn kept(root: &mut Root, key: &str, value: Value, cx: &mut Context<Root>) {
+        let Screen::Connected(live) = &mut root.screen else {
+            panic!("not connected");
+        };
+        live.machines.plugins[0].values.insert(key.to_owned(), value);
+        root.plugin_fields(cx);
+    }
+
+    fn text_of(root: &Root, key: &str, cx: &App) -> String {
+        let field = &root.plugins.fields[&("github".to_owned(), key.to_owned())];
+        field.input.read(cx).text().to_owned()
+    }
+
+    fn type_in(root: &mut Root, key: &str, text: &str, cx: &mut Context<Root>) {
+        let field = &root.plugins.fields[&("github".to_owned(), key.to_owned())];
+        field.input.clone().update(cx, |input, cx| input.set_text(text, cx));
+    }
+
+    // 4rtofl/Gasho.Epic#1234 (6-3), as gasho-web's `SettingRow`, which sends each change as it is made: what is changed
+    // while the change before it waits for its answer is sent too, the last value of each setting last, and an answer to
+    // an earlier value does not bring that value back.
+    #[gpui::test]
+    fn settings_changed_while_another_change_waits_are_sent_after_it(app: &mut TestAppContext) {
+        let root = app.new(|cx| root_for_test("m1", "s1", cx));
+        root.update(app, |root, cx| {
+            installed(root);
+            root.open_plugin_settings("github", cx);
+            let sent = connect_to(root, vec!["plugin.setting"], cx);
+            let next = || {
+                let wire = sent().expect("the next change is sent");
+                (wire["key"].as_str().unwrap().to_owned(), wire["value"].clone(), wire)
+            };
+            // The number's field left with a click on the checkbox, which is changed; then the number twice more.
+            type_in(root, "limit", "9", cx);
+            root.save_plugin_text("github", "limit", true, cx);
+            root.set_plugin_setting("github", "notify", json!(true), cx);
+            for text in ["7", "6"] {
+                type_in(root, "limit", text, cx);
+                root.save_plugin_text("github", "limit", true, cx);
+            }
+
+            let (key, value, first) = next();
+            assert_eq!((key.as_str(), value), ("limit", json!(9)));
+            // gasho-hub keeps it and tells it, before it answers.
+            kept(root, "limit", json!(9), cx);
+            answer(root, &first, true, cx);
+            assert_eq!(text_of(root, "limit", cx), "6", "what was typed since stays");
+
+            let (key, value, second) = next();
+            assert_eq!((key.as_str(), value), ("notify", json!(true)));
+            answer(root, &second, true, cx);
+            kept(root, "notify", json!(true), cx);
+
+            let (key, value, third) = next();
+            assert_eq!((key.as_str(), value), ("limit", json!(6)), "the last picked");
+            // It answers before it tells it.
+            answer(root, &third, true, cx);
+            assert_eq!(text_of(root, "limit", cx), "6");
+            kept(root, "limit", json!(6), cx);
+            assert_eq!(text_of(root, "limit", cx), "6");
+            assert!(root.plugins.pending.is_empty() && root.plugins.setting_errors.is_empty());
+
+            // Saved now: leaving the field sends nothing, and a change from another device shows in it.
+            root.save_plugin_text("github", "limit", true, cx);
+            assert!(root.plugins.pending.is_empty());
+            kept(root, "limit", json!(4), cx);
+            assert_eq!(text_of(root, "limit", cx), "4");
+        });
+    }
+
+    // One refused is said under it, and does not stop the others that wait.
+    #[gpui::test]
+    fn a_setting_refused_leaves_the_changes_after_it_to_be_sent(app: &mut TestAppContext) {
+        let root = app.new(|cx| root_for_test("m1", "s1", cx));
+        root.update(app, |root, cx| {
+            installed(root);
+            root.open_plugin_settings("github", cx);
+            let sent = connect_to(root, vec!["plugin.setting"], cx);
+            root.set_plugin_setting("github", "limit", json!(30), cx);
+            root.set_plugin_setting("github", "notify", json!(true), cx);
+            let limit = sent().expect("the first");
+            answer(root, &limit, false, cx);
+            let key = ("github".to_owned(), "limit".to_owned());
+            assert_eq!(root.plugins.setting_errors[&key], "10 以下にしてください。");
+            let notify = sent().expect("the one after it");
+            assert_eq!((&notify["key"], &notify["value"]), (&json!("notify"), &json!(true)));
+            answer(root, &notify, true, cx);
+            assert_eq!(root.plugins.setting_errors.len(), 1, "only the one refused");
+            assert!(root.plugins.pending.is_empty());
+        });
+    }
+
+    // 4rtofl/Gasho.Epic#1234 (6-3): a value typed that could not be sent, was refused or lost its answer is not taken
+    // as saved: leaving its field again sends it again, as gasho-web's draft, kept until it is saved. None of those that
+    // waited goes with the next connection.
+    #[gpui::test]
+    fn a_setting_typed_that_was_not_saved_can_be_sent_again(app: &mut TestAppContext) {
+        let root = app.new(|cx| root_for_test("m1", "s1", cx));
+        root.update(app, |root, cx| {
+            installed(root);
+            root.open_plugin_settings("github", cx);
+            let key = |key: &str| ("github".to_owned(), key.to_owned());
+            // No connection: it cannot be sent.
+            type_in(root, "limit", "9", cx);
+            root.save_plugin_text("github", "limit", true, cx);
+            assert!(root.plugins.setting_errors[&key("limit")].starts_with("変えられませんでした。"));
+
+            let sent = connect_to(root, vec!["plugin.setting"], cx);
+            root.save_plugin_text("github", "limit", true, cx);
+            let again = sent().expect("sent as it can be");
+            assert_eq!(again["value"], json!(9));
+            assert!(root.plugins.setting_errors.is_empty(), "no longer said");
+
+            // Refused.
+            answer(root, &again, false, cx);
+            root.save_plugin_text("github", "limit", true, cx);
+            assert_eq!(sent().expect("sent again")["value"], json!(9));
+
+            // The connection is lost, with another change waiting for the answer.
+            type_in(root, "token", "abc", cx);
+            root.save_plugin_text("github", "token", true, cx);
+            root.plugins.connection_lost();
+            assert!(root.plugins.pending.is_empty());
+            for lost in ["limit", "token"] {
+                assert_eq!(root.plugins.setting_errors[&key(lost)], "接続が切れました。", "{lost}");
+            }
+            // Connected again, only what is changed then is sent.
+            let sent = connect_to(root, vec!["plugin.setting"], cx);
+            root.save_plugin_text("github", "token", true, cx);
+            let token = sent().expect("sent again");
+            assert_eq!((&token["key"], &token["value"]), (&json!("token"), &json!("abc")));
+            answer(root, &token, true, cx);
+            assert!(root.plugins.pending.is_empty(), "the other did not wait on");
         });
     }
 
@@ -1235,6 +1386,76 @@ mod tests {
                 }
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // 4rtofl/Gasho.Epic#1234 (6-11), as gasho-web's `usePluginUpdateAll`, which sends each update whatever its plugin
+    // waits for: one waiting for the answer to another command is left for later, not failed, and updated after it.
+    #[gpui::test]
+    fn update_all_updates_a_plugin_after_the_command_it_waits_for(app: &mut TestAppContext) {
+        let root = app.new(|cx| root_for_test("m1", "s1", cx));
+        root.update(app, |root, cx| {
+            let sent = connect_to(root, vec!["plugin.enable", "plugin.update"], cx);
+            let targets = updatable(root);
+            root.go(Route::Plugins, cx);
+            root.set_plugin_enabled("a", false, cx);
+            let enable = sent().expect("a waits for this");
+            assert_eq!(
+                (&enable["type"], &enable["plugin"]),
+                (&json!("plugin.enable"), &json!("a"))
+            );
+
+            root.open_dialog(Dialog::Plugin(PluginConfirm::new(PluginAsk::UpdateAll(targets))), cx);
+            root.confirm_plugin_dialog(cx);
+            for plugin in ["b", "c"] {
+                let update = sent().expect("those that wait for nothing go first");
+                assert_eq!(
+                    (&update["type"], &update["plugin"]),
+                    (&json!("plugin.update"), &json!(plugin))
+                );
+                answer(root, &update, true, cx);
+            }
+            assert!(
+                root.plugins.all.as_ref().unwrap().failures.is_empty(),
+                "a is not failed"
+            );
+            assert!(root.plugins.updating_all(), "a is still to be updated");
+            assert!(update_all_label(&root.plugins, 1).1, "and it is said to be updating");
+
+            answer(root, &enable, true, cx);
+            let update = sent().expect("a is updated after it");
+            assert_eq!(
+                (&update["type"], &update["plugin"]),
+                (&json!("plugin.update"), &json!("a"))
+            );
+            answer(root, &update, true, cx);
+            assert!(!root.plugins.updating_all());
+            assert!(root.plugins.all.as_ref().unwrap().failures.is_empty());
+        });
+    }
+
+    // The connection lost while all that is left waits for another command: the run is over, and another can start.
+    #[gpui::test]
+    fn a_lost_connection_ends_update_all_with_a_plugin_waiting_for_another_command(app: &mut TestAppContext) {
+        let root = app.new(|cx| root_for_test("m1", "s1", cx));
+        root.update(app, |root, cx| {
+            let sent = connect_to(root, vec!["plugin.enable", "plugin.update"], cx);
+            let targets = updatable(root);
+            root.go(Route::Plugins, cx);
+            root.set_plugin_enabled("a", false, cx);
+            sent().expect("a waits for this");
+            root.start_plugin_update_all(targets[..1].to_vec(), cx);
+            assert!(root.plugins.updating_all(), "a waits its turn");
+            assert_eq!(root.plugins.pending.len(), 1);
+
+            root.plugins.connection_lost();
+            assert!(root.plugins.pending.is_empty());
+            assert!(!root.plugins.updating_all());
+            assert_eq!(root.plugins.errors["a"], "接続が切れました。");
+
+            let sent = connect_to(root, vec!["plugin.enable", "plugin.update"], cx);
+            root.start_plugin_update_all(targets[..1].to_vec(), cx);
+            assert_eq!(sent().expect("another run")["type"], "plugin.update");
         });
     }
 

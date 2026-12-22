@@ -600,6 +600,44 @@ fn the_grid_has_a_card_for_each_plugin_installed_or_in_the_catalog_by_name() {
     assert_eq!(tab_counts(&entries), [1, 3, 0]);
 }
 
+// 4rtofl/Gasho.Epic#1234 (6-1), as gasho-web's `pluginEntries`: what a plugin's parts of plugin API 2 (`wasm`) ask of
+// Gasho is among what the plugin asks, once; of the version installed, or else of the catalog's.
+#[test]
+fn a_card_has_what_the_parts_of_plugin_api_2_ask_too() {
+    let infos = [
+        info(
+            json!({"id": "git", "manifest": {"name": "Git", "version": "1.0.0", "permissions": ["session.input"],
+            "wasm": {"api": "2.0", "permissions": ["process", "session.input"], "commands": ["git"]}}}),
+        ),
+        info(json!({"id": "old", "manifest": {"name": "Old", "version": "1.0.0"}})),
+    ];
+    let catalog: PluginCatalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+        {"id": "git", "version": "1.1.0", "api": "1.0"},
+        {"id": "old", "version": "1.1.0", "api": "1.0", "wasm": {"permissions": ["terminal"]}},
+        {"id": "word", "version": "1.1.0", "api": "1.0", "wasm": {"api": "2.0", "permissions": ["process"],
+            "commands": ["claude"]}},
+        {"id": "null", "version": "1.1.0", "api": "1.0", "wasm": {"permissions": null, "commands": null}}]}))
+    .unwrap();
+    let entries = plugin_entries(&infos, Some(&catalog), &HashSet::new());
+    let asks: Vec<(&str, Vec<&str>)> = entries
+        .iter()
+        .map(|e| (e.id.as_str(), e.permissions.iter().map(String::as_str).collect()))
+        .collect();
+    assert_eq!(
+        asks,
+        [
+            ("git", vec!["session.input", "process"]),
+            ("null", vec![]),
+            ("old", vec![]),
+            ("word", vec!["process"]),
+        ]
+    );
+    assert_eq!(
+        permissions_text(&entries[3].permissions).as_deref(),
+        Some("権限：コマンドを動かす")
+    );
+}
+
 #[test]
 fn a_tab_a_genre_and_the_words_of_the_search_box_narrow_the_cards() {
     let (infos, catalog) = grid_fixture();
