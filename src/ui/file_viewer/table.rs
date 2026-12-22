@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! A table of texts, as the process that reads a file (`reader.rs`) answers one and the window draws it (`grid.rs`): a
-//! sheet of an Excel file, and whatever other file is read into rows and columns.
+//! sheet of an Excel file, the rows of a CSV, and whatever other file is read into rows and columns.
 //!
 //! A row is one string of its cells, not a string a cell: a sheet has millions of them, which the window takes in and
 //! lets go of at once.
@@ -27,6 +27,10 @@ const MAX_WIDTH: usize = 60;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Table {
+    /// Its first row is the heading of the others, which are put in order by it (`sort.rs`): such a table has no
+    /// merged cells.
+    #[serde(default)]
+    headed: bool,
     /// Each with its cells up to the last that has a text.
     rows: Vec<String>,
     /// How wide the texts of each column are: in halfwidth characters, up to [`MAX_WIDTH`].
@@ -65,6 +69,15 @@ impl Table {
 
     pub(super) fn is_empty(&self) -> bool {
         self.rows.is_empty()
+    }
+
+    pub(super) fn is_headed(&self) -> bool {
+        self.headed
+    }
+
+    /// The first of its rows, after the heading.
+    pub(super) fn first_row(&self) -> usize {
+        usize::from(self.headed)
     }
 
     pub(super) fn is_cut(&self) -> bool {
@@ -127,6 +140,13 @@ impl Default for TableBuilder {
 }
 
 impl TableBuilder {
+    /// Of a table whose first row is its heading.
+    pub(super) fn headed() -> Self {
+        let mut made = Self::default();
+        made.table.headed = true;
+        made
+    }
+
     pub(super) fn new(merged: impl IntoIterator<Item = Merged>) -> Self {
         let merged: Vec<Merged> = merged.into_iter().take(MAX_MERGED).collect();
         let wide = merged.iter().filter(|m| m.right > m.left).map(|m| (m.top, m.left));
@@ -222,7 +242,7 @@ fn json_len(text: &str) -> usize {
 }
 
 /// How wide `text` is on one line, in halfwidth characters, up to [`MAX_WIDTH`].
-fn text_width(text: &str) -> usize {
+pub(super) fn text_width(text: &str) -> usize {
     let mut width = 0;
     for c in text.chars() {
         width += if is_fullwidth(c) { 2 } else { 1 };

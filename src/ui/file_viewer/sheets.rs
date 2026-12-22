@@ -9,16 +9,16 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gpui::{AnyElement, Context, SharedString, Task, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, SharedString, Task, div, prelude::*, px};
 
 use super::super::Root;
 use super::super::gauge::Pick;
 use super::super::tabs::{ListTab, animated_tab_list};
 use super::super::theme::{MUTED_FG, TwText, border};
 use super::formats::{Contents, Format};
-use super::grid::TablePane;
 use super::reader::{self, Failure};
 use super::table::Table;
+use super::views::View;
 
 /// The most the sheets that are read take together, in bytes: past it, only the one shown is kept.
 const MAX_KEPT: usize = 96 * 1024 * 1024;
@@ -37,7 +37,11 @@ pub(super) struct SheetsPane {
 enum Sheet {
     Unread,
     Reading(Reading),
-    Read(TablePane),
+    Read {
+        view: View,
+        /// About how much memory its table takes, in bytes.
+        size: usize,
+    },
     /// Why it is not shown.
     Said(SharedString),
 }
@@ -55,11 +59,14 @@ impl Drop for Reading {
 }
 
 impl Sheet {
-    fn of(table: Table, cx: &gpui::App) -> Self {
+    fn of(table: Table, cx: &mut App) -> Self {
         if table.is_empty() {
             Sheet::Said(EMPTY.into())
         } else {
-            Sheet::Read(TablePane::new(table, cx))
+            Sheet::Read {
+                size: table.size(),
+                view: View::table(table, cx),
+            }
         }
     }
 }
@@ -71,7 +78,7 @@ impl SheetsPane {
         bytes: Arc<Vec<u8>>,
         names: Vec<String>,
         first: Table,
-        cx: &gpui::App,
+        cx: &mut App,
     ) -> Self {
         let mut sheets = vec![Sheet::of(first, cx)];
         sheets.resize_with(names.len().max(1), || Sheet::Unread);
@@ -84,16 +91,10 @@ impl SheetsPane {
         }
     }
 
-    pub(super) fn table(&self) -> Option<&TablePane> {
+    /// The table shown.
+    pub(super) fn view(&self) -> Option<&View> {
         match self.sheets.get(self.shown)? {
-            Sheet::Read(pane) => Some(pane),
-            _ => None,
-        }
-    }
-
-    pub(super) fn table_mut(&mut self) -> Option<&mut TablePane> {
-        match self.sheets.get_mut(self.shown)? {
-            Sheet::Read(pane) => Some(pane),
+            Sheet::Read { view, .. } => Some(view),
             _ => None,
         }
     }
@@ -102,7 +103,7 @@ impl SheetsPane {
     fn let_go(&mut self) {
         let kept: usize = (self.sheets.iter())
             .map(|sheet| match sheet {
-                Sheet::Read(pane) => pane.size(),
+                Sheet::Read { size, .. } => *size,
                 _ => 0,
             })
             .sum();
@@ -133,9 +134,7 @@ impl SheetsPane {
                 .into_any_element()
         };
         let sheet = match self.sheets.get(self.shown) {
-            Some(Sheet::Read(pane)) => pane
-                .render(("file-viewer-table", self.shown).into(), cx)
-                .into_any_element(),
+            Some(Sheet::Read { view, .. }) => view.drawn().into_any_element(),
             Some(Sheet::Said(why)) => said(why.clone()),
             _ => said("読み込み中…".into()),
         };
@@ -189,7 +188,7 @@ impl Root {
         }
         pane.shown = sheet;
         if let Some(asked) = pane.sheets.get_mut(sheet)
-            && !matches!(asked, Sheet::Read(_))
+            && !matches!(asked, Sheet::Read { .. })
         {
             let stop = Arc::new(AtomicBool::new(false));
             let (command, bytes, stopped) = (reader::command(pane.format, sheet), pane.bytes.clone(), stop.clone());

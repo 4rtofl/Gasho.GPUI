@@ -153,9 +153,13 @@ pub(in crate::ui) fn viewing_file(detail: &Detail) -> bool {
     viewer::is_open(detail)
 }
 
-/// Whether the text of the file open in the Viewer has the keys, which the window then leaves to it.
-pub(in crate::ui) fn file_text_focused(detail: &Detail, window: &Window) -> bool {
-    viewer::text_focused(detail, window)
+/// What the file panel draws the text of a CSV as, in place of its lines (file-viewer, 4rtofl/Gasho.Epic#1265).
+pub(in crate::ui) use super::super::file_viewer::PanelView;
+
+/// Whether the text of the file open in the Viewer has the keys, or the table of a file: the window then leaves them to
+/// it.
+pub(in crate::ui) fn file_text_focused(root: &Root, window: &Window) -> bool {
+    viewer::text_focused(root, window)
 }
 
 pub(in crate::ui) fn close_file(detail: &mut Detail) {

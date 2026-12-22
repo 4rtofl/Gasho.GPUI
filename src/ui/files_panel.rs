@@ -224,6 +224,8 @@ pub(super) struct Files {
     reads: HashMap<FileKey, (FileContent, f64)>,
     /// The text of `file`.
     shown: Option<Shown>,
+    /// What that text is drawn as, beside its Markdown and its picture.
+    pub(super) view: trial::PanelView,
     pub(super) error: Option<String>,
     pub(super) loading: bool,
     drafts: HashMap<FileKey, Draft>,
@@ -270,6 +272,13 @@ impl Files {
             .as_ref()
             .filter(|(_, is_folder)| *is_folder == folder)
             .map(|(key, _)| key)
+    }
+
+    /// Reads the text now shown for what it is drawn as.
+    fn read_view(&mut self, cx: &mut Context<Root>) {
+        let path = self.key(false).map(|key| key.path.clone()).unwrap_or_default();
+        let text = self.shown.as_ref().map(|shown| &shown.text);
+        self.view.read(&path, text, cx);
     }
 
     fn draft(&self) -> Option<&Draft> {
@@ -430,6 +439,7 @@ impl Root {
         self.files.dir = dir;
         self.files.at = at;
         self.files.shown = file.as_ref().and_then(|file| file.text.as_deref()).map(Shown::new);
+        self.files.read_view(cx);
         let image = file.as_ref().and_then(|file| file.image.clone());
         self.files.file = file;
         if self.files.file.is_some() {
@@ -461,6 +471,7 @@ impl Root {
         }
         self.files.at = Some(at);
         self.files.shown = file.text.as_deref().map(Shown::new);
+        self.files.read_view(cx);
         self.files.file = Some(file);
         self.files.text_focus.get_or_insert_with(|| cx.focus_handle());
         self.draw_panel_picture(image, cx);
@@ -996,6 +1007,9 @@ impl Root {
                     }
                 }
                 if active {
+                    if result.ok {
+                        self.files.read_view(cx);
+                    }
                     if result.ok && result.written.is_none() {
                         self.reload_panel(cx);
                     } else if result.ok && is_svg(&key.path) {
@@ -1680,7 +1694,8 @@ fn render_file(
                     b.child(div().text_color(rgb(AMBER_400)).child("未保存の変更があります"))
                 })
                 .when(lines.is_some(), |b| {
-                    b.child(view_options(files, has_views(path) && draft.is_none(), cx))
+                    let drawn = has_views(path) || files.view.is_drawn();
+                    b.child(view_options(files, drawn && draft.is_none(), cx))
                 }),
         );
     }
@@ -1949,6 +1964,11 @@ fn file_view(
     };
     if shown.text.is_empty() {
         return notice("空のファイルです。", MUTED_FG()).into_any_element();
+    }
+    if !files.source
+        && let Some(view) = files.view.render(stage)
+    {
+        return view;
     }
     if is_markdown(path) && !files.source {
         return div()
