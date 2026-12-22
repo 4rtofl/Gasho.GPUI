@@ -1578,6 +1578,7 @@ fn render_history(
                         b.cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| this.resume_from_tabs(&id, cx)))
                     })
+                    .when_some(c.title.clone(), |b, title| b.tooltip(tooltip::text(title)))
                     .child(
                         div()
                             .flex_1()
@@ -2540,6 +2541,52 @@ mod history {
         let button = cx.debug_bounds("tabs-history").expect("the button");
         let list = cx.debug_bounds("history-popover").expect("the list");
         (button, list)
+    }
+
+    // gasho-web's `title={c.title}`.
+    #[test]
+    fn a_past_conversation_s_whole_title_is_said_under_the_pointer() {
+        let mut app = TestAppContext::single();
+        let title = "入力欄の道具とメニューを揃える ".repeat(8);
+        let mut c1 = past("c1", None, "/app-wt");
+        c1.title = Some(title.clone());
+        let mut c2 = past("c2", None, "/app-wt");
+        c2.title = None;
+        let (root, cx) = window_for_test(&mut app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            live(&mut root).machines.list = vec![machine()].into();
+            root.popover = Some(Popover::History);
+            history(&mut root).list = Some(vec![c1, c2]);
+            root
+        });
+        history_drawn(&root, cx, 1440., 900.);
+        let said = tooltip::said_over(cx, "history-c1").expect("it says its title");
+        assert_eq!(said.0, title);
+        assert!(tooltip::said_over(cx, "history-c2").is_none(), "it has none");
+    }
+
+    // Nothing before what went wrong.
+    #[test]
+    fn a_past_conversation_that_cannot_be_asked_for_says_why_alone() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                live(root).machines.list = vec![machine()].into();
+                let why = live(root)
+                    .send(&ClientToHub::SessionInterrupt {
+                        request_id: "r".into(),
+                        machine: "m1".into(),
+                        session_id: "s1".into(),
+                    })
+                    .expect_err("the tests' window has no connection")
+                    .to_string();
+                root.resume_from_tabs("c1", cx);
+                assert_eq!(history(root).error.as_ref().map(|e| e.to_string()), Some(why.clone()));
+                root.read_tab_history(cx);
+                assert_eq!(history(root).error.as_ref().map(|e| e.to_string()), Some(why));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
     }
 
     // The list placed as Radix places it, by where its button is drawn: under it at its left in a wide window; in

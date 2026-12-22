@@ -442,16 +442,22 @@ fn machine_removed_takes_the_machine_off_and_an_unknown_id_changes_nothing() {
     assert_eq!(machines, before);
 }
 
+// gasho-web's `sessionLabel`: the name given to a session Gasho started; the title of the others, whose name comes after.
 #[test]
-fn a_session_is_named_by_name_then_title_then_its_folder() {
+fn a_session_gasho_started_is_named_by_its_name_and_the_others_by_their_title() {
     let mut s = session("/home/a/web");
     s.name = Some("mine".into());
     s.title = Some("Fix the build".into());
+    assert_eq!(display_name(&s), "Fix the build");
+    s.managed = true;
     assert_eq!(display_name(&s), "mine");
     s.name = Some("  ".into());
     assert_eq!(display_name(&s), "Fix the build");
     s.title = Some(String::new());
     assert_eq!(display_name(&s), "web");
+    s.managed = false;
+    s.name = Some("mine".into());
+    assert_eq!(display_name(&s), "mine");
 }
 
 #[test]
@@ -470,7 +476,10 @@ fn the_folder_is_read_from_unix_and_windows_paths() {
 #[test]
 fn a_session_with_no_folder_name_falls_back_to_its_cwd_or_id() {
     assert_eq!(display_name(&session("/")), "/");
-    assert_eq!(display_name(&session("")), "s1");
+    let mut s = session("");
+    assert_eq!(display_name(&s), "s1");
+    s.session_id = "0f3b9c1e-77aa-4c55-8d10-2f6d1c0b9e4a".into();
+    assert_eq!(display_name(&s), "0f3b9c1e", "the head of it");
 }
 
 fn sent(message: &ClientToHub) -> Value {

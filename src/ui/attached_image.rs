@@ -14,6 +14,7 @@ use gpui::{
 };
 
 use super::anim::HoverColorsExt;
+use super::detail::{VIEWER_BUTTON, viewer_icon};
 use super::dock_panel::panel_button;
 use super::tab_stops::{Stops, act};
 use super::theme::{MUTED_FG, RADIUS_XL, TwText, border};
@@ -347,7 +348,8 @@ pub(super) fn render(
         .rounded_full()
         .cursor_pointer()
         .hover_now(|b| b.bg(rgba(0xffffff1a)))
-        .child(icon("x", 20., rgba(0xffffffd9)));
+        .hover_group(VIEWER_BUTTON)
+        .child(viewer_icon("x", 20.));
     let shown = div()
         .flex_1()
         .min_h_0()

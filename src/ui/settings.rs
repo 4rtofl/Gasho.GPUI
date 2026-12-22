@@ -2507,6 +2507,7 @@ fn sample(detail: &Detail, size: u16, cx: &Context<Root>) -> Div {
         pictures: false,
         window_height: px(0.),
         in_card: false,
+        skills: false,
         data_table: false,
         github_refs: false,
         visual_turn: super::detail::VisualTurn::Past,
