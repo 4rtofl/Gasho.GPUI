@@ -331,10 +331,8 @@ mod tests {
     const NOW: f64 = 1_800_000_000_000.;
 
     fn missed_ids(notifications: Vec<GashoNotification>, known: &[&str]) -> Vec<String> {
-        let machines = Machines {
-            notifications,
-            ..Default::default()
-        };
+        let mut machines = Machines::default();
+        machines.notifications = notifications;
         let known = known.iter().map(|&id| id.to_owned()).collect();
         missed(&machines, &known, &on(&["done"]), false, NOW)
             .into_iter()
