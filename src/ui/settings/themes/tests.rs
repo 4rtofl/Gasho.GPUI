@@ -81,7 +81,7 @@ fn assert_drawn_in_light(cx: &mut VisualTestContext) {
     for (var, color) in ROOT {
         assert_eq!(theme::color(var), rgb(color), "{var:?}");
     }
-    assert_eq!(rgb(AMBER_400), rgb(0xbb4d00));
+    assert_eq!(rgb(AMBER_400), rgb(0x973c00));
     assert_eq!(overlay(0x1a), gpui::rgba(0x0000001a));
     assert_eq!(egpui_appearance(cx), egpui::Appearance::Light);
 }
