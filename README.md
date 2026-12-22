@@ -99,7 +99,7 @@ macOS と Linux では、起動したときにアプリがアイコンを出し�
 
 `vendor/oxml-layout` は、rpptx が使う crate `oxml-layout` 0.16.0 の写しです。`Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。
 
-- `oxml-layout` 0.16.0 は、`icu_segmenter` を `=2.3.0` と指定しています。`Cargo.lock` の `icu_segmenter` は 1 つなので、そのまま足すと、gpui と Gasho（Stable）が使う `icu_segmenter` と、一緒に決まる ICU の crate が、2.4.0 から 2.3.0 に下がります
+- `oxml-layout` 0.16.0 は、`icu_segmenter` を `=2.3.0` と指定しています。Gasho が直接使う `icu_normalizer` 2.4 は ICU の crate の 2.4 を求めるので、そのまま足すと、両方に合う版が無く、依存が決まりません（`cargo` がエラーで止まります）
 - 変えたのは、写しの `Cargo.toml` の `icu_segmenter` の版（`=2.3.0` を `2.3` に）だけです。`fonts/*.ttf` は、その crate の試験だけが読むので入れていません（プログラムに入るのは `fonts/*.ttf.zlib`）
 - rpptx を上げるときは、同じ版の `oxml-layout` で写しを作り直します。版を `=` で留めない `oxml-layout` が出たら、写しと `[patch.crates-io]` を消します
 
