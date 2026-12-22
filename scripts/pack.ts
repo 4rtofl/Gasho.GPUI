@@ -8,7 +8,7 @@
 //   gasho-gpui-linux-x64.tar.gz      of the archive (no folder above it), gasho-gpui on macOS and Linux,
 //   gasho-gpui-windows-x64.zip       gasho-gpui.exe on Windows, and beside it the licenses of the fonts and the icon
 //                                    it carries (LICENSES)
-//   gasho-gpui-darwin-arm64.zip      Gasho Canary.app, signed and zipped on a Mac (native.ts, app.ts): put here as it is,
+//   gasho-gpui-darwin-arm64.zip      Gasho Canary.app or Gasho.app, signed and zipped on a Mac (native.ts, app.ts): put here as it is,
 //                                    so that nothing touches the app. darwin-arm64-app in manifest.json, beside
 //                                    darwin-arm64's .tar.gz, whose form stays: the installers already out look for
 //                                    gasho-gpui at its top
@@ -24,7 +24,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
-import { APP, APP_ARCHIVE, APP_PLATFORM, APP_ZIP } from "./app.ts";
+import { APP_ARCHIVE, APP_PLATFORM, APP_ZIP } from "./app.ts";
 import { binaryName, NATIVE, RELEASE_TARGETS, ROOT, SOURCE_FILE, sourceHash } from "./native.ts";
 
 export const PACKAGE = "gasho-gpui";
@@ -241,7 +241,7 @@ export function pack(root = ROOT): Manifest {
   if (process.env.GASHO_NATIVE_REQUIRED === "1" && missing.length > 0) throw new Error(`no gasho-gpui built for ${missing.join(", ")} in native/`);
   const app = path.join(native, "darwin-arm64", APP_ZIP);
   const hasApp = platforms.includes("darwin-arm64") && fs.existsSync(app);
-  if (process.env.GASHO_NATIVE_REQUIRED === "1" && !hasApp) throw new Error(`no ${APP} built for darwin-arm64 in native/`);
+  if (process.env.GASHO_NATIVE_REQUIRED === "1" && !hasApp) throw new Error("no app built for darwin-arm64 in native/");
 
   // Only the programs built from this source.
   const source = sourceHash(root);

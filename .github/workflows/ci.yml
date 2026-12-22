@@ -96,7 +96,7 @@ jobs:
       # minutes: only the profile differs from the release's, and it is signed and checked the same way
       # (scripts/native.ts). Unpacked from its archive, it is started paired with a stand-in gasho-hub, and must connect,
       # open its window and keep running under the hardened runtime (scripts/check-launch.ts); so is the app, from its
-      # zip. It is Gasho Canary, as the release builds it until 4rtofl/Gasho.Epic#1017: only it has an app.
+      # zip. First Gasho Canary, as the release of every 15 minutes builds it (release.yml).
       - if: matrix.platform == 'darwin-arm64'
         uses: actions/setup-node@v4
         with:
@@ -125,6 +125,19 @@ jobs:
           node scripts/check-launch.ts dist/launch/gasho-gpui
           ditto -x -k dist/release/gasho-gpui-darwin-arm64.zip dist/launch
           node scripts/check-launch.ts "dist/launch/Gasho Canary.app/Contents/MacOS/gasho-gpui"
+      # Then Gasho, the same way, as stable.yml builds it: with its app, Gasho.app.
+      - if: matrix.platform == 'darwin-arm64'
+        name: Gasho.app
+        run: |
+          node scripts/native.ts
+          node scripts/pack.ts && node scripts/check-release.ts
+          rm -rf dist/launch && mkdir -p dist/launch
+          ditto -x -k dist/release/gasho-gpui-darwin-arm64.zip dist/launch
+          node scripts/check-launch.ts "dist/launch/Gasho.app/Contents/MacOS/gasho-gpui"
+        env:
+          GASHO_SIGNING: trial
+          GASHO_SIGNING_REQUIRED: trial
+          GASHO_NATIVE_PROFILE: dev
 
   # The Cloudflare Worker of gasho.4rtofl.org/gpui/ (infra/install): its tests, on Node.js 24's own test runner, need
   # no npm install.

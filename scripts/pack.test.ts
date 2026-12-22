@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { APP_ARCHIVE, APP_PLATFORM, APP_ZIP, appProblems, GASHO, GASHO_CANARY, macApp, type MacApp } from "./app.ts";
-import { check, productOf } from "./check-release.ts";
+import { check } from "./check-release.ts";
 import { fakeApp, type FakeEntry } from "./fake-app.ts";
 import { fakeExe } from "./fake-exe.ts";
 import { binaryName, RELEASE_TARGETS, ROOT, SOURCE_FILE, sourceHash } from "./native.ts";
@@ -29,8 +29,7 @@ const STABLE = {};
 /** A stand-in for the program of `platform` as `app` is built: it carries the app's own icon, as src/app_icon.rs has it. */
 function programOf(platform: string, app: MacApp): Buffer {
   if (platform.startsWith("windows-")) {
-    const product = productOf(app === GASHO_CANARY ? ["canary"] : []);
-    return fakeExe({ strings: { ProductName: product, FileVersion: "1.8.0", ProductVersion: "1.8.0" } });
+    return fakeExe({ strings: { ProductName: app.name, FileVersion: "1.8.0", ProductVersion: "1.8.0" } });
   }
   const icon = platform.startsWith("darwin-") ? "icon-mac-256.png" : "icon-256.png";
   return Buffer.concat([Buffer.from(`the program for ${platform}\n`.repeat(100)), fs.readFileSync(path.join(ROOT, app.icons, icon))]);

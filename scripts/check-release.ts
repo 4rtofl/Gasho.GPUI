@@ -8,12 +8,15 @@
 //     of RELEASE_TARGETS and the one of macOS's app
 //   - each archive is there, with the name, size and SHA-256 manifest.json says
 //   - each archive has the program of its machine (gasho-gpui, or gasho-gpui.exe on Windows) at its top and the licenses
-//     of pack.ts's LICENSES, and nothing else, but darwin-arm64-app's, which has Gasho Canary.app alone: its Info.plist,
+//     of pack.ts's LICENSES, and nothing else, but darwin-arm64-app's, which has Gasho.app or Gasho Canary.app alone: its Info.plist,
 //     its program (executable), its icon, the licenses and a signature (app.ts, appProblems); a .zip has each entry's
 //     CRC-32 checked too
+//   - every archive is of the one app the release is of: Gasho, or Gasho Canary with GASHO_NATIVE_FEATURES=canary
+//     (docs/canary.md). macOS's and Linux's gasho-gpui is told by the icon it carries (src/app_icon.rs), Windows's by its
+//     ProductName, and macOS's app by its name and bundle id too
 //   - gasho-gpui.exe, read as Windows reads it (its PE headers and resources), opens no console window, and has the
-//     version and the icon build.rs links: ProductName Gasho (Gasho Canary with GASHO_NATIVE_FEATURES=canary, as the
-//     release builds it until 4rtofl/Gasho.Epic#1017) and the version in Cargo.toml, and an icon of ID 1
+//     version and the icon build.rs links: ProductName Gasho or Gasho Canary and the version in Cargo.toml, and
+//     an icon of ID 1
 //   - on macOS, darwin-arm64's gasho-gpui, unpacked, has its designated requirement (`codesign -d -r-`) and flags said;
 //     with GASHO_SIGNING_REQUIRED, its signature must be as sign.ts signs it: trial (CI's: the identifier, a certificate
 //     and the hardened runtime) or developer-id (the release's, with APPLE_TEAM_ID: Developer ID of that team, the
@@ -26,7 +29,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { APP, APP_IDENTIFIER, APP_PLATFORM, appProblems } from "./app.ts";
+import { APP_PLATFORM, appProblems, GASHO, GASHO_CANARY, macApp, type MacApp } from "./app.ts";
 import { binaryName, featuresOf, RELEASE_TARGETS, ROOT } from "./native.ts";
 import { designated, details, IDENTIFIER, type SignedCode, signedProblems, staplerArgs } from "./sign.ts";
 import { archiveEntries, archiveName, gpuiVersion, LICENSES, MANIFEST, type Manifest, OUT, readManifest, readZip, sha256 } from "./pack.ts";
@@ -49,6 +52,7 @@ export function check(dir: string, root = ROOT, env: NodeJS.ProcessEnv = process
     return [`${MANIFEST}: ${(e as Error).message}`];
   }
   const version = gpuiVersion(root);
+  const app = macApp(featuresOf(env));
   if (manifest.version !== version) problems.push(`${MANIFEST} says ${manifest.version}, not ${version}`);
   const platforms = Object.keys(manifest.platforms ?? {}).sort();
   const missing = [...Object.keys(RELEASE_TARGETS), APP_PLATFORM].filter((p) => !platforms.includes(p));
@@ -68,17 +72,22 @@ export function check(dir: string, root = ROOT, env: NodeJS.ProcessEnv = process
     if (hash !== p.sha256) problems.push(`${platform}: ${p.file} has sha256 ${hash}, ${MANIFEST} says ${p.sha256}`);
     if (platform === APP_PLATFORM) {
       try {
-        problems.push(...appProblems(readZip(fs.readFileSync(file)), version, LICENSES).map((problem) => `${platform}: ${problem}`));
+        const entries = readZip(fs.readFileSync(file));
+        const found = appProblems(app, entries, version, LICENSES);
+        const program = entries.find((e) => e.name === `${app.bundle}/Contents/MacOS/${binaryName(MAC)}`)?.data;
+        if (program?.length) found.push(...editionProblems(program, MAC, app, root).map((problem) => `${app.bundle}'s ${problem}`));
+        problems.push(...found.map((problem) => `${platform}: ${problem}`));
       } catch (e) {
         problems.push(`${platform}: ${p.file} cannot be read: ${(e as Error).message.split("\n")[0]}`);
         continue;
       }
       console.log(`${platform}: ${p.file} ${size} bytes, sha256 ${hash}`);
-      if (process.platform === "darwin") problems.push(...appSignatureProblems(file, required, env.APPLE_TEAM_ID?.trim()));
+      if (process.platform === "darwin") problems.push(...appSignatureProblems(app, file, required, env.APPLE_TEAM_ID?.trim()));
       continue;
     }
     let names: string[];
     let exe: Buffer | undefined;
+    let program: Buffer | undefined;
     try {
       if (p.file.endsWith(".zip")) {
         const entries = readZip(fs.readFileSync(file));
@@ -86,6 +95,8 @@ export function check(dir: string, root = ROOT, env: NodeJS.ProcessEnv = process
         exe = entries.find((e) => e.name === WINDOWS_PROGRAM)?.data;
       } else {
         names = execFileSync("tar", ["-tzf", file], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).split("\n").filter(Boolean).map((e) => e.replace(/^\.\//, ""));
+        const name = binaryName(platform);
+        if (names.includes(name)) program = execFileSync("tar", ["-xOzf", file, name], { maxBuffer: 1 << 30 });
       }
     } catch (e) {
       problems.push(`${platform}: ${p.file} cannot be read: ${(e as Error).message.split("\n")[0]}`);
@@ -93,7 +104,8 @@ export function check(dir: string, root = ROOT, env: NodeJS.ProcessEnv = process
     }
     const want = archiveEntries(platform);
     if (names.join(" ") !== want.join(" ")) problems.push(`${platform}: ${p.file} has ${names.join(", ") || "nothing"}, not ${want.join(", ")}`);
-    if (exe) for (const problem of windowsProgramProblems(exe, version, productOf(featuresOf(env)))) problems.push(`${platform}: ${WINDOWS_PROGRAM}: ${problem}`);
+    if (exe) for (const problem of windowsProgramProblems(exe, version, app.name)) problems.push(`${platform}: ${WINDOWS_PROGRAM}: ${problem}`);
+    if (program) for (const problem of editionProblems(program, platform, app, root)) problems.push(`${platform}: ${problem}`);
     console.log(`${platform}: ${p.file} ${size} bytes, sha256 ${hash}`);
     if (platform === MAC && process.platform === "darwin") problems.push(...macSignatureProblems(file, required, env.APPLE_TEAM_ID?.trim()));
   }
@@ -114,13 +126,13 @@ function macSignatureProblems(archive: string, required: string, team: string | 
   }
 }
 
-/** Unpacks the zip of macOS's app as Finder does, and says its signature; with required, what is wrong with it. */
-export function appSignatureProblems(zip: string, required: string, team: string | undefined): string[] {
+/** Unpacks the zip of macOS's `mac` as Finder does, and says its signature; with required, what is wrong with it. */
+export function appSignatureProblems(mac: MacApp, zip: string, required: string, team: string | undefined): string[] {
   const into = fs.mkdtempSync(path.join(os.tmpdir(), "gasho-gpui-release-"));
   try {
     execFileSync("ditto", ["-x", "-k", zip, into]);
-    const app = path.join(into, APP);
-    const problems = codeProblems(APP_PLATFORM, { file: app, identifier: APP_IDENTIFIER }, required, team);
+    const app = path.join(into, mac.bundle);
+    const problems = codeProblems(APP_PLATFORM, { file: app, identifier: mac.identifier }, required, team);
     if (required !== "trial" && required !== "developer-id") return problems;
     const checks: [string, string[]][] = [["codesign", ["--verify", "--strict", "--verbose=2", app]]];
     if (required === "developer-id") checks.push(["xcrun", staplerArgs("validate", app)], ["spctl", ["--assess", "--type", "execute", "--verbose=4", app]]);
@@ -129,12 +141,28 @@ export function appSignatureProblems(zip: string, required: string, team: string
       const said = `${r.stdout ?? ""}${r.stderr ?? ""}`.trim().replaceAll("\n", "; ");
       const ran = [command, ...args.slice(0, -1)].join(" ");
       if (r.status === 0) console.log(`${APP_PLATFORM}: ${ran}: ${said}`);
-      else problems.push(`${APP_PLATFORM}: ${ran} refuses ${APP}: ${said || r.error?.message || `exit ${r.status}`}`);
+      else problems.push(`${APP_PLATFORM}: ${ran} refuses ${mac.bundle}: ${said || r.error?.message || `exit ${r.status}`}`);
     }
     return problems;
   } finally {
     fs.rmSync(into, { recursive: true, force: true });
   }
+}
+
+/** The icon the program of `platform` carries as `app` (src/app_icon.rs), from the root of the source. */
+function iconOf(app: MacApp, platform: string): string {
+  return path.posix.join(app.icons, platform.startsWith("darwin-") ? "icon-mac-256.png" : "icon-256.png");
+}
+
+/** What is wrong with macOS's or Linux's program as that of `app`, told by the icon in it: nothing else in the program says
+ * from outside which of the two apps it is. */
+function editionProblems(program: Buffer, platform: string, app: MacApp, root: string): string[] {
+  const has = (a: MacApp) => program.includes(fs.readFileSync(path.join(root, iconOf(a, platform))));
+  const other = app === GASHO ? GASHO_CANARY : GASHO;
+  const name = binaryName(platform);
+  if (has(other)) return [`${name} has the icon of ${other.name} (${iconOf(other, platform)}): it is ${other.name}, not ${app.name}`];
+  if (!has(app)) return [`${name} does not have the icon of ${app.name} (${iconOf(app, platform)})`];
+  return [];
 }
 
 /** Says the signature of a program or an app of the archive of `platform`; with required, what is wrong with it. */
@@ -160,12 +188,8 @@ const CONSOLE = 3;
 const RT_VERSION = 16;
 const RT_GROUP_ICON = 14;
 
-/** What is wrong with `exe` as the Windows program of the release of `version`: nothing when it is empty. */
-/** The name Explorer shows for the app built with features (native.ts): Gasho, or Gasho Canary (docs/canary.md). */
-export function productOf(features: string[]): string {
-  return features.includes("canary") ? "Gasho Canary" : "Gasho";
-}
-
+/** What is wrong with `exe` as the Windows program of the release of `version` and `product`, the name Explorer shows
+ * (Gasho, or Gasho Canary): nothing when it is empty. */
 export function windowsProgramProblems(exe: Buffer, version: string, product = "Gasho"): string[] {
   let pe: PortableExecutable;
   try {

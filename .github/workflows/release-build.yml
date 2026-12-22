@@ -1,0 +1,168 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Builds and publishes a release that a plan decided: Gasho Canary's (release.yml, every 15 minutes) and Gasho's
+# (stable.yml, by hand), which differ in the plan and in the cargo feature they are built with (docs/canary.md). The native
+# job builds the program on a runner of each machine (it carries the version, so after it is written), and signs macOS's;
+# the release job packs them and publishes. Both run the scripts of the commit they build (ref): a change here must still
+# work with those of the `stable` branch and of the last tag.
+#
+# What a release has, how macOS's is signed and with which secrets: release.yml and README.md「配り方」.
+name: Release build
+
+on:
+  workflow_call:
+    inputs:
+      features:
+        description: The cargo features of the app (GASHO_NATIVE_FEATURES), canary for Gasho Canary, empty for Gasho
+        required: true
+        type: string
+      plan:
+        description: The plan, as JSON (scripts/release.ts, scripts/stable.ts)
+        required: true
+        type: string
+      ref:
+        description: The commit to build from
+        required: true
+        type: string
+      release:
+        description: Whether the plan makes a new version, whose tag is pushed
+        required: true
+        type: boolean
+      pending:
+        description: The tag of an earlier run to publish, when the plan makes no new version
+        required: true
+        type: string
+    secrets:
+      APPLE_DEVELOPER_ID_P12:
+        required: false
+      APPLE_DEVELOPER_ID_PASSWORD:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
+      APPLE_NOTARY_KEY:
+        required: false
+      APPLE_NOTARY_KEY_ID:
+        required: false
+      APPLE_NOTARY_ISSUER_ID:
+        required: false
+
+permissions:
+  contents: write # the tag and the release
+  pull-requests: read # the titles of the merged pull requests
+  id-token: write # the attestations
+  attestations: write
+
+jobs:
+  native:
+    strategy:
+      matrix:
+        include:
+          - platform: darwin-arm64
+            runner: macos-15
+          - platform: linux-x64
+            runner: ubuntu-latest
+          - platform: windows-x64
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    env:
+      PLAN: ${{ inputs.plan }}
+    steps:
+      # The files as they are in git on every runner (Windows would check them out with CRLF): native.ts stamps the
+      # program with a hash of the source, which pack.ts compares on Linux.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # The version to build (new, or of the tag still to publish: the source of a tag says an older one).
+      - run: node scripts/release.ts apply
+      # The same libraries as CI (.github/workflows/ci.yml).
+      - if: matrix.platform == 'linux-x64'
+        run: >-
+          sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
+          libx11-xcb-dev libfontconfig-dev libfreetype-dev
+      # For release, on a runner of the machine. darwin-arm64's is signed (and notarized) here, or left ad hoc with a
+      # warning (above); the step's output `signing` says which.
+      - id: native
+        run: node scripts/native.ts ${{ matrix.platform }}
+        env:
+          GASHO_NATIVE_FEATURES: ${{ inputs.features }}
+          APPLE_DEVELOPER_ID_P12: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_DEVELOPER_ID_P12 || '' }}
+          APPLE_DEVELOPER_ID_PASSWORD: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_DEVELOPER_ID_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_TEAM_ID || '' }}
+          APPLE_NOTARY_KEY: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_NOTARY_KEY || '' }}
+          APPLE_NOTARY_KEY_ID: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_NOTARY_KEY_ID || '' }}
+          APPLE_NOTARY_ISSUER_ID: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_NOTARY_ISSUER_ID || '' }}
+      # Signed with Developer ID: the archive of it, as the release job packs it, is checked here, on a Mac (the release
+      # job runs on Linux, which has no codesign): Developer ID of APPLE_TEAM_ID, the identifier, the hardened runtime and
+      # Apple's timestamp, and of the app's zip the ticket stapled to it and Gatekeeper's assessment too
+      # (scripts/check-release.ts). dist/ is not uploaded: the release job packs its own.
+      - if: steps.native.outputs.signing == 'developer-id'
+        run: node scripts/pack.ts && node scripts/check-release.ts
+        env:
+          GASHO_NATIVE_FEATURES: ${{ inputs.features }}
+          GASHO_SIGNING_REQUIRED: developer-id
+          APPLE_TEAM_ID: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_TEAM_ID || '' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.platform }}
+          path: native/
+          if-no-files-found: error
+          retention-days: 7
+          # A re-run of the job uploads it again under the same name.
+          overwrite: true
+
+  release:
+    needs: native
+    runs-on: ubuntu-latest
+    env:
+      PLAN: ${{ inputs.plan }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      # The release is not built without the program of each machine (scripts/pack.ts).
+      GASHO_NATIVE_REQUIRED: "1"
+    steps:
+      # Every tag, so that a re-run finds the tag an earlier try pushed. Only the tag is pushed, with GITHUB_TOKEN.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-*
+          path: native
+          merge-multiple: true
+      # As in the native job, so that pack.ts finds the hash of the source the programs were built from.
+      - run: node scripts/release.ts apply
+      # The archives and manifest.json in dist/release, checked as what downloads them reads them.
+      - run: node scripts/release.ts pack
+      # The programs are of the app the native job built, in every archive.
+      - run: node scripts/check-release.ts
+        env:
+          GASHO_NATIVE_FEATURES: ${{ inputs.features }}
+      - id: newtag
+        if: inputs.release
+        run: node scripts/release.ts tag
+      # The new tag, or the tag of an earlier run whose release is not published yet (a run publishes one of them).
+      - id: tag
+        run: echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+        env:
+          TAG: ${{ steps.newtag.outputs.tag || inputs.pending }}
+      - if: steps.tag.outputs.tag != ''
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/release/*.tar.gz
+            dist/release/*.zip
+      - if: steps.tag.outputs.tag != ''
+        run: node scripts/release.ts publish
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          GPUI_PRERELEASE: ${{ vars.GPUI_PRERELEASE }}

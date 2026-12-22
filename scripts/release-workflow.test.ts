@@ -63,7 +63,7 @@ test("Gasho Canary's release is started as before, with no input, and a Stable d
 test("what a person types reaches the scripts in the environment alone, never in the text of a command", () => {
   for (const [name, text] of [["release.yml", canary], ["stable.yml", stable], ["release-build.yml", build]] as const) {
     assert.ok(name !== "stable.yml" || runs(text).length > 0);
-    for (const run of runs(text)) assert.doesNotMatch(run, /\$\{\{\s*(?!matrix\.platform\s*\}\})/, `${name}: ${run}`);
+    for (const run of runs(text)) assert.doesNotMatch(run, /\$\{\{(?!\s*matrix\.platform\s*\}\})/, `${name}: ${run}`);
   }
   assert.match(job(stable, "plan"), /\n {10}WHAT: \$\{\{ inputs\.what \}\}\n {10}CANARY: \$\{\{ inputs\.canary \}\}\n/);
 });
