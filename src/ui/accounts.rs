@@ -395,9 +395,9 @@ impl Accounts {
 }
 
 /// The logged-in accounts whose usage the list shows, as gasho-web's `usageTargets`: of the connected working servers
-/// whose gasho-daemon reads it; Antigravity's too in Gasho Canary ([`gasho_gpui::trial::ANTIGRAVITY_USAGE`]).
+/// whose gasho-daemon reads it; Antigravity's too in the one list ([`unified()`]), which alone has their rows.
 fn usage_targets(machines: &Machines) -> Vec<(String, &'static str, String)> {
-    let agy = gasho_gpui::trial::ANTIGRAVITY_USAGE;
+    let agy = unified();
     machines
         .list
         .iter()
@@ -1912,7 +1912,7 @@ mod tests {
     }
 
     // gasho-web's `usageTargets` (4rtofl/Gasho.Epic#1053): Antigravity's accounts too, of a gasho-daemon that reads
-    // them, in Gasho Canary (antigravity-usage).
+    // them, in the one list of Gasho Canary (unified-accounts), which has their rows.
     #[test]
     fn the_usage_of_antigravity_s_accounts_is_read_in_gasho_canary_only() {
         let server: MachineInfo = serde_json::from_value(json!({
@@ -1987,7 +1987,8 @@ mod window_tests {
     use serde_json::json;
 
     use super::super::parts::window_for_test;
-    use super::super::tests::root_for_test;
+    use super::super::test_hub::ws_hub;
+    use super::super::tests::{connect_for_test, root_for_test};
     use super::*;
 
     fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
@@ -2085,6 +2086,48 @@ mod window_tests {
         assert_eq!(switch.size, size(px(28.), px(16.)));
         assert_eq!(cvp.right() - switch.right(), px(10.));
         assert!(note.right() <= switch.left(), "{note:?} beside {switch:?}");
+    }
+
+    // As the list opens, the usage of Antigravity's accounts is asked for only where the list has their rows: the one
+    // list of Gasho Canary (unified-accounts).
+    #[test]
+    fn the_list_asks_for_the_usage_of_the_accounts_it_shows() {
+        let (url, next) = ws_hub(&["usage.get"]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let home = json!({"accounts": [{"id": "home", "status": "available", "default": true}]});
+            live.machines.list = ["m1", "m2"]
+                .map(|id| {
+                    serde_json::from_value(json!({
+                        "id": id, "name": id, "connected": true, "canReadAccountUsage": true,
+                        "canReadAntigravityUsage": true, "accounts": {"claude": home, "antigravity": home},
+                    }))
+                    .expect("a machine")
+                })
+                .to_vec()
+                .into();
+            root
+        });
+        root.update(cx, |root, cx| {
+            connect_for_test(root, &url, cx);
+            root.toggle_accounts(cx);
+        });
+        let asked: &[(&str, &str)] = if cfg!(feature = "canary") {
+            &[("m1", CLAUDE), ("m1", ANTIGRAVITY), ("m2", CLAUDE), ("m2", ANTIGRAVITY)]
+        } else {
+            &[("m1", CLAUDE), ("m2", CLAUDE)]
+        };
+        for (machine, agent) in asked {
+            let message = next();
+            assert_eq!(
+                (&message["machine"], &message["agent"]),
+                (&json!(machine), &json!(agent))
+            );
+        }
     }
 
     // The parent's 2: gasho-web's `AccountsView` is `p-4 md:p-6`, 16px in from its page in a window narrower than
