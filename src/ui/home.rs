@@ -43,6 +43,7 @@ use super::badge;
 use super::focus_ring::{self, FocusRingExt};
 use super::heatmap::activity_heatmap;
 use super::icons::icon;
+use super::pages;
 use super::screens::{self, SenjuOps};
 use super::scrollbar::ScrollbarsExt;
 use super::sortable::{Mode, Sorter};
@@ -62,9 +63,8 @@ const METER_EMERALD: u32 = 0x10b981;
 /// A meter's fill as its share changes (`transition-[width] duration-500`, `stat-card.tsx`, `memory-meters.tsx`).
 const METER: Tween = Tween::TRANSITION.lasting(500);
 const GAP: f32 = 16.;
-/// The home's content is at most this wide (`max-w-7xl`), with 24 around it.
+/// The home's content is at most this wide (`max-w-7xl`), with [`pages::padding`] round it.
 const MAX_WIDTH: f32 = 1280.;
-const PADDING: f32 = 24.;
 /// Sessions shown before "すべて表示".
 const SESSIONS_SHOWN: usize = 9;
 const OPERATIONS_SHOWN: usize = 6;
@@ -341,9 +341,9 @@ fn now() -> f64 {
         .map_or(0., |d| d.as_millis() as f64)
 }
 
-/// The home's content width when the right of the window is `main` wide.
-pub fn content_width(main: f32) -> f32 {
-    main.min(MAX_WIDTH) - 2. * PADDING
+/// The home's content width when the right of the window is `main` wide, in a window `narrow` or not.
+pub fn content_width(main: f32, narrow: bool) -> f32 {
+    main.min(MAX_WIDTH) - 2. * pages::padding(narrow)
 }
 
 /// The columns of the grid: as many as hold 210 each with the gaps between them, two at the least.
@@ -394,7 +394,8 @@ pub fn render_home(
 ) -> impl IntoElement + use<> {
     let machines = &live.machines.list;
     let now = now();
-    let width = content_width(main_width);
+    let narrow = root.sidebar.narrow;
+    let width = content_width(main_width, narrow);
     let columns = columns(width);
     let column_width = (width - GAP * (columns - 1) as f32) / columns as f32;
     let tile_width = |size: Size| {
@@ -823,7 +824,7 @@ pub fn render_home(
                 .w_full()
                 .max_w(px(MAX_WIDTH))
                 .mx_auto()
-                .p(px(PADDING))
+                .p(px(pages::padding(narrow)))
                 .flex()
                 .flex_col()
                 .gap_4()

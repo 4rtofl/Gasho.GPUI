@@ -579,6 +579,7 @@ pub fn render(
             view.popover,
             view.layers,
             view.controls_room,
+            view.narrow,
             cx,
         ))
         .when(view.header_open, |b| {

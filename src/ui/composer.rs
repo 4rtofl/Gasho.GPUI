@@ -149,7 +149,7 @@ pub fn render(
                             cx,
                         ))
                         .when(!chat, |b| {
-                            b.child(render_hints(machine, session, detail, input, cx))
+                            b.children(render_hints(machine, session, detail, input, view.narrow, cx))
                                 .children(render_status(machine, session, detail, pages.is_some()))
                                 .children(view.unsent.map(|unsent| render_unsent(unsent, cx)))
                         })
@@ -2493,9 +2493,10 @@ fn render_prompt(
     let can_attach =
         managed && machine.connected && allow_attachments && !shell && attachments_len < attachment::MAX_FILES;
     let session_buttons = matches!(toolbar.buttons, Buttons::Session(_));
-    // A chat's box has no hints under it: it says how long the text is beside its send button once near the limit.
+    // A chat's box has no hints under it, nor a session's in a narrow window: it says how long the text is beside its
+    // send button once near the limit.
     let count = input_len(&text);
-    let near_limit = !session_buttons && count > MAX_INPUT * 85 / 100;
+    let near_limit = (!session_buttons || view.narrow) && count > MAX_INPUT * 85 / 100;
     // The model and effort buttons: the session screen's (gasho-web's `Composer`, with the effort level in a menu), or
     // a chat's. Neither is pressed while the working server is offline (`disabled={offline}`).
     let pickers = match &toolbar.buttons {
@@ -3164,13 +3165,20 @@ fn render_unsent(unsent: super::detail::UnsentView, cx: &Context<Root>) -> impl 
         .child(styled)
 }
 
+/// The line under the box: the keys that send and the count, or the box's own error. In a `narrow` window, the error
+/// alone, none without it (gasho-web's session screen on a phone: `showCount={!phone}`, `hint={phone ? false :
+/// undefined}`), the count beside the send button near the limit ([`render_prompt`]).
 fn render_hints(
     machine: &MachineInfo,
     session: &SessionInfo,
     detail: &Detail,
     input: Entity<TextInput>,
+    narrow: bool,
     cx: &Context<Root>,
-) -> impl IntoElement + use<> {
+) -> Option<impl IntoElement + use<>> {
+    if narrow && session.managed && detail.send_failed.is_none() {
+        return None;
+    }
     let text = input.read(cx).text();
     let count = input_len(text);
     let shell = session.allows_shell(machine) && is_shell_input(text);
@@ -3233,7 +3241,7 @@ fn render_hints(
             .child("Gasho から起動したセッションではないため、入力を送信できません")
             .into_any_element()
     };
-    div()
+    let line = div()
         .debug_selector(|| "hints".into())
         .min_h(px(24.))
         .flex()
@@ -3245,7 +3253,7 @@ fn render_hints(
         .tw_text_xs()
         .text_color(NEUTRAL_500())
         .child(left)
-        .when(session.managed, |b| {
+        .when(session.managed && !narrow, |b| {
             b.child(
                 div()
                     .debug_selector(|| "hints-count".into())
@@ -3259,7 +3267,8 @@ fn render_hints(
                     }))
                     .child(format!("{count}/{MAX_INPUT}")),
             )
-        })
+        });
+    Some(line)
 }
 
 /// Preview chips for files attached to the composer, matching gasho-web's `PromptInput` (egpui's [`PromptChips`]): the

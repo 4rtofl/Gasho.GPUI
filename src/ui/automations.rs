@@ -396,16 +396,24 @@ impl Root {
     }
 }
 
-pub(super) fn render(live: &Live, page: &Automations, width: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
+/// The screen, `width` wide, in a window `narrow` or not.
+pub(super) fn render(
+    live: &Live,
+    page: &Automations,
+    width: f32,
+    narrow: bool,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let machines = with_automations(live);
     let many = machines.len() > 1;
     let clock = &Clock::new(now_ms());
+    let padding = super::pages::padding(narrow);
     let content = div()
         .debug_selector(|| "automations-content".into())
         .w_full()
         .max_w(px(768.))
         .mx_auto()
-        .p_6()
+        .p(px(padding))
         .flex()
         .flex_col()
         .gap_6()
@@ -433,7 +441,7 @@ pub(super) fn render(live: &Live, page: &Automations, width: f32, cx: &Context<R
             });
         content
             .child(list)
-            .child(runs_section(live, page, width - 48. < CARDS_BELOW, clock, cx))
+            .child(runs_section(live, page, width - 2. * padding < CARDS_BELOW, clock, cx))
     };
     div()
         .id("automations")

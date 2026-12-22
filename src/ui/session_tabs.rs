@@ -643,6 +643,7 @@ pub fn render_tabs(
     layers: RootLayers,
     // The row lies at the window's top right, where the window's buttons are ([`super::window_controls`]).
     room: bool,
+    narrow: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let (machine, worktree, sessions, reactions) = if let Some((key, machine, tabs)) = worktree_tabs(live) {
@@ -742,6 +743,7 @@ pub fn render_tabs(
         Some(&sort.scroll),
         layers,
         room,
+        narrow,
         cx,
     )
     // Outside the tabs, so it stays in view however far they scroll.
@@ -806,6 +808,7 @@ pub(super) fn render_worktree_tabs(
     machine: &MachineInfo,
     popover: Option<Popover>,
     layers: RootLayers,
+    narrow: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let worktree = match &live.route {
@@ -822,6 +825,7 @@ pub(super) fn render_worktree_tabs(
         None,
         layers,
         super::window_controls::shown(),
+        narrow,
         cx,
     )
 }
@@ -835,7 +839,8 @@ struct Tabbed {
 
 /// The row of the tabs (gasho-web's `nav`): the worktree's past conversations, the sessions' tabs and "+", which scroll
 /// together sideways in `scroll`. With `room`, it ends where the window's buttons begin
-/// ([`super::window_controls`]), and its tabs scroll in what is left.
+/// ([`super::window_controls`]), and its tabs scroll in what is left. Its sides are `px-2 md:px-4`: 8px in a `narrow`
+/// window, 16px in a wider one.
 #[allow(clippy::too_many_arguments)]
 fn tab_bar(
     live: &Live,
@@ -847,6 +852,7 @@ fn tab_bar(
     scroll: Option<&ScrollHandle>,
     layers: RootLayers,
     room: bool,
+    narrow: bool,
     cx: &Context<Root>,
 ) -> gpui::Div {
     let launching = live.tab_launching();
@@ -896,7 +902,7 @@ fn tab_bar(
         .flex()
         .items_center()
         .gap_1()
-        .px_4()
+        .px(px(if narrow { 8. } else { 16. }))
         .overflow_x_scroll()
         .child(
             div()
@@ -2454,7 +2460,7 @@ mod history {
     }
 
     // The list placed as Radix places it, by where its button is drawn: under it at its left in a wide window; in
-    // from the window's edge where it would end 8px short of it; and in a low window, its foot 12px above the
+    // from the window's edge where it would begin short of 12px from it; and in a low window, its foot 12px above the
     // window's, its rows scrolling.
     #[test]
     fn the_past_conversations_keep_12px_inside_the_window_where_their_button_is_drawn() {
@@ -2470,12 +2476,9 @@ mod history {
         assert_eq!(list.origin, point(button.left(), button.bottom() + px(4.)));
         assert!(list.bottom() < px(900. - 12.), "room enough: {list:?}");
 
+        // A narrow window's button is 8px in (`px-2`): the list goes in to 12px from the window's left.
         let (button, list) = history_drawn(&root, cx, 400., 900.);
-        let unmoved = button.left() + list.size.width;
-        assert!(
-            unmoved > px(388.) && unmoved < px(400.),
-            "it would end in the window: {button:?}"
-        );
+        assert_eq!(button.left(), px(8.), "it would begin 4px short of 12");
         assert_eq!((list.left(), list.right()), (px(12.), px(388.)));
 
         let (button, list) = history_drawn(&root, cx, 1440., 400.);

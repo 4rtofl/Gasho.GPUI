@@ -19,6 +19,7 @@ use super::super::automations::{self, RunRow};
 use super::super::clock::Clock;
 use super::super::detail;
 use super::super::icons::icon;
+use super::super::pages;
 use super::super::reply_card;
 use super::super::session_tabs::mark_of;
 use super::super::sidebar;
@@ -41,7 +42,7 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, width: 
     let narrow = sidebar::is_narrow(window_width);
     let wide = window_width >= reply_card::WIDE;
     let list = listed(live);
-    let picked = root.reactions.picked(&list);
+    let picked = root.reactions.picked(&list, narrow);
     let pane = &root.reactions.pane;
     let main = if !live.machines.received {
         note("読み込み中…").into_any_element()
@@ -374,6 +375,7 @@ fn runs_pane(root: &Root, live: &Live, narrow: bool, width: f32, cx: &Context<Ro
     let rows = records.settled(&connected).then(|| records.of(&machines));
     let clock = &Clock::new(now_ms());
     let room = if narrow { width } else { width - LIST_WIDTH };
+    let padding = pages::padding(narrow);
     let open: automations::OpenPost = |this, row: &RunRow, cx| {
         this.open_reaction_post(&row.machine, &row.run.automation_id, &row.run.id, cx);
     };
@@ -382,7 +384,7 @@ fn runs_pane(root: &Root, live: &Live, narrow: bool, width: f32, cx: &Context<Ro
         &root.automations,
         rows,
         records.error(&machines),
-        room - 48. < CARDS_BELOW,
+        room - 2. * padding < CARDS_BELOW,
         clock,
         Some(open),
         cx,
@@ -415,7 +417,7 @@ fn runs_pane(root: &Root, live: &Live, narrow: bool, width: f32, cx: &Context<Ro
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .child(div().w_full().max_w(px(768.)).mx_auto().p_6().child(table)),
+                .child(div().w_full().max_w(px(768.)).mx_auto().p(px(padding)).child(table)),
         )
         .into_any_element()
 }

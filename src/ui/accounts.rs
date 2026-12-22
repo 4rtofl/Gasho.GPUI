@@ -847,7 +847,7 @@ pub(super) fn render_page(root: &Root, live: &Live, narrow: bool, cx: &Context<R
                 .flex()
                 .flex_col()
                 .gap_4()
-                .p(px(if narrow { 16. } else { 24. }))
+                .p(px(super::pages::padding(narrow)))
                 .tw_text_sm()
                 .child(
                     div()
