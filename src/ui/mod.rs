@@ -343,7 +343,10 @@ pub struct SidebarState {
     focused: Option<(sidebar::sorting::SortList, String)>,
     /// The worktrees dropped under another heading, shown there until gasho-hub answers.
     placing: Vec<Placing>,
-    /// Why the last one dropped under another heading could not be put there, told under the worktrees' heading until
+    /// Those refused of a drop that others of are still in [`Self::placing`], and how many drops there were.
+    refused: Vec<Refused>,
+    drops: u64,
+    /// Why those dropped last under another heading could not be put there, told under the worktrees' heading until
     /// the task clears it ([`MOVE_ERROR`]) or another is dropped.
     move_error: Option<(SharedString, Task<()>)>,
     /// The window was narrower than [`sidebar::NARROW`] when last drawn: the sidebar is not beside the page then, but
@@ -365,8 +368,18 @@ struct Placing {
     request_id: String,
     key: String,
     heading: Option<String>,
-    /// The category it was dropped from.
+    /// The category it was dropped from, with its rows as they showed.
     from: String,
+    before: Vec<String>,
+    /// Which drop it is of, and its place among the rows of that.
+    drop: (u64, usize),
+}
+
+/// A row of a drop ([`Placing`]) that could not be put under another heading, told with the others of its drop.
+struct Refused {
+    key: String,
+    reason: String,
+    drop: (u64, usize),
 }
 
 impl SidebarState {
@@ -435,6 +448,8 @@ impl SidebarState {
             tip: sidebar::Tip::default(),
             focused: None,
             placing: Vec::new(),
+            refused: Vec::new(),
+            drops: 0,
             move_error: None,
             narrow: false,
             drawer: false,
@@ -729,7 +744,7 @@ impl Launcher {
                 self.notice = Some(with_warning("起動しました", &result.warning))
             }
             LaunchOutcome::NeedsTrust => {}
-            LaunchOutcome::Failed(error) => self.error = Some(format!("起動できませんでした: {error}").into()),
+            LaunchOutcome::Failed(error) => self.error = Some(error.into()),
         }
         None
     }
@@ -1293,8 +1308,9 @@ struct Detail {
     skills_request: Option<String>,
     /// Why the last read of `skills` failed; none once one did not.
     skills_error: Option<String>,
-    /// Takes the error of files not attached away after [`ATTACH_ERROR_FOR`].
-    attach_error_timer: Option<Task<()>>,
+    /// Why files were not attached, said in place of the hint under the box, and what takes it away after
+    /// [`ATTACH_ERROR_FOR`].
+    attach_error: Option<(SharedString, Task<()>)>,
     /// The conversation was clicked since the message box was: the box is left as gasho-web's is as its focus goes
     /// (the "/" and ":" lists put away, its border at rest), though the keys still go to it.
     left_box: bool,
@@ -1339,9 +1355,9 @@ struct Detail {
     /// kept by gasho-daemon (`schedule.create`) instead of sent at once (4rtofl/Gasho.Epic#849).
     #[cfg(feature = "canary")]
     send_at: Option<i64>,
-    /// The `schedule.create` or `schedule.cancel` not answered yet.
+    /// The `schedule.create` and `schedule.cancel` not answered yet.
     #[cfg(feature = "canary")]
-    scheduling: Option<scheduled::Waiting>,
+    scheduling: Vec<scheduled::Waiting>,
     transcript_cache: detail::TranscriptCache,
     /// What the reply cards of the conversation keep of their own.
     reply_cards: reply_card::Cards,
@@ -1443,7 +1459,7 @@ impl Detail {
             skills_at: None,
             skills_request: None,
             skills_error: None,
-            attach_error_timer: None,
+            attach_error: None,
             left_box: false,
             send_failed: None,
             slash_active: None,
@@ -1468,7 +1484,7 @@ impl Detail {
             #[cfg(feature = "canary")]
             send_at: None,
             #[cfg(feature = "canary")]
-            scheduling: None,
+            scheduling: Vec::new(),
             transcript_cache: detail::TranscriptCache::default(),
             reply_cards: reply_card::Cards::default(),
             text_picks: conversation_pick::TextPicks::default(),
@@ -3590,8 +3606,9 @@ impl Root {
             }
             InputEvent::Edited if index == DEVICE_NAME => self.device_name_edited(cx),
             InputEvent::Edited if index == SESSION_NAME => self.session_name_edited(cx),
+            InputEvent::Edited if index == WORKTREE_NAME => self.worktree_name_edited(cx),
             // The glyph follows the name written.
-            InputEvent::Edited if index == REACTION_NAME => cx.notify(),
+            InputEvent::Edited if index == REACTION_NAME => self.reaction_name_edited(cx),
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
             InputEvent::Edited if matches!(index, PAGE_QUERY | SETTINGS_QUERY) => cx.notify(),
             // A code typed: the page was gone to (gasho-web's `setOpened(true)`).
@@ -4190,11 +4207,6 @@ impl Root {
         if !session.managed || !machine.connected {
             return;
         }
-        #[cfg(feature = "canary")]
-        if trial::sends_later(detail) {
-            self.schedule_input(&text, cx);
-            return;
-        }
         if !detail.attachments.is_empty() && !attachment::allows_attachments(machine, session) {
             if let Some(detail) = &mut live.detail {
                 detail.notice = None;
@@ -4204,13 +4216,20 @@ impl Root {
             return;
         }
         if let Err(err) = attachment::validate_send(&raw_text, &detail.attachments, over) {
-            if !err.is_empty()
+            if err == attachment::SHELL_TAKES_NO_FILES {
+                self.flash_attach_error(err.into(), cx);
+            } else if !err.is_empty()
                 && let Some(detail) = &mut live.detail
             {
                 detail.notice = None;
                 detail.error = Some(err.into());
                 cx.notify();
             }
+            return;
+        }
+        #[cfg(feature = "canary")]
+        if trial::sends_later(detail) {
+            self.schedule_input(&text, cx);
             return;
         }
         // Only what differs from what the session uses now is switched; a session of an API connection keeps its model.
@@ -4294,6 +4313,7 @@ impl Root {
         }
         detail.error = None;
         detail.send_failed = None;
+        detail.attach_error = None;
         detail.scroll_to_bottom();
         // Emptied at once, and in the history at once (gasho-web's `submit`): another can be written and sent while this
         // one's result is awaited, and what it held comes back should it not be taken.
@@ -4552,6 +4572,7 @@ impl Root {
                     detail.attachment_thumbs = sending.thumbs;
                 }
                 detail.said(result, "送れませんでした。");
+                detail.attach_error = None;
                 detail.send_failed = Some(request_id.to_owned());
                 Self::forget_send_failed(request_id.to_owned(), cx);
             }
@@ -4819,7 +4840,7 @@ impl Root {
         };
         let shell = self.shell_input_open(cx);
         if shell {
-            self.flash_attach_error(Some("シェルのコマンドには、ファイルを添付できません。".into()), cx);
+            self.flash_attach_error("シェルのコマンドには、ファイルを添付できません。".into(), cx);
             return;
         }
         if self
@@ -4827,7 +4848,7 @@ impl Root {
             .is_some_and(|d| d.attachments.len() >= attachment::MAX_FILES)
         {
             self.flash_attach_error(
-                Some(format!("添付できるファイルは {} 個までです", attachment::MAX_FILES).into()),
+                format!("添付できるファイルは {} 個までです", attachment::MAX_FILES).into(),
                 cx,
             );
             return;
@@ -4890,11 +4911,6 @@ impl Root {
         }) else {
             return;
         };
-        let shell = self.shell_input_open(cx);
-        if shell {
-            self.flash_attach_error(Some("シェルのコマンドには、ファイルを添付できません。".into()), cx);
-            return;
-        }
         let svg_renderer = cx.svg_renderer();
         let work = cx.background_executor().spawn(async move {
             let (accepted, pre_errors) =
@@ -4933,11 +4949,6 @@ impl Root {
         }) else {
             return;
         };
-        let shell = self.shell_input_open(cx);
-        if shell {
-            self.flash_attach_error(Some("シェルのコマンドには、ファイルを添付できません。".into()), cx);
-            return;
-        }
         let svg_renderer = cx.svg_renderer();
         let work = cx.background_executor().spawn(async move {
             let max_mb = attachment::MAX_FILE_BYTES / (1024 * 1024);
@@ -5021,7 +5032,6 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         let can_attach = self.can_attach_open();
-        let shell = self.shell_input_open(cx);
         if !self
             .detail_ref()
             .is_some_and(|d| d.transcript.is_for(machine, session_id))
@@ -5029,11 +5039,7 @@ impl Root {
             return;
         }
         if !can_attach {
-            self.flash_attach_error(Some("このセッションではファイルを添付できません。".into()), cx);
-            return;
-        }
-        if shell {
-            self.flash_attach_error(Some("シェルのコマンドには、ファイルを添付できません。".into()), cx);
+            self.flash_attach_error("このセッションではファイルを添付できません。".into(), cx);
             return;
         }
         let Some(detail) = self.detail_mut() else {
@@ -5054,7 +5060,10 @@ impl Root {
             }
         }
         self.images.extend(new_thumbs);
-        self.flash_attach_error(attachment::summarize_problems(&combined_errors).map(Into::into), cx);
+        if let Some(error) = attachment::summarize_problems(&combined_errors) {
+            self.flash_attach_error(error.into(), cx);
+        }
+        cx.notify();
     }
 
     /// The conversation was clicked: the message box is left ([`Detail::left_box`]).
@@ -5139,27 +5148,23 @@ impl Root {
         cx.stop_propagation();
     }
 
-    /// Says why files were not attached (`None`: all were), for 5 seconds unless something says otherwise meanwhile
-    /// (gasho-web's `flashError`).
-    fn flash_attach_error(&mut self, error: Option<SharedString>, cx: &mut Context<Self>) {
+    /// Says why files were not attached or sent, for 5 seconds or until the next is said (gasho-web's `flashError`).
+    fn flash_attach_error(&mut self, error: SharedString, cx: &mut Context<Self>) {
         let Some(detail) = self.detail_mut() else {
             return;
         };
-        detail.error = error.clone();
-        detail.attach_error_timer = error.map(|error| {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(ATTACH_ERROR_FOR).await;
-                this.update(cx, |this, cx| {
-                    if let Some(detail) = this.detail_mut()
-                        && detail.error.as_ref() == Some(&error)
-                    {
-                        detail.error = None;
-                        cx.notify();
-                    }
-                })
-                .ok();
+        let timer = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ATTACH_ERROR_FOR).await;
+            this.update(cx, |this, cx| {
+                if let Some(detail) = this.detail_mut() {
+                    detail.attach_error = None;
+                    cx.notify();
+                }
             })
+            .ok();
         });
+        detail.send_failed = None;
+        detail.attach_error = Some((error, timer));
         cx.notify();
     }
 
@@ -5167,7 +5172,6 @@ impl Root {
         if let Some(detail) = self.detail_mut() {
             detail.attachments.remove(id);
             detail.attachment_thumbs.remove(&id);
-            detail.error = None;
         }
         cx.notify();
     }
@@ -6166,23 +6170,36 @@ impl Root {
         let placing = self.sidebar.placing.remove(at);
         if !result.ok {
             self.unplace_held(&placing);
-            self.show_move_error(&placing.key, result.error.as_deref().unwrap_or("理由は不明です"), cx);
+            self.sidebar.refused.push(Refused {
+                key: placing.key,
+                reason: result.error.clone().unwrap_or_else(|| "理由は不明です".into()),
+                drop: placing.drop,
+            });
         }
+        self.tell_refused(cx);
         cx.notify();
     }
 
-    /// Tells under the worktrees' heading, for [`MOVE_ERROR`], that the worktree `key` could not be put under another
-    /// heading, and why: as gasho-web's `moveRow`, 「<name>」を移せませんでした（<reason>）。
-    fn show_move_error(&mut self, key: &str, reason: &str, cx: &mut Context<Self>) {
+    /// Tells under the worktrees' heading, for [`MOVE_ERROR`], that the worktrees `refused` could not be put under
+    /// another heading, and why: as gasho-web's `moveRow`, 「<name>」「<name>」を移せませんでした（<reason>、<reason>）。
+    fn show_move_error(&mut self, refused: &[Refused], cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
         let worktrees = live.machines.list.worktrees();
-        let title = worktrees
-            .iter()
-            .find(|e| e.key == key)
-            .map_or(key, WorktreeEntry::title);
-        let text = format!("「{title}」を移せませんでした（{reason}）。");
+        let mut names = String::new();
+        let mut reasons: Vec<&str> = Vec::new();
+        for r in refused {
+            let title = worktrees
+                .iter()
+                .find(|e| e.key == r.key)
+                .map_or(r.key.as_str(), WorktreeEntry::title);
+            names.push_str(&format!("「{title}」"));
+            if !reasons.contains(&r.reason.as_str()) {
+                reasons.push(&r.reason);
+            }
+        }
+        let text = format!("{names}を移せませんでした（{}）。", reasons.join("、"));
         let clear = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(MOVE_ERROR).await;
             this.update(cx, |this, cx| {
@@ -6348,6 +6365,9 @@ impl Root {
         let to_automations = route == Route::Automations;
         if route == Route::Settings {
             self.settings.nav.open(entering_settings.then(|| live.route.clone()));
+        }
+        if entering_automations {
+            live.reaction_records.retry_failed();
         }
         if live.route != route {
             live.worktree_history = History::default();
@@ -6710,11 +6730,6 @@ impl Root {
             .iter()
             .find(|m| m.connected && m.can_launch)
             .or_else(|| machines.first());
-        if machine.is_none() && placement == LaunchPlacement::Modal {
-            self.notice = Some("セッションを起動できる working server がありません".into());
-            cx.notify();
-            return;
-        }
         let machine = machine.map(|m| m.id.clone()).unwrap_or_default();
         self.sidebar.close_menus();
         self.open_launcher(&machine, "", placement, cx);
@@ -7403,17 +7418,24 @@ impl Root {
         cx.notify();
     }
 
-    /// Picks another machine in the open launcher: its first folder, and the default agent there.
+    /// Picks another machine in the open launcher: its first folder, and the default agent there. What is typed in the
+    /// form's fields and the tool open stay (gasho-web's `onChange`).
     fn launcher_machine(&mut self, machine: &str, cx: &mut Context<Self>) {
-        let Some(launcher) = self.launcher_mut().filter(|l| !l.busy() && l.machine != machine) else {
+        let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        let placement = launcher.placement;
-        let made = std::mem::take(&mut launcher.made);
-        self.open_launcher(machine, "", placement, cx);
-        if let Some(launcher) = self.launcher_mut() {
-            launcher.made = made;
-        }
+        let Some(launcher) = (live.launcher.as_mut()).filter(|l| !l.busy() && l.machine != machine) else {
+            return;
+        };
+        let picked = live.machines.list.iter().find(|m| m.id == machine);
+        *launcher = Launcher {
+            folder: (machine.into(), picked.and_then(|m| m.folders.first().cloned())),
+            tool: launcher.tool,
+            made: std::mem::take(&mut launcher.made),
+            ..Launcher::new(machine, launcher.placement)
+        };
+        live.read_account_usage(Some(machine));
+        cx.notify();
     }
 
     /// Closes the launcher, unless something waits for its answer: it stays open to show it.
@@ -7446,7 +7468,6 @@ impl Root {
     /// Sends what `build` makes of a new `requestId` for the launcher: the `requestId`, once sent.
     fn send_for_launcher(
         &mut self,
-        what: &str,
         build: impl FnOnce(&str, &Launcher, &Machines) -> ClientToHub,
         cx: &mut Context<Self>,
     ) -> Option<String> {
@@ -7465,7 +7486,7 @@ impl Root {
                 Some(request_id)
             }
             Err(e) => {
-                launcher.error = Some(format!("{what}: {e}").into());
+                launcher.error = Some(e.to_string().into());
                 None
             }
         }
@@ -7513,7 +7534,6 @@ impl Root {
         }
         let mut launch = None;
         let sent = self.send_for_launcher(
-            "起動できませんでした",
             |request_id, _, machines| {
                 let made = Launch {
                     machine,
@@ -7542,11 +7562,7 @@ impl Root {
         else {
             return;
         };
-        let sent = self.send_for_launcher(
-            "起動できませんでした",
-            |request_id, _, machines| launch.message(request_id, true, machines),
-            cx,
-        );
+        let sent = self.send_for_launcher(|request_id, _, machines| launch.message(request_id, true, machines), cx);
         if let (Some(request_id), Some(launcher)) = (sent, self.launcher_mut()) {
             launcher.flow.sent(launch, request_id, true);
         }
@@ -8254,7 +8270,7 @@ impl Root {
                     handed: false,
                 })
             }
-            Err(e) => live.tab_launch_error = Some(format!("起動できませんでした: {e}").into()),
+            Err(e) => live.tab_launch_error = Some(e.to_string().into()),
         }
         cx.notify();
     }
@@ -8904,10 +8920,24 @@ fn decode_thumbnail(
         return None;
     }
     let format = mime.and_then(gpui::ImageFormat::from_mime_type)?;
-    let image = gpui::Image::from_bytes(format, std::mem::take(bytes));
-    let decoded = image.to_image_data(renderer.clone());
-    *bytes = image.bytes;
-    let full = decoded.ok()?;
+    let decode = |bytes: Vec<u8>| {
+        let image = gpui::Image::from_bytes(format, bytes);
+        (image.to_image_data(renderer.clone()).ok(), image.bytes)
+    };
+    let full = match format {
+        gpui::ImageFormat::Svg => {
+            let edge = gpui::DevicePixels(attachment::THUMBNAIL_EDGE_PX as i32);
+            let svg = renderer.parse_svg(bytes).ok()?;
+            let as_wide = gpui::SvgSize::Size(gpui::size(edge, edge));
+            renderer.render_parsed(&svg, as_wide).ok()?
+        }
+        gpui::ImageFormat::Gif => decode(attachment::first_gif_frame(bytes)?).0?,
+        _ => {
+            let (decoded, file) = decode(std::mem::take(bytes));
+            *bytes = file;
+            decoded?
+        }
+    };
     let size = full.size(0);
     let (w, h) = (size.width.0.max(0) as u32, size.height.0.max(0) as u32);
     if w <= attachment::THUMBNAIL_EDGE_PX && h <= attachment::THUMBNAIL_EDGE_PX {
@@ -9260,7 +9290,12 @@ mod tests {
         });
         let key = worktree::key("m1", "/repo");
         root.update(&mut app, |root, cx| {
-            root.show_move_error(&key, "見出しがありません", cx)
+            let refused = Refused {
+                key,
+                reason: "見出しがありません".into(),
+                drop: (1, 0),
+            };
+            root.show_move_error(&[refused], cx)
         });
         let told = |app: &mut gpui::TestAppContext| {
             root.read_with(app, |root, _| {

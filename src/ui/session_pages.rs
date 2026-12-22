@@ -17,7 +17,7 @@ use gasho_gpui::reply_turns;
 use gasho_gpui::senju;
 use gasho_gpui::state::{
     CODEX, MachineHookEvent, MachineInfo, PermissionDecision, PermissionRequestInfo, SessionInfo, SessionProfile,
-    SessionStatus, SkillInfo, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn,
+    SessionStatus, SkillInfo, TitleState, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn, TurnTitle,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
@@ -43,6 +43,7 @@ use super::input::TextInput;
 use super::markdown_view::{self, Look};
 use super::reactions;
 use super::reply_card::{self, CardsOf};
+use super::scrollbar::ScrollbarsExt;
 use super::theme::*;
 use super::{Detail, INPUT, Live, PAGE_QUERY, Pending, PendingState, Root, Route, Screen};
 
@@ -302,16 +303,21 @@ fn turn_after(turns: &[TranscriptTurn], i: usize) -> Option<usize> {
 }
 
 /// A post as the pages take it: a turn that begins where the next turn does (`index`), so that the turn before it
-/// ends there; its time, the event as what it was asked, and the session's last reply as its answer.
-fn post_turn(run: &AutomationRun, index: u64, offset: i64) -> TranscriptTurn {
+/// ends there; its time, and what its tick and its row in the list say: 「{name} が動いた」 of the Reaction `name`, over
+/// 「出来事：…」 (gasho-web's `PagePost`).
+fn post_turn(run: &AutomationRun, name: &str, index: u64, offset: i64) -> TranscriptTurn {
     TranscriptTurn {
         index,
         uuid: format!("{POST_UUID}{}", run.id),
         ts: Some(iso_time(run.at)),
-        prompt: event_text(&run.event, offset),
+        prompt: format!("出来事：{}", event_text(&run.event, offset)),
         end_ts: run.finished_at.map(iso_time),
         answer: run.summary.clone(),
-        title: None,
+        title: Some(TurnTitle {
+            text: format!("{name} が動いた"),
+            state: TitleState::Done,
+            by: "haiku".into(),
+        }),
     }
 }
 
@@ -480,6 +486,7 @@ impl Live {
         let at: Vec<Option<f64>> = turns.iter().map(|t| t.ts.as_deref().and_then(parse_iso)).collect();
         let order = reactions::interleave(&at, &posts.iter().map(|r| r.at).collect::<Vec<_>>());
         let offset = gasho_gpui::local_time::offset_seconds((now_ms() / 1000.) as i64);
+        let name = reaction.map_or("", |(_, a)| a.name.as_str());
         let mut pages = Vec::with_capacity(order.len() + 1);
         let mut places = Vec::with_capacity(order.len() + 1);
         for (k, item) in order.iter().enumerate() {
@@ -493,7 +500,7 @@ impl Live {
                         reactions::Item::Turn(j) => Some(turns[j].index),
                         reactions::Item::Post(_) => None,
                     });
-                    pages.push(post_turn(posts[p], next.unwrap_or(u64::MAX), offset));
+                    pages.push(post_turn(posts[p], name, next.unwrap_or(u64::MAX), offset));
                     places.push(Some(posts[p]));
                 }
             }
@@ -1181,7 +1188,10 @@ pub(super) fn render(
                         .pt_6()
                         .pb(px(PAGE_END + under))
                         .child(body),
-                )),
+                ))
+                .scrollbars()
+                .handle(&paging.scroll)
+                .beside_content(),
         )
         // Over the message box, which has the ticks at its top: over the end of the page.
         .when_some(pill, |b, pill| {
@@ -3131,7 +3141,9 @@ fn turn_list(
                             .text_color(MUTED_FG())
                             .child("当てはまるやりとりはありません"),
                     )
-                }),
+                })
+                .scrollbars()
+                .handle(&paging.list_scroll),
         )
 }
 
@@ -4927,7 +4939,8 @@ mod card_tests {
         assert_eq!(bounds(cx, "waiting-steps-heading").top(), card.top() + px(24.));
         let width = f32::from(pages.size.width);
         let column_right = pages.left() + px((width + COLUMN) / 2.);
-        let out = 324_f32.min((width - COLUMN) / 2. - 16.);
+        // `100cqw`: less the room the pages' box keeps for its scrollbar on each side.
+        let out = 324_f32.min((width - 12. - COLUMN) / 2. - 16.);
         assert!(
             (aside.right() - column_right - px(out)).abs() < px(0.5),
             "{aside:?} in {pages:?}"
@@ -5007,6 +5020,8 @@ mod card_tests {
         );
         assert!(bounds(cx, "waiting-steps-list").size.height > bounds(cx, "waiting-steps-scroll").size.height);
         assert!(bounds(cx, "waiting-steps-scroll").top() > bounds(cx, "waiting-steps-heading").bottom());
+        let thumbs = super::super::scrollbar::thumbs_on("waiting-steps-scroll-page-0");
+        assert_eq!(thumbs.map(|thumbs| thumbs.len()), Some(1), "its scrollbar");
 
         let card = bounds(cx, "reply-card");
         let scroll = root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.scroll.clone());

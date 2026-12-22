@@ -18,6 +18,8 @@
 
 mod at_work;
 #[cfg(all(test, target_os = "linux", feature = "canary"))]
+mod look_tests;
+#[cfg(all(test, target_os = "linux", feature = "canary"))]
 mod more_tests;
 mod post;
 mod screen;
@@ -234,25 +236,26 @@ pub(super) fn interleave(turns: &[Option<f64>], posts: &[f64]) -> Vec<Item> {
 pub(super) struct MachineRecords {
     /// The latest first.
     pub(super) runs: Vec<RunRow>,
-    /// Asked for, and not answered yet.
-    loading: bool,
+    /// Asked for once since this connection: not asked for again where they could not be read, until the screen is
+    /// opened again.
+    asked: bool,
     /// Read with `automation.runs` once since this connection: `automationRun` adds to them since.
     read: bool,
     pub(super) error: Option<String>,
-}
-
-impl MachineRecords {
-    /// What was asked has no answer, and the records are read again once the working server is back.
-    fn lost(&mut self) {
-        self.loading = false;
-        self.read = false;
-    }
 }
 
 /// The records of the runs of every working server, kept for the connection (gasho-web's `RunsState` of each).
 #[derive(Debug, Default)]
 pub(super) struct Records {
     machines: HashMap<String, MachineRecords>,
+}
+
+impl MachineRecords {
+    /// The connection was lost: what was asked has no answer, and they are read again once it is back.
+    fn lost(&mut self) {
+        self.asked = false;
+        self.read = false;
+    }
 }
 
 impl Records {
@@ -266,7 +269,6 @@ impl Records {
     /// The records read from `machine`, as they were answered.
     fn read(&mut self, machine: &str, result: &CommandResult) {
         let records = self.machines.entry(machine.to_owned()).or_default();
-        records.loading = false;
         if !result.ok {
             records.read = false;
             records.error = Some(
@@ -293,11 +295,13 @@ impl Records {
 
     /// Whether `machine`'s records are to be asked for.
     fn to_read(&self, machine: &str) -> bool {
-        self.machines.get(machine).is_none_or(|r| !r.loading && !r.read)
+        self.machines.get(machine).is_none_or(|r| !r.asked && !r.read)
     }
 
     fn asking(&mut self, machine: &str) {
-        self.machines.entry(machine.to_owned()).or_default().loading = true;
+        let records = self.machines.entry(machine.to_owned()).or_default();
+        records.asked = true;
+        records.error = None;
     }
 
     /// The connection was lost: what was asked has no answer, and the records are read again once it is back.
@@ -314,11 +318,16 @@ impl Records {
         }
     }
 
-    /// Whether every one of `machines` was read, or why one could not be.
-    pub(super) fn settled(&self, machines: &[&str]) -> bool {
-        machines
-            .iter()
-            .all(|m| self.machines.get(*m).is_some_and(|r| r.read || r.error.is_some()))
+    /// The screen is opened: the records that could not be read are asked for again.
+    pub(super) fn retry_failed(&mut self) {
+        for records in self.machines.values_mut().filter(|r| r.error.is_some()) {
+            records.asked = false;
+        }
+    }
+
+    /// Whether one of `machines` is still being read.
+    pub(super) fn loading(&self, machines: &[&str]) -> bool {
+        (machines.iter()).any(|m| self.machines.get(*m).is_none_or(|r| !r.read && r.error.is_none()))
     }
 
     /// The records of `machines`, the latest first.
@@ -331,9 +340,9 @@ impl Records {
         rows
     }
 
-    /// The first error of `machines`' records.
-    pub(super) fn error(&self, machines: &[&str]) -> Option<&str> {
-        (machines.iter()).find_map(|m| self.machines.get(*m)?.error.as_deref())
+    /// Why the records of `machine` could not be read.
+    pub(super) fn error(&self, machine: &str) -> Option<&str> {
+        self.machines.get(machine)?.error.as_deref()
     }
 
     /// A Reaction's runs, the oldest first: its posts, as its conversation shows them among its turns (gasho-web's
@@ -445,6 +454,11 @@ impl Reactions {
     /// Whether ▷ waits for its answer.
     pub(super) fn running(&self, key: &str) -> bool {
         (self.waiting.values()).any(|ask| matches!(ask, Ask::Run { key: k } if k == key))
+    }
+
+    /// Whether 「削除する」 waits for its answer.
+    pub(super) fn removing(&self, key: &str) -> bool {
+        (self.waiting.values()).any(|ask| matches!(ask, Ask::Remove { key: k } if k == key))
     }
 
     /// Whether something asked of `key` waits for its answer: the switch, ▷ or 「削除する」.
@@ -800,15 +814,15 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        match sent {
-            Ok(()) => live.reaction_records.asking(&machine),
-            Err(error) => live.reaction_records.read(
+        live.reaction_records.asking(&machine);
+        if let Err(error) = sent {
+            live.reaction_records.read(
                 &machine,
                 &CommandResult {
                     error: Some(error),
                     ..Default::default()
                 },
-            ),
+            );
         }
     }
 
@@ -926,16 +940,22 @@ impl Root {
         let Some(ask) = self.reactions.answered(request_id) else {
             return false;
         };
-        let failed = || result.error.clone().unwrap_or_else(|| "できませんでした。".into());
+        // gasho-web's words for each, where gasho-daemon tells no reason.
+        let failed = |default: &str| result.error.clone().unwrap_or_else(|| default.to_owned());
         match ask {
             Ask::Runs { machine: m } => {
                 if let Screen::Connected(live) = &mut self.screen {
                     live.reaction_records.read(&m, result);
                 }
             }
-            Ask::Switch { key } | Ask::Run { key } => {
+            Ask::Switch { key } => {
                 if !result.ok {
-                    self.reactions.errors.insert(key, failed());
+                    self.reactions.errors.insert(key, failed("変えられませんでした。"));
+                }
+            }
+            Ask::Run { key } => {
+                if !result.ok {
+                    self.reactions.errors.insert(key, failed("動かせませんでした。"));
                 }
             }
             Ask::Remove { key } => {
@@ -952,7 +972,7 @@ impl Root {
                     self.leave_reaction_chat(cx);
                     self.sync_reactions(cx);
                 } else {
-                    self.reactions.errors.insert(key, failed());
+                    self.reactions.errors.insert(key, failed("削除できませんでした。"));
                 }
             }
             Ask::Chat { machine, id } => {
@@ -1155,9 +1175,31 @@ mod tests {
             Some("直しました"),
             "the one told is newer than the one read"
         );
-        assert!(records.settled(&["m"]));
+        assert!(!records.loading(&["m"]));
         records.connection_lost();
         assert!(records.to_read("m"));
+    }
+
+    // 6-31 of 4rtofl/Gasho.Epic#1239: a failure is said until the records are asked for again, as the screen is opened.
+    #[test]
+    fn records_not_read_say_why_and_wait_for_the_screen_to_be_opened_again() {
+        let mut records = Records::default();
+        assert!(records.loading(&["m"]), "not asked for yet");
+        records.asking("m");
+        assert!(records.loading(&["m"]));
+        let failed = CommandResult {
+            error: Some("読めません".into()),
+            ..Default::default()
+        };
+        records.read("m", &failed);
+        assert_eq!(records.error("m"), Some("読めません"));
+        assert!(!records.loading(&["m"]) && !records.to_read("m"));
+
+        records.retry_failed();
+        assert!(records.to_read("m"));
+        records.asking("m");
+        assert_eq!(records.error("m"), None);
+        assert!(records.loading(&["m"]) && !records.to_read("m"));
     }
 
     #[test]

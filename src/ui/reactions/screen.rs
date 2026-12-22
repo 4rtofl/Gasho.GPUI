@@ -25,8 +25,8 @@ use super::super::session_tabs::mark_of;
 use super::super::sidebar;
 use super::super::sidebar::reactions::row_glyph;
 use super::super::theme::{
-    AMBER_400, BACKGROUND, DESTRUCTIVE, EMERALD, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, RED_500, SKY_400, SURFACE,
-    SURFACE_HOVER, TwText, alpha, border, rgb, switch,
+    AMBER_400, BACKGROUND, DESTRUCTIVE, EMERALD, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, RED_500, SECONDARY,
+    SKY_400, SURFACE, SURFACE_HOVER, TwText, alpha, border, rgb, switch,
 };
 use super::super::window_controls;
 use super::super::{Detail, INPUT, Link, Live, PAGE_QUERY, Root};
@@ -51,13 +51,13 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, width: 
             (Pane::Runs, _) => runs_pane(root, live, narrow, width, cx),
             (_, Some(r)) => chat_pane(root, live, &r, narrow, wide, cx),
             (Pane::Chat { machine, id }, None) if root.reactions.chats.contains_key(&key(machine, id)) => {
-                notice("会話を用意しています…").into_any_element()
+                preparing().into_any_element()
             }
             (Pane::Chat { .. }, None) => {
                 note("この Reaction は見つかりません。削除されたか、その working server がオフラインです。")
                     .into_any_element()
             }
-            (Pane::Latest, None) => none_yet(cx),
+            (Pane::Latest, None) => none_yet(live, cx),
         }
     };
     // Narrow, the right is shown in the list's place while something is picked.
@@ -136,7 +136,11 @@ fn reaction_list(
         .border_color(border())
         .when(narrow, |b| b.w_full())
         .when(!narrow, |b| b.w(px(LIST_WIDTH)))
-        .child(div().p_2().child(new_button("reaction-new", "square-pen", false, cx)))
+        .child(
+            div()
+                .p_2()
+                .child(new_button(live, "reaction-new", "square-pen", false, cx)),
+        )
         .child(
             div()
                 .id("reaction-rows")
@@ -162,6 +166,17 @@ fn reaction_list(
                         )
                         .child(div().flex_1().min_w_0().child("記録")),
                 )
+                .when(!live.machines.received, |b| {
+                    b.child(
+                        div()
+                            .debug_selector(|| "reactions-list-reading".into())
+                            .px_2()
+                            .py_3()
+                            .tw_text_xs()
+                            .text_color(MUTED_FG())
+                            .child("読み込み中…"),
+                    )
+                })
                 // Narrow, as there is no right to say so with its button (gasho-web's `md:hidden`).
                 .when(narrow && live.machines.received && list.is_empty(), |b| {
                     b.child(
@@ -243,8 +258,16 @@ fn list_row(id: impl Into<SharedString>, current: bool) -> anim::Hovered<gpui::S
 }
 
 /// 「新しい Reaction」: at the list's top (`newbtn`, with the pen), or in the middle of the screen with none (`start`,
-/// with the plus).
-fn new_button(id: &'static str, mark: &'static str, start: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+/// with the plus). Dim, and nothing to press, while no working server that keeps Reactions is connected (gasho-web's
+/// `disabled`).
+fn new_button(
+    live: &Live,
+    id: &'static str,
+    mark: &'static str,
+    start: bool,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let enabled = (live.machines.list.iter()).any(|m| m.can_reactions && m.connected);
     div()
         .id(id)
         .debug_selector(move || id.into())
@@ -257,11 +280,14 @@ fn new_button(id: &'static str, mark: &'static str, start: bool, cx: &Context<Ro
         .border_color(border())
         .tw_text_sm()
         .text_color(FOREGROUND())
-        .cursor_pointer()
         .when(start, |b| b.h_10().px_4().bg(SURFACE()))
         .when(!start, |b| b.h_9().w_full().bg(BACKGROUND()))
         .hover_now(|b| b.bg(SURFACE_HOVER()))
-        .on_click(cx.listener(|this, _, window, cx| this.open_reaction_dialog(None, window, cx)))
+        .when(!enabled, |b| b.opacity(0.5))
+        .when(enabled, |b| {
+            b.cursor_pointer()
+                .on_click(cx.listener(|this, _, window, cx| this.open_reaction_dialog(None, window, cx)))
+        })
         .child(icon(mark, 16., FOREGROUND()))
         .child("新しい Reaction")
 }
@@ -277,7 +303,7 @@ fn note(text: &'static str) -> Div {
 }
 
 /// A note in the middle of the right (Just Chat's `Notice`).
-fn notice(text: impl Into<SharedString>) -> Div {
+fn notice(text: impl IntoElement) -> Div {
     div()
         .debug_selector(|| "reactions-notice".into())
         .mx_auto()
@@ -286,11 +312,29 @@ fn notice(text: impl Into<SharedString>) -> Div {
         .p_6()
         .tw_text_sm()
         .text_color(MUTED_FG())
-        .child(text.into())
+        .child(text)
+}
+
+/// While a conversation is being had: a spinner before the words that say so.
+fn preparing() -> Div {
+    let spinner = anim::spinner("reaction-preparing-spinner", "loader-circle", 16., MUTED_FG()).reduced_to(0.);
+    notice(
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .debug_selector(|| "reaction-preparing-spinner".into())
+                    .flex_none()
+                    .child(detail::place(spinner, None)),
+            )
+            .child("会話を用意しています…"),
+    )
 }
 
 /// The right while there is no Reaction at all.
-fn none_yet(cx: &Context<Root>) -> AnyElement {
+fn none_yet(live: &Live, cx: &Context<Root>) -> AnyElement {
     div()
         .debug_selector(|| "reactions-none-yet".into())
         .flex()
@@ -315,7 +359,7 @@ fn none_yet(cx: &Context<Root>) -> AnyElement {
                 .text_color(MUTED_FG())
                 .child("絵文字と名前を決めて作り、そのあとの会話で、いつ何をするかを決めます。"),
         )
-        .child(new_button("reaction-start", "plus", true, cx))
+        .child(new_button(live, "reaction-start", "plus", true, cx))
         .into_any_element()
 }
 
@@ -373,7 +417,12 @@ fn runs_pane(root: &Root, live: &Live, narrow: bool, width: f32, cx: &Context<Ro
         .map(|m| m.id.as_str())
         .collect();
     let records = &live.reaction_records;
-    let rows = records.settled(&connected).then(|| records.of(&machines));
+    // What was read shows without waiting for the others: 「読み込み中…」 only while there is nothing to show.
+    let rows = Some(records.of(&machines)).filter(|rows| !rows.is_empty() || !records.loading(&connected));
+    let errors: Vec<String> = (live.machines.list.iter())
+        .filter(|m| m.can_reactions)
+        .filter_map(|m| Some(format!("{}：{}", m.name, records.error(&m.id)?)))
+        .collect();
     let clock = &Clock::new(now_ms());
     let room = if narrow { width } else { width - LIST_WIDTH };
     let padding = pages::padding(narrow);
@@ -384,7 +433,7 @@ fn runs_pane(root: &Root, live: &Live, narrow: bool, width: f32, cx: &Context<Ro
         live,
         &root.automations,
         rows,
-        records.error(&machines),
+        &errors,
         room - 2. * padding < CARDS_BELOW,
         clock,
         Some(open),
@@ -439,14 +488,8 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
         .text_size(px(14.))
         .line_height(px(20.))
         .font_weight(FontWeight::SEMIBOLD)
-        .child(
-            div()
-                .flex_none()
-                .text_size(px(if emoji { 15. } else { 12. }))
-                .text_color(MUTED_FG())
-                .when(super::dim(a), |b| b.opacity(0.45))
-                .child(text),
-        )
+        // As bright while it is paused, with no ground of its own (gasho-web's `ReactionGlyph` here).
+        .child(row_glyph(&text, emoji, false).bg(gpui::transparent_black()))
         .child(
             div()
                 .debug_selector(|| "reaction-name".into())
@@ -474,7 +517,11 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
             .child(div().tw_text_xs().text_color(MUTED_FG()).child("会話も消えます。"))
             .child(small_button(
                 "reaction-remove-yes",
-                "削除する",
+                if reactions.removing(&key) {
+                    "削除しています…"
+                } else {
+                    "削除する"
+                },
                 true,
                 online && !busy,
                 cx,
@@ -584,7 +631,7 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
         Some(detail) => conversation(root, live, detail, wide, cx),
         None => match reactions.chat_error(&key) {
             Some(why) => chat_failed(why, machine, id, cx).into_any_element(),
-            None => notice("会話を用意しています…").into_any_element(),
+            None => preparing().into_any_element(),
         },
     };
     div()
@@ -806,7 +853,7 @@ pub(in crate::ui) fn intro(a: &Automation) -> AnyElement {
         .flex_col()
         .items_center()
         .gap_3()
-        .pt(px(72.))
+        .pt(px(64.))
         .pb_6()
         .text_center()
         .child(
@@ -816,9 +863,7 @@ pub(in crate::ui) fn intro(a: &Automation) -> AnyElement {
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .bg(alpha(FOREGROUND(), 0x0a))
-                .border_1()
-                .border_color(border())
+                .bg(SECONDARY())
                 .text_size(px(if emoji { 30. } else { 20. }))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(MUTED_FG())
@@ -826,14 +871,14 @@ pub(in crate::ui) fn intro(a: &Automation) -> AnyElement {
         )
         .child(
             div()
-                .text_size(px(16.))
+                .tw_text_lg()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(FOREGROUND())
                 .child(a.name.clone()),
         )
         .child(
             div()
-                .max_w(px(440.))
+                .max_w(px(448.))
                 .tw_text_sm()
                 .line_height(gpui::relative(1.625))
                 .text_color(MUTED_FG())

@@ -46,6 +46,7 @@ use super::pickers::{self, Pickers};
 use super::plus_menu::{self, NO_FILES_IN_SHELL};
 use super::reply_card;
 use super::rich_text::{Inlines, Piece, rich_text};
+use super::scrollbar::{Scrollbars, ScrollbarsExt};
 use super::session_pages::{self, ComposerPages};
 use super::tab_stops::{act, act_on_key_down};
 use super::theme::*;
@@ -156,7 +157,7 @@ pub fn render(
                     }
                 })
                 .when(chat, |b| {
-                    b.children(render_send_failed(detail))
+                    b.children(render_flashed(detail))
                         .children(render_said(machine, session, detail, note))
                 })
                 .into_any_element()
@@ -184,14 +185,22 @@ pub fn render(
     )
 }
 
-/// What gasho-web's `PromptInput` says under a chat's box for [`super::SEND_FAILED_FOR`] once its input was not taken
-/// (`flashError`, on its line with no hint: `min-h-[1.5rem] pt-2 px-3 text-[12px]`, the text `text-rose-500`, on the
-/// page's lines of 1.5).
-fn render_send_failed(detail: &Detail) -> Option<impl IntoElement + use<>> {
-    detail.send_failed.as_ref()?;
+/// What gasho-web's `PromptInput` says for 5 seconds in place of its hint (`flashError`), and its selector: why files
+/// were not attached, or that an input was not taken ([`super::SEND_FAILED_FOR`]).
+fn flashed(detail: &Detail) -> Option<(&'static str, SharedString)> {
+    if let Some((error, _)) = &detail.attach_error {
+        return Some(("attach-error", error.clone()));
+    }
+    (detail.send_failed.as_ref()).map(|_| ("send-failed", "送れませんでした。入力は欄に戻しました。".into()))
+}
+
+/// [`flashed`] under a chat's box, on its line with no hint: `min-h-[1.5rem] pt-2 px-3 text-[12px]`, the text
+/// `text-rose-500`, on the page's lines of 1.5.
+fn render_flashed(detail: &Detail) -> Option<impl IntoElement + use<>> {
+    let (selector, said) = flashed(detail)?;
     Some(
         div()
-            .debug_selector(|| "send-failed".into())
+            .debug_selector(|| selector.into())
             .min_h(px(24.))
             .flex()
             .items_center()
@@ -200,12 +209,7 @@ fn render_send_failed(detail: &Detail) -> Option<impl IntoElement + use<>> {
             .text_size(px(12.))
             .line_height(px(18.))
             .text_color(rgb(ROSE_500))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .child("送れませんでした。入力は欄に戻しました。"),
-            ),
+            .child(div().min_w_0().truncate().child(said)),
     )
 }
 
@@ -320,7 +324,7 @@ fn render_requests(
     tall: Pixels,
     screens: Option<&[MachineInfo]>,
     cx: &Context<Root>,
-) -> gpui::Stateful<gpui::Div> {
+) -> Scrollbars {
     div()
         .id("permissions")
         .min_h_0()
@@ -369,6 +373,8 @@ fn render_requests(
                 _ => render_permission(i, request, detail, prefix, agent, held, cx).into_any_element(),
             }
         }))
+        .scrollbars()
+        .handle(&detail.permission_scroll)
 }
 
 /// What the pages put at the top of the message box, or of the card that takes its place (gasho-web's `paging.top`):
@@ -920,7 +926,8 @@ fn render_terminal_answer(
                                         })),
                                 )
                             })
-                    })),
+                    }))
+                    .scrollbars(),
             )
         })
         .child(
@@ -1148,7 +1155,8 @@ fn render_permission(
                             .text_size(px(11.))
                             .leading_relaxed()
                             .text_color(alpha(FOREGROUND(), 0xcc))
-                            .child(mono_text(clip(&request.input, 20_000))),
+                            .child(mono_text(clip(&request.input, 20_000)))
+                            .scrollbars(),
                     )
                 }),
         )
@@ -1437,7 +1445,9 @@ fn render_questions(
                 .children(
                     (questions.iter().enumerate())
                         .map(|(q, question)| render_question(asks, q, question, form, controls, held, cx)),
-                ),
+                )
+                .scrollbars()
+                .handle(&controls.scroll),
         )
         .child(
             div()
@@ -1686,7 +1696,8 @@ fn render_question(
                             .flex_none()
                             .whitespace_nowrap()
                             .child(mono_text(preview)),
-                    ),
+                    )
+                    .scrollbars(),
             )
         })
 }
@@ -1935,7 +1946,8 @@ fn render_plan(
                 .border_1()
                 .border_color(border())
                 .bg(rgba(0x00000033))
-                .child(render_markdown(&format!("plan-{}", request.id), plan, detail, cx)),
+                .child(render_markdown(&format!("plan-{}", request.id), plan, detail, cx))
+                .scrollbars(),
         )
         .map(|b| {
             if revising {
@@ -2212,7 +2224,8 @@ fn render_background(
                                 )
                             }),
                         )
-                })),
+                }))
+                .scrollbars(),
         )
         // What the last stop said (`border-t border-white/[0.06] px-3.5 py-2 text-xs`).
         .children(detail.stop_said.as_ref().map(|(said, error)| {
@@ -3216,7 +3229,8 @@ fn render_hints(
     narrow: bool,
     cx: &Context<Root>,
 ) -> Option<impl IntoElement + use<>> {
-    if narrow && session.managed && detail.send_failed.is_none() {
+    let flashed = flashed(detail);
+    if narrow && session.managed && flashed.is_none() {
         return None;
     }
     let text = input.read(cx).text();
@@ -3243,14 +3257,16 @@ fn render_hints(
     };
     // `PromptInput`'s own error (`flashError`) in place of the hint; the session's errors are said on the line below
     // ([`render_status`]).
-    let left = if detail.send_failed.is_some() {
+    let left = if let Some((selector, said)) = flashed {
         div()
-            .debug_selector(|| "send-failed".into())
+            .debug_selector(|| selector.into())
             .flex_1()
             .min_w_0()
             .truncate()
+            // The page's lines of 1.5, as high as the hint's keys: the box stays where it is.
+            .line_height(px(18.))
             .text_color(rgb(ROSE_500))
-            .child("送れませんでした。入力は欄に戻しました。")
+            .child(said)
             .into_any_element()
     } else if session.managed {
         div()
@@ -4171,7 +4187,6 @@ mod chat_box_tests {
         });
     }
 
-    // gasho-web's MessageInput says nothing of a stop that went well, and of one that did not what went wrong.
     // gasho-web's `stop` and `WaitingInputs`: nothing of what went well, and what went wrong as gasho-daemon says it.
     #[test]
     fn a_stop_and_a_taking_back_say_only_what_went_wrong_in_gasho_s_words() {
@@ -4375,9 +4390,8 @@ mod question_tests {
         settle(&root, cx);
         let (frame, text) = (at(cx, "question-preview-0"), at(cx, "question-preview-text-0"));
         assert!(text.size.width > frame.size.width, "{text:?} in {frame:?}");
-        // Three lines of `text-[11px] leading-relaxed` in `py-2`.
-        let lines = px(3. * 11. * 1.625 + 16.);
-        assert!((frame.size.height - lines).abs() < px(1.5), "{frame:?}");
+        // Three lines of `text-[11px] leading-relaxed`.
+        assert!((text.size.height - px(3. * 11. * 1.625)).abs() < px(1.5), "{text:?}");
         // From the frame's corner: the cards' own box may scroll with it.
         let scrolled =
             |cx: &mut VisualTestContext| at(cx, "question-preview-text-0").origin - at(cx, "question-preview-0").origin;
@@ -5331,29 +5345,202 @@ mod details_tests {
         assert_eq!(over("", cx), CursorStyle::OperationNotAllowed);
     }
 
-    // gasho-web's `flashError`: 5 seconds, from the last one.
+    // gasho-web's `flashError`: in place of the hint, whose line is as high, for 5 seconds from the last one.
     #[test]
-    fn the_error_of_files_not_attached_goes_after_5_seconds() {
+    fn why_files_were_not_attached_is_said_in_place_of_the_hint_for_5_seconds() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, json!({}));
-        let error = |cx: &mut VisualTestContext| {
+        let at_rest = ["message-box", "hints"].map(|part| cx.debug_bounds(part).expect("it is drawn"));
+        let flash = |why: &'static str, cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| root.flash_attach_error(why.into(), cx));
             cx.run_until_parked();
-            root.read_with(cx, |root, _| root.detail_ref().and_then(|d| d.error.clone()))
         };
-        root.update(cx, |root, cx| root.flash_attach_error(Some("1 つめ".into()), cx));
-        cx.executor().advance_clock(Duration::from_secs(3));
-        root.update(cx, |root, cx| root.flash_attach_error(Some("2 つめ".into()), cx));
-        cx.executor().advance_clock(Duration::from_secs(3));
-        assert_eq!(error(cx).as_deref(), Some("2 つめ"));
-        cx.executor().advance_clock(Duration::from_secs(2));
-        assert_eq!(error(cx), None);
-        // One that something else said meanwhile stays.
-        root.update(cx, |root, cx| root.flash_attach_error(Some("添付".into()), cx));
+        let after = |secs: u64, cx: &mut VisualTestContext| {
+            cx.executor().advance_clock(Duration::from_secs(secs));
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            let said = cx.debug_bounds("attach-error").is_some();
+            root.read_with(cx, |root, _| {
+                let detail = root.detail_ref().expect("the session is open");
+                let why = detail.attach_error.as_ref().map(|(why, _)| why.to_string());
+                assert_eq!(why.is_some(), said);
+                why
+            })
+        };
+        flash("1 つめ", cx);
+        assert_eq!(after(3, cx).as_deref(), Some("1 つめ"));
+        let hints = cx.debug_bounds("hints").expect("the hints' line");
+        let error = cx.debug_bounds("attach-error").expect("the error");
+        assert!(hints.contains(&error.center()));
+        assert_eq!(
+            at_rest,
+            ["message-box", "hints"].map(|part| cx.debug_bounds(part).expect("it is drawn")),
+            "nothing moves"
+        );
+        flash("2 つめ", cx);
+        assert_eq!(after(3, cx).as_deref(), Some("2 つめ"));
+        assert_eq!(after(2, cx), None);
+    }
+
+    /// Files of `names` and what they hold, in a folder of their own, dropped on the box.
+    fn drop_files(root: &Entity<Root>, test: &str, files: &[(&str, Vec<u8>)], cx: &mut VisualTestContext) {
+        let dir = std::env::temp_dir().join(format!("gasho-gpui-{test}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let paths = (files.iter())
+            .map(|(name, bytes)| {
+                let path = dir.join(name);
+                std::fs::write(&path, bytes).expect("a file");
+                path
+            })
+            .collect();
+        root.update(cx, |root, cx| root.drop_paths(paths, cx));
+        cx.run_until_parked();
+        std::fs::remove_dir_all(&dir).expect("the folder is ours");
+    }
+
+    // `addFiles` and `removeAttachment` say nothing of what was not sent.
+    #[test]
+    fn why_a_message_was_not_sent_stays_as_files_are_attached_and_taken_off() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"features": ["files"]}));
+        let error =
+            |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.detail_ref().and_then(|d| d.error.clone()));
         root.update(cx, |root, _| {
             root.detail_mut().expect("the session is open").error = Some("送信できませんでした".into())
         });
-        cx.executor().advance_clock(Duration::from_secs(6));
-        assert_eq!(error(cx).as_deref(), Some("送信できませんでした"));
+        drop_files(&root, "keeps-error", &[("a.txt", b"a".to_vec())], cx);
+        let id = root.read_with(cx, |root, _| {
+            root.detail_ref().expect("the session is open").attachments.ids()[0]
+        });
+        assert_eq!(error(cx).as_deref(), Some("送信できませんでした"), "attached");
+        // One too large is said of beside it.
+        let large = vec![0; gasho_gpui::attachment::MAX_FILE_BYTES + 1];
+        drop_files(&root, "keeps-error", &[("large.bin", large)], cx);
+        assert!(cx.debug_bounds("attach-error").is_some());
+        assert_eq!(error(cx).as_deref(), Some("送信できませんでした"), "not attached");
+        root.update(cx, |root, cx| root.remove_attachment(id, cx));
+        assert_eq!(error(cx).as_deref(), Some("送信できませんでした"), "taken off");
+    }
+
+    // `submit` alone minds that a shell command takes no files: they are attached, and the button that sends says why
+    // they are not sent.
+    #[test]
+    fn a_shell_command_takes_files_and_says_it_sends_none_once_sent() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"features": ["files"]}));
+        root.update(cx, |root, cx| {
+            root.inputs[INPUT].update(cx, |input, cx| input.set_text("!ls", cx));
+        });
+        drop_files(&root, "shell", &[("a.txt", b"a".to_vec())], cx);
+        root.update(cx, |root, cx| {
+            root.paste_images(vec![gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![1, 2, 3])], cx);
+        });
+        cx.run_until_parked();
+        let held = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, cx| {
+                let detail = root.detail_ref().expect("the session is open");
+                let why = detail.attach_error.as_ref().map(|(why, _)| why.to_string());
+                let text = root.inputs[INPUT].read(cx).text().to_owned();
+                (text, detail.attachments.names(), why)
+            })
+        };
+        let files = || vec!["a.txt".to_owned(), "image.png".to_owned()];
+        assert_eq!(held(cx), ("!ls".to_owned(), files(), None));
+        let send = cx.debug_bounds("send").expect("the send button is drawn");
+        cx.simulate_click(send.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        let why = "シェルのコマンドには、ファイルを添付できません。添付を外してください。";
+        assert_eq!(held(cx), ("!ls".to_owned(), files(), Some(why.to_owned())));
+        root.read_with(cx, |root, _| {
+            assert_eq!(
+                root.detail_ref().expect("the session is open").error,
+                None,
+                "nothing was sent"
+            );
+        });
+    }
+
+    // `previewUrl` of every `image/` file. What is kept of it is as small as its chip.
+    #[test]
+    fn a_picture_of_any_kind_and_size_has_a_small_thumbnail() {
+        // 1px square, of 2 colours.
+        let gif = [
+            &b"GIF89a\x01\x00\x01\x00\x80\x00\x00"[..],
+            &[0xff, 0, 0, 0, 0, 0xff],
+            b"\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b",
+        ]
+        .concat();
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="4000" height="2000"><rect width="4000" height="2000" fill="#f00"/></svg>"##;
+        // 2px square, gray: 8 entries of 12 bytes, then its 4 pixels.
+        let entry = |tag: u16, value: u32| {
+            [
+                &tag.to_le_bytes()[..],
+                &4u16.to_le_bytes(),
+                &1u32.to_le_bytes(),
+                &value.to_le_bytes(),
+            ]
+            .concat()
+        };
+        let tiff = [
+            b"II*\x00\x08\x00\x00\x00\x08\x00".to_vec(),
+            [
+                (256, 2),
+                (257, 2),
+                (258, 8),
+                (259, 1),
+                (262, 1),
+                (273, 110),
+                (278, 2),
+                (279, 4),
+            ]
+            .map(|(tag, value)| entry(tag, value))
+            .concat(),
+            vec![0; 4],
+            vec![0, 80, 160, 240],
+        ]
+        .concat();
+        // More than 4 MB, and longer than 8192px.
+        let (wide, high) = (8_200u32, 200u32);
+        let bmp = [
+            &b"BM"[..],
+            &(54 + wide * 3 * high).to_le_bytes(),
+            &[0; 4],
+            &54u32.to_le_bytes(),
+            &40u32.to_le_bytes(),
+            &wide.to_le_bytes(),
+            &high.to_le_bytes(),
+            b"\x01\x00\x18\x00",
+            &[0; 24],
+            &vec![0x80; (wide * 3 * high) as usize][..],
+        ]
+        .concat();
+        assert!(bmp.len() > 4 * 1024 * 1024);
+        let files = [
+            ("a.gif", gif),
+            ("b.svg", svg.to_vec()),
+            ("c.tiff", tiff),
+            ("d.bmp", bmp),
+        ];
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"features": ["files"]}));
+        drop_files(&root, "pictures", &files, cx);
+        root.read_with(cx, |root, _| {
+            let detail = root.detail_ref().expect("the session is open");
+            let sizes: Vec<_> = (detail.attachments.items().iter())
+                .map(|file| {
+                    let thumb = detail.attachment_thumbs.get(&file.id);
+                    let size = thumb.unwrap_or_else(|| panic!("{} has a thumbnail", file.name)).size(0);
+                    (file.name.as_str(), size.width.0, size.height.0)
+                })
+                .collect();
+            assert_eq!(
+                sizes,
+                [("a.gif", 1, 1), ("b.svg", 96, 48), ("c.tiff", 2, 2), ("d.bmp", 96, 2)]
+            );
+            // The files are sent as they are.
+            let bytes = |i: usize| &*detail.attachments.items()[i].bytes;
+            assert!((0..4).all(|i| *bytes(i) == files[i].1));
+        });
     }
 
     // gasho-web's `useBackgroundListOpen`: hidden in one session, the list is hidden in the others.
