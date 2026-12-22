@@ -699,6 +699,8 @@ fn answer(root: &Entity<Root>, cx: &mut VisualTestContext, wire: &serde_json::Va
 #[cfg(feature = "canary")]
 fn told_connected(root: &Entity<Root>, cx: &mut VisualTestContext, connected: bool) {
     root.update(cx, |root, cx| {
+        // As before the first snapshot: the count of what waits would go to the app icon, over a real session bus.
+        live(root).machines.received = false;
         let event = json!({"type": "machine", "machine": {
             "id": "m1", "name": "box", "connected": connected, "canAutomations": true, "canReactions": true,
             "sessions": [{"sessionId": "c1", "cwd": "/repo", "status": "idle", "managed": true, "automationId": "a1"}],
@@ -708,6 +710,7 @@ fn told_connected(root: &Entity<Root>, cx: &mut VisualTestContext, connected: bo
             ]
         }});
         root.ws_event(hub_event(event), cx);
+        live(root).machines.received = true;
     });
     redraw(root, cx);
 }
