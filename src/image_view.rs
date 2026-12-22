@@ -10,6 +10,7 @@
 use crate::{
     file_text::{base_name, join_path, parent_path},
     state::DirEntry,
+    trial::MORE_IMAGES,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -37,17 +38,23 @@ pub const MAX_SCALE: f32 = 32.;
 /// The images gasho-daemon sends as pictures. It sends an SVG as text, which the panel shows as text.
 pub const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico"];
 
-/// The attached images gasho-hub gives as pictures (`/media/`, by the types gasho-daemon tells): an ICO it gives as
-/// bytes to save, and an SVG as a picture.
+/// The attached images gasho-hub gives as pictures (`/media/`, by the types gasho-daemon tells): an ICO is a file
+/// to save, and an SVG a picture.
 pub const ATTACHED_IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "svg"];
 
 /// Whether a file the user sent as `name` opens as an image to be zoomed.
 pub fn is_attached_image(name: &str) -> bool {
-    name.rsplit_once('.').is_some_and(|(_, ext)| {
-        ATTACHED_IMAGE_EXTENSIONS
-            .iter()
-            .any(|kind| ext.eq_ignore_ascii_case(kind))
-    })
+    has_extension(name, &ATTACHED_IMAGE_EXTENSIONS) || is_more_image(name)
+}
+
+/// Whether the file at `path` is shown as an image by the trial feature [`MORE_IMAGES`].
+pub fn is_more_image(path: &str) -> bool {
+    has_extension(base_name(path), &MORE_IMAGES)
+}
+
+fn has_extension(name: &str, extensions: &[&str]) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, ext)| extensions.iter().any(|kind| ext.eq_ignore_ascii_case(kind)))
 }
 
 /// The scale at which the whole image fits in the stage. An image smaller than the stage keeps its own size.
@@ -125,9 +132,7 @@ pub fn wheel_factor(up: f32, pinch: bool) -> f32 {
 
 /// Whether the file panel shows the file at `path` as an image to be zoomed.
 pub fn is_previewed_image(path: &str) -> bool {
-    base_name(path)
-        .rsplit_once('.')
-        .is_some_and(|(_, ext)| IMAGE_EXTENSIONS.iter().any(|kind| ext.eq_ignore_ascii_case(kind)))
+    has_extension(base_name(path), &IMAGE_EXTENSIONS) || is_more_image(path)
 }
 
 /// The images in `entries`, the listing of the folder of `path`, in their order; and where `path` is among them.

@@ -16,7 +16,7 @@ use gpui::{
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
 use super::theme::{MUTED_FG, RADIUS_XL, TwText, border};
-use super::{MediaEntry, Root, Screen, enter, icons::icon, tooltip};
+use super::{MediaEntry, Root, Screen, enter, icons::icon, tooltip, trial};
 
 /// What is said when the image cannot be shown (gasho-web's `AttachedImage`).
 const UNREADABLE: &str =
@@ -202,6 +202,12 @@ pub(super) fn render(
         Some(MediaEntry::Loaded(image)) => Some(image.clone()),
         _ => None,
     };
+    let pages = image.as_ref().and_then(trial::image_pages);
+    let why = match entry {
+        Some(MediaEntry::Unsupported(mime)) => trial::not_drawn(mime),
+        _ => None,
+    };
+    let why = why.unwrap_or(UNREADABLE);
     let geometry = image.as_ref().and_then(|image| geometry(image, viewer));
     // gasho-web's `sm:`, from 640px on: wider margins.
     let wide = window.width >= px(640.);
@@ -284,7 +290,7 @@ pub(super) fn render(
                 .text_center()
                 .tw_text_sm()
                 .text_color(MUTED_FG())
-                .child(UNREADABLE),
+                .child(why),
         ),
         (None, _) => stage,
     };
@@ -308,6 +314,7 @@ pub(super) fn render(
             .tabular_nums()
             .text_color(MUTED_FG())
             .child(format!("{} × {} px", natural.width, natural.height))
+            .children(pages.map(|pages| div().debug_selector(|| "attached-viewer-pages".into()).child(pages)))
             .child(
                 div()
                     .ml_auto()

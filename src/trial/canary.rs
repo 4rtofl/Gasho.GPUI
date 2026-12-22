@@ -77,3 +77,7 @@ pub const MODEL_CATALOG: bool = true;
 /// links, and the pointer resting on one opens its card, where gasho-daemon reads GitHub
 /// ([`crate::state::MachineInfo::can_read_github_refs`], [`crate::github_refs::cards_for`]).
 pub const GITHUB_REF_CARDS: bool = true;
+
+/// more-images (4rtofl/Gasho.Epic#1272): the files shown as images besides those of [`crate::image_view`], by their
+/// extension, in the file panel, sent by Claude and attached by the user.
+pub const MORE_IMAGES: [&str; 5] = ["ico", "tif", "tiff", "heic", "heif"];

@@ -60,5 +60,8 @@ pub const CVP_MODEL_LABEL: bool = false;
 /// model-catalog: the message box's model list and the settings' default model are the five aliases.
 pub const MODEL_CATALOG: bool = false;
 
+/// more-images: no file is shown as an image besides those of [`crate::image_view`].
+pub const MORE_IMAGES: [&str; 0] = [];
+
 /// github-ref-cards:the numbers in a reply are not read: `#123` is text, and an address the link it was.
 pub const GITHUB_REF_CARDS: bool = false;

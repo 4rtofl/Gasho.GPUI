@@ -4,16 +4,22 @@
 
 //! Gasho Canary's side of [`super`]: the trial features the screens have, each in a module of its own.
 
-use gasho_gpui::state::{MachineInfo, SessionInfo};
+use std::sync::Arc;
+
+use gasho_gpui::state::{FileContent, FileImage, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
-use gpui::{AnyElement, Context, Div, Entity, InteractiveElement, IntoElement, ScrollHandle, Window};
+use gpui::{
+    AnyElement, Context, Div, Entity, InteractiveElement, IntoElement, RenderImage, ScrollHandle, SvgRenderer, Window,
+};
 
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
 use super::super::sidebar::add_repo;
-use super::super::{Detail, Live, Root, SidebarState, dialogs, question_bubble, scheduled, week_pace};
+use super::super::{
+    Detail, Live, MediaEntry, Root, SidebarState, dialogs, more_images, question_bubble, scheduled, week_pace,
+};
 
 /// The items the trial features add to the open session's 「＋」 after 「ファイルを添付」, each where the working server
 /// answers it: 「メッセージを予約」 (scheduled-messages, 4rtofl/Gasho.Epic#849) and 「アカウントを切り替え」
@@ -135,4 +141,25 @@ pub(in crate::ui) fn limit_meter(row: &LimitRow, now: f64, meter: Div) -> Div {
 /// …and 「現在：7日中3日目」 at the right of `reset`, when it starts again.
 pub(in crate::ui) fn limit_reset(row: &LimitRow, now: f64, reset: Div) -> Div {
     week_pace::beside_reset(row, now, reset)
+}
+
+/// The image `bytes`, of type `mime`, where it is an AVIF, an ICO, a TIFF or a HEIC (more-images,
+/// 4rtofl/Gasho.Epic#1272, as are those that follow): none for gpui to read it.
+pub(in crate::ui) fn read_image(mime: &str, bytes: &[u8], svg: &SvgRenderer) -> Option<MediaEntry> {
+    more_images::read(mime, bytes, svg)
+}
+
+/// Why an image of type `mime` is not drawn on this OS, where another draws it.
+pub(in crate::ui) fn not_drawn(mime: &str) -> Option<&'static str> {
+    more_images::not_drawn(mime)
+}
+
+/// Which page `image` is of the TIFF it was read from, where that has others.
+pub(in crate::ui) fn image_pages(image: &Arc<RenderImage>) -> Option<String> {
+    more_images::pages(image).map(|pages| format!("1 / {pages} ページ"))
+}
+
+/// The image the file panel shows of `file`, one not every screen draws too.
+pub(in crate::ui) fn panel_image(file: &FileContent) -> Option<FileImage> {
+    file.image.as_ref().or(file.other_image.as_ref()).cloned()
 }

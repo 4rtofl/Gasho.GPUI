@@ -4,17 +4,20 @@
 
 //! Gasho's side of [`super`]: none of the trial features.
 
-use gasho_gpui::state::{MachineInfo, SessionInfo};
+use std::sync::Arc;
+
+use gasho_gpui::state::{FileContent, FileImage, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, Context, Div, Entity, InteractiveElement, IntoElement, ScrollHandle, StatefulInteractiveElement, Window,
+    AnyElement, Context, Div, Entity, InteractiveElement, IntoElement, RenderImage, ScrollHandle,
+    StatefulInteractiveElement, SvgRenderer, Window,
 };
 
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
-use super::super::{Detail, Live, Root, SidebarState, sidebar};
+use super::super::{Detail, Live, MediaEntry, Root, SidebarState, sidebar};
 
 /// The open session's 「＋」 has no items beyond 「ファイルを添付」: the box keeps its attach button.
 pub(in crate::ui) fn plus_items(_live: &Live) -> Vec<PlusItem> {
@@ -119,4 +122,22 @@ pub(in crate::ui) fn limit_meter(_: &LimitRow, _now: f64, meter: Div) -> Div {
 /// …and only when it starts again is under it.
 pub(in crate::ui) fn limit_reset(_: &LimitRow, _now: f64, reset: Div) -> Div {
     reset
+}
+
+/// more-images: gpui reads every image, or says it does not.
+pub(in crate::ui) fn read_image(_mime: &str, _bytes: &[u8], _: &SvgRenderer) -> Option<MediaEntry> {
+    None
+}
+
+pub(in crate::ui) fn not_drawn(_mime: &str) -> Option<&'static str> {
+    None
+}
+
+pub(in crate::ui) fn image_pages(_: &Arc<RenderImage>) -> Option<String> {
+    None
+}
+
+/// The image the file panel shows of `file`: an image not every screen draws is a file that is not text.
+pub(in crate::ui) fn panel_image(file: &FileContent) -> Option<FileImage> {
+    file.image.clone()
 }

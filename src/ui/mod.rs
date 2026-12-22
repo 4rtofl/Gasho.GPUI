@@ -41,6 +41,8 @@ mod launcher;
 mod lazy_rows;
 mod markdown_view;
 mod md_input;
+#[cfg(feature = "canary")]
+mod more_images;
 mod pages;
 mod palette;
 mod parts;
@@ -133,7 +135,7 @@ use gasho_gpui::slash;
 use gasho_gpui::state::{
     ANTIGRAVITY, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult, FEATURES, GashoNotification,
     HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode,
-    QuestionAnswer, SentFileKind, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
+    QuestionAnswer, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
     TranscriptEntry, TranscriptRole, Watching, WorktreeHeading, agent_of, agent_speaker, display_name,
 };
 use gasho_gpui::transcript_group;
@@ -795,10 +797,7 @@ fn shown_images(block: &TranscriptBlock) -> impl Iterator<Item = &str> {
         TranscriptBlock::ToolUse { sent: Some(sent), .. } if !sent.attach => sent.files.as_slice(),
         _ => &[],
     };
-    files
-        .iter()
-        .filter(|f| f.kind == SentFileKind::Image)
-        .map(|f| f.path.as_str())
+    files.iter().filter(|f| f.is_image()).map(|f| f.path.as_str())
 }
 
 /// The images the user sent from Gasho with a message, by their path on the working server: the files of its text
@@ -1351,7 +1350,7 @@ enum MediaEntry {
     /// Asked for, by the ask of this generation: an answer of another is dropped.
     Loading(u64),
     Loaded(Arc<gpui::RenderImage>),
-    /// Read, in a type GPUI does not draw.
+    /// Read, in a type GPUI does not draw, or not on this OS ([`trial::not_drawn`]).
     Unsupported(String),
     /// Not read, or not decoded. Why is written to the standard error, as a browser writes it to its console: the
     /// screen says only that it cannot be shown (gasho-web's `Unavailable`).
@@ -2263,6 +2262,9 @@ enum Picture {
 
 /// The image `key` of type `mime` decoded, or that it cannot be shown, as [`Root::media_done`] keeps it.
 fn decoded(key: &str, mime: &str, bytes: Vec<u8>, svg_renderer: gpui::SvgRenderer) -> (String, MediaEntry) {
+    if let Some(entry) = trial::read_image(mime, &bytes, &svg_renderer) {
+        return (key.to_owned(), entry);
+    }
     let entry = match gpui::ImageFormat::from_mime_type(mime) {
         None => MediaEntry::Unsupported(mime.to_owned()),
         Some(format) => match gpui::Image::from_bytes(format, bytes).to_image_data(svg_renderer) {

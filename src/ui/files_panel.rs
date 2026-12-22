@@ -38,9 +38,9 @@ use gpui::{
 use super::anim::{GroupHoverExt, HoverColorsExt, Hovered};
 use super::theme::TwText;
 use super::{
-    Detail, Link, Root, Screen, SidePanel,
+    Detail, Link, MediaEntry, Root, Screen, SidePanel,
     anim::{self, Slots},
-    detail::markdown_body,
+    detail::{self, markdown_body},
     dock_panel::{Heading, panel_button},
     focus_ring::FocusRingExt,
     fonts::cjk_in_sans,
@@ -54,7 +54,7 @@ use super::{
         RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, SURFACE_RAISED, alpha, border, border_hover, edge,
         soft,
     },
-    tooltip,
+    tooltip, trial,
 };
 
 /// Beyond this many lines, a text is shown without line numbers (gasho-web's `MAX_NUMBERED_LINES`).
@@ -122,6 +122,19 @@ enum PreviewImage {
     Loading,
     Ready(Arc<RenderImage>),
     Failed(String),
+}
+
+impl From<MediaEntry> for PreviewImage {
+    fn from(read: MediaEntry) -> Self {
+        match read {
+            MediaEntry::Loading(_) => Self::Loading,
+            MediaEntry::Loaded(image) => Self::Ready(image),
+            MediaEntry::Unsupported(mime) => Self::Failed(detail::not_drawn(&mime)),
+            MediaEntry::Failed => Self::Failed(
+                "画像を読めませんでした。ファイルが壊れているか、対応していない形の画像の可能性があります。".into(),
+            ),
+        }
+    }
 }
 
 /// The text of the file read as the panel shows it, worked out once as it is read or saved.
@@ -429,7 +442,7 @@ impl Root {
         self.files.dir = dir;
         self.files.at = at;
         self.files.shown = file.as_ref().and_then(|file| file.text.as_deref()).map(Shown::new);
-        let image = file.as_ref().and_then(|file| file.image.clone());
+        let image = file.as_ref().and_then(trial::panel_image);
         self.files.file = file;
         if self.files.file.is_some() {
             self.files.text_focus.get_or_insert_with(|| cx.focus_handle());
@@ -451,7 +464,7 @@ impl Root {
     }
 
     pub(super) fn panel_file_received(&mut self, file: FileContent, cx: &mut Context<Self>) {
-        let image = file.image.clone();
+        let image = trial::panel_image(&file);
         let at = now_ms();
         if let Some((key, false)) = &self.files.active {
             self.files.reads.insert(key.clone(), (file.clone(), at));
@@ -483,10 +496,15 @@ impl Root {
         let work = cx.background_executor().spawn(async move {
             let (format, bytes) = match picture {
                 Picture::Image(source) => {
+                    let bytes = decode_base64(&source.data);
+                    let read = (bytes.as_ref()).and_then(|bytes| trial::read_image(&source.mime, bytes, &svg));
+                    if let Some(read) = read {
+                        return PreviewImage::from(read);
+                    }
                     let Some(format) = ImageFormat::from_mime_type(&source.mime) else {
                         return PreviewImage::Failed(format!("この画像形式は表示できません（{}）。", source.mime));
                     };
-                    let Some(bytes) = decode_base64(&source.data) else {
+                    let Some(bytes) = bytes else {
                         return PreviewImage::Failed("画像のデータを読み取れませんでした。".into());
                     };
                     (format, bytes)
@@ -2470,10 +2488,15 @@ fn image_preview(
                 .child(icon(name, 20., FOREGROUND()))
         })
     });
+    let pages = match &files.image {
+        Some(PreviewImage::Ready(image)) => trial::image_pages(image),
+        _ => None,
+    };
     let natural = geometry.map(|(natural, ..)| natural);
     let scale = geometry.map(|(.., view)| view.scale);
     div()
         .id("panel-image")
+        .debug_selector(|| "panel-image".into())
         .when_some(files.image_focus.as_ref(), |b, focus| b.track_focus(focus))
         .flex()
         .flex_col()
@@ -2492,6 +2515,13 @@ fn image_preview(
                 .child(message(format_bytes(size), MUTED_FG()).tabular_nums())
                 .when_some(position, |b, position| {
                     b.child(message(position, MUTED_FG()).tabular_nums())
+                })
+                .when_some(pages, |b, pages| {
+                    b.child(
+                        message(pages, MUTED_FG())
+                            .debug_selector(|| "panel-image-pages".into())
+                            .tabular_nums(),
+                    )
                 })
                 .when_some(scale, |b, scale| {
                     b.child(

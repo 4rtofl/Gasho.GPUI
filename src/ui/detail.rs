@@ -50,7 +50,7 @@ use super::theme::*;
 use super::tooltip;
 use super::{
     Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, Root, SidePanel, Viewer,
-    composer, footer, reply_card, session_pages, session_tabs,
+    composer, footer, reply_card, session_pages, session_tabs, trial,
 };
 
 /// The width of the transcript's column and of the message box (`max-w-3xl`).
@@ -3354,7 +3354,7 @@ pub(super) fn reply_body(
 /// viewer goes through, in the order Claude sent them. GPUI does not play a video: it is listed, to save, where
 /// gasho-web plays it in the conversation and in the viewer.
 fn sent_layout(sent: &SentFiles) -> (Vec<&SentFile>, Vec<&SentFile>, Vec<String>) {
-    let images = sent.files.iter().filter(|f| f.kind == SentFileKind::Image);
+    let images = sent.files.iter().filter(|f| f.is_image());
     let shown: Vec<_> = if sent.attach { vec![] } else { images.clone().collect() };
     let listed = sent
         .files
@@ -3401,8 +3401,14 @@ pub(super) fn render_sent(
 ) -> impl IntoElement + use<> {
     let online = files.online;
     let (shown, listed, viewable) = sent_layout(sent);
-    let media = !sent.attach && sent.files.iter().any(|f| f.kind != SentFileKind::File);
-    let downloadable = sent.files.iter().any(|f| f.kind == SentFileKind::File);
+    let to_save = |f: &SentFile| f.kind == SentFileKind::File && !f.is_image();
+    let media = !sent.attach && sent.files.iter().any(|f| !to_save(f));
+    let downloadable = sent.files.iter().any(to_save);
+    // gasho-daemon lists it as a file to save, and it still is one where it cannot be shown.
+    let unread = |f: &SentFile| {
+        let entry = detail.media.get(f.path.as_str());
+        f.kind == SentFileKind::File && matches!(entry, Some(MediaEntry::Failed | MediaEntry::Unsupported(_)))
+    };
     let open = |path: &str| viewable.iter().position(|v| v == path).map(|i| (viewable.clone(), i));
     let picture = |i: usize, file: &SentFile, cell: bool| {
         let id = format!("{key}-{i}");
@@ -3417,7 +3423,14 @@ pub(super) fn render_sent(
             cx,
         )
     };
-    let chips: Vec<&SentFile> = if online { listed } else { sent.files.iter().collect() };
+    let chips: Vec<&SentFile> = if online {
+        listed
+            .into_iter()
+            .chain(shown.iter().copied().filter(|f| unread(f)))
+            .collect()
+    } else {
+        sent.files.iter().collect()
+    };
     div()
         .flex()
         .flex_col()
@@ -3452,15 +3465,17 @@ pub(super) fn render_sent(
                     .flex_wrap()
                     .gap(px(6.))
                     .children(chips.iter().enumerate().map(|(i, file)| {
-                        let press = match file.kind {
-                            _ if !online => None,
-                            SentFileKind::Image => open(&file.path).map(ChipPress::Open),
-                            _ => Some(ChipPress::Save {
+                        let press = if !online {
+                            None
+                        } else if file.is_image() && !unread(file) {
+                            open(&file.path).map(ChipPress::Open)
+                        } else {
+                            Some(ChipPress::Save {
                                 saving: detail
                                     .saving_file
                                     .as_ref()
                                     .map(|(_, p)| p.as_str() == file.path.as_str()),
-                            }),
+                            })
                         };
                         let id = format!("{key}-file-{i}");
                         let stop = detail.stops.stop(id.clone(), cx);
@@ -3508,15 +3523,16 @@ fn file_chip(
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let kind_icon = match file.kind {
-        SentFileKind::Image => "image",
         SentFileKind::Video => "film",
-        SentFileKind::File => "file-text",
+        _ if file.is_image() => "image",
+        _ => "file-text",
     };
     let saving = matches!(press, Some(ChipPress::Save { saving: Some(true) }));
     let pressed = matches!(press, Some(ChipPress::Open(_) | ChipPress::Save { saving: None }));
     let target = file.path.clone();
     div()
         .id(SharedString::from(id.to_owned()))
+        .debug_selector(|| "file-chip".into())
         .flex()
         .flex_none()
         .max_w_full()
@@ -3672,15 +3688,7 @@ fn sent_picture(
                 .into_any_element()
         }
         Some(MediaEntry::Unsupported(mime)) => {
-            let mime = if mime.is_empty() { "種類不明" } else { mime.as_str() };
-            unavailable(
-                id,
-                path,
-                &format!("：この形式は表示できません（{mime}）"),
-                cell,
-                narrow,
-                scale,
-            )
+            unavailable(id, path, &format!("：{}", not_drawn(mime)), cell, narrow, scale)
         }
         Some(MediaEntry::Failed) => unavailable(
             id,
@@ -3691,6 +3699,17 @@ fn sent_picture(
             scale,
         ),
     }
+}
+
+/// Says that an image of type `mime` is not drawn.
+pub(super) fn not_drawn(mime: &str) -> String {
+    trial::not_drawn(mime).map_or_else(
+        || {
+            let mime = if mime.is_empty() { "種類不明" } else { mime };
+            format!("この形式は表示できません（{mime}）")
+        },
+        str::to_owned,
+    )
 }
 
 /// Says that an image could not be shown (gasho-web's `Unavailable`): on a line, or in its cell of a grid.
@@ -3845,11 +3864,12 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
         (Some(MediaEntry::Failed), _) => stage.child(said(
             "表示できません（ファイルが消えたか、移された可能性があります）".into(),
         )),
-        (Some(MediaEntry::Unsupported(mime)), _) => {
-            let mime = if mime.is_empty() { "種類不明" } else { mime.as_str() };
-            stage.child(said(format!("この形式は表示できません（{mime}）")))
-        }
+        (Some(MediaEntry::Unsupported(mime)), _) => stage.child(said(not_drawn(mime))),
         _ => stage,
+    };
+    let pages = match detail.media.get(&path) {
+        Some(MediaEntry::Loaded(image)) => trial::image_pages(image),
+        _ => None,
     };
     // In the middle of the window, over the image whether it fits or scrolls (gasho-web's `fixed top-1/2`).
     let side = |id: &'static str, name: &'static str, by: isize, title: &'static str| {
@@ -3898,6 +3918,18 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                             .tabular_nums()
                             .text_color(rgba(0xffffff99))
                             .child(format!("{} / {}", viewer.index + 1, viewer.paths.len())),
+                    )
+                })
+                .when_some(pages, |b, pages| {
+                    b.child(
+                        div()
+                            .debug_selector(|| "viewer-pages".into())
+                            .flex_none()
+                            .px_1()
+                            .tw_text_xs()
+                            .tabular_nums()
+                            .text_color(rgba(0xffffff99))
+                            .child(pages),
                     )
                 })
                 .when(!path.is_empty() && online, |b| {
