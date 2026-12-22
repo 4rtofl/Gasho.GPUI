@@ -342,12 +342,16 @@ fn the_app_part_reaches_nothing_but_its_data_dir() {
     // SAFETY: the tests of this file read no environment of their own after this.
     unsafe { std::env::set_var("GASHO_APP_PROBE_SECRET", "1") };
     run.parts.ensure(&info(&sha)).unwrap();
-    let tree = wait(run.parts.render(
-        "probe",
-        "v1",
-        view("sandbox", &[("outside", outside.to_str().unwrap()), ("addr", &addr)]),
-    ))
+    let opened = view("sandbox", &[("outside", outside.to_str().unwrap()), ("addr", &addr)]);
+    wait(run.parts.render("probe", "v1", opened.clone())).unwrap();
+    // Tried in its handle (async): its render waits for nothing.
+    let tried = wait(
+        run.parts
+            .event("probe", "v1", json!({"action": "sandbox", "value": {"tag": "none"}})),
+    )
     .unwrap();
+    assert_eq!(tried, vec![json!({"type": "toast", "message": "tried"})]);
+    let tree = wait(run.parts.render("probe", "v1", opened)).unwrap();
     let shown = texts(&tree);
     assert!(shown[0].starts_with("outside refused"), "{shown:?}");
     assert_eq!(shown[1], "inside kept");

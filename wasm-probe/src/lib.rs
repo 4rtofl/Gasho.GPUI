@@ -7,15 +7,18 @@
 //
 // - "ok": what it was opened with (slot, id, the selected text and the reply's), the app, and a button "call" (key
 //   "b1") and a button "hub" (key "b2").
-// - "sandbox": a file outside its data-dir, a file in it, the environment and its arguments, a TCP connection to the
-//   address of the param "addr", a name lookup.
+// - "sandbox": what came of its handle's "sandbox" (or "not tried"): a file outside its data-dir, a file in it, the
+//   environment and its arguments, a TCP connection to the address of the param "addr", a name lookup. Tried in
+//   handle, which is async: render is synchronous and waits for nothing, and a part that blocks in it traps.
 // - "info": app-host's id, version, api, settings and data-dir; daemons.all, sessions and worktrees.
 // - "spin": a render that never ends. "trap": a render that panics. "bad": a tree whose part names a node after it.
 //
 // Their handle: "call" calls the method "echo" of the daemon part on the working server of the param "machine" (or
 // "m1") and toasts its answer; "hub" calls the hub part's "echo"; "spin" never ends; "trap" panics; "fail" fails with a
-// user error; "changed" toasts what lifecycle.changed was told; anything else toasts "<action> <key> <value>".
+// user error; "changed" toasts what lifecycle.changed was told; "sandbox" tries what the view "sandbox" shows and toasts
+// "tried"; anything else toasts "<action> <key> <value>".
 use std::cell::RefCell;
+use std::sync::Mutex;
 
 use serde_json::{Value, json};
 
@@ -36,9 +39,9 @@ use gasho::plugin::{app_host, daemons, hub};
 
 struct Probe;
 
-thread_local! {
-    static CHANGED: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
-}
+// A static, not thread_local: each call of an export (an async task of its own) may have thread-local storage of its
+// own, as gasho-daemon's probe (Gasho.Daemon plugin-host/probe).
+static CHANGED: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 
 fn user(e: impl ToString) -> PluginError {
     PluginError::User(e.to_string())
@@ -57,7 +60,7 @@ impl lifecycle::Guest for Probe {
     async fn stop() {}
 
     fn changed(what: String, key: Option<String>) {
-        CHANGED.with(|c| c.borrow_mut().push(json!({"what": what, "key": key})));
+        CHANGED.lock().unwrap().push(json!({"what": what, "key": key}));
     }
 }
 
@@ -195,6 +198,8 @@ fn info() -> Vec<String> {
 struct View {
     context: ViewContext,
     params: Vec<(String, String)>,
+    /// What came of handle's "sandbox".
+    tried: RefCell<Option<Vec<String>>>,
 }
 
 fn value_text(v: &EventValue) -> String {
@@ -217,13 +222,17 @@ fn value_text(v: &EventValue) -> String {
 impl ui::GuestView for View {
     fn new(_instance: String, context: ViewContext) -> Self {
         let params = context.params();
-        View { context, params }
+        View {
+            context,
+            params,
+            tried: RefCell::new(None),
+        }
     }
 
     fn render(&self) -> Tree {
         let c = &self.context;
         match c.id().as_str() {
-            "sandbox" => lines(sandbox(&self.params)),
+            "sandbox" => lines(self.tried.borrow().clone().unwrap_or_else(|| vec!["not tried".into()])),
             "info" => lines(info()),
             "spin" => {
                 spin();
@@ -269,7 +278,11 @@ impl ui::GuestView for View {
             }
             "trap" => panic!("probe: trap"),
             "fail" => return Err(user("probe: handle failed")),
-            "changed" => screen.toast(&CHANGED.with(|c| Value::Array(c.borrow().clone())).to_string()),
+            "changed" => screen.toast(&Value::Array(CHANGED.lock().unwrap().clone()).to_string()),
+            "sandbox" => {
+                *self.tried.borrow_mut() = Some(sandbox(&self.params));
+                screen.toast("tried");
+            }
             action => screen.toast(&format!(
                 "{action} {} {}",
                 event.key.unwrap_or_default(),
