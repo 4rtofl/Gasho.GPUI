@@ -214,7 +214,7 @@ pub fn basename(path: &str) -> &str {
 }
 
 /// A repository's name: its GitHub repository's, or its folder's (without ".git", for a bare one).
-fn repo_name(folder: &str, github: Option<&crate::state::GitHubRepo>) -> String {
+pub fn repo_name(folder: &str, github: Option<&crate::state::GitHubRepo>) -> String {
     match github {
         Some(github) => github.name.clone(),
         None => {
