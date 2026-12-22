@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # 用語集
 
-画面の文を訳すときに、同じ語をいつも同じ訳にするための表です。訳し方は、スキル [translate-texts](../.agents/skills/translate-texts/SKILL.md) にあります。言語を足すときは、列を足します。
+画面の文を訳すときに、同じ語をいつも同じ訳にするための表です。訳し方は、スキル [translate-texts](../.agents/skills/translate-texts/SKILL.md) にあります。日本語と英語のほかの言語の訳と、その言語の決まり（引用符・話し方など）は、`locales/<言語>/glossary.md` にあります。語を足すときは、どの言語の用語集にも足します。
 
 ## 訳さずに書くもの
 
