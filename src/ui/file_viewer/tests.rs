@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The conditions of 4rtofl/Gasho.GPUI#661, tried on Gasho Canary's window through a gasho-hub of the test's own
-//! (Linux), and on the parts under it. Those of #727 are on the files an archive holds, with `archive/tests.rs`.
+//! (Linux), and on the parts under it. Those of #727 are on the files an archive holds, with `archive/tests.rs`, and
+//! those of #746 on a mail, with `mail/tests.rs`.
 
 use super::formats::{Contents, Format, kind};
 use super::local::{is_program, keep, local_name};
@@ -850,6 +851,137 @@ mod window {
         }
         let notice = root.read_with(cx, |root, _| root.detail_ref().unwrap().notice.clone());
         assert_eq!(notice.as_deref(), Some(&*format!("保存しました: {}", picked.display())));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// A process that reads a mail as one of the same, and takes out the files attached to it, as [`archive`] does. The
+    /// mail attached to it is `old`.
+    fn mail() -> Command {
+        sh(concat!(
+            r#"bytes=$(cat)
+            case "$1 $0 $bytes" in
+              "take 0 "*) cat '"#,
+            env!("CARGO_MANIFEST_DIR"),
+            r#"/tests/fixtures/archive/shot.png' ;;
+              "take 1 "*) printf hello ;;
+              "take 2 "*) printf old ;;
+              *hello) printf '{"text":"hello"}' ;;
+              *old) printf '%s' '{"mail":{"subject":"","from":"","to":"","cc":"","date":"","attachments":[],
+                "body":"","note":"本文はありません。"}}' ;;
+              *) printf '%s' '{"mail":{"subject":"資料","from":"山田 花子 <hanako@example.jp>",
+                "to":"佐藤 太郎 <taro@example.jp>","cc":"","date":"2025/12/14 15:07:05","attachments":[
+                {"name":"shot.png","size":98},{"name":"notes.txt","size":5},{"name":"old.eml","size":3}],
+                "body":"佐藤さん\n資料を送ります。","note":null}}' ;;
+            esac"#
+        ))
+    }
+
+    fn mail_open<'a>(app: &'a mut TestAppContext, hub: &Server) -> (Entity<Root>, &'a mut VisualTestContext) {
+        let (root, cx) = window(app, hub, mail);
+        sent(&root, cx, "/repo/a.eml");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-mail"));
+        (root, cx)
+    }
+
+    // Conditions 1 and 6 of #746.
+    #[test]
+    fn a_mail_is_shown_with_who_wrote_it_to_whom_and_when_and_its_text_is_copied() {
+        let hub = hub(&[("a.eml", "From")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = mail_open(&mut app, &hub);
+        for shown in [
+            "file-viewer-facts EML ファイル · 4 B · 添付 3 件",
+            "file-viewer-mail-subject 資料",
+            "file-viewer-mail-line 差出人 山田 花子 <hanako@example.jp>",
+            "file-viewer-mail-line 宛先 佐藤 太郎 <taro@example.jp>",
+            "file-viewer-mail-line 日時 2025/12/14 15:07:05",
+        ] {
+            assert!(drawn(cx, shown), "{shown}");
+        }
+        assert!(!drawn(cx, "file-viewer-mail-line Cc "), "it went to no one else");
+
+        click(&root, cx, "file-viewer-lines");
+        cx.simulate_keystrokes("ctrl-a");
+        redraw(&root, cx);
+        cx.simulate_keystrokes("ctrl-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some("佐藤さん\n資料を送ります。")
+        );
+        close(&root, cx);
+        assert!(
+            hub.routes().iter().all(|route| route.ends_with("a.eml")),
+            "nothing else is asked for: {:?}",
+            hub.routes()
+        );
+    }
+
+    // Condition 3 of #746.
+    #[test]
+    fn a_file_pressed_in_a_mail_opens_over_it_and_closing_it_goes_back_there() {
+        let hub = hub(&[("a.eml", "From")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = mail_open(&mut app, &hub);
+        let subject = "file-viewer-mail-subject 資料";
+
+        click(&root, cx, "file-viewer-attachment shot.png");
+        assert!(drawn(cx, "attached-viewer-stage"));
+        assert_eq!(
+            root.read_with(cx, |root, _| {
+                let image = root.detail_ref().unwrap().attached.as_ref();
+                image.map(|image| image.name.clone())
+            }),
+            Some("shot.png".into())
+        );
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(!drawn(cx, "attached-viewer-stage"));
+        assert!(drawn(cx, subject), "the mail is back");
+
+        click(&root, cx, "file-viewer-attachment notes.txt");
+        assert!(drawn(cx, "file-viewer-text"));
+        click(&root, cx, "file-viewer-close");
+        assert!(drawn(cx, subject), "the mail is back");
+
+        // A mail attached to it opens as it did itself.
+        click(&root, cx, "file-viewer-attachment old.eml");
+        assert!(drawn(cx, "file-viewer-mail-subject （件名なし）"));
+        assert!(drawn(cx, "file-viewer-mail-note 本文はありません。"));
+        assert!(!drawn(cx, "file-viewer-lines"));
+        click(&root, cx, "file-viewer-close");
+        assert!(drawn(cx, subject), "the mail is back");
+        close(&root, cx);
+    }
+
+    // Condition 4 of #746.
+    #[test]
+    fn a_file_attached_to_a_mail_is_saved_as_it_was_attached() {
+        let hub = hub(&[("a.eml", "From")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = mail_open(&mut app, &hub);
+        let folder = std::env::temp_dir().join(format!("gasho-gpui-mail-{}", std::process::id()));
+        let picked = folder.join("picked.png");
+        std::fs::create_dir_all(&folder).unwrap();
+
+        let saving = |root: &Entity<Root>, cx: &mut VisualTestContext, file: Option<(u64, String)>| {
+            root.update(cx, |root, _| root.detail_mut().unwrap().saving_file = file);
+            redraw(root, cx);
+        };
+        saving(&root, cx, Some((0, "another".into())));
+        click(&root, cx, "file-viewer-attachment-save shot.png");
+        assert!(drawn(cx, "file-viewer-mail"), "it does not open while another is saved");
+        assert!(!cx.did_prompt_for_new_path());
+        saving(&root, cx, None);
+
+        click(&root, cx, "file-viewer-attachment-save shot.png");
+        assert!(drawn(cx, "file-viewer-mail"), "the button does not open the file");
+        assert!(cx.did_prompt_for_new_path());
+        let to = picked.clone();
+        cx.simulate_new_path_selection(move |_| Some(to));
+        redraw(&root, cx);
+        let shot = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/archive/shot.png");
+        assert_eq!(std::fs::read(&picked).unwrap(), std::fs::read(shot).unwrap());
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

@@ -1,0 +1,13 @@
+From: =?ISO-2022-JP?B?GyRCOzNFRBsoQiAbJEIyVjtSGyhC?= <hanako@example.jp>
+To: =?ISO-2022-JP?B?GyRCOjRGIxsoQiAbJEJCQE86GyhC?= <taro@example.jp>
+Subject: =?ISO-2022-JP?B?GyRCJCpDTiRpJDsbKEI=?=
+Date: Sun, 14 Dec 2025 15:07:05 +0900
+MIME-Version: 1.0
+Content-Type: text/html; charset=ISO-2022-JP
+
+<html><head><title>題</title><style>p { background: url(http://example.com/style.png) }</style>
+<link rel="stylesheet" href="http://example.com/a.css"></head>
+<body><script src="http://example.com/a.js">alert("実行")</script>
+<p>お知らせ &amp; お願い</p><p>1 &lt; 2<br>つぎの行</p>
+<img src="http://example.com/pixel.png" alt="画像"><table><tr><td>月</td><td>火</td></tr></table>
+</body></html>
