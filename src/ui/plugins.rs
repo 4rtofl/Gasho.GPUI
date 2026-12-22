@@ -59,7 +59,7 @@ impl Op {
         }
     }
 
-    fn failure(self) -> &'static str {
+    pub(super) fn failure(self) -> &'static str {
         match self {
             Self::Enable | Self::Setting => "変えられませんでした。",
             Self::Put => "入れられませんでした。",
