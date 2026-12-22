@@ -1077,11 +1077,11 @@ impl TextInput {
     }
 
     /// The box of the clone palette, drawn bare in it: `font-mono text-[15px]`, with a `placeholder:font-sans
-    /// placeholder:text-muted-foreground` placeholder.
+    /// placeholder:text-muted-foreground` placeholder. Tab goes round it and the ×s before it.
     pub fn palette_box(mut self) -> Self {
         self.bare = true;
         self.palette_box = true;
-        self
+        self.tab_stop()
     }
 
     /// Puts the cursor where the mouse pressed, `at`, once the text is painted: the field comes in the place of what was

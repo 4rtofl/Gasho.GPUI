@@ -15,8 +15,8 @@ use super::super::tab_stops::session_tests::{
 use super::super::tests::hub_event;
 use super::super::{Popover, Root, Route, Screen};
 
-/// The window of [`session`] on s1, the sessions `ids` running in the same worktree, whose past conversations can be
-/// opened again.
+/// The window of [`session`] on s1, the sessions `ids` running in the same worktree, whose tabs can be closed and whose
+/// past conversations can be opened again.
 fn window<'a>(app: &'a mut TestAppContext, ids: &[String]) -> (Entity<Root>, &'a mut VisualTestContext) {
     let sessions: Vec<Value> = (ids.iter().enumerate())
         .map(|(i, id)| json!({"sessionId": id, "cwd": "/repo", "managed": true, "status": "idle", "startedAt": i}))
@@ -27,7 +27,8 @@ fn window<'a>(app: &'a mut TestAppContext, ids: &[String]) -> (Entity<Root>, &'a
             panic!("expected connected screen");
         };
         live.machines.list = serde_json::from_value(json!([{
-            "id": "m1", "name": "box", "connected": true, "canLaunch": true, "canResume": true, "sessions": sessions
+            "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.0.0", "canLaunch": true,
+            "canResume": true, "sessions": sessions
         }]))
         .unwrap();
         root.sync_forms(cx);

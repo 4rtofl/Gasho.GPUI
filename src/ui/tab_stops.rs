@@ -28,6 +28,9 @@ pub(super) const CHAT_ACTIONS: &str = "chat-actions";
 /// The id of the stop around the switch and the buttons at the right of a Reaction's name.
 pub(super) const REACTION_ACTIONS: &str = "reaction-actions";
 
+/// The id of the mark where the message box is, or the card in its place, among the stops over it.
+pub(super) const BOX_PLACE: &str = "box-place";
+
 /// A control the keys come to: its focus, and where it was drawn last ([`Stop::drawn`]), to bring it into view as they
 /// do.
 #[derive(Clone)]
@@ -755,6 +758,9 @@ impl Root {
     /// sidebar, the tabs, the controls of the conversation, the cards of what it asks, the message box and the buttons
     /// under it, and the panel beside them, in the order they are drawn, bringing the one it comes to into view. On the
     /// Chat page and the Reactions' too, with a conversation or without one. True where it did.
+    ///
+    /// [`super::parts::Shell`] draws the conversation before the sidebar and the tabs, under them: each part after them
+    /// in the page is a tab group one deeper than the one before it, which gpui goes to after what is in no group.
     pub(super) fn tab_session(&self, back: bool, window: &mut Window, cx: &mut App) -> bool {
         let Screen::Connected(live) = &self.screen else {
             return false;
@@ -776,6 +782,11 @@ impl Root {
             || self.panel_alone()
         {
             return false;
+        }
+        // A card took the message box's place, and left the keys to the window: from there, as a browser goes on from
+        // where the box was, not from the top of the page.
+        if let Some(detail) = live.detail.as_ref().filter(|_| self.focus.is_focused(window)) {
+            window.focus(&detail.over.get(BOX_PLACE, cx), cx);
         }
         if back {
             window.focus_prev(cx);
