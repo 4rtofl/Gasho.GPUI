@@ -71,12 +71,12 @@ fn round(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
     panic!("Tab did not come round: {gone:?}");
 }
 
-/// The controls around the conversation among where Tab went, but the button to the latest: it shows once Tab has taken
-/// the conversation up to a control there.
+/// The controls around the conversation among where Tab went, but the button to the latest and the pill of the messages
+/// sent: they show by how much of the conversation is in view, which Tab scrolls.
 fn over(gone: &[String]) -> Vec<&str> {
     gone.iter()
         .filter_map(|at| at.strip_prefix("over:"))
-        .filter(|id| *id != "to-latest")
+        .filter(|id| !["to-latest", "sent-prompts"].contains(id))
         .collect()
 }
 
