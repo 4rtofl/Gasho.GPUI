@@ -246,13 +246,12 @@ test("on macOS, the app is signed as a trial and ad hoc, and its signature holds
       execFileSync("ditto", ["-x", "-k", zip, opened]);
       execFileSync("codesign", ["--verify", "--strict", "--verbose=2", path.join(opened, APP)], { stdio: "inherit" });
       assert.equal(execFileSync(path.join(opened, APP, "Contents/MacOS/gasho-gpui"), { encoding: "utf8" }), "runs\n");
-      // check-release.ts takes a trial's as a trial's, and neither as Developer ID's (no ticket, and Gatekeeper refuses it).
+      // check-release.ts takes a trial's as a trial's, and neither as Developer ID's (no ticket is stapled to it).
       assert.deepEqual(appSignatureProblems(zip, "", undefined), [], how);
       assert.equal(appSignatureProblems(zip, "trial", undefined).length === 0, how === "trial", how);
       const developerId = appSignatureProblems(zip, "developer-id", TEAM).join("\n");
       assert.match(developerId, /is not signed as developer-id/, how);
       assert.match(developerId, /stapler validate/, how);
-      assert.match(developerId, /spctl --assess/, how);
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

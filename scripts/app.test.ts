@@ -103,6 +103,14 @@ test("an Info.plist with another value, or without one, is refused", () => {
   ]);
 });
 
+// Gasho.Installer reads the bundle id and the version from the text, as the <string> after the <key>.
+test("an Info.plist that is not XML is refused", () => {
+  const plist = fakeApp().find((e) => e.name === PLIST)!.data.toString("utf8");
+  assert.match(plist, /<key>CFBundleIdentifier<\/key>\s*<string>org\.4rtofl\.gasho-gpui-canary<\/string>/);
+  assert.match(plist, /<key>CFBundleShortVersionString<\/key>\s*<string>1\.8\.0<\/string>/);
+  assert.deepEqual(problems(changed(PLIST, () => ({ data: Buffer.from("bplist00\xd1\x01\x02", "latin1") }))), [`${APP}'s Contents/Info.plist is not XML`]);
+});
+
 test("a program that cannot be run, or an icon that is not one, is refused", () => {
   assert.deepEqual(problems(changed(PROGRAM, () => ({ mode: 0o644 }))), [`${APP}'s Contents/MacOS/gasho-gpui is not executable`]);
   assert.deepEqual(problems(changed(PROGRAM, () => ({ data: Buffer.alloc(0) }))), [`${APP}'s Contents/MacOS/gasho-gpui is empty`]);

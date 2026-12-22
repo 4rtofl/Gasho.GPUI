@@ -90,12 +90,13 @@ jobs:
         run: cargo test --locked
       - name: test (canary)
         run: cargo test --locked --features canary
-      # darwin-arm64's gasho-gpui, signed as the release signs it (scripts/sign.ts), with the hardened runtime, but with a
-      # certificate made for the run (a trial): Developer ID's is a secret of the release alone (release.yml). A dev build,
-      # with the dependencies the test built, in a few minutes: only the profile differs from the release's, and it is
-      # signed and checked the same way (scripts/native.ts). Unpacked from its archive, it is started paired with a
-      # stand-in gasho-hub, and must connect, open its window and keep running under the hardened runtime
-      # (scripts/check-launch.ts).
+      # darwin-arm64's gasho-gpui, and Gasho Canary.app made of it (scripts/app.ts), signed as the release signs them
+      # (scripts/sign.ts), with the hardened runtime, but with a certificate made for the run (a trial): Developer ID's
+      # is a secret of the release alone (release.yml). A dev build, with the dependencies the test built, in a few
+      # minutes: only the profile differs from the release's, and it is signed and checked the same way
+      # (scripts/native.ts). Unpacked from its archive, it is started paired with a stand-in gasho-hub, and must connect,
+      # open its window and keep running under the hardened runtime (scripts/check-launch.ts); so is the app, from its
+      # zip. It is Gasho Canary, as the release builds it until 4rtofl/Gasho.Epic#1017: only it has an app.
       - if: matrix.platform == 'darwin-arm64'
         uses: actions/setup-node@v4
         with:
@@ -109,17 +110,21 @@ jobs:
         env:
           GASHO_SIGNING: trial
           GASHO_NATIVE_PROFILE: dev
+          GASHO_NATIVE_FEATURES: canary
       - if: matrix.platform == 'darwin-arm64'
         name: archive
         run: node scripts/pack.ts && node scripts/check-release.ts
         env:
           GASHO_SIGNING_REQUIRED: trial
+          GASHO_NATIVE_FEATURES: canary
       - if: matrix.platform == 'darwin-arm64'
         name: launch
         run: |
           mkdir -p dist/launch
           tar -xzf dist/release/gasho-gpui-darwin-arm64.tar.gz -C dist/launch
           node scripts/check-launch.ts dist/launch/gasho-gpui
+          ditto -x -k dist/release/gasho-gpui-darwin-arm64.zip dist/launch
+          node scripts/check-launch.ts "dist/launch/Gasho Canary.app/Contents/MacOS/gasho-gpui"
 
   # The Cloudflare Worker of gasho.4rtofl.org/gpui/ (infra/install): its tests, on Node.js 24's own test runner, need
   # no npm install.
