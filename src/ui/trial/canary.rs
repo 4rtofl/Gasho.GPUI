@@ -5,8 +5,10 @@
 //! Gasho Canary's side of [`super`]: the trial features the screens have, each in a module of its own.
 
 use gasho_gpui::state::{MachineInfo, SessionInfo};
+use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{AnyElement, Context, Div, Entity, InteractiveElement, IntoElement, ScrollHandle, Window};
 
+use super::super::dialogs::Menu;
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
 use super::super::sidebar::add_repo;
@@ -116,4 +118,9 @@ pub(in crate::ui) fn lit_repo(state: &SidebarState, machine: &str, folder: Optio
 /// Last in the list, which scrolls in `scroll`: scrolls it to the repository lit.
 pub(in crate::ui) fn lit_repo_in_view(state: &SidebarState, scroll: &ScrollHandle) -> Option<AnyElement> {
     add_repo::lit_in_view(state, scroll)
+}
+
+/// The menu of the worktree `key`'s row: it takes off the worktree's repository too where no heading's menu does.
+pub(in crate::ui) fn worktree_menu(live: &Live, grouping: Grouping, key: &str) -> Menu {
+    add_repo::worktree_menu(live, grouping, key)
 }

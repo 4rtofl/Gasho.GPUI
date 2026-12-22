@@ -14,6 +14,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, RegisteredRepo};
+use gasho_gpui::worktree::grouping::Grouping;
 use gasho_gpui::worktree::{WorktreeEntry, repo_name, unregister_problem};
 use gpui::{
     Anchor, AnyElement, Bounds, Context, Div, Entity, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyDownEvent,
@@ -22,7 +23,7 @@ use gpui::{
 };
 
 use super::super::anim::{self, GroupHoverExt, HoverColorsExt};
-use super::super::dialogs::{LOST, folder_repo_name, offered_repos, secondary};
+use super::super::dialogs::{LOST, Menu, MenuAction, folder_repo_name, menu_actions, offered_repos, secondary};
 use super::super::enter;
 use super::super::fonts::mono_text;
 use super::super::icons::icon;
@@ -990,6 +991,47 @@ pub(in crate::ui) fn lit_in_view(state: &SidebarState, scroll: &ScrollHandle) ->
         |_, _, _, _| {},
     );
     Some(scrolls.flex_none().h_0().into_any_element())
+}
+
+/// The menu of the worktree `key`'s row: while the worktrees are not grouped by repository, whose headings' menus take
+/// them off, it takes off the one the worktree is in too.
+pub(in crate::ui) fn worktree_menu(live: &Live, grouping: Grouping, key: &str) -> Menu {
+    let in_repo = || {
+        let entry = live.machines.list.worktrees().iter().find(|e| e.key == key)?;
+        let machine = live.machines.list.iter().find(|m| m.id == entry.machine_id)?;
+        let path = entry.repo_folder.as_deref()?;
+        let repo = machine.repos.iter().flatten().find(|r| r.path == path)?;
+        Some(Menu::WorktreeInRepo {
+            key: key.to_owned(),
+            machine: machine.id.clone(),
+            path: path.to_owned(),
+            title: name_of(repo),
+        })
+    };
+    (grouping != Grouping::Repo)
+        .then(in_repo)
+        .flatten()
+        .unwrap_or_else(|| Menu::Worktree(key.to_owned()))
+}
+
+/// What the items of [`Menu::WorktreeInRepo`] do: the worktree's, with the repository's after the first.
+pub(in crate::ui) fn worktree_menu_actions(
+    live: &Live,
+    key: &str,
+    machine: &str,
+    path: &str,
+    title: &str,
+) -> Vec<Option<MenuAction>> {
+    let mut actions = menu_actions(live, &Menu::Worktree(key.to_owned()));
+    if !actions.is_empty() {
+        let repo = Menu::Repo {
+            machine: machine.to_owned(),
+            path: path.to_owned(),
+            title: title.to_owned(),
+        };
+        actions.splice(1..1, menu_actions(live, &repo));
+    }
+    actions
 }
 
 impl Root {

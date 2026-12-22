@@ -5,10 +5,12 @@
 //! Gasho's side of [`super`]: none of the trial features.
 
 use gasho_gpui::state::{MachineInfo, SessionInfo};
+use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
     AnyElement, Context, Div, Entity, InteractiveElement, IntoElement, ScrollHandle, StatefulInteractiveElement, Window,
 };
 
+use super::super::dialogs::Menu;
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
 use super::super::{Detail, Live, Root, SidebarState, sidebar};
@@ -101,4 +103,9 @@ pub(in crate::ui) fn lit_repo(_: &SidebarState, _machine: &str, _folder: Option<
 
 pub(in crate::ui) fn lit_repo_in_view(_: &SidebarState, _: &ScrollHandle) -> Option<AnyElement> {
     None
+}
+
+/// The menu of the worktree `key`'s row renames and removes it alone.
+pub(in crate::ui) fn worktree_menu(_: &Live, _: Grouping, key: &str) -> Menu {
+    Menu::Worktree(key.to_owned())
 }
