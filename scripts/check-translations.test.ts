@@ -275,3 +275,8 @@ test("a file of translations the app does not build in fails", () => {
 test("this repository passes", () => {
   assert.deepEqual(check(ROOT, { locked: true, base: "HEAD" }), { problems: [], written: [] });
 });
+
+test("every agent reads the same skill on translating", () => {
+  const skill = (folder: string) => fs.readFileSync(path.join(ROOT, folder, "skills/translate-texts/SKILL.md"), "utf8");
+  assert.equal(skill(".claude"), skill(".agents"));
+});

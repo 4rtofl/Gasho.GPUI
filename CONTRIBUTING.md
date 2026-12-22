@@ -12,7 +12,7 @@ SPDX-License-Identifier: MPL-2.0
 
 main のルールセットは、PR に次のチェックを求めます。すべて通らないと、マージできません。
 
-- `fmt`（`reuse lint` も流す。下の「著作権とライセンスの表示」）
+- `fmt`（`reuse lint` と、画面の文の訳の検査も流す。下の「著作権とライセンスの表示」「画面の文」）
 - `clippy (linux-x64)`
 - `test (linux-x64)`
 - `darwin-arm64`
@@ -34,6 +34,8 @@ PR を出す前に、次だけを流します。
 ```sh
 cargo fmt --all --check
 pipx run reuse==6.3.0 lint
+node scripts/check-translations.ts   # 画面の文の訳（Node.js 24。下の「画面の文」）
+node --test scripts/check-translations.test.ts   # 上の検査を変えたとき
 (cd infra/install && npm test)   # infra/install の Worker を変えたとき（Node.js 24。CI の install-worker と同じ）
 ```
 
@@ -64,6 +66,28 @@ chmod +x build-linux-x64/gasho-gpui  # Artifact では実行の権限が落ち�
 2. ウィンドウ全体の録画を、画面のリフレッシュレート以上のフレームレートで始めます。会話を少しずつ上にスクロールし、前の範囲が読み込まれるよう、操作のたびに少し待ちます。
 3. 録画をコマ送りし、前の範囲が追加される直前と直後を比べます。会話欄の上端付近で見えていた同じ発言が、追加された最初のフレームから会話欄の上端に対して同じ高さにあることを確かめます。前の範囲が追加されたことは、そのあとさらに上へスクロールして確かめられます。
 4. ページの境目にツールの呼び出しと結果がまたがる会話でも繰り返します。先頭に見えていた結果が、追加された呼び出しと同じ行にまとまる場合は、その後ろで追加の前後両方に見えている最初の行の高さを比べます。
+
+## 画面の文
+
+画面の文は、コードに書かず、`locales/<言語>/<画面>.ftl` に言語ごとに書きます（`src/i18n.rs`）。文を足す・変える PR には、**`locales/` にあるすべての言語の訳を入れます。** 足し方と訳し方は、エージェント向けのスキル [translate-texts](.agents/skills/translate-texts/SKILL.md) に、用語の訳は[用語集](locales/glossary.md)にあります（[4rtofl/Gasho.Epic#1309](https://github.com/4rtofl/Gasho.Epic/issues/1309)）。スキルは `.claude/skills/` と `.agents/skills/` に同じものを置くので、直すときは両方を直します。
+
+CI の `fmt` が `scripts/check-translations.ts` で確かめ、次のどれかがあると落ちます。検査はビルドも AI の呼び出しもせず、訳の自然さは調べません。
+
+- どれかの言語に訳が無い文、どこからも使っていない文
+- 日本語の文を変えたあと、訳を直していない文
+- 差し込み（`{ $name }`）の名前が、日本語と合わない訳
+- `src/` に直接書いた日本語。コメント・試験・`eprintln!` の文は調べません
+
+手元で `node scripts/check-translations.ts` を流すと、足りないものを出し、どの日本語から訳したかの記録（`locales/<言語>/translated-from.txt`）を書きます。記録は手で直さず、一緒にコミットします。日本語の誤字を直しただけで、訳がそのままで合うときは、`--still-fits <id>` を付けて流します。
+
+### まだ移していないファイル
+
+`locales/not-moved.txt` に並ぶファイルには、日本語の文がまだ直接書いてあります（[4rtofl/Gasho.Epic#1290](https://github.com/4rtofl/Gasho.Epic/issues/1290) で移します）。この一覧は減らすことだけでき、ファイルを足すと `fmt` が落ちます。そのため、次のようになります。
+
+- **新しい `.rs` のファイルには、日本語の文を直接書けません。** 文は、初めから `locales/` に書きます
+- 一覧のファイルを 2 つに分けるときや、名前を変えるときは、新しいファイルに入る文を `locales/` に移します
+- 一覧のファイルから日本語が無くなったら、一覧から消します（手元で検査を流すと消えます）
+- 日本語の文が、この検査を通らずに main に入っていたファイル（検査が入る前に CI を終えていた PR のものなど）だけは、一覧に足せます
 
 ## CI のキャッシュ
 
