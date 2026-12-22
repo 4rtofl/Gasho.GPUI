@@ -173,7 +173,7 @@ fn a_wrong_code_saves_nothing() {
     let hub = hub_server();
     let path = common::temp_dir("wrong-code").join("gpui.json");
     let err = session::pair(&hub::agent(), &path, &hub.url, "desk", "WXYZ").unwrap_err();
-    assert!(err.to_string().contains("the code is wrong"), "{err}");
+    assert!(matches!(err, Error::Refused(_)), "{err:?}");
     assert_eq!(config::load(&path).unwrap(), None);
 }
 
