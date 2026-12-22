@@ -251,7 +251,7 @@ impl Root {
                     detail.error = None;
                     detail.scheduling = Some(Waiting { request_id, text: None });
                 }
-                Err(e) => detail.error = Some(format!("取り消せませんでした: {e}").into()),
+                Err(e) => detail.error = Some(e.to_string().into()),
             }
         }
         cx.notify();
@@ -291,7 +291,7 @@ impl Root {
                     text: text.to_owned(),
                     send_at,
                 })
-                .map_err(|e| format!("予約できませんでした: {e}").into()),
+                .map_err(|e| e.to_string().into()),
         };
         if let Some(detail) = &mut live.detail {
             detail.notice = None;

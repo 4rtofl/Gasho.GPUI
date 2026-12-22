@@ -12,7 +12,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use gasho_gpui::sidebar_items;
-use gasho_gpui::state::{ClientToHub, SidebarItems};
+use gasho_gpui::state::{ClientToHub, RESULT_LOST, SidebarItems};
 use gpui::{
     AnyElement, App, Context, CursorStyle, Div, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window, div,
     prelude::*, px,
@@ -74,7 +74,7 @@ impl ItemChanges {
         if !self.pending.is_empty() {
             self.pending.clear();
             self.sent = None;
-            self.error = Some("設定の変更中に接続が切れました。".into());
+            self.error = Some(RESULT_LOST.into());
         }
     }
 }

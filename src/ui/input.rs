@@ -184,6 +184,8 @@ pub struct TextInput {
     outer_scroll: Option<ScrollHandle>,
     /// Whether the cursor moved or the text changed since the last paint: the field then scrolls to the cursor.
     follow_cursor: bool,
+    /// Where the mouse pressed what the field took the place of: the cursor goes there as the text is first painted.
+    pressed: Option<Point<Pixels>>,
     /// A code in a small field ([`Self::small_code`]).
     small_code: bool,
     /// The clone palette's box ([`Self::palette_box`]).
@@ -858,6 +860,7 @@ impl TextInput {
             scroll: ScrollHandle::new(),
             outer_scroll: None,
             follow_cursor: false,
+            pressed: None,
             small_code: false,
             palette_box: false,
             bare: false,
@@ -1079,6 +1082,12 @@ impl TextInput {
         self.bare = true;
         self.palette_box = true;
         self
+    }
+
+    /// Puts the cursor where the mouse pressed, `at`, once the text is painted: the field comes in the place of what was
+    /// pressed.
+    pub fn press_once_drawn(&mut self, at: Point<Pixels>) {
+        self.pressed = Some(at);
     }
 
     /// Selects the whole text, as a field does once its dialog opens with it (`input.select()`).
@@ -1339,6 +1348,7 @@ impl TextInput {
         // By word: Ctrl, or ⌥ on macOS, where ⌘ goes to the line's end (CodeMirror's `standardKeymap`).
         let word = if mac { modifiers.alt } else { modifiers.control };
         let line_edge = mac && modifiers.platform;
+        let text_edge = line_edge && !modifiers.alt && !modifiers.control;
         // macOS's Emacs keys, as NSTextView's (AppKit's `StandardKeyBinding.dict`): Ctrl with a letter, and Shift with
         // those that move. Ctrl+N and Ctrl+P are pressed as ↓ and ↑ ([`Self::arrow_for`]).
         let emacs = mac
@@ -1415,7 +1425,12 @@ impl TextInput {
             "right" if word => self.buffer.move_word_right(shift),
             "left" => self.buffer.move_left(shift),
             "right" => self.buffer.move_right(shift),
-            "up" | "down" if self.buffer.is_composing() => return,
+            "up" | "down" | "pageup" | "pagedown" if self.buffer.is_composing() => return,
+            "up" if text_edge => self.buffer.move_to(0, shift),
+            "down" if text_edge => self.buffer.move_to(self.buffer.text().len(), shift),
+            "pageup" | "pagedown" if (editor || self.prompt || self.question) && plain_or_shift => {
+                keep_visual_line = self.move_by_page(keystroke.key == "pagedown", shift);
+            }
             // gasho-web's: ↑ recalls only from the very start of the text, ↓ only from its very end. On the first (last)
             // line, they first go to the start (end), as CodeMirror's.
             "up" if self.prompt && plain && self.buffer.selected_range().is_empty() && self.buffer.cursor() == 0 => {
@@ -1470,6 +1485,8 @@ impl TextInput {
             "end" => keep_visual_line = self.move_to_row_edge(true, shift),
             "backspace" if word => self.buffer.delete_word_backward(),
             "delete" if word => self.buffer.delete_word_forward(),
+            "backspace" if line_edge => self.delete_to_row_edge(false),
+            "delete" if line_edge => self.delete_to_row_edge(true),
             "backspace" => self.buffer.backspace(),
             "delete" => self.buffer.delete(),
             // CodeMirror's `historyKeymap`: Ctrl+Z, and Ctrl+Shift+Z or Ctrl+Y (⌘+Shift+Z on macOS).
@@ -1559,16 +1576,20 @@ impl TextInput {
         }
     }
 
-    /// Home and End: to the start or the end of the row the cursor is on as wrapped (CodeMirror's
-    /// `cursorLineBoundaryBackward`/`Forward`), Home to after a line's indent first. Whether the cursor's row is kept
-    /// for where it is drawn: the end of a row is where the next one starts.
-    fn move_to_row_edge(&mut self, end: bool, extend: bool) -> bool {
+    /// Where the line the cursor is on starts and ends.
+    fn line_at_cursor(&self) -> (usize, usize) {
         let cursor = self.buffer.cursor();
         let text = self.buffer.text();
-        let line_start = text[..cursor].rfind('\n').map_or(0, |at| at + 1);
-        let line_end = text[cursor..].find('\n').map_or(text.len(), |at| cursor + at);
+        let start = text[..cursor].rfind('\n').map_or(0, |at| at + 1);
+        let end = text[cursor..].find('\n').map_or(text.len(), |at| cursor + at);
+        (start, end)
+    }
+
+    /// The row the cursor is on as wrapped, and where it starts and ends: its line's before the text is drawn.
+    fn row_at_cursor(&self) -> (usize, usize, usize) {
+        let (line_start, line_end) = self.line_at_cursor();
         let row = self.layout.as_ref().filter(|l| !l.placeholder).map(|layout| {
-            let (_, row) = layout.position_with_row(cursor, self.visual_line);
+            let (_, row) = layout.position_with_row(self.buffer.cursor(), self.visual_line);
             let start = layout.offset_on_visual_row(px(0.), row).0.clamp(line_start, line_end);
             let end = layout
                 .offset_on_visual_row(px(f32::MAX / 4.), row)
@@ -1576,7 +1597,76 @@ impl TextInput {
                 .clamp(line_start, line_end);
             (row, start, end)
         });
-        let (row, start, row_end) = row.unwrap_or((0, line_start, line_end));
+        row.unwrap_or((0, line_start, line_end))
+    }
+
+    /// ⌘+Backspace and ⌘+Delete on macOS: deletes the selection, or to the start or the end of the row the cursor is on
+    /// as wrapped, or there as Backspace and Delete do (CodeMirror's `deleteLineBoundaryBackward`/`Forward`).
+    fn delete_to_row_edge(&mut self, end: bool) {
+        let cursor = self.buffer.cursor();
+        let (_, start, row_end) = self.row_at_cursor();
+        if end && row_end > cursor {
+            self.buffer.delete_to(row_end);
+        } else if end {
+            self.buffer.delete();
+        } else if start < cursor {
+            self.buffer.delete_to(start);
+        } else {
+            self.buffer.backspace();
+        }
+    }
+
+    /// PageUp and PageDown: as far as the field shows, or to the start or the end of a text shorter than that from the
+    /// cursor; from a selection, without `extend`, to its start or end (CodeMirror's `cursorPageUp`/`Down`). The field
+    /// scrolls as far, so that the cursor stays where it is in it. Whether the cursor's row is kept, as
+    /// [`Self::move_to_row_edge`]'s.
+    fn move_by_page(&mut self, down: bool, extend: bool) -> bool {
+        let selected = self.buffer.selected_range();
+        if !extend && !selected.is_empty() {
+            self.buffer
+                .move_to(if down { selected.end } else { selected.start }, false);
+            return false;
+        }
+        let scroll = self.outer_scroll.as_ref().unwrap_or(&self.scroll);
+        let furthest = scroll.max_offset().y;
+        let to = self.layout.as_ref().filter(|_| furthest > px(0.)).and_then(|layout| {
+            let (from, _) = layout.position_with_row(self.buffer.cursor(), self.visual_line);
+            // CodeMirror's `pageInfo`: 5px less than what shows.
+            let page = (scroll.bounds().size.height - px(5.)).max(layout.line_height);
+            let y = if down {
+                from.y + layout.line_height + page
+            } else {
+                from.y - page
+            };
+            let height: Pixels = layout.lines.iter().map(|line| layout.height(line)).sum();
+            if y < px(0.) || y > height {
+                return None;
+            }
+            let (offset, row) = layout.offset_and_row(point(from.x, y));
+            let (to, _) = layout.position_with_row(offset, Some(row));
+            Some((offset, row, to.y - from.y))
+        });
+        let Some((offset, row, moved)) = to else {
+            let edge = if down { self.buffer.text().len() } else { 0 };
+            self.buffer.move_to(edge, extend);
+            return false;
+        };
+        let mut at = scroll.offset();
+        at.y = (at.y - moved).clamp(-furthest, px(0.));
+        scroll.set_offset(at);
+        self.buffer.move_to(offset, extend);
+        self.visual_line = Some(row);
+        true
+    }
+
+    /// Home and End: to the start or the end of the row the cursor is on as wrapped (CodeMirror's
+    /// `cursorLineBoundaryBackward`/`Forward`), Home to after a line's indent first. Whether the cursor's row is kept
+    /// for where it is drawn: the end of a row is where the next one starts.
+    fn move_to_row_edge(&mut self, end: bool, extend: bool) -> bool {
+        let cursor = self.buffer.cursor();
+        let text = self.buffer.text();
+        let (line_start, line_end) = self.line_at_cursor();
+        let (row, start, row_end) = self.row_at_cursor();
         if end {
             self.buffer.move_to(row_end, extend);
             self.visual_line = self.layout.is_some().then_some(row);
@@ -2187,13 +2277,17 @@ impl Element for TextElement {
             line_height,
             font: style.font(),
         };
-        self.input.update(cx, |input, _| {
+        self.input.update(cx, |input, cx| {
             if std::mem::take(&mut input.follow_cursor) && input.buffer.is_multiline() {
                 let at = bounds.origin + layout.position_with_row(input.buffer.cursor(), input.visual_line).0;
                 input.scroll_to(at, line_height, window);
             }
             input.layout = Some(layout);
             input.last_paint = Some(metrics);
+            if let Some(at) = input.pressed.take() {
+                input.mouse_to(at, false, cx);
+                window.on_next_frame(|window, _| window.refresh());
+            }
         });
     }
 }
@@ -2290,6 +2384,9 @@ fn paint_styled(
         .paint(text_origin, row_height, TextAlign::Left, None, window, cx)
         .ok();
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod key_tests;
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {

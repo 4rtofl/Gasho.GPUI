@@ -173,7 +173,7 @@ fn a_wrong_code_saves_nothing() {
     let hub = hub_server();
     let path = common::temp_dir("wrong-code").join("gpui.json");
     let err = session::pair(&hub::agent(), &path, &hub.url, "desk", "WXYZ").unwrap_err();
-    assert!(err.to_string().contains("the code is wrong"), "{err}");
+    assert!(matches!(err, Error::Refused(_)), "{err:?}");
     assert_eq!(config::load(&path).unwrap(), None);
 }
 
@@ -294,7 +294,7 @@ fn reconnects_at_another_url_and_saves_it_once_it_answers() {
     };
     config::save(&path, &moved).unwrap();
 
-    assert!(matches!(session::connect(&agent, &path), Err(Error::Other(_))));
+    assert_eq!(session::connect(&agent, &path), Err(Error::Unreachable));
     assert_eq!(config::load(&path).unwrap(), Some(moved));
 
     let connected = session::reconnect(&agent, &path, &hub.url).unwrap().unwrap();

@@ -773,7 +773,7 @@ pub(super) fn figure_table(key: &str, table: &reply_visual::Table, picks: &TextP
 
 /// A box that scrolls sideways (`overflow-x-auto`) only for a sideways scroll: the wheel scrolls what it is in. It
 /// takes the trackpad's swipes ([`takes_swipes`]).
-fn sideways_only(mut scroll: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
+pub(super) fn sideways_only(mut scroll: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
     scroll.style().restrict_scroll_to_axis = Some(true);
     takes_swipes(scroll)
 }
