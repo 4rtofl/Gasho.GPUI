@@ -313,7 +313,7 @@ fn an_issue_s_card_says_who_opened_it_when_its_state_labels_sub_issues_and_when_
     let k = key("4rtofl", "Gasho.Epic", 1122);
     let card = item_card(&k, issue());
     assert_eq!(card.look, Look::IssueDone);
-    assert_eq!((card.look.word(), card.look.icon()), ("完了", "circle-check"));
+    assert_eq!((card.look.word(), card.look.icon()), ("完了".into(), "circle-check"));
     assert_eq!(card.repo, "4rtofl/Gasho.Epic");
     assert_eq!(card.number, "#1122");
     assert_eq!(
@@ -341,7 +341,7 @@ fn an_issue_s_card_says_who_opened_it_when_its_state_labels_sub_issues_and_when_
     let card = item_card(&k, open);
     assert_eq!(
         (card.look, card.look.word(), card.look.icon()),
-        (Look::IssueOpen, "Open", "circle-dot")
+        (Look::IssueOpen, "Open".into(), "circle-dot")
     );
     let facts = card.issue.unwrap();
     assert_eq!(facts.sub_issues, "sub-issue なし");
@@ -356,7 +356,7 @@ fn an_issue_s_card_says_who_opened_it_when_its_state_labels_sub_issues_and_when_
         let card = item_card(&k, dropped);
         assert_eq!(
             (card.look, card.look.word(), card.look.icon()),
-            (Look::IssueNotPlanned, "見送り", "circle-slash")
+            (Look::IssueNotPlanned, "見送り".into(), "circle-slash")
         );
     }
 }
@@ -367,7 +367,7 @@ fn a_pull_request_s_card_says_its_lines_files_and_branches_and_when_a_merged_one
     let card = item_card(&k, pr());
     assert_eq!(
         (card.look, card.look.word(), card.look.icon()),
-        (Look::PrMerged, "マージ済み", "git-merge")
+        (Look::PrMerged, "マージ済み".into(), "git-merge")
     );
     // A bot's name is said as GitHub says it, its icon square.
     assert_eq!(card.author.name, "gasho-epic[bot]");
@@ -394,7 +394,7 @@ fn a_pull_request_s_card_says_its_lines_files_and_branches_and_when_a_merged_one
     let card = item_card(&k, open.clone());
     assert_eq!(
         (card.look, card.look.word(), card.look.icon()),
-        (Look::PrOpen, "Open", "git-pull-request")
+        (Look::PrOpen, "Open".into(), "git-pull-request")
     );
     assert_eq!(card.when, "が 12月20日 17:31 に開きました");
 
@@ -405,7 +405,7 @@ fn a_pull_request_s_card_says_its_lines_files_and_branches_and_when_a_merged_one
     let card = item_card(&k, open);
     assert_eq!(
         (card.look, card.look.word(), card.look.icon()),
-        (Look::PrDraft, "Draft", "git-pull-request-draft")
+        (Look::PrDraft, "Draft".into(), "git-pull-request-draft")
     );
     let facts = card.pr.unwrap();
     assert_eq!(facts.files, "差分なし");
@@ -417,7 +417,7 @@ fn a_pull_request_s_card_says_its_lines_files_and_branches_and_when_a_merged_one
     let card = item_card(&k, closed);
     assert_eq!(
         (card.look, card.look.word(), card.look.icon()),
-        (Look::PrClosed, "閉じた", "git-pull-request-closed")
+        (Look::PrClosed, "閉じた".into(), "git-pull-request-closed")
     );
     assert_eq!(card.when, "が 12月20日 17:31 に開きました");
 }

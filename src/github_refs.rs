@@ -8,6 +8,7 @@
 //! says what the working server's `gh` read of it (`github.refs`): what a session's screen keeps while it is open
 //! ([`RefCache`]), and what the card says of it ([`card`]).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -321,14 +322,14 @@ impl Look {
         }
     }
 
-    pub fn word(self) -> &'static str {
+    pub fn word(self) -> Cow<'static, str> {
         match self {
-            Self::IssueOpen | Self::PrOpen => "Open",
-            Self::IssueDone => "完了",
-            Self::IssueNotPlanned => "見送り",
-            Self::PrMerged => "マージ済み",
-            Self::PrClosed => "閉じた",
-            Self::PrDraft => "Draft",
+            Self::IssueOpen | Self::PrOpen => "Open".into(),
+            Self::IssueDone => i18n::text("app-ref-done"),
+            Self::IssueNotPlanned => i18n::text("app-ref-not-planned"),
+            Self::PrMerged => i18n::text("app-ref-merged"),
+            Self::PrClosed => i18n::text("app-ref-closed"),
+            Self::PrDraft => "Draft".into(),
         }
     }
 
@@ -430,15 +431,16 @@ pub enum Card {
 pub fn card(key: &GitHubRefKey, kept: Option<&Kept>, offset: i64) -> Card {
     match kept {
         None | Some(Kept::Asked(_)) => Card::Loading,
-        Some(Kept::Missing) => Card::Missing(format!("#{} は見つかりません", key.number)),
+        Some(Kept::Missing) => Card::Missing(i18n::text_with(
+            "app-ref-missing",
+            [("number", i18n::plain(key.number))],
+        )),
         Some(Kept::Failed(error)) => Card::Failed {
-            title: "GitHub から取れませんでした".into(),
+            title: i18n::text("app-ref-failed").into(),
             why: match error {
-                GitHubRefsError::GhAuth => {
-                    Some("この機械の gh がログインしていません。端末で gh auth login を流すと出ます。".into())
-                }
-                GitHubRefsError::RateLimit => Some("API の上限に当たりました。しばらくすると出ます。".into()),
-                GitHubRefsError::GhMissing => Some("この機械に gh が入っていません。".into()),
+                GitHubRefsError::GhAuth => Some(i18n::text("app-ref-gh-logged-out").into()),
+                GitHubRefsError::RateLimit => Some(i18n::text("app-ref-rate-limit").into()),
+                GitHubRefsError::GhMissing => Some(i18n::text("app-ref-gh-missing").into()),
                 GitHubRefsError::Failed => None,
             },
         },
@@ -448,7 +450,11 @@ pub fn card(key: &GitHubRefKey, kept: Option<&Kept>, offset: i64) -> Card {
 
 fn item_card(key: &GitHubRefKey, item: &GitHubRefItem, offset: i64) -> ItemCard {
     let look = Look::of(item);
-    let when = |iso: &str| day(iso, offset).unwrap_or_else(|| iso.to_owned());
+    // The text `id` with the time `iso`.
+    let when = |id: &str, iso: &str| {
+        let date = day(iso, offset).unwrap_or_else(|| iso.to_owned());
+        i18n::text_with(id, [("date", date.into())])
+    };
     let author = match &item.author {
         Some(a) => Author {
             name: if a.bot && !a.login.ends_with("[bot]") {
@@ -466,9 +472,9 @@ fn item_card(key: &GitHubRefKey, item: &GitHubRefItem, offset: i64) -> ItemCard 
         },
     };
     let said = match (&item.merged_at, item.kind) {
-        (Some(merged), GitHubRefKind::Pr) if look == Look::PrMerged => format!("· {} に閉じました", when(merged)),
-        (_, GitHubRefKind::Pr) => format!("が {} に開きました", when(&item.created_at)),
-        (_, GitHubRefKind::Issue) => format!("が {} に起票しました", when(&item.created_at)),
+        (Some(merged), GitHubRefKind::Pr) if look == Look::PrMerged => when("app-ref-pr-merged", merged),
+        (_, GitHubRefKind::Pr) => when("app-ref-pr-opened", &item.created_at),
+        (_, GitHubRefKind::Issue) => when("app-ref-issue-opened", &item.created_at),
     };
     let (pr, issue) = match item.kind {
         GitHubRefKind::Pr => {
@@ -484,9 +490,9 @@ fn item_card(key: &GitHubRefKey, item: &GitHubRefItem, offset: i64) -> ItemCard 
                 deleted: format!("−{}", grouped(del)),
                 blocks: blocks(add, del),
                 files: if files > 0 {
-                    format!("{files} ファイル")
+                    i18n::text_with("app-ref-files", [("count", i18n::plain(files))])
                 } else {
-                    "差分なし".into()
+                    i18n::text("app-ref-no-changes").into()
                 },
                 changed: files > 0,
                 branches: format!("{head} → {base}"),
@@ -498,16 +504,23 @@ fn item_card(key: &GitHubRefKey, item: &GitHubRefItem, offset: i64) -> ItemCard 
             let issue = IssueFacts {
                 labels: item.labels.clone(),
                 sub_issues: if subs.total > 0 {
-                    format!("sub-issue {}/{}", subs.completed, subs.total)
+                    i18n::text_with(
+                        "app-ref-sub-issues",
+                        [
+                            ("done", i18n::plain(subs.completed)),
+                            ("total", i18n::plain(subs.total)),
+                        ],
+                    )
                 } else {
-                    "sub-issue なし".into()
+                    i18n::text("app-ref-no-sub-issues").into()
                 },
                 has_sub_issues: subs.total > 0,
-                comments: (item.comments > 0).then(|| format!("コメント {}", item.comments)),
+                comments: (item.comments > 0)
+                    .then(|| i18n::text_with("app-ref-comments", [("count", i18n::plain(item.comments))])),
                 closed: (item.state != GitHubRefState::Open)
                     .then_some(item.closed_at.as_deref())
                     .flatten()
-                    .map(|closed| format!("{} に閉じた", when(closed))),
+                    .map(|closed| when("app-ref-closed-on", closed)),
             };
             (None, Some(issue))
         }

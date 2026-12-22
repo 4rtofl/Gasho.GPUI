@@ -7,8 +7,10 @@
 
 use crate::ui::theme::rgb;
 use gasho_gpui::hub::ProtocolMismatch;
+use gasho_gpui::i18n;
 use gasho_gpui::worktree::WorktreeEntry;
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px, rgba};
+use std::borrow::Cow;
 use std::time::Duration;
 
 use super::anim::{HoverColorsExt, spinner};
@@ -66,11 +68,11 @@ pub(super) fn render_worktree(
                             .tw_text_sm()
                             .text_color(MUTED_FG())
                             .child(home_link("worktree-home", LINE, cx))
-                            .child(if live.machines.received {
-                                "この worktree はサイドバーにありません。"
+                            .child(i18n::text(if live.machines.received {
+                                "app-worktree-not-listed"
                             } else {
-                                "読み込み中…"
-                            }),
+                                "common-loading"
+                            })),
                     )
                     .scrollbars(),
             )
@@ -84,29 +86,80 @@ pub(super) fn render_worktree(
     });
     let key = entry.key.clone();
     div()
-        .flex_1().min_w_0().h_full().flex().flex_col()
-        .when_some(outside_banner, |b, banner| b.child(session_tabs::render_outside_banner(banner, super::window_controls::shown(), cx)))
-        .when_some(machine, |b, machine| b.child(session_tabs::render_worktree_tabs(live, machine, popover, layers, narrow, cx)))
-        .child(div().id("worktree-page").flex_1().min_h_0().overflow_y_scroll().child(
-            div().mx_auto().w_full().max_w(px(768.)).p_6().flex().flex_col().gap_4().tw_text_sm().text_color(MUTED_FG())
-                .child(home_link("worktree-home", SPACED, cx))
-                .child(div().min_w_0().debug_selector(|| "worktree-name".into())
-                    .child(div().truncate().tw_text_lg().font_weight(FontWeight::SEMIBOLD).text_color(FOREGROUND()).child(entry.title().to_owned()))
-                    .child(div().truncate().tw_text_xs().child(worktree_place(entry))))
-                .child("この worktree にセッションはありません。タブの右の「＋」で新しいセッションを起動するか、左の履歴から過去の会話を開き直せます。")
-                .map(|b| match registered {
-                    Some(_) => {
-                        let repo = entry.repo.as_ref().map_or_else(String::new, |r| format!("（{r}）"));
-                        b.child(format!("登録したリポジトリ{repo}の worktree なので、git の一覧にあるあいだはサイドバーに出ます。"))
-                    }
-                    None => b.child(div().flex().child(
-                        super::dialogs::secondary("worktree-forget", "サイドバーから外す", true).on_click(cx.listener(move |this, _, _, cx| {
-                            this.forget_worktree(&key);
-                            this.replacing(cx, |this, cx| this.go(Route::Home, cx));
-                        })),
-                    )),
-                })
-        ).scrollbars())
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .flex()
+        .flex_col()
+        .when_some(outside_banner, |b, banner| {
+            b.child(session_tabs::render_outside_banner(
+                banner,
+                super::window_controls::shown(),
+                cx,
+            ))
+        })
+        .when_some(machine, |b, machine| {
+            b.child(session_tabs::render_worktree_tabs(
+                live, machine, popover, layers, narrow, cx,
+            ))
+        })
+        .child(
+            div()
+                .id("worktree-page")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(
+                    div()
+                        .mx_auto()
+                        .w_full()
+                        .max_w(px(768.))
+                        .p_6()
+                        .flex()
+                        .flex_col()
+                        .gap_4()
+                        .tw_text_sm()
+                        .text_color(MUTED_FG())
+                        .child(home_link("worktree-home", SPACED, cx))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .debug_selector(|| "worktree-name".into())
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .tw_text_lg()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(FOREGROUND())
+                                        .child(entry.title().to_owned()),
+                                )
+                                .child(div().truncate().tw_text_xs().child(worktree_place(entry))),
+                        )
+                        .child(i18n::text("app-worktree-empty"))
+                        .map(|b| match registered {
+                            Some(_) => b.child(entry.repo.as_deref().map_or_else(
+                                || i18n::text("app-worktree-of-registered").into(),
+                                |repo| i18n::text_with("app-worktree-of-registered-named", [("repo", repo.into())]),
+                            )),
+                            None => b.child(
+                                div().flex().child(
+                                    super::dialogs::secondary(
+                                        "worktree-forget",
+                                        i18n::text("app-worktree-forget"),
+                                        true,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.forget_worktree(&key);
+                                            this.replacing(cx, |this, cx| this.go(Route::Home, cx));
+                                        },
+                                    )),
+                                ),
+                            ),
+                        }),
+                )
+                .scrollbars(),
+        )
         .into_any_element()
 }
 
@@ -131,14 +184,18 @@ pub(super) fn render_session_not_shown(why: &NotShown, layers: &RootLayers<'_>, 
             .items_center()
             .gap_2()
             .child(spinner("session-starting", "loader-circle", 16., MUTED_FG()).over(layers.root))
-            .child("セッションを起動しています。まもなく表示されます。"),
+            .child(i18n::text("app-session-starting")),
         NotShown::NotGasho => div()
             .debug_selector(|| "session-not-gasho".into())
-            .child("このセッションは Gasho から起動したものではないので、表示しません。"),
-        NotShown::Missing(name) => div().debug_selector(|| "session-missing".into()).child(format!(
-            "このセッションは見つかりません。終了したか、{} の gasho-daemon が接続していません。",
-            name.as_deref().unwrap_or("この working server")
-        )),
+            .child(i18n::text("app-session-not-gasho")),
+        NotShown::Missing(name) => {
+            div()
+                .debug_selector(|| "session-missing".into())
+                .child(name.as_deref().map_or_else(
+                    || i18n::text("app-session-missing").into(),
+                    |server| i18n::text_with("app-session-missing-on", [("server", server.into())]),
+                ))
+        }
     };
     div()
         .flex_1()
@@ -188,7 +245,7 @@ fn home_link(id: &'static str, line: f32, cx: &Context<Root>) -> impl IntoElemen
             .tw_text_xs()
             .hover_now(|b| b.text_color(FOREGROUND()))
             .child(icon("arrow-left", 14., MUTED_FG()))
-            .child("ホーム")
+            .child(i18n::text("app-home"))
             .on_click(cx.listener(|this, _, _, cx| this.go(Route::Home, cx))),
     )
 }
@@ -233,15 +290,11 @@ fn band(narrow: bool) -> Div {
 
 /// What is said when gasho-hub and this app do not go together, as gasho-web's `MISMATCH_TEXT`. This app is updated
 /// from its releases, not from the 端末 screen as gasho-web is.
-fn protocol_text(mismatch: ProtocolMismatch) -> &'static str {
-    match mismatch {
-        ProtocolMismatch::HubTooOld(_) => {
-            "Gasho サーバー（gasho-hub）が、このアプリより古いバージョンです。うまく動かないところがあります。「端末」の画面から Gasho サーバーを上げてください。"
-        }
-        ProtocolMismatch::HubTooNew(_) => {
-            "GPUI アプリ（gasho-gpui）が、Gasho サーバーより古いバージョンです。うまく動かないところがあります。GPUI アプリを上げてください。"
-        }
-    }
+fn protocol_text(mismatch: ProtocolMismatch) -> Cow<'static, str> {
+    i18n::text(match mismatch {
+        ProtocolMismatch::HubTooOld(_) => "app-hub-outdated",
+        ProtocolMismatch::HubTooNew(_) => "app-outdated",
+    })
 }
 
 /// The band that tells gasho-hub and this app do not go together: the screen is used all the same. Its button opens
@@ -252,7 +305,7 @@ pub(super) fn render_protocol(
     narrow: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let button = |label: &'static str| {
+    let button = |label: Cow<'static, str>| {
         div()
             .id("protocol-action")
             .debug_selector(|| "protocol-action".into())
@@ -269,10 +322,11 @@ pub(super) fn render_protocol(
             .child(label)
     };
     let action = match mismatch {
-        ProtocolMismatch::HubTooOld(_) => (*route != Route::Devices)
-            .then(|| button("端末の画面を開く").on_click(cx.listener(|this, _, _, cx| this.go(Route::Devices, cx)))),
+        ProtocolMismatch::HubTooOld(_) => (*route != Route::Devices).then(|| {
+            button(i18n::text("app-open-devices")).on_click(cx.listener(|this, _, _, cx| this.go(Route::Devices, cx)))
+        }),
         ProtocolMismatch::HubTooNew(_) => {
-            Some(button("GPUI アプリのリリースを開く").on_click(|_, _, cx| cx.open_url(RELEASES)))
+            Some(button(i18n::text("app-open-releases")).on_click(|_, _, cx| cx.open_url(RELEASES)))
         }
     };
     band(narrow)

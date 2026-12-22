@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use egpui::motion::Tween;
 use egpui::undo_toast::{UndoToast as EgpuiUndoToast, UndoToastColors, UndoToastMetrics};
+use gasho_gpui::i18n;
 use gpui::{App, Context, IntoElement, Render, SharedString, Styled, Window, px};
 
 use super::dialogs::MODAL_PRIORITY;
@@ -81,7 +82,7 @@ impl Render for UndoToast {
             .left(px(self.beside / 2.))
             .title(self.title.clone())
             .description("")
-            .undo_label("元に戻す")
+            .undo_label(i18n::text("app-undo"))
             .restored_message(self.restored_message.clone())
             .restored(restored)
             .show_close_when_restored(false)

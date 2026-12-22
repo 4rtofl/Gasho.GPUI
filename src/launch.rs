@@ -5,6 +5,7 @@
 //! Starting a session: `session.launch`, and when Claude Code asks whether to trust the folder, the same launch again
 //! with `trust` only once the person agrees.
 
+use crate::i18n;
 use crate::state::{
     AgentAccount, CLAUDE, ClientToHub, CommandResult, MachineInfo, Machines, OTHER_AGENTS, QWEN, agent_login_command,
     agent_name,
@@ -20,17 +21,22 @@ pub fn agent_choices(machine: &MachineInfo) -> impl Iterator<Item = (&'static st
         .filter(|agent| machine.offers(agent))
         .map(|agent| {
             let problem = (!machine.usable(agent)).then(|| {
-                let name = agent_name(agent);
-                let machine_name = &machine.name;
+                let server = machine.name.as_str();
                 let login_required = machine.agents[agent].status == "loginRequired";
                 if login_required && agent == QWEN {
                     // Qwen Code is "logged in" once a model is written in its settings: it said it had none when a
                     // session started (gasho-web's `agentProblem`).
-                    format!("{machine_name} の ~/.qwen/ に、使うモデルと API キーを設定すると使えます。")
+                    i18n::text_with("app-agent-needs-model", [("server", server.into())])
                 } else if let Some(command) = agent_login_command(agent).filter(|_| login_required) {
-                    format!("{machine_name} で {command} を実行すると使えます。")
+                    i18n::text_with(
+                        "app-agent-needs-login",
+                        [("server", server.into()), ("command", command.into())],
+                    )
                 } else {
-                    format!("{machine_name} の {name} の状態を確かめられません。")
+                    i18n::text_with(
+                        "app-agent-not-checked",
+                        [("server", server.into()), ("agent", agent_name(agent).into())],
+                    )
                 }
             });
             (agent, problem)
@@ -44,7 +50,7 @@ pub fn launch_title(machine: &MachineInfo, default: Option<&str>, what: &str) ->
         return what.to_owned();
     }
     let agent = agent_name(launch_agent(machine, None, default));
-    format!("{what}：{agent}（右クリックか長押しで、エージェントを選べます）")
+    i18n::text_with("app-launch-tip", [("action", what.into()), ("agent", agent.into())])
 }
 
 /// The hub reports the shared default, but an agent other than Claude Code has to be requested by the client.
@@ -239,7 +245,12 @@ impl LaunchFlow {
                 session_id: result.session_id.clone(),
             }
         } else {
-            LaunchOutcome::Failed(result.error.clone().unwrap_or_else(|| "理由は不明です".into()))
+            LaunchOutcome::Failed(
+                result
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| i18n::text("app-unknown-reason").into()),
+            )
         };
         *self = Self::Idle;
         Some(outcome)

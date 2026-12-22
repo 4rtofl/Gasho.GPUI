@@ -9,7 +9,8 @@
 use crate::ui::theme::{NEUTRAL_300, SURFACE, alpha};
 use egpui::OTPInput;
 use gasho_gpui::hub::code_chars;
-use gpui::{AnyElement, Context, Entity, FontWeight, Hsla, Window, div, prelude::*, px, rgba};
+use gasho_gpui::i18n;
+use gpui::{AnyElement, Context, Entity, FontWeight, Hsla, SharedString, Window, div, prelude::*, px, rgba};
 
 use super::anim::HoverColorsExt;
 use super::icons::icon;
@@ -99,28 +100,28 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                 .gap_2()
                 .text_color(MUTED_FG())
                 .child(icon("refresh-cw", 16., MUTED_FG()))
-                .child("gasho-hub に接続しています…"),
+                .child(i18n::text("app-connecting")),
         ),
         Screen::Retry => card
             .child(heading(
                 "refresh-cw",
-                "gasho-hub に接続できません",
-                "サーバーの URL を確かめて、もう一度接続してください。",
+                i18n::text("app-connect-failed"),
+                i18n::text("app-connect-failed-note"),
             ))
             .children(error)
-            .child(field("サーバー URL", root.inputs[URL].clone()))
+            .child(field(i18n::text("app-server-url"), root.inputs[URL].clone()))
             .child(
                 div()
                     .flex()
                     .gap_2()
                     .child(focusable(
-                        button("retry", "再接続", idle)
+                        button("retry", i18n::text("app-reconnect"), idle)
                             .flex_1()
                             .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
                         &root.auth_stops.get("retry", cx),
                     ))
                     .child(focusable(
-                        quiet_button("to-pair", "登録し直す", idle)
+                        quiet_button("to-pair", i18n::text("app-register-again"), idle)
                             .flex_1()
                             .on_click(cx.listener(|this, _, _, cx| this.back_to_pair(cx))),
                         &root.auth_stops.get("to-pair", cx),
@@ -130,13 +131,13 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
             let ready = idle && root.pair_ready(cx);
             card.child(heading(
                 "key-round",
-                "この端末を登録する",
-                "Gasho を使うには、登録コードでこの端末を登録します。",
+                i18n::text("app-register-title"),
+                i18n::text("app-register-note"),
             ))
-            .children(root.code.clone().map(|code| field("登録コード", code)))
-            .child(field("この端末の名前", root.inputs[NAME].clone()))
+            .children((root.code.clone()).map(|code| field(i18n::text("app-registration-code"), code)))
+            .child(field(i18n::text("app-device-name"), root.inputs[NAME].clone()))
             .when(root.show_server, |b| {
-                b.child(field("サーバー URL", root.inputs[URL].clone()))
+                b.child(field(i18n::text("app-server-url"), root.inputs[URL].clone()))
             })
             .children(error)
             .child({
@@ -156,11 +157,7 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                     .when(ready, |b| {
                         b.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.pair(cx)))
                     })
-                    .child(if idle {
-                        "登録する"
-                    } else {
-                        "登録しています…"
-                    });
+                    .child(i18n::text(if idle { "common-register" } else { "common-registering" }));
                 // A button that cannot be pressed is not Tab's to come to, as gasho-web's `disabled`.
                 if ready {
                     focusable(pair, &root.auth_stops.get("pair", cx))
@@ -176,21 +173,22 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                     .tw_text_xs()
                     .leading_relaxed()
                     .text_color(MUTED_FG())
-                    .child("登録コードは、次のどちらかで発行します。コードは10分間有効で、1回だけ使えます。")
-                    .child(bullet(
+                    .child(i18n::text("app-code-how"))
+                    .child(bullet({
+                        let (before, after) = i18n::around("app-code-by-command", "command", []);
                         div()
                             .flex()
                             .flex_wrap()
-                            .child("Gasho サーバーで ")
+                            .child(before)
                             .child(
                                 div()
                                     .font_family(MONO)
                                     .text_color(alpha(FOREGROUND(), 0xcc))
                                     .child("gasho-hub pair"),
                             )
-                            .child(" を実行する"),
-                    ))
-                    .child(bullet(div().child("登録済みの端末で、Gasho の「端末」画面を開く"))),
+                            .child(after)
+                    }))
+                    .child(bullet(div().child(i18n::text("app-code-by-device")))),
             )
             .when(!root.show_server, |b| {
                 b.child(
@@ -200,13 +198,10 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                         .gap_1()
                         .tw_text_xs()
                         .text_color(MUTED_FG())
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(format!("接続先サーバー: {}", root.inputs[URL].read(cx).text())),
-                        )
+                        .child(div().flex_1().min_w_0().truncate().child(i18n::text_with(
+                            "app-connects-to",
+                            [("url", root.inputs[URL].read(cx).text().into())],
+                        )))
                         .child(focusable(
                             div()
                                 .id("show-server")
@@ -215,7 +210,7 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                                 .cursor_pointer()
                                 .hover_now(|b| b.underline())
                                 .on_click(cx.listener(|this, _, window, cx| this.show_server(window, cx)))
-                                .child("変更"),
+                                .child(i18n::text("app-change-server")),
                             &root.auth_stops.get("show-server", cx),
                         )),
                 )
@@ -233,7 +228,7 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
         .into_any_element()
 }
 
-fn heading(name: &'static str, title: &'static str, text: impl Into<gpui::SharedString>) -> gpui::Div {
+fn heading(name: &'static str, title: impl Into<SharedString>, text: impl Into<SharedString>) -> gpui::Div {
     div()
         .flex()
         .flex_col()
@@ -246,17 +241,17 @@ fn heading(name: &'static str, title: &'static str, text: impl Into<gpui::Shared
                 .tw_text_lg()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(icon(name, 20., FOREGROUND()))
-                .child(title),
+                .child(title.into()),
         )
         .child(div().tw_text_sm().text_color(MUTED_FG()).child(text.into()))
 }
 
-fn field(label: &'static str, input: impl IntoElement) -> impl IntoElement {
+fn field(label: impl Into<SharedString>, input: impl IntoElement) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
         .gap(px(6.))
-        .child(div().tw_text_xs().text_color(MUTED_FG()).child(label))
+        .child(div().tw_text_xs().text_color(MUTED_FG()).child(label.into()))
         .child(input)
 }
 

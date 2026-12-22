@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n;
 use crate::worktree::grouping::Grouping;
 
 /// Names the file in place of the one under the platform's configuration folder.
@@ -224,7 +225,7 @@ pub fn path() -> io::Result<PathBuf> {
     resolve_path(std::env::consts::OS, |name| std::env::var_os(name)).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,
-            format!("設定ファイルの場所が決められません（{PATH_VAR} を設定してください）"),
+            i18n::text_with("app-config-no-place", [("variable", PATH_VAR.into())]),
         )
     })
 }

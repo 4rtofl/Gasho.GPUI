@@ -4,6 +4,9 @@
 
 //! Gasho's side of [`super`]: none of the trial features.
 
+use std::borrow::Cow;
+
+use gasho_gpui::i18n;
 use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
@@ -59,8 +62,9 @@ pub(in crate::ui) fn sends_later(_: &Detail) -> bool {
 }
 
 /// Where the clone's screen says a repository it could not register can be.
-pub(in crate::ui) const REGISTER_HINT: &str =
-    "絞り込みのメニューの「リポジトリを登録・解除…」から、このフォルダーを登録できます。";
+pub(in crate::ui) fn register_hint() -> Cow<'static, str> {
+    i18n::text("app-register-folder-in-menu")
+}
 
 /// The button beside the worktrees' title that brings a repository in: it clones one from GitHub.
 pub(in crate::ui) fn repo_button(_: &Root, _: &Live, _ordered: bool, cx: &Context<Root>) -> AnyElement {

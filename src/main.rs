@@ -14,7 +14,9 @@ fn main() {
         .with_assets(ui::icons::Icons)
         .run(|cx: &mut App| {
             // The Dock's and the taskbar's icon on macOS and Linux; Windows has it from the exe.
-            gasho_gpui::app_icon::show();
+            if cfg!(target_os = "macos") {
+                gasho_gpui::app_icon::show();
+            }
             ui::fonts::load(cx);
             let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
             let opening = cx.open_window(
@@ -33,7 +35,12 @@ fn main() {
                 |window, cx| {
                     // gpui's Wayland window leaves the titlebar's title out of its xdg_toplevel: set here, it gets it.
                     window.set_window_title(gasho_gpui::edition::NAME);
-                    cx.new(|cx| ui::Shell::new(window, cx))
+                    let shell = cx.new(|cx| ui::Shell::new(window, cx));
+                    // Its entry on Linux says what the app is in the language that the shell read from the settings.
+                    if cfg!(target_os = "linux") {
+                        gasho_gpui::app_icon::show();
+                    }
+                    shell
                 },
             );
             cx.spawn(async move |cx| {

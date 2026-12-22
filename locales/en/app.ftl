@@ -14,3 +14,273 @@ app-notification-plan = { $session } is waiting for you to approve its plan
 app-notification-permission = { $session } is waiting for your permission
 app-notification-idle = { $session } is ready for input
 app-notification-open = Open
+
+## Before the connection (src/ui/auth.rs)
+
+app-connecting = Connecting to gasho-hub…
+app-connect-failed = Can’t connect to gasho-hub
+app-connect-failed-note = Check the server’s URL, then connect again.
+app-server-url = Server URL
+app-reconnect = Reconnect
+app-register-again = Register again
+app-register-title = Register this device
+app-register-note = To use Gasho, register this device with a registration code.
+app-registration-code = Registration code
+app-device-name = This device’s name
+app-code-how = Get a registration code in either of these ways. A code can be used once, within 10 minutes.
+# { $command }: gasho-hub pair.
+app-code-by-command = Run { $command } on the Gasho server
+app-code-by-device = On a registered device, open Gasho’s Devices screen
+app-connects-to = Server: { $url }
+# Opens the field of the server's URL.
+app-change-server = Change
+
+## Over the page: the app and the Gasho server do not go together (src/ui/pages.rs)
+
+app-hub-outdated = The Gasho server (gasho-hub) is older than this app, so some things won’t work properly. Update the Gasho server on the Devices screen.
+app-outdated = The GPUI app (gasho-gpui) is older than the Gasho server, so some things won’t work properly. Update the GPUI app.
+app-open-devices = Open Devices
+app-open-releases = Open the GPUI app’s releases
+
+## A worktree's page, and a session's that is not shown (src/ui/pages.rs)
+
+# Goes back to the home.
+app-home = Home
+app-worktree-not-listed = This worktree isn’t in the sidebar.
+app-worktree-empty = This worktree has no sessions. Start one with the + to the right of the tabs, or reopen a past conversation from the history on the left.
+app-worktree-of-registered = This is a worktree of a repository you added, so it stays in the sidebar as long as Git lists it.
+app-worktree-of-registered-named = This is a worktree of a repository you added ({ $repo }), so it stays in the sidebar as long as Git lists it.
+app-worktree-forget = Remove from sidebar
+app-session-starting = Starting the session. It will appear shortly.
+app-session-not-gasho = This session isn’t shown because it wasn’t started from Gasho.
+app-session-missing = This session can’t be found. It has ended, or gasho-daemon on this working server isn’t connected.
+# { $server }: a working server's name.
+app-session-missing-on = This session can’t be found. It has ended, or gasho-daemon on { $server } isn’t connected.
+
+## The command palette (src/ui/palette.rs, src/ui/mod.rs)
+
+app-palette-search = Search worktrees, sessions, and actions
+app-palette-none = Nothing matches “{ $query }”
+# What the keys beside each do: ↑↓, Enter and Ctrl+K.
+app-palette-move = Move
+app-palette-run = Run
+app-palette-toggle = Open or close
+# The headings of its rows. No two of them may be the same.
+app-palette-actions = Actions
+app-palette-pages = Pages
+app-palette-worktrees = Worktrees
+app-palette-sessions = Sessions
+app-palette-open-sidebar = Open the sidebar
+app-palette-fold-sidebar = Collapse the sidebar
+app-palette-next = Go to the next worktree
+app-palette-no-next = This is the last worktree in the sidebar.
+app-palette-previous = Go to the previous worktree
+app-palette-no-previous = This is the first worktree in the sidebar.
+app-palette-delete-session = Delete the open session…
+app-palette-no-session = Available while a session is open.
+app-palette-new-session = New session…
+app-palette-repos = Add or remove repositories…
+app-palette-clone = Clone a repository…
+app-palette-settings = Settings
+app-palette-accounts = Accounts
+# Beside a worktree given a name: what the name stands in for.
+app-palette-branch = Branch { $branch }
+app-palette-folder = Folder { $folder }
+
+## The fields made with the window (src/ui/mod.rs): what each says while it is empty
+
+app-new-name = New name
+app-new-heading-name = New heading’s name
+app-heading-name = Heading’s name
+app-filter-conversations = Filter by prompt or first line
+app-search-settings = Search settings
+# The code to log in to an account with.
+app-login-code = Code
+# The name of an API connection.
+app-api-name = Example: Company inference server
+app-reaction-name = Example: epic-review
+app-folder-name = Example: my-workspace
+app-clone-repo = owner/name or a GitHub URL
+app-clone-folder = The repository’s name if empty
+app-other-answer = Other (answer in your own words)
+app-plan-feedback = Say what to change, and Claude will plan again
+# { $agent }: an agent's name.
+app-screen-feedback = Tell { $agent } why, or what to do instead (optional)
+
+## Starting a session (src/launch.rs, src/ui/mod.rs)
+
+# { $server }: a working server's name.
+app-agent-needs-model = To use it, set a model and an API key in ~/.qwen/ on { $server }.
+app-agent-needs-login = To use it, run { $command } on { $server }.
+app-agent-not-checked = Can’t check { $agent } on { $server }.
+# { $action }: what the + does, such as 「この worktree で新しいセッションを起動」.
+app-launch-tip = { $action }: { $agent } (right-click or long-press to choose an agent)
+app-no-server-launches = No working server can start a session.
+app-folder-missing = Enter a folder.
+app-launched = Started
+app-launched-warning = Started ({ $warning })
+app-launch-failed = Couldn’t start it
+app-launch-failed-why = Couldn’t start it: { $error }
+app-not-launched = Couldn’t start it.
+# { $worktree }: its name. { $why }: a sentence.
+app-not-launched-in = New session in “{ $worktree }”: { $why }
+# After what failed: 「起動できませんでした: 理由は不明です」.
+app-unknown-reason = unknown reason
+# Where cloning says that the folder could not be registered: in Gasho Canary, and in Gasho.
+app-register-folder-in-panel = You can add this folder from “Add repository” in the sidebar.
+app-register-folder-in-menu = You can add this folder from “Add or remove repositories…” in the filter menu.
+
+## The open session (src/ui/mod.rs)
+
+app-result-lost = The connection was lost before the result came back. If it didn’t go through, send it again.
+app-refused = gasho-hub didn’t accept it: { $error }
+app-send-failed = Couldn’t send it
+app-send-failed-why = Couldn’t send it: { $error }
+app-not-sent = Couldn’t send it.
+# Over the message box, for a prompt sent as the connection was lost.
+app-sent-unknown = The connection to the Gasho server was lost, so your prompt may not have been sent. A prompt that arrives while Claude is working appears in the conversation once the work is done. If it doesn’t appear, put it back in the message box and send it again.
+app-sent-unknown-unread = The connection to the Gasho server was lost, so your prompt may not have been sent. A prompt that arrives while Claude is working appears in the conversation once the work is done. Scroll up to load what was said while you were disconnected. If it isn’t there either, put it back in the message box and send it again.
+app-hub-connection-lost = The connection to gasho-hub was lost.
+app-resume-unknown = The connection was lost, so the session may not have resumed.
+app-stopped = Interrupted
+app-stop-failed = Couldn’t interrupt it
+app-task-not-stopped = Couldn’t stop it.
+app-task-stop-failed = Couldn’t stop it
+app-not-answered = Couldn’t send the answer.
+app-cancel-failed = Couldn’t cancel it
+app-background-not-kept = Couldn’t save whether the background list is open. { $error }
+app-skills-outdated = This working server’s gasho-daemon is too old to suggest skills. Update gasho-daemon.
+app-skills-failed = Couldn’t load the skills: { $error }
+# { $error } of the text above, where the reason is not known.
+app-skills-not-loaded = unknown reason
+app-skills-loading = Loading skills…
+
+## Files attached and saved (src/ui/mod.rs)
+
+app-attach-unavailable = Can’t attach files in this session.
+app-attach-remove = Can’t attach files in this session. Remove the attachments.
+# In the OS's window where files are picked.
+app-attach-pick = Choose files to attach
+app-attach-pick-failed = Couldn’t open the file picker: { $error }
+app-save-where-failed = Couldn’t open the save dialog: { $error }
+app-file-saved = Saved: { $path }
+app-file-not-saved = Couldn’t save it: { $error }
+
+## Past conversations (src/ui/mod.rs)
+
+app-history-not-loaded = Couldn’t load the past conversations.
+app-history-not-reopened = Couldn’t reopen the conversation.
+app-history-read-failed = Couldn’t load the history. { $error }
+app-history-resume-failed = Couldn’t resume it. { $error }
+
+## Told over the page (src/ui/mod.rs)
+
+app-log-out-failed = Couldn’t log out: { $error }
+app-not-marked-read = Couldn’t mark it as read: { $error }
+# { $worktree }: its name. { $reason } may be app-unknown-reason.
+app-worktree-not-moved = Couldn’t move “{ $worktree }” ({ $reason }).
+app-sidebar-not-kept = Couldn’t save the state of the sidebar. { $error }
+
+## An agent on a working server (src/state.rs)
+
+app-agent-available = Available
+app-agent-logged-out = Not logged in
+app-agent-unknown = Couldn’t check it
+app-agy-missing = Can’t find agy (put it on the PATH, or point GASHO_AGY_BIN to it)
+app-agy-hub-outdated = Update the Gasho server to { $version } or later to use it
+
+## The card of an issue or a pull request of GitHub (src/github_refs.rs)
+
+app-ref-done = Done
+app-ref-not-planned = Not planned
+app-ref-merged = Merged
+app-ref-closed = Closed
+# After the name of who opened it, in bold. { $date }: such as Dec 20, 17:22.
+app-ref-issue-opened = opened this on { $date }
+app-ref-pr-opened = opened this on { $date }
+app-ref-pr-merged = · closed on { $date }
+app-ref-files = { $count ->
+    [one] { $count } file
+   *[other] { $count } files
+}
+app-ref-no-changes = No changes
+app-ref-sub-issues = Sub-issues { $done }/{ $total }
+app-ref-no-sub-issues = No sub-issues
+app-ref-comments = { $count ->
+    [one] { $count } comment
+   *[other] { $count } comments
+}
+app-ref-closed-on = Closed on { $date }
+app-ref-missing = Can’t find #{ $number }
+app-ref-failed = Couldn’t load it from GitHub
+app-ref-gh-logged-out = gh isn’t logged in on this machine. Run gh auth login in a terminal to see it.
+app-ref-rate-limit = The API’s limit was reached. Try again in a while.
+app-ref-gh-missing = gh isn’t installed on this machine.
+
+## Small parts
+
+# An edge dragged to change a width (src/ui/resize_edge.rs).
+app-resize-tip = Drag to resize (double-click to reset)
+app-undo = Undo
+# What a screen reader says of the badge on the app's icon (src/app_badge.rs).
+app-badge = { $count ->
+    [one] { $count } session waiting for you
+   *[other] { $count } sessions waiting for you
+}
+# What the desktop says of the app (src/app_icon.rs). { $name }: Gasho or Gasho Canary.
+app-desktop-comment = The native app of { $name }
+
+## Errors of the settings file (src/config.rs, src/session.rs)
+
+app-config-no-place = Can’t tell where the settings file goes (set { $variable })
+app-config-failed = Can’t read or write the settings file: { $error }
+
+## Errors of gasho-hub's answers (src/hub.rs)
+
+app-hub-unauthorized = This device’s registration is no longer valid. Register it again.
+app-hub-too-old = This gasho-hub is too old. Its protocol is { $protocol }, and this app works with { $from }–{ $to }.
+app-hub-too-new = This GPUI app is too old. The protocol of gasho-hub is { $protocol }, and this app works with { $from }–{ $to }.
+app-hub-url = The URL must start with http:// or https://: { $url }
+# { $why } and { $then } are other errors of this list.
+app-hub-not-there = { $url } doesn’t answer as gasho-hub ({ $why }). { $then }
+# { $url }: the address given, which said that gasho-hub is at { $hub }.
+app-hub-not-where-told = { $hub }, which { $url } points to, doesn’t answer as gasho-hub ({ $why })
+app-hub-no-answer = Can’t connect: { $error }
+app-hub-unreachable = Can’t connect to gasho-hub: { $error }
+# { $what }: a path, such as /api/health, or gasho-hub. { $status }: such as 502.
+app-hub-status = { $what } returned { $status }
+app-hub-status-why = gasho-hub returned { $status }: { $why }
+app-hub-odd-answer = The answer from { $path } isn’t one of gasho-hub’s
+app-hub-not-ok = { $path } returned ok: false
+app-hub-path-unread = Can’t read { $path }: { $error }
+app-hub-not-json = The answer from { $path } isn’t JSON with { "{" }"hub"{ "}" }
+app-hub-not-url = The hub in { $path } isn’t a URL: { $value }
+app-hub-no-cookie = gasho-hub’s answer has no gasho_device cookie
+app-hub-answer-unread = Can’t read the answer: { $error }
+app-hub-file-unread = Couldn’t read the file ({ $status })
+app-hub-file-unread-why = Couldn’t read the file ({ $status }): { $why }
+app-hub-file-cut = Couldn’t read the whole file: { $error }
+app-hub-file-too-large = The file is too large (limit: { $limit } MiB)
+app-hub-image-failed = Couldn’t read the image: { $error }
+app-hub-image-unread = Couldn’t read the image ({ $status })
+app-hub-download-failed = Couldn’t download the file ({ $status })
+app-hub-download-failed-why = Couldn’t download the file ({ $status }): { $why }
+app-hub-save-cut = Couldn’t save the whole file: { $error }
+app-hub-save-not-placed = Couldn’t put the file where it was to be saved: { $error }
+app-hub-no-temporary = Couldn’t create a temporary file
+app-hub-no-temporary-why = Couldn’t create a temporary file: { $error }
+
+## Errors of the connection to gasho-hub (src/ws.rs)
+
+app-ws-url = Can’t connect to { $url }: { $error }
+app-ws-cookie = Can’t put the saved token in a cookie
+app-ws-no-wait = Can’t set up the wait for the WebSocket: { $error }
+app-ws-no-thread = Can’t start the WebSocket’s thread: { $error }
+app-ws-over = The connection to gasho-hub is closed
+app-ws-handshake = The handshake timed out
+app-ws-ping = gasho-hub doesn’t answer pings
+app-ws-closed = gasho-hub closed the connection
+app-ws-closed-code = gasho-hub closed the connection ({ $code })
+app-ws-closed-why = gasho-hub closed the connection ({ $code }: { $reason })
+app-ws-kind = Can’t wait on this kind of connection
+app-ws-address = Can’t find an address for { $host }
