@@ -5248,6 +5248,7 @@ mod content_tests {
     use gpui::{Modifiers, TestAppContext, VisualTestContext, size};
     use serde_json::{Value, json};
 
+    use super::super::detail::layer_tests::Written;
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
     use super::*;
@@ -5377,6 +5378,53 @@ mod content_tests {
         let at_16 = header(16);
         assert!((at_16 - px(13. * 1.8)).abs() <= px(0.5), "{at_16:?}");
         assert_eq!(header(20), at_16);
+    }
+
+    // 4rtofl/Gasho.Epic#1239 (V2), as the browser's `line-clamp-2` of what a typed skill does in gasho-web's
+    // `SkillTags`, and of the last line of its `TickPreview`: of one long line, and of lines of their own.
+    #[test]
+    fn what_a_typed_skill_does_and_a_tick_s_preview_past_two_lines_are_cut_with_an_ellipsis() {
+        let one = |text: &str| text.repeat(12);
+        let lines = |text: &str| [text; 4].join("\n");
+        for (description, prompt, cut) in [
+            ("PDF を読む".to_owned(), "/pdf a.pdf".to_owned(), false),
+            (one("PDF の字と表を読み、"), one("この資料を読んで、"), true),
+            (
+                lines("PDF の字と表を読みます。"),
+                lines("この資料を読んでください。"),
+                true,
+            ),
+        ] {
+            let written = std::sync::Arc::new(Written::default());
+            let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+            let (root, cx) = window(
+                &mut app,
+                json!([
+                    {"uuid": "e0", "role": "system", "blocks": [{"type": "text", "text": "/pdf a.pdf"}]},
+                    {"uuid": "e1", "role": "assistant", "blocks": [{"type": "text", "text": "読みました。"}]}
+                ]),
+                json!([{"index": 0, "uuid": "e0", "prompt": prompt, "ts": "2026-12-13T03:00:00Z",
+                    "endTs": "2026-12-13T03:40:00Z", "title": {"text": "読んだ", "state": "done", "by": "haiku"}}]),
+                json!([]),
+                16,
+            );
+            root.update(cx, |root, cx| {
+                let skills = root.detail_mut().unwrap().skills.as_mut().unwrap();
+                skills[0].description = Some(description.clone());
+                root.parts.conversation.update(cx, |_, cx| cx.notify());
+                cx.notify();
+            });
+            cx.run_until_parked();
+            assert_eq!(written.cut(&description), cut, "{description}");
+
+            let tick = cx.debug_bounds("tick-0").expect("the turn's tick");
+            written.clear();
+            cx.simulate_mouse_move(tick.center(), None, Modifiers::none());
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("tick-preview").is_some(), "its preview");
+            assert_eq!(written.cut(&format!("あなた: {prompt}")), cut, "{prompt}");
+        }
     }
 
     // gasho-web's `UsedSkills`: a tag pressed under the answer opens what the skill does and how it was used, and

@@ -2446,9 +2446,10 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod home_window_tests {
-    use gpui::{Entity, TestAppContext, VisualTestContext};
+    use gpui::{Entity, TestAppContext, VisualTestContext, size};
     use serde_json::json;
 
+    use super::super::detail::layer_tests::Written;
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
     use super::*;
@@ -2666,6 +2667,57 @@ mod home_window_tests {
                 (busy.size.width - column).abs() <= px(0.5),
                 "{width}: {busy:?}, {column:?} wide"
             );
+        }
+    }
+
+    // 4rtofl/Gasho.Epic#1239 (V2), as the browser's `line-clamp-2` of what a notification says in gasho-web. Nothing
+    // else of the notifications is cut, in the smallest window either.
+    #[test]
+    fn what_a_notification_says_past_two_lines_is_cut_with_an_ellipsis_and_nothing_else_is() {
+        const SHORT: &str = "直しました";
+        let long = "ログインの画面を直し、試験を足しました。".repeat(40);
+        for window in [size(px(1280.), px(800.)), size(px(720.), px(480.))] {
+            let written = std::sync::Arc::new(Written::default());
+            let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+            let (root, cx) = home(&mut app, true);
+            cx.simulate_resize(window);
+            let at = now() - 5.5 * HOUR;
+            let show = |notifications: &[(&str, &str)], cx: &mut VisualTestContext| {
+                let notifications = notifications
+                    .iter()
+                    .map(|(id, body)| {
+                        serde_json::from_value(json!({
+                            "id": id, "machine": "m1", "sessionId": "s1", "at": at, "kind": "done",
+                            "title": "終わりました", "body": body
+                        }))
+                        .unwrap()
+                    })
+                    .collect();
+                root.update(cx, |root, _| {
+                    root.chat_text_size = gasho_gpui::config::CHAT_TEXT_MAX;
+                    let Screen::Connected(live) = &mut root.screen else {
+                        panic!("expected connected screen");
+                    };
+                    live.machines.notifications = notifications;
+                });
+                redraw(&root, cx);
+            };
+            show(&[], cx);
+            show(&[("n1", SHORT), ("n2", &long)], cx);
+            assert!(cx.debug_bounds("notification-n2").is_some(), "the cards are drawn");
+            assert!(written.cut(&long), "{window:?}");
+            let time = relative_time(at, now());
+            for whole in [
+                SHORT,
+                "終わりました",
+                time.as_str(),
+                "新しい通知はありません",
+                "通知（2）",
+                "すべて既読",
+                "すべて表示",
+            ] {
+                assert!(!written.cut(whole), "{whole} in {window:?}");
+            }
         }
     }
 
