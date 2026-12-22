@@ -46,24 +46,30 @@ pub(super) fn pdf_of_pptx(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     if office::is_locked(&bytes) {
         return Err(LOCKED.into());
     }
-    let mut deck = Presentation::from_bytes(&bytes).map_err(|_| BROKEN)?;
+    let deck = Presentation::from_bytes(&bytes).map_err(|_| BROKEN)?;
     if deck.slides().next().is_none() {
         return Err(EMPTY.into());
     }
     let package = OpcPackage::from_reader(Cursor::new(&bytes)).map_err(|_| BROKEN)?;
-    let fonts = fonts(&package.parts);
+    drawn(deck, &fonts(&package.parts)).map_err(|_| BROKEN.into())
+}
+
+/// The PDF of `deck` in `fonts`, the last two of which are the app's own, and rpptx's stand-ins for Office's: not in all
+/// those of the machine, which it would keep whole.
+fn drawn(mut deck: Presentation, fonts: &[(String, Vec<u8>)]) -> rpptx::Result<Vec<u8>> {
     let fonts: Vec<(&str, &[u8])> = fonts
         .iter()
         .map(|(name, font)| (name.as_str(), font.as_slice()))
         .collect();
-    // With these fonts and its own stand-ins for Office's, and not all those of the machine, which it would keep whole.
     deck.to_pdf_deterministic_with_fonts(&fonts)
         .or_else(|_| {
             // One font kept in the file that cannot be read is enough for that to fail: without those.
             deck.set_embed_true_type_fonts(None)?;
             deck.to_pdf_deterministic_with_fonts(&fonts)
         })
-        .map_err(|_| BROKEN.into())
+        // So is one of the machine's that cannot be put in a PDF, as the Noto Sans CJK of Fedora, whose outlines are in
+        // CFF2: in the app's own alone.
+        .or_else(|_| deck.to_pdf_deterministic_with_fonts(&fonts[fonts.len() - 2..]))
 }
 
 /// The PDF of the text of each slide of a ppt, or why it cannot be opened.
@@ -185,6 +191,24 @@ mod tests {
             ),
         ]);
         assert_eq!(Named::by(&parts).of_scripts["Jpan"], "游ゴシック");
+    }
+
+    #[test]
+    fn a_font_that_cannot_be_put_in_a_pdf_does_not_keep_a_pptx_from_being_shown() {
+        // A font without its outlines, whose table is still in the order of the others under this name.
+        let [mut spoiled, _] = office::last_resort();
+        let outlines = spoiled.windows(4).position(|tag| tag == b"glyf").unwrap();
+        spoiled[outlines..outlines + 4].copy_from_slice(b"glyx");
+        let deck = || Presentation::from_bytes(include_bytes!("../../../tests/fixtures/slides/deck.pptx")).unwrap();
+        // 「」 is what the theme of this file asks for its Japanese.
+        assert!(
+            deck()
+                .to_pdf_deterministic_with_fonts(&[("", spoiled.as_slice())])
+                .is_err()
+        );
+        let own = office::last_resort().map(|font| (LAST_RESORT.to_owned(), font));
+        let fonts: Vec<_> = [(String::new(), spoiled)].into_iter().chain(own).collect();
+        assert!(drawn(deck(), &fonts).unwrap().starts_with(b"%PDF"));
     }
 
     #[test]
