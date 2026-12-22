@@ -45,6 +45,8 @@ pub(super) mod more;
 pub(super) use heading::{Launching, launch_menu_items};
 pub(super) mod reactions;
 pub(super) mod sorting;
+#[cfg(feature = "canary")]
+pub(super) mod tiles;
 
 /// A badge coming (`initial={{ opacity: 0 }}`, no transition): framer-motion's own for an opacity.
 const BADGE: Tween = Tween::FRAMER_DEFAULT;
@@ -300,9 +302,13 @@ fn sortable(
     state.sort.item(sorted, id, generation, body).into_any_element()
 }
 
-/// The id of the row of the open page or worktree, which egpui's ground of the open row glides to.
-fn active_id(live: &Live, open: Option<&str>) -> SharedString {
+/// The id of the row of the open page or worktree, which egpui's ground of the open row glides to: none for a page while
+/// the pages have no rows (`tiles`).
+fn active_id(live: &Live, open: Option<&str>, tiles: bool) -> SharedString {
     if let Some(page) = route_page(&live.route) {
+        if tiles {
+            return SharedString::default();
+        }
         // A page hidden in 「その他のツール」 is shown there.
         return if items::items(live).hides(Some(page)) {
             "nav-more".into()
@@ -340,6 +346,9 @@ fn lit_icon(name: &'static str) -> impl FnOnce(Hsla) -> AnyElement + 'static {
 /// The pages: those set in the order set, 「その他のツール」, 設定, and, below the sidebar's width, アカウント; folded to
 /// icons, the Reactions have a row under them too.
 fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
+    if let Some(tiles) = super::trial::item_tiles(root, live, look, cx) {
+        return tiles;
+    }
     let state = &root.sidebar;
     let (collapsed, labels, labelled) = (look.collapsed, look.labels, look.labelled());
     let open_page = route_page(&live.route);
@@ -756,7 +765,7 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
         }
         sections.push(section(&entity, true, title));
         sections.push(section(&entity, false, rows));
-        active_id(live, lists.open.as_deref())
+        active_id(live, lists.open.as_deref(), super::trial::shows_item_tiles(state))
     };
     let width = state.shown_width();
     let login = super::accounts::needs_login(&live.machines.list, super::accounts::unified());
