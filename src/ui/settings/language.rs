@@ -123,12 +123,9 @@ fn finds(query: &str, language: &Language) -> bool {
 /// What 「設定を探す」 finds the card by, besides the words of 「表示」: its name in both languages, whichever is used, and
 /// the languages'.
 pub(in crate::ui) fn words() -> String {
-    let names = LANGUAGES.iter().map(|language| language.name);
-    ["言語", "Language"]
-        .into_iter()
-        .chain(names)
-        .collect::<Vec<_>>()
-        .join(" ")
+    let card = [&JAPANESE, &ENGLISH].map(|of| of.text("language"));
+    let names = LANGUAGES.iter().map(|language| language.name.into());
+    card.into_iter().chain(names).collect::<Vec<_>>().join(" ")
 }
 
 /// The card, first in 「表示」.

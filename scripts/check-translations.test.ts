@@ -54,7 +54,8 @@ class Project {
   constructor() {
     for (const [file, text] of Object.entries(SOURCES)) this.write(file, text);
     this.git("init", "--quiet", "--initial-branch=main");
-    assert.deepEqual(this.problems({ locked: false, base: undefined }), []);
+    this.commit();
+    assert.deepEqual(this.problems({ locked: false }), []);
     this.commit();
   }
 
@@ -154,7 +155,7 @@ test("a translation that fills in other names than the Japanese fails", () => {
 
 test("a file of translations that cannot be read fails, with its line", () => {
   for (const [broken, says] of [
-    ["home-title = { $name\n", "locales/en/home.ftl:3"],
+    ["home-title = { $name\n", "locales/en/home.ftl:2"],
     ["home title = Home\n", "locales/en/home.ftl:2"],
     ["home-title = Home\nhome-title = House\n", "home-title"],
   ]) {
@@ -232,7 +233,7 @@ test("a file whose texts are moved leaves the list", () => {
 test("a text no screen asks for fails", () => {
   const project = new Project();
   project.edit("src/home.rs", 'i18n::text("home-title").into()', '"".into()');
-  project.write("src/used.rs", '// home-title\n#[cfg(test)]\nmod tests { fn title() { i18n::text("home-title"); } }\n');
+  project.write("src/used.rs", 'fn title() { div().id("home-title"); } // home-title\n#[cfg(test)]\nmod tests { fn title() { i18n::text("home-title"); } }\n');
   only(project.problems(), "home-title", "src/");
 });
 

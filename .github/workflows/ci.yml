@@ -34,10 +34,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # HEAD^1 too, for the translations below.
+          fetch-depth: 2
       - run: cargo fmt --all --check
       # Every file says its copyright and license (REUSE: https://reuse.software/; REUSE.toml for the files that cannot
       # hold a comment). In this required check, so that no ruleset changes.
       - run: pipx run reuse==6.3.0 lint
+      # Every text of the screens is in every language, and no Japanese is in the source (4rtofl/Gasho.Epic#1309). HEAD^1 is
+      # the tip of the branch a pull request is to go into, or main's commit before the one pushed. In this check, as above.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/check-translations.ts --locked --base HEAD^1
 
   linux:
     name: ${{ matrix.command }} (linux-x64)
