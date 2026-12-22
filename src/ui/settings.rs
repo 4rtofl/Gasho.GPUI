@@ -45,12 +45,13 @@ use super::theme::*;
 use super::tooltip;
 use super::{Detail, HEADING_NEW, HEADING_TITLE, Link, Live, Root, Screen, failed, headings};
 
+#[cfg(feature = "canary")]
+pub(super) mod item_look;
 mod items;
 mod nav;
 
 pub(super) use nav::Category;
 
-const CLAUDE_DEFAULT: &str = "Claude Code の既定";
 /// What the section of a plugin's settings is known by among the sections left open, after it the plugin's id.
 const PLUGIN_KEY: &str = "plugin:";
 const SETTINGS_TIMEOUT: Duration = Duration::from_secs(20);
@@ -186,6 +187,8 @@ impl Section {
         match self {
             Self::Notify => Some(nav::THIS_DEVICE),
             Self::Home => Some(nav::EVERY_DEVICE),
+            // Beside the card of how the items show, which this device keeps.
+            Self::SidebarItems | Self::Headings if super::trial::ITEM_LOOK => Some(nav::EVERY_DEVICE),
             _ => None,
         }
     }
@@ -873,6 +876,8 @@ pub(super) struct Page<'a> {
     /// The width of the screen beside the sidebar.
     pub(super) width: f32,
     pub(super) plugins: &'a super::plugins::Plugins,
+    /// How the sidebar shows, some of which is set here.
+    pub(super) sidebar: &'a super::SidebarState,
 }
 
 /// The settings, in categories ([`nav`]).
@@ -926,6 +931,7 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
         notify,
         settings,
         inputs,
+        sidebar,
         ..
     } = page;
     let wanted = |category| only == category;
@@ -969,6 +975,9 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
                 .into_any_element(),
             || text_size(size, settings, cx).children(error(settings.text_error.as_ref())),
         ));
+    }
+    if wanted(Category::Sidebar) {
+        shown.extend(super::trial::item_look_card(sidebar, settings, cx));
     }
     // Above the headings, while the trial feature `sidebar-items` is on, gasho-hub's items set or not.
     if wanted(Category::Sidebar) && super::sidebar::items::kept(live).is_some() {
@@ -1768,7 +1777,20 @@ fn accordion_described(
 /// `children`, whose body is `empty:hidden`).
 fn unbodied(section: Section, description: SharedString, action: AnyElement, notes: Option<Div>) -> Div {
     let (glyph, title, _) = section.heading();
-    let index = section as usize;
+    let key = (section as usize).to_string();
+    headed(key, (glyph, title, section.scope()), description, Some(action), notes)
+}
+
+/// A card of the settings under its icon, its title and where it is kept: `action` beside them and `notes` under them.
+/// `key` names it and its action for the tests.
+fn headed(
+    key: String,
+    (glyph, title, scope): (Option<&'static str>, &'static str, Option<&'static str>),
+    description: SharedString,
+    action: Option<AnyElement>,
+    notes: Option<Div>,
+) -> Div {
+    let action_key = format!("settings-action-{key}");
     let title = div()
         .flex()
         .flex_col()
@@ -1783,7 +1805,7 @@ fn unbodied(section: Section, description: SharedString, action: AnyElement, not
                 .font_weight(FontWeight::MEDIUM)
                 .children(glyph.map(|glyph| icon(glyph, 16., FOREGROUND())))
                 .child(title)
-                .children(section.scope().map(nav::scope_chip)),
+                .children(scope.map(nav::scope_chip)),
         )
         .child(div().mt(px(2.)).tw_text_xs().text_color(MUTED_FG()).child(description));
     div()
@@ -1793,7 +1815,7 @@ fn unbodied(section: Section, description: SharedString, action: AnyElement, not
         .bg(alpha(SURFACE(), 0x66))
         .border_1()
         .border_color(border())
-        .debug_selector(move || format!("settings-card-{index}"))
+        .debug_selector(move || format!("settings-card-{key}"))
         .child(
             div()
                 .flex()
@@ -1813,14 +1835,14 @@ fn unbodied(section: Section, description: SharedString, action: AnyElement, not
                         .flex_col()
                         .child(title),
                 )
-                .child(
+                .children(action.map(|action| {
                     div()
                         .flex_none()
                         .whitespace_nowrap()
                         .tw_text_sm()
-                        .debug_selector(move || format!("settings-action-{index}"))
-                        .child(action),
-                ),
+                        .debug_selector(move || action_key)
+                        .child(action)
+                })),
         )
         .children(notes)
 }
@@ -2431,11 +2453,22 @@ fn sample(detail: &Detail, size: u16, cx: &Context<Root>) -> Div {
         }))
 }
 
-fn selected_model(current: Option<&str>, offers_fable: bool) -> (Option<&'static str>, &'static str) {
-    model::MODELS
-        .into_iter()
-        .find(|&(id, ..)| id != "default" && Some(id) == current && (id != "fable" || offers_fable))
-        .map_or((None, CLAUDE_DEFAULT), |(id, name, _)| (Some(id), name))
+/// What a new session's default model is called where it is picked from ([`claude_cards`]), as gasho-web's
+/// `useDefaultModel`: as it is kept where it is not there. None for Claude Code's own default.
+fn default_model_name(machines: &[MachineInfo], current: Option<&str>) -> Option<String> {
+    let current = current.filter(|&id| id != "default")?;
+    let name = match default_catalog(machines).filter(|_| gasho_gpui::trial::MODEL_CATALOG) {
+        Some(catalog) => catalog
+            .into_iter()
+            .find(|m| m.value == current)
+            .map(|m| m.display_name)
+            .filter(|name| !name.is_empty()),
+        None => model::MODELS
+            .into_iter()
+            .find(|&(id, ..)| id == current && (id != "fable" || offers_fable(machines)))
+            .map(|(_, name, _)| name.to_owned()),
+    };
+    Some(name.unwrap_or_else(|| current.to_owned()))
 }
 
 fn agent_models<'a>(machines: &'a [MachineInfo], agent: &str) -> Vec<&'a AgentModel> {
@@ -3587,14 +3620,6 @@ mod tests {
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
-
-    #[test]
-    fn fable_selection_falls_back_when_unavailable() {
-        assert_eq!(selected_model(Some("fable"), false), (None, CLAUDE_DEFAULT));
-        assert_eq!(selected_model(Some("fable"), true), (Some("fable"), "Fable"));
-        assert_eq!(selected_model(Some("sonnet"), false), (Some("sonnet"), "Sonnet"));
-        assert_eq!(selected_model(Some("default"), true), (None, CLAUDE_DEFAULT));
-    }
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -3707,6 +3732,59 @@ mod screen_tests {
         assert_eq!(at(cx), px(-120.), "kept while the category shows");
         show(&root, cx, Category::About);
         assert_eq!(at(cx), px(0.));
+    }
+
+    // 4rtofl/Gasho.Epic#1234 (5-1), as gasho-web's `useDefaultModel`: the row 「Claude Code」 of the list says the default
+    // model picked by the name it has where it is picked from (Claude Code's list, in Gasho Canary), as it is kept where
+    // it is not there, and 「既定」 for Claude Code's own alone.
+    #[gpui::test]
+    fn the_list_names_the_default_model_picked(app: &mut TestAppContext) {
+        let machine = |plan: &str, catalog: Value| {
+            json!({"id": "m1", "name": "作業用", "connected": true,
+                "claudeSubscriptionType": plan, "modelCatalog": catalog})
+        };
+        let catalog = json!([
+            {"value": "default", "displayName": "Default (recommended)"},
+            {"value": "opus", "displayName": "Opus 5.5"},
+            {"value": "claude-opus-4-8", "displayName": "Opus 4.8", "overflow": true}
+        ]);
+        let (root, cx) = screen(app, json!({"version": "1.0.0"}), machine("max", Value::Null));
+        let mut says = |default_model: Value, machine: Value| {
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                let server = json!({"version": "1.0.0", "defaultModel": default_model});
+                live.machines.server = Some(serde_json::from_value(server).unwrap());
+                live.machines.list = serde_json::from_value(json!([machine])).unwrap();
+                nav::categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send)
+                    .into_iter()
+                    .find(|row| row.id == Category::Claude)
+                    .expect("its row")
+                    .value
+            })
+        };
+        // Gasho has no list to pick from: the five aliases alone.
+        let (picked, alias) = if gasho_gpui::trial::MODEL_CATALOG {
+            ("Opus 4.8・既定", "Opus 5.5・既定")
+        } else {
+            ("claude-opus-4-8・既定", "Opus・既定")
+        };
+        let listed = || machine("max", catalog.clone());
+        assert_eq!(says(json!("claude-opus-4-8"), listed()), picked);
+        assert_eq!(says(json!("opus"), listed()), alias);
+        assert_eq!(says(json!("claude-opus-4-1"), listed()), "claude-opus-4-1・既定");
+        assert_eq!(says(json!("default"), listed()), "Claude Code の既定");
+        assert_eq!(says(Value::Null, listed()), "Claude Code の既定");
+
+        // No list was read: the aliases, Fable among them unless every working server is on the Pro plan.
+        assert_eq!(says(json!("sonnet"), machine("max", Value::Null)), "Sonnet・既定");
+        assert_eq!(says(json!("fable"), machine("max", Value::Null)), "Fable・既定");
+        assert_eq!(says(json!("fable"), machine("pro", Value::Null)), "fable・既定");
+        assert_eq!(
+            says(json!("claude-opus-4-8"), machine("max", Value::Null)),
+            "claude-opus-4-8・既定"
+        );
     }
 
     // gasho-web's `useDefaultAgent`: the section shows once an agent besides Claude Code can be started somewhere, with
