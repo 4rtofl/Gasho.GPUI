@@ -8,6 +8,8 @@ SPDX-License-Identifier: MPL-2.0
 
 画面の文を訳すときに、同じ語をいつも同じ訳にするための表です。訳し方は、スキル [translate-texts](../.agents/skills/translate-texts/SKILL.md) にあります。言語を足すときは、列を足します。
 
+toki pona は、下の表に列を置かず、[toki pona の用語集](tok/glossary.md)に書きます。使える単語が決まっていて、ほとんどの用語を単語の組み合わせで言うためです。
+
 ## 訳さずに書くもの
 
 Gasho・Gasho Canary・Senju・Just Chat・Reactions（1 つは Reaction）・Claude Code・Claude・Codex・Antigravity・Qwen Code・GitHub・Git・gasho-daemon・gasho-hub・Effort・Markdown・PR・モデルの名前・コマンド・ファイルの名前・キーの名前

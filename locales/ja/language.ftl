@@ -29,3 +29,4 @@ language-sample-send = 送信
 
 language-name-en = 英語
 language-name-ja = 日本語
+language-name-tok = トキポナ

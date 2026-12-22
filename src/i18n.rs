@@ -72,6 +72,7 @@ macro_rules! language {
 
 pub static ENGLISH: Language = language!("en", "English");
 pub static JAPANESE: Language = language!("ja", "日本語");
+pub static TOKI_PONA: Language = language!("tok", "toki pona");
 
 impl Language {
     pub const fn new(tag: &'static str, name: &'static str, files: &'static [&'static str]) -> Self {
