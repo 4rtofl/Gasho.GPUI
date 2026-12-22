@@ -16,7 +16,8 @@ use gasho_gpui::local_time;
 use gasho_gpui::reply_visual::cards::layout;
 use gasho_gpui::usage::{now_ms, parse_iso, relative_time};
 use gpui::{
-    Animation, AnyElement, App, Div, ElementId, FontWeight, Hsla, SharedString, Window, div, prelude::*, px, relative,
+    Animation, AnyElement, App, Div, ElementId, FontWeight, Hsla, MouseButton, SharedString, Window, div, prelude::*,
+    px, relative,
 };
 
 use super::card::Card;
@@ -223,6 +224,13 @@ impl Ui<'_> {
 
     fn nodes(&self, nodes: &[NodeId]) -> Vec<AnyElement> {
         nodes.iter().map(|&id| self.node(id)).collect()
+    }
+
+    /// `control`, which is worked with the mouse: a press on it is none of the text near it, which a drag from it would
+    /// pick.
+    pub(super) fn held<E: InteractiveElement>(&self, control: E) -> E {
+        let picks = self.md.picks.clone();
+        control.on_mouse_down(MouseButton::Left, move |event, _, _| picks.hold(event.position))
     }
 
     /// The part `id` of the card.
@@ -435,7 +443,7 @@ impl Ui<'_> {
         let (id, selector) = self.id(&format!("open-{at}"));
         let stop = self.md.detail.stops.stop(id.clone(), self.md.cx);
         let (card, colors) = (self.card.clone(), self.colors);
-        let head = self.mark(div().id(id), selector);
+        let head = self.held(self.mark(div().id(id), selector));
         let summary = SharedString::from(summary.to_owned());
         let pad = self.pad;
         let head = stop
@@ -561,7 +569,7 @@ impl Ui<'_> {
         }
         let stop = self.md.detail.stops.stop(id.clone(), self.md.cx);
         let url = url.to_owned();
-        let link = self.mark(div().id(id), selector);
+        let link = self.held(self.mark(div().id(id), selector));
         let link = stop
             .presses(link, LINK_KEYS, move |_, cx| cx.open_url(&url))
             .max_w_full()

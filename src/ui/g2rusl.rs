@@ -16,6 +16,7 @@
 //! - [`sound`] and [`scene`]: what stands for those for now.
 //! - [`live`]: what a card shows of now.
 
+mod aside;
 pub(in crate::ui) mod card;
 mod controls;
 mod live;
@@ -40,6 +41,7 @@ use gasho_gpui::reply_visual::cards::{Cut, cut};
 use gasho_gpui::state::{ReplyCard, TranscriptBlock, TranscriptEntry};
 use gpui::{Animation, AnyElement, Context, FontWeight, SharedString, canvas, div, prelude::*, px, relative};
 
+use self::aside::Aside;
 use self::card::{Card, Key};
 use self::parts::{Palette, Ui};
 use super::anim::Motion;
@@ -267,7 +269,10 @@ fn frame(md: &Md, key: &str, card: &Rc<Card>, path: &Path) -> AnyElement {
             .flex()
             .items_center()
             .gap(px(layout::BESIDE))
-            .child(picture(&ui).flex_none().w(px(sides.0)))
+            .child(Aside {
+                picture: picture(&ui).flex_none().w(px(sides.0)).into_any_element(),
+                edge: pad,
+            })
             .child(rest(&ui, Some(title.into_any_element())).flex_1())
     } else {
         div()
@@ -438,7 +443,7 @@ fn under(ui: &Ui, root: &g2rusl::tree::Card) -> AnyElement {
                 .child(said(md, ui.path, Kind::Block, format!("{key}-source"), source))
         }))
         .child(
-            div()
+            ui.held(div())
                 .ml_auto()
                 .flex()
                 .items_center()
