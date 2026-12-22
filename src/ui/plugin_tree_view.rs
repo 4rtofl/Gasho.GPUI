@@ -86,7 +86,14 @@ fn framed() -> Div {
         .py(px(8.))
 }
 
-fn small_button(id: SharedString, label: String, style: ButtonStyle, enabled: bool) -> Hovered<gpui::Stateful<Div>> {
+/// A button of a tree: its icon (a name of [`named`]) left of its label, as gasho-web's and this app's other buttons.
+fn small_button(
+    id: SharedString,
+    label: String,
+    icon: Option<&str>,
+    style: ButtonStyle,
+    enabled: bool,
+) -> Hovered<gpui::Stateful<Div>> {
     let (ground, words) = match style {
         ButtonStyle::Primary => (Some(PRIMARY()), PRIMARY_FG()),
         ButtonStyle::Secondary => (Some(SECONDARY()), FOREGROUND()),
@@ -94,7 +101,7 @@ fn small_button(id: SharedString, label: String, style: ButtonStyle, enabled: bo
         ButtonStyle::Danger => (Some(rgb(RED_600)), rgb(0xffffff)),
     };
     div()
-        .id(id)
+        .id(id.clone())
         .flex()
         .flex_none()
         .items_center()
@@ -111,7 +118,17 @@ fn small_button(id: SharedString, label: String, style: ButtonStyle, enabled: bo
             _ => s.opacity(0.9),
         })
         .when_else(enabled, |b| b.cursor_pointer(), |b| b.opacity(0.5))
-        .when(!label.is_empty(), |b| b.child(label))
+        .children(icon.and_then(|i| plugin_icon(i, 14., words)).map(|i| {
+            let id = id.clone();
+            div()
+                .flex()
+                .flex_none()
+                .debug_selector(move || format!("{id}-icon"))
+                .child(i)
+        }))
+        .when(!label.is_empty(), |b| {
+            b.child(div().debug_selector(move || format!("{id}-label")).child(label))
+        })
 }
 
 impl Drawing<'_> {
@@ -333,14 +350,15 @@ impl Drawing<'_> {
                 ..
             } => {
                 let event = self.state.button_event(self.tree, id, None);
-                let color = match style {
-                    ButtonStyle::Primary => PRIMARY_FG(),
-                    _ => FOREGROUND(),
-                };
-                small_button(self.id("button", id), label.clone(), *style, !*disabled)
-                    .children(icon.as_deref().and_then(|i| plugin_icon(i, 14., color)))
-                    .when_some(event, |b, e| b.on_click(self.act(move || Act::Event(e.clone()))))
-                    .into_any_element()
+                small_button(
+                    self.id("button", id),
+                    label.clone(),
+                    icon.as_deref(),
+                    *style,
+                    !*disabled,
+                )
+                .when_some(event, |b, e| b.on_click(self.act(move || Act::Event(e.clone()))))
+                .into_any_element()
             }
             Part::Link { label, url } => {
                 let url = url.clone();
@@ -373,6 +391,7 @@ impl Drawing<'_> {
                     small_button(
                         self.id(&format!("menu{i}"), id),
                         item.label.clone(),
+                        item.icon.as_deref(),
                         style,
                         !item.disabled,
                     )
@@ -451,8 +470,14 @@ impl Drawing<'_> {
                 .gap(px(8.))
                 .children(self.children(children))
                 .child(
-                    small_button(self.id("submit", id), submit_label.clone(), ButtonStyle::Primary, true)
-                        .on_click(self.act(move || Act::Submit(id))),
+                    small_button(
+                        self.id("submit", id),
+                        submit_label.clone(),
+                        None,
+                        ButtonStyle::Primary,
+                        true,
+                    )
+                    .on_click(self.act(move || Act::Submit(id))),
                 )
                 .into_any_element(),
             Part::Field {
@@ -502,6 +527,7 @@ impl Drawing<'_> {
                                 small_button(
                                     self.id(&format!("option{i}"), id),
                                     o.label.clone(),
+                                    None,
                                     if on { ButtonStyle::Secondary } else { ButtonStyle::Ghost },
                                     true,
                                 )
