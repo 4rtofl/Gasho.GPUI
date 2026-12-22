@@ -3950,6 +3950,7 @@ impl Root {
             machine: detail.transcript.machine.clone(),
             session_id: detail.transcript.session_id.clone(),
             path: rel.clone(),
+            encoding: None,
         };
         let sent = matches!(live.link, Link::Online) && live.send(&message).is_ok();
         let Some(detail) = &mut live.detail else {

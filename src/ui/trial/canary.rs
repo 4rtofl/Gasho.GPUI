@@ -10,6 +10,7 @@ use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{AnyElement, Context, Div, Entity, InteractiveElement, IntoElement, ScrollHandle, Window};
 
 use super::super::dialogs::Menu;
+use super::super::files_panel::{Files, encoding};
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
 use super::super::sidebar::add_repo;
@@ -135,4 +136,25 @@ pub(in crate::ui) fn limit_meter(row: &LimitRow, now: f64, meter: Div) -> Div {
 /// …and 「現在：7日中3日目」 at the right of `reset`, when it starts again.
 pub(in crate::ui) fn limit_reset(row: &LimitRow, now: f64, reset: Div) -> Div {
     week_pace::beside_reset(row, now, reset)
+}
+
+/// The encoding the file open in the files' panel is asked for in (text-encoding, 4rtofl/Gasho.Epic#1273, as are those
+/// that follow)…
+pub(in crate::ui) fn file_encoding(root: &Root) -> Option<String> {
+    encoding::asked(root)
+}
+
+/// …whether its text is not UTF-8, which is not edited…
+pub(in crate::ui) fn file_view_only(files: &Files) -> bool {
+    encoding::view_only(files)
+}
+
+/// …and what its line has of it, where another is picked.
+pub(in crate::ui) fn file_encoding_in_line(
+    files: &Files,
+    offered: bool,
+    online: bool,
+    cx: &Context<Root>,
+) -> Vec<AnyElement> {
+    encoding::in_line(files, offered, online, cx)
 }

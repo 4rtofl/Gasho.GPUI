@@ -12,6 +12,7 @@ use gpui::{
 };
 
 use super::super::dialogs::Menu;
+use super::super::files_panel::Files;
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
 use super::super::{Detail, Live, Root, SidebarState, sidebar};
@@ -119,4 +120,24 @@ pub(in crate::ui) fn limit_meter(_: &LimitRow, _now: f64, meter: Div) -> Div {
 /// …and only when it starts again is under it.
 pub(in crate::ui) fn limit_reset(_: &LimitRow, _now: f64, reset: Div) -> Div {
     reset
+}
+
+/// A file is asked for in no encoding (no text-encoding): one that is not UTF-8 is told to be binary…
+pub(in crate::ui) fn file_encoding(_: &Root) -> Option<String> {
+    None
+}
+
+/// …so any text shown is UTF-8…
+pub(in crate::ui) fn file_view_only(_: &Files) -> bool {
+    false
+}
+
+/// …and its line has nothing of it.
+pub(in crate::ui) fn file_encoding_in_line(
+    _: &Files,
+    _offered: bool,
+    _online: bool,
+    _: &Context<Root>,
+) -> Vec<AnyElement> {
+    Vec::new()
 }

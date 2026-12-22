@@ -54,8 +54,11 @@ use super::{
         RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, SURFACE_RAISED, alpha, border, border_hover, edge,
         soft,
     },
-    tooltip,
+    tooltip, trial,
 };
+
+#[cfg(feature = "canary")]
+pub(super) mod encoding;
 
 /// Beyond this many lines, a text is shown without line numbers (gasho-web's `MAX_NUMBERED_LINES`).
 const MAX_NUMBERED_LINES: usize = 5000;
@@ -253,6 +256,8 @@ pub(super) struct Files {
     pick: Pick,
     /// The text shown, which takes Ctrl+C once it is clicked.
     text_focus: Option<FocusHandle>,
+    #[cfg(feature = "canary")]
+    encodings: encoding::Encodings,
 }
 
 impl Files {
@@ -1150,6 +1155,7 @@ pub(super) fn render(
             .map(|(machine, _)| format!("{} はオフラインです。", machine.name)),
         now: now_ms(),
         times: shows_times(width, vertical_bar_room(&root.files.scroll)),
+        encodings: trial::file_encoding(root).is_some(),
     };
     let contents = match &root.panel {
         SidePanel::Folder { path } => render_folder(&root.files, path, name, &shown, cx),
@@ -1213,6 +1219,8 @@ struct Shows {
     now: f64,
     /// A file's row says when it was changed.
     times: bool,
+    /// The working server reads a file in the encoding asked for.
+    encodings: bool,
 }
 
 fn folder_actions(root: &Root, online: bool, layer: &Slots, cx: &Context<Root>) -> Vec<AnyElement> {
@@ -1270,9 +1278,11 @@ fn file_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) 
                 .into_any_element(),
         ];
     }
-    let edit = files.file.as_ref().filter(|file| file.text.is_some()).map(|file| {
+    let editable = |file: &&FileContent| file.text.is_some() && !trial::file_view_only(files);
+    let edit = files.file.as_ref().filter(editable).map(|file| {
         let can_edit = online && writable;
         panel_button("edit-panel-file", can_edit)
+            .debug_selector(|| "edit-panel-file".into())
             .text_color(FOREGROUND())
             .tooltip(tooltip::text(if file.writable {
                 "このファイルを編集する"
@@ -1669,7 +1679,8 @@ fn render_file(
                             .child("CRLF"),
                     )
                 })
-                .when(!file.writable, |b| {
+                .children(trial::file_encoding_in_line(files, shows.encodings, shows.online, cx))
+                .when(!file.writable && !trial::file_view_only(files), |b| {
                     b.child(div().text_color(rgb(AMBER_400)).child("読み取り専用"))
                 })
                 .when(dirty, |b| {
