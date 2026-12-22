@@ -119,8 +119,9 @@ optional = true
 members = ["plugins/just-chat"]
 
 # rpptx's `oxml-layout` 0.16.0 asks for `icu_segmenter` "=2.3.0", which no version of the ICU crates that `icu_normalizer`
-# 2.4 above asks for goes with. This is that crate as crates.io has it but for that line of its Cargo.toml ("2.3") and its
-# fonts/*.ttf, which only its own tests read. To be taken out once a version of it asks for no exact one.
+# 2.4 above asks for goes with. This is that crate as crates.io has it but for that line of its Cargo.toml ("2.3"), its
+# fonts/*.ttf, which only its own tests read, and a `match` on `fontdb::Source` in its src/font.rs, which does not compile
+# without its `system-fonts` once `fontdb` above has "memmap". To be taken out once a version of it needs neither change.
 [patch.crates-io]
 oxml-layout = { path = "vendor/oxml-layout" }
 

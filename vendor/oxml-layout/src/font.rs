@@ -2557,9 +2557,10 @@ impl FontManager {
             } else {
                 match &face.source {
                     fontdb::Source::Binary(_) => "bundled",
-                    // Host font discovery only exists with the feature on, so
-                    // every remaining source is a system face there.
-                    #[cfg(feature = "system-fonts")]
+                    // Every remaining source is a system face. fontdb features
+                    // enabled elsewhere in the build add those sources with
+                    // `system-fonts` off as well.
+                    #[allow(unreachable_patterns)]
                     _ => "system",
                 }
             };

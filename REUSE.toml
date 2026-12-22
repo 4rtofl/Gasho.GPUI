@@ -74,7 +74,7 @@ precedence = "override"
 SPDX-FileCopyrightText = "1991-2020 Thomas G. Lane, Guido Vollbeding"
 SPDX-License-Identifier = "IJG"
 
-# oxml-layout 0.16.0 as crates.io has it, but for a line of its Cargo.toml (Cargo.toml here tells which, and why).
+# oxml-layout 0.16.0 as crates.io has it, but for the changes that Cargo.toml here tells, and why.
 [[annotations]]
 path = "vendor/oxml-layout/**"
 precedence = "override"
