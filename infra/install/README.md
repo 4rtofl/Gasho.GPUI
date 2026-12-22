@@ -6,14 +6,16 @@ SPDX-License-Identifier: MPL-2.0
 
 # gasho-gpui-install
 
-`https://gasho.4rtofl.org/gpui/` から gasho-gpui のリリースを返す Cloudflare Worker（[4rtofl/Gasho.Epic#1117](https://github.com/4rtofl/Gasho.Epic/issues/1117)）。4rtofl/Gasho.Hub の `infra/install`（`/hub/` を返す `gasho-hub-install`）と同じ形です。ファイルの本体は、このリポジトリの GitHub Releases（tag は `gpui-v<版>`。README の「配り方」）に置き、この Worker が返します。インストーラーには、この URL だけを教えます。置き場を変えるときは、この Worker（`wrangler.jsonc` の `vars.RELEASES` と `src/install.ts`）だけを直します。
+`https://gasho.4rtofl.org/gpui/` から gasho-gpui のリリースを返す Cloudflare Worker（[4rtofl/Gasho.Epic#1117](https://github.com/4rtofl/Gasho.Epic/issues/1117)）。4rtofl/Gasho.Hub の `infra/install`（`/hub/` を返す `gasho-hub-install`）と同じ形です。ファイルの本体は、このリポジトリの GitHub Releases（tag は、Gasho Canary が `gpui-v<版>`、Gasho（Stable）が `gpui-stable-v<版>`。README の「配り方」）に置き、この Worker が返します。インストーラーには、この URL だけを教えます。置き場を変えるときは、この Worker（`wrangler.jsonc` の `vars.RELEASES` と `src/install.ts`）だけを直します。
 
 | パス | 返すもの |
 |---|---|
-| `/gpui/latest.json` | 最新のリリースの `manifest.json`。Beta チャネル |
-| `/gpui/<版>/manifest.json` | tag `gpui-v<版>` のリリースのもの（pre-release も） |
-| `/gpui/<版>/gasho-gpui-<platform>.tar.gz`・`/gpui/<版>/gasho-gpui-windows-x64.zip` | `https://github.com/4rtofl/Gasho.GPUI/releases/download/gpui-v<版>/<ファイル>` への 302 |
+| `/gpui/latest.json` | 最新のリリースの `manifest.json`。Gasho Canary |
+| `/gpui/stable/latest.json` | `stable.json` の `gpui` の版のリリースの `manifest.json`。Gasho（Stable） |
+| `/gpui/<版>/manifest.json` | その版の tag のリリースのもの（pre-release も） |
+| `/gpui/<版>/gasho-gpui-<platform>.tar.gz`・`/gpui/<版>/gasho-gpui-windows-x64.zip` | `https://github.com/4rtofl/Gasho.GPUI/releases/download/<その版の tag>/<ファイル>` への 302 |
 
+- 版の tag は、z が 100 以上なら `gpui-stable-v<版>`、ほかは `gpui-v<版>`。Stable の版は z が必ず 100 以上で、Canary の版は 100 未満なので、版だけで見分けられる
 - JSON は、Worker が GitHub から取って（GitHub のリダイレクトをたどる）200 で返す。`Content-Type` は `application/json`
 - アーカイブは Worker を通さない。Worker は GitHub に問い合わせずに 302 を返し、GitHub がさらにファイルの置き場（`release-assets.githubusercontent.com`）へ 302 する。取る側は 2 段のリダイレクトをたどる。無い版・無いファイルは、たどった先で GitHub が 404 を返す
 - 受け付けるのは、`x.y.z`（`/^\d{1,9}\.\d{1,9}\.\d{1,9}$/`）の版と、上のファイル名（`gasho-gpui-darwin-arm64.tar.gz`・`gasho-gpui-linux-x64.tar.gz`・`gasho-gpui-windows-x64.zip`）だけ。ほかは 404。メソッドは GET と HEAD だけ（ほかは 405）
@@ -21,7 +23,15 @@ SPDX-License-Identifier: MPL-2.0
 - GitHub が 404 のほかの失敗を返したとき・つながらないときは 502（キャッシュしない）
 - キャッシュ：GitHub から取ったものは、Cloudflare の Cache API に、200 は 5 分、404 は 1 分置く（キーはパス。クエリは見ない）。応答の `Cache-Control` も同じ長さ（`public, max-age=300`・`max-age=60`）。302 と、受け付けないパスの 404 は `max-age=300`。そのため、新しいリリースを公開してから `/gpui/latest.json` に出るまで、最長 5 分（それまで 404 だったものは 1 分）かかる
 - GitHub のトークンも secret も持たない（このリポジトリは公開）
-- Stable のパス（`/gpui/stable/`）は無い。Gasho.Epic の `stable.json` に gpui が無いため。`install.sh` も無い。Gasho.GPUI は、インストーラーが自分のコンピューターに置く
+- `install.sh` は無い。Gasho.GPUI は、インストーラーが自分のコンピューターに置く
+
+## Gasho（Stable）の最新（`/gpui/stable/latest.json`）
+
+- Stable の版は、4rtofl/Gasho.Epic の main の `stable.json`（`wrangler.jsonc` の `vars.STABLE`）の `gpui` を読む（[4rtofl/Gasho.Epic#1017](https://github.com/4rtofl/Gasho.Epic/issues/1017)）。トークンは持たない（Gasho.Epic は公開）。Stable のリリースを確かめてから、人が `gpui` に版を書く PR をマージすると、その版に切り替わる
+- 答えは、ほかと同じくパスをキーに Cache API に置く（200 は 5 分、404 は 1 分）。`stable.json` が書き換わってから新しい版を返すまで、raw.githubusercontent.com のキャッシュ（5 分ほど）と合わせて、最長 10 分ほどかかる
+- `stable.json` に `gpui` が無いあいだ・`stable.json` が無いとき・`gpui` の版のリリースが無いときは 404（1 分キャッシュ）
+- `stable.json` が読めない（404 のほかの失敗・つながらない）、JSON のオブジェクトでない、`gpui` が `x.y.z` の版でない、z が 100 未満（Canary の版）のときは 502（キャッシュしない）。ログに理由を出す
+- `/gpui/latest.json` は `stable.json` を読まない。GitHub の `releases/latest` を返すので、Stable のリリースには latest の印を付けない
 
 ## デプロイの手順
 
@@ -41,6 +51,7 @@ route（`gasho.4rtofl.org/gpui/*`、zone `4rtofl.org`）は `wrangler.jsonc` の
 
 ```sh
 curl -fsSL https://gasho.4rtofl.org/gpui/latest.json   # 最新のリリースの manifest.json
+curl -s -w '%{http_code}\n' https://gasho.4rtofl.org/gpui/stable/latest.json   # stable.json の gpui の版の manifest.json。gpui が無いあいだは 404
 v=$(curl -fsSL https://gasho.4rtofl.org/gpui/latest.json | node -e 'process.stdin.on("data", (d) => console.log(JSON.parse(d).version))')
 curl -sI "https://gasho.4rtofl.org/gpui/$v/gasho-gpui-linux-x64.tar.gz"   # 302 と Location
 curl -fsSL -o x.tar.gz "https://gasho.4rtofl.org/gpui/$v/gasho-gpui-linux-x64.tar.gz" && shasum -a 256 x.tar.gz   # manifest.json の sha256 と同じ
