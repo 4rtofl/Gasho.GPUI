@@ -96,6 +96,8 @@ pub struct LimitRow {
     pub model: Option<String>,
     /// The length of its window as the footer names it ("30日"), for a limit of Codex.
     pub span: Option<String>,
+    /// Its window is a week long.
+    pub weekly: bool,
     /// The group of Antigravity's models it is of, when the footer names it (it shows more than one group).
     pub group: Option<String>,
     pub percent: f64,
@@ -197,6 +199,7 @@ pub fn limits_view(read: Option<&PlanUsage>, reported: Option<&PlanLimits>) -> O
                 label,
                 model: model.map(str::to_owned),
                 span: None,
+                weekly: kind != LimitKind::FiveHour,
                 group: None,
                 percent: w.percent,
                 resets_at: w.resets_at,
@@ -315,6 +318,7 @@ pub fn antigravity_rows(usage: Option<&AntigravityUsage>, model: Option<&str>) -
                     label: i18n::text_with(label, [("name", g.name.as_str().into())]),
                     model: None,
                     span: None,
+                    weekly: kind == LimitKind::SevenDay,
                     group: named.then(|| g.name.clone()),
                     percent: w.percent,
                     resets_at: w.resets_at,
@@ -383,6 +387,7 @@ pub fn codex_limit_rows(limits: Option<&CodexLimits>) -> Vec<LimitRow> {
         .flatten()
         .map(|w| {
             let span = w.minutes.map(span_name);
+            let weekly = w.minutes.is_some_and(|minutes| minutes.round() as u64 == WEEK);
             LimitRow {
                 kind: if w.minutes == Some(300.) {
                     LimitKind::FiveHour
@@ -391,11 +396,12 @@ pub fn codex_limit_rows(limits: Option<&CodexLimits>) -> Vec<LimitRow> {
                 },
                 label: match &span {
                     None => i18n::text("usage-plan-limit").into(),
-                    Some(_) if w.minutes == Some(WEEK as f64) => i18n::text("usage-week-limit").into(),
+                    Some(_) if weekly => i18n::text("usage-week-limit").into(),
                     Some(span) => i18n::text_with("usage-span-limit", [("span", span.as_str().into())]),
                 },
                 model: None,
                 span,
+                weekly,
                 group: None,
                 percent: w.percent,
                 resets_at: w.resets_at,
@@ -554,11 +560,13 @@ pub fn elapsed_time_changes(since: f64, now: f64) -> f64 {
 
 /// What the 端末 screen says while gasho-hub cannot write to its database (hub.db): since when, what is lost, what to check.
 pub fn db_write_warning(failure: &DbWriteFailure, now: f64) -> String {
-    format!(
-        "データベース（hub.db）に書き込めていません（{}前から。最後の失敗は{}）。画面の更新と操作は続きますが、そのあいだのイベント・通知・操作の記録は残りません。Gasho サーバーのマシンのディスクの空きと、hub.db に書き込めるかを確かめてください。{}",
-        elapsed_time(failure.since, now),
-        relative_time(failure.at, now),
-        failure.error
+    i18n::text_with(
+        "usage-db-not-written",
+        [
+            ("since", elapsed_time(failure.since, now).into()),
+            ("last", relative_time(failure.at, now).into()),
+            ("error", failure.error.as_str().into()),
+        ],
     )
 }
 

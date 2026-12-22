@@ -319,10 +319,10 @@ fn memory_turns_amber_from_80_and_red_from_90_percent() {
     assert_eq!(meter(12.7).level, MemoryLevel::Normal);
     let caution = meter(12.8);
     assert_eq!((caution.percent, caution.level), (80, MemoryLevel::Caution));
-    assert_eq!(caution.level.word(), Some("注意"));
+    assert_eq!(caution.level.word().as_deref(), Some("注意"));
     let warning = meter(14.4);
     assert_eq!((warning.percent, warning.level), (90, MemoryLevel::Warning));
-    assert_eq!(warning.level.word(), Some("警告"));
+    assert_eq!(warning.level.word().as_deref(), Some("警告"));
     assert_eq!(meter(20.).percent, 100);
 }
 

@@ -9,6 +9,7 @@
 //! it as through the filter's menu.
 
 use egpui::SidebarLook;
+use gasho_gpui::i18n;
 use gpui::{Anchor, AnyElement, Context, MouseButton, SharedString, anchored, deferred, div, point, prelude::*, px};
 
 use super::super::anim::HoverColorsExt;
@@ -73,7 +74,7 @@ pub(super) fn render(more: More, look: &SidebarLook, cx: &Context<Root>) -> AnyE
     let badge = Some(items.hidden_badge()).filter(|n| *n > 0);
     // Open, it has the ground of a row whose menu is open; the page of a hidden item open, the ground of the open row
     // ([`super::active_id`]).
-    let row = item_row(look, "nav-more", collapsed.then(|| "その他のツール".into()))
+    let row = item_row(look, "nav-more", collapsed.then(|| i18n::text("sidebar-more").into()))
         .selector("sidebar-more")
         .held(open)
         .content(lit_icon("ellipsis"))
@@ -84,7 +85,7 @@ pub(super) fn render(more: More, look: &SidebarLook, cx: &Context<Root>) -> AnyE
                     .min_w_0()
                     .truncate()
                     .opacity(labels)
-                    .child("その他のツール"),
+                    .child(i18n::text("sidebar-more")),
             )
         })
         .when(!collapsed, |b| {
@@ -131,7 +132,7 @@ fn menu(hidden: &[Item], below: bool, highlight: Option<usize>, cx: &Context<Roo
         let note = item
             .plugin
             .as_ref()
-            .map(|name| format!("{name} プラグイン"))
+            .map(|name| i18n::text_with("sidebar-more-plugin", [("name", name.as_str().into())]))
             .unwrap_or_default();
         let page = item.page;
         div()
@@ -175,7 +176,7 @@ fn menu(hidden: &[Item], below: bool, highlight: Option<usize>, cx: &Context<Roo
                             .text_size(px(13.5))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(FOREGROUND())
-                            .child(item.label),
+                            .child(item.label.clone()),
                     )
                     .when(!note.is_empty(), |b| {
                         b.child(div().truncate().tw_text_xs().text_color(SUBTLE_FG()).child(note))
@@ -219,7 +220,7 @@ fn menu(hidden: &[Item], below: bool, highlight: Option<usize>, cx: &Context<Roo
                         .tw_text_xs()
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(MUTED_FG())
-                        .child("その他のツール"),
+                        .child(i18n::text("sidebar-more")),
                 )
                 .child(
                     div()
@@ -255,7 +256,7 @@ fn menu(hidden: &[Item], below: bool, highlight: Option<usize>, cx: &Context<Roo
                     .on_mouse_move(hovered(settings_at))
                     .on_click(cx.listener(|this, _, window, cx| this.run_more_item(MoreItem::Settings, window, cx)))
                     .child(icon("settings", 14., MUTED_FG()))
-                    .child("サイドバーの項目を設定する"),
+                    .child(i18n::text("sidebar-more-settings")),
             ),
         );
     let (corner, offset) = if below {

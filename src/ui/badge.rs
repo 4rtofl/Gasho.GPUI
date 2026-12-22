@@ -7,6 +7,7 @@
 
 use crate::ui::theme::rgb;
 
+use gasho_gpui::i18n;
 use gasho_gpui::state::{SessionInfo, SessionStatus};
 use gasho_gpui::worktree::shown_status;
 use gpui::{AnyElement, ElementId, Rgba, SharedString, div, prelude::*, px};
@@ -63,15 +64,16 @@ pub(super) fn badge(
 /// layer of the cached view it is in; `id` names them.
 pub(super) fn status_badge(id: impl Into<ElementId>, s: &SessionInfo, over: &Slots) -> AnyElement {
     let id = id.into();
-    let words = |tone, ping, words: &'static str| {
-        badge(id.clone(), tone, Some(ping), words.into(), Some(over)).into_any_element()
+    // `words`: the id of their text.
+    let words = |tone, ping, words: &str| {
+        badge(id.clone(), tone, Some(ping), i18n::text(words).into(), Some(over)).into_any_element()
     };
     if s.hibernation.as_deref() == Some("resuming") {
-        return words(Tone::Neutral, Ping::Pinging, "再開中");
+        return words(Tone::Neutral, Ping::Pinging, "sidebar-state-resuming");
     }
     match shown_status(s) {
-        SessionStatus::Waiting => words(Tone::Warning, Ping::Pinging, "確認待ち"),
-        SessionStatus::Unknown => words(Tone::Neutral, Ping::Still, "不明"),
+        SessionStatus::Waiting => words(Tone::Warning, Ping::Pinging, "sidebar-state-waiting"),
+        SessionStatus::Unknown => words(Tone::Neutral, Ping::Still, "common-unknown"),
         status => {
             let busy = status == SessionStatus::Busy;
             div()

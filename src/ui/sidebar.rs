@@ -7,6 +7,7 @@
 
 use crate::ui::theme::rgb;
 use crate::ui::theme::{NEUTRAL_300, NEUTRAL_950};
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -14,6 +15,7 @@ use std::sync::Arc;
 
 use egpui::motion::{Easing, Tween as SidebarTween};
 use egpui::{Sidebar, SidebarLook, SidebarRow, SidebarSection, SidebarTrigger};
+use gasho_gpui::i18n;
 use gasho_gpui::worktree::grouping::{Group, Grouping};
 use gasho_gpui::worktree::{RepoChoice, Row, WorktreeEntry, WorktreeStatus};
 use std::time::Duration;
@@ -104,7 +106,7 @@ pub struct List<'a> {
 /// 端末's badge: gasho-daemon on a working server, or the Gasho server itself, can be updated (gasho-web's
 /// `updateToTell`, `hubUpdateToTell`).
 fn devices_badge(live: &Live) -> Option<String> {
-    (!gasho_gpui::bulk_update::targets(&live.machines).is_empty()).then(|| "更新".to_owned())
+    (!gasho_gpui::bulk_update::targets(&live.machines).is_empty()).then(|| i18n::text("sidebar-devices-update").into())
 }
 
 /// プラグイン's badge: how many plugins the catalog has a newer version of, or no longer lists.
@@ -124,9 +126,9 @@ impl List<'_> {
             .map(|c| c.name.as_str())
             .collect();
         if narrowed.is_empty() {
-            "worktree".to_owned()
+            i18n::text("sidebar-worktrees").into()
         } else {
-            format!("worktree · {}", narrowed.join("、"))
+            i18n::text_with("sidebar-worktrees-of", [("repos", i18n::listed(narrowed).into())])
         }
     }
 }
@@ -351,8 +353,8 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
     let state = &root.sidebar;
     let (collapsed, labels, labelled) = (look.collapsed, look.labels, look.labelled());
     let open_page = route_page(&live.route);
-    let row = |id: String, label: &'static str, name: &'static str, badge: Option<String>| {
-        item_row(look, id, collapsed.then(|| label.into()))
+    let row = |id: String, label: SharedString, name: &'static str, badge: Option<String>| {
+        item_row(look, id, collapsed.then(|| label.clone()))
             .content(lit_icon(name))
             .when(labelled, |b| {
                 b.child(div().flex_1().min_w_0().truncate().opacity(labels).child(label))
@@ -363,8 +365,13 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
     let items = items::items(live);
     let page = |item: &items::Item| {
         let open = item.open.clone();
-        row(format!("nav-{}", item.page), item.label, item.icon, item.badge.clone())
-            .on_click(cx.listener(move |this, _, _, cx| this.open_sidebar_item(open.clone(), cx)))
+        row(
+            format!("nav-{}", item.page),
+            item.label.clone(),
+            item.icon,
+            item.badge.clone(),
+        )
+        .on_click(cx.listener(move |this, _, _, cx| this.open_sidebar_item(open.clone(), cx)))
     };
     let more = (!items.hidden.is_empty()).then(|| {
         more::render(
@@ -389,24 +396,34 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
         .children(items.shown.iter().map(page))
         .children(more)
         .child(
-            row("nav-settings".into(), "設定", "settings", None)
-                .on_click(cx.listener(|this, _, _, cx| this.pick_page(Route::Settings, cx))),
+            row(
+                "nav-settings".into(),
+                i18n::text("sidebar-settings").into(),
+                "settings",
+                None,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.pick_page(Route::Settings, cx))),
         )
         // The drawer has no foot: アカウント is the last of its pages, and opens the accounts' screen (gasho-web's on a
         // phone).
         .when(state.narrow, |b| {
             let login = super::accounts::needs_login(&live.machines.list, super::accounts::unified());
             b.child(
-                row("nav-accounts".into(), "アカウント", "circle-user-round", None)
-                    .when(login, |b| {
-                        b.child(
-                            div()
-                                .debug_selector(|| "nav-accounts-login".into())
-                                .flex_none()
-                                .child(count("要ログイン")),
-                        )
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| this.pick_page(Route::Accounts, cx))),
+                row(
+                    "nav-accounts".into(),
+                    i18n::text("sidebar-accounts").into(),
+                    "circle-user-round",
+                    None,
+                )
+                .when(login, |b| {
+                    b.child(
+                        div()
+                            .debug_selector(|| "nav-accounts-login".into())
+                            .flex_none()
+                            .child(count(i18n::text("sidebar-accounts-login"))),
+                    )
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.pick_page(Route::Accounts, cx))),
             )
         })
         // Folded, the Reactions are a row of their own under the pages (4rtofl/Gasho.Epic#823).
@@ -707,7 +724,7 @@ fn accounts_button(
                     hovered.update(cx, |this, cx| {
                         let tip = &mut this.sidebar.tip;
                         if over && collapsed && !open {
-                            tip.show(Some("アカウント".into()), tip.accounts.get());
+                            tip.show(Some(i18n::text("sidebar-accounts").into()), tip.accounts.get());
                         } else {
                             tip.go();
                         }
@@ -739,7 +756,7 @@ fn accounts_button(
                             )
                         }),
                 )
-                .when(!collapsed, |b| b.child("アカウント"))
+                .when(!collapsed, |b| b.child(i18n::text("sidebar-accounts")))
                 .on_click(move |_, _, cx| {
                     entity.update(cx, |this, cx| {
                         this.sidebar.tip.go();
@@ -952,7 +969,7 @@ pub fn render_top_bar(connected: bool, shows: TopBar, cx: &Context<Root>) -> imp
                 .flex_none()
                 .tw_text_xs()
                 .text_color(DESTRUCTIVE())
-                .child("再接続中…"),
+                .child(i18n::text("sidebar-reconnecting")),
         )
     })
     .children(toggle.map(|toggle| {
@@ -1237,13 +1254,13 @@ struct RowStyle {
 
 /// What a worktree's row tells at its right (gasho-web's `worktreeRow`): that it is removed in the background, that its
 /// working server is offline, or that one of its sessions, or of those folded under it, waits for an answer.
-fn row_badge(entry: &WorktreeEntry, hidden_waiting: bool, removing: bool) -> Option<&'static str> {
+fn row_badge(entry: &WorktreeEntry, hidden_waiting: bool, removing: bool) -> Option<Cow<'static, str>> {
     if removing {
-        Some("削除中")
+        Some(i18n::text("sidebar-worktree-deleting"))
     } else if !entry.connected {
-        Some("オフライン")
+        Some(i18n::text("common-offline"))
     } else if entry.waits() || hidden_waiting {
-        Some("確認")
+        Some(i18n::text("sidebar-worktree-waiting"))
     } else {
         None
     }
@@ -1372,7 +1389,11 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
                     .cursor_pointer()
                     .hover_group(FOLD)
                     .child(fold_chevron(row.folded))
-                    .tooltip(super::tooltip::text(if row.folded { "開く" } else { "畳む" }))
+                    .tooltip(super::tooltip::text(i18n::text(if row.folded {
+                        "sidebar-worktree-unfold"
+                    } else {
+                        "sidebar-worktree-fold"
+                    })))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.sidebar.sort.swallows_click() {
                             this.toggle_fold_worktree(&key, cx);
@@ -1920,16 +1941,20 @@ pub(super) mod tests {
             worktree::worktrees(&[machine]).remove(0)
         };
         let (online, offline) = (entry(true), entry(false));
-        assert_eq!(row_badge(&online, false, false), Some("確認"));
-        assert_eq!(row_badge(&offline, false, false), Some("オフライン"));
-        assert_eq!(row_badge(&online, false, true), Some("削除中"));
-        assert_eq!(row_badge(&offline, false, true), Some("削除中"));
+        assert_eq!(row_badge(&online, false, false), Some("確認".into()));
+        assert_eq!(row_badge(&offline, false, false), Some("オフライン".into()));
+        assert_eq!(row_badge(&online, false, true), Some("削除中".into()));
+        assert_eq!(row_badge(&offline, false, true), Some("削除中".into()));
         let idle = WorktreeEntry {
             sessions: vec![],
             ..online
         };
         assert_eq!(row_badge(&idle, false, false), None);
-        assert_eq!(row_badge(&idle, true, false), Some("確認"), "one folded under it waits");
+        assert_eq!(
+            row_badge(&idle, true, false),
+            Some("確認".into()),
+            "one folded under it waits"
+        );
     }
 
     // gasho-web's 端末 badge (`updateToTell`, `hubUpdateToTell`) and プラグイン's (`updateCount` + `notInCatalog`).
@@ -2478,8 +2503,10 @@ pub(super) mod tests {
                 if matches!(live.dialog, Some(super::super::dialogs::Dialog::RepoUnregister(_))))
         });
         assert!(open, "m1 has /r1 registered");
-        let folder = cx.debug_bounds("fact-フォルダー").expect("its folder");
-        let server = cx.debug_bounds("fact-working server").expect("its working server");
+        let folder = cx.debug_bounds("fact-common-folder").expect("its folder");
+        let server = cx
+            .debug_bounds("fact-dialogs-working-server")
+            .expect("its working server");
         assert_eq!(folder.left(), server.left());
         assert!(server.top() > folder.top());
     }
