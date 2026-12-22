@@ -9,6 +9,7 @@
 
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 const GIB: &str = "1073741824";
 
@@ -61,6 +62,96 @@ fn answers_where_the_values_of_a_json_and_of_each_line_of_a_jsonl_are() {
         let read = read(&[format, GIB], text.as_bytes());
         assert!(read.status.success(), "{read:?}");
         assert_eq!(String::from_utf8(read.stdout).unwrap(), answer);
+    }
+}
+
+/// What `text`, a Mermaid's, is read into: its text as it was, with the picture it says or with why there is none.
+fn mermaid(text: &str) -> serde_json::Value {
+    let read = read(&["mermaid", GIB], text.as_bytes());
+    assert!(read.status.success(), "{read:?}");
+    let answer: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
+    let kept = answer["mermaid"]["text"]
+        .as_str()
+        .or(answer["onlyText"]["text"].as_str());
+    assert_eq!(kept, Some(text));
+    answer
+}
+
+// The conditions of 4rtofl/Gasho.GPUI#740, tried in the window in `src/ui/file_viewer/tests.rs`. Condition 1.
+#[test]
+fn answers_the_picture_a_flowchart_and_a_sequence_diagram_say() {
+    for text in [
+        "flowchart TD\n  A[受け付ける] --> B{在庫はある？}\n  B -->|はい| C[送る]\n  B -->|いいえ| D[断る]\n",
+        "graph LR; A-->B; B-->C",
+        "sequenceDiagram\n  participant U as 利用者\n  U->>+S: 送る\n  Note over U,S: 待つ\n  S-->>-U: 返す\n",
+        // As they are often written: with a theme, a title, groups, colors, links, lines broken and symbols.
+        "%%{init: {\"theme\": \"forest\"}}%%\nflowchart LR\n  A --> B\n",
+        "---\ntitle: 流れ\n---\nflowchart LR\n  subgraph G [組]\n    A(開始) -.-> B([終わり])\n  end\n  B ==> C[(DB)]\n",
+        "flowchart TD\n  A[\"1 行目<br/>2 行目\"] --> B\n  style A fill:#f9f,stroke:#333\n  classDef x fill:#fff\n  class B x\n",
+        "flowchart TD\n  A[\"完了 ✅\"] --> B\n  click B \"https://example.com\"\n",
+        "sequenceDiagram\n  autonumber\n  loop 毎分\n    A->>B: 見る\n  end\n  alt ある\n    B-->>A: 返す\n  else ない\n    B--xA: 断る\n  end\n",
+    ] {
+        let answer = mermaid(text);
+        let drawn = &answer["mermaid"];
+        let svg = drawn["svg"].as_str().unwrap_or_else(|| panic!("{text}: {answer}"));
+        assert!(svg.starts_with("<svg") && svg.contains("<path"), "{text}");
+        assert!(
+            !svg.contains("<text"),
+            "its letters are shapes, which need no font: {text}"
+        );
+        for side in ["width", "height"] {
+            assert!(drawn[side].as_f64().is_some_and(|side| side > 10.), "{text}: {side}");
+        }
+    }
+}
+
+// Condition 3.
+#[test]
+fn answers_why_a_text_is_no_picture() {
+    for (text, why) in [
+        (
+            "pie\n  \"a\" : 1\n  \"b\" : 2\n",
+            "図にできるのは、フローチャートとシーケンス図です。この図（pie）は、テキストで表示しています。",
+        ),
+        (
+            "flowchart TD\n  A --> B\n  B --> --> C\n  C --> D\n",
+            "Mermaid の文法が間違っています（3 行目）。テキストで表示しています。",
+        ),
+        (
+            "sequenceDiagram\n  A->>B: 送る\n  loop 毎分\n    B->>A: 返す\n",
+            "Mermaid の文法が間違っています（3 行目）。テキストで表示しています。",
+        ),
+        (
+            "買い物の一覧\n- 卵\n",
+            "先頭に図の種類（flowchart など）が無いので、図にできません。テキストで表示しています。",
+        ),
+    ] {
+        assert_eq!(mermaid(text)["onlyText"]["why"], why, "{text}");
+    }
+    for (bytes, answer) in [(&b""[..], r#"{"text":""}"#), (&b"\x82\xb1"[..], r#""unknown""#)] {
+        let read = read(&["mermaid", GIB], bytes);
+        assert_eq!(String::from_utf8(read.stdout).unwrap(), answer);
+    }
+}
+
+// Condition 6: whatever its size, there is an answer before the app gives the process up, in 30 seconds.
+#[test]
+fn a_very_large_diagram_is_answered_in_time() {
+    let mut text = String::from("flowchart TD\n");
+    let mut node = 0;
+    while text.len() < 1000 * 1000 {
+        text.push_str(&format!(
+            "  N{node}[項目 {node}] --> N{}[項目 {}]\n",
+            node + 1,
+            node * 7 % 1000
+        ));
+        node += 1;
+    }
+    let started = Instant::now();
+    let answer = mermaid(&text);
+    assert!(started.elapsed() < Duration::from_secs(30), "{:?}", started.elapsed());
+    if let Some(why) = answer["onlyText"]["why"].as_str() {
+        assert!(why.ends_with("テキストで表示しています。"), "{why}");
     }
 }
 
