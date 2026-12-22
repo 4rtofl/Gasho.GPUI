@@ -417,10 +417,11 @@ fn a_data_table_s_cells_are_picked_and_it_is_sorted_and_its_rows_lit_as_before()
     let number = place(&picks, "31", 0);
     cx.simulate_click(point(number.x, first.top() - px(22.)), Modifiers::none());
     settle(&root, cx);
-    let tops = ["31", "11", "21"].map(|n| place(&picks, n, 0).y);
-    let up = tops[1] < tops[2] && tops[2] < tops[0];
-    let down = tops[0] < tops[2] && tops[2] < tops[1];
-    assert!(up || down, "sorted by the numbers: {tops:?}");
+    // Told by the order they are drawn in: the rows glide to their places by the real clock, which the test's does not
+    // move.
+    let mut drawn = picks.pieces();
+    drawn.retain(|text| ["31", "11", "21"].contains(&text.as_ref()));
+    assert_eq!(drawn, ["11", "21", "31"], "sorted by the numbers");
 }
 
 #[test]
