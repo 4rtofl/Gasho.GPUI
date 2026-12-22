@@ -84,7 +84,7 @@ impl.Bind(ref.component("local_config")) {
 ael.Component("screen_state") {
     title = "画面に出す状態"
     statement = "gasho-hub から届いたメッセージを当てて、マシン・セッション・会話・ホームの各カードに出す状態を組み立てる。"
-    description = "src/state.rs が /ws/client の型（手で書いた HubToClient・ClientToHub）と、それを当てる状態を持つ。ほかのファイルは、その状態から各画面の値を求める。"
+    description = "src/state.rs が /ws/client の型（手で書いた HubToClient・ClientToHub）と、それを当てる状態を持つ。ほかのファイルは、その状態から各画面の値を求める。src/trial.rs と src/trial/ は、trial の機能を持つか（Gasho Canary だけが持つ。docs/canary.md）を答える。"
     parent = ref.component("library")
     satisfies = [ref.requirement("work_with_sessions")]
     uses = [
@@ -127,6 +127,8 @@ impl.Bind(ref.component("screen_state")) {
         impl.glob("src/state.rs")
         impl.glob("src/terminal.rs")
         impl.glob("src/transcript_group.rs")
+        impl.glob("src/trial.rs")
+        impl.glob("src/trial/**")
         impl.glob("src/turns.rs")
         impl.glob("src/usage.rs")
         impl.glob("src/work_steps.rs")

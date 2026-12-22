@@ -44,11 +44,6 @@ impl<V: 'static> Listeners<V> {
         Self(cx.weak_entity())
     }
 
-    /// The weak handle to the view, for what takes more than an event (the row of a list a click was on).
-    pub(in crate::ui) fn weak(&self) -> WeakEntity<V> {
-        self.0.clone()
-    }
-
     pub(in crate::ui) fn listener<E: ?Sized>(
         &self,
         f: impl Fn(&mut V, &E, &mut Window, &mut Context<V>) + 'static,
