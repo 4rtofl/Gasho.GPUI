@@ -2663,6 +2663,46 @@ mod tests {
         });
     }
 
+    // Condition 1 of 4rtofl/Gasho.GPUI#731: the text of a table is edited as any other's.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn a_csv_is_edited_as_its_text_and_is_then_a_table_of_the_text_saved() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        root.update(cx, |root, cx| {
+            root.open_file("a.csv".into(), cx);
+            root.panel_message(file("a.csv", "a,b\n1,2\n"), cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("file-viewer-cell B2 2").is_some());
+
+        root.update(cx, |root, cx| root.edit_panel_file(cx));
+        cx.run_until_parked();
+        root.read_with(cx, |root, cx| {
+            let draft = root.files.draft().expect("the editor is open");
+            assert_eq!(draft.input.read(cx).text(), "a,b\n1,2\n");
+        });
+        for part in ["panel-file-view", "file-source-0"] {
+            assert!(cx.debug_bounds(part).is_none(), "{part} while edited");
+        }
+
+        root.update(cx, |root, cx| {
+            let key = root.files.key(false).unwrap().clone();
+            root.files.writes.insert(
+                "save".into(),
+                Write::Save {
+                    key: key.clone(),
+                    value: "a,b\n1,3\n".into(),
+                },
+            );
+            let result = json!({"ok": true, "written": {"hash": "h2", "size": 8, "mtime": 1}});
+            root.panel_file_result("save", &serde_json::from_value(result).unwrap(), cx);
+            root.finish_discard(&key, false, cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("file-viewer-cell B2 3").is_some());
+    }
+
     #[test]
     fn a_folder_lists_its_folders_first_in_the_order_read() {
         gpui_platform::headless().run(|cx| {
