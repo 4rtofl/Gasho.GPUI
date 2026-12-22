@@ -2751,24 +2751,24 @@ mod home_window_tests {
 
         // Its ▼ turns a quarter over 150ms as it closes (`transition-transform`, `-rotate-90`), from pointing down to
         // pointing right.
-        const DOWN: &str = "screen-chevron-m1/s1/60000-turned-90";
-        const RIGHT: &str = "screen-chevron-m1/s1/60000-turned-0";
         let drawn_after = |root: &Entity<Root>, cx: &mut VisualTestContext, ms: u64| {
             cx.executor().advance_clock(std::time::Duration::from_millis(ms));
             redraw(root, cx);
         };
         press(&root, cx, 0);
+        let key = root.read_with(cx, |root, _| root.home_tiles.screen_open.iter().next().cloned());
+        let chevron = format!("screen-chevron-{}", key.expect("the open row"));
+        let turned = |cx: &mut VisualTestContext, degrees: u32| {
+            cx.debug_bounds(format!("{chevron}-turned-{degrees}").leak()).is_some()
+        };
         drawn_after(&root, cx, 200);
-        assert!(cx.debug_bounds(DOWN).is_some(), "open");
+        assert!(turned(cx, 90), "open");
         press(&root, cx, 0);
-        assert!(cx.debug_bounds(RIGHT).is_none(), "not at once");
+        assert!(!turned(cx, 0), "not at once");
         drawn_after(&root, cx, 75);
-        assert!(
-            cx.debug_bounds(DOWN).is_none() && cx.debug_bounds(RIGHT).is_none(),
-            "on its way"
-        );
+        assert!(!turned(cx, 90) && !turned(cx, 0), "on its way");
         drawn_after(&root, cx, 100);
-        assert!(cx.debug_bounds(RIGHT).is_some(), "closed");
+        assert!(turned(cx, 0), "closed");
 
         // A call opens the session.
         press(&root, cx, 0);
