@@ -14,7 +14,7 @@ use super::*;
 use crate::ui::Route;
 use crate::ui::sound_output::{DEVICE, Shared, lock};
 
-/// A sound of half a second, whose card tells where it is, and which a check of the same value turns on too.
+/// A sound of half a second, whose card tells where it is, and which a square of its drawing turns on too.
 const ONCE: &str = r#"state on = false
 state high = 440
 live at = sound()
@@ -24,7 +24,9 @@ live at = sound()
   <Sound bind={on} label="鳴らす">
     <Note pitch={high} length={0.5} />
   </Sound>
-  <Checkbox bind={on} label="音" />
+  <Canvas width={400} height={60} label="押すと鳴る四角">
+    <Rect x={170} y={10} w={60} h={40} bind={on} value={true} />
+  </Canvas>
 </Card>"#;
 
 /// Two sounds in a card.
@@ -187,9 +189,9 @@ fn a_sound_that_does_not_repeat_is_off_once_it_ended() {
 fn another_control_of_its_value_plays_it_and_stops_it() {
     let mut app = TestAppContext::single();
     let (root, cx) = with_sound(&mut app, ONCE);
-    click(&root, cx, "g2-on-again-1");
+    click(&root, cx, "g2-press-on-0");
     assert!(is_heard(&hear(&root, cx, 0.2)));
-    click(&root, cx, "g2-on-again-1");
+    click(&root, cx, "g2-press-on-0");
     assert!(!is_heard(&hear(&root, cx, 0.2)[RATE as usize / 20..]));
 }
 
