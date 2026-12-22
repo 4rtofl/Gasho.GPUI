@@ -4,10 +4,14 @@
 
 //! OS desktop notifications of gasho-hub's notifications, as Gasho.Web's Web Push settings choose them.
 
+use std::borrow::Cow;
+use std::collections::HashSet;
+use std::sync::mpsc;
+
 use crate::config::Notify;
 use crate::i18n::{self, JAPANESE};
 use crate::not_shown;
-use crate::state::GashoNotification;
+use crate::state::{GashoNotification, Machines, SessionInfo};
 
 /// The kinds turned on with the notifications: "idle" mostly follows "done".
 pub const DEFAULT_KINDS: [&str; 3] = ["done", "permission", "error"];
@@ -56,35 +60,235 @@ pub fn title_of(notification: &GashoNotification) -> String {
     )
 }
 
-/// Shows `title` on a thread of its own, since the OS call waits for the notification service, and calls `clicked` once
-/// it is clicked (gasho-web's `gasho.open`, which opens its session). A failure is only logged: no notification must
-/// stop the app.
-pub fn show(title: String, clicked: impl FnOnce() + Send + 'static) {
-    std::thread::spawn(move || {
-        let mut notification = notify_rust::Notification::new();
-        notification.appname(crate::edition::NAME).summary(&title);
-        // The action a click on its body takes, where the notification service asks for one (XDG's "default").
-        #[cfg(all(unix, not(target_os = "macos")))]
-        notification.action("default", &i18n::text("app-notification-open"));
-        let handle = match notification.show() {
-            Ok(handle) => handle,
-            Err(e) => return eprintln!("デスクトップ通知を出せませんでした: {e}"),
-        };
-        #[cfg(all(unix, not(target_os = "macos")))]
-        handle.wait_for_action(|action| {
-            if action == "default" {
-                clicked();
+/// The most notifications [`missed`] gives, one per session: a computer back from sleep is not to be flooded.
+pub const MISSED_SHOWN: usize = 3;
+/// How long ago a notification missed may be from (ms): as long as gasho-hub's Web Push is kept for a browser that is
+/// off (its `ttlS`).
+pub const MISSED_FOR_MS: f64 = 24. * 3600. * 1000.;
+
+/// The notifications to show of those that came while the connection was lost, oldest first: `machines` are as the
+/// snapshot of the new connection left them, `known` the ids known before it. The latest of each session, as one takes
+/// the place of the last on gasho-web, and the latest [`MISSED_SHOWN`] of them.
+///
+/// Not told from those known by its time: `at` is of its working server's clock, and one that runs late would lose its.
+pub fn missed<'a>(
+    machines: &'a Machines,
+    known: &HashSet<String>,
+    settings: &Notify,
+    window_active: bool,
+    now: f64,
+) -> Vec<&'a GashoNotification> {
+    let mut missed: Vec<_> = machines
+        .listed_notifications()
+        .filter(|n| !known.contains(&n.id) && now - n.at < MISSED_FOR_MS && should_show(settings, n, window_active))
+        .collect();
+    missed.sort_by(|a, b| b.at.total_cmp(&a.at).then_with(|| b.id.cmp(&a.id)));
+    let mut sessions = HashSet::new();
+    missed.retain(|n| sessions.insert((&n.machine, &n.session_id)));
+    missed.truncate(MISSED_SHOWN);
+    missed.reverse();
+    missed
+}
+
+/// What a desktop notification says, as gasho-hub's Web Push does (`PayloadOf`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    /// The session's name.
+    pub title: String,
+    /// What happened, nothing of the conversation; a plugin's says what its title says.
+    pub body: String,
+    /// The session it is of: its next one takes its place, where the OS can ([`Desktop`]).
+    pub tag: String,
+}
+
+/// What the desktop notification of `notification` says. One of a session `machines` have no more says its own title
+/// alone, which has the session's name in it.
+pub fn notice(notification: &GashoNotification, machines: &Machines) -> Notice {
+    let n = notification;
+    let (title, body) = match machines.session(&n.machine, &n.session_id) {
+        Some((_, session)) if n.plugin.is_some() => (session_name(session), n.title.clone()),
+        Some((_, session)) => (session_name(session), kind_text(&n.kind).into()),
+        None => (title_of(n), String::new()),
+    };
+    Notice {
+        title,
+        body,
+        tag: format!("{}/{}", n.machine, n.session_id),
+    }
+}
+
+/// gasho-hub's `kindText`, in the language the screens are in.
+fn kind_text(kind: &str) -> Cow<'static, str> {
+    i18n::text(match kind {
+        "done" => "app-notice-done",
+        "permission" => "app-notice-permission",
+        "idle" => "app-notice-idle",
+        _ => "app-notice-error",
+    })
+}
+
+/// What gasho-hub calls a session in its notifications (`sessionLabel`), the title of its conversation before the name
+/// it was given.
+fn session_name(session: &SessionInfo) -> String {
+    let given = |v: &Option<String>| v.clone().filter(|v| !v.is_empty());
+    given(&session.title)
+        .or_else(|| given(&session.name))
+        .or_else(|| {
+            let cwd = &session.cwd;
+            let folder = cwd.split('/').rfind(|part| !part.is_empty()).unwrap_or(cwd);
+            (!cwd.is_empty()).then(|| folder.to_owned())
+        })
+        .unwrap_or_else(|| session.session_id.chars().take(8).collect())
+}
+
+type Clicked = Box<dyn FnOnce() + Send>;
+
+/// Shows the desktop notifications one after another, on a thread of its own, since the OS call waits for the
+/// notification service.
+///
+/// On Linux, a session's takes the place of its last one while that is still there. notify-rust 4.19.0 has no way to
+/// do so on macOS (`NSUserNotificationCenter`, by ids it makes itself) and Windows (no tag): there they pile up.
+pub struct Desktop {
+    queue: mpsc::Sender<(Notice, Clicked)>,
+}
+
+impl Desktop {
+    /// `told` is called with what became of each: that it was shown, or why the OS did not. macOS does not say that the
+    /// user has not allowed the notifications.
+    pub fn start(told: impl Fn(Result<(), String>) + Clone + Send + 'static) -> Self {
+        let (queue, notices) = mpsc::channel::<(Notice, Clicked)>();
+        std::thread::spawn(move || {
+            #[cfg(all(unix, not(target_os = "macos")))]
+            let mut on_screen = replacing::OnScreen::default();
+            for (notice, clicked) in notices {
+                let mut notification = notify_rust::Notification::new();
+                notification
+                    .appname(crate::edition::NAME)
+                    .summary(&notice.title)
+                    .body(&notice.body);
+                // The action a click on its body takes, where the notification service asks for one (XDG's "default").
+                #[cfg(all(unix, not(target_os = "macos")))]
+                {
+                    notification.action("default", &i18n::text("app-notification-open"));
+                    if let Some(id) = on_screen.id_of(&notice.tag) {
+                        notification.id(id);
+                    }
+                }
+                let handle = match notification.show() {
+                    Ok(handle) => handle,
+                    Err(e) => {
+                        told(Err(e.to_string()));
+                        continue;
+                    }
+                };
+                told(Ok(()));
+                #[cfg(all(unix, not(target_os = "macos")))]
+                {
+                    let place = on_screen.put(notice.tag, handle.id());
+                    std::thread::spawn(move || {
+                        handle.wait_for_action(|action| {
+                            if action == "default" && place.is_latest() {
+                                clicked();
+                            }
+                        });
+                    });
+                }
+                #[cfg(any(target_os = "windows", target_os = "macos"))]
+                {
+                    let told = told.clone();
+                    std::thread::spawn(move || {
+                        let waited = handle.wait_for_response(|response: &notify_rust::NotificationResponse| {
+                            if response.is_default_action() {
+                                clicked();
+                            }
+                        });
+                        // macOS's is sent here, not as the handle is dropped, and its click comes through the app's
+                        // main run loop, which gpui runs: that it could not be sent is known here too. Windows's was
+                        // sent before.
+                        if cfg!(target_os = "macos")
+                            && let Err(e) = waited
+                        {
+                            told(Err(e.to_string()));
+                        }
+                    });
+                }
             }
         });
-        // macOS's is sent here, not as the handle is dropped, and its click comes through the app's main run loop,
-        // which gpui runs.
-        #[cfg(any(target_os = "windows", target_os = "macos"))]
-        let _ = handle.wait_for_response(|response: &notify_rust::NotificationResponse| {
-            if response.is_default_action() {
-                clicked();
+        Self { queue }
+    }
+
+    /// Shows `notice`, and calls `clicked` once it is clicked (gasho-web's `gasho.open`, which opens its session).
+    pub fn show(&self, notice: Notice, clicked: Clicked) {
+        self.queue.send((notice, clicked)).ok();
+    }
+}
+
+/// Which notification of the service's a session's next one takes the place of.
+#[cfg(all(unix, not(target_os = "macos")))]
+mod replacing {
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Weak};
+
+    /// The last notification of each tag: the id the service gave it, and its [`Place`] for as long as it is there.
+    #[derive(Default)]
+    pub struct OnScreen(HashMap<String, (u32, Weak<AtomicBool>)>);
+
+    /// Held by who waits for the click of a notification, until it is clicked or closed.
+    pub struct Place(Arc<AtomicBool>);
+
+    impl Place {
+        /// Whether no newer one took its place: the service tells the click of the newer one to both, under the one id.
+        pub fn is_latest(&self) -> bool {
+            self.0.load(Ordering::Relaxed)
+        }
+    }
+
+    impl OnScreen {
+        /// The id to take the place of. None once it was clicked or closed: the service may give the id to another
+        /// app's.
+        pub fn id_of(&self, tag: &str) -> Option<u32> {
+            let (id, place) = self.0.get(tag)?;
+            (place.strong_count() > 0).then_some(*id)
+        }
+
+        pub fn put(&mut self, tag: String, id: u32) -> Place {
+            let latest = Arc::new(AtomicBool::new(true));
+            let last = self.0.insert(tag, (id, Arc::downgrade(&latest)));
+            if let Some(last) = last.and_then(|(_, place)| place.upgrade()) {
+                last.store(false, Ordering::Relaxed);
             }
-        });
-    });
+            Place(latest)
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_session_s_next_notification_takes_the_place_of_its_last_one_while_it_is_there() {
+            let mut on_screen = OnScreen::default();
+            assert_eq!(on_screen.id_of("m1/s1"), None);
+            let first = on_screen.put("m1/s1".into(), 7);
+            assert_eq!(on_screen.id_of("m1/s1"), Some(7));
+            // Another session's is beside it.
+            assert_eq!(on_screen.id_of("m1/s2"), None);
+            let other = on_screen.put("m1/s2".into(), 8);
+
+            let second = on_screen.put("m1/s1".into(), 7);
+            assert_eq!(on_screen.id_of("m1/s1"), Some(7));
+            // The service tells both of the click: only the newer one's opens the session.
+            assert!(!first.is_latest());
+            assert!(second.is_latest() && other.is_latest());
+            drop(first);
+            assert_eq!(on_screen.id_of("m1/s1"), Some(7));
+
+            // Clicked or closed: the next one is a new one.
+            drop(second);
+            assert_eq!(on_screen.id_of("m1/s1"), None);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -182,5 +386,117 @@ mod tests {
         let settings = Notify::default();
         assert!(!settings.enabled);
         assert_eq!(settings.kinds, ["done", "permission", "error"]);
+    }
+
+    fn of(id: &str, session: &str, at: f64) -> GashoNotification {
+        GashoNotification {
+            id: id.into(),
+            machine: "m1".into(),
+            session_id: session.into(),
+            at,
+            ..notification("done", false)
+        }
+    }
+
+    const NOW: f64 = 1_800_000_000_000.;
+
+    fn missed_ids(notifications: Vec<GashoNotification>, known: &[&str]) -> Vec<String> {
+        let mut machines = Machines::default();
+        machines.notifications = notifications;
+        let known = known.iter().map(|&id| id.to_owned()).collect();
+        missed(&machines, &known, &on(&["done"]), false, NOW)
+            .into_iter()
+            .map(|n| n.id.clone())
+            .collect()
+    }
+
+    #[test]
+    fn those_missed_are_the_ones_not_known_before_whatever_the_clocks_say() {
+        let read = GashoNotification {
+            read: true,
+            ..of("read", "s3", NOW)
+        };
+        let idle = GashoNotification {
+            kind: "idle".into(),
+            ..of("off", "s4", NOW)
+        };
+        // Of a working server whose clock runs an hour late: older than one known, and missed all the same.
+        let late = of("late", "s2", NOW - 3_600_000.);
+        let told = vec![of("known", "s1", NOW), read, idle, late];
+        assert_eq!(missed_ids(told.clone(), &["known"]), ["late"]);
+        assert!(missed_ids(told, &["known", "late"]).is_empty());
+        // Older than gasho-hub's Web Push waits for a browser that is off.
+        assert!(missed_ids(vec![of("old", "s1", NOW - MISSED_FOR_MS)], &[]).is_empty());
+    }
+
+    #[test]
+    fn of_many_missed_the_latest_of_each_session_shows_up_to_three_oldest_first() {
+        // As a snapshot lists them, the latest first: two of each session.
+        let told: Vec<_> = (0..10)
+            .map(|i| of(&format!("n{i}"), &format!("s{}", i % 5), NOW - f64::from(i) * 1000.))
+            .collect();
+        assert_eq!(missed_ids(told.clone(), &[]), ["n2", "n1", "n0"]);
+        // By their times, and not by where they are in the list.
+        assert_eq!(missed_ids(told.into_iter().rev().collect(), &[]), ["n2", "n1", "n0"]);
+    }
+
+    #[test]
+    fn a_notice_says_the_session_s_name_and_what_happened_or_what_the_plugin_says() {
+        let session = |title: Option<&str>, name: Option<&str>, cwd: &str| SessionInfo {
+            session_id: "0123456789".into(),
+            title: title.map(Into::into),
+            name: name.map(Into::into),
+            cwd: cwd.into(),
+            ..Default::default()
+        };
+        let noticed = |session: Option<SessionInfo>, notification: &GashoNotification| {
+            let mut machines = Machines::default();
+            machines.list.push(crate::state::MachineInfo {
+                id: "m1".into(),
+                sessions: session.into_iter().collect(),
+                ..Default::default()
+            });
+            let notice = notice(notification, &machines);
+            assert_eq!(notice.tag, "m1/0123456789");
+            (notice.title, notice.body)
+        };
+        let is = |title: &str, body: &str| (title.to_owned(), body.to_owned());
+        let told = |kind: &str| GashoNotification {
+            kind: kind.into(),
+            title: "設計の相談 — 応答が終わりました".into(),
+            ..of("n1", "0123456789", NOW)
+        };
+
+        // gasho-hub's `sessionLabel` and `kindText`.
+        let named = session(Some("設計の相談"), Some("design"), "/work/repo");
+        for (kind, body) in [
+            ("done", "応答が終わりました"),
+            ("permission", "確認を待っています"),
+            ("idle", "入力を待っています"),
+            ("error", "エラーで止まりました"),
+        ] {
+            assert_eq!(noticed(Some(named.clone()), &told(kind)), is("設計の相談", body));
+        }
+        let done = "応答が終わりました";
+        let label = |s: SessionInfo| noticed(Some(s), &told("done"));
+        assert_eq!(
+            label(session(Some(""), Some("design"), "/work/repo")),
+            is("design", done)
+        );
+        assert_eq!(label(session(None, None, "/work/repo/")), is("repo", done));
+        assert_eq!(label(session(None, None, "/")), is("/", done));
+        assert_eq!(label(session(None, None, "")), is("01234567", done));
+
+        let by_plugin = GashoNotification {
+            title: "テストが 3 件落ちました".into(),
+            plugin: Some("ci".into()),
+            ..told("done")
+        };
+        assert_eq!(
+            noticed(Some(named), &by_plugin),
+            is("設計の相談", "テストが 3 件落ちました")
+        );
+        // Its session ended, and was removed.
+        assert_eq!(noticed(None, &told("done")), is("設計の相談 — 応答が終わりました", ""));
     }
 }

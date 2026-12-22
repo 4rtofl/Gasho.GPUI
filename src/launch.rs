@@ -249,7 +249,7 @@ impl LaunchFlow {
                 result
                     .error
                     .clone()
-                    .unwrap_or_else(|| i18n::text("app-unknown-reason").into()),
+                    .unwrap_or_else(|| i18n::text("app-not-launched").into()),
             )
         };
         *self = Self::Idle;

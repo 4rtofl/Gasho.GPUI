@@ -75,32 +75,33 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, cx: &Co
     let starts_chats = || live.machines.list.iter().filter(|m| can_start(m));
     // Every working server's list has come, or it has none to come: it is offline, or Just Chat's daemon part does
     // not run there.
-    let all_read = starts_chats().all(|m| source_problem(live, m).is_some() || state.lists.contains_key(&m.id));
+    let all_read = starts_chats()
+        .all(|m| source_problem(live, m).is_some() || state.lists.contains_key(&m.id) && !state.listing(&m.id));
     let open = match &state.page {
         Page::Chat(key) => state.chat(key).map(|chat| (key, chat)),
         _ => None,
     };
     let main = if !enabled && state.snapshot {
         notice("chat-unavailable")
-    } else if !online {
-        notice("chat-connecting")
     } else {
         match (&state.page, open) {
-            (_, Some((key, chat))) => chat_view(root, live, key, chat, narrow, wide, cx),
+            // The chat open and the list go on showing while the connection is lost.
+            (_, Some((key, chat))) => chat_view(root, live, key, chat, online, narrow, wide, cx),
+            _ if !online => notice("chat-connecting"),
             (Page::Chat(key), None) => {
                 let waiting = machine(live, &key.machine)
                     .is_some_and(|m| can_start(m) && source_problem(live, m).is_none())
                     && !state.lists.contains_key(&key.machine);
-                notice(if waiting { "common-loading" } else { "chat-missing" })
+                note(if waiting { "common-loading" } else { "chat-missing" })
             }
             (Page::New, _) => start_screen(live, online, narrow, cx),
-            (Page::Latest | Page::List, _) if !all_read => notice("common-loading"),
+            (Page::Latest | Page::List, _) if !all_read => note("common-loading"),
             (Page::Latest | Page::List, _) => start_screen(live, online, narrow, cx),
         }
     };
     // Narrow, the right is shown in the list's place while a chat is open or a new one is being started.
     let main_alone = open.is_some() || state.page == Page::New;
-    let chats = if online && enabled { listed(live) } else { Vec::new() };
+    let chats = if enabled { listed(live) } else { Vec::new() };
     div()
         .flex()
         .size_full()
@@ -123,7 +124,6 @@ fn chat_list(
     cx: &Context<Root>,
 ) -> Div {
     let state = &live.chat;
-    let idle = !state.working;
     let now = now_ms();
     let offset = local_time::offset_seconds((now / 1000.) as i64);
     let errors = live.machines.list.iter().filter_map(|m| {
@@ -175,12 +175,9 @@ fn chat_list(
                     .bg(BACKGROUND())
                     .tw_text_sm()
                     .text_color(FOREGROUND())
-                    .when(!idle, |b| b.opacity(0.5))
-                    .hover_now(move |b| if idle { b.bg(SURFACE_HOVER()) } else { b })
-                    .when(idle, |b| {
-                        b.cursor_pointer()
-                            .on_click(cx.listener(|root, _, _, cx| root.chat_page(Page::New, cx)))
-                    })
+                    .hover_now(|b| b.bg(SURFACE_HOVER()))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|root, _, _, cx| root.chat_page(Page::New, cx)))
                     .child(icon("square-pen", 16., FOREGROUND()))
                     .child(i18n::text("chat-new-chat")),
             ),
@@ -199,6 +196,7 @@ fn chat_list(
                 .when(chats.is_empty(), |b| {
                     b.child(
                         div()
+                            .debug_selector(move || if all_read { "chat-none" } else { "chat-reading" }.into())
                             .px_2()
                             .py_3()
                             .tw_text_xs()
@@ -225,7 +223,7 @@ fn chat_list(
                             div().flex().flex_col().gap(px(2.)).children(
                                 chats
                                     .into_iter()
-                                    .map(|(machine, chat, session)| chat_row(live, machine, chat, session, idle, cx)),
+                                    .map(|(machine, chat, session)| chat_row(live, machine, chat, session, cx)),
                             ),
                         )
                 })),
@@ -238,7 +236,6 @@ fn chat_row(
     machine: &MachineInfo,
     chat: &Chat,
     session: Option<&SessionInfo>,
-    idle: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement {
     let key = Key::new(&machine.id, &chat.id);
@@ -261,10 +258,8 @@ fn chat_row(
         })
         .when(!current, |b| b.text_color(MUTED_FG()))
         .hover_now(move |b| b.bg(SURFACE_HOVER()).text_color(FOREGROUND()))
-        .when(idle, |b| {
-            b.cursor_pointer()
-                .on_click(cx.listener(move |root, _, _, cx| root.chat_select(key.clone(), cx)))
-        })
+        .cursor_pointer()
+        .on_click(cx.listener(move |root, _, _, cx| root.chat_select(key.clone(), cx)))
         .child(agent_mark(chat.options.agent, 16., true))
         .child(
             div()
@@ -285,6 +280,17 @@ fn agent_mark(agent: Agent, size: f32, named: bool) -> AnyElement {
     } else {
         mark.into_any_element()
     }
+}
+
+/// What gasho-web's Just Chat's `ChatPage` itself says on the right, at its top left (`p-6 text-sm`): the text `id`.
+fn note(id: &str) -> AnyElement {
+    div()
+        .debug_selector(|| "chat-note".into())
+        .p_6()
+        .tw_text_sm()
+        .text_color(MUTED_FG())
+        .child(i18n::text(id))
+        .into_any_element()
 }
 
 /// gasho-web's Just Chat's `Notice`: a note, the text `id`, in the middle of the right.
@@ -403,12 +409,15 @@ fn back(id: &'static str, cx: &Context<Root>) -> impl IntoElement {
 
 /// A chat open on the right (gasho-web's Just Chat's `ChatView`): its name (which can be changed), its working server
 /// and agent, and its conversation with a chat box.
-/// A chat, in a window narrower than a computer's screen (`narrow`), or at least 640px `wide` (Tailwind's `sm:`).
+/// A chat, in a window narrower than a computer's screen (`narrow`), or at least 640px `wide` (Tailwind's `sm:`). While
+/// not `online` it goes on showing, and nothing is asked of its working server.
+#[allow(clippy::too_many_arguments)]
 fn chat_view(
     root: &Root,
     live: &Live,
     key: &Key,
     chat: &Chat,
+    online: bool,
     narrow: bool,
     wide: bool,
     cx: &Context<Root>,
@@ -416,9 +425,11 @@ fn chat_view(
     let state = &live.chat;
     let machine = machine(live, &key.machine);
     let connected = machine.is_some_and(|m| m.connected);
-    let ready = machine.is_some_and(|m| source_problem(live, m).is_none());
-    let busy = state.working;
-    let pending = |is: fn(&Operation) -> bool| state.pending.values().any(is);
+    let ready = online && machine.is_some_and(|m| source_problem(live, m).is_none());
+    let busy = state.busy(key);
+    let pending = |is: fn(&Operation) -> bool| (state.pending.values()).any(|o| o.chat() == Some(key) && is(o));
+    let phase = state.phase(key);
+    let said = state.chats.get(key);
     let session = chat_session(live, key, chat);
     let name = machine.map_or(key.machine.as_str(), |m| m.name.as_str());
     let repair = state.unattached.contains_key(key);
@@ -447,21 +458,7 @@ fn chat_view(
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .h_7()
-                                .min_w_0()
-                                .flex_1()
-                                .px_2()
-                                .rounded(px(RADIUS_MD))
-                                .border_1()
-                                .border_color(border())
-                                .bg(BACKGROUND())
-                                .tw_text_sm()
-                                .child(root.inputs[RENAME].clone()),
-                        )
+                        .child(div().min_w_0().flex_1().child(root.inputs[RENAME].clone()))
                         .child(chat_button(
                             "chat-save-name",
                             i18n::text(if saving { "chat-saving-name" } else { "common-save" }),
@@ -589,11 +586,11 @@ fn chat_view(
     {
         conversation(root, live, detail, wide, cx)
     } else if chat.session_id.is_none() && !repair {
-        let error = match &state.conversation.phase {
+        let error = match phase {
             Phase::StartFailed(error) => Some(error.as_str()),
             _ => state.start_errors.get(key).map(String::as_str),
         };
-        let starting = state.conversation.phase == Phase::Starting;
+        let starting = *phase == Phase::Starting;
         notice_of(
             div()
                 .flex()
@@ -613,7 +610,7 @@ fn chat_view(
                 ))),
         )
         .into_any_element()
-    } else if let Phase::OpenFailed(error) = &state.conversation.phase {
+    } else if let Phase::OpenFailed(error) = phase {
         notice_of(
             div()
                 .flex()
@@ -643,7 +640,7 @@ fn chat_view(
                             "chat-start-new",
                             i18n::text("chat-start-another"),
                             Kind::Plain,
-                            !busy,
+                            true,
                             cx,
                             |root, cx| root.chat_page(Page::New, cx),
                         )),
@@ -656,7 +653,7 @@ fn chat_view(
             .get(key)
             .or(chat.session_id.as_ref())
             .is_some_and(|id| state.fresh.contains_key(&(key.machine.clone(), id.clone())));
-        notice(if fresh && state.conversation.phase != Phase::Opening {
+        notice(if fresh && *phase != Phase::Opening {
             "chat-waiting-session"
         } else {
             "chat-reopening"
@@ -668,7 +665,7 @@ fn chat_view(
         .flex_1()
         .min_h_0()
         .child(header)
-        .when_some(state.error.clone(), |b, error| {
+        .when_some(said.and_then(|s| s.error.clone()), |b, error| {
             b.child(bar(error, DESTRUCTIVE()).when(repair, |b| {
                 b.child(chat_button(
                     "chat-attach",
@@ -680,7 +677,9 @@ fn chat_view(
                 ))
             }))
         })
-        .when_some(state.warning.clone(), |b, warning| b.child(bar(warning, MUTED_FG())))
+        .when_some(said.and_then(|s| s.warning.clone()), |b, warning| {
+            b.child(bar(warning, MUTED_FG()))
+        })
         .child(div().flex().flex_col().flex_1().min_h_0().child(body))
         .into_any_element()
 }
@@ -708,6 +707,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         tall: px(root.sidebar.window_height),
         toolbar: &root.toolbar_focus,
         list_active: root.list_keys.active,
+        list_scroll: &root.list_keys.scroll,
         plus: Vec::new(),
         // The screen keeps the keys in the box: it is left only as the conversation is clicked.
         focus_within: !detail.left_box,
@@ -746,7 +746,7 @@ fn start_screen(live: &Live, online: bool, narrow: bool, cx: &Context<Root>) -> 
             .and_then(|m| agent_problem(m, agent));
         (agent, problem)
     });
-    let busy = state.working || state.starting.is_some();
+    let starting = state.starting.as_ref().map(|s| s.agent);
     let body = match machine {
         None => vec![
             div()
@@ -764,8 +764,9 @@ fn start_screen(live: &Live, online: bool, narrow: bool, cx: &Context<Root>) -> 
                 .gap_2()
                 .children(problems.iter().map(|(agent, agent_problem)| {
                     let agent = *agent;
-                    let enabled = online && !loading && problem.is_none() && agent_problem.is_none() && !busy;
-                    start_button(agent, state.starting == Some(agent), enabled, cx)
+                    let enabled =
+                        online && !loading && problem.is_none() && agent_problem.is_none() && starting.is_none();
+                    start_button(agent, starting == Some(agent), enabled, cx)
                 }));
             let place = div()
                 .debug_selector(|| "chat-start-place".into())

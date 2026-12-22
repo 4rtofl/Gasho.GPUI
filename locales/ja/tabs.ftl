@@ -43,6 +43,8 @@ tabs-history-open = 開く
 # Back to the home.
 tabs-home = ホーム
 tabs-session-account = このセッションのアカウント（既定でないもの）
+# { $model }: the model asked for through an API key.
+tabs-session-api = このセッションの API 接続（{ $model }）
 tabs-waiting = 確認待ち
 tabs-files = ファイル
 tabs-files-tip = このセッションのフォルダーのファイルを開く

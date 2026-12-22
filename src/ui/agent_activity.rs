@@ -28,6 +28,7 @@ use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, 
 
 use super::Root;
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots, motion_reduced};
+use super::conversation_pick::TextPicks;
 use super::detail::{chat_px, fold_text, place, tool_label};
 use super::focus_ring::FocusRingExt;
 use super::fonts::mono_text;
@@ -110,11 +111,13 @@ pub(super) struct Activity {
     /// The window is at least 640px wide (`sm:`): the header has a dot between its title and how the steps went.
     pub(super) wide: bool,
     pub(super) scale: f32,
+    /// Where the text of its steps' parts is picked from.
+    pub(super) picks: TextPicks,
 }
 
 /// `border-border/60`: the timeline's line and the edge of a step's parts.
 fn line() -> gpui::Rgba {
-    rgba(0xffffff0f)
+    border_60()
 }
 
 /// The activity, with no frame (`bare`): its header and the timeline. The header does not open (`toggles={false}`).
@@ -161,6 +164,7 @@ pub(super) fn render(
     let (parts_key, spinner_key, toggled) = (key.clone(), key.clone(), key.clone());
     let root = cx.weak_entity();
     let layer = layer.cloned();
+    let picks = activity.picks;
     let mut timeline = AIAgentActivity::new(SharedString::from(format!("activity-{key}")))
         .variant(AIAgentActivityVariant::Bare)
         .activities(items)
@@ -189,7 +193,7 @@ pub(super) fn render(
         })
         .detail_element(move |step, _, _| {
             let parts = parts.get(step)?.parts.as_ref()?;
-            Some(step_parts(&format!("{parts_key}-{step}"), parts, scale).into_any_element())
+            Some(step_parts(&format!("{parts_key}-{step}"), parts, &picks, scale).into_any_element())
         })
         .spinner(move |step, _, _| {
             let id = SharedString::from(format!("activity-step-running-{spinner_key}-{step}"));
@@ -401,7 +405,7 @@ fn title(title: &Title) -> Div {
 
 /// A step's parts (`space-y-2.5 border-l border-border/60 pt-1 pl-3 text-xs`): each a label over its text, which
 /// scrolls in its own box past 320px.
-fn step_parts(key: &str, parts: &[Part], scale: f32) -> Div {
+fn step_parts(key: &str, parts: &[Part], picks: &TextPicks, scale: f32) -> Div {
     div()
         .debug_selector(|| "activity-parts".into())
         .flex()
@@ -425,7 +429,7 @@ fn step_parts(key: &str, parts: &[Part], scale: f32) -> Div {
                         .child(part.label.clone()),
                 )
                 .child(
-                    fold_text(format!("activity-part-{key}-{i}"), &part.text, scale)
+                    fold_text(format!("activity-part-{key}-{i}"), &part.text, picks, scale)
                         .p(px(10.))
                         .rounded(px(RADIUS_LG))
                         .border_1()

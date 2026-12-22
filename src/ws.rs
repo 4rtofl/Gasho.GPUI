@@ -24,34 +24,38 @@ use tungstenite::{Connector, Message, WebSocket};
 use crate::config::Device;
 use crate::hub::{self, Error, ProtocolMismatch};
 use crate::i18n;
-use crate::state::{ClientToHub, HubToClient};
+use crate::state::{ClientToHub, HubToClient, not_connected};
 
 /// The close code gasho-hub cuts a connection with when the token is not one it knows.
 pub const CLOSE_UNAUTHORIZED: u16 = 4401;
+
+/// The wait to reconnect once nothing came after a ping, where gasho-web connects at once: what the screen sends
+/// before it takes [`Event::Reconnecting`] would go out on the next connection, and be told as lost with this one.
+const SILENT_WAIT: Duration = Duration::from_millis(200);
 
 /// The timings, which tests shorten.
 #[derive(Debug, Clone)]
 pub struct Options {
     /// How often to send `{"type":"ping"}` once the snapshot says gasho-hub answers it.
     pub heartbeat: Duration,
-    /// How long to wait for the `{"type":"pong"}` before the connection is taken for lost.
+    /// How long to wait for the `{"type":"pong"}`, or any other message, before the connection is taken for lost.
     pub pong_timeout: Duration,
     /// The wait before the first reconnection, doubled after each failed one up to `max_backoff`.
     pub min_backoff: Duration,
     pub max_backoff: Duration,
     /// How long to connect and to finish the handshake.
     pub connect_timeout: Duration,
-    /// How often the thread looks whether it is to stop, while it waits to reconnect.
+    /// How often the thread looks whether it is to stop, or to check, while it waits to reconnect.
     pub poll: Duration,
 }
 
 impl Default for Options {
     fn default() -> Self {
         Self {
-            heartbeat: Duration::from_secs(30),
-            pong_timeout: Duration::from_secs(10),
+            heartbeat: Duration::from_secs(25),
+            pong_timeout: Duration::from_secs(8),
             min_backoff: Duration::from_secs(1),
-            max_backoff: Duration::from_secs(30),
+            max_backoff: Duration::from_secs(15),
             connect_timeout: Duration::from_secs(10),
             poll: Duration::from_millis(200),
         }
@@ -90,6 +94,8 @@ pub struct Client {
     stop: Arc<AtomicBool>,
     /// Between [`Event::Connected`] and the connection's end: [`Client::send`] fails outside it.
     online: Arc<AtomicBool>,
+    /// Asked by [`Client::check`], until the thread takes it.
+    check: Arc<AtomicBool>,
     outbox: Sender<Outgoing>,
     /// What the thread waits on while connected: the socket, and [`Poller::notify`] for what is queued and the stop.
     poller: Arc<Poller>,
@@ -140,6 +146,7 @@ impl Client {
         request.headers_mut().insert("cookie", cookie);
         let stop = Arc::new(AtomicBool::new(false));
         let online = Arc::new(AtomicBool::new(false));
+        let check = Arc::new(AtomicBool::new(false));
         let (outbox, queued) = mpsc::channel();
         let poller = Poller::new()
             .map_err(|e| Error::Other(i18n::text_with("app-ws-no-wait", [("error", e.to_string().into())])))?;
@@ -151,6 +158,7 @@ impl Client {
             health_check,
             stop: stop.clone(),
             online: online.clone(),
+            check: check.clone(),
             outbox: queued,
             emit: Box::new(emit),
             tls: Arc::new(tls_config()),
@@ -164,6 +172,7 @@ impl Client {
         Ok(Self {
             stop,
             online,
+            check,
             outbox,
             poller,
             wakes,
@@ -187,11 +196,8 @@ impl Client {
     }
 
     fn check_online(&self) -> Result<(), Error> {
-        if self.stop.load(Ordering::SeqCst) {
-            return Err(Error::Other(i18n::text("app-ws-over").into()));
-        }
-        if !self.online.load(Ordering::SeqCst) {
-            return Err(Error::Other(i18n::text("common-hub-not-connected").into()));
+        if self.stop.load(Ordering::SeqCst) || !self.online.load(Ordering::SeqCst) {
+            return Err(Error::Other(not_connected().into()));
         }
         Ok(())
     }
@@ -199,9 +205,17 @@ impl Client {
     fn queue(&self, outgoing: Outgoing) -> Result<(), Error> {
         self.outbox
             .send(outgoing)
-            .map_err(|_| Error::Other(i18n::text("app-ws-over").into()))?;
+            .map_err(|_| Error::Other(not_connected().into()))?;
         self.wake();
         Ok(())
+    }
+
+    /// Has the thread connect at once where it waits to, from the shortest wait on again, or ask gasho-hub at once
+    /// whether an open connection still is: what a computer that slept, or a network that changed, leaves looks open
+    /// (gasho-web's `retryNow`).
+    pub fn check(&self) {
+        self.check.store(true, Ordering::SeqCst);
+        self.wake();
     }
 
     /// Asks the thread to close the connection and end, without waiting for it.
@@ -256,6 +270,16 @@ enum End {
     /// Lost, after a snapshot came on it (`true`) or before: only then does the wait start again from the shortest, so
     /// that a gasho-hub that cuts every connection at once is not asked again each second.
     Lost(String, bool),
+    /// Lost, as nothing came after a ping: it seemed open, and gasho-hub is likely there.
+    Silent,
+}
+
+/// How a wait to reconnect ended.
+enum Slept {
+    Through,
+    Stopped,
+    /// Cut short by [`Client::check`].
+    Checked,
 }
 
 struct Worker {
@@ -264,6 +288,7 @@ struct Worker {
     health_check: Option<(ureq::Agent, String)>,
     stop: Arc<AtomicBool>,
     online: Arc<AtomicBool>,
+    check: Arc<AtomicBool>,
     outbox: Receiver<Outgoing>,
     emit: Box<dyn FnMut(Event) + Send>,
     tls: Arc<rustls::ClientConfig>,
@@ -354,25 +379,38 @@ impl Worker {
                         backoff = self.options.min_backoff;
                     }
                     self.emit(Event::Reconnecting { error });
-                    if !self.sleep(backoff) {
+                    backoff = match self.sleep(backoff) {
+                        Slept::Through => (backoff * 2).min(self.options.max_backoff),
+                        Slept::Checked => self.options.min_backoff,
+                        Slept::Stopped => return,
+                    };
+                }
+                End::Silent => {
+                    backoff = self.options.min_backoff;
+                    self.emit(Event::Reconnecting {
+                        error: i18n::text("app-ws-ping").into(),
+                    });
+                    if matches!(self.sleep(SILENT_WAIT.min(backoff)), Slept::Stopped) {
                         return;
                     }
-                    backoff = (backoff * 2).min(self.options.max_backoff);
                 }
             }
         }
     }
 
-    /// Waits `duration`, or less once asked to stop: `false` then.
-    fn sleep(&self, duration: Duration) -> bool {
+    /// Waits `duration`, or less once asked to stop or to check.
+    fn sleep(&self, duration: Duration) -> Slept {
         let until = Instant::now() + duration;
         loop {
             if self.stopped() {
-                return false;
+                return Slept::Stopped;
+            }
+            if self.check.swap(false, Ordering::SeqCst) {
+                return Slept::Checked;
             }
             let now = Instant::now();
             if now >= until {
-                return true;
+                return Slept::Through;
             }
             thread::sleep((until - now).min(self.options.poll));
         }
@@ -457,7 +495,10 @@ impl Worker {
             if let Some(sent) = ping_sent
                 && now.duration_since(sent) >= self.options.pong_timeout
             {
-                return End::Lost(i18n::text("app-ws-ping").into(), settled);
+                return End::Silent;
+            }
+            if self.check.swap(false, Ordering::SeqCst) && heartbeat.is_some() {
+                heartbeat = Some(now);
             }
             if ping_sent.is_none()
                 && let Some(next) = heartbeat
@@ -489,22 +530,20 @@ impl Worker {
             match socket.read() {
                 Ok(Message::Text(text)) => {
                     // A message of a known type in a shape this app does not read is skipped, as unknown types are.
-                    let Ok(message) = serde_json::from_str::<HubToClient>(&text) else {
-                        continue;
-                    };
-                    match &message {
-                        HubToClient::Snapshot { heartbeat: on, .. } => {
+                    if let Ok(message) = serde_json::from_str::<HubToClient>(&text) {
+                        if let HubToClient::Snapshot { heartbeat: on, .. } = &message {
                             settled = true;
                             heartbeat = on.then(|| Instant::now() + self.options.heartbeat);
                             ping_sent = None;
                         }
-                        HubToClient::Pong if heartbeat.is_some() => {
-                            heartbeat = Some(Instant::now() + self.options.heartbeat);
-                            ping_sent = None;
-                        }
-                        _ => {}
+                        self.emit(Event::Message(message));
                     }
-                    self.emit(Event::Message(message));
+                    // Any message answers the ping (gasho-web's `heard`), but not once the wait for it is over: what
+                    // was queued meanwhile is not sent on a connection already taken for lost.
+                    if ping_sent.is_some_and(|sent| sent.elapsed() < self.options.pong_timeout) {
+                        heartbeat = Some(Instant::now() + self.options.heartbeat);
+                        ping_sent = None;
+                    }
                 }
                 Ok(Message::Close(frame)) => {
                     // tungstenite has queued the answering close: without it gasho-hub sees the socket reset.

@@ -24,6 +24,7 @@ use super::super::clock::Clock;
 use super::super::detail::{COLUMN, chat_px, place};
 use super::super::focus_ring::FocusRingExt;
 use super::super::icons::icon;
+use super::super::scrollbar::{ScrollbarsExt, THICKNESS};
 use super::super::sticky::Sticky;
 use super::super::tab_stops::{BUTTON_KEYS, act};
 use super::super::theme::*;
@@ -69,7 +70,8 @@ pub(super) fn card_with_steps(
     };
     let key = turn.key.as_str();
     let viewport = pages.scroll.bounds();
-    let width = f32::from(viewport.size.width);
+    // `100cqw`: less the room it keeps for its scrollbar on each side.
+    let width = f32::from(viewport.size.width) - 2. * THICKNESS;
     let row = div().debug_selector(|| "card-with-steps".into()).flex();
     let row = if width >= BESIDE_FROM {
         // `--transcript-height`: the box's height over the message box.
@@ -181,7 +183,8 @@ fn aside(
                 .overflow_x_hidden()
                 .overflow_y_scroll()
                 .p(px(10.))
-                .child(list(key, steps, awaiting, drawn, cx)),
+                .child(list(key, steps, awaiting, drawn, cx))
+                .scrollbars(),
         )
 }
 

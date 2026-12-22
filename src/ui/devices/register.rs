@@ -22,6 +22,7 @@ use super::super::{
         FOREGROUND, MONO, MUTED_FG, RADIUS_LG, RADIUS_XL, RED_400, SURFACE_HOVER, SURFACE_RAISED, TwText, alpha,
         border, command_line, rgb,
     },
+    tooltip,
 };
 use super::DeviceRequest;
 
@@ -308,6 +309,7 @@ fn code_line(
                     div()
                         .id("register-code")
                         .debug_selector(|| "register-code".into())
+                        .tooltip(tooltip::text(i18n::text("common-copy")))
                         .font_family(MONO)
                         .tw_text_3xl()
                         .cursor_pointer()
@@ -320,6 +322,7 @@ fn code_line(
                 .child(pressable_button(
                     icon_button("register-copy")
                         .debug_selector(move || format!("register-copy-{}", if copied { "check" } else { "copy" }))
+                        .tooltip(tooltip::text(i18n::text("devices-register-copy")))
                         .child(icon(if copied { "check" } else { "copy" }, 16., MUTED_FG())),
                     focus.get(&Control::CopyCode),
                     true,

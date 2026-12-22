@@ -60,12 +60,14 @@ settings-notifications = 通知
 settings-notifications-on = オン・{ $count } 種類
 settings-notifications-off = オフ
 # What 「設定を探す」 finds 「通知」 by, never shown.
-settings-notifications-words = デスクトップ通知 この端末に通知する ホームに出す通知 完了 確認待ち 入力待ち エラー
+settings-notifications-words = ベル デスクトップ通知 この端末に通知する ホームに出す通知 完了 確認待ち 入力待ち エラー
 
 settings-notify = この端末に通知する
 settings-notify-description = Gasho が動いているあいだ、セッションの名前と通知の種類だけを OS の通知で出します。会話の中身は出しません。Gasho を前面に出しているあいだは、この端末には通知しません。
 settings-notify-choose = オンにすると、通知する種類を選べます。
 settings-notify-not-saved = 通知の設定を保存できませんでした。{ $error }
+# { $why }: what the OS says.
+settings-notify-not-shown = この端末に通知を出せませんでした：{ $why }
 
 settings-home-notify = ホームに出す通知
 settings-home-notify-description = ホームの通知の一覧と「ホーム」の横の数、サイドバーとタブのベルに出す種類です。どの端末でも同じです。オフにした種類の通知も残り、この端末に届く通知は「この端末に通知する」で決めます。
@@ -107,7 +109,7 @@ settings-agent-model-description-near = 新しく起動する { $agent } のセ�
 settings-model-own = working server の { $agent } の設定のまま
 # Under a model set as the default that is not in the list.
 settings-model-not-listed = 一覧にありません
-settings-model-not-listed-claude = この working server の Claude Code の一覧にありません
+settings-model-not-anywhere = どの working server の一覧にもありません
 settings-model-not-on-pro = Pro プランでは使えません
 # The last of the models: opens and closes the rest of them.
 settings-more-models = その他のモデル
@@ -141,6 +143,17 @@ settings-sidebar-value-headings = worktree の見出し { $count } 個
 settings-sidebar-value-items = 項目 { $count } 個・隠した { $hidden } 個
 # What 「設定を探す」 finds 「サイドバー」 by, never shown.
 settings-sidebar-words = worktree の見出し 手で決めた状態 サイドバーの項目 並べ替え その他のツール はじめの並びに戻す
+
+# How the items show: with their names, or as tiles with their icon alone.
+settings-item-look = サイドバーの項目の表示
+settings-item-look-description = サイドバーの上の、ホームから設定までの項目の出し方です。
+settings-item-look-names = 名前も出す
+# Beside 名前も出す.
+settings-item-look-standard = （標準）
+settings-item-look-tiles = アイコンだけ
+settings-item-look-not-saved = サイドバーの項目の表示を保存できませんでした。{ $error }
+# What 「設定を探す」 finds 「サイドバー」 by too, never shown.
+settings-item-look-words = サイドバーの項目の表示 名前も出す アイコンだけ タイル
 
 settings-items = サイドバーの項目
 settings-items-description = ドラッグか ↑↓ で並べ替えます。プラグインが足した項目は、スイッチを切るとサイドバーから隠れ、「設定」の上の「その他のツール」から開けます。
@@ -184,7 +197,7 @@ settings-plugin-description = プラグインの設定です。
 
 settings-versions = バージョン
 # What 「設定を探す」 finds 「バージョン」 by, never shown.
-settings-versions-words = バージョン gasho-hub gasho-daemon gasho-gpui コピー 更新
+settings-versions-words = バージョン gasho-hub gasho-daemon gasho-gpui プラグインの API コピー 更新
 settings-versions-description = いま動いている Gasho のバージョンです。不具合を伝えるときは、まとめてコピーして貼ってください。
 settings-versions-hub = Gasho サーバー（gasho-hub）
 settings-versions-build = 画面のビルド
@@ -206,11 +219,6 @@ settings-versions-open-updates = 端末の画面の、更新の欄を開きま�
 ## Errors
 
 settings-file-missing = 設定ファイルが見つかりません。
-# Before a colon and why.
-settings-not-changed = 設定を変更できませんでした
-settings-not-changed-because = 設定を変更できませんでした。{ $error }
-settings-change-timed-out = 設定の変更がタイムアウトしました。
-settings-change-connection-lost = 設定の変更中に接続が切れました。
 # A change of the headings. { $error } is one of the two below, or why the Gasho server refused.
 settings-not-saved = 保存できませんでした：{ $error }
 settings-refused = Gasho サーバーが断りました。

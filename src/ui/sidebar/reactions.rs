@@ -27,11 +27,12 @@ use super::super::anim::{self, HoverColorsExt, Turn};
 use super::super::enter;
 use super::super::icons::icon;
 use super::super::reactions::{self, Listed, Reactions, STACK_MAX};
+use super::super::tab_stops::{KeyedExt, Stop, act};
 use super::super::theme::{
     FOREGROUND, MUTED_FG, NEUTRAL_100, NEUTRAL_400, NEUTRAL_500, RADIUS_2XL, RADIUS_MD, RADIUS_XL, SECONDARY,
     SIDEBAR_BG, SIDEBAR_BORDER, SKY_400, SUBTLE_FG, SURFACE, SURFACE_RAISED, TwShadow, TwText, alpha, border, rgb,
 };
-use super::super::{Live, Root, tooltip};
+use super::super::{Live, Root, SidebarState, tooltip};
 use super::{item_row, row_text, slot};
 
 /// An avatar's size (`md`, `h-9 w-9`).
@@ -44,14 +45,16 @@ const EDGE: f32 = 8.;
 const FOLD: &str = "reactions-fold";
 
 /// The heading 「Reactions」 and the stack under it, in the full sidebar, with the ▸／▾ that folds the stack, as a group's
-/// heading folds its rows (4rtofl/Gasho.Epic#950). `open`: the Reactions screen is open; `folded`: the stack is folded.
+/// heading folds its rows (4rtofl/Gasho.Epic#950). `open`: the Reactions screen is open.
 pub(in crate::ui) fn section(
     live: &Live,
     reactions: &Reactions,
     open: bool,
-    folded: bool,
+    state: &SidebarState,
     cx: &Context<Root>,
 ) -> AnyElement {
+    let folded = state.reactions_folded;
+    let stop = |id: &'static str| state.stops.stop(id, cx);
     let list = reactions::by_last_run(reactions::listed(live));
     let heading = div()
         .debug_selector(|| "reactions-heading".into())
@@ -69,14 +72,16 @@ pub(in crate::ui) fn section(
                 .flex_1()
                 .min_w_0()
                 .truncate()
+                .rounded(px(4.))
                 .tw_text_xs()
                 .cursor_pointer()
                 .text_color(if open { FOREGROUND() } else { SUBTLE_FG() })
                 .hover_now(|b| b.text_color(FOREGROUND()))
                 .on_click(cx.listener(|this, _, _, cx| this.open_reactions(cx)))
-                .child("Reactions"),
+                .child("Reactions")
+                .keyed(&stop("reactions-title"), act(cx, |this, _, cx| this.open_reactions(cx))),
         )
-        .child(fold_button(folded, cx));
+        .child(fold_button(folded, &stop("reactions-fold"), cx));
     let body = if folded {
         None
     } else if list.is_empty() {
@@ -96,7 +101,7 @@ pub(in crate::ui) fn section(
 }
 
 /// The ▸ beside 「Reactions」, turned to ▾ while their stack shows, lit under the pointer as a group's chevron is.
-fn fold_button(folded: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+fn fold_button(folded: bool, stop: &Stop, cx: &Context<Root>) -> impl IntoElement + use<> {
     div()
         .id("reactions-fold")
         .debug_selector(|| "reactions-fold".into())
@@ -124,6 +129,7 @@ fn fold_button(folded: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
             FOLD,
             gasho_gpui::motion::Tween::TRANSITION.lasting(200),
         ))
+        .keyed(stop, act(cx, |this, _, cx| this.toggle_fold_reactions(cx)))
 }
 
 /// The row of the Reactions in the sidebar folded to its icons: the smile, named 「Reactions」 beside it, with the blue
@@ -133,6 +139,7 @@ pub(in crate::ui) fn folded_row(
     reactions: &Reactions,
     open: bool,
     look: &SidebarLook,
+    stop: &Stop,
     cx: &Context<Root>,
 ) -> AnyElement {
     let unread = reactions::listed(live).iter().any(|r| reactions.is_unread(r));
@@ -157,7 +164,8 @@ pub(in crate::ui) fn folded_row(
                     }))
                     .into_any_element()
                 })
-                .on_click(cx.listener(|this, _, _, cx| this.open_reactions(cx))),
+                .on_click(cx.listener(|this, _, _, cx| this.open_reactions(cx)))
+                .keyed(stop, act(cx, |this, _, cx| this.open_reactions(cx))),
         )
         .into_any_element()
 }
@@ -311,7 +319,6 @@ fn menu(rest: &[Listed<'_>], reactions: &Reactions, offset: i64, cx: &Context<Ro
             .rounded(px(RADIUS_XL))
             .cursor_pointer()
             .when(reactions.more_highlight == Some(at), |b| b.bg(SURFACE_RAISED()))
-            .hover_now(|b| b.bg(SURFACE_RAISED()))
             .on_mouse_move(cx.listener(move |this, _: &gpui::MouseMoveEvent, _, cx| {
                 if this.reactions.more_highlight != Some(at) {
                     this.reactions.more_highlight = Some(at);
@@ -406,6 +413,7 @@ fn menu(rest: &[Listed<'_>], reactions: &Reactions, offset: i64, cx: &Context<Ro
                 .pb(px(6.))
                 .max_h(px(360.))
                 .overflow_y_scroll()
+                .track_scroll(&reactions.more_scroll)
                 .children(rows),
         );
     deferred(

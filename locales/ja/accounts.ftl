@@ -71,7 +71,7 @@ accounts-logged-in = ログインしました。
 accounts-logged-out = { $name } をログアウトしました。
 accounts-removed = { $name } を消しました。
 accounts-added = { $name } を追加しました。
-accounts-cvp-on = { $name } の CVP を有効にしました。
+accounts-cvp-on = { $name } の CVP を有効にしました。このアカウントの Opus・Sonnet・Mythos のセッションで、モデル名に「CVP」と出します。
 accounts-cvp-off = { $name } の CVP を無効にしました。
 accounts-switched = { $name } に切り替えました。新しく始めるセッションから使います。
 # { $count }: how many of Codex's turns stopped.

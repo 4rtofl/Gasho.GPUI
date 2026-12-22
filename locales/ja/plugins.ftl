@@ -40,6 +40,7 @@ plugins-confirm-update = 更新する
 # { $count }: how many kinds of things it asks Gasho to do, beside a lock.
 plugins-actions = 操作 { $count }
 plugins-asks = Gasho に頼む操作
+plugins-runs = 動かすコマンド
 plugins-install = 入れる
 plugins-installing = 入れています
 # Said for 2 seconds once it is done, as plugins-updated is.
@@ -58,6 +59,7 @@ plugins-may-remove-session = セッションを削除する
 plugins-may-remove-worktree = worktree を削除する
 plugins-may-notification = セッションの通知を受け取る
 plugins-may-terminal = ターミナルを開く
+plugins-may-process = コマンドを動かす
 # { $permissions }: the texts above, with common-comma between them.
 plugins-permissions = 権限：{ $permissions }
 
@@ -130,10 +132,7 @@ plugins-not-updated-to = { $version } に更新できませんでした。
 plugins-not-removed = 外せませんでした。
 # { $failed }: one of the texts above, or common-not-changed. { $why }: why, as a sentence.
 plugins-failed-why = { $failed }{ $why }
-plugins-waiting = ほかの変更が終わるのを待っています。
 # Why a screen that needs a plugin, such as Just Chat or the terminal, cannot be used.
 plugins-is-missing = プラグインがインストールされていません。
 plugins-is-disabled = プラグインが無効です。
 plugins-api-unsupported = このバージョンのプラグイン API に対応していません。
-# What was asked of a plugin may have been done or not.
-plugins-result-unknown = Gasho サーバーとの接続が切れたので、結果が分かりません。

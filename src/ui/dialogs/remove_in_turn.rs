@@ -12,14 +12,11 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::Duration;
 
 use gasho_gpui::i18n;
-use gasho_gpui::state::{CommandResult, WorktreeChanges};
+use gasho_gpui::state::{CommandResult, WorktreeChanges, not_connected};
 use gasho_gpui::worktree::is_inside;
 use gpui::Context;
 
-use super::{
-    Dialog, LaunchPlacement, Root, Route, Screen, changes_error, lost, not_removed, removal_unsent,
-    shows_removed_worktree,
-};
+use super::{Dialog, LaunchPlacement, Root, Route, Screen, changes_error, lost, not_removed, shows_removed_worktree};
 
 /// How long a removal is waited for: a little longer than the Gasho server waits, the sessions ending, then git deleting
 /// the folder (gasho-web's `REMOVE_WAIT_MS`).
@@ -194,7 +191,7 @@ impl RemoveInTurn {
             .into_values()
             .flat_map(|turn| {
                 let sent = turn.sent.map(|(q, ..)| (q, lost()));
-                let waiting = turn.waiting.into_iter().map(|q| (q, removal_unsent()));
+                let waiting = turn.waiting.into_iter().map(|q| (q, not_connected().into()));
                 sent.into_iter().chain(waiting)
             })
             .filter_map(|(q, error)| self.over(q.press, q.index, Done::Failed(not_removed(&q.what.title, &error))))
@@ -534,12 +531,12 @@ pub(super) mod tests {
 
         turns.ask(vec![to_remove("m1", "/a"), to_remove("m1", "/b")], true);
         turns.next().unwrap();
-        assert_eq!(turns.not_sent("m1", "gasho-hub に接続していません".into()), None);
+        assert_eq!(turns.not_sent("m1", not_connected().into()), None);
         assert!(!turns.removing(&worktree::key("m1", "/a")));
         send(&mut turns, "r3");
         assert_eq!(
             turns.answered("r3", &ok()).unwrap().notice.as_deref(),
-            Some("「a」：gasho-hub に接続していません")
+            Some("「a」：Gasho サーバーにつながっていません。")
         );
     }
 
@@ -553,7 +550,7 @@ pub(super) mod tests {
         assert_eq!(
             turns.connection_lost().as_deref(),
             Some(
-                "「a」：接続が切れたため、結果を確かめられませんでした。届いていない場合はもう一度送ってください 「b」：接続が切れたため、削除要求を送っていません。"
+                "「a」：Gasho サーバーとの接続が切れたので、結果が分かりません。 「b」：Gasho サーバーにつながっていません。"
             )
         );
         assert!(!turns.removing(&worktree::key("m1", "/a")) && !turns.removing(&worktree::key("m1", "/b")));

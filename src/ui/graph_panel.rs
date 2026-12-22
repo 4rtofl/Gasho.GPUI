@@ -15,8 +15,8 @@ use gasho_gpui::state::{GitBranch, GitChanges, GitCommit, GitGraph, SessionInfo}
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::by_name;
 use gpui::{
-    AnyElement, Bounds, Context, Div, FontWeight, IntoElement, PathBuilder, Pixels, Point, ScrollHandle, SharedString,
-    Stateful, Window, canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, size,
+    AnyElement, Bounds, Context, Div, FontWeight, IntoElement, PathBuilder, Pixels, Point, Rgba, ScrollHandle,
+    SharedString, Stateful, Window, canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, size,
 };
 
 use gasho_gpui::motion::Tween;
@@ -38,7 +38,6 @@ const LANE_WIDTH: f32 = 14.;
 const LANE_PAD: f32 = 4.;
 const ROW_HEIGHT: f32 = 32.;
 const MID: f32 = ROW_HEIGHT / 2.;
-const HEAD_BACKGROUND: u32 = 0x091612;
 /// The panel body's padding on each side (`p_4`); the commit rows get the panel's width less these.
 const BODY_PADDING: f32 = 16.;
 /// From this body width the short id gets a column (gasho-web's `@md`, 28rem).
@@ -456,7 +455,7 @@ fn branch_row(graph: &GitGraph, branch: &GitBranch, index: usize, head: bool) ->
         .py_2()
         .text_size(px(13.))
         .when(index != 0, |row| row.border_t_1().border_color(border()))
-        .when(head, |row| row.bg(rgb(HEAD_BACKGROUND)))
+        .when(head, |row| row.bg(head_background()))
         .child(div().flex_none().child(icon(
             if branch.remote { "cloud" } else { "git-branch" },
             14.,
@@ -620,6 +619,15 @@ fn commits(graph: &GitGraph, columns: Columns, cx: &Context<Root>) -> Div {
         })
 }
 
+/// The ground of the head's rows: `bg-emerald-500/[0.07]` over the panel's, as the one color it comes to. The middle of
+/// a merge's dot and the end of a line that fades out are drawn in it, over what they are to hide.
+fn head_background() -> Rgba {
+    BACKGROUND().blend(Rgba {
+        a: 0.07,
+        ..rgb(EMERALD)
+    })
+}
+
 fn commit_rows(shown: &Shown, rows: Range<usize>, columns: Columns) -> Vec<AnyElement> {
     let graph = &shown.graph;
     let upstreams: HashMap<_, _> = graph
@@ -659,7 +667,7 @@ fn commit_row(
     subject: &ScrollHandle,
 ) -> Div {
     let head = graph.head_hash.as_deref() == Some(commit.hash.as_str());
-    let ground = if head { rgb(HEAD_BACKGROUND) } else { BACKGROUND() };
+    let ground = if head { head_background() } else { BACKGROUND() };
     let author = || {
         div()
             .flex_none()
@@ -675,7 +683,7 @@ fn commit_row(
         .h(px(ROW_HEIGHT))
         .pr_3()
         .text_size(px(13.))
-        .when(head, |row| row.bg(rgb(HEAD_BACKGROUND)))
+        .when(head, |row| row.bg(head_background()))
         .child(lanes(row, lane_count, head))
         .child(
             div()
@@ -933,7 +941,7 @@ fn lanes(row: GraphRow, lane_count: usize, head: bool) -> impl IntoElement {
             }
             let center = at(row.lane, MID);
             let color = LANE_COLORS[row.color];
-            let background = if head { rgb(HEAD_BACKGROUND) } else { BACKGROUND() };
+            let background = if head { head_background() } else { BACKGROUND() };
             if head {
                 // A ring of radius 7.5, its line 1.5 wide, at 60% (`r={7.5} strokeWidth={1.5} opacity={0.6}`).
                 let outer = Bounds::new(center - point(px(8.25), px(8.25)), size(px(16.5), px(16.5)));
@@ -1034,6 +1042,47 @@ mod tests {
         // Read again, the rows are scrolled sideways as before, as they are while the same rows are drawn.
         assert_eq!(shown.subjects[1].offset(), point(px(-40.), px(0.)));
         assert_eq!(shown.subjects[2].offset(), point(px(0.), px(0.)));
+    }
+
+    // 4rtofl/Gasho.Epic#1239 (4-18): gasho-web's `bg-emerald-500/[0.07]` over the ground, which a theme colors: the rows
+    // of the head, and the middle of its dot where it merges.
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn the_head_is_on_emerald_at_7_percent_over_the_theme_s_ground(app: &mut gpui::TestAppContext) {
+        struct Rows(GraphPanel);
+        impl gpui::Render for Rows {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let shown = self.0.shown.as_ref().expect("a graph");
+                let main = GitBranch {
+                    name: "main".into(),
+                    remote: false,
+                    hash: "m".into(),
+                    upstream: None,
+                    upstream_gone: false,
+                    ahead: None,
+                    behind: None,
+                };
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(branch_row(&shown.graph, &main, 0, true))
+                    .children(commit_rows(shown, 0..3, Columns::of(620.)))
+            }
+        }
+        for (ground, head) in [("#0a0a0a", 0x091612ff_u32), ("#121314", 0x111f1bff)] {
+            crate::ui::theme::set(&[("background".to_owned(), ground.to_owned())].into());
+            let mut merge = graph(vec![commit("m", &["b", "a"]), commit("b", &["a"]), commit("a", &[])]);
+            merge.head = Some("main".into());
+            merge.head_hash = Some("m".into());
+            let mut panel = GraphPanel::default();
+            panel.show(merge);
+            let (_, cx) = app.add_window_view(|_, _| Rows(panel));
+            cx.run_until_parked();
+            let boxes = crate::ui::parts::painted_boxes(cx);
+            let on_head = boxes.iter().filter(|b| b.ground == head).count();
+            assert_eq!(on_head, 3, "on {ground}: {boxes:?}");
+        }
     }
 
     #[test]

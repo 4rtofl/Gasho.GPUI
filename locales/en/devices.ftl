@@ -10,6 +10,9 @@ devices-title = Devices
 # The headings over the cards of the working servers and over the list of the browsers.
 devices-machines = Working servers
 devices-browsers = Browsers
+# The ＋ buttons beside those two headings, under the pointer.
+devices-add-machine = Register a working server
+devices-add-browser = Register a browser
 devices-shown-once-connected = Shown once connected to the Gasho server.
 devices-no-machines = No working servers yet
 devices-no-senju = No Senju yet
@@ -58,6 +61,8 @@ devices-latest-unknown = The latest versions aren’t known yet
 devices-all-latest = Everything is up to date
 # { $ago }: how long ago, such as 5 minutes ago.
 devices-checked = Checked { $ago }
+# The button that checks, under the pointer.
+devices-check-now = Check now
 
 ## The steps of an update
 
@@ -90,6 +95,8 @@ devices-hub-version-unknown = gasho-hub · version unknown
 devices-version-unknown = version unknown
 devices-not-connected-yet = Not connected yet
 devices-this-device = This device
+# When a browser was last connected, under the pointer.
+devices-last-seen = Last connected
 # 「すべて更新」 updates it after the one it updates now.
 devices-queued = Queued
 
@@ -127,12 +134,18 @@ devices-update-hub-title = Update the Gasho server to { $version }?
 devices-revert-hub-title = Revert the Gasho server to { $version }?
 devices-update-all-title = { $count ->
     [one] Update { $count } item?
-   *[other] Update { $count } items in order?
+   *[other] Update { $count } items?
+}
+# { $version }: the one all of them go to.
+devices-update-all-title-to = { $count ->
+    [one] Update { $count } item to { $version }?
+   *[other] Update { $count } items to { $version }?
 }
 devices-update-run = Update
 devices-revert-run = Revert
 devices-update-starting = Starting…
 devices-changes-since = See what changed since { $version } on GitHub
+devices-changes-tip = See the changes on GitHub
 # { $version } is already on the machine.
 devices-machine-switches = Switches to { $version }, which is already installed, and restarts gasho-daemon.
 devices-machine-installs = Installs { $version }, checks that it can start, then switches to it and restarts gasho-daemon. If that doesn’t work, nothing is changed.
@@ -158,7 +171,7 @@ devices-hub-drains = Before the restart, it waits for commands in progress to fi
 devices-hub-restart = During the restart (a few seconds), you can’t connect to Gasho. Sessions keep running on the working servers.
 devices-hub-goes-back = If the new version doesn’t start properly (stops within 1 minute), the previous version comes back automatically.
 devices-hub-reloads = Open pages reload to the new screens once they’re connected again. A page with an unsent draft in the message box asks before it reloads.
-devices-update-all-note = They’re updated from top to bottom, each after the one before it is done. One that doesn’t work is left unchanged, and the rest go on. If you leave this screen, the rest aren’t updated.
+devices-update-all-note = They’re updated from top to bottom. Sessions don’t stop. If you leave this screen, the rest aren’t updated.
 
 ## Why an update did not go
 
@@ -167,9 +180,8 @@ devices-start-unconfirmed = Couldn’t confirm that the update started.
 devices-start-failed = Couldn’t start the update.
 # Before ": " and the reason.
 devices-start-failed-why = Couldn’t start the update
-# { $why }: a sentence, such as devices-result-unknown.
+# { $why }: a sentence, such as common-result-lost.
 devices-not-started = Couldn’t start the update to { $version }. { $why }
-devices-result-unknown = The connection to the Gasho server was lost, so the result isn’t known.
 devices-gave-up = The update to { $version } wasn’t done after 10 minutes, so the rest went on without waiting for it.
 
 ## The dialogs that rename a device and take its registration back
@@ -201,6 +213,8 @@ devices-code-expired = Expired
 devices-code-again = Get a new code
 devices-register-browser = Open Gasho on the new device and enter this code.
 devices-register-machine = Run this command on the machine you want to register.
+# The button beside the code, under the pointer.
+devices-register-copy = Copy the registration code
 
 ## Claude Codes started outside Gasho (src/outside.rs)
 

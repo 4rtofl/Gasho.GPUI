@@ -6,7 +6,6 @@
 
 ## Several of the dialogs
 
-dialogs-lost = 接続が切れたため、結果を確かめられませんでした。届いていない場合はもう一度送ってください
 # { $name }: a working server.
 dialogs-daemon-too-old = { $name } の gasho-daemon を 0.9.0 以上に更新すると使えます。
 # Beside a working server's name, as common-folder is beside a folder.
@@ -96,7 +95,6 @@ dialogs-worktree-kept = { $changes }があるため、削除していません�
 # Why it cannot be deleted now, as dialogs-worktree-server-gone.
 dialogs-worktree-removing = 削除しています。
 dialogs-worktree-server-gone = working server が一覧から外れました。
-dialogs-worktree-remove-not-sent = 接続が切れたため、削除要求を送っていません。
 dialogs-bulk-remove-title = { $count } 件の worktree を削除しますか？
 dialogs-bulk-remove-kept = 会話の記録は、それぞれの working server に残ります。
 dialogs-bulk-remove-left-out = 削除しない worktree
@@ -183,6 +181,7 @@ dialogs-menu-account-add-old = gasho-daemon を更新すると使えます
 dialogs-menu-account-default = { $provider } の既定にする
 # Checked while the account is in the Cyber Verification Program.
 dialogs-menu-account-cvp = CVP が有効
+dialogs-menu-account-cvp-note = Opus・Sonnet・Mythos のセッションのモデル名に「CVP」と出す
 # Of an API connection.
 dialogs-menu-account-remove = 消す…
 dialogs-menu-account-logout = ログアウト…

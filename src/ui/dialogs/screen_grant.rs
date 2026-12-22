@@ -12,8 +12,10 @@ use crate::ui::theme::rgb;
 use gasho_gpui::i18n;
 use gasho_gpui::senju::{self, LEVELS};
 use gasho_gpui::state::{ClientToHub, CommandResult, ScreenLevel, SenjuInfo, SenjuPolicy};
-use gpui::{Context, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui::{Context, FocusHandle, FontWeight, SharedString, Window, div, prelude::*, px};
 
+use super::super::focus_ring::FocusRingExt;
+use super::super::radios::Radios;
 use super::super::screens::{radio, shown_senju};
 use super::super::theme::*;
 use super::{Control, Dialog, DialogFocus, Root, Screen, error_text, lost, pressable_button, primary, secondary};
@@ -55,29 +57,32 @@ impl ScreenGrant {
             .find(|d| d.id == device && senju::policy_of(d) != SenjuPolicy::Off)
     }
 
-    /// What Tab goes through: each Senju that can be picked, each level, then the buttons.
+    /// What Tab goes through: the Senjus, the levels, then the buttons.
     pub(super) fn stops(&self, live: &Live) -> Vec<(Control, bool)> {
         let free = self.busy.is_none();
         let devices = shown_senju(live).unwrap_or_default();
-        let mut stops: Vec<_> = devices
-            .iter()
-            .map(|d| {
-                let usable = free && senju::policy_of(d) != SenjuPolicy::Off;
-                (Control::ScreenDevice(d.id.clone()), usable)
-            })
-            .collect();
-        stops.extend(LEVELS.iter().map(|&level| (Control::ScreenLevel(level), free)));
+        let mut stops = vec![];
+        if !devices.is_empty() {
+            stops.push((DEVICES, free && senju::first_grantable(devices).is_some()));
+        }
+        stops.push((LEVEL, free));
         stops.push((Control::Cancel, free));
         stops.push((Control::Confirm, free && self.picked(devices).is_some()));
         stops
     }
 }
 
-/// A choice of the dialog (`OPTION`): its circle, what it is and a line under it; quiet while it cannot be picked.
+/// The dialog's radio buttons: its Senjus, and its levels.
+const DEVICES: Control = Control::Choices(0);
+const LEVEL: Control = Control::Choices(1);
+
+/// A choice of the dialog (`OPTION`): its circle, ringed while the keys brought `focus` to it, what it is and a line
+/// under it; quiet while it cannot be picked.
 fn option(
     id: String,
     on: bool,
     enabled: bool,
+    focus: Option<&FocusHandle>,
     title: impl Into<SharedString>,
     note: impl Into<SharedString>,
 ) -> gpui::Stateful<gpui::Div> {
@@ -96,7 +101,7 @@ fn option(
         .when(on, |b| b.bg(alpha(PRIMARY(), 0x0f)))
         .when(enabled, |b| b.cursor_pointer())
         .when(!enabled, |b| b.opacity(0.5))
-        .child(radio(on))
+        .child(radio(on).focus_ring(focus).browser_outline())
         .child(
             div()
                 .flex_1()
@@ -135,6 +140,24 @@ pub(super) fn render(
     let from = picked.and_then(|p| senju::moves_from(p, d.level, &d.machine, &d.session_id));
     let from_name = from.map(|from| senju::screen_session_name(from, &live.machines.list));
     let legend = |text: Cow<'static, str>| div().mb(px(6.)).tw_text_xs().text_color(MUTED_FG()).child(text);
+    let usable = |s: &SenjuInfo| free && senju::policy_of(s) != SenjuPolicy::Off;
+    let ids: Vec<String> = devices.iter().map(|s| s.id.clone()).collect();
+    let senjus = Radios::new(
+        devices.iter().map(usable).collect(),
+        devices.iter().position(|s| d.device.as_deref() == Some(s.id.as_str())),
+        focus.get(&DEVICES),
+        &focus.panel,
+        cx,
+        move |this, i, cx| this.pick_screen_grant(Some(&ids[i]), None, cx),
+    );
+    let kinds = Radios::new(
+        vec![free; LEVELS.len()],
+        LEVELS.iter().position(|level| *level == d.level),
+        focus.get(&LEVEL),
+        &focus.panel,
+        cx,
+        |this, i, cx| this.pick_screen_grant(None, Some(LEVELS[i]), cx),
+    );
     let device_list = if devices.is_empty() {
         div()
             .mt_4()
@@ -148,28 +171,23 @@ pub(super) fn render(
             .flex_col()
             .gap(px(6.))
             .child(legend(i18n::text("senju-grant-device")))
-            .children(devices.iter().map(|s| {
-                let off = senju::policy_of(s) == SenjuPolicy::Off;
-                let usable = free && !off;
-                let note = if off {
+            .children(devices.iter().enumerate().map(|(i, s)| {
+                let note = if senju::policy_of(s) == SenjuPolicy::Off {
                     let policy = i18n::text(senju::POLICIES[0].label);
                     i18n::text_with("senju-grant-device-off", [("policy", policy.into())]).into()
                 } else {
                     senju::state_text(senju::senju_state(s))
                 };
-                let id = s.id.clone();
-                pressable_button(
+                senjus.option(
+                    i,
                     option(
                         format!("screen-grant-device-{}", s.id),
                         d.device.as_deref() == Some(s.id.as_str()),
-                        usable,
+                        usable(s),
+                        senjus.focus(i),
                         s.name.clone(),
                         note,
                     ),
-                    focus.get(&Control::ScreenDevice(s.id.clone())),
-                    usable,
-                    cx,
-                    move |this, _, cx| this.pick_screen_grant(Some(&id), None, cx),
                 )
             }))
     };
@@ -179,19 +197,17 @@ pub(super) fn render(
         .flex_col()
         .gap(px(6.))
         .child(legend(i18n::text("senju-grant-level")))
-        .children(LEVELS.iter().map(|&level| {
-            pressable_button(
+        .children(LEVELS.iter().enumerate().map(|(i, &level)| {
+            kinds.option(
+                i,
                 option(
                     format!("screen-grant-level-{}", level_id(level)),
                     d.level == level,
                     free,
+                    kinds.focus(i),
                     senju::level_text(level),
                     senju::level_note(level),
                 ),
-                focus.get(&Control::ScreenLevel(level)),
-                free,
-                cx,
-                move |this, _, cx| this.pick_screen_grant(None, Some(level), cx),
             )
         }));
     let ready = free && picked.is_some();

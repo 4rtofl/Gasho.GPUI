@@ -360,7 +360,24 @@ fn default_runs_on(catalog: &[CatalogModel]) -> Option<&str> {
         .filter(|name| !name.is_empty())
 }
 
-/// The list of Claude Code's models where it read them ([`arrange`]), with Claude Code's names and descriptions; the
+/// What a model of Claude Code's list is for (gasho-web's `catalogDescription`): in Gasho's own words where it is one of
+/// /model's aliases ([`MODELS`]) or is told of in an alias's words (Opus 4.8 is "For complex work and everyday tasks", as
+/// Opus is); else as Claude Code tells it.
+pub fn catalog_description(m: &CatalogModel, catalog: &[CatalogModel]) -> Option<String> {
+    let own = |id: &str| MODELS.iter().find(|m| m.id == id).map(|m| m.note());
+    let told = m.description.as_deref().filter(|d| !d.is_empty());
+    own(&m.value)
+        .or_else(|| {
+            let told = told?;
+            (catalog.iter())
+                .filter(|o| o.value != "default" && o.description.as_deref() == Some(told))
+                .find_map(|o| own(&o.value))
+        })
+        .or(told.map(Cow::Borrowed))
+        .map(Cow::into_owned)
+}
+
+/// The list of Claude Code's models where it read them ([`arrange`]), with Claude Code's names and what each is for; the
 /// default first among them where `default` (the session screen's, "既定（Opus 5.5）", named by the session's own name
 /// for it while it uses it), and not otherwise (a chat's). The session's model is marked いま, also among the other
 /// models; where the list does not have it, it comes first as [`KEEP`]: on the session screen when its name is known,
@@ -391,7 +408,7 @@ pub fn catalog_choices(
             id: m.value.clone(),
             name,
             default_on: default_on.map(str::to_owned),
-            description: m.description.clone().filter(|d| !d.is_empty()),
+            description: catalog_description(m, catalog),
             now: is_current(&m.value),
         }
     };
