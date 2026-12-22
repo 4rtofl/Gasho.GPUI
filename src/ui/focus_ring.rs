@@ -313,7 +313,9 @@ impl<E: Styled + IntoElement + 'static> Element for Ringed<E> {
                 bottom_right: radii.bottom_right.unwrap_or_default(),
                 bottom_left: radii.bottom_left.unwrap_or_default(),
             }
-            .to_pixels(window.rem_size());
+            .to_pixels(window.rem_size())
+            // Of a circle (`rounded_full`), as gpui draws the control itself: a quad with larger ones is not drawn.
+            .clamp_radii_for_quad_size(bounds.size);
             #[cfg(test)]
             drawn::count(self.color, self.outline.is_some());
             let rings = if let Some(offset) = self.outline {

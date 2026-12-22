@@ -24,15 +24,15 @@ use gasho_gpui::{
     },
     local_time,
     markdown::{Block, Html, parse},
-    state::{ClientToHub, CommandResult, DirEntry, DirListing, FileContent, FileImage},
+    state::{ClientToHub, CommandResult, DirEntry, DirListing, FileContent, FileImage, RESULT_LOST},
     usage::{now_ms, relative_time},
     worktree::basename,
 };
 use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, Entity, FocusHandle, Focusable, Font, FontWeight,
-    Image, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, PinchEvent, Pixels,
-    PromptButton, PromptLevel, RenderImage, ScrollEvent, ScrollHandle, SharedString, Subscription, Task, TextRun,
-    Window, canvas, div, img, prelude::*, px, relative, rgba,
+    AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, Entity, FocusHandle, Focusable, Font,
+    FontWeight, Image, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
+    PinchEvent, Pixels, PromptButton, PromptLevel, RenderImage, ScrollEvent, ScrollHandle, SharedString, Subscription,
+    Task, TextRun, Window, canvas, div, img, prelude::*, px, relative, rgba,
 };
 
 use super::anim::{GroupHoverExt, HoverColorsExt, Hovered};
@@ -40,6 +40,7 @@ use super::theme::TwText;
 use super::{
     Detail, Link, Root, Screen, SidePanel,
     anim::{self, Slots},
+    conversation_pick::TextPicks,
     detail::markdown_body,
     dock_panel::{Heading, panel_button},
     focus_ring::FocusRingExt,
@@ -252,6 +253,8 @@ pub(super) struct Files {
     scroll: ScrollHandle,
     /// What is picked of the text shown, to be copied.
     pick: Pick,
+    /// What is picked of the Markdown shown, to be copied.
+    picks: TextPicks,
     /// The text shown, which takes Ctrl+C once it is clicked.
     text_focus: Option<FocusHandle>,
 }
@@ -264,6 +267,11 @@ impl Files {
             source: flags.files_source,
             ..Self::default()
         }
+    }
+
+    /// What is picked of the Markdown shown.
+    pub(super) fn picked_text(&self) -> Option<String> {
+        self.picks.text()
     }
 
     fn key(&self, folder: bool) -> Option<&FileKey> {
@@ -441,6 +449,7 @@ impl Root {
         self.files.loading = false;
         self.files.create = None;
         self.files.pick = Pick::default();
+        self.files.picks = TextPicks::default();
         self.files.scroll = ScrollHandle::new();
         if let Some(draft) = self.files.draft() {
             let wrap = self.files.wrap;
@@ -715,17 +724,16 @@ impl Root {
 
     pub(super) fn panel_file_connection_lost(&mut self, cx: &mut Context<Self>) {
         self.files.loading = false;
-        let uncertain = "接続が切れたため、書き込み結果を確認できませんでした。";
         for (_, write) in std::mem::take(&mut self.files.writes) {
             match write {
                 Write::Create { folder, .. } if self.files.key(true) == Some(&folder) => {
                     if let Some(form) = &mut self.files.create {
-                        form.error = Some(uncertain.into());
+                        form.error = Some(RESULT_LOST.into());
                     }
                 }
                 Write::Save { key, .. } => {
                     if let Some(draft) = self.files.drafts.get_mut(&key) {
-                        draft.error = Some(uncertain.into());
+                        draft.error = Some(RESULT_LOST.into());
                     }
                 }
                 _ => {}
@@ -1067,7 +1075,31 @@ impl Root {
         if self.files.source != source {
             self.files.source = source;
             self.files.pick.ends = None;
+            self.files.picks = TextPicks::default();
             self.keep_file_flags();
+            cx.notify();
+        }
+    }
+
+    /// A press in a file's Markdown starts picking its text, as [`Root::press_text`] does the conversation's.
+    fn press_file_text(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.let_go_of_text(cx);
+        (self.files.picks).press(event.position, event.modifiers.shift, event.click_count);
+        if self.terminal_focused(window) {
+            window.focus(&self.focus, cx);
+        }
+        cx.notify();
+    }
+
+    /// A press out of it lets go of what was picked of it.
+    fn press_out_of_file_text(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if event.button == MouseButton::Left {
+            self.let_go_of_file_text(cx);
+        }
+    }
+
+    pub(super) fn let_go_of_file_text(&mut self, cx: &mut Context<Self>) {
+        if self.files.picks.clear() {
             cx.notify();
         }
     }
@@ -1340,7 +1372,8 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
                 .child(
                     div()
                         .id(group.clone())
-                        .max_w_full()
+                        .debug_selector(move || format!("files-crumb-{index}"))
+                        .min_w_0()
                         .flex()
                         .items_center()
                         .gap(px(6.))
@@ -1367,17 +1400,17 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
                             b.cursor_pointer()
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_folder(path.clone(), cx)))
                         })
-                        .child(div().max_w_full().truncate().child(name.to_owned())),
+                        .child(div().min_w_0().child(name.to_owned())),
                 )
         }))
         .when_some(file, |b, file| {
             b.child(separator()).child(
                 div()
+                    .debug_selector(|| "files-crumb-file".into())
                     .flex_none()
                     .max_w_full()
                     .px_1()
                     .py(px(2.))
-                    .truncate()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(FOREGROUND())
                     .child(file.to_owned()),
@@ -1932,6 +1965,7 @@ fn file_view(
         return notice("空のファイルです。", MUTED_FG()).into_any_element();
     }
     if is_markdown(path) && !files.source {
+        files.picks.forget_drawn();
         return div()
             .min_w_0()
             .px_4()
@@ -1942,8 +1976,11 @@ fn file_view(
             .child(if shown.text.trim().is_empty() {
                 notice("空のファイルです。", MUTED_FG()).into_any_element()
             } else {
-                markdown_body("dock-file", shown.markdown(text), detail, 1., cx).into_any_element()
+                markdown_body("dock-file", shown.markdown(text), detail, 1., &files.picks, cx)
             })
+            .on_mouse_down(MouseButton::Left, cx.listener(Root::press_file_text))
+            .on_mouse_down_out(cx.listener(Root::press_out_of_file_text))
+            .child(files.picks.over(files.scroll.clone()))
             .into_any_element();
     }
     text_view(files, path, shown, cx)
@@ -1965,6 +2002,8 @@ fn gutter_width(lines: usize) -> f32 {
 fn text_view(files: &Files, path: &str, shown: &Shown, cx: &Context<Root>) -> AnyElement {
     let numbered = shown.line_count <= MAX_NUMBERED_LINES;
     let wrap = files.wrap;
+    let lines = shown.lines();
+    let pieces = if wrap && !numbered { 1 } else { lines.lines.len() };
     let viewer = div()
         .id("panel-file-text")
         .debug_selector(|| "panel-file-text".into())
@@ -1981,43 +2020,29 @@ fn text_view(files: &Files, path: &str, shown: &Shown, cx: &Context<Root>) -> An
         .line_height(px(LINE_HEIGHT))
         .cursor(CursorStyle::IBeam)
         .when(!wrap, |b| b.whitespace_nowrap())
-        .child(files.pick.frame())
+        .child(files.pick.frame(pieces))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, event: &MouseDownEvent, window, cx| {
                 if let Some(focus) = &this.files.text_focus {
                     window.focus(focus, cx);
                 }
-                this.files.pick.press(event.position, event.modifiers.shift);
+                (this.files.pick).press(event.position, event.modifiers.shift, event.click_count);
                 cx.notify();
             }),
         )
-        .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-            if event.pressed_button != Some(MouseButton::Left) {
-                this.files.pick.dragging = false;
-            } else if this.files.pick.drag(event.position) {
-                cx.notify();
-            }
-        }))
-        .on_mouse_up(
-            MouseButton::Left,
-            cx.listener(|this, _, _, _| this.files.pick.dragging = false),
-        )
-        .on_mouse_up_out(
-            MouseButton::Left,
-            cx.listener(|this, _, _, _| this.files.pick.dragging = false),
-        )
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.panel_text_key(event, cx)));
-    let lines = shown.lines();
     if numbered || !wrap {
         files.colors.draw(path, &shown.text, cx);
     }
+    let follow = follow_pick(cx);
     if !numbered {
         // Too many lines to number (as gasho-web's `pre`).
         if wrap {
             return viewer
                 .px_3()
                 .child(files.pick.piece(0, shown.text.clone()))
+                .child(follow)
                 .into_any_element();
         }
         let widest = lines.clone();
@@ -2031,6 +2056,7 @@ fn text_view(files: &Files, path: &str, shown: &Shown, cx: &Context<Root>) -> An
                     .width_from(move |window, _| widest.widest(window)),
                 ),
             )
+            .child(follow)
             .into_any_element();
     }
     let gutter = gutter_width(lines.lines.len());
@@ -2048,6 +2074,7 @@ fn text_view(files: &Files, path: &str, shown: &Shown, cx: &Context<Root>) -> An
                         .child(files.colors.line(i, files.pick.piece(i, line.clone()))),
                 )
             }))
+            .child(follow)
             .into_any_element();
     }
     // The numbers apart from the lines, which scroll sideways under none of them (`sticky left-0`).
@@ -2071,7 +2098,48 @@ fn text_view(files: &Files, path: &str, shown: &Shown, cx: &Context<Root>) -> An
                 .width_from(move |window, _| widest.widest(window)),
             ),
         )
+        .child(follow)
         .into_any_element()
+}
+
+/// Moves the end of the text's pick as the pointer drags it anywhere in the window, until the button is let go, and
+/// scrolls the panel at each frame while it is near or past its top or bottom edge: drawn after the text's lines.
+fn follow_pick(cx: &Context<Root>) -> impl IntoElement + use<> {
+    let root = cx.weak_entity();
+    let (moving, letting_go) = (root.clone(), root.clone());
+    canvas(
+        move |_, window, cx| {
+            let follow = |root: &mut Root, _: &mut Context<Root>| root.files.pick.follow(&root.files.scroll);
+            // The panel is gone with the window: nothing to follow.
+            if root.update(cx, follow).unwrap_or(false) {
+                window.request_animation_frame();
+            }
+        },
+        move |_, (), window, _| {
+            let view = window.current_view();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                let moved = moving.update(cx, |root, _| {
+                    let Files { pick, scroll, .. } = &mut root.files;
+                    if event.pressed_button != Some(MouseButton::Left) {
+                        pick.release();
+                    }
+                    pick.drag(event.position) || pick.to_scroll(scroll).is_some()
+                });
+                if moved.unwrap_or(false) {
+                    cx.notify(view);
+                }
+            });
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                    letting_go.update(cx, |root, _| root.files.pick.release()).ok();
+                }
+            });
+        },
+    )
+    .absolute()
 }
 
 /// A box of lines that scroll sideways, and not the wheel's way: the wheel scrolls the panel.
@@ -2113,6 +2181,9 @@ fn line_number(i: usize, width: f32) -> gpui::Div {
         .text_color(alpha(MUTED_FG(), 0x80))
         .child((i + 1).to_string())
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod picked;
 
 #[cfg(all(test, target_os = "linux"))]
 mod svg_tests {
@@ -2493,6 +2564,7 @@ fn image_preview(
                 .items_center()
                 .gap_x_3()
                 .gap_y_2()
+                .text_color(MUTED_FG())
                 .when_some(natural, |b, natural| {
                     b.child(message(format!("{} × {} px", natural.width, natural.height), MUTED_FG()).tabular_nums())
                 })
@@ -2604,8 +2676,21 @@ mod tests {
                     "counted again once edited"
                 );
 
-                // Saved, the text written is shown.
+                // The connection lost while it is saved, whether it was is not known: the text written stays.
                 let key = root.files.key(false).unwrap().clone();
+                root.files.writes.insert(
+                    "lost".into(),
+                    Write::Save {
+                        key: key.clone(),
+                        value: "1\n2\n3\n4".into(),
+                    },
+                );
+                root.panel_file_connection_lost(cx);
+                let draft = root.files.draft().unwrap();
+                assert_eq!(draft.error.as_deref(), Some(RESULT_LOST));
+                assert_eq!(draft.input.read(cx).text(), "1\n2\n3\n4");
+
+                // Saved, the text written is shown.
                 root.files.writes.insert(
                     "save".into(),
                     Write::Save {
@@ -3163,6 +3248,34 @@ mod tests {
         for name in ["cancel-file-create", "submit-file-create"] {
             let button = cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is drawn"));
             assert_eq!(button.size.height, px(36.), "{name}");
+        }
+    }
+
+    // gasho-web's `Breadcrumbs`: a name longer than the panel goes on to the next line (`break-all`), inside the panel.
+    #[test]
+    fn a_name_longer_than_the_panel_wraps_in_the_breadcrumbs() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        let name = format!("{}.md", "a-long-name-".repeat(20));
+        root.update(cx, |root, cx| {
+            root.open_file(format!("{name}/{name}"), cx);
+            root.panel_message(file(&format!("{name}/{name}"), "本文\n"), cx);
+        });
+        cx.run_until_parked();
+        let panel = cx.debug_bounds("panel-heading").expect("the panel's heading");
+        for crumb in ["files-crumb-1", "files-crumb-file"] {
+            let crumb = cx.debug_bounds(crumb).unwrap_or_else(|| panic!("{crumb} is drawn"));
+            assert!(
+                crumb.left() >= panel.left() && crumb.right() <= panel.right(),
+                "{crumb:?} in {panel:?}"
+            );
+            // All of it, on lines of 20px in `py-0.5`: one line holds no more characters than the panel is wide by 5px
+            // each, the narrowest the test's font could be.
+            let lines = (f32::from(crumb.size.height) - 4.) / 20.;
+            assert!(
+                lines >= (name.len() as f32 * 5. / f32::from(panel.size.width)).ceil() && lines >= 2.,
+                "{crumb:?}"
+            );
         }
     }
 

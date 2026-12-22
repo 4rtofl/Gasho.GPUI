@@ -4,7 +4,7 @@
 
 use gasho_gpui::{
     file_text::{base_name, parent_path},
-    state::{ClientToHub, HubToClient},
+    state::{ClientToHub, HubToClient, NOT_CONNECTED},
 };
 use gpui::{
     AnyElement, AnyView, App, BoxShadow, Context, Div, ElementId, FontWeight, SharedString, Stateful, Window, div,
@@ -22,7 +22,7 @@ pub(super) const MIN_WIDTH: f32 = 380.;
 /// What a panel says when the Gasho server said no more of why it could not read it (gasho-web's store).
 const UNREAD: &str = "読み込めませんでした。";
 /// What a panel says when it is read while the app is not connected to the Gasho server (gasho-web's store).
-const UNCONNECTED: &str = "Gasho サーバーにつながっていません。";
+const UNCONNECTED: &str = NOT_CONNECTED;
 const MAX_WIDTH: f32 = 620.;
 /// What the panel leaves the conversation beside it, at the least, for it to be read.
 const CONVERSATION_WIDTH: f32 = 360.;
