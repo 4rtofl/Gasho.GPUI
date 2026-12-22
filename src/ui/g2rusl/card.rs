@@ -26,7 +26,7 @@ use super::controls::Written;
 use super::send::Pulled;
 use crate::ui::anim::motion_reduced;
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(super) use seen::forget;
 
 /// How many cards are kept as they are, and of how many more their values alone.
@@ -117,9 +117,9 @@ pub(in crate::ui) struct Card {
     pub(super) written: RefCell<HashMap<SharedString, Written>>,
     pub(super) pulled: RefCell<HashMap<SharedString, Pulled>>,
     pub(super) live: super::live::Reading,
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     stop: Cell<bool>,
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(super) selectors: RefCell<Vec<String>>,
 }
 
@@ -164,9 +164,9 @@ impl Card {
             written: RefCell::default(),
             pulled: RefCell::default(),
             live: Default::default(),
-            #[cfg(test)]
+            #[cfg(all(test, target_os = "linux"))]
             stop: Cell::default(),
-            #[cfg(test)]
+            #[cfg(all(test, target_os = "linux"))]
             selectors: RefCell::default(),
         })
     }
@@ -214,7 +214,7 @@ impl Card {
     }
 
     fn run(&self, inner: &mut Inner) -> Result<(), String> {
-        #[cfg(test)]
+        #[cfg(all(test, target_os = "linux"))]
         if self.stop.take() {
             return Err("止めました".into());
         }
@@ -497,7 +497,7 @@ pub(super) fn note_sent(sent: &mut Vec<String>, card: String) {
 }
 
 /// What the tests see of the cards.
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(super) mod seen {
     use gpui::{Bounds, Pixels, VisualTestContext};
 

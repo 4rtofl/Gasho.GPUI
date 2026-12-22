@@ -181,7 +181,7 @@ fn frame(md: &Md, key: &str, card: &Rc<Card>, path: &Path) -> AnyElement {
     };
     // Seen again only as what is over the conversation is drawn (`Card::frame`).
     card.seen.set(false);
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     card.selectors.borrow_mut().clear();
     let path = path.inside(key.to_owned(), Kind::Block);
     let width = card.width(key);

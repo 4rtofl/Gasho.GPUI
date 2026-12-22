@@ -177,7 +177,7 @@ impl Ui<'_> {
     /// `part`, found by the tests as `selector`.
     pub(super) fn mark<E: InteractiveElement>(&self, part: E, selector: impl Into<String>) -> E {
         let selector = selector.into();
-        #[cfg(test)]
+        #[cfg(all(test, target_os = "linux"))]
         self.card.selectors.borrow_mut().push(selector.clone());
         part.debug_selector(move || selector)
     }
