@@ -36,6 +36,7 @@ use std::time::{Duration, Instant};
 use super::anim::{self, Course, GroupHoverExt, HoverColorsExt, Slots, Timing};
 use super::clock::Clock;
 use super::composer::{CHAT_PLACEHOLDER, PROMPT_PLACEHOLDER, PermissionCard, permission_card};
+use super::conversation_pick::Kind;
 use super::detail::{self, COLUMN, chat_px, column};
 use super::fonts::mono_text;
 use super::icons::icon;
@@ -1559,11 +1560,14 @@ fn page_view(
             .gap(px(2.))
             .tw_text_xs_by(scale)
             .text_color(MUTED_FG())
-            .children(
-                answered
-                    .into_iter()
-                    .map(|(at, text)| div().child(format!("{} {text}", clock.time_of_day(at)))),
-            )
+            .children(answered.into_iter().enumerate().map(|(i, (at, text))| {
+                let said = format!("{} {text}", clock.time_of_day(at));
+                div().child((detail.text_picks).text_in(
+                    Kind::Paragraph,
+                    format!("page-answered-{}-{i}", turn.uuid),
+                    said,
+                ))
+            }))
     });
     let (Some(entries), Some(parts), Some(range)) = (entries, parts, range) else {
         // Its entries are older than those loaded: they are read.
@@ -1765,7 +1769,11 @@ fn page_view(
                                     .child("✦"),
                             )
                         })
-                        .child(turns::heading_of(turn).to_owned()),
+                        .child((detail.text_picks).text_in(
+                            Kind::Block,
+                            format!("page-heading-{}", turn.uuid),
+                            turns::heading_of(turn).to_owned(),
+                        )),
                 )
                 .child(
                     div()

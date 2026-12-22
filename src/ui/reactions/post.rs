@@ -183,7 +183,9 @@ fn answer(post: &Post<'_>, detail: &Detail, scale: f32, cx: &Context<Root>) -> i
             )
             .children(run.error.clone().map(|e| div().text_color(MUTED_FG()).child(e)))
             .into_any_element(),
-        (None, Some(summary)) => detail::render_markdown(&key, summary, detail, cx).into_any_element(),
+        (None, Some(summary)) => {
+            detail::render_markdown(&key, summary, detail, &detail.text_picks, cx).into_any_element()
+        }
         (None, None) => div()
             .text_size(px(14.))
             .text_color(MUTED_FG())

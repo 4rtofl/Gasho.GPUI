@@ -1685,6 +1685,11 @@ impl TextInput {
         self.changed(cx);
     }
 
+    /// Whether the mouse, pressed in the field, is selecting its text.
+    pub(super) fn selecting(&self) -> bool {
+        self.selecting
+    }
+
     fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
         self.selecting = false;
         self.selecting_from = None;
