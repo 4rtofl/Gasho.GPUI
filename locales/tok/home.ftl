@@ -61,7 +61,7 @@ home-notifications = toki kama
 home-notifications-count = { " " }({ $count })
 home-notifications-spread = o lukin e ale
 home-notifications-stack = o wan
-home-notifications-read = mi lukin e ale
+home-notifications-read = o awen e ni: sina lukin e ale
 home-notifications-none = toki kama sin li lon ala
 
 ## The tokens

@@ -717,7 +717,7 @@ conversation-viewer-unsupported 75c19a86 a1e44d7b
 devices-agy-missing 66d217c3 832086d1
 devices-agy-needs-hub 1d211ff4 066034d4
 devices-all-latest 59548b84 e78652a0
-devices-already-starting 8d6b57e1 f8e9ba9f
+devices-already-starting 8d6b57e1 51a3771a
 devices-browsers 62beb5b6 63db670f
 devices-can-update 94c35c43 f6c7ea1d
 devices-cannot-update 843ce963 2c05a6b5
@@ -973,7 +973,7 @@ files-conflict-refused 536692f5 c05346e8
 files-create 77cf2429 a358723c
 files-creating 57e1eb51 a41af129
 files-crlf 2a64b600 d362237c
-files-discard-and-reload 8e8b9f77 8ead0555
+files-discard-and-reload 8e8b9f77 2bf23576
 files-discard-and-reload-question 807680ca aabedde7
 files-discard-question 1189e58c 885823ae
 files-edit 11f9049d 48140433
@@ -1160,7 +1160,7 @@ home-new-session 3ac0ca90 5fadca66
 home-notifications 4b6ded8a e75ca585
 home-notifications-count 5f6bbb1d f3b6ef81
 home-notifications-none 8e12f78e b2eb7097
-home-notifications-read e19311a7 48fc06ef
+home-notifications-read e19311a7 36e5a89e
 home-notifications-spread c600793b f3801600
 home-notifications-stack c99e8929 fb7f8b63
 home-operation-of-ended c3ac3035 5cc10b31
@@ -1374,7 +1374,7 @@ reactions-post-working f6e18729 03e34d97
 reactions-pr-of bf57db8a 154ac13e
 reactions-prompt 0b5231fe 07cac8e5
 reactions-requested-of af176df5 c1d53abd
-reactions-requested-of-me e72eb468 7c624a6a
+reactions-requested-of-me e72eb468 2f21192b
 reactions-result-failure 37d266e0 09850d92
 reactions-result-success 053461ce 9db7a3c6
 reactions-resume 20d5b0c3 77adcdfd

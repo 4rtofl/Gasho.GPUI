@@ -13,6 +13,7 @@ toki pona（トキポナ）の訳は、下の「単語」と「名前」だけ�
 - 文の始めも小文字で書きます。大文字にするのは名前だけです
 - ボタンは `o` で始めます（`o awen`）。状態の名前には `o` を付けません（`pini`）
 - Gasho は自分を `mi`、使う人を `sina` と言います。「〜しています…」は `mi … `、「〜できませんでした」は `mi ken ala …` です
+- ボタンや見出しでも、使う人は `sina` と書きます。`mi` にすると、Gasho のものを指します（「編集を捨てる」は `o weka e ante sina`）
 - 数は数字で書き、`mute`・`tu`・`luka` に置き換えません。数字は名詞の後ろに置きます（`tenpo pali 12`）。`wan` は「部分」と「一つになる」の意味でだけ使います
 - 「〜しています」と「〜しました」は同じ形になるので、途中のほうに `…` を付けます（`mi clone…`・`mi clone`）
 - 「使われた」は、使ったものを主語にして `ona li kepeken e nimi lili` のように書きます。`nimi lili li kepeken` は「トークンが使う」になります
@@ -58,6 +59,7 @@ toki pona（トキポナ）の訳は、下の「単語」と「名前」だけ�
 | つなぐ・つなぎ直す | `o linja`・`o linja sin` | |
 | フォーク | `o kama tu` | 2 つに分かれる |
 | 信頼する | `o pilin pona` | |
+| 既読にする | `o awen e ni: sina lukin e …` | 使う人が見たことを残す |
 | 予約する | `o pana lon tenpo kama` | あとの時に渡す |
 | タブを固定する | `o awen lon open` | 始めのほうに置いておく |
 

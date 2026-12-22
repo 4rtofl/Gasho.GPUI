@@ -72,7 +72,7 @@ files-conflict = sina open ante la ijo ante li ante e lipu ni (ken la ilo Claude
 # The same, as it is said after it was not saved for that.
 files-conflict-refused = mi awen ala e lipu. sina open ante la ijo ante li ante e lipu ni (ken la ilo Claude). sina awen e lipu sina la ante ona li weka.
 files-overwrite = o awen, o weka e ante ona
-files-discard-and-reload = o weka e ante mi, o lukin sin
+files-discard-and-reload = o weka e ante sina, o lukin sin
 # Questions, which OK and Cancel answer.
 files-discard-and-reload-question = sina wile ala wile weka e ante sina, li lukin sin e lipu?
 files-discard-question = ante sina li awen ala. sina wile ala wile weka e ona, li pini e ni?

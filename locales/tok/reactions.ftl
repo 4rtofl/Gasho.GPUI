@@ -96,7 +96,7 @@ reactions-if-result = pini li { $state }
 reactions-if-comment-by = toki lili tan { $author }
 # Also in an event, with the next two: of whom the review was requested, and whose PR it is.
 reactions-requested-of = wile lukin tawa { $reviewer }
-reactions-requested-of-me = wile lukin tawa mi
+reactions-requested-of-me = wile lukin tawa sina
 reactions-pr-of = PR tan { $author }
 
 ## The event that ran it

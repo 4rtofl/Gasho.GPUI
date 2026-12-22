@@ -138,7 +138,7 @@ devices-update-all-note = mi open lon sewi. nanpa pini li pini la mi sin e nanpa
 
 ## Why an update did not go
 
-devices-already-starting = mi open sin e ona
+devices-already-starting = mi open e pali sin
 devices-start-unconfirmed = mi sona ala e ni: ona li open ala open.
 devices-start-failed = mi ken ala open e pali sin.
 # Before ": " and the reason.
