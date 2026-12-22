@@ -241,6 +241,24 @@ test("a file of translations the app does not build in fails", () => {
   only(project.problems({ locked: false }), "about.ftl", "src/i18n.rs");
 });
 
+test("a text taken out of any one of the app's thirty languages fails, with the text and the language", () => {
+  const root = path.join(dir, "app");
+  for (const folder of ["src", "locales"]) fs.cpSync(path.join(ROOT, folder), path.join(root, folder), { recursive: true });
+  const tags = fs.readdirSync(path.join(root, "locales"), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+  assert.equal(tags.length, 30);
+  const ids = fs.readFileSync(path.join(root, "locales/ja/common.ftl"), "utf8").match(/^[a-z][\w-]*(?= =)/gm)!;
+  const lost = tags.map((tag, i) => {
+    const file = path.join(root, `locales/${tag}/common.ftl`);
+    const text = fs.readFileSync(file, "utf8");
+    const without = text.replace(new RegExp(`^${ids[i]} =.*\\n(?:[ }].*\\n)*`, "m"), "");
+    assert.notEqual(without, text, `${ids[i]} is in ${tag}`);
+    fs.writeFileSync(file, without);
+    return `${ids[i]} is not in locales/${tag}/:`;
+  });
+  const { problems } = check(root, { locked: true });
+  for (const say of lost) assert.ok(problems.some((problem) => problem.startsWith(say)), say);
+});
+
 test("this repository passes", () => {
   assert.deepEqual(check(ROOT, { locked: true }), { problems: [], written: [] });
 });
