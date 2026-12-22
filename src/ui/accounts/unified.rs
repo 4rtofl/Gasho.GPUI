@@ -355,8 +355,9 @@ fn state_only(m: &MachineInfo) -> Div {
         ))
 }
 
-/// What a row says under the account's name: its kind, its plan (an API connection: its model), and how it is unless it
-/// can be used (a logged-in account shows its plan alone: 「使えます」 tells nothing here).
+/// What a row says under the account's name: its kind, its plan (an API connection: its model), 「CVP」 for one of
+/// Claude Code set as in the Cyber Verification Program, and how it is unless it can be used (a logged-in account shows
+/// its plan alone: 「使えます」 tells nothing here).
 fn about(l: &Listed<'_>) -> String {
     let a = l.account;
     [
@@ -366,6 +367,8 @@ fn about(l: &Listed<'_>) -> String {
         } else {
             plan_label(a.plan.as_deref())
         },
+        (gasho_gpui::trial::CVP_MODEL_LABEL && l.provider == Provider::Claude && a.cvp == Some(true))
+            .then(|| "CVP".to_owned()),
         (a.status != "available").then(|| status_label(&a.status).to_owned()),
     ]
     .into_iter()
