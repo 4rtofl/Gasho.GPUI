@@ -7,6 +7,7 @@
 //! for the states of sessions. The colors a theme plugin can set (`--background` …, the neutral grays) are read as the
 //! screen is drawn ([`palette`]); Tailwind's other colors are the constants here.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
 
 use gasho_gpui::motion::Tween;
@@ -151,6 +152,17 @@ pub trait TwText: Styled + Sized {
 }
 
 impl<E: Styled> TwText for E {}
+
+/// Draws every window in the theme's `values` from now on ([`set`]), egpui's components with them. Whether a color
+/// changed.
+pub(super) fn draw_with(values: &BTreeMap<String, String>, cx: &mut App) -> bool {
+    let changed = set(values);
+    if changed {
+        set_egpui_theme(cx);
+        cx.refresh_windows();
+    }
+    changed
+}
 
 /// Sets egpui's theme, which its components draw with, in the colors in use: run it again as [`set`] changes them.
 pub(super) fn set_egpui_theme(cx: &mut App) {

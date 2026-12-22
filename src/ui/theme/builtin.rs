@@ -10,6 +10,9 @@ use std::collections::BTreeMap;
 
 use gasho_gpui::plugin::{PluginInfo, enabled_themes};
 
+mod ayu_dark;
+mod vscode_dark_2026;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::ui) enum BuiltinTheme {
     Gasho,
@@ -53,6 +56,14 @@ impl BuiltinTheme {
 
     /// Its colors by the variables' names, for [`super::set`]: none for Gasho's own.
     pub(in crate::ui) fn values(self) -> BTreeMap<String, String> {
-        BTreeMap::new()
+        let values: &[(&str, &str)] = match self {
+            Self::Gasho => &[],
+            Self::AyuDark => ayu_dark::VALUES,
+            Self::VscodeDark2026 => vscode_dark_2026::VALUES,
+        };
+        values
+            .iter()
+            .map(|&(name, value)| (name.to_owned(), value.to_owned()))
+            .collect()
     }
 }
