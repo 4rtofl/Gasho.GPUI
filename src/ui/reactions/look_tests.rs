@@ -345,8 +345,10 @@ fn an_emoji_not_offered_has_its_own_cell_at_the_end(app: &mut TestAppContext) {
     });
     edit(&root, cx);
     let elsewhere = at(cx, "reaction-emoji-23").expect("after the 23 offered");
-    let first = at(cx, "reaction-emoji-0").expect("offered");
-    assert_eq!(elsewhere.size, first.size, "as wide, alone in its row");
+    // The one above it: gpui rounds the edges of each to the screen's pixels, so that columns of one width differ by one.
+    let above = at(cx, "reaction-emoji-15").expect("offered");
+    assert_eq!(elsewhere.left(), above.left(), "under it");
+    assert_eq!(elsewhere.size, above.size, "as wide, alone in its row");
     let picked_look = border_alpha(cx, "reaction-emoji-23");
     assert!(picked_look > 0., "shown as the one picked");
     click(&root, cx, "reaction-emoji-0");
@@ -370,7 +372,7 @@ fn a_new_reaction_asks_its_working_server_then_its_name_then_its_emoji(app: &mut
     let (root, cx) = window(app, 1280., true, Route::Automations);
     and_working_servers(&root, cx, &[("m2", "mini")]);
     new_reaction(&root, cx);
-    let server = at(cx, "reaction-server").expect("two working servers: which one");
+    let server = at(cx, "reaction-server-field").expect("two working servers: which one");
     let name = at(cx, "reaction-dialog-glyph").expect("its glyph, beside its name");
     let emoji = at(cx, "reaction-emoji-none").expect("the emoji");
     assert!(server.bottom() < name.top(), "{server:?} over {name:?}");
