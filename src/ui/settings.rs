@@ -3002,6 +3002,16 @@ mod tests {
         let list = default_model_cards(&catalog, Some("claude-gone-1"), false);
         assert_eq!(card_names(&list)[0], "claude-gone-1*");
         assert!(list.cards[0].disabled);
+        assert_eq!(
+            list.cards[0].description.as_deref(),
+            Some("どの working server の一覧にもありません")
+        );
+        assert_eq!(list.picks[0], CardPick::Nothing);
+        // Fable is in no list where only the Pro plan is: named so, with why (gasho-web's `missing`).
+        let list = default_model_cards(&catalog, Some("fable"), false);
+        assert_eq!(card_names(&list)[0], "Fable*");
+        assert_eq!(list.cards[0].description.as_deref(), Some("Pro プランでは使えません"));
+        assert!(list.cards[0].disabled);
     }
 
     // 「届いていないとき・Beta が off のときは今の形のまま」: no list read, the five as before.
