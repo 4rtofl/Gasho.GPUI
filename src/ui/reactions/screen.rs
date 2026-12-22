@@ -669,6 +669,13 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
             .child(e.to_owned())
     });
     let conversation = match live.detail.as_ref().filter(|d| root.reactions.shows(r, d)) {
+        // Before the conversation open, as gasho-web's: what is written in its box stays with it.
+        _ if !r.machine.connected => notice(format!(
+            "{} はオフラインです。つながると、続きから会話できます。",
+            r.machine.name
+        ))
+        .debug_selector(|| "reaction-offline".into())
+        .into_any_element(),
         Some(detail) => conversation(root, live, detail, wide, cx),
         None => match reactions.chat_error(&key) {
             Some(why) => chat_failed(why, machine, id, stops, cx).into_any_element(),

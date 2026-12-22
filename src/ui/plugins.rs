@@ -16,7 +16,7 @@ use std::rc::Rc;
 use gasho_gpui::plugin::{
     self, PluginCatalog, PluginDaemonState, PluginInfo, PluginSetting, SettingKind, UpdateAll, UpdateTarget,
 };
-use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, NOT_CONNECTED};
+use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, NOT_CONNECTED, RESULT_LOST};
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, Rgba, SharedString, Stateful,
     Subscription, Task, Window, div, prelude::*, px,
@@ -159,19 +159,19 @@ impl Plugins {
     /// What was waited for will not be answered: the connection is gone. The removals and the settings' changes that
     /// waited are not sent on the next one, and 「すべて更新」 does not go on.
     pub(super) fn connection_lost(&mut self) {
-        const LOST: &str = gasho_gpui::state::RESULT_LOST;
         let requests: Vec<String> = self.pending.values().map(|p| p.request_id.clone()).collect();
         for request_id in requests {
-            let finished = self.finish(&request_id, false, Some(LOST.into()));
+            let finished = self.finish(&request_id, false, Some(RESULT_LOST.into()));
             if let Some((plugin, _)) = finished
                 && self.grid.removal.sent.remove(&plugin)
             {
-                self.errors.insert(plugin, LOST.into());
+                self.errors.insert(plugin, RESULT_LOST.into());
             }
         }
         for (plugin, changes) in self.changes.drain() {
             for (asked, _) in changes {
-                self.setting_errors.insert((plugin.clone(), asked.key), LOST.into());
+                self.setting_errors
+                    .insert((plugin.clone(), asked.key), RESULT_LOST.into());
             }
         }
         self.leave();
@@ -1108,14 +1108,8 @@ mod tests {
                 waiting(root, "b", "r2", Op::Remove, cx);
                 root.plugins.connection_lost();
                 assert!(root.plugins.pending.is_empty());
-                assert_eq!(
-                    root.plugins.errors["a"],
-                    "Gasho サーバーとの接続が切れたので、結果が分かりません。"
-                );
-                assert_eq!(
-                    root.plugins.errors["b"],
-                    "Gasho サーバーとの接続が切れたので、結果が分かりません。"
-                );
+                assert_eq!(root.plugins.errors["a"], RESULT_LOST);
+                assert_eq!(root.plugins.errors["b"], RESULT_LOST);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1327,11 +1321,7 @@ mod tests {
             root.plugins.connection_lost();
             assert!(root.plugins.pending.is_empty());
             for lost in ["limit", "token"] {
-                assert_eq!(
-                    root.plugins.setting_errors[&key(lost)],
-                    "Gasho サーバーとの接続が切れたので、結果が分かりません。",
-                    "{lost}"
-                );
+                assert_eq!(root.plugins.setting_errors[&key(lost)], RESULT_LOST, "{lost}");
             }
             // Connected again, only what is changed then is sent.
             let sent = connect_to(root, vec!["plugin.setting"], cx);
@@ -1369,10 +1359,7 @@ mod tests {
             assert_eq!(sent().expect("the change")["key"], "limit");
             root.plugins.connection_lost();
             assert!(!hidden(root));
-            assert_eq!(
-                why(root).as_deref(),
-                Some("Gasho サーバーとの接続が切れたので、結果が分かりません。")
-            );
+            assert_eq!(why(root).as_deref(), Some(RESULT_LOST));
 
             let sent = connect_to(root, KINDS.to_vec(), cx);
             change_and_remove(root, cx);
@@ -1703,10 +1690,7 @@ mod tests {
             root.plugins.connection_lost();
             assert!(root.plugins.pending.is_empty());
             assert!(!root.plugins.updating_all());
-            assert_eq!(
-                root.plugins.errors["a"],
-                "Gasho サーバーとの接続が切れたので、結果が分かりません。"
-            );
+            assert_eq!(root.plugins.errors["a"], RESULT_LOST);
 
             let sent = connect_to(root, vec!["plugin.enable", "plugin.update"], cx);
             root.start_plugin_update_all(targets[..1].to_vec(), cx);
