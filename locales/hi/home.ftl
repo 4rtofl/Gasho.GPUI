@@ -43,6 +43,7 @@ home-queued = कतार में { $count }
 home-session-tokens = { $total } टोकन
 home-session-tokens-with = इस सेशन में अब तक इस्तेमाल हुए टोकन (सबएजेंट सहित)
 home-session-tokens-without = इस सेशन में अब तक इस्तेमाल हुए टोकन (सबएजेंट के बिना)
+home-cost = ${ $cost }
 home-needs-permission = अनुमति का अनुरोध
 home-needs-answer = जवाब का इंतज़ार
 home-waits-for-answer = सवाल पर आपके जवाब का इंतज़ार है

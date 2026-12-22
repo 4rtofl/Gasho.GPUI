@@ -49,6 +49,7 @@ home-queued = { $count } in coda
 home-session-tokens = { $total } token
 home-session-tokens-with = Token usati finora da questa sessione (subagenti inclusi)
 home-session-tokens-without = Token usati finora da questa sessione (subagenti esclusi)
+home-cost = ${ $cost }
 home-needs-permission = Richiesta di autorizzazione
 home-needs-answer = In attesa di una risposta
 home-waits-for-answer = In attesa che tu risponda a una domanda

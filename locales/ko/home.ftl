@@ -43,6 +43,7 @@ home-queued = 전송 대기 { $count }
 home-session-tokens = { $total } 토큰
 home-session-tokens-with = 이 세션이 지금까지 사용한 토큰(서브에이전트 포함)
 home-session-tokens-without = 이 세션이 지금까지 사용한 토큰(서브에이전트 제외)
+home-cost = ${ $cost }
 home-needs-permission = 권한 요청
 home-needs-answer = 답변 대기
 home-waits-for-answer = 질문에 대한 답변을 기다리고 있습니다

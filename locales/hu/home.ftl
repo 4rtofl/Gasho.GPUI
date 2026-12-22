@@ -43,6 +43,7 @@ home-queued = { $count } küldésre vár
 home-session-tokens = { $total } token
 home-session-tokens-with = A munkamenet által eddig használt tokenek (alügynökökkel együtt)
 home-session-tokens-without = A munkamenet által eddig használt tokenek (alügynökök nélkül)
+home-cost = { $cost } $
 home-needs-permission = Engedélykérés
 home-needs-answer = Válaszra vár
 home-waits-for-answer = Választ vár egy kérdésre

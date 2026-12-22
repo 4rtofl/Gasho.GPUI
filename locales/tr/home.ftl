@@ -43,6 +43,7 @@ home-queued = Sırada: { $count }
 home-session-tokens = { $total } token
 home-session-tokens-with = Bu oturumun şimdiye kadar kullandığı token’lar (alt ajanlar dahil)
 home-session-tokens-without = Bu oturumun şimdiye kadar kullandığı token’lar (alt ajanlar hariç)
+home-cost = ${ $cost }
 home-needs-permission = İzin isteği
 home-needs-answer = Cevap bekliyor
 home-waits-for-answer = Bir soruyu cevaplamanızı bekliyor

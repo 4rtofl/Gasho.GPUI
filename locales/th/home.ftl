@@ -43,6 +43,7 @@ home-queued = รอส่ง { $count }
 home-session-tokens = { $total } โทเค็น
 home-session-tokens-with = โทเค็นที่เซสชันนี้ใช้ไปจนถึงตอนนี้ (รวมเอเจนต์ย่อย)
 home-session-tokens-without = โทเค็นที่เซสชันนี้ใช้ไปจนถึงตอนนี้ (ไม่รวมเอเจนต์ย่อย)
+home-cost = ${ $cost }
 home-needs-permission = คำขอสิทธิ์
 home-needs-answer = รอคำตอบ
 home-waits-for-answer = รอให้คุณตอบคำถาม

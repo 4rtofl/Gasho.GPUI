@@ -51,6 +51,7 @@ home-queued = { $count } în coadă
 home-session-tokens = Tokeni: { $total }
 home-session-tokens-with = Tokenii folosiți până acum de această sesiune (inclusiv de subagenți)
 home-session-tokens-without = Tokenii folosiți până acum de această sesiune (fără cei ai subagenților)
+home-cost = ${ $cost }
 home-needs-permission = Cerere de permisiune
 home-needs-answer = Așteaptă răspuns
 home-waits-for-answer = Așteaptă răspunsul la o întrebare

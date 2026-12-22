@@ -46,6 +46,7 @@ home-queued = { $count } ausstehend
 home-session-tokens = { $total } Tokens
 home-session-tokens-with = Bisher in dieser Sitzung verbrauchte Tokens (einschließlich Subagenten)
 home-session-tokens-without = Bisher in dieser Sitzung verbrauchte Tokens (ohne Subagenten)
+home-cost = { $cost } $
 home-needs-permission = Berechtigungsanfrage
 home-needs-answer = Wartet auf Antwort
 home-waits-for-answer = Wartet auf Ihre Antwort auf eine Frage

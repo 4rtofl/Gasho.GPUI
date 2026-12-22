@@ -49,6 +49,7 @@ home-queued = { $count } i kö
 home-session-tokens = { $total } tokens
 home-session-tokens-with = Tokens som sessionen har använt hittills (inklusive subagenter)
 home-session-tokens-without = Tokens som sessionen har använt hittills (exklusive subagenter)
+home-cost = ${ $cost }
 home-needs-permission = Behörighetsbegäran
 home-needs-answer = Väntar på svar
 home-waits-for-answer = Väntar på att du ska svara på en fråga

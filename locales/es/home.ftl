@@ -49,6 +49,7 @@ home-queued = { $count } en cola
 home-session-tokens = { $total } tokens
 home-session-tokens-with = Tokens que ha usado esta sesión hasta ahora (incluidos los subagentes)
 home-session-tokens-without = Tokens que ha usado esta sesión hasta ahora (sin los subagentes)
+home-cost = ${ $cost }
 home-needs-permission = Solicitud de permiso
 home-needs-answer = Espera una respuesta
 home-waits-for-answer = Espera a que respondas a una pregunta

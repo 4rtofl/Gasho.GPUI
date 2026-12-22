@@ -43,6 +43,7 @@ home-queued = পাঠানোর অপেক্ষায় { $count }
 home-session-tokens = { $total } টোকেন
 home-session-tokens-with = এই সেশনে এখন পর্যন্ত ব্যবহৃত টোকেন (সাবএজেন্টসহ)
 home-session-tokens-without = এই সেশনে এখন পর্যন্ত ব্যবহৃত টোকেন (সাবএজেন্ট বাদে)
+home-cost = ${ $cost }
 home-needs-permission = অনুমতির অনুরোধ
 home-needs-answer = উত্তরের অপেক্ষায়
 home-waits-for-answer = একটি প্রশ্নে আপনার উত্তরের অপেক্ষায়

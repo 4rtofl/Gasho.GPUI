@@ -43,6 +43,7 @@ home-queued = { $count } 則待傳送
 home-session-tokens = { $total } token
 home-session-tokens-with = 這個工作階段到目前為止使用的 token（包含子代理程式）
 home-session-tokens-without = 這個工作階段到目前為止使用的 token（不含子代理程式）
+home-cost = ${ $cost }
 home-needs-permission = 權限要求
 home-needs-answer = 等你回答
 home-waits-for-answer = 等你回答問題

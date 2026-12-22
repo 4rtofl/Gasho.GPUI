@@ -52,6 +52,7 @@ home-queued = { $count } jonossa
 home-session-tokens = { $total } tokenia
 home-session-tokens-with = Tokenit, jotka tämä istunto on tähän mennessä käyttänyt (sis. aliagentit)
 home-session-tokens-without = Tokenit, jotka tämä istunto on tähän mennessä käyttänyt (ei sis. aliagentteja)
+home-cost = { $cost } $
 home-needs-permission = Lupapyyntö
 home-needs-answer = Odottaa vastausta
 home-waits-for-answer = Odottaa, että vastaat kysymykseen

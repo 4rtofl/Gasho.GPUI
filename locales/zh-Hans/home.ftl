@@ -43,6 +43,7 @@ home-queued = { $count } 条待发送
 home-session-tokens = { $total } token
 home-session-tokens-with = 此会话至今使用的 token（含子智能体）
 home-session-tokens-without = 此会话至今使用的 token（不含子智能体）
+home-cost = ${ $cost }
 home-needs-permission = 权限请求
 home-needs-answer = 等待回答
 home-waits-for-answer = 正在等你回答问题

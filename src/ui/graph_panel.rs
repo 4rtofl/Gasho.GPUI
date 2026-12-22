@@ -772,9 +772,9 @@ fn commit_row(
 /// says a time at length (“59 minutes ago”).
 fn time_width() -> f32 {
     const HOUR: f64 = 3_600_000.;
-    let times = [59. / 60., 23., 48., 30. * 24.].map(|hours| relative_time(0., hours * HOUR).chars().count());
+    let times = [59. / 60., 23., 48., 300. * 24.].map(|hours| relative_time(0., hours * HOUR).chars().count());
     match times.into_iter().max() {
-        Some(letters @ 9..) => 90. + 6.5 * letters.saturating_sub(14) as f32,
+        Some(letters @ 9..) => (6.6 * letters as f32).max(90.),
         _ => 64.,
     }
 }

@@ -43,6 +43,7 @@ home-queued = { $count } đang chờ gửi
 home-session-tokens = { $total } token
 home-session-tokens-with = Số token phiên này đã dùng đến nay (gồm cả subagent)
 home-session-tokens-without = Số token phiên này đã dùng đến nay (không gồm subagent)
+home-cost = ${ $cost }
 home-needs-permission = Yêu cầu cấp quyền
 home-needs-answer = Chờ câu trả lời
 home-waits-for-answer = Đang chờ bạn trả lời câu hỏi

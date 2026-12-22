@@ -53,6 +53,7 @@ home-queued = { $count } w kolejce
 home-session-tokens = Tokeny: { $total }
 home-session-tokens-with = Tokeny zużyte dotąd w tej sesji (z subagentami)
 home-session-tokens-without = Tokeny zużyte dotąd w tej sesji (bez subagentów)
+home-cost = ${ $cost }
 home-needs-permission = Prośba o zgodę
 home-needs-answer = Czeka na odpowiedź
 home-waits-for-answer = Czeka na Twoją odpowiedź na pytanie

@@ -49,6 +49,8 @@ home-queued = 送信待ち { $count }
 home-session-tokens = { $total } トークン
 home-session-tokens-with = このセッションでこれまでに使ったトークン（サブエージェントを含む）
 home-session-tokens-without = このセッションでこれまでに使ったトークン（サブエージェントを除く）
+# What a session has cost, on its card. { $cost }: US dollars, such as 1.27.
+home-cost = ${ $cost }
 # What a waiting session waits for, where there is little room, and in words.
 home-needs-permission = 権限の確認
 home-needs-answer = 回答待ち

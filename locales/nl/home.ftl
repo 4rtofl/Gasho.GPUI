@@ -49,6 +49,7 @@ home-queued = { $count } in wachtrij
 home-session-tokens = { $total } tokens
 home-session-tokens-with = Tokens die deze sessie tot nu toe heeft gebruikt (inclusief subagents)
 home-session-tokens-without = Tokens die deze sessie tot nu toe heeft gebruikt (zonder subagents)
+home-cost = ${ $cost }
 home-needs-permission = Toestemmingsverzoek
 home-needs-answer = Wacht op antwoord
 home-waits-for-answer = Wacht tot je een vraag beantwoordt

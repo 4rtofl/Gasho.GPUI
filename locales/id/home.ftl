@@ -43,6 +43,7 @@ home-queued = { $count } dalam antrean
 home-session-tokens = { $total } token
 home-session-tokens-with = Token yang sudah digunakan sesi ini (termasuk subagen)
 home-session-tokens-without = Token yang sudah digunakan sesi ini (tidak termasuk subagen)
+home-cost = ${ $cost }
 home-needs-permission = Permintaan izin
 home-needs-answer = Menunggu jawaban
 home-waits-for-answer = Menunggu Anda menjawab pertanyaan

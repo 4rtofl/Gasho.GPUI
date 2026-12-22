@@ -1073,6 +1073,7 @@ graph-upstream-gone-tip bbbab67b 3704d7d1
 home-breakdown eb8a9d56 9dcef32a
 home-breakdown-none 900c8348 5eecaec0
 home-busy da90c790 df4eb5a7
+home-cost fcc03b80 fcc03b80
 home-day-before 17c65a07 0f4fe96a
 home-did-add-plugin 5baee16b 8ad9ee52
 home-did-add-repo 69fd76a1 1826266a

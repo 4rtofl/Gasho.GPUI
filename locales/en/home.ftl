@@ -55,6 +55,8 @@ home-queued = { $count } queued
 home-session-tokens = { $total } tokens
 home-session-tokens-with = Tokens this session has used so far (including subagents)
 home-session-tokens-without = Tokens this session has used so far (not including subagents)
+# What a session has cost, on its card. { $cost }: US dollars, such as 1.27.
+home-cost = ${ $cost }
 # What a waiting session waits for, where there is little room, and in words.
 home-needs-permission = Permission request
 home-needs-answer = Waiting for an answer

@@ -12,7 +12,7 @@ use gasho_gpui::i18n::{self, ENGLISH, JAPANESE, Language, resolve};
 use gasho_gpui::trial::LANGUAGES;
 use gpui::{
     App, Context, Div, Entity, Focusable, FontWeight, KeyDownEvent, Role, ScrollHandle, SharedString, Window, div,
-    point, prelude::*, px,
+    point, prelude::*, px, relative,
 };
 use std::cell::OnceCell;
 
@@ -394,7 +394,8 @@ fn picture(language: &'static Language) -> Div {
         .child(
             div()
                 .flex_none()
-                .w(px(124.))
+                .min_w(px(124.))
+                .max_w(relative(0.5))
                 .h_full()
                 .flex()
                 .flex_col()

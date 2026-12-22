@@ -43,6 +43,7 @@ home-queued = { $count } dalam baris gilir
 home-session-tokens = { $total } token
 home-session-tokens-with = Token yang digunakan oleh sesi ini setakat ini (termasuk subejen)
 home-session-tokens-without = Token yang digunakan oleh sesi ini setakat ini (tidak termasuk subejen)
+home-cost = ${ $cost }
 home-needs-permission = Permintaan kebenaran
 home-needs-answer = Menunggu jawapan
 home-waits-for-answer = Menunggu anda menjawab soalan

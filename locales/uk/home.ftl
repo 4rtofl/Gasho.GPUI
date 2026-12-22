@@ -53,6 +53,7 @@ home-queued = У черзі: { $count }
 home-session-tokens = Токени: { $total }
 home-session-tokens-with = Токени, використані цим сеансом досі (із субагентами)
 home-session-tokens-without = Токени, використані цим сеансом досі (без субагентів)
+home-cost = ${ $cost }
 home-needs-permission = Запит дозволу
 home-needs-answer = Чекає на відповідь
 home-waits-for-answer = Чекає, доки ви відповісте на запитання

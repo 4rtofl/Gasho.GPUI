@@ -51,6 +51,7 @@ home-queued = { $count } ve frontě
 home-session-tokens = { $total } tokenů
 home-session-tokens-with = Tokeny, které tato relace zatím spotřebovala (včetně subagentů)
 home-session-tokens-without = Tokeny, které tato relace zatím spotřebovala (bez subagentů)
+home-cost = ${ $cost }
 home-needs-permission = Žádost o povolení
 home-needs-answer = Čeká na odpověď
 home-waits-for-answer = Čeká, až odpovíte na otázku

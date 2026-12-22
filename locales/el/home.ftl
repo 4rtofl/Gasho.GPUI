@@ -49,6 +49,7 @@ home-queued = { $count } στην ουρά
 home-session-tokens = { $total } token
 home-session-tokens-with = Token που έχει χρησιμοποιήσει έως τώρα αυτή η συνεδρία (μαζί με τους υποπράκτορες)
 home-session-tokens-without = Token που έχει χρησιμοποιήσει έως τώρα αυτή η συνεδρία (χωρίς τους υποπράκτορες)
+home-cost = ${ $cost }
 home-needs-permission = Αίτημα άδειας
 home-needs-answer = Αναμονή απάντησης
 home-waits-for-answer = Περιμένει να απαντήσετε σε ερώτηση
