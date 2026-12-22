@@ -13,10 +13,10 @@ use std::hash::{Hash, Hasher};
 use gasho_gpui::state::ClientToHub;
 use gasho_gpui::worktree::grouping::{self, Group, Grouping};
 use gasho_gpui::worktree::{self, Row};
-use gpui::{App, Context, Pixels, Point, Window};
+use gpui::{App, Context, KeyDownEvent, Pixels, Point, Window};
 
 use super::super::sortable::{Dropped, moved, previewed};
-use super::super::{Placing, Refused, Root, Screen};
+use super::super::{Placing, Refused, Root, Screen, sort_key};
 use super::List;
 
 /// A list of the sidebar whose items are dragged into another order.
@@ -391,6 +391,17 @@ impl Root {
         true
     }
 
+    /// Alt+↑↓ with the focus on the item `id` of `list`: it goes one place up or down, whichever was pressed last.
+    pub(super) fn sort_focused(&mut self, event: &KeyDownEvent, list: &SortList, id: &str, cx: &mut Context<Self>) {
+        let Some(step) = sort_key(&event.keystroke) else {
+            return;
+        };
+        let pressed = self.sidebar.focused.replace((list.clone(), id.to_owned()));
+        self.step_sorted(step, cx);
+        self.sidebar.focused = pressed;
+        cx.stop_propagation();
+    }
+
     fn drop_sorted(&mut self, dropped: Dropped<SortList>, cx: &mut Context<Self>) {
         if let Some(next) = dropped.next(&self.sort_ids(&dropped.list)) {
             self.reorder(dropped.list, next, cx);
@@ -490,7 +501,7 @@ impl Root {
         );
         self.sidebar.move_error = None;
         if self.sidebar.placing.is_empty() {
-            // Of a drop whose other answers were lost with the connection.
+            // Of a drop whose other answers were left with the sign-out.
             self.sidebar.refused.clear();
         }
         self.sidebar.drops += 1;

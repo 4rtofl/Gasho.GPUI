@@ -627,6 +627,8 @@ pub(super) fn render_conversation(
         .min_h_0()
         .flex()
         .flex_col()
+        // As the conversation ([`super::parts`]): the box's own group in it comes after ([`Root::tab_session`]).
+        .tab_group()
         // A click in the conversation, as its rows or its pages draw it, leaves the message box, as it takes a page's
         // focus from gasho-web's. Caught on the way in, as the box's own click is (see `composer`): that one comes
         // after, the box being inside, and takes it back.

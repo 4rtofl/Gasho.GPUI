@@ -15,6 +15,8 @@ use super::anim::{HoverColorsExt, spinner};
 use super::icons::icon;
 use super::parts::RootLayers;
 use super::scrollbar::ScrollbarsExt;
+use super::session_tabs::TabSort;
+use super::tab_stops::{KeyedExt, Stops, act};
 use super::theme::*;
 use super::{Live, OutsideBanner, Popover, Root, Route, session_tabs};
 
@@ -30,6 +32,7 @@ pub(super) fn render_worktree(
     live: &Live,
     route_machine: &str,
     entry: Option<&WorktreeEntry>,
+    tabs: &TabSort,
     popover: Option<Popover>,
     outside_banner: Option<OutsideBanner>,
     layers: RootLayers,
@@ -65,7 +68,7 @@ pub(super) fn render_worktree(
                             .gap_4()
                             .tw_text_sm()
                             .text_color(MUTED_FG())
-                            .child(home_link("worktree-home", LINE, cx))
+                            .child(home_link("worktree-home", LINE, &tabs.stops, cx))
                             .child(if live.machines.received {
                                 "この worktree はサイドバーにありません。"
                             } else {
@@ -83,13 +86,17 @@ pub(super) fn render_worktree(
             .find(|repo| repo.worktrees.iter().any(|w| w.path == entry.path))
     });
     let key = entry.key.clone();
+    let forget = act(cx, move |this, _, cx| {
+        this.forget_worktree(&key);
+        this.replacing(cx, |this, cx| this.go(Route::Home, cx));
+    });
     div()
         .flex_1().min_w_0().h_full().flex().flex_col()
         .when_some(outside_banner, |b, banner| b.child(session_tabs::render_outside_banner(banner, super::window_controls::shown(), cx)))
-        .when_some(machine, |b, machine| b.child(session_tabs::render_worktree_tabs(live, machine, popover, layers, narrow, cx)))
+        .when_some(machine, |b, machine| b.child(session_tabs::render_worktree_tabs(live, machine, tabs, popover, layers, narrow, cx)))
         .child(div().id("worktree-page").flex_1().min_h_0().overflow_y_scroll().child(
             div().mx_auto().w_full().max_w(px(768.)).p_6().flex().flex_col().gap_4().tw_text_sm().text_color(MUTED_FG())
-                .child(home_link("worktree-home", SPACED, cx))
+                .child(home_link("worktree-home", SPACED, &tabs.stops, cx))
                 .child(div().min_w_0().debug_selector(|| "worktree-name".into())
                     .child(div().truncate().tw_text_lg().font_weight(FontWeight::SEMIBOLD).text_color(FOREGROUND()).child(entry.title().to_owned()))
                     .child(div().truncate().tw_text_xs().child(worktree_place(entry))))
@@ -99,12 +106,10 @@ pub(super) fn render_worktree(
                         let repo = entry.repo.as_ref().map_or_else(String::new, |r| format!("（{r}）"));
                         b.child(format!("登録したリポジトリ{repo}の worktree なので、git の一覧にあるあいだはサイドバーに出ます。"))
                     }
-                    None => b.child(div().flex().child(
-                        super::dialogs::secondary("worktree-forget", "サイドバーから外す", true).on_click(cx.listener(move |this, _, _, cx| {
-                            this.forget_worktree(&key);
-                            this.replacing(cx, |this, cx| this.go(Route::Home, cx));
-                        })),
-                    )),
+                    None => b.child(div().flex().child(tabs.stops.stop("worktree-forget", cx).button(
+                        super::dialogs::secondary("worktree-forget", "サイドバーから外す", true),
+                        Some(forget),
+                    ))),
                 })
         ).scrollbars())
         .into_any_element()
@@ -123,7 +128,12 @@ pub(super) enum NotShown {
 }
 
 /// The page of a session that is not shown (gasho-web's `SessionNotShown`): 「ホーム」, and why.
-pub(super) fn render_session_not_shown(why: &NotShown, layers: &RootLayers<'_>, cx: &Context<Root>) -> AnyElement {
+pub(super) fn render_session_not_shown(
+    why: &NotShown,
+    stops: &Stops,
+    layers: &RootLayers<'_>,
+    cx: &Context<Root>,
+) -> AnyElement {
     let said = match why {
         NotShown::Starting(_) => div()
             .debug_selector(|| "session-starting".into())
@@ -161,7 +171,7 @@ pub(super) fn render_session_not_shown(why: &NotShown, layers: &RootLayers<'_>, 
                         .p_6()
                         .tw_text_sm()
                         .text_color(MUTED_FG())
-                        .child(home_link("session-home", LINE, cx))
+                        .child(home_link("session-home", LINE, stops, cx))
                         .child(said.mt_4()),
                 )
                 .scrollbars(),
@@ -176,7 +186,7 @@ const SPACED: f32 = 16.;
 
 /// 「ホーム」 above the page (gasho-web's `HomeLink` and `BackLink`): an `inline-flex` button at the top of the line it
 /// is on, `line` high.
-fn home_link(id: &'static str, line: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
+fn home_link(id: &'static str, line: f32, stops: &Stops, cx: &Context<Root>) -> impl IntoElement + use<> {
     div().flex().items_start().h(px(line)).child(
         div()
             .id(id)
@@ -189,7 +199,9 @@ fn home_link(id: &'static str, line: f32, cx: &Context<Root>) -> impl IntoElemen
             .hover_now(|b| b.text_color(FOREGROUND()))
             .child(icon("arrow-left", 14., MUTED_FG()))
             .child("ホーム")
-            .on_click(cx.listener(|this, _, _, cx| this.go(Route::Home, cx))),
+            .on_click(cx.listener(|this, _, _, cx| this.go(Route::Home, cx)))
+            .keyed(&stops.stop(id, cx), act(cx, |this, _, cx| this.go(Route::Home, cx)))
+            .button_outline(),
     )
 }
 
@@ -322,6 +334,9 @@ pub(super) fn render_notice(notice: SharedString, narrow: bool, cx: &Context<Roo
                 })),
         )
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod key_tests;
 
 #[cfg(test)]
 mod tests {

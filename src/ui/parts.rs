@@ -285,6 +285,8 @@ impl Parts {
         div()
             .absolute()
             .inset_0()
+            // Drawn before [`Root`], Tab goes through it after the sidebar and the tabs ([`Root::tab_session`]).
+            .tab_group()
             .child(drawn_at(move || {
                 let place = spot.get()?;
                 let view = AnyView::from(conversation).cached(StyleRefinement::default().size_full());
@@ -316,7 +318,7 @@ impl Parts {
         let spot = self.dock_spot.clone();
         let dock = self.dock.clone();
         let over_dock = (self.dock_spot.clone(), self.over_dock.clone());
-        div()
+        let dock = div()
             .absolute()
             .inset_0()
             .child(drawn_at(move || {
@@ -328,7 +330,9 @@ impl Parts {
                 let (spot, layer) = over_dock;
                 let place = spot.get()?;
                 Some((AnyView::from(layer).into_any_element(), place.bounds, place.mask))
-            }))
+            }));
+        // Two groups deep, as the message box, which it comes after ([`Root::tab_session`]).
+        div().absolute().inset_0().tab_group().child(dock.tab_group())
     }
 }
 

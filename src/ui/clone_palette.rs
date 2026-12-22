@@ -39,6 +39,7 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::palette;
 use super::skeleton::{Round, skeleton};
+use super::tab_stops::{self, KeyedExt, Stops, act};
 use super::theme::{
     AMBER, AMBER_300, AMBER_400, EMERALD_400, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_LG, RED_300, RED_400,
     SURFACE, SURFACE_HOVER, SURFACE_RAISED, TwShadow, TwText, alpha, border,
@@ -214,6 +215,8 @@ pub struct ClonePalette {
     pub(super) scroll: ScrollHandle,
     /// Where the keys go once the box has gone (the clone started).
     pub(super) list_focus: FocusHandle,
+    /// The ×s of what was picked, which Tab goes to from the box.
+    pub(super) stops: Stops,
     /// Draws the time the clone has taken again each second.
     tick: Option<Task<()>>,
 }
@@ -228,6 +231,7 @@ impl ClonePalette {
             follow: Cell::new(false),
             scroll: ScrollHandle::new(),
             list_focus: cx.focus_handle(),
+            stops: Stops::default(),
             tick: None,
         }
     }
@@ -1261,16 +1265,41 @@ impl Root {
     /// Whether the keys are with the palette's list or a chip's ×.
     pub(super) fn clone_palette_focused(&self, window: &Window, cx: &App) -> bool {
         matches!(&self.screen, Screen::Connected(live)
-            if palette_of(live).is_some_and(|d| d.list_focus.contains_focused(window, cx)))
+        if palette_of(live).is_some_and(|d| {
+            d.list_focus.contains_focused(window, cx) || d.step.in_input() && d.stops.focused(window)
+        }))
     }
 
-    /// The keys the palette takes before its box: ↑↓, Enter, Tab, and Backspace in the empty box.
+    /// Tab (Shift+Tab, `back`) goes round the ×s of what was picked and the box, and nowhere without the box: the keys
+    /// stay in the dialog (Radix's focus trap).
+    fn clone_palette_tab(&self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let Some(d) = palette_of(live).filter(|d| d.step.in_input()) else {
+            return;
+        };
+        let field = self.focus(CLONE_QUERY, cx);
+        tab_stops::round_until(back, window, cx, |window, _| {
+            d.stops.focused(window) || field.is_focused(window)
+        });
+        super::focus_ring::moved_by_key(window, cx);
+    }
+
+    /// The keys the palette takes before its box: ↑↓, Enter, Tab, and Backspace in the empty box. On the × of what was
+    /// picked, Tab alone: the others are the ×'s.
     fn clone_palette_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.inputs[CLONE_QUERY].read(cx).is_composing() {
             return;
         }
         let keystroke = &event.keystroke;
         if keystroke.modifiers.modified() && !(keystroke.key == "tab" && keystroke.modifiers.shift) {
+            return;
+        }
+        let on_x = keystroke.key != "tab"
+            && matches!(&self.screen, Screen::Connected(live)
+            if palette_of(live).is_some_and(|d| d.stops.focused(window)));
+        if on_x {
             return;
         }
         let taken = match keystroke.key.as_str() {
@@ -1286,8 +1315,10 @@ impl Root {
                 self.clone_palette_enter(window, cx);
                 true
             }
-            // The keys stay in the dialog (Radix's focus trap); the chips' × are left to the pointer.
-            "tab" => true,
+            "tab" => {
+                self.clone_palette_tab(keystroke.modifiers.shift, window, cx);
+                true
+            }
             "backspace"
                 if self.focus(CLONE_QUERY, cx).is_focused(window)
                     && self.inputs[CLONE_QUERY].read(cx).text().is_empty() =>
@@ -1342,6 +1373,7 @@ pub(super) fn render(
             repo.label.clone(),
             repo.spec.clone(),
             back,
+            &d.stops,
             cx,
         ));
     }
@@ -1353,6 +1385,7 @@ pub(super) fn render(
             format!("…/{name}"),
             format!("{} {}", place.machine_name, place.path),
             back,
+            &d.stops,
             cx,
         ));
     }
@@ -1516,9 +1549,11 @@ fn chip(
     label: String,
     title: String,
     back: Option<(&'static str, Action)>,
+    stops: &Stops,
     cx: &Context<Root>,
-) -> impl IntoElement {
+) -> impl IntoElement + use<> {
     let has_back = back.is_some();
+    let stop = stops.stop(id, cx);
     div()
         .id(id)
         .debug_selector(move || id.into())
@@ -1539,6 +1574,7 @@ fn chip(
         .when(!has_back, |b| b.px(px(10.)))
         .child(div().min_w_0().truncate().child(label))
         .when_some(back, |b, (_label, action)| {
+            let by_key = action.clone();
             b.child(
                 div()
                     .id(SharedString::from(format!("{id}-back")))
@@ -1560,7 +1596,13 @@ fn chip(
                             .group_hover_now(SharedString::from(format!("{id}-back")), |s| s.text_color(FOREGROUND())),
                     )
                     .hover_colors(HoverColors::default().bg(gpui::transparent_black(), SURFACE_HOVER()))
-                    .hover_group(SharedString::from(format!("{id}-back"))),
+                    .hover_group(SharedString::from(format!("{id}-back")))
+                    .keyed(
+                        &stop,
+                        act(cx, move |this, window, cx| {
+                            this.clone_palette_run(by_key.clone(), window, cx)
+                        }),
+                    ),
             )
         })
         .with_transition(
@@ -2173,6 +2215,69 @@ mod root_tests {
         let highlight = cx.debug_bounds("spotlight-search-highlight").expect("drawn");
         assert_eq!((highlight.top(), highlight.size.height), (row.top(), row.size.height));
         assert_eq!((row.left() - list.left(), list.right() - row.right()), (px(6.), px(6.)));
+    }
+
+    // gasho-web's dialog (Radix's) holds Tab among its buttons and its box: the × of what was picked, then the box. Enter
+    // on a × goes back to that, and the box has the keys again.
+    #[gpui::test]
+    fn tab_goes_round_the_x_of_what_was_picked_and_the_box_and_enter_takes_it_off(app: &mut gpui::TestAppContext) {
+        let (root, cx) = palette_window(app);
+        let at = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| root.read(cx).focus_described(window, cx))
+        };
+        let press = |cx: &mut VisualTestContext, keys: &str| {
+            cx.simulate_keystrokes(keys);
+            cx.run_until_parked();
+        };
+        let (field, repo, place_chip) = (
+            format!("input {CLONE_QUERY}"),
+            "clone:clone-palette-chip-repo",
+            "clone:clone-palette-chip-place",
+        );
+        cx.update(|window, cx| root.update(cx, |root, cx| root.open_clone_palette(window, cx)));
+        cx.run_until_parked();
+        // Nothing is picked: the box alone.
+        press(cx, "tab");
+        assert_eq!(at(&root, cx), field);
+        press(cx, "shift-tab");
+        assert_eq!(at(&root, cx), field);
+
+        let to_the_name = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| root.set_value(CLONE_QUERY, "owner/repo", cx));
+            cx.run_until_parked();
+            for _ in 0..2 {
+                cx.simulate_keystrokes("enter");
+                cx.run_until_parked();
+            }
+            assert!(matches!(step(root, cx), Step::Name { .. }));
+        };
+        to_the_name(&root, cx);
+        press(cx, "shift-tab");
+        assert_eq!(at(&root, cx), place_chip);
+        press(cx, "shift-tab");
+        assert_eq!(at(&root, cx), repo);
+        press(cx, "shift-tab");
+        assert_eq!(at(&root, cx), field, "round to the box");
+        press(cx, "tab");
+        assert_eq!(at(&root, cx), repo);
+        press(cx, "tab");
+        assert_eq!(at(&root, cx), place_chip);
+        press(cx, "enter");
+        assert_eq!(
+            step(&root, cx),
+            Step::Place {
+                repo: picked("owner/repo")
+            }
+        );
+        assert_eq!(at(&root, cx), field, "the box has the keys again");
+
+        press(cx, "shift-tab");
+        assert_eq!(at(&root, cx), repo);
+        press(cx, "space");
+        assert_eq!(step(&root, cx), Step::Repo);
+        assert_eq!(at(&root, cx), field);
+        // In the box, Enter picks its row as before.
+        to_the_name(&root, cx);
     }
 
     // gasho-web's list shrinks (`min-h-0 shrink`) in a window too low for the whole palette: the steps under it stay in
