@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The conditions of 4rtofl/Gasho.GPUI#661, tried on Gasho Canary's window through a gasho-hub of the test's own
-//! (Linux), and on the parts under it; those of 4rtofl/Gasho.GPUI#709, on a workbook; and those of
-//! 4rtofl/Gasho.GPUI#731, on a CSV and a TSV.
+//! (Linux), and on the parts under it; those of 4rtofl/Gasho.GPUI#709, on a workbook; those of 4rtofl/Gasho.GPUI#731,
+//! on a CSV and a TSV; and those of 4rtofl/Gasho.GPUI#748, on a database.
 
 use super::formats::{Contents, Format, kind};
 use super::local::{is_program, keep, local_name};
@@ -1017,5 +1017,208 @@ mod window {
         assert!(drawn(cx, "file-viewer-heading 品名"));
         assert_eq!(rows_drawn(cx), Vec::<usize>::new());
         assert!(!drawn(cx, "file-viewer-picked 2 行め · 品名 "));
+    }
+
+    // The conditions of 4rtofl/Gasho.GPUI#748. What is read of a database is tried in `sqlite/tests.rs`.
+
+    /// A process that reads a database of two tables, as `sqlite.rs` answers one: `$0` is the part asked for, 1 the
+    /// first rows of the first table and 2 those of the second. A cell starts with DEL, with U+0080 when it has a
+    /// number, and with U+0081 when it says what is there in place of a value.
+    fn two_tables() -> Command {
+        sh(r#"cat > /dev/null
+            case "$0" in
+            0)
+                printf '{"tables":{"tables":['
+                printf '{"name":"fruit","rows":4,"columns":[{"name":"id","kind":"INTEGER"},{"name":"name","kind":"TEXT"}]},'
+                printf '{"name":"orders","rows":1,"columns":[{"name":"code","kind":""}]}],"wal":true}}' ;;
+            1)
+                printf '{"rows":{"rows":["\302\2001\177りんご","\302\2002\302\201NULL","\302\2003\177NULL","\302\2004"],'
+                printf '"widths":[1,6],"merged":[],"cut":false}}' ;;
+            2)
+                printf '{"rows":{"rows":["\302\201バイナリ 3 B"],"widths":[12],"merged":[],"cut":false}}' ;;
+            *) exit 1 ;;
+            esac"#)
+    }
+
+    fn opened_database<'a>(
+        app: &'a mut TestAppContext,
+        hub: &Server,
+        reader: fn() -> Command,
+    ) -> (Entity<Root>, &'a mut VisualTestContext) {
+        let (root, cx) = window(app, hub, reader);
+        sent(&root, cx, "/repo/app.db");
+        click(&root, cx, "sent-file-chip");
+        (root, cx)
+    }
+
+    // Conditions 1, 4 and 5.
+    #[test]
+    fn a_database_shows_its_tables_and_the_rows_of_the_one_pressed() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, two_tables);
+        for part in [
+            "file-viewer-database-table fruit 4 行",
+            "file-viewer-database-table orders 1 行",
+            "file-viewer-database-wal",
+            "file-viewer-heading id INTEGER",
+            "file-viewer-heading name TEXT",
+            "file-viewer-cell A1 1",
+            "file-viewer-cell B1 りんご",
+            // Nothing, a text of the same letters, and an empty one.
+            "file-viewer-cell-said B2 NULL",
+            "file-viewer-cell B3 NULL",
+            "file-viewer-row 4",
+        ] {
+            assert!(drawn(cx, part), "{part}");
+        }
+        let column = cx.debug_bounds("file-viewer-heading name TEXT").unwrap();
+        let row = cx.debug_bounds("file-viewer-row 4").unwrap();
+        cx.simulate_click(point(column.center().x, row.center().y), Modifiers::none());
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-picked 4 行め · name "));
+        click(&root, cx, "file-viewer-cell B1 りんご");
+        cx.simulate_keystrokes("ctrl-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some("りんご")
+        );
+
+        click(&root, cx, "file-viewer-database-table orders 1 行");
+        assert!(drawn(cx, "file-viewer-heading code"));
+        assert!(drawn(cx, "file-viewer-cell-said A1 バイナリ 3 B"));
+        assert!(!drawn(cx, "file-viewer-cell B1 りんご"));
+        click(&root, cx, "file-viewer-database-table fruit 4 行");
+        assert!(
+            drawn(cx, "file-viewer-picked 1 行め · name りんご"),
+            "it is as it was left"
+        );
+        assert_eq!(
+            hub.routes().iter().filter(|route| route.starts_with("GET")).count(),
+            1,
+            "the file is fetched once"
+        );
+        close(&root, cx);
+    }
+
+    /// A process that reads a table of a million numbers, from 1 up: those of the part asked for alone, as `sqlite.rs`
+    /// takes its number (`Ask`).
+    fn million() -> Command {
+        sh(r#"cat > /dev/null
+            if [ "$0" = 0 ]; then
+                printf '{"tables":{"tables":[{"name":"log","rows":1000000,'
+                printf '"columns":[{"name":"n","kind":"INTEGER"}]}],"wal":false}}'
+                exit
+            fi
+            awk -v asked="$0" 'BEGIN {
+                part = int((asked - 1) / 4294967296)
+                sort = int((asked - 1) / 65536) % 65536
+                printf "{\"rows\":{\"rows\":["
+                for (i = 1; i <= 1000; i++) {
+                    n = part * 1000 + i
+                    printf "%s\"\302\200%d\"", (i > 1 ? "," : ""), (sort == 2 ? 1000001 - n : n)
+                }
+                printf "],\"widths\":[7],\"merged\":[],\"cut\":false}}"
+            }'"#)
+    }
+
+    fn scroll(root: &Entity<Root>, cx: &mut VisualTestContext, rows: f32) {
+        let table = cx.debug_bounds("file-viewer-table").unwrap();
+        cx.simulate_event(ScrollEvent {
+            position: table.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-24. * rows))),
+            ..ScrollEvent::default()
+        });
+        redraw(root, cx);
+    }
+
+    // Condition 2.
+    #[test]
+    fn of_a_table_of_a_million_rows_the_first_are_drawn_and_the_others_as_they_are_scrolled_to() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, million);
+        assert!(drawn(cx, "file-viewer-database-table log 1,000,000 行"));
+        assert!(drawn(cx, "file-viewer-cell A1 1"));
+        assert!(!drawn(cx, "file-viewer-cell A1001 1001"));
+        let heading = cx.debug_bounds("file-viewer-heading n INTEGER").unwrap();
+
+        scroll(&root, cx, 990.);
+        assert!(drawn(cx, "file-viewer-cell A991 991"));
+        assert!(drawn(cx, "file-viewer-cell A1001 1001"), "the part after the first");
+        scroll(&root, cx, 500_000.);
+        assert!(drawn(cx, "file-viewer-cell A500991 500991"));
+        assert!(!drawn(cx, "file-viewer-cell A991 991"));
+        assert_eq!(cx.debug_bounds("file-viewer-heading n INTEGER").unwrap(), heading);
+    }
+
+    // Condition 3: the largest number is in the last part, which was not read.
+    #[test]
+    fn a_heading_pressed_puts_the_rows_of_a_database_in_order_with_those_not_read_yet() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, million);
+        scroll(&root, cx, 5_000.);
+        click(&root, cx, "file-viewer-heading n INTEGER");
+        assert!(drawn(cx, "file-viewer-cell A1 1"), "from the first of them");
+        click(&root, cx, "file-viewer-heading n INTEGER");
+        assert!(drawn(cx, "file-viewer-cell A1 1000000"));
+        assert!(drawn(cx, "file-viewer-cell A2 999999"));
+        assert!(!drawn(cx, "file-viewer-cell A1 1"));
+        scroll(&root, cx, 5_000.);
+        assert!(drawn(cx, "file-viewer-cell A5001 995000"));
+        click(&root, cx, "file-viewer-heading n INTEGER");
+        assert!(drawn(cx, "file-viewer-cell A1 1"), "as they are in the file");
+    }
+
+    // Conditions 7 and 8.
+    #[test]
+    fn a_database_that_is_refused_says_why_and_the_app_goes_on() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, || {
+            sh(r#"cat > /dev/null; printf '{"refused":"壊れています。"}'"#)
+        });
+        assert!(drawn(cx, "file-viewer-said 壊れています。"));
+        assert!(drawn(cx, "file-viewer-open-elsewhere"));
+        close(&root, cx);
+        READER.set(Some(two_tables));
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-cell B1 りんご"), "the next one opens");
+    }
+
+    // Condition 8, of a database broken in one of its tables.
+    #[test]
+    fn rows_that_cannot_be_read_are_said_so_and_the_others_are_shown() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, million);
+        READER.set(Some(|| sh("kill -SEGV $$")));
+        scroll(&root, cx, 5_000.);
+        assert!(drawn(cx, "file-viewer-cut 読み取れなかった行があります。"));
+        assert!(drawn(cx, "file-viewer-row 5001"));
+        scroll(&root, cx, -5_000.);
+        assert!(drawn(cx, "file-viewer-cell A1 1"));
+
+        close(&root, cx);
+        READER.set(Some(|| {
+            sh(r#"cat > /dev/null; printf '{"tables":{"tables":[{"name":"a","rows":null,"columns":[]}],"wal":false}}'"#)
+        }));
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(
+            cx,
+            "file-viewer-database-said この表の行は、読み取れませんでした。"
+        ));
+    }
+
+    #[test]
+    fn a_database_without_tables_says_so() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (_, cx) = opened_database(&mut app, &hub, || {
+            sh(r#"cat > /dev/null; printf '{"tables":{"tables":[],"wal":true}}'"#)
+        });
+        assert!(drawn(cx, "file-viewer-database-said 表がありません。"));
+        assert!(drawn(cx, "file-viewer-database-wal"));
     }
 }

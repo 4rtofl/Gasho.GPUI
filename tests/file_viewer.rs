@@ -8,12 +8,19 @@
 #![cfg(feature = "canary")]
 
 use std::io::Write;
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 const GIB: &str = "1073741824";
 
 fn read(args: &[&str], bytes: &[u8]) -> Output {
+    read_in(Path::new("."), args, bytes)
+}
+
+/// [`read`], started in `folder`.
+fn read_in(folder: &Path, args: &[&str], bytes: &[u8]) -> Output {
     let mut app = Command::new(env!("CARGO_BIN_EXE_gasho-gpui"))
+        .current_dir(folder)
         .arg("--read-file")
         .args(args)
         .stdin(Stdio::piped())
@@ -69,6 +76,57 @@ fn answers_the_rows_of_a_csv_and_of_a_tsv_as_a_table() {
              \"widths\":[1,3],\"merged\":[],\"cut\":false}}",
             "{format}"
         );
+    }
+}
+
+// 完了の条件 6 of 4rtofl/Gasho.GPUI#748, on a database an app left in WAL mode, beside which SQLite makes files of its
+// own once it opens it by its path.
+#[test]
+fn answers_the_tables_of_a_database_and_leaves_it_and_its_folder_as_they_were() {
+    let folder = std::env::temp_dir().join(format!("gasho-database-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("app.db");
+    let db = rusqlite::Connection::open(&file).unwrap();
+    db.execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('hello');")
+        .unwrap();
+    db.close().unwrap();
+    let bytes = std::fs::read(&file).unwrap();
+    let modified = std::fs::metadata(&file).unwrap().modified().unwrap();
+
+    for (part, answer) in [
+        (
+            "0",
+            r#"{"tables":{"tables":[{"name":"t","rows":1,"columns":[{"name":"v","kind":"TEXT"}]}],"wal":true}}"#,
+        ),
+        (
+            "1",
+            "{\"rows\":{\"headed\":false,\"rows\":[\"\u{7f}hello\"],\"widths\":[5],\"merged\":[],\"cut\":false}}",
+        ),
+    ] {
+        let read = read_in(&folder, &["sqlite", GIB, part], &bytes);
+        assert!(read.status.success(), "{read:?}");
+        assert_eq!(String::from_utf8(read.stdout).unwrap(), answer);
+    }
+
+    let files: Vec<_> = (std::fs::read_dir(&folder).unwrap())
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(files, ["app.db"], "no -wal, -shm nor -journal");
+    assert_eq!(std::fs::read(&file).unwrap(), bytes);
+    assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), modified);
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+// 完了の条件 7 and 8 of 4rtofl/Gasho.GPUI#748.
+#[test]
+fn answers_why_a_database_is_refused() {
+    let header = b"SQLite format 3\0";
+    let mut broken = vec![0xff; 8192];
+    broken[..header.len()].copy_from_slice(header);
+    for bytes in [vec![0xa5; 8192], header.to_vec(), broken] {
+        let read = read(&["sqlite", GIB, "0"], &bytes);
+        assert!(read.status.success(), "{read:?}");
+        assert!(String::from_utf8(read.stdout).unwrap().starts_with(r#"{"refused":""#));
     }
 }
 

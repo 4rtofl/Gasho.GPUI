@@ -1,0 +1,275 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! What is read of a database: conditions 1 to 5, 7 and 8 of 4rtofl/Gasho.GPUI#748. That nothing is written beside it
+//! (6) is tried on the app itself, in `tests/file_viewer.rs`.
+
+use rusqlite::{Connection, MAIN_DB};
+
+use super::super::formats::Format;
+use super::*;
+
+/// The bytes of a database that `sql` makes.
+fn database(sql: &str) -> Vec<u8> {
+    let mut db = Connection::open_in_memory().unwrap();
+    db.execute_batch(sql).unwrap();
+    db.serialize(MAIN_DB).unwrap().to_vec()
+}
+
+fn read(bytes: &[u8], part: usize) -> Contents {
+    let format = Format::of("App.SQLite3").expect("a format reads it");
+    (format.read)(bytes.to_vec(), part)
+}
+
+#[track_caller]
+fn tables(bytes: &[u8]) -> Vec<DatabaseTable> {
+    match read(bytes, 0) {
+        Contents::Tables { tables, .. } => tables,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[track_caller]
+fn rows(bytes: &[u8], table: usize, sort: Option<Sort>, part: usize) -> Table {
+    match read(bytes, Ask { table, sort, part }.number()) {
+        Contents::Rows(table) => table,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn texts(table: &Table, column: usize) -> Vec<&str> {
+    (0..table.row_count()).map(|row| table.cell(row, column).text).collect()
+}
+
+#[test]
+fn a_database_is_read_as_one_whatever_the_case_of_its_name() {
+    for name in ["a.db", "a.sqlite", "a.sqlite3", "売上.DB"] {
+        assert_eq!(Format::of(name).map(|format| format.id), Some("sqlite"), "{name}");
+    }
+}
+
+#[test]
+fn a_number_tells_the_rows_asked_for_and_0_the_tables() {
+    assert_eq!(Ask::of(0), None);
+    let sorts = [
+        None,
+        Some(Sort {
+            column: 0,
+            descending: false,
+        }),
+        Some(Sort {
+            column: 32_766,
+            descending: true,
+        }),
+    ];
+    for table in [0, 1, MAX_TABLES - 1] {
+        for sort in sorts {
+            for part in [0, 1, 50_000] {
+                let ask = Ask { table, sort, part };
+                assert_eq!(Ask::of(ask.number()), Some(ask));
+            }
+        }
+    }
+}
+
+// Condition 1.
+#[test]
+fn the_tables_are_told_with_their_rows_and_columns_and_the_rows_of_each_are_read() {
+    let bytes = database(
+        r#"CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, score REAL);
+        INSERT INTO users (name, score) VALUES ('りんご', 1), ('みかん', 2.5);
+        CREATE INDEX by_name ON users (name);
+        CREATE VIEW names AS SELECT name FROM users;
+        CREATE TABLE "the ""orders""" (code PRIMARY KEY, upper AS (upper(code))) WITHOUT ROWID;
+        INSERT INTO "the ""orders""" VALUES ('b'), ('a');
+        CREATE VIRTUAL TABLE notes USING fts5(body);
+        INSERT INTO notes VALUES ('hello');
+        CREATE TABLE none (a);"#,
+    );
+    let told: Vec<_> = (tables(&bytes).into_iter())
+        .map(|table| {
+            let columns: Vec<String> = (table.columns.into_iter())
+                .map(|column| format!("{} {}", column.name, column.kind))
+                .collect();
+            (table.name, table.rows, columns.join(","))
+        })
+        .collect();
+    let told: Vec<_> = (told.iter())
+        .map(|(name, rows, columns)| (name.as_str(), *rows, columns.as_str()))
+        .collect();
+    // Neither the view, nor what SQLite and the search keep for themselves.
+    assert_eq!(
+        told,
+        [
+            ("none", Some(0), "a "),
+            ("notes", Some(1), "body "),
+            ("the \"orders\"", Some(2), "code ,upper "),
+            ("users", Some(2), "id INTEGER,name TEXT,score REAL"),
+        ]
+    );
+
+    let users = rows(&bytes, 3, None, 0);
+    assert_eq!(texts(&users, 0), ["1", "2"]);
+    assert_eq!(texts(&users, 1), ["りんご", "みかん"]);
+    assert_eq!(texts(&users, 2), ["1.0", "2.5"]);
+    assert!(users.cell(0, 2).number && !users.cell(0, 1).number);
+    assert_eq!(rows(&bytes, 0, None, 0).row_count(), 0);
+    assert_eq!(texts(&rows(&bytes, 1, None, 0), 0), ["hello"]);
+    let orders = rows(&bytes, 2, None, 0);
+    assert_eq!((texts(&orders, 0), texts(&orders, 1)), (vec!["a", "b"], vec!["A", "B"]));
+}
+
+// Condition 2.
+#[test]
+fn of_a_million_rows_those_asked_for_alone_are_answered() {
+    let bytes = database(
+        "CREATE TABLE log (id INTEGER PRIMARY KEY, said TEXT);
+        WITH RECURSIVE n (i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM n WHERE i < 1000000)
+        INSERT INTO log SELECT i, 'line ' || i FROM n;",
+    );
+    assert_eq!(tables(&bytes)[0].rows, Some(1_000_000));
+    for (part, first, last) in [(0, "1", "1000"), (1, "1001", "2000"), (999, "999001", "1000000")] {
+        let table = rows(&bytes, 0, None, part);
+        assert_eq!(table.row_count(), PART);
+        assert_eq!((table.cell(0, 0).text, table.cell(PART - 1, 0).text), (first, last));
+        assert!(!table.is_cut());
+    }
+    assert_eq!(rows(&bytes, 0, None, 1000).row_count(), 0);
+}
+
+// Condition 3.
+#[test]
+fn all_the_rows_are_put_in_order_and_then_read_a_part_at_a_time() {
+    // The rows' own order, by which those alike follow one another, is that of `id`; what SQLite would read of the
+    // index alone is not.
+    let bytes = database(
+        "CREATE TABLE t (id INTEGER PRIMARY KEY, v COLLATE NOCASE);
+        CREATE INDEX by_v ON t (v);
+        WITH RECURSIVE n (i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM n WHERE i < 2500)
+        INSERT INTO t SELECT i, CASE i % 5 WHEN 0 THEN NULL WHEN 1 THEN '' WHEN 2 THEN 'b' WHEN 3 THEN 'B' ELSE -i END
+        FROM n;",
+    );
+    let ordered = |descending| {
+        let sort = Some(Sort { column: 1, descending });
+        let mut ids = Vec::new();
+        for part in 0..3 {
+            let table = rows(&bytes, 0, sort, part);
+            assert_eq!(table.row_count(), [1000, 1000, 500][part]);
+            ids.extend(texts(&table, 0).into_iter().map(|id| id.parse::<usize>().unwrap()));
+        }
+        ids
+    };
+    let of = |rest: usize| (1..=2500usize).filter(move |id| id % 5 == rest);
+    // Numbers by how large they are, then texts by their letters; what has nothing is last either way.
+    let up: Vec<usize> = (of(4).rev())
+        .chain(of(3))
+        .chain(of(2))
+        .chain(of(1))
+        .chain(of(0))
+        .collect();
+    let down: Vec<usize> = of(2).chain(of(3)).chain(of(4)).chain(of(1)).chain(of(0)).collect();
+    assert_eq!(ordered(false), up);
+    assert_eq!(ordered(true), down);
+}
+
+// Conditions 4 and 5.
+#[test]
+fn nothing_an_empty_text_and_bytes_are_told_apart() {
+    let bytes = database(&format!(
+        "CREATE TABLE t (v);
+        INSERT INTO t VALUES (NULL), (''), ('NULL'), (x'000102'), (x''), (zeroblob(5000)), (9007199254740993), (1e300),
+            (CAST(x'ff41' AS TEXT)), ('a\u{7f}b'), (printf('%.*c', {}, 'x'));",
+        LONGEST + 1
+    ));
+    let table = rows(&bytes, 0, None, 0);
+    let cells: Vec<_> = (0..table.row_count())
+        .map(|row| table.cell(row, 0))
+        .map(|cell| (cell.text, cell.said, cell.number))
+        .collect();
+    assert_eq!(
+        cells,
+        [
+            ("NULL", true, false),
+            ("", false, false),
+            ("NULL", false, false),
+            ("バイナリ 3 B", true, false),
+            ("バイナリ 0 B", true, false),
+            ("バイナリ 4.9 KB", true, false),
+            ("9007199254740993", false, true),
+            ("1e300", false, true),
+            ("\u{fffd}A", false, false),
+            ("ab", false, false),
+            ("テキスト 256 KB", true, false),
+        ]
+    );
+}
+
+/// `bytes` as an app that writes to a `-wal` beside the file leaves them.
+fn in_wal_mode(mut bytes: Vec<u8>) -> Vec<u8> {
+    bytes[18..20].fill(2);
+    bytes
+}
+
+#[test]
+fn a_database_in_wal_mode_is_read_and_said_to_be_in_it() {
+    let bytes = database("CREATE TABLE t (v); INSERT INTO t VALUES (7);");
+    assert!(matches!(read(&bytes, 0), Contents::Tables { wal: false, .. }));
+    let bytes = in_wal_mode(bytes);
+    assert!(matches!(read(&bytes, 0), Contents::Tables { wal: true, .. }));
+    assert_eq!(texts(&rows(&bytes, 0, None, 0), 0), ["7"]);
+}
+
+// Condition 7: with SQLCipher and the like, no byte of the file tells what it is.
+#[test]
+fn an_encrypted_database_is_refused() {
+    let mut state = 1u32;
+    let bytes: Vec<u8> = (0..8192)
+        .map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 24) as u8
+        })
+        .collect();
+    assert_eq!(read(&bytes, 0), Contents::Refused(NOT_SQLITE.into()));
+    assert_eq!(read(b"not a database", 0), Contents::Refused(NOT_SQLITE.into()));
+}
+
+// Condition 8.
+#[test]
+fn a_broken_database_is_refused_and_one_broken_in_a_table_has_the_others() {
+    let bytes = database(
+        "CREATE TABLE a (v); INSERT INTO a VALUES ('fine');
+        CREATE TABLE b (v);
+        WITH RECURSIVE n (i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM n WHERE i < 20000)
+        INSERT INTO b SELECT 'line ' || i FROM n;",
+    );
+    for end in [HEADER.len(), 60, 100, bytes.len() / 2] {
+        assert_eq!(read(&bytes[..end], 0), Contents::Refused(BROKEN.into()), "{end}");
+    }
+    let mut broken = bytes.clone();
+    broken[100..4096].fill(0xff);
+    assert_eq!(read(&broken, 0), Contents::Refused(BROKEN.into()));
+
+    let mut broken = bytes;
+    let middle = broken.len() / 2;
+    broken[middle..middle + 40_960].fill(0xff);
+    let told = tables(&broken);
+    assert_eq!((told[0].rows, told[1].rows), (Some(1), None));
+    assert_eq!(texts(&rows(&broken, 0, None, 0), 0), ["fine"]);
+    let asked = Ask {
+        table: 1,
+        sort: None,
+        part: 19,
+    };
+    assert_eq!(read(&broken, asked.number()), Contents::Refused(UNREAD.into()));
+}
+
+#[test]
+fn a_database_nothing_is_written_in_has_no_tables() {
+    let none = Contents::Tables {
+        tables: Vec::new(),
+        wal: false,
+    };
+    assert_eq!(read(b"", 0), none);
+    assert_eq!(read(&database("CREATE TABLE a (v); DROP TABLE a;"), 0), none);
+}
