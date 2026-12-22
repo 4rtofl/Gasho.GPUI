@@ -76,6 +76,13 @@ fn switch(root: &Entity<Root>, cx: &mut VisualTestContext) {
     click(root, "simplify-row", cx);
 }
 
+/// What is picked for the next message.
+fn picked(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<bool> {
+    root.read_with(cx, |root, _| {
+        root.detail_ref().expect("the session is open").picks.simplify
+    })
+}
+
 /// What the button of the tools says by the pointer, which is its name for assistive technology too.
 fn title(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
     root.read_with(cx, |root, _| {
@@ -120,18 +127,28 @@ fn the_menu_of_the_tools_has_the_row_under_ultracode_and_fast() {
         .expect("「回答を簡略化」 is in the menu");
     assert!(ultracode.bottom() <= fast.top() && fast.bottom() <= simplify.top());
     assert!(simplify.bottom() <= menu.bottom() && simplify.right() <= menu.right());
-    // Its switch keeps the menu open, as theirs, by the pointer and by the keys.
+    // Its switch keeps the menu open, as theirs.
     click(&root, "simplify-row", cx);
-    let picked = |cx: &mut VisualTestContext| {
-        root.read_with(cx, |root, _| {
-            root.detail_ref().expect("the session is open").picks.simplify
-        })
-    };
-    assert_eq!(picked(cx), Some(true));
+    assert_eq!(picked(&root, cx), Some(true));
     assert!(bounds(&root, "tools-picker", cx).is_some());
-    cx.simulate_keystrokes("end space");
-    assert_eq!(picked(cx), Some(false));
+}
+
+// 完了の条件 1: by the keys, as Ultracode and Fast.
+#[test]
+fn the_keys_come_to_the_row_and_switch_it() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, claude(), json!([session("s1", false)]));
+    bounds(&root, "pick-tools", cx).expect("the button of the tools is drawn");
+    cx.update(|window, cx| {
+        let tools = root.read(cx).toolbar_focus.tools.clone();
+        window.focus(&tools, cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter end space");
+    assert_eq!(picked(&root, cx), Some(true));
     assert!(bounds(&root, "tools-picker", cx).is_some());
+    cx.simulate_keystrokes("enter");
+    assert_eq!(picked(&root, cx), Some(false));
 }
 
 // 完了の条件 2: as Ultracode and Fast, it is sent with the message where it differs from what the session has, which
