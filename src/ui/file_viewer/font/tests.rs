@@ -123,10 +123,7 @@ fn a_text_typed_is_set_in_the_font() {
         let line = &read.specimen.lines[0];
         let advances: Vec<i32> = line.glyphs.iter().map(|glyph| glyph.advance).collect();
         assert_eq!(advances, [400, 600, 300, 400], "{kind}");
-        assert_eq!(
-            line.glyphs[0].outline, line.glyphs[3].outline,
-            "{kind}: B is sent once"
-        );
+        assert_eq!(line.glyphs[0].outline, line.glyphs[3].outline, "{kind}: B is sent once");
         assert!(outline(&read, 2).is_empty(), "{kind}: a space");
     }
 }
@@ -156,7 +153,11 @@ fn a_character_the_font_lacks_is_told_apart_and_is_no_glyph_of_the_font() {
         let has: Vec<bool> = line.glyphs.iter().map(|glyph| glyph.outline.is_some()).collect();
         assert_eq!(has, [true, false, true], "{kind}");
         assert!(line.glyphs[1].advance > 0, "{kind}: there is room for its mark");
-        assert_eq!(read.specimen.outlines.len(), 2, "{kind}: B and A, not what the font draws for it");
+        assert_eq!(
+            read.specimen.outlines.len(),
+            2,
+            "{kind}: B and A, not what the font draws for it"
+        );
     }
 }
 
@@ -180,7 +181,10 @@ fn a_broken_font_is_refused() {
 #[test]
 fn a_font_of_images_alone_is_said_to_be_one() {
     let mut bytes = TTF.to_vec();
-    let table = bytes.windows(4).position(|tag| tag == b"glyf").expect("it has outlines");
+    let table = bytes
+        .windows(4)
+        .position(|tag| tag == b"glyf")
+        .expect("it has outlines");
     bytes[table..table + 4].copy_from_slice(b"CBDT");
     assert_eq!(contents(&bytes, ""), Contents::Refused(ONLY_IMAGES.into()));
 }

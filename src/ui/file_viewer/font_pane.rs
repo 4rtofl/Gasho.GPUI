@@ -1,0 +1,508 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! A font in the Viewer: what it says of itself, a field to type a text in, and the text, or the characters it is shown
+//! with at first, in the font at several sizes. The characters are drawn as shapes, from the outlines `font.rs` reads.
+
+use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use gpui::{
+    App, AvailableSpace, BorderStyle, Bounds, Context, Div, Element, ElementId, Entity, FillOptions, FillRule,
+    FontWeight, GlobalElementId, InspectorElementId, LayoutId, PathBuilder, PathStyle, Pixels, Point, Render,
+    SharedString, Style, Subscription, Task, Window, div, point, prelude::*, px, relative, size,
+};
+
+use super::super::input::{InputEvent, TextInput};
+use super::super::scrollbar::ScrollbarsExt;
+use super::super::theme::{FOREGROUND, MUTED_FG, TwText};
+use super::font::{Font, Glyph, Line, Segment, Specimen, Wrap};
+use super::formats::{Contents, Format};
+use super::{NOT_SHOWN, reader};
+
+/// The sizes the specimen is shown at, in px.
+const SIZES: [f32; 4] = [14., 20., 32., 48.];
+/// The least height of a row, to the size of its characters.
+const ROW: f32 = 1.35;
+/// The box in place of a character the font lacks, to the size: its height, and the room at its sides.
+const MISSING_HEIGHT: f32 = 0.72;
+const MISSING_ROOM: f32 = 0.08;
+const MAX_TYPED: usize = 500;
+
+/// The field of the specimen's text. The Viewer keeps it beside the pane, for the window to leave the keys to it.
+pub(super) fn field(cx: &mut App) -> Entity<TextInput> {
+    cx.new(|cx| {
+        TextInput::new(false, "", "見本にする文を入力", cx)
+            .field()
+            .max_chars(MAX_TYPED)
+    })
+}
+
+pub(super) struct FontPane {
+    format: &'static Format,
+    /// The file's bytes, which each text typed is read with.
+    bytes: Arc<Vec<u8>>,
+    /// Set as the Viewer closes.
+    stop: Arc<AtomicBool>,
+    name: SharedString,
+    facts: [(&'static str, SharedString); 3],
+    /// What was read last, or why it was not.
+    specimen: Result<Arc<Specimen>, SharedString>,
+    field: Entity<TextInput>,
+    _typed: Subscription,
+    /// The text `specimen` is of, or that is being read: the font's own characters when there is none.
+    text: String,
+    reading: Option<Task<()>>,
+}
+
+impl FontPane {
+    pub(super) fn new(
+        format: &'static Format,
+        bytes: Arc<Vec<u8>>,
+        font: Font,
+        field: Entity<TextInput>,
+        stop: Arc<AtomicBool>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let typed = cx.subscribe(&field, |this, _, event, cx| {
+            // One text is read at a time: what is typed meanwhile, once that is done.
+            if matches!(event, InputEvent::Edited) && this.reading.is_none() {
+                this.read(cx);
+            }
+        });
+        let said = |said: Option<String>| said.map_or("記載なし".into(), SharedString::from);
+        Self {
+            format,
+            bytes,
+            stop,
+            name: font.name.into(),
+            facts: [
+                ("太さ", font.weight.into()),
+                ("作った人", said(font.maker)),
+                ("ライセンス", said(font.license)),
+            ],
+            specimen: Ok(Arc::new(font.specimen)),
+            field,
+            _typed: typed,
+            text: String::new(),
+            reading: None,
+        }
+    }
+
+    /// Reads the font again with the text of the field, if it is not the one read last.
+    fn read(&mut self, cx: &mut Context<Self>) {
+        let text: String = (self.field.read(cx).text().chars())
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        if text == self.text {
+            return;
+        }
+        self.text.clone_from(&text);
+        let command = reader::command(self.format, text.len());
+        let (bytes, stop) = (self.bytes.clone(), self.stop.clone());
+        let read = cx.background_executor().spawn(async move {
+            let bytes = [bytes.as_slice(), text.as_bytes()].concat();
+            reader::read(command, Arc::new(bytes), reader::WITHIN, &stop)
+        });
+        self.reading = Some(cx.spawn(async move |this, cx| {
+            let read = read.await;
+            this.update(cx, |this, cx| {
+                this.specimen = match read {
+                    Ok(Contents::Font(font)) => Ok(Arc::new(font.specimen)),
+                    Ok(Contents::Refused(why)) => Err(why.into()),
+                    Ok(_) => Err(NOT_SHOWN.into()),
+                    Err(failure) => Err(failure.said().into()),
+                };
+                this.reading = None;
+                this.read(cx);
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn render_facts(&self) -> Div {
+        let selector = format!("font-name {}", self.name);
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .debug_selector(move || selector)
+                    .tw_text_lg()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(self.name.clone()),
+            )
+            .children(self.facts.iter().map(|(label, said)| {
+                let selector = format!("font-fact {label} {said}");
+                div()
+                    .debug_selector(move || selector)
+                    .flex()
+                    .gap_2()
+                    .tw_text_xs()
+                    .child(div().flex_none().w(px(72.)).text_color(MUTED_FG()).child(*label))
+                    .child(div().flex_1().min_w_0().child(said.clone()))
+            }))
+    }
+
+    fn render_specimen(&self) -> Div {
+        let note = |id: &str, note: SharedString| {
+            let selector = format!("{id} {note}");
+            div()
+                .debug_selector(move || selector)
+                .tw_text_xs()
+                .text_color(MUTED_FG())
+                .child(note)
+        };
+        let specimen = match &self.specimen {
+            Ok(specimen) => specimen,
+            Err(why) => return note("font-said", why.clone()),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .children(notes(specimen).into_iter().map(|said| note("font-note", said.into())))
+            .children(SIZES.map(|size| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .debug_selector(move || format!("font-size {size}"))
+                            .tw_text_xs()
+                            .text_color(MUTED_FG())
+                            .child(format!("{size}px")),
+                    )
+                    .child(Sample {
+                        specimen: specimen.clone(),
+                        size,
+                    })
+            }))
+    }
+}
+
+impl Render for FontPane {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .debug_selector(|| "font-pane".into())
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .text_color(FOREGROUND())
+            .child(
+                div()
+                    .id("font-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_4()
+                            .p_4()
+                            .child(self.render_facts())
+                            .child(
+                                div()
+                                    .debug_selector(|| "font-field".into())
+                                    .w_full()
+                                    .max_w(px(480.))
+                                    .child(self.field.clone()),
+                            )
+                            .child(self.render_specimen()),
+                    )
+                    .scrollbars(),
+            )
+    }
+}
+
+/// What the specimen does not show as the font has it.
+fn notes(specimen: &Specimen) -> Vec<String> {
+    let mut notes = Vec::new();
+    if !specimen.absent.is_empty() {
+        notes.push(format!(
+            "{}は、このフォントに入っていません。",
+            specimen.absent.join("・")
+        ));
+    }
+    let mut glyphs = specimen.lines.iter().flat_map(|line| &line.glyphs);
+    if glyphs.any(|glyph| glyph.outline.is_none()) {
+        notes.push("□ は、このフォントに無い文字です。".into());
+    }
+    if specimen.colored {
+        notes.push("色や画像で描く字は、正しく表示できません。".into());
+    }
+    notes
+}
+
+/// The specimen at one size, its lines going on in as many rows as the width there is asks for.
+struct Sample {
+    specimen: Arc<Specimen>,
+    size: f32,
+}
+
+fn row_height(specimen: &Specimen, size: f32) -> f32 {
+    size * ((specimen.ascent + specimen.descent) / specimen.units).max(ROW)
+}
+
+/// The rows of the lines, in `width` px at `size`: the line of each, and which of its glyphs.
+fn rows(specimen: &Specimen, width: f32, size: f32) -> Vec<(&Line, Range<usize>)> {
+    let width = width * specimen.units / size;
+    let is_space = |glyph: &Glyph| {
+        (glyph.outline.and_then(|outline| specimen.outlines.get(outline))).is_some_and(|outline| outline.is_empty())
+    };
+    let mut rows = Vec::new();
+    for line in &specimen.lines {
+        let (mut start, mut at, mut end) = (0, 0, 0.);
+        let (mut free, mut tight) = (None, None);
+        while let Some(glyph) = line.glyphs.get(at) {
+            match glyph.wrap {
+                _ if at == start => {}
+                Wrap::Free => free = Some(at),
+                Wrap::Tight => tight = Some(at),
+                Wrap::Never => {}
+            }
+            end += glyph.advance as f32;
+            // A space may stand past the end of a row.
+            if end > width
+                && !is_space(glyph)
+                && let Some(next) = free.or(tight)
+            {
+                rows.push((line, start..next));
+                (start, at, end) = (next, next, 0.);
+                (free, tight) = (None, None);
+                continue;
+            }
+            at += 1;
+        }
+        rows.push((line, start..at));
+    }
+    rows
+}
+
+/// What a row is drawn as, in the window: the outlines of its characters, and a box for each that the font lacks.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Ink {
+    pub(super) outlines: Vec<Segment>,
+    pub(super) missing: Vec<Bounds<Pixels>>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What was drawn last of the rows in view, by the size and the row.
+    pub(super) static PAINTED: std::cell::RefCell<std::collections::BTreeMap<(u32, usize), Ink>> =
+        const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+}
+
+impl Ink {
+    /// The glyphs `glyphs` of `line` at `size` in a row `width` wide, whose baseline starts at `start`.
+    fn of(specimen: &Specimen, line: &Line, glyphs: Range<usize>, size: f32, width: f32, start: Point<Pixels>) -> Self {
+        let scale = size / specimen.units;
+        let (mut left, base) = (f32::from(start.x), f32::from(start.y));
+        let mut glyphs: Vec<&Glyph> = line.glyphs[glyphs].iter().collect();
+        if line.rtl {
+            // It ends at the right, where it is read from.
+            glyphs.reverse();
+            left += width - glyphs.iter().map(|glyph| glyph.advance as f32 * scale).sum::<f32>();
+        }
+        let mut ink = Self::default();
+        for glyph in glyphs {
+            let advance = glyph.advance as f32 * scale;
+            match glyph.outline {
+                Some(outline) => {
+                    let (x, y) = (left + glyph.x as f32 * scale, base - glyph.y as f32 * scale);
+                    let placed = |[along, up]: [f32; 2]| [x + along * scale, y - up * scale];
+                    let outline = specimen.outlines.get(outline).into_iter().flatten();
+                    ink.outlines.extend(outline.map(|segment| match *segment {
+                        Segment::Move(to) => Segment::Move(placed(to)),
+                        Segment::Line(to) => Segment::Line(placed(to)),
+                        Segment::Quad(by, to) => Segment::Quad(placed(by), placed(to)),
+                        Segment::Cubic(a, b, to) => Segment::Cubic(placed(a), placed(b), placed(to)),
+                        Segment::Close => Segment::Close,
+                    }));
+                }
+                None => ink.missing.push(Bounds::new(
+                    point(px(left + MISSING_ROOM * size), px(base - MISSING_HEIGHT * size)),
+                    gpui::size(px(advance - 2. * MISSING_ROOM * size), px(MISSING_HEIGHT * size)),
+                )),
+            }
+            left += advance;
+        }
+        ink
+    }
+
+    fn paint(&self, window: &mut Window) {
+        for &missing in &self.missing {
+            window.paint_quad(gpui::outline(missing, MUTED_FG(), BorderStyle::Solid));
+        }
+        // Where the parts of a character lie over each other, both are filled, as every font is drawn.
+        let mut path = PathBuilder::fill().with_style(PathStyle::Fill(FillOptions {
+            fill_rule: FillRule::NonZero,
+        }));
+        let at = |[x, y]: [f32; 2]| point(px(x), px(y));
+        for segment in &self.outlines {
+            match *segment {
+                Segment::Move(to) => path.move_to(at(to)),
+                Segment::Line(to) => path.line_to(at(to)),
+                Segment::Quad(by, to) => path.curve_to(at(to), at(by)),
+                Segment::Cubic(a, b, to) => path.cubic_bezier_to(at(to), at(a), at(b)),
+                Segment::Close => path.close(),
+            }
+        }
+        if let Ok(path) = path.build() {
+            window.paint_path(path, FOREGROUND());
+        }
+    }
+}
+
+impl Element for Sample {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        _: &mut App,
+    ) -> (LayoutId, ()) {
+        let mut style = Style {
+            flex_shrink: 0.,
+            ..Style::default()
+        };
+        style.size.width = relative(1.).into();
+        let (specimen, at) = (self.specimen.clone(), self.size);
+        let layout = window.request_measured_layout(style, move |known, available, _, _| {
+            let width = known.width.or(match available.width {
+                AvailableSpace::Definite(width) => Some(width),
+                _ => None,
+            });
+            let rows = rows(&specimen, width.map_or(f32::MAX, f32::from), at).len();
+            size(width.unwrap_or_default(), px(row_height(&specimen, at) * rows as f32))
+        });
+        (layout, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        _: &mut App,
+    ) {
+        let specimen = &self.specimen;
+        let scale = self.size / specimen.units;
+        let height = row_height(specimen, self.size);
+        let baseline = (height + (specimen.ascent - specimen.descent) * scale) / 2.;
+        let width = f32::from(bounds.size.width);
+        let view = window.content_mask().bounds;
+        for (row, (line, glyphs)) in rows(specimen, width, self.size).into_iter().enumerate() {
+            let top = bounds.top() + px(height * row as f32);
+            // A character may be drawn past its row, into the next.
+            if top + px(height * 2.) < view.top() || top - px(height) > view.bottom() {
+                continue;
+            }
+            let start = point(bounds.left(), top + px(baseline));
+            let ink = Ink::of(specimen, line, glyphs, self.size, width, start);
+            ink.paint(window);
+            #[cfg(test)]
+            PAINTED.with_borrow_mut(|painted| painted.insert((self.size as u32, row), ink));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A line of `text` in a font whose characters are all 1 wide: a `_` is a space, before which a line does not go
+    /// on, but after which it does.
+    fn specimen(text: &str) -> Specimen {
+        let glyph = |(at, c): (usize, char)| Glyph {
+            outline: Some(usize::from(c == '_')),
+            advance: 1,
+            x: 0,
+            y: 0,
+            wrap: if at > 0 && text.as_bytes()[at - 1] == b'_' {
+                Wrap::Free
+            } else {
+                Wrap::Tight
+            },
+        };
+        Specimen {
+            units: 1.,
+            ascent: 1.,
+            descent: 0.,
+            outlines: vec![vec![Segment::Close], vec![]],
+            lines: vec![Line {
+                rtl: false,
+                glyphs: text.char_indices().map(glyph).collect(),
+            }],
+            absent: vec![],
+            colored: false,
+        }
+    }
+
+    #[test]
+    fn a_line_goes_on_in_the_next_row_after_a_word_or_inside_one_longer_than_a_row() {
+        for (text, width, expected) in [
+            ("ab_cd", 5., &["ab_cd"][..]),
+            ("ab_cd", 4., &["ab_", "cd"][..]),
+            ("ab_cd", 2., &["ab_", "cd"][..]),
+            ("abcde", 2., &["ab", "cd", "e"][..]),
+            ("a_bcdef", 3., &["a_", "bcd", "ef"][..]),
+            // Not even one character fits.
+            ("abc", 0.5, &["a", "b", "c"][..]),
+            ("", 5., &[""][..]),
+        ] {
+            let specimen = specimen(text);
+            let rows: Vec<&str> = rows(&specimen, width, 1.)
+                .into_iter()
+                .map(|(_, glyphs)| &text[glyphs])
+                .collect();
+            assert_eq!(rows, expected, "{text} in {width}");
+        }
+    }
+
+    #[test]
+    fn a_line_read_from_the_right_starts_there() {
+        let mut specimen = specimen("ab");
+        specimen.outlines[0] = vec![Segment::Move([0., 0.])];
+        specimen.lines[0].glyphs[0].advance = 3;
+        let starts = |specimen: &Specimen| {
+            Ink::of(specimen, &specimen.lines[0], 0..2, 10., 100., point(px(5.), px(0.))).outlines
+        };
+        assert_eq!(starts(&specimen), [Segment::Move([5., 0.]), Segment::Move([35., 0.])]);
+        specimen.lines[0].rtl = true;
+        // The second is at the left of the first, which ends at the right of the row.
+        assert_eq!(starts(&specimen), [Segment::Move([65., 0.]), Segment::Move([75., 0.])]);
+    }
+}

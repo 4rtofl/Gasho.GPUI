@@ -158,6 +158,11 @@ pub(in crate::ui) fn file_text_focused(detail: &Detail, window: &Window) -> bool
     viewer::text_focused(detail, window)
 }
 
+/// The field of what the file open in the Viewer is shown as, as a font's is, which the window leaves the keys to.
+pub(in crate::ui) fn file_field(root: &Root) -> Option<&Entity<TextInput>> {
+    viewer::field(root)
+}
+
 pub(in crate::ui) fn close_file(detail: &mut Detail) {
     viewer::close(detail);
 }

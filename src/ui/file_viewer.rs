@@ -10,6 +10,8 @@
 //! The file is read through gasho-hub's `/media/`: its size first, then its bytes when a format may read that many. The
 //! bytes are read into what is shown by a process of its own (`reader.rs`). Closing the Viewer stops both.
 
+mod font;
+mod font_pane;
 mod formats;
 mod local;
 mod memory;
@@ -27,13 +29,17 @@ use gasho_gpui::config::Device;
 use gasho_gpui::file_text::{format_bytes, is_markdown};
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
-use gpui::{AnyElement, Context, FontWeight, Pixels, SharedString, Size, Task, Window, div, prelude::*, px, rgba};
+use gpui::{
+    AnyElement, Context, Entity, FontWeight, Pixels, SharedString, Size, Task, Window, div, prelude::*, px, rgba,
+};
 
+use self::font_pane::FontPane;
 use self::formats::{Contents, Format, kind};
 use self::text::TextPane;
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
 use super::files_panel::view_options;
+use super::input::TextInput;
 use super::theme::{MUTED_FG, RADIUS_XL, RED_400, SURFACE, TwText, border, rgb};
 use super::{Detail, Root, Screen, SidePanel, enter, icons::icon, tooltip};
 
@@ -91,6 +97,8 @@ struct FileViewer {
 enum Stage {
     Reading,
     Text(Box<TextPane>),
+    /// A font, and the field of the text it is shown with.
+    Font(Entity<FontPane>, Entity<TextInput>),
     /// Why what is in the file is not shown.
     Said(SharedString),
 }
@@ -186,6 +194,14 @@ pub(super) fn text_focused(detail: &Detail, window: &Window) -> bool {
     matches!(&detail.file_viewing.open, Some(FileViewer { stage: Stage::Text(pane), .. }) if pane.is_focused(window))
 }
 
+/// The field of what the file open in the Viewer is shown as.
+pub(super) fn field(root: &Root) -> Option<&Entity<TextInput>> {
+    match &root.detail_ref()?.file_viewing.open.as_ref()?.stage {
+        Stage::Font(_, field) => Some(field),
+        _ => None,
+    }
+}
+
 pub(super) fn close(detail: &mut Detail) {
     detail.file_viewing.open = None;
 }
@@ -248,7 +264,7 @@ impl Root {
             let Ok(Some(format)) = this.update(cx, |this, cx| this.viewed_file_sized(&stop, size, cx)) else {
                 return;
             };
-            let command = reader::command(format);
+            let command = reader::command(format, 0);
             let stopped = stop.clone();
             let read = cx
                 .background_executor()
@@ -256,10 +272,14 @@ impl Root {
                     let bytes = remote
                         .read(format.max_bytes, &stopped)
                         .map_err(|error| error.to_string())?;
-                    reader::read(command, bytes, reader::WITHIN, &stopped).map_err(|failure| failure.said().to_owned())
+                    let bytes = Arc::new(bytes);
+                    reader::read(command, bytes.clone(), reader::WITHIN, &stopped)
+                        .map(|contents| (contents, bytes))
+                        .map_err(|failure| failure.said().to_owned())
                 })
                 .await;
-            this.update(cx, |this, cx| this.viewed_file_read(&stop, read, cx)).ok();
+            this.update(cx, |this, cx| this.viewed_file_read(&stop, format, read, cx))
+                .ok();
         })
     }
 
@@ -298,15 +318,27 @@ impl Root {
         }
     }
 
-    fn viewed_file_read(&mut self, stop: &Arc<AtomicBool>, read: Result<Contents, String>, cx: &mut Context<Self>) {
+    /// Shows what the file, whose bytes come with it, was read into by `format`, or why it was not.
+    fn viewed_file_read(
+        &mut self,
+        stop: &Arc<AtomicBool>,
+        format: &'static Format,
+        read: Result<(Contents, Arc<Vec<u8>>), String>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(viewer) = self.file_viewer_of(stop) else {
             return;
         };
         viewer.stage = match read {
-            Ok(Contents::Text(text)) if text.is_empty() => Stage::Said("空のファイルです。".into()),
-            Ok(Contents::Text(text)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
-            Ok(Contents::Unknown) => Stage::Said(NOT_SHOWN.into()),
-            Err(why) => Stage::Said(why.into()),
+            Ok((Contents::Text(text), _)) if text.is_empty() => Stage::Said("空のファイルです。".into()),
+            Ok((Contents::Text(text), _)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
+            Ok((Contents::Font(font), bytes)) => {
+                let field = font_pane::field(cx);
+                let pane = cx.new(|cx| FontPane::new(format, bytes, *font, field.clone(), stop.clone(), cx));
+                Stage::Font(pane, field)
+            }
+            Ok((Contents::Unknown, _)) => Stage::Said(NOT_SHOWN.into()),
+            Ok((Contents::Refused(why), _)) | Err(why) => Stage::Said(why.into()),
         };
         cx.notify();
     }
@@ -592,6 +624,7 @@ fn render_stage(
                 .bg(SURFACE())
                 .child(pane.render(&viewer.name, &root.files, detail, cx));
         }
+        Stage::Font(pane, _) => return stage.bg(SURFACE()).child(pane.clone()),
         Stage::Said(said) => said.clone(),
         Stage::Reading => "読み込み中…".into(),
     };

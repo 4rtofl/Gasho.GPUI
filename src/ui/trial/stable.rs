@@ -136,6 +136,10 @@ pub(in crate::ui) fn file_text_focused(_: &Detail, _: &Window) -> bool {
     false
 }
 
+pub(in crate::ui) fn file_field(_: &Root) -> Option<&Entity<TextInput>> {
+    None
+}
+
 pub(in crate::ui) fn close_file(_: &mut Detail) {}
 
 pub(in crate::ui) fn file_viewer(
