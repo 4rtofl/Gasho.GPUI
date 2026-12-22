@@ -9,9 +9,10 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
+use url::Url;
 
 use crate::config::Device;
 
@@ -189,20 +190,99 @@ pub fn ws_url(server: &str) -> Result<String, Error> {
     }
 }
 
-/// The gasho-hub to use for `url`:`url` itself, or the one its `/.well-known/gasho-hub` names. It asks the well-known
-/// once only, so that two gasho-webs naming each other do not send it round. A gasho-hub whose protocol this app cannot
-/// use is used all the same, as gasho-web does: the connection tells the mismatch ([`crate::ws::Event::Protocol`]).
+/// Where the answers of a server may lead from its URL.
+#[derive(Clone, Copy)]
+enum Lead {
+    /// Where [`stays_near`] lets a registration go by itself: the rule gasho-daemon has too.
+    Near,
+    /// Anywhere: a person gives the URL, and a code to register with.
+    Anywhere,
+}
+
+impl Lead {
+    fn get(self, agent: &ureq::Agent, url: &str) -> Result<Response, ureq::Error> {
+        match self {
+            Self::Near => get_near(agent, url, None),
+            Self::Anywhere => agent.get(url).call(),
+        }
+    }
+}
+
+type Response = ureq::http::Response<ureq::Body>;
+
+/// Told where a registration is not taken by itself.
+const REGISTER_AGAIN: &str = "サーバーを移した場合は、新しい URL で登録し直してください。";
+
+/// Whether a registration at `from` may go on to `to` by itself: on the same host, whatever the port, and from http to
+/// https but not back, with no user's name in the URL.
+fn stays_near(from: &Url, to: &Url) -> bool {
+    let secure = match to.scheme() {
+        "https" => true,
+        "http" => from.scheme() == "http",
+        _ => false,
+    };
+    secure && to.host().is_some() && to.host() == from.host() && to.username().is_empty() && to.password().is_none()
+}
+
+/// GETs `url`, following the redirects that [`stays_near`] lets: the answer that has another is handed back as it is.
+/// As when ureq follows them, `cookie` goes to `url` only, and the agent's time is for them all.
+fn get_near(agent: &ureq::Agent, url: &str, mut cookie: Option<String>) -> Result<Response, ureq::Error> {
+    let start = Instant::now();
+    let time = agent.config().timeouts().global;
+    let mut url = url.to_owned();
+    for _ in 0..=agent.config().max_redirects() {
+        let mut request = agent.get(&url);
+        if let Some(cookie) = cookie.take() {
+            request = request.header("cookie", cookie);
+        }
+        let response = request
+            .config()
+            .max_redirects(0)
+            .timeout_global(time.map(|time| time.saturating_sub(start.elapsed())))
+            .build()
+            .call()?;
+        match redirected(&url, &response) {
+            Some(next) => url = next.into(),
+            None => return Ok(response),
+        }
+    }
+    Err(ureq::Error::TooManyRedirects)
+}
+
+/// Where `response`, the answer of `url`, redirects to, if [`stays_near`] lets it.
+fn redirected(url: &str, response: &Response) -> Option<Url> {
+    if !response.status().is_redirection() {
+        return None;
+    }
+    let location = response.headers().get("location")?.to_str().ok()?;
+    let from = Url::parse(url).ok()?;
+    from.join(location).ok().filter(|to| stays_near(&from, to))
+}
+
+/// The gasho-hub to use for the registration at `url`:`url` itself, or the one its `/.well-known/gasho-hub` names, if
+/// [`stays_near`] lets the registration go there. It asks the well-known once only, so that two gasho-webs naming each
+/// other do not send it round. A gasho-hub whose protocol this app cannot use is used all the same, as gasho-web does:
+/// the connection tells the mismatch ([`crate::ws::Event::Protocol`]).
 pub fn resolve(agent: &ureq::Agent, url: &str) -> Result<String, Error> {
+    resolve_by(agent, url, Lead::Near)
+}
+
+/// [`resolve`] to register with the gasho-hub `url` leads to, wherever it is.
+pub fn resolve_to_pair(agent: &ureq::Agent, url: &str) -> Result<String, Error> {
+    resolve_by(agent, url, Lead::Anywhere)
+}
+
+fn resolve_by(agent: &ureq::Agent, url: &str, lead: Lead) -> Result<String, Error> {
     let url = normalize_url(url)?;
-    let first = match check_health(agent, &url) {
+    let first = match check_health_by(agent, &url, lead) {
         Ok(()) | Err(Error::Protocol(_)) => return Ok(url),
         Err(why) => why,
     };
-    let hub = well_known(agent, &url).map_err(|e| match e {
+    let hub = well_known(agent, &url, lead).map_err(|e| match e {
         Error::Unreachable => e,
         e => other(format!("{url} は Gasho サーバーとして答えません（{first}）。{e}")),
     })?;
-    match check_health(agent, &hub) {
+    match check_health_by(agent, &hub, lead) {
         Ok(()) | Err(Error::Protocol(_)) => Ok(hub),
         Err(Error::Unreachable) => Err(Error::Unreachable),
         Err(why) => Err(other(format!(
@@ -212,9 +292,12 @@ pub fn resolve(agent: &ureq::Agent, url: &str) -> Result<String, Error> {
 }
 
 pub(crate) fn check_health(agent: &ureq::Agent, url: &str) -> Result<(), Error> {
-    let mut response = agent
-        .get(format!("{url}/api/health"))
-        .call()
+    check_health_by(agent, url, Lead::Anywhere)
+}
+
+fn check_health_by(agent: &ureq::Agent, url: &str, lead: Lead) -> Result<(), Error> {
+    let mut response = lead
+        .get(agent, &format!("{url}/api/health"))
         .map_err(|_| Error::Unreachable)?;
     let status = response.status().as_u16();
     if status != 200 {
@@ -235,23 +318,40 @@ pub(crate) fn check_health(agent: &ureq::Agent, url: &str) -> Result<(), Error> 
     Ok(())
 }
 
-fn well_known(agent: &ureq::Agent, url: &str) -> Result<String, Error> {
-    let mut response = agent
-        .get(format!("{url}{WELL_KNOWN_PATH}"))
-        .call()
+fn well_known(agent: &ureq::Agent, url: &str, lead: Lead) -> Result<String, Error> {
+    let mut response = lead
+        .get(agent, &format!("{url}{WELL_KNOWN_PATH}"))
         .map_err(|_| Error::Unreachable)?;
     let status = response.status().as_u16();
+    if response.status().is_redirection() {
+        return Err(other(format!(
+            "{WELL_KNOWN_PATH} の転送先には、自動では切り替えません。{REGISTER_AGAIN}"
+        )));
+    }
     if status != 200 {
         return Err(other(format!("{WELL_KNOWN_PATH} が {status} を返しました")));
     }
     let body = read_body(&mut response).map_err(Error::Other)?;
     let known: WellKnown = serde_json::from_str(&body)
         .map_err(|_| other(format!("{WELL_KNOWN_PATH} の答えが JSON の {{\"hub\"}} ではありません")))?;
-    let hub = normalize_url(&known.hub)
-        .map_err(|_| other(format!("{WELL_KNOWN_PATH} の hub が URL ではありません: {}", known.hub)))?;
+    let no_url = || other(format!("{WELL_KNOWN_PATH} の hub が URL ではありません: {}", known.hub));
+    let hub = normalize_url(&known.hub).map_err(|_| no_url())?;
     // What this app asks of it is at gasho-hub's own paths (/api/…), so only its origin is kept, as gasho-web keeps of
     // the gasho-hub its /web/config.json names.
-    Ok(origin(&hub).to_owned())
+    match lead {
+        Lead::Anywhere => Ok(origin(&hub).to_owned()),
+        Lead::Near => {
+            let to = Url::parse(&hub).map_err(|_| no_url())?;
+            let hub = to.origin().ascii_serialization();
+            if Url::parse(url).is_ok_and(|from| stays_near(&from, &to)) {
+                Ok(hub)
+            } else {
+                Err(other(format!(
+                    "{WELL_KNOWN_PATH} が案内した {hub} には、自動では切り替えません。{REGISTER_AGAIN}"
+                )))
+            }
+        }
+    }
 }
 
 /// `url`'s scheme, host and port, without its path, query and fragment: `url` starts with http:// or https://.
@@ -323,13 +423,11 @@ pub fn cookie(device: &Device) -> String {
     format!("{DEVICE_COOKIE}={}.{}", device.device_id, device.token)
 }
 
-/// The device `device`'s token stands for, or [`Error::Unauthorized`] once gasho-hub no longer knows it.
+/// The device `device`'s token stands for, or [`Error::Unauthorized`] once gasho-hub no longer knows it. Another host
+/// it redirects to does not answer for it ([`stays_near`]).
 pub fn me(agent: &ureq::Agent, hub: &str, device: &Device) -> Result<Me, Error> {
-    let mut response = agent
-        .get(format!("{hub}/api/me"))
-        .header("cookie", cookie(device))
-        .call()
-        .map_err(|_| Error::Unreachable)?;
+    let mut response =
+        get_near(agent, &format!("{hub}/api/me"), Some(cookie(device))).map_err(|_| Error::Unreachable)?;
     if response.status().as_u16() != 200 {
         return Err(status_error(&mut response));
     }
