@@ -100,6 +100,10 @@ fn a_file_over_50_mb_is_read_by_no_format() {
     // One that no format reads is not too large to be opened elsewhere.
     assert!(format_for("a.zip", MAX_BYTES).err().is_some_and(|why| why != TOO_LARGE));
     assert!(format_for("notes.md", 1024 * 1024).is_ok());
+    // Logs are often larger than a text shown.
+    assert!(format_for("a.jsonl", 10 * 1024 * 1024).is_ok());
+    let why = format_for("a.json", 10 * 1024 * 1024 + 1).err();
+    assert!(why.is_some_and(|why| why.contains("10MB まで")), "{why:?}");
 }
 
 #[test]
@@ -217,15 +221,16 @@ mod window {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
-    use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+    use gpui::{Entity, Focusable, Modifiers, TestAppContext, VisualTestContext, px, size};
     use serde_json::json;
 
     use super::super::super::parts::window_for_test;
     use super::super::super::test_hub::{Reply, Server};
     use super::super::super::tests::root_for_test;
     use super::super::super::{Root, Screen};
+    use super::super::formats::Contents;
     use super::super::reader::READER;
-    use super::super::{MAX_BYTES, Stage};
+    use super::super::{MAX_BYTES, Stage, field, json};
 
     const ATTACHED: &str = "/home/me/gasho/attachments/s1/20261222T123456-1-";
 
@@ -653,5 +658,249 @@ mod window {
         ));
         close(&root, cx);
         assert!(drawn(cx, "panel-file-viewer"), "it can be tried again");
+    }
+
+    // The conditions of 4rtofl/Gasho.GPUI#730, whose values are tried in `json/tests.rs`.
+
+    const JSON: &str = r#"{"items":[{"id":12345678901234567890,"name":"佐藤"},{"id":2,"tags":["a b"]}],"ok":true}"#;
+
+    /// A process that answers what the app reads `text` into.
+    fn reads(read: fn(Vec<u8>) -> Contents, text: &str) -> Command {
+        let mut command = sh(r#"cat > /dev/null; printf %s "$0""#);
+        command.arg(serde_json::to_string(&read(text.into())).unwrap());
+        command
+    }
+
+    /// More rows than are open at first, and in the last of them what is searched for.
+    fn long() -> String {
+        format!(
+            r#"{{"list":[{},{{"deep":{{"name":"needle"}}}}],"needles":0}}"#,
+            [r#"{"id":1}"#; 200].join(",")
+        )
+    }
+
+    /// The panel has read `text`, the text of the file at `path` opened in it.
+    fn read_in_panel(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str, text: &str) {
+        let file = json!({"path": path, "size": text.len(), "mtime": 1, "text": text, "writable": true});
+        root.update(cx, |root, cx| {
+            root.open_file(path.into(), cx);
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+            cx.notify();
+        });
+        redraw(root, cx);
+    }
+
+    fn point_at(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str) {
+        let at = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"));
+        cx.simulate_mouse_move(at.center(), None, Modifiers::none());
+        redraw(root, cx);
+    }
+
+    /// The keys go to the search of the tree shown, and stay there as the window is drawn again.
+    fn search(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        let field = root.read_with(cx, |root, cx| {
+            field(root).expect("a tree is shown").read(cx).focus_handle(cx)
+        });
+        cx.update(|window, cx| window.focus(&field, cx));
+        redraw(root, cx);
+        assert!(cx.update(|window, _| field.is_focused(window)));
+    }
+
+    fn copied(cx: &mut VisualTestContext) -> Option<String> {
+        cx.read_from_clipboard().and_then(|item| item.text())
+    }
+
+    // Conditions 1 and 6.
+    #[test]
+    fn a_json_opens_as_a_tree_whose_rows_open_and_close_as_they_are_pressed() {
+        let hub = hub(&[("a.json", JSON)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(json::read, JSON));
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "json-tree"));
+        let id = "json-row items[0].id = 12345678901234567890";
+        assert!(drawn(cx, id), "open at first, with all its digits");
+        click(&root, cx, "json-row items[0] = {2}");
+        assert!(!drawn(cx, id), "closed");
+        assert!(drawn(cx, "json-row items[1].id = 2"), "and no other");
+        click(&root, cx, "json-row items[0] = {2}");
+        assert!(drawn(cx, id), "open again");
+    }
+
+    // Condition 2.
+    #[test]
+    fn a_jsonl_opens_as_its_lines_each_of_which_opens_as_it_is_pressed() {
+        const LOG: &str = "{\"level\":\"info\",\"at\":{\"line\":3}}\n{\"level\":\"warn\"}\n{\"lev";
+        let hub = hub(&[("a.jsonl", LOG)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(json::read_lines, LOG));
+        attached(&root, cx, "a.jsonl");
+        click(&root, cx, "attachment-chip");
+        for row in ["json-row 1: = {2}", "json-row 2: = {1}", "json-row 3: = {\"lev"] {
+            assert!(drawn(cx, row), "{row}");
+        }
+        assert!(!drawn(cx, "json-row 1:level = \"info\""));
+        click(&root, cx, "json-row 1: = {2}");
+        assert!(drawn(cx, "json-row 1:level = \"info\""));
+        assert!(drawn(cx, "json-row 1:at = {1}"));
+        assert!(!drawn(cx, "json-row 2:level = \"warn\""));
+        // The last, which is no JSON yet, does not open.
+        click(&root, cx, "json-row 3: = {\"lev");
+        assert!(drawn(cx, "json-row 3: = {\"lev"));
+    }
+
+    // Condition 3.
+    #[test]
+    fn what_is_searched_for_is_shown_from_inside_what_is_closed() {
+        let hub = hub(&[("a.json", "{}")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(json::read, &long()));
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "json-row list = [201]"), "closed at first");
+        assert!(!drawn(cx, "json-row list[0] = {1}"));
+
+        search(&root, cx);
+        cx.simulate_input("NEEDLE");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-found 1 / 2"));
+        let row = cx
+            .debug_bounds("json-row list[200].deep.name = \"needle\"")
+            .expect("it is opened to");
+        let stage = cx.debug_bounds("file-viewer-stage").unwrap();
+        assert!(stage.contains(&row.center()), "and scrolled to: {row:?} in {stage:?}");
+        cx.simulate_keystrokes("enter");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-found 2 / 2"));
+        assert!(drawn(cx, "json-row needles = 0"));
+        click(&root, cx, "json-next");
+        assert!(drawn(cx, "json-found 1 / 2"), "around");
+        click(&root, cx, "json-previous");
+        assert!(drawn(cx, "json-found 2 / 2"));
+        search(&root, cx);
+        cx.simulate_input("x");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-found 見つかりません"));
+
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-tree"), "Esc clears what was typed first");
+        assert!(!drawn(cx, "json-found 見つかりません"));
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"), "and then closes the Viewer");
+    }
+
+    // Condition 4.
+    #[test]
+    fn the_row_under_the_pointer_has_what_copies_its_way_and_its_value() {
+        let hub = hub(&[("a.json", JSON)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(json::read, JSON));
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        point_at(&root, cx, "file-viewer-close");
+        assert!(!drawn(cx, "json-copy-path items[0].name"));
+        point_at(&root, cx, "json-row items[0].name = \"佐藤\"");
+        assert!(!drawn(cx, "json-copy-path items[0].id"), "the one row alone");
+        click(&root, cx, "json-copy-path items[0].name");
+        assert_eq!(copied(cx).as_deref(), Some("items[0].name"));
+        click(&root, cx, "json-copy-value items[0].name");
+        assert_eq!(copied(cx).as_deref(), Some("佐藤"));
+
+        point_at(&root, cx, "json-row items[1] = {2}");
+        click(&root, cx, "json-copy-value items[1]");
+        assert_eq!(copied(cx).as_deref(), Some(r#"{"id":2,"tags":["a b"]}"#));
+        assert!(drawn(cx, "json-row items[1].id = 2"), "the row is not pressed with it");
+    }
+
+    // Condition 5.
+    #[test]
+    fn a_json_that_breaks_the_grammar_is_shown_as_its_text_under_the_line_it_breaks_it_on() {
+        const BROKEN: &str = "{\n  \"a\": 1,\n  \"b\":\n}\n";
+        const WHY: &str = "file-only-text JSON の文法が間違っています（4 行目）。テキストで表示しています。";
+        let hub = hub(&[("a.json", BROKEN)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(json::read, BROKEN));
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, WHY));
+        assert!(drawn(cx, "file-viewer-text"));
+        assert!(!drawn(cx, "json-tree"));
+        assert!(!drawn(cx, "file-source-0"), "there is no other way to show it");
+        close(&root, cx);
+
+        assert!(!drawn(cx, WHY));
+        read_in_panel(&root, cx, "a.json", BROKEN);
+        assert!(drawn(cx, WHY), "in the panel too");
+        assert!(drawn(cx, "panel-file-text"));
+        assert!(!drawn(cx, "json-tree"));
+        assert!(!drawn(cx, "file-source-0"));
+    }
+
+    // Condition 7.
+    #[test]
+    fn a_json_in_the_file_panel_is_a_tree_or_the_text_as_it_was() {
+        let hub = hub(&[("a.json", JSON)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(json::read, JSON));
+        read_in_panel(&root, cx, "a.json", JSON);
+        assert!(drawn(cx, "json-tree"));
+        assert!(!drawn(cx, "panel-file-text"));
+        click(&root, cx, "json-row items = [2]");
+        assert!(!drawn(cx, "json-row items[0] = {2}"));
+        read_in_panel(&root, cx, "a.json", JSON);
+        assert!(
+            !drawn(cx, "json-row items[0] = {2}"),
+            "read again as it was, it is left as it is open"
+        );
+        search(&root, cx);
+        cx.simulate_input("tags");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-row items[1].tags = [1]"));
+
+        click(&root, cx, "file-source-1");
+        assert!(drawn(cx, "panel-file-text"));
+        assert!(!drawn(cx, "json-tree"));
+        assert!(root.read_with(cx, |root, _| field(root).is_none() && root.panel_file_input().is_none()));
+        // The same flag in the Viewer, whose text is there too.
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-text"));
+        root.update(cx, |root, cx| {
+            root.files.source = false;
+            cx.notify();
+        });
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer-text"));
+        assert!(drawn(cx, "json-tree"));
+        close(&root, cx);
+
+        read_in_panel(&root, cx, "notes.txt", JSON);
+        assert!(drawn(cx, "panel-file-text"), "a text of another name is no JSON");
+        assert!(!drawn(cx, "json-tree"));
+        assert!(!drawn(cx, "file-source-0"));
+    }
+
+    // Past what is shown as a text, a JSON is a tree alone.
+    #[test]
+    fn a_json_too_large_to_be_a_text_has_no_other_way_to_be_shown() {
+        let hub = hub(&[("a.jsonl", "[1]")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            // Longer than an argument of a process may be.
+            sh(
+                r#"cat > /dev/null; printf '{"json":{"text":"[1]'; head -c 1048576 /dev/zero | tr '\0' ' '
+                printf '","values":[[0,0,0,3],[0,0,1,2]],"broken":[],"lines":true}}'"#,
+            )
+        });
+        root.update(cx, |root, _| root.files.source = true);
+        attached(&root, cx, "a.jsonl");
+        click(&root, cx, "attachment-chip");
+        assert!(drawn(cx, "json-row 1: = [1]"));
+        assert!(!drawn(cx, "file-source-0"));
     }
 }
