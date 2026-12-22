@@ -1075,6 +1075,143 @@ fn r1_entries(from: u64, to: u64) -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// The records, with two posts of ci-fix: p1, and p2 two hours after it. Its conversation c1 was not read yet, and a
+/// gasho-hub is there to ask for it.
+#[cfg(feature = "canary")]
+fn records_with_two_posts(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
+    let (root, cx) = window(app, 1280., true, Route::Automations);
+    root.update(cx, |root, cx| {
+        let _ = connect_to(root, vec![], cx);
+        let records = &mut live(root).reaction_records;
+        records.told("m1", run("p1", T, Some("CI を直しました。")));
+        records.told("m1", run("p2", T + 2. * HOUR, Some("もう一度直しました。")));
+        records.machines.get_mut("m1").expect("told").read = true;
+        root.open_reaction_runs(cx);
+    });
+    redraw(&root, cx);
+    (root, cx)
+}
+
+/// c1's turns come: one before p1, and one between the two posts.
+#[cfg(feature = "canary")]
+fn c1_turns_come(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    let turn = |index: u64, at: f64| {
+        json!({"index": index, "uuid": format!("u{index}"), "ts": iso_time(at),
+            "prompt": "指示"})
+    };
+    let page = json!({"type": "transcript.page", "machine": "m1", "sessionId": "c1", "start": 0, "total": 0,
+        "entries": [], "turns": [turn(0, T - HOUR), turn(4, T + HOUR)]});
+    root.update(cx, |root, cx| {
+        assert!(
+            root.detail_ref().is_some_and(|d| d.loading.is_some()),
+            "c1 is asked for"
+        );
+        root.ws_event(hub_event(page), cx);
+    });
+    redraw(root, cx);
+}
+
+/// The run whose post is the page shown, with how many pages there are.
+#[cfg(feature = "canary")]
+fn post_shown(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Option<String>, usize) {
+    root.update(cx, |root, _| {
+        let live = live(root);
+        let pages = live.pages().expect("its pages");
+        let count = pages.turns.len();
+        let at = live
+            .detail
+            .as_ref()
+            .expect("a conversation is open")
+            .paging
+            .current(count);
+        (pages.post(at).map(|run| run.id.clone()), count)
+    })
+}
+
+// 4rtofl/Gasho.Epic#1234 (6-13), as gasho-web's `focusPost`: 「出来事」 of the records opens the page of its post, also
+// where the conversation's turns come after it opens, among which the post has another place.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn a_record_s_event_opens_its_post_once_the_turns_are_read(app: &mut TestAppContext) {
+    let (root, cx) = records_with_two_posts(app);
+    root.update(cx, |root, cx| root.open_reaction_post("m1", "a1", "p1", cx));
+    redraw(&root, cx);
+    c1_turns_come(&root, cx);
+    assert_eq!(post_shown(&root, cx), (Some("p1".to_owned()), 4));
+
+    // Shown once: the pages are the user's to turn from there, whatever comes.
+    root.update(cx, |root, cx| {
+        root.go_page(3, cx);
+        root.sync_reactions(cx);
+    });
+    redraw(&root, cx);
+    assert_eq!(post_shown(&root, cx), (Some("p2".to_owned()), 4));
+}
+
+// 4rtofl/Gasho.Epic#1234 (6-13): gone to another page or conversation before the turns come, the user is not taken back
+// to the post: the conversation shows its latest page, as it opens.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn a_record_s_event_takes_no_one_back_who_went_elsewhere_before_the_turns_came(app: &mut TestAppContext) {
+    type Away = fn(&mut Root, &mut gpui::Context<Root>);
+    let ways: [(&str, Away); 5] = [
+        ("another page", |root, cx| {
+            root.go_page(0, cx);
+            root.go_page(1, cx);
+        }),
+        ("another Reaction", |root, cx| {
+            root.open_reaction("m1", "a2", cx);
+            root.open_reaction("m1", "a1", cx);
+        }),
+        ("the records", |root, cx| {
+            root.open_reaction_runs(cx);
+            root.open_reaction("m1", "a1", cx);
+        }),
+        ("the home", |root, cx| {
+            root.go(Route::Home, cx);
+            root.open_reactions(cx);
+        }),
+        ("another session", |root, cx| {
+            root.open_session("m1", "s1", cx);
+            root.open_reactions(cx);
+        }),
+    ];
+    let (root, cx) = records_with_two_posts(app);
+    for (way, away) in ways {
+        root.update(cx, |root, cx| {
+            root.open_reaction_runs(cx);
+            // Not read in the way before: its turns are to come again.
+            live(root).hidden = Default::default();
+            root.open_reaction_post("m1", "a1", "p1", cx);
+        });
+        redraw(&root, cx);
+        root.update(cx, away);
+        redraw(&root, cx);
+        c1_turns_come(&root, cx);
+        assert_eq!(post_shown(&root, cx), (Some("p2".to_owned()), 4), "{way}");
+    }
+}
+
+// 4rtofl/Gasho.Epic#1234 (6-13): nor is one who went back to the list of a narrow window, once it is wide again and
+// opens the conversation by itself.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn a_record_s_event_is_forgotten_once_back_at_the_list_of_a_narrow_window(app: &mut TestAppContext) {
+    let (root, cx) = records_with_two_posts(app);
+    cx.simulate_resize(size(gpui::px(600.), gpui::px(900.)));
+    redraw(&root, cx);
+    root.update(cx, |root, cx| root.open_reaction_post("m1", "a1", "p1", cx));
+    redraw(&root, cx);
+    let back = at(cx, "reactions-back").expect("the arrow back");
+    cx.simulate_click(back.center(), Modifiers::none());
+    redraw(&root, cx);
+    assert!(at(cx, "reaction-chat").is_none(), "the list alone");
+    cx.simulate_resize(size(gpui::px(1280.), gpui::px(900.)));
+    redraw(&root, cx);
+    c1_turns_come(&root, cx);
+    assert_eq!(post_shown(&root, cx), (Some("p2".to_owned()), 4));
+}
+
 /// `transcript.page` of r1, with the entries `start..end` of `total`, and the turns when it is the latest page.
 fn r1_page_json(start: u64, end: u64, total: u64, turns: Option<serde_json::Value>) -> serde_json::Value {
     let mut page = json!({"type": "transcript.page", "machine": "m1", "sessionId": "r1", "start": start, "total": total,
