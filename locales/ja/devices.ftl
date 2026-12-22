@@ -10,6 +10,9 @@ devices-title = 端末
 # The headings over the cards of the working servers and over the list of the browsers.
 devices-machines = working server
 devices-browsers = ブラウザ
+# The ＋ buttons beside those two headings, under the pointer.
+devices-add-machine = working server を登録
+devices-add-browser = ブラウザを登録
 devices-shown-once-connected = Gasho サーバーにつながると出します。
 devices-no-machines = working server はまだありません
 devices-no-senju = Senju はまだありません
@@ -52,6 +55,8 @@ devices-latest-unknown = 最新のバージョンは、まだわかりません
 devices-all-latest = すべて最新です
 # { $ago }: how long ago, such as 5 minutes ago.
 devices-checked = { $ago }に調べました
+# The button that checks, under the pointer.
+devices-check-now = 今すぐ調べる
 
 ## The steps of an update
 
@@ -78,6 +83,8 @@ devices-hub-version-unknown = gasho-hub・バージョンは不明
 devices-version-unknown = バージョンは不明
 devices-not-connected-yet = まだつながっていません
 devices-this-device = この端末
+# When a browser was last connected, under the pointer.
+devices-last-seen = 最後の接続
 # 「すべて更新」 updates it after the one it updates now.
 devices-queued = 待っています
 
@@ -113,11 +120,14 @@ devices-update-machine-title = 「{ $name }」の gasho-daemon を { $version } 
 devices-revert-machine-title = 「{ $name }」の gasho-daemon を { $version } に戻しますか？
 devices-update-hub-title = Gasho サーバーを { $version } に更新しますか？
 devices-revert-hub-title = Gasho サーバーを { $version } に戻しますか？
-devices-update-all-title = { $count } 件を順に更新しますか？
+devices-update-all-title = { $count } つを更新しますか？
+# { $version }: the one all of them go to.
+devices-update-all-title-to = { $count } つを { $version } に更新しますか？
 devices-update-run = 更新する
 devices-revert-run = 戻す
 devices-update-starting = 始めています…
 devices-changes-since = { $version } からの変更を GitHub で見る
+devices-changes-tip = 変更を GitHub で見る
 # { $version } is already on the machine.
 devices-machine-switches = 入っている { $version } に切り替えて、gasho-daemon を動かし直します。
 devices-machine-installs = { $version } を取り込み、起動できることを確かめてから切り替えて、gasho-daemon を動かし直します。うまくいかなかったときは、何も変えません。
@@ -134,7 +144,7 @@ devices-hub-drains = 処理中の命令（セッションへの送信、起動�
 devices-hub-restart = 起動し直すあいだ（数秒）、Gasho につながりません。セッションは working server で動き続けます。
 devices-hub-goes-back = 新しいバージョンがうまく起動しなかったとき（1分のうちに止まったとき）は、自動で前のバージョンに戻します。
 devices-hub-reloads = 開いているページは、つながり直すと新しい画面に読み込み直します。入力欄に書きかけがあるページは、読み込み直すかを聞きます。
-devices-update-all-note = 上から順に、前の更新が終わってから次を更新します。うまくいかなかったものは何も変えずに、残りを続けます。この画面を離れると、そのあとは更新しません。
+devices-update-all-note = 上から順に更新します。セッションは止まりません。この画面を離れると、残りは更新しません。
 
 ## Why an update did not go
 
@@ -143,9 +153,8 @@ devices-start-unconfirmed = 更新の開始を確認できませんでした。
 devices-start-failed = 更新を始められませんでした。
 # Before ": " and the reason.
 devices-start-failed-why = 更新を始められませんでした
-# { $why }: a sentence, such as devices-result-unknown.
+# { $why }: a sentence, such as common-result-lost.
 devices-not-started = { $version } への更新を始められませんでした。{ $why }
-devices-result-unknown = Gasho サーバーとの接続が切れたので、結果が分かりません。
 devices-gave-up = { $version } への更新が10分たっても終わらないので、待たずに次に進みました。
 
 ## The dialogs that rename a device and take its registration back
@@ -177,6 +186,8 @@ devices-code-expired = 期限切れ
 devices-code-again = 新しいコードを発行
 devices-register-browser = 新しい端末で Gasho を開き、このコードを入力します。
 devices-register-machine = そのマシンで、このコマンドを実行します。
+# The button beside the code, under the pointer.
+devices-register-copy = 登録コードをコピー
 
 ## Claude Codes started outside Gasho (src/outside.rs)
 

@@ -33,7 +33,7 @@ use gasho_gpui::markdown::js_space;
 use gasho_gpui::reply_turns::{self, ReplyStatus, Step as TurnStep};
 use gasho_gpui::state::{
     BackgroundTask, CLAUDE, ClientToHub, CommandResult, MachineInfo, SessionAwaiting, SessionInfo, SessionStatus,
-    TranscriptBlock, TranscriptEntry, TurnTitle, agent_speaker,
+    TranscriptBlock, TranscriptEntry, TurnTitle, agent_speaker, not_connected,
 };
 use gasho_gpui::transcript_group::{Call, CallState, Item, is_shell_input};
 use gasho_gpui::turns;
@@ -47,7 +47,8 @@ use gpui::{
 use super::agent_activity::{self, Part, Status, Title};
 use super::anim::{self, Motion, Slots, mix_oklab, motion_reduced};
 use super::clock::Clock;
-use super::detail::{self, Files, Layout, chat_px, place, pretty, result_label, tool_summary};
+use super::conversation_pick::{Kind, TextPicks};
+use super::detail::{self, CallShown, Files, Layout, chat_px, place, tool_summary};
 use super::icons::icon;
 use super::session_tabs::agent_mark_sized;
 use super::stepper::StepperState;
@@ -113,19 +114,20 @@ pub(super) fn background_in_conversation(live: &Live, paged: bool) -> bool {
         && shown()
 }
 
+/// The model a card says `session` runs: "Opus 5.5 CVP" while it runs in the Cyber Verification Program on an Opus, a
+/// Sonnet or a Mythos (the Beta feature cvp-model-label).
+pub(super) fn model_of(session: &SessionInfo) -> Option<SharedString> {
+    let name = reply_turns::model_label(session.model.as_deref())?;
+    let cvp = reply_turns::session_cvp(session, gasho_gpui::trial::CVP_MODEL_LABEL);
+    Some(reply_turns::cvp_model_label(name, cvp).into())
+}
+
 /// What the cards of the open session say.
 pub(super) fn cards_of(live: &Live) -> Option<CardsOf> {
     let (machine, session) = live.open_session()?;
     let detail = live.detail.as_ref()?;
     Some(CardsOf {
-        // "Opus 5.5 CVP" while it runs in the Cyber Verification Program on an Opus, a Sonnet or a Mythos (the Beta
-        // feature cvp-model-label).
-        model: reply_turns::model_label(session.model.as_deref())
-            .map(|name| {
-                let cvp = reply_turns::session_cvp(session, gasho_gpui::trial::CVP_MODEL_LABEL);
-                reply_turns::cvp_model_label(name, cvp)
-            })
-            .map(Into::into),
+        model: model_of(session),
         speaker: SharedString::from(agent_speaker(session.agent()).to_owned()),
         can_send: machine.connected,
         agent: SharedString::from(session.agent().to_owned()),
@@ -145,7 +147,7 @@ pub(super) fn cards_of(live: &Live) -> Option<CardsOf> {
 /// conversation open (`detail`).
 pub(super) fn cards_of_post(machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> CardsOf {
     CardsOf {
-        model: reply_turns::model_label(session.model.as_deref()).map(Into::into),
+        model: model_of(session),
         speaker: SharedString::from(agent_speaker(CLAUDE).to_owned()),
         can_send: false,
         agent: SharedString::from(CLAUDE),
@@ -523,7 +525,7 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
         })
         .child(header);
     if let Some(title) = turn.title {
-        card = card.child(heading(key, title, scale).into_any_element());
+        card = card.child(heading(key, title, &drawn.detail.text_picks, scale).into_any_element());
     }
     if !body.is_empty() {
         card = card.child(
@@ -683,20 +685,16 @@ fn first_line(text: &str) -> &str {
     }
 }
 
-/// A call's id, its tool, its input and its result, as the conversation has them.
+/// A call's id, its tool and its input, as the conversation has them.
+#[derive(Default)]
 struct CallOf<'a> {
     id: Option<&'a str>,
     name: &'a str,
     input: &'a str,
     summary: Option<&'a str>,
-    result: Option<(&'a str, bool)>,
 }
 
 fn call_of<'a>(call: &Call, entries: &'a [TranscriptEntry]) -> CallOf<'a> {
-    let result = call.result.and_then(|at| match &entries[at.entry].blocks[at.block] {
-        TranscriptBlock::ToolResult { content, is_error, .. } => Some((content.as_str(), *is_error)),
-        _ => None,
-    });
     match &entries[call.at.entry].blocks[call.at.block] {
         TranscriptBlock::ToolUse {
             id,
@@ -709,15 +707,8 @@ fn call_of<'a>(call: &Call, entries: &'a [TranscriptEntry]) -> CallOf<'a> {
             name,
             input,
             summary: summary.as_deref(),
-            result,
         },
-        _ => CallOf {
-            id: None,
-            name: "",
-            input: "",
-            summary: None,
-            result,
-        },
+        _ => CallOf::default(),
     }
 }
 
@@ -744,63 +735,20 @@ fn step_title(step: &TurnStep, entries: &[TranscriptEntry]) -> Title {
 /// What a step shows open (`details`): what was said on the way; or a call's input and its result, a skill's arguments
 /// and that it began (`callParts` with `skills`).
 fn step_parts(step: &TurnStep, entries: &[TranscriptEntry]) -> Vec<Part> {
-    let part = |label: &str, text: &str| Part {
-        label: label.to_owned(),
-        text: text.to_owned(),
-        error: false,
-    };
-    let call = match step {
-        TurnStep::Said(_) => return vec![part(&i18n::text("turns-step-said"), said_text(step, entries))],
-        TurnStep::Call(call) => call_of(call, entries),
-    };
-    let or_none = |text: &str| {
-        if text.is_empty() {
-            i18n::text("conversation-tool-no-output").into_owned()
-        } else {
-            text.to_owned()
-        }
-    };
-    let result = |shown: &dyn Fn(&str) -> (String, String)| match call.result {
-        None => part(
-            &i18n::text("conversation-tool-result-label"),
-            &i18n::text("conversation-tool-no-result"),
-        ),
-        Some((content, true)) => Part {
-            label: result_label(content, true),
-            text: or_none(content),
-            error: true,
-        },
-        Some((content, false)) => {
-            let (label, text) = shown(content);
-            Part {
-                label,
-                text,
-                error: false,
-            }
-        }
-    };
-    if call.name == turns::SKILL_TOOL
-        && let Some((_, args)) = turns::skill_call(call.input)
-    {
-        let args = if args.is_empty() {
-            i18n::text("turns-step-no-args").into_owned()
-        } else {
-            args
-        };
-        return vec![
-            part(&i18n::text("turns-step-args"), &args),
-            result(&|content| {
-                (
-                    i18n::text("conversation-tool-result-label").into(),
-                    or_none(&turns::skill_result_text(content)),
-                )
-            }),
-        ];
+    match step {
+        TurnStep::Said(_) => vec![Part {
+            label: i18n::text("turns-step-said").into(),
+            text: said_text(step, entries).to_owned(),
+            error: false,
+        }],
+        TurnStep::Call(call) => (CallShown::of(call, entries, true).parts().into_iter())
+            .map(|part| Part {
+                label: part.label,
+                text: part.text.into_owned(),
+                error: part.error,
+            })
+            .collect(),
     }
-    vec![
-        part(&i18n::text("conversation-tool-input"), &pretty(call.input)),
-        result(&|content| (result_label(content, false), or_none(content))),
-    ]
 }
 
 /// What the header says of how the turn goes, at its right before the time: the pulse and the shimmer while it is
@@ -842,7 +790,7 @@ fn state(
 /// What the header says of how the turn goes (`STATUS_LABELS`).
 /// A page's heading in its card (`CardHeading`, `mt-2.5 text-[18px] leading-snug font-semibold`): ✦ before a heading
 /// Haiku made (`mr-1.5 text-[0.7em]`).
-fn heading(key: &str, title: &TurnTitle, scale: f32) -> impl IntoElement + use<> {
+fn heading(key: &str, title: &TurnTitle, picks: &TextPicks, scale: f32) -> impl IntoElement + use<> {
     div()
         .debug_selector(|| "reply-card-heading".into())
         .mt(px(10.))
@@ -864,7 +812,11 @@ fn heading(key: &str, title: &TurnTitle, scale: f32) -> impl IntoElement + use<>
                     .child("✦"),
             )
         })
-        .child(div().min_w_0().child(title.text.clone()))
+        .child(
+            div()
+                .min_w_0()
+                .child(picks.text_in(Kind::Block, format!("reply-heading-{key}"), title.text.clone())),
+        )
 }
 
 fn status_label(status: ReplyStatus) -> Cow<'static, str> {
@@ -1092,9 +1044,9 @@ impl Root {
             return;
         };
         if sent.is_err() {
-            detail.reply_cards.change(key, |state| {
-                state.error = Some(i18n::text("common-not-connected").into())
-            });
+            detail
+                .reply_cards
+                .change(key, |state| state.error = Some(not_connected().into()));
             cx.notify();
             return;
         }

@@ -20,14 +20,24 @@ sidebar-settings = Settings
 sidebar-accounts = Accounts
 # Beside アカウント: an account has to be logged in to again.
 sidebar-accounts-login = Log in
+# What the mark on an item tells while the items show as icons alone, after the item's name.
+sidebar-mark-updates = { $count ->
+    [one] { $count } update available
+   *[other] { $count } updates available
+}
+sidebar-mark-notices = { $count ->
+    [one] { $count } notification
+   *[other] { $count } notifications
+}
+sidebar-mark-update = Update available
 # At the top of a narrow window, while the Gasho server is not connected.
 sidebar-reconnecting = Reconnecting…
 
 ## The Reactions
 
 sidebar-reactions-none = No Reactions yet
-sidebar-reactions-unfold = Expand Reactions
-sidebar-reactions-fold = Collapse Reactions
+sidebar-reactions-unfold = Expand
+sidebar-reactions-fold = Collapse
 # The title of those left out of the row, the one that ran last first.
 sidebar-reactions-by-run = Last run first
 # In place of when a Reaction ran last.
@@ -38,6 +48,9 @@ sidebar-reactions-not-run = Hasn’t run yet
 sidebar-worktrees = Worktrees
 # { $repos }: the repositories the list is narrowed to, with common-comma between.
 sidebar-worktrees-of = Worktrees · { $repos }
+# The buttons at the title's right, under the pointer.
+sidebar-clone = Clone a repository
+sidebar-order-reset = Restore last-used order
 # At a worktree's right, in little room: it is being deleted, or a session in it waits for the person.
 sidebar-worktree-deleting = Deleting
 sidebar-worktree-waiting = Waiting
@@ -60,6 +73,13 @@ sidebar-filter-by-hand = Your own statuses
 sidebar-filter-view = View
 sidebar-filter-nest = Nest worktrees
 sidebar-filter-manage = Add or remove repositories…
+# The button that opens it, under the pointer; { $states } is the two after it, with common-comma between.
+sidebar-filter-button = Filter and group
+sidebar-filter-button-on = Filter and group ({ $states })
+# { $repos }: the repositories the list is narrowed to, with common-comma between.
+sidebar-filter-on-repos = filter: { $repos }
+# { $grouping }: such as sidebar-filter-by-repo.
+sidebar-filter-on-grouping = group by: { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -87,7 +107,6 @@ sidebar-launch-in = Start a new session in { $group }
 sidebar-launch-with-agent = Start with an agent
 sidebar-launch-with-account = Start with an agent and account
 sidebar-launch-failed = Couldn’t start the session.
-sidebar-launch-failed-why = Couldn’t start the session: { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

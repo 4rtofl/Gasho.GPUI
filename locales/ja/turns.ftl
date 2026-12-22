@@ -65,6 +65,9 @@ turns-heading = { $turn } 件目 · あなた
 turns-heading-at = { $turn } 件目 · あなた · { $time }
 # Over what a Reaction posted. { $name }: the Reaction's.
 turns-heading-post = { $turn } 件目 · { $name } が動いた · { $time }
+# A Reaction's post in the list of the turns: what happened, and which Reaction it is of.
+turns-post-event = 出来事：{ $event }
+turns-post-ran = { $name } が動いた
 # To the page of the turn that asked.
 turns-answers-ask = { $turn } 件目の確認への答え
 # To the page of the turn that answers, { $prompt } its prompt.

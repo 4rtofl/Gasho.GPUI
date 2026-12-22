@@ -71,6 +71,27 @@ fn listed(items: impl IntoIterator<Item = gpui::AnyElement>) -> gpui::Div {
         .children(items)
 }
 
+/// The commands a plugin may run, one after another (`rounded bg-surface-raised px-1.5 py-0.5 font-mono text-xs`).
+fn commands(names: &[String]) -> gpui::Div {
+    div()
+        .mt_1()
+        .flex()
+        .flex_wrap()
+        .gap(px(6.))
+        .text_color(FOREGROUND())
+        .children(names.iter().cloned().map(|name| {
+            div()
+                .px(px(6.))
+                .py_0p5()
+                .rounded(px(4.))
+                .bg(SURFACE_RAISED())
+                .font_family(MONO)
+                .tw_text_xs()
+                .child(name.clone())
+                .debug_selector(move || format!("plugin-confirm-command-{name}"))
+        }))
+}
+
 pub(super) fn render(d: &PluginConfirm, focus: &DialogFocus, cx: &Context<Root>) -> impl IntoElement + use<> {
     let (heading, body, cancel, confirm): (String, gpui::Div, Cow<'static, str>, Cow<'static, str>) = match &d.ask {
         PluginAsk::UpdateAll(targets) => (
@@ -127,9 +148,20 @@ pub(super) fn render(d: &PluginConfirm, focus: &DialogFocus, cx: &Context<Root>)
                         .border_color(border())
                         .bg(BACKGROUND())
                         .child(div().tw_text_xs().child(i18n::text("plugins-asks")))
-                        .child(div().mt_1().text_color(FOREGROUND()).children(
-                            (p.permissions.iter()).map(|x| div().child(plugin::permission_name(x).into_owned())),
-                        )),
+                        .child(
+                            div()
+                                .mt_1()
+                                .text_color(FOREGROUND())
+                                .children(p.asks().into_iter().map(|x| {
+                                    div()
+                                        .child(plugin::permission_name(&x).into_owned())
+                                        .debug_selector(move || format!("plugin-confirm-permission-{x}"))
+                                })),
+                        )
+                        .when(!p.runs().is_empty(), |b| {
+                            b.child(div().mt_2().tw_text_xs().child(i18n::text("plugins-runs")))
+                                .child(commands(p.runs()))
+                        }),
                 )
                 .child(i18n::text("plugins-install-note"))
                 .when(p.daemon, |b| b.child(i18n::text("plugins-install-servers"))),

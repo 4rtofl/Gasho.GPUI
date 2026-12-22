@@ -63,12 +63,14 @@ settings-notifications-on = { $count ->
 }
 settings-notifications-off = Off
 # What 「設定を探す」 finds 「通知」 by, never shown.
-settings-notifications-words = desktop notifications notify on this device notifications on Home done waiting for you ready for input error
+settings-notifications-words = bell desktop notifications notify on this device notifications on Home done waiting for you ready for input error
 
 settings-notify = Notify on this device
 settings-notify-description = While Gasho is running, system notifications show only the session’s name and the kind of notification, never what the conversation says. This device isn’t notified while Gasho is in front.
 settings-notify-choose = Turn this on to choose what you’re notified about.
 settings-notify-not-saved = Couldn’t save the notification settings. { $error }
+# { $why }: what the OS says.
+settings-notify-not-shown = Couldn’t show a notification on this device: { $why }
 
 settings-home-notify = Notifications on Home
 settings-home-notify-description = The kinds shown in the list on Home, in the number beside “Home”, and on the bells in the sidebar and the tabs. The same on every device. Notifications of the kinds you turn off are still kept. “Notify on this device” decides which ones reach this device.
@@ -110,7 +112,7 @@ settings-agent-model-description-near = The model and Effort for new { $agent } 
 settings-model-own = As set in { $agent } on the working server
 # Under a model set as the default that is not in the list.
 settings-model-not-listed = Not in the list
-settings-model-not-listed-claude = Not in Claude Code’s list on this working server
+settings-model-not-anywhere = Not in any working server’s list
 settings-model-not-on-pro = Not available on the Pro plan
 # The last of the models: opens and closes the rest of them.
 settings-more-models = Other models
@@ -150,6 +152,17 @@ settings-sidebar-value-items = { $count ->
 }
 # What 「設定を探す」 finds 「サイドバー」 by, never shown.
 settings-sidebar-words = worktree headings your own statuses sidebar items reorder more tools restore original order
+
+# How the items show: with their names, or as tiles with their icon alone.
+settings-item-look = How sidebar items show
+settings-item-look-description = How the items at the top of the sidebar show, from Home to Settings.
+settings-item-look-names = With names
+# Beside 名前も出す.
+settings-item-look-standard = (default)
+settings-item-look-tiles = Icons only
+settings-item-look-not-saved = Couldn’t save how sidebar items show. { $error }
+# What 「設定を探す」 finds 「サイドバー」 by too, never shown.
+settings-item-look-words = how sidebar items show with names icons only tiles
 
 settings-items = Sidebar items
 settings-items-description = Drag or use ↑↓ to reorder. Turn off an item a plugin added to hide it from the sidebar; you can still open it from “More tools” above “Settings”.
@@ -199,7 +212,7 @@ settings-plugin-description = The plugin’s settings.
 
 settings-versions = Versions
 # What 「設定を探す」 finds 「バージョン」 by, never shown.
-settings-versions-words = versions gasho-hub gasho-daemon gasho-gpui copy update
+settings-versions-words = versions gasho-hub gasho-daemon gasho-gpui plugin API copy update
 settings-versions-description = The versions of Gasho running now. When you report a problem, copy them all and paste them in.
 settings-versions-hub = Gasho server (gasho-hub)
 settings-versions-build = App build
@@ -221,11 +234,6 @@ settings-versions-open-updates = Open the updates on the Devices screen
 ## Errors
 
 settings-file-missing = The settings file wasn’t found.
-# Before a colon and why.
-settings-not-changed = Couldn’t change the setting
-settings-not-changed-because = Couldn’t change the setting. { $error }
-settings-change-timed-out = Changing the setting timed out.
-settings-change-connection-lost = The connection was lost while changing the setting.
 # A change of the headings. { $error } is one of the two below, or why the Gasho server refused.
 settings-not-saved = Couldn’t save it: { $error }
 settings-refused = The Gasho server refused it.

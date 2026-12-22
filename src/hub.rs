@@ -42,8 +42,15 @@ pub const DEVICE_COOKIE: &str = "gasho_device";
 #[derive(Debug, Deserialize, PartialEq)]
 pub struct Health {
     pub ok: bool,
+    #[serde(default)]
     pub version: String,
+    /// 1 for a gasho-hub that tells none, 1.0.2 and before (gasho-web's `PROTOCOL_UNTOLD`).
+    #[serde(default = "protocol_untold")]
     pub protocol: u32,
+}
+
+fn protocol_untold() -> u32 {
+    1
 }
 
 /// gasho-web's `/.well-known/gasho-hub`: the URL to remember in place of the one given. The device's token stays.
@@ -96,6 +103,10 @@ pub enum Error {
     Unauthorized,
     /// gasho-hub answered, with a `protocol` this app cannot use.
     Protocol(ProtocolMismatch),
+    /// Nothing answered at the URL.
+    Unreachable,
+    /// gasho-hub did not register this device: its URL is right, and what it says is of the code or the name.
+    Refused(String),
     Other(String),
 }
 
@@ -110,7 +121,8 @@ impl fmt::Display for Error {
         match self {
             Error::Unauthorized => f.write_str(&i18n::text("app-hub-unauthorized")),
             Error::Protocol(mismatch) => mismatch.fmt(f),
-            Error::Other(message) => f.write_str(message),
+            Error::Unreachable => f.write_str(&i18n::text("app-hub-unreachable")),
+            Error::Refused(message) | Error::Other(message) => f.write_str(message),
         }
     }
 }
@@ -148,11 +160,11 @@ fn odd_answer(path: &str) -> Error {
     other(i18n::text_with("app-hub-odd-answer", [("path", path.into())]))
 }
 
-/// `what`, a path or gasho-hub itself, answered with `status`.
-fn returned(what: &str, status: u16) -> Error {
+/// gasho-hub answered at `path` with `status`.
+fn returned(path: &str, status: u16) -> Error {
     other(i18n::text_with(
         "app-hub-status",
-        [("what", what.into()), ("status", i18n::plain(status))],
+        [("path", path.into()), ("status", i18n::plain(status))],
     ))
 }
 
@@ -207,18 +219,20 @@ pub fn resolve(agent: &ureq::Agent, url: &str) -> Result<String, Error> {
         Ok(()) | Err(Error::Protocol(_)) => return Ok(url),
         Err(why) => why,
     };
-    let hub = well_known(agent, &url).map_err(|e| {
-        other(i18n::text_with(
+    let hub = well_known(agent, &url).map_err(|e| match e {
+        Error::Unreachable => e,
+        e => other(i18n::text_with(
             "app-hub-not-there",
             [
                 ("url", url.as_str().into()),
                 ("why", first.to_string().into()),
                 ("then", e.to_string().into()),
             ],
-        ))
+        )),
     })?;
     match check_health(agent, &hub) {
         Ok(()) | Err(Error::Protocol(_)) => Ok(hub),
+        Err(Error::Unreachable) => Err(Error::Unreachable),
         Err(why) => Err(other(i18n::text_with(
             "app-hub-not-where-told",
             [
@@ -234,7 +248,7 @@ pub(crate) fn check_health(agent: &ureq::Agent, url: &str) -> Result<(), Error> 
     let mut response = agent
         .get(format!("{url}/api/health"))
         .call()
-        .map_err(|e| failed("app-hub-no-answer", e))?;
+        .map_err(|_| Error::Unreachable)?;
     let status = response.status().as_u16();
     if status != 200 {
         return Err(returned("/api/health", status));
@@ -257,12 +271,10 @@ pub(crate) fn check_health(agent: &ureq::Agent, url: &str) -> Result<(), Error> 
 }
 
 fn well_known(agent: &ureq::Agent, url: &str) -> Result<String, Error> {
-    let mut response = agent.get(format!("{url}{WELL_KNOWN_PATH}")).call().map_err(|e| {
-        other(i18n::text_with(
-            "app-hub-path-unread",
-            [("path", WELL_KNOWN_PATH.into()), ("error", e.to_string().into())],
-        ))
-    })?;
+    let mut response = agent
+        .get(format!("{url}{WELL_KNOWN_PATH}"))
+        .call()
+        .map_err(|_| Error::Unreachable)?;
     let status = response.status().as_u16();
     if status != 200 {
         return Err(returned(WELL_KNOWN_PATH, status));
@@ -295,9 +307,9 @@ pub fn pair(agent: &ureq::Agent, hub: &str, name: &str, code: &str) -> Result<De
         .post(format!("{hub}/api/pair"))
         .header("content-type", "application/json")
         .send(body)
-        .map_err(|e| failed("app-hub-unreachable", e))?;
+        .map_err(|_| Error::Unreachable)?;
     if response.status().as_u16() != 201 {
-        return Err(status_error(&mut response));
+        return Err(refusal(&mut response));
     }
     let (device_id, token) = device_cookie(
         response
@@ -314,6 +326,24 @@ pub fn pair(agent: &ureq::Agent, hub: &str, name: &str, code: &str) -> Result<De
         token,
         name: paired.name,
     })
+}
+
+/// Why gasho-hub did not register this device, as gasho-web's `errorText` tells it.
+fn refusal(response: &mut ureq::http::Response<ureq::Body>) -> Error {
+    let status = response.status();
+    let said = read_body(response)
+        .ok()
+        .and_then(|b| serde_json::from_str::<ErrorBody>(&b).ok())
+        .map_or_else(|| status.canonical_reason().unwrap_or_default().to_owned(), |b| b.error);
+    match status.as_u16() {
+        429 => Error::Refused(i18n::text("app-hub-refused-too-often").into()),
+        _ if said.contains("code") => Error::Refused(i18n::text("app-hub-refused-code").into()),
+        401 => Error::Unauthorized,
+        status => Error::Refused(i18n::text_with(
+            "app-hub-refused",
+            [("status", i18n::plain(status)), ("why", said.into())],
+        )),
+    }
 }
 
 /// The `(deviceId, token)` in the `gasho_device` cookie among `Set-Cookie` headers.
@@ -340,7 +370,7 @@ pub fn me(agent: &ureq::Agent, hub: &str, device: &Device) -> Result<Me, Error> 
         .get(format!("{hub}/api/me"))
         .header("cookie", cookie(device))
         .call()
-        .map_err(|e| failed("app-hub-unreachable", e))?;
+        .map_err(|_| Error::Unreachable)?;
     if response.status().as_u16() != 200 {
         return Err(status_error(&mut response));
     }
@@ -355,7 +385,7 @@ pub fn logout(agent: &ureq::Agent, hub: &str, device: &Device) -> Result<(), Err
         .header("content-type", "application/json")
         .header("cookie", cookie(device))
         .send("{}")
-        .map_err(|e| failed("app-hub-unreachable", e))?;
+        .map_err(|_| Error::Unreachable)?;
     if response.status().as_u16() != 200 {
         return Err(status_error(&mut response));
     }
@@ -419,7 +449,7 @@ fn device_response(
     response: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
     expected: u16,
 ) -> Result<ureq::http::Response<ureq::Body>, Error> {
-    let mut response = response.map_err(|e| failed("app-hub-unreachable", e))?;
+    let mut response = response.map_err(|_| Error::Unreachable)?;
     if response.status().as_u16() != expected {
         return Err(status_error(&mut response));
     }
@@ -483,7 +513,7 @@ pub fn fetch_media_with_limit(
         .get(url)
         .header("cookie", cookie(device))
         .call()
-        .map_err(|e| failed("app-hub-unreachable", e))?;
+        .map_err(|_| Error::Unreachable)?;
     let status = response.status().as_u16();
     if status == 401 {
         return Err(Error::Unauthorized);
@@ -569,7 +599,7 @@ pub fn download_media(
         .get(url)
         .header("cookie", cookie(device))
         .call()
-        .map_err(|e| failed("app-hub-unreachable", e))?;
+        .map_err(|_| Error::Unreachable)?;
     let status = response.status().as_u16();
     if status == 401 {
         return Err(Error::Unauthorized);
@@ -652,7 +682,10 @@ fn status_error(response: &mut ureq::http::Response<ureq::Body>) -> Error {
             "app-hub-status-why",
             [("status", i18n::plain(status)), ("why", body.error.into())],
         )),
-        None => returned("gasho-hub", status),
+        None => other(i18n::text_with(
+            "app-hub-status-alone",
+            [("status", i18n::plain(status))],
+        )),
     }
 }
 

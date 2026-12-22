@@ -67,7 +67,6 @@ files-empty-file = 空のファイルです。
 
 files-not-saved = 保存できませんでした。
 # The connection was lost while a file was being created or saved.
-files-write-uncertain = 接続が切れたため、書き込み結果を確認できませんでした。
 files-conflict = このファイルは、編集を始めたあとで変更されています（Claude が書き換えたのかもしれません）。上書きして保存すると、その変更は消えます。
 # The same, as it is said after it was not saved for that.
 files-conflict-refused = 保存しませんでした。このファイルは、編集を始めたあとで変更されています（Claude が書き換えたのかもしれません）。上書きして保存すると、その変更は消えます。

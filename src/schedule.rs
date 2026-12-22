@@ -4,8 +4,7 @@
 
 //! The times of a message sent later (4rtofl/Gasho.Epic#849, the trial feature scheduled-messages), as gasho-web's
 //! `lib/schedule.ts` has them. A time is one instant, ms since the epoch, as gasho-daemon keeps it; the screen shows
-//! it and cuts it into 15-minute slots by the clock where the app runs, `offset` seconds east of UTC
-//! ([`crate::local_time::offset_seconds`]).
+//! it and cuts it into 15-minute slots by the [`Clock`] where the app runs.
 
 use crate::dashboard::civil_from_days;
 use crate::i18n::{self, dates};
@@ -15,10 +14,31 @@ use crate::state::{CodexLimitWindow, SessionInfo};
 pub const SLOT_MS: i64 = 15 * 60_000;
 const DAY_MS: i64 = 86_400_000;
 
+/// How many seconds east of UTC the clock is at an instant ([`crate::local_time::offset_seconds`]): asked of each time,
+/// since summer time comes and goes between now and one picked.
+pub type Clock = fn(i64) -> i64;
+
+/// What the clock shows at `at`, as ms since its 1970-01-01 0:00.
+fn local(at: i64, clock: Clock) -> i64 {
+    at + clock(at) * 1000
+}
+
+/// When the clock shows `shown` ([`local`]), as JavaScript's `Date` takes it: the first of the two times it does as
+/// summer time ends, and for a time it skips as summer time begins, as long after the skip.
+fn instant(shown: i64, clock: Clock) -> i64 {
+    // A day from it, the clock is as it is before a change near it, or after.
+    let [before, after] = [shown - DAY_MS, shown + DAY_MS].map(|near| shown - clock(near) * 1000);
+    if local(before, clock) != shown && local(after, clock) == shown {
+        after
+    } else {
+        before
+    }
+}
+
 /// The first slot (:00, :15, :30 or :45 of the clock) after `at`, never `at` itself.
-pub fn next_slot(at: i64, offset: i64) -> i64 {
-    let local = at + offset * 1000;
-    local.div_euclid(SLOT_MS) * SLOT_MS + SLOT_MS - offset * 1000
+pub fn next_slot(at: i64, clock: Clock) -> i64 {
+    let shown = local(at, clock);
+    at + SLOT_MS - shown.rem_euclid(SLOT_MS)
 }
 
 /// When the session's plan's usage starts again: the 5-hour limit's, else the weekly one's, if one is told. Codex
@@ -44,31 +64,30 @@ pub fn reset_time(session: &SessionInfo) -> Option<i64> {
 
 /// The time the picker starts on: the slot after the session's plan's usage starts again (5 hours first, else the
 /// week), or after `now` when neither is told or it has passed.
-pub fn default_send_at(session: &SessionInfo, now: i64, offset: i64) -> i64 {
+pub fn default_send_at(session: &SessionInfo, now: i64, clock: Clock) -> i64 {
     let from = reset_time(session).filter(|&reset| reset > now).unwrap_or(now);
-    next_slot(from, offset)
+    next_slot(from, clock)
 }
 
 /// The day of `at` on the clock: days since 1970-01-01.
-pub fn day_of(at: i64, offset: i64) -> i64 {
-    (at + offset * 1000).div_euclid(DAY_MS)
+pub fn day_of(at: i64, clock: Clock) -> i64 {
+    local(at, clock).div_euclid(DAY_MS)
 }
 
-/// The first instant of `day` (days since 1970-01-01) on the clock.
-pub fn start_of_day(day: i64, offset: i64) -> i64 {
-    day * DAY_MS - offset * 1000
-}
-
-/// The slots of the day of `at`, from its midnight.
-pub fn slots_of_day(at: i64, offset: i64) -> Vec<i64> {
-    let start = start_of_day(day_of(at, offset), offset);
-    (0..DAY_MS / SLOT_MS).map(|i| start + i * SLOT_MS).collect()
+/// The slots of the day of `at`, from its midnight: none of the hour the clock skips.
+pub fn slots_of_day(at: i64, clock: Clock) -> Vec<i64> {
+    let midnight = day_of(at, clock) * DAY_MS;
+    (0..DAY_MS / SLOT_MS)
+        .map(|i| midnight + i * SLOT_MS)
+        .map(|shown| (shown, instant(shown, clock)))
+        .filter(|&(shown, slot)| local(slot, clock) == shown)
+        .map(|(_, slot)| slot)
+        .collect()
 }
 
 /// `at` moved to `day`, at the same hour and minute.
-pub fn on_day(at: i64, day: i64, offset: i64) -> i64 {
-    let of_day = (at + offset * 1000).rem_euclid(DAY_MS);
-    start_of_day(day, offset) + of_day
+pub fn on_day(at: i64, day: i64, clock: Clock) -> i64 {
+    instant(day * DAY_MS + local(at, clock).rem_euclid(DAY_MS), clock)
 }
 
 /// The year and the month (1 to 12) of `day`.
@@ -102,28 +121,34 @@ pub fn month_weeks(day: i64) -> Vec<[Option<i64>; 7]> {
 }
 
 /// "12月18日 9時00分" of `at` on the clock.
-pub fn send_at_label(at: i64, offset: i64) -> String {
-    let (_, month, day) = civil_from_days(day_of(at, offset));
-    let minutes = (at + offset * 1000).rem_euclid(DAY_MS) / 60_000;
+pub fn send_at_label(at: i64, clock: Clock) -> String {
+    let (_, month, day) = civil_from_days(day_of(at, clock));
+    let (hour, minute) = time_of_day(at, clock);
     i18n::text_with(
         "composer-schedule-at",
         [
             ("date", dates::month_day(month, day).into()),
-            ("hour", i18n::plain(minutes / 60)),
-            ("minute", format!("{:02}", minutes % 60).into()),
+            ("hour", i18n::plain(hour)),
+            ("minute", format!("{minute:02}").into()),
         ],
     )
 }
 
 /// 「12月18日 9時00分に送信」: that a message is sent at `at`.
-pub fn sends_at_label(at: i64, offset: i64) -> String {
-    i18n::text_with("composer-schedule-sends", [("time", send_at_label(at, offset).into())])
+pub fn sends_at_label(at: i64, clock: Clock) -> String {
+    i18n::text_with("composer-schedule-sends", [("time", send_at_label(at, clock).into())])
 }
 
 /// "9:00" of a slot on the clock.
-pub fn slot_label(at: i64, offset: i64) -> String {
-    let minutes = (at + offset * 1000).rem_euclid(DAY_MS) / 60_000;
-    format!("{}:{:02}", minutes / 60, minutes % 60)
+pub fn slot_label(at: i64, clock: Clock) -> String {
+    let (hour, minute) = time_of_day(at, clock);
+    format!("{hour}:{minute:02}")
+}
+
+/// The hour and the minute of `at` on the clock.
+fn time_of_day(at: i64, clock: Clock) -> (i64, i64) {
+    let minutes = local(at, clock).rem_euclid(DAY_MS) / 60_000;
+    (minutes / 60, minutes % 60)
 }
 
 /// The days since 1970-01-01 of a date (Howard Hinnant's `days_from_civil`, the inverse of [`civil_from_days`]).
@@ -142,17 +167,21 @@ mod tests {
     use super::*;
     use crate::state::{CodexLimits, PlanLimits, UsageWindow};
 
-    const JST: i64 = 9 * 3600;
-    const NEW_YORK: i64 = -5 * 3600;
+    const JST: Clock = |_| 9 * 3600;
+    /// From 2026-11-01 6:00 UTC to 2027-03-14 7:00 UTC, 5 hours behind it, and 4 about that: summer time.
+    const NEW_YORK: Clock = |at| {
+        let winter = 1_793_512_800_000..1_805_007_600_000;
+        if winter.contains(&at) { -5 * 3600 } else { -4 * 3600 }
+    };
 
-    /// The instant of a date and time on a clock `offset` seconds east of UTC.
-    fn at(offset: i64, y: i64, mo: i64, d: i64, h: i64, mi: i64) -> i64 {
-        start_of_day(days_from_civil(y, mo, d), offset) + (h * 60 + mi) * 60_000
+    /// When a clock shows a date and time.
+    fn at(clock: Clock, y: i64, mo: i64, d: i64, h: i64, mi: i64) -> i64 {
+        instant(days_from_civil(y, mo, d) * DAY_MS + (h * 60 + mi) * 60_000, clock)
     }
 
     #[test]
     fn the_next_slot_is_the_first_quarter_hour_of_the_clock_after_the_time() {
-        for offset in [JST, NEW_YORK, 5 * 3600 + 1800] {
+        for offset in [JST, NEW_YORK, |_| 5 * 3600 + 1800] {
             assert_eq!(
                 next_slot(at(offset, 2026, 12, 17, 9, 7), offset),
                 at(offset, 2026, 12, 17, 9, 15)
@@ -257,6 +286,53 @@ mod tests {
             "1月2日 23時45分"
         );
         assert_eq!(slot_label(at(JST, 2026, 12, 18, 9, 0), JST), "9:00");
+    }
+
+    // gasho-web takes each time by `Date`: one after the clock changes is what it is picked as, not an hour off it.
+    #[test]
+    fn a_time_past_the_change_of_the_clock_is_the_one_the_clock_shows_then() {
+        // 2027-03-13 14:30 UTC, in winter still.
+        let picked = 1_804_948_200_000;
+        assert_eq!(send_at_label(picked, NEW_YORK), "3月13日 9時30分");
+        // The day after the change, 13:30 UTC.
+        let monday = on_day(picked, days_from_civil(2027, 3, 15), NEW_YORK);
+        assert_eq!(monday, 1_805_117_400_000);
+        assert_eq!(send_at_label(monday, NEW_YORK), "3月15日 9時30分");
+        assert_eq!(slot_label(monday, NEW_YORK), "9:30");
+        assert_eq!(day_of(monday, NEW_YORK), days_from_civil(2027, 3, 15));
+        assert!(slots_of_day(monday, NEW_YORK).contains(&monday));
+        assert_eq!(on_day(monday, days_from_civil(2027, 3, 13), NEW_YORK), picked);
+        // The time the session's usage starts again is said by the clock of then too.
+        assert_eq!(slot_label(next_slot(monday, NEW_YORK), NEW_YORK), "9:45");
+    }
+
+    #[test]
+    fn the_hour_the_clock_skips_has_no_slot_and_the_one_it_goes_through_twice_has_its_first() {
+        let labels = |day: i64| -> Vec<String> {
+            (slots_of_day(day, NEW_YORK).into_iter())
+                .map(|slot| slot_label(slot, NEW_YORK))
+                .collect()
+        };
+        // 2027-03-14 5:00 UTC, its midnight: at 2:00 it is 3:00.
+        let spring = 1_805_000_400_000;
+        assert_eq!(slots_of_day(spring, NEW_YORK)[0], spring);
+        let slots = labels(spring);
+        assert_eq!(slots.len(), 92);
+        assert_eq!(slots[7..9], ["1:45", "3:00"]);
+        // 2:30 is not on the clock: as `Date` has it, 3:30 (7:30 UTC).
+        let half_past_two = on_day(spring, days_from_civil(2027, 3, 13), NEW_YORK) + 9_000_000;
+        assert_eq!(
+            on_day(half_past_two, days_from_civil(2027, 3, 14), NEW_YORK),
+            1_805_009_400_000
+        );
+        // 2026-11-01 4:00 UTC, its midnight: at 2:00 it is 1:00 again.
+        let autumn = 1_793_505_600_000;
+        let slots = labels(autumn);
+        assert_eq!(slots.len(), 96);
+        assert_eq!(slots[4..9], ["1:00", "1:15", "1:30", "1:45", "2:00"]);
+        assert_eq!(slots_of_day(autumn, NEW_YORK)[4], autumn + 3_600_000);
+        // Within the hour's second time, the next slot is still after now (6:07 UTC).
+        assert_eq!(next_slot(1_793_513_220_000, NEW_YORK), 1_793_513_700_000);
     }
 
     #[test]

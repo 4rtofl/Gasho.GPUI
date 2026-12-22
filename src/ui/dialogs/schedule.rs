@@ -10,7 +10,7 @@
 use std::rc::Rc;
 
 use gasho_gpui::i18n::{self, dates};
-use gasho_gpui::schedule;
+use gasho_gpui::schedule::{self, Clock};
 use gasho_gpui::state::{ClientToHub, CommandResult};
 use gpui::{App, Context, FontWeight, SharedString, Window, div, prelude::*, px};
 
@@ -18,7 +18,9 @@ use super::super::anim::HoverColorsExt;
 use super::super::icons::icon;
 use super::super::select::{OnPick, Select, SelectOption};
 use super::super::theme::*;
-use super::{Control, Dialog, DialogFocus, Root, Screen, error_text, lost, pressable_button, primary, secondary};
+use super::{
+    Control, Dialog, DialogFocus, Root, Screen, error_text, lost, pressable_button, primary, secondary, title,
+};
 
 pub struct SchedulePick {
     pub machine: String,
@@ -28,34 +30,34 @@ pub struct SchedulePick {
     pub at: i64,
     /// The first day of the month shown (days since 1970-01-01).
     pub month: i64,
-    /// When it opened, and the clock's offset from UTC then (seconds east): nothing before the slot after it is picked.
+    /// When it opened: nothing before the slot after it is picked.
     pub now: i64,
-    pub offset: i64,
+    pub clock: Clock,
     /// The `requestId` of the `schedule.edit` not answered yet.
     pub busy: Option<String>,
     pub error: Option<SharedString>,
 }
 
 impl SchedulePick {
-    pub fn new(machine: &str, editing: Option<String>, initial: i64, now: i64, offset: i64) -> Self {
+    pub fn new(machine: &str, editing: Option<String>, initial: i64, now: i64, clock: Clock) -> Self {
         Self {
             machine: machine.to_owned(),
             editing,
             at: initial,
-            month: schedule::first_of_month(schedule::day_of(initial, offset), 0),
+            month: schedule::first_of_month(schedule::day_of(initial, clock), 0),
             now,
-            offset,
+            clock,
             busy: None,
             error: None,
         }
     }
 
     fn earliest(&self) -> i64 {
-        schedule::next_slot(self.now, self.offset)
+        schedule::next_slot(self.now, self.clock)
     }
 
     fn today(&self) -> i64 {
-        schedule::day_of(self.now, self.offset)
+        schedule::day_of(self.now, self.clock)
     }
 
     /// Whether 確定 can be pressed: not while it waits, nor on a time past.
@@ -66,11 +68,11 @@ impl SchedulePick {
     /// Picks a day: the same hour and minute on it, or, on today, the first slot after now.
     pub(super) fn pick_day(&mut self, day: i64) {
         let earliest = self.earliest();
-        let moved = schedule::on_day(self.at, day, self.offset);
+        let moved = schedule::on_day(self.at, day, self.clock);
         self.at = if moved >= earliest {
             moved
         } else {
-            (schedule::slots_of_day(moved, self.offset).into_iter())
+            (schedule::slots_of_day(moved, self.clock).into_iter())
                 .find(|&slot| slot >= earliest)
                 .unwrap_or(earliest)
         };
@@ -104,7 +106,7 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
     let busy = d.busy.is_some();
     let earliest = d.earliest();
     let today = d.today();
-    let picked = schedule::day_of(d.at, d.offset);
+    let picked = schedule::day_of(d.at, d.clock);
     let (year, month) = schedule::month_of(d.month);
     let can_go_back = d.month > schedule::first_of_month(today, 0);
     let nav = |id: &'static str, name: &'static str, by: i64, enabled: bool| {
@@ -183,10 +185,10 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
             .into_any_element()
         }))
     });
-    let slots = schedule::slots_of_day(d.at, d.offset);
+    let slots = schedule::slots_of_day(d.at, d.clock);
     let options = (slots.iter())
         .map(|&slot| {
-            let option = SelectOption::new(schedule::slot_label(slot, d.offset));
+            let option = SelectOption::new(schedule::slot_label(slot, d.clock));
             if slot < earliest { option.disabled() } else { option }
         })
         .collect();
@@ -227,25 +229,20 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
         "composer-schedule-confirm"
     });
     div()
+        .debug_selector(|| "schedule-dialog".into())
         .flex()
         .flex_col()
-        .child(
-            div()
-                .tw_text_base()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(i18n::text(if d.editing.is_some() {
-                    "composer-schedule-edit-heading"
-                } else {
-                    "composer-schedule-heading"
-                })),
-        )
-        .child(
-            div()
-                .mt_2()
-                .tw_text_xs()
-                .text_color(MUTED_FG())
-                .child(i18n::text("composer-schedule-note")),
-        )
+        .child(title(
+            i18n::text(if d.editing.is_some() {
+                "composer-schedule-edit-heading"
+            } else {
+                "composer-schedule-heading"
+            }),
+            i18n::text("composer-schedule-note"),
+            busy,
+            focus.get(&Control::Close),
+            cx,
+        ))
         .child(div().mt_4().child(header).child(weekdays).children(weeks))
         .child(time)
         .child(
@@ -256,7 +253,7 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
                 .child(if past {
                     i18n::text("composer-schedule-pick-later").into()
                 } else {
-                    schedule::sends_at_label(d.at, d.offset)
+                    schedule::sends_at_label(d.at, d.clock)
                 }),
         )
         .children(error_text(d.error.clone()).map(|e| div().mt_2().child(e)))
@@ -341,7 +338,7 @@ impl Root {
 mod tests {
     use super::*;
 
-    const JST: i64 = 9 * 3600;
+    const JST: Clock = |_| 9 * 3600;
     /// 2026-12-17 9:07 in Japan.
     const NOW: i64 = 1_797_466_020_000;
 
@@ -374,6 +371,30 @@ mod tests {
         assert_eq!(schedule::month_of(d.month), (2027, 2));
         d.move_month(-1);
         assert_eq!(schedule::month_of(d.month), (2027, 1));
+    }
+
+    // gasho-web's `SchedulePicker` has a × by its title.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_x_by_its_title_closes_it() {
+        use crate::ui::{parts::window_for_test, tests::root_for_test};
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            root.open_dialog(Dialog::Schedule(pick(schedule::next_slot(NOW, JST))), cx);
+            root
+        });
+        cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+        cx.run_until_parked();
+        let dialog = cx.debug_bounds("schedule-dialog").expect("it is open");
+        let close = cx.debug_bounds("dialog-close").expect("a × in it");
+        assert!(close.right() > dialog.right() - px(48.) && close.bottom() < dialog.top() + px(48.));
+        cx.simulate_click(close.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        root.read_with(cx, |root, _| {
+            assert!(matches!(&root.screen, Screen::Connected(live) if live.dialog.is_none()));
+        });
     }
 
     #[test]

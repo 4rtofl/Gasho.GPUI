@@ -5,8 +5,8 @@
 use std::time::{Duration, Instant};
 
 use gasho_gpui::bulk_update::{
-    Outcome, UpdateAll, WAIT, all_note, changes_url, daemon_update_to, hub_outcome, items, targets, trial_label,
-    update_outcome,
+    Outcome, UpdateAll, WAIT, all_note, all_title, changes_url, daemon_update_to, hub_outcome, items, targets,
+    trial_label, update_outcome,
 };
 use gasho_gpui::state::{
     LatestVersions, MachineInfo, Machines, PermissionRequestInfo, ServerInfo, SessionInfo, UpdateFailure, UpdateInfo,
@@ -160,7 +160,13 @@ fn the_dialog_names_each_update_and_what_waits_on_it() {
         list[1].changes.as_deref(),
         Some("https://github.com/4rtofl/Gasho.Hub/compare/hub-v1.3.0...hub-v1.4.0")
     );
-    assert!(all_note().starts_with("上から順に"));
+    // gasho-web's `ConfirmAll`: the version they are updated to is in the title where it is one.
+    assert_eq!(
+        all_note(),
+        "上から順に更新します。セッションは止まりません。この画面を離れると、残りは更新しません。"
+    );
+    assert_eq!(all_title(&list), "2 つを更新しますか？", "to 1.5.0 and to 1.4.0");
+    assert_eq!(all_title(&list[..1]), "1 つを 1.5.0 に更新しますか？");
 }
 
 #[test]
@@ -402,6 +408,23 @@ fn leaving_the_screen_leaves_the_rest() {
     run.cancel();
     assert!(run.is_finished());
     assert!(run.begin_next(&start, t0).is_none());
+}
+
+// gasho-web's `useUpdateAll` keeps the failures in the screen, and they go with it.
+#[test]
+fn leaving_the_screen_forgets_what_failed() {
+    let t0 = Instant::now();
+    let start = machines(
+        vec![machine("m1", "1.0.0"), machine("m2", "1.0.0")],
+        None,
+        Some(latest("1.5.0", "1.4.0")),
+    );
+    let mut run = UpdateAll::new(targets(&start));
+    run.begin_next(&start, t0).unwrap();
+    run.send_failed("つながっていません");
+    assert_eq!(run.failures.len(), 1);
+    run.cancel();
+    assert!(run.failures.is_empty());
 }
 
 #[test]
