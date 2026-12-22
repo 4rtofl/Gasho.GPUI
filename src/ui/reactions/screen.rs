@@ -356,6 +356,7 @@ fn back(cx: &Context<Root>) -> impl IntoElement + use<> {
         .child(icon("arrow-left", 16., MUTED_FG()).group_hover_now("reactions-back", |s| s.text_color(FOREGROUND())))
         .on_click(cx.listener(|this, _, _, cx| {
             this.reactions.pane = Pane::Latest;
+            this.reactions.show_run = None;
             this.leave_reaction_chat(cx);
             cx.notify();
         }))

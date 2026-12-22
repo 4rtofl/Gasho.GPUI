@@ -29,8 +29,8 @@ use super::super::theme::{
 };
 use super::super::{HEADING_NEW, HEADING_TITLE, Live, Root, Route, SETTINGS_QUERY, headings};
 use super::{
-    EFFORTS, Page, agent_effort_name, agent_efforts, agent_models, offers, offers_fable, scrolled_page, sections,
-    selected_model, shows_default_agent,
+    EFFORTS, Page, agent_effort_name, agent_efforts, agent_models, default_model_name, offers, scrolled_page, sections,
+    shows_default_agent,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,7 +199,7 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
         },
     ]);
     if let Some(server) = server {
-        let (model, model_name) = selected_model(server.default_model.as_deref(), offers_fable(machines));
+        let model = default_model_name(machines, server.default_model.as_deref());
         let effort = EFFORTS
             .iter()
             .find(|(id, ..)| Some(*id) == server.default_effort.as_deref())
@@ -209,7 +209,7 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             name: agent_name(CLAUDE),
             icon: "square-terminal",
             tile: ORANGE_700,
-            value: defaults_text(CLAUDE, model.map(|_| model_name), effort),
+            value: defaults_text(CLAUDE, model.as_deref(), effort),
             default: default_agent == Some(CLAUDE),
             scope: Some(EVERY_DEVICE),
             words: String::new(),

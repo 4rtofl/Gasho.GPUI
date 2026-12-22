@@ -2940,6 +2940,106 @@ mod tests {
         );
     }
 
+    /// The pages of s1 in the window of [`panel_window`], Claude asking for the permission p1: its card takes the place
+    /// of the message box.
+    fn asking_window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx) = panel_window(app, true);
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.list = serde_json::from_value(json!([{
+                "id": "m1", "name": "box", "connected": true,
+                "sessions": [{
+                    "sessionId": "s1", "cwd": "/repo", "managed": true, "status": "waiting",
+                    "permissionRequests": [{"id": "p1", "toolName": "Bash", "input": "{}", "always": "Bash(ls:*)"}]
+                }]
+            }]))
+            .unwrap();
+        });
+        cx.run_until_parked();
+        assert!(root.read_with(cx, |root, _| root.card_keyed("p1")));
+        (root, cx)
+    }
+
+    /// Whether an answer to the session's permission requests was asked to be sent (here none can be: no connection).
+    fn answered(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+        root.read_with(cx, |root, _| !root.detail_ref().unwrap().answers.is_empty())
+    }
+
+    // 4rtofl/Gasho.Epic#1234 (2-1), as gasho-web's `useCardKeys` (`typing`): while a permission's card is there, 1, 2
+    // and 3 typed in the file open beside the conversation are written in it, and answer nothing.
+    #[gpui::test]
+    fn the_permission_card_s_keys_are_written_in_the_file_being_edited(app: &mut TestAppContext) {
+        let (root, cx) = asking_window(app);
+        root.update(cx, |root, cx| {
+            root.open_file("notes.md".into(), cx);
+            root.panel_message(file("notes.md", "本文"), cx);
+            root.edit_panel_file(cx);
+        });
+        cx.run_until_parked();
+        let editor = root.read_with(cx, |root, _| root.files.draft().expect("the editor").input.clone());
+        cx.update(|window, cx| {
+            let focus = editor.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+        });
+        cx.run_until_parked();
+        let before = editor.read_with(cx, |input, _| input.text().to_owned());
+        cx.simulate_keystrokes("1 2 3");
+        assert!(!answered(&root, cx), "nothing is answered");
+        let written = editor.read_with(cx, |input, _| input.text().to_owned());
+        assert_eq!(written.len(), before.len() + 3);
+        assert!(written.contains("123"), "{written:?}");
+    }
+
+    // The same in the name of a new file, in the panel of a folder.
+    #[gpui::test]
+    fn the_permission_card_s_keys_are_written_in_a_new_file_s_name(app: &mut TestAppContext) {
+        let (root, cx) = asking_window(app);
+        root.update(cx, |root, cx| {
+            root.open_folder("src".into(), cx);
+            root.panel_message(listing("src", &["a.rs"]), cx);
+        });
+        cx.update(|window, cx| root.update(cx, |root, cx| root.start_panel_creation(window, cx)));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("1 2 3");
+        assert!(!answered(&root, cx), "nothing is answered");
+        let name = root.read_with(cx, |root, cx| {
+            let form = root.files.create.as_ref().expect("the new file's form");
+            form.input.read(cx).text().to_owned()
+        });
+        assert_eq!(name, "123");
+    }
+
+    // With the same file being edited beside the conversation, but no field with the keys, they answer as before.
+    #[gpui::test]
+    fn the_permission_card_s_keys_answer_while_no_field_has_them(app: &mut TestAppContext) {
+        let (root, cx) = asking_window(app);
+        let sent = root.update(cx, |root, cx| {
+            root.open_file("notes.md".into(), cx);
+            root.panel_message(file("notes.md", "本文"), cx);
+            root.edit_panel_file(cx);
+            super::super::sidebar::heading::tests::connect(root, "permission.answer", cx)
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let focus = root.read(cx).focus.clone();
+            window.focus(&focus, cx);
+        });
+        cx.run_until_parked();
+        for (key, decision) in [("1", "allow"), ("2", "always"), ("3", "deny")] {
+            cx.simulate_keystrokes(key);
+            let answer = sent().unwrap_or_else(|| panic!("{key} answers"));
+            assert_eq!(answer["permissionId"], "p1");
+            assert_eq!(answer["decision"], decision, "{key}");
+            root.update(cx, |root, _| root.detail_mut().unwrap().answers.clear());
+        }
+        let text = root.read_with(cx, |root, cx| {
+            root.files.draft().expect("the editor").input.read(cx).text().to_owned()
+        });
+        assert_eq!(text, "本文", "nothing is written in the file");
+    }
+
     // gasho-web's `moveFileDrafts`: after /clear (s1 goes on as s2), what is written in the session's files goes with it
     // to its new ID, also in those not open; the panel stays on the file it shows (`App.tsx`'s `movedTo`).
     #[test]
