@@ -64,7 +64,7 @@ impl Category {
         match self {
             Self::General => "Ctrl+Enter で送信する Enter 改行 送信",
             Self::Display => "会話の文字の大きさ 見本 標準に戻す",
-            Self::Notify => "デスクトップ通知 この端末に通知する ホームに出す通知 完了 確認待ち 入力待ち エラー",
+            Self::Notify => "ベル デスクトップ通知 この端末に通知する ホームに出す通知 完了 確認待ち 入力待ち エラー",
             Self::Claude => "既定のエージェント 既定のモデル 既定の Effort Opus Fable Sonnet Haiku",
             Self::Codex => "既定のエージェント モデル Effort",
             Self::Antigravity => "既定のエージェント モデル Effort",
@@ -74,7 +74,7 @@ impl Category {
             }
             // Found by the plugins' names and their settings' too (`Row::words`).
             Self::Plugins => "プラグインの設定",
-            Self::About => "バージョン gasho-hub gasho-daemon gasho-gpui コピー 更新",
+            Self::About => "バージョン gasho-hub gasho-daemon gasho-gpui プラグインの API コピー 更新",
         }
     }
 }

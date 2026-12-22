@@ -312,7 +312,11 @@ pub(super) fn senju_card(
         _ => senju::state_text(state).to_owned(),
     }];
     parts.extend(s.platform.as_deref().and_then(senju::platform_text).map(str::to_owned));
-    parts.extend(s.version.as_ref().map(|v| format!("gasho-senju {v}")));
+    let version = s.version.as_ref().map(|v| format!("gasho-senju {v}"));
+    let mut words = parts.join("・");
+    if version.is_some() {
+        words.push('・');
+    }
     let id = s.id.clone();
     let option = |at: usize, policy: &senju::Policy| {
         let on = shown == policy.id;
@@ -373,7 +377,26 @@ pub(super) fn senju_card(
         .items_center()
         .gap(px(6.))
         .child(div().flex_none().size(px(6.)).rounded_full().bg(state_dot(state)))
-        .child(div().min_w_0().truncate().child(parts.join("・")));
+        .child(
+            // As a working server's: 「gasho-senju X」 goes on under the rest where there is no room beside it.
+            div()
+                .min_w_0()
+                .flex()
+                .flex_wrap()
+                .child(
+                    div()
+                        .debug_selector(|| format!("senju-state-{}", s.id))
+                        .min_w_0()
+                        .child(words),
+                )
+                .children(version.map(|version| {
+                    div()
+                        .debug_selector(|| format!("senju-version-{}", s.id))
+                        .min_w_0()
+                        .font_family(MONO)
+                        .child(version)
+                })),
+        );
     cards::card()
         .debug_selector(|| "senju-card".into())
         .child(cards::card_header(

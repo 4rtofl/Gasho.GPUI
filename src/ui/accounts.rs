@@ -31,7 +31,7 @@ use super::theme::{
     AMBER, AMBER_400, BACKGROUND, EMERALD, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL,
     RED_400, SURFACE, SURFACE_RAISED, TwShadow, TwText, alpha, border, border_hover, command_line,
 };
-use super::{Link, Live, Root, Route, Screen, sidebar};
+use super::{Link, Live, Root, Route, Screen, sidebar, tooltip};
 
 pub(super) mod unified;
 
@@ -231,7 +231,9 @@ impl AgentUi {
             Operation::Logout { name, .. } => format!("{name} をログアウトしました。"),
             Operation::Cvp {
                 name, enabled: true, ..
-            } => format!("{name} の CVP を有効にしました。"),
+            } => format!(
+                "{name} の CVP を有効にしました。このアカウントの Opus・Sonnet・Mythos のセッションで、モデル名に「CVP」と出します。"
+            ),
             Operation::Cvp { name, .. } => format!("{name} の CVP を無効にしました。"),
             Operation::Switch { name, provider, .. } => {
                 let done = match provider {
@@ -1292,18 +1294,27 @@ fn render_agent(
 /// is being read, or why it was not (in amber). Antigravity's: a line for each group of models, and nothing when agy
 /// told none (not logged in).
 fn usage_note(known: Option<&gasho_gpui::state::MachineUsage>, agent: &str) -> Option<Div> {
+    // Each line is cut where there is no room for it, and told in full under the pointer.
+    let note = |lines: Vec<String>, warn: bool| {
+        div()
+            .flex()
+            .flex_col()
+            .children(lines.into_iter().enumerate().map(|(i, line)| {
+                small_note(line.clone())
+                    .id(("account-usage", i))
+                    .debug_selector(|| format!("account-usage-{i}"))
+                    .tooltip(tooltip::text(line))
+                    .truncate()
+                    .tabular_nums()
+                    .when(warn, |b| b.text_color(rgb(AMBER_400)))
+            }))
+    };
     if agent == ANTIGRAVITY {
         let lines = antigravity_usage_lines(known, now_ms());
         if lines.is_empty() {
-            let error = known.and_then(|k| k.error.clone())?;
-            return Some(small_note(error).truncate().text_color(rgb(AMBER_400)));
+            return Some(note(vec![known.and_then(|k| k.error.clone())?], true));
         }
-        return Some(
-            div()
-                .flex()
-                .flex_col()
-                .children(lines.into_iter().map(|line| small_note(line).truncate().tabular_nums())),
-        );
+        return Some(note(lines, false));
     }
     let line = account_usage_line(known, agent, now_ms());
     let none = agent == CLAUDE && known.and_then(|k| k.usage.as_ref()).is_some_and(|u| !u.available);
@@ -1315,12 +1326,7 @@ fn usage_note(known: Option<&gasho_gpui::state::MachineUsage>, agent: &str) -> O
         None => known.and_then(|k| k.error.clone())?,
     };
     let warn = line.is_none() && !none && !reading;
-    Some(
-        small_note(text)
-            .truncate()
-            .tabular_nums()
-            .when(warn, |b| b.text_color(rgb(AMBER_400))),
-    )
+    Some(note(vec![text], warn))
 }
 
 /// `Check` and 「既定」 in a pill of the primary at 15% (`rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px]`).

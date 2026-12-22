@@ -14,6 +14,7 @@ use gasho_gpui::{
     bulk_update::{self, UpdateTarget},
     devices_cards::{self, AgentState, CardNote, Mark, Part, PartOf, Run, Summary, SummaryMark, SummaryOf, Tone},
     hub::DeviceInfo,
+    motion::Tween,
     state::{MachineInfo, Machines},
     usage::now_ms,
 };
@@ -23,7 +24,7 @@ use gpui::{
 
 use super::super::{
     Link, Live, Root, Screen,
-    anim::{self, HoverColors, HoverColorsExt, Slots},
+    anim::{self, HoverColors, HoverColorsExt, Slots, TransitionExt},
     badge::{Tone as BadgeTone, badge},
     clock::Clock,
     dialogs::{Menu, MenuAction},
@@ -36,6 +37,7 @@ use super::super::{
         NEUTRAL_600, RADIUS_2XL, RADIUS_LG, RADIUS_XL, RED_400, SURFACE, SURFACE_RAISED, TwText, alpha, border,
         border_hover, button, command_line, rgb, spinning,
     },
+    tooltip,
 };
 use super::{Devices, UPDATES_ITEM, register::RegisterTab};
 
@@ -52,6 +54,8 @@ const SUMMARY_WIDE: f32 = 640.;
 const SUMMARY_PX: f32 = 20.;
 /// The sentence's mark (`size-11`).
 const SUMMARY_MARK: f32 = 44.;
+/// Its bar as the updates go on (`transition-[width] duration-1000`).
+const SUMMARY_BAR: Tween = Tween::TRANSITION.lasting(1000);
 
 /// The page, as gasho-web's `DevicesCards`. What goes on moving in it is laid out `over` [`Root`]'s layer; `viewport` is
 /// the window's width, which gasho-web's `sm:` and `md:` go by, and `room` what the sidebar leaves the page, which the
@@ -387,14 +391,15 @@ fn section_heading(
                 .child(title),
         )
         .children(register.map(|tab| {
-            let id = match tab {
-                RegisterTab::Browser => "register-browser",
-                RegisterTab::Machine => "register-machine",
+            let (id, does) = match tab {
+                RegisterTab::Browser => ("register-browser", "ブラウザを登録"),
+                RegisterTab::Machine => ("register-machine", "working server を登録"),
             };
             focusable(
                 div()
                     .id(id)
                     .debug_selector(move || format!("devices-{id}"))
+                    .tooltip(tooltip::text(does))
                     .size_8()
                     .flex_none()
                     .flex()
@@ -528,12 +533,16 @@ fn summary_panel(
                         .map(|sub| div().text_size(px(13.)).text_color(MUTED_FG()).child(sub)),
                 )
                 .children(summary.bar.map(|bar| {
+                    let bar = (bar * 100.).round() as f32 / 100.;
                     div().mt_1().h_1().rounded_full().bg(SURFACE_RAISED()).child(
                         div()
+                            .debug_selector(|| "devices-summary-bar".into())
                             .h_1()
                             .rounded_full()
                             .bg(alpha(FOREGROUND(), 0xcc))
-                            .w(relative((bar * 100.).round() as f32 / 100.)),
+                            .with_transition("devices-summary-bar", bar, SUMMARY_BAR, |fill, bar| {
+                                fill.w(relative(bar))
+                            }),
                     )
                 })),
         );
@@ -595,6 +604,7 @@ fn summary_panel(
         focusable(
             icon_button("devices-latest", glyph, enabled)
                 .debug_selector(|| "devices-latest".into())
+                .tooltip(tooltip::text("今すぐ調べる"))
                 .border_1()
                 .border_color(border())
                 .when(enabled, |b| {
@@ -706,8 +716,9 @@ pub(in crate::ui) fn card_header(
                 .flex_1()
                 .child(
                     div()
+                        .debug_selector(|| format!("card-name-{key}"))
                         .truncate()
-                        .tw_text_sm()
+                        .tw_text_base()
                         .font_weight(FontWeight::MEDIUM)
                         .child(name.into()),
                 )
@@ -785,9 +796,10 @@ fn part_card(
         .into_any_element()
 }
 
-/// When a device was last connected (`at`), as `ago` tells it.
+/// When a device was last connected (`at`), as `ago` tells it; a hyphen where it is not known, as gasho-web's
+/// `relativeTime`.
 pub(in crate::ui) fn last_seen(at: Option<f64>, ago: impl FnOnce(f64) -> String) -> String {
-    at.map_or_else(|| "—".into(), ago)
+    at.map_or_else(|| "-".into(), ago)
 }
 
 /// Whether it is connected, by a dot, and `text` (gasho-web's `StatusLine`).
@@ -940,6 +952,9 @@ fn browser_row(
         })
         .child(
             div()
+                .id(SharedString::from(format!("last-seen-{}", d.id)))
+                .debug_selector(|| format!("devices-last-seen-{}", d.id))
+                .tooltip(tooltip::text("最後の接続"))
                 .ml_auto()
                 .flex_none()
                 .text_size(px(13.))

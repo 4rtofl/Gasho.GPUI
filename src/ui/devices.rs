@@ -30,6 +30,7 @@ use super::{
     icons::icon,
     input::TextInput,
     theme::{BACKGROUND, FOREGROUND, MONO, MUTED_FG, RADIUS_XL, border},
+    tooltip,
 };
 
 pub(super) mod cards;
@@ -121,6 +122,7 @@ enum DeviceReply {
 pub(super) struct Devices {
     /// The devices registered, as gasho-hub listed them.
     rows: Option<Vec<DeviceInfo>>,
+    /// Why they were not read, which shows in the browsers' place.
     error: Option<String>,
     http: Option<DeviceHttp>,
     reload: bool,
@@ -129,7 +131,8 @@ pub(super) struct Devices {
     redraw_at: Cell<f64>,
     pending: HashMap<String, (UpdateTarget, f64)>,
     started: HashMap<Option<String>, String>,
-    /// 「すべて更新」: the run under way, or the last one, whose failures the rows keep saying until the next.
+    /// 「すべて更新」: the run under way, or the last one, whose failures the cards say until the next or until the screen
+    /// is left.
     all: Option<UpdateAll>,
     /// Where the page is scrolled to.
     pub(super) scroll: ScrollHandle,
@@ -174,7 +177,7 @@ impl Devices {
         }
     }
 
-    /// Leaving the screen: the one being updated goes on, the rest are not started.
+    /// Leaving the screen: the one being updated goes on, the rest are not started, and the failures are forgotten.
     pub(super) fn leave(&mut self) {
         if let Some(all) = &mut self.all {
             all.cancel();
@@ -240,6 +243,7 @@ impl Root {
         let given_up = self.devices.pending.len() != pending;
         if given_up {
             let waiting: Vec<String> = self.devices.pending.keys().cloned().collect();
+            let open = self.devices_open();
             match self
                 .update_dialog()
                 .filter(|d| d.request.as_ref().is_some_and(|r| !waiting.contains(r)))
@@ -249,7 +253,9 @@ impl Root {
                     d.request = None;
                     d.error = Some("応答がありませんでした。".into());
                 }
-                None => self.devices.error = Some("更新の開始を確認できませんでした。".into()),
+                None if open => self.notice = Some("更新の開始を確認できませんでした。".into()),
+                // Of 「すべて更新」 left with the screen, which gasho-web does not tell of.
+                None => {}
             }
         }
         given_up || (self.devices_open() && now >= self.devices.redraw_at.get())
@@ -328,6 +334,8 @@ impl Root {
                     dialog.busy = false;
                     dialog.error = Some(error.into());
                 }
+                // Its dialog went with the screen it was over.
+                None if in_dialog => self.notice = Some(error.into()),
                 None => self.devices.error = Some(error),
             },
         }
@@ -511,11 +519,9 @@ impl Root {
     fn check_latest(&mut self, cx: &mut Context<Self>) {
         if let Screen::Connected(live) = &self.screen
             && matches!(live.link, Link::Online)
+            && let Err(error) = live.send(&ClientToHub::LatestCheck)
         {
-            self.devices.error = live
-                .send(&ClientToHub::LatestCheck)
-                .err()
-                .map(|error| error.to_string());
+            self.notice = Some(error.to_string().into());
             cx.notify();
         }
     }
@@ -552,7 +558,6 @@ impl Root {
         if targets.is_empty() || self.devices.updating_all() {
             return;
         }
-        self.devices.error = None;
         self.devices.all = Some(UpdateAll::new(targets));
         self.update_all_step(cx);
     }
@@ -626,8 +631,9 @@ impl Root {
             } else if let Screen::Connected(live) = &mut self.screen {
                 live.dialog = None;
             }
-        } else if !result.ok && !in_all {
-            self.devices.error = Some(super::failed("更新を始められませんでした", result).to_string());
+        } else if !result.ok && !in_all && self.devices_open() {
+            // Off the screen, as `devices_tick`.
+            self.notice = Some(super::failed("更新を始められませんでした", result));
         }
         if result.ok {
             self.devices.started.insert(target.machine, target.version);
@@ -898,50 +904,73 @@ pub(super) fn render_update(
                 .border_1()
                 .border_color(border())
                 .bg(BACKGROUND())
-                .children(items.iter().enumerate().map(|(i, item)| {
+                .children(targets.iter().zip(&items).enumerate().map(|(i, (target, item))| {
+                    let glyph = if target.machine.is_some() { "monitor" } else { "server" };
                     let versions = match &item.from {
                         Some(from) => format!("{from} → {}", item.to),
                         None => item.to.clone(),
                     };
-                    let detail = item.inputs > 0 || item.requests > 0 || item.changes.is_some();
+                    let versions = note(versions)
+                        .id(("update-all-versions", i))
+                        .debug_selector(|| format!("update-all-versions-{i}"))
+                        .flex_none()
+                        .font_family(MONO);
+                    let versions = match item.changes.clone() {
+                        Some(url) => versions
+                            .cursor_pointer()
+                            .tooltip(tooltip::text("変更を GitHub で見る"))
+                            .hover_now(|s| s.underline().text_color(FOREGROUND()))
+                            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+                            .into_any_element(),
+                        None => versions.into_any_element(),
+                    };
+                    // What waits on it: gasho-web does not say it here.
+                    let inputs = (item.inputs > 0).then(|| {
+                        div()
+                            .debug_selector(|| format!("update-all-inputs-{i}"))
+                            .child(format!("送るのを待っている入力が {} 件あります。送り終えてから切り替えます。5分たっても残っているときは、この working server の更新をやめます。", item.inputs))
+                    });
+                    let requests = (item.requests > 0).then(|| {
+                        div()
+                            .debug_selector(|| format!("update-all-requests-{i}"))
+                            .child(format!("権限の確認を待っているものが {} 件あります。動かし直したあとは Gasho から答えられなくなるので、端末か公式アプリで答えてください。", item.requests))
+                    });
                     div()
-                        .px_3()
-                        .py_2()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .px(px(14.))
+                        .py(px(10.))
                         .when(i > 0, |b| b.border_t_1().border_color(border()))
                         .child(
                             row()
-                                .flex_wrap()
-                                .gap_x_2()
-                                .text_color(FOREGROUND())
-                                .child(div().font_weight(FontWeight::MEDIUM).child(item.name.clone()))
-                                .child(note(versions).font_family(MONO)),
+                                .min_w_0()
+                                .gap(px(10.))
+                                .child(
+                                    div()
+                                        .debug_selector(|| format!("update-all-icon-{i}"))
+                                        .flex_none()
+                                        .child(icon(glyph, 16., MUTED_FG())),
+                                )
+                                .child(
+                                    div()
+                                        .debug_selector(|| format!("update-all-name-{i}"))
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_color(FOREGROUND())
+                                        .child(item.name.clone()),
+                                )
+                                .child(versions),
                         )
-                        .when(detail, |b| {
-                            b.child(
-                                div()
-                                    .mt(px(2.))
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(2.))
-                                    .tw_text_xs()
-                                    .when(item.inputs > 0, |b| {
-                                        b.child(format!("送るのを待っている入力が {} 件あります。送り終えてから切り替えます。5分たっても残っているときは、この working server の更新をやめます。", item.inputs))
-                                    })
-                                    .when(item.requests > 0, |b| {
-                                        b.child(format!("権限の確認を待っているものが {} 件あります。動かし直したあとは Gasho から答えられなくなるので、端末か公式アプリで答えてください。", item.requests))
-                                    })
-                                    .children(item.from.as_ref().zip(item.changes.clone()).map(|(from, url)| {
-                                        changes_link(("update-all-changes", i), from, url, cx)
-                                    })),
-                            )
-                        })
+                        .children([inputs, requests].into_iter().flatten().map(|waits| waits.tw_text_xs()))
                 }));
             let body = div()
-                .mt_2()
+                .mt(px(14.))
                 .flex()
                 .flex_col()
-                .gap_3()
-                .tw_text_sm()
+                .gap(px(14.))
+                .text_size(px(13.))
                 .text_color(MUTED_FG())
                 .child(list)
                 .child(div().child(bulk_update::ALL_NOTE));

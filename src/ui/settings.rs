@@ -43,7 +43,7 @@ use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stops, act, act_on_key_down, pres
 use super::tabs::animated_tabs;
 use super::theme::*;
 use super::tooltip;
-use super::{Detail, HEADING_NEW, HEADING_TITLE, Link, Live, Root, Screen, failed, headings};
+use super::{Detail, HEADING_NEW, HEADING_TITLE, Link, Live, Root, Screen, headings};
 
 mod items;
 mod nav;
@@ -394,7 +394,13 @@ impl Settings {
         if self.headings.answered(id, refused) {
             return false;
         }
-        let error = (!result.ok).then(|| failed("設定を変更できませんでした", result));
+        let why = || {
+            result
+                .error
+                .clone()
+                .map_or("変えられませんでした。".into(), SharedString::from)
+        };
+        let error = (!result.ok).then(why);
         if self.home_kinds.answered(id, error.clone()) || self.items.answered(id, error.clone()) {
             return false;
         }
@@ -403,7 +409,7 @@ impl Settings {
     }
 
     fn timeout(&mut self, id: &str) -> bool {
-        let error = Some(SharedString::from("設定の変更がタイムアウトしました。"));
+        let error = Some(SharedString::from("応答がありませんでした。"));
         self.headings.answered(id, Some("答えが来ませんでした。"))
             || self.home_kinds.answered(id, error.clone())
             || self.items.answered(id, error.clone())
@@ -652,7 +658,7 @@ impl Root {
                 });
                 home.pending.push((request_id, timeout));
             }
-            Err(e) => home.error = Some(format!("設定を変更できませんでした。{e}").into()),
+            Err(e) => home.error = Some(e.to_string().into()),
         }
         cx.notify();
     }
@@ -854,7 +860,7 @@ fn send_change(
                 _timeout: timeout,
             });
         }
-        Err(e) => change.error = Some(format!("設定を変更できませんでした。{e}").into()),
+        Err(e) => change.error = Some(e.to_string().into()),
     }
     cx.notify();
 }
@@ -1312,7 +1318,7 @@ fn default_model_cards(catalog: &[CatalogModel], current: Option<&str>, open: bo
         } else {
             m.display_name.clone()
         },
-        description: m.description.clone().filter(|d| !d.is_empty()),
+        description: model::catalog_description(m, catalog),
         disabled: false,
         toggles: false,
     };
