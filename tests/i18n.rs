@@ -165,13 +165,14 @@ fn written(tag: &str) -> BTreeMap<String, String> {
 // That each text is there at all: scripts/check-translations.ts.
 #[test]
 fn what_japanese_words_say_is_said_in_arabic_and_in_hebrew_by_words_of_theirs() {
-    // The units large numbers are cut short with are K, M, B and T in both, and dates only put days, months and years
-    // side by side.
+    // The units large numbers are cut short with are K, M, B and T in both, dates only put days, months and years side
+    // by side, and the yuan has its sign.
     let shared = [
         "number-units",
         "time-month-day",
         "time-year-month",
         "time-year-month-day",
+        "visuals-yuan",
     ];
     let japanese = written("ja");
     for (tag, letters) in [("ar", '\u{0600}'..='\u{06ff}'), ("he", '\u{0590}'..='\u{05ff}')] {
@@ -209,6 +210,24 @@ fn what_is_filled_in_is_marked_off_in_a_language_read_from_right_to_left_alone()
     assert_eq!(
         around("run", "command", [("where", "a".into())]),
         ("On \u{2068}a\u{2069}, run ".to_owned(), ".".to_owned())
+    );
+}
+
+// The Arabic and Hebrew texts mark off by themselves what is read from left to right with a sign at its end, or between
+// what is filled in.
+#[test]
+fn a_mark_written_in_a_text_is_not_marked_off_itself() {
+    static OWN: Language = Language::new(
+        "ar",
+        "",
+        &[
+            r#"at = { "\u2066" }{ $hour }:{ $minute }{ "\u2069" }, { "\u2066/rename\u2069" }
+"#,
+        ],
+    );
+    assert_eq!(
+        OWN.text_with("at", [("hour", "17".into()), ("minute", "05".into())]),
+        "\u{2066}\u{2068}17\u{2069}:\u{2068}05\u{2069}\u{2069}, \u{2066}/rename\u{2069}"
     );
 }
 
