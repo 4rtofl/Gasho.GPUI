@@ -356,6 +356,7 @@ fn back(cx: &Context<Root>) -> impl IntoElement + use<> {
         .child(icon("arrow-left", 16., MUTED_FG()).group_hover_now("reactions-back", |s| s.text_color(FOREGROUND())))
         .on_click(cx.listener(|this, _, _, cx| {
             this.reactions.pane = Pane::Latest;
+            this.reactions.show_run = None;
             this.leave_reaction_chat(cx);
             cx.notify();
         }))
@@ -632,7 +633,8 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         tall: px(root.sidebar.window_height),
         toolbar: &root.toolbar_focus,
         list_active: root.list_keys.active,
-        plus: Vec::new(),
+        list_scroll: &root.list_keys.scroll,
+        plus: root.plus_items(),
         focus_within: !detail.left_box,
         panel: &root.panel,
     };

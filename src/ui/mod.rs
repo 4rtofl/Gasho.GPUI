@@ -8,6 +8,7 @@
 mod accordion;
 mod accounts;
 mod agent_activity;
+mod anchored_list;
 mod anim;
 mod attached_image;
 mod auth;
@@ -308,6 +309,10 @@ pub struct SidebarState {
     folded: HashSet<String>,
     /// The Reactions' stack is folded under their heading ([`config::Sidebar::reactions_folded`]).
     reactions_folded: bool,
+    /// The items show as tiles with their icon alone ([`config::Sidebar::item_tiles`]), in Gasho Canary.
+    item_tiles: bool,
+    #[cfg(feature = "canary")]
+    tiles: sidebar::tiles::Tiles,
     /// The keys of the worktrees in the order they were dragged into; empty until one is.
     order: Vec<String>,
     grouping: Grouping,
@@ -398,6 +403,9 @@ impl SidebarState {
             window_height: 0.,
             folded: kept.folded.iter().cloned().collect(),
             reactions_folded: kept.reactions_folded,
+            item_tiles: kept.item_tiles,
+            #[cfg(feature = "canary")]
+            tiles: sidebar::tiles::Tiles::default(),
             order: kept.order.clone(),
             grouping: kept.grouping,
             folded_groups: kept.folded_groups.clone(),
@@ -1832,9 +1840,10 @@ impl Live {
     }
 
     /// Asks for the usage of every account of the working servers that read it per account (only of `machine`, when
-    /// given), for the account list and the launch's account picker.
+    /// given), for the account list and the launch's account picker: Antigravity's only where the list has their rows
+    /// ([`accounts::unified()`]).
     fn read_account_usage(&mut self, machine: Option<&str>) {
-        let agy = gasho_gpui::trial::ANTIGRAVITY_USAGE;
+        let agy = accounts::unified();
         let messages: Vec<_> = self
             .machines
             .list
@@ -1919,8 +1928,7 @@ impl Live {
         })
     }
 
-    /// Whether the open session's footer shows the limits of its account of Antigravity, which its machine reads while
-    /// the trial feature [`ANTIGRAVITY_USAGE`](gasho_gpui::trial::ANTIGRAVITY_USAGE) is enabled.
+    /// Whether the open session's footer shows the limits of its account of Antigravity, which its machine reads.
     fn reads_agy_usage(&self) -> bool {
         self.open_session()
             .is_some_and(|(machine, session)| machine.connected && reads_agy_usage(machine, session))
@@ -3382,6 +3390,7 @@ impl Root {
                 }
                 if transcript_changed {
                     self.settle_open_pending();
+                    self.show_asked_post(cx);
                 }
                 if self.sync_pending_for_machines() {
                     self.schedule_pending_cleanup(cx);
@@ -3640,7 +3649,10 @@ impl Root {
             InputEvent::PastePaths(paths) if index == INPUT => self.drop_paths(paths.take(), cx),
             InputEvent::PastePaths(_) | InputEvent::Blur => {}
             InputEvent::Tab { back } => {
-                if self.tab_dialog(*back, window, cx) || self.tab_held(*back, window, cx) {
+                if self.tab_dialog(*back, window, cx)
+                    || self.tab_held(*back, window, cx)
+                    || (self.sidebar.drawer && trial::tab_item_tiles(self, *back, window, cx))
+                {
                     return;
                 }
                 // Through the open session's screen, as a browser's Tab goes through its page.
@@ -3663,6 +3675,11 @@ impl Root {
                     focus_ring::moved_by_key(window, cx);
                     return;
                 }
+                // Past the last field, or back from the first, through the sidebar's tiles, where it has them.
+                let edge = if *back { at == 0 } else { at + 1 == visible.len() };
+                if edge && trial::tab_item_tiles(self, *back, window, cx) {
+                    return;
+                }
                 let next = if *back {
                     (at + visible.len() - 1) % visible.len()
                 } else {
@@ -3680,6 +3697,9 @@ impl Root {
             window.focus(&self.focus(INPUT, cx), cx);
             return;
         };
+        if at + 1 == visible.len() && trial::tab_item_tiles(self, false, window, cx) {
+            return;
+        }
         window.focus(&self.focus(visible[(at + 1) % visible.len()], cx), cx);
     }
 
@@ -3777,6 +3797,9 @@ impl Root {
             return;
         }
         let ordinary = matches!(route, Route::Session { .. });
+        if ordinary {
+            self.reactions.show_run = None;
+        }
         let same = self
             .detail_ref()
             .is_some_and(|d| d.transcript.machine == machine && d.transcript.session_id == session_id);
@@ -5419,6 +5442,7 @@ impl Render for Root {
         }
         self.focus_keyed_card(window, cx);
         self.clone_palette_focus(window, cx);
+        let on_tile = trial::item_tile_focused(self, window, cx);
         // A screen change can hide the focused field, leaving the keys with nowhere to go.
         let visible = self.visible_fields(cx);
         if !visible.iter().any(|&i| self.focus(i, cx).is_focused(window))
@@ -5437,6 +5461,7 @@ impl Render for Root {
             && !self.settings.focused(window)
             && !self.screen_control_focused(window, cx)
             && !self.edge_focus.has(window)
+            && !on_tile
             && !self.in_docked_panel(window, cx)
             // The list of the messages sent, the effort level's slider, the model list or the effort menu took the keys
             // from the field as it opened.
@@ -5565,6 +5590,7 @@ impl Render for Root {
                     tall: window.viewport_size().height,
                     toolbar: &self.toolbar_focus,
                     list_active: self.list_keys.active,
+                    list_scroll: &self.list_keys.scroll,
                     plus: self.plus_items(),
                     focus_within,
                     panel: &self.panel,
@@ -6255,6 +6281,7 @@ impl Root {
             order: self.sidebar.order.clone(),
             folded: sorted(&self.sidebar.folded),
             reactions_folded: self.sidebar.reactions_folded,
+            item_tiles: self.sidebar.item_tiles,
             grouping: self.sidebar.grouping,
             folded_groups: self.sidebar.folded_groups.clone(),
             group_order: self.sidebar.group_order.clone(),
@@ -6297,6 +6324,7 @@ impl Root {
             narrow: self.sidebar.narrow,
             width: self.room(),
             plugins: &self.plugins,
+            sidebar: &self.sidebar,
         }
     }
 
@@ -6315,6 +6343,7 @@ impl Root {
             self.show_session(&machine, &session_id, route, cx);
             return;
         }
+        self.reactions.show_run = None;
         self.keep_draft(cx);
         self.close_panel(cx);
         let Screen::Connected(live) = &mut self.screen else {
@@ -6841,6 +6870,13 @@ impl Root {
             // The card of a number open in a reply closes first, as a popover does.
             "escape" if rich_text::close_card(cx) => {}
             "tab" if !m.control && !m.alt && !m.platform && !m.function && self.tab_held(m.shift, window, cx) => {}
+            "tab"
+                if self.sidebar.drawer
+                    && !m.control
+                    && !m.alt
+                    && !m.platform
+                    && !m.function
+                    && trial::tab_item_tiles(self, m.shift, window, cx) => {}
             "tab" if self.tab_dialog(m.shift, window, cx) => {}
             "escape" if self.palette.is_some() => self.close_palette(cx),
             "escape" if self.menu.is_some() => self.close_menu(cx),
@@ -6895,6 +6931,12 @@ impl Root {
             }
             "escape" if trial::leave_language_field(self, window, cx) => {}
             "tab" if self.tab_home_tiles(keystroke, window, cx) || self.tab_controls(keystroke, window, cx) => {}
+            "tab"
+                if !m.control
+                    && !m.alt
+                    && !m.platform
+                    && !m.function
+                    && trial::tab_item_tiles(self, m.shift, window, cx) => {}
             "escape" if self.leave_notifications(window, cx) => {}
             "b" if only_secondary => self.toggle_sidebar(cx),
             // The palette closes with it as it opened: it is the palette's own key.
@@ -8959,9 +9001,9 @@ fn default_download_dir() -> PathBuf {
 }
 
 /// Whether a session's footer shows the limits of its account of Antigravity: one of Antigravity, on a machine that
-/// reads them, in Gasho Canary (antigravity-usage, [`gasho_gpui::trial::ANTIGRAVITY_USAGE`]).
+/// reads them.
 pub(crate) fn reads_agy_usage(machine: &MachineInfo, session: &SessionInfo) -> bool {
-    session.agent() == ANTIGRAVITY && machine.can_read_antigravity_usage && gasho_gpui::trial::ANTIGRAVITY_USAGE
+    session.agent() == ANTIGRAVITY && machine.can_read_antigravity_usage
 }
 
 #[cfg(test)]

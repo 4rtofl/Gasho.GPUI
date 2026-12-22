@@ -538,6 +538,31 @@ fn update_all_skips_what_was_updated_or_removed_meanwhile_and_stops_when_the_scr
     assert!(all.failures.is_empty());
 }
 
+// 4rtofl/Gasho.Epic#1234 (6-11): one that waits for another command keeps its place, and is updated once it does not.
+#[test]
+fn update_all_leaves_for_later_what_waits_for_another_command() {
+    let mut all = UpdateAll::new(vec![target("a", "1.1.0"), target("b", "2.0.0"), target("c", "3.0.0")]);
+    let next = |all: &mut UpdateAll, busy: &[&str]| {
+        all.begin_next_free(|t| t.id != "c", |t| busy.contains(&t.id.as_str()))
+            .map(|t| t.id)
+    };
+    assert_eq!(next(&mut all, &["a"]), Some("b".into()));
+    assert_eq!(all.progress().map(|(i, n, _)| (i, n)), Some((1, 3)));
+    assert!(all.waiting().is_none(), "b is being updated");
+    all.sent("r1".into());
+    assert!(all.answered("r1", true, None));
+
+    // c was updated meanwhile: a alone is left, and waits.
+    assert_eq!(next(&mut all, &["a"]), None);
+    assert!(!all.is_finished() && all.progress().is_none() && all.failures.is_empty());
+    assert_eq!(all.waiting().map(|(i, n, t)| (i, n, t.id.as_str())), Some((3, 3, "a")));
+
+    assert_eq!(next(&mut all, &[]), Some("a".into()));
+    all.sent("r2".into());
+    assert!(all.answered("r2", true, None));
+    assert!(all.is_finished() && all.waiting().is_none());
+}
+
 #[test]
 fn a_plugin_gasho_took_in_and_a_second_theme_are_told_on_their_cards() {
     let infos: Vec<PluginInfo> = serde_json::from_value(json!([
@@ -598,6 +623,44 @@ fn the_grid_has_a_card_for_each_plugin_installed_or_in_the_catalog_by_name() {
     let entries = plugin_entries(&infos, Some(&catalog), &removed);
     assert!(entries.iter().find(|e| e.id == "git").unwrap().info.is_none());
     assert_eq!(tab_counts(&entries), [1, 3, 0]);
+}
+
+// 4rtofl/Gasho.Epic#1234 (6-1), as gasho-web's `pluginEntries`: what a plugin's parts of plugin API 2 (`wasm`) ask of
+// Gasho is among what the plugin asks, once; of the version installed, or else of the catalog's.
+#[test]
+fn a_card_has_what_the_parts_of_plugin_api_2_ask_too() {
+    let infos = [
+        info(
+            json!({"id": "git", "manifest": {"name": "Git", "version": "1.0.0", "permissions": ["session.input"],
+            "wasm": {"api": "2.0", "permissions": ["process", "session.input"], "commands": ["git"]}}}),
+        ),
+        info(json!({"id": "old", "manifest": {"name": "Old", "version": "1.0.0"}})),
+    ];
+    let catalog: PluginCatalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+        {"id": "git", "version": "1.1.0", "api": "1.0"},
+        {"id": "old", "version": "1.1.0", "api": "1.0", "wasm": {"permissions": ["terminal"]}},
+        {"id": "word", "version": "1.1.0", "api": "1.0", "wasm": {"api": "2.0", "permissions": ["process"],
+            "commands": ["claude"]}},
+        {"id": "null", "version": "1.1.0", "api": "1.0", "wasm": {"permissions": null, "commands": null}}]}))
+    .unwrap();
+    let entries = plugin_entries(&infos, Some(&catalog), &HashSet::new());
+    let asks: Vec<(&str, Vec<&str>)> = entries
+        .iter()
+        .map(|e| (e.id.as_str(), e.permissions.iter().map(String::as_str).collect()))
+        .collect();
+    assert_eq!(
+        asks,
+        [
+            ("git", vec!["session.input", "process"]),
+            ("null", vec![]),
+            ("old", vec![]),
+            ("word", vec!["process"]),
+        ]
+    );
+    assert_eq!(
+        permissions_text(&entries[3].permissions).as_deref(),
+        Some("権限：コマンドを動かす")
+    );
 }
 
 #[test]
