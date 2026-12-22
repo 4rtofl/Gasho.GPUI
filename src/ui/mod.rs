@@ -8,6 +8,7 @@
 mod accordion;
 mod accounts;
 mod agent_activity;
+mod anchored_list;
 mod anim;
 #[cfg(feature = "canary")]
 mod animated_image;
@@ -21,6 +22,7 @@ mod clock;
 mod clone_palette;
 mod composer;
 mod conversation_pick;
+mod desktop_notices;
 mod detail;
 mod devices;
 mod dialogs;
@@ -54,8 +56,10 @@ mod plugins_grid;
 mod plus_menu;
 #[cfg(feature = "canary")]
 mod question_bubble;
+mod radios;
 mod range;
 mod reactions;
+mod reconnect;
 mod ref_card;
 mod reply_card;
 mod reply_visuals;
@@ -134,9 +138,10 @@ use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
     ANTIGRAVITY, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult, FEATURES, GashoNotification,
-    HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode,
-    QuestionAnswer, SentFileKind, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
-    TranscriptEntry, TranscriptRole, Watching, WorktreeHeading, agent_of, agent_speaker, display_name,
+    HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, NOT_CONNECTED, PastConversation,
+    PermissionDecision, PlanMode, QuestionAnswer, RESULT_LOST, SentFileKind, SessionInfo, SessionProfile,
+    SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeHeading,
+    agent_of, agent_speaker, display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::turns;
@@ -309,6 +314,10 @@ pub struct SidebarState {
     folded: HashSet<String>,
     /// The Reactions' stack is folded under their heading ([`config::Sidebar::reactions_folded`]).
     reactions_folded: bool,
+    /// The items show as tiles with their icon alone ([`config::Sidebar::item_tiles`]), in Gasho Canary.
+    item_tiles: bool,
+    #[cfg(feature = "canary")]
+    tiles: sidebar::tiles::Tiles,
     /// The keys of the worktrees in the order they were dragged into; empty until one is.
     order: Vec<String>,
     grouping: Grouping,
@@ -336,7 +345,10 @@ pub struct SidebarState {
     focused: Option<(sidebar::sorting::SortList, String)>,
     /// The worktrees dropped under another heading, shown there until gasho-hub answers.
     placing: Vec<Placing>,
-    /// Why the last one dropped under another heading could not be put there, told under the worktrees' heading until
+    /// Those refused of a drop that others of are still in [`Self::placing`], and how many drops there were.
+    refused: Vec<Refused>,
+    drops: u64,
+    /// Why those dropped last under another heading could not be put there, told under the worktrees' heading until
     /// the task clears it ([`MOVE_ERROR`]) or another is dropped.
     move_error: Option<(SharedString, Task<()>)>,
     /// The window was narrower than [`sidebar::NARROW`] when last drawn: the sidebar is not beside the page then, but
@@ -358,8 +370,18 @@ struct Placing {
     request_id: String,
     key: String,
     heading: Option<String>,
-    /// The category it was dropped from.
+    /// The category it was dropped from, with its rows as they showed.
     from: String,
+    before: Vec<String>,
+    /// Which drop it is of, and its place among the rows of that.
+    drop: (u64, usize),
+}
+
+/// A row of a drop ([`Placing`]) that could not be put under another heading, told with the others of its drop.
+struct Refused {
+    key: String,
+    reason: String,
+    drop: (u64, usize),
 }
 
 impl SidebarState {
@@ -399,6 +421,9 @@ impl SidebarState {
             window_height: 0.,
             folded: kept.folded.iter().cloned().collect(),
             reactions_folded: kept.reactions_folded,
+            item_tiles: kept.item_tiles,
+            #[cfg(feature = "canary")]
+            tiles: sidebar::tiles::Tiles::default(),
             order: kept.order.clone(),
             grouping: kept.grouping,
             folded_groups: kept.folded_groups.clone(),
@@ -425,6 +450,8 @@ impl SidebarState {
             tip: sidebar::Tip::default(),
             focused: None,
             placing: Vec::new(),
+            refused: Vec::new(),
+            drops: 0,
             move_error: None,
             narrow: false,
             drawer: false,
@@ -697,8 +724,7 @@ impl Launcher {
         let waited = self.flow.connection_lost() | self.working.take().is_some();
         if waited {
             self.notice = None;
-            self.error =
-                Some("接続が切れたため、結果を確かめられませんでした。届いていない場合はもう一度送ってください".into());
+            self.error = Some(RESULT_LOST.into());
         }
     }
 
@@ -991,7 +1017,7 @@ impl History {
     fn connection_lost(&mut self) {
         let reading = self.reading.take().is_some();
         if self.resuming.take().is_some() || reading {
-            self.error = Some("接続が切れました。".into());
+            self.error = Some(RESULT_LOST.into());
         }
     }
 
@@ -1543,7 +1569,7 @@ impl Detail {
     /// An input whose result was lost is not said here: it is kept to put back ([`Unsent`]).
     fn connection_lost(&mut self) {
         if self.loading == Some(Loading::Older) {
-            self.older_error = Some("gasho-hub との接続が切れました".into());
+            self.older_error = Some(RESULT_LOST.into());
         }
         let waited = self.loading == Some(Loading::Last)
             || self.answers.values().any(|a| matches!(a, Answer::Sending { .. }))
@@ -1562,8 +1588,7 @@ impl Detail {
         self.history.connection_lost();
         if waited {
             self.notice = None;
-            self.error =
-                Some("接続が切れたため、結果を確かめられませんでした。届いていない場合はもう一度送ってください".into());
+            self.error = Some(RESULT_LOST.into());
         }
     }
 
@@ -1575,8 +1600,8 @@ impl Detail {
             .is_some_and(|a| !matches!(a, Answer::Failed(_)))
     }
 
-    /// What gasho-web's `MessageInput` says of a command's result under a chat's box: the error as the working server
-    /// gave it, else `failed`, or the warning.
+    /// What gasho-web says of a command's result under the box: the error as the working server gave it, else `failed`,
+    /// or the warning.
     fn said(&mut self, result: &CommandResult, failed: &'static str) {
         self.notice = None;
         self.error = None;
@@ -1584,26 +1609,6 @@ impl Detail {
             self.error = Some(result.error.clone().map_or(failed.into(), Into::into));
         } else if let Some(warning) = &result.warning {
             self.notice = Some(warning.clone().into());
-        }
-    }
-
-    fn result(&mut self, result: &CommandResult, queued: &'static str) {
-        self.notice = None;
-        self.error = None;
-        if !result.ok {
-            let error = result.error.as_deref().unwrap_or("理由は不明です");
-            self.error = Some(format!("gasho-hub が受け付けませんでした: {error}").into());
-        } else {
-            let notices: Vec<&str> = [
-                (result.queued && !queued.is_empty()).then_some(queued),
-                result.warning.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-            .collect();
-            if !notices.is_empty() {
-                self.notice = Some(notices.join("。").into());
-            }
         }
     }
 }
@@ -1727,10 +1732,9 @@ impl Live {
         self.worktree_history.connection_lost();
         // gasho-web's HibernationNotice: a wake left without its answer is said in the session's note, not under the box.
         let wake_lost = match (&self.detail, self.open_session()) {
-            (Some(detail), Some((_, session))) if detail.waking.is_some() => Some(composer::WakeError::new(
-                "接続が切れたため、再開できたかを確かめられませんでした".into(),
-                session,
-            )),
+            (Some(detail), Some((_, session))) if detail.waking.is_some() => {
+                Some(composer::WakeError::new(RESULT_LOST.into(), session))
+            }
             _ => None,
         };
         if let Some(detail) = &mut self.detail {
@@ -1827,7 +1831,7 @@ impl Live {
     fn send(&self, message: &ClientToHub) -> Result<(), Error> {
         match &self.ws {
             Some((client, _)) => client.send(message),
-            None => Err(Error::Other("gasho-hub に接続していません".into())),
+            None => Err(Error::Other(NOT_CONNECTED.into())),
         }
     }
 
@@ -1835,14 +1839,15 @@ impl Live {
     fn send_with(&self, build: impl FnOnce() -> ClientToHub + Send + 'static) -> Result<(), Error> {
         match &self.ws {
             Some((client, _)) => client.send_with(build),
-            None => Err(Error::Other("gasho-hub に接続していません".into())),
+            None => Err(Error::Other(NOT_CONNECTED.into())),
         }
     }
 
     /// Asks for the usage of every account of the working servers that read it per account (only of `machine`, when
-    /// given), for the account list and the launch's account picker.
+    /// given), for the account list and the launch's account picker: Antigravity's only where the list has their rows
+    /// ([`accounts::unified()`]).
     fn read_account_usage(&mut self, machine: Option<&str>) {
-        let agy = gasho_gpui::trial::ANTIGRAVITY_USAGE;
+        let agy = accounts::unified();
         let messages: Vec<_> = self
             .machines
             .list
@@ -1927,8 +1932,7 @@ impl Live {
         })
     }
 
-    /// Whether the open session's footer shows the limits of its account of Antigravity, which its machine reads while
-    /// the trial feature [`ANTIGRAVITY_USAGE`](gasho_gpui::trial::ANTIGRAVITY_USAGE) is enabled.
+    /// Whether the open session's footer shows the limits of its account of Antigravity, which its machine reads.
     fn reads_agy_usage(&self) -> bool {
         self.open_session()
             .is_some_and(|(machine, session)| machine.connected && reads_agy_usage(machine, session))
@@ -2180,7 +2184,7 @@ impl Live {
                         detail.wake_error = Some(composer::WakeError::new(error.clone(), session));
                     }
                 } else if detail.cancelling.take_if(|(r, _)| *r == request_id).is_some() {
-                    detail.result(&result, "");
+                    detail.said(&result, "取り消せませんでした。");
                 } else if detail.history.reading.as_deref() == Some(&request_id)
                     || detail.history.resuming.as_ref().is_some_and(|(r, _)| *r == request_id)
                 {
@@ -2205,18 +2209,7 @@ impl Live {
                         )
                     };
                 } else if detail.interrupting.take_if(|r| *r == request_id).is_some() {
-                    let chat = self
-                        .machines
-                        .session(&detail.transcript.machine, &detail.transcript.session_id)
-                        .is_some_and(|(_, s)| s.profile == Some(SessionProfile::Chat));
-                    if chat {
-                        detail.said(&result, "止められませんでした。");
-                    } else {
-                        detail.result(&result, "");
-                        if result.ok && detail.notice.is_none() {
-                            detail.notice = Some("中断しました".into());
-                        }
-                    }
+                    detail.said(&result, "止められませんでした。");
                 }
             }
             _ => {}
@@ -2404,6 +2397,8 @@ pub struct Root {
     notice: Option<SharedString>,
     /// The request in flight: while there is one, the buttons and Enter do nothing.
     task: Option<Task<()>>,
+    /// The server tried again by itself, while it cannot be reached ([`Screen::Retry`]).
+    retrying: Option<reconnect::Retrying>,
     /// The work going on in the open session, as the window was last drawn.
     working: Option<Working>,
     working_tick: Option<Task<()>>,
@@ -2488,6 +2483,7 @@ pub struct Root {
     plugins: plugins::Plugins,
     /// How many sessions wait for a confirmation, on the app icon.
     app_badge: AppBadge,
+    desktop: desktop_notices::Show,
     settings: settings::Settings,
     accounts: accounts::Accounts,
     automations: automations::Automations,
@@ -2559,8 +2555,8 @@ impl Root {
             cx.new(|cx| launch_field(CLONE_REPO, cx)),
             cx.new(|cx| launch_field(CLONE_AS, cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
-            cx.new(|cx| TextInput::new(false, "", "新しい見出しの名前", cx).field().tab_stop()),
-            cx.new(|cx| TextInput::new(false, "", "見出しの名前", cx).field().tab_stop()),
+            cx.new(|cx| settings::heading_field("新しい見出しの名前", cx)),
+            cx.new(|cx| settings::heading_field("見出しの名前", cx)),
             cx.new(|cx| TextInput::new(false, "", "feat/", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
@@ -2669,6 +2665,7 @@ impl Root {
             message: None,
             notice: None,
             task: None,
+            retrying: None,
             working: None,
             working_tick: None,
             usage_tick: None,
@@ -2716,6 +2713,7 @@ impl Root {
             devices: devices::Devices::new(),
             plugins: plugins::Plugins::new(cx),
             app_badge: AppBadge::default(),
+            desktop: desktop_notices::os(cx),
             settings,
             accounts: accounts::Accounts::default(),
             automations: automations::Automations::new(cx),
@@ -2776,7 +2774,7 @@ impl Root {
     /// what had it has left the page.
     fn focus_back(&self, opener: &FocusHandle, window: &mut Window, cx: &mut App) {
         if self.focus.contains(opener, window) {
-            window.focus(opener, cx);
+            focus_ring::focus_by_last_input(opener, window, cx);
         }
     }
 
@@ -2813,6 +2811,7 @@ impl Root {
     }
 
     fn connect_done(&mut self, result: Result<Option<Connected>, Error>, cx: &mut Context<Self>) {
+        self.retrying = None;
         match result {
             Ok(Some(connected)) => self.connected(connected, cx),
             Ok(None) => self.screen = Screen::Pair,
@@ -2821,8 +2820,10 @@ impl Root {
                 self.screen = Screen::Pair;
             }
             Err(e) => {
-                self.message = Some(e.to_string().into());
+                // The screen's heading says that nothing answers.
+                self.message = (e != Error::Unreachable).then(|| e.to_string().into());
                 self.screen = Screen::Retry;
+                self.retry_later(self.value(URL, cx), reconnect::RETRY_EVERY, cx);
             }
         }
     }
@@ -2836,6 +2837,7 @@ impl Root {
             return;
         }
         let url = self.value(URL, cx);
+        self.retrying = None;
         self.message = None;
         self.screen = Screen::Connecting;
         self.run(
@@ -2849,6 +2851,7 @@ impl Root {
         if self.task.is_some() {
             return;
         }
+        self.retrying = None;
         self.message = None;
         self.screen = Screen::Pair;
         cx.notify();
@@ -2880,8 +2883,8 @@ impl Root {
                 }
                 Err(e) => {
                     this.message = Some(e.to_string().into());
-                    // The server may be the one wrong: its URL is shown to check.
-                    this.show_server = true;
+                    // The server may be the one wrong, unless it answered: its URL is shown to check.
+                    this.show_server |= !matches!(e, Error::Refused(_));
                 }
             },
         );
@@ -3231,13 +3234,16 @@ impl Root {
                     && live.machines.notification_is_listed(notification)
                     && notify::should_show(&self.notify, notification, cx.active_window().is_some())
                 {
-                    let clicked = Self::on_notification_clicked(notification, cx);
-                    notify::show(notification.title.clone(), clicked);
+                    Self::show_notification(&self.desktop, notification, &live.machines, cx);
                 }
+                let known = desktop_notices::known_before(&message, &live.machines);
                 after.plugins_changed |= matches!(message, HubToClient::Plugins { .. } | HubToClient::Snapshot { .. });
                 // What the machines did not take: of the open session, and the answers.
                 let version = live.machines.list.version();
                 let message = live.machines.apply(message);
+                if let Some(known) = known {
+                    Self::show_missed(&self.desktop, &self.notify, &known, &live.machines, cx);
+                }
                 after.machines_changed |= live.machines.list.version() != version;
                 // A Reaction's run, as it starts and as it ends: kept while the Reactions are shown, else left as the
                 // 「自動処理」 screen reads its records itself (4rtofl/Gasho.Epic#823).
@@ -3373,6 +3379,7 @@ impl Root {
                 }
                 if transcript_changed {
                     self.settle_open_pending();
+                    self.show_asked_post(cx);
                 }
                 if self.sync_pending_for_machines() {
                     self.schedule_pending_cleanup(cx);
@@ -3607,6 +3614,7 @@ impl Root {
             }
             InputEvent::Edited if index == DEVICE_NAME => self.device_name_edited(cx),
             InputEvent::Edited if index == SESSION_NAME => self.session_name_edited(cx),
+            InputEvent::Edited if index == WORKTREE_NAME => self.worktree_name_edited(cx),
             // The glyph follows the name written.
             InputEvent::Edited if index == REACTION_NAME => cx.notify(),
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
@@ -3631,7 +3639,10 @@ impl Root {
             InputEvent::PastePaths(paths) if index == INPUT => self.drop_paths(paths.take(), cx),
             InputEvent::PastePaths(_) | InputEvent::Blur => {}
             InputEvent::Tab { back } => {
-                if self.tab_dialog(*back, window, cx) || self.tab_held(*back, window, cx) {
+                if self.tab_dialog(*back, window, cx)
+                    || self.tab_held(*back, window, cx)
+                    || (self.sidebar.drawer && trial::tab_item_tiles(self, *back, window, cx))
+                {
                     return;
                 }
                 // Through the open session's screen, as a browser's Tab goes through its page.
@@ -3652,6 +3663,12 @@ impl Root {
                         window.focus_next(cx);
                     }
                     focus_ring::moved_by_key(window, cx);
+                    self.write_heading_tabbed(window, cx);
+                    return;
+                }
+                // Past the last field, or back from the first, through the sidebar's tiles, where it has them.
+                let edge = if *back { at == 0 } else { at + 1 == visible.len() };
+                if edge && trial::tab_item_tiles(self, *back, window, cx) {
                     return;
                 }
                 let next = if *back {
@@ -3671,6 +3688,9 @@ impl Root {
             window.focus(&self.focus(INPUT, cx), cx);
             return;
         };
+        if at + 1 == visible.len() && trial::tab_item_tiles(self, false, window, cx) {
+            return;
+        }
         window.focus(&self.focus(visible[(at + 1) % visible.len()], cx), cx);
     }
 
@@ -3768,6 +3788,9 @@ impl Root {
             return;
         }
         let ordinary = matches!(route, Route::Session { .. });
+        if ordinary {
+            self.reactions.show_run = None;
+        }
         let same = self
             .detail_ref()
             .is_some_and(|d| d.transcript.machine == machine && d.transcript.session_id == session_id);
@@ -4290,7 +4313,7 @@ impl Root {
         };
         detail.notice = None;
         if let Err(e) = sent {
-            detail.error = Some(format!("送信できませんでした: {e}").into());
+            detail.error = Some(e.to_string().into());
             cx.notify();
             return;
         }
@@ -4524,7 +4547,7 @@ impl Root {
             }
             if is_open {
                 if let Some(detail) = self.detail_mut() {
-                    detail.result(result, "");
+                    detail.said(result, "");
                     detail.picks.unapplied(&sending.picks, &result.unapplied);
                 }
                 self.settle_open_pending();
@@ -5410,6 +5433,7 @@ impl Render for Root {
         }
         self.focus_keyed_card(window, cx);
         self.clone_palette_focus(window, cx);
+        let on_tile = trial::item_tile_focused(self, window, cx);
         // A screen change can hide the focused field, leaving the keys with nowhere to go.
         let visible = self.visible_fields(cx);
         if !visible.iter().any(|&i| self.focus(i, cx).is_focused(window))
@@ -5428,6 +5452,7 @@ impl Render for Root {
             && !self.settings.focused(window)
             && !self.screen_control_focused(window, cx)
             && !self.edge_focus.has(window)
+            && !on_tile
             && !self.in_docked_panel(window, cx)
             // The list of the messages sent, the effort level's slider, the model list or the effort menu took the keys
             // from the field as it opened.
@@ -5442,6 +5467,8 @@ impl Render for Root {
                         | Popover::Plus
                 )
             ) && self.focus.is_focused(window))
+            // So did the list of the Reactions behind 「＋N」.
+            && !(self.reactions.more_open && self.focus.is_focused(window))
             && !self.toolbar_focus.has(window)
         {
             // gasho-web's settings put the keys in none of their fields by themselves: their search box lights as it is
@@ -5556,6 +5583,7 @@ impl Render for Root {
                     tall: window.viewport_size().height,
                     toolbar: &self.toolbar_focus,
                     list_active: self.list_keys.active,
+                    list_scroll: &self.list_keys.scroll,
                     plus: self.plus_items(),
                     focus_within,
                     panel: &self.panel,
@@ -5752,6 +5780,7 @@ impl Root {
         self.window_active = active;
         if active {
             anim::read_reduced_motion(cx);
+            self.reconnect_now(cx);
         } else {
             // What is dragged is let go where it is, as gasho-web's `onBlur`: the button's release may go elsewhere.
             self.release_sorted(cx);
@@ -5783,7 +5812,7 @@ impl Root {
         match live.send(&ClientToHub::NotificationRead { ids }) {
             Ok(()) => true,
             Err(e) => {
-                self.notice = Some(format!("既読にできませんでした: {e}").into());
+                self.notice = Some(e.to_string().into());
                 false
             }
         }
@@ -6162,23 +6191,36 @@ impl Root {
         let placing = self.sidebar.placing.remove(at);
         if !result.ok {
             self.unplace_held(&placing);
-            self.show_move_error(&placing.key, result.error.as_deref().unwrap_or("理由は不明です"), cx);
+            self.sidebar.refused.push(Refused {
+                key: placing.key,
+                reason: result.error.clone().unwrap_or_else(|| "理由は不明です".into()),
+                drop: placing.drop,
+            });
         }
+        self.tell_refused(cx);
         cx.notify();
     }
 
-    /// Tells under the worktrees' heading, for [`MOVE_ERROR`], that the worktree `key` could not be put under another
-    /// heading, and why: as gasho-web's `moveRow`, 「<name>」を移せませんでした（<reason>）。
-    fn show_move_error(&mut self, key: &str, reason: &str, cx: &mut Context<Self>) {
+    /// Tells under the worktrees' heading, for [`MOVE_ERROR`], that the worktrees `refused` could not be put under
+    /// another heading, and why: as gasho-web's `moveRow`, 「<name>」「<name>」を移せませんでした（<reason>、<reason>）。
+    fn show_move_error(&mut self, refused: &[Refused], cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
         let worktrees = live.machines.list.worktrees();
-        let title = worktrees
-            .iter()
-            .find(|e| e.key == key)
-            .map_or(key, WorktreeEntry::title);
-        let text = format!("「{title}」を移せませんでした（{reason}）。");
+        let mut names = String::new();
+        let mut reasons: Vec<&str> = Vec::new();
+        for r in refused {
+            let title = worktrees
+                .iter()
+                .find(|e| e.key == r.key)
+                .map_or(r.key.as_str(), WorktreeEntry::title);
+            names.push_str(&format!("「{title}」"));
+            if !reasons.contains(&r.reason.as_str()) {
+                reasons.push(&r.reason);
+            }
+        }
+        let text = format!("{names}を移せませんでした（{}）。", reasons.join("、"));
         let clear = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(MOVE_ERROR).await;
             this.update(cx, |this, cx| {
@@ -6246,6 +6288,7 @@ impl Root {
             order: self.sidebar.order.clone(),
             folded: sorted(&self.sidebar.folded),
             reactions_folded: self.sidebar.reactions_folded,
+            item_tiles: self.sidebar.item_tiles,
             grouping: self.sidebar.grouping,
             folded_groups: self.sidebar.folded_groups.clone(),
             group_order: self.sidebar.group_order.clone(),
@@ -6286,6 +6329,7 @@ impl Root {
             narrow: self.sidebar.narrow,
             width: self.room(),
             plugins: &self.plugins,
+            sidebar: &self.sidebar,
         }
     }
 
@@ -6304,6 +6348,7 @@ impl Root {
             self.show_session(&machine, &session_id, route, cx);
             return;
         }
+        self.reactions.show_run = None;
         self.keep_draft(cx);
         self.close_panel(cx);
         let Screen::Connected(live) = &mut self.screen else {
@@ -6703,11 +6748,6 @@ impl Root {
             .iter()
             .find(|m| m.connected && m.can_launch)
             .or_else(|| machines.first());
-        if machine.is_none() && placement == LaunchPlacement::Modal {
-            self.notice = Some("セッションを起動できる working server がありません".into());
-            cx.notify();
-            return;
-        }
         let machine = machine.map(|m| m.id.clone()).unwrap_or_default();
         self.sidebar.close_menus();
         self.open_launcher(&machine, "", placement, cx);
@@ -6829,6 +6869,13 @@ impl Root {
             // The card of a number open in a reply closes first, as a popover does.
             "escape" if rich_text::close_card(cx) => {}
             "tab" if !m.control && !m.alt && !m.platform && !m.function && self.tab_held(m.shift, window, cx) => {}
+            "tab"
+                if self.sidebar.drawer
+                    && !m.control
+                    && !m.alt
+                    && !m.platform
+                    && !m.function
+                    && trial::tab_item_tiles(self, m.shift, window, cx) => {}
             "tab" if self.tab_dialog(m.shift, window, cx) => {}
             "escape" if self.palette.is_some() => self.close_palette(cx),
             "escape" if self.menu.is_some() => self.close_menu(cx),
@@ -6838,6 +6885,8 @@ impl Root {
                 if self.sidebar.filter_open && !m.modified() && self.filter_key(&keystroke.key, window, cx) => {}
             "up" | "down" | "home" | "end" | "enter" | "space"
                 if self.sidebar.more_open && !m.modified() && self.more_key(&keystroke.key, window, cx) => {}
+            "up" | "down" | "home" | "end" | "enter" | "space"
+                if self.reactions.more_open && !m.modified() && self.reactions_more_key(&keystroke.key, cx) => {}
             "escape" if self.modal_open() => self.close_modal(cx),
             "escape" if viewing => self.close_viewer(cx),
             "left" if viewing => self.step_viewer(-1, cx),
@@ -6881,7 +6930,15 @@ impl Root {
                     cx.notify();
                 }
             }
-            "tab" if self.tab_home_tiles(keystroke, window, cx) || self.tab_controls(keystroke, window, cx) => {}
+            "tab" if self.tab_home_tiles(keystroke, window, cx) || self.tab_controls(keystroke, window, cx) => {
+                self.write_heading_tabbed(window, cx)
+            }
+            "tab"
+                if !m.control
+                    && !m.alt
+                    && !m.platform
+                    && !m.function
+                    && trial::tab_item_tiles(self, m.shift, window, cx) => {}
             "escape" if self.leave_notifications(window, cx) => {}
             "b" if only_secondary => self.toggle_sidebar(cx),
             // The palette closes with it as it opened: it is the palette's own key.
@@ -7551,18 +7608,16 @@ impl Root {
     /// Sends what `build` makes of a new `requestId`, the machine and the open session: the `requestId`, once sent.
     fn send_for_session(
         &mut self,
-        what: &str,
         build: impl FnOnce(String, String, String) -> ClientToHub,
         cx: &mut Context<Self>,
     ) -> Option<String> {
-        self.send_to_session(what, None, build, cx)
+        self.send_to_session(None, build, cx)
     }
 
     /// [`Self::send_for_session`] for the session `to` (its working server and id), or the open one; what went wrong is
     /// said on the open session's screen.
     fn send_to_session(
         &mut self,
-        what: &str,
         to: Option<(String, String)>,
         build: impl FnOnce(String, String, String) -> ClientToHub,
         cx: &mut Context<Self>,
@@ -7584,7 +7639,7 @@ impl Root {
                 Some(request_id)
             }
             Err(e) => {
-                detail.error = Some(format!("{what}: {e}").into());
+                detail.error = Some(e.to_string().into());
                 None
             }
         }
@@ -7601,7 +7656,6 @@ impl Root {
             return;
         }
         let sent = self.send_for_session(
-            "中断できませんでした",
             |request_id, machine, session_id| ClientToHub::SessionInterrupt {
                 request_id,
                 machine,
@@ -7621,7 +7675,6 @@ impl Root {
         }
         let input = input_id.to_owned();
         let sent = self.send_for_session(
-            "取り消せませんでした",
             |request_id, machine, session_id| ClientToHub::SessionCancelInput {
                 request_id,
                 machine,
@@ -8167,14 +8220,7 @@ impl Root {
         match (sent, resuming) {
             (Ok(()), Some(session_id)) => history.resuming = Some((id, session_id)),
             (Ok(()), None) => history.reading = Some(id),
-            (Err(e), resuming) => {
-                let action = if resuming.is_some() {
-                    "再開できませんでした"
-                } else {
-                    "履歴を読めませんでした"
-                };
-                history.error = Some(format!("{action}。{e}").into());
-            }
+            (Err(e), _) => history.error = Some(e.to_string().into()),
         }
         cx.notify();
     }
@@ -8254,7 +8300,6 @@ impl Root {
         }
         let task = task_id.clone();
         let sent = self.send_to_session(
-            "止められませんでした",
             to,
             |request_id, machine, session_id| ClientToHub::SessionStopTask {
                 request_id,
@@ -8340,11 +8385,16 @@ impl Root {
     /// Keeps `pick` for the next message, and `close`s the popover it was picked in.
     fn pick(&mut self, pick: pickers::Pick, close: bool, cx: &mut Context<Self>) {
         if let pickers::Pick::More(more) = pick {
-            // The list stays open, the keys on its first row.
+            // The list stays open, the keys on the model picked among the others, else on the first of them, or back
+            // on 「その他のモデル」 (gasho-web's `openMore` and `back`).
             if let Some(detail) = self.detail_mut() {
                 detail.models_more = more;
             }
-            self.list_keys.active = Some(0);
+            let row = self.box_pickers().and_then(|p| {
+                let to = if more { &*p.model } else { pickers::MORE };
+                p.models.iter().position(|m| m.id == to)
+            });
+            self.list_keys.active = Some(row.unwrap_or(usize::from(more)));
             cx.notify();
             return;
         }
@@ -8947,9 +8997,9 @@ fn default_download_dir() -> PathBuf {
 }
 
 /// Whether a session's footer shows the limits of its account of Antigravity: one of Antigravity, on a machine that
-/// reads them, in Gasho Canary (antigravity-usage, [`gasho_gpui::trial::ANTIGRAVITY_USAGE`]).
+/// reads them.
 pub(crate) fn reads_agy_usage(machine: &MachineInfo, session: &SessionInfo) -> bool {
-    session.agent() == ANTIGRAVITY && machine.can_read_antigravity_usage && gasho_gpui::trial::ANTIGRAVITY_USAGE
+    session.agent() == ANTIGRAVITY && machine.can_read_antigravity_usage
 }
 
 #[cfg(test)]
@@ -9244,7 +9294,12 @@ mod tests {
         });
         let key = worktree::key("m1", "/repo");
         root.update(&mut app, |root, cx| {
-            root.show_move_error(&key, "見出しがありません", cx)
+            let refused = Refused {
+                key,
+                reason: "見出しがありません".into(),
+                drop: (1, 0),
+            };
+            root.show_move_error(&[refused], cx)
         });
         let told = |app: &mut gpui::TestAppContext| {
             root.read_with(app, |root, _| {
@@ -9426,6 +9481,7 @@ mod tests {
             message: None,
             notice: None,
             task: None,
+            retrying: None,
             working: None,
             working_tick: None,
             usage_tick: None,
@@ -9476,6 +9532,7 @@ mod tests {
             devices: devices::Devices::new(),
             plugins: plugins::Plugins::new(cx),
             app_badge: AppBadge::default(),
+            desktop: desktop_notices::os(cx),
             settings: settings::Settings::default(),
             accounts: accounts::Accounts::default(),
             automations: automations::Automations::new(cx),
@@ -11618,7 +11675,7 @@ mod tests {
                         .unwrap()
                         .error
                         .as_ref()
-                        .is_some_and(|e| e.starts_with("中断できませんでした"))
+                        .is_some_and(|e| e == NOT_CONNECTED)
                 };
 
                 // Beside the conversation: Esc in its message box stops the work, and the panel stays.

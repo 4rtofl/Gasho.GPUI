@@ -19,7 +19,7 @@ use crate::state::null_as_default;
 
 /// The plugin API gasho-hub serves (its `plugins.API`): a plugin written for the same major and a minor up to it can be
 /// added and updated from the catalog, as gasho-hub accepts it.
-pub const PLUGIN_API: &str = "1.30";
+pub const PLUGIN_API: &str = "1.31";
 
 /// Whether plugins written for `api` ("1.0") can be used: the same major, a minor up to [`PLUGIN_API`]'s.
 pub fn api_supported(api: &str) -> bool {
@@ -173,6 +173,34 @@ fn settings_in_order<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<(
     deserializer.deserialize_any(Settings)
 }
 
+/// The parts of plugin API 2 of a plugin (gasho-plugin.json `wasm`, `PluginWasmSpec`), as far as this app reads it:
+/// what they ask, and not what they do, which is not run here.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct WasmSpec {
+    /// What they ask besides [`PluginManifest::permissions`].
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub permissions: Vec<String>,
+    /// What the permission "process" may run.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub commands: Vec<String>,
+}
+
+/// What the catalog says of a plugin's parts of plugin API 2 (`CatalogPlugin.wasm`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct CatalogWasm {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub permissions: Vec<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub commands: Vec<String>,
+}
+
+/// What a plugin asks Gasho to do, by [`permission_name`]'s names: `own`, and what its parts of plugin API 2 ask
+/// (`wasm`) that is not among it.
+fn asked(own: &[String], wasm: &[String]) -> Vec<String> {
+    let more = wasm.iter().filter(|p| !own.contains(p));
+    own.iter().chain(more).cloned().collect()
+}
+
 /// A plugin's gasho-plugin.json, as far as this app reads it.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct PluginManifest {
@@ -202,6 +230,19 @@ pub struct PluginManifest {
     /// Present for a theme.
     #[serde(default)]
     pub theme: Option<Value>,
+    /// Present when it has parts of plugin API 2.
+    #[serde(default)]
+    pub wasm: Option<WasmSpec>,
+}
+
+impl PluginManifest {
+    /// What it asks Gasho to do, its parts of plugin API 2 included.
+    pub fn asks(&self) -> Vec<String> {
+        asked(
+            &self.permissions,
+            self.wasm.as_ref().map_or(&[], |wasm| &wasm.permissions),
+        )
+    }
 }
 
 /// A plugin installed on gasho-hub (`PluginInfo`).
@@ -269,6 +310,27 @@ pub struct CatalogPlugin {
     /// Whether it has a daemon part.
     #[serde(default)]
     pub daemon: bool,
+    /// Present when it has parts of plugin API 2.
+    #[serde(default)]
+    pub wasm: Option<CatalogWasm>,
+}
+
+impl CatalogPlugin {
+    /// What it asks Gasho to do, its parts of plugin API 2 included: said before it is added.
+    pub fn asks(&self) -> Vec<String> {
+        asked(
+            &self.permissions,
+            self.wasm.as_ref().map_or(&[], |wasm| &wasm.permissions),
+        )
+    }
+
+    /// The commands its parts of plugin API 2 may run: none unless they ask to ("process").
+    pub fn runs(&self) -> &[String] {
+        match &self.wasm {
+            Some(wasm) if wasm.permissions.iter().any(|p| p == "process") => &wasm.commands,
+            _ => &[],
+        }
+    }
 }
 
 /// A genre of the catalog's plugins.
@@ -311,6 +373,7 @@ pub fn permission_name(permission: &str) -> &str {
         "worktree.remove" => "worktree を削除する",
         "session.notification" => "セッションの通知を受け取る",
         "terminal" => "ターミナルを開く",
+        "process" => "コマンドを動かす",
         other => other,
     }
 }
@@ -598,6 +661,12 @@ impl UpdateAll {
         Some((self.total - self.queue.len(), self.total, target))
     }
 
+    /// The next to be updated while none is, as [`Self::progress`]: all that are left wait for another command.
+    pub fn waiting(&self) -> Option<(usize, usize, &UpdateTarget)> {
+        let target = self.queue.front().filter(|_| self.running.is_none())?;
+        Some((self.total - self.queue.len() + 1, self.total, target))
+    }
+
     /// Whether nothing is left to do.
     pub fn is_finished(&self) -> bool {
         self.queue.is_empty() && self.running.is_none()
@@ -616,12 +685,32 @@ impl UpdateAll {
     /// Takes the next target off the queue once none is being updated, to send its command; skips those that cannot
     /// be updated any more (`still` says no: updated or removed meanwhile).
     pub fn begin_next(&mut self, still: impl Fn(&UpdateTarget) -> bool) -> Option<UpdateTarget> {
+        self.begin_next_free(still, |_| false)
+    }
+
+    /// As [`Self::begin_next`], leaving for later those that wait for the answer to another command (`busy`): none
+    /// while all that are left do.
+    pub fn begin_next_free(
+        &mut self,
+        still: impl Fn(&UpdateTarget) -> bool,
+        busy: impl Fn(&UpdateTarget) -> bool,
+    ) -> Option<UpdateTarget> {
         if self.running.is_some() {
             return None;
         }
-        let target = std::iter::from_fn(|| self.queue.pop_front()).find(|t| still(t))?;
-        self.running = Some((target.clone(), None));
-        Some(target)
+        let mut at = 0;
+        while let Some(target) = self.queue.get(at) {
+            if !still(target) {
+                self.queue.remove(at);
+            } else if busy(target) {
+                at += 1;
+            } else {
+                let target = self.queue.remove(at)?;
+                self.running = Some((target.clone(), None));
+                return Some(target);
+            }
+        }
+        None
     }
 
     /// The command was sent as `request_id`.
@@ -629,6 +718,11 @@ impl UpdateAll {
         if let Some((_, request)) = &mut self.running {
             *request = Some(request_id);
         }
+    }
+
+    /// Whether `request_id` is of the command being waited for.
+    pub fn waits_for(&self, request_id: &str) -> bool {
+        matches!(&self.running, Some((_, Some(request))) if request == request_id)
     }
 
     /// The command could not be sent, for `why`.
@@ -696,7 +790,7 @@ pub struct PluginEntry<'a> {
     pub version: Option<String>,
     /// The id of its genre.
     pub genre: Option<String>,
-    /// The installed version's, or else the catalog's.
+    /// What it asks Gasho to do ([`PluginManifest::asks`]): the installed version, or else the catalog's.
     pub permissions: Vec<String>,
     /// Whether it has a part that runs on the working servers.
     pub daemon: bool,
@@ -761,8 +855,8 @@ pub fn plugin_entries<'a>(
                     None => c.and_then(|c| c.genre.clone()),
                 },
                 permissions: match (m, c) {
-                    (Some(m), _) => m.permissions.clone(),
-                    (None, Some(c)) => c.permissions.clone(),
+                    (Some(m), _) => m.asks(),
+                    (None, Some(c)) => c.asks(),
                     (None, None) => Vec::new(),
                 },
                 daemon: match (m, c) {

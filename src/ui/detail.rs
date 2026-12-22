@@ -18,6 +18,7 @@ use gasho_gpui::state::{
     TranscriptRole,
 };
 use gasho_gpui::transcript_group::{self, Call, CallState, Item, Part, ShellOutput};
+use gasho_gpui::turns;
 use gasho_gpui::usage::parse_iso;
 use gasho_gpui::working::Working;
 use gpui::{
@@ -45,6 +46,7 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::markdown_view::{self, Look, Md, Pictures};
 use super::parts::RootLayers;
+use super::scrollbar::{Scrollbars, ScrollbarsExt, THICKNESS};
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, act};
 use super::theme::*;
 use super::tooltip;
@@ -82,6 +84,8 @@ pub(super) struct Files {
     /// What is drawn is in a card of Claude's reply (`InCard`): its own tool calls are in the card's activity, and its
     /// texts are read by the card's parser.
     pub(super) in_card: bool,
+    /// A skill's call shows its arguments, not its input (gasho-web's `SkillCalls`): on the pages.
+    pub(super) skills: bool,
     /// A reply's `data-table` is a figure (the trial feature `reply-data-table`).
     pub(super) data_table: bool,
     /// A reply's numbers of issues and pull requests are links with their cards (the trial feature `github-ref-cards`,
@@ -119,6 +123,7 @@ impl Files {
             pictures: true,
             window_height: Pixels::ZERO,
             in_card: false,
+            skills: false,
             data_table: gasho_gpui::trial::DATA_TABLES,
             github_refs: live.open_session().is_some_and(|(machine, session)| {
                 gasho_gpui::github_refs::cards_for(&live.machines, &machine.id, &session.session_id).is_some()
@@ -493,6 +498,8 @@ pub struct View<'a> {
     pub(super) toolbar: &'a super::toolbar_keys::ToolbarFocus,
     /// The row of the open model list or effort menu that is lit.
     pub(super) list_active: Option<usize>,
+    /// How far that list is scrolled.
+    pub(super) list_scroll: &'a ScrollHandle,
     /// The items other features add to the "＋" menu ([`super::Root::plus_items`]).
     pub(super) plus: Vec<super::plus_menu::PlusItem>,
     /// The focus is within the message box (`focus-within`): its ring is lit.
@@ -661,7 +668,16 @@ pub(super) fn render_conversation(
         .max_h_full()
         .flex()
         .flex_col()
-        .block_mouse_except_scroll()
+        // All of it but over the conversation's scrollbar.
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right(px(THICKNESS))
+                .bottom_0()
+                .block_mouse_except_scroll(),
+        )
         .child(behind_composer())
         .child(composer)
         .child(
@@ -779,7 +795,7 @@ fn behind_alpha(y: f32, height: f32) -> f32 {
 }
 
 /// The conversation behind the message box, darkening from 40px above it. gpui draws nothing from what is drawn behind
-/// it, so it does not blur it as gasho-web's `backdrop-blur-md` does.
+/// it, so it does not blur it as gasho-web's `backdrop-blur-md` does. It leaves the conversation's scrollbar as it is.
 fn behind_composer() -> impl IntoElement {
     gpui::canvas(
         |_, _, _| {},
@@ -811,7 +827,7 @@ fn behind_composer() -> impl IntoElement {
     )
     .absolute()
     .left_0()
-    .right_0()
+    .right(px(THICKNESS))
     .top(px(-BEHIND_ABOVE))
     .bottom_0()
 }
@@ -1242,6 +1258,10 @@ fn render_transcript(
         })
         // `pb-12` under the rows, and the message box over the end of the conversation.
         .child(div().flex_none().h(px(32.) + detail.composer_height))
+        .scrollbars()
+        .handle(&detail.scroll)
+        // The column stays over the message box's, which has no bar.
+        .beside_content()
         .into_any_element();
     let rows = if let Some((_, top, layout)) = anchor {
         AnchorElement {
@@ -1567,13 +1587,22 @@ fn render_sent_prompts(
                             .on_click(move |_, _, cx| {
                                 let _ = root.update(cx, |this, cx| this.pick_sent_prompt(row, cx));
                             })
-                            .child(div().flex_1().min_w_0().line_clamp(2).child(item.label.clone()))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .line_clamp(2)
+                                    .text_ellipsis()
+                                    .child(item.label.clone()),
+                            )
                             .children(
                                 times[index]
                                     .clone()
                                     .map(|time| div().flex_none().tabular_nums().text_color(MUTED_FG()).child(time)),
                             )
-                    })),
+                    }))
+                    .scrollbars()
+                    .handle(&list),
             )
             .into_any_element();
             menu.layout_as_root(
@@ -2065,8 +2094,9 @@ pub(super) fn render_item(
             scale,
         )
         .into_any_element(),
+        // Known by the summary, which is after its mark: the mark may come later, with an older page.
         Item::Compaction { entry, summary } => render_compaction(
-            number,
+            number + u64::from(summary.is_some() && entries[*entry].compaction.as_deref() == Some("mark")),
             summary.as_deref(),
             time_of(&entries[*entry], clock),
             detail,
@@ -2173,9 +2203,16 @@ fn render_entry(
                 }
                 _ => image_mark(scale).into_any_element(),
             },
-            Part::Call(call) => {
-                tool_fold(&call, &fold_key(number, call.at.block), entries, detail, scale, cx).into_any_element()
-            }
+            Part::Call(call) => tool_fold(
+                &call,
+                &fold_key(number, call.at.block),
+                entries,
+                detail,
+                files,
+                scale,
+                cx,
+            )
+            .into_any_element(),
             Part::Sent { block, error } => match &entry.blocks[block] {
                 TranscriptBlock::ToolUse { sent: Some(sent), .. } => {
                     let error = error.and_then(|at| match &entries[at.entry].blocks[at.block] {
@@ -2601,7 +2638,8 @@ fn shell_card(
                         .when(!stdout.is_empty(), |b| b.child(div().child(mono_text(stdout))))
                         .when(!stderr.is_empty(), |b| {
                             b.child(div().text_color(rgb(RED_300)).child(mono_text(stderr)))
-                        }),
+                        })
+                        .scrollbars(),
                 )
             })
             .when_some(footer, |b, footer| {
@@ -2644,6 +2682,7 @@ fn render_compaction(
         .child(
             div()
                 .id(SharedString::from(key.clone()))
+                .debug_selector(|| "compaction".into())
                 .flex()
                 .items_center()
                 .gap_3()
@@ -2680,6 +2719,7 @@ fn render_compaction(
             b.child(
                 div()
                     .id(SharedString::from(format!("{key}-body")))
+                    .debug_selector(|| "compaction-summary".into())
                     .max_h(px(384.))
                     .overflow_y_scroll()
                     .px(px(14.))
@@ -2696,7 +2736,8 @@ fn render_compaction(
                         detail,
                         scale,
                         cx,
-                    )),
+                    ))
+                    .scrollbars(),
             )
         })
         .into_any_element()
@@ -2740,10 +2781,10 @@ pub(super) fn result_label(content: &str, is_error: bool) -> String {
 }
 
 /// A labelled part of a fold: a call's input, or its result.
-struct FoldPart<'a> {
-    label: String,
-    text: Cow<'a, str>,
-    error: bool,
+pub(super) struct FoldPart<'a> {
+    pub(super) label: String,
+    pub(super) text: Cow<'a, str>,
+    pub(super) error: bool,
 }
 
 impl<'a> FoldPart<'a> {
@@ -2782,15 +2823,18 @@ pub(super) fn tool_label(name: &str, summary: &str) -> [gpui::Div; 2] {
 }
 
 /// The call at `call`, and its result once it has come.
-struct CallShown<'a> {
+pub(super) struct CallShown<'a> {
     name: &'a str,
     summary: Cow<'a, str>,
     input: &'a str,
+    /// The arguments of a skill's, where they are shown in place of the input.
+    args: Option<String>,
     result: Option<(&'a str, bool)>,
 }
 
 impl<'a> CallShown<'a> {
-    fn of(call: &Call, entries: &'a [TranscriptEntry]) -> Self {
+    /// `skills`: [`Files::skills`].
+    pub(super) fn of(call: &Call, entries: &'a [TranscriptEntry], skills: bool) -> Self {
         let result = call.result.and_then(|at| match &entries[at.entry].blocks[at.block] {
             TranscriptBlock::ToolResult { content, is_error, .. } => Some((content.as_str(), *is_error)),
             _ => None,
@@ -2800,28 +2844,55 @@ impl<'a> CallShown<'a> {
                 name, input, summary, ..
             } => Self {
                 name,
-                summary: summary.as_deref().map_or_else(|| tool_summary(input), Cow::Borrowed),
+                summary: match skills.then(|| turns::skill_line(name, input)).flatten() {
+                    Some(line) => line.into(),
+                    None => summary.as_deref().map_or_else(|| tool_summary(input), Cow::Borrowed),
+                },
                 input,
+                args: (skills && name == turns::SKILL_TOOL)
+                    .then(|| turns::skill_call(input))
+                    .flatten()
+                    .map(|(_, args)| args),
                 result,
             },
             _ => Self {
                 name: "",
                 summary: "".into(),
                 input: "",
+                args: None,
                 result,
             },
         }
     }
 
-    /// What its fold shows: its input, and its result once it has come.
-    fn parts(&self) -> [FoldPart<'a>; 2] {
+    /// What its fold shows: its input, and its result once it has come; a skill's arguments, and that it began.
+    pub(super) fn parts(&self) -> [FoldPart<'a>; 2] {
         [
-            FoldPart {
-                label: "入力".into(),
-                text: pretty(self.input).into(),
-                error: false,
+            match &self.args {
+                Some(args) => FoldPart {
+                    label: "引数".into(),
+                    text: if args.is_empty() {
+                        "（なし）".into()
+                    } else {
+                        args.clone().into()
+                    },
+                    error: false,
+                },
+                None => FoldPart {
+                    label: "入力".into(),
+                    text: pretty(self.input).into(),
+                    error: false,
+                },
             },
             match self.result {
+                Some((content, false)) if self.args.is_some() => FoldPart {
+                    label: "結果".into(),
+                    text: match turns::skill_result_text(content) {
+                        said if said.is_empty() => "（出力なし）".into(),
+                        said => said,
+                    },
+                    error: false,
+                },
                 Some((content, is_error)) => FoldPart::result(content, is_error),
                 None => FoldPart {
                     label: "結果".into(),
@@ -2843,10 +2914,11 @@ fn tool_fold(
     key: &str,
     entries: &[TranscriptEntry],
     detail: &Detail,
+    files: Files,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let shown = CallShown::of(call, entries);
+    let shown = CallShown::of(call, entries, files.skills);
     let error = shown.is_error();
     let title = div()
         .flex()
@@ -2919,7 +2991,7 @@ fn tools_fold(
     let first = calls.first().map_or(0, |c| start + c.at.entry as u64);
     let key = format!("tools-{first}-{}", calls.first().map_or(0, |c| c.at.block));
     let open = detail.toggled.contains(&key);
-    let latest = calls.last().map(|c| CallShown::of(c, entries));
+    let latest = calls.last().map(|c| CallShown::of(c, entries, files.skills));
     let toggle = key.clone();
     let stop = detail.stops.stop(key.clone(), cx);
     div()
@@ -2995,7 +3067,7 @@ fn tools_fold(
                         let place = (i > 0, i + 1 < calls.len());
                         let key = fold_key(start + call.at.entry as u64, call.at.block);
                         let state = call.state(files.at_work);
-                        timeline_step(call, &key, place, state, entries, detail, layer, scale, cx)
+                        timeline_step(call, &key, place, state, entries, detail, files, layer, scale, cx)
                     })),
             )
         })
@@ -3068,11 +3140,12 @@ fn timeline_step(
     state: CallState,
     entries: &[TranscriptEntry],
     detail: &Detail,
+    files: Files,
     layer: Option<&Slots>,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let shown = CallShown::of(call, entries);
+    let shown = CallShown::of(call, entries, files.skills);
     let open = detail.toggled.contains(key);
     let toggle = key.to_owned();
     let stop = detail.stops.stop(format!("step-{key}"), cx);
@@ -3166,7 +3239,7 @@ fn timeline_step(
 
 /// The text of a part of a fold, scrolled on its own past 320px (`max-h-80 overflow-auto whitespace-pre-wrap
 /// break-all font-mono leading-relaxed text-foreground/80`).
-pub(super) fn fold_text(id: String, text: &str, scale: f32) -> gpui::Stateful<gpui::Div> {
+pub(super) fn fold_text(id: String, text: &str, scale: f32) -> Scrollbars {
     div()
         .id(SharedString::from(id))
         .max_h(px(320.))
@@ -3177,6 +3250,7 @@ pub(super) fn fold_text(id: String, text: &str, scale: f32) -> gpui::Stateful<gp
         .text_color(alpha(FOREGROUND(), 0xcc))
         // A very long output would take long to lay out; the start of it says what it was.
         .child(mono_text(clip(text, 20_000)))
+        .scrollbars()
 }
 
 /// The group of a fold's line, whose icons are drawn in its text's color as it is hovered.
@@ -3230,6 +3304,10 @@ fn fold_box(
         .child(
             div()
                 .id(SharedString::from(format!("fold-{key}")))
+                .debug_selector({
+                    let key = key.clone();
+                    move || format!("fold-{key}")
+                })
                 .map(|b| {
                     stop.presses(
                         b,
@@ -3258,6 +3336,10 @@ fn fold_box(
                     .border_color(fold_border())
                     .child(
                         div()
+                            .debug_selector({
+                                let label = part.label.clone();
+                                move || format!("fold-part-{label}")
+                            })
                             .px_3()
                             .pt_2()
                             .text_size(chat_px(10.5, scale))
@@ -3756,6 +3838,15 @@ fn unavailable(id: &str, path: &str, why: &str, cell: bool, narrow: bool, scale:
         .into_any_element()
 }
 
+/// The hover group of each button of the viewers of images.
+pub(super) const VIEWER_BUTTON: &str = "viewer-button";
+
+/// The icon of a viewer's button, white under the pointer (gasho-web's `VIEWER_BUTTON`: `text-white/85
+/// hover:text-white`).
+pub(super) fn viewer_icon(name: &'static str, size: f32) -> impl IntoElement {
+    icon(name, size, rgba(0xffffffd9)).group_hover_now(VIEWER_BUTTON, |icon| icon.text_color(rgba(0xffffffff)))
+}
+
 /// The images of a SendUserFile call over the whole window, as gasho-web's `Viewer` (`sent-files.tsx`): an image fits the
 /// window; pressed, it is shown at its own size, to scroll around in, and pressed again it fits again. A press beside it
 /// closes, as Esc does; ←→ (or the buttons at the sides) go to the others. Its backdrop and what it shows each fade in.
@@ -3774,7 +3865,8 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
             .rounded_full()
             .cursor_pointer()
             .hover_now(|b| b.bg(rgba(0xffffff1a)))
-            .child(icon(name, size_px, rgba(0xffffffd9)))
+            .hover_group(VIEWER_BUTTON)
+            .child(viewer_icon(name, size_px))
     };
     let root = cx.entity().downgrade();
     let stage = div()
@@ -3845,7 +3937,7 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
             };
             if viewer.actual {
                 // As large as the image with its margin, and at least as the stage, so that it scrolls to each edge.
-                stage.overflow_scroll().child(
+                let shown = stage.overflow_scroll().child(
                     div()
                         .w(px(room.width.max(natural.width + 16.)))
                         .h(px(room.height.max(natural.height + 16.)))
@@ -3853,7 +3945,8 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                         .items_center()
                         .justify_center()
                         .child(picture(image.clone(), natural.width, natural.height)),
-                )
+                );
+                shown.scrollbars().into_any_element()
             } else {
                 let fit = image_view::fit_scale(
                     natural,
@@ -3863,25 +3956,28 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                     },
                 )
                 .max(0.);
-                stage.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(picture(image.clone(), natural.width * fit, natural.height * fit)),
-                )
+                let fitted = div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(picture(image.clone(), natural.width * fit, natural.height * fit));
+                stage.child(fitted).into_any_element()
             }
         }
-        (Some(MediaEntry::Failed), _) => stage.child(said(
-            "表示できません（ファイルが消えたか、移された可能性があります）".into(),
-        )),
+        (Some(MediaEntry::Failed), _) => stage
+            .child(said(
+                "表示できません（ファイルが消えたか、移された可能性があります）".into(),
+            ))
+            .into_any_element(),
         (Some(MediaEntry::Unsupported(mime)), _) => {
             let mime = if mime.is_empty() { "種類不明" } else { mime.as_str() };
-            stage.child(said(format!("この形式は表示できません（{mime}）")))
+            stage
+                .child(said(format!("この形式は表示できません（{mime}）")))
+                .into_any_element()
         }
-        _ => stage,
+        _ => stage.into_any_element(),
     };
     // In the middle of the window, over the image whether it fits or scrolls (gasho-web's `fixed top-1/2`).
     let side = |id: &'static str, name: &'static str, by: isize, title: &'static str| {
@@ -4039,6 +4135,8 @@ mod sent_tests {
 
 #[cfg(test)]
 mod history_tests {
+    use gasho_gpui::state::RESULT_LOST;
+
     use super::*;
 
     #[test]
@@ -4276,13 +4374,10 @@ mod history_tests {
         detail.connection_lost();
 
         assert!(detail.loading.is_none());
-        assert_eq!(
-            detail.older_error.as_ref().map(SharedString::as_str),
-            Some("gasho-hub との接続が切れました")
-        );
+        assert_eq!(detail.older_error.as_ref().map(SharedString::as_str), Some(RESULT_LOST));
         assert_eq!(
             failed_message(&detail).as_deref(),
-            Some("会話を読み込めませんでした：gasho-hub との接続が切れました")
+            Some(format!("会話を読み込めませんでした：{RESULT_LOST}").as_str())
         );
         assert!(detail.error.is_none());
     }
@@ -4352,7 +4447,7 @@ mod motion_tests {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod layer_tests {
+pub(super) mod layer_tests {
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
     use super::super::Screen;
@@ -4415,6 +4510,37 @@ mod layer_tests {
             cx.notify();
         });
         cx.run_until_parked();
+    }
+
+    // gasho-web's `compaction:${summary.uuid}`: the mark before it comes with the page read after it was opened.
+    #[test]
+    fn a_summary_opened_stays_open_as_its_mark_is_read_before_it() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let entry = |value: serde_json::Value| -> TranscriptEntry { serde_json::from_value(value).expect("an entry") };
+        root.update(cx, |root, _| {
+            sending(root, true, &[], vec![]);
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            transcript.start = 10;
+            transcript.entries = vec![entry(serde_json::json!({
+                "uuid": "s", "role": "user", "compaction": "summary", "blocks": [{"type": "text", "text": "ここまで"}]
+            }))];
+        });
+        redraw(&root, cx);
+        let line = cx.debug_bounds("compaction").expect("its line").center();
+        cx.simulate_click(line, Modifiers::none());
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("compaction-summary").is_some(), "opened");
+        root.update(cx, |root, _| {
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            transcript.start = 9;
+            let mark = serde_json::json!({"uuid": "m", "role": "system", "compaction": "mark", "blocks": []});
+            transcript.entries.insert(0, entry(mark));
+            transcript.revision += 1;
+        });
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("compaction-summary").is_some(), "still open");
     }
 
     // As gasho-web's `SLOT` and `CELL`: one image alone in a slot 320px high (240px in a narrow window), several in cells
@@ -5004,7 +5130,23 @@ mod layer_tests {
 
     /// The test platform's text system, which writes down each line it is asked to lay out: what the window draws.
     #[derive(Default)]
-    struct Written(std::sync::Mutex<Vec<String>>);
+    pub(in crate::ui) struct Written(std::sync::Mutex<Vec<String>>);
+
+    impl Written {
+        /// Whether a line of `text` was drawn cut short, with 「…」 at its end.
+        pub(in crate::ui) fn cut(&self, text: &str) -> bool {
+            let lines = self.0.lock().expect("not poisoned");
+            lines
+                .iter()
+                .filter_map(|line| line.strip_suffix('…'))
+                .any(|kept| !kept.is_empty() && text.contains(kept))
+        }
+
+        /// Forgets what was drawn so far.
+        pub(in crate::ui) fn clear(&self) {
+            self.0.lock().expect("not poisoned").clear();
+        }
+    }
 
     impl gpui::PlatformTextSystem for Written {
         fn add_fonts(&self, fonts: Vec<std::borrow::Cow<'static, [u8]>>) -> gpui::Result<()> {
@@ -5261,6 +5403,44 @@ mod layer_tests {
         let [open, count, errors] = line(cx);
         assert_eq!(count.left() - open.left(), px(count_left), "open");
         assert_eq!(open.right() - errors.right(), px(10.), "open");
+    }
+
+    // 4rtofl/Gasho.Epic#1239 (V2), as the browser's `line-clamp-2` of an item in gasho-web's `ScrollProgressNav`. The
+    // line breaks of a message are spaces there.
+    #[test]
+    fn a_message_of_the_list_of_those_sent_past_two_lines_is_cut_with_an_ellipsis() {
+        const SHORT: &str = "直して";
+        let long = "ログインの画面を直し、試験を足してください。".repeat(12);
+        let written = std::sync::Arc::new(Written::default());
+        let mut cx = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        root.update(cx, |root, cx| {
+            sending(root, true, &[], vec![]);
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let said = |i: usize| serde_json::json!({"uuid": format!("a{i}"), "role": "assistant", "blocks": [{"type": "text", "text": format!("{i} 行目")}]});
+            let sent = |id: &str, text: &str| serde_json::json!({"uuid": id, "role": "user", "blocks": [{"type": "text", "text": text}]});
+            let entries: Vec<_> = [sent("u0", &long), sent("u1", SHORT)]
+                .into_iter()
+                .chain((0..100).map(said))
+                .collect();
+            transcript.entries = serde_json::from_value(entries.into()).expect("the entries");
+            transcript.revision += 1;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        // Read at its end, the messages sent are above, and the pill is there.
+        root.update(cx, |root, cx| {
+            root.detail_mut().expect("the session is open").scroll_to_bottom();
+            root.parts.conversation.update(cx, |_, cx| cx.notify());
+        });
+        cx.run_until_parked();
+        // The pill says the last message sent, the short one.
+        written.clear();
+        root.update_in(cx, |root, window, cx| root.toggle_sent_prompts(window, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("sent-prompt-1").is_some(), "both are listed");
+        assert!(written.cut(&long));
+        assert!(!written.cut(SHORT), "it fits");
     }
 
     // As Radix's menu takes the focus from the field that had it.
@@ -5528,7 +5708,7 @@ mod tests {
             panic!("expected one run of calls: {items:?}");
         };
         let parts = |i: usize| {
-            CallShown::of(&calls[i], &entries)
+            CallShown::of(&calls[i], &entries, false)
                 .parts()
                 .map(|p| (p.label, p.text.into_owned(), p.error))
         };
@@ -5556,11 +5736,54 @@ mod tests {
             ]
         );
         // The result is shown from its entry, not copied.
-        let shown = CallShown::of(&calls[0], &entries);
+        let shown = CallShown::of(&calls[0], &entries, false);
         let TranscriptBlock::ToolResult { content, .. } = &entries[1].blocks[0] else {
             unreachable!();
         };
         assert!(std::ptr::eq(shown.result.unwrap().0, content.as_str()));
+    }
+
+    // gasho-web's `callParts` and `skillLine`, on the pages.
+    #[test]
+    fn a_skill_s_fold_shows_its_arguments_and_that_it_began_on_the_pages() {
+        let entries: Vec<TranscriptEntry> = serde_json::from_value(serde_json::json!([
+            {"uuid": "a1", "role": "assistant", "blocks": [
+                {"type": "tool_use", "id": "t1", "name": "Skill", "input": "{\"skill\":\"pdf\",\"args\":\"a.pdf\"}"},
+                {"type": "tool_use", "id": "t2", "name": "Skill", "input": "{\"skill\":\"pdf\"}"},
+                {"type": "tool_use", "id": "t3", "name": "Bash", "input": "{\"command\":\"ls\"}"}
+            ]},
+            {"uuid": "u1", "role": "user", "blocks": [
+                {"type": "tool_result", "toolUseId": "t1", "content": "Launching skill: pdf"},
+                {"type": "tool_result", "toolUseId": "t2", "content": "ありません", "isError": true}
+            ]}
+        ]))
+        .unwrap();
+        let items = transcript_group::group(&entries);
+        let [Item::ToolRun { calls, .. }] = items.as_slice() else {
+            panic!("expected one run of calls: {items:?}");
+        };
+        let shown = |i: usize, skills| {
+            let shown = CallShown::of(&calls[i], &entries, skills);
+            let parts = shown.parts().map(|p| (p.label, p.text.into_owned()));
+            (shown.summary.into_owned(), parts)
+        };
+        let part = |label: &str, text: &str| (label.to_owned(), text.to_owned());
+        assert_eq!(
+            shown(0, true),
+            (
+                "pdf a.pdf".into(),
+                [part("引数", "a.pdf"), part("結果", "pdf を始めました")]
+            )
+        );
+        assert_eq!(
+            shown(1, true),
+            (
+                "pdf".into(),
+                [part("引数", "（なし）"), part("エラー（5 文字）", "ありません")]
+            )
+        );
+        assert_eq!(shown(2, true), shown(2, false), "no skill");
+        assert_eq!(shown(0, false).1[0].0, "入力", "in the conversation");
     }
 
     #[test]
@@ -5881,6 +6104,7 @@ mod attachment_tests {
                 pictures: false,
                 window_height: Pixels::ZERO,
                 in_card: false,
+                skills: false,
                 data_table: false,
                 github_refs: false,
                 visual_turn: VisualTurn::Past,
@@ -5988,6 +6212,7 @@ mod attachment_tests {
                     pictures: false,
                     window_height: Pixels::ZERO,
                     in_card: false,
+                    skills: false,
                     data_table: false,
                     github_refs: false,
                     visual_turn: VisualTurn::Past,
