@@ -5484,6 +5484,8 @@ impl Render for Root {
                         | Popover::Plus
                 )
             ) && self.focus.is_focused(window))
+            // So did a menu ([`Self::sync_menu_focus`]), as one opened by a key from the sidebar.
+            && !(self.menu_keys && self.focus.is_focused(window))
             && !self.toolbar_focus.has(window)
         {
             // gasho-web's settings put the keys in none of their fields by themselves: their search box lights as it is

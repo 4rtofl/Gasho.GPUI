@@ -222,6 +222,8 @@ fn enter_opens_the_filter_s_menu_and_esc_gives_its_button_the_keys_back(app: &mu
     assert_eq!(menu(&root, cx), (true, Some(0)));
     tab(&root, cx, false);
     assert_eq!(menu(&root, cx), (true, Some(0)), "Tab does not leave it");
+    press_and_let_go(&root, cx, "down");
+    assert_eq!(menu(&root, cx), (true, Some(1)), "the arrows go through it");
     press_and_let_go(&root, cx, "escape");
     assert!(!menu(&root, cx).0);
     settle(&root, cx);
