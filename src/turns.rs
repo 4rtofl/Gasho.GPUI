@@ -128,7 +128,7 @@ fn texts(blocks: &[TranscriptBlock]) -> String {
     blocks
         .iter()
         .filter_map(|b| match b {
-            TranscriptBlock::Text { text } => Some(text.as_str()),
+            TranscriptBlock::Text { text, .. } => Some(text.as_str()),
             _ => None,
         })
         .collect::<Vec<_>>()
@@ -172,7 +172,7 @@ pub fn page_parts(entries: &[TranscriptEntry], uuid: &str, typed: bool) -> PageP
             && !first
                 .blocks
                 .iter()
-                .any(|b| matches!(b, TranscriptBlock::Text { text } if text.trim_start().starts_with("<bash-")));
+                .any(|b| matches!(b, TranscriptBlock::Text { text, .. } if text.trim_start().starts_with("<bash-")));
         message || typed && first.role == TranscriptRole::System
     });
     let added: Vec<usize> = (0..entries.len())
@@ -323,7 +323,7 @@ pub struct SkillUse<'a> {
 
 /// The skill a note of a typed slash command ("/impl-review 245") ran, with its arguments; none for one not listed.
 pub fn typed_skill<'a>(entry: &TranscriptEntry, skills: &'a [SkillInfo]) -> Option<SkillUse<'a>> {
-    let [TranscriptBlock::Text { text }] = entry.blocks.as_ref() else {
+    let [TranscriptBlock::Text { text, .. }] = entry.blocks.as_ref() else {
         return None;
     };
     if entry.role != TranscriptRole::System {
@@ -558,7 +558,14 @@ mod tests {
     }
 
     fn text(uuid: &str, role: TranscriptRole, text: &str) -> TranscriptEntry {
-        entry(uuid, role, vec![TranscriptBlock::Text { text: text.into() }])
+        entry(
+            uuid,
+            role,
+            vec![TranscriptBlock::Text {
+                text: text.into(),
+                cards: Vec::new(),
+            }],
+        )
     }
 
     fn tool(uuid: &str) -> TranscriptEntry {

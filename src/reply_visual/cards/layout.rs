@@ -1,0 +1,164 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! What of a card goes beside what (4rtofl/Gasho.Epic#1460): the parts right in it in groups, its picture apart from
+//! the rest, and how wide each side is.
+
+use g2rusl::Tree;
+use g2rusl::tree::{Card, Look, NodeId, Part, SeriesKind, Shape};
+
+/// A card at least this wide has its picture at the left of the rest, or without one its sliders in two columns.
+pub const WIDE: f32 = 540.;
+/// The room between the picture and the rest, and how much wider the picture is.
+pub const BESIDE: f32 = 26.;
+const PICTURE: f32 = 1.22;
+/// The room between two columns of sliders.
+pub const COLUMNS: f32 = 32.;
+
+/// What a group of parts is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Drawings, scenes and plots: at the left where there is room.
+    Picture,
+    /// Values, large.
+    Values,
+    Sliders,
+    /// The buttons that send, and the one that puts the values back.
+    Actions,
+    /// A part with a frame of its own.
+    Framed,
+    /// Small words.
+    Notes,
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Group {
+    pub kind: Kind,
+    pub nodes: Vec<NodeId>,
+}
+
+/// The card at the root of `tree`.
+pub fn card(tree: &Tree) -> Option<&Card> {
+    match &tree.root()?.part {
+        Part::Card(card) => Some(card),
+        _ => None,
+    }
+}
+
+fn part(tree: &Tree, id: NodeId) -> Option<&Part> {
+    tree.node(id).map(|node| &node.part)
+}
+
+/// The values of `id`, when it is one or a stack of them alone.
+pub fn values(tree: &Tree, id: NodeId) -> Option<Vec<NodeId>> {
+    match part(tree, id)? {
+        Part::Value(_) => Some(vec![id]),
+        Part::Stack(stack)
+            if !stack.children.is_empty()
+                && (stack.children.iter()).all(|child| matches!(part(tree, *child), Some(Part::Value(_)))) =>
+        {
+            Some(stack.children.clone())
+        }
+        _ => None,
+    }
+}
+
+fn kind(tree: &Tree, id: NodeId) -> Option<Kind> {
+    if values(tree, id).is_some() {
+        return Some(Kind::Values);
+    }
+    Some(match part(tree, id)? {
+        Part::Divider => return None,
+        Part::Canvas(_) | Part::Scene(_) | Part::Plot(_) => Kind::Picture,
+        Part::Slider(_) => Kind::Sliders,
+        Part::Send(_) | Part::Reset(_) => Kind::Actions,
+        Part::Callout(_) | Part::Disclosure(_) => Kind::Framed,
+        Part::Text(text) if text.style == Look::Small => Kind::Notes,
+        _ => Kind::Other,
+    })
+}
+
+/// The parts right in the card, those of a kind beside each other together. The lines between them are left out: the
+/// room between the groups sets them apart.
+pub fn groups(tree: &Tree) -> Vec<Group> {
+    let mut groups: Vec<Group> = Vec::new();
+    for &id in card(tree).map_or(&[][..], |card| &card.children) {
+        let Some(kind) = kind(tree, id) else { continue };
+        match groups.last_mut() {
+            Some(last) if last.kind == kind && !matches!(kind, Kind::Values | Kind::Framed) => last.nodes.push(id),
+            _ => groups.push(Group { kind, nodes: vec![id] }),
+        }
+    }
+    groups
+}
+
+/// How wide the picture and the rest beside it are in a card of `room`.
+pub fn beside(room: f32) -> (f32, f32) {
+    let rest = (room - BESIDE).max(0.) / (PICTURE + 1.);
+    (rest * PICTURE, rest)
+}
+
+/// How many bars a slider has in `room`, beside its value: each is 7px wide with the room after it.
+pub fn bars(room: f32) -> usize {
+    /// The room of the value at its right.
+    const VALUE: f32 = 78.;
+    (((room - VALUE + 4.) / 7.).max(0.) as usize).clamp(12, 36)
+}
+
+/// The size of a value, by how many are beside it: large in a wide card, smaller beside a picture, and again where the
+/// card is narrow.
+pub fn value_size(count: usize, beside_picture: bool, narrow: bool) -> f32 {
+    let sizes = match (beside_picture, narrow) {
+        (true, _) => [44., 30., 22.],
+        (false, true) => [42., 32., 24.],
+        (false, false) => [52., 40., 28.],
+    };
+    sizes[count.clamp(1, 3) - 1]
+}
+
+/// The presses of a drawing, in the order they are drawn.
+fn presses(shapes: &[Shape], out: &mut Vec<g2rusl::tree::Press>) {
+    for shape in shapes {
+        out.extend(shape.press.clone());
+        if let g2rusl::tree::Form::Group { shapes, .. } = &shape.form {
+            presses(shapes, out);
+        }
+    }
+}
+
+/// Whether `a` and `b` are drawn alike but for what moves on its own: the drawings, the plots and the figures of the
+/// values, which are drawn over the conversation. While they are, the conversation need not be drawn again.
+pub fn alike(a: &Tree, b: &Tree) -> bool {
+    a.nodes.len() == b.nodes.len()
+        && a.nodes.iter().zip(&b.nodes).all(|(a, b)| match (&a.part, &b.part) {
+            (Part::Canvas(a), Part::Canvas(b)) => {
+                let (mut on, mut of) = (Vec::new(), Vec::new());
+                presses(&a.shapes, &mut on);
+                presses(&b.shapes, &mut of);
+                a.width == b.width && a.height == b.height && a.label == b.label && on == of
+            }
+            (Part::Plot(a), Part::Plot(b)) => {
+                a.height == b.height
+                    && a.label == b.label
+                    && a.series.len() == b.series.len()
+                    && (a.series.iter().zip(&b.series)).all(|(a, b)| {
+                        // Bars that lie down are laid out with the rest.
+                        let still = a.kind != SeriesKind::Row || a.points == b.points;
+                        still
+                            && a.kind == b.kind
+                            && a.label == b.label
+                            && a.color == b.color
+                            && a.points.len() == b.points.len()
+                    })
+            }
+            (Part::Value(a), Part::Value(b)) => {
+                a.label == b.label
+                    && a.note == b.note
+                    && a.tone == b.tone
+                    && a.text.chars().count() == b.text.chars().count()
+            }
+            (a, b) => a == b,
+        })
+}

@@ -53,7 +53,7 @@ use super::stepper::StepperState;
 use super::tab_stops::act;
 use super::theme::*;
 use super::tooltip;
-use super::{Detail, Live, Pending, PendingState, Root, Screen};
+use super::{Detail, Live, Pending, PendingState, Root, Screen, trial};
 
 /// The window's width from which Tailwind's `sm:` holds.
 pub(super) const WIDE: f32 = 640.;
@@ -661,7 +661,7 @@ fn step_status(step: &TurnStep, at_work: bool) -> Status {
 fn said_text<'a>(step: &TurnStep, entries: &'a [TranscriptEntry]) -> &'a str {
     match step {
         TurnStep::Said(at) => match &entries[at.entry].blocks[at.block] {
-            TranscriptBlock::Text { text } => text,
+            TranscriptBlock::Text { text, .. } => text,
             _ => "",
         },
         TurnStep::Call(_) => "",
@@ -996,7 +996,7 @@ impl Root {
 
     /// Sends `text` to the open session again for the card `key` (`resend`): as a message sent from here, which the
     /// conversation shows until it records it; why it could not be sent is said under the card's buttons.
-    fn regenerate(&mut self, key: &str, text: String, cx: &mut Context<Self>) {
+    pub(super) fn regenerate(&mut self, key: &str, text: String, cx: &mut Context<Self>) {
         let request_id = self.request_id();
         let Screen::Connected(live) = &mut self.screen else {
             return;
@@ -1086,6 +1086,7 @@ impl Root {
             return;
         };
         self.change_card(&session, &card, |state| state.sending = false);
+        trial::card_answered(self, &session, &card, None, cx);
         let Screen::Connected(live) = &self.screen else {
             return;
         };
@@ -1128,6 +1129,7 @@ impl Root {
             state.sending = false;
             state.error = Some(error.to_owned());
         });
+        trial::card_answered(self, &session, &card, Some(error), cx);
         if let Some(list) = self.pending_inputs.get_mut(&session) {
             list.retain(|p| p.request_id != request_id);
             if list.is_empty() {

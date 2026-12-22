@@ -55,6 +55,7 @@ fn the_first_launch_carries_no_trust_and_the_agreed_one_trust_true() {
             effort: None,
             profile: None,
             tables: false,
+            g2rusl: false,
         }
     );
     let ClientToHub::SessionLaunch { trust, .. } = web().message("r2", true, &Machines::default()) else {

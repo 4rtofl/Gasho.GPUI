@@ -1331,7 +1331,7 @@ fn sent_prompts(items: &[Item], rows: &[Row], entries: &[TranscriptEntry]) -> Ve
                 .blocks
                 .iter()
                 .flat_map(|block| match block {
-                    TranscriptBlock::Text { text } => text.lines(),
+                    TranscriptBlock::Text { text, .. } => text.lines(),
                     TranscriptBlock::Image => "画像".lines(),
                     _ => "".lines(),
                 })
@@ -2191,7 +2191,7 @@ fn render_entry(
         .filter(|part| own_calls_shown || !matches!(part, Part::Call(_)))
         .map(|part| match *part {
             Part::Said(b) => match &entry.blocks[b] {
-                TranscriptBlock::Text { text } if entry.role == TranscriptRole::Assistant && files.in_card => {
+                TranscriptBlock::Text { text, .. } if entry.role == TranscriptRole::Assistant && files.in_card => {
                     reply_body(
                         &format!("{key}-{b}"),
                         &detail.transcript_cache.card_markdown(text),
@@ -2203,7 +2203,7 @@ fn render_entry(
                         cx,
                     )
                 }
-                TranscriptBlock::Text { text } if entry.role == TranscriptRole::Assistant => reply_body(
+                TranscriptBlock::Text { text, .. } if entry.role == TranscriptRole::Assistant => reply_body(
                     &format!("{key}-{b}"),
                     &detail.transcript_cache.markdown(text),
                     Look::Text,
@@ -2215,7 +2215,7 @@ fn render_entry(
                 ),
                 // The files sent from Gasho are in the user's text, which no one else's has. Claude Code's notes are as
                 // written.
-                TranscriptBlock::Text { text } => {
+                TranscriptBlock::Text { text, .. } => {
                     user_text(&format!("{key}-{b}"), text, !system, detail, files, px(8.), scale, cx)
                 }
                 _ => image_mark(scale).into_any_element(),
@@ -4185,7 +4185,13 @@ mod history_tests {
     }
 
     fn text(role: TranscriptRole, text: &str) -> TranscriptEntry {
-        entry(role, vec![TranscriptBlock::Text { text: text.into() }])
+        entry(
+            role,
+            vec![TranscriptBlock::Text {
+                text: text.into(),
+                cards: Vec::new(),
+            }],
+        )
     }
 
     #[test]
@@ -4685,6 +4691,7 @@ pub(super) mod layer_tests {
                 role: TranscriptRole::User,
                 blocks: [TranscriptBlock::Text {
                     text: "見て\n@/home/me/gasho/attachments/s1/20261210T123456-1-shot.png".into(),
+                    cards: Vec::new(),
                 }]
                 .into(),
                 ..TranscriptEntry::default()
@@ -4736,6 +4743,7 @@ pub(super) mod layer_tests {
                 role: TranscriptRole::User,
                 blocks: [TranscriptBlock::Text {
                     text: format!("見て\n@/home/me/gasho/attachments/s1/20261210T123456-1-{file}"),
+                    cards: Vec::new(),
                 }]
                 .into(),
                 ..TranscriptEntry::default()
@@ -5273,7 +5281,11 @@ pub(super) mod layer_tests {
             transcript.entries = vec![TranscriptEntry {
                 uuid: "u".into(),
                 role: TranscriptRole::User,
-                blocks: [TranscriptBlock::Text { text: "はい".into() }].into(),
+                blocks: [TranscriptBlock::Text {
+                    text: "はい".into(),
+                    cards: Vec::new(),
+                }]
+                .into(),
                 ..TranscriptEntry::default()
             }];
             transcript.revision += 1;
@@ -5330,7 +5342,11 @@ pub(super) mod layer_tests {
                 transcript.entries = vec![TranscriptEntry {
                     uuid: "u".into(),
                     role: TranscriptRole::User,
-                    blocks: [TranscriptBlock::Text { text: text.into() }].into(),
+                    blocks: [TranscriptBlock::Text {
+                        text: text.into(),
+                        cards: Vec::new(),
+                    }]
+                    .into(),
                     ..TranscriptEntry::default()
                 }];
                 transcript.revision += 1;
@@ -5561,7 +5577,11 @@ pub(super) mod layer_tests {
             uuid: String::new(),
             ts: None,
             role,
-            blocks: vec![TranscriptBlock::Text { text: text.into() }].into(),
+            blocks: vec![TranscriptBlock::Text {
+                text: text.into(),
+                cards: Vec::new(),
+            }]
+            .into(),
             interrupted: false,
             is_sidechain: false,
             compaction: None,
@@ -5951,7 +5971,11 @@ mod cache_tests {
             uuid: uuid.into(),
             ts: None,
             role,
-            blocks: vec![TranscriptBlock::Text { text: text.into() }].into(),
+            blocks: vec![TranscriptBlock::Text {
+                text: text.into(),
+                cards: Vec::new(),
+            }]
+            .into(),
             interrupted: false,
             is_sidechain: false,
             compaction: None,
@@ -5963,7 +5987,7 @@ mod cache_tests {
 
     fn text_of(entry: &TranscriptEntry) -> &str {
         match &entry.blocks[0] {
-            TranscriptBlock::Text { text } => text,
+            TranscriptBlock::Text { text, .. } => text,
             _ => panic!("expected a text block"),
         }
     }

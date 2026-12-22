@@ -31,6 +31,8 @@ mod files_panel;
 mod focus_ring;
 pub mod fonts;
 mod footer;
+#[cfg(feature = "canary")]
+mod g2rusl;
 mod gauge;
 mod graph_panel;
 mod heatmap;
@@ -852,7 +854,7 @@ fn attached_images(entry: &TranscriptEntry) -> impl Iterator<Item = &str> {
     texts
         .iter()
         .filter_map(|block| match block {
-            TranscriptBlock::Text { text } => Some(text.lines()),
+            TranscriptBlock::Text { text, .. } => Some(text.lines()),
             _ => None,
         })
         .flatten()
@@ -2557,6 +2559,8 @@ impl Root {
             eprintln!("Gasho の設定を写せませんでした: {e}");
         }
         let saved = path.as_deref().ok().and_then(|path| config::load(path).ok().flatten());
+        #[cfg(feature = "canary")]
+        g2rusl::remember(saved.as_ref().map_or(&[], |c| &c.sent_cards));
         // The theme in use when the app was left, from the first frame on (gasho-web's index.html).
         theme::set(saved.as_ref().map_or(&BTreeMap::new(), |c| &c.theme));
         theme::set_egpui_theme(cx);
@@ -3484,6 +3488,7 @@ impl Root {
                 if let Some((request_id, result)) = answered {
                     #[cfg(feature = "canary")]
                     {
+                        g2rusl::answered(self, &request_id, &result, cx);
                         self.scheduled_result(&request_id, &result, cx);
                         self.add_repo_result(&request_id, &result, cx);
                     }
@@ -9224,7 +9229,11 @@ mod tests {
                     .map(|text| TranscriptEntry {
                         uuid: text.into(),
                         role: TranscriptRole::User,
-                        blocks: vec![TranscriptBlock::Text { text: text.into() }].into(),
+                        blocks: vec![TranscriptBlock::Text {
+                            text: text.into(),
+                            cards: Vec::new(),
+                        }]
+                        .into(),
                         ..TranscriptEntry::default()
                     })
                     .to_vec();
@@ -9285,6 +9294,7 @@ mod tests {
                             reactions_last: None,
                             session_header_hidden: false,
                             ctrl_enter_send: false,
+                            sent_cards: Vec::new(),
                         },
                     )
                     .unwrap();

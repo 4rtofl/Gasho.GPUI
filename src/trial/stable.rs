@@ -15,6 +15,12 @@ pub fn asks_for_tables(_machine: Option<&MachineInfo>) -> bool {
     false
 }
 
+/// Sessions are started without asking gasho-daemon to tell the agent of the cards of a reply (`session.launch`'s
+/// `g2rusl`), whatever the working server takes: a ticket in a reply stays a line of it.
+pub fn asks_for_g2rusl(_machine: Option<&MachineInfo>) -> bool {
+    false
+}
+
 /// A reply's `data-table` block is not a figure ([`crate::reply_visual::read_block`]).
 pub const DATA_TABLES: bool = false;
 

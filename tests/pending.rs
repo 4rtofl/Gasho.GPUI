@@ -23,7 +23,13 @@ fn entry(role: TranscriptRole, blocks: Vec<TranscriptBlock>) -> TranscriptEntry 
 }
 
 fn text(role: TranscriptRole, text: &str) -> TranscriptEntry {
-    entry(role, vec![TranscriptBlock::Text { text: text.into() }])
+    entry(
+        role,
+        vec![TranscriptBlock::Text {
+            text: text.into(),
+            cards: Vec::new(),
+        }],
+    )
 }
 
 fn tool_result() -> TranscriptEntry {

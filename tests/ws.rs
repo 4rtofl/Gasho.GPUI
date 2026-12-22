@@ -889,6 +889,7 @@ fn sends_the_session_commands_and_reads_their_results() {
             effort: None,
             profile: None,
             tables: false,
+            g2rusl: false,
         },
         ClientToHub::SessionInterrupt {
             request_id: "r2".into(),

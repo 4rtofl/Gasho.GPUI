@@ -88,6 +88,11 @@ pub struct Config {
     /// logout, as the sidebar is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ctrl_enter_send: bool,
+    /// The cards of replies a message was sent from (g2rusl, 4rtofl/Gasho.GPUI#785), the latest last, so that the work
+    /// one starts is not started again: `<working server>/<session>/<entry>/<ticket>`. Kept through a logout, as the
+    /// sidebar is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sent_cards: Vec<String>,
 }
 
 /// How the panels beside a session were left showing what they show; absent, as a computer's gasho-web shows it first.

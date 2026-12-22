@@ -907,7 +907,11 @@ fn entry(uuid: &str, text: &str) -> TranscriptEntry {
         uuid: uuid.into(),
         ts: None,
         role: TranscriptRole::User,
-        blocks: vec![TranscriptBlock::Text { text: text.into() }].into(),
+        blocks: vec![TranscriptBlock::Text {
+            text: text.into(),
+            cards: Vec::new(),
+        }]
+        .into(),
         interrupted: false,
         is_sidechain: false,
         compaction: None,
@@ -1016,7 +1020,10 @@ fn an_unknown_role_is_unknown_and_reads_the_rest() {
     assert_eq!(entries[0].role, TranscriptRole::Unknown);
     assert_eq!(
         entries[0].blocks.as_ref(),
-        vec![TranscriptBlock::Text { text: "x".into() }]
+        vec![TranscriptBlock::Text {
+            text: "x".into(),
+            cards: Vec::new()
+        }]
     );
     // One without its blocks cannot be drawn (gasho-web's `readableEntries`).
     assert!(entries[1].unreadable && entries[1].blocks.is_empty());
@@ -1653,6 +1660,7 @@ fn a_launch_carries_its_profile_only_when_it_has_one() {
         effort: None,
         profile,
         tables: false,
+        g2rusl: false,
     };
     assert_eq!(
         sent(&launch(Some(SessionProfile::Chat))),
@@ -1838,6 +1846,7 @@ fn session_commands_are_written_as_the_protocol_has_them() {
         effort: None,
         profile: None,
         tables: false,
+        g2rusl: false,
     };
     assert_eq!(
         sent(&launch(None, None)),
@@ -3546,6 +3555,7 @@ fn launch_fork_and_resume_carry_the_account_only_when_one_is_picked() {
             profile: None,
             account: account.clone(),
             tables: false,
+            g2rusl: false,
         }),
         json!({"type":"session.launch","requestId":"r1","machine":"m1","cwd":"/a","account":"a1"})
     );
@@ -3893,7 +3903,9 @@ fn reads_the_checks_of_a_pull_request() {
         }
         serde_json::from_value(item).unwrap()
     };
-    let checks = item(json!({"state": "failure", "done": 9, "total": 14})).checks.unwrap();
+    let checks = item(json!({"state": "failure", "done": 9, "total": 14}))
+        .checks
+        .unwrap();
     assert_eq!((checks.state.as_str(), checks.done, checks.total), ("failure", 9, 14));
     // An older gasho-daemon's, an issue's, and one with no CI.
     assert_eq!(item(Value::Null).checks, None);

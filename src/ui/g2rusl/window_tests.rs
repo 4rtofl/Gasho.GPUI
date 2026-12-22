@@ -629,7 +629,7 @@ fn the_words_of_the_values_now_are_shown_and_the_text_is_copied() {
     assert!(!is_shown(cx, "g2-shown-words"));
     click(&root, cx, "g2-show-words");
     assert!(is_shown(cx, "g2-shown-words"));
-    let shown = the_card().shown_words();
+    let shown = the_card().words();
     assert!(
         shown.contains("1 日の PR の実行：35 回") && shown.contains("出どころ：見本の数"),
         "{shown}"

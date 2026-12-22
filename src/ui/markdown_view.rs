@@ -34,7 +34,7 @@ use super::rich_text::{CODE_ROOM, Inlines, Link, Piece, RichText, Title, rich_te
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{BUTTON_KEYS, Stop, act};
 use super::theme::*;
-use super::{Detail, MediaEntry, Root};
+use super::{Detail, MediaEntry, Root, trial};
 
 /// How long a copy button says it copied (`useCopy`).
 pub(super) const COPIED_FOR: Duration = Duration::from_millis(1800);
@@ -264,6 +264,12 @@ impl Md<'_> {
         match block {
             Block::Paragraph(spans) => {
                 let margin = place.paragraph_margin();
+                if self.reply
+                    && matches!(place, Place::Flow)
+                    && let Some(cards) = trial::reply_cards(self, key, spans, path)
+                {
+                    return Flowed::new(cards, margin, margin);
+                }
                 let path = match place.paragraph(self.look) {
                     Some(kind) => path.inside(key.to_owned(), kind),
                     None => path.clone(),
@@ -349,7 +355,7 @@ impl Md<'_> {
 
     /// The text of a paragraph or a heading. With [`Pictures`], the images that are pictures are cut out of it, each on a
     /// line of its own, or beside the pictures right before it: gasho-web's are in the line of text (`inline-block`).
-    fn text(&self, key: &str, spans: &[Inline], path: &Path) -> AnyElement {
+    pub(super) fn text(&self, key: &str, spans: &[Inline], path: &Path) -> AnyElement {
         let id = |i: usize| {
             SharedString::from(if i == 0 {
                 format!("{key}-text")
@@ -1765,7 +1771,11 @@ mod window_tests {
             uuid: uuid.into(),
             ts: None,
             role,
-            blocks: vec![TranscriptBlock::Text { text: text.into() }].into(),
+            blocks: vec![TranscriptBlock::Text {
+                text: text.into(),
+                cards: Vec::new(),
+            }]
+            .into(),
             interrupted: false,
             is_sidechain: false,
             compaction: None,

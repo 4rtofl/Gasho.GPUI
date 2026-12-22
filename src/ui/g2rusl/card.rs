@@ -1,0 +1,553 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! The cards of the replies as they are worked: each with its values, kept while the app runs by the session, the entry
+//! of its transcript and the ticket, so that they stay as the conversation is left and shown again. Nothing of it is
+//! asked of gasho-daemon. That a message was sent from a card is also kept in the settings, for the work it starts not
+//! to be started again after the app was.
+//!
+//! The text of a card is an agent's, and is not trusted: `g2rusl` bounds what it takes to run, and a card whose text
+//! stops keeps what it showed ([`Card::change`]).
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use g2rusl::tree::{NodeId, Press};
+use g2rusl::{Live, Now, Program, Refused, State, Tree};
+use gasho_gpui::reply_visual::cards::follow::Follow;
+use gasho_gpui::reply_visual::cards::layout;
+use gpui::{App, EntityId, SharedString, Window};
+
+use super::controls::Written;
+use super::send::Pulled;
+use crate::ui::anim::motion_reduced;
+
+/// How many cards are kept as they are, and of how many more their values alone.
+pub(in crate::ui) const KEPT: usize = 64;
+const PUT_AWAY: usize = 512;
+/// How many cards a message was sent from are kept in the settings.
+const SENT: usize = 1000;
+/// The most a clock goes on in a frame: after a stop, it goes on from where it was.
+const FRAME: f64 = 0.1;
+/// How often the conversation is drawn again at most for what a clock changes in it, the drawings aside.
+const REDRAW: Duration = Duration::from_millis(100);
+
+/// Which card it is.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(in crate::ui) struct Key {
+    pub(in crate::ui) machine: String,
+    pub(in crate::ui) session: String,
+    /// The entry of the transcript it is in: where that is among the others changes as older ones are read.
+    pub(in crate::ui) uuid: String,
+    pub(in crate::ui) ticket: String,
+}
+
+impl Key {
+    /// As the settings keep it.
+    fn saved(&self) -> String {
+        format!("{}/{}/{}/{}", self.machine, self.session, self.uuid, self.ticket)
+    }
+
+    /// The card as what sends a message again knows it (`Root::regenerate`)…
+    pub(super) fn sender(&self) -> String {
+        format!("g2:{}:{}", self.uuid, self.ticket)
+    }
+
+    /// …and the card of `session` it is by that.
+    fn of_sender((machine, session): &(String, String), sender: &str) -> Option<Self> {
+        let (uuid, ticket) = sender.strip_prefix("g2:")?.rsplit_once(':')?;
+        Some(Self {
+            machine: machine.clone(),
+            session: session.clone(),
+            uuid: uuid.to_owned(),
+            ticket: ticket.to_owned(),
+        })
+    }
+}
+
+/// The numbers of a drawing on their way to where they are set.
+#[derive(Default)]
+pub(super) struct Chase {
+    pub(super) follow: Follow,
+    pub(super) last: Option<Instant>,
+}
+
+struct Inner {
+    program: Program,
+    state: State,
+    now: Now,
+    tree: Rc<Tree>,
+    /// The tree the conversation was last drawn with.
+    drawn: Rc<Tree>,
+    /// Why the text could not go on.
+    trouble: Option<String>,
+    sent: bool,
+    /// The words that were sent, while the app that sent them runs.
+    sent_words: Option<Arc<str>>,
+    /// Why the message was not sent.
+    error: Option<SharedString>,
+    /// When its clocks went on last: none while they stand.
+    last: Option<Instant>,
+}
+
+pub(in crate::ui) struct Card {
+    pub(in crate::ui) key: Key,
+    inner: RefCell<Inner>,
+    /// The conversation it is in.
+    pub(super) view: Cell<Option<EntityId>>,
+    /// How wide it was drawn last, by where: a reply may have its ticket twice, once in a quote.
+    widths: RefCell<HashMap<SharedString, f32>>,
+    /// It is seen: drawn where the conversation shows it, in the window at the front.
+    pub(super) seen: Cell<bool>,
+    redrawn: Cell<Option<Instant>>,
+    /// The parts folded and unfolded by hand, by their order.
+    pub(super) unfolded: RefCell<HashMap<usize, bool>>,
+    /// By the part a drawing is, and which of its drawings.
+    pub(super) chases: RefCell<HashMap<(NodeId, usize), Chase>>,
+    /// What the mouse went down on in a drawing.
+    pub(super) pressing: RefCell<Option<Press>>,
+    /// The fields that are written in, and what is pulled.
+    pub(super) written: RefCell<HashMap<SharedString, Written>>,
+    pub(super) pulled: RefCell<HashMap<SharedString, Pulled>>,
+    pub(super) live: super::live::Reading,
+    #[cfg(test)]
+    stop: Cell<bool>,
+    #[cfg(test)]
+    pub(super) selectors: RefCell<Vec<String>>,
+}
+
+impl Card {
+    fn new(key: Key, program: Program, kept: Option<&PutAway>, sent: bool) -> Option<Self> {
+        let mut state = match kept {
+            Some(kept) => program.restore(&kept.state),
+            None => program.start(),
+        };
+        let mut now = Now::default();
+        // Values kept from another version of the text may not do for it: from the first ones, then.
+        let tree = match program.run(&mut state, &now) {
+            Ok(tree) => tree,
+            Err(_) => {
+                state = program.start();
+                now = Now::default();
+                program.run(&mut state, &now).ok()?
+            }
+        };
+        let tree = Rc::new(tree);
+        Some(Self {
+            key,
+            inner: RefCell::new(Inner {
+                program,
+                state,
+                now,
+                drawn: tree.clone(),
+                tree,
+                trouble: None,
+                sent: sent || kept.is_some_and(|kept| kept.sent),
+                sent_words: None,
+                error: None,
+                last: None,
+            }),
+            view: Cell::default(),
+            widths: RefCell::default(),
+            seen: Cell::default(),
+            redrawn: Cell::default(),
+            unfolded: RefCell::default(),
+            chases: RefCell::default(),
+            pressing: RefCell::default(),
+            written: RefCell::default(),
+            pulled: RefCell::default(),
+            live: Default::default(),
+            #[cfg(test)]
+            stop: Cell::default(),
+            #[cfg(test)]
+            selectors: RefCell::default(),
+        })
+    }
+
+    pub(super) fn tree(&self) -> Rc<Tree> {
+        self.inner.borrow().tree.clone()
+    }
+
+    /// The tree, for the conversation to draw.
+    pub(super) fn draw(&self) -> Rc<Tree> {
+        let mut inner = self.inner.borrow_mut();
+        inner.drawn = inner.tree.clone();
+        inner.drawn.clone()
+    }
+
+    pub(super) fn source(&self) -> String {
+        self.inner.borrow().program.source().to_owned()
+    }
+
+    pub(super) fn lives(&self) -> Vec<Live> {
+        self.inner.borrow().program.lives()
+    }
+
+    /// The card in words, as it is now.
+    pub(in crate::ui) fn words(&self) -> String {
+        g2rusl::describe(&self.tree())
+    }
+
+    pub(super) fn trouble(&self) -> Option<String> {
+        self.inner.borrow().trouble.clone()
+    }
+
+    pub(super) fn error(&self) -> Option<SharedString> {
+        self.inner.borrow().error.clone()
+    }
+
+    /// Whether a message was sent from it, or is on its way: it is worked no more.
+    pub(in crate::ui) fn is_sent(&self) -> bool {
+        self.inner.borrow().sent
+    }
+
+    /// Whether its clocks go on.
+    pub(super) fn is_running(&self) -> bool {
+        self.inner.borrow().last.is_some()
+    }
+
+    fn run(&self, inner: &mut Inner) -> Result<(), String> {
+        #[cfg(test)]
+        if self.stop.take() {
+            return Err("止めました".into());
+        }
+        let Inner {
+            program, state, now, ..
+        } = inner;
+        let tree = program.run(state, now).map_err(|stopped| stopped.message.clone())?;
+        if tree != *inner.tree {
+            inner.tree = Rc::new(tree);
+        }
+        Ok(())
+    }
+
+    /// Changes its values by `change`, and shows what they give at once. A change its text cannot go on with is not
+    /// made, and the card says so. One a message was sent from does not change.
+    pub(super) fn change(&self, cx: &mut App, change: impl FnOnce(&mut State) -> Result<(), Refused>) {
+        {
+            let mut inner = self.inner.borrow_mut();
+            if inner.sent {
+                return;
+            }
+            let before = inner.state.clone();
+            if change(&mut inner.state).is_err() {
+                inner.state = before;
+                return;
+            }
+            inner.trouble = match self.run(&mut inner) {
+                Ok(()) => None,
+                Err(why) => {
+                    inner.state = before;
+                    Some(why)
+                }
+            };
+        }
+        self.redraw(cx);
+    }
+
+    /// Shows what changed outside it, such as a pull request.
+    pub(super) fn tell(&self, cx: &mut App, tell: impl FnOnce(&mut Now)) {
+        let changed = {
+            let mut inner = self.inner.borrow_mut();
+            let (before, was) = (inner.now.clone(), inner.tree.clone());
+            tell(&mut inner.now);
+            if inner.now == before {
+                return;
+            }
+            if self.run(&mut inner).is_err() {
+                inner.now = before;
+            }
+            !Rc::ptr_eq(&was, &inner.tree)
+        };
+        if changed {
+            self.redraw(cx);
+        }
+    }
+
+    /// Has the conversation it is in drawn again.
+    pub(super) fn redraw(&self, cx: &mut App) {
+        if let Some(view) = self.view.get() {
+            cx.notify(view);
+        }
+    }
+
+    /// As [`Self::redraw`], from what is being drawn.
+    pub(super) fn redraw_next(&self, cx: &mut App) {
+        if let Some(view) = self.view.get() {
+            cx.defer(move |cx| cx.notify(view));
+        }
+    }
+
+    /// Moves its clocks on to this frame, and shows what they give. Run while it is seen, as its layer is drawn: the
+    /// conversation under it is drawn again only where more than its drawings changed. They stand while the window is
+    /// behind another, and where the OS asks for less motion.
+    pub(super) fn frame(&self, window: &mut Window, cx: &mut App) {
+        self.seen.set(window.is_window_active());
+        let at = cx.background_executor().now();
+        let redraw = {
+            let mut inner = self.inner.borrow_mut();
+            if inner.sent || motion_reduced(cx) || !window.is_window_active() {
+                inner.last = None;
+                return;
+            }
+            let seconds = (inner.last).map_or(0., |last| at.saturating_duration_since(last).as_secs_f64().min(FRAME));
+            let before = inner.now.clone();
+            let Inner {
+                program, state, now, ..
+            } = &mut *inner;
+            if !program.tick(state, now, seconds).unwrap_or(false) {
+                inner.last = None;
+                return;
+            }
+            inner.last = Some(at);
+            if inner.now != before
+                && let Err(why) = self.run(&mut inner)
+            {
+                // It stands where it was, until a value changes.
+                inner.now = before;
+                inner.last = None;
+                inner.trouble = Some(why);
+                drop(inner);
+                self.redraw_next(cx);
+                return;
+            }
+            !Rc::ptr_eq(&inner.tree, &inner.drawn) && !layout::alike(&inner.drawn, &inner.tree)
+        };
+        window.request_animation_frame();
+        let long_ago = |last: Instant| at.saturating_duration_since(last) >= REDRAW;
+        if redraw && self.redrawn.get().is_none_or(long_ago) {
+            self.redrawn.set(Some(at));
+            self.redraw_next(cx);
+        }
+    }
+
+    /// How wide it is at `place`: as wide as another was, until it is drawn there.
+    pub(super) fn width(&self, place: &str) -> f32 {
+        let known = self.widths.borrow().get(place).copied();
+        known.unwrap_or_else(|| LAST_WIDTH.get())
+    }
+
+    /// It was drawn `width` wide at `place`: drawn again where it was not laid out for that.
+    pub(super) fn drawn_at(&self, place: &SharedString, width: f32, cx: &mut App) {
+        let before = self.width(place);
+        self.widths.borrow_mut().insert(place.clone(), width);
+        LAST_WIDTH.set(width);
+        if (before - width).abs() > 0.5 {
+            self.redraw_next(cx);
+        }
+    }
+
+    /// The words that were sent from it, where they are known.
+    pub(super) fn sent_words(&self) -> Option<Arc<str>> {
+        self.inner.borrow().sent_words.clone()
+    }
+
+    pub(super) fn sending(&self, words: Arc<str>) {
+        let mut inner = self.inner.borrow_mut();
+        inner.sent = true;
+        inner.sent_words = Some(words);
+        inner.error = None;
+        inner.last = None;
+    }
+
+    /// The message was not sent, for `why`: it can be sent again.
+    pub(super) fn not_sent(&self, why: impl Into<SharedString>) {
+        let mut inner = self.inner.borrow_mut();
+        inner.sent = false;
+        inner.sent_words = None;
+        inner.error = Some(why.into());
+        // What was pulled is at its end: made anew, it is back at its start.
+        self.pulled.borrow_mut().clear();
+    }
+}
+
+/// What is kept of a card that was not drawn for long.
+struct PutAway {
+    key: Key,
+    state: serde_json::Value,
+    sent: bool,
+}
+
+#[derive(Default)]
+struct Cards {
+    /// The one drawn last at the end.
+    kept: Vec<Rc<Card>>,
+    put_away: VecDeque<PutAway>,
+    /// The cards whose text cannot be read.
+    unread: HashSet<Key>,
+    /// The cards a message was sent from ([`Key::saved`]), the latest last.
+    sent: Vec<String>,
+}
+
+thread_local! {
+    /// The cards of the app: gpui's windows are all of one thread.
+    static CARDS: RefCell<Cards> = RefCell::default();
+    /// How wide a card was drawn last, which another is taken to be until it is drawn.
+    static LAST_WIDTH: Cell<f32> = const { Cell::new(0.) };
+}
+
+impl Cards {
+    fn card(&mut self, key: &Key, source: &str) -> Option<Rc<Card>> {
+        if let Some(at) = self.kept.iter().rposition(|card| card.key == *key) {
+            let card = self.kept.remove(at);
+            self.kept.push(card.clone());
+            return Some(card);
+        }
+        if self.unread.contains(key) {
+            return None;
+        }
+        let kept = (self.put_away.iter().position(|kept| kept.key == *key)).and_then(|at| self.put_away.remove(at));
+        let sent = self.sent.contains(&key.saved());
+        let made = (g2rusl::check(source).program)
+            .and_then(|program| Card::new(key.clone(), program, kept.as_ref(), sent))
+            .map(Rc::new);
+        let Some(card) = made else {
+            if self.unread.len() >= PUT_AWAY {
+                self.unread.clear();
+            }
+            self.unread.insert(key.clone());
+            return None;
+        };
+        self.kept.push(card.clone());
+        self.put_away();
+        Some(card)
+    }
+
+    /// Keeps of the cards not drawn for longest their values alone, but of those being drawn.
+    fn put_away(&mut self) {
+        while self.kept.len() > KEPT {
+            let Some(at) = self.kept.iter().position(|card| Rc::strong_count(card) == 1) else {
+                return;
+            };
+            let card = self.kept.remove(at);
+            let inner = card.inner.borrow();
+            if let Ok(state) = serde_json::to_value(&inner.state) {
+                self.put_away.push_back(PutAway {
+                    key: card.key.clone(),
+                    state,
+                    sent: inner.sent,
+                });
+            }
+            if self.put_away.len() > PUT_AWAY {
+                self.put_away.pop_front();
+            }
+        }
+    }
+}
+
+/// The card `key`, whose text is `source`: none where it cannot be read.
+pub(in crate::ui) fn card(key: &Key, source: &str) -> Option<Rc<Card>> {
+    CARDS.with_borrow_mut(|cards| cards.card(key, source))
+}
+
+/// The cards kept as they are.
+pub(in crate::ui) fn all() -> Vec<Rc<Card>> {
+    CARDS.with_borrow(|cards| cards.kept.clone())
+}
+
+/// The cards a message was sent from before the app was started, as the settings keep them.
+pub(in crate::ui) fn remember(sent: &[String]) {
+    CARDS.with_borrow_mut(|cards| cards.sent = sent.to_vec());
+}
+
+/// What became of the message the card `sender` of `session` sent: none where it is not a card's.
+pub(super) fn answered(session: &(String, String), sender: &str, error: Option<&str>) -> Option<Answered> {
+    let key = Key::of_sender(session, sender)?;
+    CARDS.with_borrow_mut(|cards| {
+        let card = cards.kept.iter().find(|card| card.key == key).cloned();
+        let saved = key.saved();
+        match error {
+            Some(error) => {
+                if let Some(card) = &card {
+                    card.not_sent(error.to_owned());
+                }
+                if let Some(kept) = cards.put_away.iter_mut().find(|kept| kept.key == key) {
+                    kept.sent = false;
+                }
+            }
+            None => note_sent(&mut cards.sent, saved.clone()),
+        }
+        Some(Answered {
+            card,
+            sent: error.is_none().then_some(saved),
+        })
+    })
+}
+
+pub(super) struct Answered {
+    pub(super) card: Option<Rc<Card>>,
+    /// As the settings keep it, once sent.
+    pub(super) sent: Option<String>,
+}
+
+/// Puts `card` last among those `sent`, of which the oldest go.
+pub(super) fn note_sent(sent: &mut Vec<String>, card: String) {
+    sent.retain(|other| *other != card);
+    sent.push(card);
+    if sent.len() > SENT {
+        sent.drain(..sent.len() - SENT);
+    }
+}
+
+/// What the tests see of the cards.
+#[cfg(test)]
+pub(super) mod seen {
+    use gpui::{Bounds, Pixels, VisualTestContext};
+
+    use super::*;
+
+    /// Forgets them all, as the app does when it is left.
+    pub(in crate::ui) fn forget() {
+        let cards = CARDS.take();
+        drop(cards);
+        LAST_WIDTH.set(0.);
+    }
+
+    impl Card {
+        pub(in crate::ui::g2rusl) fn clock(&self, name: &str) -> f64 {
+            self.inner.borrow().now.clocks.get(name).copied().unwrap_or(0.)
+        }
+
+        pub(in crate::ui::g2rusl) fn is_seen(&self) -> bool {
+            self.seen.get()
+        }
+
+        pub(in crate::ui::g2rusl) fn tree_json(&self) -> String {
+            serde_json::to_string(&*self.tree()).expect("a tree")
+        }
+
+        pub(in crate::ui::g2rusl) fn state_json(&self) -> serde_json::Value {
+            let inner = self.inner.borrow();
+            // The values that were set: the first ones are not among them.
+            serde_json::to_value(&inner.state).expect("the values")
+        }
+
+        /// Its text stops the next time it is run.
+        pub(in crate::ui::g2rusl) fn stop_next(&self) {
+            self.stop.set(true);
+        }
+
+        pub(in crate::ui::g2rusl) fn set_for_test(&self, name: &str, value: &str) {
+            let mut inner = self.inner.borrow_mut();
+            inner.state.set(name, value).expect("a value of it");
+            self.run(&mut inner).expect("goes on");
+        }
+
+        /// Where its parts were drawn, by their selectors.
+        pub(in crate::ui::g2rusl) fn drawn_parts(&self, cx: &mut VisualTestContext) -> Vec<(String, Bounds<Pixels>)> {
+            let selectors = self.selectors.borrow().clone();
+            (selectors.into_iter())
+                .filter_map(|selector| {
+                    let bounds = cx.debug_bounds(Box::leak(selector.clone().into_boxed_str()))?;
+                    Some((selector, bounds))
+                })
+                .collect()
+        }
+    }
+}
+#[cfg(test)]
+pub(super) use seen::forget;

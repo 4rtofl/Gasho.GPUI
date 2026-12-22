@@ -386,8 +386,9 @@ fn call(machine: &str, method: &str, params: Value, summary: Option<&str>) -> Pl
     call
 }
 
-/// The launch of `chat`; `tables`: [`gasho_gpui::trial::asks_for_tables`] of its working server.
-fn launch_command(request_id: String, key: &Key, chat: &Chat, tables: bool) -> ClientToHub {
+/// The launch of `chat`; `tables` and `g2rusl`: [`gasho_gpui::trial::asks_for_tables`] and
+/// [`gasho_gpui::trial::asks_for_g2rusl`] of its working server.
+fn launch_command(request_id: String, key: &Key, chat: &Chat, tables: bool, g2rusl: bool) -> ClientToHub {
     ClientToHub::SessionLaunch {
         request_id,
         machine: key.machine.clone(),
@@ -400,6 +401,7 @@ fn launch_command(request_id: String, key: &Key, chat: &Chat, tables: bool) -> C
         profile: Some(SessionProfile::Chat),
         account: None,
         tables,
+        g2rusl,
     }
 }
 
@@ -856,9 +858,10 @@ impl Root {
         }
         live.chat.opened(&key).conversation.phase = Phase::Starting;
         let tables = gasho_gpui::trial::asks_for_tables(machine(live, &key.machine));
+        let g2rusl = gasho_gpui::trial::asks_for_g2rusl(machine(live, &key.machine));
         self.chat_command(
             Operation::Launch(key.clone()),
-            |id| launch_command(id, &key, &chat, tables),
+            |id| launch_command(id, &key, &chat, tables, g2rusl),
             cx,
         );
     }
@@ -1802,7 +1805,7 @@ mod tests {
                 assert!(retained.session_id.is_none());
                 assert!(matches!(live.chat.phase(&key), Phase::StartFailed(reason) if !reason.is_empty()));
                 assert_eq!(
-                    serde_json::to_value(launch_command("retry".into(), &key, retained, false)).unwrap(),
+                    serde_json::to_value(launch_command("retry".into(), &key, retained, false, false)).unwrap(),
                     json!({
                         "type": "session.launch", "requestId": "retry", "machine": "machine",
                         "cwd": "/just-chat/chats/chat", "agent": "codex", "effort": "high",

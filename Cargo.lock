@@ -1355,9 +1355,9 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "egpui"
-version = "0.3.5"
+version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "288355df506bb5cbdd1390be46f90dd51f04283dd5e5c98079ca41ac7ffb00bc"
+checksum = "a60cc18f890ac69c2357b6280b524d1e238db5d15c851fb414e4e6e4ef19b55c"
 dependencies = [
  "gpui",
  "image",
@@ -1838,6 +1838,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "g2rusl"
+version = "0.1.0"
+source = "git+https://github.com/4rtofl/Gasho.Daemon?rev=30598499e62e1bfd33922c33f336167981cbd7f2#30598499e62e1bfd33922c33f336167981cbd7f2"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "gasho-gpui"
 version = "0.1.0"
 dependencies = [
@@ -1845,6 +1854,7 @@ dependencies = [
  "async-channel",
  "egpui",
  "embed-resource",
+ "g2rusl",
  "gasho-gpui-just-chat",
  "gpui",
  "gpui_platform",

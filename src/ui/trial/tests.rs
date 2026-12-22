@@ -349,3 +349,20 @@ fn gasho_canary_registers_repositories_in_the_sidebar_s_panel() {
     assert!(drawn(cx, "repo-add-panel"));
     assert!(!closes_dialog(&root, cx, |_| true));
 }
+
+/// Gasho: a reply with a card (g2rusl) shows the card's ticket as the line it is written as, and no message is a card's.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_shows_a_ticket_as_the_line_it_is() {
+    let reply = json!([{"uuid": "a1", "role": "assistant", "blocks": [{
+        "type": "text",
+        "text": "前の文\n\n[g2:abc123]\n\n後の文",
+        "cards": [{"ticket": "abc123", "source": "<Card title=\"x\"><Text>y</Text></Card>", "words": "x"}]
+    }]}]);
+    let mut app = TestAppContext::single();
+    let (_, cx) = super::super::tab_stops::session_tests::session(&mut app, true, reply, json!([]));
+    assert!(drawn(cx, "reply-card-body"));
+    for card in ["g2-card", "g2-words-only", "g2-copy"] {
+        assert!(!drawn(cx, card), "{card}");
+    }
+}

@@ -5,6 +5,7 @@
 //! Gasho's side of [`super`]: none of the trial features.
 
 use egpui::SidebarLook;
+use gasho_gpui::markdown::Inline;
 use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
@@ -13,8 +14,10 @@ use gpui::{
     StatefulInteractiveElement, Window,
 };
 
+use super::super::conversation_pick::Path;
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
+use super::super::markdown_view::Md;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::Settings;
 use super::super::tab_stops::{KeyedExt, act};
@@ -158,4 +161,19 @@ pub(in crate::ui) const ITEM_LOOK: bool = false;
 
 pub(in crate::ui) fn item_look_card(_: &SidebarState, _: &Settings, _: &Context<Root>) -> Option<Div> {
     None
+}
+
+/// A reply's paragraphs are its words alone (no g2rusl): a ticket is the line it is written as…
+pub(in crate::ui) fn reply_cards(_: &Md, _key: &str, _: &[Inline], _: &Path) -> Option<AnyElement> {
+    None
+}
+
+/// …and no message is a card's.
+pub(in crate::ui) fn card_answered(
+    _: &mut Root,
+    _session: &(String, String),
+    _card: &str,
+    _error: Option<&str>,
+    _: &mut Context<Root>,
+) {
 }
