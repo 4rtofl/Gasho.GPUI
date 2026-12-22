@@ -27,10 +27,10 @@ use super::super::{
 use super::Pane;
 
 /// When ci-fix last ran.
-const T: f64 = 1_796_447_040_000.;
-const HOUR: f64 = 3_600_000.;
+pub(super) const T: f64 = 1_796_447_040_000.;
+pub(super) const HOUR: f64 = 3_600_000.;
 
-fn live(root: &mut Root) -> &mut Live {
+pub(super) fn live(root: &mut Root) -> &mut Live {
     let Screen::Connected(live) = &mut root.screen else {
         panic!("expected connected screen");
     };
@@ -59,7 +59,12 @@ fn set_up(live: &mut Live, can: bool) {
 
 /// A window `width` wide on `route`, with the working server of [`set_up`]. ci-fix's conversation was the one opened
 /// last (gasho-web's `lastOpened`): the screen opens it while nothing is picked.
-fn window(app: &mut TestAppContext, width: f32, can: bool, route: Route) -> (Entity<Root>, &mut VisualTestContext) {
+pub(super) fn window(
+    app: &mut TestAppContext,
+    width: f32,
+    can: bool,
+    route: Route,
+) -> (Entity<Root>, &mut VisualTestContext) {
     let (root, cx) = window_for_test(app, |cx| {
         let mut root = root_for_test("m1", "s1", cx);
         set_up(live(&mut root), can);
@@ -74,12 +79,12 @@ fn window(app: &mut TestAppContext, width: f32, can: bool, route: Route) -> (Ent
     (root, cx)
 }
 
-fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+pub(super) fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
     root.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
 }
 
-fn at(cx: &mut VisualTestContext, selector: &str) -> Option<Bounds<Pixels>> {
+pub(super) fn at(cx: &mut VisualTestContext, selector: &str) -> Option<Bounds<Pixels>> {
     cx.debug_bounds(selector.to_owned().leak())
 }
 
@@ -87,7 +92,7 @@ fn pages(root: &mut Root) -> Vec<&'static str> {
     items::items(live(root)).shown.iter().map(|item| item.page).collect()
 }
 
-fn turn(index: u64, at: f64) -> TranscriptTurn {
+pub(super) fn turn(index: u64, at: f64) -> TranscriptTurn {
     TranscriptTurn {
         index,
         uuid: format!("u{index}"),
@@ -99,7 +104,7 @@ fn turn(index: u64, at: f64) -> TranscriptTurn {
     }
 }
 
-fn run(id: &str, at: f64, summary: Option<&str>) -> AutomationRun {
+pub(super) fn run(id: &str, at: f64, summary: Option<&str>) -> AutomationRun {
     serde_json::from_value(json!({
         "id": id, "automationId": "a1", "name": "ci-fix", "at": at, "sessionId": "r1",
         "event": {"kind": "manual", "at": at},
@@ -668,7 +673,7 @@ fn the_dialog_makes_a_reaction_with_a_name_and_an_emoji(app: &mut TestAppContext
             (d.editing.as_deref(), d.machine.as_str(), d.emoji.as_deref()),
             (None, "m1", None)
         );
-        assert!(!d.ready(""));
+        assert!(!d.ready("", &[]));
     });
 
     root.update(cx, |root, cx| root.close_modal(cx));
@@ -681,12 +686,17 @@ fn the_dialog_makes_a_reaction_with_a_name_and_an_emoji(app: &mut TestAppContext
             panic!("the dialog is open");
         };
         assert_eq!((d.editing.as_deref(), d.emoji.as_deref()), (Some("a1"), Some("🩹")));
-        assert!(!d.ready("ci-fix"), "nothing changed yet");
+        assert!(!d.ready("ci-fix", &[]), "nothing changed yet");
     });
 }
 
 /// Answers what was sent as `wire` as gasho-hub does.
-fn answer(root: &Entity<Root>, cx: &mut VisualTestContext, wire: &serde_json::Value, result: serde_json::Value) {
+pub(super) fn answer(
+    root: &Entity<Root>,
+    cx: &mut VisualTestContext,
+    wire: &serde_json::Value,
+    result: serde_json::Value,
+) {
     root.update(cx, |root, cx| {
         let event =
             json!({"type": "command.result", "requestId": wire["requestId"], "machine": "m1", "result": result});

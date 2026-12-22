@@ -3655,7 +3655,7 @@ impl Root {
             InputEvent::Edited if index == DEVICE_NAME => self.device_name_edited(cx),
             InputEvent::Edited if index == SESSION_NAME => self.session_name_edited(cx),
             // The glyph follows the name written.
-            InputEvent::Edited if index == REACTION_NAME => cx.notify(),
+            InputEvent::Edited if index == REACTION_NAME => self.reaction_name_edited(cx),
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
             InputEvent::Edited if matches!(index, PAGE_QUERY | SETTINGS_QUERY) => cx.notify(),
             // A code typed: the page was gone to (gasho-web's `setOpened(true)`).
@@ -6398,6 +6398,9 @@ impl Root {
         let to_automations = route == Route::Automations;
         if route == Route::Settings {
             self.settings.nav.open(entering_settings.then(|| live.route.clone()));
+        }
+        if entering_automations {
+            live.reaction_records.retry_failed();
         }
         if live.route != route {
             live.worktree_history = History::default();
