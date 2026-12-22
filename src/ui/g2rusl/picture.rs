@@ -33,6 +33,7 @@ use super::card::Card;
 use super::controls;
 use super::parts::{Palette, Ui, color, number};
 use crate::ui::anim::{Motion, motion_reduced};
+use crate::ui::conversation_pick::TextPicks;
 use crate::ui::detail::place;
 use crate::ui::focus_ring::focus_visible;
 use crate::ui::fonts::sans;
@@ -908,7 +909,15 @@ fn under_mouse(presses: &[(Press, Hitbox)], at: Point<Pixels>, window: &Window) 
         .map(|(i, _)| i)
 }
 
-fn paint(card: &Rc<Card>, ready: Ready, colors: &Palette, stops: &[FocusHandle], window: &mut Window, cx: &mut App) {
+fn paint(
+    card: &Rc<Card>,
+    ready: Ready,
+    colors: &Palette,
+    stops: &[FocusHandle],
+    picks: &TextPicks,
+    window: &mut Window,
+    cx: &mut App,
+) {
     for (drawing, shown) in &ready.drawings {
         drawing.paint(shown, &ready.seat, colors, window, cx);
     }
@@ -929,10 +938,13 @@ fn paint(card: &Rc<Card>, ready: Ready, colors: &Palette, stops: &[FocusHandle],
         return;
     }
     let presses = Rc::new(ready.presses);
-    let (down, pressed) = (presses.clone(), card.clone());
+    let (down, pressed, picks) = (presses.clone(), card.clone(), picks.clone());
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
         if phase.bubble() && event.button == MouseButton::Left {
             let press = under_mouse(&down, event.position, window).map(|i| down[i].0.clone());
+            if press.is_some() {
+                picks.hold(event.position);
+            }
             // Of several drawings of a card, the one under the mouse says which.
             if press.is_some() || pressed.pressing.borrow().is_some() {
                 pressed.pressing.replace(press);
@@ -959,15 +971,15 @@ fn paint(card: &Rc<Card>, ready: Ready, colors: &Palette, stops: &[FocusHandle],
 /// The drawings of the part `id`, over the conversation in the room this takes.
 fn seat(ui: &Ui, id: NodeId, stops: Vec<FocusHandle>) -> AnyElement {
     let (card, colors, sent) = (ui.card.clone(), ui.colors, ui.sent);
-    let stops: Rc<[FocusHandle]> = stops.into();
+    let (stops, picks): (Rc<[FocusHandle]>, _) = (stops.into(), ui.md.picks.clone());
     let name = SharedString::from(format!("{}-g2-drawing-{id}", ui.key));
     let drawing = Motion::new(name, Animation::new(STILL), move |_| {
-        let (ready_card, card, stops) = (card.clone(), card.clone(), stops.clone());
+        let (ready_card, card, stops, picks) = (card.clone(), card.clone(), stops.clone(), picks.clone());
         let drawn = painted(
             move |bounds, window, cx| ready(&ready_card, id, &colors, bounds, window, cx),
             move |_, ready, window, cx| {
                 if let Some(ready) = ready {
-                    paint(&card, ready, &colors, &stops, window, cx);
+                    paint(&card, ready, &colors, &stops, &picks, window, cx);
                 }
             },
         )
