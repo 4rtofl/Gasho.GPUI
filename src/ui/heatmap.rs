@@ -58,12 +58,13 @@ pub(super) fn activity_heatmap(
         .into_any_element()
 }
 
-/// The width of the names of the weekdays beside the cells: of one letter in Japanese, of three in English.
+/// The width of the names of the weekdays beside the cells: of one letter in Japanese, of three in English, of more in
+/// some languages.
 pub(super) fn label_width() -> f32 {
-    if dates::weekdays().iter().all(|name| name.chars().count() == 1) {
-        20.
-    } else {
-        30.
+    let letters = dates::weekdays().iter().map(|name| name.chars().count()).max();
+    match letters {
+        None | Some(0 | 1) => 20.,
+        Some(letters) => 30. + 6. * letters.saturating_sub(3) as f32,
     }
 }
 

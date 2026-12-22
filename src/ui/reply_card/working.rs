@@ -150,9 +150,8 @@ pub(super) fn render(
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(MUTED_FG())
                             .children(
-                                i18n::text("turns-now")
-                                    .chars()
-                                    .map(|c| div().mr(px(0.025 * 11.)).child(SharedString::from(c.to_string()))),
+                                (apart(&i18n::text("turns-now")).into_iter())
+                                    .map(|letter| div().mr(px(0.025 * 11.)).child(SharedString::from(letter))),
                             ),
                     )
                     .child(words),
@@ -182,6 +181,16 @@ pub(super) fn render(
         )
         .children(body)
         .into_any_element()
+}
+
+/// The characters of `text`, to be spaced apart: all of it as one in the scripts of India and Thailand, whose letters are
+/// drawn joined, or over one another.
+fn apart(text: &str) -> Vec<String> {
+    if text.contains(|c: char| matches!(c, '\u{900}'..='\u{e7f}')) {
+        vec![text.to_owned()]
+    } else {
+        text.chars().map(String::from).collect()
+    }
 }
 
 /// What a call's state is called on its row in a step (`STEP_STATUS_WORDS`), as its circle's `title` says.

@@ -751,7 +751,7 @@ fn claude_limits(
                     .items_start()
                     .justify_between()
                     .gap_2()
-                    .child(div().tw_text_xs().text_color(rgb(AMBER_400)).child(problem))
+                    .child(div().min_w_0().tw_text_xs().text_color(rgb(AMBER_400)).child(problem))
                     .when(notes.reread, |b| {
                         b.child(
                             div()
