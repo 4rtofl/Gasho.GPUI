@@ -1548,6 +1548,9 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                                         )
                                         .child(
                                             div()
+                                                .id(("registered-repo-path", i))
+                                                .debug_selector(|| "registered-repo-path".into())
+                                                .tooltip(super::tooltip::text(r.path.clone()))
                                                 .truncate()
                                                 .font_family(MONO)
                                                 .tw_text_xs()
@@ -4841,6 +4844,18 @@ mod root_tests {
         for field in ["repo-field-m1", "repo-field-m2"] {
             assert!(cx.debug_bounds(field).is_some(), "{field}");
         }
+    }
+
+    // gasho-web's `title` of a registered repository's path, which the list cuts.
+    #[gpui::test]
+    fn a_registered_repository_s_whole_path_is_said_under_the_pointer(app: &mut gpui::TestAppContext) {
+        let path = "/home/me/work/a-folder-of-folders/another-folder-in-it/and-the-repository-at-the-end";
+        let (_, cx) = repos_window(
+            app,
+            vec![json!({"id": "m1", "name": "box", "connected": true, "repos": [{"path": path}], "folderRepos": []})],
+        );
+        let (said, _) = super::super::tooltip::said_over(cx, "registered-repo-path").expect("the whole path");
+        assert_eq!(said, path);
     }
 
     // gasho-web's `MachineRepos`: a working server whose gasho-daemon tells no repositories (`repos` undefined) is too

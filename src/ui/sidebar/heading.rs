@@ -370,7 +370,7 @@ impl Root {
                     launch,
                 })
             }
-            Err(e) => self.open_failed_launch(launch, Some(format!("起動できませんでした: {e}")), vec![], cx),
+            Err(e) => self.open_failed_launch(launch, Some(e.to_string()), vec![], cx),
         }
         cx.notify();
     }

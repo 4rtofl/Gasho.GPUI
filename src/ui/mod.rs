@@ -744,7 +744,7 @@ impl Launcher {
                 self.notice = Some(with_warning("起動しました", &result.warning))
             }
             LaunchOutcome::NeedsTrust => {}
-            LaunchOutcome::Failed(error) => self.error = Some(format!("起動できませんでした: {error}").into()),
+            LaunchOutcome::Failed(error) => self.error = Some(error.into()),
         }
         None
     }
@@ -7415,17 +7415,24 @@ impl Root {
         cx.notify();
     }
 
-    /// Picks another machine in the open launcher: its first folder, and the default agent there.
+    /// Picks another machine in the open launcher: its first folder, and the default agent there. What is typed in the
+    /// form's fields and the tool open stay (gasho-web's `onChange`).
     fn launcher_machine(&mut self, machine: &str, cx: &mut Context<Self>) {
-        let Some(launcher) = self.launcher_mut().filter(|l| !l.busy() && l.machine != machine) else {
+        let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        let placement = launcher.placement;
-        let made = std::mem::take(&mut launcher.made);
-        self.open_launcher(machine, "", placement, cx);
-        if let Some(launcher) = self.launcher_mut() {
-            launcher.made = made;
-        }
+        let Some(launcher) = (live.launcher.as_mut()).filter(|l| !l.busy() && l.machine != machine) else {
+            return;
+        };
+        let picked = live.machines.list.iter().find(|m| m.id == machine);
+        *launcher = Launcher {
+            folder: (machine.into(), picked.and_then(|m| m.folders.first().cloned())),
+            tool: launcher.tool,
+            made: std::mem::take(&mut launcher.made),
+            ..Launcher::new(machine, launcher.placement)
+        };
+        live.read_account_usage(Some(machine));
+        cx.notify();
     }
 
     /// Closes the launcher, unless something waits for its answer: it stays open to show it.
@@ -7458,7 +7465,6 @@ impl Root {
     /// Sends what `build` makes of a new `requestId` for the launcher: the `requestId`, once sent.
     fn send_for_launcher(
         &mut self,
-        what: &str,
         build: impl FnOnce(&str, &Launcher, &Machines) -> ClientToHub,
         cx: &mut Context<Self>,
     ) -> Option<String> {
@@ -7477,7 +7483,7 @@ impl Root {
                 Some(request_id)
             }
             Err(e) => {
-                launcher.error = Some(format!("{what}: {e}").into());
+                launcher.error = Some(e.to_string().into());
                 None
             }
         }
@@ -7525,7 +7531,6 @@ impl Root {
         }
         let mut launch = None;
         let sent = self.send_for_launcher(
-            "起動できませんでした",
             |request_id, _, machines| {
                 let made = Launch {
                     machine,
@@ -7554,11 +7559,7 @@ impl Root {
         else {
             return;
         };
-        let sent = self.send_for_launcher(
-            "起動できませんでした",
-            |request_id, _, machines| launch.message(request_id, true, machines),
-            cx,
-        );
+        let sent = self.send_for_launcher(|request_id, _, machines| launch.message(request_id, true, machines), cx);
         if let (Some(request_id), Some(launcher)) = (sent, self.launcher_mut()) {
             launcher.flow.sent(launch, request_id, true);
         }
@@ -8266,7 +8267,7 @@ impl Root {
                     handed: false,
                 })
             }
-            Err(e) => live.tab_launch_error = Some(format!("起動できませんでした: {e}").into()),
+            Err(e) => live.tab_launch_error = Some(e.to_string().into()),
         }
         cx.notify();
     }
