@@ -2488,6 +2488,7 @@ mod history {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
+                live(root).machines.list = vec![machine()].into();
                 let why = live(root)
                     .send(&ClientToHub::SessionInterrupt {
                         request_id: "r".into(),

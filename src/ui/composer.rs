@@ -4405,16 +4405,21 @@ mod question_tests {
         // Three lines of `text-[11px] leading-relaxed` in `py-2`.
         let lines = px(3. * 11. * 1.625 + 16.);
         assert!((frame.size.height - lines).abs() < px(1.5), "{frame:?}");
+        // From the frame's corner: the cards' own box may scroll with it.
+        let scrolled =
+            |cx: &mut VisualTestContext| at(cx, "question-preview-text-0").origin - at(cx, "question-preview-0").origin;
+        let unscrolled = scrolled(cx);
         scroll(cx, -60., 0.);
-        assert_eq!(at(cx, "question-preview-text-0").left(), text.left() - px(60.));
+        assert_eq!(scrolled(cx), unscrolled - gpui::point(px(60.), px(0.)));
 
         click(&root, cx, "option-0-1");
         settle(&root, cx);
         let (frame, text) = (at(cx, "question-preview-0"), at(cx, "question-preview-text-0"));
         assert_eq!(frame.size.height, px(240.));
         assert!(text.size.height > frame.size.height);
+        let unscrolled = scrolled(cx);
         scroll(cx, 0., -60.);
-        assert_eq!(at(cx, "question-preview-text-0").top(), text.top() - px(60.));
+        assert_eq!(scrolled(cx), unscrolled - gpui::point(px(0.), px(60.)));
     }
 
     // The band's buttons: 回答する sends what is chosen (the words only where they are chosen), 答えずに止める denies.
