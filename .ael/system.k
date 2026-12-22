@@ -127,6 +127,8 @@ impl.Bind(ref.component("screen_state")) {
         impl.glob("src/state.rs")
         impl.glob("src/terminal.rs")
         impl.glob("src/transcript_group.rs")
+        impl.glob("src/trial.rs")
+        impl.glob("src/trial/**")
         impl.glob("src/turns.rs")
         impl.glob("src/usage.rs")
         impl.glob("src/work_steps.rs")
