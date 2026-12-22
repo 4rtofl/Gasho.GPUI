@@ -1,0 +1,235 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! A file that the file open in the Viewer holds, as an archive holds its files: opened over the one that holds it, to
+//! which closing it goes back, or saved. It is taken out by a process of its own (`reader.rs`).
+//!
+//! For a format whose files hold others: its line in `formats::take`, and [`Root::open_inner_file`] and
+//! [`Root::save_inner_file`] where they are pressed.
+
+use std::io::{self, Read};
+use std::path::Path;
+use std::process::{ChildStdout, Command};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+use gasho_gpui::attachment::guess_mime;
+use gasho_gpui::hub;
+use gpui::{Context, ImageFormat, Task};
+
+use super::super::attached_image::AttachedViewer;
+use super::super::{Detail, MediaEntry, Root, decoded};
+use super::formats::Format;
+use super::local::local_name;
+use super::reader::{self, Failure, Untaken};
+use super::{FileViewer, MAX_BYTES, Stage, TOO_LARGE, format_for};
+
+/// How long a file is written to where it is saved before it is given up. One of any size is saved, unlike one shown.
+const SAVED_WITHIN: Duration = Duration::from_secs(10 * 60);
+const NO_IMAGE: &str = "画像を表示できませんでした。壊れている可能性があります。";
+
+/// Where a file held by another is.
+#[derive(Clone)]
+pub(super) struct InnerFile {
+    /// The format of the file that holds it, and its bytes.
+    pub(super) format: &'static Format,
+    pub(super) bytes: Arc<Vec<u8>>,
+    /// Which of its files it is, as `formats::take` is told.
+    pub(super) part: usize,
+}
+
+impl InnerFile {
+    /// The file, taken out by `command`, unless it is larger than the Viewer opens.
+    pub(super) fn take(&self, command: Command, stop: &AtomicBool) -> Result<Vec<u8>, String> {
+        let keep = |file: ChildStdout| {
+            let mut bytes = Vec::new();
+            // One larger than its archive says is given up here.
+            match file.take(MAX_BYTES + 1).read_to_end(&mut bytes) {
+                Ok(_) if bytes.len() as u64 > MAX_BYTES => Err(TOO_LARGE.to_owned()),
+                Ok(_) => Ok(bytes),
+                Err(error) => Err(error.to_string()),
+            }
+        };
+        reader::take(command, self.bytes.clone(), keep, reader::WITHIN, stop).map_err(|untaken| match untaken {
+            Untaken::Refused(why) => why,
+            Untaken::Failed(failure) => failure.said().to_owned(),
+        })
+    }
+
+    /// What saves the file where it is told, as it is taken out: it is never held whole, however large it is.
+    pub(super) fn saving(&self) -> impl FnOnce(&Path) -> Result<u64, hub::Error> + Send + use<> {
+        let command = reader::take_command(self.format, self.part);
+        let bytes = self.bytes.clone();
+        move |to: &Path| {
+            hub::write_whole(to, |file| {
+                let mut file = file.try_clone().map_err(|error| hub::Error::Other(error.to_string()))?;
+                let keep =
+                    move |mut taken: ChildStdout| io::copy(&mut taken, &mut file).map_err(|error| error.to_string());
+                // It goes on once the Viewer is closed, as what is saved from gasho-hub does.
+                reader::take(command, bytes, keep, SAVED_WITHIN, &AtomicBool::new(false)).map_err(|untaken| {
+                    hub::Error::Other(match untaken {
+                        Untaken::Refused(why) => why,
+                        Untaken::Failed(Failure::TimedOut) => "10 分たっても終わらないので、止めました。".into(),
+                        Untaken::Failed(_) => "ファイルを取り出す処理が、途中で止まりました。".into(),
+                    })
+                })
+            })
+        }
+    }
+}
+
+/// The type of the image `name`, when it is one that opens as the images of the conversation do.
+fn image_type(name: &str) -> Option<&'static str> {
+    guess_mime(name).filter(|mime| ImageFormat::from_mime_type(mime).is_some())
+}
+
+/// Closes what is open over the file that holds it, and nothing else: false when nothing is.
+pub(in crate::ui) fn close_inner(detail: &mut Detail) -> bool {
+    if close_image(detail) {
+        return true;
+    }
+    let viewing = &mut detail.file_viewing;
+    let Some(holder) = viewing.under.pop() else {
+        return false;
+    };
+    viewing.open = Some(holder);
+    true
+}
+
+/// Closes the image opened from the file that holds it, which is then kept no longer: false when there is none.
+pub(super) fn close_image(detail: &mut Detail) -> bool {
+    let Some(key) = detail.file_viewing.image.take() else {
+        return false;
+    };
+    detail.media.make_mut().remove(&key);
+    detail.attached.take_if(|image| image.path == key).is_some()
+}
+
+impl Root {
+    /// Opens `file`, `size` bytes called `name`, over the file in the Viewer that holds it, as a file of its format opens
+    /// from the conversation. `path` says where it is, that file's path first, and is no other's.
+    pub(super) fn open_inner_file(
+        &mut self,
+        file: InnerFile,
+        path: String,
+        name: String,
+        size: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let stop = Arc::new(AtomicBool::new(false));
+        let image = image_type(&name).filter(|_| size <= MAX_BYTES);
+        let (stage, reading) = match (image, format_for(&name, size)) {
+            (Some(mime), _) => (
+                Stage::Reading,
+                Self::read_inner_image(file.clone(), path.clone(), mime, stop.clone(), cx),
+            ),
+            (None, Ok(format)) => (
+                Stage::Reading,
+                Self::read_inner_file(file.clone(), format, stop.clone(), cx),
+            ),
+            (None, Err(why)) => (Stage::Said(why.into()), Task::ready(())),
+        };
+        let Some(viewing) = self.detail_mut().map(|detail| &mut detail.file_viewing) else {
+            return;
+        };
+        // Closed meanwhile, the file that holds it leaves it nothing to go back to.
+        let Some(holder) = viewing.open.take() else {
+            return;
+        };
+        viewing.under.push(holder);
+        viewing.open = Some(FileViewer {
+            path,
+            name,
+            inner: Some(file),
+            size: Some(size),
+            stage,
+            stop,
+            opening: false,
+            pressed: false,
+            _reading: reading,
+        });
+        cx.notify();
+    }
+
+    fn read_inner_file(
+        file: InnerFile,
+        format: &'static Format,
+        stop: Arc<AtomicBool>,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        let take = reader::take_command(file.format, file.part);
+        let read = reader::command(format, 0);
+        let stopped = stop.clone();
+        let read = cx.background_executor().spawn(async move {
+            let bytes = file.take(take, &stopped)?;
+            super::contents(read, bytes, &stopped)
+        });
+        cx.spawn(async move |this, cx| {
+            let read = read.await;
+            this.update(cx, |this, cx| this.viewed_file_read(&stop, format, read, cx))
+                .ok();
+        })
+    }
+
+    fn read_inner_image(
+        file: InnerFile,
+        key: String,
+        mime: &'static str,
+        stop: Arc<AtomicBool>,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        let take = reader::take_command(file.format, file.part);
+        let svg_renderer = cx.svg_renderer();
+        let stopped = stop.clone();
+        let read = cx.background_executor().spawn(async move {
+            file.take(take, &stopped)
+                .map(|bytes| decoded(&key, mime, bytes, svg_renderer))
+        });
+        cx.spawn(async move |this, cx| {
+            let read = read.await;
+            this.update(cx, |this, cx| this.inner_image_read(&stop, read, cx)).ok();
+        })
+    }
+
+    /// Shows the image, over the file that holds it, as the images of the conversation are shown over the window.
+    fn inner_image_read(
+        &mut self,
+        stop: &Arc<AtomicBool>,
+        read: Result<(String, MediaEntry), String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(viewer) = self.file_viewer_of(stop) else {
+            return;
+        };
+        cx.notify();
+        let (key, image) = match read {
+            Ok((key, MediaEntry::Loaded(image))) => (key, image),
+            Ok(_) => {
+                viewer.stage = Stage::Said(NO_IMAGE.into());
+                return;
+            }
+            Err(why) => {
+                viewer.stage = Stage::Said(why.into());
+                return;
+            }
+        };
+        let name = viewer.name.clone();
+        self.images.push(image.clone());
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        let viewing = &mut detail.file_viewing;
+        viewing.open = viewing.under.pop();
+        viewing.image = Some(key.clone());
+        detail.media.make_mut().insert(key.clone(), MediaEntry::Loaded(image));
+        detail.attached = Some(AttachedViewer::new(key, name));
+    }
+
+    /// Asks where to save `file`, first called by `name` alone: where it was in the file that holds it, as `../../a`,
+    /// does not say where it goes. `path` is as [`Self::open_inner_file`] is told it.
+    pub(super) fn save_inner_file(&mut self, file: &InnerFile, path: String, name: &str, cx: &mut Context<Self>) {
+        self.save_as(path, local_name(name), file.saving(), cx);
+    }
+}

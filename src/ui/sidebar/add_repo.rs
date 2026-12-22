@@ -1046,7 +1046,9 @@ impl Root {
         }
         let in_settings = settings::replaces_list(&self.settings_page(live));
         self.close_modal(cx);
-        self.close_viewer(cx);
+        if let Some(detail) = self.detail_mut() {
+            detail.stop_viewing();
+        }
         if in_settings {
             self.leave_settings(cx);
         }

@@ -14,6 +14,11 @@ license = "MPL-2.0"
 async-channel = "2"
 # EasyUI's components (src/ui), themed in Gasho's colors.
 egpui = "0.3.5"
+# The names in a zip made on Windows in Japanese, in Shift_JIS (src/ui/file_viewer/archive.rs): the version gpui 0.3.0
+# already brings in Cargo.lock.
+encoding_rs = { version = "0.8", optional = true }
+# A tar.gz and a zip in the Viewer (src/ui/file_viewer/archive.rs): the version ureq already brings in Cargo.lock.
+flate2 = { version = "1.1", optional = true }
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["x11", "wayland", "font-kit"] }
 # The words a double click picks in the conversation (src/ui/conversation_pick.rs), by ICU's dictionary in Chinese and
@@ -32,11 +37,19 @@ serde = { version = "1", features = ["derive"] }
 # The check of a reply's `gasho-ui` block (src/reply_visual/check.rs) reads its JSON as JavaScript does: the keys in their
 # order, the numbers to the last bit. gpui 0.3.0 already has `preserve_order` on.
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+# A 7z in the Viewer (src/ui/file_viewer/archive.rs), only read: LZMA and LZMA2, which 7-Zip writes unless told
+# otherwise, and no password.
+sevenz-rust2 = { version = "0.29", default-features = false, optional = true }
+# A tar.gz in the Viewer (src/ui/file_viewer/archive.rs), which writes no file and so needs no `xattr`.
+tar = { version = "0.4.47", default-features = false, optional = true }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 ureq = "3"
 url = "2.5"
 vt100 = "0.18.1"
 webpki-roots = "1"
+# A zip in the Viewer (src/ui/file_viewer/archive.rs): Deflate, which every zip is made with unless told otherwise, and
+# no password.
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"], optional = true }
 
 # Whether the OS asks for less motion (src/reduced_motion.rs), read by the crates gpui 0.3.0 already reads the OS with,
 # at its versions and features: gpui reads nothing of it.
@@ -77,7 +90,7 @@ usvg = { version = "0.49", default-features = false }
 default = ["just-chat"]
 just-chat = ["dep:gasho-gpui-just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
-canary = []
+canary = ["dep:encoding_rs", "dep:flate2", "dep:sevenz-rust2", "dep:tar", "dep:zip"]
 
 [dependencies.gasho-gpui-just-chat]
 path = "plugins/just-chat"

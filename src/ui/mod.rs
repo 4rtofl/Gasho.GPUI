@@ -5188,19 +5188,35 @@ impl Root {
     /// As [`Self::save_sent_file`], of any file `/media/` reads, its destination first called `suggested`.
     fn save_file_as(&mut self, path: String, suggested: String, cx: &mut Context<Self>) {
         let agent = self.download_agent.clone();
-        let op_id = self.next_op_id();
-        let Screen::Connected(live) = &mut self.screen else {
+        let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let Some((machine_info, _)) = live.open_session() else {
-            return;
-        };
-        if !machine_info.connected {
+        if !live.open_session().is_some_and(|(machine, _)| machine.connected) {
             return;
         }
+        let Some(detail) = &live.detail else {
+            return;
+        };
         let server = live.connected.server.clone();
         let device = live.connected.device.clone();
-        let Some(detail) = &mut live.detail else {
+        let machine = detail.transcript.machine.clone();
+        let session_id = detail.transcript.session_id.clone();
+        let from = path.clone();
+        let save = move |dest: &Path| hub::download_media(&agent, &server, &device, &machine, &session_id, &from, dest);
+        self.save_as(path, suggested, save, cx);
+    }
+
+    /// Prompts for a local destination, first called `suggested`, and has `save` write a file there. `path` is what the
+    /// file is known by while it is saved.
+    fn save_as(
+        &mut self,
+        path: String,
+        suggested: String,
+        save: impl FnOnce(&Path) -> Result<u64, hub::Error> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let op_id = self.next_op_id();
+        let Some(detail) = self.detail_mut() else {
             return;
         };
         if detail.saving_file.is_some() {
@@ -5208,7 +5224,7 @@ impl Root {
         }
         let machine = detail.transcript.machine.clone();
         let session_id = detail.transcript.session_id.clone();
-        detail.saving_file = Some((op_id, path.clone()));
+        detail.saving_file = Some((op_id, path));
         detail.error = None;
         detail.notice = None;
         let dir = default_download_dir();
@@ -5245,22 +5261,8 @@ impl Root {
                     return;
                 }
             };
-            let dest_for_work = picked.clone();
-            let path_for_work = path.clone();
-            let machine_for_work = machine.clone();
-            let session_for_work = session_id.clone();
-            let download = cx.background_executor().spawn(async move {
-                hub::download_media(
-                    &agent,
-                    &server,
-                    &device,
-                    &machine_for_work,
-                    &session_for_work,
-                    &path_for_work,
-                    &dest_for_work,
-                )
-            });
-            let result = download.await;
+            let dest = picked.clone();
+            let result = cx.background_executor().spawn(async move { save(&dest) }).await;
             this.update(cx, |this, cx| {
                 if let Some(detail) = this.detail_mut()
                     && detail.transcript.is_for(&machine, &session_id)
@@ -8494,7 +8496,9 @@ impl Root {
     }
 
     fn close_viewer(&mut self, cx: &mut Context<Self>) {
-        if let Some(detail) = self.detail_mut() {
+        if let Some(detail) = self.detail_mut()
+            && !trial::close_inner_file(detail)
+        {
             detail.stop_viewing();
         }
         cx.notify();

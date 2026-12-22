@@ -617,14 +617,24 @@ pub fn download_media(
             format!("ファイルを取得できませんでした（{status}）: {}", clip(why, 200))
         }));
     }
-    let (mut file, tmp_path) = create_sibling_temp(dest)?;
     let mut reader = response.body_mut().as_reader();
-    let written = match io::copy(&mut reader, &mut file).and_then(|n| file.flush().map(|()| n)) {
+    write_whole(dest, |file| {
+        io::copy(&mut reader, file)
+            .and_then(|n| file.flush().map(|()| n))
+            .map_err(|e| other(format!("ファイルを保存し切れませんでした: {e}")))
+    })
+}
+
+/// Has `write` write the file `dest`, which it takes the place of once complete: it is staged into a sibling temporary
+/// file.
+pub fn write_whole(dest: &Path, write: impl FnOnce(&mut File) -> Result<u64, Error>) -> Result<u64, Error> {
+    let (mut file, tmp_path) = create_sibling_temp(dest)?;
+    let written = match write(&mut file) {
         Ok(written) => written,
         Err(e) => {
             drop(file);
             let _ = std::fs::remove_file(&tmp_path);
-            return Err(other(format!("ファイルを保存し切れませんでした: {e}")));
+            return Err(e);
         }
     };
     drop(file);

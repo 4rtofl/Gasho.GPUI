@@ -10,7 +10,10 @@
 //! The file is read through gasho-hub's `/media/`: its size first, then its bytes when a format may read that many. The
 //! bytes are read into what is shown by a process of its own (`reader.rs`). Closing the Viewer stops both.
 
+mod archive;
+mod archive_pane;
 mod formats;
+mod inner;
 mod local;
 mod memory;
 mod reader;
@@ -19,6 +22,7 @@ mod tests;
 mod text;
 
 use std::path::Path;
+use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -29,7 +33,10 @@ use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
 use gpui::{AnyElement, Context, FontWeight, Pixels, SharedString, Size, Task, Window, div, prelude::*, px, rgba};
 
+use self::archive_pane::ArchivePane;
 use self::formats::{Contents, Format, kind};
+pub(super) use self::inner::close_inner;
+use self::inner::{InnerFile, close_image};
 use self::text::TextPane;
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
@@ -51,6 +58,10 @@ pub(crate) fn read_if_asked() {
 #[derive(Default)]
 pub(super) struct FileViewing {
     open: Option<FileViewer>,
+    /// The files that hold the one open, the first opened first: closing it goes back to the last.
+    under: Vec<FileViewer>,
+    /// The image opened from the file open, by its key among the images of the conversation.
+    image: Option<String>,
     panel: Option<PanelFile>,
 }
 
@@ -76,6 +87,8 @@ struct FileViewer {
     /// Where it is on the working server, and what it is called.
     path: String,
     name: String,
+    /// What takes it out of the file that holds it, whose path its own begins with: it is on no server by itself.
+    inner: Option<InnerFile>,
     /// Once gasho-hub has told it.
     size: Option<u64>,
     stage: Stage,
@@ -91,6 +104,7 @@ struct FileViewer {
 enum Stage {
     Reading,
     Text(Box<TextPane>),
+    Archive(Box<ArchivePane>),
     /// Why what is in the file is not shown.
     Said(SharedString),
 }
@@ -102,12 +116,14 @@ impl Drop for FileViewer {
 }
 
 impl FileViewer {
-    /// The file's kind and its size.
+    /// The file's kind and its size, and those of the files it holds.
     fn facts(&self) -> String {
-        match self.size {
-            Some(size) => format!("{} · {}", kind(&self.name), format_bytes(size)),
-            None => kind(&self.name),
+        let mut facts = vec![kind(&self.name)];
+        facts.extend(self.size.map(format_bytes));
+        if let Stage::Archive(pane) = &self.stage {
+            facts.push(pane.facts());
         }
+        facts.join(" · ")
     }
 
     /// Whether another app may open it: not one it would run, nor one too large to be kept for that.
@@ -126,6 +142,14 @@ fn format_for(name: &str, size: u64) -> Result<&'static Format, &'static str> {
         Some(format) => Ok(format),
         None => Err(NOT_SHOWN),
     }
+}
+
+/// What `command` ([`reader::command`]) reads `bytes` into, with them, or why it does not.
+fn contents(command: Command, bytes: Vec<u8>, stop: &AtomicBool) -> Result<(Contents, Arc<Vec<u8>>), String> {
+    let bytes = Arc::new(bytes);
+    reader::read(command, bytes.clone(), reader::WITHIN, stop)
+        .map(|contents| (contents, bytes))
+        .map_err(|failure| failure.said().to_owned())
 }
 
 /// A file on a working server, read through gasho-hub.
@@ -186,8 +210,11 @@ pub(super) fn text_focused(detail: &Detail, window: &Window) -> bool {
     matches!(&detail.file_viewing.open, Some(FileViewer { stage: Stage::Text(pane), .. }) if pane.is_focused(window))
 }
 
+/// Closes the file open and those that hold it.
 pub(super) fn close(detail: &mut Detail) {
+    close_image(detail);
     detail.file_viewing.open = None;
+    detail.file_viewing.under.clear();
 }
 
 impl Root {
@@ -221,6 +248,7 @@ impl Root {
         detail.file_viewing.open = Some(FileViewer {
             path,
             name,
+            inner: None,
             size,
             stage: Stage::Reading,
             stop,
@@ -248,7 +276,7 @@ impl Root {
             let Ok(Some(format)) = this.update(cx, |this, cx| this.viewed_file_sized(&stop, size, cx)) else {
                 return;
             };
-            let command = reader::command(format);
+            let command = reader::command(format, 0);
             let stopped = stop.clone();
             let read = cx
                 .background_executor()
@@ -256,20 +284,22 @@ impl Root {
                     let bytes = remote
                         .read(format.max_bytes, &stopped)
                         .map_err(|error| error.to_string())?;
-                    reader::read(command, bytes, reader::WITHIN, &stopped).map_err(|failure| failure.said().to_owned())
+                    contents(command, bytes, &stopped)
                 })
                 .await;
-            this.update(cx, |this, cx| this.viewed_file_read(&stop, read, cx)).ok();
+            this.update(cx, |this, cx| this.viewed_file_read(&stop, format, read, cx))
+                .ok();
         })
     }
 
-    /// The Viewer whose file `stop` stops the reading of, while it is open.
+    /// The Viewer whose file `stop` stops the reading of, while it is open, also under one it holds.
     fn file_viewer_of(&mut self, stop: &Arc<AtomicBool>) -> Option<&mut FileViewer> {
-        self.detail_mut()?
-            .file_viewing
+        let viewing = &mut self.detail_mut()?.file_viewing;
+        viewing
             .open
-            .as_mut()
-            .filter(|viewer| Arc::ptr_eq(&viewer.stop, stop))
+            .iter_mut()
+            .chain(&mut viewing.under)
+            .find(|viewer| Arc::ptr_eq(&viewer.stop, stop))
     }
 
     /// Shows the size gasho-hub told, or why it did not: the format that is to read the file.
@@ -298,15 +328,28 @@ impl Root {
         }
     }
 
-    fn viewed_file_read(&mut self, stop: &Arc<AtomicBool>, read: Result<Contents, String>, cx: &mut Context<Self>) {
+    /// Shows what the file, whose bytes come with it, was read into by `format`, or why it was not.
+    fn viewed_file_read(
+        &mut self,
+        stop: &Arc<AtomicBool>,
+        format: &'static Format,
+        read: Result<(Contents, Arc<Vec<u8>>), String>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(viewer) = self.file_viewer_of(stop) else {
             return;
         };
         viewer.stage = match read {
-            Ok(Contents::Text(text)) if text.is_empty() => Stage::Said("空のファイルです。".into()),
-            Ok(Contents::Text(text)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
-            Ok(Contents::Unknown) => Stage::Said(NOT_SHOWN.into()),
-            Err(why) => Stage::Said(why.into()),
+            Ok((Contents::Text(text), _)) if text.is_empty() => Stage::Said("空のファイルです。".into()),
+            Ok((Contents::Text(text), _)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
+            Ok((Contents::Archive(listing), _)) if listing.rows.is_empty() => {
+                Stage::Said("ファイルが 1 つも入っていません。".into())
+            }
+            Ok((Contents::Archive(listing), bytes)) => {
+                Stage::Archive(Box::new(ArchivePane::new(format, bytes, listing)))
+            }
+            Ok((Contents::Unknown, _)) => Stage::Said(NOT_SHOWN.into()),
+            Ok((Contents::Refused(why), _)) | Err(why) => Stage::Said(why.into()),
         };
         cx.notify();
     }
@@ -318,28 +361,53 @@ impl Root {
         }
     }
 
+    fn viewed_archive(&mut self) -> Option<&mut ArchivePane> {
+        match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
+            Stage::Archive(pane) => Some(pane.as_mut()),
+            _ => None,
+        }
+    }
+
+    /// What comes of the button pressed is shown in the Viewer.
+    fn viewed_file_pressed(&mut self) -> Option<&FileViewer> {
+        let viewer = self.detail_mut()?.file_viewing.open.as_mut()?;
+        viewer.pressed = true;
+        Some(viewer)
+    }
+
     fn save_viewed_file(&mut self, cx: &mut Context<Self>) {
-        let Some(viewer) = self.detail_mut().and_then(|detail| detail.file_viewing.open.as_mut()) else {
+        let Some(viewer) = self.viewed_file_pressed() else {
             return;
         };
-        viewer.pressed = true;
-        let (path, name) = (viewer.path.clone(), viewer.name.clone());
-        self.save_file_as(path, name, cx);
+        let (path, name, inner) = (viewer.path.clone(), viewer.name.clone(), viewer.inner.clone());
+        match inner {
+            Some(file) => self.save_inner_file(&file, path, &name, cx),
+            None => self.save_file_as(path, name, cx),
+        }
     }
 
     /// Saves the file for the app the OS has for its format, and has that app open it; also once the Viewer is closed.
     fn open_viewed_file_elsewhere(&mut self, cx: &mut Context<Self>) {
-        let Some(viewer) = self.detail_ref().and_then(|detail| detail.file_viewing.open.as_ref()) else {
+        let Some(detail) = self.detail_ref() else {
+            return;
+        };
+        let Some(viewer) = &detail.file_viewing.open else {
             return;
         };
         if viewer.opening || !viewer.opens_elsewhere() {
             return;
         }
         let (name, stop) = (viewer.name.clone(), viewer.stop.clone());
-        let Some(remote) = self.remote(&viewer.path) else {
-            return;
+        let (machine, session_id) = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
+        let save: Box<dyn FnOnce(&Path) -> Result<u64, hub::Error> + Send> = match &viewer.inner {
+            Some(file) => Box::new(file.saving()),
+            None => {
+                let Some(remote) = self.remote(&viewer.path) else {
+                    return;
+                };
+                Box::new(move |to: &Path| remote.save(to))
+            }
         };
-        let (machine, session_id) = (remote.machine.clone(), remote.session_id.clone());
         if let Some(detail) = self.detail_mut() {
             detail.error = None;
             detail.notice = None;
@@ -349,9 +417,7 @@ impl Root {
             viewer.pressed = true;
         }
         cx.notify();
-        let kept = cx
-            .background_executor()
-            .spawn(async move { local::keep(&name, |to| remote.save(to)) });
+        let kept = cx.background_executor().spawn(async move { local::keep(&name, save) });
         cx.spawn(async move |this, cx| {
             let kept = kept.await;
             this.update(cx, |this, cx| {
@@ -592,6 +658,9 @@ fn render_stage(
                 .bg(SURFACE())
                 .child(pane.render(&viewer.name, &root.files, detail, cx));
         }
+        Stage::Archive(pane) => {
+            return stage.bg(SURFACE()).child(pane.render(window.width >= px(640.), cx));
+        }
         Stage::Said(said) => said.clone(),
         Stage::Reading => "読み込み中…".into(),
     };
@@ -617,6 +686,8 @@ fn render_info(
     online: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
+    // The bytes of a file held by another are here already.
+    let online = online || viewer.inner.is_some();
     let text = matches!(viewer.stage, Stage::Text(_));
     let facts = viewer.facts();
     let selector = format!("file-viewer-facts {facts}");

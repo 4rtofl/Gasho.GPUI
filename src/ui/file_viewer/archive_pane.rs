@@ -1,0 +1,297 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! The files of an archive in the Viewer, in their folders: a folder pressed is folded or unfolded, and a file pressed
+//! opens over the list (`inner.rs`), or is saved by its button.
+
+use std::collections::HashSet;
+use std::ops::Range;
+use std::sync::Arc;
+
+use gasho_gpui::file_text::format_bytes;
+use gasho_gpui::image_view::is_attached_image;
+use gpui::{AnyElement, Context, ScrollHandle, div, prelude::*, px};
+
+use super::super::anim::HoverColorsExt;
+use super::super::dock_panel::panel_button;
+use super::super::icons::icon;
+use super::super::lazy_rows::lazy_rows;
+use super::super::scrollbar::ScrollbarsExt;
+use super::super::theme::{FOREGROUND, MUTED_FG, SKY_400, SURFACE_RAISED, TwText, border, rgb};
+use super::super::{Root, tooltip};
+use super::archive::{Listing, Row};
+use super::formats::Format;
+use super::inner::InnerFile;
+
+/// How high a row is, a folder's and a file's: the button to save a file, 26px high, does not make its row higher.
+const ROW_HEIGHT: f32 = 37.;
+/// How far a row is from the one of the folder it is in, up to the depth where its name would have no room left.
+const STEP: f32 = 18.;
+const DEEPEST: usize = 16;
+
+pub(super) struct ArchivePane {
+    /// The archive the files are taken out of, and its format.
+    format: &'static Format,
+    bytes: Arc<Vec<u8>>,
+    listing: Listing,
+    /// The folders folded, by the number of their row.
+    folded: HashSet<usize>,
+    /// The rows in no folded folder.
+    shown: Vec<usize>,
+    scroll: ScrollHandle,
+}
+
+impl ArchivePane {
+    pub(super) fn new(format: &'static Format, bytes: Arc<Vec<u8>>, listing: Listing) -> Self {
+        Self {
+            format,
+            bytes,
+            folded: HashSet::new(),
+            shown: (0..listing.rows.len()).collect(),
+            listing,
+            scroll: ScrollHandle::new(),
+        }
+    }
+
+    /// How many files there are, and how large they are once taken out.
+    pub(super) fn facts(&self) -> String {
+        format!(
+            "ファイル {} 件 · 展開すると {}",
+            self.listing.files,
+            format_bytes(self.listing.size)
+        )
+    }
+
+    fn fold(&mut self, folder: usize) {
+        if !self.folded.remove(&folder) {
+            self.folded.insert(folder);
+        }
+        self.shown = shown(&self.listing.rows, &self.folded);
+    }
+
+    /// Where the row `at` is in the archive: `images/shot.png`.
+    fn path(&self, at: usize) -> String {
+        let mut names = vec![self.listing.rows[at].name.as_str()];
+        let mut depth = self.listing.rows[at].depth;
+        for row in self.listing.rows[..at].iter().rev() {
+            if depth == 0 {
+                break;
+            }
+            // Among the rows before it, the last one less deep is the folder it is in.
+            if row.depth < depth {
+                names.push(&row.name);
+                depth = row.depth;
+            }
+        }
+        names.reverse();
+        names.join("/")
+    }
+
+    /// `wide`: there is room for when each was changed.
+    pub(super) fn render(&self, wide: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+        let rows = lazy_rows(
+            self.shown.len(),
+            cx.processor(move |root: &mut Root, rows: Range<usize>, _, cx| {
+                let can_save = root.detail_ref().is_some_and(|detail| detail.saving_file.is_none());
+                root.viewed_archive()
+                    .map(|pane| pane.rows(rows, wide, can_save, cx))
+                    .unwrap_or_default()
+            }),
+        );
+        let cut = self.listing.cut.then(|| {
+            format!(
+                "ファイルが多いので、{} 行めまで表示しています。",
+                self.listing.rows.len()
+            )
+        });
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("file-viewer-archive")
+                    .debug_selector(|| "file-viewer-archive".into())
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .restrict_scroll_to_axis()
+                    .track_scroll(&self.scroll)
+                    .child(rows)
+                    .scrollbars()
+                    .handle(&self.scroll),
+            )
+            .children(cut.map(|cut| {
+                div()
+                    .flex_none()
+                    .px_3()
+                    .py_2()
+                    .border_t_1()
+                    .border_color(border())
+                    .tw_text_xs()
+                    .text_color(MUTED_FG())
+                    .child(cut)
+            }))
+    }
+
+    fn rows(&self, rows: Range<usize>, wide: bool, can_save: bool, cx: &Context<Root>) -> Vec<AnyElement> {
+        rows.filter_map(|i| self.shown.get(i))
+            .map(|&at| self.row(at, wide, can_save, cx))
+            .collect()
+    }
+
+    fn row(&self, at: usize, wide: bool, can_save: bool, cx: &Context<Root>) -> AnyElement {
+        let row = &self.listing.rows[at];
+        let folded = self.folded.contains(&at);
+        let (mark, color) = match row.file {
+            None if folded => ("folder", rgb(SKY_400)),
+            None => ("folder-open", rgb(SKY_400)),
+            Some(_) if is_attached_image(&row.name) => ("file-image", MUTED_FG()),
+            Some(_) => ("file-text", MUTED_FG()),
+        };
+        let chevron = row
+            .file
+            .is_none()
+            .then(|| icon(if folded { "chevron-right" } else { "chevron-down" }, 14., MUTED_FG()));
+        let save = row.file.map(|_| {
+            let name = row.name.clone();
+            panel_button(("file-viewer-entry-save", at), can_save)
+                .debug_selector(move || format!("file-viewer-entry-save {name}"))
+                .tooltip(tooltip::text("この端末に保存する"))
+                .child("保存")
+                .when(can_save, |b| {
+                    b.on_click(cx.listener(move |this, _, _, cx| {
+                        // Its row would open it.
+                        cx.stop_propagation();
+                        this.save_archived_file(at, cx);
+                    }))
+                })
+        });
+        let name = row.name.clone();
+        div()
+            .id(("file-viewer-entry", at))
+            .debug_selector(move || format!("file-viewer-entry {name}"))
+            .h(px(ROW_HEIGHT))
+            .flex()
+            .items_center()
+            .gap_2()
+            .pl(px(12. + STEP * row.depth.min(DEEPEST) as f32))
+            .pr_3()
+            .border_b_1()
+            .border_color(border())
+            .cursor_pointer()
+            .hover_now(|b| b.bg(SURFACE_RAISED()))
+            .child(div().flex_none().w(px(14.)).children(chevron))
+            .child(icon(mark, 16., color))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .tw_text_sm()
+                    .text_color(FOREGROUND())
+                    .child(row.name.clone()),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .gap_3()
+                    .tw_text_xs()
+                    .tabular_nums()
+                    .text_color(MUTED_FG())
+                    .children(row.file.map(|file| format_bytes(file.size)))
+                    .children(row.modified.clone().filter(|_| wide).map(|modified| {
+                        // The sizes before it end in one column.
+                        div().w(px(144.)).whitespace_nowrap().text_right().child(modified)
+                    })),
+            )
+            .child(div().flex_none().w(px(52.)).flex().justify_end().children(save))
+            .on_click(cx.listener(move |this, _, _, cx| this.press_archived(at, cx)))
+            .into_any_element()
+    }
+}
+
+/// The rows in no folder of `folded`.
+fn shown(rows: &[Row], folded: &HashSet<usize>) -> Vec<usize> {
+    // How deep the folded folder is that the rows are in, while they are in one.
+    let mut within = None;
+    let mut shown = Vec::new();
+    for (at, row) in rows.iter().enumerate() {
+        if within.is_some_and(|depth| row.depth > depth) {
+            continue;
+        }
+        within = folded.contains(&at).then_some(row.depth);
+        shown.push(at);
+    }
+    shown
+}
+
+impl Root {
+    /// The file at the row `at` of the archive in the Viewer: what takes it out, where it is, its name and its size.
+    fn archived_file(&mut self, at: usize) -> Option<(InnerFile, String, String, u64)> {
+        let archive = self.detail_ref()?.file_viewing.open.as_ref()?.path.clone();
+        let pane = self.viewed_archive()?;
+        let row = pane.listing.rows.get(at)?;
+        let file = row.file?;
+        let inner = InnerFile {
+            format: pane.format,
+            bytes: pane.bytes.clone(),
+            part: file.part,
+        };
+        Some((
+            inner,
+            format!("{archive}/{}", pane.path(at)),
+            row.name.clone(),
+            file.size,
+        ))
+    }
+
+    /// The row `at` is pressed: a file opens, and a folder is folded or unfolded.
+    fn press_archived(&mut self, at: usize, cx: &mut Context<Self>) {
+        if let Some((file, path, name, size)) = self.archived_file(at) {
+            self.open_inner_file(file, path, name, size, cx);
+        } else if let Some(pane) = self.viewed_archive() {
+            pane.fold(at);
+            cx.notify();
+        }
+    }
+
+    fn save_archived_file(&mut self, at: usize, cx: &mut Context<Self>) {
+        let Some((file, path, name, _)) = self.archived_file(at) else {
+            return;
+        };
+        self.viewed_file_pressed();
+        self.save_inner_file(&file, path, &name, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folded_folder_hides_what_it_holds_and_no_more() {
+        let rows: Vec<Row> = [("a", 0), ("b", 1), ("1", 2), ("2", 1), ("c", 0), ("3", 1), ("4", 0)]
+            .map(|(name, depth)| Row {
+                name: name.into(),
+                depth,
+                modified: None,
+                file: None,
+            })
+            .into();
+        let names = |folded: &[usize]| {
+            shown(&rows, &folded.iter().copied().collect())
+                .into_iter()
+                .map(|at| rows[at].name.as_str())
+                .collect::<String>()
+        };
+        assert_eq!(names(&[]), "ab12c34");
+        assert_eq!(names(&[1]), "ab2c34");
+        assert_eq!(names(&[0]), "ac34");
+        // `b`, folded, stays so in `a`, folded too.
+        assert_eq!(names(&[0, 1, 4]), "ac4");
+    }
+}

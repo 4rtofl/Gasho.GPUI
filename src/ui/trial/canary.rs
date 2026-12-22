@@ -162,6 +162,11 @@ pub(in crate::ui) fn close_file(detail: &mut Detail) {
     viewer::close(detail);
 }
 
+/// Closes a file or an image opened from an archive in the Viewer, which is then shown again: false when none is open.
+pub(in crate::ui) fn close_inner_file(detail: &mut Detail) -> bool {
+    viewer::close_inner(detail)
+}
+
 pub(in crate::ui) fn file_viewer(
     root: &Root,
     online: bool,

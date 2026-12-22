@@ -34,6 +34,18 @@ pub struct AttachedViewer {
     drag: Option<gpui::Point<Pixels>>,
 }
 
+impl AttachedViewer {
+    pub(super) fn new(path: String, name: String) -> Self {
+        Self {
+            path,
+            name,
+            view: None,
+            stage: None,
+            drag: None,
+        }
+    }
+}
+
 /// What the viewer shows in the image's place while it has none to show: nothing while it is read (gasho-web's image is
 /// not shown until it has come), and why it cannot be shown when it cannot.
 #[derive(Debug, PartialEq)]
@@ -86,13 +98,7 @@ impl Root {
         };
         let read = online && matches!(detail.media.get(&path), None | Some(MediaEntry::Failed));
         detail.viewer = None;
-        detail.attached = Some(AttachedViewer {
-            path: path.clone(),
-            name,
-            view: None,
-            stage: None,
-            drag: None,
-        });
+        detail.attached = Some(AttachedViewer::new(path.clone(), name));
         if read {
             self.spawn_media(path, cx);
         }
