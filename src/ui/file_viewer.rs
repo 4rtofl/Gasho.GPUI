@@ -10,13 +10,18 @@
 //! The file is read through gasho-hub's `/media/`: its size first, then its bytes when a format may read that many. The
 //! bytes are read into what is shown by a process of its own (`reader.rs`). Closing the Viewer stops both.
 //!
-//! A text that is also drawn as what it says, as a JSON is as a tree, is drawn so in the file panel too (`views.rs`).
+//! A text that is also drawn as what it says, as a JSON is as a tree, is drawn so in the file panel too (`views.rs`). A
+//! Mermaid's diagram is also drawn in the texts that have one (`diagram_fence.rs`), and opens over the window from them.
 
+mod diagram;
+mod diagram_fence;
+mod diagram_pane;
 mod formats;
 mod json;
 mod json_pane;
 mod local;
 mod memory;
+mod mermaid;
 mod reader;
 #[cfg(test)]
 mod tests;
@@ -36,6 +41,8 @@ use gpui::{
     AnyElement, Context, Entity, FontWeight, Pixels, SharedString, Size, Task, Window, div, prelude::*, px, rgba,
 };
 
+use self::diagram::Drawing;
+use self::diagram_fence::Fences;
 use self::formats::{Contents, Format, MAX_TEXT, kind};
 use self::text::TextPane;
 use self::views::{View, only_text};
@@ -46,6 +53,7 @@ use super::input::TextInput;
 use super::theme::{MUTED_FG, RADIUS_XL, RED_400, SURFACE, TwText, border, rgb};
 use super::{Detail, Root, Screen, SidePanel, enter, icons::icon, tooltip};
 
+pub(super) use self::diagram_fence::render as render_fence;
 pub(super) use self::views::PanelView;
 
 /// The largest file whose contents are read, whatever its format.
@@ -63,6 +71,8 @@ pub(crate) fn read_if_asked() {
 pub(super) struct FileViewing {
     open: Option<FileViewer>,
     panel: Option<PanelFile>,
+    /// The diagrams in its texts.
+    fences: Fences,
 }
 
 /// The file opened last in the file panel.
@@ -82,10 +92,10 @@ enum PanelFileAt {
     Readable,
 }
 
-/// A file open over the whole window.
+/// A file open over the whole window, or a diagram of a text or of the file panel.
 struct FileViewer {
-    /// Where it is on the working server, and what it is called.
-    path: String,
+    /// Where the file is on the working server: a diagram opened by itself is none to save or to open elsewhere.
+    path: Option<String>,
     name: String,
     /// Once gasho-hub has told it.
     size: Option<u64>,
@@ -272,7 +282,7 @@ impl Root {
         };
         detail.stop_viewing();
         detail.file_viewing.open = Some(FileViewer {
-            path,
+            path: Some(path),
             name,
             size,
             stage: Stage::Reading,
@@ -281,6 +291,29 @@ impl Root {
             pressed: false,
             _reading: reading,
         });
+        cx.notify();
+    }
+
+    /// Opens a diagram drawn elsewhere, called `name`, over the whole window.
+    fn open_diagram(&mut self, drawing: Arc<Drawing>, name: SharedString, cx: &mut Context<Self>) {
+        let text = Box::new(TextPane::new(&drawing.text, cx));
+        let view = View::diagram(drawing, name.clone(), None, cx);
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        detail.stop_viewing();
+        detail.file_viewing.open = Some(FileViewer {
+            path: None,
+            name: name.to_string(),
+            size: None,
+            stage: Stage::Drawn(view, Some(text)),
+            stop: Arc::default(),
+            opening: false,
+            pressed: false,
+            _reading: Task::ready(()),
+        });
+        // It is the diagram that was pressed, also where files were last shown as their text.
+        self.set_file_source(false, cx);
         cx.notify();
     }
 
@@ -364,6 +397,11 @@ impl Root {
                 let text = (text.len() <= MAX_TEXT).then(|| Box::new(TextPane::new(text, cx)));
                 Stage::Drawn(View::json(document, cx), text)
             }
+            Ok(Contents::Mermaid(diagram)) => {
+                let text = Box::new(TextPane::new(&diagram.text, cx));
+                let name = SharedString::from(viewer.name.clone());
+                Stage::Drawn(View::diagram(Drawing::new(diagram), name, None, cx), Some(text))
+            }
             Ok(Contents::Refused(why)) => Stage::Said(why.into()),
             Ok(Contents::Unknown) => Stage::Said(NOT_SHOWN.into()),
             Err(why) => Stage::Said(why.into()),
@@ -383,8 +421,11 @@ impl Root {
         let Some(viewer) = self.detail_mut().and_then(|detail| detail.file_viewing.open.as_mut()) else {
             return;
         };
+        let Some(path) = viewer.path.clone() else {
+            return;
+        };
         viewer.pressed = true;
-        let (path, name) = (viewer.path.clone(), viewer.name.clone());
+        let name = viewer.name.clone();
         self.save_file_as(path, name, cx);
     }
 
@@ -397,7 +438,7 @@ impl Root {
             return;
         }
         let (name, stop) = (viewer.name.clone(), viewer.stop.clone());
-        let Some(remote) = self.remote(&viewer.path) else {
+        let Some(remote) = viewer.path.as_deref().and_then(|path| self.remote(path)) else {
             return;
         };
         let (machine, session_id) = (remote.machine.clone(), remote.session_id.clone());
@@ -566,7 +607,7 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                 .child(
                     div()
                         .id("file-viewer-title")
-                        .tooltip(tooltip::text(viewer.path.clone()))
+                        .when_some(viewer.path.clone(), |b, path| b.tooltip(tooltip::text(path)))
                         .flex_1()
                         .min_w_0()
                         .truncate()
@@ -693,8 +734,11 @@ fn render_info(
         Stage::Drawn(_, text) => (text.is_some(), true),
         Stage::Reading | Stage::Said(_) => (false, false),
     };
-    let facts = viewer.facts();
-    let selector = format!("file-viewer-facts {facts}");
+    let facts = viewer.path.is_some().then(|| {
+        let facts = viewer.facts();
+        let selector = format!("file-viewer-facts {facts}");
+        div().debug_selector(move || selector).child(facts)
+    });
     let can_open = online && !viewer.opening;
     let open = viewer.opens_elsewhere().then(|| {
         panel_button("file-viewer-open-elsewhere", can_open)
@@ -714,14 +758,16 @@ fn render_info(
     });
     let saving = detail.saving_file.is_some();
     let can_save = online && !saving;
-    let save = panel_button("file-viewer-save", can_save)
-        .debug_selector(|| "file-viewer-save".into())
-        .tooltip(tooltip::text("この端末に保存する"))
-        .child(icon("download", 14., MUTED_FG()))
-        .child(if saving { "保存中…" } else { "保存" })
-        .when(can_save, |b| {
-            b.on_click(cx.listener(|this, _, _, cx| this.save_viewed_file(cx)))
-        });
+    let save = viewer.path.is_some().then(|| {
+        panel_button("file-viewer-save", can_save)
+            .debug_selector(|| "file-viewer-save".into())
+            .tooltip(tooltip::text("この端末に保存する"))
+            .child(icon("download", 14., MUTED_FG()))
+            .child(if saving { "保存中…" } else { "保存" })
+            .when(can_save, |b| {
+                b.on_click(cx.listener(|this, _, _, cx| this.save_viewed_file(cx)))
+            })
+    });
     div()
         .flex()
         .flex_wrap()
@@ -731,7 +777,7 @@ fn render_info(
         .tw_text_xs()
         .tabular_nums()
         .text_color(MUTED_FG())
-        .child(div().debug_selector(move || selector).child(facts))
+        .children(facts)
         // It goes to the right by itself, and the buttons with it.
         .when(text, |b| b.child(view_options(&root.files, drawn, cx)))
         .child(
@@ -741,7 +787,7 @@ fn render_info(
                 .items_center()
                 .gap(px(6.))
                 .children(open)
-                .child(save),
+                .children(save),
         )
 }
 

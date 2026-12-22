@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::json;
+use super::{json, mermaid};
 
 /// The largest text shown as one, as gasho-daemon reads one for the file panel.
 pub(super) const MAX_TEXT: usize = 1024 * 1024;
@@ -24,6 +24,8 @@ pub(super) enum Contents {
     },
     /// A JSON, or a JSON on each line, to be drawn as a tree.
     Json(json::Document),
+    /// A Mermaid's text that says a diagram.
+    Mermaid(mermaid::Diagram),
     /// Why the file cannot be read: it has a password, or is broken.
     Refused(String),
     /// The bytes are not of the format.
@@ -62,6 +64,13 @@ static FORMATS: &[Format] = &[
         read: json::read_lines,
     },
     Format {
+        id: mermaid::FORMAT,
+        takes: |name| has_extension(name, &["mmd", "mermaid"]),
+        max_bytes: MAX_TEXT as u64,
+        too_large: "大きすぎるので、中身は表示しません。Mermaid の図を表示できるのは、1MB までです。",
+        read: mermaid::read,
+    },
+    Format {
         id: "text",
         takes: |_| true,
         max_bytes: MAX_TEXT as u64,
@@ -81,7 +90,7 @@ impl Format {
 }
 
 /// A text as gasho-daemon tells one for the file panel: UTF-8, with no NUL.
-fn text(bytes: Vec<u8>) -> Contents {
+pub(super) fn text(bytes: Vec<u8>) -> Contents {
     match String::from_utf8(bytes) {
         Ok(text) if !text.contains('\0') => Contents::Text(text),
         _ => Contents::Unknown,

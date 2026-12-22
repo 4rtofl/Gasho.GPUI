@@ -295,6 +295,9 @@ impl Md<'_> {
                     };
                     return Flowed::new(drawn, 16., 16.);
                 }
+                if let Some(diagram) = super::trial::diagram(key, lang, code, *open, self, path) {
+                    return Flowed::new(diagram, 16., 16.);
+                }
                 Flowed::new(self.code_block(key, lang, code, path), 16., 16.)
             }
             Block::List(list) => self.list(key, list, place, numbered, path),

@@ -1,0 +1,139 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! A diagram as the window has it: a Mermaid's text read by a process of its own (`mermaid.rs`), painted away from the
+//! window as large as it is seen, and saved as a picture.
+
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+
+use gasho_gpui::image_view::{Point, Size};
+use gpui::{App, Context, RenderImage, SharedString, Task};
+use resvg::tiny_skia::{Color, Pixmap, Transform};
+use resvg::usvg;
+
+use super::super::{Root, default_download_dir};
+use super::formats::{Contents, Format};
+use super::mermaid::{self, Diagram, FAILED, GROUND, TOO_LONG};
+use super::reader::{self, Failure};
+
+/// How many times as large as it is laid out a diagram is saved, and the most pixels of a side.
+const SAVED_SCALE: f32 = 2.;
+const SAVED_SIDE: f32 = 8192.;
+
+pub(super) struct Drawing {
+    pub(super) text: SharedString,
+    /// As it is laid out: what a scale of 1 shows.
+    pub(super) size: Size,
+    svg: String,
+    /// `svg` read, as it is first painted: a large one takes longer than a frame.
+    tree: OnceLock<Option<usvg::Tree>>,
+}
+
+impl Drawing {
+    pub(super) fn new(diagram: Diagram) -> Arc<Self> {
+        Arc::new(Self {
+            text: diagram.text.into(),
+            size: Size {
+                width: diagram.width,
+                height: diagram.height,
+            },
+            svg: diagram.svg,
+            tree: OnceLock::new(),
+        })
+    }
+
+    /// Its part `size` large from `from` on, with `scale` pixels for each of its own.
+    fn painted(&self, from: Point, size: Size, scale: f32) -> Option<Pixmap> {
+        // Its letters are shapes: it needs no font.
+        let read = || usvg::Tree::from_str(&self.svg, &usvg::Options::default()).ok();
+        let tree = self.tree.get_or_init(read).as_ref()?;
+        let side = |length: f32| (length * scale).ceil().max(1.) as u32;
+        let mut pixmap = Pixmap::new(side(size.width), side(size.height))?;
+        let [_, red, green, blue] = GROUND.to_be_bytes();
+        pixmap.fill(Color::from_rgba8(red, green, blue, 0xff));
+        let to = Transform::from_scale(scale, scale).pre_translate(-from.x, -from.y);
+        resvg::render(tree, to, &mut pixmap.as_mut());
+        Some(pixmap)
+    }
+
+    /// As [`Self::painted`], for the window to draw.
+    pub(super) fn picture(&self, from: Point, size: Size, scale: f32) -> Option<Arc<RenderImage>> {
+        let pixmap = self.painted(from, size, scale)?;
+        let (width, height) = (pixmap.width(), pixmap.height());
+        let mut pixels = pixmap.take();
+        // gpui's are BGRA. None is see-through, the ground being under them all.
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+        }
+        let image = image::RgbaImage::from_raw(width, height, pixels)?;
+        Some(Arc::new(RenderImage::new(vec![image::Frame::new(image)])))
+    }
+
+    fn png(&self) -> Option<Vec<u8>> {
+        let scale = SAVED_SCALE.min(SAVED_SIDE / self.size.width.max(self.size.height));
+        self.painted(Point::default(), self.size, scale)?.encode_png().ok()
+    }
+}
+
+/// Asks where to save the diagram called `name`, and writes it there as a PNG: what came of it, once somewhere was
+/// picked.
+pub(super) fn save(drawing: Arc<Drawing>, name: &str, cx: &App) -> Task<Option<Result<SharedString, SharedString>>> {
+    let suggested = Path::new(name).with_extension("png");
+    let picked = cx.prompt_for_new_path(&default_download_dir(), suggested.to_str());
+    cx.spawn(async move |cx| {
+        let to = match picked.await {
+            Ok(Ok(Some(to))) => to,
+            Ok(Ok(None)) | Err(_) => return None,
+            Ok(Err(e)) => return Some(Err(format!("保存先ダイアログを開けませんでした: {e}").into())),
+        };
+        let path = to.clone();
+        let written = cx.background_executor().spawn(async move {
+            let png = drawing.png().ok_or("画像にできませんでした")?;
+            std::fs::write(path, png).map_err(|e| e.to_string())
+        });
+        Some(match written.await {
+            Ok(()) => Ok(format!("保存しました: {}", to.display()).into()),
+            Err(e) => Err(format!("保存できませんでした: {e}").into()),
+        })
+    })
+}
+
+/// A Mermaid's text being read, which stops as this is dropped.
+pub(super) struct Reading {
+    stop: Arc<AtomicBool>,
+    _task: Task<()>,
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Reads `text`, a Mermaid's, by a process of its own, and gives `then` its diagram, or why it is shown as a text alone.
+pub(super) fn read_apart(
+    text: SharedString,
+    cx: &Context<Root>,
+    then: impl FnOnce(&mut Root, Result<Arc<Drawing>, SharedString>, &mut Context<Root>) + 'static,
+) -> Reading {
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopped = stop.clone();
+    let command = Format::by_id(mermaid::FORMAT).map(reader::command);
+    let read = cx.background_executor().spawn(async move {
+        let bytes = text.as_bytes().to_vec();
+        match command.map(|command| reader::read(command, bytes, reader::WITHIN, &stopped)) {
+            Some(Ok(Contents::Mermaid(diagram))) => Ok(Drawing::new(diagram)),
+            Some(Ok(Contents::OnlyText { why, .. })) => Err(why.into()),
+            Some(Err(Failure::TimedOut)) => Err(TOO_LONG.into()),
+            _ => Err(FAILED.into()),
+        }
+    });
+    let task = cx.spawn(async move |this, cx| {
+        let read = read.await;
+        this.update(cx, |this, cx| then(this, read, cx)).ok();
+    });
+    Reading { stop, _task: task }
+}

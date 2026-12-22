@@ -29,10 +29,10 @@ use gasho_gpui::{
     worktree::basename,
 };
 use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, Entity, FocusHandle, Focusable, Font, FontWeight,
-    Image, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, PinchEvent, Pixels,
-    PromptButton, PromptLevel, RenderImage, ScrollEvent, ScrollHandle, SharedString, Subscription, Task, TextRun,
-    Window, canvas, div, img, prelude::*, px, relative, rgba,
+    AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, Div, Entity, FocusHandle, Focusable, Font,
+    FontWeight, Image, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, PinchEvent,
+    Pixels, PromptButton, PromptLevel, RenderImage, ScrollEvent, ScrollHandle, SharedString, Stateful, Subscription,
+    Task, TextRun, Window, canvas, div, img, prelude::*, px, relative, rgba,
 };
 
 use super::anim::{GroupHoverExt, HoverColorsExt, Hovered};
@@ -1079,7 +1079,7 @@ impl Root {
         cx.notify();
     }
 
-    fn set_file_source(&mut self, source: bool, cx: &mut Context<Self>) {
+    pub(super) fn set_file_source(&mut self, source: bool, cx: &mut Context<Self>) {
         if self.files.source != source {
             self.files.source = source;
             self.files.pick.ends = None;
@@ -1765,40 +1765,10 @@ pub(super) fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root
         .items_center()
         .gap(px(6.))
         .when(format_toggle, |b| {
-            b.child(
-                div()
-                    .flex()
-                    .overflow_hidden()
-                    .rounded(px(RADIUS_LG))
-                    .border_1()
-                    .border_color(border())
-                    .children(
-                        [(false, "表示", "eye"), (true, "テキスト", "code")].map(|(source, label, name)| {
-                            let on = files.source == source;
-                            let group = SharedString::from(format!("file-source-{source}"));
-                            div()
-                                .id(("file-source", usize::from(source)))
-                                .debug_selector(move || format!("file-source-{}", usize::from(source)))
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .px_2()
-                                .py_1()
-                                .when(source, |b| b.border_l_1().border_color(border()))
-                                .text_color(rgb(if on { FOREGROUND() } else { MUTED_FG() }))
-                                .when(on, |b| b.bg(SURFACE_RAISED()))
-                                .cursor_pointer()
-                                .hover_group(group.clone())
-                                .hover_now(|b| b.text_color(FOREGROUND()))
-                                .child(
-                                    icon(name, 14., rgb(if on { FOREGROUND() } else { MUTED_FG() }))
-                                        .group_hover_now(group, |icon| icon.text_color(FOREGROUND())),
-                                )
-                                .child(label)
-                                .on_click(cx.listener(move |this, _, _, cx| this.set_file_source(source, cx)))
-                        }),
-                    ),
-            )
+            b.child(view_toggle("file", "file-source", files.source, |half, source| {
+                half.on_click(cx.listener(move |this, _, _, cx| this.set_file_source(source, cx)))
+                    .into_any_element()
+            }))
         })
         .child(
             panel_button("file-wrap", true)
@@ -1813,6 +1783,46 @@ pub(super) fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root
                 .child("折り返す")
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_file_wrap(cx))),
         )
+}
+
+/// 「表示」 and 「テキスト」 (gasho-web's `ViewToggle`), the second lit while the text is shown (`source`). `press` has each
+/// show its own. `of`: what they are the halves for, in their ids.
+pub(super) fn view_toggle(
+    of: &str,
+    selector: &'static str,
+    source: bool,
+    press: impl Fn(Hovered<Stateful<Div>>, bool) -> AnyElement,
+) -> Div {
+    let halves = [(false, "表示", "eye"), (true, "テキスト", "code")].map(|(text, label, name)| {
+        let on = source == text;
+        let color = rgb(if on { FOREGROUND() } else { MUTED_FG() });
+        let id = SharedString::from(format!("{of}-source-{}", usize::from(text)));
+        let half = div()
+            .id(id.clone())
+            .debug_selector(move || format!("{selector}-{}", usize::from(text)))
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .when(text, |b| b.border_l_1().border_color(border()))
+            .text_color(color)
+            .when(on, |b| b.bg(SURFACE_RAISED()))
+            .cursor_pointer()
+            .hover_group(id.clone())
+            .hover_now(|b| b.text_color(FOREGROUND()))
+            .child(icon(name, 14., color).group_hover_now(id, |icon| icon.text_color(FOREGROUND())))
+            .child(label);
+        press(half, text)
+    });
+    div()
+        .flex()
+        .tw_text_xs()
+        .overflow_hidden()
+        .rounded(px(RADIUS_LG))
+        .border_1()
+        .border_color(border())
+        .children(halves)
 }
 
 /// The file changed since editing started (gasho-web's `ConflictNotice`): `refused`, the last save was refused for it.
