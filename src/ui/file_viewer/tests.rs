@@ -29,6 +29,10 @@ fn a_file_the_os_would_run_is_a_program_whatever_its_case_or_what_follows_its_na
         "a.dmg",
         "a.pkg",
         "a.lnk",
+        "a.msu",
+        "a.diagcab",
+        "a.pyzw",
+        "a.ahk",
         "report.pdf.exe",
         // Windows drops what ends these names as it saves them.
         "a.exe.",
@@ -210,7 +214,7 @@ mod reading {
 mod window {
     use std::process::Command;
     use std::sync::Arc;
-    use std::sync::atomic::Ordering;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
@@ -566,6 +570,29 @@ mod window {
         assert_eq!(viewing(&root, cx), (true, false));
     }
 
+    // The text is copied as the panel's is. The window, drawn again, takes the keys back from what it does not know.
+    #[test]
+    fn the_text_pressed_keeps_the_keys_that_copy_it() {
+        let hub = hub(&[("notes.txt", "hello")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"cat > /dev/null; printf '{"text":"hello\\nworld"}'"#)
+        });
+        attached(&root, cx, "notes.txt");
+        click(&root, cx, "attachment-chip");
+        click(&root, cx, "file-viewer-lines");
+        cx.simulate_keystrokes("ctrl-a");
+        redraw(&root, cx);
+        cx.simulate_keystrokes("ctrl-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some("hello\nworld")
+        );
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"), "Esc closes it all the same");
+    }
+
     // Condition 9.
     #[test]
     fn a_file_an_older_gasho_daemon_refuses_leaves_the_panel_as_it_was() {
@@ -600,5 +627,31 @@ mod window {
         redraw(&root, cx);
         assert!(!drawn(cx, "file-viewer"));
         assert!(drawn(cx, "panel-file-viewer"));
+    }
+
+    // Pressed, the panel's button always opens the Viewer, which says why it cannot read the file.
+    #[test]
+    fn a_file_gone_since_the_panel_read_it_is_said_so_in_the_viewer() {
+        let gone = Arc::new(AtomicBool::new(false));
+        let now = gone.clone();
+        let hub = Server::start(move |_| {
+            if now.load(Ordering::Relaxed) {
+                reply(404, "")
+            } else {
+                reply(200, "PK")
+            }
+        });
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        pressed_in_panel(&root, cx, "a.zip");
+        close(&root, cx);
+        gone.store(true, Ordering::Relaxed);
+        click(&root, cx, "panel-file-viewer");
+        assert!(drawn(
+            cx,
+            "file-viewer-said ファイルがありません（消されたか、移された）"
+        ));
+        close(&root, cx);
+        assert!(drawn(cx, "panel-file-viewer"), "it can be tried again");
     }
 }
