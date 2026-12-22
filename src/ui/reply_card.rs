@@ -522,7 +522,7 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
         })
         .child(header);
     if let Some(title) = turn.title {
-        card = card.child(heading(key, title, &detail.text_picks, scale).into_any_element());
+        card = card.child(heading(key, title, &drawn.detail.text_picks, scale).into_any_element());
     }
     if !body.is_empty() {
         card = card.child(

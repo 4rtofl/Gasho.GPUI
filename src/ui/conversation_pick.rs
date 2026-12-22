@@ -1364,6 +1364,7 @@ mod tests {
                 layout: TextLayout::default(),
                 align: TextAlign::Left,
                 clip: Bounds::default(),
+                boxes: Rc::default(),
                 in_button: buttons.contains(key),
             });
         }
@@ -1374,7 +1375,7 @@ mod tests {
     /// `upstream`.
     fn picked(picks: &TextPicks, unit: Unit, (key, at): (&'static str, usize), upstream: bool) -> String {
         {
-            let mut state = picks.0.borrow_mut();
+            let mut state = picks.state.borrow_mut();
             let ends = state.unit_at(unit, &Spot::new(&SharedString::from(key), at), upstream);
             state.ends = ends;
         }
@@ -1468,7 +1469,7 @@ mod tests {
         );
         let drag = |unit, (key, at): (&'static str, usize), (to_key, to): (&'static str, usize)| {
             {
-                let mut state = picks.0.borrow_mut();
+                let mut state = picks.state.borrow_mut();
                 state.unit = unit;
                 state.base = state.unit_at(unit, &Spot::new(&SharedString::from(key), at), false);
                 state.ends = state.base.clone();
