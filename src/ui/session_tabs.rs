@@ -1627,9 +1627,13 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
     let mark = open
         .filter(|_| live.machines.shows_agents())
         .and_then(|(_, s)| agent_mark("header-agent", s.agent()));
-    let account = open
-        .and_then(|(m, s)| other_account(m, s))
-        .map(|a| account_name(a).to_owned());
+    let account = open.and_then(|(m, s)| other_account(m, s)).map(|a| {
+        let title = match &a.api {
+            Some(api) => format!("このセッションの API 接続（{}）", api.model),
+            None => "このセッションのアカウント（既定でないもの）".to_owned(),
+        };
+        (account_name(a).to_owned(), title)
+    });
     div()
         .debug_selector(|| "session-header".into())
         .flex_none()
@@ -1696,7 +1700,7 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
                                         .truncate()
                                         .child(place),
                                 )
-                                .children(account.map(|name| {
+                                .children(account.map(|(name, title)| {
                                     div()
                                         .id("header-account")
                                         .debug_selector(|| "header-account".into())
@@ -1705,7 +1709,7 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
                                         .flex()
                                         .items_center()
                                         .gap_1()
-                                        .tooltip(tooltip::text("このセッションのアカウント（既定でないもの）"))
+                                        .tooltip(tooltip::text(title))
                                         .child(icon("circle-user-round", 12., MUTED_FG()))
                                         .child(div().max_w(px(224.)).truncate().child(name))
                                 })),
@@ -3521,6 +3525,7 @@ mod header_tests {
     use super::super::parts::window_for_test;
     use super::super::test_hub::temp_dir;
     use super::super::tests::root_for_test;
+    use super::super::tooltip::said_over;
     use super::*;
 
     /// A window `width` by `height` on s1 of the working server `machine` (m1), keeping its settings in `path`.
@@ -3703,6 +3708,34 @@ mod header_tests {
             assert!(titled(cx, selector), "{selector}");
         }
         assert!(!titled(cx, "meta-repo"), "the repository has none");
+    }
+
+    // The `title` of the header's account (`views/session.tsx`): of an API connection, with its model.
+    #[test]
+    fn the_header_s_account_says_whether_it_is_an_api_connection() {
+        for (account, says) in [
+            ("q1", "このセッションの API 接続（qwen3）"),
+            ("a1", "このセッションのアカウント（既定でないもの）"),
+        ] {
+            let mut app = TestAppContext::single();
+            let mut m1 = machine("0.11.0", json!({"account": account}));
+            m1.as_object_mut().unwrap().extend(
+                json!({
+                    "canPickAccount": true,
+                    "accounts": {"claude": {"accounts": [
+                        {"id": "home", "status": "available", "default": true},
+                        {"id": "a1", "status": "available", "default": false, "email": "work@example.com"},
+                        {"id": "q1", "status": "available", "default": false, "api": {"name": "社内", "model": "qwen3"}}
+                    ]}}
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            );
+            let (_, cx) = on(&mut app, WIDE, m1, None);
+            let (said, _) = said_over(cx, "header-account").expect("not its agent's default");
+            assert_eq!(said, says);
+        }
     }
 
     // gasho-web's `BackLink` is an `inline-flex` button on a line of the header's own text (16px, `leading-normal`):
