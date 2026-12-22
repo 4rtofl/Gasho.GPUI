@@ -461,18 +461,24 @@ impl Ui<'_> {
             .focus_ring(Some(&stop.focus))
             .ring_color(colors.accent)
             .inset();
+        // Rows end with a line of their own.
+        let last = children
+            .last()
+            .and_then(|&id| self.tree.node(id))
+            .map(|node| &node.part);
+        let lined = open && matches!(last, Some(Part::Rows(_)));
         div()
             .min_w_0()
             .mx(px(-pad))
             .border_t_1()
-            .border_b_1()
+            .when(!lined, |part| part.border_b_1())
             .border_color(colors.line)
             .child(head)
             .when(open, |part| {
                 part.child(
                     div()
                         .px(px(pad))
-                        .pb(px(16.))
+                        .pb(px(if lined { 0. } else { 16. }))
                         .text_size(px(13.))
                         .text_color(colors.soft)
                         .child(self.column(children, 12.)),
