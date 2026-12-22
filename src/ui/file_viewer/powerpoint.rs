@@ -82,7 +82,7 @@ fn fonts(parts: &HashMap<String, Arc<Vec<u8>>>) -> Vec<(String, Vec<u8>)> {
     let machine = office::Fonts::of_machine();
     let mut files = BTreeMap::new();
     for font in &named.fonts {
-        for file in machine.files(font) {
+        for (file, _) in machine.files(font) {
             files.entry(file).or_insert(font);
         }
     }
@@ -101,7 +101,11 @@ fn fonts(parts: &HashMap<String, Arc<Vec<u8>>>) -> Vec<(String, Vec<u8>)> {
         .map(|font| machine.files(font))
         .find(|files| !files.is_empty());
     let east_asian: Vec<Vec<u8>> = match east_asian {
-        Some(files) => files.iter().filter_map(|file| std::fs::read(file).ok()).collect(),
+        // Without the others in its file, as Meiryo UI in Meiryo's: 「」 would be the name of each of them.
+        Some(files) => files
+            .into_iter()
+            .filter_map(|(file, index)| Some(office::alone(std::fs::read(file).ok()?, index)))
+            .collect(),
         None => office::last_resort().into(),
     };
 
@@ -126,13 +130,15 @@ struct Named {
 impl Named {
     fn by(parts: &HashMap<String, Arc<Vec<u8>>>) -> Self {
         let mut named = Self::default();
-        // In an order that does not change: of the fonts of a script, the last one is kept, that of the body.
+        // In their order: the first theme is that of the slides, before those of the notes and of the handouts.
         let parts: BTreeMap<_, _> = parts.iter().filter(|(part, _)| part.ends_with(".xml")).collect();
         for (part, xml) in parts {
+            // Of the two fonts a theme has for a script, the last one is kept, that of the body.
+            let mut of_scripts = BTreeMap::new();
             for tag in String::from_utf8_lossy(xml).split('<') {
                 if let Some(font) = attribute(tag, " typeface=\"") {
                     if let Some(script) = attribute(tag, " script=\"") {
-                        named.of_scripts.insert(script.into(), font.into());
+                        of_scripts.insert(script.to_owned(), font.to_owned());
                     } else {
                         named.fonts.insert(font.into());
                     }
@@ -143,6 +149,9 @@ impl Named {
                     named.languages.insert(language.into());
                 }
             }
+            for (script, font) in of_scripts {
+                named.of_scripts.entry(script).or_insert(font);
+            }
         }
         named
     }
@@ -151,4 +160,57 @@ impl Named {
 /// What follows `start`, the name of an attribute as far as its quote, in `tag`.
 fn attribute<'a>(tag: &'a str, start: &str) -> Option<&'a str> {
     tag.split_once(start)?.1.split('"').next()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // As python-pptx leaves a deck of today's Office it adds notes to: these have a theme of their own.
+    #[test]
+    fn the_font_of_a_script_is_that_of_the_body_of_the_slides_and_not_of_the_notes() {
+        let theme = |title: &str, body: &str| {
+            let fonts =
+                [title, body].map(|font| format!(r#"<a:ea typeface=""/><a:font script="Jpan" typeface="{font}"/>"#));
+            Arc::new(fonts.concat().into_bytes())
+        };
+        let parts = HashMap::from([
+            (
+                "/ppt/theme/theme1.xml".to_owned(),
+                theme("游ゴシック Light", "游ゴシック"),
+            ),
+            (
+                "/ppt/theme/theme2.xml".to_owned(),
+                theme("ＭＳ Ｐゴシック", "ＭＳ Ｐゴシック"),
+            ),
+        ]);
+        assert_eq!(Named::by(&parts).of_scripts["Jpan"], "游ゴシック");
+    }
+
+    #[test]
+    fn a_font_is_taken_without_the_others_in_its_file() {
+        let mut file = [&b"ttcf"[..], &[0, 1, 0, 0], &[0, 0, 0, 2], &[0; 8]].concat();
+        for (index, mut font) in office::last_resort().into_iter().enumerate() {
+            let from = file.len() as u32;
+            file[12 + 4 * index..][..4].copy_from_slice(&from.to_be_bytes());
+            // Where each of its tables is, is told from the start of the file.
+            for table in 0..usize::from(font[5]) {
+                let place = &mut font[20 + 16 * table..][..4];
+                let at = from + u32::from_be_bytes([place[0], place[1], place[2], place[3]]);
+                place.copy_from_slice(&at.to_be_bytes());
+            }
+            file.extend(font);
+        }
+        let weights = |file: Vec<u8>| {
+            let mut fonts = fontdb::Database::new();
+            fonts.load_font_data(file);
+            fonts.faces().map(|face| face.weight).collect::<Vec<_>>()
+        };
+        let both = weights(file.clone());
+        assert_eq!(both.len(), 2);
+        assert_ne!(both[0], both[1]);
+        for index in [0, 1] {
+            assert_eq!(weights(office::alone(file.clone(), index as u32)), [both[index]]);
+        }
+    }
 }

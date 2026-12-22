@@ -62,8 +62,9 @@ impl Fonts {
         Self(fonts)
     }
 
-    /// The files of the font `name`: its regular, its bold and their italics. None if the machine does not have it.
-    pub(super) fn files(&self, name: &str) -> BTreeSet<PathBuf> {
+    /// The files of the font `name`, each with which of the fonts in it that is: its regular, its bold and their
+    /// italics. None if the machine does not have it.
+    pub(super) fn files(&self, name: &str) -> BTreeSet<(PathBuf, u32)> {
         [Weight::NORMAL, Weight::BOLD]
             .into_iter()
             .flat_map(|weight| [(weight, Style::Normal), (weight, Style::Italic)])
@@ -74,13 +75,25 @@ impl Fonts {
                     style,
                     ..Query::default()
                 })?;
-                match &self.0.face(face)?.source {
-                    Source::File(file) => Some(file.clone()),
+                let face = self.0.face(face)?;
+                match &face.source {
+                    Source::File(file) => Some((file.clone(), face.index)),
                     _ => None,
                 }
             })
             .collect()
     }
+}
+
+/// The font at `index` of those in `file`, without the others: a file of more than one begins with 「ttcf」, and has how
+/// many they are at 8 and where each is from 12 on, in 4 bytes each.
+pub(super) fn alone(mut file: Vec<u8>, index: u32) -> Vec<u8> {
+    let at = 12 + 4 * index as usize;
+    if file.starts_with(b"ttcf") && file.len() >= at + 4 {
+        file.copy_within(at..at + 4, 12);
+        file[8..12].copy_from_slice(&1u32.to_be_bytes());
+    }
+    file
 }
 
 /// A family that docxide-pdf and rpptx look for after every other one, for Chinese, Japanese and Korean text whose font
