@@ -3364,6 +3364,7 @@ impl Root {
                 }
                 if transcript_changed {
                     self.settle_open_pending();
+                    self.show_asked_post(cx);
                 }
                 if self.sync_pending_for_machines() {
                     self.schedule_pending_cleanup(cx);
@@ -3759,6 +3760,9 @@ impl Root {
             return;
         }
         let ordinary = matches!(route, Route::Session { .. });
+        if ordinary {
+            self.reactions.show_run = None;
+        }
         let same = self
             .detail_ref()
             .is_some_and(|d| d.transcript.machine == machine && d.transcript.session_id == session_id);
@@ -6295,6 +6299,7 @@ impl Root {
             self.show_session(&machine, &session_id, route, cx);
             return;
         }
+        self.reactions.show_run = None;
         self.keep_draft(cx);
         self.close_panel(cx);
         let Screen::Connected(live) = &mut self.screen else {
