@@ -8,13 +8,35 @@
 //! under them. A tile's name shows under it while the pointer is over it or the keys brought the focus to it, with what
 //! its mark tells of. Folded to icons, the sidebar has its rows as before.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
-use gpui::{AnyElement, App, Context, FocusHandle, SharedString, Window, div, prelude::*};
+use gpui::{
+    Anchor, AnyElement, App, Context, Div, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Role, SharedString,
+    Window, anchored, deferred, div, point, prelude::*, px,
+};
 
-use super::super::tab_stops::Stops;
-use super::super::{Command, Live, Root, Route};
-use super::items;
+use super::super::anim::{GroupHoverExt, HoverColors, HoverColorsExt};
+use super::super::focus_ring::{FocusRingExt, focus_visible};
+use super::super::icons::icon;
+use super::super::tab_stops::{BUTTON_KEYS, Stops, act, pressable};
+use super::super::theme::{AMBER, FOREGROUND, RADIUS_LG, SIDEBAR_BG, SURFACE_RAISED, alpha, rgb};
+use super::super::{Command, Live, Root, Route, Screen, SidebarState, accounts, plugins, tooltip};
+use super::{ROW_HEIGHT, items, more, route_page, row_text};
+
+/// The room between the tiles, and the narrowest one: a row has as many as leave each that much.
+const GAP: f32 = 4.;
+const NARROWEST: f32 = 32.;
+/// What the sidebar leaves around the tiles: 8 at each side, and its border.
+const AROUND: f32 = 8. * 2. + 1.;
+/// egpui's drawer: this wide, or this share of a narrower window.
+const DRAWER: f32 = 272.;
+const DRAWER_SHARE: f32 = 0.85;
+/// The room between a tile and its name under it, and between the name and the window's edges.
+const NAME_GAP: f32 = 6.;
+const EDGE: f32 = 8.;
+
+/// What names the tile of 「その他のツール」, which is no page.
+const MORE: &str = "more";
 
 /// What a tile has at its corner: a number, or a dot where what it tells is none.
 #[derive(Debug, Clone, PartialEq)]
@@ -22,6 +44,35 @@ struct Mark {
     count: Option<usize>,
     /// What it tells, said after the tile's name.
     says: String,
+}
+
+impl Mark {
+    /// `count` things to look at: `what` they are.
+    fn count(count: usize, what: &str) -> Self {
+        Self {
+            count: Some(count),
+            says: format!("{what}が {count} 件あります"),
+        }
+    }
+
+    fn dot(says: impl Into<String>) -> Self {
+        Self {
+            count: None,
+            says: says.into(),
+        }
+    }
+
+    /// What the badge of `item`'s row tells.
+    fn of(item: &items::Item, live: &Live) -> Option<Self> {
+        let badge = item.badge.as_deref()?;
+        Some(match badge.parse::<usize>() {
+            // Those the catalog no longer lists are counted too, and are no updates.
+            Ok(count) if item.page == "plugins" && count == plugins::update_count(live) => Self::count(count, "更新"),
+            Ok(count) => Self::count(count, "知らせ"),
+            // 端末's 「更新」.
+            Err(_) => Self::dot(format!("{badge}があります")),
+        })
+    }
 }
 
 /// What picking a tile does.
@@ -47,15 +98,86 @@ struct Tile {
 }
 
 impl Tile {
+    /// The item `page` that opens `route`, one the sidebar always has.
+    fn fixed(page: &'static str, label: &'static str, icon: &'static str, route: Route, live: &Live) -> Self {
+        Self {
+            page,
+            label,
+            icon,
+            mark: None,
+            current: live.route == route,
+            pick: Pick::Open(Command::Go(route)),
+        }
+    }
+
+    /// What it is known by, as its row is.
+    fn selector(&self) -> SharedString {
+        match self.pick {
+            Pick::Open(_) => format!("nav-{}", self.page).into(),
+            Pick::More => "sidebar-more".into(),
+        }
+    }
+
     /// Its name, and what its mark tells after `between`.
-    fn named(&self, _between: &str) -> String {
-        self.label.to_owned()
+    fn named(&self, between: &str) -> String {
+        match &self.mark {
+            Some(mark) => format!("{}{between}{}", self.label, mark.says),
+            None => self.label.to_owned(),
+        }
     }
 }
 
-/// The tiles, in the order of the rows ([`super::pages`]).
-fn tiles(_: &Root, _: &Live, _: &items::Items) -> Vec<Tile> {
-    Vec::new()
+/// The tiles, in the order of the rows ([`super::pages`]): the items shown, 「その他のツール」 while some are hidden, 設定,
+/// and, in the drawer, アカウント.
+fn tiles(root: &Root, live: &Live, items: &items::Items) -> Vec<Tile> {
+    let open = route_page(&live.route);
+    let mut tiles: Vec<Tile> = (items.shown.iter())
+        .map(|item| Tile {
+            page: item.page,
+            label: item.label,
+            icon: item.icon,
+            mark: Mark::of(item, live),
+            current: open == Some(item.page),
+            pick: Pick::Open(item.open.clone()),
+        })
+        .collect();
+    #[cfg(all(test, target_os = "linux", feature = "just-chat"))]
+    tiles.extend(tests::ADDED.with(|added| added.borrow().clone()));
+    if !items.hidden.is_empty() {
+        tiles.push(Tile {
+            page: MORE,
+            label: "その他のツール",
+            icon: "ellipsis",
+            mark: (items.hidden_badge() > 0).then(|| Mark::count(items.hidden_badge(), "知らせ")),
+            current: items.hides(open),
+            pick: Pick::More,
+        });
+    }
+    tiles.push(Tile::fixed("settings", "設定", "settings", Route::Settings, live));
+    if root.sidebar.narrow {
+        let login = accounts::needs_login(&live.machines.list, accounts::unified());
+        tiles.push(Tile {
+            mark: login.then(|| Mark::dot("要ログイン")),
+            ..Tile::fixed("accounts", "アカウント", "circle-user-round", Route::Accounts, live)
+        });
+    }
+    tiles
+}
+
+/// How many of `tiles` go in a row `inner` wide.
+fn columns(inner: f32, tiles: usize) -> u16 {
+    let fit = ((inner + GAP) / (NARROWEST + GAP)).floor() as u16;
+    fit.min(tiles as u16).max(1)
+}
+
+/// The width the tiles have once the sidebar, or the drawer, is as wide as it goes.
+fn inner_width(state: &SidebarState) -> f32 {
+    let width = if state.narrow {
+        DRAWER.min(state.window_width * DRAWER_SHARE)
+    } else {
+        state.shown_width()
+    };
+    width - AROUND
 }
 
 /// What the tiles keep while the app runs.
@@ -63,30 +185,321 @@ fn tiles(_: &Root, _: &Live, _: &items::Items) -> Vec<Tile> {
 pub(in crate::ui) struct Tiles {
     /// The focus of each tile, by its page.
     stops: Stops,
-    /// The screen a tile had the focus over last.
+    /// The tile under the pointer, and the one the keys brought the focus to, by their pages.
+    pointed: Cell<Option<&'static str>>,
+    keyed: Cell<Option<&'static str>>,
+    /// The screen a tile had the focus over last: another opened since, but by a tile, takes the keys.
     over: RefCell<Option<Route>>,
     /// Why how the items show, as picked last, could not be kept.
     pub(in crate::ui) error: Option<SharedString>,
 }
 
+impl Tiles {
+    fn point(&self, page: &'static str, over: bool) {
+        if over {
+            self.pointed.set(Some(page));
+        } else if self.pointed.get() == Some(page) {
+            self.pointed.set(None);
+        }
+    }
+
+    /// The tile whose name shows.
+    fn named(&self) -> Option<&'static str> {
+        self.pointed.get().or(self.keyed.get())
+    }
+}
+
 /// The tiles, in the place of the rows.
-pub(in crate::ui) fn render(_: &Root, _: &Live, _: &Context<Root>) -> AnyElement {
-    div().into_any_element()
+pub(in crate::ui) fn render(root: &Root, live: &Live, cx: &Context<Root>) -> AnyElement {
+    let state = &root.sidebar;
+    let items = items::items(live);
+    let tiles = tiles(root, live, &items);
+    let inner = inner_width(state);
+    // Not over the list of 「その他のツール」, nor while a row is dragged.
+    let named = (state.tiles.named()).filter(|_| !state.more_open && !state.sort.dragging());
+    div()
+        .debug_selector(|| "sidebar-tiles".into())
+        .grid()
+        .grid_cols(columns(inner, tiles.len()))
+        .gap(px(GAP))
+        // Unfolding, the sidebar comes over them as they will be.
+        .min_w(px(inner))
+        .children(
+            tiles
+                .iter()
+                .map(|tile| draw(tile, state, &items.hidden, named == Some(tile.page), cx)),
+        )
+        .into_any_element()
+}
+
+/// `tile`, with its mark, its name under it while `named`, and, of 「その他のツール」, the list of the items `hidden`.
+fn draw(tile: &Tile, state: &SidebarState, hidden: &[items::Item], named: bool, cx: &Context<Root>) -> Div {
+    let page = tile.page;
+    let selector = tile.selector();
+    let listing = tile.pick == Pick::More && state.more_open;
+    let lit = tile.current || listing;
+    let focus = state.tiles.stops.get(page, cx);
+    // As the rows: nothing lights under the pointer while one is dragged.
+    let still = lit || state.sort.dragging();
+    let (ground, edge, text) = if lit {
+        (0x26, 0x57, FOREGROUND())
+    } else {
+        (0x0b, 0x1a, row_text())
+    };
+    let (ground, edge) = (alpha(FOREGROUND(), ground), alpha(FOREGROUND(), edge));
+    let control = div()
+        .id(selector.clone())
+        .debug_selector({
+            let selector = selector.clone();
+            move || selector.to_string()
+        })
+        .role(Role::Button)
+        .aria_label(tile.named("、"))
+        .aria_selected(tile.current)
+        .when(tile.pick == Pick::More, |b| b.aria_expanded(listing))
+        .w_full()
+        .h(px(ROW_HEIGHT))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(RADIUS_LG))
+        .border_1()
+        .cursor_pointer()
+        .child(
+            div()
+                .when(lit, |b| b.debug_selector(move || format!("tile-lit-{page}")))
+                .child(icon(tile.icon, 18., text).group_hover_now(selector.clone(), move |b| {
+                    if still { b } else { b.text_color(FOREGROUND()) }
+                })),
+        )
+        .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+            this.sidebar.tiles.point(page, *over);
+            cx.notify();
+        }))
+        .hover_colors(
+            HoverColors::default()
+                .bg(ground, if still { ground } else { SURFACE_RAISED() })
+                .border(edge, edge),
+        )
+        .hover_group(selector);
+    let control = match &tile.pick {
+        Pick::Open(open) => {
+            let open = open.clone();
+            pressable(
+                control.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| this.keep_keys_off_tiles(window, cx)),
+                ),
+                &focus,
+                BUTTON_KEYS,
+                Some(act(cx, move |this, _, cx| {
+                    this.sidebar.more_open = false;
+                    // The tile keeps the focus over the page it opens.
+                    *this.sidebar.tiles.over.borrow_mut() = None;
+                    this.open_sidebar_item(open.clone(), cx);
+                })),
+            )
+        }
+        Pick::More => {
+            let button = control
+                .track_focus(&focus)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        this.keep_keys_off_tiles(window, cx);
+                        this.sidebar.more_pressed = false;
+                        this.toggle_more(cx);
+                    }),
+                )
+                // Open, its list has the keys ([`Root::more_key`]).
+                .when(!listing, |b| {
+                    b.on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                        let key = &event.keystroke;
+                        if !event.is_held && !key.modifiers.modified() && BUTTON_KEYS.contains(&key.key.as_str()) {
+                            this.toggle_more(cx);
+                            this.sidebar.more_highlight = Some(0);
+                            cx.stop_propagation();
+                        }
+                    }))
+                })
+                .focus_ring(Some(&focus));
+            // Pressed with its list open, the press is not one outside the list: it closes by its button.
+            div()
+                .capture_any_mouse_down(cx.listener(|this, _, _, _| this.sidebar.more_pressed = true))
+                .child(button)
+                .into_any_element()
+        }
+    };
+    div()
+        .relative()
+        .min_w_0()
+        .child(control)
+        .children(tile.mark.as_ref().map(|mark| corner(mark, page)))
+        .when(listing, |b| {
+            b.child(under().child(more::menu(hidden, true, state.more_highlight, cx)))
+        })
+        .when(named, |b| b.child(under().child(name(tile))))
+}
+
+/// Where what shows under a tile starts: at its bottom left.
+fn under() -> Div {
+    div().absolute().size_0().top_full().left_0()
+}
+
+/// What `mark` is at the corner of the tile `page`, parted from it by a line of the sidebar's ground.
+fn corner(mark: &Mark, page: &'static str) -> Div {
+    let mark_of = |size: f32| {
+        div()
+            .absolute()
+            .min_w(px(size))
+            .h(px(size))
+            .rounded_full()
+            .border_2()
+            .border_color(SIDEBAR_BG())
+    };
+    match mark.count {
+        Some(count) => mark_of(20.)
+            .debug_selector(move || format!("tile-count-{page}"))
+            .top(px(-7.))
+            .right(px(-5.))
+            .px(px(4.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(FOREGROUND())
+            .text_size(px(10.5))
+            .line_height(px(16.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .tabular_nums()
+            .text_color(SIDEBAR_BG())
+            .child(count.to_string()),
+        None => mark_of(12.)
+            .debug_selector(move || format!("tile-dot-{page}"))
+            .top(px(-4.))
+            .right(px(-4.))
+            .bg(rgb(AMBER)),
+    }
+}
+
+/// The name of `tile` under it, as the folded sidebar's tooltip.
+fn name(tile: &Tile) -> impl IntoElement + use<> {
+    let page = tile.page;
+    deferred(
+        anchored()
+            .anchor(Anchor::TopLeft)
+            .offset(point(px(0.), px(NAME_GAP)))
+            .snap_to_window_with_margin(px(EDGE))
+            .child(
+                div()
+                    .debug_selector(move || format!("tile-name-{page}"))
+                    .child(tooltip::face(tile.named("\u{3000}").into())),
+            ),
+    )
+    .with_priority(1)
+}
+
+impl Root {
+    /// The tiles on screen, in their order: none while the items show as rows, or the sidebar shows none of them.
+    fn tiles_on_screen(&self) -> Vec<Tile> {
+        let state = &self.sidebar;
+        let Screen::Connected(live) = &self.screen else {
+            return Vec::new();
+        };
+        // On a wide window, the settings' categories take their place.
+        let on_screen = if state.narrow {
+            state.drawer
+        } else {
+            !state.collapsed && live.route != Route::Settings
+        };
+        if !state.item_tiles || !on_screen {
+            return Vec::new();
+        }
+        tiles(self, live, &items::items(live))
+    }
+
+    /// A press on a tile leaves the keys to the screen, as one on a row does: neither the tile nor the window's own
+    /// focus takes them after it.
+    fn keep_keys_off_tiles(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.focus, cx);
+        window.prevent_default();
+    }
 }
 
 /// The focus of each tile on screen, in their order.
-pub(in crate::ui) fn stops(_: &Root, _: &App) -> Vec<FocusHandle> {
-    Vec::new()
+pub(in crate::ui) fn stops(root: &Root, cx: &App) -> Vec<FocusHandle> {
+    (root.tiles_on_screen().iter())
+        .map(|tile| root.sidebar.tiles.stops.get(tile.page, cx))
+        .collect()
 }
 
-/// Whether a tile has the focus and keeps it.
-pub(in crate::ui) fn keep_focus(_: &Root, _: &Window, _: &App) -> bool {
-    false
+/// Follows the focus as the window is drawn: whether a tile has it and keeps it, over the screen it came to it over, or
+/// one opened by a tile. Once another opens (a session, from the palette), the screen's first field takes the keys.
+pub(in crate::ui) fn keep_focus(root: &Root, window: &Window, cx: &App) -> bool {
+    let kept = &root.sidebar.tiles;
+    let on_screen = root.tiles_on_screen();
+    if !on_screen.iter().any(|tile| Some(tile.page) == kept.pointed.get()) {
+        kept.pointed.set(None);
+    }
+    kept.keyed.set(None);
+    let Screen::Connected(live) = &root.screen else {
+        return false;
+    };
+    let mut over = kept.over.borrow_mut();
+    let focused = (on_screen.iter())
+        .map(|tile| (tile.page, kept.stops.get(tile.page, cx)))
+        .find(|(_, focus)| focus.is_focused(window));
+    let Some((page, focus)) = focused else {
+        // The palette and the dialogs give the focus back to the tile, maybe with another screen open.
+        if root.palette.is_none() && !root.modal_open() {
+            *over = None;
+        }
+        return false;
+    };
+    if over.as_ref().is_some_and(|over| *over != live.route) {
+        *over = None;
+        return false;
+    }
+    *over = Some(live.route.clone());
+    kept.keyed.set(focus_visible(&focus, window, cx).then_some(page));
+    true
 }
 
-/// Takes Tab (Shift+Tab `back`) among the tiles. True where it did.
-pub(in crate::ui) fn tab(_: &Root, _back: bool, _: &mut Window, _: &mut App) -> bool {
-    false
+/// Takes Tab (Shift+Tab `back`) among the tiles where the screen has no order of its own to take them into (a
+/// worktree's, Just Chat's), and among them alone in the drawer: from the last on to the screen's fields, where it has
+/// some. True where it did.
+pub(in crate::ui) fn tab(root: &Root, back: bool, window: &mut Window, cx: &mut App) -> bool {
+    let drawer = root.sidebar.drawer;
+    let Screen::Connected(live) = &root.screen else {
+        return false;
+    };
+    // A session's screen steps through all it draws, the tiles too ([`Root::tab_session`]), or leaves Tab alone.
+    if root.palette.is_some()
+        || root.menu.is_some()
+        || root.modal_open()
+        || root.sidebar.filter_open
+        || (!drawer && (root.popover.is_some() || matches!(live.route, Route::Session { .. })))
+    {
+        return false;
+    }
+    let stops = stops(root, cx);
+    let Some(last) = stops.len().checked_sub(1) else {
+        return false;
+    };
+    let next = match (stops.iter().position(|focus| focus.is_focused(window)), back) {
+        (None, false) => Some(0),
+        (None, true) => Some(last),
+        (Some(at), false) => (at < last).then_some(at + 1),
+        (Some(at), true) => at.checked_sub(1),
+    };
+    let fields: &[usize] = if drawer { &[] } else { root.visible_fields(cx) };
+    let field = if back { fields.last() } else { fields.first() };
+    let focus = match (next, field) {
+        (Some(next), _) => stops[next].clone(),
+        (None, Some(&field)) => root.focus(field, cx),
+        (None, None) => stops[if back { last } else { 0 }].clone(),
+    };
+    window.focus(&focus, cx);
+    true
 }
 
 #[cfg(all(test, target_os = "linux", feature = "just-chat"))]

@@ -8,14 +8,172 @@
 //!
 //! [`sidebar::tiles`]: super::super::sidebar::tiles
 
-use gpui::{Context, Div, div};
+use gpui::{AnyElement, Context, Div, FontWeight, Role, div, prelude::*, px, relative};
 
+use super::super::anim::{HoverColors, HoverColorsExt};
+use super::super::icons::icon;
+use super::super::tab_stops::{BUTTON_KEYS, act, pressable};
+use super::super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, NEUTRAL_600, RADIUS_XL, SECONDARY, TwText, alpha, border};
 use super::super::{Root, SidebarState};
-use super::Settings;
+use super::{Settings, error, headed, nav, notes};
+
+/// What names the card for the tests.
+const KEY: &str = "item-look";
+
+/// A sidebar's items as the pictures show them: the icon and the name of each.
+const PICTURED: [(&str, &str); 5] = [
+    ("home", "ホーム"),
+    ("key-round", "端末"),
+    ("puzzle", "プラグイン"),
+    ("ellipsis", "その他のツール"),
+    ("settings", "設定"),
+];
 
 /// The card, over 「サイドバーの項目」.
-pub(in crate::ui) fn card(_: &SidebarState, _: &Settings, _: &Context<Root>) -> Div {
-    div()
+pub(in crate::ui) fn card(sidebar: &SidebarState, settings: &Settings, cx: &Context<Root>) -> Div {
+    let tiles = sidebar.item_tiles;
+    let choices = div()
+        .debug_selector(|| format!("settings-body-{KEY}"))
+        .grid()
+        .grid_cols(2)
+        .gap_3()
+        .child(choice(false, !tiles, settings, cx))
+        .child(choice(true, tiles, settings, cx));
+    headed(
+        KEY.to_owned(),
+        (Some("panel-left"), "サイドバーの項目の表示", Some(nav::THIS_DEVICE)),
+        "サイドバーの上の、ホームから設定までの項目の出し方です。".into(),
+        None,
+        notes(error(sidebar.tiles.error.as_ref())),
+    )
+    .child(div().flex().flex_col().px_4().pb_4().child(choices))
+}
+
+/// The items as tiles, or with their names: its picture over its name, with a round mark filled while it is `picked`.
+fn choice(tiles: bool, picked: bool, settings: &Settings, cx: &Context<Root>) -> AnyElement {
+    let (id, name) = if tiles {
+        ("item-look-tiles", "アイコンだけ")
+    } else {
+        ("item-look-names", "名前も出す")
+    };
+    let edge = if picked { alpha(FOREGROUND(), 0xb3) } else { border() };
+    let choice = div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .role(Role::RadioButton)
+        .aria_label(name)
+        .aria_selected(picked)
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .p_3()
+        .rounded(px(RADIUS_XL))
+        .border_1()
+        .when(picked, |b| b.bg(alpha(FOREGROUND(), 0x0d)))
+        .when(!picked, |b| b.cursor_pointer())
+        .child(picture(tiles))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .tw_text_sm()
+                .child(div().flex_none().size_4().rounded_full().when_else(
+                    picked,
+                    |b| {
+                        b.debug_selector(move || format!("{id}-picked"))
+                            .border(px(5.))
+                            .border_color(FOREGROUND())
+                    },
+                    |b| b.border(px(1.5)).border_color(NEUTRAL_600()),
+                ))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_x_1()
+                        .child(div().font_weight(FontWeight::MEDIUM).child(name))
+                        .when(!tiles, |b| {
+                            b.child(div().tw_text_xs().text_color(MUTED_FG()).child("（標準）"))
+                        }),
+                ),
+        )
+        .hover_colors(HoverColors::default().border(edge, if picked { edge } else { alpha(FOREGROUND(), 0x4d) }));
+    pressable(
+        choice,
+        &settings.stops.get(id, cx),
+        BUTTON_KEYS,
+        Some(act(cx, move |this, _, cx| this.show_items_as_tiles(tiles, cx))),
+    )
+}
+
+/// A small picture of the top of the sidebar: the items with their names, or as tiles over lines of the list, which has
+/// more room under them.
+fn picture(tiles: bool) -> Div {
+    let picture = div()
+        .h(px(124.))
+        .p(px(10.))
+        .overflow_hidden()
+        .rounded(px(9.))
+        .bg(BACKGROUND())
+        .flex()
+        .flex_col();
+    if !tiles {
+        return picture.gap(px(6.)).children(PICTURED.map(|(glyph, name)| {
+            div()
+                .h(px(16.))
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_size(px(10.5))
+                .text_color(MUTED_FG())
+                .child(icon(glyph, 13., MUTED_FG()))
+                .child(div().min_w_0().truncate().child(name))
+        }));
+    }
+    let tile = |(glyph, _): (&'static str, &'static str)| {
+        div()
+            .flex_1()
+            .min_w_0()
+            .h(px(26.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(7.))
+            .bg(alpha(FOREGROUND(), 0x0b))
+            .border_1()
+            .border_color(alpha(FOREGROUND(), 0x1a))
+            .child(icon(glyph, 13., MUTED_FG()))
+    };
+    let line = |share: f32| div().h(px(6.)).w(relative(share)).rounded_full().bg(SECONDARY());
+    picture
+        .gap(px(13.))
+        .child(div().flex().gap_1().children(PICTURED.map(tile)))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(9.))
+                .children([0.62, 0.78, 0.54].map(line)),
+        )
+}
+
+impl Root {
+    /// Shows the sidebar's items as tiles, or as rows with their names, and keeps it for the next run.
+    fn show_items_as_tiles(&mut self, tiles: bool, cx: &mut Context<Self>) {
+        if self.task.is_some() {
+            return;
+        }
+        self.sidebar.item_tiles = tiles;
+        self.sidebar.tiles.error = self
+            .write_sidebar()
+            .err()
+            .map(|e| format!("サイドバーの項目の表示を保存できませんでした。{e}").into());
+        cx.notify();
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

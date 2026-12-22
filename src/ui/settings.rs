@@ -188,6 +188,8 @@ impl Section {
         match self {
             Self::Notify => Some(nav::THIS_DEVICE),
             Self::Home => Some(nav::EVERY_DEVICE),
+            // Beside the card of how the items show, which this device keeps.
+            Self::SidebarItems | Self::Headings if super::trial::ITEM_LOOK => Some(nav::EVERY_DEVICE),
             _ => None,
         }
     }
@@ -1776,7 +1778,20 @@ fn accordion_described(
 /// `children`, whose body is `empty:hidden`).
 fn unbodied(section: Section, description: SharedString, action: AnyElement, notes: Option<Div>) -> Div {
     let (glyph, title, _) = section.heading();
-    let index = section as usize;
+    let key = (section as usize).to_string();
+    headed(key, (glyph, title, section.scope()), description, Some(action), notes)
+}
+
+/// A card of the settings under its icon, its title and where it is kept: `action` beside them and `notes` under them.
+/// `key` names it and its action for the tests.
+fn headed(
+    key: String,
+    (glyph, title, scope): (Option<&'static str>, &'static str, Option<&'static str>),
+    description: SharedString,
+    action: Option<AnyElement>,
+    notes: Option<Div>,
+) -> Div {
+    let action_key = format!("settings-action-{key}");
     let title = div()
         .flex()
         .flex_col()
@@ -1791,7 +1806,7 @@ fn unbodied(section: Section, description: SharedString, action: AnyElement, not
                 .font_weight(FontWeight::MEDIUM)
                 .children(glyph.map(|glyph| icon(glyph, 16., FOREGROUND())))
                 .child(title)
-                .children(section.scope().map(nav::scope_chip)),
+                .children(scope.map(nav::scope_chip)),
         )
         .child(div().mt(px(2.)).tw_text_xs().text_color(MUTED_FG()).child(description));
     div()
@@ -1801,7 +1816,7 @@ fn unbodied(section: Section, description: SharedString, action: AnyElement, not
         .bg(alpha(SURFACE(), 0x66))
         .border_1()
         .border_color(border())
-        .debug_selector(move || format!("settings-card-{index}"))
+        .debug_selector(move || format!("settings-card-{key}"))
         .child(
             div()
                 .flex()
@@ -1821,14 +1836,14 @@ fn unbodied(section: Section, description: SharedString, action: AnyElement, not
                         .flex_col()
                         .child(title),
                 )
-                .child(
+                .children(action.map(|action| {
                     div()
                         .flex_none()
                         .whitespace_nowrap()
                         .tw_text_sm()
-                        .debug_selector(move || format!("settings-action-{index}"))
-                        .child(action),
-                ),
+                        .debug_selector(move || action_key)
+                        .child(action)
+                })),
         )
         .children(notes)
 }
