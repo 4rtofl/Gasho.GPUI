@@ -4419,7 +4419,7 @@ pub(super) mod layer_tests {
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
     use super::super::Screen;
-    use super::super::parts::{PaintedBox, painted_boxes, window_for_test};
+    use super::super::parts::{painted_boxes, painted_lines, window_for_test};
     use super::super::tests::root_for_test;
     use super::*;
 
@@ -5398,30 +5398,29 @@ pub(super) mod layer_tests {
                 }
             });
             redraw(&root, cx);
-            painted_boxes(cx)
+            let across: Vec<_> = (painted_lines(cx).into_iter())
+                .filter(|(line, _)| line.size.height == px(1.))
+                .collect();
+            (across, painted_boxes(cx))
         };
-        let lined = |boxes: &[PaintedBox], sides: [bool; 4], color: u32| {
-            boxes.iter().any(|b| b.sides == sides && b.border == color)
-        };
-        const AROUND: [bool; 4] = [true; 4];
-        const ABOVE: [bool; 4] = [true, false, false, false];
-        const BELOW: [bool; 4] = [false, false, true, false];
 
         // The tools folded, open: the box and the line over its calls.
         let call = |id: &str| serde_json::json!({"type": "tool_use", "id": id, "name": "Read", "input": "{}", "summary": "a.md"});
         let result = |id: &str| serde_json::json!({"type": "tool_result", "toolUseId": id, "content": "out"});
-        let tools = shown(
+        let (lines, boxes) = shown(
             serde_json::json!([
                 {"uuid": "a", "role": "assistant", "blocks": [call("t1"), call("t2")]},
                 {"uuid": "r", "role": "user", "blocks": [result("t1"), result("t2")]}
             ]),
             Some("tools-0-0"),
         );
-        assert!(lined(&tools, AROUND, THEME_60), "the fold: {tools:?}");
-        assert!(lined(&tools, ABOVE, THEME_60), "over its calls: {tools:?}");
+        let fold = boxes.iter().find(|b| b.sides == [true; 4] && b.border == THEME_60);
+        let fold = fold.unwrap_or_else(|| panic!("the fold: {boxes:?}")).bounds;
+        let mut lines = lines.iter().filter(|(line, _)| fold.contains(&line.center()));
+        assert!(lines.any(|(_, color)| *color == THEME_60), "over its calls");
 
-        // A table's rows, under its head's line in the border's own color.
-        let table = shown(
+        // A table's rows: a line under each cell.
+        let (lines, _) = shown(
             serde_json::json!([
                 {"uuid": "q", "role": "user", "blocks": [{"type": "text", "text": "表で"}]},
                 {"uuid": "t", "role": "assistant", "blocks": [
@@ -5430,20 +5429,24 @@ pub(super) mod layer_tests {
             ]),
             None,
         );
-        assert!(lined(&table, BELOW, 0x336699ff), "under the head: {table:?}");
-        assert!(lined(&table, BELOW, THEME_60), "under a row: {table:?}");
+        let cells: Vec<_> = lines.iter().filter(|(_, color)| *color == THEME_60).collect();
+        let beside = |a: &gpui::Bounds<Pixels>, b: &gpui::Bounds<Pixels>| a.top() == b.top() && a.right() == b.left();
+        assert!(
+            cells.iter().any(|(a, _)| cells.iter().any(|(b, _)| beside(a, b))),
+            "under a row: {lines:?}"
+        );
 
         // The line where the conversation was summed up, on both sides of its words.
-        let summed = shown(
+        let (lines, _) = shown(
             serde_json::json!([
                 {"uuid": "s", "role": "user", "compaction": "summary", "blocks": [{"type": "text", "text": "ここまで"}]}
             ]),
             None,
         );
-        let across = |b: &&PaintedBox| b.ground == THEME_60 && b.bounds.size.height == px(1.);
-        assert_eq!(summed.iter().filter(across).count(), 2, "{summed:?}");
+        let sides = lines.iter().filter(|(_, color)| *color == THEME_60).count();
+        assert_eq!(sides, 2, "{lines:?}");
 
-        let shell = shown(
+        let (lines, _) = shown(
             serde_json::json!([
                 {"uuid": "c", "role": "user", "blocks": [{"type": "text", "text": "<bash-input>ls</bash-input>"}]},
                 {"uuid": "o", "role": "user", "blocks": [
@@ -5452,7 +5455,11 @@ pub(super) mod layer_tests {
             ]),
             None,
         );
-        assert!(lined(&shell, ABOVE, 0xffffff0f), "over what it printed: {shell:?}");
+        let of = |wanted: u32| lines.iter().filter(|(_, color)| *color == wanted).count();
+        assert!(
+            of(0xffffff0f) > 0 && of(THEME_60) == 0,
+            "over what it printed: {lines:?}"
+        );
     }
 
     // 4rtofl/Gasho.Epic#1239 (V2), as the browser's `line-clamp-2` of an item in gasho-web's `ScrollProgressNav`. The

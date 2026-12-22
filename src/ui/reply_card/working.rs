@@ -937,18 +937,22 @@ mod window_tests {
     // 4rtofl/Gasho.Epic#1239 (2-17): gasho-web's `border-border/60` and `bg-border/60`, which a theme's `--border` colors.
     #[test]
     fn the_thin_lines_of_a_turn_are_60_percent_of_the_theme_s_border() {
-        use super::super::super::parts::painted_boxes;
+        use super::super::super::parts::painted_lines;
 
         const THEME_60: u32 = 0x33669999;
         super::super::super::theme::set(&[("border".to_owned(), "#336699".to_owned())].into());
         let mut app = TestAppContext::single();
         let (_, cx) = window(&mut app, session("idle", true, false), conversation(false));
         let told = cx.debug_bounds("working-told").expect("what it wrote");
+        // Painted at whole pixels of the screen.
+        let near = |a: gpui::Pixels, b: gpui::Pixels| (a - b).abs() < px(1.);
+        let lines = painted_lines(cx);
         assert!(
-            (painted_boxes(cx).iter()).any(|b| b.bounds.contains(&told.center())
-                && b.sides == [true, false, false, false]
-                && b.border == THEME_60),
-            "over what it wrote"
+            (lines.iter()).any(|(line, color)| *color == THEME_60
+                && line.size.height == px(1.)
+                && near(line.top(), told.top())
+                && near(line.left(), told.left())),
+            "over what it wrote, at {told:?}: {lines:?}"
         );
 
         // A step open: the timeline's line, and the edge of the step's parts.
@@ -958,14 +962,12 @@ mod window_tests {
         cx.executor().advance_clock(std::time::Duration::from_secs(1));
         redraw(&root, cx);
         let parts = cx.debug_bounds("activity-parts").expect("the step is open");
-        let boxes = painted_boxes(cx);
-        assert!(
-            (boxes.iter()).any(|b| b.bounds.contains(&parts.center())
-                && b.sides == [false, false, false, true]
-                && b.border == THEME_60),
-            "beside its parts: {boxes:?}"
-        );
-        assert!(boxes.iter().any(|b| b.ground == THEME_60), "the timeline's: {boxes:?}");
+        let lines = painted_lines(cx);
+        let (beside, others): (Vec<_>, Vec<_>) = (lines.iter())
+            .filter(|(line, color)| *color == THEME_60 && line.size.width == px(1.))
+            .partition(|(line, _)| near(line.left(), parts.left()));
+        assert!(!beside.is_empty(), "beside its parts, at {parts:?}: {lines:?}");
+        assert!(!others.is_empty(), "the timeline's: {lines:?}");
     }
 
     // gasho-web's `VisualSkeleton` in what the agent wrote while it waits (`ReplyVisuals` under `VisualTurnOf`): while
