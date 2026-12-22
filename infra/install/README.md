@@ -12,11 +12,11 @@ SPDX-License-Identifier: MPL-2.0
 |---|---|
 | `/gpui/latest.json` | 最新のリリースの `manifest.json`。Beta チャネル |
 | `/gpui/<版>/manifest.json` | tag `gpui-v<版>` のリリースのもの（pre-release も） |
-| `/gpui/<版>/gasho-gpui-<platform>.tar.gz`・`/gpui/<版>/gasho-gpui-windows-x64.zip` | `https://github.com/4rtofl/Gasho.GPUI/releases/download/gpui-v<版>/<ファイル>` への 302 |
+| `/gpui/<版>/gasho-gpui-<platform>.tar.gz`・`/gpui/<版>/gasho-gpui-darwin-arm64.zip`（macOS の `.app`）・`/gpui/<版>/gasho-gpui-windows-x64.zip` | `https://github.com/4rtofl/Gasho.GPUI/releases/download/gpui-v<版>/<ファイル>` への 302 |
 
 - JSON は、Worker が GitHub から取って（GitHub のリダイレクトをたどる）200 で返す。`Content-Type` は `application/json`
 - アーカイブは Worker を通さない。Worker は GitHub に問い合わせずに 302 を返し、GitHub がさらにファイルの置き場（`release-assets.githubusercontent.com`）へ 302 する。取る側は 2 段のリダイレクトをたどる。無い版・無いファイルは、たどった先で GitHub が 404 を返す
-- 受け付けるのは、`x.y.z`（`/^\d{1,9}\.\d{1,9}\.\d{1,9}$/`）の版と、上のファイル名（`gasho-gpui-darwin-arm64.tar.gz`・`gasho-gpui-linux-x64.tar.gz`・`gasho-gpui-windows-x64.zip`）だけ。ほかは 404。メソッドは GET と HEAD だけ（ほかは 405）
+- 受け付けるのは、`x.y.z`（`/^\d{1,9}\.\d{1,9}\.\d{1,9}$/`）の版と、上のファイル名（`gasho-gpui-darwin-arm64.tar.gz`・`gasho-gpui-darwin-arm64.zip`・`gasho-gpui-linux-x64.tar.gz`・`gasho-gpui-windows-x64.zip`）だけ。ほかは 404。メソッドは GET と HEAD だけ（ほかは 405）
 - GitHub が 404 を返したものは 404。GitHub の `releases/latest` は pre-release を返さないので、pre-release しか無いあいだ（`GPUI_PRERELEASE=true`）、`/gpui/latest.json` は 404 になる。無い版も 404
 - GitHub が 404 のほかの失敗を返したとき・つながらないときは 502（キャッシュしない）
 - キャッシュ：GitHub から取ったものは、Cloudflare の Cache API に、200 は 5 分、404 は 1 分置く（キーはパス。クエリは見ない）。応答の `Cache-Control` も同じ長さ（`public, max-age=300`・`max-age=60`）。302 と、受け付けないパスの 404 は `max-age=300`。そのため、新しいリリースを公開してから `/gpui/latest.json` に出るまで、最長 5 分（それまで 404 だったものは 1 分）かかる
@@ -44,6 +44,7 @@ curl -fsSL https://gasho.4rtofl.org/gpui/latest.json   # 最新のリリース�
 v=$(curl -fsSL https://gasho.4rtofl.org/gpui/latest.json | node -e 'process.stdin.on("data", (d) => console.log(JSON.parse(d).version))')
 curl -sI "https://gasho.4rtofl.org/gpui/$v/gasho-gpui-linux-x64.tar.gz"   # 302 と Location
 curl -fsSL -o x.tar.gz "https://gasho.4rtofl.org/gpui/$v/gasho-gpui-linux-x64.tar.gz" && shasum -a 256 x.tar.gz   # manifest.json の sha256 と同じ
+curl -sI "https://gasho.4rtofl.org/gpui/$v/gasho-gpui-darwin-arm64.zip"   # 302 と Location（macOS の .app）
 ```
 
 ## 手元で動かす
