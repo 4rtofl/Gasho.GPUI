@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use gasho_gpui::automation::event_text;
 use gasho_gpui::local_time;
+use gasho_gpui::motion::Tween;
 use gasho_gpui::turns;
 use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::{Value, json};
@@ -344,6 +345,9 @@ fn an_emoji_not_offered_has_its_own_cell_at_the_end(app: &mut TestAppContext) {
         live(root).machines.list[0].automations.as_mut().unwrap()[0].emoji = Some("🦀".into())
     });
     edit(&root, cx);
+    // Until the dialog has come in: as it starts to, it is transparent, and gpui keeps no quad of what cannot be seen.
+    cx.executor().advance_clock(Tween::ANIMATE_IN.duration);
+    redraw(&root, cx);
     let elsewhere = at(cx, "reaction-emoji-23").expect("after the 23 offered");
     // The one above it: gpui rounds the edges of each to the screen's pixels, so that columns of one width differ by one.
     let above = at(cx, "reaction-emoji-15").expect("offered");
