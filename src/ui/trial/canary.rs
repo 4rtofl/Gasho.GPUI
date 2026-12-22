@@ -5,10 +5,11 @@
 //! Gasho Canary's side of [`super`]: the trial features the screens have, each in a module of its own.
 
 use gasho_gpui::state::{MachineInfo, SessionInfo};
-use gpui::{AnyElement, Context, Entity, InteractiveElement, IntoElement, Window};
+use gasho_gpui::usage::LimitRow;
+use gpui::{AnyElement, Context, Div, Entity, InteractiveElement, IntoElement, Window};
 
 use super::super::plus_menu::PlusItem;
-use super::super::{Detail, Live, Root, dialogs, question_bubble, scheduled};
+use super::super::{Detail, Live, Root, dialogs, question_bubble, scheduled, week_pace};
 
 /// The items the trial features add to the open session's 「＋」 after 「ファイルを添付」, each where the working server
 /// answers it: 「メッセージを予約」 (scheduled-messages, 4rtofl/Gasho.Epic#849) and 「アカウントを切り替え」
@@ -65,4 +66,15 @@ pub(in crate::ui) fn take_keys<E: InteractiveElement>(shell: E, root: &Entity<Ro
 /// Whether the message written is kept by gasho-daemon to send at the time picked, rather than sent at once.
 pub(in crate::ui) fn sends_later(detail: &Detail) -> bool {
     detail.send_at.is_some()
+}
+
+/// The bar `meter` of the limit `row` in the usage details, with a line over it where a weekly limit's week is now
+/// (week-pace, 4rtofl/Gasho.Epic#1223)…
+pub(in crate::ui) fn limit_meter(row: &LimitRow, now: f64, meter: Div) -> Div {
+    week_pace::over_meter(row, now, meter)
+}
+
+/// …and 「現在：7日中3日目」 at the right of `reset`, when it starts again.
+pub(in crate::ui) fn limit_reset(row: &LimitRow, now: f64, reset: Div) -> Div {
+    week_pace::beside_reset(row, now, reset)
 }

@@ -5,7 +5,8 @@
 //! Gasho's side of [`super`]: none of the trial features.
 
 use gasho_gpui::state::{MachineInfo, SessionInfo};
-use gpui::{AnyElement, Context, Entity, InteractiveElement, Window};
+use gasho_gpui::usage::LimitRow;
+use gpui::{AnyElement, Context, Div, Entity, InteractiveElement, Window};
 
 use super::super::plus_menu::PlusItem;
 use super::super::{Detail, Live, Root};
@@ -49,4 +50,14 @@ pub(in crate::ui) fn take_keys<E: InteractiveElement>(shell: E, _: &Entity<Root>
 /// The message written is sent at once.
 pub(in crate::ui) fn sends_later(_: &Detail) -> bool {
     false
+}
+
+/// A weekly limit's bar in the usage details is its share alone (no week-pace)…
+pub(in crate::ui) fn limit_meter(_: &LimitRow, _now: f64, meter: Div) -> Div {
+    meter
+}
+
+/// …and only when it starts again is under it.
+pub(in crate::ui) fn limit_reset(_: &LimitRow, _now: f64, reset: Div) -> Div {
+    reset
 }
