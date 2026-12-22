@@ -261,7 +261,8 @@ test("a version whose z is 100 or more is taken from gpui-stable-v, any other fr
 		["1.122.99", "gpui-v1.122.99"],
 		["100.100.99", "gpui-v100.100.99"],
 		["1.122.100", "gpui-stable-v1.122.100"],
-		["1.122.301", "gpui-stable-v1.122.301"],
+		["1.122.400", "gpui-stable-v1.122.400"],
+		["1.122.401", "gpui-stable-v1.122.401"],
 		["1.0.123456789", "gpui-stable-v1.0.123456789"],
 	]) {
 		assert.deepEqual(route(`/gpui/${version}/manifest.json`, RELEASES), { kind: "fetch", url: `${RELEASES}/download/${tag}/manifest.json`, type: "application/json" });

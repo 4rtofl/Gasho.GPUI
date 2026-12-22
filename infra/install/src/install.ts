@@ -16,7 +16,8 @@
 // 404, and so is what GitHub has not got: the latest release while there are only pre-releases (GitHub's
 // releases/latest leaves them out), or a version not published. No token: the repository is public.
 //
-// The z of a Stable version is 100 or more, that of a Canary one is less, so the version alone tells the tag.
+// A Stable version has the z of the Canary it was cut from, plus 1, times 100 (1.122.0 -> 1.122.100, and 1.122.101 for
+// a fix to it): 100 or more, while that of a Canary version is less, so the version alone tells the tag.
 //
 // stable.json is the main branch's of 4rtofl/Gasho.Epic, read without a token (that repository is public too):
 // {"epic": "<commit>", …, "gpui": "x.y.z"}. People make a release the Stable one by writing its version there. While it

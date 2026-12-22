@@ -15,7 +15,7 @@ SPDX-License-Identifier: MPL-2.0
 | `/gpui/<版>/manifest.json` | その版の tag のリリースのもの（pre-release も） |
 | `/gpui/<版>/gasho-gpui-<platform>.tar.gz`・`/gpui/<版>/gasho-gpui-windows-x64.zip` | `https://github.com/4rtofl/Gasho.GPUI/releases/download/<その版の tag>/<ファイル>` への 302 |
 
-- 版の tag は、z が 100 以上なら `gpui-stable-v<版>`、ほかは `gpui-v<版>`。Stable の版は z が必ず 100 以上で、Canary の版は 100 未満なので、版だけで見分けられる
+- 版の tag は、z が 100 以上なら `gpui-stable-v<版>`、ほかは `gpui-v<版>`。Stable の版は、切り出した Canary の z に 1 を足して 100 倍した番号（1.122.0 → 1.122.100、直しは 1.122.101）なので必ず 100 以上になり、100 未満の Canary と、版だけで見分けられる
 - JSON は、Worker が GitHub から取って（GitHub のリダイレクトをたどる）200 で返す。`Content-Type` は `application/json`
 - アーカイブは Worker を通さない。Worker は GitHub に問い合わせずに 302 を返し、GitHub がさらにファイルの置き場（`release-assets.githubusercontent.com`）へ 302 する。取る側は 2 段のリダイレクトをたどる。無い版・無いファイルは、たどった先で GitHub が 404 を返す
 - 受け付けるのは、`x.y.z`（`/^\d{1,9}\.\d{1,9}\.\d{1,9}$/`）の版と、上のファイル名（`gasho-gpui-darwin-arm64.tar.gz`・`gasho-gpui-linux-x64.tar.gz`・`gasho-gpui-windows-x64.zip`）だけ。ほかは 404。メソッドは GET と HEAD だけ（ほかは 405）
