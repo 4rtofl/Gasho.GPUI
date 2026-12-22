@@ -111,6 +111,7 @@ impl SoundPane {
                 length: playback.length(),
                 volume: playback.volume,
                 speed: playback.speed,
+                full: None,
             }
         };
         let me = cx.weak_entity();
@@ -211,6 +212,7 @@ impl Root {
             }
             Press::Volume(volume) => playback.volume = volume,
             Press::Speed(speed) => playback.speed = speed,
+            Press::FullScreen => {}
         }
         let wanted = playback.wanted();
         drop(playback);

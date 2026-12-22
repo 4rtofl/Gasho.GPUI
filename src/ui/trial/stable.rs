@@ -147,6 +147,26 @@ pub(in crate::ui) fn file_text_focused(_: &Detail, _: &Window) -> bool {
 
 pub(in crate::ui) fn close_file(_: &mut Detail) {}
 
+pub(in crate::ui) fn leave_full_screen(_: &mut Root, _: &Window, _: &mut Context<Root>) -> bool {
+    false
+}
+
+/// …a video Claude sent is listed with the other files…
+pub(in crate::ui) fn read_covers(_: &mut Root, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn forget_failed_covers(_: &mut Detail) {}
+
+pub(in crate::ui) fn video_card(
+    _: &Detail,
+    _id: &str,
+    _path: &str,
+    _height: f32,
+    _scale: f32,
+    _: &Context<Root>,
+) -> Option<AnyElement> {
+    None
+}
+
 pub(in crate::ui) fn file_viewer(
     _: &Root,
     _online: bool,

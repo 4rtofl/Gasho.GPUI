@@ -30,9 +30,13 @@ pub(super) struct Playback {
     /// Its frames a second, and all of them.
     rate: u32,
     frames: u64,
+    /// The frames of each part it is read by.
+    part_frames: u64,
     /// The parts of it read that are near where it is, by their numbers from 0.
     parts: Vec<(u64, Vec<i16>)>,
     pub(super) playing: bool,
+    /// It stays where it is while this is set, playing or not: the pictures it goes with are not there yet.
+    pub(super) waits: bool,
     /// Why it stopped by itself.
     pub(super) failed: Option<String>,
     /// Of 100.
@@ -50,11 +54,18 @@ pub(super) struct Playback {
 
 impl Playback {
     pub(super) fn new(rate: u32, frames: u64) -> Self {
+        Self::in_parts(rate, frames, PART)
+    }
+
+    /// A sound read by parts of `part_frames` frames.
+    pub(super) fn in_parts(rate: u32, frames: u64, part_frames: u64) -> Self {
         let mut playback = Self {
             rate,
             frames,
+            part_frames,
             parts: Vec::new(),
             playing: false,
+            waits: false,
             failed: None,
             volume: 100,
             speed: 1.,
@@ -64,6 +75,15 @@ impl Playback {
             along: 0.,
         };
         playback.go_to(0);
+        playback
+    }
+
+    /// `seconds` of silence, all read: what goes by its time has no sound.
+    pub(super) fn silent(seconds: f64) -> Self {
+        const RATE: u32 = 1000;
+        let frames = (seconds * f64::from(RATE)).ceil() as u64;
+        let mut playback = Self::in_parts(RATE, frames, frames.max(1));
+        playback.keep(0, Vec::new());
         playback
     }
 
@@ -115,8 +135,8 @@ impl Playback {
     }
 
     /// The part it is in.
-    fn part(&self) -> u64 {
-        self.at as u64 / PART
+    pub(super) fn part(&self) -> u64 {
+        self.at as u64 / self.part_frames
     }
 
     fn has(&self, part: u64) -> bool {
@@ -125,7 +145,7 @@ impl Playback {
 
     /// The part to be read next: the one it is in, or the one after.
     pub(super) fn wanted(&self) -> Option<u64> {
-        let last = self.frames.saturating_sub(1) / PART;
+        let last = self.frames.saturating_sub(1) / self.part_frames;
         (self.part()..=last).take(2).find(|&part| !self.has(part))
     }
 
@@ -137,12 +157,12 @@ impl Playback {
     }
 
     /// Fills `out` with what a device of so many `channels` and of `rate` frames a second plays next: silence while it is
-    /// paused, and while the part it is in is being read.
+    /// paused or waits, and while the part it is in is being read.
     pub(super) fn fill(&mut self, out: &mut [f32], channels: usize, rate: u32) {
         out.fill(0.);
         let volume = f32::from(self.volume) / 100.;
         for frame in out.chunks_exact_mut(channels.max(1)) {
-            if !self.playing {
+            if !self.playing || self.waits {
                 return;
             }
             let Some(sides) = self.next(rate.max(1)) else {
@@ -208,7 +228,7 @@ impl Playback {
         let count = i64::from(self.rate / 50).max(1);
         let near = count / 2;
         let last = (self.at as u64 + (2 * count + near) as u64).min(self.frames - 1);
-        if !(self.part()..=last / PART).all(|part| self.has(part)) {
+        if !(self.part()..=last / self.part_frames).all(|part| self.has(part)) {
             return None;
         }
         let from = if self.speed == 1. {
@@ -262,8 +282,8 @@ impl Playback {
         let Ok(frame) = u64::try_from(frame) else {
             return [0.; 2];
         };
-        let at = (frame % PART) as usize * 2;
-        let part = self.parts.iter().find(|(part, _)| *part == frame / PART);
+        let at = (frame % self.part_frames) as usize * 2;
+        let part = (self.parts.iter()).find(|(part, _)| *part == frame / self.part_frames);
         match part.and_then(|(_, samples)| samples.get(at..at + 2)) {
             Some(&[left, right]) => [left, right].map(|side| f32::from(side) / 32_768.),
             _ => [0.; 2],

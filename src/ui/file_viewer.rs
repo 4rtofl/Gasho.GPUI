@@ -8,7 +8,8 @@
 //! has for it.
 //!
 //! The file is read through gasho-hub's `/media/`: its size first, then its bytes when a format may read that many. The
-//! bytes are read into what is shown by a process of its own (`reader.rs`). Closing the Viewer stops both.
+//! bytes are read into what is shown by a process of its own (`reader.rs`). Closing the Viewer stops both. A video is
+//! played while its bytes are read, a part at a time (`video.rs`).
 
 mod audio;
 mod formats;
@@ -22,6 +23,7 @@ mod sound;
 #[cfg(test)]
 mod tests;
 mod text;
+mod video;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -37,13 +39,16 @@ use gpui::{AnyElement, Context, FontWeight, Pixels, SharedString, Size, Task, Wi
 use self::formats::{Contents, Format, kind};
 use self::sound::SoundPane;
 use self::text::TextPane;
+use self::video::VideoPane;
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
 use super::files_panel::view_options;
 use super::theme::{MUTED_FG, RADIUS_XL, RED_400, SURFACE, TwText, border, rgb};
 use super::{Detail, Root, Screen, SidePanel, enter, icons::icon, tooltip};
 
-/// The largest file whose contents are read, whatever its format.
+pub(super) use self::video::card as video_card;
+
+/// The largest file whose contents are read whole, whatever its format.
 const MAX_BYTES: u64 = 50 * 1024 * 1024;
 const TOO_LARGE: &str = "大きすぎるので、中身は表示しません。表示できるのは 50MB までです。";
 const NOT_SHOWN: &str = "この形式の中身は表示できません。";
@@ -58,6 +63,8 @@ pub(crate) fn read_if_asked() {
 pub(super) struct FileViewing {
     open: Option<FileViewer>,
     panel: Option<PanelFile>,
+    /// The first pictures of the videos in the conversation.
+    covers: video::Covers,
 }
 
 /// The file opened last in the file panel.
@@ -98,6 +105,7 @@ enum Stage {
     Reading,
     Text(Box<TextPane>),
     Sound(Box<SoundPane>),
+    Video(Box<VideoPane>),
     /// Why what is in the file is not shown.
     Said(SharedString),
 }
@@ -117,20 +125,20 @@ impl FileViewer {
         }
     }
 
-    /// Whether another app may open it: not one it would run, nor one too large to be kept for that.
+    /// Whether another app may open it: not one it would run, nor one too large to be kept for that. A video, which may be
+    /// as large as it is to be played here, may be to be played there.
     fn opens_elsewhere(&self) -> bool {
-        self.size.is_some_and(|size| size <= MAX_BYTES) && !local::is_program(&local::local_name(&self.name))
+        let video = Format::of(&self.name).is_some_and(Format::is_video);
+        self.size.is_some_and(|size| size <= MAX_BYTES || video) && !local::is_program(&local::local_name(&self.name))
     }
 }
 
 /// The format that reads the file `name` of `size` bytes, or why what is in it is not shown.
 fn format_for(name: &str, size: u64) -> Result<&'static Format, &'static str> {
-    if size > MAX_BYTES {
-        return Err(TOO_LARGE);
-    }
     match Format::of(name) {
-        Some(format) if size > format.max_bytes => Err(format.too_large),
-        Some(format) => Ok(format),
+        Some(format) if size <= format.max_bytes => Ok(format),
+        _ if size > MAX_BYTES => Err(TOO_LARGE),
+        Some(format) => Err(format.too_large),
         None => Err(NOT_SHOWN),
     }
 }
@@ -170,6 +178,25 @@ impl Remote {
         .map(|media| media.bytes)
     }
 
+    /// What reads the parts of it asked for, one after another over the same connection.
+    fn parts(self: Arc<Self>) -> video::Parts {
+        let agent = hub::download_agent();
+        Arc::new(move |from, length, stop| {
+            hub::fetch_media_range(
+                &agent,
+                &self.server,
+                &self.device,
+                &self.machine,
+                &self.session_id,
+                &self.path,
+                from,
+                length,
+                stop,
+            )
+            .map_err(|error| error.to_string())
+        })
+    }
+
     fn save(&self, to: &Path) -> Result<u64, hub::Error> {
         hub::download_media(
             &hub::download_agent(),
@@ -188,17 +215,23 @@ pub(super) fn is_open(detail: &Detail) -> bool {
     detail.file_viewing.open.is_some()
 }
 
-/// Whether the text or the sound of the file open in the Viewer has the keys.
+/// Whether the text, the sound or the video of the file open in the Viewer has the keys.
 pub(super) fn text_focused(detail: &Detail, window: &Window) -> bool {
     match detail.file_viewing.open.as_ref().map(|viewer| &viewer.stage) {
         Some(Stage::Text(pane)) => pane.is_focused(window),
         Some(Stage::Sound(pane)) => pane.is_focused(window),
+        Some(Stage::Video(pane)) => pane.is_focused(window),
         _ => false,
     }
 }
 
 pub(super) fn close(detail: &mut Detail) {
     detail.file_viewing.open = None;
+}
+
+/// The videos of the conversation that could not be read, gasho-hub or the working server being away, are read again.
+pub(super) fn forget_failed_covers(detail: &mut Detail) {
+    detail.file_viewing.covers.forget_failed();
 }
 
 impl Root {
@@ -256,9 +289,13 @@ impl Root {
                     cx.background_executor().spawn(async move { remote.size() }).await
                 }
             };
-            let Ok(Some(format)) = this.update(cx, |this, cx| this.viewed_file_sized(&stop, size, cx)) else {
+            let Ok(Some((format, size))) = this.update(cx, |this, cx| this.viewed_file_sized(&stop, size, cx)) else {
                 return;
             };
+            if format.is_video() {
+                Self::open_viewed_video(this, remote, size, format, stop, cx).await;
+                return;
+            }
             let command = reader::command(format, 0);
             let stopped = stop.clone();
             let read = cx
@@ -287,13 +324,13 @@ impl Root {
             .filter(|viewer| Arc::ptr_eq(&viewer.stop, stop))
     }
 
-    /// Shows the size gasho-hub told, or why it did not: the format that is to read the file.
+    /// Shows the size gasho-hub told, or why it did not: the format that is to read the file, with its size.
     fn viewed_file_sized(
         &mut self,
         stop: &Arc<AtomicBool>,
         size: Result<u64, hub::Error>,
         cx: &mut Context<Self>,
-    ) -> Option<&'static Format> {
+    ) -> Option<(&'static Format, u64)> {
         let viewer = self.file_viewer_of(stop)?;
         cx.notify();
         let size = match size {
@@ -305,7 +342,7 @@ impl Root {
         };
         viewer.size = Some(size);
         match format_for(&viewer.name, size) {
-            Ok(format) => Some(format),
+            Ok(format) => Some((format, size)),
             Err(why) => {
                 viewer.stage = Stage::Said(why.into());
                 None
@@ -519,6 +556,20 @@ pub(super) fn panel_file_button(detail: &Detail, path: &str, cx: &Context<Root>)
 pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Context<Root>) -> Option<AnyElement> {
     let detail = root.detail_ref()?;
     let viewer = detail.file_viewing.open.as_ref()?;
+    if let Stage::Video(pane) = &viewer.stage
+        && pane.is_full()
+    {
+        return Some(
+            div()
+                .id("file-viewer")
+                .debug_selector(|| "file-viewer".into())
+                .absolute()
+                .inset_0()
+                .occlude()
+                .child(pane.render(cx))
+                .into_any_element(),
+        );
+    }
     // gasho-web's `sm:`, from 640px on: wider margins.
     let wide = window.width >= px(640.);
     let shown = div()
@@ -625,10 +676,16 @@ fn render_stage(
                 .child(pane.render(&viewer.name, &root.files, detail, cx));
         }
         Stage::Sound(pane) => return stage.bg(SURFACE()).child(pane.render(cx)),
+        Stage::Video(pane) => return stage.bg(SURFACE()).child(pane.render(cx)),
         Stage::Said(said) => said.clone(),
         Stage::Reading => "読み込み中…".into(),
     };
     let selector = format!("file-viewer-said {said}");
+    let kind = if Format::of(&viewer.name).is_some_and(Format::is_video) {
+        "film"
+    } else {
+        "file-text"
+    };
     stage
         .items_center()
         .justify_center()
@@ -638,7 +695,7 @@ fn render_stage(
         .text_center()
         .tw_text_sm()
         .text_color(MUTED_FG())
-        .child(icon("file-text", 40., MUTED_FG()))
+        .child(icon(kind, 40., MUTED_FG()))
         .child(div().debug_selector(move || selector).child(said))
 }
 

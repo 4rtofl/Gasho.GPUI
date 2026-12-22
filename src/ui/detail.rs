@@ -50,7 +50,7 @@ use super::scrollbar::{Scrollbars, ScrollbarsExt, THICKNESS};
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, act};
 use super::theme::*;
 use super::tooltip;
-use super::trial::{OpenFile, opens_file};
+use super::trial::{OpenFile, opens_file, video_card};
 use super::{
     Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, Root, SidePanel, Viewer,
     composer, footer, reply_card, session_pages, session_tabs,
@@ -3479,8 +3479,8 @@ pub(super) fn reply_body(
 
 /// How the files of a SendUserFile call are shown (gasho-web's `sentFilesLayout`): `shown`, the images drawn as they are
 /// (none when Claude offered them as files, `attach`); `listed`, the others by their names; `viewable`, the images the
-/// viewer goes through, in the order Claude sent them. GPUI does not play a video: it is listed, to save, where
-/// gasho-web plays it in the conversation and in the viewer.
+/// viewer goes through, in the order Claude sent them. A video is listed, to save, where gasho-web plays it in the
+/// conversation and in the viewer; [`video_card`] shows it where a trial feature plays it.
 fn sent_layout(sent: &SentFiles) -> (Vec<&SentFile>, Vec<&SentFile>, Vec<String>) {
     let images = sent.files.iter().filter(|f| f.kind == SentFileKind::Image);
     let shown: Vec<_> = if sent.attach { vec![] } else { images.clone().collect() };
@@ -3545,7 +3545,21 @@ pub(super) fn render_sent(
             cx,
         )
     };
-    let chips: Vec<&SentFile> = if online { listed } else { sent.files.iter().collect() };
+    let mut chips: Vec<&SentFile> = if online { listed } else { sent.files.iter().collect() };
+    let mut videos = Vec::new();
+    if online && !sent.attach {
+        chips.retain(|file| {
+            let card = (file.kind == SentFileKind::Video)
+                .then(|| {
+                    let id = format!("{key}-{}", videos.len());
+                    video_card(detail, &id, &file.path, slot_height(false, files.narrow), scale, cx)
+                })
+                .flatten();
+            let listed = card.is_none();
+            videos.extend(card);
+            listed
+        });
+    }
     div()
         .flex()
         .flex_col()
@@ -3573,6 +3587,7 @@ pub(super) fn render_sent(
                     .children(shown.iter().enumerate().map(|(i, f)| picture(i, f, true))),
             )
         })
+        .children(videos)
         .when(!chips.is_empty(), |b| {
             b.child(
                 div()
@@ -4130,7 +4145,7 @@ mod sent_tests {
         files.iter().map(|f| f.path.clone()).collect()
     }
 
-    // As gasho-web's `sentFilesLayout`, but for a video, which GPUI does not play: it is listed with the files.
+    // As gasho-web's `sentFilesLayout`, but for a video, which is listed with the files.
     #[test]
     fn the_images_are_shown_and_the_rest_listed_unless_they_are_offered_as_files() {
         let shown = sent(false);

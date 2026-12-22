@@ -3999,6 +3999,7 @@ impl Root {
         for path in wanted {
             self.spawn_media(path, cx);
         }
+        trial::read_covers(self, cx);
     }
 
     /// Reads again the images that could not be read, once gasho-hub or the working server is connected again: they may
@@ -4007,6 +4008,7 @@ impl Root {
     /// not come over the lost connection.
     fn read_failed_media_again(&mut self, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
+            trial::forget_failed_covers(detail);
             let asked = std::mem::take(&mut detail.asked_files);
             if !asked.is_empty() || detail.media.values().any(|entry| matches!(entry, MediaEntry::Failed)) {
                 let media = detail.media.make_mut();
@@ -6991,6 +6993,7 @@ impl Root {
             "up" | "down" | "home" | "end" | "enter" | "space"
                 if self.reactions.more_open && !m.modified() && self.reactions_more_key(&keystroke.key, cx) => {}
             "escape" if self.modal_open() => self.close_modal(cx),
+            "escape" if viewing && trial::leave_full_screen(self, window, cx) => {}
             "escape" if viewing => self.close_viewer(cx),
             "left" if viewing => self.step_viewer(-1, cx),
             "right" if viewing => self.step_viewer(1, cx),

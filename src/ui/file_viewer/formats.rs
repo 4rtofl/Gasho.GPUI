@@ -36,9 +36,12 @@ pub(super) struct Format {
     /// The largest file it reads, and what is said of a larger one.
     pub(super) max_bytes: u64,
     pub(super) too_large: &'static str,
-    /// Reads the bytes: of a file shown a part at a time, as a sound is played, the part of this number, from 0.
+    /// Reads the bytes: of a file shown a part at a time, as a sound is played, the part of this number, from 0. A video
+    /// is not read by it ([`Format::is_video`]).
     pub(super) read: fn(Vec<u8>, usize) -> Contents,
 }
+
+const VIDEO: &str = "video";
 
 /// The first that takes a file's name reads the file. A text goes by any name, and is told by its bytes: it is the last.
 static FORMATS: &[Format] = &[
@@ -48,6 +51,13 @@ static FORMATS: &[Format] = &[
         max_bytes: MAX_BYTES,
         too_large: TOO_LARGE,
         read: audio::read,
+    },
+    Format {
+        id: VIDEO,
+        takes: |name| has_extension(name, &["mp4", "mov", "webm"]),
+        max_bytes: u64::MAX,
+        too_large: TOO_LARGE,
+        read: |_, _| Contents::Unknown,
     },
     Format {
         id: "text",
@@ -66,6 +76,12 @@ impl Format {
 
     pub(super) fn by_id(id: &str) -> Option<&'static Format> {
         FORMATS.iter().find(|format| format.id == id)
+    }
+
+    /// Whether its files are played as they are read, whatever their size: by a process that asks for the parts it needs
+    /// (`video/serve.rs`), and not given the whole.
+    pub(super) fn is_video(&self) -> bool {
+        self.id == VIDEO
     }
 }
 

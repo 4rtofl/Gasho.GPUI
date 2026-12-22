@@ -5,7 +5,8 @@
 //! A file's bytes are read into its [`Contents`] by another process, this app started again for that file alone: one
 //! that a broken file crashes, holds forever or fills the memory of is ended, and the app goes on. It is given the
 //! format's name, the most memory it may hold and which part of the file is asked for, the bytes on its standard input,
-//! and answers the contents as JSON on its standard output.
+//! and answers the contents as JSON on its standard output. A video's process is given its size in place of the part, and
+//! asks for the bytes it needs (`video/serve.rs`).
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
@@ -16,7 +17,7 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use super::formats::{Contents, Format};
-use super::memory;
+use super::{memory, video};
 
 /// The app's first argument when it is started to read a file, before the format's name, the memory it may hold and the
 /// part of the file.
@@ -141,7 +142,10 @@ pub(super) fn run_if_asked() {
 fn answer(format: Option<OsString>, max_memory: Option<OsString>, part: Option<OsString>) -> Option<()> {
     let format = Format::by_id(format?.to_str()?)?;
     memory::limit(max_memory?.to_str()?.parse().ok()?);
-    let part = part?.to_str()?.parse().ok()?;
+    let part: usize = part?.to_str()?.parse().ok()?;
+    if format.is_video() {
+        return video::serve(part as u64, std::io::stdin(), std::io::stdout()).ok();
+    }
     let mut bytes = Vec::new();
     std::io::stdin().lock().read_to_end(&mut bytes).ok()?;
     let mut output = std::io::stdout().lock();
