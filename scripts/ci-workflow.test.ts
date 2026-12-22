@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // CI builds and tests both apps (docs/canary.md): Gasho, the default build, and Gasho Canary, with the cargo feature
-// canary, in the same required checks. node --test scripts/*.test.ts
+// canary, in the same required checks, and the translations in fmt. node --test scripts/*.test.ts
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
@@ -37,4 +37,12 @@ test("macOS's and Windows's jobs check both apps too", () => {
   ]) {
     assert.ok(other.includes(run), `other runs ${run.trim()}`);
   }
+});
+
+test("fmt checks the translations against what the pull request is to go into", () => {
+  const fmt = job("fmt");
+  assert.match(fmt, /name: fmt\n/);
+  assert.match(fmt, /node scripts\/check-translations\.ts --locked --base HEAD\^1\n/);
+  // HEAD^1 is that branch's tip, or main's commit before, only where the checkout has it.
+  assert.match(fmt, /fetch-depth: 2\n/);
 });
