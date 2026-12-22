@@ -663,9 +663,10 @@ fn an_attached_image_opened_by_enter_gives_the_focus_back_as_it_closes(app: &mut
 }
 
 // gasho-web's `BackgroundTasks`: 「すべて止める」 and each task's 「止める」 are `<button>`s, `disabled` while one is stopped.
+// They are over the message box while no turn of the conversation shows them.
 #[gpui::test]
 fn enter_stops_the_background_task_whose_button_tab_comes_to(app: &mut TestAppContext) {
-    let (root, cx) = session(app, true, entries(), json!([]));
+    let (root, cx) = session(app, true, json!([]), json!([]));
     let next = hub(&root, cx, &["session.stopTask"]);
     change(
         &root,
