@@ -6,8 +6,20 @@
 //! 4rtofl/Gasho.Epic#1223, Gasho Canary's alone): a line over the limit's bar, and 「現在：7日中3日目」 beside its reset.
 //! A bar that ends left of the line has used less than an even use of the week would have, one past it more.
 
-use gasho_gpui::usage::LimitRow;
-use gpui::Div;
+use gasho_gpui::usage::{LimitKind, LimitRow, span_name};
+use gpui::{Div, div, prelude::*, px, relative};
+
+use super::footer::small;
+use super::theme::{FOREGROUND, SURFACE};
+
+const DAY_MS: f64 = 86_400_000.;
+const WEEK_MS: f64 = 7. * DAY_MS;
+
+/// The line's width, the gap on each side of it, in the details' ground, that parts it from the bar's color, and how
+/// far it stands out over and under the bar.
+const LINE: f32 = 2.;
+const LINE_GAP: f32 = 1.;
+const LINE_OUT: f32 = 3.;
 
 /// How much of a limit's week has passed.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -19,22 +31,69 @@ struct WeekPace {
 }
 
 impl WeekPace {
-    fn of(_row: &LimitRow, _now: f64) -> Option<Self> {
-        None
+    /// None for a limit that is not a week's, and once its week has ended or while its end is not known.
+    fn of(row: &LimitRow, now: f64) -> Option<Self> {
+        let resets_at = row.resets_at.filter(|&at| at > now && is_weekly(row))?;
+        let passed = (now - (resets_at - WEEK_MS)).max(0.);
+        Some(Self {
+            passed: (passed / WEEK_MS) as f32,
+            day: (passed / DAY_MS) as u32 + 1,
+        })
     }
 
     fn label(self) -> String {
-        format!("{} {}", self.passed, self.day)
+        format!("現在：7日中{}日目", self.day)
     }
 }
 
-pub(super) fn over_meter(row: &LimitRow, now: f64, meter: Div) -> Div {
-    let _ = WeekPace::of(row, now).map(WeekPace::label);
-    meter
+/// Codex's windows are told by their length alone, which the row has in words.
+fn is_weekly(row: &LimitRow) -> bool {
+    match row.kind {
+        LimitKind::SevenDay | LimitKind::SevenDaySonnet | LimitKind::Model => true,
+        LimitKind::Window => row.span == Some(span_name(WEEK_MS / 60_000.)),
+        LimitKind::FiveHour => false,
+    }
 }
 
-pub(super) fn beside_reset(_row: &LimitRow, _now: f64, reset: Div) -> Div {
-    reset
+/// `meter`, the bar of the limit `row`, with the line over it.
+pub(super) fn over_meter(row: &LimitRow, now: f64, meter: Div) -> Div {
+    let Some(pace) = WeekPace::of(row, now) else {
+        return meter;
+    };
+    div()
+        .debug_selector(|| "week-pace-meter".into())
+        .relative()
+        .child(meter)
+        .child(
+            div()
+                .debug_selector(|| "week-pace-line".into())
+                .absolute()
+                .top(px(-LINE_OUT))
+                .bottom(px(-LINE_OUT))
+                .left(relative(pace.passed))
+                .ml(px(-(LINE / 2. + LINE_GAP)))
+                .w(px(LINE + 2. * LINE_GAP))
+                .px(px(LINE_GAP))
+                .bg(SURFACE())
+                .child(div().size_full().bg(FOREGROUND())),
+        )
+}
+
+/// `reset`, when the limit `row` starts again, with the day of its week at the line's right end.
+pub(super) fn beside_reset(row: &LimitRow, now: f64, reset: Div) -> Div {
+    let Some(pace) = WeekPace::of(row, now) else {
+        return reset;
+    };
+    div()
+        .flex()
+        .justify_between()
+        .gap_2()
+        .child(reset.debug_selector(|| "week-pace-reset".into()))
+        .child(
+            small(pace.label())
+                .flex_none()
+                .debug_selector(|| "week-pace-day".into()),
+        )
 }
 
 #[cfg(test)]
