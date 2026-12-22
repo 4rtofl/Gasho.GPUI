@@ -14,7 +14,7 @@ use super::{controls, player};
 pub(super) fn sound(ui: &Ui, sound: &Sound) -> AnyElement {
     let on = player::plays(&ui.card.key, &sound.name);
     let name = sound.name.clone();
-    let mark = if on { "square" } else { "volume-2" };
+    let mark = if on { "circle-stop" } else { "volume-2" };
     let button = controls::turns(ui, &sound.name, &sound.label, mark, move |card, cx| {
         card.play(&name, !on, cx);
     });
