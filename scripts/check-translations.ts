@@ -7,18 +7,15 @@
 //   - every text is in every folder of locales/, and fills in the same names there as in Japanese
 //   - no translation is of a Japanese text changed since (locales/<tag>/translated-from.txt)
 //   - every text is asked for in src/, and every one asked for is there
-//   - no Japanese is written in src/, but in the files whose texts are not moved yet (locales/not-moved.txt), a list
-//     that only gets shorter
+//   - no Japanese is written in src/, but in the tests and in what no screen shows (not_shown! of src/i18n.rs)
 //
-//   node scripts/check-translations.ts [--still-fits <id>]... [--base <rev>]
-//   node scripts/check-translations.ts --locked [--base <rev>]
+//   node scripts/check-translations.ts [--still-fits <id>]...
+//   node scripts/check-translations.ts --locked
 //
-// Without --locked it first writes what it can by itself: which Japanese each new or changed translation is of, and the
-// list without the files moved. A translation left as it was while its Japanese changed is not written, but reported,
-// until it is changed, or said to fit the new text as it is with --still-fits. With --locked, as in CI, it writes nothing,
-// and reports what it would have written. --base is what the list is compared with: where HEAD left that branch
-// (origin/main, unless given).
-import { execFileSync } from "node:child_process";
+// Without --locked it first writes what it can by itself: which Japanese each new or changed translation is of. A
+// translation left as it was while its Japanese changed is not written, but reported, until it is changed, or said to fit
+// the new text as it is with --still-fits. With --locked, as in CI, it writes nothing, and reports what it would have
+// written.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -27,7 +24,6 @@ import { ROOT } from "./native.ts";
 
 /** The language the texts are written in, and the others translated from. */
 const SOURCE = "ja";
-const NOT_MOVED = "locales/not-moved.txt";
 const RECORD = "translated-from.txt";
 const RUN = "node scripts/check-translations.ts";
 
@@ -41,8 +37,11 @@ const RECORD_HEADER = `# SPDX-FileCopyrightText: 2026 4rtofl
 
 const JAPANESE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\u30fb\u30fc\uff01-\uff60]/u;
 
-/** The macros whose texts are on no screen: what goes to stderr, and a language's name in itself (src/i18n.rs). */
-const NOT_SHOWN = new Set(["eprintln", "language"]);
+/**
+ * The macros whose texts are on no screen: what goes to stderr, a language's name in itself, and what is said to be on
+ * none (the last two of src/i18n.rs).
+ */
+const NOT_SHOWN = new Set(["eprintln", "language", "not_shown"]);
 
 /** A text of a .ftl file. */
 interface Text {
@@ -183,7 +182,7 @@ function withoutTests(file: string, tokens: Token[]): { app: Token[]; tests: str
   for (let i = 0; i < tokens.length; i++) {
     let end = attribute(i);
     const said = end === null ? "" : tokens.slice(i + 2, end).map((token) => token.value).join(" ");
-    if (end === null || !/^cfg \( (?:test \)|all \( test ,)/.test(said)) {
+    if (end === null || !/^(?:test$|cfg \( (?:test \)|all \( test ,))/.test(said)) {
       app.push(tokens[i]);
       continue;
     }
@@ -278,7 +277,7 @@ function idsIn(sources: Map<string, Token[]>, tags: Iterable<string>): { asked: 
       const before = app.slice(Math.max(0, i - 5), i).map((t) => t.value).join("");
       if (/\.(?:id|debug_selector)\((?:\|\|)?$/.test(before)) return;
       strings.add(token.value);
-      if (/^i18n::text(?:_with)?\($/.test(before)) asked.set(token.value, `${file}:${token.line}`);
+      if (/^i18n::(?:text(?:_with)?|around|list)\($/.test(before)) asked.set(token.value, `${file}:${token.line}`);
     });
   }
   return { asked, strings };
@@ -286,12 +285,11 @@ function idsIn(sources: Map<string, Token[]>, tags: Iterable<string>): { asked: 
 
 export interface Options {
   locked?: boolean;
-  base?: string;
   stillFits?: string[];
 }
 
 /** What is wrong with the texts of the app in `root`, one line for each, and the files written. */
-export function check(root: string, { locked = false, base = "origin/main", stillFits = [] }: Options = {}): { problems: string[]; written: string[] } {
+export function check(root: string, { locked = false, stillFits = [] }: Options = {}): { problems: string[]; written: string[] } {
   const written: string[] = [];
   const { languages, problems } = textsOf(root);
   // The rest would be about the texts that could not be read.
@@ -353,51 +351,24 @@ export function check(root: string, { locked = false, base = "origin/main", stil
     );
   }
 
-  // No Japanese is in the source, but in the files not moved yet.
-  const inSource = new Map([...sources].map(([file, app]) => [file, japanese(app)]));
-  const list = read(root, NOT_MOVED);
-  const listed = new Set(listOf(list));
-  for (const [file, found] of inSource) {
-    if (listed.has(file)) continue;
-    for (const { value, line } of found) {
-      problems.push(`${file}:${line}: ${quoted(value)} is written in the source: put it in every language of locales/, first in locales/${SOURCE}/, and ask for it by its id (src/i18n.rs)`);
+  // No Japanese is in the source.
+  for (const [file, app] of sources) {
+    for (const { value, line } of japanese(app)) {
+      problems.push(
+        `${file}:${line}: ${quoted(value)} is written in the source: put it in every language of locales/, first in locales/${SOURCE}/, and ask for it by its id (src/i18n.rs); ` +
+          `or, where no screen shows it, put it in not_shown!`,
+      );
     }
   }
-  const before = fromBase(root, base);
-  const had = before(NOT_MOVED);
-  for (const file of listed) {
-    // One with Japanese in the base came in past this check, as from a pull request checked before the list was made.
-    if (had === null || listOf(had).includes(file) || japanese(withoutTests(file, readRust(before(file) ?? "")).app).length > 0) continue;
-    problems.push(`${file} is added to ${NOT_MOVED}, a list that only gets shorter: put its texts in locales/ instead`);
-  }
-  keep(NOT_MOVED, list.split("\n").filter((line) => !listed.has(line) || inSource.get(line)?.length).join("\n"));
 
   return { problems, written };
 }
 
-/** Reads a file as it was where HEAD left `base`: null where it was not there. */
-function fromBase(root: string, base: string): (file: string) => string | null {
-  const git = (...args: string[]): string => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 28 });
-  let commit: string;
-  try {
-    commit = git("merge-base", "HEAD", base).trim();
-  } catch {
-    throw new Error(`no commit of ${base} is in HEAD, to compare ${NOT_MOVED} with: fetch it, or give another as --base`);
-  }
-  return (file) => {
-    try {
-      return git("show", `${commit}:${file}`);
-    } catch {
-      return null;
-    }
-  };
-}
-
 function main(): void {
   const { values } = parseArgs({
-    options: { locked: { type: "boolean" }, base: { type: "string" }, "still-fits": { type: "string", multiple: true } },
+    options: { locked: { type: "boolean" }, "still-fits": { type: "string", multiple: true } },
   });
-  const { problems, written } = check(ROOT, { locked: values.locked, base: values.base, stillFits: values["still-fits"] });
+  const { problems, written } = check(ROOT, { locked: values.locked, stillFits: values["still-fits"] });
   for (const file of written) console.log(`wrote ${file}: commit it with the change`);
   if (problems.length > 0) {
     for (const p of problems) console.error(`✗ ${p}`);

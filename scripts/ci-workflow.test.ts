@@ -39,10 +39,8 @@ test("macOS's and Windows's jobs check both apps too", () => {
   }
 });
 
-test("fmt checks the translations against what the pull request is to go into", () => {
+test("fmt checks the translations, and writes nothing", () => {
   const fmt = job("fmt");
   assert.match(fmt, /name: fmt\n/);
-  assert.match(fmt, /node scripts\/check-translations\.ts --locked --base HEAD\^1\n/);
-  // HEAD^1 is that branch's tip, or main's commit before, only where the checkout has it.
-  assert.match(fmt, /fetch-depth: 2\n/);
+  assert.match(fmt, /node scripts\/check-translations\.ts --locked\n/);
 });
