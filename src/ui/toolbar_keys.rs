@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use gasho_gpui::attachment;
 use gasho_gpui::transcript_group::is_shell_input;
-use gpui::{App, FocusHandle, Keystroke, Window};
+use gpui::{App, FocusHandle, Keystroke, ScrollHandle, Window};
 
 use super::focus_ring::focus_by_last_input;
 use super::pickers::{Pickers, Tool};
@@ -105,6 +105,8 @@ pub(super) enum Stop {
 #[derive(Default)]
 pub(super) struct ListKeys {
     pub(super) active: Option<usize>,
+    /// How far the open list is scrolled.
+    pub(super) scroll: ScrollHandle,
     typed: String,
     typed_at: Option<Instant>,
 }
@@ -334,12 +336,19 @@ impl Root {
             return false;
         }
         let key = keystroke.key.as_str();
-        match self.popover {
-            Some(Popover::Model) => return self.model_list_key(key, keystroke, m.shift, window, cx),
-            Some(Popover::Effort) => return self.effort_menu_key(key, keystroke, window, cx),
-            Some(Popover::Tools) => return self.tools_menu_key(key, keystroke, window, cx),
-            Some(Popover::Plus) => return self.plus_menu_key(key, m.shift, window, cx),
-            _ => {}
+        let lit = self.list_keys.active;
+        let by_list = match self.popover {
+            Some(Popover::Model) => Some(self.model_list_key(key, keystroke, m.shift, window, cx)),
+            Some(Popover::Effort) => Some(self.effort_menu_key(key, keystroke, window, cx)),
+            Some(Popover::Tools) => Some(self.tools_menu_key(key, keystroke, window, cx)),
+            Some(Popover::Plus) => Some(self.plus_menu_key(key, m.shift, window, cx)),
+            _ => None,
+        };
+        if let Some(taken) = by_list {
+            if self.list_keys.active != lit {
+                self.show_lit_row();
+            }
+            return taken;
         }
         let Some(stop) = self.focused_stop(window) else {
             return false;
@@ -362,6 +371,17 @@ impl Root {
             _ => return false,
         }
         true
+    }
+
+    /// Scrolls the open list to the row that the keys came to.
+    fn show_lit_row(&self) {
+        let Some(row) = self.list_keys.active else {
+            return;
+        };
+        // Radix's menus have their title over their rows, which the first row brings with it.
+        let titled = matches!(self.popover, Some(Popover::Effort | Popover::Tools));
+        let child = if titled && row > 0 { row + 1 } else { row };
+        self.list_keys.scroll.scroll_to_item(child);
     }
 
     fn model_list_key(
