@@ -37,6 +37,8 @@ use super::theme::{
 use super::{Live, Root, Route, Screen, SidebarState, settings, window_controls};
 use sorting::SortList;
 
+#[cfg(feature = "canary")]
+pub(super) mod add_repo;
 mod filter;
 pub(super) mod heading;
 pub(super) mod items;
@@ -487,10 +489,12 @@ fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
                 cx,
             ))
             .child(
-                section_button("repo-clone", "book-open", false, false).on_click(cx.listener(|this, _, window, cx| {
-                    this.close_drawer(cx);
-                    this.open_clone(window, cx);
-                })),
+                section_button("repo-clone", "book-open", false, false)
+                    .debug_selector(|| "repo-clone".into())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.close_drawer(cx);
+                        this.open_clone(window, cx);
+                    })),
             )
             .when(list.ordered, |b| {
                 b.child(
@@ -1824,6 +1828,8 @@ pub(super) mod tests {
             "group-repo",
             "group-status",
             "nest",
+            // Gasho Canary registers them in a panel of its own.
+            #[cfg(not(feature = "canary"))]
             "repo-manage",
         ]
         .into_iter()

@@ -462,8 +462,8 @@ fn radio(id: impl Into<ElementId>, checked: bool) -> impl IntoElement {
 mod tests {
     use super::*;
 
-    // The keys go through the items in the order they show: 「すべて」, the repositories, the groupings, then 「入れ子」 and
-    // 「登録・解除…」; 「手で決めた状態」 only where a gasho-hub keeps headings.
+    // The keys go through the items in the order they show: 「すべて」, the repositories, the groupings, then 「入れ子」 and,
+    // in Gasho, 「登録・解除…」; 「手で決めた状態」 only where a gasho-hub keeps headings.
     #[test]
     fn the_keys_go_through_the_filter_s_items_in_the_order_they_show() {
         let choices = [RepoChoice {
@@ -471,19 +471,19 @@ mod tests {
             name: "r".into(),
             machine_name: "m".into(),
         }];
-        assert_eq!(
-            items(&choices, true),
-            vec![
-                FilterItem::Repo(None),
-                FilterItem::Repo(Some("m\u{0}/r".into())),
-                FilterItem::Grouping(Grouping::Flat),
-                FilterItem::Grouping(Grouping::Repo),
-                FilterItem::Grouping(Grouping::Status),
-                FilterItem::Grouping(Grouping::Manual),
-                FilterItem::Nest,
-                FilterItem::Manage,
-            ]
-        );
+        let mut shown = vec![
+            FilterItem::Repo(None),
+            FilterItem::Repo(Some("m\u{0}/r".into())),
+            FilterItem::Grouping(Grouping::Flat),
+            FilterItem::Grouping(Grouping::Repo),
+            FilterItem::Grouping(Grouping::Status),
+            FilterItem::Grouping(Grouping::Manual),
+            FilterItem::Nest,
+        ];
+        if cfg!(not(feature = "canary")) {
+            shown.push(FilterItem::Manage);
+        }
+        assert_eq!(items(&choices, true), shown);
         assert!(!items(&choices, false).contains(&FilterItem::Grouping(Grouping::Manual)));
     }
 

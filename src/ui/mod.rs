@@ -291,6 +291,10 @@ pub struct SidebarState {
     more_open: bool,
     more_highlight: Option<usize>,
     more_pressed: bool,
+    /// 「リポジトリを追加」's panel (the trial feature add-repo, Gasho Canary's).
+    #[cfg(feature = "canary")]
+    #[allow(dead_code)]
+    add_repo: sidebar::add_repo::AddRepo,
     /// The repositories picked to narrow the list to, by [`worktree::RepoChoice::key`]: it is narrowed to those of them
     /// a worktree is in ([`worktree::narrowed`]); none narrows nothing.
     repos: HashSet<String>,
@@ -374,6 +378,8 @@ impl SidebarState {
             more_open: false,
             more_highlight: None,
             more_pressed: false,
+            #[cfg(feature = "canary")]
+            add_repo: sidebar::add_repo::AddRepo::default(),
             repos: kept.repos.iter().cloned().collect(),
             unnested: kept.unnested,
             window_height: 0.,
