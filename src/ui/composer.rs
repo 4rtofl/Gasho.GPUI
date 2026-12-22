@@ -156,7 +156,7 @@ pub fn render(
                     }
                 })
                 .when(chat, |b| {
-                    b.children(render_send_failed(detail))
+                    b.children(render_flashed(detail))
                         .children(render_said(machine, session, detail, note))
                 })
                 .into_any_element()
@@ -184,14 +184,22 @@ pub fn render(
     )
 }
 
-/// What gasho-web's `PromptInput` says under a chat's box for [`super::SEND_FAILED_FOR`] once its input was not taken
-/// (`flashError`, on its line with no hint: `min-h-[1.5rem] pt-2 px-3 text-[12px]`, the text `text-rose-500`, on the
-/// page's lines of 1.5).
-fn render_send_failed(detail: &Detail) -> Option<impl IntoElement + use<>> {
-    detail.send_failed.as_ref()?;
+/// What gasho-web's `PromptInput` says for 5 seconds in place of its hint (`flashError`), and its selector: why files
+/// were not attached, or that an input was not taken ([`super::SEND_FAILED_FOR`]).
+fn flashed(detail: &Detail) -> Option<(&'static str, SharedString)> {
+    if let Some((error, _)) = &detail.attach_error {
+        return Some(("attach-error", error.clone()));
+    }
+    (detail.send_failed.as_ref()).map(|_| ("send-failed", "送れませんでした。入力は欄に戻しました。".into()))
+}
+
+/// [`flashed`] under a chat's box, on its line with no hint: `min-h-[1.5rem] pt-2 px-3 text-[12px]`, the text
+/// `text-rose-500`, on the page's lines of 1.5.
+fn render_flashed(detail: &Detail) -> Option<impl IntoElement + use<>> {
+    let (selector, said) = flashed(detail)?;
     Some(
         div()
-            .debug_selector(|| "send-failed".into())
+            .debug_selector(|| selector.into())
             .min_h(px(24.))
             .flex()
             .items_center()
@@ -200,12 +208,7 @@ fn render_send_failed(detail: &Detail) -> Option<impl IntoElement + use<>> {
             .text_size(px(12.))
             .line_height(px(18.))
             .text_color(rgb(ROSE_500))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .child("送れませんでした。入力は欄に戻しました。"),
-            ),
+            .child(div().min_w_0().truncate().child(said)),
     )
 }
 
@@ -3176,7 +3179,8 @@ fn render_hints(
     narrow: bool,
     cx: &Context<Root>,
 ) -> Option<impl IntoElement + use<>> {
-    if narrow && session.managed && detail.send_failed.is_none() {
+    let flashed = flashed(detail);
+    if narrow && session.managed && flashed.is_none() {
         return None;
     }
     let text = input.read(cx).text();
@@ -3203,14 +3207,14 @@ fn render_hints(
     };
     // `PromptInput`'s own error (`flashError`) in place of the hint; the session's errors are said on the line below
     // ([`render_status`]).
-    let left = if detail.send_failed.is_some() {
+    let left = if let Some((selector, said)) = flashed {
         div()
-            .debug_selector(|| "send-failed".into())
+            .debug_selector(|| selector.into())
             .flex_1()
             .min_w_0()
             .truncate()
             .text_color(rgb(ROSE_500))
-            .child("送れませんでした。入力は欄に戻しました。")
+            .child(said)
             .into_any_element()
     } else if session.managed {
         div()

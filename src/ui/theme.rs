@@ -64,6 +64,7 @@ pub const RED_300: u32 = 0xffa2a2;
 pub const RED_400: u32 = 0xff6467;
 pub const RED_500: u32 = 0xfb2c36;
 pub const RED_600: u32 = 0xe7000b;
+pub const ROSE_300: u32 = 0xffa1ad;
 pub const ROSE_500: u32 = 0xff2056;
 pub const ROSE_600: u32 = 0xec003f;
 pub const ORANGE_700: u32 = 0xca3500;

@@ -25,15 +25,32 @@ use super::{Detail, INPUT, Root, Screen};
 /// A `schedule.create` or `schedule.cancel` the open session waits the answer to.
 pub(super) struct Waiting {
     request_id: String,
-    /// `schedule.create`'s text: the box is emptied of it once gasho-daemon keeps it, if it still holds it.
-    text: Option<String>,
+    asked: Asked,
+}
+
+enum Asked {
+    /// `schedule.create`: the box is emptied of its text once gasho-daemon keeps it, if it still holds it.
+    Create { text: String },
+    /// `schedule.cancel`, of the kept message `id`.
+    Cancel { id: String },
+}
+
+/// Whether the message being written waits to be kept.
+fn creating(detail: &Detail) -> bool {
+    (detail.scheduling.iter()).any(|w| matches!(w.asked, Asked::Create { .. }))
+}
+
+/// Whether the kept message `id` waits to be taken back.
+fn cancelling(detail: &Detail, id: &str) -> bool {
+    (detail.scheduling.iter()).any(|w| matches!(&w.asked, Asked::Cancel { id: asked } if asked == id))
 }
 
 fn now() -> i64 {
     now_ms() as i64
 }
 
-fn offset(at: i64) -> i64 {
+/// The clock where the app runs ([`gasho_gpui::schedule::Clock`]).
+fn clock(at: i64) -> i64 {
     offset_seconds(at.div_euclid(1000))
 }
 
@@ -55,6 +72,12 @@ pub(super) fn plus_item(machine: &MachineInfo) -> Option<PlusItem> {
 fn of_session<'a>(machine: &'a MachineInfo, session: &SessionInfo) -> impl Iterator<Item = &'a ScheduledMessage> {
     let session_id = session.session_id.clone();
     (machine.scheduled_messages.iter()).filter(move |m| m.session_id == session_id)
+}
+
+/// What a row over the box is written in, its icon too: `text-rose-300` of a message that failed, `text-sky-300` of the
+/// others.
+fn row_ink(failed: bool) -> gpui::Rgba {
+    rgb(if failed { ROSE_300 } else { SKY_300 })
 }
 
 type LinkPress = Box<dyn Fn(&mut Root, &mut Window, &mut Context<Root>)>;
@@ -82,18 +105,18 @@ pub(super) fn render(
     if !shown(machine, session, detail, carded) {
         return None;
     }
-    let offset = offset(now());
-    let busy = detail.scheduling.is_some();
-    let link = |id: SharedString, label: &'static str, press: LinkPress| {
+    // Its text, or a × for the one that has none.
+    let link = |id: SharedString, label: Option<&'static str>, busy: bool, press: LinkPress| {
         let selector = id.clone();
         div()
             .id(id)
             .debug_selector(move || selector.to_string())
             .flex_none()
             .rounded(px(RADIUS_MD))
-            .px(px(6.))
-            .py(px(2.))
-            .child(label)
+            .map(|b| match label {
+                Some(label) => b.px(px(6.)).py(px(2.)).child(label),
+                None => b.p(px(2.)).child(icon("x", 14., rgb(SKY_300))),
+            })
             .when(busy, |b| b.opacity(0.4))
             .when(!busy, |b| {
                 b.cursor_pointer()
@@ -111,22 +134,19 @@ pub(super) fn render(
             .py(px(6.))
             .tw_text_xs()
             .bg(alpha(if failed { ROSE_500 } else { SKY_400 }, 0x1a))
-            .text_color(rgb(if failed { RED_400 } else { SKY_300 }))
+            .text_color(row_ink(failed))
     };
     let rows = of_session(machine, session).map(|m| {
         let failed = m.failed();
         let (id, at) = (m.id.clone(), m.send_at as i64);
+        let busy = cancelling(detail, &id);
         let cancel_id = id.clone();
         row(failed)
             .debug_selector({
                 let id = id.clone();
                 move || format!("scheduled-{id}")
             })
-            .child(
-                div()
-                    .mt(px(1.))
-                    .child(icon(ICON, 14., rgb(if failed { RED_400 } else { SKY_300 }))),
-            )
+            .child(div().mt(px(1.)).child(icon(ICON, 14., row_ink(failed))))
             .child(
                 div()
                     .flex_1()
@@ -134,28 +154,31 @@ pub(super) fn render(
                     .flex()
                     .flex_col()
                     .child(if failed {
-                        format!("{}の予約は失敗しました", send_at_label(at, offset))
+                        format!("{}の予約は失敗しました", send_at_label(at, clock))
                     } else {
-                        format!("{}に送信", send_at_label(at, offset))
+                        format!("{}に送信", send_at_label(at, clock))
                     })
                     .children(m.error.clone().filter(|_| failed))
                     .child(div().truncate().text_color(MUTED_FG()).child(m.text.clone())),
             )
             .child(link(
                 format!("scheduled-edit-{id}").into(),
-                "変更",
+                Some("変更"),
+                busy,
                 Box::new(move |this: &mut Root, window: &mut Window, cx: &mut Context<Root>| {
                     this.open_schedule(Some((id.clone(), at)), window, cx)
                 }),
             ))
             .child(link(
                 format!("scheduled-cancel-{cancel_id}").into(),
-                if failed { "消す" } else { "取り消し" },
+                Some(if failed { "消す" } else { "取り消し" }),
+                busy,
                 Box::new(move |this: &mut Root, _: &mut Window, cx: &mut Context<Root>| {
                     this.cancel_scheduled(&cancel_id, cx)
                 }),
             ))
     });
+    let busy = creating(detail);
     let chosen = chosen_at(detail, carded).map(|at| {
         row(false)
             .items_center()
@@ -166,18 +189,20 @@ pub(super) fn render(
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .child(format!("{}に送信", send_at_label(at, offset))),
+                    .child(format!("{}に送信", send_at_label(at, clock))),
             )
             .child(link(
                 "schedule-chosen-edit".into(),
-                "変更",
+                Some("変更"),
+                busy,
                 Box::new(|this: &mut Root, window: &mut Window, cx: &mut Context<Root>| {
                     this.open_schedule(None, window, cx)
                 }),
             ))
             .child(link(
                 "schedule-chosen-clear".into(),
-                "予約をやめる",
+                None,
+                busy,
                 Box::new(|this: &mut Root, _: &mut Window, cx: &mut Context<Root>| {
                     if let Some(detail) = this.detail_mut() {
                         detail.send_at = None;
@@ -218,13 +243,12 @@ impl Root {
             return;
         };
         let now = now();
-        let offset = offset(now);
         let initial = match &editing {
             Some((_, at)) if *at > now => *at,
-            Some(_) => next_slot(now, offset),
-            None => (detail.send_at.filter(|&at| at > now)).unwrap_or_else(|| default_send_at(session, now, offset)),
+            Some(_) => next_slot(now, clock),
+            None => (detail.send_at.filter(|&at| at > now)).unwrap_or_else(|| default_send_at(session, now, clock)),
         };
-        let dialog = SchedulePick::new(&machine.id, editing.map(|(id, _)| id), initial, now, offset);
+        let dialog = SchedulePick::new(&machine.id, editing.map(|(id, _)| id), initial, now, clock);
         let opener = self.dialog_opener_now(window, cx);
         self.open_dialog(Dialog::Schedule(dialog), cx);
         self.dialog_opener = opener;
@@ -249,7 +273,10 @@ impl Root {
             match sent {
                 Ok(()) => {
                     detail.error = None;
-                    detail.scheduling = Some(Waiting { request_id, text: None });
+                    detail.scheduling.push(Waiting {
+                        request_id,
+                        asked: Asked::Cancel { id: id.to_owned() },
+                    });
                 }
                 Err(e) => detail.error = Some(format!("取り消せませんでした: {e}").into()),
             }
@@ -257,8 +284,8 @@ impl Root {
         cx.notify();
     }
 
-    /// The message written is sent at the time picked (`schedule.create`), not now: whether it was one to schedule.
-    /// Files are sent at once only.
+    /// The message written, which could be sent, is sent at the time picked (`schedule.create`), not now: whether it was
+    /// one to schedule. Files are sent at once only.
     pub(super) fn schedule_input(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
         let request_id = self.request_id();
         let Screen::Connected(live) = &mut self.screen else {
@@ -270,7 +297,7 @@ impl Root {
         let Some(send_at) = detail.send_at else {
             return false;
         };
-        if detail.scheduling.is_some() {
+        if creating(detail) {
             return true;
         }
         let refused = if !detail.attachments.is_empty() {
@@ -282,7 +309,6 @@ impl Root {
         };
         let sent = match refused {
             Some(refused) => Err(SharedString::from(refused)),
-            None if text.is_empty() => return true,
             None => live
                 .send(&ClientToHub::ScheduleCreate {
                     request_id: request_id.clone(),
@@ -298,10 +324,14 @@ impl Root {
             match sent {
                 Ok(()) => {
                     detail.error = None;
-                    detail.scheduling = Some(Waiting {
+                    detail.scheduling.push(Waiting {
                         request_id,
-                        text: Some(text.to_owned()),
+                        asked: Asked::Create { text: text.to_owned() },
                     });
+                    let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
+                    let history = self.prompt_histories.entry(key).or_default();
+                    history.on_edit();
+                    history.push(text);
                 }
                 Err(e) => detail.error = Some(e),
             }
@@ -315,20 +345,20 @@ impl Root {
         let Some(detail) = self.detail_mut() else {
             return;
         };
-        let Some(waiting) = detail.scheduling.take_if(|w| w.request_id == request_id) else {
+        let Some(at) = (detail.scheduling.iter()).position(|w| w.request_id == request_id) else {
             return;
         };
+        let asked = detail.scheduling.remove(at).asked;
         if !result.ok {
-            let failed = if waiting.text.is_some() {
-                "予約できませんでした。"
-            } else {
-                "取り消せませんでした。"
+            let failed = match asked {
+                Asked::Create { .. } => "予約できませんでした。",
+                Asked::Cancel { .. } => "取り消せませんでした。",
             };
             detail.said(result, failed);
             cx.notify();
             return;
         }
-        let Some(text) = waiting.text else {
+        let Asked::Create { text } = asked else {
             cx.notify();
             return;
         };
