@@ -142,13 +142,17 @@ test("codesign signs with the hardened runtime and the identifier, with Apple's 
 });
 
 // 4rtofl/Gasho.GPUI#631 完了の条件 11: the signed gasho-gpui may run the code wasmtime compiles (the app parts).
-test("gasho-gpui is signed with the entitlement to run the code wasmtime compiles", () => {
+test("gasho-gpui is signed with the entitlements to run the code wasmtime compiles", () => {
   const args = codesignArgs("/d/gasho-gpui", IDENTIFIER, "ABC", "/k/signing.keychain-db", false, ENTITLEMENTS["gasho-gpui"]);
   const i = args.indexOf("--entitlements");
   assert.ok(i > 0 && args[i + 1].endsWith(path.join("scripts", "gasho-gpui.entitlements")), args.join(" "));
   assert.equal(args.at(-1), "/d/gasho-gpui");
   assert.deepEqual(Object.keys(ENTITLEMENTS), Object.keys(SIGNED));
-  assert.match(fs.readFileSync(ENTITLEMENTS["gasho-gpui"], "utf8"), /<key>com\.apple\.security\.cs\.allow-jit<\/key>\s*<true\/>/);
+  const plist = fs.readFileSync(ENTITLEMENTS["gasho-gpui"], "utf8");
+  assert.match(plist, /<key>com\.apple\.security\.cs\.allow-jit<\/key>\s*<true\/>/);
+  // CI's Mac runs a component without this one too (ci.yml): a Mac with System Integrity Protection on kills gasho-gpui
+  // as a component runs (4rtofl/Gasho.Epic#1319, as gasho-daemon's: Gasho.Daemon#382).
+  assert.match(plist, /<key>com\.apple\.security\.cs\.allow-unsigned-executable-memory<\/key>\s*<true\/>/);
 });
 
 test("notarytool is given the App Store Connect API key as a file, its ID and issuer, and waits for Apple's answer", () => {
