@@ -8,6 +8,7 @@
 use crate::ui::theme::rgb;
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
+use gasho_gpui::i18n;
 use gasho_gpui::md_looks::{self, LineStyle, Look};
 use gasho_gpui::text_edit::TextBuffer;
 use gpui::{
@@ -162,7 +163,7 @@ fn arrow_of(keystroke: &Keystroke) -> Option<Keystroke> {
 pub struct TextInput {
     focus: FocusHandle,
     buffer: TextBuffer,
-    placeholder: SharedString,
+    placeholder: Placeholder,
     /// The text as last painted, to find a place in it by the mouse or for the IME.
     layout: Option<Layout>,
     /// The text as shaped for painting, kept until it is to be painted otherwise.
@@ -802,6 +803,8 @@ struct ShapedFrom {
     /// What the runs differ by: the selection (none while nothing is selected) and the text being composed.
     selected: Range<usize>,
     marked: Option<Range<usize>>,
+    /// The placeholder, while it is painted in place of the text.
+    placeholder: Option<SharedString>,
     font: Font,
     font_size: Pixels,
     /// How its Markdown looks, which the cursor moved may change.
@@ -840,9 +843,34 @@ impl Focusable for TextInput {
     }
 }
 
+/// What a field says while it is empty.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Placeholder {
+    /// These words.
+    Words(SharedString),
+    /// The text of this id, in the language the screens are in as the field is drawn: the app's fields are made once,
+    /// and the language may change after.
+    Text(&'static str),
+}
+
+impl<T: Into<SharedString>> From<T> for Placeholder {
+    fn from(words: T) -> Self {
+        Self::Words(words.into())
+    }
+}
+
+impl Placeholder {
+    fn words(&self) -> SharedString {
+        match self {
+            Self::Words(words) => words.clone(),
+            Self::Text(id) => i18n::text(id).into(),
+        }
+    }
+}
+
 impl TextInput {
     /// A field; a `multiline` one keeps line breaks, put in with Shift+Enter.
-    pub fn new(multiline: bool, text: &str, placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
+    pub fn new(multiline: bool, text: &str, placeholder: impl Into<Placeholder>, cx: &mut Context<Self>) -> Self {
         let mut buffer = TextBuffer::new(multiline);
         buffer.set_text(text);
         Self {
@@ -951,18 +979,17 @@ impl TextInput {
     }
 
     /// What the field says while it is empty.
-    pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>, cx: &mut Context<Self>) {
+    pub fn set_placeholder(&mut self, placeholder: impl Into<Placeholder>, cx: &mut Context<Self>) {
         let placeholder = placeholder.into();
         if self.placeholder != placeholder {
             self.placeholder = placeholder;
-            *self.shapes.get_mut() = Shapes::default();
             cx.notify();
         }
     }
 
     #[cfg(all(test, target_os = "linux"))]
-    pub(in crate::ui) fn placeholder(&self) -> &str {
-        &self.placeholder
+    pub(in crate::ui) fn placeholder(&self) -> SharedString {
+        self.placeholder.words()
     }
 
     /// Where its text was last painted, in what font and at what size.
@@ -1173,6 +1200,7 @@ impl TextInput {
             version: self.buffer.version(),
             selected: if selected.is_empty() { 0..0 } else { selected },
             marked: self.buffer.marked_range(),
+            placeholder: self.buffer.text().is_empty().then(|| self.placeholder.words()),
             font,
             font_size,
             looks,
@@ -1730,7 +1758,7 @@ impl TextInput {
         };
         let text = self.buffer.text();
         if text.is_empty() {
-            let placeholder = self.placeholder.clone();
+            let placeholder = self.placeholder.words();
             let color = if self.search || self.palette_box {
                 MUTED_FG()
             } else {
@@ -2453,6 +2481,12 @@ mod tests {
                 field.set_placeholder("割り込んで指示する", cx);
                 assert_eq!(shape(field).as_deref(), Some("割り込んで指示する"));
                 assert_eq!(field.placeholder(), "割り込んで指示する");
+                // One of the app's own texts is in the language used as it is painted (4rtofl/Gasho.Epic#1290).
+                field.set_placeholder(Placeholder::Text("language-search"), cx);
+                assert_eq!(shape(field).as_deref(), Some("言語を探す"));
+                i18n::use_language_on_this_thread(&i18n::ENGLISH);
+                assert_eq!(shape(field).as_deref(), Some("Search languages"));
+                i18n::use_language_on_this_thread(&i18n::JAPANESE);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
