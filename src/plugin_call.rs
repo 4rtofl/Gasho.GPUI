@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::state::{ClientToHub, HubToClient};
+use crate::state::{ClientToHub, HubToClient, RESULT_LOST};
 
 /// How long to wait for the answer: a little longer than gasho-hub waits for the longest method (120 s).
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(130);
@@ -82,7 +82,7 @@ impl fmt::Display for CallError {
         match self {
             Self::Failed(why) => f.write_str(why),
             Self::TimedOut => f.write_str("応答がありませんでした。"),
-            Self::Unknown => f.write_str("Gasho サーバーとの接続が切れたので、結果が分かりません。"),
+            Self::Unknown => f.write_str(RESULT_LOST),
         }
     }
 }

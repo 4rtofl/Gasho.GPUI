@@ -19,7 +19,7 @@ use gasho_gpui::notify;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::state::{
     ANTIGRAVITY, AgentDefault, AgentDefaultField, AgentModel, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult,
-    MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, QWEN, TranscriptEntry, WorktreeHeading, agent_name,
+    MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, QWEN, RESULT_LOST, TranscriptEntry, WorktreeHeading, agent_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::usage::now_ms;
@@ -451,21 +451,21 @@ impl Settings {
             &mut self.qwen,
         ] {
             if change.pending.take().is_some() {
-                change.error = Some("設定の変更中に接続が切れました。".into());
+                change.error = Some(RESULT_LOST.into());
             }
         }
         let headings = &mut self.headings;
         if !headings.pending.is_empty() {
             headings.pending.clear();
             headings.renamed = None;
-            headings.error = Some("保存できませんでした：Gasho サーバーとの接続が切れました。".into());
+            headings.error = Some(format!("保存できませんでした：{RESULT_LOST}").into());
         }
         self.items.connection_lost();
         let home = &mut self.home_kinds;
         if !home.pending.is_empty() {
             home.pending.clear();
             home.sent = None;
-            home.error = Some("設定の変更中に接続が切れました。".into());
+            home.error = Some(RESULT_LOST.into());
         }
     }
 }
@@ -3371,7 +3371,7 @@ mod tests {
                 assert_eq!(shown(root), ["permission", "idle"]);
                 assert_eq!(
                     root.settings.home_kinds.error.as_ref().map(SharedString::as_str),
-                    Some("設定の変更中に接続が切れました。")
+                    Some(RESULT_LOST)
                 );
 
                 if let Screen::Connected(live) = &mut root.screen
@@ -3467,7 +3467,7 @@ mod tests {
                 root.set_home_kind("permission", true, cx);
                 assert_eq!(
                     root.settings.home_kinds.error.as_ref().map(SharedString::as_str),
-                    Some("gasho-hub に接続していません")
+                    Some(gasho_gpui::state::NOT_CONNECTED)
                 );
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
@@ -3484,10 +3484,7 @@ mod tests {
 
         for change in [&settings.model, &settings.effort] {
             assert!(change.pending.is_none());
-            assert_eq!(
-                change.error.as_ref().map(SharedString::as_str),
-                Some("設定の変更中に接続が切れました。")
-            );
+            assert_eq!(change.error.as_ref().map(SharedString::as_str), Some(RESULT_LOST));
         }
         assert!(!settings.timeout("model"));
         assert!(!settings.timeout("effort"));
