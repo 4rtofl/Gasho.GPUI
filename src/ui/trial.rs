@@ -17,5 +17,8 @@ pub(super) use canary::*;
 #[cfg(not(feature = "canary"))]
 pub(super) use stable::*;
 
+/// Opens a file of the conversation as its chip is pressed.
+pub(super) type OpenFile = Box<dyn Fn(&mut super::Root, &mut gpui::Context<super::Root>)>;
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests;

@@ -54,6 +54,7 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | tab-shortcuts | Canary だけのモジュール（`ui/shortcuts.rs`） | Ctrl+Tab・⌘1〜⌘9 でタブを移る、⌘N・⌘, のキー |
 | tab-question-bubble | Canary だけのモジュール（`ui/question_bubble.rs`・`question_bubbles.rs`） | 質問を待つセッションのタブの下の「✋質問」 |
 | week-pace | Canary だけのモジュール（`ui/week_pace.rs`） | セッションのフッターの詳しい表示の、週の上限の棒の縦線（今が週のどこか）と「現在：7日中3日目」 |
+| file-viewer | Canary だけのモジュール（`ui/file_viewer.rs`・`ui/file_viewer/`） | ファイルのパネル・Claude が送ったファイル・会話の添付の、画像のほかのファイルを、窓全体の Viewer で開く。中身を読み解く処理は、同じ実行ファイルを `--read-file` で起動した別のプロセスで動かす |
 | sidebar-items | 定数 `SIDEBAR_ITEMS` | サイドバーの項目の並べ替え・隠す・「その他のツール」 |
 | unified-accounts | 定数 `UNIFIED_ACCOUNTS` | working server ごとにまとめたアカウントの一覧 |
 | prompt-tools | 定数 `PROMPT_TOOLS` | 入力欄のツールのボタン（Ultracode と Fast） |

@@ -6,10 +6,11 @@
 
 use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
-use gpui::{AnyElement, Context, Div, Entity, InteractiveElement, Window};
+use gpui::{AnyElement, Context, Div, Entity, InteractiveElement, Pixels, Size, Window};
 
 use super::super::plus_menu::PlusItem;
 use super::super::{Detail, Live, Root};
+use super::OpenFile;
 
 /// The open session's 「＋」 has no items beyond 「ファイルを添付」: the box keeps its attach button.
 pub(in crate::ui) fn plus_items(_live: &Live) -> Vec<PlusItem> {
@@ -60,4 +61,33 @@ pub(in crate::ui) fn limit_meter(_: &LimitRow, _now: f64, meter: Div) -> Div {
 /// …and only when it starts again is under it.
 pub(in crate::ui) fn limit_reset(_: &LimitRow, _now: f64, reset: Div) -> Div {
     reset
+}
+
+/// Only an image opens over the whole window (no file-viewer): the chip of another file does what it did…
+pub(in crate::ui) fn opens_file(_path: &str, _name: &str) -> Option<OpenFile> {
+    None
+}
+
+pub(in crate::ui) fn viewing_file(_: &Detail) -> bool {
+    false
+}
+
+pub(in crate::ui) fn close_file(_: &mut Detail) {}
+
+pub(in crate::ui) fn file_viewer(
+    _: &Root,
+    _online: bool,
+    _window: Size<Pixels>,
+    _: &Context<Root>,
+) -> Option<AnyElement> {
+    None
+}
+
+/// …and the file panel says why it does not show one, and no more.
+pub(in crate::ui) fn panel_file_asked(_: &mut Root, _path: &str) {}
+
+pub(in crate::ui) fn panel_file_read(_: &mut Root, _path: &str, _shown: bool, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn panel_file_button(_: &Detail, _path: &str, _: &Context<Root>) -> Option<AnyElement> {
+    None
 }

@@ -25,6 +25,8 @@ mod dialogs;
 mod dock_panel;
 mod effort_slider;
 mod enter;
+#[cfg(feature = "canary")]
+pub mod file_viewer;
 mod files_panel;
 mod focus_ring;
 pub mod fonts;
@@ -1312,6 +1314,9 @@ struct Detail {
     /// The `schedule.create` or `schedule.cancel` not answered yet.
     #[cfg(feature = "canary")]
     scheduling: Option<scheduled::Waiting>,
+    /// The file open in the Viewer, and the file panel's that it opens (file-viewer).
+    #[cfg(feature = "canary")]
+    file_viewing: file_viewer::FileViewing,
     transcript_cache: detail::TranscriptCache,
     /// What the reply cards of the conversation keep of their own.
     reply_cards: reply_card::Cards,
@@ -1439,15 +1444,24 @@ impl Detail {
             send_at: None,
             #[cfg(feature = "canary")]
             scheduling: None,
+            #[cfg(feature = "canary")]
+            file_viewing: file_viewer::FileViewing::default(),
             transcript_cache: detail::TranscriptCache::default(),
             reply_cards: reply_card::Cards::default(),
             text_picks: conversation_pick::TextPicks::default(),
         }
     }
 
-    /// Whether an image is open over the whole window.
+    /// Whether an image or a file is open over the whole window.
     fn viewing(&self) -> bool {
-        self.viewer.is_some() || self.attached.is_some()
+        self.viewer.is_some() || self.attached.is_some() || trial::viewing_file(self)
+    }
+
+    /// Closes the image or the file open over the whole window.
+    fn stop_viewing(&mut self) {
+        self.viewer = None;
+        self.attached = None;
+        trial::close_file(self);
     }
 
     /// Scrolls the transcript to its end, as it is laid out next.
@@ -5141,6 +5155,12 @@ impl Root {
 
     /// Prompts for a local destination and downloads a `SendUserFile` file from gasho-hub's `/media/`.
     fn save_sent_file(&mut self, path: String, cx: &mut Context<Self>) {
+        let name = attachment::remote_file_name(&path).to_owned();
+        self.save_file_as(path, name, cx);
+    }
+
+    /// As [`Self::save_sent_file`], of any file `/media/` reads, its destination first called `suggested`.
+    fn save_file_as(&mut self, path: String, suggested: String, cx: &mut Context<Self>) {
         let agent = self.download_agent.clone();
         let op_id = self.next_op_id();
         let Screen::Connected(live) = &mut self.screen else {
@@ -5162,7 +5182,6 @@ impl Root {
         }
         let machine = detail.transcript.machine.clone();
         let session_id = detail.transcript.session_id.clone();
-        let suggested = attachment::remote_file_name(&path).to_owned();
         detail.saving_file = Some((op_id, path.clone()));
         detail.error = None;
         detail.notice = None;
@@ -7285,8 +7304,7 @@ impl Root {
         live.read_account_usage(Some(machine));
         live.dialog = None;
         if let Some(detail) = &mut live.detail {
-            detail.viewer = None;
-            detail.attached = None;
+            detail.stop_viewing();
         }
         self.menu = None;
         self.dialog_focus.launch_opened = placement == LaunchPlacement::Modal;
@@ -8454,8 +8472,7 @@ impl Root {
 
     fn close_viewer(&mut self, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
-            detail.viewer = None;
-            detail.attached = None;
+            detail.stop_viewing();
         }
         cx.notify();
     }

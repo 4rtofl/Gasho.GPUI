@@ -10,6 +10,8 @@ mod ui;
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 
 fn main() {
+    #[cfg(feature = "canary")]
+    ui::file_viewer::read_if_asked();
     gpui_platform::application()
         .with_assets(ui::icons::Icons)
         .run(|cx: &mut App| {

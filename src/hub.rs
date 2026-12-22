@@ -8,7 +8,7 @@ use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -432,6 +432,52 @@ pub fn fetch_media_with_limit(
     path: &str,
     max_bytes: usize,
 ) -> Result<Media, Error> {
+    let stop = AtomicBool::new(false);
+    fetch_media_until(agent, server, device, machine, session_id, path, max_bytes, &stop)
+}
+
+/// The size of the file at `path` on `machine` that `session_id` may show, which gasho-hub tells without reading it.
+pub fn media_size(
+    agent: &ureq::Agent,
+    server: &str,
+    device: &Device,
+    machine: &str,
+    session_id: &str,
+    path: &str,
+) -> Result<u64, Error> {
+    let url = format!(
+        "{server}/media/{}/{}?path={}",
+        encode_uri_component(machine),
+        encode_uri_component(session_id),
+        encode_uri_component(path)
+    );
+    let response = agent
+        .head(url)
+        .header("cookie", cookie(device))
+        .call()
+        .map_err(|e| other(format!("gasho-hub につながりません: {e}")))?;
+    // An answer to HEAD has no body to say why.
+    match response.status().as_u16() {
+        200 => content_length(&response).ok_or_else(|| other("ファイルの容量が分かりませんでした")),
+        401 => Err(Error::Unauthorized),
+        404 => Err(other("ファイルがありません（消されたか、移された）")),
+        status => Err(other(format!("ファイルを読めませんでした（{status}）"))),
+    }
+}
+
+/// [`fetch_media_with_limit`], given up with an error once `stop` is set: gasho-hub, whose connection is closed then,
+/// reads no more of the file.
+#[allow(clippy::too_many_arguments)]
+pub fn fetch_media_until(
+    agent: &ureq::Agent,
+    server: &str,
+    device: &Device,
+    machine: &str,
+    session_id: &str,
+    path: &str,
+    max_bytes: usize,
+    stop: &AtomicBool,
+) -> Result<Media, Error> {
     let url = format!(
         "{server}/media/{}/{}?path={}",
         encode_uri_component(machine),
@@ -457,7 +503,7 @@ pub fn fetch_media_with_limit(
             format!("ファイルを読めませんでした（{status}）: {}", clip(why, 200))
         }));
     }
-    read_media(&mut response, max_bytes)
+    read_media(&mut response, max_bytes, stop)
 }
 
 /// An image on the web, at `url`, for a picture of Claude's Markdown: asked for as a
@@ -471,23 +517,48 @@ pub fn fetch_web_image(agent: &ureq::Agent, url: &str) -> Result<Media, Error> {
     if status != 200 {
         return Err(other(format!("画像を読めませんでした（{status}）")));
     }
-    read_media(&mut response, MAX_MEDIA_BYTES)
+    read_media(&mut response, MAX_MEDIA_BYTES, &AtomicBool::new(false))
 }
 
-/// The body of `response`, of the type it says, refused once it is larger than `max_bytes`.
-fn read_media(response: &mut ureq::http::Response<ureq::Body>, max_bytes: usize) -> Result<Media, Error> {
+/// How long the body of `response` is, as its server says.
+fn content_length(response: &ureq::http::Response<ureq::Body>) -> Option<u64> {
+    response
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse().ok())
+}
+
+/// What `inner` reads, until `stop` is set.
+struct Stoppable<'a, R> {
+    inner: R,
+    stop: &'a AtomicBool,
+}
+
+impl<R: Read> Read for Stoppable<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.stop.load(Ordering::Relaxed) {
+            // Not `Interrupted`, on which `read_to_end` reads again.
+            return Err(io::Error::other("stopped"));
+        }
+        self.inner.read(buf)
+    }
+}
+
+/// The body of `response`, of the type it says, refused once it is larger than `max_bytes`, and given up once `stop` is
+/// set.
+fn read_media(
+    response: &mut ureq::http::Response<ureq::Body>,
+    max_bytes: usize,
+    stop: &AtomicBool,
+) -> Result<Media, Error> {
     let too_large = || {
         other(format!(
             "ファイルが大きすぎます（上限 {} MiB）",
             max_bytes / (1024 * 1024)
         ))
     };
-    let length = response
-        .headers()
-        .get("content-length")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.trim().parse::<u64>().ok());
-    if length.is_some_and(|l| l > max_bytes as u64) {
+    if content_length(response).is_some_and(|l| l > max_bytes as u64) {
         return Err(too_large());
     }
     let mime = response
@@ -498,10 +569,11 @@ fn read_media(response: &mut ureq::http::Response<ureq::Body>, max_bytes: usize)
         .map(|v| v.trim().to_ascii_lowercase())
         .unwrap_or_default();
     let mut bytes = Vec::new();
-    response
-        .body_mut()
-        .as_reader()
-        .take(max_bytes as u64 + 1)
+    let body = Stoppable {
+        inner: response.body_mut().as_reader(),
+        stop,
+    };
+    body.take(max_bytes as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| other(format!("ファイルを読み切れませんでした: {e}")))?;
     if bytes.len() > max_bytes {

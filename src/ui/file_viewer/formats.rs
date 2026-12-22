@@ -1,0 +1,74 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! The formats whose contents the Viewer shows. To add one: its row in [`FORMATS`], with what reads its bytes; what
+//! they are read into, in [`Contents`]; and what draws that, in the Viewer's `Stage`.
+
+use serde::{Deserialize, Serialize};
+
+/// What the bytes of a file are read into, by the process that reads them (`reader.rs`), for the window to draw.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Contents {
+    Text(String),
+    /// The bytes are not of the format.
+    Unknown,
+}
+
+pub(super) struct Format {
+    /// What names it to the process that reads it.
+    pub(super) id: &'static str,
+    /// Whether it reads the file of this name, by its extension.
+    takes: fn(&str) -> bool,
+    /// The largest file it reads, and what is said of a larger one.
+    pub(super) max_bytes: u64,
+    pub(super) too_large: &'static str,
+    pub(super) read: fn(Vec<u8>) -> Contents,
+}
+
+/// The first that takes a file's name reads the file. A text goes by any name, and is told by its bytes: it is the last.
+static FORMATS: &[Format] = &[Format {
+    id: "text",
+    takes: |_| true,
+    // As gasho-daemon reads one for the file panel.
+    max_bytes: 1024 * 1024,
+    too_large: "この形式の中身は表示できません（テキストのファイルなら、1MB まで表示できます）。",
+    read: text,
+}];
+
+impl Format {
+    pub(super) fn of(name: &str) -> Option<&'static Format> {
+        FORMATS.iter().find(|format| (format.takes)(name))
+    }
+
+    pub(super) fn by_id(id: &str) -> Option<&'static Format> {
+        FORMATS.iter().find(|format| format.id == id)
+    }
+}
+
+/// A text as gasho-daemon tells one for the file panel: UTF-8, with no NUL.
+fn text(bytes: Vec<u8>) -> Contents {
+    match String::from_utf8(bytes) {
+        Ok(text) if !text.contains('\0') => Contents::Text(text),
+        _ => Contents::Unknown,
+    }
+}
+
+/// The extension of the file `name`, if it has one.
+pub(super) fn extension(name: &str) -> Option<&str> {
+    name.rsplit_once('.')
+        .map(|(_, extension)| extension)
+        .filter(|extension| !extension.is_empty())
+}
+
+/// What kind of file `name` is, by its extension: 「ZIP ファイル」.
+pub(super) fn kind(name: &str) -> String {
+    match extension(name) {
+        // What follows the last dot of a sentence is no extension.
+        Some(extension) if extension.chars().count() <= 12 && !extension.contains(' ') => {
+            format!("{} ファイル", extension.to_uppercase())
+        }
+        _ => "ファイル".into(),
+    }
+}

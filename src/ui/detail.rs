@@ -48,6 +48,7 @@ use super::parts::RootLayers;
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, act};
 use super::theme::*;
 use super::tooltip;
+use super::trial::{OpenFile, opens_file};
 use super::{
     Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, Root, SidePanel, Viewer,
     composer, footer, reply_card, session_pages, session_tabs,
@@ -2398,7 +2399,8 @@ fn open_attachment(path: &str, name: &str) -> impl Fn(&mut Root, &mut Context<Ro
 }
 
 /// A file the user sent, by its name (gasho-web's `AttachmentChip`). An image opens over the whole window, to be zoomed,
-/// while the working server is connected (`online`); the other files do nothing.
+/// while the working server is connected (`online`); the other files do nothing, but where a trial feature opens them
+/// ([`super::trial::opens_file`]).
 fn attachment_chip(
     (id, stop): (&str, &Stop),
     path: &str,
@@ -2407,17 +2409,23 @@ fn attachment_chip(
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let image = online && is_attached_image(name);
-    let open = open_attachment(path, name);
-    // A `<button>` while it opens the image: the keys come to it.
+    let open: Option<OpenFile> = if !online {
+        None
+    } else if is_attached_image(name) {
+        Some(Box::new(open_attachment(path, name)))
+    } else {
+        opens_file(path, name)
+    };
+    let opens = open.is_some();
+    // A `<button>` while it opens the file: the keys come to it.
     div()
         .id(SharedString::from(id.to_owned()))
-        .when(image, |b| {
+        .when_some(open, |b, open| {
             stop.presses(b, BUTTON_KEYS, act(cx, move |this, _, cx| open(this, cx)))
                 .cursor_pointer()
         })
         .debug_selector(|| "attachment-chip".into())
-        .tooltip(tooltip::text(if image {
+        .tooltip(tooltip::text(if opens {
             format!("{path}（押すと表示）")
         } else {
             path.to_owned()
@@ -2434,8 +2442,8 @@ fn attachment_chip(
         .tw_text_xs_by(scale)
         .child(icon("paperclip", 14., FOREGROUND()))
         .child(div().min_w_0().truncate().child(name.to_owned()))
-        .hover_now(move |b| if image { b.bg(rgba(0xffffff1a)) } else { b })
-        .focus_ring(image.then_some(&stop.focus))
+        .hover_now(move |b| if opens { b.bg(rgba(0xffffff1a)) } else { b })
+        .focus_ring(opens.then_some(&stop.focus))
 }
 
 /// How far an input sent has got, under it (gasho-web's `PendingView`).
@@ -3455,11 +3463,14 @@ pub(super) fn render_sent(
                         let press = match file.kind {
                             _ if !online => None,
                             SentFileKind::Image => open(&file.path).map(ChipPress::Open),
-                            _ => Some(ChipPress::Save {
-                                saving: detail
-                                    .saving_file
-                                    .as_ref()
-                                    .map(|(_, p)| p.as_str() == file.path.as_str()),
+                            _ => Some(match opens_file(&file.path, file_name(&file.path)) {
+                                Some(open) => ChipPress::File(open),
+                                None => ChipPress::Save {
+                                    saving: detail
+                                        .saving_file
+                                        .as_ref()
+                                        .map(|(_, p)| p.as_str() == file.path.as_str()),
+                                },
                             }),
                         };
                         let id = format!("{key}-file-{i}");
@@ -3492,10 +3503,11 @@ fn file_name(path: &str) -> &str {
     gasho_gpui::attachment::remote_file_name(path)
 }
 
-/// What pressing a file's chip does: open the image in the viewer (the images to go through, and which), or save the
-/// file, unless one is being saved already (`saving`: whether it is this one).
+/// What pressing a file's chip does: open the image in the viewer (the images to go through, and which), open the file
+/// where a trial feature does, or save the file, unless one is being saved already (`saving`: whether it is this one).
 enum ChipPress {
     Open((Vec<String>, usize)),
+    File(OpenFile),
     Save { saving: Option<bool> },
 }
 
@@ -3513,10 +3525,14 @@ fn file_chip(
         SentFileKind::File => "file-text",
     };
     let saving = matches!(press, Some(ChipPress::Save { saving: Some(true) }));
-    let pressed = matches!(press, Some(ChipPress::Open(_) | ChipPress::Save { saving: None }));
+    let pressed = matches!(
+        press,
+        Some(ChipPress::Open(_) | ChipPress::File(_) | ChipPress::Save { saving: None })
+    );
     let target = file.path.clone();
     div()
         .id(SharedString::from(id.to_owned()))
+        .debug_selector(|| "sent-file-chip".into())
         .flex()
         .flex_none()
         .max_w_full()
@@ -3536,6 +3552,10 @@ fn file_chip(
                     BUTTON_KEYS,
                     act(cx, move |this, _, cx| this.open_viewer(paths.clone(), index, cx)),
                 )
+                .tooltip(tooltip::text(format!("{}（押すと表示）", file.path)))
+                .cursor_pointer(),
+            Some(ChipPress::File(open)) => stop
+                .presses(b, BUTTON_KEYS, act(cx, move |this, _, cx| open(this, cx)))
                 .tooltip(tooltip::text(format!("{}（押すと表示）", file.path)))
                 .cursor_pointer(),
             Some(ChipPress::Save { saving: None }) => stop

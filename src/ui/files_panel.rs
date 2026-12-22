@@ -54,11 +54,11 @@ use super::{
         RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, SURFACE_RAISED, alpha, border, border_hover, edge,
         soft,
     },
-    tooltip,
+    tooltip, trial,
 };
 
 /// Beyond this many lines, a text is shown without line numbers (gasho-web's `MAX_NUMBERED_LINES`).
-const MAX_NUMBERED_LINES: usize = 5000;
+pub(super) const MAX_NUMBERED_LINES: usize = 5000;
 
 /// The title of a folder's panel, as gasho-web's.
 pub(super) const TITLE: &str = "ファイル";
@@ -125,17 +125,17 @@ enum PreviewImage {
 }
 
 /// The text of the file read as the panel shows it, worked out once as it is read or saved.
-struct Shown {
+pub(super) struct Shown {
     /// Without its BOM, its line breaks as `\n`.
-    text: SharedString,
-    line_count: usize,
+    pub(super) text: SharedString,
+    pub(super) line_count: usize,
     crlf: bool,
     lines: OnceCell<Rc<Lines>>,
     markdown: OnceCell<Vec<Block>>,
 }
 
 impl Shown {
-    fn new(text: &str) -> Self {
+    pub(super) fn new(text: &str) -> Self {
         let editable = EditableText::new(text);
         Self {
             line_count: line_count(text),
@@ -146,7 +146,7 @@ impl Shown {
         }
     }
 
-    fn lines(&self) -> Rc<Lines> {
+    pub(super) fn lines(&self) -> Rc<Lines> {
         self.lines
             .get_or_init(|| {
                 Rc::new(Lines {
@@ -162,7 +162,7 @@ impl Shown {
     }
 
     /// The Markdown of the file's text: `text`, the one this was worked out from, as it was read.
-    fn markdown(&self, text: &str) -> &[Block] {
+    pub(super) fn markdown(&self, text: &str) -> &[Block] {
         self.markdown
             .get_or_init(|| parse(text.strip_prefix('\u{feff}').unwrap_or(text), Html::Skip))
     }
@@ -173,14 +173,14 @@ pub(super) const LEAVE_TITLE: &str = "このサイトを離れますか？";
 pub(super) const LEAVE_DETAIL: &str = "行った変更が保存されない可能性があります。";
 
 /// The lines of a text view, and which of them is the widest in the font they were last drawn in.
-struct Lines {
-    lines: Vec<SharedString>,
+pub(super) struct Lines {
+    pub(super) lines: Vec<SharedString>,
     widest: RefCell<Option<(Font, Pixels, usize)>>,
 }
 
 impl Lines {
     /// The widest line in the window's font, which the rows of a text that is not wrapped are as wide as.
-    fn widest(&self, window: &mut Window) -> usize {
+    pub(super) fn widest(&self, window: &mut Window) -> usize {
         let style = window.text_style();
         let font = style.font();
         let font_size = style.font_size.to_pixels(window.rem_size());
@@ -229,8 +229,8 @@ pub(super) struct Files {
     drafts: HashMap<FileKey, Draft>,
     writes: HashMap<String, Write>,
     create: Option<CreateForm>,
-    wrap: bool,
-    source: bool,
+    pub(super) wrap: bool,
+    pub(super) source: bool,
     image: Option<PreviewImage>,
     image_task: Option<Task<()>>,
     /// The listing of the open image's folder, for the images the arrows go to.
@@ -368,6 +368,7 @@ impl Root {
     }
 
     pub(super) fn open_file(&mut self, path: String, cx: &mut Context<Self>) {
+        trial::panel_file_asked(self, &path);
         self.open_panel(SidePanel::File { path }, cx);
     }
 
@@ -451,6 +452,8 @@ impl Root {
     }
 
     pub(super) fn panel_file_received(&mut self, file: FileContent, cx: &mut Context<Self>) {
+        let path = file.path.clone();
+        let shown = file.text.is_some() || file.image.is_some();
         let image = file.image.clone();
         let at = now_ms();
         if let Some((key, false)) = &self.files.active {
@@ -461,6 +464,7 @@ impl Root {
         self.files.file = Some(file);
         self.files.text_focus.get_or_insert_with(|| cx.focus_handle());
         self.draw_panel_picture(image, cx);
+        trial::panel_file_read(self, &path, shown, cx);
     }
 
     /// Draws the picture of the file read: the image gasho-daemon sent, or an SVG's from its text, as gasho-daemon
@@ -1736,7 +1740,7 @@ fn notice(text: impl Into<SharedString>, color: impl Tint) -> gpui::Div {
 }
 
 /// The ways the text is shown, at the right of its line (gasho-web's `ViewToggle` and 折り返す).
-fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+pub(super) fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
     let wrap = files.wrap;
     div()
         .ml_auto()
@@ -1874,6 +1878,21 @@ fn checkerboard() -> impl IntoElement {
     .size_full()
 }
 
+/// Why the file at `path` is not shown, over the button of what else opens it, if anything does.
+fn not_shown(why: impl Into<SharedString>, detail: &Detail, path: &str, cx: &Context<Root>) -> AnyElement {
+    let why = notice(why, MUTED_FG());
+    match trial::panel_file_button(detail, path, cx) {
+        Some(button) => div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(why)
+            .child(div().flex().child(button))
+            .into_any_element(),
+        None => why.into_any_element(),
+    }
+}
+
 fn file_view(
     files: &Files,
     path: &str,
@@ -1896,14 +1915,15 @@ fn file_view(
         return image_preview(files, path, file.size, notice, stage, cx);
     }
     if file.too_large {
-        return notice(
+        return not_shown(
             format!(
                 "大きすぎるので表示しません（{}）。表示できるのは、テキストは 1MB、画像は 5MB までです。",
                 format_bytes(file.size)
             ),
-            MUTED_FG(),
-        )
-        .into_any_element();
+            detail,
+            path,
+            cx,
+        );
     }
     if let Some(image) = files.picture(path) {
         return match image {
@@ -1920,11 +1940,12 @@ fn file_view(
         };
     }
     let (Some(text), Some(shown)) = (file.text.as_deref(), files.shown.as_ref()) else {
-        return notice(
+        return not_shown(
             "テキストのファイルではない（バイナリか、UTF-8 以外の文字コードの）ので、表示しません。",
-            MUTED_FG(),
-        )
-        .into_any_element();
+            detail,
+            path,
+            cx,
+        );
     };
     if shown.text.is_empty() {
         return notice("空のファイルです。", MUTED_FG()).into_any_element();
@@ -1948,13 +1969,13 @@ fn file_view(
 }
 
 /// The text's size and lines (`font-mono text-[12.5px] leading-[1.6]`).
-const TEXT_SIZE: f32 = 12.5;
-const LINE_HEIGHT: f32 = 20.;
+pub(super) const TEXT_SIZE: f32 = 12.5;
+pub(super) const LINE_HEIGHT: f32 = 20.;
 /// A digit's width in the text's monospace font (`1ch`), about 0.6 of its size.
 const DIGIT_WIDTH: f32 = TEXT_SIZE * 0.6;
 
 /// How wide the line numbers are for `lines` lines (`calc(${digits}ch + 1.5rem)`, their padding in it).
-fn gutter_width(lines: usize) -> f32 {
+pub(super) fn gutter_width(lines: usize) -> f32 {
     lines.max(1).to_string().len() as f32 * DIGIT_WIDTH + 24.
 }
 
@@ -2068,7 +2089,7 @@ fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
 }
 
 /// A box of lines that scroll sideways, and not the wheel's way: the wheel scrolls the panel.
-fn sideways(id: &'static str) -> gpui::Stateful<gpui::Div> {
+pub(super) fn sideways(id: &'static str) -> gpui::Stateful<gpui::Div> {
     let mut lines = div().id(id).min_w_0().overflow_x_scroll();
     lines.style().restrict_scroll_to_axis = Some(true);
     lines
@@ -2096,7 +2117,7 @@ fn text_rows(root: &mut Root, rows: Range<usize>, numbered: bool) -> Vec<AnyElem
 }
 
 /// The number of the line `i` (from 0), `width` wide with its padding (`pl-3 pr-3 text-muted-foreground/50`).
-fn line_number(i: usize, width: f32) -> gpui::Div {
+pub(super) fn line_number(i: usize, width: f32) -> gpui::Div {
     div()
         .flex_none()
         .w(px(width))

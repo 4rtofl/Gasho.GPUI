@@ -741,7 +741,7 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
             (None, Some(a)) => {
                 Some(attached_image::render(d.media.get(&a.path), a, viewer_online, window_size, cx).into_any_element())
             }
-            (None, None) => None,
+            (None, None) => super::trial::file_viewer(root, viewer_online, window_size, cx),
         });
     div()
         .relative()
