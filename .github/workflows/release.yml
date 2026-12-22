@@ -23,6 +23,10 @@
 # the step of that job that builds and signs it alone. Without one of them it is released all the same, signed ad hoc
 # as the linker signs it, with a warning; with all of them, a signature or a notarization that fails stops the release.
 #
+# linux-x64's is built in a container of ubuntu:22.04, for it to start on Ubuntu 22.04 and newer: a program built on a
+# newer one asks for its newer glibc, and does not start on an older one. scripts/check-release.ts refuses a program that
+# needs a glibc newer than 22.04's (2.35).
+#
 # The plan job decides what to release, the native job builds the program on a runner of each machine (it carries the
 # version, so after it is written), and the release job packs them and publishes. All build from the commit the plan
 # chose (ref): the gitlink, or a tag of an earlier run still to publish.
@@ -74,12 +78,30 @@ jobs:
             runner: macos-15
           - platform: linux-x64
             runner: ubuntu-latest
+            container: ubuntu:22.04
           - platform: windows-x64
             runner: windows-latest
     runs-on: ${{ matrix.runner }}
+    # None (on the runner itself) for the platforms that name none.
+    container: ${{ matrix.container }}
     env:
       PLAN: ${{ needs.plan.outputs.plan }}
     steps:
+      # The bare container has none of it, git neither. Written here, not in a file of the repository: the commit to
+      # release may be from before that file. The same as CI's (.github/workflows/ci.yml, scripts/linux-build.test.ts).
+      - name: Ubuntu 22.04's libraries and Rust
+        if: matrix.platform == 'linux-x64'
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl git pkg-config \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev
+          curl -fsSL --retry 3 -o /tmp/rustup-init https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init
+          echo "dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13  /tmp/rustup-init" | sha256sum -c
+          chmod +x /tmp/rustup-init
+          /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+        env:
+          DEBIAN_FRONTEND: noninteractive
       # The files as they are in git on every runner (Windows would check them out with CRLF): native.ts stamps the
       # program with a hash of the source, which pack.ts compares on Linux.
       - run: git config --global core.autocrlf false
@@ -91,11 +113,6 @@ jobs:
           node-version: 24
       # The version to build (new, or of the tag still to publish: the source of a tag says an older one).
       - run: node scripts/release.ts apply
-      # The same libraries as CI (.github/workflows/ci.yml).
-      - if: matrix.platform == 'linux-x64'
-        run: >-
-          sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
-          libx11-xcb-dev libfontconfig-dev libfreetype-dev
       # For release, on a runner of the machine. darwin-arm64's is signed (and notarized) here, or left ad hoc with a
       # warning (above); the step's output `signing` says which.
       # Gasho Canary, until 4rtofl/Gasho.Epic#1017 releases the two apps apart: the release had the Beta features on for

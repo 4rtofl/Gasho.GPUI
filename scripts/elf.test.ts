@@ -38,5 +38,6 @@ test("a real program's versions are those readelf reads", (t) => {
   const needs = said.slice(said.indexOf("Version needs section"));
   const want = [...needs.matchAll(/Name: (GLIBC_\S+)/g)].map((m) => m[1]);
   assert.ok(want.length > 0);
-  assert.deepEqual(glibcVersions(fs.readFileSync(process.execPath)).sort(), want.sort());
+  // Each once, though several libraries are asked for it.
+  assert.deepEqual(glibcVersions(fs.readFileSync(process.execPath)).sort(), [...new Set(want)].sort());
 });
