@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The conditions of 4rtofl/Gasho.GPUI#661, tried on Gasho Canary's window through a gasho-hub of the test's own
-//! (Linux), and on the parts under it.
+//! (Linux), and on the parts under it; and those of 4rtofl/Gasho.GPUI#728, on a book.
 
 use super::formats::{Contents, Format, kind};
 use super::local::{is_program, keep, local_name};
@@ -103,8 +103,20 @@ fn a_file_over_50_mb_is_read_by_no_format() {
 }
 
 #[test]
+fn a_book_is_read_as_one_whatever_the_case_of_its_name() {
+    for (name, id) in [
+        ("a.epub", "epub"),
+        ("三つの章.EPUB", "epub"),
+        ("a.epub.txt", "text"),
+        ("epub", "text"),
+    ] {
+        assert_eq!(Format::of(name).map(|format| format.id), Some(id), "{name}");
+    }
+}
+
+#[test]
 fn a_text_is_told_by_its_bytes_and_any_other_file_is_not_read_as_one() {
-    let read = |bytes: &[u8]| (Format::by_id("text").unwrap().read)(bytes.to_vec());
+    let read = |bytes: &[u8]| (Format::by_id("text").unwrap().read)(bytes.to_vec(), 0);
     assert_eq!(read("こんにちは\n".as_bytes()), Contents::Text("こんにちは\n".into()));
     assert_eq!(read(b"PK\x03\x04\x00\x00"), Contents::Unknown, "a NUL");
     assert_eq!(read(b"\x82\xb1\x82\xf1"), Contents::Unknown, "Shift_JIS");
@@ -132,7 +144,7 @@ mod reading {
     }
 
     fn read_by(command: Command, bytes: usize, within: Duration) -> Result<Contents, Failure> {
-        read(command, vec![b'a'; bytes], within, &AtomicBool::new(false))
+        read(command, Arc::new(vec![b'a'; bytes]), within, &AtomicBool::new(false))
     }
 
     #[test]
@@ -204,7 +216,10 @@ mod reading {
             closing.store(true, Ordering::Relaxed);
         });
         let started = Instant::now();
-        assert_eq!(read(endless(), vec![b'a'], WITHIN, &stop), Err(Failure::Stopped));
+        assert_eq!(
+            read(endless(), Arc::new(vec![b'a']), WITHIN, &stop),
+            Err(Failure::Stopped)
+        );
         assert!(started.elapsed() < Duration::from_secs(10), "it was ended");
         closed.join().unwrap();
     }
@@ -225,7 +240,7 @@ mod window {
     use super::super::super::tests::root_for_test;
     use super::super::super::{Root, Screen};
     use super::super::reader::READER;
-    use super::super::{MAX_BYTES, Stage};
+    use super::super::{MAX_BYTES, Stage, epub};
 
     const ATTACHED: &str = "/home/me/gasho/attachments/s1/20261222T123456-1-";
 
@@ -653,5 +668,170 @@ mod window {
         ));
         close(&root, cx);
         assert!(drawn(cx, "panel-file-viewer"), "it can be tried again");
+    }
+
+    /// A process that reads any file as the app reads `book`, each chapter of it when it is asked for.
+    fn as_book(book: &[u8]) -> Command {
+        let mut command = sh(r#"cat > /dev/null; shift "$4"; printf %s "$1""#);
+        command.arg("sh");
+        for chapter in 0..3 {
+            command.arg(serde_json::to_string(&epub::read(book.to_vec(), chapter)).unwrap());
+        }
+        command
+    }
+
+    fn three_chapters() -> Command {
+        as_book(include_bytes!("../../../tests/fixtures/epub/three-chapters.epub"))
+    }
+
+    fn opened_book<'a>(
+        app: &'a mut TestAppContext,
+        hub: &Server,
+        reader: fn() -> Command,
+    ) -> (Entity<Root>, &'a mut VisualTestContext) {
+        let (root, cx) = window(app, hub, reader);
+        sent(&root, cx, "/repo/book.epub");
+        click(&root, cx, "sent-file-chip");
+        (root, cx)
+    }
+
+    // Condition 1 of #728. What is read of a chapter is tried in `epub/tests.rs`.
+    #[test]
+    fn a_book_shows_its_title_its_contents_and_the_chapter_pressed_in_them() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, three_chapters);
+        for part in [
+            "file-viewer-book-title 三つの章の本",
+            "file-viewer-book-entry 第一章　朝",
+            "file-viewer-book-entry 第二章　昼",
+            "file-viewer-book-entry 午後",
+            "file-viewer-book-entry 第三章　夜",
+            "file-viewer-book-place 1 / 3",
+            "file-viewer-book-part 0 0",
+            "file-viewer-book-part 0 2",
+        ] {
+            assert!(drawn(cx, part), "{part}");
+        }
+
+        click(&root, cx, "file-viewer-book-entry 第二章　昼");
+        assert!(drawn(cx, "file-viewer-book-place 2 / 3"));
+        assert!(drawn(cx, "file-viewer-book-part 1 0"));
+        assert!(!drawn(cx, "file-viewer-book-part 0 0"));
+
+        // An entry within a chapter goes to its place in it, and the next chapter starts from its top.
+        assert!(!drawn(cx, "file-viewer-book-part 1 44"));
+        click(&root, cx, "file-viewer-book-entry 午後");
+        assert!(drawn(cx, "file-viewer-book-part 1 44"));
+        assert!(!drawn(cx, "file-viewer-book-part 1 0"));
+        click(&root, cx, "file-viewer-book-next");
+        assert!(drawn(cx, "file-viewer-book-place 3 / 3"));
+        assert!(drawn(cx, "file-viewer-book-part 2 0"));
+        // There is none after the last.
+        click(&root, cx, "file-viewer-book-next");
+        assert!(drawn(cx, "file-viewer-book-place 3 / 3"));
+        click(&root, cx, "file-viewer-book-previous");
+        assert!(drawn(cx, "file-viewer-book-part 1 0"));
+
+        assert_eq!(
+            hub.routes().iter().filter(|route| route.starts_with("GET")).count(),
+            1,
+            "the file is fetched once"
+        );
+        close(&root, cx);
+    }
+
+    // Condition 2 of #728.
+    #[test]
+    fn a_picture_of_a_book_is_drawn_between_the_paragraphs_it_is_between() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, three_chapters);
+        click(&root, cx, "file-viewer-book-entry 第二章　昼");
+        let [before, picture, after] = [
+            "file-viewer-book-part 1 1",
+            "file-viewer-book-picture 1 2",
+            "file-viewer-book-part 1 3",
+        ]
+        .map(|part| cx.debug_bounds(part).unwrap_or_else(|| panic!("{part} is drawn")));
+        assert_eq!(picture.size, size(px(320.), px(200.)));
+        assert!(before.bottom() <= picture.top(), "{before:?} {picture:?}");
+        assert!(picture.bottom() <= after.top(), "{picture:?} {after:?}");
+    }
+
+    // Condition 3 of #728.
+    #[test]
+    fn the_text_of_a_book_is_made_larger_and_smaller() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, three_chapters);
+        let line = |cx: &mut VisualTestContext| cx.debug_bounds("file-viewer-book-part 0 1").unwrap().size.height;
+        let first = line(cx);
+        click(&root, cx, "file-viewer-book-larger");
+        let larger = line(cx);
+        assert!(larger > first, "{first} to {larger}");
+        click(&root, cx, "file-viewer-book-smaller");
+        assert_eq!(line(cx), first);
+        // The size stays as the chapter changes.
+        click(&root, cx, "file-viewer-book-larger");
+        click(&root, cx, "file-viewer-book-next");
+        click(&root, cx, "file-viewer-book-previous");
+        assert_eq!(line(cx), larger);
+    }
+
+    // Conditions 4 and 5 of #728.
+    #[test]
+    fn a_book_with_drm_and_a_broken_one_say_why_they_do_not_open_and_the_next_one_does() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, || {
+            as_book(include_bytes!("../../../tests/fixtures/epub/drm.epub"))
+        });
+        assert!(drawn(
+            cx,
+            "file-viewer-said この電子書籍には DRM が付いているので、開けません。DRM は、コピーを防ぐ仕組みです。"
+        ));
+        assert!(drawn(cx, "file-viewer-save") && drawn(cx, "file-viewer-open-elsewhere"));
+        close(&root, cx);
+
+        READER.set(Some(|| as_book(b"PK\x03\x04")));
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(
+            cx,
+            "file-viewer-said ファイルを開けませんでした。壊れているか、EPUB のファイルではありません。"
+        ));
+        close(&root, cx);
+
+        READER.set(Some(three_chapters));
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-book-part 0 0"));
+        // A chapter whose reading crashes leaves the others to be read.
+        READER.set(Some(|| sh("kill -SEGV $$")));
+        click(&root, cx, "file-viewer-book-next");
+        assert!(drawn(
+            cx,
+            "file-viewer-book-said ファイルを開けませんでした。中身を読み取る処理が、途中で止まりました。"
+        ));
+        READER.set(Some(three_chapters));
+        click(&root, cx, "file-viewer-book-next");
+        assert!(drawn(cx, "file-viewer-book-part 2 0"));
+    }
+
+    // In a narrow window the contents take the place of the chapter, until one of them is pressed.
+    #[test]
+    fn the_contents_of_a_book_open_over_its_chapter_in_a_narrow_window() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, three_chapters);
+        assert!(!drawn(cx, "file-viewer-book-contents"));
+        cx.simulate_resize(size(px(420.), px(800.)));
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-book-part 0 0"));
+        assert!(!drawn(cx, "file-viewer-book-entry 第三章　夜"));
+        click(&root, cx, "file-viewer-book-contents");
+        assert!(!drawn(cx, "file-viewer-book-part 0 0"));
+        click(&root, cx, "file-viewer-book-entry 第三章　夜");
+        assert!(drawn(cx, "file-viewer-book-part 2 0"));
+        assert!(!drawn(cx, "file-viewer-book-entry 第三章　夜"));
     }
 }
