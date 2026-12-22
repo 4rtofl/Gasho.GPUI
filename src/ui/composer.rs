@@ -33,7 +33,7 @@ use gasho_gpui::usage::now_ms;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, ExternalPaths, FontWeight, HighlightStyle, HoverListenerMode,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, ScrollHandle, SharedString, StyledText,
-    UnderlineStyle, Window, div, prelude::*, px, rgba,
+    UnderlineStyle, Window, div, prelude::*, px,
 };
 
 use super::anim::{
