@@ -6,6 +6,7 @@
 //! `components/memory-meters.tsx` and `lib/token-days.ts` work it out: the sessions by state, the instructions sent
 //! and the tokens used in the last 24 hours, the latest operations and the memory of each working server.
 
+use crate::i18n::{self, number_units};
 use crate::state::{CODEX, MachineHookEvent, MachineInfo, MachineMemory, SessionInfo, SessionStatus, TokenUsage};
 use crate::worktree::{basename, shown_status};
 
@@ -292,27 +293,27 @@ pub fn session_tokens_title(s: &SessionInfo) -> &'static str {
     }
 }
 
-/// A number at a glance, as `Intl.NumberFormat("ja-JP", { notation: "compact", maximumFractionDigits: 1 })` writes it
-/// from ten thousand on: 1,847 / 7.6万 / 14万 / 1.2億.
+/// A number at a glance, as `Intl.NumberFormat` with `{ notation: "compact", maximumFractionDigits: 1 }` writes it from
+/// the smallest unit on: 1,847 / 7.6万 / 14万 / 1.2億, and 1.8K / 75.8K / 140K / 120M in English.
 pub fn compact(n: u64) -> String {
-    if n < 10_000 {
+    let (digits, units) = number_units();
+    let step = 10_f64.powi(digits as i32);
+    if (n as f64) < step || units.is_empty() {
         return grouped(n);
     }
-    const UNITS: [(f64, &str); 3] = [(1e4, "万"), (1e8, "億"), (1e12, "兆")];
-    let mut at = UNITS.iter().rposition(|(size, _)| n as f64 >= *size).unwrap_or(0);
-    let mut tenths = (n as f64 / UNITS[at].0 * 10.).round();
+    let size = |at: usize| step.powi(at as i32 + 1);
+    let mut at = (0..units.len()).rev().find(|&at| n as f64 >= size(at)).unwrap_or(0);
+    let mut tenths = (n as f64 / size(at) * 10.).round();
     // 9999.96万 rounds to the next unit's 1.
-    if tenths >= 100_000. && at + 1 < UNITS.len() {
+    if tenths >= step * 10. && at + 1 < units.len() {
         at += 1;
-        tenths = (n as f64 / UNITS[at].0 * 10.).round();
+        tenths = (n as f64 / size(at) * 10.).round();
     }
-    let whole = (tenths / 10.).floor() as u64;
-    let fraction = tenths as u64 % 10;
-    let whole = grouped(whole);
-    if fraction == 0 {
-        format!("{whole}{}", UNITS[at].1)
-    } else {
-        format!("{whole}.{fraction}{}", UNITS[at].1)
+    let whole = grouped((tenths / 10.).floor() as u64);
+    let unit = &units[at];
+    match tenths as u64 % 10 {
+        0 => format!("{whole}{unit}"),
+        fraction => format!("{whole}.{fraction}{unit}"),
     }
 }
 
@@ -337,7 +338,7 @@ pub fn share(part: u64, whole: u64) -> String {
         0.
     };
     if pct > 0. && pct < 0.1 {
-        return "0.1% 未満".into();
+        return i18n::text("number-under-a-tenth-percent").into();
     }
     let rounded = (pct * 10.).round() / 10.;
     if rounded.fract() == 0. {
@@ -756,9 +757,9 @@ pub fn operation_text(e: &MachineHookEvent) -> String {
             if !text.is_empty() {
                 text.to_owned()
             } else if files > 0 {
-                format!("ファイルを {files} 件送った")
+                i18n::text_with("home-did-send-files", [("count", files.into())])
             } else {
-                "指示を送った".into()
+                i18n::text("home-did-send-prompt").into()
             }
         }
     }
@@ -772,19 +773,20 @@ fn answer_text(summary: &str) -> String {
         None => ("", ""),
     };
     let mut what = match kind {
-        "allow" => "許可",
-        "always" => "今後も許可",
-        "deny" => "拒否",
-        "answer" => "質問に回答",
-        "approve" => "計画を承認",
-        "revise" => "計画の修正を依頼",
-        _ => "権限の確認に回答",
+        "allow" => "home-did-allow",
+        "always" => "home-did-allow-always",
+        "deny" => "home-did-deny",
+        "answer" => "home-did-answer",
+        "approve" => "home-did-approve",
+        "revise" => "home-did-revise",
+        // A mark this app does not know: what follows it is not told either.
+        _ => return i18n::text("home-did-answer-permission").into(),
     };
-    let mut rest = if what == "権限の確認に回答" { "" } else { rest };
+    let mut rest = rest;
     if kind == "deny" {
         for (tool, stopped) in [
-            ("AskUserQuestion", "質問に答えずに止めた"),
-            ("ExitPlanMode", "計画を承認せずに止めた"),
+            ("AskUserQuestion", "home-did-stop-at-question"),
+            ("ExitPlanMode", "home-did-stop-at-plan"),
         ] {
             if let Some(after) = rest.strip_prefix(tool)
                 && (after.is_empty() || after.starts_with(char::is_whitespace))
@@ -794,9 +796,10 @@ fn answer_text(summary: &str) -> String {
             }
         }
     }
+    let what = i18n::text(what);
     if rest.is_empty() {
-        what.to_owned()
+        what.into()
     } else {
-        format!("{what}：{rest}")
+        i18n::text_with("home-did-what", [("did", what.into()), ("what", rest.into())])
     }
 }

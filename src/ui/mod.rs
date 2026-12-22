@@ -3241,7 +3241,7 @@ impl Root {
                     && notify::should_show(&self.notify, notification, cx.active_window().is_some())
                 {
                     let clicked = Self::on_notification_clicked(notification, cx);
-                    notify::show(notification.title.clone(), clicked);
+                    notify::show(notify::title_of(notification), clicked);
                 }
                 after.plugins_changed |= matches!(message, HubToClient::Plugins { .. } | HubToClient::Snapshot { .. });
                 // What the machines did not take: of the open session, and the answers.

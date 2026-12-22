@@ -67,7 +67,7 @@ pub(super) fn tile_surface() -> Div {
 
 /// A number tile.
 pub(super) struct StatCard {
-    pub(super) label: &'static str,
+    pub(super) label: SharedString,
     pub(super) icon: &'static str,
     pub(super) value: u64,
     /// How the number is written, as it counts too.
@@ -170,13 +170,17 @@ pub(super) fn stat_card(card: StatCard, wide: bool, reduced: bool) -> AnyElement
     let label = card.label;
     let value_color = rgb(card.value_color.unwrap_or(0xfafafa));
     let keyed = card.trend.as_ref().is_some_and(|trend| trend.keyed);
-    let mut tile = egpui::StatCard::new(SharedString::from(format!("stat-{label}")), label, card.value as f64)
-        .color(Hsla::from(rgb(CHART_BLUE)))
-        .format(card.format)
-        .period(card.period)
-        .animated(!reduced)
-        .leading(icon(card.icon, 14., SUBTLE_FG()))
-        .delta_pill(false);
+    let mut tile = egpui::StatCard::new(
+        SharedString::from(format!("stat-{label}")),
+        label.clone(),
+        card.value as f64,
+    )
+    .color(Hsla::from(rgb(CHART_BLUE)))
+    .format(card.format)
+    .period(card.period)
+    .animated(!reduced)
+    .leading(icon(card.icon, 14., SUBTLE_FG()))
+    .delta_pill(false);
     let mut scroll = None;
     if let Some(trend) = card.trend {
         let what = trend.previous_label;
@@ -209,9 +213,10 @@ pub(super) fn stat_card(card: StatCard, wide: bool, reduced: bool) -> AnyElement
                 )),
         );
     }
+    let selector = format!("stat-card-{label}");
     div()
         .id(SharedString::from(format!("stat-tile-{label}")))
-        .debug_selector(move || format!("stat-card-{label}"))
+        .debug_selector(move || selector)
         .w_full()
         .flex_grow(1.)
         .min_w_0()

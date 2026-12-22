@@ -20,6 +20,8 @@ use serde_json::{Map, Value};
 
 use check::CheckResult;
 
+use crate::i18n::{self, number_units};
+
 /// The language of the code block.
 pub const LANG: &str = "gasho-ui";
 
@@ -408,25 +410,31 @@ fn rounded_seconds(sec: f64) -> i64 {
     (if sec - floor >= 0.5 { floor + 1. } else { floor }) as i64
 }
 
-/// 「8 分 20 秒」.
+/// 「8 分 20 秒」, "8 min 20 sec".
 fn duration(sec: f64) -> String {
     let s = rounded_seconds(sec);
     if s < 60 {
-        return format!("{s} 秒");
+        return i18n::text_with("visuals-seconds", [("seconds", i18n::plain(s))]);
     }
     let (m, r) = (s.div_euclid(60), s % 60);
     if m < 60 {
         return if r != 0 {
-            format!("{m} 分 {r} 秒")
+            i18n::text_with(
+                "visuals-minutes-seconds",
+                [("minutes", i18n::plain(m)), ("seconds", i18n::plain(r))],
+            )
         } else {
-            format!("{m} 分")
+            i18n::text_with("visuals-minutes", [("minutes", i18n::plain(m))])
         };
     }
     let (h, mm) = (m.div_euclid(60), m % 60);
     if mm != 0 {
-        format!("{h} 時間 {mm} 分")
+        i18n::text_with(
+            "visuals-hours-minutes",
+            [("hours", i18n::plain(h)), ("minutes", i18n::plain(mm))],
+        )
     } else {
-        format!("{h} 時間")
+        i18n::text_with("visuals-hours", [("hours", i18n::plain(h))])
     }
 }
 
@@ -437,24 +445,25 @@ enum Grouping {
     Min2,
 }
 
-/// The units of the compact notation in Japanese, by four places.
-const COMPACT_UNITS: [&str; 5] = ["", "万", "億", "兆", "京"];
-
-/// 「1.2万」「1280万」: to one decimal place, in the largest unit it reaches once rounded.
+/// 「1.2万」「1280万」, "12.3K": to one decimal place, in the largest unit of the language ([`number_units`]) it reaches
+/// once rounded.
 fn compact(n: f64) -> String {
+    let (digits, units) = number_units();
     let sign = if n.is_sign_negative() { "-" } else { "" };
     let dec = Decimal::of(n.abs());
-    let mut unit = (0..COMPACT_UNITS.len())
+    // How many units up: 0 for the number itself.
+    let mut unit = (0..=units.len())
         .rev()
-        .find(|&u| dec.int_len() > 4 * u)
+        .find(|&u| dec.int_len() > digits * u)
         .unwrap_or(0);
     loop {
-        let rounded = dec.shifted(-4 * unit as i32).rounded(1);
-        if rounded.int_len() > 4 && unit + 1 < COMPACT_UNITS.len() {
+        let rounded = dec.shifted(-((digits * unit) as i32)).rounded(1);
+        if rounded.int_len() > digits && unit < units.len() {
             unit += 1;
             continue;
         }
-        return format!("{sign}{}{}", rounded.written(0, Grouping::Min2), COMPACT_UNITS[unit]);
+        let name = unit.checked_sub(1).map_or("", |at| units[at].as_str());
+        return format!("{sign}{}{name}", rounded.written(0, Grouping::Min2));
     }
 }
 

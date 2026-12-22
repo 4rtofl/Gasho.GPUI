@@ -41,9 +41,30 @@ macro_rules! language {
             $tag,
             $name,
             &[
+                include_str!(concat!("../locales/", $tag, "/accounts.ftl")),
+                include_str!(concat!("../locales/", $tag, "/app.ftl")),
+                include_str!(concat!("../locales/", $tag, "/chat.ftl")),
+                include_str!(concat!("../locales/", $tag, "/clone.ftl")),
+                include_str!(concat!("../locales/", $tag, "/common.ftl")),
+                include_str!(concat!("../locales/", $tag, "/composer.ftl")),
                 include_str!(concat!("../locales/", $tag, "/conversation.ftl")),
+                include_str!(concat!("../locales/", $tag, "/devices.ftl")),
+                include_str!(concat!("../locales/", $tag, "/dialogs.ftl")),
+                include_str!(concat!("../locales/", $tag, "/files.ftl")),
+                include_str!(concat!("../locales/", $tag, "/graph.ftl")),
+                include_str!(concat!("../locales/", $tag, "/home.ftl")),
                 include_str!(concat!("../locales/", $tag, "/language.ftl")),
+                include_str!(concat!("../locales/", $tag, "/number.ftl")),
+                include_str!(concat!("../locales/", $tag, "/plugins.ftl")),
+                include_str!(concat!("../locales/", $tag, "/reactions.ftl")),
+                include_str!(concat!("../locales/", $tag, "/senju.ftl")),
                 include_str!(concat!("../locales/", $tag, "/settings.ftl")),
+                include_str!(concat!("../locales/", $tag, "/sidebar.ftl")),
+                include_str!(concat!("../locales/", $tag, "/tabs.ftl")),
+                include_str!(concat!("../locales/", $tag, "/time.ftl")),
+                include_str!(concat!("../locales/", $tag, "/turns.ftl")),
+                include_str!(concat!("../locales/", $tag, "/usage.ftl")),
+                include_str!(concat!("../locales/", $tag, "/visuals.ftl")),
             ],
         )
     };
@@ -198,4 +219,140 @@ pub fn text(id: &str) -> Cow<'static, str> {
 /// The text `id` with `args` in the language the screens are in ([`Language::text_with`]).
 pub fn text_with<'a>(id: &str, args: impl IntoIterator<Item = (&'a str, FluentValue<'a>)>) -> String {
     in_use().text_with(id, args)
+}
+
+/// The texts the text `id` lists, with spaces between them: the names of the months, for one.
+pub fn list(id: &str) -> Vec<String> {
+    text(id).split_whitespace().map(str::to_owned).collect()
+}
+
+/// The text `id` with `args`, as what comes before the place `place` in it and what comes after, for what is drawn there
+/// another way than the text: a command, a name in bold.
+pub fn around<'a>(
+    id: &str,
+    place: &'a str,
+    args: impl IntoIterator<Item = (&'a str, FluentValue<'a>)>,
+) -> (String, String) {
+    // Of the characters kept for a program's own use: in no text.
+    const HERE: &str = "\u{e000}";
+    let mut text = text_with(id, args.into_iter().chain([(place, HERE.into())]));
+    let after = (text.find(HERE)).map_or_else(String::new, |at| text.split_off(at)[HERE.len()..].to_owned());
+    (text, after)
+}
+
+/// The number `n` written without its digits grouped: `1234`, not `1,234`.
+pub fn plain<'a>(n: impl Into<FluentValue<'a>>) -> FluentValue<'a> {
+    match n.into() {
+        FluentValue::Number(mut n) => {
+            n.options.use_grouping = false;
+            FluentValue::Number(n)
+        }
+        other => other,
+    }
+}
+
+/// 「a、b」, "a, b": things listed in a sentence.
+pub fn listed<T: AsRef<str>>(items: impl IntoIterator<Item = T>) -> String {
+    joined(items, "common-comma")
+}
+
+/// 「a・b」, "a · b": things put side by side, each by itself.
+pub fn dotted<T: AsRef<str>>(items: impl IntoIterator<Item = T>) -> String {
+    joined(items, "common-dot")
+}
+
+fn joined<T: AsRef<str>>(items: impl IntoIterator<Item = T>, between: &str) -> String {
+    let between = text(between);
+    let mut joined = String::new();
+    for (i, item) in items.into_iter().enumerate() {
+        if i > 0 {
+            joined.push_str(&between);
+        }
+        joined.push_str(item.as_ref());
+    }
+    joined
+}
+
+/// The units large numbers are cut short with in the language the screens are in, the smallest first, and how many
+/// digits each takes: 4 and 万, 億, 兆, 京 in Japanese; 3 and K, M, B, T in English.
+pub fn number_units() -> (usize, Vec<String>) {
+    let mut units = list("number-units");
+    let digits = (!units.is_empty()).then(|| units.remove(0).parse().ok()).flatten();
+    debug_assert!(
+        digits.is_some(),
+        "number-units begins with how many digits a unit takes"
+    );
+    (digits.unwrap_or(3), units)
+}
+
+/// Dates as the language the screens are in writes them (`locales/<tag>/time.ftl`).
+pub mod dates {
+    use super::{list, plain, text_with};
+
+    /// The names of the months, January first, as a date has them.
+    pub fn months() -> Vec<String> {
+        list("time-months")
+    }
+
+    /// The names of the days of the week, Sunday first.
+    pub fn weekdays() -> Vec<String> {
+        list("time-weekdays")
+    }
+
+    /// The name of the month `month`, from 1.
+    fn name(month: i64) -> String {
+        (usize::try_from(month - 1).ok())
+            .and_then(|at| months().into_iter().nth(at))
+            .unwrap_or_default()
+    }
+
+    /// The name of the day `weekday` of the week, 0 for Sunday.
+    pub fn weekday(weekday: usize) -> String {
+        weekdays().into_iter().nth(weekday).unwrap_or_default()
+    }
+
+    /// 「12月6日」, "Dec 6".
+    pub fn month_day(month: i64, day: i64) -> String {
+        text_with("time-month-day", [("month", name(month).into()), ("day", plain(day))])
+    }
+
+    /// 「2026年12月」, "Dec 2026".
+    pub fn year_month(year: i64, month: i64) -> String {
+        text_with(
+            "time-year-month",
+            [("year", plain(year)), ("month", name(month).into())],
+        )
+    }
+
+    /// 「2026年12月6日」, "Dec 6, 2026".
+    pub fn year_month_day(year: i64, month: i64, day: i64) -> String {
+        text_with(
+            "time-year-month-day",
+            [
+                ("year", plain(year)),
+                ("month", name(month).into()),
+                ("day", plain(day)),
+            ],
+        )
+    }
+
+    /// 「2026年12月6日(日)」, "Sun, Dec 6, 2026"; `of_week` is 0 for Sunday.
+    pub fn year_month_day_weekday(year: i64, month: i64, day: i64, of_week: usize) -> String {
+        text_with(
+            "time-year-month-day-weekday",
+            [
+                ("year", plain(year)),
+                ("month", name(month).into()),
+                ("day", plain(day)),
+                ("weekday", weekday(of_week).into()),
+            ],
+        )
+    }
+}
+
+/// Japanese in the source that no screen shows, such as words looked for in what people write or what a Gasho server
+/// sends: what is in it is left as it is, and `scripts/check-translations.ts` passes it over.
+#[macro_export]
+macro_rules! not_shown {
+    ($($code:tt)*) => { $($code)* };
 }

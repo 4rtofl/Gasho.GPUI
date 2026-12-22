@@ -7,6 +7,10 @@
 //! and the time the Gasho server saw the work start. So it stays the same while the work goes on, and every screen that
 //! shows the work shows the same word.
 
+use std::sync::OnceLock;
+
+use crate::i18n::{self, ENGLISH, JAPANESE};
+
 /// A word for the work going on, and its language.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Phrase {
@@ -15,133 +19,35 @@ pub struct Phrase {
     pub lang: &'static str,
 }
 
-/// gasho-web's words, in its order of the languages: a language's place picks it.
-const PHRASES: [(&str, &[&str]); 6] = [
-    (
-        "ja",
-        &[
-            "考え中",
-            "思案中",
-            "熟考中",
-            "沈思黙考中",
-            "頭をひねっています",
-            "知恵を絞っています",
-            "練っています",
-            "こねています",
-            "煮込んでいます",
-            "醸しています",
-            "ひらめき待ち",
-            "段取り中",
-            "吟味しています",
-            "組み立てています",
-            "うなっています",
-            "腕を組んでいます",
-        ],
-    ),
-    (
-        "en",
-        &[
-            "Pondering",
-            "Mulling",
-            "Musing",
-            "Ruminating",
-            "Noodling",
-            "Tinkering",
-            "Puzzling",
-            "Brewing",
-            "Simmering",
-            "Percolating",
-            "Contemplating",
-            "Deliberating",
-            "Cogitating",
-            "Brainstorming",
-            "Untangling",
-            "Crafting",
-            "Weaving",
-            "Whittling",
-            "Kneading",
-            "Wrangling",
-        ],
-    ),
-    (
-        "ko",
-        &[
-            "생각하는 중",
-            "궁리하는 중",
-            "고민하는 중",
-            "숙고하는 중",
-            "곰곰이 생각하는 중",
-            "머리를 굴리는 중",
-            "뚝딱뚝딱 만드는 중",
-            "실타래를 푸는 중",
-            "차근차근 정리하는 중",
-            "아이디어를 굽는 중",
-            "끙끙대는 중",
-            "이리저리 맞춰 보는 중",
-        ],
-    ),
-    (
-        "zh-Hans",
-        &[
-            "思考中",
-            "琢磨中",
-            "酝酿中",
-            "构思中",
-            "推敲中",
-            "斟酌中",
-            "沉思中",
-            "冥思苦想中",
-            "绞尽脑汁中",
-            "捣鼓中",
-            "盘算中",
-            "理清头绪中",
-            "灵感孵化中",
-            "慢慢炖着",
-        ],
-    ),
-    (
-        "de",
-        &[
-            "Grübeln",
-            "Nachdenken",
-            "Tüfteln",
-            "Sinnieren",
-            "Werkeln",
-            "Basteln",
-            "Brüten",
-            "Knobeln",
-            "Abwägen",
-            "Köcheln",
-            "Ausklamüsern",
-            "Durchdenken",
-            "Herumprobieren",
-            "Sortieren",
-            "Feilen",
-            "Entwirren",
-        ],
-    ),
-    // Toki Pona (ISO 639-3: tok).
-    (
-        "tok",
-        &[
-            "mi pali",
-            "mi toki insa",
-            "lawa mi li pali",
-            "mi alasa e sona",
-            "mi lukin e lipu",
-            "mi pona e ijo",
-            "mi kama sona",
-            "mi pali e nasin",
-            "mi pali e ilo",
-        ],
-    ),
-];
+/// gasho-web's words by their languages, in its order: a language's place picks it.
+fn phrases() -> &'static [(&'static str, Vec<&'static str>)] {
+    static PHRASES: OnceLock<Vec<(&str, Vec<&str>)>> = OnceLock::new();
+    PHRASES.get_or_init(|| {
+        let mut languages: Vec<(&str, Vec<&str>)> = Vec::new();
+        for line in include_str!("phrases.txt").lines() {
+            if let Some(tag) = line.strip_prefix('[').and_then(|line| line.strip_suffix(']')) {
+                languages.push((tag, Vec::new()));
+            } else if let Some((_, words)) = languages.last_mut().filter(|_| !line.is_empty()) {
+                words.push(line);
+            }
+        }
+        languages
+    })
+}
 
 impl Phrase {
     /// The word for `seed` (`<session>/<start of the work>`): each language as likely as the others, then each of
-    /// its words.
+    /// its words. On screens in another language than Japanese, of the words in that language alone, or in English
+    /// where it has none (4rtofl/Gasho.Epic#1290).
     pub fn pick(seed: &str) -> Self {
-        let (lang, list) = PHRASES[hash(&format!("lang:{seed}")) as usize % PHRASES.len()];
+        let phrases = phrases();
+        let used = i18n::in_use();
+        let (lang, list) = if *used == JAPANESE {
+            &phrases[hash(&format!("lang:{seed}")) as usize % phrases.len()]
+        } else {
+            let of = |tag: &str| phrases.iter().find(|(lang, _)| *lang == tag);
+            (of(used.tag).or_else(|| of(ENGLISH.tag))).expect("English has its words")
+        };
         Self {
             text: list[hash(&format!("phrase:{seed}")) as usize % list.len()],
             lang,
@@ -218,7 +124,7 @@ mod tests {
             seen.entry(phrase.lang).or_default().insert(phrase.text);
             *counts.entry(phrase.lang).or_default() += 1;
         }
-        for (lang, list) in PHRASES {
+        for (lang, list) in phrases() {
             assert_eq!(seen[lang].len(), list.len(), "{lang}");
             // A sixth of 6000 is 1000.
             assert!((800..1200).contains(&counts[lang]), "{counts:?}");

@@ -5,6 +5,9 @@
 //! Which of the /model picker's models a session uses, as gasho-web's `views/session.tsx` (`currentModel`) tells, and
 //! what a message box offers to switch it to (`lib/session-models.ts`, `lib/agents.ts`).
 
+use std::borrow::Cow;
+
+use crate::i18n;
 use crate::state::{ANTIGRAVITY, AgentModel, CatalogModel, ModelOption, QWEN, SessionInfo};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,27 +82,63 @@ pub fn fast_works(models: &[ModelOption], id: &str, label: Option<&str>) -> bool
     !(name.contains("sonnet") || name.contains("haiku"))
 }
 
-/// The models of Claude Code's /model picker, with what each is for (gasho-web's `MODELS`,
-/// `components/session-controls.tsx`). The working server names them with their versions ("Opus 5.5").
-pub const MODELS: [(&str, &str, &str); 5] = [
-    ("default", "既定", "Claude Code の既定（おすすめ）のモデル"),
-    ("opus", "Opus", "複雑な作業にも、普段の作業にも"),
-    ("fable", "Fable", "いちばん難しい課題に"),
-    ("sonnet", "Sonnet", "簡単な作業を効率よく"),
-    ("haiku", "Haiku", "短い質問に、いちばん速く答える"),
+/// The models of Claude Code's /model picker (gasho-web's `MODELS`, `components/session-controls.tsx`). The working
+/// server names them with their versions ("Opus 5.5").
+pub const MODELS: [Model; 5] = [
+    Model::new("default", None, "composer-model-default-note"),
+    Model::new("opus", Some("Opus"), "composer-model-opus-note"),
+    Model::new("fable", Some("Fable"), "composer-model-fable-note"),
+    Model::new("sonnet", Some("Sonnet"), "composer-model-sonnet-note"),
+    Model::new("haiku", Some("Haiku"), "composer-model-haiku-note"),
 ];
+
+/// One of [`MODELS`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Model {
+    pub id: &'static str,
+    /// None: the default, which is said in the language the screens are in.
+    name: Option<&'static str>,
+    /// The id of the text that says what it is for.
+    note: &'static str,
+}
+
+impl Model {
+    const fn new(id: &'static str, name: Option<&'static str>, note: &'static str) -> Self {
+        Self { id, name, note }
+    }
+
+    pub fn name(self) -> Cow<'static, str> {
+        self.name.map_or_else(|| i18n::text("common-default"), Cow::Borrowed)
+    }
+
+    /// What it is for.
+    pub fn note(self) -> Cow<'static, str> {
+        i18n::text(self.note)
+    }
+}
+
+/// The default by the model it runs `on`, where that is known: 「既定（Sonnet 5.5）」.
+pub fn default_name(on: Option<&str>) -> String {
+    match on {
+        Some(on) => i18n::text_with("composer-model-default-on", [("model", on.into())]),
+        None => i18n::text("common-default").into(),
+    }
+}
 
 /// The first of [`claude_choices`] when the session's model is none of them: picking it switches nothing.
 pub const KEEP: &str = "keep";
 
-/// What the first of a list says of the session's model when the list does not have it.
-const NOW: &str = "このセッションがいま使っているモデル";
+/// The text of what the first of a list says of the session's model when the list does not have it.
+const NOW: &str = "composer-model-now-note";
 
 /// A model to pick in a list that always has one picked (gasho-web's `PromptModel`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Choice {
     pub id: String,
     pub name: String,
+    /// The model the default runs on, where this is the default and that is known: `name` says it
+    /// ([`default_name`]).
+    pub default_on: Option<String>,
     pub description: Option<String>,
     /// The session uses it now: it is marked so (いま).
     pub now: bool,
@@ -126,12 +165,13 @@ pub fn claude_choices(
     let listed = |id: &str| models.is_empty() || models.iter().any(|m| m.id == id) || picked == Some(id);
     let mut choices: Vec<Choice> = MODELS
         .iter()
-        .filter(|(id, ..)| *id != "default" && (can_pick_fable || *id != "fable") && listed(id))
-        .map(|&(id, name, description)| Choice {
-            id: id.into(),
-            name: named(id).unwrap_or(name).into(),
-            description: Some(description.into()),
-            now: current == Some(&Current::Model(id.into())),
+        .filter(|m| m.id != "default" && (can_pick_fable || m.id != "fable") && listed(m.id))
+        .map(|m| Choice {
+            id: m.id.into(),
+            name: named(m.id).map_or_else(|| m.name().into(), str::to_owned),
+            default_on: None,
+            description: Some(m.note().into()),
+            now: current == Some(&Current::Model(m.id.into())),
         })
         .collect();
     if !choices.iter().any(|c| c.now) {
@@ -140,8 +180,9 @@ pub fn claude_choices(
             0,
             Choice {
                 id: KEEP.into(),
-                name: name.unwrap_or("いまのモデル").into(),
-                description: Some(NOW.into()),
+                name: name.map_or_else(|| i18n::text("composer-model-now").into(), str::to_owned),
+                default_on: None,
+                description: Some(i18n::text(NOW).into()),
                 now: true,
             },
         );
@@ -155,7 +196,8 @@ pub fn api_choices(model: &str) -> Vec<Choice> {
     vec![Choice {
         id: KEEP.into(),
         name: model.into(),
-        description: Some("API 接続のモデル（切り替えられません）".into()),
+        default_on: None,
+        description: Some(i18n::text("composer-model-api-note").into()),
         now: true,
     }]
 }
@@ -200,29 +242,29 @@ pub fn session_choices(
     let fresh = models_at.filter(|at| now - at < DEFAULT_NAME_MAX_AGE_MS);
     let mut choices: Vec<Choice> = MODELS
         .iter()
-        .filter(|(id, ..)| (can_pick_fable || *id != "fable") && listed(id))
-        .map(|&(id, name, description)| {
-            let read = named(id);
-            let mut shown = read.unwrap_or(name).to_owned();
-            let mut description = description.to_owned();
-            if id == "default" {
+        .filter(|m| (can_pick_fable || m.id != "fable") && listed(m.id))
+        .map(|m| {
+            let read = named(m.id);
+            let mut name = read.map_or_else(|| m.name().into(), str::to_owned);
+            let mut default_on = None;
+            let mut description = m.note().into_owned();
+            if m.id == "default" {
                 let fresh_name = read.zip(fresh);
-                shown = match (own_default, fresh_name) {
-                    (Some(own), _) => format!("既定（{own}）"),
-                    (None, Some((read, _))) => format!("既定（{read}）"),
-                    (None, None) => name.to_owned(),
-                };
+                default_on = own_default.or(fresh_name.map(|(read, _)| read)).map(str::to_owned);
+                name = default_name(default_on.as_deref());
                 if let (None, Some((_, at))) = (own_default, fresh_name)
                     && now - at > DEFAULT_NAME_AGE_NOTE_MS
                 {
-                    description = format!("{description}（{}に確認）", crate::usage::relative_time(at, now));
+                    let ago = crate::usage::relative_time(at, now);
+                    description = i18n::text_with("composer-model-default-note-checked", [("ago", ago.into())]);
                 }
             }
             Choice {
-                id: id.into(),
-                name: shown,
+                id: m.id.into(),
+                name,
+                default_on,
                 description: Some(description),
-                now: is_current(id),
+                now: is_current(m.id),
             }
         })
         .collect();
@@ -234,7 +276,8 @@ pub fn session_choices(
             Choice {
                 id: KEEP.into(),
                 name: label.into(),
-                description: Some(NOW.into()),
+                default_on: None,
+                description: Some(i18n::text(NOW).into()),
                 now: true,
             },
         );
@@ -334,11 +377,11 @@ pub fn catalog_choices(
         .map(without_default)
         .filter(|name| !name.is_empty());
     let choice = |m: &CatalogModel| {
+        let default_on = (m.value == "default")
+            .then(|| own_default.or_else(|| default_runs_on(catalog)))
+            .flatten();
         let name = if m.value == "default" {
-            match own_default.or_else(|| default_runs_on(catalog)) {
-                Some(on) => format!("既定（{on}）"),
-                None => "既定".to_owned(),
-            }
+            default_name(default_on)
         } else if m.display_name.is_empty() {
             m.value.clone()
         } else {
@@ -347,6 +390,7 @@ pub fn catalog_choices(
         Choice {
             id: m.value.clone(),
             name,
+            default_on: default_on.map(str::to_owned),
             description: m.description.clone().filter(|d| !d.is_empty()),
             now: is_current(&m.value),
         }
@@ -369,8 +413,7 @@ pub fn catalog_choices(
             label
                 .map(without_default)
                 .filter(|name| !name.is_empty())
-                .unwrap_or("いまのモデル")
-                .to_owned(),
+                .map_or_else(|| i18n::text("composer-model-now").into(), str::to_owned),
         )
     } else {
         None
@@ -381,7 +424,8 @@ pub fn catalog_choices(
             Choice {
                 id: KEEP.into(),
                 name,
-                description: Some(NOW.into()),
+                default_on: None,
+                description: Some(i18n::text(NOW).into()),
                 now: true,
             },
         );
@@ -423,6 +467,7 @@ pub fn own_choices(models: &[AgentModel], current: Option<&str>) -> Vec<Choice> 
         .map(|m| Choice {
             id: m.id.clone(),
             name: m.name.clone(),
+            default_on: None,
             description: None,
             now: current == Some(m.id.as_str()),
         })
@@ -435,7 +480,8 @@ pub fn own_choices(models: &[AgentModel], current: Option<&str>) -> Vec<Choice> 
             Choice {
                 id: current.into(),
                 name: current.into(),
-                description: Some(NOW.into()),
+                default_on: None,
+                description: Some(i18n::text(NOW).into()),
                 now: true,
             },
         );

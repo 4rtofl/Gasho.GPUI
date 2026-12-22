@@ -24,8 +24,10 @@ use gasho_gpui::dashboard::{
     memory_meter, operation_icon, operation_text, recent_operations, sent_trend, session_label, share, summary_of,
     token_day_of, token_trend_of, usage_total, waiting_text,
 };
+use gasho_gpui::i18n;
 use gasho_gpui::local_time;
 use gasho_gpui::motion::Tween;
+use gasho_gpui::notify;
 use gasho_gpui::reply_turns::{cvp_model_label, cvp_tip, model_cvp, session_cvp};
 use gasho_gpui::state::{
     GashoNotification, LatestVersions, MachineHookEvent, MachineInfo, MachineList, Machines, SessionInfo,
@@ -99,6 +101,35 @@ const HEATMAP: &str = "token-heatmap";
 /// The tiles that take the focus themselves, before the handle they are moved by: the number tiles with a trend, and
 /// the heatmap.
 const FOCUSED_TILES: [&str; 3] = ["sent", "tokens", HEATMAP];
+
+/// The states of the sessions a number tile each counts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    Busy,
+    Waiting,
+    Idle,
+}
+
+impl State {
+    /// Its tile, out of `online` sessions: the number of those waiting asks for attention.
+    fn card(self, count: &dashboard::StateCount, online: usize) -> StatCard {
+        let (label, icon, meter) = match self {
+            Self::Busy => ("home-busy", "zap", METER_AMBER),
+            Self::Waiting => ("home-waiting", "hand", METER_AMBER),
+            Self::Idle => ("home-idle", "moon", METER_EMERALD),
+        };
+        StatCard {
+            label: i18n::text(label).into(),
+            icon,
+            value: count.count as u64,
+            format: stat_card::tenths,
+            value_color: (self == Self::Waiting && count.count > 0).then_some(AMBER_400),
+            period: count.names.clone().into(),
+            meter: Some((online, meter)),
+            trend: None,
+        }
+    }
+}
 
 pub(super) struct TileOrder {
     ids: Vec<&'static str>,
@@ -501,22 +532,8 @@ pub fn render_home(
 
     let wide = window.viewport_size().width >= px(stat_card::NARROW);
     let reduced = anim::motion_reduced(cx);
-    let stat = |label: &'static str, name: &'static str, count: &dashboard::StateCount, color: u32| {
-        stat_card(
-            StatCard {
-                label,
-                icon: name,
-                value: count.count as u64,
-                format: stat_card::tenths,
-                value_color: (label == "確認待ち" && count.count > 0).then_some(AMBER_400),
-                period: count.names.clone().into(),
-                meter: Some((summary.online, color)),
-                trend: None,
-            },
-            wide,
-            reduced,
-        )
-    };
+    let stat =
+        |state: State, count: &dashboard::StateCount| stat_card(state.card(count, summary.online), wide, reduced);
     let offset = local_time::offset_seconds((now / 1000.) as i64);
     let keyed = root.keyed_tiles(window, cx);
     let card_trend = |id: &'static str, steps: Vec<u64>, labels: Vec<String>, previous: Option<u64>| CardTrend {
@@ -544,31 +561,16 @@ pub fn render_home(
         .collect();
     // Each tile's size, whether it is as high as its content rather than its row (gasho-web's `fit`), its id and itself.
     let mut tiles: Vec<(Size, bool, &'static str, AnyElement)> = vec![
-        (
-            Size::Stat,
-            false,
-            "busy",
-            stat("作業中", "zap", &summary.busy, METER_AMBER),
-        ),
-        (
-            Size::Stat,
-            false,
-            "waiting",
-            stat("確認待ち", "hand", &summary.waiting, METER_AMBER),
-        ),
-        (
-            Size::Stat,
-            false,
-            "idle",
-            stat("待機中", "moon", &summary.idle, METER_EMERALD),
-        ),
+        (Size::Stat, false, "busy", stat(State::Busy, &summary.busy)),
+        (Size::Stat, false, "waiting", stat(State::Waiting, &summary.waiting)),
+        (Size::Stat, false, "idle", stat(State::Idle, &summary.idle)),
         (
             Size::Stat,
             false,
             "sent",
             stat_card(
                 StatCard {
-                    label: "送った指示",
+                    label: i18n::text("home-sent").into(),
                     icon: "send",
                     value: sent.total,
                     format: stat_card::tenths,
@@ -619,7 +621,7 @@ pub fn render_home(
         "tokens",
         stat_card(
             StatCard {
-                label: "トークン",
+                label: i18n::text("home-tokens").into(),
                 icon: "cpu",
                 value: tokens.total,
                 format: stat_card::tokens,
@@ -1503,7 +1505,7 @@ fn render_notifications(
             // As the browser lays out a paragraph (`white-space: normal`): its line breaks and runs of spaces are one
             // space, so that two lines are cut of the whole.
             let body = n.body.as_deref().map(collapse_spaces).unwrap_or_default();
-            NotificationItem::new(n.id.clone(), n.title.clone(), body)
+            NotificationItem::new(n.id.clone(), notify::title_of(n), body)
                 .kind(kind)
                 .time(relative_time(n.at, now))
         })
@@ -2416,16 +2418,16 @@ mod tests {
             count,
             ..Default::default()
         };
-        let lit = |state: State, count| state.card(&of(count), 1, false).value_color.is_some();
+        let lit = |state: State, count| state.card(&of(count), 1).value_color.is_some();
         for language in [&i18n::JAPANESE, &i18n::ENGLISH] {
             i18n::use_language_on_this_thread(language);
             assert!(lit(State::Waiting, 1), "{language:?}");
             assert!(!lit(State::Waiting, 0) && !lit(State::Busy, 1) && !lit(State::Idle, 1));
         }
         i18n::use_language_on_this_thread(&i18n::ENGLISH);
-        assert_eq!(State::Waiting.card(&of(1), 1, false).label, "Waiting for you");
+        assert_eq!(State::Waiting.card(&of(1), 1).label, "Waiting for you");
         i18n::use_language_on_this_thread(&i18n::JAPANESE);
-        assert_eq!(State::Waiting.card(&of(1), 1, false).label, "確認待ち");
+        assert_eq!(State::Waiting.card(&of(1), 1).label, "確認待ち");
     }
 
     #[test]

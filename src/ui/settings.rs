@@ -5,6 +5,7 @@
 //! Settings shared with gasho-hub and the conversation text size for this device.
 
 use crate::ui::theme::rgb;
+use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -1437,9 +1438,9 @@ fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
     let current = server.default_model.as_deref();
     let models: Vec<_> = model::MODELS
         .into_iter()
-        .filter(|&(id, ..)| offers_fable || id != "fable")
+        .filter(|m| offers_fable || m.id != "fable")
         .collect();
-    let listed = models.iter().position(|&(id, ..)| id == current.unwrap_or("default"));
+    let listed = models.iter().position(|m| m.id == current.unwrap_or("default"));
     let unshown = listed.is_none().then(|| ModelCard {
         name: "Fable".into(),
         description: Some("Pro プランでは使えません".into()),
@@ -1447,15 +1448,15 @@ fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
         toggles: false,
     });
     let first = usize::from(unshown.is_some());
-    let values: Vec<Option<&'static str>> = models.iter().map(|&(id, ..)| (id != "default").then_some(id)).collect();
+    let values: Vec<Option<&'static str>> = models.iter().map(|m| (m.id != "default").then_some(m.id)).collect();
     let cards = unshown
         .into_iter()
-        .chain(models.iter().map(|&(id, name, description)| ModelCard {
-            name: name.into(),
-            description: Some(if id == "default" {
+        .chain(models.iter().map(|m| ModelCard {
+            name: m.name().into(),
+            description: Some(if m.id == "default" {
                 "working server の Claude Code の設定のまま".into()
             } else {
-                description.into()
+                m.note().into()
             }),
             disabled: false,
             toggles: false,
@@ -2448,11 +2449,11 @@ fn sample(detail: &Detail, size: u16, cx: &Context<Root>) -> Div {
         }))
 }
 
-fn selected_model(current: Option<&str>, offers_fable: bool) -> (Option<&'static str>, &'static str) {
+fn selected_model(current: Option<&str>, offers_fable: bool) -> (Option<&'static str>, Cow<'static, str>) {
     model::MODELS
         .into_iter()
-        .find(|&(id, ..)| id != "default" && Some(id) == current && (id != "fable" || offers_fable))
-        .map_or((None, CLAUDE_DEFAULT), |(id, name, _)| (Some(id), name))
+        .find(|m| m.id != "default" && Some(m.id) == current && (m.id != "fable" || offers_fable))
+        .map_or((None, CLAUDE_DEFAULT.into()), |m| (Some(m.id), m.name()))
 }
 
 fn agent_models<'a>(machines: &'a [MachineInfo], agent: &str) -> Vec<&'a AgentModel> {
@@ -3607,10 +3608,10 @@ mod tests {
 
     #[test]
     fn fable_selection_falls_back_when_unavailable() {
-        assert_eq!(selected_model(Some("fable"), false), (None, CLAUDE_DEFAULT));
-        assert_eq!(selected_model(Some("fable"), true), (Some("fable"), "Fable"));
-        assert_eq!(selected_model(Some("sonnet"), false), (Some("sonnet"), "Sonnet"));
-        assert_eq!(selected_model(Some("default"), true), (None, CLAUDE_DEFAULT));
+        assert_eq!(selected_model(Some("fable"), false), (None, CLAUDE_DEFAULT.into()));
+        assert_eq!(selected_model(Some("fable"), true), (Some("fable"), "Fable".into()));
+        assert_eq!(selected_model(Some("sonnet"), false), (Some("sonnet"), "Sonnet".into()));
+        assert_eq!(selected_model(Some("default"), true), (None, CLAUDE_DEFAULT.into()));
     }
 }
 

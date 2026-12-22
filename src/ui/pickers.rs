@@ -13,6 +13,7 @@
 
 use crate::ui::theme::rgb;
 use egpui::{PromptModelList, PromptModelListPlacement, PromptModelRow, PromptToolButton};
+use gasho_gpui::i18n;
 use gasho_gpui::model::{self, Choice, Current, KEEP, OwnSwitch};
 use gasho_gpui::motion::Tween;
 use gasho_gpui::reply_turns::{cvp_model_label, cvp_tip, model_cvp};
@@ -193,6 +194,7 @@ impl Pickers {
             let back = Choice {
                 id: BACK.into(),
                 name: "戻る".into(),
+                default_on: None,
                 description: Some("その他のモデル".into()),
                 now: false,
             };
@@ -281,6 +283,7 @@ fn with_more(listed: model::Listed) -> (Vec<Choice>, Vec<Choice>) {
         top.push(Choice {
             id: MORE.into(),
             name: "その他のモデル".into(),
+            default_on: None,
             description: None,
             now: false,
         });
@@ -657,8 +660,7 @@ pub(super) fn render(
     if !pickers.models.is_empty() {
         let open = popover == Some(Popover::Model);
         let shown = pickers.choice(&pickers.model).or(pickers.models.first());
-        let name = shown.map(|m| m.name.clone()).unwrap_or_default();
-        let (name, cvp) = cvp_name(&name, pickers.cvp.as_ref());
+        let (name, cvp) = shown.map(|m| cvp_name(m, pickers.cvp.as_ref())).unwrap_or_default();
         let tip = cvp.map(cvp_tip);
         let pending = pickers.model_pending;
         buttons.push(
@@ -1218,7 +1220,7 @@ fn model_list(
             let more = m.id == MORE;
             let mut row = PromptModelRow::new(name).picked(m.id == pickers.model || more && behind.is_some());
             let description = if more {
-                behind.map(|b| cvp_name(&b.name, pickers.cvp.as_ref()).0)
+                behind.map(|b| cvp_name(b, pickers.cvp.as_ref()).0)
             } else {
                 m.description.clone()
             };
@@ -1281,20 +1283,20 @@ fn model_list(
 /// A model's name in the list or on the button, with 「CVP」 after the model while the session runs in the program
 /// and the program reaches the model ([`cvp_model_label`]), and the state that says why: the default by the model it
 /// runs ("既定（Sonnet 5.5 CVP）"), none where that is not known ("既定").
-fn cvp_name<'a>(name: &str, cvp: Option<&'a SessionCvp>) -> (String, Option<&'a SessionCvp>) {
-    match name.strip_prefix("既定（").and_then(|rest| rest.strip_suffix('）')) {
-        Some(model) => (
-            format!("既定（{}）", cvp_model_label(model, cvp)),
-            model_cvp(model, cvp),
+fn cvp_name<'a>(model: &Choice, cvp: Option<&'a SessionCvp>) -> (String, Option<&'a SessionCvp>) {
+    match &model.default_on {
+        Some(on) => (
+            model::default_name(Some(&cvp_model_label(on.as_str(), cvp))),
+            model_cvp(on, cvp),
         ),
-        None => (cvp_model_label(name, cvp), model_cvp(name, cvp)),
+        None => (cvp_model_label(model.name.as_str(), cvp), model_cvp(&model.name, cvp)),
     }
 }
 
 /// The names of the models in the list, as on the button ([`cvp_name`]).
 fn row_names(pickers: &Pickers) -> Vec<String> {
     (pickers.models.iter())
-        .map(|m| cvp_name(&m.name, pickers.cvp.as_ref()).0)
+        .map(|m| cvp_name(m, pickers.cvp.as_ref()).0)
         .collect()
 }
 

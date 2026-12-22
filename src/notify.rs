@@ -5,6 +5,8 @@
 //! OS desktop notifications of gasho-hub's notifications, as Gasho.Web's Web Push settings choose them.
 
 use crate::config::Notify;
+use crate::i18n::{self, JAPANESE};
+use crate::not_shown;
 use crate::state::GashoNotification;
 
 /// The kinds turned on with the notifications: "idle" mostly follows "done".
@@ -24,6 +26,31 @@ pub fn should_show(settings: &Notify, notification: &GashoNotification, window_a
     settings.enabled && !notification.read && settings.kinds.contains(&notification.kind) && !window_active
 }
 
+/// How the Gasho server ends a notification's title, after the name of its session, and the text that says the same in
+/// the language the screens are in: it puts them together in Japanese alone (Gasho.Hub's `notificationFor`).
+const TITLES: [(&str, &str); 6] = not_shown!([
+    (" の応答が終わりました", "app-notification-done"),
+    (" がエラーで止まりました", "app-notification-error"),
+    (" が質問しています", "app-notification-question"),
+    (" が計画の承認を待っています", "app-notification-plan"),
+    (" が権限の確認を待っています", "app-notification-permission"),
+    (" が入力を待っています", "app-notification-idle"),
+]);
+
+/// `notification`'s title in the language the screens are in; as it is where the Gasho server did not write it in one of
+/// the forms of [`TITLES`], as a plugin's.
+pub fn title_of(notification: &GashoNotification) -> String {
+    let title = &notification.title;
+    if *i18n::in_use() == JAPANESE {
+        return title.clone();
+    }
+    let told = TITLES.iter().find_map(|(end, id)| Some((title.strip_suffix(end)?, id)));
+    told.map_or_else(
+        || title.clone(),
+        |(session, id)| i18n::text_with(id, [("session", session.into())]),
+    )
+}
+
 /// Shows `title` on a thread of its own, since the OS call waits for the notification service, and calls `clicked` once
 /// it is clicked (gasho-web's `gasho.open`, which opens its session). A failure is only logged: no notification must
 /// stop the app.
@@ -33,7 +60,7 @@ pub fn show(title: String, clicked: impl FnOnce() + Send + 'static) {
         notification.appname(crate::edition::NAME).summary(&title);
         // The action a click on its body takes, where the notification service asks for one (XDG's "default").
         #[cfg(all(unix, not(target_os = "macos")))]
-        notification.action("default", "開く");
+        notification.action("default", &i18n::text("app-notification-open"));
         let handle = match notification.show() {
             Ok(handle) => handle,
             Err(e) => return eprintln!("デスクトップ通知を出せませんでした: {e}"),

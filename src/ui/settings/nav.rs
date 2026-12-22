@@ -214,7 +214,7 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             name: agent_name(CLAUDE).into(),
             icon: "square-terminal",
             tile: ORANGE_700,
-            value: defaults_text(CLAUDE, model.map(|_| model_name), effort),
+            value: defaults_text(CLAUDE, model.map(|_| model_name.as_ref()), effort),
             default: default_agent == Some(CLAUDE),
             scope: Some(EVERY_DEVICE.into()),
             words: String::new(),

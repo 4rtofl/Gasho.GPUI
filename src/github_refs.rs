@@ -11,6 +11,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use crate::i18n::{self, dates};
 use crate::state::{
     CommandResult, GitHubRefItem, GitHubRefKey, GitHubRefKind, GitHubRefState, GitHubRefsError, GitHubStateReason,
     Machines,
@@ -565,11 +566,16 @@ fn grouped(n: u64) -> String {
     out
 }
 
-/// The ISO 8601 time `iso` as its month, day and time of day `offset` seconds east of UTC: 「12月20日 17:22」.
+/// The ISO 8601 time `iso` as its month, day and time of day `offset` seconds east of UTC: 「12月20日 17:22」, "Dec 20,
+/// 17:22".
 pub fn day(iso: &str, offset: i64) -> Option<String> {
     let at = crate::usage::parse_iso(iso)?;
     let seconds = (at / 1000.).floor() as i64 + offset;
     let (_, month, day) = crate::dashboard::civil_from_days(seconds.div_euclid(86_400));
     let of_day = seconds.rem_euclid(86_400);
-    Some(format!("{month}月{day}日 {}:{:02}", of_day / 3600, of_day / 60 % 60))
+    let time = format!("{}:{:02}", of_day / 3600, of_day / 60 % 60);
+    Some(i18n::text_with(
+        "time-date-time",
+        [("date", dates::month_day(month, day).into()), ("time", time.into())],
+    ))
 }
