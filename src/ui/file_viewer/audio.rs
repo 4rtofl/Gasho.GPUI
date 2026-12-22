@@ -74,9 +74,11 @@ fn facts(bytes: Vec<u8>) -> Option<Contents> {
 fn samples(bytes: Vec<u8>, frames: Range<u64>) -> Option<Vec<i16>> {
     let mut sound = Sound::open(bytes)?;
     let mut samples = Vec::new();
+    let mut ended = true;
     while let Some((from, packet)) = sound.packet() {
         let until = sound.frame();
         if from >= frames.end {
+            ended = false;
             break;
         }
         if until.saturating_add(LEAD) < frames.start {
@@ -92,6 +94,14 @@ fn samples(bytes: Vec<u8>, frames: Range<u64>) -> Option<Vec<i16>> {
                 samples.resize(at + 2, 0);
             }
             samples[at..at + 2].copy_from_slice(&sides.map(|side| (side * 32_768.).round() as i16));
+        }
+    }
+    // As many frames as the sound has to the end of the part, as `facts` tells: a packet that decoded fewer is silent.
+    let end = sound.frame().min(frames.end);
+    if ended && end > frames.start {
+        let all = (end - frames.start) as usize * 2;
+        if samples.len() < all {
+            samples.resize(all, 0);
         }
     }
     Some(samples)
@@ -123,8 +133,10 @@ impl Sound {
             .ok()?;
         let track = format.default_track(TrackType::Audio)?;
         let params = track.codec_params.as_ref()?.audio()?;
+        // Not gapless: symphonia 0.6.1 gives an mp3's packets the length of all their frames, and its decoder then trims the
+        // delay and the padding from what it decodes, which leaves fewer frames than the packets tell.
         let decoder = symphonia::default::get_codecs()
-            .make_audio_decoder(params, &AudioDecoderOptions::default())
+            .make_audio_decoder(params, &AudioDecoderOptions::default().gapless(false))
             .ok()?;
         let rate = (decoder.codec_params().sample_rate)
             .or(params.sample_rate)
