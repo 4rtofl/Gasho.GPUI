@@ -6,17 +6,20 @@
 
 use std::sync::Arc;
 
+use egpui::SidebarLook;
 use gasho_gpui::state::{FileContent, FileImage, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, Context, Div, Entity, InteractiveElement, IntoElement, RenderImage, ScrollHandle, SvgRenderer, Window,
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, RenderImage, ScrollHandle,
+    SvgRenderer, Window,
 };
 
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
-use super::super::sidebar::add_repo;
+use super::super::settings::{Settings, item_look};
+use super::super::sidebar::{add_repo, tiles};
 use super::super::{
     Detail, Live, MediaEntry, Root, SidebarState, dialogs, more_images, question_bubble, scheduled, week_pace,
 };
@@ -162,4 +165,42 @@ pub(in crate::ui) fn image_pages(image: &Arc<RenderImage>) -> Option<String> {
 /// The image the file panel shows of `file`, one not every screen draws too.
 pub(in crate::ui) fn panel_image(file: &FileContent) -> Option<FileImage> {
     file.image.as_ref().or(file.other_image.as_ref()).cloned()
+}
+
+/// The sidebar's items as tiles with their icon alone, while they are picked so and it is not folded to its icons
+/// (sidebar-tiles, 4rtofl/Gasho.Epic#1231)…
+pub(in crate::ui) fn item_tiles(
+    root: &Root,
+    live: &Live,
+    look: &SidebarLook,
+    cx: &Context<Root>,
+) -> Option<AnyElement> {
+    (root.sidebar.item_tiles && !look.collapsed).then(|| tiles::render(root, live, cx))
+}
+
+pub(in crate::ui) fn shows_item_tiles(sidebar: &SidebarState) -> bool {
+    sidebar.item_tiles && (sidebar.narrow || !sidebar.collapsed)
+}
+
+/// …which the keys come to: the focus of each on screen, in their order…
+pub(in crate::ui) fn item_tile_stops(root: &Root, cx: &App) -> Vec<FocusHandle> {
+    tiles::stops(root, cx)
+}
+
+/// …whether one has the focus and keeps it, asked as the window is drawn…
+pub(in crate::ui) fn item_tile_focused(root: &Root, window: &Window, cx: &App) -> bool {
+    tiles::keep_focus(root, window, cx)
+}
+
+/// …and Tab among them, on the screens that do not take it into them themselves.
+pub(in crate::ui) fn tab_item_tiles(root: &Root, back: bool, window: &mut Window, cx: &mut App) -> bool {
+    tiles::tab(root, back, window, cx)
+}
+
+/// 設定 › サイドバー has a card to pick between them and the rows, kept on this device where the others there are
+/// gasho-hub's: each card says where.
+pub(in crate::ui) const ITEM_LOOK: bool = true;
+
+pub(in crate::ui) fn item_look_card(sidebar: &SidebarState, settings: &Settings, cx: &Context<Root>) -> Option<Div> {
+    Some(item_look::card(sidebar, settings, cx))
 }

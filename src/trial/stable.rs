@@ -48,9 +48,6 @@ pub const SENJU: bool = false;
 /// reactions: the automations are shown as 「自動処理」.
 pub const REACTIONS: bool = false;
 
-/// antigravity-usage: no usage limits of Antigravity's accounts are read nor shown.
-pub const ANTIGRAVITY_USAGE: bool = false;
-
 /// ctrl-enter-send: neither the settings' 「一般」 nor the choice saved is seen, and Enter sends.
 pub const CTRL_ENTER_SEND: bool = false;
 
