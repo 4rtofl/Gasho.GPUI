@@ -12,7 +12,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 use super::super::formats::{Contents, Format};
-use super::{BROKEN, BROKEN_FILE, Listing, NO_FILE, PASSWORD, read, take};
+use super::{BROKEN, BROKEN_FILE, Listing, NO_FILE, PASSWORD, UNSUPPORTED, read, take};
 
 const FOLDERS: [&str; 3] = ["folders.zip", "folders.tar.gz", "folders.7z"];
 
@@ -174,6 +174,18 @@ fn a_link_is_listed_and_not_followed() {
     let listing = listed("a link", &bytes);
     assert_eq!(seen(&listing), ["passwd 0"]);
     assert_eq!(taken(&bytes, &listing, "passwd"), Err(NO_FILE));
+}
+
+#[test]
+fn a_file_compressed_in_a_way_that_is_not_read_is_not_said_to_be_broken() {
+    const BZIP2: u8 = 12;
+    let mut bytes = zip(&[("a.txt", b"hello")]);
+    // How the file is compressed, in the list at the end of the zip.
+    let list = bytes.windows(4).position(|part| part == b"PK\x01\x02").unwrap();
+    bytes[list + 10] = BZIP2;
+    let listing = listed("a zip of bzip2", &bytes);
+    assert_eq!(seen(&listing), ["a.txt 5"]);
+    assert_eq!(taken(&bytes, &listing, "a.txt"), Err(UNSUPPORTED));
 }
 
 // Condition 7.

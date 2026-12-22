@@ -161,13 +161,13 @@ impl ArchivePane {
                 .debug_selector(move || format!("file-viewer-entry-save {name}"))
                 .tooltip(tooltip::text("この端末に保存する"))
                 .child("保存")
-                .when(can_save, |b| {
-                    b.on_click(cx.listener(move |this, _, _, cx| {
-                        // Its row would open it.
-                        cx.stop_propagation();
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    // Its row would open it, also while another file is saved.
+                    cx.stop_propagation();
+                    if can_save {
                         this.save_archived_file(at, cx);
-                    }))
-                })
+                    }
+                }))
         });
         let name = row.name.clone();
         div()

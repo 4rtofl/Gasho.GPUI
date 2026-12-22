@@ -13,8 +13,8 @@ use flate2::read::MultiGzDecoder;
 use gasho_gpui::local_time::{date_time, offset_seconds};
 use serde::{Deserialize, Serialize};
 use sevenz_rust2::{BlockDecoder, EncoderMethod, Password};
-use zip::ZipArchive;
 use zip::result::ZipError;
+use zip::{SUPPORTED_COMPRESSION_METHODS, ZipArchive};
 
 use super::formats::Contents;
 
@@ -179,6 +179,10 @@ fn take_from_zip(bytes: &[u8], part: usize, to: &mut dyn Write) -> Result<(), &'
         }
         if file.is_symlink() {
             return Err(NO_FILE);
+        }
+        // The crate tells this only as it reads the file, by an error that a broken one gives too.
+        if !SUPPORTED_COMPRESSION_METHODS.contains(&file.compression()) {
+            return Err(UNSUPPORTED);
         }
     }
     let mut file = archive

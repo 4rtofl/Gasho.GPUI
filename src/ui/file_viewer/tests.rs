@@ -827,6 +827,17 @@ mod window {
         let folder = std::env::temp_dir().join(format!("gasho-gpui-archive-{}", std::process::id()));
         let picked = folder.join("in/picked.txt");
         std::fs::create_dir_all(folder.join("in")).unwrap();
+
+        let saving = |root: &Entity<Root>, cx: &mut VisualTestContext, file: Option<(u64, String)>| {
+            root.update(cx, |root, _| root.detail_mut().unwrap().saving_file = file);
+            redraw(root, cx);
+        };
+        saving(&root, cx, Some((0, "another".into())));
+        click(&root, cx, "file-viewer-entry-save notes.txt");
+        assert!(drawn(cx, "file-viewer-archive"), "nor does it while another is saved");
+        assert!(!cx.did_prompt_for_new_path());
+        saving(&root, cx, None);
+
         click(&root, cx, "file-viewer-entry-save notes.txt");
         assert!(drawn(cx, "file-viewer-archive"), "the button does not open the file");
         assert!(cx.did_prompt_for_new_path());
