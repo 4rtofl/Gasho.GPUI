@@ -313,6 +313,33 @@ mod tests {
         assert_eq!(after.scrolled_from(&before, Spot::default(), Spot::default()).y, 0.);
     }
 
+    // Condition 1 of 4rtofl/Gasho.GPUI#747.
+    #[test]
+    fn a_slide_is_alone_in_the_middle_of_the_box_and_those_beside_it_are_drawn_after_it() {
+        let slide = PageSize {
+            width: 960.,
+            height: 540.,
+        };
+        let mut sheets = Sheets::slides(vec![slide; 5]);
+        assert!(sheets.step(2));
+        let layout = at(&sheets, sheets.zoom_to_whole(1000., 600.));
+        let near = |is: f32, its: f32| (is - its).abs() < 0.1;
+        let (across, high) = layout.content();
+        assert!(near(across, 1000.) && near(high, 600.), "there is nowhere to scroll to");
+        let sheet = layout.page(2);
+        assert!(near(sheet.width, 976.) && near(sheet.height, 549.));
+        assert!(near(sheet.x, 12.) && near(sheet.y, 25.5));
+        assert_eq!(layout.current(0.), 2);
+        assert_eq!(layout.pages(0., 1.), 2..=2);
+        let parts = layout.parts(Spot::default(), 0.5, 2.);
+        assert_eq!(parts.iter().map(|part| part.page).collect::<Vec<_>>(), [2, 3, 1]);
+
+        assert!(sheets.step(9) && !sheets.step(1), "as far as the last");
+        assert_eq!(at(&sheets, 1.).current(0.), 4);
+        assert!(sheets.step(-9) && !sheets.step(-1));
+        assert!(!Sheets::new(vec![slide; 5]).step(1), "pages are scrolled");
+    }
+
     #[test]
     fn a_step_of_the_zoom_goes_to_the_next_one_shown() {
         assert_eq!(next_zoom(1., true), 1.1);
