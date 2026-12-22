@@ -17,6 +17,8 @@
 //! then) and which conversation was opened last.
 
 mod at_work;
+#[cfg(all(test, target_os = "linux", feature = "canary"))]
+mod more_tests;
 mod post;
 mod screen;
 #[cfg(all(test, target_os = "linux"))]
@@ -34,9 +36,10 @@ use gasho_gpui::state::{
     ClientToHub, CommandResult, MachineInfo, NOT_CONNECTED, RESULT_LOST, SessionInfo, SessionStatus,
 };
 use gasho_gpui::usage::now_ms;
-use gpui::Context;
+use gpui::{Context, ScrollHandle};
 
 use super::automations::RunRow;
+use super::dialogs::menu_step;
 use super::{Detail, Link, Live, Root, Route, Screen};
 
 /// The records read from each working server: as many as gasho-daemon gives at most.
@@ -404,6 +407,7 @@ pub(super) struct Reactions {
     /// The dropdown of "+N" is open, the row highlighted, and the press under way began on its button.
     pub(super) more_open: bool,
     pub(super) more_highlight: Option<usize>,
+    pub(super) more_scroll: ScrollHandle,
     pub(super) more_pressed: bool,
     /// The post to show of the conversation opened from the records, until its page shows or the user goes elsewhere:
     /// the Reaction's key and the run.
@@ -981,7 +985,37 @@ impl Root {
     pub(super) fn toggle_reactions_more(&mut self, cx: &mut Context<Self>) {
         self.reactions.more_open = !self.reactions.more_open;
         self.reactions.more_highlight = None;
+        self.reactions.more_scroll = ScrollHandle::default();
         cx.notify();
+    }
+
+    /// The keys of the dropdown of "+N" (Radix's `DropdownMenu`): ↑↓, Home and End move the highlight, Enter and Space
+    /// open the Reaction highlighted. Whether it took the key.
+    pub(super) fn reactions_more_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        let rest: Vec<Listed<'_>> = by_last_run(listed(live)).into_iter().skip(STACK_MAX).collect();
+        let lit = self.reactions.more_highlight;
+        match key {
+            "up" | "down" | "home" | "end" => {
+                let next = menu_step(&vec![true; rest.len()], lit, key);
+                self.reactions.more_highlight = next;
+                if let Some(row) = next {
+                    self.reactions.more_scroll.scroll_to_item(row);
+                }
+                cx.notify();
+                true
+            }
+            "enter" | "space" => {
+                let picked = lit.and_then(|row| rest.get(row));
+                if let Some((machine, id)) = picked.map(|r| (r.machine.id.clone(), r.automation.id.clone())) {
+                    self.open_reaction(&machine, &id, cx);
+                }
+                true
+            }
+            _ => false,
+        }
     }
 
     pub(super) fn close_reactions_more(&mut self, cx: &mut Context<Self>) {

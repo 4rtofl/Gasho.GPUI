@@ -14,6 +14,7 @@ use gpui::{
 };
 
 use super::anim::HoverColorsExt;
+use super::detail::{VIEWER_BUTTON, viewer_icon};
 use super::dock_panel::panel_button;
 use super::theme::{MUTED_FG, RADIUS_XL, TwText, border};
 use super::{MediaEntry, Root, Screen, enter, icons::icon, tooltip};
@@ -367,7 +368,8 @@ pub(super) fn render(
                         .rounded_full()
                         .cursor_pointer()
                         .hover_now(|b| b.bg(rgba(0xffffff1a)))
-                        .child(icon("x", 20., rgba(0xffffffd9)))
+                        .hover_group(VIEWER_BUTTON)
+                        .child(viewer_icon("x", 20.))
                         .on_click(cx.listener(|this, _, _, cx| this.close_viewer(cx))),
                 ),
         )

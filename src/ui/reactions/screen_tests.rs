@@ -1115,6 +1115,46 @@ fn the_message_box_tells_the_page_of_the_latest_turn_past_the_posts_after_it(app
     });
 }
 
+// gasho-web's Reaction conversation has the session screen's `Composer`, with its "＋" menu: 「メッセージを予約」 and
+// 「アカウントを切り替え」 are chosen from it as on the session screen.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn the_message_box_of_a_reaction_has_the_plus_menu_of_the_session_screen(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, Route::Automations);
+    root.update(cx, |root, _| {
+        let live = live(root);
+        let mut machine = live.machines.list[0].clone();
+        machine.can_schedule_messages = true;
+        machine.can_switch_account = true;
+        machine.can_pick_account = true;
+        machine.accounts = serde_json::from_value(json!({"claude": {"accounts": [
+            {"id": "home", "status": "available", "default": true},
+            {"id": "work", "status": "available", "default": false}
+        ]}}))
+        .unwrap();
+        live.machines.list = vec![machine].into();
+    });
+    let click = |cx: &mut VisualTestContext, selector: &str| {
+        redraw(&root, cx);
+        let on = at(cx, selector).unwrap_or_else(|| panic!("{selector} is drawn"));
+        cx.simulate_click(on.center(), Modifiers::none());
+        redraw(&root, cx);
+    };
+    redraw(&root, cx);
+    assert!(at(cx, "attach-files").is_none(), "＋ is in its place");
+    click(cx, "plus-menu-button");
+    click(cx, "plus-schedule");
+    root.update(cx, |root, _| {
+        assert!(matches!(live(root).dialog, Some(Dialog::Schedule(_))));
+        live(root).dialog = None;
+    });
+    click(cx, "plus-menu-button");
+    click(cx, "plus-switch-account");
+    root.update(cx, |root, _| {
+        assert!(matches!(&live(root).dialog, Some(Dialog::SwitchAccount(d)) if d.session_id == "c1"));
+    });
+}
+
 /// The session r1 a post of ci-fix is at work in, as its working server lists it, with `background` running.
 fn at_work_in_r1(live: &mut Live, background: serde_json::Value) {
     let session =
