@@ -151,8 +151,8 @@ impl Reading {
     pub(super) fn sound(&mut self, part: u64) -> Result<Vec<i16>, String> {
         self.ask(&Ask::Sound(part))?;
         match self.answer()? {
-            (Answer::Sound, bytes) => Ok((bytes.chunks_exact(2))
-                .map(|two| i16::from_le_bytes([two[0], two[1]]))
+            (Answer::Sound, bytes) => Ok((bytes.as_chunks::<2>().0.iter())
+                .map(|&two| i16::from_le_bytes(two))
                 .collect()),
             _ => Err(Failure::Crashed.said().into()),
         }

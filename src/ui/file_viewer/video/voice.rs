@@ -120,13 +120,16 @@ impl Voice {
         self.part = Some(part + 1);
         let mut samples = vec![0; (end - start) as usize * 4];
         let (start, end) = (start as i64, end as i64);
-        while start < end {
+        if start >= end {
+            return samples;
+        }
+        loop {
             let Some((from, frames)) = self.past.pop_front().or_else(|| self.decoded()) else {
                 break;
             };
             for (at, sides) in (from..end).zip(&frames).filter(|(at, _)| *at >= start) {
                 let at = (at - start) as usize * 4;
-                for (side, bytes) in sides.iter().zip(samples[at..at + 4].chunks_exact_mut(2)) {
+                for (side, bytes) in sides.iter().zip(samples[at..at + 4].as_chunks_mut::<2>().0.iter_mut()) {
                     bytes.copy_from_slice(&((side * 32_768.).round() as i16).to_le_bytes());
                 }
             }

@@ -178,7 +178,7 @@ pub(super) fn bgra(shown: &Shown, planes: &[u8]) -> Option<Vec<u8>> {
             let blues = to_blue * blue + 32_768;
             let greens = 32_768 - blue_to_green * blue - red_to_green * red;
             let reds = to_red * red + 32_768;
-            for (pixel, &luma) in two.chunks_exact_mut(4).zip(lumas) {
+            for (pixel, &luma) in two.as_chunks_mut::<4>().0.iter_mut().zip(lumas) {
                 let light = light * (i32::from(luma) - black);
                 pixel[0] = ((light + blues) >> 16).clamp(0, 255) as u8;
                 pixel[1] = ((light + greens) >> 16).clamp(0, 255) as u8;

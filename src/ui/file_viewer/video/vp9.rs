@@ -44,8 +44,8 @@ fn picture(frame: DecodedFrame, at: f64) -> Option<Decoded> {
     let mut strides = frame.strides;
     if frame.bit_depth > 8 {
         for samples in &mut buffers {
-            *samples = (samples.chunks_exact(2))
-                .map(|two| (u16::from_le_bytes([two[0], two[1]]) >> (frame.bit_depth - 8)) as u8)
+            *samples = (samples.as_chunks::<2>().0.iter())
+                .map(|&two| (u16::from_le_bytes(two) >> (frame.bit_depth - 8)) as u8)
                 .collect();
         }
         for stride in &mut strides {

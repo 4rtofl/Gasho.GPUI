@@ -100,11 +100,11 @@ impl Player {
             let mut output = self.app.stdout.as_ref().unwrap();
             let [json, bytes] = [(); 2].map(|()| {
                 let mut length = [0; 4];
-                output.read_exact(&mut length).unwrap();
+                Read::read_exact(&mut output, &mut length).unwrap();
                 vec![0; u32::from_be_bytes(length) as usize]
             });
             let [json, bytes] = [json, bytes].map(|mut part| {
-                output.read_exact(&mut part).unwrap();
+                Read::read_exact(&mut output, &mut part).unwrap();
                 part
             });
             let answer: Value = serde_json::from_slice(&json).unwrap();
