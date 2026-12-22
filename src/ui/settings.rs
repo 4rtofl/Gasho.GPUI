@@ -3014,6 +3014,39 @@ mod tests {
         }
     }
 
+    // 4rtofl/Gasho.GPUI#769's 7: the message box's lists say no more what a model or an effort level is; the settings'
+    // 「既定のモデル」 and 「既定の Effort」 still do, 「既定」 among them.
+    #[test]
+    fn the_default_model_and_effort_still_say_what_each_is() {
+        let list = alias_model_cards(None, true);
+        let said: Vec<_> = list
+            .cards
+            .iter()
+            .map(|c| (c.name.as_str(), c.description.as_deref()))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("既定", Some("working server の Claude Code の設定のまま")),
+                ("Opus", Some("複雑な作業にも、普段の作業にも")),
+                ("Fable", Some("いちばん難しい課題に")),
+                ("Sonnet", Some("簡単な作業を効率よく")),
+                ("Haiku", Some("短い質問に、いちばん速く答える")),
+            ]
+        );
+        let efforts: Vec<_> = EFFORTS.iter().map(|(id, ..)| agent_effort(id)).collect();
+        assert_eq!(
+            efforts,
+            [
+                ("Low", "速さを優先する"),
+                ("Medium", "標準"),
+                ("High", "じっくり考える"),
+                ("xHigh", "さらにじっくり考える"),
+                ("Max", "いちばんじっくり考える"),
+            ]
+        );
+    }
+
     // 「設定の既定のモデルの一覧を、それから作る」: the working servers' lists, the first one's order, with Mythos 5.2
     // among the upper cards and 「その他のモデル」 as the last, which opens the others after it.
     #[test]

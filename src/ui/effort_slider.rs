@@ -349,11 +349,9 @@ mod tests {
             Level {
                 id: "xhigh".into(),
                 name: "xHigh".into(),
-                description: Some("さらにじっくり考える".into()),
             }
         );
         assert_eq!(Level::of("ultra").name, "Ultra");
         assert_eq!(Level::of("turbo").name, "turbo");
-        assert_eq!(Level::of("turbo").description, None);
     }
 }
