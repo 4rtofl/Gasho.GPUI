@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use crate::i18n;
 use crate::palette::fold;
 use crate::state::CloneableRepo;
 
@@ -91,7 +92,7 @@ impl Cloneable {
         for kept in self.kept.values_mut() {
             if kept.loading.take().is_some() {
                 kept.at = Some(now);
-                kept.error = Some("Gasho サーバーとの接続が切れました。".into());
+                kept.error = Some(i18n::text("common-server-connection-lost").into());
             }
         }
     }

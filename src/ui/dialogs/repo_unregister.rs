@@ -6,12 +6,13 @@
 //! gasho-web's `UnregisterDialog` (`components/repo-menu.tsx`): what stays in the list (its worktrees with sessions)
 //! and what leaves it (those without), as they were when it opened. Its folders and files stay.
 
+use gasho_gpui::i18n;
 use gasho_gpui::state::{ClientToHub, CommandResult};
 use gasho_gpui::worktree::UnregisterPlan;
 use gpui::{Context, FontWeight, SharedString, div, prelude::*, px};
 
 use super::super::theme::*;
-use super::{Control, Dialog, DialogFocus, Fact, LOST, Root, danger, error_text, facts, pressable_button, secondary};
+use super::{Control, Dialog, DialogFocus, Fact, Root, danger, error_text, facts, lost, pressable_button, secondary};
 
 pub struct RepoUnregister {
     pub machine: String,
@@ -29,7 +30,7 @@ pub struct RepoUnregister {
 impl RepoUnregister {
     pub(super) fn connection_lost(&mut self) {
         if self.busy.take().is_some() {
-            self.error = Some(LOST.into());
+            self.error = Some(lost());
         }
     }
 
@@ -37,14 +38,8 @@ impl RepoUnregister {
     pub(super) fn answered(&mut self, request_id: &str, result: &CommandResult) -> Option<bool> {
         self.busy.take_if(|r| r == request_id)?;
         if !result.ok {
-            self.error = Some(
-                result
-                    .error
-                    .as_deref()
-                    .unwrap_or("登録を外せませんでした。")
-                    .to_owned()
-                    .into(),
-            );
+            let error = (result.error.clone()).unwrap_or_else(|| i18n::text("dialogs-repo-unregister-failed").into());
+            self.error = Some(error.into());
         }
         Some(result.ok)
     }
@@ -64,7 +59,7 @@ pub(super) fn render(d: &RepoUnregister, focus: &DialogFocus, cx: &Context<Root>
             div()
                 .tw_text_base()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child("リポジトリの登録を外しますか？"),
+                .child(i18n::text("dialogs-repo-unregister-title")),
         )
         .child(
             div()
@@ -74,22 +69,30 @@ pub(super) fn render(d: &RepoUnregister, focus: &DialogFocus, cx: &Context<Root>
                 .gap(px(6.))
                 .tw_text_sm()
                 .text_color(MUTED_FG())
-                .child(format!(
-                    "{} を、{} に登録したリポジトリから外します。フォルダーとファイルは消しません。",
-                    d.title, d.machine_name
+                .child(i18n::text_with(
+                    "dialogs-repo-unregister-does",
+                    [
+                        ("name", d.title.as_str().into()),
+                        ("server", d.machine_name.as_str().into()),
+                    ],
                 ))
                 .when(staying > 0, |b| {
-                    b.child(format!(
-                        "セッションのある worktree {staying} 件（セッション {sessions} 件）は、登録を外したあとも一覧に残ります。"
+                    let sessions = i18n::text_with("dialogs-sessions", [("count", i18n::plain(sessions))]);
+                    b.child(i18n::text_with(
+                        "dialogs-repo-unregister-staying",
+                        [("count", i18n::plain(staying)), ("sessions", sessions.into())],
                     ))
                 })
                 .when(leaving > 0, |b| {
-                    b.child(format!("セッションの無い worktree {leaving} 件は、一覧から消えます。"))
+                    b.child(i18n::text_with(
+                        "dialogs-repo-unregister-leaving",
+                        [("count", i18n::plain(leaving))],
+                    ))
                 }),
         )
         .child(facts(&[
-            Fact::path("フォルダー", d.path.clone()),
-            Fact::text("working server", d.machine_name.clone()),
+            Fact::path("common-folder", d.path.clone()),
+            Fact::text("dialogs-working-server", d.machine_name.clone()),
         ]))
         .children(error_text(d.error.clone()).map(|e| div().mt_3().child(e)))
         .child(
@@ -99,7 +102,7 @@ pub(super) fn render(d: &RepoUnregister, focus: &DialogFocus, cx: &Context<Root>
                 .justify_end()
                 .gap_2()
                 .child(pressable_button(
-                    secondary("repo-unregister-cancel", "キャンセル", !busy),
+                    secondary("repo-unregister-cancel", i18n::text("common-cancel"), !busy),
                     focus.get(&Control::Cancel),
                     !busy,
                     cx,
@@ -108,7 +111,11 @@ pub(super) fn render(d: &RepoUnregister, focus: &DialogFocus, cx: &Context<Root>
                 .child(pressable_button(
                     danger(
                         "repo-unregister-run",
-                        if busy { "外しています…" } else { "登録を外す" },
+                        i18n::text(if busy {
+                            "dialogs-repo-unregister-running"
+                        } else {
+                            "dialogs-repo-unregister-run"
+                        }),
                         !busy,
                     ),
                     focus.get(&Control::Confirm),

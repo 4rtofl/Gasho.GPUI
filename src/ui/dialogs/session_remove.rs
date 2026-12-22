@@ -11,6 +11,7 @@
 use std::rc::Rc;
 
 use gasho_gpui::dashboard::session_label;
+use gasho_gpui::i18n;
 use gasho_gpui::state::{
     ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, CommandResult, QWEN, SessionInfo, SessionStatus, agent_name,
 };
@@ -21,8 +22,8 @@ use super::super::rich_text::{Inlines, Piece, rich_text};
 use super::super::session_tabs::route_after_removal;
 use super::super::theme::*;
 use super::{
-    Control, Dialog, DialogFocus, LOST, Live, Root, Route, Screen, danger, error_text, pressable_button, secondary,
-    session_actions_unavailable,
+    Control, Dialog, DialogFocus, Live, Root, Route, Screen, danger, error_text, lost, not_removed, pressable_button,
+    secondary, session_actions_unavailable,
 };
 
 /// A `session.remove` not answered yet.
@@ -50,7 +51,7 @@ pub struct SessionRemove {
 impl SessionRemove {
     pub(super) fn connection_lost(&mut self) {
         if self.busy.take().is_some() {
-            self.error = Some(LOST.into());
+            self.error = Some(lost());
         }
     }
 
@@ -58,8 +59,8 @@ impl SessionRemove {
     pub(super) fn answered(&mut self, request_id: &str, result: &CommandResult) -> Option<bool> {
         self.busy.take_if(|r| r == request_id)?;
         if !result.ok {
-            let error = result.error.as_deref().unwrap_or("削除できませんでした。");
-            self.error = Some(error.to_owned().into());
+            let error = (result.error.clone()).unwrap_or_else(|| i18n::text("common-not-deleted").into());
+            self.error = Some(error.into());
         }
         Some(result.ok)
     }
@@ -98,7 +99,7 @@ pub(super) fn render(
             div()
                 .tw_text_base()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child("セッションを削除しますか？"),
+                .child(i18n::text("dialogs-session-remove-title")),
         )
         .child(
             div()
@@ -119,7 +120,7 @@ pub(super) fn render(
                 .justify_end()
                 .gap_2()
                 .child(pressable_button(
-                    secondary("session-remove-cancel", "キャンセル", !busy),
+                    secondary("session-remove-cancel", i18n::text("common-cancel"), !busy),
                     focus.get(&Control::Cancel),
                     !busy,
                     cx,
@@ -128,11 +129,7 @@ pub(super) fn render(
                 .child(pressable_button(
                     danger(
                         "session-remove-run",
-                        if busy {
-                            "削除しています…"
-                        } else {
-                            "削除する"
-                        },
+                        i18n::text(if busy { "common-deleting" } else { "common-delete-now" }),
                         !busy,
                     ),
                     focus.get(&Control::Confirm),
@@ -150,24 +147,31 @@ fn lines(session: &SessionInfo, now: &SessionInfo, machine_name: &str, can_resum
     let (working, pending) = stops(now);
     let agent = session.agent();
     let mut what = if agent == CLAUDE {
-        format!("「{label}」の Claude Code を終了し、Gasho の一覧から外します。")
+        i18n::text_with("dialogs-session-remove-does-claude", [("name", label.into())])
     } else {
-        format!("「{label}」を Gasho の一覧から外します。")
+        i18n::text_with("dialogs-session-remove-does", [("name", label.into())])
     };
     if working {
-        what.push_str("作業の途中で止まります。");
+        what.push_str(&i18n::text("dialogs-session-remove-stops"));
     }
     if pending > 0 {
-        what.push_str(&format!("送信待ちの {pending} 件は送りません。"));
+        what.push_str(&i18n::text_with(
+            "dialogs-session-remove-unsent",
+            [("count", i18n::plain(pending))],
+        ));
     }
+    let server = ("server", machine_name.into());
     let kept = match agent {
-        CODEX => format!("会話は Codex に残り、{machine_name} の codex resume で開けます。"),
-        ANTIGRAVITY | QWEN => format!(
-            "会話は {machine_name} の {} に残ります。タブの左の過去の会話から開き直せます（送った画像は戻りません）。",
-            agent_name(agent)
+        CODEX => i18n::text_with("dialogs-session-remove-kept-codex", [server]),
+        ANTIGRAVITY | QWEN => i18n::text_with(
+            "dialogs-session-remove-kept-agent",
+            [server, ("agent", agent_name(agent).into())],
         ),
-        _ if can_resume => format!("会話の記録は {machine_name} に残ります。タブの左の過去の会話から開き直せます。"),
-        _ => format!("会話の記録は {machine_name} に残ります。端末で {RESUME} を使うと開き直せます。"),
+        _ if can_resume => i18n::text_with("dialogs-session-remove-kept", [server]),
+        _ => i18n::text_with(
+            "dialogs-session-remove-kept-terminal",
+            [server, ("command", RESUME.into())],
+        ),
     };
     (what, kept)
 }
@@ -214,7 +218,7 @@ impl Root {
         }
         let label = session_label(session);
         if let Err(e) = self.send_removal(machine, session_id, false) {
-            self.notice = Some(format!("「{label}」：{e}").into());
+            self.notice = Some(not_removed(&label, &e).into());
         }
         cx.notify();
     }
@@ -270,11 +274,11 @@ impl Root {
         let (label, after) = {
             let live = self
                 .live_mut()
-                .ok_or_else(|| SharedString::from("gasho-hub に接続していません"))?;
+                .ok_or_else(|| SharedString::from(i18n::text("common-hub-not-connected")))?;
             let (m, session) = live
                 .machines
                 .session(machine, session_id)
-                .ok_or_else(|| SharedString::from("セッションが見つかりません"))?;
+                .ok_or_else(|| SharedString::from(i18n::text("dialogs-session-gone")))?;
             (session_label(session), route_after_removal(m, session))
         };
         let request_id = self.send_command(|request_id| ClientToHub::SessionRemove {
@@ -338,8 +342,8 @@ impl Live {
                 after: shown.then_some(removal.after),
             }
         } else {
-            let error = result.error.as_deref().unwrap_or("削除できませんでした。");
-            RemovalAnswer::Failed((!removal.asked).then(|| format!("「{}」：{error}", removal.label).into()))
+            let error = (result.error.clone()).unwrap_or_else(|| i18n::text("common-not-deleted").into());
+            RemovalAnswer::Failed((!removal.asked).then(|| not_removed(&removal.label, &error).into()))
         })
     }
 }

@@ -10,6 +10,7 @@
 //! (`views/devices.tsx`), which `devices` opens and answers.
 
 use crate::ui::theme::rgb;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -17,6 +18,7 @@ use egpui::motion::{Easing, Tween};
 use egpui::{Combobox, ComboboxOption};
 use gasho_gpui::bulk_update::UpdateTarget;
 use gasho_gpui::folders::daemon_at_least;
+use gasho_gpui::i18n;
 use gasho_gpui::outside;
 use gasho_gpui::state::{
     AgentAccount, CLAUDE, ClientToHub, CommandResult, FolderRepo, MachineInfo, ScreenLevel, SessionInfo, SessionStatus,
@@ -37,7 +39,7 @@ use super::enter;
 use super::focus_ring::{FocusRingExt, Ringed};
 use super::fonts::mono_text;
 use super::icons::icon;
-use super::input::TextInput;
+use super::input::{Placeholder, TextInput};
 use super::launcher;
 use super::rich_text::{Inlines, Piece, rich_text};
 use super::scrollbar::ScrollbarsExt;
@@ -83,11 +85,14 @@ const DANGER: u32 = RED_600;
 
 pub(super) fn session_actions_unavailable(machine: &MachineInfo) -> Option<String> {
     if !machine.connected {
-        Some(format!("{} はオフラインです。", machine.name))
+        Some(i18n::text_with(
+            "common-is-offline",
+            [("name", machine.name.as_str().into())],
+        ))
     } else if !daemon_at_least(machine.daemon_version.as_deref(), 0, 9) {
-        Some(format!(
-            "{} の gasho-daemon を 0.9.0 以上に更新すると使えます。",
-            machine.name
+        Some(i18n::text_with(
+            "dialogs-daemon-too-old",
+            [("name", machine.name.as_str().into())],
         ))
     } else {
         None
@@ -95,8 +100,19 @@ pub(super) fn session_actions_unavailable(machine: &MachineInfo) -> Option<Strin
 }
 
 /// What the lost connection leaves untold.
-pub(super) const LOST: &str =
-    "接続が切れたため、結果を確かめられませんでした。届いていない場合はもう一度送ってください";
+pub(super) fn lost() -> SharedString {
+    i18n::text("dialogs-lost").into()
+}
+
+/// What the top of the window tells of a session or a worktree `name` that was not removed.
+fn not_removed(name: &str, error: &str) -> String {
+    i18n::text_with("dialogs-not-removed", [("name", name.into()), ("error", error.into())])
+}
+
+/// Why a worktree waiting for its turn to be removed was not, once the connection is lost.
+fn removal_unsent() -> SharedString {
+    i18n::text("dialogs-worktree-remove-not-sent").into()
+}
 
 pub enum Dialog {
     Repos(Repos),
@@ -279,18 +295,12 @@ pub(super) fn stops_work(s: &SessionInfo) -> bool {
 /// What removing worktrees does to the `sessions` in them (gasho-web's `RemoveDialog` and `BatchRemoveDialog`).
 pub(super) fn removal_text(sessions: usize, other_agent: bool, working: bool) -> String {
     let mut text = match (sessions, other_agent) {
-        (0, _) => "worktree のフォルダーを削除します（git worktree remove）。".to_owned(),
-        (n, true) => {
-            format!("中の {n} 件のセッションを終了し、worktree のフォルダーを削除します（git worktree remove）。")
-        }
-        (n, false) => {
-            format!(
-                "中の {n} 件のセッションの Claude Code を終了し、worktree のフォルダーを削除します（git worktree remove）。"
-            )
-        }
+        (0, _) => i18n::text("dialogs-worktree-remove-does").into_owned(),
+        (n, true) => i18n::text_with("dialogs-worktree-remove-ends", [("count", i18n::plain(n))]),
+        (n, false) => i18n::text_with("dialogs-worktree-remove-ends-claude", [("count", i18n::plain(n))]),
     };
     if working {
-        text.push_str("作業中のセッションは、作業が途中で止まります。");
+        text.push_str(&i18n::text("dialogs-worktree-remove-stops"));
     }
     text
 }
@@ -395,39 +405,39 @@ impl Dialog {
         match self {
             Self::Repos(d) => {
                 for request in d.busy.drain(..) {
-                    d.errors.insert(request.machine, LOST.into());
+                    d.errors.insert(request.machine, lost());
                 }
             }
             Self::ClonePalette(d) => d.connection_lost(),
             Self::WorktreeName(d) => {
                 if d.busy.take().is_some() {
-                    d.error = Some(LOST.into());
+                    d.error = Some(lost());
                 }
             }
             Self::WorktreeNames(d) => {
                 if !d.busy.is_empty() {
                     d.busy.clear();
                     d.renamed.extend(d.answered.drain(..));
-                    d.error = Some(LOST.into());
+                    d.error = Some(lost());
                 }
             }
             Self::WorktreeRemove(d) => {
                 if d.busy.take().is_some() {
-                    d.error = Some(LOST.into());
+                    d.error = Some(lost());
                 }
             }
             Self::BulkRemove(d) => d.connection_lost(),
             Self::EndOutside(d) => {
                 if d.busy.take().is_some() {
                     d.pending.clear();
-                    d.error = Some(LOST.into());
+                    d.error = Some(lost());
                 }
             }
             // Asked over HTTP, not over the lost connection: its answer still comes.
             Self::DeviceRename(_) | Self::DeviceRevoke(_) | Self::DeviceRegister(_) => {}
             Self::DeviceUpdate(d) => {
                 if d.request.take().is_some() {
-                    d.error = Some(LOST.into());
+                    d.error = Some(lost());
                 }
             }
             Self::RepoUnregister(d) => d.connection_lost(),
@@ -593,8 +603,8 @@ fn offer_combobox(machine: String, window: &mut Window, cx: &mut Context<Root>) 
             .check(false)
             .label_weight(FontWeight::MEDIUM)
             .description_font(MONO)
-            .search_placeholder("リポジトリの名前やパスで絞り込む")
-            .empty_text("一致するリポジトリはありません。")
+            .search_placeholder(i18n::text("dialogs-repos-search"))
+            .empty_text(i18n::text("dialogs-repos-no-match"))
             .busy_indicator(move |_, _| anim::spinner(spin.clone(), "loader-circle", 16., MUTED_FG()))
             .on_value_change(move |path, _, cx| {
                 root.update(cx, |this, cx| this.register_repo(&machine, path, false, cx))
@@ -662,12 +672,12 @@ pub(super) fn offered_repos(m: &MachineInfo) -> Vec<&FolderRepo> {
 }
 
 /// Why a working server that tells the repositories of its folders offers none to register.
-fn none_offered(found: &[FolderRepo]) -> &'static str {
-    if found.is_empty() {
-        "Claude Code が信頼しているフォルダーに、git のリポジトリはありません。"
+fn none_offered(found: &[FolderRepo]) -> Cow<'static, str> {
+    i18n::text(if found.is_empty() {
+        "dialogs-repos-none-trusted"
     } else {
-        "Claude Code が信頼しているフォルダーのリポジトリは、すべて登録してあります。"
-    }
+        "dialogs-repos-all-registered"
+    })
 }
 
 /// The name of a repository offered to register (gasho-web's `folderRepoName`): its folder's, without ".git".
@@ -1152,7 +1162,7 @@ fn press_on<V: 'static, E: StatefulInteractiveElement + Styled + IntoElement>(
 }
 
 fn title(
-    text: &'static str,
+    text: impl Into<SharedString>,
     description: impl Into<SharedString>,
     busy: bool,
     focus: Option<&ScrollFocus>,
@@ -1170,7 +1180,12 @@ fn title(
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().tw_text_base().font_weight(FontWeight::SEMIBOLD).child(text))
+                .child(
+                    div()
+                        .tw_text_base()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(text.into()),
+                )
                 .child(div().tw_text_xs().text_color(MUTED_FG()).child(description.into())),
         )
         .child(pressable(
@@ -1386,14 +1401,19 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
         .flex_col()
         .gap_5()
         .child(title(
-            "リポジトリの登録",
-            "登録したリポジトリの worktree は、Gasho の会話が無くてもサイドバーに出ます。working server ごとに登録します。",
+            i18n::text("dialogs-repos-title"),
+            i18n::text("dialogs-repos-note"),
             !d.busy.is_empty(),
             focus.get(&Control::Close),
             cx,
         ))
         .when(machines.is_empty(), |b| {
-            b.child(div().tw_text_sm().text_color(MUTED_FG()).child("working server がありません。"))
+            b.child(
+                div()
+                    .tw_text_sm()
+                    .text_color(MUTED_FG())
+                    .child(i18n::text("dialogs-repos-no-server")),
+            )
         })
         .children(machines.iter().map(|m| {
             let busy = d.busy_with(&m.id).is_some();
@@ -1405,23 +1425,24 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                         b.child(div().tw_text_sm().text_color(rgb(EMERALD_400)).child(notice))
                     })
             };
-            let section = div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .tw_text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(m.name.clone())
-                        .when(!m.connected, |b| {
-                            b.child(div().tw_text_xs().text_color(MUTED_FG()).child("オフライン"))
-                        }),
-                );
-            let note = |kind: &str, machine: &str, text: &'static str| {
+            let section = div().flex().flex_col().gap_3().child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .tw_text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(m.name.clone())
+                    .when(!m.connected, |b| {
+                        b.child(
+                            div()
+                                .tw_text_xs()
+                                .text_color(MUTED_FG())
+                                .child(i18n::text("common-offline")),
+                        )
+                    }),
+            );
+            let note = |kind: &str, machine: &str, text: Cow<'static, str>| {
                 div()
                     .debug_selector({
                         let id = format!("{kind}-{machine}");
@@ -1435,17 +1456,14 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
             // once it connects.
             let Some(repos) = &m.repos else {
                 let (kind, text) = if m.connected {
-                    (
-                        "repos-old",
-                        "この working server の gasho-daemon は古いため、リポジトリを登録できません。gasho-daemon を更新してください。",
-                    )
+                    ("repos-old", i18n::text("dialogs-repos-old"))
                 } else {
-                    ("repos-offline", "つながると、登録したリポジトリがここに出ます。")
+                    ("repos-offline", i18n::text("dialogs-repos-offline"))
                 };
                 return section.child(note(kind, &m.id, text));
             };
             let section = if repos.is_empty() {
-                section.child(note("repos-none", &m.id, "登録したリポジトリはありません。"))
+                section.child(note("repos-none", &m.id, i18n::text("dialogs-repos-none")))
             } else {
                 // No taller than 184px (gasho-web's `max-h-[11.5rem]`), which cuts through a row so that it shows there
                 // are more: the field below stays in view however many are registered.
@@ -1466,6 +1484,11 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                         .children(repos.iter().enumerate().map(|(i, r)| {
                             let (machine, path) = (m.id.clone(), r.path.clone());
                             let enabled = m.connected && !busy;
+                            let unregistering = d.busy.iter().any(|request| {
+                                matches!(request.action, RepoAction::Unregister)
+                                    && request.machine == m.id
+                                    && request.path == r.path
+                            });
                             let name = r.github.as_ref().map_or_else(
                                 || basename(&r.path).trim_end_matches(".git").to_owned(),
                                 |g| g.name.clone(),
@@ -1501,7 +1524,7 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                                                         .flex_none()
                                                         .tw_text_xs()
                                                         .text_color(MUTED_FG())
-                                                        .child(format!(" · worktree {}", r.worktrees.len())),
+                                                        .child(format!(" · {}", worktrees(r.worktrees.len() as u64))),
                                                 ),
                                         )
                                         .child(
@@ -1519,15 +1542,11 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                                 .child(pressable_button(
                                     secondary(
                                         SharedString::from(format!("unregister-{}-{}", m.id, r.path)),
-                                        if d.busy.iter().any(|request| {
-                                            matches!(request.action, RepoAction::Unregister)
-                                                && request.machine == m.id
-                                                && request.path == r.path
-                                        }) {
-                                            "解除しています…"
+                                        i18n::text(if unregistering {
+                                            "dialogs-repos-unregistering"
                                         } else {
-                                            "解除"
-                                        },
+                                            "dialogs-repos-unregister"
+                                        }),
                                         enabled,
                                     )
                                     .h(px(32.))
@@ -1549,7 +1568,7 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                 (None, _) => div()
                     .tw_text_xs()
                     .text_color(MUTED_FG())
-                    .child("この working server の gasho-daemon は古いため、リポジトリの候補を出せません。gasho-daemon を更新すると候補が出ます。")
+                    .child(i18n::text("dialogs-repos-offers-old"))
                     .into_any_element(),
                 (Some(found), _) if offered.is_empty() => div()
                     .tw_text_xs()
@@ -1575,61 +1594,74 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
             let id = m.id.clone();
             let field = focus.repo_fields.get(&m.id).map(|field| {
                 let ready = repos_ready(d, &m.id, field, cx);
-                field_label("一覧に無いフォルダーを登録する（worktree のフォルダーや、worktree を並べた親フォルダーなら、そのリポジトリを登録します）")
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .debug_selector({
-                                        let id = format!("repo-field-{}", m.id);
-                                        move || id
-                                    })
-                                    .flex_1()
-                                    .min_w_0()
-                                    // `disabled:opacity-60`, while its working server waits.
-                                    .when(d.busy_with(&m.id).is_some(), |b| b.opacity(0.6))
-                                    // Tab goes on through the dialog from the field.
-                                    .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                                        if event.keystroke.key == "tab"
-                                            && this.tab_dialog(event.keystroke.modifiers.shift, window, cx)
-                                        {
-                                            cx.stop_propagation();
-                                        }
-                                    }))
-                                    .child(field.clone()),
-                            )
-                            .child(pressable_button(
-                                primary(SharedString::from(format!("register-typed-{}", m.id)), "登録する", ready)
-                                    .gap(px(6.))
-                                    .flex_row_reverse()
-                                    .child(if d.registering(&m.id, true).is_some() {
-                                        anim::spinner(
-                                            SharedString::from(format!("register-typed-spin-{}", m.id)),
-                                            "loader-circle",
-                                            16.,
-                                            anim::dimmed(PRIMARY_FG()),
-                                        )
-                                        .over(layer)
-                                        .into_any_element()
-                                    } else {
-                                        icon("plus", 16., PRIMARY_FG()).into_any_element()
-                                    }),
-                                focus.get(&Control::Register(m.id.clone())),
+                field_label(i18n::text("dialogs-repos-other-folder")).child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .debug_selector({
+                                    let id = format!("repo-field-{}", m.id);
+                                    move || id
+                                })
+                                .flex_1()
+                                .min_w_0()
+                                // `disabled:opacity-60`, while its working server waits.
+                                .when(d.busy_with(&m.id).is_some(), |b| b.opacity(0.6))
+                                // Tab goes on through the dialog from the field.
+                                .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                                    if event.keystroke.key == "tab"
+                                        && this.tab_dialog(event.keystroke.modifiers.shift, window, cx)
+                                    {
+                                        cx.stop_propagation();
+                                    }
+                                }))
+                                .child(field.clone()),
+                        )
+                        .child(pressable_button(
+                            primary(
+                                SharedString::from(format!("register-typed-{}", m.id)),
+                                i18n::text("dialogs-repos-register"),
                                 ready,
-                                cx,
-                                move |this, _, cx| this.register_typed(&id, cx),
-                            )),
-                    )
+                            )
+                            .gap(px(6.))
+                            .flex_row_reverse()
+                            .child(if d.registering(&m.id, true).is_some() {
+                                anim::spinner(
+                                    SharedString::from(format!("register-typed-spin-{}", m.id)),
+                                    "loader-circle",
+                                    16.,
+                                    anim::dimmed(PRIMARY_FG()),
+                                )
+                                .over(layer)
+                                .into_any_element()
+                            } else {
+                                icon("plus", 16., PRIMARY_FG()).into_any_element()
+                            }),
+                            focus.get(&Control::Register(m.id.clone())),
+                            ready,
+                            cx,
+                            move |this, _, cx| this.register_typed(&id, cx),
+                        )),
+                )
             });
             said(
                 section
-                    .child(div().tw_text_xs().text_color(MUTED_FG()).child("登録するリポジトリ"))
+                    .child(
+                        div()
+                            .tw_text_xs()
+                            .text_color(MUTED_FG())
+                            .child(i18n::text("dialogs-repos-offered")),
+                    )
                     .child(candidates)
                     .children(field),
             )
         }))
+}
+
+/// How many worktrees a repository has, beside its name.
+fn worktrees(count: u64) -> String {
+    i18n::text_with("dialogs-repos-worktrees", [("count", i18n::plain(count))])
 }
 
 fn worktree_name_ready(d: &WorktreeName, inputs: &[Entity<TextInput>], cx: &App) -> bool {
@@ -1649,10 +1681,19 @@ fn render_worktree_name(
     div()
         .flex()
         .flex_col()
-        .child(div().tw_text_base().font_weight(FontWeight::SEMIBOLD).child("名前を変更"))
-        .child(div().mt_2().tw_text_sm().text_color(MUTED_FG()).child(
-            "サイドバーで、ブランチ名の代わりにこの名前を出します。どの端末にも同じ名前が出ます。名前を消すと、ブランチ名に戻ります。",
-        ))
+        .child(
+            div()
+                .tw_text_base()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(i18n::text("common-rename")),
+        )
+        .child(
+            div()
+                .mt_2()
+                .tw_text_sm()
+                .text_color(MUTED_FG())
+                .child(i18n::text("dialogs-worktree-name-note")),
+        )
         .child(
             div()
                 .mt_3()
@@ -1662,7 +1703,11 @@ fn render_worktree_name(
                 .text_color(MUTED_FG())
                 .child(mono_text(format!("{} · {}", d.origin, d.machine_name))),
         )
-        .child(div().mt_4().child(field_label("名前").child(inputs[WORKTREE_NAME].clone())))
+        .child(
+            div()
+                .mt_4()
+                .child(field_label(i18n::text("common-name")).child(inputs[WORKTREE_NAME].clone())),
+        )
         .children(error_text(d.error.clone()).map(|e| div().mt_2().child(e)))
         .child(
             div()
@@ -1674,7 +1719,7 @@ fn render_worktree_name(
                 .when(d.current.is_some(), |b| {
                     b.child(
                         pressable_button(
-                            secondary("worktree-name-clear", "名前を消す", !busy),
+                            secondary("worktree-name-clear", i18n::text("dialogs-worktree-name-clear"), !busy),
                             focus.get(&Control::Clear),
                             !busy,
                             cx,
@@ -1684,20 +1729,25 @@ fn render_worktree_name(
                     )
                 })
                 .child(pressable_button(
-                    secondary("worktree-name-cancel", "キャンセル", !busy),
+                    secondary("worktree-name-cancel", i18n::text("common-cancel"), !busy),
                     focus.get(&Control::Cancel),
                     !busy,
                     cx,
                     |this, _, cx| this.close_modal(cx),
                 ))
                 .child(pressable_button(
-                    primary("worktree-name-save", if busy { "変更しています…" } else { "変更する" }, ready),
+                    primary("worktree-name-save", rename_label(busy), ready),
                     focus.get(&Control::Confirm),
                     ready,
                     cx,
                     |this, _, cx| this.save_worktree_name(false, cx),
                 )),
         )
+}
+
+/// What the button of a dialog that renames says.
+fn rename_label(busy: bool) -> Cow<'static, str> {
+    i18n::text(if busy { "dialogs-renaming" } else { "dialogs-rename-run" })
 }
 
 fn render_worktree_names(
@@ -1725,9 +1775,12 @@ fn render_worktree_names(
                 .truncate()
                 .font_weight(FontWeight::MEDIUM)
                 .child(name),
-            Renamed::Cleared => muted(format!("{}（名前を消す）", p.label)),
+            Renamed::Cleared => muted(i18n::text_with(
+                "dialogs-worktree-names-cleared",
+                [("branch", p.label.into())],
+            )),
             Renamed::Refused { after, .. } => div().flex_1().min_w_0().truncate().child(after),
-            Renamed::Unchanged => muted("変わりません".to_owned()),
+            Renamed::Unchanged => muted(i18n::text("dialogs-worktree-names-unchanged").into()),
         };
         div()
             .px_2()
@@ -1753,14 +1806,17 @@ fn render_worktree_names(
             div()
                 .tw_text_base()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(format!("{} 件の worktree の名前を変更", d.keys.len())),
+                .child(i18n::text_with(
+                    "dialogs-worktree-names-title",
+                    [("count", i18n::plain(d.keys.len()))],
+                )),
         )
         .child(
             div()
                 .mt_2()
                 .tw_text_sm()
                 .text_color(MUTED_FG())
-                .child("今の名前（名前が無ければブランチ名）の中の検索文字列を、すべて置換文字列に置き換えます。"),
+                .child(i18n::text("dialogs-worktree-names-note")),
         )
         .child(
             div()
@@ -1768,13 +1824,13 @@ fn render_worktree_names(
                 .flex()
                 .gap_3()
                 .child(
-                    field_label("検索文字列")
+                    field_label(i18n::text("dialogs-worktree-names-search"))
                         .flex_1()
                         .min_w_0()
                         .child(inputs[NAMES_SEARCH].clone()),
                 )
                 .child(
-                    field_label("置換文字列")
+                    field_label(i18n::text("dialogs-worktree-names-replace"))
                         .flex_1()
                         .min_w_0()
                         .child(inputs[NAMES_REPLACE].clone()),
@@ -1804,19 +1860,17 @@ fn render_worktree_names(
                 .justify_end()
                 .gap_2()
                 .child(
-                    secondary("worktree-names-cancel", "キャンセル", !busy).when(!busy, |b| {
+                    secondary("worktree-names-cancel", i18n::text("common-cancel"), !busy).when(!busy, |b| {
                         b.on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))
                     }),
                 )
                 .child(
                     primary(
                         "worktree-names-save",
-                        if busy {
-                            "変更しています…".to_owned()
-                        } else if changes > 0 {
-                            format!("{changes} 件を変更する")
+                        if !busy && changes > 0 {
+                            i18n::text_with("dialogs-worktree-names-run", [("count", i18n::plain(changes))]).into()
                         } else {
-                            "変更する".to_owned()
+                            rename_label(busy)
                         },
                         ready,
                     )
@@ -1828,41 +1882,36 @@ fn render_worktree_names(
 }
 
 fn changes_text(c: &WorktreeChanges) -> String {
-    [
-        (c.uncommitted > 0).then(|| format!("未コミットの変更 {} 件", c.uncommitted)),
-        (c.unpushed > 0).then(|| format!("push していない commit {} 件", c.unpushed)),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join("、")
+    let counted = [
+        ("dialogs-changes-uncommitted", c.uncommitted),
+        ("dialogs-changes-unpushed", c.unpushed),
+    ];
+    let some = counted.into_iter().filter(|(_, count)| *count > 0);
+    i18n::listed(some.map(|(id, count)| i18n::text_with(id, [("count", i18n::plain(count))])))
 }
 
 /// Why the worktree was kept, at its dialog's second press (gasho-web's `changesError`).
 fn changes_error(c: &WorktreeChanges) -> String {
-    format!(
-        "{}があるため、削除していません。削除すると、これらは失われます。",
-        changes_text(c)
-    )
+    i18n::text_with("dialogs-worktree-kept", [("changes", changes_text(c).into())])
 }
 
 /// Why the worktree cannot be removed now, for people; `None` when it can (gasho-web's `problemOf`).
 pub(super) fn worktree_remove_problem(live: &Live, entry: &worktree::WorktreeEntry) -> Option<String> {
     if live.remove_in_turn.removing(&entry.key) {
-        return Some("削除しています。".into());
+        return Some(i18n::text("dialogs-worktree-removing").into());
     }
     match live.machines.list.iter().find(|m| m.id == entry.machine_id) {
         Some(machine) => remove_problem(machine, entry),
-        None => Some("working server が一覧から外れました。".into()),
+        None => Some(i18n::text("dialogs-worktree-server-gone").into()),
     }
 }
 
 /// 「ローカルのブランチ `branch` も消す」, the branch in the monospaced font (gasho-web's `<code className="font-mono">`).
 /// GPUI cannot change the size of a run inside a text: it stays the text's, not gasho-web's `0.92em`.
 fn delete_branch_label(branch: &str) -> Inlines {
-    let before = "ローカルのブランチ ";
+    let (before, after) = i18n::around("dialogs-worktree-remove-branch", "branch", []);
     Inlines {
-        text: format!("{before}{branch} も消す").into(),
+        text: format!("{before}{branch}{after}").into(),
         pieces: vec![Piece {
             range: before.len()..before.len() + branch.len(),
             style: HighlightStyle::default(),
@@ -1887,7 +1936,7 @@ fn render_worktree_remove(
             div()
                 .tw_text_base()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child("worktree を削除しますか？"),
+                .child(i18n::text("dialogs-worktree-remove-title")),
         )
         .child(
             div()
@@ -1899,16 +1948,22 @@ fn render_worktree_remove(
                 .text_color(MUTED_FG())
                 .child(removal_text(n, d.other_agent, d.working))
                 .when(n > 0, |b| {
-                    b.child(format!("会話の記録は {} に残ります。", d.machine_name))
+                    b.child(i18n::text_with(
+                        "dialogs-worktree-remove-kept",
+                        [("server", d.machine_name.as_str().into())],
+                    ))
                 }),
         )
         .child(facts(&[
-            Fact::path("フォルダー", d.path.clone()),
+            Fact::path("common-folder", d.path.clone()),
             Fact {
                 mono: true,
-                ..Fact::text("ブランチ", d.branch.clone().unwrap_or_else(|| "（なし）".into()))
+                ..Fact::text(
+                    "common-branch",
+                    (d.branch.clone()).unwrap_or_else(|| i18n::text("dialogs-worktree-no-branch").into()),
+                )
             },
-            Fact::text("working server", d.machine_name.clone()),
+            Fact::text("dialogs-working-server", d.machine_name.clone()),
         ]))
         .when(n > 0, |b| {
             b.child(
@@ -1970,7 +2025,7 @@ fn render_worktree_remove(
                 .justify_end()
                 .gap_2()
                 .child(pressable_button(
-                    secondary("worktree-remove-cancel", "キャンセル", !busy),
+                    secondary("worktree-remove-cancel", i18n::text("common-cancel"), !busy),
                     focus.get(&Control::Cancel),
                     !busy,
                     cx,
@@ -1979,13 +2034,13 @@ fn render_worktree_remove(
                 .child(pressable_button(
                     danger(
                         "worktree-remove-run",
-                        if busy {
-                            "削除しています…"
+                        i18n::text(if busy {
+                            "common-deleting"
                         } else if d.changes.is_some() {
-                            "変更を捨てて削除"
+                            "dialogs-worktree-remove-forced"
                         } else {
-                            "削除する"
-                        },
+                            "common-delete-now"
+                        }),
                         !busy,
                     ),
                     focus.get(&Control::Confirm),
@@ -2007,7 +2062,7 @@ fn render_end_outside(d: &EndOutside, focus: &DialogFocus, layer: &Slots, cx: &C
             div()
                 .tw_text_base()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child("この worktree の会話を Gasho に移しますか？"),
+                .child(i18n::text("dialogs-end-outside-title")),
         )
         .child(
             div()
@@ -2017,14 +2072,14 @@ fn render_end_outside(d: &EndOutside, focus: &DialogFocus, layer: &Slots, cx: &C
                 .gap(px(6.))
                 .tw_text_sm()
                 .text_color(MUTED_FG())
-                .child(if working {
-                    "Gasho の外（Orca や端末）で開いている次の会話の Claude Code を終了します。作業中の会話は、作業が途中で止まります。"
+                .child(i18n::text(if working {
+                    "dialogs-end-outside-working"
                 } else {
-                    "Gasho の外（Orca や端末）で開いている次の会話の Claude Code を終了します。"
-                })
-                .child(format!(
-                    "会話の記録は {} に残ります。タブの左の過去の会話から、続けたい会話を Gasho で開き直せます。",
-                    d.machine_name
+                    "dialogs-end-outside-note"
+                }))
+                .child(i18n::text_with(
+                    "dialogs-end-outside-kept",
+                    [("server", d.machine_name.as_str().into())],
                 )),
         )
         .child(
@@ -2075,7 +2130,7 @@ fn render_end_outside(d: &EndOutside, focus: &DialogFocus, layer: &Slots, cx: &C
                 .justify_end()
                 .gap_2()
                 .child(pressable_button(
-                    secondary("end-outside-cancel", "キャンセル", !busy),
+                    secondary("end-outside-cancel", i18n::text("common-cancel"), !busy),
                     focus.get(&Control::Cancel),
                     !busy,
                     cx,
@@ -2084,7 +2139,11 @@ fn render_end_outside(d: &EndOutside, focus: &DialogFocus, layer: &Slots, cx: &C
                 .child(pressable_button(
                     danger(
                         "end-outside-run",
-                        if busy { "終了しています…" } else { "終了する" },
+                        i18n::text(if busy {
+                            "dialogs-end-outside-running"
+                        } else {
+                            "dialogs-end-outside-run"
+                        }),
                         can_end,
                     ),
                     focus.get(&Control::Confirm),
@@ -2095,7 +2154,7 @@ fn render_end_outside(d: &EndOutside, focus: &DialogFocus, layer: &Slots, cx: &C
         )
 }
 
-/// A line of [`facts`]: its label, and its value, in the mono font or not, whole in its tooltip or not.
+/// A line of [`facts`]: the id of its label, and its value, in the mono font or not, whole in its tooltip or not.
 pub(super) struct Fact {
     label: &'static str,
     value: String,
@@ -2142,7 +2201,7 @@ pub(super) fn facts(lines: &[Fact]) -> gpui::Div {
             column()
                 .flex_none()
                 .text_color(MUTED_FG())
-                .children(lines.iter().map(|f| div().child(f.label))),
+                .children(lines.iter().map(|f| div().child(i18n::text(f.label)))),
         )
         .child(column().flex_1().min_w_0().children(lines.iter().map(|f| {
             div()
@@ -2561,12 +2620,26 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             div()
                 .child(worktree_header(entry_of))
                 .child(entry(
-                    menu_item("menu-worktree-rename", "pencil", "名前を変更…", true, false, lit(0)),
+                    menu_item(
+                        "menu-worktree-rename",
+                        "pencil",
+                        i18n::text("dialogs-menu-rename"),
+                        true,
+                        false,
+                        lit(0),
+                    ),
                     0,
                 ))
                 .child(separator())
                 .child(entry(
-                    menu_item("menu-worktree-remove", "trash-2", "削除…", usable(1), true, lit(1)),
+                    menu_item(
+                        "menu-worktree-remove",
+                        "trash-2",
+                        i18n::text("dialogs-menu-delete"),
+                        usable(1),
+                        true,
+                        lit(1),
+                    ),
                     1,
                 ))
                 .when_some(problem, |b, problem| b.child(note(problem)))
@@ -2588,14 +2661,21 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             div()
                 .child(worktree_header(entry_of))
                 .child(entry(
-                    menu_item("menu-worktree-rename", "pencil", "名前を変更…", true, false, lit(0)),
+                    menu_item(
+                        "menu-worktree-rename",
+                        "pencil",
+                        i18n::text("dialogs-menu-rename"),
+                        true,
+                        false,
+                        lit(0),
+                    ),
                     0,
                 ))
                 .child(entry(
                     menu_item(
                         "menu-worktree-unregister",
                         "circle-minus",
-                        format!("{title} の登録を外す…"),
+                        i18n::text_with("dialogs-menu-unregister-named", [("name", title.as_str().into())]),
                         usable(1),
                         true,
                         lit(1),
@@ -2606,24 +2686,48 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                 .when_some(kept, |b, kept| b.child(note(kept)))
                 .child(separator())
                 .child(entry(
-                    menu_item("menu-worktree-remove", "trash-2", "削除…", usable(2), true, lit(2)),
+                    menu_item(
+                        "menu-worktree-remove",
+                        "trash-2",
+                        i18n::text("dialogs-menu-delete"),
+                        usable(2),
+                        true,
+                        lit(2),
+                    ),
                     2,
                 ))
                 .when_some(problem, |b, problem| b.child(note(problem)))
         }
         Menu::Worktrees(keys) => div()
-            .child(header(format!("選んだ {} 件の worktree", keys.len())))
+            .child(header(i18n::text_with(
+                "dialogs-menu-worktrees",
+                [("count", i18n::plain(keys.len()))],
+            )))
             .child(entry(
-                menu_item("menu-worktrees-rename", "pencil", "名前を変更…", true, false, lit(0)),
+                menu_item(
+                    "menu-worktrees-rename",
+                    "pencil",
+                    i18n::text("dialogs-menu-rename"),
+                    true,
+                    false,
+                    lit(0),
+                ),
                 0,
             ))
             .child(separator())
             .child(entry(
-                menu_item("menu-worktrees-remove", "trash-2", "削除…", usable(1), true, lit(1)),
+                menu_item(
+                    "menu-worktrees-remove",
+                    "trash-2",
+                    i18n::text("dialogs-menu-delete"),
+                    usable(1),
+                    true,
+                    lit(1),
+                ),
                 1,
             ))
             .when(!usable(1), |b| {
-                b.child(note("選んだ worktree は、どれも削除できません。".into()))
+                b.child(note(i18n::text("dialogs-menu-worktrees-kept").into()))
             }),
         Menu::Launch(key) | Menu::TabLaunch(key) => {
             let entries = live.machines.list.worktrees();
@@ -2636,7 +2740,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             };
             let (label, items, problems) = super::sidebar::launch_menu_items(machine, key);
             div()
-                .child(header(label.to_owned()))
+                .child(header(label.into_owned()))
                 .children(items.into_iter().enumerate().map(|(i, item)| {
                     // The account in the muted color after the agent (gasho-web's `text-muted-foreground` span).
                     let from = item.label.len();
@@ -2687,7 +2791,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                     menu_item(
                         "menu-repo-unregister",
                         "circle-minus",
-                        "登録を外す…",
+                        i18n::text("dialogs-menu-unregister"),
                         usable(0),
                         true,
                         lit(0),
@@ -2708,20 +2812,34 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             div()
                 .child(header(gasho_gpui::dashboard::session_label(s)))
                 .child(entry(
-                    menu_item("menu-session-rename", "pencil", "名前を変更…", usable(0), false, lit(0)),
+                    menu_item(
+                        "menu-session-rename",
+                        "pencil",
+                        i18n::text("dialogs-menu-rename"),
+                        usable(0),
+                        false,
+                        lit(0),
+                    ),
                     0,
                 ))
                 .children(fork.then(|| {
                     entry(
-                        menu_item("menu-session-fork", "git-fork", "フォーク…", usable(1), false, lit(1)),
+                        menu_item(
+                            "menu-session-fork",
+                            "git-fork",
+                            i18n::text("dialogs-menu-fork"),
+                            usable(1),
+                            false,
+                            lit(1),
+                        ),
                         1,
                     )
                 }))
                 .when(pin, |b| {
                     let (name, label) = if s.pinned {
-                        ("pin-off", "固定を解除")
+                        ("pin-off", i18n::text("dialogs-menu-unpin"))
                     } else {
-                        ("pin", "タブを固定")
+                        ("pin", i18n::text("dialogs-menu-pin"))
                     };
                     let item = menu_item("menu-session-pin", name, label, usable(pin_at), false, lit(pin_at));
                     b.child(entry(item.debug_selector(|| "menu-session-pin".into()), pin_at))
@@ -2731,7 +2849,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                     menu_item(
                         "menu-session-remove",
                         "trash-2",
-                        "削除…",
+                        i18n::text("dialogs-menu-delete"),
                         usable(remove),
                         true,
                         lit(remove),
@@ -2754,7 +2872,10 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                         .text_size(px(11.))
                         .line_height(px(16.))
                         .text_color(MUTED_FG())
-                        .child(format!("{} に追加", m.name)),
+                        .child(i18n::text_with(
+                            "dialogs-menu-account-add",
+                            [("server", m.name.as_str().into())],
+                        )),
                 )
                 .children(Provider::ALL.into_iter().enumerate().map(|(i, provider)| {
                     let can = usable(i);
@@ -2775,9 +2896,9 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                                     .line_height(px(16.))
                                     .text_color(MUTED_FG())
                                     .child(if can {
-                                        provider.how()
+                                        SharedString::from(provider.how())
                                     } else {
-                                        "gasho-daemon を更新すると使えます"
+                                        i18n::text("dialogs-menu-account-add-old").into()
                                     }),
                             ),
                         )
@@ -2818,7 +2939,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                         menu_item(
                             "menu-account-default",
                             "check",
-                            format!("{} の既定にする", provider.name()),
+                            i18n::text_with("dialogs-menu-account-default", [("provider", provider.name().into())]),
                             true,
                             false,
                             lit(0),
@@ -2832,7 +2953,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                         menu_item(
                             "menu-account-cvp",
                             "shield-check",
-                            "CVP が有効",
+                            i18n::text("dialogs-menu-account-cvp"),
                             true,
                             false,
                             lit(cvp_at),
@@ -2852,7 +2973,11 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                     menu_item(
                         "menu-account-logout",
                         if api { "trash-2" } else { "log-out" },
-                        if api { "消す…" } else { "ログアウト…" },
+                        i18n::text(if api {
+                            "dialogs-menu-account-remove"
+                        } else {
+                            "dialogs-menu-account-logout"
+                        }),
                         true,
                         true,
                         lit(logout),
@@ -3191,7 +3316,7 @@ impl Root {
             for m in live.machines.list.iter().filter(|m| m.connected) {
                 let offered: Vec<(String, String)> = offered_repos(m)
                     .into_iter()
-                    .map(|r| (r.path.clone(), format!("worktree {}", r.worktree_count)))
+                    .map(|r| (r.path.clone(), worktrees(r.worktree_count)))
                     .collect();
                 if !offered.is_empty() {
                     wanted.push((m.id.clone(), offered, d.busy_with(&m.id).map(str::to_owned)));
@@ -3375,7 +3500,7 @@ impl Root {
         let request_id = self.request_id();
         let live = self
             .live_mut()
-            .ok_or_else(|| SharedString::from("gasho-hub に接続していません"))?;
+            .ok_or_else(|| SharedString::from(i18n::text("common-hub-not-connected")))?;
         live.send(&build(request_id.clone()))
             .map(|()| request_id)
             .map_err(|e| e.to_string().into())
@@ -3429,7 +3554,7 @@ impl Root {
                 None => {
                     // gasho-web's `FIELD` with `font-mono`.
                     let field = cx.new(|cx| {
-                        TextInput::new(false, "", super::launcher::FOLDER_PLACEHOLDER, cx)
+                        TextInput::new(false, "", Placeholder::Text(super::launcher::FOLDER_PLACEHOLDER), cx)
                             .form()
                             .font_mono()
                     });
@@ -3535,7 +3660,7 @@ impl Root {
         if !path.starts_with('/') {
             if let Some(Dialog::Repos(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
                 d.errors
-                    .insert(machine.to_owned(), "フォルダーを絶対パスで入れてください。".into());
+                    .insert(machine.to_owned(), i18n::text("dialogs-repos-not-absolute").into());
             }
             cx.notify();
             return;
@@ -3955,16 +4080,16 @@ impl Root {
                 return;
             };
             match live.machines.list.iter().find(|m| m.id == machine_id) {
-                None => Err("対象の working server が見つかりません。"),
-                Some(m) if !m.connected => Err("対象の working server がオフラインです。"),
-                Some(m) if !m.can_end => Err("この working server では外部セッションの終了に対応していません。"),
+                None => Err("dialogs-end-outside-no-server"),
+                Some(m) if !m.connected => Err("dialogs-end-outside-offline"),
+                Some(m) if !m.can_end => Err("dialogs-end-outside-old"),
                 Some(m) => Ok(build_outside_rows(m, &worktree_path, now)),
             }
         };
         match refreshed {
-            Err(msg) => {
+            Err(problem) => {
                 if let Some(Dialog::EndOutside(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
-                    d.error = Some(msg.into());
+                    d.error = Some(i18n::text(problem).into());
                 }
                 cx.notify();
                 return;
@@ -3986,7 +4111,7 @@ impl Root {
                         }
                         Some(Dialog::EndOutside(d)) => {
                             d.sessions = fresh;
-                            d.error = Some("終了できる外部セッションはもうありません。".into());
+                            d.error = Some(i18n::text("dialogs-end-outside-none-left").into());
                             None
                         }
                         _ => None,
@@ -4003,10 +4128,7 @@ impl Root {
                 if !same {
                     if let Some(Dialog::EndOutside(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
                         d.sessions = fresh;
-                        d.error = Some(
-                            "対象の会話や作業状態が変わりました。一覧を確認してから、もう一度「終了する」を押してください。"
-                                .into(),
-                        );
+                        d.error = Some(i18n::text("dialogs-end-outside-changed").into());
                     }
                     cx.notify();
                     return;
@@ -4078,17 +4200,17 @@ impl Root {
                 let registering = matches!(request.action, RepoAction::Register { .. });
                 if !result.ok {
                     let failed = if registering {
-                        "登録できませんでした。"
+                        "dialogs-repos-not-registered"
                     } else {
-                        "解除できませんでした。"
+                        "dialogs-repos-not-unregistered"
                     };
-                    let error = result.error.clone().unwrap_or_else(|| failed.into());
+                    let error = result.error.clone().unwrap_or_else(|| i18n::text(failed).into());
                     d.errors.insert(request.machine, error.into());
                 } else if registering {
                     // As gasho-web's: a registration says where it went; taking one off says nothing, the list shows it.
                     let registered = result.path.as_deref().unwrap_or(&request.path);
-                    d.notices
-                        .insert(request.machine.clone(), format!("登録しました：{registered}").into());
+                    let notice = i18n::text_with("dialogs-repos-registered", [("path", registered.into())]);
+                    d.notices.insert(request.machine.clone(), notice.into());
                     // As gasho-web's, the field is emptied while it still has the folder registered.
                     if matches!(request.action, RepoAction::Register { typed: true })
                         && let Some(field) = self.dialog_focus.repo_fields.get(&request.machine)
@@ -4113,7 +4235,7 @@ impl Root {
                 if result.ok {
                     live.dialog = None;
                 } else {
-                    d.error = Some(failed("名前を変えられませんでした", result));
+                    d.error = Some(failed(&i18n::text("dialogs-not-renamed"), result));
                 }
             }
             Dialog::WorktreeNames(d) => {
@@ -4124,7 +4246,7 @@ impl Root {
                 if result.ok {
                     d.answered.push(key);
                 } else {
-                    d.failed.insert(key, failed("名前を変えられませんでした", result));
+                    d.failed.insert(key, failed(&i18n::text("dialogs-not-renamed"), result));
                 }
                 if d.busy.is_empty() {
                     if d.failed.is_empty() {
@@ -4159,7 +4281,7 @@ impl Root {
                             d.error = Some(changes_error(&changes).into());
                             d.changes = Some(changes);
                         }
-                        None => d.error = Some(failed("削除できませんでした", result)),
+                        None => d.error = Some(failed(&i18n::text("dialogs-not-deleted"), result)),
                     }
                 }
             }
@@ -4226,7 +4348,7 @@ impl Root {
                     }
                 } else {
                     d.pending.clear();
-                    d.error = Some(failed("終了できませんでした", result));
+                    d.error = Some(failed(&i18n::text("dialogs-end-outside-failed"), result));
                     if !ended_this_batch.is_empty()
                         && let Some(m) = live.machines.list.iter_mut().find(|m| m.id == machine)
                     {

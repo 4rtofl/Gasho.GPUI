@@ -5,6 +5,7 @@
 use crate::ui::theme::rgb;
 use std::collections::VecDeque;
 
+use gasho_gpui::i18n;
 use gasho_gpui::state::{CommandResult, MachineInfo, MachineList, WorktreeChanges};
 use gasho_gpui::worktree::{self, WorktreeEntry, is_inside, remove_problem};
 use gpui::{Context, FontWeight, SharedString, div, prelude::*, px};
@@ -13,8 +14,8 @@ use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
 use super::remove_in_turn::{Again, RemoveInTurn, ToRemove};
 use super::{
-    Control, Dialog, DialogFocus, LOST, Root, Route, Stop, changes_text, checkbox, danger, other_agent,
-    pressable_button, removal_text, secondary, shows_removed_worktree, stops_work,
+    Control, Dialog, DialogFocus, Root, Route, Stop, changes_text, checkbox, danger, lost, other_agent,
+    pressable_button, removal_text, removal_unsent, secondary, shows_removed_worktree, stops_work,
 };
 
 /// Removing the worktrees selected together, one after another (gasho-web's `BatchRemoveDialog`). Those that cannot be
@@ -68,7 +69,7 @@ impl Outcome {
         if result.ok {
             Self::Removed
         } else {
-            let error = result.error.as_deref().unwrap_or("削除できませんでした。").to_owned();
+            let error = (result.error.clone()).unwrap_or_else(|| i18n::text("common-not-deleted").into());
             Self::Failed(error.into(), result.changes)
         }
     }
@@ -78,7 +79,8 @@ impl Outcome {
     fn failure(&self) -> Option<(SharedString, gpui::Rgba)> {
         match self {
             Self::Failed(_, Some(changes)) => {
-                Some((format!("{}があります", changes_text(changes)).into(), rgb(AMBER_400)))
+                let has = i18n::text_with("dialogs-bulk-remove-has", [("changes", changes_text(changes).into())]);
+                Some((has.into(), rgb(AMBER_400)))
             }
             Self::Failed(error, None) => Some((error.clone(), DESTRUCTIVE())),
             Self::Excluded(reason) => Some((reason.clone().into(), DESTRUCTIVE())),
@@ -89,11 +91,11 @@ impl Outcome {
 
 fn problem(machines: &[MachineInfo], removals: &RemoveInTurn, entry: &WorktreeEntry) -> Option<String> {
     if removals.removing(&entry.key) {
-        return Some("削除しています。".into());
+        return Some(i18n::text("dialogs-worktree-removing").into());
     }
     match machines.iter().find(|m| m.id == entry.machine_id) {
         Some(machine) => remove_problem(machine, entry),
-        None => Some("working server が一覧から外れました。".into()),
+        None => Some(i18n::text("dialogs-worktree-server-gone").into()),
     }
 }
 
@@ -181,10 +183,10 @@ impl BulkRemove {
 
     pub(super) fn connection_lost(&mut self) {
         if let Some((i, _)) = self.in_flight.take() {
-            self.targets[i].outcome = Outcome::Failed(LOST.into(), None);
+            self.targets[i].outcome = Outcome::Failed(lost(), None);
         }
         for i in self.pending.drain(..) {
-            self.targets[i].outcome = Outcome::Failed("接続が切れたため、削除要求を送っていません。".into(), None);
+            self.targets[i].outcome = Outcome::Failed(removal_unsent(), None);
         }
     }
 }
@@ -228,7 +230,7 @@ pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) ->
         let place = [
             t.entry.repo.clone(),
             Some(t.entry.machine_name.clone()),
-            (t.inside > 0).then(|| format!("セッション {} 件", t.inside)),
+            (t.inside > 0).then(|| i18n::text_with("dialogs-sessions", [("count", i18n::plain(t.inside))])),
         ]
         .into_iter()
         .flatten()
@@ -249,7 +251,7 @@ pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) ->
                                 .flex_none()
                                 .tw_text_xs()
                                 .text_color(rgb(EMERALD_400))
-                                .child("削除しました"),
+                                .child(i18n::text("dialogs-bulk-remove-done")),
                         )
                     }),
             )
@@ -271,11 +273,14 @@ pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) ->
             .child(div().tw_text_xs().child(reason))
     });
     let label = if busy {
-        format!("削除しています…（{}/{}）", d.done(), d.of)
+        i18n::text_with(
+            "dialogs-bulk-remove-running",
+            [("done", i18n::plain(d.done())), ("of", i18n::plain(d.of))],
+        )
     } else if with_changes > 0 {
-        "変更を捨てて削除".to_owned()
+        i18n::text("dialogs-worktree-remove-forced").into()
     } else {
-        format!("{count} 件を削除する")
+        i18n::text_with("dialogs-bulk-remove-run", [("count", i18n::plain(count))])
     };
 
     div()
@@ -285,7 +290,10 @@ pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) ->
             div()
                 .tw_text_base()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(format!("{removable} 件の worktree を削除しますか？")),
+                .child(i18n::text_with(
+                    "dialogs-bulk-remove-title",
+                    [("count", i18n::plain(removable))],
+                )),
         )
         .child(
             div()
@@ -296,14 +304,20 @@ pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) ->
                 .tw_text_sm()
                 .text_color(MUTED_FG())
                 .child(removal_text(sessions, other_agent, working))
-                .when(sessions > 0, |b| b.child("会話の記録は、それぞれの working server に残ります。")),
+                .when(sessions > 0, |b| b.child(i18n::text("dialogs-bulk-remove-kept"))),
         )
         .when(removable > 0, |b| {
             b.child(list("bulk-remove-targets", 224.).mt_3().children(targets).scrollbars())
         })
         .when(d.targets.iter().any(|t| t.left_out), |b| {
-            b.child(div().mt_3().tw_text_xs().text_color(MUTED_FG()).child("削除しない worktree"))
-                .child(list("bulk-remove-excluded", 160.).children(left_out).scrollbars())
+            b.child(
+                div()
+                    .mt_3()
+                    .tw_text_xs()
+                    .text_color(MUTED_FG())
+                    .child(i18n::text("dialogs-bulk-remove-left-out")),
+            )
+            .child(list("bulk-remove-excluded", 160.).children(left_out).scrollbars())
         })
         .when(d.removable().any(|t| t.entry.branch.is_some()), |b| {
             b.child(checkbox(
@@ -311,7 +325,7 @@ pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) ->
                 d.delete_branch,
                 !busy,
                 focus.get(&Control::DeleteBranch),
-                "それぞれのローカルのブランチも消す",
+                i18n::text("dialogs-bulk-remove-branches"),
                 cx,
                 |this, cx| {
                     if let Some(d) = this.bulk_remove_mut().filter(|d| !d.busy()) {
@@ -322,9 +336,16 @@ pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) ->
             ))
         })
         .when(with_changes > 0 && !busy, |b| {
-            b.child(div().mt_3().tw_text_sm().text_color(DESTRUCTIVE()).child(format!(
-                "{with_changes} 件の worktree は、未コミットの変更か push していない commit があるため、削除していません。削除すると、これらは失われます。"
-            )))
+            b.child(
+                div()
+                    .mt_3()
+                    .tw_text_sm()
+                    .text_color(DESTRUCTIVE())
+                    .child(i18n::text_with(
+                        "dialogs-bulk-remove-with-changes",
+                        [("count", i18n::plain(with_changes))],
+                    )),
+            )
         })
         .child(
             div()
@@ -333,7 +354,7 @@ pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) ->
                 .justify_end()
                 .gap_2()
                 .child(pressable_button(
-                    secondary("bulk-remove-close", "キャンセル", !busy),
+                    secondary("bulk-remove-close", i18n::text("common-cancel"), !busy),
                     focus.get(&Control::Cancel),
                     !busy,
                     cx,

@@ -11,11 +11,15 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::Duration;
 
+use gasho_gpui::i18n;
 use gasho_gpui::state::{CommandResult, WorktreeChanges};
 use gasho_gpui::worktree::is_inside;
 use gpui::Context;
 
-use super::{Dialog, LOST, LaunchPlacement, Root, Route, Screen, changes_error, shows_removed_worktree};
+use super::{
+    Dialog, LaunchPlacement, Root, Route, Screen, changes_error, lost, not_removed, removal_unsent,
+    shows_removed_worktree,
+};
 
 /// How long a removal is waited for: a little longer than the Gasho server waits, the sessions ending, then git deleting
 /// the folder (gasho-web's `REMOVE_WAIT_MS`).
@@ -153,7 +157,7 @@ impl RemoveInTurn {
     pub fn not_sent(&mut self, machine: &str, error: String) -> Option<String> {
         let q = self.turns.get_mut(machine)?.waiting.pop_front()?;
         self.forget_idle(machine);
-        self.over(q.press, q.index, Done::Failed(failed_text(&q.what.title, &error)))
+        self.over(q.press, q.index, Done::Failed(not_removed(&q.what.title, &error)))
     }
 
     /// The answer to `request_id`, if it is a removal's.
@@ -177,8 +181,8 @@ impl RemoveInTurn {
         } else if let Some(changes) = result.changes {
             (Done::Changes(what.key, changes), None)
         } else {
-            let error = result.error.as_deref().unwrap_or("削除できませんでした。");
-            (Done::Failed(failed_text(&what.title, error)), None)
+            let error = (result.error.clone()).unwrap_or_else(|| i18n::text("common-not-deleted").into());
+            (Done::Failed(not_removed(&what.title, &error)), None)
         };
         let notice = self.over(press, index, done);
         Some(Answer { removed, notice })
@@ -189,14 +193,11 @@ impl RemoveInTurn {
         let notices: Vec<String> = std::mem::take(&mut self.turns)
             .into_values()
             .flat_map(|turn| {
-                let sent = turn.sent.map(|(q, ..)| (q, LOST));
-                let waiting = turn
-                    .waiting
-                    .into_iter()
-                    .map(|q| (q, "接続が切れたため、削除要求を送っていません。"));
+                let sent = turn.sent.map(|(q, ..)| (q, lost()));
+                let waiting = turn.waiting.into_iter().map(|q| (q, removal_unsent()));
                 sent.into_iter().chain(waiting)
             })
-            .filter_map(|(q, error)| self.over(q.press, q.index, Done::Failed(failed_text(&q.what.title, error))))
+            .filter_map(|(q, error)| self.over(q.press, q.index, Done::Failed(not_removed(&q.what.title, &error))))
             .collect();
         (!notices.is_empty()).then(|| notices.join(" "))
     }
@@ -247,11 +248,6 @@ impl RemoveInTurn {
     }
 }
 
-/// What the top of the window tells of a worktree that removing in the background did not remove.
-fn failed_text(title: &str, error: &str) -> String {
-    format!("「{title}」：{error}")
-}
-
 impl Root {
     /// Whether the dialogs removing worktrees close once pressed and remove in the background.
     pub(super) fn removes_in_background(&self) -> bool {
@@ -298,7 +294,7 @@ impl Root {
                     cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(REMOVE_WAIT).await;
                         let none = CommandResult {
-                            error: Some("応答がありませんでした。".into()),
+                            error: Some(i18n::text("common-no-reply").into()),
                             ..CommandResult::default()
                         };
                         this.update(cx, |this, cx| this.remove_in_turn_result(&request_id, &none, cx))
