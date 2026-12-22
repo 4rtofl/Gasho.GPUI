@@ -11,6 +11,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
+use gasho_gpui::i18n;
 use gasho_gpui::sidebar_items;
 use gasho_gpui::state::{ClientToHub, SidebarItems};
 use gpui::{
@@ -25,7 +26,7 @@ use super::super::tab_stops::{BUTTON_KEYS, act, pressable};
 use super::super::theme::*;
 use super::super::tooltip;
 use super::super::{Link, Live, Root, Screen};
-use super::{SETTINGS_TIMEOUT, Settings, heading_button};
+use super::{SETTINGS_TIMEOUT, Settings, heading_button, not_changed};
 
 /// The changes sent and not answered yet, what they were made from, and what was said of the last refused.
 pub(super) struct ItemChanges {
@@ -74,7 +75,7 @@ impl ItemChanges {
         if !self.pending.is_empty() {
             self.pending.clear();
             self.sent = None;
-            self.error = Some("設定の変更中に接続が切れました。".into());
+            self.error = Some(i18n::text("settings-change-connection-lost").into());
         }
     }
 }
@@ -89,10 +90,12 @@ fn present(first: &[Item]) -> Vec<&'static str> {
 pub(super) fn summary(live: &Live) -> Option<String> {
     items::kept(live)?;
     let items = items::items(live);
-    Some(format!(
-        "項目 {} 個・隠した {} 個",
-        items.shown.len(),
-        items.hidden.len()
+    Some(i18n::text_with(
+        "settings-sidebar-value-items",
+        [
+            ("count", i18n::plain(items.shown.len())),
+            ("hidden", i18n::plain(items.hidden.len())),
+        ],
     ))
 }
 
@@ -138,7 +141,7 @@ impl Root {
                 });
                 changes.pending.push((request_id, timeout));
             }
-            Err(e) => changes.error = Some(format!("設定を変更できませんでした。{e}").into()),
+            Err(e) => changes.error = Some(not_changed(e)),
         }
         cx.notify();
     }
@@ -234,7 +237,7 @@ pub(super) fn reset_action(live: &Live, settings: &Settings, cx: &Context<Root>)
     let button = heading_button(
         "sidebar-items-reset",
         "rotate-ccw",
-        Some("はじめの並びに戻す"),
+        Some(i18n::text("settings-items-reset").into()),
         None,
         true,
         online.then(|| act(cx, |this, _, cx| this.reset_sidebar_items(cx))),
@@ -285,9 +288,11 @@ pub(super) fn body(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div 
         let lifted = sort.lifted(&(), id);
         let fg = if hidden { MUTED_FG() } else { FOREGROUND() };
         let note = match &item.plugin {
-            Some(name) if hidden => format!("{name} プラグイン・「その他のツール」に入っています"),
-            Some(name) => format!("{name} プラグイン"),
-            None => "Gasho の項目".to_owned(),
+            Some(name) if hidden => {
+                i18n::text_with("settings-items-of-plugin-hidden", [("plugin", name.as_str().into())])
+            }
+            Some(name) => i18n::text_with("settings-items-of-plugin", [("plugin", name.as_str().into())]),
+            None => i18n::text("settings-items-of-gasho").into(),
         };
         let grip = div()
             .id(SharedString::from(format!("sidebar-item-grip-{id}")))
@@ -297,7 +302,7 @@ pub(super) fn body(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div 
             .flex()
             .justify_center()
             .when(online, |b| b.cursor(CursorStyle::OpenHand))
-            .tooltip(tooltip::text("ドラッグして並べ替え"))
+            .tooltip(tooltip::text(i18n::text("settings-items-drag")))
             .when(online, |b| {
                 b.on_mouse_down(
                     MouseButton::Left,
@@ -308,7 +313,7 @@ pub(super) fn body(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div 
                 )
             })
             .child(icon("grip-vertical", 16., SUBTLE_FG()));
-        let step = |glyph: &'static str, title: &'static str, to: Option<usize>| {
+        let step = |glyph: &'static str, title: SharedString, to: Option<usize>| {
             heading_button(
                 SharedString::from(format!("sidebar-item-{glyph}-{id}")),
                 glyph,
@@ -328,7 +333,7 @@ pub(super) fn body(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div 
             .flex()
             .justify_center()
             .when(item.plugin.is_some(), |b| {
-                let label = format!("{}をサイドバーに出す", item.label);
+                let label = i18n::text_with("settings-items-show", [("item", item.label.as_str().into())]);
                 b.child(pressable(
                     switch(SharedString::from(format!("sidebar-item-switch-{id}")), !hidden, online)
                         .debug_selector(move || format!("sidebar-item-switch-{id}"))
@@ -358,15 +363,23 @@ pub(super) fn body(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div 
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(div().tw_text_sm().text_color(fg).truncate().child(item.label))
+                    .child(div().tw_text_sm().text_color(fg).truncate().child(item.label.clone()))
                     .child(div().tw_text_xs().text_color(SUBTLE_FG()).truncate().child(note)),
             )
-            .child(step("chevron-up", "上へ", at.checked_sub(1)))
-            .child(step("chevron-down", "下へ", (at < last).then_some(at + 1)))
+            .child(step(
+                "chevron-up",
+                i18n::text("settings-move-up").into(),
+                at.checked_sub(1),
+            ))
+            .child(step(
+                "chevron-down",
+                i18n::text("settings-move-down").into(),
+                (at < last).then_some(at + 1),
+            ))
             .child(switch_slot);
         sort.item((), id, generation, row).into_any_element()
     });
-    let fixed = |glyph: &'static str, label: &'static str, note: String, first: bool| {
+    let fixed = |glyph: &'static str, label: SharedString, note: SharedString, first: bool| {
         div()
             .flex()
             .items_center()
@@ -387,9 +400,9 @@ pub(super) fn body(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div 
             )
     };
     let more_note = if hidden_count > 0 {
-        format!("隠した {hidden_count} 個が入っています。いつも「設定」の上に置きます")
+        i18n::text_with("settings-items-more-holds", [("count", i18n::plain(hidden_count))]).into()
     } else {
-        "隠した項目が無いときは出ません".to_owned()
+        i18n::text("settings-items-more-empty").into()
     };
     div()
         .flex()
@@ -416,8 +429,18 @@ pub(super) fn body(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div 
                 .border_1()
                 .border_dashed()
                 .border_color(border())
-                .child(fixed("ellipsis", "その他のツール", more_note, true))
-                .child(fixed("settings", "設定", "いつも最後に置きます".to_owned(), false)),
+                .child(fixed(
+                    "ellipsis",
+                    i18n::text("settings-items-more").into(),
+                    more_note,
+                    true,
+                ))
+                .child(fixed(
+                    "settings",
+                    i18n::text("settings-title").into(),
+                    i18n::text("settings-items-last").into(),
+                    false,
+                )),
         )
         .children(
             settings

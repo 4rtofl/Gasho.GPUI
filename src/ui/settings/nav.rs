@@ -13,6 +13,7 @@ use crate::ui::theme::rgb;
 use egpui::{SidebarLook, SidebarRow};
 use gasho_gpui::config;
 use gasho_gpui::i18n;
+use gasho_gpui::not_shown;
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, OTHER_AGENTS, QWEN, agent_name};
 use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, SharedString, Window, div, prelude::*, px};
 use std::borrow::Cow;
@@ -63,22 +64,18 @@ impl Category {
     /// The names of its settings, which it is found by besides its own name and what its row says, as gasho-web's
     /// `CATEGORY_WORDS` with this app's settings.
     fn words(self) -> Cow<'static, str> {
-        let words = match self {
-            Self::General => "Ctrl+Enter で送信する Enter 改行 送信",
-            Self::Display => return i18n::text("settings-display-words"),
-            Self::Notify => "デスクトップ通知 この端末に通知する ホームに出す通知 完了 確認待ち 入力待ち エラー",
-            Self::Claude => "既定のエージェント 既定のモデル 既定の Effort Opus Fable Sonnet Haiku",
-            Self::Codex => "既定のエージェント モデル Effort",
-            Self::Antigravity => "既定のエージェント モデル Effort",
-            Self::Qwen => "既定のエージェント モデル Effort 思考なし",
-            Self::Sidebar => {
-                "worktree の見出し 手で決めた状態 サイドバーの項目 並べ替え その他のツール はじめの並びに戻す"
-            }
+        i18n::text(match self {
+            Self::General => "settings-general-words",
+            Self::Display => "settings-display-words",
+            Self::Notify => "settings-notifications-words",
+            Self::Claude => "settings-claude-words",
+            Self::Codex | Self::Antigravity => "settings-agent-words",
+            Self::Qwen => "settings-qwen-words",
+            Self::Sidebar => "settings-sidebar-words",
             // Found by the plugins' names and their settings' too (`Row::words`).
-            Self::Plugins => "プラグインの設定",
-            Self::About => "バージョン gasho-hub gasho-daemon gasho-gpui コピー 更新",
-        };
-        words.into()
+            Self::Plugins => "settings-plugins-words",
+            Self::About => "settings-versions-words",
+        })
     }
 }
 
@@ -86,7 +83,9 @@ impl Category {
 pub(super) fn this_device() -> SharedString {
     i18n::text("settings-this-device").into()
 }
-pub(super) const EVERY_DEVICE: &str = "どの端末でも同じ";
+pub(super) fn every_device() -> SharedString {
+    i18n::text("settings-every-device").into()
+}
 
 /// neutral-600: the tiles of 「一般」 and 「バージョン」.
 const NEUTRAL_600: u32 = 0x525252;
@@ -96,8 +95,8 @@ const FUCHSIA_700: u32 = 0xa800b7;
 /// violet-700: the tile of Qwen Code's defaults.
 const VIOLET_700: u32 = 0x7008e7;
 
-/// The heading over the agents' categories, while nothing is searched for.
-const AGENTS_HEADING: &str = "新しいセッションの既定";
+/// The id of the heading over the agents' categories, while nothing is searched for.
+const AGENTS_HEADING: &str = "settings-agents-heading";
 
 /// The groups the categories are listed in, apart; the agents' under a heading of their own.
 const GROUPS: [(Option<&str>, &[Category]); 4] = [
@@ -168,10 +167,15 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
     // It has only 「Ctrl+Enter で送信する」, so it is there only where the trial feature ctrl-enter-send is Gasho's.
     let general = gasho_gpui::trial::CTRL_ENTER_SEND.then(|| Row {
         id: Category::General,
-        name: "一般".into(),
+        name: i18n::text("settings-general").into(),
         icon: "settings",
         tile: NEUTRAL_600,
-        value: format!("Ctrl+Enter で送信 {}", if ctrl_enter_send { "オン" } else { "オフ" }),
+        value: i18n::text(if ctrl_enter_send {
+            "settings-general-value-on"
+        } else {
+            "settings-general-value-off"
+        })
+        .into(),
         default: false,
         scope: Some(this_device()),
         words: String::new(),
@@ -190,13 +194,16 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
         },
         Row {
             id: Category::Notify,
-            name: "通知".into(),
+            name: i18n::text("settings-notifications").into(),
             icon: "bell",
             tile: ROSE_600,
             value: if notify.enabled {
-                format!("オン・{} 種類", notify.kinds.len())
+                i18n::text_with(
+                    "settings-notifications-on",
+                    [("count", i18n::plain(notify.kinds.len()))],
+                )
             } else {
-                "オフ".to_owned()
+                i18n::text("settings-notifications-off").into()
             },
             default: false,
             scope: None,
@@ -204,7 +211,7 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
         },
     ]);
     if let Some(server) = server {
-        let (model, model_name) = selected_model(server.default_model.as_deref(), offers_fable(machines));
+        let model = selected_model(server.default_model.as_deref(), offers_fable(machines)).map(|m| m.name());
         let effort = EFFORTS
             .iter()
             .find(|(id, ..)| Some(*id) == server.default_effort.as_deref())
@@ -214,9 +221,9 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             name: agent_name(CLAUDE).into(),
             icon: "square-terminal",
             tile: ORANGE_700,
-            value: defaults_text(CLAUDE, model.map(|_| model_name.as_ref()), effort),
+            value: defaults_text(CLAUDE, model.as_deref(), effort),
             default: default_agent == Some(CLAUDE),
-            scope: Some(EVERY_DEVICE.into()),
+            scope: Some(every_device()),
             words: String::new(),
         });
     }
@@ -233,7 +240,7 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
                     let listed = models.iter().find(|m| Some(m.id.as_str()) == model);
                     let levels = agent_efforts(&models, model);
                     let effort = if listed.is_some_and(|m| m.efforts.is_empty()) {
-                        Some("Effort なし")
+                        Some(i18n::text("settings-no-effort"))
                     } else {
                         effort.filter(|effort| levels.contains(effort)).map(agent_effort_name)
                     };
@@ -246,9 +253,9 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
                             QWEN => VIOLET_700,
                             _ => EMERALD_700,
                         },
-                        value: defaults_text(agent, listed.map(|m| m.name.as_str()).or(model), effort),
+                        value: defaults_text(agent, listed.map(|m| m.name.as_str()).or(model), effort.as_deref()),
                         default: default_agent == Some(agent),
-                        scope: Some(EVERY_DEVICE.into()),
+                        scope: Some(every_device()),
                         words: String::new(),
                     }
                 }),
@@ -258,18 +265,21 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
     if items.is_some() || headings(live).is_some() {
         let value = match (items, headings(live)) {
             (Some(items), _) => items,
-            (None, Some([])) => "worktree の見出し なし".to_owned(),
-            (None, Some(headings)) => format!("worktree の見出し {} 個", headings.len()),
+            (None, Some([])) => i18n::text("settings-sidebar-value-no-headings").into(),
+            (None, Some(headings)) => i18n::text_with(
+                "settings-sidebar-value-headings",
+                [("count", i18n::plain(headings.len()))],
+            ),
             (None, None) => String::new(),
         };
         rows.push(Row {
             id: Category::Sidebar,
-            name: "サイドバー".into(),
+            name: i18n::text("settings-sidebar").into(),
             icon: "panel-left",
             tile: VIOLET_600,
             value,
             default: false,
-            scope: Some(EVERY_DEVICE.into()),
+            scope: Some(every_device()),
             words: String::new(),
         });
     }
@@ -277,10 +287,10 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
     if !plugins.is_empty() {
         rows.push(Row {
             id: Category::Plugins,
-            name: "プラグイン".into(),
+            name: i18n::text("settings-plugins").into(),
             icon: "puzzle",
             tile: FUCHSIA_700,
-            value: plugins.iter().map(|p| p.name()).collect::<Vec<_>>().join("・"),
+            value: i18n::dotted(plugins.iter().map(|p| p.name())),
             default: false,
             scope: None,
             words: plugins
@@ -294,7 +304,7 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
     }
     rows.push(Row {
         id: Category::About,
-        name: "バージョン".into(),
+        name: i18n::text("settings-versions").into(),
         icon: "info",
         tile: NEUTRAL_600,
         value: format!("gasho-gpui {}", env!("CARGO_PKG_VERSION")),
@@ -307,30 +317,31 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
 
 /// What a row says of an agent's default model and effort level: both its own, the agent's own default.
 fn defaults_text(agent: &str, model: Option<&str>, effort: Option<&str>) -> String {
-    match (model, effort) {
-        (None, None) => format!("{} の既定", agent_name(agent)),
-        _ => format!("{}・{}", model.unwrap_or("既定"), effort.unwrap_or("既定")),
+    if model.is_none() && effort.is_none() {
+        return i18n::text_with("settings-agent-default", [("agent", agent_name(agent).into())]);
     }
+    let default = i18n::text("common-default");
+    i18n::dotted([model.unwrap_or(&default), effort.unwrap_or(&default)])
 }
 
 /// The full-width katakana of the half-width ones U+FF66 to U+FF9D, in order (NFKC's).
-const HALF_KANA: [char; 56] = [
+const HALF_KANA: [char; 56] = not_shown!([
     'ヲ', 'ァ', 'ィ', 'ゥ', 'ェ', 'ォ', 'ャ', 'ュ', 'ョ', 'ッ', 'ー', 'ア', 'イ', 'ウ', 'エ', 'オ', 'カ', 'キ', 'ク',
     'ケ', 'コ', 'サ', 'シ', 'ス', 'セ', 'ソ', 'タ', 'チ', 'ツ', 'テ', 'ト', 'ナ', 'ニ', 'ヌ', 'ネ', 'ノ', 'ハ', 'ヒ',
     'フ', 'ヘ', 'ホ', 'マ', 'ミ', 'ム', 'メ', 'モ', 'ヤ', 'ユ', 'ヨ', 'ラ', 'リ', 'ル', 'レ', 'ロ', 'ワ', 'ン',
-];
+]);
 
 /// `kana` with its (han)dakuten, as NFKC composes them: ｶﾞ to ガ, ﾊﾟ to パ, ｳﾞ to ヴ. None where there is no such letter.
 fn voiced(kana: char, mark: char) -> Option<char> {
     let code = u32::from(kana);
     let shifted = |by| char::from_u32(code + by);
-    match (kana, mark) {
+    not_shown!(match (kana, mark) {
         ('ウ', '\u{ff9e}') => Some('ヴ'),
         (_, '\u{ff9e}') if "カキクケコサシスセソタチツテト".contains(kana) => shifted(1),
         ('ハ'..='ホ', '\u{ff9e}') if (code - u32::from('ハ')) % 3 == 0 => shifted(1),
         ('ハ'..='ホ', '\u{ff9f}') if (code - u32::from('ハ')) % 3 == 0 => shifted(2),
         _ => None,
-    }
+    })
 }
 
 /// `text` to be searched, as gasho-web's `normalize("NFKC").toLowerCase()` folds it for Japanese: full-width letters,
@@ -339,7 +350,7 @@ fn voiced(kana: char, mark: char) -> Option<char> {
 fn fold(text: &str) -> String {
     let mut folded = String::with_capacity(text.len());
     for c in text.chars() {
-        let c = match c {
+        let c = not_shown!(match c {
             '\u{3000}' => ' ',
             '\u{ff01}'..='\u{ff5e}' => char::from_u32(u32::from(c) - 0xfee0).unwrap_or(c),
             '\u{ff66}'..='\u{ff9d}' => HALF_KANA[(u32::from(c) - 0xff66) as usize],
@@ -364,7 +375,7 @@ fn fold(text: &str) -> String {
                 continue;
             }
             c => c,
-        };
+        });
         folded.extend(c.to_lowercase());
     }
     folded
@@ -383,7 +394,7 @@ fn search<'a>(rows: &'a [Row], query: &str) -> Vec<&'a Row> {
         .collect()
 }
 
-/// The categories in the groups they are listed in; one group while searched for.
+/// The categories in the groups they are listed in, under the ids of their headings; one group while searched for.
 fn groups<'a>(found: &[&'a Row], searching: bool) -> Vec<(Option<&'static str>, Vec<&'a Row>)> {
     if searching {
         return vec![(None, found.to_vec())];
@@ -467,7 +478,7 @@ pub(super) fn render(page: &Page, cx: &Context<Root>) -> AnyElement {
     if page.narrow {
         items.push(div().child(back(
             "settings-to-list",
-            "設定",
+            i18n::text("settings-title").into(),
             &page.settings.stops.get("settings-to-list", cx),
             act(cx, |this, _, cx| this.settings_list(cx)),
         )));
@@ -515,7 +526,7 @@ fn list(page: &Page, rows: &[Row], cx: &Context<Root>) -> AnyElement {
                 .gap_3()
                 .child(back(
                     "settings-back",
-                    "戻る",
+                    i18n::text("common-back").into(),
                     &page.settings.stops.get("settings-back", cx),
                     act(cx, |this, _, cx| this.leave_settings(cx)),
                 ))
@@ -524,7 +535,7 @@ fn list(page: &Page, rows: &[Row], cx: &Context<Root>) -> AnyElement {
                         .px_1()
                         .tw_text_xl()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("設定"),
+                        .child(i18n::text("settings-title")),
                 )
                 .child(search_field(page.inputs, cx))
                 .children(
@@ -536,7 +547,14 @@ fn list(page: &Page, rows: &[Row], cx: &Context<Root>) -> AnyElement {
                                 .flex_col()
                                 .gap(px(2.))
                                 .when_some(title, |b, title| {
-                                    b.child(div().px_2().pb_1().tw_text_xs().text_color(MUTED_FG()).child(title))
+                                    b.child(
+                                        div()
+                                            .px_2()
+                                            .pb_1()
+                                            .tw_text_xs()
+                                            .text_color(MUTED_FG())
+                                            .child(i18n::text(title)),
+                                    )
                                 })
                                 .children(rows.into_iter().map(|row| list_row(row, page, cx)))
                         }),
@@ -617,7 +635,7 @@ pub(super) fn render_sidebar_top(page: &Page, look: &SidebarLook, cx: &Context<R
             button_row("settings-back", false)
                 .flex_1()
                 .child(slot(icon("chevron-left", 18., MUTED_FG())))
-                .when(!collapsed, |b| b.child("戻る")),
+                .when(!collapsed, |b| b.child(i18n::text("common-back"))),
             &page.settings.stops.get("settings-back", cx),
             BUTTON_KEYS,
             Some(act(cx, |this, _, cx| this.leave_settings(cx))),
@@ -641,7 +659,7 @@ pub(super) fn render_sidebar_top(page: &Page, look: &SidebarLook, cx: &Context<R
                             .tw_text_lg()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(FOREGROUND())
-                            .child("設定"),
+                            .child(i18n::text("settings-title")),
                     )
                     .child(search_field(page.inputs, cx))
                     .when(found.is_empty(), |b| b.child(none_found().px(px(10.)))),
@@ -731,7 +749,7 @@ pub(super) fn render_sidebar_list(page: &Page, look: &SidebarLook, cx: &Context<
                                     .pb_1()
                                     .tw_text_xs()
                                     .text_color(SUBTLE_FG())
-                                    .child(title),
+                                    .child(i18n::text(title)),
                             )
                         })
                         .children(rows.into_iter().map(item))
@@ -759,7 +777,7 @@ fn default_badge() -> Div {
         .bg(SECONDARY())
         .text_size(px(11.))
         .text_color(NEUTRAL_300())
-        .child("既定")
+        .child(i18n::text("common-default"))
 }
 
 /// A category's icon on its tile.
@@ -791,7 +809,7 @@ fn none_found() -> Div {
     div()
         .tw_text_xs()
         .text_color(MUTED_FG())
-        .child("当てはまる設定はありません。")
+        .child(i18n::text("settings-none-found"))
 }
 
 /// Where a category's settings are kept, as a chip beside its heading, or beside a section's title where its category's
@@ -814,7 +832,7 @@ pub(super) fn scope_chip(scope: SharedString) -> Div {
 /// the keys come to by `focus` that does `back` (gasho-web's `button`).
 fn back(
     id: &'static str,
-    label: &'static str,
+    label: SharedString,
     focus: &FocusHandle,
     back: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
@@ -834,7 +852,7 @@ fn back(
             .text_color(MUTED_FG())
             .hover_now(|b| b.text_color(FOREGROUND()))
             .child(icon("chevron-left", 18., MUTED_FG()))
-            .child(SharedString::from(label)),
+            .child(label),
         focus,
         BUTTON_KEYS,
         Some(back),
@@ -1045,15 +1063,17 @@ mod tests {
     #[test]
     fn the_settings_are_found_by_their_names_in_the_language_used() {
         use gasho_gpui::i18n::{ENGLISH, JAPANESE, use_language_on_this_thread};
+        use serde_json::json;
 
         use super::super::super::{Screen, tests::root_for_test};
 
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, _| {
-                let Screen::Connected(live) = &root.screen else {
+                let Screen::Connected(live) = &mut root.screen else {
                     panic!("expected connected screen");
                 };
+                live.machines.server = Some(serde_json::from_value(json!({"headings": []})).unwrap());
                 let found = |query: &str| {
                     let rows = categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
                     ids(&search(&rows, query))

@@ -4,6 +4,29 @@
 
 ### 設定 (src/ui/settings.rs, src/ui/settings/nav.rs).
 
+## The list of the settings (src/ui/settings/nav.rs)
+
+settings-title = Settings
+# Under 「設定を探す」, where what was typed finds nothing.
+settings-none-found = No matching settings.
+# Over the agents, each with the model and Effort its new sessions start with.
+settings-agents-heading = Defaults for new sessions
+# Beside a heading: the settings under it are kept on the Gasho server.
+settings-every-device = Same on every device
+
+## 一般
+
+settings-general = General
+# Under 「一般」 in the list of the settings: whether Ctrl+Enter sends.
+settings-general-value-on = Send with Ctrl+Enter: On
+settings-general-value-off = Send with Ctrl+Enter: Off
+# What 「設定を探す」 finds 「一般」 by, never shown.
+settings-general-words = send with Ctrl+Enter new line break Return
+
+settings-ctrl-enter-send = Send with Ctrl+Enter
+settings-ctrl-enter-send-description = When on, Enter starts a new line in the message box, and Ctrl+Enter (⌘+Enter on macOS) sends. When off, Enter sends, and Shift+Enter starts a new line.
+settings-ctrl-enter-send-not-saved = Couldn’t save how messages are sent. { $error }
+
 ## 表示
 
 settings-display = Display
@@ -30,6 +53,180 @@ settings-sample-cause = The cause was the condition that disables the button. An
 settings-sample-trimmed = Spaces before and after the address are now removed before the check
 settings-sample-tested = Added a test of `LoginForm`
 
+## 通知
+
+settings-notifications = Notifications
+# Under 「通知」 in the list of the settings: how many kinds this device is notified of.
+settings-notifications-on = { $count ->
+    [one] On · { $count } kind
+   *[other] On · { $count } kinds
+}
+settings-notifications-off = Off
+# What 「設定を探す」 finds 「通知」 by, never shown.
+settings-notifications-words = desktop notifications notify on this device notifications on Home done waiting for you ready for input error
+
+settings-notify = Notify on this device
+settings-notify-description = While Gasho is running, system notifications show only the session’s name and the kind of notification, never what the conversation says. This device isn’t notified while Gasho is in front.
+settings-notify-choose = Turn this on to choose what you’re notified about.
+settings-notify-not-saved = Couldn’t save the notification settings. { $error }
+
+settings-home-notify = Notifications on Home
+settings-home-notify-description = The kinds shown in the list on Home, in the number beside “Home”, and on the bells in the sidebar and the tabs. The same on every device. Notifications of the kinds you turn off are still kept. “Notify on this device” decides which ones reach this device.
+
+# The kinds of notification, and when each comes (src/notify.rs).
+settings-notify-done = Done
+settings-notify-done-note = When the agent finishes its reply
+settings-notify-permission = Waiting for you
+settings-notify-permission-note = When a permission request, a question, or a plan needs your answer
+settings-notify-idle = Ready for input
+settings-notify-idle-note = When there’s no input for a while after a reply
+settings-notify-error = Error
+settings-notify-error-note = When a session stops with an error
+
+## The agents' defaults
+
+# Under an agent in the list of the settings, where neither a model nor an Effort is set.
+settings-agent-default = { $agent } default
+# There too, in place of the Effort: the model has no Effort levels.
+settings-no-effort = No Effort
+# What 「設定を探す」 finds Claude Code, Codex and Antigravity, and Qwen Code by, never shown.
+settings-claude-words = default agent default model default Effort Opus Fable Sonnet Haiku
+settings-agent-words = default agent model Effort
+settings-qwen-words = default agent model Effort no thinking
+
+settings-default-agent = Make this the default agent
+# 「＋」 is the button that starts a session.
+settings-default-agent-claude = “+” starts Claude Code. This turns off when you make another agent the default.
+settings-default-agent-other = “+” starts { $agent }, or Claude Code on a working server that can’t use { $agent }. Turn this off to go back to Claude Code.
+
+settings-claude-model-description = The model for new Claude Code sessions, whether started from the screen, a plugin, or gasho-daemon session launch. After a session starts, you can switch its model in the message box. Not used when you reopen or fork a session.
+settings-claude-effort-description = The Effort for new Claude Code sessions. If the model doesn’t have it, the session starts with the closest one the model has. Not used when you reopen or fork a session.
+# Of an agent whose gasho-daemon leaves out an Effort the model does not have (Codex).
+settings-agent-model-description = The model and Effort for new { $agent } sessions, whether started from the screen, a plugin, or gasho-daemon session launch. If { $agent } on the working server doesn’t have one of them, the session starts without it and says so on the screen. Not used when you reopen or fork a session.
+# Of one whose gasho-daemon takes a near one instead (Antigravity, Qwen Code).
+settings-agent-model-description-near = The model and Effort for new { $agent } sessions, whether started from the screen, a plugin, or gasho-daemon session launch. If { $agent } on the working server doesn’t have the model, the session starts without it. If the model doesn’t have the Effort, the closest one is used. Either way, the screen says so. Not used when you reopen or fork a session.
+
+# Under 「既定」 among the models: what the agent itself is set to is used.
+settings-model-own = As set in { $agent } on the working server
+# Under a model set as the default that is not in the list.
+settings-model-not-listed = Not in the list
+settings-model-not-listed-claude = Not in Claude Code’s list on this working server
+settings-model-not-on-pro = Not available on the Pro plan
+# The last of the models: opens and closes the rest of them.
+settings-more-models = Other models
+settings-no-fable-on-pro = Fable can’t be used on a working server on the Pro plan. Even if Fable is the default model, sessions there start with Claude Code’s default model.
+settings-no-models-yet = Open a { $agent } session, and you can choose from { $agent }’s models here.
+
+# Under the Effort levels, where 「既定」 is picked.
+settings-claude-effort-own = Starts as set in Claude Code on the working server (effortLevel).
+settings-agent-effort-own = Starts as set in { $agent }.
+settings-model-without-effort = { $model } has no Effort levels.
+# The Effort levels that are not Claude Code's, and what each does. 「思考なし」 is one's name.
+settings-effort-none = No thinking
+settings-effort-none-note = Answers without thinking
+settings-effort-minimal-note = Answers with hardly any thinking
+settings-effort-ultra-note = Thinks the longest and splits up the work on its own
+
+# Why what is set will not be used as it is.
+settings-default-model-gone = The default model “{ $model }” isn’t in { $agent }’s list on any working server. Sessions start with { $agent }’s own default model instead.
+settings-default-effort-without = { $model } has no Effort levels. Sessions start without the default Effort “{ $effort }”.
+settings-default-effort-near = { $model } doesn’t have the default Effort “{ $effort }”. Sessions start with the closest one it has.
+settings-default-effort-not-on-model = The default Effort “{ $effort }” can’t be used with { $model }. Sessions start with { $agent }’s own default Effort instead.
+settings-default-effort-not-on-any = The default Effort “{ $effort }” can’t be used with any of { $agent }’s models. Sessions start with { $agent }’s own default Effort instead.
+
+## サイドバー
+
+settings-sidebar = Sidebar
+# Under 「サイドバー」 in the list of the settings: the headings for the worktrees, or the items of the sidebar and those
+# hidden from it.
+settings-sidebar-value-no-headings = No worktree headings
+settings-sidebar-value-headings = { $count ->
+    [one] { $count } worktree heading
+   *[other] { $count } worktree headings
+}
+settings-sidebar-value-items = { $count ->
+    [one] { $count } item · { $hidden } hidden
+   *[other] { $count } items · { $hidden } hidden
+}
+# What 「設定を探す」 finds 「サイドバー」 by, never shown.
+settings-sidebar-words = worktree headings your own statuses sidebar items reorder more tools restore original order
+
+settings-items = Sidebar items
+settings-items-description = Drag or use ↑↓ to reorder. Turn off an item a plugin added to hide it from the sidebar; you can still open it from “More tools” above “Settings”.
+settings-items-reset = Restore original order
+settings-items-drag = Drag to reorder
+# { $item }: the item's name.
+settings-items-show = Show { $item } in the sidebar
+# Under an item's name: whose it is, Gasho's or a plugin's, and whether it is hidden.
+settings-items-of-gasho = Part of Gasho
+settings-items-of-plugin = { $plugin } plugin
+settings-items-of-plugin-hidden = { $plugin } plugin · In “More tools”
+# The rows that stay last, 「その他のツール」 with the hidden items in it and 「設定」, and what is under their names.
+settings-items-more = More tools
+settings-items-more-holds = { $count ->
+    [one] Holds { $count } hidden item. Always above “Settings”
+   *[other] Holds { $count } hidden items. Always above “Settings”
+}
+settings-items-more-empty = Appears only when items are hidden
+settings-items-last = Always last
+
+settings-headings = Worktree headings
+# 「手で決めた状態」 is one of the ways to group the worktrees, in the menu of their list in the sidebar.
+settings-headings-description = The headings used when the sidebar groups worktrees by “Your own statuses”. The same on every device.
+settings-headings-count = { $count ->
+    [one] { $count } heading
+   *[other] { $count } headings
+}
+# 「その他」 is the last heading, of the worktrees put under none.
+settings-headings-help = To see the headings in this order, open the ▤ menu of the sidebar’s worktree list and group by “Your own statuses”. Drag a worktree onto a heading to put it there. Worktrees you haven’t put under a heading, and those whose heading was deleted, are listed under “Other” at the end. The headings, and the worktrees under them, are the same on every device.
+settings-headings-none = No headings yet. Every worktree is listed under “Other”.
+settings-headings-add = Add heading
+settings-headings-delete = Delete
+settings-headings-too-long = A heading’s name can have up to { $max } characters.
+# Tooltips of the arrows that move a heading, or an item of the sidebar.
+settings-move-up = Move up
+settings-move-down = Move down
+
+## プラグイン
+
+settings-plugins = Plugins
+# What 「設定を探す」 finds 「プラグイン」 by, besides the plugins' names and their settings', never shown.
+settings-plugins-words = plugin settings
+# Under a plugin's name.
+settings-plugin-description = The plugin’s settings.
+
+## バージョン
+
+settings-versions = Versions
+# What 「設定を探す」 finds 「バージョン」 by, never shown.
+settings-versions-words = versions gasho-hub gasho-daemon gasho-gpui copy update
+settings-versions-description = The versions of Gasho running now. When you report a problem, copy them all and paste them in.
+settings-versions-hub = Gasho server (gasho-hub)
+settings-versions-build = App build
+settings-versions-plugin-api = Plugin API
+# { $name }: a working server.
+settings-versions-daemon = gasho-daemon ({ $name })
+# Beside a working server's version.
+settings-versions-plugin-api-of = Plugin API { $version }
+# A line of what is copied: { $version } is such as gasho-hub: 1.82.0, and { $details } what is said beside it.
+settings-versions-line = { $version } ({ $details })
+settings-versions-copy = Copy versions
+settings-versions-copied = Copied
+# Beside a version: a newer one, which can be updated to from Gasho, or not.
+settings-versions-update = Update to { $version }
+settings-versions-newer = { $version } is out
+# Their tooltip.
+settings-versions-open-updates = Open the updates on the Devices screen
+
 ## Errors
 
 settings-file-missing = The settings file wasn’t found.
+# Before a colon and why.
+settings-not-changed = Couldn’t change the setting
+settings-not-changed-because = Couldn’t change the setting. { $error }
+settings-change-timed-out = Changing the setting timed out.
+settings-change-connection-lost = The connection was lost while changing the setting.
+# A change of the headings. { $error } is one of the two below, or why the Gasho server refused.
+settings-not-saved = Couldn’t save it: { $error }
+settings-refused = The Gasho server refused it.
+settings-no-answer = No answer came.

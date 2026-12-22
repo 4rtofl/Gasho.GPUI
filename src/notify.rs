@@ -12,12 +12,17 @@ use crate::state::GashoNotification;
 /// The kinds turned on with the notifications: "idle" mostly follows "done".
 pub const DEFAULT_KINDS: [&str; 3] = ["done", "permission", "error"];
 
-/// `(kind, label, note)` of every kind gasho-hub sends, in the order the settings list them.
+/// `(kind, label, note)` of every kind gasho-hub sends, in the order the settings list them, the last two by the ids of
+/// their texts.
 pub const KINDS: [(&str, &str, &str); 4] = [
-    ("done", "完了", "エージェントが応答を終えたとき"),
-    ("permission", "確認待ち", "権限の確認、質問、計画の承認を待っているとき"),
-    ("idle", "入力待ち", "応答のあと、しばらく入力がないとき"),
-    ("error", "エラー", "エラーで止まったとき"),
+    ("done", "settings-notify-done", "settings-notify-done-note"),
+    (
+        "permission",
+        "settings-notify-permission",
+        "settings-notify-permission-note",
+    ),
+    ("idle", "settings-notify-idle", "settings-notify-idle-note"),
+    ("error", "settings-notify-error", "settings-notify-error-note"),
 ];
 
 /// Whether `notification` is shown as a desktop notification: of an enabled kind, unread, and while the app is not in
