@@ -86,6 +86,17 @@ mod tests {
         assert_eq!(langs(&seeds), HashSet::from(["en"]));
     }
 
+    #[cfg(feature = "canary")]
+    #[test]
+    fn each_of_the_thirty_languages_has_words_of_its_own() {
+        for language in crate::trial::LANGUAGES {
+            if *language != JAPANESE {
+                i18n::use_language_on_this_thread(language);
+                assert_eq!(Phrase::pick("s1/1731580000000").lang, language.tag);
+            }
+        }
+    }
+
     #[test]
     fn the_hash_is_gasho_webs() {
         // gasho-web's `hash` gives these (Node 24).
