@@ -1,0 +1,229 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! A SQLite database: its tables, and the rows of one of them, a part at a time (`grid/parts.rs`), in the order SQLite
+//! puts all of them in. SQLite is given the bytes of the file, in the memory of the process that reads them
+//! (`reader.rs`), and to read alone: it knows no path to write to, nor to make a `-wal` beside.
+
+#[cfg(test)]
+mod tests;
+
+use gasho_gpui::file_text::format_bytes;
+use rusqlite::types::ValueRef;
+use rusqlite::{Connection, Error, MAIN_DB};
+use serde::{Deserialize, Serialize};
+
+use super::formats::Contents;
+use super::sort::Sort;
+use super::table::{PART, Table, TableBuilder};
+
+const NOT_SQLITE: &str = "ファイルを開けませんでした。暗号化されているか、SQLite のデータベースではありません。";
+const BROKEN: &str = "ファイルを開けませんでした。壊れているので、読み取れません。";
+/// Said of rows, under those that are read.
+pub(super) const UNREAD: &str = "読み取れなかった行があります。";
+
+/// What every database starts with, one that is encrypted aside.
+const HEADER: &[u8] = b"SQLite format 3\0";
+/// The most memory SQLite may hold, whose own the limit of the process (`memory.rs`) does not count: 512 MiB.
+const MAX_MEMORY: usize = 512 * 1024 * 1024;
+/// The longest text shown, in bytes: of a longer one, its size is said.
+const LONGEST: usize = 256 * 1024;
+/// The most tables shown.
+const MAX_TABLES: usize = 1 << 16;
+/// More than the orders the rows of a table can be in: it has 32,767 columns at most, each of them up and down.
+const ORDERS: usize = 1 << 16;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct DatabaseTable {
+    pub(super) name: String,
+    /// How many it has, unless they cannot be read.
+    pub(super) rows: Option<usize>,
+    pub(super) columns: Vec<Column>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct Column {
+    pub(super) name: String,
+    /// Its type, as the table was made with: often none.
+    pub(super) kind: String,
+}
+
+/// The rows asked for of a database: the part `part` of those of the table `table`, put in the order of `sort`. The
+/// number `Format.read` takes tells it, and 0 asks for the tables.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Ask {
+    pub(super) table: usize,
+    pub(super) sort: Option<Sort>,
+    pub(super) part: usize,
+}
+
+impl Ask {
+    pub(super) fn number(self) -> usize {
+        let order = self
+            .sort
+            .map_or(0, |sort| 1 + 2 * sort.column + usize::from(sort.descending));
+        1 + self.table + MAX_TABLES * (order + ORDERS * self.part)
+    }
+
+    fn of(number: usize) -> Option<Self> {
+        let number = number.checked_sub(1)?;
+        let order = number / MAX_TABLES % ORDERS;
+        Some(Self {
+            table: number % MAX_TABLES,
+            sort: order.checked_sub(1).map(|order| Sort {
+                column: order / 2,
+                descending: order % 2 == 1,
+            }),
+            part: number / MAX_TABLES / ORDERS,
+        })
+    }
+}
+
+pub(super) fn read(mut bytes: Vec<u8>, part: usize) -> Contents {
+    if bytes.is_empty() {
+        // As SQLite makes the file, before anything is written in it.
+        return Contents::Tables {
+            tables: Vec::new(),
+            wal: false,
+        };
+    }
+    if !bytes.starts_with(HEADER) {
+        return Contents::Refused(NOT_SQLITE.into());
+    }
+    let Some(versions) = bytes.get_mut(18..20) else {
+        return Contents::Refused(BROKEN.into());
+    };
+    // SQLite opens no database in WAL mode from its bytes, unless its header says that it is in the other one: what
+    // the app has not moved into the file yet is not there to be read either way.
+    let wal = versions.contains(&2);
+    if wal {
+        versions.fill(1);
+    }
+    let db = open(&bytes);
+    drop(bytes);
+    match Ask::of(part) {
+        None => match db.and_then(|db| tables(&db)) {
+            Ok(tables) => Contents::Tables { tables, wal },
+            Err(_) => Contents::Refused(BROKEN.into()),
+        },
+        Some(ask) => match db.and_then(|db| rows(&db, ask)) {
+            Ok(table) => Contents::Rows(table),
+            Err(_) => Contents::Refused(UNREAD.into()),
+        },
+    }
+}
+
+fn open(bytes: &[u8]) -> rusqlite::Result<Connection> {
+    let mut db = Connection::open_in_memory()?;
+    // Rows put in order are kept in memory, rather than in a file of their own. The rest is what SQLite tells to set
+    // for a file of someone else's (https://www.sqlite.org/security.html).
+    db.execute_batch(&format!(
+        "PRAGMA hard_heap_limit = {MAX_MEMORY};
+        PRAGMA temp_store = MEMORY;
+        PRAGMA trusted_schema = OFF;
+        PRAGMA cell_size_check = ON;"
+    ))?;
+    db.deserialize_read_exact(MAIN_DB, bytes, bytes.len(), true)?;
+    Ok(db)
+}
+
+/// The names of the tables, in their order: neither those SQLite and its searches keep for themselves, nor the views,
+/// which would run the SQL they are made of.
+fn names(db: &Connection) -> rusqlite::Result<Vec<String>> {
+    let mut statement = db.prepare(&format!(
+        "SELECT name FROM pragma_table_list
+        WHERE schema = 'main' AND type IN ('table', 'virtual') AND substr(name, 1, 7) <> 'sqlite_'
+        ORDER BY name LIMIT {MAX_TABLES}"
+    ))?;
+    let names = statement.query_map([], |row| row.get(0))?;
+    names.collect()
+}
+
+/// The columns `SELECT *` answers of a table, in their order.
+fn columns(db: &Connection, table: &str) -> rusqlite::Result<Vec<Column>> {
+    let mut statement = db.prepare("SELECT name, type FROM pragma_table_xinfo(?1) WHERE hidden <> 1 ORDER BY cid")?;
+    let columns = statement.query_map([table], |row| {
+        Ok(Column {
+            name: row.get(0)?,
+            kind: row.get(1)?,
+        })
+    })?;
+    columns.collect()
+}
+
+fn tables(db: &Connection) -> rusqlite::Result<Vec<DatabaseTable>> {
+    let tables = names(db)?.into_iter().map(|name| {
+        let count = format!("SELECT count(*) FROM {}", quoted(&name));
+        let rows: rusqlite::Result<i64> = db.query_row(&count, [], |row| row.get(0));
+        DatabaseTable {
+            // One that is broken leaves the others as they are.
+            rows: rows.ok().and_then(|rows| usize::try_from(rows).ok()),
+            columns: columns(db, &name).unwrap_or_default(),
+            name,
+        }
+    });
+    Ok(tables.collect())
+}
+
+fn rows(db: &Connection, ask: Ask) -> rusqlite::Result<Table> {
+    let name = names(db)?
+        .into_iter()
+        .nth(ask.table)
+        .ok_or(Error::QueryReturnedNoRows)?;
+    let order = match ask.sort {
+        None => String::new(),
+        Some(sort) => {
+            let columns = columns(db, &name)?;
+            order(&columns.get(sort.column).ok_or(Error::QueryReturnedNoRows)?.name, sort)
+        }
+    };
+    // Without an index, the rows come in the table's own order, and those alike in a column stay in it.
+    let mut statement = db.prepare(&format!(
+        "SELECT * FROM {} NOT INDEXED{order} LIMIT ?1 OFFSET ?2",
+        quoted(&name)
+    ))?;
+    let columns = statement.column_count();
+    let mut rows = statement.query([PART as i64, ask.part.saturating_mul(PART) as i64])?;
+    let mut table = TableBuilder::default();
+    let mut at = 0;
+    'rows: while let Some(row) = rows.next()? {
+        for column in 0..columns {
+            if !put(&mut table, at, column, row.get_ref(column)?) {
+                break 'rows;
+            }
+        }
+        at += 1;
+    }
+    Ok(table.done())
+}
+
+/// The order of `sort.rs`, by the column `name`: numbers, then texts by their letters, up or down, and what has no text
+/// last either way.
+fn order(name: &str, sort: Sort) -> String {
+    let name = quoted(name);
+    let direction = if sort.descending { " DESC" } else { "" };
+    format!(
+        " ORDER BY CASE WHEN {name} IS NULL THEN 2 WHEN {name} = '' COLLATE BINARY THEN 1 ELSE 0 END, \
+         {name} COLLATE BINARY{direction}"
+    )
+}
+
+/// `name` as SQL names a table or a column.
+fn quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+fn put(table: &mut TableBuilder, row: usize, column: usize, value: ValueRef<'_>) -> bool {
+    match value {
+        ValueRef::Null => table.say(row, column, "NULL"),
+        ValueRef::Integer(number) => table.put(row, column, &number.to_string(), true),
+        // With its point, as SQLite shows one: 1.0.
+        ValueRef::Real(number) => table.put(row, column, &format!("{number:?}"), true),
+        ValueRef::Text(text) if text.len() > LONGEST => {
+            table.say(row, column, &format!("テキスト {}", format_bytes(text.len() as u64)))
+        }
+        ValueRef::Text(text) => table.put(row, column, &String::from_utf8_lossy(text), false),
+        ValueRef::Blob(bytes) => table.say(row, column, &format!("バイナリ {}", format_bytes(bytes.len() as u64))),
+    }
+}

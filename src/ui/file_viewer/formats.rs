@@ -7,8 +7,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::sqlite::DatabaseTable;
 use super::table::Table;
-use super::{MAX_BYTES, TOO_LARGE, csv, excel};
+use super::{MAX_BYTES, TOO_LARGE, csv, excel, sqlite};
 
 /// The largest text shown as one, as gasho-daemon reads one for the file panel.
 pub(super) const MAX_TEXT: usize = 1024 * 1024;
@@ -25,6 +26,14 @@ pub(super) enum Contents {
     },
     /// The rows of a CSV, the first of them their heading.
     Table(Table),
+    /// The tables of a database, and whether it is in WAL mode: what was written to it last may then be in another file,
+    /// beside it.
+    Tables {
+        tables: Vec<DatabaseTable>,
+        wal: bool,
+    },
+    /// The rows asked for of a table of a database, without a heading.
+    Rows(Table),
     /// Why the file cannot be read: it has a password, or is broken.
     Refused(String),
     /// The bytes are not of the format.
@@ -65,6 +74,13 @@ static FORMATS: &[Format] = &[
         max_bytes: MAX_BYTES,
         too_large: TOO_LARGE,
         read: csv::read_tabs,
+    },
+    Format {
+        id: "sqlite",
+        takes: |name| has_extension(name, &["db", "sqlite", "sqlite3"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        read: sqlite::read,
     },
     Format {
         id: "text",

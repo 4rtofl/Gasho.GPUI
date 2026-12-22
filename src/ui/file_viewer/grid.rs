@@ -7,7 +7,10 @@
 //! the cells in view are made each frame: a sheet may have a million rows.
 //!
 //! The columns of a table with a heading are named by it, and a press of a name puts the rows in the order of its
-//! column (`sort.rs`). Here a row is told by its place among those shown, unless it is said to be the table's.
+//! column (`sort.rs`). Here a row is told by its place among those shown, unless it is said to be the table's: of a
+//! table read a part at a time (`parts.rs`), the table has only the rows that are read.
+
+mod parts;
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -20,13 +23,14 @@ use gpui::{
     relative, size,
 };
 
+use self::parts::{Parts, ReadParts};
 use super::super::anim::HoverColorsExt;
 use super::super::files_panel::{LINE_HEIGHT, TEXT_SIZE};
 use super::super::icons::icon;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::{FOREGROUND, MUTED_FG, PRIMARY, SURFACE, SURFACE_RAISED, TwText, alpha, border};
 use super::sort::{Sort, order};
-use super::table::{Merged, Table, column_name, text_width};
+use super::table::{Cell, Merged, Table, column_name, text_width};
 
 const ROW_HEIGHT: f32 = 24.;
 /// How wide a halfwidth character is taken to be at [`TEXT_SIZE`]: a little more than a digit of Gen Interface JP is
@@ -35,6 +39,8 @@ const CHARACTER: f32 = 8.2;
 /// What a cell has on each side of its text.
 const PADDING: f32 = 8.;
 const NARROWEST: f32 = 56.;
+/// The room for what is said in a row that is not read yet, over its first cells.
+const READING_WIDTH: f32 = 120.;
 /// The arrow beside the name of the column the rows are in the order of, and what is between them.
 const ARROW: f32 = 14.;
 const ARROW_GAP: f32 = 4.;
@@ -45,8 +51,12 @@ const DRAWN_CHARACTERS: usize = 400;
 
 pub(super) struct TablePane {
     table: Arc<Table>,
+    /// The type of each column, said beside its name, of a table whose columns have one.
+    kinds: Rc<[SharedString]>,
     places: Rc<Places>,
     rows: Rows,
+    /// What reads the rows, of a table read a part at a time.
+    parts: Option<Parts>,
     sort: Option<Sort>,
     sorting: Option<Task<()>>,
     /// The row and the column of the cell pressed last, the first one before that.
@@ -58,39 +68,46 @@ pub(super) struct TablePane {
 
 /// Which of the table's rows each row shown is.
 #[derive(Clone)]
-struct Rows {
-    /// The first of the table's after its heading.
-    first: usize,
-    /// All after the heading, once they are put in order.
-    order: Option<Rc<[usize]>>,
+enum Rows {
+    /// All after its heading, from this one.
+    From(usize),
+    /// All after its heading, put in order.
+    Ordered(Rc<[usize]>),
+    /// Those of the parts that are read.
+    Read(Rc<ReadParts>),
 }
 
 impl Rows {
-    fn at(&self, shown: usize) -> usize {
-        match &self.order {
-            Some(order) => order.get(shown).copied().unwrap_or(self.first),
-            None => self.first + shown,
+    fn at(&self, shown: usize) -> Option<usize> {
+        match self {
+            Rows::From(first) => Some(first + shown),
+            Rows::Ordered(order) => order.get(shown).copied(),
+            Rows::Read(parts) => parts.row(shown),
         }
     }
 
-    /// Where the table's row `row` is shown.
-    fn place(&self, row: usize) -> usize {
-        match &self.order {
-            Some(order) => order.iter().position(|&other| other == row).unwrap_or(0),
-            None => row.saturating_sub(self.first),
+    /// The number beside a row: that of the row in the file, or its place where the file gives it none.
+    fn number(&self, shown: usize) -> usize {
+        match self {
+            Rows::Read(_) => shown + 1,
+            _ => self.at(shown).map_or(0, |row| row + 1),
         }
+    }
+
+    /// Whether a row is still to be read.
+    fn is_unread(&self, shown: usize) -> bool {
+        matches!(self, Rows::Read(parts) if !parts.has(shown))
     }
 }
 
 impl TablePane {
     pub(super) fn new(table: Table, cx: &App) -> Self {
         Self {
-            places: Rc::new(Places::new(&table)),
-            rows: Rows {
-                first: table.first_row(),
-                order: None,
-            },
+            places: Rc::new(Places::new(&table, table.row_count() - table.first_row(), &[])),
+            rows: Rows::From(table.first_row()),
             table: Arc::new(table),
+            kinds: Rc::default(),
+            parts: None,
             sort: None,
             sorting: None,
             picked: (0, 0),
@@ -104,8 +121,9 @@ impl TablePane {
         &self.focus
     }
 
-    fn picked_text(&self) -> &str {
-        self.table.cell(self.rows.at(self.picked.0), self.picked.1).text
+    fn picked_cell(&self) -> Cell<'_> {
+        let row = self.rows.at(self.picked.0);
+        row.map(|row| self.table.cell(row, self.picked.1)).unwrap_or_default()
     }
 
     /// Picks the cell at `position` of the window.
@@ -125,6 +143,7 @@ impl TablePane {
         self.sort = Sort::pressed(self.sort, column);
         self.sorting = None;
         match self.sort {
+            _ if self.parts.is_some() => self.read_part(0, true, cx),
             None => self.put_in_order(None, cx),
             Some(sort) => {
                 let table = self.table.clone();
@@ -141,8 +160,12 @@ impl TablePane {
     /// Shows the rows in `order` from the first of them, or as they are in the file.
     fn put_in_order(&mut self, order: Option<Vec<usize>>, cx: &mut Context<Self>) {
         let picked = self.rows.at(self.picked.0);
-        self.rows.order = order.map(Rc::from);
-        self.picked.0 = self.rows.place(picked);
+        let first = self.table.first_row();
+        self.picked.0 = picked.map_or(0, |picked| match &order {
+            Some(order) => order.iter().position(|&row| row == picked).unwrap_or(0),
+            None => picked.saturating_sub(first),
+        });
+        self.rows = order.map_or(Rows::From(first), |order| Rows::Ordered(order.into()));
         self.scroll.set_offset(point(self.scroll.offset().x, px(0.)));
         cx.notify();
     }
@@ -153,20 +176,21 @@ impl TablePane {
         if event.keystroke.key != "c" || !modifiers.secondary(cx) || modifiers.alt || modifiers.shift {
             return;
         }
-        cx.write_to_clipboard(ClipboardItem::new_string(self.picked_text().to_owned()));
+        cx.write_to_clipboard(ClipboardItem::new_string(self.picked_cell().text.to_owned()));
         cx.stop_propagation();
     }
 
     /// The cell picked: where it is, and its whole text.
     fn render_picked(&self) -> impl IntoElement + use<> {
         let (row, column) = self.picked;
-        let number = self.rows.at(row) + 1;
+        let number = self.rows.number(row);
         let address = if self.table.is_headed() {
             format!("{number} 行め · {}", heading_name(&self.table, column))
         } else {
             format!("{}{number}", column_name(column))
         };
-        let text = SharedString::from(self.picked_text().to_owned());
+        let cell = self.picked_cell();
+        let (said, text) = (cell.said, SharedString::from(cell.text.to_owned()));
         let selector = format!("file-viewer-picked {address} {text}");
         div()
             .debug_selector(move || selector)
@@ -195,6 +219,7 @@ impl TablePane {
                     .min_w_0()
                     .h(px(2. * LINE_HEIGHT))
                     .overflow_y_scroll()
+                    .when(said, |b| b.text_color(MUTED_FG()))
                     .child(text),
             )
     }
@@ -203,11 +228,15 @@ impl TablePane {
 impl Render for TablePane {
     /// In a column that it fills, or takes no more than the height of.
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let cut = self.table.is_cut().then(|| {
-            let said = format!(
-                "大きいので、{} 行めまで表示しています。",
-                with_commas(self.table.row_count())
-            );
+        self.read_in_view(cx);
+        let cut = match &self.parts {
+            Some(parts) => parts.said.clone(),
+            None => self.table.is_cut().then(|| {
+                let rows = with_commas(self.table.row_count());
+                format!("大きいので、{rows} 行めまで表示しています。").into()
+            }),
+        };
+        let cut = cut.map(|said| {
             let selector = format!("file-viewer-cut {said}");
             div()
                 .debug_selector(move || selector)
@@ -240,6 +269,7 @@ impl Render for TablePane {
             .on_key_down(cx.listener(Self::key_down))
             .child(Grid {
                 table: self.table.clone(),
+                kinds: self.kinds.clone(),
                 places: self.places.clone(),
                 rows: self.rows.clone(),
                 sort: self.sort,
@@ -275,7 +305,7 @@ fn heading_name(table: &Table, column: usize) -> String {
     }
 }
 
-fn with_commas(number: usize) -> String {
+pub(super) fn with_commas(number: usize) -> String {
     let digits = number.to_string();
     let mut said = String::new();
     for (i, digit) in digits.chars().enumerate() {
@@ -285,6 +315,11 @@ fn with_commas(number: usize) -> String {
         said.push(digit);
     }
     said
+}
+
+/// The type of the column `column`, where it has one.
+fn kind(kinds: &[SharedString], column: usize) -> Option<&SharedString> {
+    kinds.get(column).filter(|kind| !kind.is_empty())
 }
 
 /// Where the cells of a table are, from the left of the first column and the top of the first row shown.
@@ -298,21 +333,25 @@ struct Places {
 }
 
 impl Places {
-    fn new(table: &Table) -> Self {
+    /// Of `rows` rows shown, whose columns are of the types `kinds`.
+    fn new(table: &Table, rows: usize, kinds: &[SharedString]) -> Self {
         let mut lefts = vec![0.];
         for (column, width) in table.widths().iter().enumerate() {
             let mut text = *width as f32 * CHARACTER;
             if table.is_headed() {
-                let name = text_width(table.cell(0, column).text) as f32 * CHARACTER;
+                let mut name = text_width(table.cell(0, column).text) as f32 * CHARACTER;
+                if let Some(kind) = kind(kinds, column) {
+                    name += ARROW_GAP + text_width(kind) as f32 * CHARACTER;
+                }
                 text = text.max(name + ARROW_GAP + ARROW);
             }
             let width = (text + 2. * PADDING + 1.).max(NARROWEST);
             lefts.push((lefts[lefts.len() - 1] + width).round());
         }
-        let digits = table.row_count().to_string().len() as f32;
+        let digits = (table.first_row() + rows).to_string().len() as f32;
         Self {
             lefts,
-            rows: table.row_count() - table.first_row(),
+            rows,
             gutter: (digits * CHARACTER + 2. * PADDING).round().max(40.),
         }
     }
@@ -356,6 +395,7 @@ impl Places {
 /// shows and the numbers of the rows at its left.
 struct Grid {
     table: Arc<Table>,
+    kinds: Rc<[SharedString]>,
     places: Rc<Places>,
     rows: Rows,
     sort: Option<Sort>,
@@ -391,11 +431,17 @@ impl Grid {
         })
     }
 
-    /// The name the heading gives the column `column`, over the texts of it: pressed, it puts the rows in order.
+    /// The name the heading gives the column `column`, over the texts of it, and its type: pressed, it puts the rows in
+    /// order.
     fn column_heading(&self, column: usize, picked: bool) -> impl Styled + IntoElement + use<> {
         let name = heading_name(&self.table, column);
-        let selector = format!("file-viewer-heading {name}");
-        let numbers = self.table.cell(self.table.first_row(), column).number;
+        let kind = kind(&self.kinds, column).cloned();
+        let selector = match &kind {
+            Some(kind) => format!("file-viewer-heading {name} {kind}"),
+            None => format!("file-viewer-heading {name}"),
+        };
+        // Beside a type, a name starts where the others do.
+        let at_right = kind.is_none() && self.table.cell(self.table.first_row(), column).number;
         let arrow = self.sort.filter(|sort| sort.column == column).map(|sort| {
             let name = if sort.descending { "arrow-down" } else { "arrow-up" };
             icon(name, ARROW, FOREGROUND())
@@ -409,7 +455,16 @@ impl Grid {
             .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
             .hover_now(|b| b.text_color(FOREGROUND()))
-            .child(cell_text(&name).when(numbers, |b| b.text_right()))
+            .child(cell_text(&name).when(at_right, |b| b.text_right()))
+            .children(kind.map(|kind| {
+                div()
+                    .flex_none()
+                    .max_w(relative(0.6))
+                    .truncate()
+                    .tw_text_xs()
+                    .text_color(MUTED_FG())
+                    .child(kind)
+            }))
             .children(arrow)
             .on_click(move |_, _, cx| {
                 pane.update(cx, |pane, cx| pane.sort_by(column, cx)).ok();
@@ -543,7 +598,22 @@ impl Element for Grid {
         let cells = window.with_content_mask(Some(cells_mask), |window| {
             let mut cells = Vec::new();
             for row in rows.clone() {
-                let table_row = self.rows.at(row);
+                let Some(table_row) = self.rows.at(row) else {
+                    if self.rows.is_unread(row) && !columns.is_empty() {
+                        let at = Bounds::from_corners(
+                            point(origin.x, y(row)),
+                            point(origin.x + px(READING_WIDTH), y(row + 1)),
+                        );
+                        let reading = div()
+                            .flex()
+                            .items_center()
+                            .px(px(PADDING))
+                            .text_color(MUTED_FG())
+                            .child("読み込み中…");
+                        cells.push(place(reading, at, window, cx));
+                    }
+                    continue;
+                };
                 let shown = self.table.cells(table_row).enumerate();
                 for (column, cell) in shown.take(columns.end).skip(columns.start) {
                     if cell.text.is_empty() || merged.iter().any(|merged| merged.has(row, column)) {
@@ -556,9 +626,10 @@ impl Element for Grid {
                         right: column,
                     };
                     let selector = format!(
-                        "file-viewer-cell {}{} {}",
+                        "file-viewer-cell{} {}{} {}",
+                        if cell.said { "-said" } else { "" },
                         column_name(column),
-                        table_row + 1,
+                        self.rows.number(row),
                         cell.text
                     );
                     let element = div()
@@ -566,6 +637,7 @@ impl Element for Grid {
                         .flex()
                         .items_center()
                         .px(px(PADDING))
+                        .when(cell.said, |b| b.text_color(MUTED_FG()))
                         .child(cell_text(cell.text).when(cell.number, |b| b.text_right()));
                     cells.push(place(element, area(&at), window, cx));
                 }
@@ -613,7 +685,7 @@ impl Element for Grid {
         });
         let numbers = window.with_content_mask(Some(numbers_mask), |window| {
             let numbers = rows.clone().map(|row| {
-                let number = (self.rows.at(row) + 1).to_string();
+                let number = self.rows.number(row).to_string();
                 let selector = format!("file-viewer-row {number}");
                 let at = Bounds::from_corners(point(origin.x - gutter, y(row)), point(origin.x, y(row + 1)));
                 let heading = heading((picked.top..=picked.bottom).contains(&row));
@@ -678,7 +750,7 @@ mod tests {
         let mut table = TableBuilder::default();
         table.put(0, 1, "123456789012345", true);
         table.put(rows - 1, 0, "end", false);
-        Places::new(&table.done())
+        Places::new(&table.done(), rows, &[])
     }
 
     // Condition 6.

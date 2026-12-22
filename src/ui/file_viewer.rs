@@ -13,6 +13,7 @@
 //! A text that is also drawn as what it says, as a CSV is as a table, is drawn so in the file panel too (`views.rs`).
 
 mod csv;
+mod database;
 mod excel;
 mod formats;
 mod grid;
@@ -21,6 +22,7 @@ mod memory;
 mod reader;
 mod sheets;
 mod sort;
+mod sqlite;
 mod table;
 #[cfg(test)]
 mod tests;
@@ -105,7 +107,7 @@ enum Stage {
     Reading,
     Text(Box<TextPane>),
     Sheets(Box<SheetsPane>),
-    /// A text drawn as what it says, and the text itself unless it is too large to be shown as one.
+    /// A text drawn as what it says, and the text itself unless it is too large to be shown as one. A database has none.
     Drawn(View, Option<Box<TextPane>>),
     /// Why what is in the file is not shown.
     Said(SharedString),
@@ -384,7 +386,11 @@ impl Root {
                 let text = text.map(|text| Box::new(TextPane::new(text, cx)));
                 Stage::Drawn(View::table(table, cx), text)
             }
-            Ok((Contents::Unknown, _)) => Stage::Said(NOT_SHOWN.into()),
+            Ok((Contents::Tables { tables, wal }, bytes)) => {
+                Stage::Drawn(View::database(format, bytes, tables, wal, cx), None)
+            }
+            // Rows are answered to what asks for them alone (`grid/parts.rs`).
+            Ok((Contents::Unknown | Contents::Rows(_), _)) => Stage::Said(NOT_SHOWN.into()),
             Ok((Contents::Refused(why), _)) | Err(why) => Stage::Said(why.into()),
         };
         cx.notify();

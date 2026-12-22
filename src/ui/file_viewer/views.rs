@@ -5,12 +5,16 @@
 //! A text that is also drawn as what it says, as a CSV is as a table: 「表示」 shows that and 「テキスト」 the text, in
 //! the Viewer and in the file panel. To add one: its format in [`PANEL_FORMATS`], and what draws it, in [`View`].
 
+use std::sync::Arc;
+
 use gpui::{AnyElement, AnyView, App, Context, FocusHandle, SharedString, Window, div, prelude::*, px};
 
 use super::super::Root;
 use super::super::theme::{RADIUS_XL, SURFACE, border};
+use super::database::DatabasePane;
 use super::formats::{Contents, Format};
 use super::grid::TablePane;
+use super::sqlite::DatabaseTable;
 use super::table::Table;
 
 /// The formats of `formats.rs` that the file panel reads too. It has the text already, of 1MB at most, and reads it in
@@ -27,6 +31,21 @@ pub(super) struct View {
 impl View {
     pub(super) fn table(table: Table, cx: &mut App) -> Self {
         let pane = cx.new(|cx| TablePane::new(table, cx));
+        Self {
+            focus: pane.read(cx).focus().clone(),
+            drawn: pane.into(),
+        }
+    }
+
+    /// The database `bytes`, read by `format`, of the tables `tables`; `wal`, in WAL mode.
+    pub(super) fn database(
+        format: &'static Format,
+        bytes: Arc<Vec<u8>>,
+        tables: Vec<DatabaseTable>,
+        wal: bool,
+        cx: &mut App,
+    ) -> Self {
+        let pane = cx.new(|cx| DatabasePane::new(format, bytes, tables, wal, cx));
         Self {
             focus: pane.read(cx).focus().clone(),
             drawn: pane.into(),
