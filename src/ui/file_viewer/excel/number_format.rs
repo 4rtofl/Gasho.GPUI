@@ -59,6 +59,8 @@ enum Token {
     /// `E+` (true) or `E-`.
     Exponent(bool),
     General,
+    /// `@`: the text of the cell.
+    Text,
     Year(usize),
     Month(usize),
     Day(usize),
@@ -130,8 +132,15 @@ impl NumberFormat {
             code
         };
         let mut sections = sections(code);
-        // The fourth is for texts, which are shown as they are.
+        // The fourth, and one with `@`, are for texts, which are shown as they are.
         sections.truncate(3);
+        sections.retain(|section| !section.tokens.contains(&Token::Text));
+        if sections.is_empty() {
+            sections.push(Section {
+                condition: None,
+                tokens: vec![Token::General],
+            });
+        }
         Self { sections }
     }
 
@@ -178,6 +187,7 @@ fn is_date(token: &Token) -> bool {
             | Token::Percent
             | Token::Exponent(_)
             | Token::General
+            | Token::Text
     )
 }
 
@@ -279,6 +289,7 @@ fn token<'a>(left: &'a str, before: &[Token]) -> (Option<Token>, &'a str) {
         }
         ',' => (Some(Token::Comma), after),
         '%' => (Some(Token::Percent), after),
+        '@' => (Some(Token::Text), after),
         'E' | 'e' if after.starts_with(['+', '-']) => (Some(Token::Exponent(after.starts_with('+'))), &after[1..]),
         'y' | 'Y' => word(Token::Year(run)),
         'm' | 'M' => word(Token::Month(run)),
@@ -662,7 +673,7 @@ fn show_date(tokens: &[Token], value: f64, from_1904: bool) -> String {
             let name = if hour < 12 { "AM" } else { "PM" };
             name[..if *short { 1 } else { 2 }].into()
         }
-        Token::Digit(_) | Token::Exponent(_) | Token::General => String::new(),
+        Token::Digit(_) | Token::Exponent(_) | Token::General | Token::Text => String::new(),
     });
     shown.collect()
 }
@@ -805,6 +816,10 @@ mod tests {
             ],
         );
         shows("", &[(3., "3")]);
+        // A number in a cell whose format is a text's.
+        shows("@", &[(1234.5, "1234.5"), (-3., "-3")]);
+        shows("0.0;@", &[(-3., "-3.0")]);
+        shows("0\"@\"", &[(3., "3@")]);
     }
 
     #[test]
