@@ -59,9 +59,9 @@ home-waits = ona li wile e sina
 home-notifications = toki kama
 # How many, right after the word before.
 home-notifications-count = { " " }({ $count })
-home-notifications-spread = o lukin e ale
+home-notifications-spread = o open
 home-notifications-stack = o wan
-home-notifications-read = o awen e ni: sina lukin e ale
+home-notifications-read = o lukin pini e ale
 home-notifications-none = toki kama sin li lon ala
 
 ## The tokens

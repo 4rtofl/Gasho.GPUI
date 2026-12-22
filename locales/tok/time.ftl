@@ -9,15 +9,15 @@
 time-just-now = tenpo ni
 time-minutes-ago = { $count } min pini
 time-hours-ago = { $count } h pini
-time-days-ago = tenpo suno { $count } pini
+time-days-ago = suno { $count } pini
 time-minutes-later = { $count } min kama
 time-hours-later = { $count } h kama
-time-days-later = tenpo suno { $count } kama
+time-days-later = suno { $count } kama
 time-today = tenpo suno ni
 time-yesterday = tenpo suno pini
-time-two-days-ago = tenpo suno 2 pini
+time-two-days-ago = suno 2 pini
 time-tomorrow = tenpo suno kama
-time-in-two-days = tenpo suno 2 kama
+time-in-two-days = suno 2 kama
 
 ## How long something has taken so far, in little room
 

@@ -1155,8 +1155,8 @@ home-new-session 3ac0ca90 5fadca66
 home-notifications 4b6ded8a e75ca585
 home-notifications-count 5f6bbb1d f3b6ef81
 home-notifications-none 8e12f78e b2eb7097
-home-notifications-read e19311a7 36e5a89e
-home-notifications-spread c600793b f3801600
+home-notifications-read e19311a7 50893b69
+home-notifications-spread c600793b f2a083f6
 home-notifications-stack c99e8929 fb7f8b63
 home-operation-of-ended c3ac3035 5cc10b31
 home-operation-of-plugin 33b83606 816ea801
@@ -1699,13 +1699,13 @@ tabs-session-of-account 9c76ce39 b7934b67
 tabs-waiting ae6611af 1aaeb5b6
 time-date-time 60f7a794 79e6b3cc
 time-days 6816cd7b d4f08ac1
-time-days-ago 25a635bb 46208ab3
-time-days-later af0f30b0 2ef4d1d6
+time-days-ago 25a635bb 47b596a4
+time-days-later af0f30b0 3c7d27d4
 time-hours 5968145e 6734b3bb
 time-hours-ago 61172669 f9684b26
 time-hours-later b2ce0e14 3ab9c550
 time-hours-minutes afce6cc3 9da0006e
-time-in-two-days 2bc4f2a2 56d05de9
+time-in-two-days 2bc4f2a2 34520f87
 time-just-now 2a986985 f9a156aa
 time-minutes 376b105c c6003f73
 time-minutes-ago 9ca301b9 0953ba56
@@ -1715,7 +1715,7 @@ time-months 7c574578 dc85f2d0
 time-seconds 098503b1 5cd3282d
 time-today 5c9cf5e0 1aa154e5
 time-tomorrow 6450d5f8 7fa8e2fb
-time-two-days-ago 51488fb9 26d2358c
+time-two-days-ago 51488fb9 e3c1e3dd
 time-weekdays 5826b71b b922404a
 time-year-month c852a5d1 95439247
 time-year-month-day 44655270 9c623280
@@ -1874,7 +1874,7 @@ usage-week-limit-of 67d0ba84 4e195bec
 visuals-amount ddf1cb68 dbca6c37
 visuals-being-made 1be50213 46ce1cfa
 visuals-being-made-named 1c8b566e 1bc224ac
-visuals-biggest-drop 4af997d4 6e7917a3
+visuals-biggest-drop 4af997d4 d202811c
 visuals-candles-all 0fac4b1a 14f19d04
 visuals-candles-as-of 2ab2bb77 364c87c9
 visuals-candles-error 61733422 cad2bcee
@@ -2009,7 +2009,7 @@ visuals-show-block f516d120 eb6147b2
 visuals-show-table ce9afc5b 14ca2464
 visuals-since-previous 00153602 8d6f5c42
 visuals-since-previous-period a40acc16 8d6f5c42
-visuals-source cec7b75e a1180a50
+visuals-source cec7b75e c1bf500f
 visuals-stage f7140e93 e487ee24
 visuals-table-bars 69c9d161 c3c5f656
 visuals-table-days df983c63 57f24f71

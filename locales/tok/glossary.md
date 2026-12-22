@@ -59,7 +59,7 @@ toki pona（トキポナ）の訳は、下の「単語」と「名前」だけ�
 | つなぐ・つなぎ直す | `o linja`・`o linja sin` | |
 | フォーク | `o kama tu` | 2 つに分かれる |
 | 信頼する | `o pilin pona` | |
-| 既読にする | `o awen e ni: sina lukin e …` | 使う人が見たことを残す |
+| 既読にする | `o awen e ni: sina lukin e …` | 使う人が見たことを残す。通知の見出しのボタンは、幅が足りないので `o lukin pini e ale`（見終わったことにする） |
 | 予約する | `o pana lon tenpo kama` | あとの時に渡す |
 | タブを固定する | `o awen lon open` | 始めのほうに置いておく |
 
@@ -156,7 +156,7 @@ toki pona（トキポナ）の訳は、下の「単語」と「名前」だけ�
 | 今・さっき | `tenpo ni` |
 | 昨日・今日・明日 | `tenpo suno pini`・`tenpo suno ni`・`tenpo suno kama` |
 | 3 分前・3 分後 | `3 min pini`・`3 min kama` |
-| 3 日前・3 日後 | `tenpo suno 3 pini`・`tenpo suno 3 kama` |
+| 3 日前・3 日後 | `suno 3 pini`・`suno 3 kama` |
 | 週・月・年 | `tenpo esun`・`tenpo mun`・`tenpo sike` |
 | 2026年12月6日 | `sike 2026 mun 12 suno 6` |
 | 日〜土 | `suno`・`mun`・`seli`・`telo`・`kasi`・`mani`・`ma` |

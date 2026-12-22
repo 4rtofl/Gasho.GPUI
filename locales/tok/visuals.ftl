@@ -19,7 +19,7 @@ visuals-hide-table = o len e lipu nanpa
 visuals-copy-json = o pali sama e JSON
 visuals-json-copied = mi pali sama
 # Before where the numbers of a figure come from, such as a command.
-visuals-source = ni li kama tan:
+visuals-source = ni li kama tan:{ " " }
 # While the agent is still writing it. { $name }: the kind of chart, such as Bar Chart.
 visuals-being-made = mi pali e sitelen…
 visuals-being-made-named = mi pali e sitelen… ({ $name })
@@ -76,7 +76,7 @@ visuals-volume = mute esun
 # In a funnel: after the percentage that went through it all, before the two stages the most were lost between, and the
 # change to the stage after.
 visuals-conversion = ale la ni li kama tawa pini
-visuals-biggest-drop = weka nanpa wan:
+visuals-biggest-drop = weka nanpa wan:{ " " }
 visuals-to-next-stage = tawa wan kama
 
 ## A chart of the prices of a stock
