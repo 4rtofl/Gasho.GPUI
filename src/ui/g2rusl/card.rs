@@ -26,6 +26,9 @@ use super::controls::Written;
 use super::send::Pulled;
 use crate::ui::anim::motion_reduced;
 
+#[cfg(test)]
+pub(super) use seen::forget;
+
 /// How many cards are kept as they are, and of how many more their values alone.
 pub(in crate::ui) const KEPT: usize = 64;
 const PUT_AWAY: usize = 512;
@@ -549,5 +552,3 @@ pub(super) mod seen {
         }
     }
 }
-#[cfg(test)]
-pub(super) use seen::forget;

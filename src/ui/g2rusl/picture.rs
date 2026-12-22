@@ -379,7 +379,7 @@ impl Drawing {
                 Drawn::Path { .. } => {
                     let half = n[1] / 2.;
                     let (mut low, mut high) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
-                    for p in n[2..].chunks_exact(2) {
+                    for p in n[2..].as_chunks::<2>().0 {
                         low = (low.0.min(p[0]), low.1.min(p[1]));
                         high = (high.0.max(p[0]), high.1.max(p[1]));
                     }
@@ -437,7 +437,7 @@ impl Drawing {
                     dash,
                 } => {
                     let trace = |mut path: PathBuilder| {
-                        let mut points = n[2..].chunks_exact(2).map(|p| seat.at((p[0], p[1])));
+                        let mut points = n[2..].as_chunks::<2>().0.iter().map(|p| seat.at((p[0], p[1])));
                         let mut next = || points.next().unwrap_or_default();
                         for step in steps {
                             match step {

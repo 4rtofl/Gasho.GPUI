@@ -218,7 +218,8 @@ fn what_is_picked_is_sent_as_the_card_says_it_and_the_card_is_done_with() {
         "{}",
         words()
     );
-    click(&root, cx, "g2-send");
+    assert!(!is_shown(cx, "g2-send"));
+    click(&root, cx, "g2-sent");
     assert_eq!(root.read_with(cx, |root, _| root.resends.len()), 1, "sent once");
     answer(&root, cx, json!({"ok": true}));
     assert!(the_card().is_sent());
@@ -293,6 +294,10 @@ fn pull(root: &Entity<Root>, cx: &mut VisualTestContext, part: f32) {
     let to = point(from.x + way * part, from.y);
     cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
     settle(root, cx);
+    // Let go, it takes its time to its end.
+    for _ in 0..60 {
+        frame(cx, 16);
+    }
 }
 
 // 完了の条件 5
@@ -478,7 +483,10 @@ fn a_clock_stands_still_where_the_os_asks_for_less_motion() {
 fn the_frames_of_a_drawing_do_not_draw_the_conversation_again() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, SUN);
-    frame(cx, 16);
+    // The bars of the sliders come to their colors first.
+    for _ in 0..30 {
+        frame(cx, 16);
+    }
     let (conversation, layer) = drawn_times(&root, cx);
     let before = clock("day");
     for _ in 0..20 {
@@ -648,6 +656,9 @@ fn the_words_of_the_values_now_are_shown_and_the_text_is_copied() {
 fn a_link_opens_an_https_address_alone() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, PARTS);
+    // The card is higher than the window: the focus brings the link into it.
+    tab_until(&root, cx, |at| at.ends_with("g2-link"));
+    settle(&root, cx);
     click(&root, cx, "g2-link");
     assert_eq!(
         cx.opened_url().as_deref(),
