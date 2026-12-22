@@ -751,7 +751,7 @@ mod window {
             sh(r#"cat > /dev/null
                 awk 'BEGIN {
                     printf "{\"sheet\":{\"names\":[\"a\"],\"table\":{\"rows\":["
-                    for (i = 1; i <= 100000; i++) printf "%s\"\177r%d\"", i > 1 ? "," : "", i
+                    for (i = 1; i <= 100000; i++) printf "%s\"\177r%d\"", (i > 1 ? "," : ""), i
                     printf "],\"widths\":[7],\"merged\":[],\"cut\":false}}}"
                 }'"#)
         });
