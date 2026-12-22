@@ -2265,7 +2265,7 @@ mod history {
     use gpui::{TestAppContext, size};
     use serde_json::json;
 
-    use super::super::parts::window_for_test;
+    use super::super::parts::{title_of, window_for_test};
     use super::super::sidebar::heading::tests::{connect, live, machine};
     use super::super::tests::{hub_event, root_for_test};
     use super::*;
@@ -2356,6 +2356,61 @@ mod history {
         root.update(cx, |root, _| {
             assert!(matches!(&live(root).route, Route::Session { session_id, .. } if session_id == "s2"));
             assert_eq!(root.popover, None);
+        });
+    }
+
+    // gasho-web's `title={c.title}` on the row; one without a title has nothing to say.
+    #[test]
+    fn a_past_conversation_s_title_shows_whole_under_the_pointer() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            live(&mut root).machines.list = vec![machine()].into();
+            root.popover = Some(Popover::History);
+            let long = PastConversation {
+                title: Some("起動のフォームで打った名前が消える不具合を調べて、直し方を決める会話の続き".into()),
+                ..past("c1", None, "/app-wt")
+            };
+            let untitled = PastConversation {
+                title: None,
+                ..past("c2", None, "/app-wt")
+            };
+            history(&mut root).list = Some(vec![long, untitled]);
+            root
+        });
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert!(title_of(cx, "history-c1").is_some());
+        assert!(title_of(cx, "history-c2").is_none());
+    }
+
+    // gasho-web's `sendCommand` answers what it cannot send with the reason alone: the past conversations, the tabs'
+    // 「＋」 and a heading's tell it with no words of their own before it.
+    #[test]
+    fn what_cannot_be_sent_says_only_why() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| root_for_test("m1", "s1", cx));
+        root.update(cx, |root, cx| {
+            live(root).machines.list = vec![machine()].into();
+            let unsent = live(root);
+            let why = unsent
+                .send(&gasho_gpui::launch::Launch::at("m1", "/app-wt").message("r", false, &unsent.machines))
+                .expect_err("no gasho-hub in a test")
+                .to_string();
+            let why = Some(why.as_str());
+
+            root.read_tab_history(cx);
+            assert_eq!(history(root).error.take().as_deref(), why);
+            history(root).list = Some(vec![past("c1", None, "/app-wt")]);
+            root.resume_from_tabs("c1", cx);
+            assert_eq!(history(root).error.take().as_deref(), why);
+
+            root.launch_in_worktree_as(None, None, cx);
+            assert_eq!(live(root).tab_launch_error.as_deref(), why);
+            root.launch_in(&worktree::key("m1", "/app"), None, None, cx);
+            let launcher = live(root).launcher.as_ref().expect("the launch form");
+            assert_eq!(launcher.error.as_deref(), why);
         });
     }
 

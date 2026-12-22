@@ -1506,6 +1506,7 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                                         )
                                         .child(
                                             div()
+                                                .debug_selector(|| "registered-repo-path".into())
                                                 .truncate()
                                                 .font_family(MONO)
                                                 .tw_text_xs()
@@ -2053,7 +2054,14 @@ fn render_end_outside(d: &EndOutside, focus: &DialogFocus, layer: &Slots, cx: &C
                             Ping::if_working(s.working),
                             Some(layer),
                         ))
-                        .child(div().flex_1().min_w_0().truncate().child(s.name.clone()))
+                        .child(
+                            div()
+                                .debug_selector(|| format!("end-outside-name-{}", s.session_id))
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(s.name.clone()),
+                        )
                         .when_some(s.time.clone(), |b, t| {
                             b.child(
                                 div()
@@ -4718,6 +4726,28 @@ mod root_tests {
         for field in ["repo-field-m1", "repo-field-m2"] {
             assert!(cx.debug_bounds(field).is_some(), "{field}");
         }
+    }
+
+    // gasho-web's `title`s of the texts these dialogs cut: a registered repository's path, and the name of a conversation
+    // to move to Gasho.
+    #[gpui::test]
+    fn a_registered_path_and_a_conversation_to_move_show_whole_under_the_pointer(app: &mut gpui::TestAppContext) {
+        use super::super::parts::title_of;
+
+        {
+            let path = "/home/me/work/a-folder-of-folders/another-folder-in-it/and-the-repository-at-the-end";
+            let (_, cx) = repos_window(
+                app,
+                vec![
+                    json!({"id": "m1", "name": "box", "connected": true, "repos": [{"path": path}], "folderRepos": []}),
+                ],
+            );
+            assert!(title_of(cx, "registered-repo-path").is_some());
+        }
+        let (root, cx) = confirming_window(app);
+        root.update(cx, |root, cx| root.ask_end_outside("m1", "/repo-wt", cx));
+        cx.run_until_parked();
+        assert!(title_of(cx, "end-outside-name-o1").is_some());
     }
 
     // gasho-web's `MachineRepos`: a working server whose gasho-daemon tells no repositories (`repos` undefined) is too

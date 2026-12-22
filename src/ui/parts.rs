@@ -792,6 +792,24 @@ pub(super) fn window_for_test(
     (root, cx)
 }
 
+/// What says the whole of a cut text (a browser's `title`) once the pointer rests on what `selector` names, `None` where
+/// nothing does; the pointer leaves it again.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn title_of(cx: &mut gpui::VisualTestContext, selector: &'static str) -> Option<gpui::Bounds<Pixels>> {
+    let at = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn"))
+        .center();
+    cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    // Longer than gpui's 500ms.
+    cx.executor().advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    let title = cx.debug_bounds("tooltip");
+    cx.simulate_mouse_move(gpui::point(px(1.), px(1.)), None, gpui::Modifiers::none());
+    cx.run_until_parked();
+    title
+}
+
 /// The pointer the window shows once the mouse is moved to `at`.
 #[cfg(all(test, target_os = "linux"))]
 pub(super) fn cursor_at(cx: &mut gpui::VisualTestContext, at: gpui::Point<Pixels>) -> gpui::CursorStyle {

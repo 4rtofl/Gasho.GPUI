@@ -1848,7 +1848,7 @@ mod root_tests {
     use gpui::{Entity, VisualTestContext, px};
     use serde_json::json;
 
-    use super::super::parts::window_for_test;
+    use super::super::parts::{title_of, window_for_test};
     use super::super::tests::root_for_test;
     use super::super::{CLONE_QUERY, Root, Screen};
     use super::{Action, Dialog, Place, Row, SKELETON_WIDTHS, Step, Tone, actions, elapsed, rows};
@@ -2141,6 +2141,56 @@ mod root_tests {
         let highlight = cx.debug_bounds("spotlight-search-highlight").expect("drawn");
         assert_eq!((highlight.top(), highlight.size.height), (row.top(), row.size.height));
         assert_eq!((row.left() - list.left(), list.right() - row.right()), (px(6.), px(6.)));
+    }
+
+    // gasho-web's list shrinks (`min-h-0 shrink`) in a window too low for the whole palette: the steps under it stay in
+    // the window, down to the lowest a window goes (`window_min_size`).
+    #[gpui::test]
+    fn in_a_low_window_the_list_shrinks_and_the_steps_stay_in_view(app: &mut gpui::TestAppContext) {
+        let (root, cx) = palette_window(app);
+        cx.simulate_resize(gpui::size(px(720.), px(480.)));
+        cx.update(|window, cx| root.update(cx, |root, cx| root.open_clone_palette(window, cx)));
+        cx.run_until_parked();
+        let list = cx.debug_bounds("clone-palette-scroll").expect("drawn");
+        let steps = cx.debug_bounds("clone-palette-steps").expect("drawn");
+        assert!(list.size.height > px(46.) && list.size.height < px(380.), "{list:?}");
+        assert_eq!((steps.top(), steps.size.height), (list.bottom(), px(40.)));
+        assert!(steps.bottom() < px(480.), "{steps:?}");
+    }
+
+    // gasho-web's `title`s: the chips' (the repository as it is cloned; the working server and the whole folder) and the
+    // second line's of a row.
+    #[gpui::test]
+    fn what_the_palette_cuts_shows_whole_under_the_pointer(app: &mut gpui::TestAppContext) {
+        let (root, cx) = palette_window(app);
+        cx.simulate_resize(gpui::size(px(1440.), px(900.)));
+        cx.update(|window, cx| root.update(cx, |root, cx| root.open_clone_palette(window, cx)));
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            let Some(Dialog::ClonePalette(d)) = &mut live.dialog else {
+                panic!("the palette is not open");
+            };
+            d.step = Step::Name {
+                repo: PickedRepo {
+                    spec: "https://github.com/owner/repo.git".into(),
+                    ..picked("owner/repo")
+                },
+                place: place(),
+            };
+            cx.notify();
+        });
+        cx.run_until_parked();
+        for selector in ["clone-palette-chip-repo", "clone-palette-chip-place"] {
+            let chip = cx.debug_bounds(selector).expect("drawn");
+            let title = title_of(cx, selector).unwrap_or_else(|| panic!("{selector} says nothing"));
+            assert!(
+                title.size.width > chip.size.width,
+                "{selector}: more than the chip shows"
+            );
+        }
+        assert!(title_of(cx, "clone-palette-sub-target").is_some());
     }
 
     // Enter picks the row, Backspace in the empty box goes back, ↑↓ go round; the clone, its answers, and what is next.

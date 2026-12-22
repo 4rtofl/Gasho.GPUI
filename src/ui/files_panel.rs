@@ -1338,6 +1338,7 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
                 .child(
                     div()
                         .id(group.clone())
+                        .debug_selector(move || format!("files-crumb-{index}"))
                         .max_w_full()
                         .flex()
                         .items_center()
@@ -1371,6 +1372,7 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
         .when_some(file, |b, file| {
             b.child(separator()).child(
                 div()
+                    .debug_selector(|| "files-crumb-file".into())
                     .flex_none()
                     .max_w_full()
                     .px_1()
@@ -3056,6 +3058,34 @@ mod tests {
         for name in ["cancel-file-create", "submit-file-create"] {
             let button = cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is drawn"));
             assert_eq!(button.size.height, px(36.), "{name}");
+        }
+    }
+
+    // gasho-web's `Breadcrumbs`: a name longer than the panel goes on to the next line (`break-all`), inside the panel.
+    #[test]
+    fn a_name_longer_than_the_panel_wraps_in_the_breadcrumbs() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        let name = format!("{}.md", "a-long-name-".repeat(20));
+        root.update(cx, |root, cx| {
+            root.open_file(format!("{name}/{name}"), cx);
+            root.panel_message(file(&format!("{name}/{name}"), "本文\n"), cx);
+        });
+        cx.run_until_parked();
+        let panel = cx.debug_bounds("panel-heading").expect("the panel's heading");
+        for crumb in ["files-crumb-1", "files-crumb-file"] {
+            let crumb = cx.debug_bounds(crumb).unwrap_or_else(|| panic!("{crumb} is drawn"));
+            assert!(
+                crumb.left() >= panel.left() && crumb.right() <= panel.right(),
+                "{crumb:?} in {panel:?}"
+            );
+            // All of it, on lines of 20px in `py-0.5`: one line holds no more characters than the panel is wide by 5px
+            // each, the narrowest the test's font could be.
+            let lines = (f32::from(crumb.size.height) - 4.) / 20.;
+            assert!(
+                lines >= (name.len() as f32 * 5. / f32::from(panel.size.width)).ceil() && lines >= 2.,
+                "{crumb:?}"
+            );
         }
     }
 

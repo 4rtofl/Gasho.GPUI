@@ -2757,6 +2757,27 @@ mod home_window_tests {
         assert_eq!(stops(&root, cx).len(), 1);
         assert!(cx.debug_bounds("screen-calls").is_none());
 
+        // Its ▼ turns a quarter over 150ms as it closes (`transition-transform`, `-rotate-90`), from pointing down to
+        // pointing right.
+        const DOWN: &str = "screen-chevron-m1/s1/60000-turned-90";
+        const RIGHT: &str = "screen-chevron-m1/s1/60000-turned-0";
+        let drawn_after = |root: &Entity<Root>, cx: &mut VisualTestContext, ms: u64| {
+            cx.executor().advance_clock(std::time::Duration::from_millis(ms));
+            redraw(root, cx);
+        };
+        press(&root, cx, 0);
+        drawn_after(&root, cx, 200);
+        assert!(cx.debug_bounds(DOWN).is_some(), "open");
+        press(&root, cx, 0);
+        assert!(cx.debug_bounds(RIGHT).is_none(), "not at once");
+        drawn_after(&root, cx, 75);
+        assert!(
+            cx.debug_bounds(DOWN).is_none() && cx.debug_bounds(RIGHT).is_none(),
+            "on its way"
+        );
+        drawn_after(&root, cx, 100);
+        assert!(cx.debug_bounds(RIGHT).is_some(), "closed");
+
         // A call opens the session.
         press(&root, cx, 0);
         press(&root, cx, 2);
