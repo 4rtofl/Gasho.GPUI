@@ -66,7 +66,7 @@ impl Category {
         let words = match self {
             Self::General => "Ctrl+Enter で送信する Enter 改行 送信",
             Self::Display => return i18n::text("settings-display-words"),
-            Self::Notify => "デスクトップ通知 この端末に通知する ホームに出す通知 完了 確認待ち 入力待ち エラー",
+            Self::Notify => "ベル デスクトップ通知 この端末に通知する ホームに出す通知 完了 確認待ち 入力待ち エラー",
             Self::Claude => "既定のエージェント 既定のモデル 既定の Effort Opus Fable Sonnet Haiku",
             Self::Codex => "既定のエージェント モデル Effort",
             Self::Antigravity => "既定のエージェント モデル Effort",
@@ -76,7 +76,7 @@ impl Category {
             }
             // Found by the plugins' names and their settings' too (`Row::words`).
             Self::Plugins => "プラグインの設定",
-            Self::About => "バージョン gasho-hub gasho-daemon gasho-gpui コピー 更新",
+            Self::About => "バージョン gasho-hub gasho-daemon gasho-gpui プラグインの API コピー 更新",
         };
         words.into()
     }
@@ -884,6 +884,8 @@ mod tests {
         assert_eq!(ids(&search(&rows, "opus")), [Category::Claude]);
         assert_eq!(ids(&search(&rows, "ＥＦＦＯＲＴ　ｆａｂｌｅ")), [Category::Claude]);
         assert_eq!(ids(&search(&rows, "15px 見本")), [Category::Display]);
+        assert_eq!(ids(&search(&rows, "ベル")), [Category::Notify]);
+        assert_eq!(ids(&search(&rows, "プラグインの API")), [Category::About]);
         // NFKC, as gasho-web's: half-width katakana, with their (han)dakuten, and circled numbers.
         assert_eq!(ids(&search(&rows, "ｵﾌ")), [Category::Notify]);
         assert_eq!(ids(&search(&rows, "ﾊﾞｰｼﾞｮﾝ")), [Category::About]);
