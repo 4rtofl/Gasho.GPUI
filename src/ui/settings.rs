@@ -50,7 +50,6 @@ mod nav;
 
 pub(super) use nav::Category;
 
-const CLAUDE_DEFAULT: &str = "Claude Code の既定";
 /// What the section of a plugin's settings is known by among the sections left open, after it the plugin's id.
 const PLUGIN_KEY: &str = "plugin:";
 const SETTINGS_TIMEOUT: Duration = Duration::from_secs(20);
@@ -2431,11 +2430,22 @@ fn sample(detail: &Detail, size: u16, cx: &Context<Root>) -> Div {
         }))
 }
 
-fn selected_model(current: Option<&str>, offers_fable: bool) -> (Option<&'static str>, &'static str) {
-    model::MODELS
-        .into_iter()
-        .find(|&(id, ..)| id != "default" && Some(id) == current && (id != "fable" || offers_fable))
-        .map_or((None, CLAUDE_DEFAULT), |(id, name, _)| (Some(id), name))
+/// What a new session's default model is called where it is picked from ([`claude_cards`]), as gasho-web's
+/// `useDefaultModel`: as it is kept where it is not there. None for Claude Code's own default.
+fn default_model_name(machines: &[MachineInfo], current: Option<&str>) -> Option<String> {
+    let current = current.filter(|&id| id != "default")?;
+    let name = match default_catalog(machines).filter(|_| gasho_gpui::trial::MODEL_CATALOG) {
+        Some(catalog) => catalog
+            .into_iter()
+            .find(|m| m.value == current)
+            .map(|m| m.display_name)
+            .filter(|name| !name.is_empty()),
+        None => model::MODELS
+            .into_iter()
+            .find(|&(id, ..)| id == current && (id != "fable" || offers_fable(machines)))
+            .map(|(_, name, _)| name.to_owned()),
+    };
+    Some(name.unwrap_or_else(|| current.to_owned()))
 }
 
 fn agent_models<'a>(machines: &'a [MachineInfo], agent: &str) -> Vec<&'a AgentModel> {
@@ -3586,14 +3596,6 @@ mod tests {
             server.join().unwrap();
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
-    }
-
-    #[test]
-    fn fable_selection_falls_back_when_unavailable() {
-        assert_eq!(selected_model(Some("fable"), false), (None, CLAUDE_DEFAULT));
-        assert_eq!(selected_model(Some("fable"), true), (Some("fable"), "Fable"));
-        assert_eq!(selected_model(Some("sonnet"), false), (Some("sonnet"), "Sonnet"));
-        assert_eq!(selected_model(Some("default"), true), (None, CLAUDE_DEFAULT));
     }
 }
 
