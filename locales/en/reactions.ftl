@@ -24,8 +24,11 @@ reactions-never-ran = Never
 ## The list of the Reactions
 
 reactions-new = New Reaction
-# The groups, and the badges of the automations: 停止中 is one paused.
+# The groups.
 reactions-group-draft = Drafts
+reactions-group-enabled = Active
+reactions-group-paused = Paused
+# The badge of one automation.
 reactions-enabled = Active
 reactions-paused = Paused
 reactions-none-yet = No Reactions yet

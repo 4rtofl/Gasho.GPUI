@@ -24,8 +24,11 @@ reactions-never-ran = まだありません
 ## The list of the Reactions
 
 reactions-new = 新しい Reaction
-# The groups, and the badges of the automations: 停止中 is one paused.
+# The groups.
 reactions-group-draft = 作りかけ
+reactions-group-enabled = 有効
+reactions-group-paused = 停止中
+# The badge of one automation.
 reactions-enabled = 有効
 reactions-paused = 停止中
 reactions-none-yet = Reaction はまだありません

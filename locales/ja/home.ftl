@@ -25,6 +25,8 @@ home-sent = 送った指示
 home-tokens = トークン
 # Under the number of the sessions in a state, which: { $names } is two of them, { $count } how many more there are.
 home-names-more = { $names } ほか { $count } 件
+# In place of the names of the sessions, where none is in the state.
+home-names-none = なし
 home-last-day = 過去24時間
 home-last-day-both = 過去24時間（Claude Code と Codex）
 home-last-day-subagents = 過去24時間（サブエージェントを含む）

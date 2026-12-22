@@ -31,6 +31,8 @@ home-sent = Prompts sent
 home-tokens = Tokens
 # Under the number of the sessions in a state, which: { $names } is two of them, { $count } how many more there are.
 home-names-more = { $names } and { $count } more
+# In place of the names of the sessions, where none is in the state.
+home-names-none = None
 home-last-day = Last 24 hours
 home-last-day-both = Last 24 hours (Claude Code and Codex)
 home-last-day-subagents = Last 24 hours (including subagents)

@@ -127,7 +127,7 @@ pub fn summary_of<'a>(rows: impl IntoIterator<Item = (&'a MachineInfo, &'a Sessi
     }
     for state in [&mut summary.busy, &mut summary.waiting, &mut summary.idle] {
         match state.count {
-            0 => state.names = i18n::text("common-none").into(),
+            0 => state.names = i18n::text("home-names-none").into(),
             1 | 2 => {}
             n => {
                 state.names = i18n::text_with(
