@@ -15,10 +15,13 @@ use super::super::conversation_pick::Path;
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
 use super::super::markdown_view::Md;
+use super::super::pickers::Switch;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{Settings, item_look};
 use super::super::sidebar::{add_repo, tiles};
-use super::super::{Detail, Live, Root, SidebarState, dialogs, g2rusl, question_bubble, scheduled, week_pace};
+use super::super::{
+    Detail, Live, Root, SidebarState, dialogs, g2rusl, question_bubble, scheduled, simplify, week_pace,
+};
 
 /// The items the trial features add to the open session's 「＋」 after 「ファイルを添付」, each where the working server
 /// answers it: 「メッセージを予約」 (scheduled-messages, 4rtofl/Gasho.Epic#849) and 「アカウントを切り替え」
@@ -195,4 +198,14 @@ pub(in crate::ui) fn card_answered(
     cx: &mut Context<Root>,
 ) {
     g2rusl::sent(root, session, card, error, cx);
+}
+
+/// 「回答を簡略化」 in the menu of the message box's tools (g2rusl), with what is `picked` for the next message, where the
+/// session's agent takes it.
+pub(in crate::ui) fn simplify_switch(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    picked: Option<bool>,
+) -> Option<Switch> {
+    simplify::switch(machine, session, picked)
 }

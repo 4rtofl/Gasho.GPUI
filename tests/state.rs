@@ -873,6 +873,7 @@ fn session_input_and_permission_answer_are_written_as_gasho_hub_reads_them() {
             effort: None,
             ultracode: None,
             fast: None,
+            simplify: None,
             agent_model: None,
             agent_effort: None,
             files: None,
@@ -2116,7 +2117,7 @@ fn reads_every_field_gasho_web_sends_of_a_session() {
         "worktree": {"path": "/r/app", "repo": "/r/app", "branch": "main"},
         "github": {"owner": "4rtofl", "name": "Gasho.GPUI", "url": "https://github.com/4rtofl/Gasho.GPUI"},
         "prLinks": [{"number": 30, "url": "https://github.com/4rtofl/Gasho.GPUI/pull/30", "repository": "4rtofl/Gasho.GPUI"}],
-        "model": "Opus 5.5", "effort": "high", "ultracode": true, "fast": true, "costUSD": 0.42,
+        "model": "Opus 5.5", "effort": "high", "ultracode": true, "fast": true, "simplify": true, "costUSD": 0.42,
         "tokens": {"input": 1, "output": 2, "cacheWrite": 3, "cacheRead": 4},
         "context": {"used": 64000, "size": 200000, "percent": 32, "at": 1700000000000.0},
         "limits": {"fiveHour": {"percent": 28, "resetsAt": 1700000100000.0}, "at": 1700000000000.0},
@@ -2143,6 +2144,7 @@ fn reads_every_field_gasho_web_sends_of_a_session() {
     assert_eq!(session.effort.as_deref(), Some("high"));
     assert!(session.ultracode);
     assert!(session.fast);
+    assert!(session.simplify);
     assert_eq!(session.cost_usd, Some(0.42));
     let tokens = session.tokens.as_ref().unwrap();
     assert_eq!(
@@ -2174,7 +2176,7 @@ fn a_session_from_an_older_daemon_omits_or_nulls_the_new_fields() {
     let absent: SessionInfo = serde_json::from_str(r#"{"sessionId":"s1","cwd":"/a"}"#).unwrap();
     let null: SessionInfo = serde_json::from_value(json!({
         "sessionId": "s1", "cwd": "/a", "worktree": null, "github": null, "prLinks": null, "model": null,
-        "effort": null, "ultracode": null, "fast": null, "costUSD": null, "tokens": null, "context": null, "limits": null,
+        "effort": null, "ultracode": null, "fast": null, "simplify": null, "costUSD": null, "tokens": null, "context": null, "limits": null,
         "background": null, "awaiting": null, "hibernation": null, "resumeError": null, "launchedBy": null,
         "previousSessionIds": null
     }))
@@ -2437,6 +2439,7 @@ fn the_commands_of_the_session_screen_are_written_as_gasho_hub_reads_them() {
             effort: Some("xhigh".into()),
             ultracode: Some(true),
             fast: Some(false),
+            simplify: Some(true),
             agent_model: None,
             agent_effort: None,
             files: Some(vec![gasho_gpui::state::InputFile {
@@ -2446,7 +2449,7 @@ fn the_commands_of_the_session_screen_are_written_as_gasho_hub_reads_them() {
             via: Some("just-chat".into()),
         }),
         json!({"type":"session.input","requestId":"r1","machine":"m1","sessionId":"s1","text":"hi","model":"opus",
-            "effort":"xhigh","ultracode":true,"fast":false,"files":[{"name":"a.txt","data":"aGk="}],"via":"just-chat"})
+            "effort":"xhigh","ultracode":true,"fast":false,"simplify":true,"files":[{"name":"a.txt","data":"aGk="}],"via":"just-chat"})
     );
     assert_eq!(
         sent(&ClientToHub::SessionFork {

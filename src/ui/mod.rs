@@ -79,6 +79,8 @@ mod sheet;
 #[cfg(feature = "canary")]
 mod shortcuts;
 mod sidebar;
+#[cfg(feature = "canary")]
+mod simplify;
 mod skeleton;
 mod sortable;
 mod split_button;
@@ -921,6 +923,8 @@ pub struct Picks {
     ultracode: Option<bool>,
     /// Claude Code's Fast.
     fast: Option<bool>,
+    /// 「回答を簡略化」, which Gasho Canary alone offers ([`trial::simplify_switch`]).
+    simplify: Option<bool>,
     /// For a session of an agent that lists its own models: one of them, and one of its effort levels.
     agent_model: Option<String>,
     agent_effort: Option<String>,
@@ -948,6 +952,9 @@ impl Picks {
         }
         if self.fast == Some(session.fast) {
             self.fast = None;
+        }
+        if self.simplify == Some(session.simplify) {
+            self.simplify = None;
         }
         if self.agent_model.is_some() && self.agent_model == session.model {
             self.agent_model = None;
@@ -4331,6 +4338,9 @@ impl Root {
                 && gasho_gpui::trial::PROMPT_TOOLS
                 && pickers::fast_offered(machine, session, &next, catalog)
         });
+        let simplify = trial::simplify_switch(machine, session, picks.simplify)
+            .filter(|s| s.pending())
+            .map(|s| s.value);
         // An agent that lists its own models switches among them instead.
         let own = machine
             .agents
@@ -4369,6 +4379,7 @@ impl Root {
             effort,
             ultracode,
             fast,
+            simplify,
             agent_model: own.model,
             agent_effort: own.effort,
             files: attachments.map(|a| a.to_input_files()),
@@ -8535,6 +8546,7 @@ impl Root {
             let pick = match tool {
                 pickers::Tool::Ultracode => &mut detail.picks.ultracode,
                 pickers::Tool::Fast => &mut detail.picks.fast,
+                pickers::Tool::Simplify => &mut detail.picks.simplify,
             };
             *pick = Some(!pick.unwrap_or(now));
         }
