@@ -115,12 +115,46 @@ fn a_code_keeps_the_characters_of_the_server_s_alphabet_in_capitals() {
     assert_eq!(hub::CODE_ALPHABET.len(), 31);
 }
 
+/// gasho-web's `errorText` of a request with no answer.
+const UNREACHABLE: &str = "Gasho サーバーにつながりません。";
+
 #[test]
-fn asks_the_well_known_when_nothing_answers_and_fails_with_it() {
-    assert!(matches!(
-        hub::resolve(&hub::agent(), &closed_url()),
-        Err(Error::Other(_))
-    ));
+fn says_that_nothing_answers_as_gasho_web() {
+    let agent = hub::agent();
+    let resolved = |url: &str| hub::resolve(&agent, url).unwrap_err().to_string();
+    assert_eq!(resolved(&closed_url()), UNREACHABLE);
+    assert_eq!(
+        resolved(&web(closed_url()).url),
+        UNREACHABLE,
+        "the server gasho-web names is down"
+    );
+
+    let (url, device) = (closed_url(), device());
+    for error in [
+        hub::pair(&agent, &url, "desk", "ABCD-1234").unwrap_err(),
+        hub::me(&agent, &url, &device).unwrap_err(),
+        hub::logout(&agent, &url, &device).unwrap_err(),
+        hub::list_devices(&agent, &url, &device).unwrap_err(),
+        hub::fetch_media(&agent, &url, &device, "m1", "s1", "a.png").unwrap_err(),
+    ] {
+        assert_eq!(error.to_string(), UNREACHABLE);
+    }
+}
+
+// gasho-web's `healthProtocol`: a gasho-hub from before it told its protocol (1.0.2) is of protocol 1.
+#[test]
+fn a_hub_that_tells_no_protocol_is_of_protocol_1() {
+    for body in [r#"{"ok":true,"version":"1.0.2"}"#, r#"{"ok":true}"#] {
+        let server = Server::start(move |_| Reply::json(200, body));
+        assert_eq!(
+            hub::resolve(&hub::agent(), &server.url),
+            Ok(server.url.clone()),
+            "{body}"
+        );
+        assert_eq!(server.routes(), ["GET /api/health"]);
+    }
+    let health: Health = serde_json::from_str(r#"{"ok":true}"#).unwrap();
+    assert_eq!(health.protocol, 1);
 }
 
 // Two gasho-webs naming each other: the second's well-known is never asked.
@@ -239,11 +273,36 @@ fn pairing_without_the_cookie_is_an_error() {
     ));
 }
 
+// gasho-web's `errorText`.
 #[test]
-fn passes_on_gasho_hubs_error() {
-    let server = Server::start(|_| Reply::json(400, r#"{"error":"the code is wrong, used or expired"}"#));
-    let err = hub::pair(&hub::agent(), &server.url, "desk", "c").unwrap_err();
-    assert!(err.to_string().contains("the code is wrong, used or expired"), "{err}");
+fn says_why_it_could_not_register_as_gasho_web() {
+    for (status, body, said) in [
+        (
+            400,
+            r#"{"error":"the code is wrong, used or expired"}"#,
+            "コードが正しくないか、使用済みか、期限が切れています。",
+        ),
+        (
+            429,
+            r#"{"error":"too many attempts; wait a few minutes"}"#,
+            "試行が多すぎます。数分待ってから、もう一度入力してください。",
+        ),
+        (
+            401,
+            r#"{"error":"this browser is not registered"}"#,
+            "この端末は登録されていません。",
+        ),
+        (
+            400,
+            r#"{"error":"a name is needed"}"#,
+            "エラー（400）：a name is needed",
+        ),
+        (502, "<html></html>", "エラー（502）：Bad Gateway"),
+    ] {
+        let server = Server::start(move |_| Reply::json(status, body));
+        let error = hub::pair(&hub::agent(), &server.url, "desk", "c").unwrap_err();
+        assert_eq!(error.to_string(), said);
+    }
 }
 
 #[test]
@@ -278,10 +337,6 @@ fn tells_a_revoked_token_from_other_errors() {
     let broken = Server::start(|_| Reply::json(500, r#"{"error":"internal"}"#));
     assert!(matches!(
         hub::me(&hub::agent(), &broken.url, &device()),
-        Err(Error::Other(_))
-    ));
-    assert!(matches!(
-        hub::me(&hub::agent(), &closed_url(), &device()),
         Err(Error::Other(_))
     ));
 }
@@ -377,7 +432,10 @@ fn manages_devices_with_the_cookie_and_no_origin() {
 fn reports_device_api_authentication_and_json_errors() {
     for (status, expected) in [
         (401, Error::Unauthorized),
-        (403, Error::Other("gasho-hub が 403 を返しました: access denied".into())),
+        (
+            403,
+            Error::Other("Gasho サーバーが 403 を返しました: access denied".into()),
+        ),
     ] {
         let server = Server::start(move |_| Reply::json(status, r#"{"error":"access denied"}"#));
         let agent = hub::agent();
@@ -494,10 +552,10 @@ fn tells_401_from_other_failures() {
         Err(Error::Other(message)) => assert!(message.contains("502"), "{message}"),
         other => panic!("{other:?}"),
     }
-    assert!(matches!(
+    assert_eq!(
         hub::fetch_media(&hub::agent(), &closed_url(), &device(), "m1", "s1", "/a.png"),
-        Err(Error::Other(_))
-    ));
+        Err(Error::Unreachable)
+    );
 }
 
 #[test]
