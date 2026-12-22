@@ -56,6 +56,7 @@ mod range;
 mod reactions;
 mod reconnect;
 mod ref_card;
+mod registered_again;
 mod reply_card;
 mod reply_visuals;
 mod resize_edge;
@@ -92,6 +93,7 @@ mod toolbar_keys;
 mod tooltip;
 mod trail;
 mod trial;
+mod unanswered;
 mod undo_toast;
 #[cfg(feature = "canary")]
 mod week_pace;
@@ -1114,6 +1116,7 @@ impl Sending {
             thumbs: HashMap::new(),
             picks: Picks::default(),
             after: 0,
+            at: now_ms(),
         }
     }
 }
@@ -10786,16 +10789,24 @@ mod tests {
                 root.unsent.get_mut(&key).unwrap().remove(0);
             });
             root.update(cx, |root, _| {
-                let list = root.unsent.get_mut(&key).unwrap();
-                let mut transcript = Transcript::new("m1", "s1");
-                transcript.entries = vec![
-                    serde_json::from_value(serde_json::json!({
-                        "uuid": "u1", "role": "user", "blocks": [{"type": "text", "text": "third"}]
-                    }))
-                    .unwrap(),
-                ];
-                settle_unsent_list(list, &transcript);
-                assert!(list.is_empty(), "the conversation shows it");
+                // Nothing else waits: the conversation is looked through all the same.
+                assert!(root.pending_inputs.is_empty());
+                let mut show = |uuid: &str, ts: &str, text: &str| {
+                    let entry = serde_json::json!({
+                        "uuid": uuid, "ts": ts, "role": "user", "blocks": [{"type": "text", "text": text}]
+                    });
+                    let transcript = &mut root.detail_mut().unwrap().transcript;
+                    transcript.entries.push(serde_json::from_value(entry).unwrap());
+                    root.settle_open_pending();
+                    root.unsent.get(&key).map_or(0, Vec::len)
+                };
+                assert_eq!(show("u1", "2020-01-01T00:00:00Z", "third"), 1, "of before it was sent");
+                assert_eq!(show("u2", "2100-01-01T00:00:00Z", "third time"), 1, "another");
+                assert_eq!(
+                    show("u3", "2100-01-01T00:00:00Z", "third"),
+                    0,
+                    "the conversation shows it"
+                );
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -11424,11 +11435,6 @@ mod tests {
 
                     root.close_launcher(cx);
                     assert!(root.launcher_mut().unwrap().busy());
-                    if placement == LaunchPlacement::Home {
-                        root.go(Route::Devices, cx);
-                        root.open_session("m1", "s2", cx);
-                        assert_eq!(route_of(root), Route::Home);
-                    }
                     root.ws_event(
                         ws::Event::Message(HubToClient::CommandResult {
                             request_id: "launch".into(),

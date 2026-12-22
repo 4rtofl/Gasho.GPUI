@@ -379,3 +379,47 @@ mod tests {
         assert_eq!(ids, ["a", "c"]);
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod lost_tests {
+    use gasho_gpui::state::RESULT_LOST;
+    use gasho_gpui::ws;
+    use gpui::TestAppContext;
+
+    use super::super::sidebar::heading::tests::{connect, live, machine};
+    use super::super::tests::root_for_test;
+    use super::*;
+
+    // gasho-web's `endWaits`: the text stays in the box, at the time picked, to be sent again.
+    #[test]
+    fn a_message_can_be_scheduled_or_taken_back_again_after_the_connection_was_lost_in_it() {
+        type Ask = fn(&mut Root, &mut Context<Root>);
+        let asks: [(&str, Ask); 2] = [
+            ("schedule.create", |root, cx| {
+                assert!(root.schedule_input("続けて", cx), "it is one to schedule");
+            }),
+            ("schedule.cancel", |root, cx| root.cancel_scheduled("k1", cx)),
+        ];
+        for (kind, ask) in asks {
+            let mut app = TestAppContext::single();
+            let root = app.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(&mut app, |root, cx| {
+                live(root).machines.list = vec![machine()].into();
+                root.set_value(INPUT, "続けて", cx);
+                root.detail_mut().expect("the session is open").send_at = Some(i64::MAX);
+                let sent = connect(root, kind, cx);
+                ask(root, cx);
+                sent().expect(kind);
+                root.ws_event(ws::Event::Reconnecting { error: "lost".into() }, cx);
+                assert_eq!(root.value(INPUT, cx), "続けて");
+                let detail = root.detail_mut().expect("the session is open");
+                assert_eq!(detail.error.as_deref(), Some(RESULT_LOST), "{kind}");
+                assert_eq!(detail.send_at, Some(i64::MAX));
+
+                let sent = connect(root, kind, cx);
+                ask(root, cx);
+                sent().unwrap_or_else(|| panic!("{kind}, again"));
+            });
+        }
+    }
+}

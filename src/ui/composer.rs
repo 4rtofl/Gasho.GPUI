@@ -3466,6 +3466,7 @@ mod said_tests {
 mod chat_box_tests {
     use std::time::Duration;
 
+    use gasho_gpui::attachment::{AttachmentQueue, IncomingFile};
     use gasho_gpui::state::{CommandResult, HubToClient, NOT_CONNECTED, RESULT_LOST};
     use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
     use serde_json::{Value, json};
@@ -3728,6 +3729,57 @@ mod chat_box_tests {
         });
         root.update(cx, |root, cx| root.dismiss_unsent(cx));
         assert!(bounds(&root, "composer-unsent", cx).is_none());
+    }
+
+    // gasho-web's `putBack`: the box takes the files that fit beside its own, and the others stay to put back.
+    #[test]
+    fn the_files_of_an_input_put_back_go_beside_those_in_the_box_as_many_as_fit() {
+        let files = |names: &[&str]| {
+            let mut queue = AttachmentQueue::default();
+            let incoming = names.iter().map(|name| IncomingFile {
+                name: (*name).into(),
+                mime: None,
+                dedup: None,
+                bytes: vec![0],
+            });
+            queue.add_incoming(incoming.collect(), vec![], false);
+            queue
+        };
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        let key = ("m1".to_owned(), "s1".to_owned());
+        root.update(cx, |root, cx| {
+            let mut sending = Sending::for_test(("m1", "s1"), "r1", "見て");
+            sending.attachments = files(&["a", "b"]);
+            root.sending_inputs.push(sending);
+            root.clear_inflight_inputs();
+            root.detail_mut().expect("the session is open").attachments = files(&["1", "2", "3", "4"]);
+            root.inputs[INPUT].update(cx, |input, cx| input.set_text("書きかけ", cx));
+        });
+        let put_back = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                root.update(cx, |root, cx| {
+                    root.put_back_unsent(window, cx);
+                    (
+                        root.inputs[INPUT].read(cx).text().to_owned(),
+                        root.detail_ref().expect("the session is open").attachments.names(),
+                        root.unsent.get(&key).map(|list| list[0].attachments.names()),
+                    )
+                })
+            })
+        };
+        let names = |names: &[&str]| names.iter().map(|&n| n.to_owned()).collect::<Vec<_>>();
+        let full = (
+            "書きかけ\n見て".to_owned(),
+            names(&["1", "2", "3", "4", "a"]),
+            Some(names(&["b"])),
+        );
+        assert_eq!(put_back(cx), full);
+        assert_eq!(put_back(cx), full, "no room: nothing is lost");
+        root.update(cx, |root, _| {
+            root.detail_mut().expect("the session is open").attachments.remove(1);
+        });
+        assert_eq!(put_back(cx), (full.0, names(&["2", "3", "4", "a", "b"]), None));
     }
 
     // gasho-web's `submit`: the box is emptied and the text is in the history as it is sent, and another can be sent

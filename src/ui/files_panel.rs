@@ -700,6 +700,28 @@ impl Root {
         };
     }
 
+    /// Edits the file at `path` of the session s1 of m1 into `text`, not saved.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn write_file_for_test(&mut self, path: &str, text: &str, cx: &mut Context<Self>) {
+        let key = FileKey {
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            path: path.into(),
+        };
+        self.start_draft(key.clone(), EditableText::new(""), None, cx);
+        self.files.drafts[&key]
+            .input
+            .update(cx, |input, cx| input.set_text(text, cx));
+    }
+
+    /// What the file at `path` of the session s1 of m1 was edited into, while it is not saved.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn file_written_for_test(&self, path: &str, cx: &App) -> Option<String> {
+        (self.files.drafts.iter())
+            .find(|(key, _)| key.machine == "m1" && key.session_id == "s1" && key.path == path)
+            .map(|(_, draft)| draft.input.read(cx).text().to_owned())
+    }
+
     /// Writes how the file panel shows its text into `gpui.json`.
     fn keep_file_flags(&mut self) {
         let (wrap, source) = (self.files.wrap, self.files.source);
