@@ -19,7 +19,11 @@ pub struct Phrase {
     pub lang: &'static str,
 }
 
-/// gasho-web's words by their languages, in its order: a language's place picks it.
+/// How many of the languages of [`phrases`] are gasho-web's: the first ones, which it picks among.
+const OF_GASHO_WEB: usize = 6;
+
+/// The words by their languages: gasho-web's in its order, where a language's place picks it, then those of the other
+/// languages the screens can be in.
 fn phrases() -> &'static [(&'static str, Vec<&'static str>)] {
     static PHRASES: OnceLock<Vec<(&str, Vec<&str>)>> = OnceLock::new();
     PHRASES.get_or_init(|| {
@@ -36,14 +40,14 @@ fn phrases() -> &'static [(&'static str, Vec<&'static str>)] {
 }
 
 impl Phrase {
-    /// The word for `seed` (`<session>/<start of the work>`): each language as likely as the others, then each of
-    /// its words. On screens in another language than Japanese, of the words in that language alone, or in English
-    /// where it has none (4rtofl/Gasho.Epic#1290).
+    /// The word for `seed` (`<session>/<start of the work>`): each language of gasho-web's as likely as the others,
+    /// then each of its words. On screens in another language than Japanese, of the words in that language alone, or in
+    /// English where it has none (4rtofl/Gasho.Epic#1290).
     pub fn pick(seed: &str) -> Self {
         let phrases = phrases();
         let used = i18n::in_use();
         let (lang, list) = if *used == JAPANESE {
-            &phrases[hash(&format!("lang:{seed}")) as usize % phrases.len()]
+            &phrases[hash(&format!("lang:{seed}")) as usize % OF_GASHO_WEB]
         } else {
             let of = |tag: &str| phrases.iter().find(|(lang, _)| *lang == tag);
             (of(used.tag).or_else(|| of(ENGLISH.tag))).expect("English has its words")
