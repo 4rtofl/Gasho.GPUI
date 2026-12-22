@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The cards of G2RUSL in the window (4rtofl/Gasho.GPUI#785): each test names the condition of the issue it is for
-//! (完了の条件). The texts are gasho-daemon's own (`tests/fixtures/g2rusl`).
+//! (完了の条件). The texts are gasho-daemon's own (`tests/fixtures/g2rusl`). Those of 4rtofl/Gasho.GPUI#787 are in
+//! `window_tests/sound.rs`.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -19,6 +20,8 @@ use crate::ui::parts::drawn;
 use crate::ui::tab_stops::session_tests::{self as keys, at, hub, press_and_let_go, redraw, tab_until};
 use crate::ui::{Root, Screen};
 
+mod sound;
+
 const BEATS: &str = include_str!("../../../tests/fixtures/g2rusl/beats.g2");
 const CHECKLIST: &str = include_str!("../../../tests/fixtures/g2rusl/checklist.g2");
 const CHOOSE: &str = include_str!("../../../tests/fixtures/g2rusl/choose.g2");
@@ -29,6 +32,7 @@ const LIVE: &str = include_str!("../../../tests/fixtures/g2rusl/live.g2");
 const PARTS: &str = include_str!("../../../tests/fixtures/g2rusl/parts.g2");
 const PEOPLE: &str = include_str!("../../../tests/fixtures/g2rusl/people.g2");
 const RETRY: &str = include_str!("../../../tests/fixtures/g2rusl/retry.g2");
+const SEQ: &str = include_str!("../../../tests/fixtures/g2rusl/seq.g2");
 const SUN: &str = include_str!("../../../tests/fixtures/g2rusl/sun.g2");
 
 /// A card whose button is pulled, not pressed.
@@ -142,7 +146,7 @@ fn a_card_is_drawn_in_place_of_its_ticket_and_the_words_around_it_stay() {
 // 完了の条件 1: every kind of part is drawn, and none makes the window fail, on every ground.
 #[test]
 fn every_part_and_every_kind_of_drawing_is_drawn() {
-    for source in [BEATS, CHECKLIST, CHOOSE, GEAR, HELIX, PARTS, PEOPLE, RETRY, SUN] {
+    for source in [BEATS, CHECKLIST, CHOOSE, GEAR, HELIX, PARTS, PEOPLE, RETRY, SEQ, SUN] {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, source);
         assert!(is_shown(cx, "g2-card"), "{source}");
