@@ -64,6 +64,8 @@ mod session_remove;
 mod session_rename;
 #[cfg(feature = "canary")]
 pub(super) mod switch_account;
+#[cfg(all(test, target_os = "linux"))]
+mod text_tests;
 use super::accounts::unified::{self, Provider};
 pub use account_add::AccountAdd;
 use bulk_remove::BulkRemove;
@@ -856,21 +858,22 @@ impl Dialog {
                 let field = inputs[REACTION_NAME].read(cx);
                 let free = d.busy.is_none();
                 stops.push(control(Control::Close, free));
-                stops.push((Stop::Field(REACTION_NAME), true));
                 if d.picks_server(live) {
                     stops.push(control(Control::ReactionServer, free));
                 }
+                stops.push((Stop::Field(REACTION_NAME), true));
                 stops.push(control(reaction::EMOJI, free));
                 stops.push(control(Control::Cancel, free));
                 stops.push(control(
                     Control::Confirm,
-                    d.ready(field.text()) && !field.is_composing(),
+                    d.ready(field.text(), d.automations(live)) && !field.is_composing(),
                 ));
             }
             #[cfg(feature = "canary")]
             Self::Schedule(d) => {
                 let free = d.busy.is_none();
-                let today = gasho_gpui::schedule::day_of(d.now, d.offset);
+                let today = gasho_gpui::schedule::day_of(d.now, d.clock);
+                stops.push(control(Control::Close, free));
                 stops.push(control(
                     Control::ScheduleMonth(false),
                     free && d.month > gasho_gpui::schedule::first_of_month(today, 0),
@@ -1214,6 +1217,7 @@ fn title(
         .child(pressable(
             div()
                 .id("dialog-close")
+                .debug_selector(|| "dialog-close".into())
                 .flex_none()
                 .rounded(px(RADIUS_SM))
                 // The border its focus shows takes a pixel of the padding: it stays the same size.
@@ -1544,6 +1548,9 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                                         )
                                         .child(
                                             div()
+                                                .id(("registered-repo-path", i))
+                                                .debug_selector(|| "registered-repo-path".into())
+                                                .tooltip(super::tooltip::text(r.path.clone()))
                                                 .truncate()
                                                 .font_family(MONO)
                                                 .tw_text_xs()
@@ -1693,11 +1700,14 @@ fn render_worktree_name(
         ))
         .child(
             div()
+                .id("worktree-name-place")
+                .debug_selector(|| "worktree-name-place".into())
                 .mt_3()
                 .truncate()
                 .font_family(MONO)
                 .tw_text_xs()
                 .text_color(MUTED_FG())
+                .tooltip(super::tooltip::text(d.path.clone()))
                 .child(mono_text(format!("{} · {}", d.origin, d.machine_name))),
         )
         .child(div().mt_4().child(field_label("名前").child(inputs[WORKTREE_NAME].clone())))
@@ -1751,21 +1761,29 @@ fn render_worktree_names(
     let changes = name_changes(&plan);
     let ready = worktree_names_ready(d, changes, inputs, cx);
     let muted = |text: String| div().flex_1().min_w_0().truncate().text_color(MUTED_FG()).child(text);
-    let rows = plan.into_iter().map(|p| {
+    // A name, cut where it does not fit and told in full under the pointer.
+    let named = |part: &'static str, i: usize, name: String| {
+        div()
+            .id((part, i))
+            .debug_selector(move || format!("{part}-{i}"))
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .tooltip(super::tooltip::text(name.clone()))
+            .child(name)
+    };
+    let rows = plan.into_iter().enumerate().map(|(i, p)| {
         let error = d.failed.get(&p.key).cloned().or(match &p.after {
             Renamed::Refused { error, .. } => Some(error.clone().into()),
             _ => None,
         });
         let after = match p.after {
-            Renamed::Named(name) => div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
+            Renamed::Named(name) => named("worktree-names-after", i, name)
                 .font_weight(FontWeight::MEDIUM)
-                .child(name),
-            Renamed::Cleared => muted(format!("{}（名前を消す）", p.label)),
-            Renamed::Refused { after, .. } => div().flex_1().min_w_0().truncate().child(after),
-            Renamed::Unchanged => muted("変わりません".to_owned()),
+                .into_any_element(),
+            Renamed::Cleared => muted(format!("{}（名前を消す）", p.label)).into_any_element(),
+            Renamed::Refused { after, .. } => named("worktree-names-after", i, after).into_any_element(),
+            Renamed::Unchanged => muted("変わりません".to_owned()).into_any_element(),
         };
         div()
             .px_2()
@@ -1778,7 +1796,7 @@ fn render_worktree_names(
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().truncate().child(p.before))
+                    .child(named("worktree-names-before", i, p.before))
                     .child(icon("arrow-right", 14., MUTED_FG()))
                     .child(after),
             )
@@ -1984,7 +2002,19 @@ fn render_worktree_remove(
                                 *ping,
                                 Some(layer),
                             ))
-                            .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("worktree-remove-name-{id}")))
+                                    .debug_selector({
+                                        let id = format!("worktree-remove-name-{id}");
+                                        move || id
+                                    })
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .tooltip(super::tooltip::text(name.clone()))
+                                    .child(name.clone()),
+                            )
                     }))
                     .scrollbars(),
             )
@@ -3736,6 +3766,16 @@ impl Root {
         true
     }
 
+    /// The name is written again: what was refused for the last one no longer stands.
+    pub(super) fn worktree_name_edited(&mut self, cx: &mut Context<Self>) {
+        if let Some(Dialog::WorktreeName(d)) = self.live_mut().and_then(|l| l.dialog.as_mut())
+            && d.busy.is_none()
+            && d.error.take().is_some()
+        {
+            cx.notify();
+        }
+    }
+
     /// The text to replace or what replaces it was edited: what failed is for the replacing before.
     pub(super) fn names_edited(&mut self, cx: &mut Context<Self>) {
         if let Some(Dialog::WorktreeNames(d)) = self.live_mut().and_then(|l| l.dialog.as_mut())
@@ -4804,6 +4844,18 @@ mod root_tests {
         for field in ["repo-field-m1", "repo-field-m2"] {
             assert!(cx.debug_bounds(field).is_some(), "{field}");
         }
+    }
+
+    // gasho-web's `title` of a registered repository's path, which the list cuts.
+    #[gpui::test]
+    fn a_registered_repository_s_whole_path_is_said_under_the_pointer(app: &mut gpui::TestAppContext) {
+        let path = "/home/me/work/a-folder-of-folders/another-folder-in-it/and-the-repository-at-the-end";
+        let (_, cx) = repos_window(
+            app,
+            vec![json!({"id": "m1", "name": "box", "connected": true, "repos": [{"path": path}], "folderRepos": []})],
+        );
+        let (said, _) = super::super::tooltip::said_over(cx, "registered-repo-path").expect("the whole path");
+        assert_eq!(said, path);
     }
 
     // gasho-web's `MachineRepos`: a working server whose gasho-daemon tells no repositories (`repos` undefined) is too

@@ -17,6 +17,7 @@ use gpui::{AnyElement, App, SharedString, Window, canvas, div, hsla, prelude::*,
 use serde_json::Value;
 
 use super::data_table;
+use crate::ui::conversation_pick::{Kind, Path};
 use crate::ui::detail::VisualTurn;
 use crate::ui::markdown_view::{Md, sideways_only};
 use crate::ui::theme::{BACKGROUND, alpha, css_shadow, rgb, with_ring};
@@ -33,7 +34,7 @@ fn animated(turn: VisualTurn, reduced: bool) -> bool {
     turn != VisualTurn::Past && !reduced
 }
 
-pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
+pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyElement> {
     let animate = animated(md.visual_turn, anim::motion_reduced(md.cx));
     let id = SharedString::from(format!("{key}-part"));
     let part = match spec["component"].as_str()? {
@@ -344,6 +345,10 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
             id,
             spec: spec.clone(),
             animate,
+            texts: data_table::Texts {
+                picks: md.picks.clone(),
+                table: path.inside(format!("{key}-part"), Kind::Block),
+            },
         }
         .into_any_element(),
         _ => return None,
