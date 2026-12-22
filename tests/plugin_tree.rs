@@ -157,6 +157,7 @@ fn each_part_of_revision_1_draws_its_elements_and_texts() {
             json!({"title": "見出し", "trailing": [], "children": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 17, 19, 23, 25, 27, 29, 30, 31, 32, 35]}),
         ),
         node("scroll", json!({"maxHeight": 400, "child": 36})),
+        column(&[37]),
     ];
     let t = tree(nodes);
     // Every part of revision 1 is read as itself, none as unknown.
