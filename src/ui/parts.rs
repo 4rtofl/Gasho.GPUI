@@ -843,6 +843,67 @@ pub(super) fn cursor_at(cx: &mut gpui::VisualTestContext, at: gpui::Point<Pixels
         .unwrap_or_else(|e| panic!("a pointer over {at:?}: {e}, in {window}"))
 }
 
+/// A box the window painted: its ground and the color of its border as 0xRRGGBBAA, 0 without one, and the sides its
+/// border is on (the top, the right, the bottom and the left).
+#[cfg(all(test, target_os = "linux"))]
+#[derive(Debug, PartialEq)]
+pub(super) struct PaintedBox {
+    pub(super) bounds: gpui::Bounds<Pixels>,
+    pub(super) ground: u32,
+    pub(super) border: u32,
+    pub(super) sides: [bool; 4],
+}
+
+/// `color` as 0xRRGGBBAA.
+#[cfg(all(test, target_os = "linux"))]
+fn painted_hex(color: gpui::Hsla) -> u32 {
+    let color = gpui::Rgba::from(color);
+    (super::theme::to_hex(color) << 8) | (color.a * 255.).round() as u32
+}
+
+/// The boxes the window painted last, each once: gpui paints one with round corners in pieces, each masked to its part
+/// of the whole.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn painted_boxes(cx: &mut gpui::VisualTestContext) -> Vec<PaintedBox> {
+    let (scale, quads) = cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
+    let mut boxes = Vec::new();
+    for quad in quads {
+        let widths = quad.border_widths;
+        let sides = [widths.top, widths.right, widths.bottom, widths.left].map(|width| width.0 > 0.);
+        let painted = PaintedBox {
+            bounds: quad.bounds.map(|at| px(at.0 / scale)),
+            ground: quad.background.as_solid().map_or(0, painted_hex),
+            border: if sides.contains(&true) {
+                painted_hex(quad.border_color)
+            } else {
+                0
+            },
+            sides,
+        };
+        if !boxes.contains(&painted) {
+            boxes.push(painted);
+        }
+    }
+    boxes
+}
+
+/// The lines 1 wide the window painted last, with their colors as 0xRRGGBBAA: a box as thin as that, and a side of the
+/// border of a box without round corners, which gpui paints as the box in the border's color, masked to that side.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn painted_lines(cx: &mut gpui::VisualTestContext) -> Vec<(gpui::Bounds<Pixels>, u32)> {
+    let (scale, quads) = cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
+    quads
+        .into_iter()
+        .filter(|quad| quad.corner_radii == gpui::Corners::default() && quad.border_widths == gpui::Edges::default())
+        .filter_map(|quad| {
+            let seen = quad.bounds.intersect(&quad.content_mask.bounds);
+            let seen = seen.map(|at| px(at.0 / scale));
+            let thin = seen.size.width == px(1.) || seen.size.height == px(1.);
+            thin.then(|| (seen, quad.background.as_solid().map_or(0, painted_hex)))
+        })
+        .collect()
+}
+
 /// How many times each view was drawn, for the tests to tell a view drawn anew from one gpui drew from its cache.
 #[cfg(all(test, target_os = "linux"))]
 pub(super) mod drawn {
