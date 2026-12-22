@@ -45,6 +45,7 @@ use gpui::{
 use super::agent_activity::{self, Part, Status, Title};
 use super::anim::{self, Motion, Slots, mix_oklab, motion_reduced};
 use super::clock::Clock;
+use super::conversation_pick::{Kind, TextPicks};
 use super::detail::{self, CallShown, Files, Layout, chat_px, place, tool_summary};
 use super::icons::icon;
 use super::session_tabs::agent_mark_sized;
@@ -111,19 +112,20 @@ pub(super) fn background_in_conversation(live: &Live, paged: bool) -> bool {
         && shown()
 }
 
+/// The model a card says `session` runs: "Opus 5.5 CVP" while it runs in the Cyber Verification Program on an Opus, a
+/// Sonnet or a Mythos (the Beta feature cvp-model-label).
+pub(super) fn model_of(session: &SessionInfo) -> Option<SharedString> {
+    let name = reply_turns::model_label(session.model.as_deref())?;
+    let cvp = reply_turns::session_cvp(session, gasho_gpui::trial::CVP_MODEL_LABEL);
+    Some(reply_turns::cvp_model_label(name, cvp).into())
+}
+
 /// What the cards of the open session say.
 pub(super) fn cards_of(live: &Live) -> Option<CardsOf> {
     let (machine, session) = live.open_session()?;
     let detail = live.detail.as_ref()?;
     Some(CardsOf {
-        // "Opus 5.5 CVP" while it runs in the Cyber Verification Program on an Opus, a Sonnet or a Mythos (the Beta
-        // feature cvp-model-label).
-        model: reply_turns::model_label(session.model.as_deref())
-            .map(|name| {
-                let cvp = reply_turns::session_cvp(session, gasho_gpui::trial::CVP_MODEL_LABEL);
-                reply_turns::cvp_model_label(name, cvp)
-            })
-            .map(Into::into),
+        model: model_of(session),
         speaker: SharedString::from(agent_speaker(session.agent()).to_owned()),
         can_send: machine.connected,
         agent: SharedString::from(session.agent().to_owned()),
@@ -143,7 +145,7 @@ pub(super) fn cards_of(live: &Live) -> Option<CardsOf> {
 /// conversation open (`detail`).
 pub(super) fn cards_of_post(machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> CardsOf {
     CardsOf {
-        model: reply_turns::model_label(session.model.as_deref()).map(Into::into),
+        model: model_of(session),
         speaker: SharedString::from(agent_speaker(CLAUDE).to_owned()),
         can_send: false,
         agent: SharedString::from(CLAUDE),
@@ -521,7 +523,7 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
         })
         .child(header);
     if let Some(title) = turn.title {
-        card = card.child(heading(key, title, scale).into_any_element());
+        card = card.child(heading(key, title, &drawn.detail.text_picks, scale).into_any_element());
     }
     if !body.is_empty() {
         card = card.child(
@@ -780,7 +782,7 @@ fn state(
 /// What the header says of how the turn goes (`STATUS_LABELS`).
 /// A page's heading in its card (`CardHeading`, `mt-2.5 text-[18px] leading-snug font-semibold`): ✦ before a heading
 /// Haiku made (`mr-1.5 text-[0.7em]`).
-fn heading(key: &str, title: &TurnTitle, scale: f32) -> impl IntoElement + use<> {
+fn heading(key: &str, title: &TurnTitle, picks: &TextPicks, scale: f32) -> impl IntoElement + use<> {
     div()
         .debug_selector(|| "reply-card-heading".into())
         .mt(px(10.))
@@ -802,7 +804,11 @@ fn heading(key: &str, title: &TurnTitle, scale: f32) -> impl IntoElement + use<>
                     .child("✦"),
             )
         })
-        .child(div().min_w_0().child(title.text.clone()))
+        .child(
+            div()
+                .min_w_0()
+                .child(picks.text_in(Kind::Block, format!("reply-heading-{key}"), title.text.clone())),
+        )
 }
 
 fn status_label(status: ReplyStatus) -> &'static str {
