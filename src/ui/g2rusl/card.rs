@@ -23,7 +23,7 @@ use gasho_gpui::reply_visual::cards::layout;
 use gpui::{App, EntityId, SharedString, Window};
 
 use super::controls::Written;
-use super::send::Pulled;
+use super::pull::Pulled;
 use crate::ui::anim::motion_reduced;
 
 #[cfg(all(test, target_os = "linux"))]

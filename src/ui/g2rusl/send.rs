@@ -8,17 +8,14 @@
 //! A card a message was sent from is done with: it says 「送りました」, and is worked no more, until the message is
 //! known not to have been sent.
 
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::Arc;
 
-use egpui::{DragConfirmSize, DragToConfirm};
 use g2rusl::tree::{Reset, Send, SendStyle};
-use gpui::{AnyElement, App, Entity, FontWeight, SharedString, WeakEntity, Window, div, prelude::*, px, relative};
+use gpui::{AnyElement, App, FontWeight, SharedString, WeakEntity, div, prelude::*, px, relative};
 
 use super::card::Card;
 use super::parts::Ui;
-use super::themed::themed;
+use super::pull::{Pull, WIDEST};
 use crate::ui::Root;
 use crate::ui::anim::{HoverColorsExt, mix_oklab};
 use crate::ui::focus_ring::FocusRingExt;
@@ -27,11 +24,9 @@ use crate::ui::tab_stops::BUTTON_KEYS;
 use crate::ui::theme::rgb;
 
 const NOT_CONNECTED: &str = "接続していないため、送れませんでした。";
-const SENT: &str = "送りました";
-/// The widest a pull is.
-const PULL: f32 = 384.;
+pub(super) const SENT: &str = "送りました";
 /// The green of what was sent.
-const DONE: u32 = 0x10b981;
+pub(super) const DONE: u32 = 0x10b981;
 
 /// Sends `text` to the session `card` is in, as a message written there.
 fn send_words(root: &WeakEntity<Root>, card: &Card, text: &Arc<str>, cx: &mut App) {
@@ -57,72 +52,6 @@ fn send_words(root: &WeakEntity<Root>, card: &Card, text: &Arc<str>, cx: &mut Ap
     card.redraw(cx);
 }
 
-/// What is pulled to send, kept as long as its card is.
-pub(super) struct Pulled {
-    track: Entity<DragToConfirm>,
-    /// What it sends: the words shown now.
-    text: Rc<RefCell<Arc<str>>>,
-    /// How it was drawn last: sent from, and not to be pulled.
-    was: (bool, bool),
-}
-
-#[derive(IntoElement)]
-struct Pull {
-    card: Rc<Card>,
-    root: WeakEntity<Root>,
-    id: SharedString,
-    label: SharedString,
-    text: Arc<str>,
-    sent: bool,
-    enabled: bool,
-}
-
-impl RenderOnce for Pull {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let is = (self.sent, !self.enabled);
-        let kept = (self.card.pulled.borrow().get(&self.id)).map(|p| (p.track.clone(), p.text.clone(), p.was));
-        // Whether it can be pulled is set as it is made: made anew for that, but not as it is let go at its end.
-        if let Some((track, text, was)) = kept.filter(|(_, _, was)| was.1 == is.1) {
-            text.replace(self.text);
-            if was.0 != is.0 {
-                track.update(cx, |track, cx| track.set_confirmed(is.0, cx));
-                if let Some(pulled) = self.card.pulled.borrow_mut().get_mut(&self.id) {
-                    pulled.was = is;
-                }
-            }
-            return track;
-        }
-        let text = Rc::new(RefCell::new(self.text));
-        let (card, root, words) = (Rc::downgrade(&self.card), self.root, text.clone());
-        let label = self.label;
-        let track = cx.new(|cx| {
-            DragToConfirm::new(cx)
-                .size(DragConfirmSize::Lg)
-                .label(format!("引いて、{label}"))
-                .confirmed_label(SENT)
-                .auto_reset_delay(0)
-                .is_confirmed(is.0)
-                .disabled(is.1)
-                .on_confirm(move |_, cx| {
-                    let (card, root, text) = (card.clone(), root.clone(), words.borrow().clone());
-                    // Once the track is done with what it was pulled by: this changes it.
-                    cx.defer(move |cx| {
-                        if let Some(card) = card.upgrade() {
-                            send_words(&root, &card, &text, cx);
-                        }
-                    });
-                })
-        });
-        let pulled = Pulled {
-            track: track.clone(),
-            text,
-            was: is,
-        };
-        self.card.pulled.borrow_mut().insert(self.id, pulled);
-        track
-    }
-}
-
 pub(super) fn send(ui: &Ui, button: &Send) -> AnyElement {
     let colors = ui.colors;
     let enabled = button.enabled && !ui.sent;
@@ -143,19 +72,21 @@ pub(super) fn send(ui: &Ui, button: &Send) -> AnyElement {
     let (id, selector) = ui.id("send");
     let control = if button.starts {
         let holder = ui.md.detail.figures.stop(id.clone(), ui.md.cx);
+        let root = ui.md.cx.weak_entity();
         let pull = Pull {
             card: ui.card.clone(),
-            root: ui.md.cx.weak_entity(),
             id: id.clone(),
             label: button.label.to_string().into(),
             text: button.text.clone(),
             sent,
             enabled: enabled || sent,
+            colors,
+            act: move |card: &Card, text: &Arc<str>, cx: &mut App| send_words(&root, card, text, cx),
         };
-        let track = holder.around(div().id(id)).w_full().max_w(px(PULL));
+        let track = holder.around(div().id(id)).w_full().max_w(px(WIDEST));
         ui.mark(track, "g2-pull")
             .when(sent, |track| track.child(ui.mark(div(), "g2-sent").absolute().size_0()))
-            .child(themed(colors.egpui(colors.ink), pull))
+            .child(pull)
             .into_any_element()
     } else if sent {
         let green = rgb(DONE).into();

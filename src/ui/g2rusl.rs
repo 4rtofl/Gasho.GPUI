@@ -21,6 +21,7 @@ mod controls;
 mod live;
 mod parts;
 mod picture;
+mod pull;
 mod scene;
 mod send;
 mod sound;
