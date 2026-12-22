@@ -399,7 +399,16 @@ fn render_row(entry: &PaletteEntry, row: usize, over: &Slots, cx: &Context<Root>
             m.title_weight = FontWeight::NORMAL;
         });
     if !description.is_empty() {
-        line = line.description(description.to_owned());
+        // Cut at the palette's width, and told in full under the pointer (gasho-web's `title`).
+        line = line.description(
+            div()
+                .id(("palette-note", row))
+                .debug_selector(move || format!("palette-note-{row}"))
+                .w_full()
+                .truncate()
+                .tooltip(super::tooltip::text(description.to_owned()))
+                .child(description.to_owned()),
+        );
     }
     if !entry.keys.is_empty() {
         line = line.trailing(keycaps(entry.keys.iter().copied()));

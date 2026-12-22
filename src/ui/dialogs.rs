@@ -1657,11 +1657,14 @@ fn render_worktree_name(
         ))
         .child(
             div()
+                .id("worktree-name-place")
+                .debug_selector(|| "worktree-name-place".into())
                 .mt_3()
                 .truncate()
                 .font_family(MONO)
                 .tw_text_xs()
                 .text_color(MUTED_FG())
+                .tooltip(super::tooltip::text(d.path.clone()))
                 .child(mono_text(format!("{} · {}", d.origin, d.machine_name))),
         )
         .child(div().mt_4().child(field_label("名前").child(inputs[WORKTREE_NAME].clone())))
@@ -1715,21 +1718,29 @@ fn render_worktree_names(
     let changes = plan.iter().filter(|p| p.to_send().is_some()).count();
     let ready = !busy && !composing && changes > 0;
     let muted = |text: String| div().flex_1().min_w_0().truncate().text_color(MUTED_FG()).child(text);
-    let rows = plan.into_iter().map(|p| {
+    // A name, cut where it does not fit and told in full under the pointer.
+    let named = |part: &'static str, i: usize, name: String| {
+        div()
+            .id((part, i))
+            .debug_selector(move || format!("{part}-{i}"))
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .tooltip(super::tooltip::text(name.clone()))
+            .child(name)
+    };
+    let rows = plan.into_iter().enumerate().map(|(i, p)| {
         let error = d.failed.get(&p.key).cloned().or(match &p.after {
             Renamed::Refused { error, .. } => Some(error.clone().into()),
             _ => None,
         });
         let after = match p.after {
-            Renamed::Named(name) => div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
+            Renamed::Named(name) => named("worktree-names-after", i, name)
                 .font_weight(FontWeight::MEDIUM)
-                .child(name),
-            Renamed::Cleared => muted(format!("{}（名前を消す）", p.label)),
-            Renamed::Refused { after, .. } => div().flex_1().min_w_0().truncate().child(after),
-            Renamed::Unchanged => muted("変わりません".to_owned()),
+                .into_any_element(),
+            Renamed::Cleared => muted(format!("{}（名前を消す）", p.label)).into_any_element(),
+            Renamed::Refused { after, .. } => named("worktree-names-after", i, after).into_any_element(),
+            Renamed::Unchanged => muted("変わりません".to_owned()).into_any_element(),
         };
         div()
             .px_2()
@@ -1742,7 +1753,7 @@ fn render_worktree_names(
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().truncate().child(p.before))
+                    .child(named("worktree-names-before", i, p.before))
                     .child(icon("arrow-right", 14., MUTED_FG()))
                     .child(after),
             )
@@ -1945,7 +1956,19 @@ fn render_worktree_remove(
                                 *ping,
                                 Some(layer),
                             ))
-                            .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("worktree-remove-name-{id}")))
+                                    .debug_selector({
+                                        let id = format!("worktree-remove-name-{id}");
+                                        move || id
+                                    })
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .tooltip(super::tooltip::text(name.clone()))
+                                    .child(name.clone()),
+                            )
                     }))
                     .scrollbars(),
             )
@@ -3650,6 +3673,16 @@ impl Root {
             cx,
         );
         true
+    }
+
+    /// The name is written again: what was refused for the last one no longer stands.
+    pub(super) fn worktree_name_edited(&mut self, cx: &mut Context<Self>) {
+        if let Some(Dialog::WorktreeName(d)) = self.live_mut().and_then(|l| l.dialog.as_mut())
+            && d.busy.is_none()
+            && d.error.take().is_some()
+        {
+            cx.notify();
+        }
     }
 
     /// The text to replace or what replaces it was edited: what failed is for the replacing before.

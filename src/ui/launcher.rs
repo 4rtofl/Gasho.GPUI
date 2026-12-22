@@ -321,6 +321,7 @@ fn content(
         .child(close_button(&drawn));
     let body = match selected_machine(live, launcher) {
         None => div()
+            .debug_selector(|| "launcher-no-machine".into())
             .tw_text_sm()
             .text_color(MUTED_FG())
             .child("起動できる working server がありません。接続していて、セッションの端末を作れる working server が必要です（gasho-daemon の doctor の「端末」）。")

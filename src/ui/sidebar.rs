@@ -300,8 +300,9 @@ fn sortable(
         .when(press, |b| {
             b.on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, _| {
-                    this.press_sorted(pressed.0.clone(), &pressed.1, event.position)
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.press_sorted(pressed.0.clone(), &pressed.1, event.position);
+                    this.keep_from_drawer(window, cx);
                 }),
             )
         });
@@ -496,6 +497,7 @@ fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
             // Bright while the list is narrowed or grouped, as gasho-web's.
             .child(filter::button(
                 !list.narrowed.is_empty() || list.grouping != Grouping::Flat,
+                filter::label(list.repos, list.narrowed, list.grouping),
                 filter,
                 cx,
             ))
@@ -503,6 +505,8 @@ fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
             .when(list.ordered, |b| {
                 b.child(
                     section_button("order-reset", "list-restart", false, false)
+                        .debug_selector(|| "order-reset".into())
+                        .tooltip(super::tooltip::text("最後に使った順に戻す"))
                         .on_click(cx.listener(|this, _, _, cx| this.reset_order(cx))),
                 )
             })
@@ -808,7 +812,7 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
             m.fade = SidebarTween::new(0.15, Easing::EASE_OUT);
             m.tip = SidebarTween::new(0.12, Easing::EASE_OUT);
             m.tip_slide = Some(Easing::EASE_IN_OUT);
-            m.drawer_drag = false;
+            m.drawer_drag = true;
             m.drawer_closes_on_press = true;
             m.tabular_nums = true;
             m.drawer_footer = false;
@@ -2168,7 +2172,7 @@ pub(super) mod tests {
         ] {
             open(cx);
             let at = laid(&root, cx, sorted.clone()).center();
-            cx.update(|window, _| window.blur());
+            cx.update(|window, cx| window.blur(cx));
             assert!(pulled(cx, at, 100.), "{sorted}");
             // Pressed, it still takes the focus from the field it was in, as what is around it does.
             let focused = cx.update(|window, cx| root.read(cx).focus.is_focused(window));

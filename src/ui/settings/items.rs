@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The card 「サイドバーの項目」 of 設定 › サイドバー (the trial feature `sidebar-items`, 4rtofl/Gasho.Epic#768), as
-//! gasho-web's: the sidebar's items in their order, each moved by dragging its handle or by its ↑↓, a switch on those of
+//! gasho-web's: the sidebar's items in their order, each moved by dragging its row or by its ↑↓, a switch on those of
 //! plugins that hides them in 「その他のツール」, 「その他のツール」 and 「設定」 under them as rows that do not move, and
 //! 「はじめの並びに戻す」 while they are not as they were at first. Each change is sent at once (`sidebarItems.set`), and
 //! shown so while gasho-hub's is still the one it was made from, as the home's kinds are.
@@ -18,6 +18,7 @@ use gpui::{
     prelude::*, px,
 };
 
+use super::super::anim::{GroupHoverExt, HoverColors, HoverColorsExt};
 use super::super::icons::icon;
 use super::super::sidebar::items::{self, Item};
 use super::super::sortable::{Mode, Sorter};
@@ -169,7 +170,7 @@ impl Root {
         self.set_sidebar_items(SidebarItems::default(), cx);
     }
 
-    /// The mouse pressed the handle of the item `id` at `at`: it is dragged once the pointer moves.
+    /// The mouse pressed the row of the item `id` at `at`: it is dragged once the pointer moves.
     fn press_sidebar_item(&mut self, id: &str, at: Point<Pixels>) {
         let Screen::Connected(live) = &self.screen else {
             return;
@@ -248,6 +249,47 @@ pub(super) fn reset_action(live: &Live, settings: &Settings, cx: &Context<Root>)
         .into_any_element()
 }
 
+/// An item's 「上へ」 or 「下へ」 (gasho-web's `QUIET`): `size-7 rounded-md text-muted-foreground`, lit under the pointer
+/// (`hover:bg-surface-hover hover:text-foreground`), its icon 14px; at 30% where it cannot go (`act` is none), and the
+/// keys stay on it there.
+fn step_button(
+    id: String,
+    glyph: &'static str,
+    title: &'static str,
+    act: Option<impl Fn(&mut Window, &mut App) + 'static>,
+    settings: &Settings,
+    cx: &App,
+) -> AnyElement {
+    let id = SharedString::from(id);
+    let enabled = act.is_some();
+    let button = div()
+        .id(id.clone())
+        .debug_selector({
+            let id = id.to_string();
+            move || id
+        })
+        .flex_none()
+        .size(px(28.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(RADIUS_MD))
+        .when_else(
+            enabled,
+            |b| b.cursor_pointer().tooltip(tooltip::text(title)),
+            |b| b.opacity(0.3),
+        )
+        .child(icon(glyph, 14., MUTED_FG()).group_hover_now(id.clone(), move |s| {
+            s.text_color(if enabled { FOREGROUND() } else { MUTED_FG() })
+        }))
+        .hover_colors(HoverColors::default().bg(
+            alpha(SURFACE_HOVER(), 0x00),
+            alpha(SURFACE_HOVER(), if enabled { 0xff } else { 0x00 }),
+        ))
+        .hover_group(id.clone());
+    pressable(button, &settings.stops.get(id.to_string(), cx), BUTTON_KEYS, act)
+}
+
 /// The card's body: the items, then 「その他のツール」 and 「設定」, which stay last.
 pub(super) fn body(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div {
     let Some(told) = items::kept(live) else {
@@ -298,26 +340,14 @@ pub(super) fn body(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div 
             .justify_center()
             .when(online, |b| b.cursor(CursorStyle::OpenHand))
             .tooltip(tooltip::text("ドラッグして並べ替え"))
-            .when(online, |b| {
-                b.on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                        this.press_sidebar_item(id, event.position);
-                        cx.notify();
-                    }),
-                )
-            })
             .child(icon("grip-vertical", 16., SUBTLE_FG()));
         let step = |glyph: &'static str, title: &'static str, to: Option<usize>| {
-            heading_button(
-                SharedString::from(format!("sidebar-item-{glyph}-{id}")),
+            step_button(
+                format!("sidebar-item-{glyph}-{id}"),
                 glyph,
-                None,
-                Some(title),
-                false,
+                title,
                 to.filter(|_| online)
                     .map(|to| act(cx, move |this, _, cx| this.move_sidebar_item(id, to, cx))),
-                format!("sidebar-item-{glyph}-{id}"),
                 settings,
                 cx,
             )
@@ -349,7 +379,25 @@ pub(super) fn body(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div 
             .pr(px(10.))
             .bg(BACKGROUND())
             .when(i != 0, |b| b.border_t_1().border_color(border()))
-            .when(lifted, |b| b.bg(SURFACE()).opacity(0.6))
+            .when(lifted, |b| {
+                b.bg(SURFACE()).rounded(px(RADIUS_LG)).shadow(with_ring(
+                    TwShadow::Lg.layers(),
+                    1.,
+                    alpha(0xffffff, 0x1a),
+                ))
+            })
+            // Pressed anywhere but on its buttons, which take the press, it is dragged.
+            .when(online, |b| {
+                b.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        if !window.default_prevented() {
+                            this.press_sidebar_item(id, event.position);
+                            cx.notify();
+                        }
+                    }),
+                )
+            })
             .child(grip)
             .child(icon(item.icon, 18., if hidden { SUBTLE_FG() } else { FOREGROUND() }))
             .child(
@@ -359,7 +407,13 @@ pub(super) fn body(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div 
                     .flex()
                     .flex_col()
                     .child(div().tw_text_sm().text_color(fg).truncate().child(item.label))
-                    .child(div().tw_text_xs().text_color(SUBTLE_FG()).truncate().child(note)),
+                    .child(
+                        div()
+                            .debug_selector(move || format!("sidebar-item-note-{id}"))
+                            .tw_text_xs()
+                            .text_color(SUBTLE_FG())
+                            .child(note),
+                    ),
             )
             .child(step("chevron-up", "上へ", at.checked_sub(1)))
             .child(step("chevron-down", "下へ", (at < last).then_some(at + 1)))

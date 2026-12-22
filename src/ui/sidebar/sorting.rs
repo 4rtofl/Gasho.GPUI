@@ -16,7 +16,7 @@ use gasho_gpui::worktree::{self, Row};
 use gpui::{App, Context, Pixels, Point, Window};
 
 use super::super::sortable::{Dropped, moved, previewed};
-use super::super::{Placing, Root, Screen};
+use super::super::{Placing, Refused, Root, Screen};
 use super::List;
 
 /// A list of the sidebar whose items are dragged into another order.
@@ -463,24 +463,23 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let (categories, selected) = {
+        // The categories with their rows, as they show before the drop.
+        let before: Vec<(String, Vec<String>)> = {
             let lists = self.lists(live);
             let list = self.shown_list(live, &lists);
-            let categories: HashMap<String, String> = list
-                .groups
-                .iter()
-                .flat_map(|g| g.rows.iter().map(|r| (list.entries[r.index].key.clone(), g.id.clone())))
-                .collect();
-            let selected: Vec<String> = list
-                .groups
-                .iter()
-                .flat_map(|g| &g.rows)
-                .map(|r| list.entries[r.index].key.clone())
-                .filter(|k| self.sidebar.selection.contains(k))
-                .collect();
-            (categories, selected)
+            let keys = |g: &Group| g.rows.iter().map(|r| list.entries[r.index].key.clone()).collect();
+            list.groups.iter().map(|g| (g.id.clone(), keys(g))).collect()
         };
-        let (keys, moves) = moves_of_drop(key, from, keys, &selected, |k| categories.get(k).cloned());
+        let selected: Vec<String> = before
+            .iter()
+            .flat_map(|(_, rows)| rows)
+            .filter(|k| self.sidebar.selection.contains(*k))
+            .cloned()
+            .collect();
+        let (keys, moves) = moves_of_drop(key, from, keys, &selected, |k| {
+            let home = before.iter().find(|(_, rows)| rows.iter().any(|row| row == k));
+            home.map(|(category, _)| category.clone())
+        });
         let entries = live.machines.list.worktrees().to_vec();
         let current = self.sort_ids(&SortList::Groups);
         with_rows(
@@ -490,8 +489,14 @@ impl Root {
             &current,
         );
         self.sidebar.move_error = None;
+        if self.sidebar.placing.is_empty() {
+            // Of a drop whose other answers were lost with the connection.
+            self.sidebar.refused.clear();
+        }
+        self.sidebar.drops += 1;
         let heading = (to != grouping::OTHER).then(|| to.to_owned());
-        for (moved, from) in moves {
+        for (at, (moved, from)) in moves.into_iter().enumerate() {
+            let drop = (self.sidebar.drops, at);
             let Some(entry) = entries.iter().find(|e| e.key == moved) else {
                 continue;
             };
@@ -506,7 +511,11 @@ impl Root {
                 heading: heading.clone(),
             });
             if let Err(e) = sent {
-                self.show_move_error(&moved, &e.to_string(), cx);
+                self.sidebar.refused.push(Refused {
+                    key: moved,
+                    reason: e.to_string(),
+                    drop,
+                });
                 continue;
             }
             if let Some((_, held)) = self.sidebar.held.as_mut().and_then(|h| h.categories.as_mut()) {
@@ -514,20 +523,54 @@ impl Root {
                 move_held(held, &moved, to, index);
             }
             self.sidebar.placing.retain(|p| p.key != moved);
+            let before = before.iter().find(|(category, _)| *category == from);
             self.sidebar.placing.push(Placing {
                 request_id,
                 key: moved,
                 heading: heading.clone(),
+                before: before.map(|(_, rows)| rows.clone()).unwrap_or_default(),
                 from,
+                drop,
             });
+        }
+        self.tell_refused(cx);
+    }
+
+    /// gasho-hub refused to put the row of `placing` under its heading: while the list is held, it goes back where it was
+    /// in the category it came from.
+    pub(in crate::ui) fn unplace_held(&mut self, placing: &Placing) {
+        let held = self.sidebar.held.as_mut().and_then(|h| h.categories.as_mut());
+        for category in held.into_iter().flat_map(|(_, held)| held) {
+            if category.id == placing.from {
+                category.keys = worktree::put_back(&category.keys, &placing.key, &placing.before);
+            } else {
+                category.keys.retain(|k| *k != placing.key);
+            }
         }
     }
 
-    /// gasho-hub refused to put the row of `placing` under its heading: while the list is held, it goes back first in
-    /// the category it came from.
-    pub(in crate::ui) fn unplace_held(&mut self, placing: &Placing) {
-        if let Some((_, held)) = self.sidebar.held.as_mut().and_then(|h| h.categories.as_mut()) {
-            move_held(held, &placing.key, &placing.from, 0);
+    /// Tells of the rows refused of each drop whose rows are all answered, together (gasho-web's `moveRow`).
+    pub(in crate::ui) fn tell_refused(&mut self, cx: &mut Context<Self>) {
+        let placing = &self.sidebar.placing;
+        let (waiting, mut told): (Vec<Refused>, Vec<Refused>) = std::mem::take(&mut self.sidebar.refused)
+            .into_iter()
+            .partition(|r| placing.iter().any(|p| p.drop.0 == r.drop.0));
+        self.sidebar.refused = waiting;
+        if !told.is_empty() {
+            told.sort_by_key(|r| r.drop);
+            self.show_move_error(&told, cx);
+        }
+    }
+
+    /// The press on an item in the drawer is that item's alone, and does not pull the drawer (gasho-web's
+    /// `stopPropagation`): what the window does of a press, taking the focus from a field, is done here.
+    pub(super) fn keep_from_drawer(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.sidebar.narrow {
+            return;
+        }
+        cx.stop_propagation();
+        if !window.default_prevented() {
+            window.focus(&self.focus, cx);
         }
     }
 
