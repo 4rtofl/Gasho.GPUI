@@ -2053,7 +2053,17 @@ fn render_end_outside(d: &EndOutside, focus: &DialogFocus, layer: &Slots, cx: &C
                             Ping::if_working(s.working),
                             Some(layer),
                         ))
-                        .child(div().flex_1().min_w_0().truncate().child(s.name.clone()))
+                        .child({
+                            let id = SharedString::from(format!("end-outside-{}", s.session_id));
+                            div()
+                                .id(id.clone())
+                                .debug_selector(move || id.to_string())
+                                .tooltip(super::tooltip::text(s.name.clone()))
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(s.name.clone())
+                        })
                         .when_some(s.time.clone(), |b, t| {
                             b.child(
                                 div()

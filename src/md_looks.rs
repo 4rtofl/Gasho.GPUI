@@ -70,6 +70,7 @@ pub fn looks(tree: &Node, text: &str, selection: Option<&[Range<usize>]>) -> Vec
     let mut walk = Walk {
         text,
         selection,
+        quotes: 0,
         looks: Vec::new(),
     };
     walk.node(tree);
@@ -99,6 +100,8 @@ pub fn line_styles(looks: &[Look]) -> Vec<(usize, LineStyle)> {
 struct Walk<'a> {
     text: &'a str,
     selection: Option<&'a [Range<usize>]>,
+    /// How many quotes the node walked is in.
+    quotes: usize,
     looks: Vec<Look>,
 }
 
@@ -131,6 +134,14 @@ impl Walk<'_> {
         if from < to {
             self.looks.push(Look::Mark(from..to, style));
         }
+    }
+
+    /// The ">" on the line after `from` that `passed` others are before, with only spaces between them.
+    fn quote_mark(&self, from: usize, passed: usize) -> Option<usize> {
+        let mut marks = (self.text[from..].bytes().enumerate())
+            .take_while(|(_, b)| matches!(b, b'>' | b' ' | b'\t'))
+            .filter(|(_, b)| *b == b'>');
+        marks.nth(passed).map(|(i, _)| from + i)
     }
 
     /// The start of each line from the one `from` is on to the one `to` is on.
@@ -255,19 +266,22 @@ impl Walk<'_> {
                     quote: true,
                     ..LineStyle::default()
                 });
-                for at in self.line_starts(from, to) {
-                    let end = self.line_end(at);
-                    let line = &self.text[at..end];
-                    let indent = line.len() - line.trim_start_matches(' ').len();
-                    if !line[indent..].starts_with('>') {
-                        continue;
-                    }
-                    let mark = at + indent;
+                // On its first line it may be after a list's mark; on the others, after those of the quotes it is in.
+                // A line that goes on without its mark has none to hide.
+                let marks: Vec<usize> = (self.line_starts(from, to).into_iter().enumerate())
+                    .filter_map(|(i, start)| match i {
+                        0 => self.quote_mark(from, 0),
+                        _ => self.quote_mark(start, self.quotes),
+                    })
+                    .collect();
+                for mark in marks {
                     if !self.on_lines(mark, mark + 1) {
-                        self.hide(at, mark + 1 + usize::from(self.space(mark + 1)));
+                        self.hide(mark, mark + 1 + usize::from(self.space(mark + 1)));
                     }
                 }
+                self.quotes += 1;
                 self.children(node);
+                self.quotes -= 1;
             }
             Node::List(list) => {
                 if !list.ordered {

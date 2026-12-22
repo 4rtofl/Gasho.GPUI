@@ -18,6 +18,7 @@ use gasho_gpui::state::{
     TranscriptRole,
 };
 use gasho_gpui::transcript_group::{self, Call, CallState, Item, Part, ShellOutput};
+use gasho_gpui::turns;
 use gasho_gpui::usage::parse_iso;
 use gasho_gpui::working::Working;
 use gpui::{
@@ -82,6 +83,8 @@ pub(super) struct Files {
     /// What is drawn is in a card of Claude's reply (`InCard`): its own tool calls are in the card's activity, and its
     /// texts are read by the card's parser.
     pub(super) in_card: bool,
+    /// A skill's call shows its arguments, not its input (gasho-web's `SkillCalls`): on the pages.
+    pub(super) skills: bool,
     /// A reply's `data-table` is a figure (the trial feature `reply-data-table`).
     pub(super) data_table: bool,
     /// A reply's numbers of issues and pull requests are links with their cards (the trial feature `github-ref-cards`,
@@ -117,6 +120,7 @@ impl Files {
             pictures: true,
             window_height: Pixels::ZERO,
             in_card: false,
+            skills: false,
             data_table: gasho_gpui::trial::DATA_TABLES,
             github_refs: live.open_session().is_some_and(|(machine, session)| {
                 gasho_gpui::github_refs::cards_for(&live.machines, &machine.id, &session.session_id).is_some()
@@ -2062,8 +2066,9 @@ pub(super) fn render_item(
             scale,
         )
         .into_any_element(),
+        // Known by the summary, which is after its mark: the mark may come later, with an older page.
         Item::Compaction { entry, summary } => render_compaction(
-            number,
+            number + u64::from(summary.is_some() && entries[*entry].compaction.as_deref() == Some("mark")),
             summary.as_deref(),
             time_of(&entries[*entry], clock),
             detail,
@@ -2170,9 +2175,16 @@ fn render_entry(
                 }
                 _ => image_mark(scale).into_any_element(),
             },
-            Part::Call(call) => {
-                tool_fold(&call, &fold_key(number, call.at.block), entries, detail, scale, cx).into_any_element()
-            }
+            Part::Call(call) => tool_fold(
+                &call,
+                &fold_key(number, call.at.block),
+                entries,
+                detail,
+                files,
+                scale,
+                cx,
+            )
+            .into_any_element(),
             Part::Sent { block, error } => match &entry.blocks[block] {
                 TranscriptBlock::ToolUse { sent: Some(sent), .. } => {
                     let error = error.and_then(|at| match &entries[at.entry].blocks[at.block] {
@@ -2640,6 +2652,7 @@ fn render_compaction(
         .child(
             div()
                 .id(SharedString::from(key.clone()))
+                .debug_selector(|| "compaction".into())
                 .flex()
                 .items_center()
                 .gap_3()
@@ -2676,6 +2689,7 @@ fn render_compaction(
             b.child(
                 div()
                     .id(SharedString::from(format!("{key}-body")))
+                    .debug_selector(|| "compaction-summary".into())
                     .max_h(px(384.))
                     .overflow_y_scroll()
                     .px(px(14.))
@@ -2736,10 +2750,10 @@ pub(super) fn result_label(content: &str, is_error: bool) -> String {
 }
 
 /// A labelled part of a fold: a call's input, or its result.
-struct FoldPart<'a> {
-    label: String,
-    text: Cow<'a, str>,
-    error: bool,
+pub(super) struct FoldPart<'a> {
+    pub(super) label: String,
+    pub(super) text: Cow<'a, str>,
+    pub(super) error: bool,
 }
 
 impl<'a> FoldPart<'a> {
@@ -2778,15 +2792,18 @@ pub(super) fn tool_label(name: &str, summary: &str) -> [gpui::Div; 2] {
 }
 
 /// The call at `call`, and its result once it has come.
-struct CallShown<'a> {
+pub(super) struct CallShown<'a> {
     name: &'a str,
     summary: Cow<'a, str>,
     input: &'a str,
+    /// The arguments of a skill's, where they are shown in place of the input.
+    args: Option<String>,
     result: Option<(&'a str, bool)>,
 }
 
 impl<'a> CallShown<'a> {
-    fn of(call: &Call, entries: &'a [TranscriptEntry]) -> Self {
+    /// `skills`: [`Files::skills`].
+    pub(super) fn of(call: &Call, entries: &'a [TranscriptEntry], skills: bool) -> Self {
         let result = call.result.and_then(|at| match &entries[at.entry].blocks[at.block] {
             TranscriptBlock::ToolResult { content, is_error, .. } => Some((content.as_str(), *is_error)),
             _ => None,
@@ -2796,28 +2813,55 @@ impl<'a> CallShown<'a> {
                 name, input, summary, ..
             } => Self {
                 name,
-                summary: summary.as_deref().map_or_else(|| tool_summary(input), Cow::Borrowed),
+                summary: match skills.then(|| turns::skill_line(name, input)).flatten() {
+                    Some(line) => line.into(),
+                    None => summary.as_deref().map_or_else(|| tool_summary(input), Cow::Borrowed),
+                },
                 input,
+                args: (skills && name == turns::SKILL_TOOL)
+                    .then(|| turns::skill_call(input))
+                    .flatten()
+                    .map(|(_, args)| args),
                 result,
             },
             _ => Self {
                 name: "",
                 summary: "".into(),
                 input: "",
+                args: None,
                 result,
             },
         }
     }
 
-    /// What its fold shows: its input, and its result once it has come.
-    fn parts(&self) -> [FoldPart<'a>; 2] {
+    /// What its fold shows: its input, and its result once it has come; a skill's arguments, and that it began.
+    pub(super) fn parts(&self) -> [FoldPart<'a>; 2] {
         [
-            FoldPart {
-                label: "入力".into(),
-                text: pretty(self.input).into(),
-                error: false,
+            match &self.args {
+                Some(args) => FoldPart {
+                    label: "引数".into(),
+                    text: if args.is_empty() {
+                        "（なし）".into()
+                    } else {
+                        args.clone().into()
+                    },
+                    error: false,
+                },
+                None => FoldPart {
+                    label: "入力".into(),
+                    text: pretty(self.input).into(),
+                    error: false,
+                },
             },
             match self.result {
+                Some((content, false)) if self.args.is_some() => FoldPart {
+                    label: "結果".into(),
+                    text: match turns::skill_result_text(content) {
+                        said if said.is_empty() => "（出力なし）".into(),
+                        said => said,
+                    },
+                    error: false,
+                },
                 Some((content, is_error)) => FoldPart::result(content, is_error),
                 None => FoldPart {
                     label: "結果".into(),
@@ -2839,10 +2883,11 @@ fn tool_fold(
     key: &str,
     entries: &[TranscriptEntry],
     detail: &Detail,
+    files: Files,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let shown = CallShown::of(call, entries);
+    let shown = CallShown::of(call, entries, files.skills);
     let error = shown.is_error();
     let title = div()
         .flex()
@@ -2915,7 +2960,7 @@ fn tools_fold(
     let first = calls.first().map_or(0, |c| start + c.at.entry as u64);
     let key = format!("tools-{first}-{}", calls.first().map_or(0, |c| c.at.block));
     let open = detail.toggled.contains(&key);
-    let latest = calls.last().map(|c| CallShown::of(c, entries));
+    let latest = calls.last().map(|c| CallShown::of(c, entries, files.skills));
     let toggle = key.clone();
     let stop = detail.stops.stop(key.clone(), cx);
     div()
@@ -2991,7 +3036,7 @@ fn tools_fold(
                         let place = (i > 0, i + 1 < calls.len());
                         let key = fold_key(start + call.at.entry as u64, call.at.block);
                         let state = call.state(files.at_work);
-                        timeline_step(call, &key, place, state, entries, detail, layer, scale, cx)
+                        timeline_step(call, &key, place, state, entries, detail, files, layer, scale, cx)
                     })),
             )
         })
@@ -3064,11 +3109,12 @@ fn timeline_step(
     state: CallState,
     entries: &[TranscriptEntry],
     detail: &Detail,
+    files: Files,
     layer: Option<&Slots>,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let shown = CallShown::of(call, entries);
+    let shown = CallShown::of(call, entries, files.skills);
     let open = detail.toggled.contains(key);
     let toggle = key.to_owned();
     let stop = detail.stops.stop(format!("step-{key}"), cx);
@@ -3226,6 +3272,10 @@ fn fold_box(
         .child(
             div()
                 .id(SharedString::from(format!("fold-{key}")))
+                .debug_selector({
+                    let key = key.clone();
+                    move || format!("fold-{key}")
+                })
                 .map(|b| {
                     stop.presses(
                         b,
@@ -3254,6 +3304,10 @@ fn fold_box(
                     .border_color(fold_border())
                     .child(
                         div()
+                            .debug_selector({
+                                let label = part.label.clone();
+                                move || format!("fold-part-{label}")
+                            })
                             .px_3()
                             .pt_2()
                             .text_size(chat_px(10.5, scale))
@@ -3735,6 +3789,15 @@ fn unavailable(id: &str, path: &str, why: &str, cell: bool, narrow: bool, scale:
         .into_any_element()
 }
 
+/// The hover group of each button of the viewers of images.
+pub(super) const VIEWER_BUTTON: &str = "viewer-button";
+
+/// The icon of a viewer's button, white under the pointer (gasho-web's `VIEWER_BUTTON`: `text-white/85
+/// hover:text-white`).
+pub(super) fn viewer_icon(name: &'static str, size: f32) -> impl IntoElement {
+    icon(name, size, rgba(0xffffffd9)).group_hover_now(VIEWER_BUTTON, |icon| icon.text_color(rgba(0xffffffff)))
+}
+
 /// The images of a SendUserFile call over the whole window, as gasho-web's `Viewer` (`sent-files.tsx`): an image fits the
 /// window; pressed, it is shown at its own size, to scroll around in, and pressed again it fits again. A press beside it
 /// closes, as Esc does; ←→ (or the buttons at the sides) go to the others. Its backdrop and what it shows each fade in.
@@ -3753,7 +3816,8 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
             .rounded_full()
             .cursor_pointer()
             .hover_now(|b| b.bg(rgba(0xffffff1a)))
-            .child(icon(name, size_px, rgba(0xffffffd9)))
+            .hover_group(VIEWER_BUTTON)
+            .child(viewer_icon(name, size_px))
     };
     let root = cx.entity().downgrade();
     let stage = div()
@@ -5922,6 +5986,7 @@ mod attachment_tests {
                 pictures: false,
                 window_height: Pixels::ZERO,
                 in_card: false,
+                skills: false,
                 data_table: false,
                 github_refs: false,
                 visual_turn: VisualTurn::Past,
@@ -6028,6 +6093,7 @@ mod attachment_tests {
                     pictures: false,
                     window_height: Pixels::ZERO,
                     in_card: false,
+                    skills: false,
                     data_table: false,
                     github_refs: false,
                     visual_turn: VisualTurn::Past,

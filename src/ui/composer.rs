@@ -352,7 +352,7 @@ fn render_requests(
                     render_questions(&asks, form, detail, cx).into_any_element()
                 }
                 (PermissionCard::Plan(plan), Some(form)) => {
-                    render_plan(i, request, plan, form, detail, agent, prefix, held, cx).into_any_element()
+                    render_plan(i, request, plan, form, detail, agent, prefix, tall, held, cx).into_any_element()
                 }
                 (PermissionCard::Screen(ask), Some(form)) => {
                     let asks = ScreenAsks {
@@ -631,7 +631,7 @@ fn render_carded(
                         })
                         .child(
                             div().ml_auto().child(
-                                card_button("write-instead", "指示を書く", Look::Quiet, true).on_click(
+                                card_button("write-instead", "指示を書く", Look::Write, true).on_click(
                                     cx.listener(move |this, _, window, cx| this.write_instead(&id, window, cx)),
                                 ),
                             ),
@@ -660,6 +660,10 @@ enum Look {
     Secondary,
     Quiet,
     Deny,
+    /// 断る under the reason written for it.
+    Refuse,
+    /// 指示を書く under a card that takes the box's place.
+    Write,
 }
 
 fn card_button(
@@ -686,13 +690,18 @@ fn card_button(
         Look::Secondary => b.bg(rgba(0xffffff14)).text_color(FOREGROUND()),
         Look::Quiet => b.text_color(MUTED_FG()),
         Look::Deny => b.text_color(DESTRUCTIVE()),
+        Look::Refuse => b.bg(alpha(RED_500, 0x26)).text_color(rgb(RED_300)),
+        Look::Write => (b.flex().items_center().min_h(px(36.)))
+            .font_weight(FontWeight::NORMAL)
+            .text_color(MUTED_FG()),
     };
     let b = b.hover_now(move |b| match look {
         _ if !enabled => b,
         Look::Primary => b.bg(alpha(PRIMARY(), 0xe6)),
         Look::Secondary => b.bg(rgba(0xffffff24)),
-        Look::Quiet => b.bg(rgba(0xffffff0f)).text_color(FOREGROUND()),
+        Look::Quiet | Look::Write => b.bg(rgba(0xffffff0f)).text_color(FOREGROUND()),
         Look::Deny => b.bg(soft(RED_500)),
+        Look::Refuse => b.bg(alpha(RED_500, 0x40)),
     });
     b.when(enabled, |b| b.cursor_pointer())
         .when(!enabled, |b| b.opacity(0.5))
@@ -1660,7 +1669,9 @@ fn render_question(
                     .mx_2()
                     .mt_1()
                     .max_h(px(240.))
-                    .overflow_y_scroll()
+                    .overflow_scroll()
+                    .flex()
+                    .items_start()
                     .px(px(10.))
                     .py_2()
                     .rounded(px(RADIUS_MD))
@@ -1669,7 +1680,13 @@ fn render_question(
                     .text_size(px(11.))
                     .leading_relaxed()
                     .text_color(NEUTRAL_300())
-                    .child(mono_text(preview)),
+                    .child(
+                        div()
+                            .debug_selector(move || format!("question-preview-text-{q}"))
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .child(mono_text(preview)),
+                    ),
             )
         })
 }
@@ -1795,7 +1812,7 @@ fn render_screen(
                     .items_center()
                     .gap_2()
                     .child(
-                        card_button(("screen-refuse", index), refused_label, Look::Deny, ready).when(ready, |b| {
+                        card_button(("screen-refuse", index), refused_label, Look::Refuse, ready).when(ready, |b| {
                             b.on_click(cx.listener(move |this, _, _, cx| this.send_back_plan(&back, cx)))
                         }),
                     )
@@ -1858,7 +1875,8 @@ fn render_screen(
         .child(body)
 }
 
-/// An ExitPlanMode: the plan, to approve in one of two modes, to send back with what to change, or to stop at.
+/// An ExitPlanMode: the plan, to approve in one of two modes, to send back with what to change, or to stop at. In a
+/// window `tall` high.
 #[allow(clippy::too_many_arguments)]
 fn render_plan(
     index: usize,
@@ -1868,6 +1886,7 @@ fn render_plan(
     detail: &Detail,
     agent: &str,
     prefix: &str,
+    tall: Pixels,
     held: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -1905,9 +1924,10 @@ fn render_plan(
         .child(
             div()
                 .id(("plan", index))
+                .debug_selector(move || format!("plan-{index}"))
                 .mx_3()
                 .mt_2()
-                .max_h(px(320.))
+                .max_h(tall * 0.4)
                 .overflow_y_scroll()
                 .px_3()
                 .py_2()
@@ -4623,7 +4643,7 @@ mod answer_tests {
     // `ScreenCard`'s 断る under the reason: `bg-red-500/15 text-red-300`, where the one that opens it has no ground.
     #[test]
     fn the_button_that_refuses_a_screen_under_the_reason_is_on_red() {
-        let mut look = |look| {
+        let look = |look| {
             let mut button = card_button("refuse", "断る", look, true);
             let style = button.style().clone();
             (style.background, style.text.color)

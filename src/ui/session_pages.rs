@@ -1575,25 +1575,44 @@ fn page_view(
             .children(answered)
             .child(match older_error {
                 Some(error) => div()
+                    .debug_selector(|| "page-failed".into())
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_3()
-                    .text_size(chat_px(13., scale))
+                    .text_size(px(13.))
                     .child(
                         div()
+                            .debug_selector(|| "page-error".into())
+                            .min_w_0()
+                            .max_w_full()
                             .text_color(DESTRUCTIVE())
                             .child(format!("会話を読み込めませんでした：{error}")),
                     )
                     .child(
-                        quiet_button("page-retry", "もう一度", true).on_click(cx.listener(|this, _, _, cx| {
-                            if let Screen::Connected(live) = &mut this.screen {
-                                if let Some(detail) = &mut live.detail {
-                                    detail.older_error = None;
+                        div()
+                            .id("page-retry")
+                            .debug_selector(|| "page-retry".into())
+                            .flex_none()
+                            .rounded_full()
+                            .border_1()
+                            .border_color(border())
+                            .px(px(10.))
+                            .py(px(2.))
+                            .tw_text_xs()
+                            .text_color(MUTED_FG())
+                            .cursor_pointer()
+                            .hover_now(|b| b.text_color(FOREGROUND()))
+                            .child("もう一度")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Screen::Connected(live) = &mut this.screen {
+                                    if let Some(detail) = &mut live.detail {
+                                        detail.older_error = None;
+                                    }
+                                    live.load_for_page();
                                 }
-                                live.load_for_page();
-                            }
-                            cx.notify();
-                        })),
+                                cx.notify();
+                            })),
                     ),
                 None => div()
                     .flex()
@@ -1618,6 +1637,7 @@ fn page_view(
             .filter(|item| shown(item.entry()))
             .map(|item| {
                 let number = first + item.entry() as u64;
+                let files = detail::Files { skills: true, ..files };
                 detail::render_item(item, number, entries, first, clock, detail, files, layer, scale, cx)
             })
             .collect()

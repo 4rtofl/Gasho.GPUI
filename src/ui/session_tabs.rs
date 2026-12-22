@@ -1508,6 +1508,7 @@ fn render_history(
                         b.cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| this.resume_from_tabs(&id, cx)))
                     })
+                    .when_some(c.title.clone(), |b, title| b.tooltip(tooltip::text(title)))
                     .child(
                         div()
                             .flex_1()
