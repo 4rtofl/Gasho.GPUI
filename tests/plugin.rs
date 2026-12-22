@@ -147,8 +147,8 @@ fn the_plugin_api_must_have_the_same_major_and_a_minor_up_to_ours() {
     assert!(api_supported("1.0"));
     assert!(api_supported("1.21"));
     assert!(api_supported("1.24"));
-    assert!(api_supported("1.30"));
-    assert!(!api_supported("1.31"));
+    assert!(api_supported("1.31"));
+    assert!(!api_supported("1.32"));
     assert!(!api_supported("2.0"));
     assert!(!api_supported("1"));
     assert!(!api_supported("x.y"));
@@ -734,4 +734,33 @@ fn what_is_to_know_of_a_plugin_comes_most_pressing_first() {
             Tone::Warning
         )]
     );
+}
+
+// 4rtofl/Gasho.Epic#1239 (6-5), as gasho-web's `PLUGIN_API`: a plugin for plugin API 1.31 is added and updated as any
+// other, and the card of one for 1.32 says that this Gasho cannot use it.
+#[test]
+fn a_plugin_for_plugin_api_1_31_can_be_used_and_one_for_1_32_cannot() {
+    let catalog: PluginCatalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+        {"id": "new", "version": "1.1.0", "api": "1.31"},
+        {"id": "newer", "version": "1.1.0", "api": "1.32"}]}))
+    .unwrap();
+    let status = |id: &str| {
+        let entries = plugin_entries(&[], Some(&catalog), &HashSet::new());
+        let entry = entries.iter().find(|e| e.id == id).unwrap();
+        status_of(entry, &[], false, None, false)
+    };
+    assert!(status("new").is_empty());
+    assert_eq!(
+        status("newer"),
+        [(
+            "この Gasho では使えません（プラグインの API 1.32 が要ります）。".to_owned(),
+            Tone::Warning
+        )]
+    );
+    let infos: Vec<PluginInfo> = serde_json::from_value(json!([
+        {"id": "new", "enabled": true, "manifest": {"name": "new", "version": "1.0.0"}},
+        {"id": "newer", "enabled": true, "manifest": {"name": "newer", "version": "1.0.0"}}]))
+    .unwrap();
+    let targets = update_targets(&infos, Some(&catalog));
+    assert_eq!(targets.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["new"]);
 }
