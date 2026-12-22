@@ -100,6 +100,19 @@ pub fn beside(room: f32) -> (f32, f32) {
     (rest * PICTURE, rest)
 }
 
+/// How far down its column, `column` high, the picture beside the rest is, `picture` high: in the middle, or in a column
+/// much higher than it is, at the top, and then where it is seen as the card is scrolled past, `edge` from the edges of
+/// what is `seen` of the column (from and to, from its top). One higher than that stays once its end was seen.
+pub fn picture_top(column: f32, picture: f32, seen: (f32, f32), edge: f32) -> f32 {
+    /// How much higher the column is where the picture is no longer in the middle.
+    const HIGHER: f32 = 300.;
+    let room = (column - picture).max(0.);
+    if room <= HIGHER {
+        return room / 2.;
+    }
+    (seen.0 + edge).min(seen.1 - edge - picture).clamp(0., room)
+}
+
 /// How many bars a slider has in `room`, beside its value: each is 7px wide with the room after it.
 pub fn bars(room: f32) -> usize {
     /// The room of the value at its right.

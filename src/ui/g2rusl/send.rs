@@ -86,7 +86,7 @@ pub(super) fn send(ui: &Ui, button: &Send) -> AnyElement {
             act: move |card: &Card, text: &Arc<str>, cx: &mut App| send_words(&root, card, text, cx),
         };
         let track = holder.around(div().id(id)).w_full().max_w(px(WIDEST));
-        ui.mark(track, "g2-pull")
+        ui.held(ui.mark(track, "g2-pull"))
             .when(sent, |track| track.child(ui.mark(div(), "g2-sent").absolute().size_0()))
             .child(pull)
             .into_any_element()
@@ -197,7 +197,7 @@ fn pressed(
     act: impl Fn(&mut App) + 'static,
 ) -> AnyElement {
     let stop = ui.md.detail.stops.stop(id.clone(), ui.md.cx);
-    let button = ui.mark(div().id(id), selector);
+    let button = ui.held(ui.mark(div().id(id), selector));
     let button = if enabled {
         (stop.presses(button, BUTTON_KEYS, move |_, cx| act(cx))).cursor_pointer()
     } else {

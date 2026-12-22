@@ -118,8 +118,7 @@ pub(super) fn slider(ui: &Ui, slider: &Slider) -> AnyElement {
                 .items_center()
                 .gap(px(18.))
                 .child(
-                    holder
-                        .around(div().id(id))
+                    ui.held(holder.around(div().id(id)))
                         .relative()
                         .flex_none()
                         // The room egpui's has around it.
@@ -216,7 +215,7 @@ impl RenderOnce for Writes {
 fn writes(ui: &Ui, name: &str, of: Of, field: &Field) -> AnyElement {
     let (id, selector) = ui.id(name);
     let holder = ui.md.detail.figures.stop(id.clone(), ui.md.cx);
-    ui.mark(holder.around(div().id(id.clone())), selector)
+    ui.held(ui.mark(holder.around(div().id(id.clone())), selector))
         .min_w_0()
         // The fields' own colors, on any ground.
         .rounded(px(10.))
@@ -270,7 +269,7 @@ pub(super) fn select(ui: &Ui, choices: &Choices) -> AnyElement {
         .flex_col()
         .gap(px(10.))
         .child(ui.label(&choices.label, choices.assumed))
-        .child(ui.mark(holder, selector).min_w_0().child(Select::new(
+        .child(ui.held(ui.mark(holder, selector)).min_w_0().child(Select::new(
             id,
             stop.focus.clone(),
             options.collect(),
@@ -328,6 +327,7 @@ impl Options {
 
 /// `control`, pressed with the mouse or a key to change the card by `set`, but once a message was sent from it.
 fn pressed(ui: &Ui, id: &SharedString, control: Stateful<Div>, set: Set) -> Stateful<Div> {
+    let control = ui.held(control);
     if ui.sent {
         return control;
     }
@@ -660,7 +660,7 @@ pub(super) fn step(ui: &Ui, step: &Step) -> AnyElement {
         let button = if can {
             pressed(ui, &id, button, setter(&step.name, to))
         } else {
-            button
+            ui.held(button)
         };
         let stop = ui.md.detail.stops.stop(id, ui.md.cx);
         button
@@ -741,7 +741,7 @@ pub(super) fn turns(
 ) -> AnyElement {
     let colors = ui.colors;
     let (id, selector) = ui.id(name);
-    let button = ui.mark(div().id(id.clone()), selector);
+    let button = ui.held(ui.mark(div().id(id.clone()), selector));
     let (stop, sent) = (ui.md.detail.stops.stop(id, ui.md.cx), ui.sent);
     let button = if sent {
         button

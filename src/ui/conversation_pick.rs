@@ -427,6 +427,8 @@ struct State {
     unit: Unit,
     base: Option<(Spot, Spot)>,
     dragging: bool,
+    /// Where the button went down on a control among the text ([`TextPicks::hold`]).
+    held: Option<Point<Pixels>>,
     /// Where the pointer was last while it drags.
     pointer: Option<Point<Pixels>>,
     /// What the conversation scrolls in, and the view that draws it, as it was drawn last.
@@ -652,10 +654,20 @@ impl TextPicks {
         }
     }
 
+    /// The button went down at `position` on a control among the text, which moves with it: [`TextPicks::press`], told
+    /// next, picks nothing there, and lets go of what was picked.
+    pub(super) fn hold(&self, position: Point<Pixels>) {
+        self.state.borrow_mut().held = Some(position);
+    }
+
     /// Starts a pick at `position`: a place, or with two clicks a word, with three or more a paragraph; or with
     /// `extend`, moves the pick's end there. Whether what is picked changed.
     pub(super) fn press(&self, position: Point<Pixels>, extend: bool, clicks: usize) -> bool {
         let mut state = self.state.borrow_mut();
+        if state.held.take() == Some(position) {
+            drop(state);
+            return self.clear();
+        }
         let before = state.range();
         match state.spot_at(position) {
             Some((spot, upstream)) if extend && state.ends.is_some() => state.extend_to(spot, upstream),
