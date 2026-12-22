@@ -173,6 +173,34 @@ fn settings_in_order<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<(
     deserializer.deserialize_any(Settings)
 }
 
+/// The parts of plugin API 2 of a plugin (gasho-plugin.json `wasm`, `PluginWasmSpec`), as far as this app reads it:
+/// what they ask, and not what they do, which is not run here.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct WasmSpec {
+    /// What they ask besides [`PluginManifest::permissions`].
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub permissions: Vec<String>,
+    /// What the permission "process" may run.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub commands: Vec<String>,
+}
+
+/// What the catalog says of a plugin's parts of plugin API 2 (`CatalogPlugin.wasm`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct CatalogWasm {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub permissions: Vec<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub commands: Vec<String>,
+}
+
+/// What a plugin asks Gasho to do, by [`permission_name`]'s names: `own`, and what its parts of plugin API 2 ask
+/// (`wasm`) that is not among it.
+fn asked(own: &[String], wasm: &[String]) -> Vec<String> {
+    let more = wasm.iter().filter(|p| !own.contains(p));
+    own.iter().chain(more).cloned().collect()
+}
+
 /// A plugin's gasho-plugin.json, as far as this app reads it.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct PluginManifest {
@@ -202,6 +230,19 @@ pub struct PluginManifest {
     /// Present for a theme.
     #[serde(default)]
     pub theme: Option<Value>,
+    /// Present when it has parts of plugin API 2.
+    #[serde(default)]
+    pub wasm: Option<WasmSpec>,
+}
+
+impl PluginManifest {
+    /// What it asks Gasho to do, its parts of plugin API 2 included.
+    pub fn asks(&self) -> Vec<String> {
+        asked(
+            &self.permissions,
+            self.wasm.as_ref().map_or(&[], |wasm| &wasm.permissions),
+        )
+    }
 }
 
 /// A plugin installed on gasho-hub (`PluginInfo`).
@@ -269,6 +310,27 @@ pub struct CatalogPlugin {
     /// Whether it has a daemon part.
     #[serde(default)]
     pub daemon: bool,
+    /// Present when it has parts of plugin API 2.
+    #[serde(default)]
+    pub wasm: Option<CatalogWasm>,
+}
+
+impl CatalogPlugin {
+    /// What it asks Gasho to do, its parts of plugin API 2 included: said before it is added.
+    pub fn asks(&self) -> Vec<String> {
+        asked(
+            &self.permissions,
+            self.wasm.as_ref().map_or(&[], |wasm| &wasm.permissions),
+        )
+    }
+
+    /// The commands its parts of plugin API 2 may run: none unless they ask to ("process").
+    pub fn runs(&self) -> &[String] {
+        match &self.wasm {
+            Some(wasm) if wasm.permissions.iter().any(|p| p == "process") => &wasm.commands,
+            _ => &[],
+        }
+    }
 }
 
 /// A genre of the catalog's plugins.
@@ -311,6 +373,7 @@ pub fn permission_name(permission: &str) -> &str {
         "worktree.remove" => "worktree を削除する",
         "session.notification" => "セッションの通知を受け取る",
         "terminal" => "ターミナルを開く",
+        "process" => "コマンドを動かす",
         other => other,
     }
 }
@@ -696,7 +759,7 @@ pub struct PluginEntry<'a> {
     pub version: Option<String>,
     /// The id of its genre.
     pub genre: Option<String>,
-    /// The installed version's, or else the catalog's.
+    /// What it asks Gasho to do ([`PluginManifest::asks`]): the installed version, or else the catalog's.
     pub permissions: Vec<String>,
     /// Whether it has a part that runs on the working servers.
     pub daemon: bool,
@@ -761,8 +824,8 @@ pub fn plugin_entries<'a>(
                     None => c.and_then(|c| c.genre.clone()),
                 },
                 permissions: match (m, c) {
-                    (Some(m), _) => m.permissions.clone(),
-                    (None, Some(c)) => c.permissions.clone(),
+                    (Some(m), _) => m.asks(),
+                    (None, Some(c)) => c.asks(),
                     (None, None) => Vec::new(),
                 },
                 daemon: match (m, c) {

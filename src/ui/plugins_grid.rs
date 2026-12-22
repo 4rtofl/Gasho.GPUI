@@ -133,7 +133,7 @@ impl Root {
         else {
             return;
         };
-        if !asked && !plugin.permissions.is_empty() {
+        if !asked && !plugin.asks().is_empty() {
             self.open_dialog(
                 Dialog::Plugin(super::dialogs::PluginConfirm::new(PluginAsk::InstallFromGrid(
                     Box::new(plugin),
