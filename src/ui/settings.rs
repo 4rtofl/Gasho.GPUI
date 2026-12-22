@@ -354,9 +354,9 @@ impl Settings {
         self.nav.show(Category::Plugins);
     }
 
-    /// Whether the category picked is that of the plugins' settings.
-    pub(super) fn at_plugins(&self) -> bool {
-        self.category() == Some(Category::Plugins)
+    /// Whether the section of the settings of `plugin` is shown open: folded, it is drawn on with no height.
+    pub(super) fn shows_plugin(&self, plugin: &str) -> bool {
+        self.category() == Some(Category::Plugins) && self.plugin_open.contains(plugin)
     }
 
     /// Shows the category 「サイドバー」, at its items (「サイドバーの項目を設定する」 of 「その他のツール」).

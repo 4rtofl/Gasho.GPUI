@@ -6799,8 +6799,7 @@ impl Root {
 
     fn additional_fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
         let unobscured = self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing());
-        let plugin_settings = matches!(&self.screen, Screen::Connected(live) if live.route == Route::Settings)
-            && self.settings.at_plugins();
+        let settings = matches!(&self.screen, Screen::Connected(live) if live.route == Route::Settings);
         self.form_fields()
             .chain(trial::sidebar_field(&self.sidebar))
             .chain(self.accounts.inputs().filter(move |_| unobscured))
@@ -6812,8 +6811,8 @@ impl Root {
                     .flatten(),
             )
             .chain(
-                (unobscured && plugin_settings)
-                    .then(|| self.plugins.setting_inputs())
+                (unobscured && settings)
+                    .then(|| self.plugins.setting_inputs(&self.settings))
                     .into_iter()
                     .flatten(),
             )

@@ -29,6 +29,7 @@ use super::dialogs::{Dialog, PluginAsk};
 use super::icons::icon;
 use super::input::{InputEvent, TextInput};
 use super::select::{OnPick, SelectOption, select};
+use super::settings::Settings;
 use super::tab_stops::Stops;
 use super::theme::{
     AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_2XL, RADIUS_LG, RED_400,
@@ -145,12 +146,14 @@ impl Plugins {
     }
 
     pub(super) fn inputs(&self) -> impl Iterator<Item = &Entity<TextInput>> + use<'_> {
-        std::iter::once(&self.search).chain(self.setting_inputs())
+        std::iter::once(&self.search).chain(self.fields.values().map(|f| &f.input))
     }
 
-    /// The fields of the text and number settings, which the settings screen shows.
-    pub(super) fn setting_inputs(&self) -> impl Iterator<Item = &Entity<TextInput>> + use<'_> {
-        self.fields.values().map(|f| &f.input)
+    /// The fields of the text and number settings in the sections open on the settings screen.
+    pub(super) fn setting_inputs<'a>(&'a self, settings: &'a Settings) -> impl Iterator<Item = &'a Entity<TextInput>> {
+        (self.fields.iter())
+            .filter(|((plugin, _), _)| settings.shows_plugin(plugin))
+            .map(|(_, field)| &field.input)
     }
 
     /// What was waited for will not be answered: the connection is gone. The removals and the settings' changes that
