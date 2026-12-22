@@ -291,7 +291,7 @@ fn a_sound_stops_as_its_conversation_is_left() {
         let card = the_card();
         click(&root, cx, "g2-playing");
         assert!(is_heard(&hear(&root, cx, 0.5)));
-        root.update(cx, |root, cx| leave(root, cx));
+        root.update(cx, leave);
         look(&root, cx);
         let out = hear(&root, cx, 0.5);
         assert!(!is_heard(&out[RATE as usize / 20..]));
