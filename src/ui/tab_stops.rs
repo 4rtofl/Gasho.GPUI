@@ -453,6 +453,8 @@ impl Root {
                     let in_closed_detail =
                         !plugin_detail && (grid.detail_focus.as_ref()).is_some_and(|f| f.contains_focused(window, cx));
                     (grid.stops.focused(window) && !in_closed_detail)
+                        // egpui's 「操作 N」 of a card, which has a focus of its own.
+                        || (window.focused(cx)).is_some_and(|focused| grid.stops.holding(&focused, window).is_some())
                         || grid.tab_focus.as_ref().is_some_and(|f| f.is_focused(window))
                 }
                 Route::Session { .. } => conversation(),

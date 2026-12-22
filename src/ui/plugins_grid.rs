@@ -26,6 +26,7 @@ use gpui::{
 use super::anim::{self, HoverColorsExt, Hovered, Slots, Timing, Way, swap};
 use super::devices::row;
 use super::dialogs::{Dialog, PluginAsk, modal};
+use super::focus_ring::FocusRingExt;
 use super::gauge::Pick;
 use super::icons::icon;
 use super::peek_card::peek_card;
@@ -725,7 +726,7 @@ fn plugin_card(
             .cursor_pointer()
             .child(icon("lock", 12., MUTED_FG()))
             .child(format!("操作 {count}"));
-        peek_card(SharedString::from(format!("plugin-peek-{}", e.id)), chip, move || {
+        let card = peek_card(SharedString::from(format!("plugin-peek-{}", e.id)), chip, move || {
             div()
                 .child(
                     div()
@@ -743,7 +744,15 @@ fn plugin_card(
                         .children(permissions.iter().map(|p| div().child(p.clone()))),
                 )
                 .into_any_element()
-        })
+        });
+        // egpui's keeps the focus of its button to itself: what is around it tells that it has the keys.
+        let peeked = stops.stop(format!("card-peek-{}", e.id), cx);
+        (peeked.around(div().id(SharedString::from(format!("plugin-card-peeked-{}", e.id)))))
+            .flex()
+            .rounded_full()
+            .child(card)
+            .focus_ring(Some(&peeked.focus))
+            .around()
     });
     let bottom = row()
         .flex_wrap()
