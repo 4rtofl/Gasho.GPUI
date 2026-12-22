@@ -10,6 +10,7 @@ use std::io::Write;
 use serde::{Deserialize, Serialize};
 
 use super::archive::{self, Listing};
+use super::mail::{self, Mail};
 use super::{MAX_BYTES, NOT_SHOWN, TOO_LARGE};
 
 /// What the bytes of a file are read into, by the process that reads them (`reader.rs`), for the window to draw.
@@ -19,6 +20,7 @@ pub(super) enum Contents {
     Text(String),
     /// The files an archive holds.
     Archive(Listing),
+    Mail(Mail),
     /// Why the file cannot be read: it has a password, or is broken.
     Refused(String),
     /// The bytes are not of the format.
@@ -50,6 +52,13 @@ static FORMATS: &[Format] = &[
         read: archive::read,
     },
     Format {
+        id: "mail",
+        takes: |name| has_extension(name, &["eml", "msg"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        read: mail::read,
+    },
+    Format {
         id: "text",
         takes: |_| true,
         // As gasho-daemon reads one for the file panel.
@@ -64,6 +73,7 @@ static FORMATS: &[Format] = &[
 pub(super) fn take(format: &Format, bytes: &[u8], part: usize, to: &mut dyn Write) -> Result<(), &'static str> {
     match format.id {
         "archive" => archive::take(bytes, part, to),
+        "mail" => mail::take(bytes, part, to),
         _ => Err(NOT_SHOWN),
     }
 }

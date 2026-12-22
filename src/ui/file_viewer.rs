@@ -15,6 +15,8 @@ mod archive_pane;
 mod formats;
 mod inner;
 mod local;
+mod mail;
+mod mail_pane;
 mod memory;
 mod reader;
 #[cfg(test)]
@@ -37,6 +39,7 @@ use self::archive_pane::ArchivePane;
 use self::formats::{Contents, Format, kind};
 pub(super) use self::inner::close_inner;
 use self::inner::{InnerFile, close_image};
+use self::mail_pane::MailPane;
 use self::text::TextPane;
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
@@ -108,6 +111,7 @@ enum Stage {
     Reading,
     Text(Box<TextPane>),
     Archive(Box<ArchivePane>),
+    Mail(Box<MailPane>),
     /// Why what is in the file is not shown.
     Said(SharedString),
 }
@@ -119,12 +123,14 @@ impl Drop for FileViewer {
 }
 
 impl FileViewer {
-    /// The file's kind and its size, and those of the files it holds.
+    /// The file's kind and its size, and what files it holds.
     fn facts(&self) -> String {
         let mut facts = vec![kind(&self.name)];
         facts.extend(self.size.map(format_bytes));
-        if let Stage::Archive(pane) = &self.stage {
-            facts.push(pane.facts());
+        match &self.stage {
+            Stage::Archive(pane) => facts.push(pane.facts()),
+            Stage::Mail(pane) => facts.extend(pane.facts()),
+            _ => {}
         }
         facts.join(" · ")
     }
@@ -210,7 +216,12 @@ pub(super) fn is_open(detail: &Detail) -> bool {
 
 /// Whether the text of the file open in the Viewer has the keys.
 pub(super) fn text_focused(detail: &Detail, window: &Window) -> bool {
-    matches!(&detail.file_viewing.open, Some(FileViewer { stage: Stage::Text(pane), .. }) if pane.is_focused(window))
+    let text = match detail.file_viewing.open.as_ref().map(|viewer| &viewer.stage) {
+        Some(Stage::Text(pane)) => Some(pane.as_ref()),
+        Some(Stage::Mail(pane)) => pane.text(),
+        _ => None,
+    };
+    text.is_some_and(|text| text.is_focused(window))
 }
 
 /// Closes the file open and those that hold it.
@@ -351,15 +362,18 @@ impl Root {
             Ok((Contents::Archive(listing), bytes)) => {
                 Stage::Archive(Box::new(ArchivePane::new(format, bytes, listing)))
             }
+            Ok((Contents::Mail(mail), bytes)) => Stage::Mail(Box::new(MailPane::new(format, bytes, mail, cx))),
             Ok((Contents::Unknown, _)) => Stage::Said(NOT_SHOWN.into()),
             Ok((Contents::Refused(why), _)) | Err(why) => Stage::Said(why.into()),
         };
         cx.notify();
     }
 
+    /// The text open, a file's own or a mail's.
     fn viewed_text(&mut self) -> Option<&mut TextPane> {
         match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
             Stage::Text(pane) => Some(pane.as_mut()),
+            Stage::Mail(pane) => pane.text_mut(),
             _ => None,
         }
     }
@@ -367,6 +381,13 @@ impl Root {
     fn viewed_archive(&mut self) -> Option<&mut ArchivePane> {
         match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
             Stage::Archive(pane) => Some(pane.as_mut()),
+            _ => None,
+        }
+    }
+
+    fn viewed_mail(&mut self) -> Option<&mut MailPane> {
+        match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
+            Stage::Mail(pane) => Some(pane.as_mut()),
             _ => None,
         }
     }
@@ -664,6 +685,7 @@ fn render_stage(
         Stage::Archive(pane) => {
             return stage.bg(SURFACE()).child(pane.render(window.width >= px(640.), cx));
         }
+        Stage::Mail(pane) => return stage.bg(SURFACE()).child(pane.render(cx)),
         Stage::Said(said) => said.clone(),
         Stage::Reading => "読み込み中…".into(),
     };

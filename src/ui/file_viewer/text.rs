@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! A text in the Viewer, shown as the file panel shows one: its Markdown drawn, or its lines with their numbers, picked
-//! out with the mouse and copied, wrapped or not as the panel's are.
+//! out with the mouse and copied, wrapped or not as the panel's are. The text of a mail (`mail_pane.rs`) is its lines.
 
 use std::ops::Range;
 
@@ -83,7 +83,7 @@ impl TextPane {
                 ))
                 .into_any_element()
         } else {
-            self.lines(files.wrap, cx)
+            self.lines(files.wrap, true, cx)
         };
         div()
             .id("file-viewer-text")
@@ -98,7 +98,13 @@ impl TextPane {
             .handle(&self.scroll)
     }
 
-    fn lines(&self, wrap: bool, cx: &Context<Root>) -> AnyElement {
+    /// The text of a mail, which scrolls with what is said above it: wrapped, and its lines without their numbers.
+    pub(super) fn body(&self, cx: &Context<Root>) -> AnyElement {
+        self.lines(true, false, cx)
+    }
+
+    /// The lines of the text, with their numbers (`numbered`) unless there are too many of them.
+    fn lines(&self, wrap: bool, numbered: bool, cx: &Context<Root>) -> AnyElement {
         let at = usize::from(wrap);
         let pick = &self.picks[at];
         let view = div()
@@ -137,12 +143,12 @@ impl TextPane {
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| this.viewed_text_key(event, wrap, cx)));
         if self.whole(wrap) {
             return view
-                .px_3()
+                .px(px(if numbered { 12. } else { 16. }))
                 .child(pick.piece(0, self.shown.text.clone()))
                 .into_any_element();
         }
         let lines = self.shown.lines();
-        let numbered = self.shown.line_count <= MAX_NUMBERED_LINES;
+        let numbered = numbered && self.shown.line_count <= MAX_NUMBERED_LINES;
         let gutter = gutter_width(lines.lines.len());
         if wrap {
             // Wrapped, a line takes as many rows as it needs, and its number stays beside it.
@@ -153,7 +159,8 @@ impl TextPane {
                     div()
                         .flex()
                         .min_h(px(LINE_HEIGHT))
-                        .child(line_number(i, gutter))
+                        .when(numbered, |b| b.child(line_number(i, gutter)))
+                        .when(!numbered, |b| b.pl_4())
                         .child(div().flex_1().min_w_0().pr_4().child(pick.piece(i, line.clone())))
                 }))
                 .into_any_element();

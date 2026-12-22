@@ -12,10 +12,12 @@ license = "MPL-2.0"
 
 [dependencies]
 async-channel = "2"
+# A msg in the Viewer (src/ui/file_viewer/mail/msg.rs): the storages and the streams that hold its properties.
+cfb = { version = "0.17", optional = true }
 # EasyUI's components (src/ui), themed in Gasho's colors.
 egpui = "0.3.5"
-# The names in a zip made on Windows in Japanese, in Shift_JIS (src/ui/file_viewer/archive.rs): the version gpui 0.3.0
-# already brings in Cargo.lock.
+# The names in a zip made on Windows in Japanese, in Shift_JIS (src/ui/file_viewer/archive.rs), and the texts of a msg in
+# the code pages of Windows (src/ui/file_viewer/mail/msg.rs): the version gpui 0.3.0 already brings in Cargo.lock.
 encoding_rs = { version = "0.8", optional = true }
 # A tar.gz and a zip in the Viewer (src/ui/file_viewer/archive.rs): the version ureq already brings in Cargo.lock.
 flate2 = { version = "1.1", optional = true }
@@ -27,6 +29,9 @@ icu_segmenter = { version = "2.3", default-features = false, features = ["compil
 # The check of a reply's `gasho-ui` block (src/reply_visual/check.rs, copied from gasho-daemon) keeps keys in the order
 # they come: the version gpui 0.3.0 already brings in Cargo.lock.
 indexmap = "2.14"
+# An eml in the Viewer (src/ui/file_viewer/mail/eml.rs), in the encodings of Japanese, Chinese and Korean too, and the
+# text of an HTML, of a msg as well.
+mail-parser = { version = "1.0", features = ["full_encoding"], optional = true }
 markdown = "1.0.0"
 notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
 # The WebSocket thread waits on its socket and on what is queued to send at once (src/ws.rs): the version gpui 0.3.0
@@ -90,7 +95,15 @@ usvg = { version = "0.49", default-features = false }
 default = ["just-chat"]
 just-chat = ["dep:gasho-gpui-just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
-canary = ["dep:encoding_rs", "dep:flate2", "dep:sevenz-rust2", "dep:tar", "dep:zip"]
+canary = [
+    "dep:cfb",
+    "dep:encoding_rs",
+    "dep:flate2",
+    "dep:mail-parser",
+    "dep:sevenz-rust2",
+    "dep:tar",
+    "dep:zip",
+]
 
 [dependencies.gasho-gpui-just-chat]
 path = "plugins/just-chat"
