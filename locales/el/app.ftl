@@ -171,6 +171,8 @@ app-agy-hub-outdated = Για να το χρησιμοποιήσετε, ενημ
 
 ## The card of an issue or a pull request of GitHub (src/github_refs.rs)
 
+app-ref-open = Ανοιχτό
+app-ref-draft = Πρόχειρο
 app-ref-done = Ολοκληρώθηκε
 app-ref-not-planned = Δεν προγραμματίζεται
 app-ref-merged = Συγχωνεύτηκε

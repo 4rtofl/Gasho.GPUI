@@ -171,6 +171,8 @@ app-agy-hub-outdated = Cập nhật máy chủ Gasho lên { $version } trở lê
 
 ## The card of an issue or a pull request of GitHub (src/github_refs.rs)
 
+app-ref-open = Đang mở
+app-ref-draft = Bản nháp
 app-ref-done = Hoàn thành
 app-ref-not-planned = Không thực hiện
 app-ref-merged = Đã merge

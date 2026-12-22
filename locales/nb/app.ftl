@@ -171,6 +171,8 @@ app-agy-hub-outdated = Oppdater Gasho-serveren til { $version } eller nyere for 
 
 ## The card of an issue or a pull request of GitHub (src/github_refs.rs)
 
+app-ref-open = Åpen
+app-ref-draft = Utkast
 app-ref-done = Fullført
 app-ref-not-planned = Ikke planlagt
 app-ref-merged = Flettet

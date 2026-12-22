@@ -171,6 +171,8 @@ app-agy-hub-outdated = इसे इस्तेमाल करने के �
 
 ## The card of an issue or a pull request of GitHub (src/github_refs.rs)
 
+app-ref-open = खुला है
+app-ref-draft = ड्राफ़्ट
 app-ref-done = पूरा हुआ
 app-ref-not-planned = योजना में नहीं
 app-ref-merged = मर्ज किया गया

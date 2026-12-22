@@ -234,6 +234,7 @@ app-ref-closed 1d0da663 110ae8d7
 app-ref-closed-on 87cc49e3 297c565b
 app-ref-comments fdbf4a9b 2ff808a5
 app-ref-done 10316394 4de09f94
+app-ref-draft ebf12ef4 4d90ac16
 app-ref-failed 0519b508 bb6bc176
 app-ref-files 8d1c9894 f59e4021
 app-ref-gh-logged-out 6ba52952 d5126a62
@@ -244,6 +245,7 @@ app-ref-missing c4d53f19 f2b35107
 app-ref-no-changes 17d97158 dfc69ac4
 app-ref-no-sub-issues 21e8b965 f748788b
 app-ref-not-planned 32150133 68d9e1eb
+app-ref-open ed077f3d aed221f2
 app-ref-pr-merged 9a312f81 f017a585
 app-ref-pr-opened b90001e4 6d87e3ba
 app-ref-rate-limit be814f04 cce8d067

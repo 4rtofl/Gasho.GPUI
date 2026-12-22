@@ -171,6 +171,8 @@ app-agy-hub-outdated = Käyttö edellyttää Gasho-palvelimen päivitystä vähi
 
 ## The card of an issue or a pull request of GitHub (src/github_refs.rs)
 
+app-ref-open = Avoin
+app-ref-draft = Luonnos
 app-ref-done = Valmis
 app-ref-not-planned = Ei suunnitteilla
 app-ref-merged = Yhdistetty

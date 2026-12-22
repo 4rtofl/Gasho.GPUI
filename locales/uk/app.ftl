@@ -171,6 +171,8 @@ app-agy-hub-outdated = Щоб користуватися ним, оновіть 
 
 ## The card of an issue or a pull request of GitHub (src/github_refs.rs)
 
+app-ref-open = Відкрито
+app-ref-draft = Чернетка
 app-ref-done = Готово
 app-ref-not-planned = Не заплановано
 app-ref-merged = Злито

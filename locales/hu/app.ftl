@@ -171,6 +171,8 @@ app-agy-hub-outdated = A használatához frissítse a Gasho-szervert legalább {
 
 ## The card of an issue or a pull request of GitHub (src/github_refs.rs)
 
+app-ref-open = Nyitott
+app-ref-draft = Piszkozat
 app-ref-done = Kész
 app-ref-not-planned = Nem tervezett
 app-ref-merged = Egyesítve

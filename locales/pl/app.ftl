@@ -171,6 +171,8 @@ app-agy-hub-outdated = Aby z niego korzystać, zaktualizuj serwer Gasho do wersj
 
 ## The card of an issue or a pull request of GitHub (src/github_refs.rs)
 
+app-ref-open = Otwarte
+app-ref-draft = Szkic
 app-ref-done = Ukończono
 app-ref-not-planned = Nieplanowane
 app-ref-merged = Scalono

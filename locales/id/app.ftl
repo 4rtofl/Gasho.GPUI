@@ -171,6 +171,8 @@ app-agy-hub-outdated = Perbarui server Gasho ke { $version } atau yang lebih bar
 
 ## The card of an issue or a pull request of GitHub (src/github_refs.rs)
 
+app-ref-open = Terbuka
+app-ref-draft = Draf
 app-ref-done = Selesai
 app-ref-not-planned = Tidak direncanakan
 app-ref-merged = Di-merge
