@@ -27,6 +27,9 @@ hayro = { version = "0.10.0", optional = true }
 # The words a double click picks in the conversation (src/ui/conversation_pick.rs), by ICU's dictionary in Chinese and
 # Japanese as Chromium's: the version and the data gpui 0.3.0 already brings in Cargo.lock (it breaks lines with it).
 icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
+# What the command palette compares texts by (src/palette.rs), NFKC as gasho-web's: the version and the data the url
+# crate already brings in Cargo.lock, through idna.
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 # The check of a reply's `gasho-ui` block (src/reply_visual/check.rs, copied from gasho-daemon) keeps keys in the order
 # they come: the version gpui 0.3.0 already brings in Cargo.lock.
 indexmap = "2.14"

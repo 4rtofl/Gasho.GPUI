@@ -1,0 +1,480 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! What waits for gasho-hub's answer as the connection is lost, or as the launch form that asked goes: it is told all
+//! the same.
+
+use gasho_gpui::launch::{LaunchFlow, LaunchOutcome};
+use gasho_gpui::state::{CommandResult, HubToClient, RESULT_LOST};
+use gasho_gpui::worktree::basename;
+use gasho_gpui::ws;
+use gpui::Context;
+
+use super::sidebar::Launching;
+use super::{AfterEvents, LaunchPlacement, Launcher, Live, Root, Screen, Tool};
+
+impl Live {
+    /// Another screen takes the launch form's place, and that of the home's under a dialog: one that waits for its
+    /// answer is kept for it.
+    pub(super) fn leave_launcher(&mut self) {
+        let left = [self.launcher.take(), self.home_kept.take()];
+        self.launch_left
+            .extend(left.into_iter().flatten().filter(Launcher::busy));
+    }
+}
+
+impl Root {
+    /// The connection is lost: the commands that wait, but for those whose own screens say so, are answered with it, as
+    /// gasho-web's `endWaits` does. Each is then told, and taken back, as where gasho-hub refuses it.
+    pub(super) fn answers_lost(&mut self, after: &mut AfterEvents, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let launches = (live.tab_launch.iter().map(|l| l.request_id.as_str()))
+            .chain(live.heading_launch.iter().map(Launching::request_id))
+            .chain(live.launch_left.iter().filter_map(Launcher::waiting));
+        // Those taken back to how it was before them: the newest first.
+        let moves =
+            (self.sidebar.placing.iter().rev().map(|p| p.request_id.as_str())).chain(self.tab_sort.pinning().rev());
+        let removals = (live.removing.iter())
+            .filter(|r| !r.asked)
+            .map(|r| r.request_id.as_str());
+        let waiting: Vec<String> = removals.chain(launches).chain(moves).map(str::to_owned).collect();
+        for request_id in waiting {
+            let answer = HubToClient::CommandResult {
+                request_id,
+                machine: String::new(),
+                result: CommandResult {
+                    error: Some(RESULT_LOST.into()),
+                    ..CommandResult::default()
+                },
+            };
+            self.take_event(ws::Event::Message(answer), after, cx);
+        }
+        self.after_messages(after, cx);
+    }
+
+    /// The answer to what a launch form waited for as it was left: the home's under a dialog takes it as while it
+    /// shows; for one that is gone, the session started opens, and the rest is told at the top of the screen.
+    pub(super) fn left_launcher_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let waits = |l: &Launcher| l.waiting() == Some(request_id);
+        if live.home_kept.as_ref().is_some_and(waits) {
+            std::mem::swap(&mut live.launcher, &mut live.home_kept);
+            let started = live.launcher.as_mut().and_then(|l| l.result(request_id, result));
+            self.swap_launch_fields();
+            self.tool_result(request_id, result, cx);
+            self.swap_launch_fields();
+            if let Screen::Connected(live) = &mut self.screen {
+                std::mem::swap(&mut live.launcher, &mut live.home_kept);
+            }
+            if let Some((machine, session_id)) = started {
+                self.open_under_launcher(&machine, &session_id, cx);
+            }
+        } else if let Some(at) = live.launch_left.iter().position(waits) {
+            let form = live.launch_left.remove(at);
+            self.gone_launcher_result(form, request_id, result, cx);
+        }
+    }
+
+    fn gone_launcher_result(
+        &mut self,
+        mut form: Launcher,
+        request_id: &str,
+        result: &CommandResult,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((tool, _)) = form.working {
+            let (made, failed) = match tool {
+                Tool::Folder => ("フォルダーを作りました", "フォルダーを作れませんでした"),
+                Tool::Clone => ("clone しました", "clone できませんでした"),
+            };
+            let said = match result.path.as_deref().filter(|_| result.ok) {
+                Some(path) => format!("{made}：{path}"),
+                None => format!("{failed}：{}", result.error.as_deref().unwrap_or("理由は不明です")),
+            };
+            self.notice = Some(said.into());
+            return cx.notify();
+        }
+        let LaunchFlow::Sending { launch, .. } = form.flow.clone() else {
+            return;
+        };
+        let why = match form.flow.result(request_id, result) {
+            Some(LaunchOutcome::Started {
+                machine,
+                session_id: Some(session_id),
+            }) => {
+                self.open_under_launcher(&machine, &session_id, cx);
+                if let Some(warning) = result.warning.clone() {
+                    self.notice = Some(warning.into());
+                }
+                return;
+            }
+            Some(LaunchOutcome::NeedsTrust) if !self.modal_open() => {
+                return self.open_failed_launch(launch, None, result.trust_warnings.clone(), cx);
+            }
+            // Asked over what is being written in the dialog open, it would take its place.
+            Some(LaunchOutcome::NeedsTrust) => {
+                "Claude Code が、フォルダーを信頼するか確かめています。もう一度起動して、答えてください。".to_owned()
+            }
+            Some(LaunchOutcome::Failed(why)) => why,
+            Some(LaunchOutcome::Started { session_id: None, .. }) | None => return,
+        };
+        self.notice = Some(format!("「{}」の新しいセッション：{why}", basename(&launch.cwd)).into());
+        cx.notify();
+    }
+
+    /// Opens the session a launch form started, under the launcher open meanwhile, which stays.
+    fn open_under_launcher(&mut self, machine: &str, session_id: &str, cx: &mut Context<Self>) {
+        let over = match &mut self.screen {
+            Screen::Connected(live) => live.launcher.take_if(|l| l.placement == LaunchPlacement::Modal),
+            _ => None,
+        };
+        self.open_session(machine, session_id, cx);
+        if let Screen::Connected(live) = &mut self.screen {
+            live.launcher = over;
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use gasho_gpui::state::RESULT_LOST;
+    use gasho_gpui::{worktree, ws};
+    use gpui::{Context, TestAppContext, prelude::*};
+    use serde_json::{Value, json};
+
+    use super::super::dialogs::{Dialog, Removal};
+    use super::super::sidebar::heading::tests::{connect, connect_to, live, machine};
+    use super::super::tests::{hub_event, root_for_test};
+    use super::super::trail::Way;
+    use super::super::{
+        CLONE_REPO, FOLDER, FOLDER_NAME, LAUNCH_NAME, LaunchPlacement, Placing, Root, Route, Screen, Tool,
+    };
+
+    fn lost(root: &mut Root, cx: &mut Context<Root>) {
+        root.ws_event(ws::Event::Reconnecting { error: "lost".into() }, cx);
+    }
+
+    fn answer(root: &mut Root, wire: &Value, result: Value, cx: &mut Context<Root>) {
+        let event = json!({
+            "type": "command.result", "requestId": wire["requestId"], "machine": "m1", "result": result
+        });
+        root.ws_event(hub_event(event), cx);
+    }
+
+    fn session(id: &str) -> Route {
+        Route::Session {
+            machine: "m1".into(),
+            session_id: id.into(),
+        }
+    }
+
+    // The five below: gasho-web's `endWaits` answers every command that waits, and each says so as where gasho-hub
+    // refuses it.
+    #[test]
+    fn a_heading_s_launch_the_connection_was_lost_in_opens_the_launcher_with_why() {
+        let mut app = TestAppContext::single();
+        let root = app.new(|cx| root_for_test("m1", "s1", cx));
+        root.update(&mut app, |root, cx| {
+            live(root).machines.list = vec![machine()].into();
+            let sent = connect(root, "session.launch", cx);
+            root.launch_in(&worktree::key("m1", "/app"), None, None, cx);
+            sent().expect("session.launch");
+            lost(root, cx);
+            assert!(live(root).heading_launch.is_none(), "the + no longer spins");
+            let launcher = live(root).launcher.as_ref().expect("the launcher opens");
+            assert_eq!(launcher.error.as_deref(), Some(RESULT_LOST));
+            assert_eq!(root.value(FOLDER, cx), "/app");
+        });
+    }
+
+    #[test]
+    fn the_tabs_launch_the_connection_was_lost_in_is_told_by_the_tabs_or_at_the_top_once_its_tab_is_closed() {
+        for closed in [false, true] {
+            let mut app = TestAppContext::single();
+            let root = app.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(&mut app, |root, cx| {
+                live(root).machines.list = vec![machine()].into();
+                let sent = connect(root, "session.launch", cx);
+                root.launch_in_worktree(cx);
+                sent().expect("session.launch");
+                if closed {
+                    live(root).tab_launch.as_mut().expect("under way").handed = true;
+                }
+                lost(root, cx);
+                assert!(live(root).tab_launch.is_none(), "the + no longer spins");
+                let at_the_top = format!("「wt」の新しいセッション：{RESULT_LOST}");
+                let by_the_tabs = live(root).tab_launch_error.clone();
+                assert_eq!(
+                    (by_the_tabs.as_deref(), root.notice.as_deref()),
+                    if closed {
+                        (None, Some(at_the_top.as_str()))
+                    } else {
+                        (Some(RESULT_LOST), None)
+                    }
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn a_tab_s_removal_the_connection_was_lost_in_is_told_at_the_top() {
+        let mut app = TestAppContext::single();
+        let root = app.new(|cx| root_for_test("m1", "s1", cx));
+        root.update(&mut app, |root, cx| {
+            live(root).machines.list = vec![machine()].into();
+            live(root).removing.push(Removal {
+                request_id: "r1".into(),
+                machine: "m1".into(),
+                session_id: "s2".into(),
+                label: "調査".into(),
+                after: Route::Home,
+                asked: false,
+            });
+            lost(root, cx);
+            assert!(live(root).removing.is_empty());
+            assert_eq!(
+                root.notice.as_deref(),
+                Some(format!("「調査」：{RESULT_LOST}").as_str())
+            );
+        });
+    }
+
+    #[test]
+    fn the_worktrees_put_under_a_heading_as_the_connection_was_lost_say_so_there_together() {
+        let mut app = TestAppContext::single();
+        let root = app.new(|cx| root_for_test("m1", "s1", cx));
+        root.update(&mut app, |root, cx| {
+            live(root).machines.list = vec![machine()].into();
+            for (at, path) in ["/app-old", "/app-wt"].into_iter().enumerate() {
+                root.sidebar.placing.push(Placing {
+                    request_id: format!("r{at}"),
+                    key: worktree::key("m1", path),
+                    heading: Some("h2".into()),
+                    from: "h1".into(),
+                    before: Vec::new(),
+                    drop: (1, at),
+                });
+            }
+            lost(root, cx);
+            assert!(root.sidebar.placing.is_empty(), "the rows are back under their heading");
+            assert_eq!(
+                root.sidebar.move_error.as_ref().map(|(text, _)| text.to_string()),
+                Some(format!("「old」「wt」を移せませんでした（{RESULT_LOST}）。"))
+            );
+        });
+    }
+
+    /// The home, with its launch form open on m1.
+    fn home_form(cx: &mut Context<Root>) -> Root {
+        let mut root = root_for_test("m1", "s1", cx);
+        live(&mut root).machines.list = vec![machine()].into();
+        root.go(Route::Home, cx);
+        root.new_session(LaunchPlacement::Home, cx);
+        root.set_value(FOLDER, "/app", cx);
+        root
+    }
+
+    // gasho-web's `LaunchPanel`: only its own ✕ waits for the answer.
+    #[test]
+    fn the_home_s_form_waiting_for_an_answer_holds_neither_the_screens_nor_the_dialogs() {
+        let mut app = TestAppContext::single();
+        let root = app.new(home_form);
+        root.update(&mut app, |root, cx| {
+            let sent = connect(root, "session.launch", cx);
+            root.launch(cx);
+            sent().expect("session.launch");
+            root.close_launcher(cx);
+            assert!(root.launcher_mut().is_some_and(|l| l.busy()), "its own ✕ waits");
+
+            root.new_session(LaunchPlacement::Modal, cx);
+            assert!(root.modal_open(), "another form, over it");
+            root.close_modal(cx);
+            assert!(
+                (root.launcher_mut()).is_some_and(|l| l.busy() && l.placement == LaunchPlacement::Home),
+                "back, still waiting"
+            );
+            root.open_dialog(Dialog::Repos(Default::default()), cx);
+            assert!(root.modal_open());
+            root.close_modal(cx);
+            // As the window is drawn.
+            root.restore_home_launcher(cx);
+
+            root.go(Route::Home, cx);
+            assert!(
+                root.launcher_mut().is_some_and(|l| l.busy()),
+                "the home again: it stays"
+            );
+
+            root.go(Route::Devices, cx);
+            assert_eq!(live(root).route, Route::Devices);
+            root.open_session("m1", "s2", cx);
+            assert_eq!(live(root).route, session("s2"));
+            root.travel(Way::Back, cx);
+            assert_eq!(live(root).route, Route::Devices);
+        });
+    }
+
+    #[test]
+    fn what_the_home_s_form_started_opens_after_it_was_left() {
+        let mut app = TestAppContext::single();
+        let root = app.new(home_form);
+        root.update(&mut app, |root, cx| {
+            let sent = connect(root, "session.launch", cx);
+            root.launch(cx);
+            let wire = sent().expect("session.launch");
+            root.go(Route::Devices, cx);
+            answer(
+                root,
+                &wire,
+                json!({"ok": true, "sessionId": "s2", "warning": "既定のモデルを使えません"}),
+                cx,
+            );
+            assert_eq!(live(root).route, session("s2"));
+            assert_eq!(root.notice.as_deref(), Some("既定のモデルを使えません"));
+        });
+    }
+
+    // Where gasho-web says nothing: its form, which would, is gone.
+    #[test]
+    fn what_the_home_s_form_could_not_do_is_told_at_the_top_after_it_was_left() {
+        const WHY: &str = "できない理由";
+        for (tool, kind, result, said) in [
+            (
+                None,
+                "session.launch",
+                json!({"ok": false, "error": WHY}),
+                format!("「app」の新しいセッション：{WHY}"),
+            ),
+            (
+                Some(Tool::Folder),
+                "folder.create",
+                json!({"ok": false, "error": WHY}),
+                format!("フォルダーを作れませんでした：{WHY}"),
+            ),
+            (
+                Some(Tool::Clone),
+                "repo.clone",
+                json!({"ok": false, "error": WHY}),
+                format!("clone できませんでした：{WHY}"),
+            ),
+            (
+                Some(Tool::Clone),
+                "repo.clone",
+                json!({"ok": true, "path": "/app/hello"}),
+                "clone しました：/app/hello".into(),
+            ),
+        ] {
+            for connection_lost in [false, true] {
+                let mut app = TestAppContext::single();
+                let root = app.new(home_form);
+                root.update(&mut app, |root, cx| {
+                    let sent = connect_to(root, vec![kind], cx);
+                    match tool {
+                        None => root.launch(cx),
+                        Some(Tool::Folder) => {
+                            root.set_value(FOLDER_NAME, "new", cx);
+                            root.make_folder(cx);
+                        }
+                        Some(Tool::Clone) => {
+                            root.set_value(CLONE_REPO, "acme/hello", cx);
+                            root.clone_in_launcher(cx);
+                        }
+                    }
+                    let wire = sent().expect(kind);
+                    root.go(Route::Devices, cx);
+                    if connection_lost {
+                        lost(root, cx);
+                        let notice = root.notice.clone().expect("it says so");
+                        assert!(notice.ends_with(RESULT_LOST), "{notice}");
+                    } else {
+                        answer(root, &wire, result.clone(), cx);
+                        assert_eq!(root.notice.as_deref(), Some(said.as_str()));
+                    }
+                    assert_eq!(live(root).route, Route::Devices);
+                });
+            }
+        }
+    }
+
+    // Claude Code's question is asked in the launcher, as for the tabs' 「＋」; a dialog open meanwhile stays.
+    #[test]
+    fn the_trust_the_home_s_form_is_asked_for_after_it_was_left_is_asked_in_the_launcher() {
+        for dialog in [false, true] {
+            let mut app = TestAppContext::single();
+            let root = app.new(home_form);
+            root.update(&mut app, |root, cx| {
+                let sent = connect(root, "session.launch", cx);
+                root.launch(cx);
+                let wire = sent().expect("session.launch");
+                root.go(Route::Devices, cx);
+                if dialog {
+                    root.open_dialog(Dialog::Repos(Default::default()), cx);
+                }
+                answer(root, &wire, json!({"ok": false, "needsTrust": true}), cx);
+                let asked = root.launcher_mut().is_some_and(|l| l.flow.to_trust().is_some());
+                assert_eq!((asked, root.notice.is_some()), (!dialog, dialog));
+                assert_eq!(matches!(live(root).dialog, Some(Dialog::Repos(_))), dialog);
+            });
+        }
+    }
+
+    // gasho-web's are two forms: what the home's, under a dialog, is answered changes it alone.
+    #[test]
+    fn what_the_home_s_form_is_answered_under_a_dialog_is_its_own() {
+        let mut app = TestAppContext::single();
+        let root = app.new(home_form);
+        root.update(&mut app, |root, cx| {
+            let sent = connect_to(root, vec!["repo.clone", "session.launch"], cx);
+            root.set_value(CLONE_REPO, "acme/hello", cx);
+            root.clone_in_launcher(cx);
+            let wire = sent().expect("repo.clone");
+            root.new_session(LaunchPlacement::Modal, cx);
+            root.set_value(LAUNCH_NAME, "書きかけ", cx);
+            root.set_value(CLONE_REPO, "acme/other", cx);
+            answer(root, &wire, json!({"ok": true, "path": "/app/hello"}), cx);
+            assert_eq!(root.value(CLONE_REPO, cx), "acme/other");
+            root.close_modal(cx);
+            let made = root.launcher_mut().and_then(|l| l.made_notice.take());
+            assert_eq!(
+                made.map(|(text, path, _)| (text.to_string(), path)),
+                Some(("acme/hello を clone しました".into(), "/app/hello".into()))
+            );
+            assert_eq!(root.value(CLONE_REPO, cx), "");
+
+            root.launch(cx);
+            let wire = sent().expect("session.launch");
+            root.new_session(LaunchPlacement::Modal, cx);
+            root.set_value(LAUNCH_NAME, "書きかけ", cx);
+            answer(root, &wire, json!({"ok": true, "sessionId": "s2"}), cx);
+            assert_eq!(live(root).route, session("s2"));
+            assert!(root.modal_open(), "the dialog stays over the session");
+            assert_eq!(root.value(LAUNCH_NAME, cx), "書きかけ");
+        });
+    }
+
+    #[test]
+    fn the_home_s_form_under_a_dialog_says_that_the_connection_was_lost() {
+        let mut app = TestAppContext::single();
+        let root = app.new(home_form);
+        root.update(&mut app, |root, cx| {
+            let sent = connect(root, "session.launch", cx);
+            root.launch(cx);
+            sent().expect("session.launch");
+            root.open_dialog(Dialog::Repos(Default::default()), cx);
+            lost(root, cx);
+            root.close_modal(cx);
+            root.restore_home_launcher(cx);
+            let launcher = root.launcher_mut().expect("the form is back");
+            assert_eq!((launcher.busy(), launcher.error.as_deref()), (false, Some(RESULT_LOST)));
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            assert_eq!(live.route, Route::Home);
+        });
+    }
+}
