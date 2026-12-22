@@ -54,7 +54,7 @@ use super::{
         RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, SURFACE_RAISED, alpha, border, border_hover, edge,
         soft,
     },
-    tooltip,
+    tooltip, trial,
 };
 
 /// Beyond this many lines, a text is shown without line numbers (gasho-web's `MAX_NUMBERED_LINES`).
@@ -244,6 +244,8 @@ pub(super) struct Files {
     /// The image's preview, which takes ← → to the other images of its folder.
     image_focus: Option<FocusHandle>,
     focus_image: bool,
+    /// The image's frames, where it has several (the trial feature animated-images).
+    pub(super) playback: trial::Playback,
     /// 「新しいファイル」, which gets the focus back as the form it opened closes without a file (gasho-web's
     /// `FolderPanel`).
     new_file_focus: Option<FocusHandle>,
@@ -2373,6 +2375,12 @@ fn image_preview(
             .py(px(24.))
             .child(notice(text, MUTED_FG()).text_center())
     };
+    let controls = match (&files.image, &said) {
+        (Some(PreviewImage::Ready(image)), None) => {
+            trial::frame_controls(&files.playback, image, rgb(FOREGROUND()), cx)
+        }
+        _ => None,
+    };
     let stage = match (&files.image, said) {
         (_, Some(said)) => saying(stage, said.into()),
         (Some(PreviewImage::Loading), _) | (None, _) => saying(stage, "画像を読み込み中…".into()),
@@ -2405,7 +2413,9 @@ fn image_preview(
                             CursorStyle::OpenHand
                         })
                     })
-                    .child(
+                    .child(trial::played(
+                        &files.playback,
+                        image,
                         img(image.clone())
                             .absolute()
                             .left(px(view.x))
@@ -2413,7 +2423,7 @@ fn image_preview(
                             .w(px(natural.width * view.scale))
                             .h(px(natural.height * view.scale))
                             .object_fit(ObjectFit::Fill),
-                    )
+                    ))
                 })
                 // The wheel zooms the image, and does not scroll the panel.
                 .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
@@ -2479,6 +2489,7 @@ fn image_preview(
         .flex_col()
         .gap_2()
         .child(div().relative().child(stage).children(arrows.into_iter().flatten()))
+        .children(controls)
         .child(
             div()
                 .flex()

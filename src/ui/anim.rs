@@ -118,7 +118,8 @@ pub(super) fn read_reduced_motion(cx: &mut App) {
 #[derive(Clone)]
 pub(super) struct Motion {
     id: ElementId,
-    animation: Animation,
+    /// None for a part that asks for its next frame itself, as it is drawn.
+    animation: Option<Animation>,
     draw: Rc<dyn Fn(f32) -> AnyElement>,
     /// The delta it stands still at where the OS asks for less motion; where none, it moves all the same.
     reduced: Option<f32>,
@@ -133,7 +134,18 @@ impl Motion {
     ) -> Self {
         Self {
             id: id.into(),
-            animation,
+            animation: Some(animation),
+            draw: Rc::new(draw),
+            reduced: None,
+        }
+    }
+
+    /// The part `draw` draws, which asks for its next frame itself, at a time of its own.
+    #[cfg(feature = "canary")]
+    pub(super) fn timing_itself(id: impl Into<ElementId>, draw: impl Fn(f32) -> AnyElement + 'static) -> Self {
+        Self {
+            id: id.into(),
+            animation: None,
             draw: Rc::new(draw),
             reduced: None,
         }
@@ -180,15 +192,17 @@ impl Element for Motion {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, AnyElement) {
-        let mut part = match self.reduced.filter(|_| motion_reduced(cx)) {
-            Some(delta) => (self.draw)(delta),
-            None => {
+        let still = self.reduced.filter(|_| motion_reduced(cx));
+        let mut part = match (still, &self.animation) {
+            (Some(delta), _) => (self.draw)(delta),
+            (None, None) => (self.draw)(0.),
+            (None, Some(animation)) => {
                 #[cfg(test)]
                 moving::count(window.current_view());
                 let draw = self.draw.clone();
                 Empty
                     .into_any_element()
-                    .with_animation(self.id.clone(), self.animation.clone(), move |_, delta| draw(delta))
+                    .with_animation(self.id.clone(), animation.clone(), move |_, delta| draw(delta))
                     .into_any_element()
             }
         };
@@ -264,6 +278,12 @@ impl Slots {
     /// Forgets the parts: run as the cached view is drawn again, which lays out the parts it still has.
     pub(super) fn clear(&self) {
         self.0.borrow_mut().clear();
+    }
+
+    /// Whether one of the parts laid out asks for its frames itself ([`Motion::timing_itself`]).
+    #[cfg(feature = "canary")]
+    pub(super) fn any_timing_itself(&self) -> bool {
+        self.0.borrow().iter().any(|slot| slot.motion.animation.is_none())
     }
 
     /// The parts laid out where they can be seen, where they were laid out, and the bounds they are cut to.
@@ -742,8 +762,9 @@ mod tests {
             (pinging_dot("ping", 0xf59e0b, 8.), 1),
             (pulse("pulse", 1., div), 2),
         ] {
-            assert!(!part.animation.oneshot, "{:?}", part.id);
-            assert_eq!(part.animation.duration, Duration::from_secs(secs), "{:?}", part.id);
+            let animation = part.animation.as_ref().expect("its animation");
+            assert!(!animation.oneshot, "{:?}", part.id);
+            assert_eq!(animation.duration, Duration::from_secs(secs), "{:?}", part.id);
         }
     }
 

@@ -2407,6 +2407,7 @@ fn sample(detail: &Detail, size: u16, cx: &Context<Root>) -> Div {
         data_table: false,
         github_refs: false,
         visual_turn: super::detail::VisualTurn::Past,
+        turning: false,
     };
     let clock = Clock::new(now_ms());
     let scale = chat_scale(size);

@@ -9,6 +9,8 @@ mod accordion;
 mod accounts;
 mod agent_activity;
 mod anim;
+#[cfg(feature = "canary")]
+mod animated_image;
 mod attached_image;
 mod auth;
 mod automations;
@@ -1194,6 +1196,8 @@ pub struct Viewer {
     actual: bool,
     /// Where the image is shown, as last laid out: what it fits in.
     stage: Option<Bounds<Pixels>>,
+    /// Its frames, where it has several (the trial feature animated-images).
+    playback: trial::Playback,
 }
 
 /// The screen of one session: its transcript, its permission requests, and the input to send it.
@@ -1331,6 +1335,9 @@ struct Detail {
     /// The `schedule.create` or `schedule.cancel` not answered yet.
     #[cfg(feature = "canary")]
     scheduling: Option<scheduled::Waiting>,
+    /// The frames of the images Claude sent that have several (animated-images).
+    #[cfg(feature = "canary")]
+    playbacks: animated_image::Playbacks,
     transcript_cache: detail::TranscriptCache,
     /// What the reply cards of the conversation keep of their own.
     reply_cards: reply_card::Cards,
@@ -1458,6 +1465,8 @@ impl Detail {
             send_at: None,
             #[cfg(feature = "canary")]
             scheduling: None,
+            #[cfg(feature = "canary")]
+            playbacks: animated_image::Playbacks::default(),
             transcript_cache: detail::TranscriptCache::default(),
             reply_cards: reply_card::Cards::default(),
             text_picks: conversation_pick::TextPicks::default(),
@@ -8422,6 +8431,7 @@ impl Root {
                 index,
                 actual: false,
                 stage: None,
+                playback: Default::default(),
             });
         }
         self.read_viewed_image(cx);
