@@ -607,11 +607,14 @@ impl Root {
                 return format!("{name}:{id}");
             }
         }
-        let peeked = (self.plugins.grid.stops.0.borrow().iter())
-            .find(|(_, stop)| stop.focus != focused && stop.focus.contains(&focused, window))
-            .map(|(id, _)| id.clone());
-        if let Some(id) = peeked {
-            return format!("plugins:{id}");
+        // egpui's buttons, which keep their focus to themselves.
+        for (name, stops) in [("plugins", &self.plugins.grid.stops), ("sidebar", &self.sidebar.stops)] {
+            let held = (stops.0.borrow().iter())
+                .find(|(_, stop)| stop.focus != focused && stop.focus.contains(&focused, window))
+                .map(|(id, _)| id.clone());
+            if let Some(id) = held {
+                return format!("{name}:{id}");
+            }
         }
         if let Some(id) = self.chat_stops().and_then(|chat| chat.focused_id(window)) {
             return format!("chat:{id}");
