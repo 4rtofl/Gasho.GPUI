@@ -180,8 +180,6 @@ impl Files {
 
 /// What the package of a book says of it.
 struct Package {
-    /// Where it is, which the paths in it are from.
-    path: String,
     title: String,
     /// The files of the chapters, in their order: one at least.
     chapters: Vec<String>,
@@ -227,7 +225,6 @@ impl Package {
             nav: nav.and_then(|item| file(item)),
             ncx: ncx.and_then(|item| file(item)),
             chapters,
-            path,
         })
     }
 
