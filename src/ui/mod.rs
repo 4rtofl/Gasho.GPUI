@@ -5686,6 +5686,7 @@ impl Render for Root {
                 b.child(sidebar::render_top_bar(
                     matches!(live.link, Link::Online),
                     self.top_bar(live, cx),
+                    &self.sidebar.stops,
                     cx,
                 ))
             })
