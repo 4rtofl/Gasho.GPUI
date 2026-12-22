@@ -490,13 +490,14 @@ mod tests {
     use std::time::Duration;
 
     use gasho_gpui::sidebar_items;
-    use gasho_gpui::state::SidebarItems;
+    use gasho_gpui::state::{CommandResult, SidebarItems};
     use gasho_gpui::ws;
-    use gpui::{VisualTestContext, prelude::*, px, size};
+    use gpui::{Task, VisualTestContext, prelude::*, px, size};
     use serde_json::{Value, json};
 
     use super::super::super::sidebar::items;
     use super::super::super::{Live, Root, Route, Screen, parts::window_for_test, tests::root_for_test};
+    use super::super::Settings;
 
     const CHAT: &str = "plugin:just-chat:chat";
 
@@ -602,9 +603,7 @@ mod tests {
 
                 // Refused: gasho-hub's shows again, and why is said.
                 let id = wire["requestId"].as_str().unwrap().to_owned();
-                root.settings
-                    .items
-                    .answered(&id, Some("設定を変更できませんでした: 断りました。".into()));
+                root.settings.items.answered(&id, Some("断りました。"));
                 assert_eq!(json!(shown(root).order), json!(["plugin:kanban:board", "home"]));
                 assert!(root.settings.items.error.is_some());
 
@@ -614,6 +613,57 @@ mod tests {
             });
             server.join().unwrap();
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // gasho-web's 「保存できませんでした：{error}」, whatever kept a change from being made.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn a_change_that_was_not_kept_says_that_it_was_not_and_why() {
+        let mut app = gpui::TestAppContext::single();
+        let root = app.new(|cx| root_for_test("m1", "s1", cx));
+        root.update(&mut app, |root, cx| {
+            set_up(live(root), json!({"order": [], "hidden": []}));
+            // What the card says once `answer` is what came of a change sent.
+            let mut said = |answer: &dyn Fn(&mut Settings)| {
+                root.settings.items.pending.push(("sent".into(), Task::ready(())));
+                answer(&mut root.settings);
+                assert!(root.settings.items.pending.is_empty());
+                root.settings.items.error.take().map(String::from)
+            };
+            let refused = |error: Option<&str>| CommandResult {
+                ok: false,
+                error: error.map(str::to_owned),
+                ..Default::default()
+            };
+            assert_eq!(
+                said(&|settings: &mut Settings| {
+                    settings.result("sent", &refused(Some("項目が多すぎます。")));
+                })
+                .as_deref(),
+                Some("保存できませんでした：項目が多すぎます。")
+            );
+            assert_eq!(
+                said(&|settings: &mut Settings| {
+                    settings.result("sent", &refused(None));
+                })
+                .as_deref(),
+                Some("保存できませんでした：Gasho サーバーが断りました。")
+            );
+            assert_eq!(
+                said(&|settings: &mut Settings| {
+                    settings.timeout("sent");
+                })
+                .as_deref(),
+                Some("保存できませんでした：応答がありませんでした。")
+            );
+            let lost = said(&Settings::connection_lost).expect("the connection was lost");
+            assert!(lost.starts_with("保存できませんでした："), "{lost}");
+
+            // Not connected: it is not sent.
+            root.switch_sidebar_item(CHAT, true, cx);
+            let error = root.settings.items.error.take().expect("why it was not sent");
+            assert!(error.starts_with("保存できませんでした："), "{error}");
         });
     }
 
