@@ -1085,6 +1085,35 @@ mod tests {
         }
     }
 
+    // 4rtofl/Gasho.Epic#1310: beside the lanes on the right, and with its start in view where it is longer than the row.
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn a_subject_in_english_is_cut_at_its_end_on_screens_read_from_the_right(app: &mut gpui::TestAppContext) {
+        struct Rows(GraphPanel);
+        impl gpui::Render for Rows {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let shown = self.0.shown.as_ref().expect("a graph");
+                div().w(px(400.)).children(commit_rows(shown, 0..2, Columns::of(400.)))
+            }
+        }
+        i18n::use_language_on_this_thread(&i18n::ARABIC);
+        let mut commits = vec![commit("b", &["a"]), commit("a", &[])];
+        commits[0].subject = "Trim the address before checking it, ".repeat(4);
+        commits[1].subject = "Fix".into();
+        let mut panel = GraphPanel::default();
+        panel.show(graph(commits));
+        let (_, cx) = app.add_window_view(|window, _| {
+            window.set_layout_direction(reading::direction());
+            Rows(panel)
+        });
+        cx.simulate_resize(gpui::size(px(400.), px(200.)));
+        cx.run_until_parked();
+        let long = cx.debug_bounds("graph-subject-0").expect("drawn");
+        let short = cx.debug_bounds("graph-subject-1").expect("drawn");
+        assert!(long.left() >= px(0.) && long.right() > px(400.), "{long:?}");
+        assert!(short.left() > px(200.), "{short:?}");
+    }
+
     #[test]
     fn only_the_commits_asked_for_are_made() {
         let mut panel = GraphPanel::default();

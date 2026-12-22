@@ -5132,6 +5132,35 @@ pub(super) mod layer_tests {
         assert!(copied(&root, cx).is_none(), "and no longer");
     }
 
+    // 4rtofl/Gasho.Epic#1310: its words and its numbers as they are read, and Gasho's own under it as the screens are.
+    #[test]
+    fn a_figure_in_english_starts_at_the_left_over_what_is_in_arabic() {
+        i18n::use_language_on_this_thread(&i18n::ARABIC);
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let mut drawn = |title: &str| {
+            let block = format!(
+                r#"{{"component": "bar-chart", "title": "{title}", "source": "log",
+                "series": [{{"key": "a", "label": "A"}}], "data": [{{"label": "1", "a": 1}}, {{"label": "2", "a": 2}}]}}"#
+            );
+            root.update(cx, |root, _| {
+                sending(root, true, &[], vec![]);
+                replied(root, &format!("```gasho-ui\n{block}\n```"));
+                follow(root);
+            });
+            redraw(&root, cx);
+            let mut at = |name| cx.debug_bounds(name).expect(name);
+            let (tile, title) = (at("figure-tile"), at("figure-title"));
+            let (source, copy) = (at("figure-source"), at("figure-copy-json"));
+            assert!(copy.right() < source.left(), "{copy:?} {source:?}");
+            assert!(source.right() > tile.right() - px(5.), "{source:?} {tile:?}");
+            (title.left() - tile.left(), tile.right() - title.right())
+        };
+        assert_eq!(drawn("Requests").0, px(20.));
+        assert_eq!(drawn("الطلبات").1, px(20.));
+    }
+
     #[test]
     fn the_figures_replace_their_tables_in_a_reply() {
         for (selector, fields) in [
