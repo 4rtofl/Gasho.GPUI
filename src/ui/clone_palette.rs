@@ -43,6 +43,7 @@ use super::theme::{
     AMBER, AMBER_300, AMBER_400, EMERALD_400, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_LG, RED_300, RED_400,
     SURFACE, SURFACE_HOVER, SURFACE_RAISED, TwShadow, TwText, alpha, border,
 };
+use super::tooltip;
 use super::{CLONE_QUERY, LaunchPlacement, Live, Root, Screen, trial};
 
 /// The one colour besides black and greys: the mark of the row picked, what goes on, and the steps done (`ACCENT`).
@@ -1338,12 +1339,24 @@ pub(super) fn render(
             let repo = repo.clone();
             ("リポジトリを選び直す", Action::Again(repo))
         });
-        top = top.child(chip("clone-palette-chip-repo", repo.label.clone(), back, cx));
+        top = top.child(chip(
+            "clone-palette-chip-repo",
+            repo.label.clone(),
+            repo.spec.clone(),
+            back,
+            cx,
+        ));
     }
     if let (Some(place), Some(repo)) = (&place_chip, &repo_chip) {
         let name = place.path.split('/').rfind(|p| !p.is_empty()).unwrap_or("/");
         let back = in_input.then(|| ("置き場所を選び直す", Action::PickRepo(repo.clone())));
-        top = top.child(chip("clone-palette-chip-place", format!("…/{name}"), back, cx));
+        top = top.child(chip(
+            "clone-palette-chip-place",
+            format!("…/{name}"),
+            format!("{} {}", place.machine_name, place.path),
+            back,
+            cx,
+        ));
     }
     top = if in_input {
         top.child(
@@ -1394,7 +1407,7 @@ pub(super) fn render(
     let scroller = div()
         .id("clone-palette-scroll")
         .debug_selector(|| "clone-palette-scroll".into())
-        .flex_none()
+        // In a low window it shrinks, and what is under it stays (`min-h-0 shrink`).
         .h(px(LIST_HEIGHT))
         .min_h_0()
         .overflow_y_scroll()
@@ -1462,6 +1475,7 @@ pub(super) fn render(
         .child(scroller)
         .child(steps);
     let width = f32::from(viewport.width);
+    let from_top = px(if width >= 640. { TOP } else { 12. });
     let overlay = div()
         .id("clone-palette-overlay")
         .occlude()
@@ -1475,12 +1489,13 @@ pub(super) fn render(
         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_modal(cx)))
         .child(enter::panel(
             "clone-palette-enter",
-            // `top-[calc(var(--safe-top)+0.75rem)] sm:top-16`, `max-h-[calc(100dvh-var(--safe-top)-1.5rem)]`.
+            // `top-[calc(var(--safe-top)+0.75rem)] sm:top-16`, and `max-h-[calc(100dvh-var(--safe-top)-1.5rem)]`, but
+            // from where it starts: from `sm:top-16`, gasho-web's runs out of a low window with the steps.
             div()
                 .debug_selector(|| "clone-palette-frame".into())
                 .w(px(WIDTH.min(width - 16.)))
-                .mt(px(if width >= 640. { TOP } else { 12. }))
-                .max_h(viewport.height - px(24.))
+                .mt(from_top)
+                .max_h(viewport.height - from_top - px(12.))
                 .flex()
                 .flex_col(),
             div()
@@ -1496,12 +1511,20 @@ pub(super) fn render(
         .into_any_element()
 }
 
-/// A repository or folder picked, at the left of the box: its ×, while there is one, goes back to it. It comes in from
-/// transparent.
-fn chip(id: &'static str, label: String, back: Option<(&'static str, Action)>, cx: &Context<Root>) -> impl IntoElement {
+/// A repository or folder picked, at the left of the box, `title` the whole of it: its ×, while there is one, goes back
+/// to it. It comes in from transparent.
+fn chip(
+    id: &'static str,
+    label: String,
+    title: String,
+    back: Option<(&'static str, Action)>,
+    cx: &Context<Root>,
+) -> impl IntoElement {
     let has_back = back.is_some();
     div()
+        .id(id)
         .debug_selector(move || id.into())
+        .tooltip(tooltip::text(title))
         .flex_none()
         .h(px(28.))
         .max_w(px(224.))
@@ -1664,7 +1687,17 @@ fn render_row(
                     m.title_weight = FontWeight::NORMAL;
                 });
             if let Some(sub) = sub {
-                line = line.description(sub.clone());
+                let id = SharedString::from(format!("clone-palette-sub-{key}"));
+                let selector = id.to_string();
+                line = line.description(
+                    div()
+                        .id(id)
+                        .debug_selector(move || selector)
+                        .tooltip(tooltip::text(sub.clone()))
+                        .w_full()
+                        .truncate()
+                        .child(sub.clone()),
+                );
             }
             if let Some(right) = right {
                 line = line.trailing(div().tw_text_xs().text_color(MUTED_FG()).child(right.clone()));

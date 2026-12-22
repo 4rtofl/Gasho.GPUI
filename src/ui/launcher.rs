@@ -16,19 +16,22 @@ use gasho_gpui::folders::{
 use gasho_gpui::launch::{LaunchFlow, account_choices, agent_choices, launch_account, offers_agent_choice};
 use gasho_gpui::state::{AgentAccount, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo, Machines, agent_name};
 use gasho_gpui::usage::{account_usage_line, now_ms};
-use gpui::{AnyElement, App, Context, Entity, FocusHandle, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Context, Div, Entity, FocusHandle, Font, FontWeight, SharedString, Stateful, StyledText, TextRun,
+    Window, div, prelude::*, px,
+};
 
 use super::accounts::account_choice_name;
-use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
-use super::dialogs::{Control, DialogFocus, Stop, field_label, modal, notice_box, pressable_button};
+use super::anim::{self, GroupHoverExt, HoverColorsExt, Hovered, Slots};
+use super::dialogs::{
+    Control, DialogFocus, Stop, field_label, modal, notice_box, pressable_button, primary, secondary,
+};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
 use super::select::{OnPick, SelectOption, select};
 use super::theme::*;
-use super::{
-    CLONE_AS, CLONE_REPO, FOLDER, FOLDER_NAME, LAUNCH_NAME, Launcher, Live, Root, Screen, ScrollFocus, Tool, failed,
-};
+use super::{CLONE_AS, CLONE_REPO, FOLDER, FOLDER_NAME, LAUNCH_NAME, Launcher, Live, Root, Screen, ScrollFocus, Tool};
 
 /// The title of the form, on the home and in the dialog.
 const TITLE: &str = "新しいセッションを起動する";
@@ -307,16 +310,18 @@ fn content(
                 .flex_col()
                 .when(dialog, |b| b.gap_1())
                 .child(title)
-                .child(
-                    div()
-                        .tw_text_xs()
-                        .text_color(MUTED_FG())
-                        .child(if live.machines.list.iter().any(offers_agent_choice) {
-                            "working server でセッションを起動します。Gasho から入力できます。"
-                        } else {
-                            "working server で claude --remote-control を起動します。Gasho から入力でき、公式アプリからも操作できます。"
-                        }),
-                ),
+                .child(div().tw_text_xs().text_color(MUTED_FG()).child(
+                    if live.machines.list.iter().any(offers_agent_choice) {
+                        "working server でセッションを起動します。Gasho から入力できます。".into_any_element()
+                    } else {
+                        WithCommand {
+                            before: "working server で ".into(),
+                            command: "claude --remote-control",
+                            after: " を起動します。Gasho から入力でき、公式アプリからも操作できます。",
+                        }
+                        .into_any_element()
+                    },
+                )),
         )
         .child(close_button(&drawn));
     let body = match selected_machine(live, launcher) {
@@ -603,7 +608,7 @@ fn render_form(
                     .child(
                         tool_footer(child_path(&cwd, if name.is_empty() { "…" } else { &name })).child(
                             pressable_button(
-                                quiet_button(
+                                tool_action(
                                     "make-folder",
                                     if working == Some(Tool::Folder) {
                                         "作っています…"
@@ -633,10 +638,12 @@ fn render_form(
             folders = folders.child(
                 tool_panel()
                     .child(field_label("リポジトリ（owner/name か、GitHub の URL）").child(inputs[CLONE_REPO].clone()))
-                    .child(field_label("フォルダーの名前（任意。空ならリポジトリの名前）").child(inputs[CLONE_AS].clone()))
+                    .child(
+                        field_label("フォルダーの名前（任意。空ならリポジトリの名前）").child(inputs[CLONE_AS].clone()),
+                    )
                     .child(
                         tool_footer(child_path(&cwd, &target)).child(pressable_button(
-                            quiet_button(
+                            tool_action(
                                 "clone-here",
                                 if working == Some(Tool::Clone) {
                                     "clone しています…"
@@ -657,10 +664,11 @@ fn render_form(
                             |this, _, cx| this.clone_in_launcher(cx),
                         )),
                     )
-                    .child(div().tw_text_xs().text_color(MUTED_FG()).child(format!(
-                        "{} の GitHub CLI で gh repo clone します。gh のログインが要ります。大きいリポジトリでは数分かかります。",
-                        machine.name
-                    ))),
+                    .child(div().tw_text_xs().text_color(MUTED_FG()).child(WithCommand {
+                        before: format!("{} の GitHub CLI で ", machine.name),
+                        command: "gh repo clone",
+                        after: " します。gh のログインが要ります。大きいリポジトリでは数分かかります。",
+                    })),
             );
         }
         None => {}
@@ -700,7 +708,7 @@ fn render_form(
                 )
                 .when(shown, |b| {
                     b.child(pressable_button(
-                        quiet_button("pick-made", "このフォルダーを選ぶ", !busy),
+                        tool_action("pick-made", "このフォルダーを選ぶ", !busy),
                         drawn.get(Control::PickMade),
                         !busy,
                         cx,
@@ -850,20 +858,53 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, drawn: &Drawn) ->
                 .justify_end()
                 .gap_2()
                 .child(pressable_button(
-                    quiet_button("trust-cancel", "やめる", true),
+                    secondary("trust-cancel", "やめる", true),
                     drawn.get(Control::TrustCancel),
                     true,
                     cx,
                     |this, _, cx| this.cancel_trust(cx),
                 ))
                 .child(pressable_button(
-                    button("trust", "信頼して起動する", enabled),
+                    primary("trust", "信頼して起動する", enabled),
                     drawn.get(Control::Trust),
                     enabled,
                     cx,
                     |this, _, cx| this.trust_launch(cx),
                 )),
         )
+}
+
+/// A button of the form's tools (gasho-web's `cn(BUTTON_SECONDARY, "ml-auto h-8 shrink-0 px-3")`).
+fn tool_action(id: &'static str, label: &'static str, enabled: bool) -> Hovered<Stateful<Div>> {
+    secondary(id, label, enabled).ml_auto().h(px(32.)).px_3()
+}
+
+/// A line of the form with a command in it, which is in [`MONO`] (gasho-web's `<code className="font-mono">`).
+#[derive(IntoElement)]
+struct WithCommand {
+    before: String,
+    command: &'static str,
+    after: &'static str,
+}
+
+impl RenderOnce for WithCommand {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let Self { before, command, after } = self;
+        let style = window.text_style();
+        let mono = Font {
+            family: MONO.into(),
+            ..style.font()
+        };
+        let runs = vec![
+            style.to_run(before.len()),
+            TextRun {
+                font: mono,
+                ..style.to_run(command.len())
+            },
+            style.to_run(after.len()),
+        ];
+        StyledText::new(format!("{before}{command}{after}")).with_runs(runs)
+    }
 }
 
 /// How the launch form's field names an account: as among those to pick from, the default said so, and its `usage`
@@ -1069,10 +1110,11 @@ impl Root {
         };
         let path = result.path.clone().filter(|_| result.ok);
         let Some(path) = path else {
-            launcher.tool_error = Some(match tool {
-                Tool::Folder => failed("フォルダーを作れませんでした", result),
-                Tool::Clone => failed("clone できませんでした", result),
-            });
+            let otherwise = match tool {
+                Tool::Folder => "フォルダーを作れませんでした。",
+                Tool::Clone => "clone できませんでした。",
+            };
+            launcher.tool_error = Some(result.error.clone().map_or(otherwise.into(), Into::into));
             cx.notify();
             return;
         };

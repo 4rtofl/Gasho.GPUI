@@ -1506,7 +1506,9 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                                         )
                                         .child(
                                             div()
+                                                .id(("registered-repo-path", i))
                                                 .debug_selector(|| "registered-repo-path".into())
+                                                .tooltip(tooltip::text(r.path.clone()))
                                                 .truncate()
                                                 .font_family(MONO)
                                                 .tw_text_xs()
@@ -2056,7 +2058,9 @@ fn render_end_outside(d: &EndOutside, focus: &DialogFocus, layer: &Slots, cx: &C
                         ))
                         .child(
                             div()
+                                .id(SharedString::from(format!("end-outside-name-{}", s.session_id)))
                                 .debug_selector(|| format!("end-outside-name-{}", s.session_id))
+                                .tooltip(tooltip::text(s.name.clone()))
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()

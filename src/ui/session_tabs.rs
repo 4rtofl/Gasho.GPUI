@@ -516,13 +516,24 @@ fn icon_box(id: impl Into<gpui::ElementId>, box_px: f32) -> Hovered<gpui::Statef
     icon_face(id, box_px).hover_now(lit_icon_box)
 }
 
-/// The banner's `x` (`DismissButton`, `components/outside-sessions.tsx`): an [`icon_button`] that shrinks to 95% while
-/// pressed (`active:scale-95` over `transition`).
+/// The banner's `x` (`DismissButton`, `components/outside-sessions.tsx`): its icon and what is under it brighten under
+/// the pointer (`hover:bg-white/10 hover:text-foreground`), and it shrinks to 95% while pressed (`active:scale-95`),
+/// over `transition`.
 fn dismiss_button(id: &'static str) -> Hovered<Pressed<gpui::Stateful<gpui::Div>>> {
     icon_face(id, 24.)
         .press(0.95, Tween::TRANSITION)
-        .hover_now(lit_icon_box)
-        .child(pressed_icon(icon("x", 14., MUTED_FG())))
+        .hover_along(|b, along| {
+            b.bg(mix_oklab(
+                alpha(0xffffff, 0).into(),
+                alpha(0xffffff, 0x1a).into(),
+                along,
+            ))
+            .child(pressed_icon(icon(
+                "x",
+                14.,
+                mix_oklab(MUTED_FG().into(), FOREGROUND().into(), along),
+            )))
+        })
 }
 
 /// [`icon_box`] at rest.
@@ -1497,17 +1508,23 @@ fn render_history(
                     .gap_2()
                     .px_2()
                     .py(px(6.))
-                    .rounded(px(RADIUS_MD))
+                    .rounded(px(RADIUS_LG))
                     // Another being opened: the rest are drawn at half (`opacity-50`).
                     .when(resuming.is_some_and(|r| r != c.session_id), |b| b.opacity(0.5))
                     .hover_now({
                         let usable = resuming.is_none();
-                        move |b| if usable { b.bg(SURFACE_HOVER()) } else { b }
+                        move |b| if usable { b.bg(SURFACE_RAISED()) } else { b }
                     })
                     .when(resuming.is_none(), |b| {
                         b.cursor_pointer()
+                            .when_some(c.title.clone(), |b, title| b.tooltip(tooltip::text(title)))
                             .on_click(cx.listener(move |this, _, _, cx| this.resume_from_tabs(&id, cx)))
                     })
+                    .children(
+                        marks
+                            .then(|| agent_mark("agent", agent_of(c.agent.as_deref())))
+                            .flatten(),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -1516,20 +1533,8 @@ fn render_history(
                             .flex_col()
                             .child(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .children(
-                                        marks
-                                            .then(|| agent_mark("agent", agent_of(c.agent.as_deref())))
-                                            .flatten(),
-                                    )
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .truncate()
-                                            .child(c.title.clone().unwrap_or_else(|| "（題のない会話）".into())),
-                                    ),
+                                    .truncate()
+                                    .child(c.title.clone().unwrap_or_else(|| "（題のない会話）".into())),
                             )
                             .child(div().truncate().tw_text_xs().text_color(MUTED_FG()).child(second)),
                     )

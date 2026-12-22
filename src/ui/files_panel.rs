@@ -1339,7 +1339,7 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
                     div()
                         .id(group.clone())
                         .debug_selector(move || format!("files-crumb-{index}"))
-                        .max_w_full()
+                        .min_w_0()
                         .flex()
                         .items_center()
                         .gap(px(6.))
@@ -1366,7 +1366,7 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
                             b.cursor_pointer()
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_folder(path.clone(), cx)))
                         })
-                        .child(div().max_w_full().truncate().child(name.to_owned())),
+                        .child(div().min_w_0().child(name.to_owned())),
                 )
         }))
         .when_some(file, |b, file| {
@@ -1377,7 +1377,6 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
                     .max_w_full()
                     .px_1()
                     .py(px(2.))
-                    .truncate()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(FOREGROUND())
                     .child(file.to_owned()),
@@ -2488,6 +2487,7 @@ fn image_preview(
                 .items_center()
                 .gap_x_3()
                 .gap_y_2()
+                .text_color(MUTED_FG())
                 .when_some(natural, |b, natural| {
                     b.child(message(format!("{} × {} px", natural.width, natural.height), MUTED_FG()).tabular_nums())
                 })
