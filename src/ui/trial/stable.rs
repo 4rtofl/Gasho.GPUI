@@ -8,7 +8,7 @@ use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, Context, Div, Entity, InteractiveElement, IntoElement, Pixels, ScrollHandle, Size,
+    AnyElement, Context, Div, Entity, InteractiveElement, IntoElement, Pixels, ScrollHandle, SharedString, Size,
     StatefulInteractiveElement, Window,
 };
 
@@ -132,8 +132,12 @@ pub(in crate::ui) fn viewing_file(_: &Detail) -> bool {
     false
 }
 
-pub(in crate::ui) fn file_text_focused(_: &Detail, _: &Window) -> bool {
+pub(in crate::ui) fn file_text_focused(_: &Root, _: &Window) -> bool {
     false
+}
+
+pub(in crate::ui) fn file_field(_: &Root) -> Option<&Entity<TextInput>> {
+    None
 }
 
 pub(in crate::ui) fn close_file(_: &mut Detail) {}
@@ -154,4 +158,24 @@ pub(in crate::ui) fn panel_file_read(_: &mut Root, _path: &str, _shown: bool, _:
 
 pub(in crate::ui) fn panel_file_button(_: &Detail, _path: &str, _: &Context<Root>) -> Option<AnyElement> {
     None
+}
+
+/// The panel shows a text as its lines, as Markdown or as a picture, and as nothing else.
+#[derive(Default)]
+pub(in crate::ui) struct PanelView;
+
+impl PanelView {
+    pub(in crate::ui) fn read(&mut self, _path: &str, _text: Option<&SharedString>, _: &mut Context<Root>) {}
+
+    pub(in crate::ui) fn is_drawn(&self) -> bool {
+        false
+    }
+
+    pub(in crate::ui) fn render(&self, _height: f32) -> Option<AnyElement> {
+        None
+    }
+
+    pub(in crate::ui) fn only_text(&self) -> Option<AnyElement> {
+        None
+    }
 }

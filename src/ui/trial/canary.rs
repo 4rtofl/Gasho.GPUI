@@ -18,6 +18,9 @@ use super::super::{
 };
 use super::OpenFile;
 
+/// What the file panel draws the text of a JSON as, in place of its lines (file-viewer, 4rtofl/Gasho.Epic#1275).
+pub(in crate::ui) use super::super::file_viewer::PanelView;
+
 /// The items the trial features add to the open session's 「＋」 after 「ファイルを添付」, each where the working server
 /// answers it: 「メッセージを予約」 (scheduled-messages, 4rtofl/Gasho.Epic#849) and 「アカウントを切り替え」
 /// (session-account-switch, 4rtofl/Gasho.Epic#994).
@@ -154,8 +157,13 @@ pub(in crate::ui) fn viewing_file(detail: &Detail) -> bool {
 }
 
 /// Whether the text of the file open in the Viewer has the keys, which the window then leaves to it.
-pub(in crate::ui) fn file_text_focused(detail: &Detail, window: &Window) -> bool {
-    viewer::text_focused(detail, window)
+pub(in crate::ui) fn file_text_focused(root: &Root, window: &Window) -> bool {
+    viewer::text_focused(root, window)
+}
+
+/// The field of what the file open is drawn as, as the search of a JSON's tree is, which the window leaves the keys to.
+pub(in crate::ui) fn file_field(root: &Root) -> Option<&Entity<TextInput>> {
+    viewer::field(root)
 }
 
 pub(in crate::ui) fn close_file(detail: &mut Detail) {
