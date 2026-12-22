@@ -11,16 +11,29 @@
 
 use egpui::PromptToolButton;
 use gasho_gpui::attachment;
+use gasho_gpui::motion::Tween;
 use gasho_gpui::transcript_group::is_shell_input;
-use gpui::{App, ClickEvent, Context, FocusHandle, SharedString, Window, deferred, div, prelude::*, px};
+use gpui::{
+    App, ClickEvent, Context, Hsla, SharedString, Transformation, Window, div, percentage, prelude::*, px, relative,
+};
 
-use super::anim::Listeners;
-use super::composer::{picker_face, tool_colors};
+use super::anchored_list::{AnchoredList, Side};
+use super::anim::{Listeners, TransitionExt as _};
+use super::composer::tool_colors;
 use super::icons::icon;
-use super::pickers::{menu_description, menu_item, menu_name};
+use super::pickers::{Keys, menu_description, menu_item, menu_name};
 use super::theme::*;
 use super::toolbar_keys::Stop;
-use super::{INPUT, Popover, Root, Route, Screen};
+use super::{INPUT, Popover, Root, Route, Screen, reactions};
+
+#[cfg(all(test, target_os = "linux"))]
+thread_local! {
+    /// The part of a turn "＋" was last drawn turned by.
+    static TURNED: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
+}
+
+/// Why no file is attached to a shell command.
+pub(super) const NO_FILES_IN_SHELL: &str = "シェルのコマンドには添付できません";
 
 /// What choosing an item does.
 pub(super) type Run = fn(&mut Root, &mut Window, &mut Context<Root>);
@@ -46,7 +59,7 @@ pub(super) fn rows(allow_attachments: bool, shell: bool, attachments: usize, add
         label: "ファイルを添付".into(),
         icon: "paperclip",
         disabled: if shell {
-            Some("シェルのコマンドには添付できません".into())
+            Some(NO_FILES_IN_SHELL.into())
         } else if attachments >= attachment::MAX_FILES {
             Some(format!("添付できるファイルは {} 個までです", attachment::MAX_FILES).into())
         } else {
@@ -57,14 +70,12 @@ pub(super) fn rows(allow_attachments: bool, shell: bool, attachments: usize, add
     attach.into_iter().chain(added.iter().cloned()).collect()
 }
 
-/// The "＋" button, 36px square as the attach button whose place it takes, and its menu over it while `open`: 280px
-/// wide inside its border, its row `active` lit.
+/// The "＋" button, 36px square as the attach button whose place it takes, and its menu by it while `open`.
 pub(super) fn render(
     rows: Vec<PlusItem>,
     enabled: bool,
     open: bool,
-    active: Option<usize>,
-    focus: &FocusHandle,
+    keys: Keys<'_>,
     on: &Listeners<Root>,
 ) -> impl IntoElement + use<> {
     div()
@@ -79,7 +90,7 @@ pub(super) fn render(
                     PromptToolButton::new("plus-menu-button")
                         .disabled(!enabled)
                         .lit(open)
-                        .focus_handle(focus)
+                        .focus_handle(&keys.focus.attach)
                         .on_click(
                             on.listener(|this: &mut Root, event: &ClickEvent, window: &mut Window, cx| {
                                 // Enter and Space are the window's keys ([`Root::toolbar_key`]).
@@ -96,50 +107,57 @@ pub(super) fn render(
                             m.press_scale = Some(0.94);
                         })
                         .selectors(|s| s.button = Some("plus-menu-button".into()))
-                        .content(|state| vec![icon("plus", 18. * state.scale, state.ink).into_any_element()]),
+                        .content(move |state| vec![plus(open, 18. * state.scale, state.ink).into_any_element()]),
                 ),
         )
-        .when(open, |b| b.child(menu(rows, active, on)))
+        .when(open, |b| b.child(menu(rows, keys, on)))
 }
 
-fn menu(rows: Vec<PlusItem>, active: Option<usize>, on: &Listeners<Root>) -> impl IntoElement + use<> {
+/// The button's "＋", an eighth of a turn round while the menu is open (`rotate-45`, `duration-200`).
+fn plus(open: bool, size: f32, ink: Hsla) -> impl IntoElement {
+    icon("plus", size, ink).with_transition(
+        "plus-turn",
+        if open { 0.125 } else { 0. },
+        Tween::TRANSITION.lasting(200),
+        |icon, turned| {
+            #[cfg(all(test, target_os = "linux"))]
+            TURNED.set(turned);
+            icon.with_transformation(Transformation::rotate(percentage(turned)))
+        },
+    )
+}
+
+/// The menu, 280px wide inside its border.
+fn menu(rows: Vec<PlusItem>, keys: Keys<'_>, on: &Listeners<Root>) -> impl IntoElement + use<> {
     let rows = rows
         .into_iter()
         .enumerate()
-        .map(|(i, item)| row(item, i, active == Some(i), on));
-    deferred(
-        picker_face()
-            .id("plus-menu")
-            .debug_selector(|| "plus-menu".into())
-            .absolute()
-            .bottom_full()
-            .left_0()
-            .mb_2()
-            .w(px(280. + 2.))
-            .p(px(6.))
-            .flex()
-            .flex_col()
-            .rounded(px(16.))
-            .text_size(px(14.))
-            .line_height(px(20.))
-            .occlude()
-            .on_mouse_down_out(on.listener(|this: &mut Root, _, _, cx| this.dismiss_popover(cx)))
-            .children(rows),
-    )
-    .with_priority(1)
+        .map(|(i, item)| row(item, i, keys.active == Some(i), on).into_any_element())
+        .collect();
+    AnchoredList::new("plus-menu", Side::Roomier, 280. + 2., keys.scroll, rows)
+        .on_mouse_down_out(on.listener(|this: &mut Root, _, _, cx| this.dismiss_popover(cx)))
 }
 
-/// The `at`th row: its icon and name, dimmed with why under them while it cannot be chosen.
+/// The `at`th row (`min-h-[44px] gap-3 px-3`): its icon, 18px, and name, dimmed with why under them while it cannot be
+/// chosen.
 fn row(item: PlusItem, at: usize, lit: bool, on: &Listeners<Root>) -> gpui::Stateful<gpui::Div> {
     let id = item.id;
     let can = item.disabled.is_none();
     menu_item((id, at), lit, on)
         .debug_selector(move || format!("plus-{id}"))
+        .min_h(px(44.))
+        .gap_3()
+        .px_3()
+        .text_size(px(13.5))
+        .line_height(relative(1.5))
         .when(can, |b| b.cursor_pointer())
         .child(
             div()
+                .debug_selector(move || format!("plus-{id}-icon"))
+                .flex_none()
+                .size(px(18.))
                 .when(!can, |b| b.opacity(0.4))
-                .child(icon(item.icon, 16., SUBTLE_FG())),
+                .child(icon(item.icon, 18., SUBTLE_FG())),
         )
         .child(
             div()
@@ -165,13 +183,18 @@ fn row(item: PlusItem, at: usize, lit: bool, on: &Listeners<Root>) -> gpui::Stat
 
 impl Root {
     /// The items other features add to the open session's "＋" menu after "ファイルを添付" (Gasho Canary's trial
-    /// features, [`super::trial::plus_items`]): on the session screen only (gasho-web's `Composer`), not in Just Chat's
-    /// box nor a Reaction's. With none, the menu's place is the attach button.
+    /// features, [`super::trial::plus_items`]): on the session screen and in a Reaction's conversation (gasho-web's
+    /// `Composer`), not in Just Chat's box. With none, the menu's place is the attach button.
     pub(super) fn plus_items(&self) -> Vec<PlusItem> {
         let Screen::Connected(live) = &self.screen else {
             return Vec::new();
         };
-        if !matches!(live.route, Route::Session { .. }) {
+        let offered = match &live.route {
+            Route::Session { .. } => true,
+            Route::Automations => reactions::shown(live),
+            _ => false,
+        };
+        if !offered {
             return Vec::new();
         }
         #[cfg(test)]
@@ -406,6 +429,84 @@ mod window_tests {
         click(schedule, cx);
         assert_eq!(chosen(), before + 1);
         assert!(bounds(&root, "plus-menu", cx).is_none());
+    }
+
+    // `PlusMenu`: its rows are `min-h-[44px]`, their icons `size-[18px]`.
+    #[test]
+    fn its_rows_are_44_px_high_with_icons_of_18_px() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, vec![item("schedule", "メッセージを予約", None)]);
+        let plus = bounds(&root, "plus-menu-button", cx).expect("＋ is drawn");
+        click(plus, cx);
+        for (row, icon) in [
+            ("plus-attach", "plus-attach-icon"),
+            ("plus-schedule", "plus-schedule-icon"),
+        ] {
+            let row = bounds(&root, row, cx).expect("the item is in the menu");
+            assert_eq!(row.size.height, px(44.));
+            let icon = cx.debug_bounds(icon).expect("its icon is drawn");
+            assert_eq!(icon.size, size(px(18.), px(18.)));
+            assert_eq!(icon.left(), row.left() + px(12.));
+        }
+    }
+
+    // `transition-transform duration-200` and `rotate-45` of ＋ while its menu is open.
+    #[test]
+    fn plus_turns_an_eighth_as_its_menu_opens_and_back_as_it_closes() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, vec![item("schedule", "メッセージを予約", None)]);
+        let turned_after = |ms: u64, cx: &mut VisualTestContext| {
+            cx.executor().advance_clock(Duration::from_millis(ms));
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            TURNED.get()
+        };
+        assert_eq!(turned_after(0, cx), 0.);
+        let plus = cx.debug_bounds("plus-menu-button").expect("＋ is drawn");
+        click(plus, cx);
+        let on_its_way = turned_after(100, cx);
+        assert!(on_its_way > 0. && on_its_way < 0.125, "{on_its_way}");
+        assert_eq!(turned_after(100, cx), 0.125);
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        let on_its_way = turned_after(100, cx);
+        assert!(on_its_way > 0. && on_its_way < 0.125, "{on_its_way}");
+        assert_eq!(turned_after(100, cx), 0.);
+    }
+
+    // The smallest window is 480px high: the menu is no higher than its room, and the keys bring its rows into it.
+    #[test]
+    fn a_menu_longer_than_its_room_is_scrolled_by_the_keys() {
+        let ids = ["i0", "i1", "i2", "i3", "i4", "i5", "i6", "i7", "i8"];
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, ids.map(|id| item(id, "項目", None)).into());
+        cx.simulate_resize(size(px(1200.), px(480.)));
+        let plus = bounds(&root, "plus-menu-button", cx).expect("＋ is drawn");
+        click(plus, cx);
+        let menu = bounds(&root, "plus-menu", cx).expect("the menu is open");
+        assert!(menu.top() >= px(8.) && menu.size.height <= px(360.), "{menu:?}");
+        let last = cx.debug_bounds("plus-i8").expect("the last row is laid out");
+        assert!(last.bottom() > menu.bottom(), "{last:?} in {menu:?}");
+        cx.simulate_keystrokes("end");
+        let last = bounds(&root, "plus-i8", cx).expect("the last row is drawn");
+        assert!(last.bottom() <= menu.bottom(), "{last:?} in {menu:?}");
+    }
+
+    // On a chat's box and on the automations' page (no Reaction's conversation), no item is added.
+    #[test]
+    fn the_items_are_the_session_screen_s_and_not_a_chat_s() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, vec![item("schedule", "メッセージを予約", None)]);
+        let mut items_on = |route: Route| {
+            root.update(cx, |root, _| {
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.route = route;
+                }
+                root.plus_items().len()
+            })
+        };
+        assert_eq!(items_on(Route::JustChat), 0);
+        assert_eq!(items_on(Route::Automations), 0);
     }
 
     #[test]
