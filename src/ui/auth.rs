@@ -99,13 +99,13 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                 .gap_2()
                 .text_color(MUTED_FG())
                 .child(icon("refresh-cw", 16., MUTED_FG()))
-                .child("gasho-hub に接続しています…"),
+                .child("Gasho サーバーに接続しています…"),
         ),
         Screen::Retry => card
             .child(heading(
                 "refresh-cw",
-                "gasho-hub に接続できません",
-                "サーバーの URL を確かめて、もう一度接続してください。",
+                "Gasho サーバーにつながりません",
+                "自動で再試行しています。URL を変えたときは、「再接続」を押してください。",
             ))
             .children(error)
             .child(field("サーバー URL", root.inputs[URL].clone()))

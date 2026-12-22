@@ -211,18 +211,24 @@ fn a_snapshot_replaces_the_machines_and_the_last_of_an_id_wins() {
 }
 
 #[test]
-fn a_machine_replaces_the_one_with_its_id_in_place_or_comes_last() {
+fn a_machine_registered_or_renamed_takes_its_place_by_name() {
     let mut machines = Machines::default();
-    machines.apply(snapshot(vec![machine("m1", "a"), machine("m2", "b")]));
+    machines.apply(snapshot(vec![machine("m1", "a"), machine("m2", "c")]));
+    // Registered: whatever its case, among the others.
     machines.apply(HubToClient::Machine {
-        machine: Box::new(machine("m1", "renamed")),
-    });
-    machines.apply(HubToClient::Machine {
-        machine: Box::new(machine("m3", "c")),
+        machine: Box::new(machine("m3", "B")),
     });
     assert_eq!(
         machines.list,
-        vec![machine("m1", "renamed"), machine("m2", "b"), machine("m3", "c")]
+        vec![machine("m1", "a"), machine("m3", "B"), machine("m2", "c")]
+    );
+    // Renamed.
+    machines.apply(HubToClient::Machine {
+        machine: Box::new(machine("m1", "renamed")),
+    });
+    assert_eq!(
+        machines.list,
+        vec![machine("m3", "B"), machine("m2", "c"), machine("m1", "renamed")]
     );
 }
 
@@ -436,16 +442,22 @@ fn machine_removed_takes_the_machine_off_and_an_unknown_id_changes_nothing() {
     assert_eq!(machines, before);
 }
 
+// gasho-web's `sessionLabel`: the name given to a session Gasho started; the title of the others, whose name comes after.
 #[test]
-fn a_session_is_named_by_name_then_title_then_its_folder() {
+fn a_session_gasho_started_is_named_by_its_name_and_the_others_by_their_title() {
     let mut s = session("/home/a/web");
     s.name = Some("mine".into());
     s.title = Some("Fix the build".into());
+    assert_eq!(display_name(&s), "Fix the build");
+    s.managed = true;
     assert_eq!(display_name(&s), "mine");
     s.name = Some("  ".into());
     assert_eq!(display_name(&s), "Fix the build");
     s.title = Some(String::new());
     assert_eq!(display_name(&s), "web");
+    s.managed = false;
+    s.name = Some("mine".into());
+    assert_eq!(display_name(&s), "mine");
 }
 
 #[test]
@@ -464,7 +476,10 @@ fn the_folder_is_read_from_unix_and_windows_paths() {
 #[test]
 fn a_session_with_no_folder_name_falls_back_to_its_cwd_or_id() {
     assert_eq!(display_name(&session("/")), "/");
-    assert_eq!(display_name(&session("")), "s1");
+    let mut s = session("");
+    assert_eq!(display_name(&s), "s1");
+    s.session_id = "0f3b9c1e-77aa-4c55-8d10-2f6d1c0b9e4a".into();
+    assert_eq!(display_name(&s), "0f3b9c1e", "the head of it");
 }
 
 fn sent(message: &ClientToHub) -> Value {

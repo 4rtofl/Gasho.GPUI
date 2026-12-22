@@ -19,7 +19,7 @@ use gasho_gpui::notify;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::state::{
     ANTIGRAVITY, AgentDefault, AgentDefaultField, AgentModel, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult,
-    MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, QWEN, TranscriptEntry, WorktreeHeading, agent_name,
+    MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, QWEN, RESULT_LOST, TranscriptEntry, WorktreeHeading, agent_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::usage::now_ms;
@@ -33,6 +33,7 @@ use super::badge::{Tone, badge};
 use super::clock::Clock;
 use super::composer::EFFORTS;
 use super::detail::{Files, chat_scale, render_item};
+use super::focus_ring::focus_visible;
 use super::fonts::mono_text;
 use super::gauge::{GaugeStep, Pick};
 use super::icons::icon;
@@ -43,8 +44,10 @@ use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stops, act, act_on_key_down, pres
 use super::tabs::animated_tabs;
 use super::theme::*;
 use super::tooltip;
-use super::{Detail, HEADING_NEW, HEADING_TITLE, Link, Live, Root, Screen, failed, headings};
+use super::{Detail, HEADING_NEW, HEADING_TITLE, Link, Live, Root, Screen, headings};
 
+#[cfg(all(test, target_os = "linux"))]
+mod heading_tests;
 #[cfg(feature = "canary")]
 pub(super) mod item_look;
 mod items;
@@ -279,6 +282,8 @@ impl HeadingChanges {
 pub(super) struct Settings {
     text_error: Option<SharedString>,
     notify_error: Option<SharedString>,
+    /// Why the OS did not show the last desktop notification: none once it shows one.
+    pub(super) notify_failed: Option<SharedString>,
     ctrl_enter_send_error: Option<SharedString>,
     agent: Change,
     model: Change,
@@ -394,11 +399,17 @@ impl Settings {
 
     fn result(&mut self, id: &str, result: &CommandResult) -> bool {
         let refused = (!result.ok).then(|| result.error.as_deref().unwrap_or("Gasho サーバーが断りました。"));
-        if self.headings.answered(id, refused) {
+        if self.headings.answered(id, refused) || self.items.answered(id, refused) {
             return false;
         }
-        let error = (!result.ok).then(|| failed("設定を変更できませんでした", result));
-        if self.home_kinds.answered(id, error.clone()) || self.items.answered(id, error.clone()) {
+        let why = || {
+            result
+                .error
+                .clone()
+                .map_or("変えられませんでした。".into(), SharedString::from)
+        };
+        let error = (!result.ok).then(why);
+        if self.home_kinds.answered(id, error.clone()) {
             return false;
         }
         self.finish(id, error)
@@ -406,10 +417,10 @@ impl Settings {
     }
 
     fn timeout(&mut self, id: &str) -> bool {
-        let error = Some(SharedString::from("設定の変更がタイムアウトしました。"));
+        let error = Some(SharedString::from("応答がありませんでした。"));
         self.headings.answered(id, Some("答えが来ませんでした。"))
             || self.home_kinds.answered(id, error.clone())
-            || self.items.answered(id, error.clone())
+            || self.items.answered(id, Some("応答がありませんでした。"))
             || self.finish(id, error).is_some()
     }
 
@@ -440,21 +451,21 @@ impl Settings {
             &mut self.qwen,
         ] {
             if change.pending.take().is_some() {
-                change.error = Some("設定の変更中に接続が切れました。".into());
+                change.error = Some(RESULT_LOST.into());
             }
         }
         let headings = &mut self.headings;
         if !headings.pending.is_empty() {
             headings.pending.clear();
             headings.renamed = None;
-            headings.error = Some("保存できませんでした：Gasho サーバーとの接続が切れました。".into());
+            headings.error = Some(format!("保存できませんでした：{RESULT_LOST}").into());
         }
         self.items.connection_lost();
         let home = &mut self.home_kinds;
         if !home.pending.is_empty() {
             home.pending.clear();
             home.sent = None;
-            home.error = Some("設定の変更中に接続が切れました。".into());
+            home.error = Some(RESULT_LOST.into());
         }
     }
 }
@@ -655,7 +666,7 @@ impl Root {
                 });
                 home.pending.push((request_id, timeout));
             }
-            Err(e) => home.error = Some(format!("設定を変更できませんでした。{e}").into()),
+            Err(e) => home.error = Some(e.to_string().into()),
         }
         cx.notify();
     }
@@ -722,6 +733,24 @@ impl Root {
         self.set_value(HEADING_TITLE, title, cx);
         window.focus(&self.focus(HEADING_TITLE, cx), cx);
         cx.notify();
+    }
+
+    /// Where Tab came to a heading's name, puts its field in its place, all of the name chosen: as a browser's Tab
+    /// comes to an `input`.
+    pub(super) fn write_heading_tabbed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let there = |h: &&WorktreeHeading| {
+            let stop = self.settings.stops.get(heading_name_stop(&h.id), cx);
+            stop.is_focused(window)
+        };
+        let heading = headings(live).and_then(|hs| hs.iter().find(there));
+        let Some((id, title)) = heading.map(|h| (h.id.clone(), self.settings.headings.title(h).to_owned())) else {
+            return;
+        };
+        self.start_heading_rename(&id, &title, window, cx);
+        self.inputs[HEADING_TITLE].update(cx, |field, cx| field.select_all(cx));
     }
 
     /// Esc in the field of a heading's name: back to the name it has (gasho-web's `setDraft(heading.title)`).
@@ -806,7 +835,7 @@ impl Root {
     }
 
     /// The 端末 screen, at its updates (gasho-web's `go({ name: "devices", section: "updates" })`).
-    fn open_updates(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open_updates(&mut self, cx: &mut Context<Self>) {
         self.devices.show_updates();
         self.go(super::Route::Devices, cx);
     }
@@ -857,7 +886,7 @@ fn send_change(
                 _timeout: timeout,
             });
         }
-        Err(e) => change.error = Some(format!("設定を変更できませんでした。{e}").into()),
+        Err(e) => change.error = Some(e.to_string().into()),
     }
     cx.notify();
 }
@@ -1010,7 +1039,11 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
             Section::Notify,
             Section::Notify.heading().2.into(),
             notify_switch(notify, settings, cx),
-            notes(error(settings.notify_error.as_ref())),
+            notes(
+                notify_problem(notify, settings)
+                    .into_iter()
+                    .chain(error(settings.notify_error.as_ref())),
+            ),
             || notify_choices(notify, settings, cx),
         );
         // Not shown with an older gasho-hub, which shows them all.
@@ -1310,6 +1343,21 @@ struct DefaultModelCards {
     at: Option<usize>,
 }
 
+/// The card of the saved default model `current` while it is not among those offered, not to be picked (gasho-web's
+/// `missing`): Fable where only the Pro plan is, or a model no working server's list has.
+fn missing_model_card(current: &str) -> ModelCard {
+    let (name, why) = match current {
+        "fable" => ("Fable", "Pro プランでは使えません"),
+        _ => (current, "どの working server の一覧にもありません"),
+    };
+    ModelCard {
+        name: name.into(),
+        description: Some(why.into()),
+        disabled: true,
+        toggles: false,
+    }
+}
+
 /// The cards of a new session's default model from the working servers' `catalog` ([`model::arrange`]): 既定, the
 /// upper rows, and 「その他のモデル」 last, after which the other models are shown where `open`; closed, it names and
 /// marks the `current` one where that is among them. A default none of them is comes first, not to be picked.
@@ -1321,7 +1369,7 @@ fn default_model_cards(catalog: &[CatalogModel], current: Option<&str>, open: bo
         } else {
             m.display_name.clone()
         },
-        description: m.description.clone().filter(|d| !d.is_empty()),
+        description: model::catalog_description(m, catalog),
         disabled: false,
         toggles: false,
     };
@@ -1332,12 +1380,7 @@ fn default_model_cards(catalog: &[CatalogModel], current: Option<&str>, open: bo
     };
     let listed = current.is_none_or(|c| c == "default" || catalog.iter().any(|m| m.value == c));
     if let Some(current) = current.filter(|_| !listed) {
-        list.cards.push(ModelCard {
-            name: current.to_owned(),
-            description: Some("この working server の Claude Code の一覧にありません".into()),
-            disabled: true,
-            toggles: false,
-        });
+        list.cards.push(missing_model_card(current));
         list.picks.push(CardPick::Nothing);
         list.at = Some(0);
     }
@@ -1412,6 +1455,43 @@ fn catalog_model_cards(catalog: &[CatalogModel], page: &Page, cx: &Context<Root>
     model_cards("claude-model", list.cards, list.at, Some(pick), page, cx)
 }
 
+/// The cards of a new session's default model from [`model::MODELS`], where Claude Code's list is not picked from
+/// ([`default_model_cards`]): Fable among them where `offers_fable`. A default none of them is comes first
+/// ([`missing_model_card`]).
+fn alias_model_cards(current: Option<&str>, offers_fable: bool) -> DefaultModelCards {
+    let current = current.unwrap_or("default");
+    let mut list = DefaultModelCards {
+        cards: Vec::new(),
+        picks: Vec::new(),
+        at: None,
+    };
+    for (id, name, description) in model::MODELS {
+        if id == "fable" && !offers_fable {
+            continue;
+        }
+        if id == current {
+            list.at = Some(list.cards.len());
+        }
+        let (value, description) = match id {
+            "default" => (None, "working server の Claude Code の設定のまま"),
+            _ => (Some(id.to_owned()), description),
+        };
+        list.cards.push(ModelCard {
+            name: name.into(),
+            description: Some(description.into()),
+            disabled: false,
+            toggles: false,
+        });
+        list.picks.push(CardPick::Model(value));
+    }
+    if list.at.is_none() {
+        list.cards.insert(0, missing_model_card(current));
+        list.picks.insert(0, CardPick::Nothing);
+        list.at = Some(0);
+    }
+    list
+}
+
 /// Claude Code's category: whether it is the default agent, and the model and effort level its new sessions start
 /// with (gasho-web's `ClaudeDefaults`).
 fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
@@ -1427,41 +1507,15 @@ fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
         .iter()
         .any(|m| m.claude_subscription_type.as_deref() == Some("pro"));
     let current = server.default_model.as_deref();
-    let models: Vec<_> = model::MODELS
-        .into_iter()
-        .filter(|&(id, ..)| offers_fable || id != "fable")
-        .collect();
-    let listed = models.iter().position(|&(id, ..)| id == current.unwrap_or("default"));
-    let unshown = listed.is_none().then(|| ModelCard {
-        name: "Fable".into(),
-        description: Some("Pro プランでは使えません".into()),
-        disabled: true,
-        toggles: false,
-    });
-    let first = usize::from(unshown.is_some());
-    let values: Vec<Option<&'static str>> = models.iter().map(|&(id, ..)| (id != "default").then_some(id)).collect();
-    let cards = unshown
-        .into_iter()
-        .chain(models.iter().map(|&(id, name, description)| ModelCard {
-            name: name.into(),
-            description: Some(if id == "default" {
-                "working server の Claude Code の設定のまま".into()
-            } else {
-                description.into()
-            }),
-            disabled: false,
-            toggles: false,
-        }))
-        .collect();
+    let DefaultModelCards { cards, picks, at } = alias_model_cards(current, offers_fable);
     let pick = settings.model.pending.is_none().then(|| {
         let listener = cx.listener(move |this, &i: &usize, _, cx| {
-            if let Some(&value) = i.checked_sub(first).and_then(|i| values.get(i)) {
-                this.set_default(Section::Model, value, cx)
+            if let Some(CardPick::Model(value)) = picks.get(i) {
+                this.set_default(Section::Model, value.as_deref(), cx)
             }
         });
         Rc::new(move |i, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as PickCard
     });
-    let at = Some(listed.map_or(0, |at| at + first));
     shown.push(card(
         (Section::Model as usize).to_string(),
         "モデル".into(),
@@ -1917,11 +1971,21 @@ fn heading_button(
     pressable(button, &settings.stops.get(stop, cx), BUTTON_KEYS, act)
 }
 
+/// The field of a heading's name, which takes no more than its `maxLength` (gasho-web's `HeadingSettingsSection`).
+pub(super) fn heading_field(placeholder: &'static str, cx: &mut Context<TextInput>) -> TextInput {
+    TextInput::new(false, "", placeholder, cx)
+        .field()
+        .tab_stop()
+        .max_len(MAX_HEADING_TITLE)
+}
+
 /// A heading's name as a field (gasho-web's `FIELD`: `rounded-lg border border-border bg-background px-2.5 py-1.5
 /// text-sm`), which a press or Enter puts the field to write it over in place of.
 fn heading_name(heading: &WorktreeHeading, settings: &Settings, cx: &Context<Root>) -> AnyElement {
     let title = settings.headings.title(heading).to_owned();
     let id = heading.id.clone();
+    let stop = settings.stops.get(heading_name_stop(&heading.id), cx);
+    let focus = stop.clone();
     let field = div()
         .id(SharedString::from(format!("heading-name-{}", heading.id)))
         .debug_selector({
@@ -1942,10 +2006,15 @@ fn heading_name(heading: &WorktreeHeading, settings: &Settings, cx: &Context<Roo
         .child(title.clone());
     pressable(
         field,
-        &settings.stops.get(heading_name_stop(&heading.id), cx),
+        &stop,
         LINK_KEYS,
         Some(act(cx, move |this, window, cx| {
-            this.start_heading_rename(&id, &title, window, cx)
+            let pressed = !focus_visible(&focus, window, cx);
+            this.start_heading_rename(&id, &title, window, cx);
+            if pressed {
+                let at = window.mouse_position();
+                this.inputs[HEADING_TITLE].update(cx, |field, _| field.press_once_drawn(at));
+            }
         })),
     )
 }
@@ -2070,6 +2139,18 @@ fn heading_list(
 
 fn error(error: Option<&SharedString>) -> Option<Div> {
     error.map(|e| div().tw_text_xs().text_color(DESTRUCTIVE()).child(e.clone()))
+}
+
+/// Why this device's notifications do not show, while they are on, as gasho-web says it (`text-xs text-amber-400`).
+fn notify_problem(notify: &config::Notify, settings: &Settings) -> Option<Div> {
+    let why = settings.notify_failed.clone().filter(|_| notify.enabled)?;
+    Some(
+        div()
+            .debug_selector(|| "notify-problem".into())
+            .tw_text_xs()
+            .text_color(rgb(AMBER_400))
+            .child(why),
+    )
 }
 
 /// The switch beside 「この端末に通知する」, which turns this device's notifications on and off folded too
@@ -2426,6 +2507,7 @@ fn sample(detail: &Detail, size: u16, cx: &Context<Root>) -> Div {
         pictures: false,
         window_height: px(0.),
         in_card: false,
+        skills: false,
         data_table: false,
         github_refs: false,
         visual_turn: super::detail::VisualTurn::Past,
@@ -2891,6 +2973,42 @@ mod tests {
         .expect("a machine")
     }
 
+    // gasho-web's `missing` of `ClaudeDefaults`: a default saved that is not offered comes first, picked, by its name and
+    // why it is not to be picked: Fable where only the Pro plan is, any other for being in no working server's list.
+    #[test]
+    fn a_default_model_not_offered_is_named_with_why_before_the_aliases() {
+        let first = |list: &DefaultModelCards| {
+            let card = &list.cards[0];
+            (card.description.clone(), card.disabled, list.picks[0].clone())
+        };
+        let list = alias_model_cards(Some("claude-opus-4-1"), true);
+        assert_eq!(
+            card_names(&list),
+            ["claude-opus-4-1*", "既定", "Opus", "Fable", "Sonnet", "Haiku"]
+        );
+        let none_has_it = "どの working server の一覧にもありません";
+        assert_eq!(first(&list), (Some(none_has_it.into()), true, CardPick::Nothing));
+        assert_eq!(
+            list.picks[1..3],
+            [CardPick::Model(None), CardPick::Model(Some("opus".into()))]
+        );
+
+        let list = alias_model_cards(Some("fable"), false);
+        assert_eq!(card_names(&list), ["Fable*", "既定", "Opus", "Sonnet", "Haiku"]);
+        let on_pro = "Pro プランでは使えません";
+        assert_eq!(first(&list), (Some(on_pro.into()), true, CardPick::Nothing));
+
+        // Those offered are marked where they are, and Claude Code's own is 既定.
+        for (saved, names) in [
+            (Some("fable"), ["既定", "Opus", "Fable*", "Sonnet", "Haiku"]),
+            (Some("sonnet"), ["既定", "Opus", "Fable", "Sonnet*", "Haiku"]),
+            (Some("default"), ["既定*", "Opus", "Fable", "Sonnet", "Haiku"]),
+            (None, ["既定*", "Opus", "Fable", "Sonnet", "Haiku"]),
+        ] {
+            assert_eq!(card_names(&alias_model_cards(saved, true)), names, "{saved:?}");
+        }
+    }
+
     // 「設定の既定のモデルの一覧を、それから作る」: the working servers' lists, the first one's order, with Mythos 5.2
     // among the upper cards and 「その他のモデル」 as the last, which opens the others after it.
     #[test]
@@ -2923,7 +3041,11 @@ mod tests {
             list.cards[0].description.as_deref(),
             Some("working server の Claude Code の設定のまま")
         );
-        assert_eq!(list.cards[1].description.as_deref(), Some("Most capable"));
+        assert_eq!(
+            list.cards[1].description.as_deref(),
+            Some("複雑な作業にも、普段の作業にも"),
+            "an alias, in Gasho's words"
+        );
         assert_eq!(
             list.picks,
             [
@@ -2956,6 +3078,16 @@ mod tests {
         // A default no list has: shown first, not to be picked.
         let list = default_model_cards(&catalog, Some("claude-gone-1"), false);
         assert_eq!(card_names(&list)[0], "claude-gone-1*");
+        assert!(list.cards[0].disabled);
+        assert_eq!(
+            list.cards[0].description.as_deref(),
+            Some("どの working server の一覧にもありません")
+        );
+        assert_eq!(list.picks[0], CardPick::Nothing);
+        // Fable is in no list where only the Pro plan is: named so, with why (gasho-web's `missing`).
+        let list = default_model_cards(&catalog, Some("fable"), false);
+        assert_eq!(card_names(&list)[0], "Fable*");
+        assert_eq!(list.cards[0].description.as_deref(), Some("Pro プランでは使えません"));
         assert!(list.cards[0].disabled);
     }
 
@@ -3217,7 +3349,7 @@ mod tests {
                 assert_eq!(shown(root), ["done", "error"]);
                 assert_eq!(
                     root.settings.home_kinds.error.as_ref().map(SharedString::as_str),
-                    Some("設定を変更できませんでした: 断りました。")
+                    Some("断りました。")
                 );
                 root.ws_event(next_event(), cx);
                 check_home(root, &["done", "permission", "error"]);
@@ -3239,7 +3371,7 @@ mod tests {
                 assert_eq!(shown(root), ["permission", "idle"]);
                 assert_eq!(
                     root.settings.home_kinds.error.as_ref().map(SharedString::as_str),
-                    Some("設定の変更中に接続が切れました。")
+                    Some(RESULT_LOST)
                 );
 
                 if let Screen::Connected(live) = &mut root.screen
@@ -3280,7 +3412,7 @@ mod tests {
         assert!(settings.model.pending.is_none());
         assert_eq!(
             settings.model.error.as_ref().map(SharedString::as_str),
-            Some("設定の変更がタイムアウトしました。")
+            Some("応答がありませんでした。")
         );
         assert!(settings.effort.pending.is_some());
 
@@ -3297,6 +3429,51 @@ mod tests {
         assert!(!settings.timeout("retry"));
     }
 
+    // gasho-web's settings: why gasho-hub refused as it says it, else 「変えられませんでした。」, with nothing before it.
+    #[test]
+    fn a_change_refused_says_why_as_gasho_hub_does_or_that_it_was_not_made() {
+        let refused = |error: Option<&str>| {
+            let mut settings = Settings::default();
+            settings.model.pending = Some(pending("model"));
+            settings.result(
+                "model",
+                &CommandResult {
+                    error: error.map(str::to_owned),
+                    ..Default::default()
+                },
+            );
+            settings.model.error.map(|error| error.to_string())
+        };
+        assert_eq!(refused(Some("断りました。")).as_deref(), Some("断りました。"));
+        assert_eq!(refused(None).as_deref(), Some("変えられませんでした。"));
+    }
+
+    // Not sent, it says why, with nothing before it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_change_not_sent_says_only_why() {
+        use super::super::tests::root_for_test;
+
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!("connected")
+                };
+                live.machines.server = Some(gasho_gpui::state::ServerInfo {
+                    home_notification_kinds: Some(vec!["done".into()]),
+                    ..Default::default()
+                });
+                root.set_home_kind("permission", true, cx);
+                assert_eq!(
+                    root.settings.home_kinds.error.as_ref().map(SharedString::as_str),
+                    Some(gasho_gpui::state::NOT_CONNECTED)
+                );
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
     #[test]
     fn disconnect_clears_both_pending_changes() {
         let mut settings = Settings::default();
@@ -3307,10 +3484,7 @@ mod tests {
 
         for change in [&settings.model, &settings.effort] {
             assert!(change.pending.is_none());
-            assert_eq!(
-                change.error.as_ref().map(SharedString::as_str),
-                Some("設定の変更中に接続が切れました。")
-            );
+            assert_eq!(change.error.as_ref().map(SharedString::as_str), Some(RESULT_LOST));
         }
         assert!(!settings.timeout("model"));
         assert!(!settings.timeout("effort"));
@@ -3679,6 +3853,33 @@ mod screen_tests {
             cx.notify();
         });
         cx.run_until_parked();
+    }
+
+    // gasho-web's 「通知」 says why this device cannot be told (`push-settings.tsx`), under its switch.
+    #[gpui::test]
+    fn why_the_os_did_not_show_a_notification_is_told_until_it_shows_one(app: &mut TestAppContext) {
+        let (root, cx) = screen(app, json!({}), machine(&[], &json!([])));
+        root.update(cx, |root, cx| {
+            root.notify.enabled = true;
+            root.notice_told(Err("no notification service".into()), cx);
+        });
+        show(&root, cx, Category::Notify);
+        let (switch, why) = (at(cx, "notify-enabled"), at(cx, "notify-problem"));
+        assert!(why.top() > switch.top());
+
+        root.update(cx, |root, cx| {
+            let told = |root: &Root| notify_problem(&root.notify, &root.settings).is_some();
+            assert_eq!(
+                root.settings.notify_failed.as_ref().map(SharedString::as_str),
+                Some("この端末に通知を出せませんでした：no notification service")
+            );
+            assert!(told(root));
+            root.notify.enabled = false;
+            assert!(!told(root), "nothing is to be shown while they are off");
+            root.notify.enabled = true;
+            root.notice_told(Ok(()), cx);
+            assert!(!told(root));
+        });
     }
 
     /// The control the keys are at, by its id among the screen's.
