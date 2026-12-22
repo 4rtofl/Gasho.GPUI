@@ -490,6 +490,8 @@ pub struct View<'a> {
     pub(super) toolbar: &'a super::toolbar_keys::ToolbarFocus,
     /// The row of the open model list or effort menu that is lit.
     pub(super) list_active: Option<usize>,
+    /// How far that list is scrolled.
+    pub(super) list_scroll: &'a ScrollHandle,
     /// The items other features add to the "＋" menu ([`super::Root::plus_items`]).
     pub(super) plus: Vec<super::plus_menu::PlusItem>,
     /// The focus is within the message box (`focus-within`): its ring is lit.

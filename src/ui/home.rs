@@ -1292,12 +1292,31 @@ impl Root {
         } else {
             stops[0].clone()
         };
+        // The sidebar's items come before the home's own, where they are tiles the keys come to: Tab goes from the last
+        // of them on to the home, and past the home's last tile, or back from its first control, round to them.
+        let items = super::trial::item_tile_stops(self, cx);
+        let on_item = items.iter().position(|focus| focus.is_focused(window));
+        if let Some(at) = on_item {
+            let next = if m.shift { at.checked_sub(1) } else { Some(at + 1) };
+            if let Some(focus) = next.and_then(|i| items.get(i)) {
+                window.focus(focus, cx);
+                return true;
+            }
+        }
+        let round = match on_item {
+            Some(_) => None,
+            None if m.shift => items.last(),
+            None => items.first(),
+        };
         if self.notifications.focus.contains_focused(window, cx) {
             // egpui's buttons and cards are stops of the window: Tab goes among them by its order, and leaves them for
             // the tiles.
             tab_stops::step(m.shift, window, cx);
             if !self.notifications.focus.contains_focused(window, cx) {
-                edge.focus(None, &self.home_scroll, window, cx);
+                match round.filter(|_| m.shift) {
+                    Some(item) => window.focus(item, cx),
+                    None => edge.focus(None, &self.home_scroll, window, cx),
+                }
             }
             focus_ring::moved_by_key(window, cx);
             return true;
@@ -1312,6 +1331,10 @@ impl Root {
             window.focus(&self.focus, cx);
             left_tiles = true;
         }
+        if let Some(item) = round.filter(|_| !m.shift) {
+            window.focus(item, cx);
+            return true;
+        }
 
         // The notifications come before the tiles: Tab comes into them first, at the first of their stops, and Shift+Tab
         // from the first tile at the last.
@@ -1322,7 +1345,10 @@ impl Root {
             left_tiles && stops.focus_last(window, cx)
         };
         if !entered {
-            edge.focus(None, &self.home_scroll, window, cx);
+            match round.filter(|_| left_tiles) {
+                Some(item) => window.focus(item, cx),
+                None => edge.focus(None, &self.home_scroll, window, cx),
+            }
         }
         true
     }
