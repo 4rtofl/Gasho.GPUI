@@ -79,6 +79,7 @@ fn main() -> ExitCode {
     // The old version updates itself, once: what a press of the button does.
     if let Ok(feed) = std::env::var("GASHO_FAKE_FEED")
         && behavior == "updates"
+        && opening.back.is_none()
     {
         let feed = Feed::at(&feed);
         let offer = self_update::look(&feed, Some(&place), &me.version)

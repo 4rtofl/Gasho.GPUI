@@ -285,6 +285,8 @@ impl Root {
         };
         Some(
             band(self.sidebar.narrow)
+                // As high as with its button, while it has none.
+                .min_h(px(43.))
                 .flex_wrap()
                 .gap_y_1()
                 .debug_selector(|| "update".into())

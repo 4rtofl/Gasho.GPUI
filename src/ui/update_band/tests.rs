@@ -21,6 +21,11 @@ const NEW: &str = "999.0.0";
 
 /// A server that answers 404 to everything, and what it was asked for.
 fn no_releases() -> (Feed, Arc<Mutex<Vec<String>>>) {
+    releases(None)
+}
+
+/// A server that answers `archive` to everything, else 404, and what it was asked for.
+fn releases(archive: Option<Vec<u8>>) -> (Feed, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let feed = Feed::at(&format!("http://{}", listener.local_addr().unwrap()));
     let asked = Arc::new(Mutex::new(Vec::new()));
@@ -31,8 +36,15 @@ fn no_releases() -> (Feed, Arc<Mutex<Vec<String>>>) {
             let first = lines.next().unwrap_or_default();
             lines.take_while(|line| !line.is_empty()).for_each(drop);
             seen.lock().unwrap().push(first);
+            let status = if archive.is_some() { 200 } else { 404 };
+            let body = archive.as_deref().unwrap_or_default();
+            let head = format!(
+                "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
             stream
-                .write_all(b"HTTP/1.1 404 X\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                .write_all(head.as_bytes())
+                .and_then(|()| stream.write_all(body))
                 .ok();
         }
     });
@@ -174,6 +186,53 @@ fn the_band_s_buttons_are_come_to_by_tab_and_pressed_by_enter() {
     tab_to(&root, cx, "updates:update-close");
     cx.simulate_keystrokes("enter");
     assert_eq!(state(&root, cx), "quiet");
+}
+
+/// A new version that says which app it is, and does nothing else.
+fn new_version() -> Vec<u8> {
+    let script = format!(
+        "#!/bin/sh\necho '{{\"app\":\"{}\",\"version\":\"{NEW}\"}}'\n",
+        edition::APP_ID
+    );
+    let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    let mut tar = tar::Builder::new(gz);
+    let mut header = tar::Header::new_gnu();
+    header.set_size(script.len() as u64);
+    header.set_mode(0o755);
+    tar.append_data(&mut header, "gasho-gpui", script.as_bytes()).unwrap();
+    tar.into_inner().unwrap().finish().unwrap()
+}
+
+// What is written is asked about once the new version is ready: the app is as it was until the person says to go on.
+#[test]
+fn an_update_waits_for_the_person_while_something_is_written() {
+    use sha2::{Digest, Sha256};
+
+    let archive = new_version();
+    let how = How::Replace(Archive {
+        file: "a.tar.gz".into(),
+        sha256: Sha256::digest(&archive).iter().map(|b| format!("{b:02x}")).collect(),
+        size: archive.len() as u64,
+    });
+    let (feed, _) = releases(Some(archive));
+    let place = place("written");
+    let mut app = TestAppContext::single();
+    app.executor().allow_parking();
+    let (root, cx) = window(&mut app, Updates::new(Some(feed), Some(place.clone()), None));
+    root.update(cx, |root, cx| {
+        root.inputs[INPUT].update(cx, |input, cx| input.set_text("書きかけ", cx));
+        root.update_found(offer(Some(how)), cx);
+    });
+    redraw(&root, cx);
+    click(&root, cx, "update-start");
+    assert_eq!(state(&root, cx), "waiting");
+    assert!(cx.debug_bounds("update-leave").is_some());
+    assert_eq!(std::fs::read(&place.target).unwrap(), b"as it was");
+    // Given up: what was downloaded goes, and the text stays.
+    click(&root, cx, "update-close");
+    assert_eq!(state(&root, cx), "quiet");
+    assert_eq!(std::fs::read_dir(place.work()).unwrap().count(), 2, "the two locks");
+    assert!(root.read_with(cx, |root, cx| root.something_written(cx)));
 }
 
 #[test]

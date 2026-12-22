@@ -829,6 +829,23 @@ fn the_version_before_updates_itself_and_the_new_one_opens_as_it_was_opened() {
 }
 
 #[test]
+fn the_version_before_opens_as_it_was_opened_when_the_new_one_does_not_start() {
+    let installed = Installed::program("updates");
+    let (file, bytes) = packed(&app(APP_ID, NEW, "crash"));
+    let (server, _) = releasing(&installed.place, file, bytes);
+    let mut old = Command::new(installed.place.program());
+    old.env("GASHO_FAKE_FEED", &server.url)
+        .env("GASHO_GPUI_CONFIG", "/kept/gpui.json");
+    assert!(run::patiently(|| old.status()).unwrap().success());
+    let opened = installed.opened(2);
+    assert_eq!(
+        opened[1],
+        format!("{OLD} back=Some((\"{NEW}\", true)) config=\"/kept/gpui.json\"")
+    );
+    assert_eq!(installed.says(), Installed::me());
+}
+
+#[test]
 fn the_real_app_says_which_one_it_is_and_opens_no_window() {
     let out = Command::new(env!("CARGO_BIN_EXE_gasho-gpui"))
         .arg(IDENTIFY)
