@@ -118,6 +118,7 @@ impl.Bind(ref.component("screen_state")) {
         impl.glob("src/plugin_call.rs")
         impl.glob("src/question.rs")
         impl.glob("src/question_bubbles.rs")
+        impl.glob("src/release_channel.rs")
         impl.glob("src/reply_turns.rs")
         impl.glob("src/schedule.rs")
         impl.glob("src/senju.rs")
