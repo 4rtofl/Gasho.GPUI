@@ -58,3 +58,54 @@ fn english_is_used_where_the_os_s_language_is_not_among_them() {
         assert_eq!(resolve(&BOTH, None, os).tag, "en", "{os:?}");
     }
 }
+
+// 4rtofl/Gasho.Epic#1286 moved these from the screens to locales/ja.
+#[test]
+fn the_display_settings_say_in_japanese_what_they_said() {
+    for (id, said) in [
+        ("settings-display", "表示"),
+        ("settings-this-device", "この端末だけ"),
+        ("settings-text-size", "会話の文字の大きさ"),
+        (
+            "settings-text-size-description",
+            "セッション画面の会話の文字です。入力欄の文字は変わりません。",
+        ),
+        ("settings-text-size-standard", "（標準）"),
+        ("settings-text-size-reset", "標準に戻す"),
+        ("settings-text-size-smaller", "小さくする"),
+        ("settings-text-size-larger", "大きくする"),
+        ("settings-text-size-sample", "見本"),
+        ("settings-file-missing", "設定ファイルが見つかりません。"),
+        (
+            "settings-sample-request",
+            "ログインのボタンが押せないことがある。原因を調べて直して",
+        ),
+        (
+            "settings-sample-cause",
+            "原因は、ボタンを押せなくする条件でした。メールアドレスの前後に**空白**が入っていると、形式が正しくないと判定されていました。",
+        ),
+        (
+            "settings-sample-trimmed",
+            "前後の空白を除いてから判定するように直しました",
+        ),
+        ("settings-sample-tested", "`LoginForm` のテストを1件足しました"),
+        ("conversation-tool-input", "入力"),
+        ("conversation-copy", "コピー"),
+        ("conversation-copied", "コピーしました"),
+    ] {
+        assert_eq!(JAPANESE.text(id), said, "{id}");
+    }
+    for (id, args, said) in [
+        ("settings-display-value", ("size", 14.into()), "会話の文字 14px"),
+        ("conversation-tools", ("count", 2.into()), "ツール 2 回"),
+        ("conversation-tool-result", ("count", 1234.into()), "結果（1,234 文字）"),
+        ("conversation-tool-error", ("count", 0.into()), "エラー（0 文字）"),
+        (
+            "settings-text-size-not-saved",
+            ("error", "書けません".into()),
+            "文字の大きさを保存できませんでした。書けません",
+        ),
+    ] {
+        assert_eq!(JAPANESE.text_with(id, [args]), said, "{id}");
+    }
+}

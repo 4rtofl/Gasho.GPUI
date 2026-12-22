@@ -3610,7 +3610,7 @@ mod screen_tests {
     use super::*;
 
     /// A working server that can start `agents` besides Claude Code, Codex's and Antigravity's listing `models`.
-    fn machine(agents: &[&str], models: &Value) -> Value {
+    pub(super) fn machine(agents: &[&str], models: &Value) -> Value {
         let agents: serde_json::Map<String, Value> = agents
             .iter()
             .map(|&agent| (agent.to_owned(), json!({"canLaunch": true, "models": models})))
@@ -3619,7 +3619,11 @@ mod screen_tests {
     }
 
     /// The settings on a page of them all, gasho-hub keeping `server`, its working server `machine`.
-    fn screen(app: &mut TestAppContext, server: Value, machine: Value) -> (Entity<Root>, &mut VisualTestContext) {
+    pub(super) fn screen(
+        app: &mut TestAppContext,
+        server: Value,
+        machine: Value,
+    ) -> (Entity<Root>, &mut VisualTestContext) {
         let (root, cx) = window_for_test(app, |cx| {
             let mut root = root_for_test("m1", "s1", cx);
             let Screen::Connected(live) = &mut root.screen else {
@@ -3637,18 +3641,18 @@ mod screen_tests {
         (root, cx)
     }
 
-    fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    pub(super) fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
         root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
     }
 
-    fn at(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
+    pub(super) fn at(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
         cx.debug_bounds(selector.to_owned().leak())
             .unwrap_or_else(|| panic!("{selector} is not drawn"))
     }
 
     /// The settings of `category` shown.
-    fn show(root: &Entity<Root>, cx: &mut VisualTestContext, category: Category) {
+    pub(super) fn show(root: &Entity<Root>, cx: &mut VisualTestContext, category: Category) {
         root.update(cx, |root, cx| {
             root.settings.nav.category = Some(category);
             cx.notify();
@@ -3657,7 +3661,7 @@ mod screen_tests {
     }
 
     /// The control the keys are at, by its id among the screen's.
-    fn focused_stop(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
+    pub(super) fn focused_stop(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
         cx.update(|window, cx| root.read(cx).settings.stops.focused_id(window).map(|id| id.to_string()))
     }
 
@@ -3676,7 +3680,7 @@ mod screen_tests {
     }
 
     /// A `gpui.json` with gasho-hub's URL alone, for a test to read what is written into it.
-    fn config_path() -> PathBuf {
+    pub(super) fn config_path() -> PathBuf {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(

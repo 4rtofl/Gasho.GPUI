@@ -999,6 +999,37 @@ mod tests {
         });
     }
 
+    // Gasho Canary has 「言語」 in 「表示」 (display-language), and Gasho has not; there 「表示」 is found by its words in
+    // the language used too.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_languages_are_found_in_display() {
+        use gasho_gpui::i18n::{ENGLISH, JAPANESE, use_language_on_this_thread};
+
+        use super::super::super::{Screen, tests::root_for_test};
+
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                let in_display = |query: &str| {
+                    let rows = categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
+                    ids(&search(&rows, query)).contains(&Category::Display)
+                };
+                for query in ["言語", "Language", "English", "日本語"] {
+                    assert_eq!(in_display(query), cfg!(feature = "canary"), "{query}");
+                }
+                assert!(in_display("会話の文字の大きさ") && !in_display("text size"));
+                use_language_on_this_thread(&ENGLISH);
+                assert!(in_display("text size") && !in_display("会話の文字の大きさ"));
+                use_language_on_this_thread(&JAPANESE);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
     /// Draws every category of the settings on a wide and a narrow window, and checks that what is in each card
     /// takes the card's width and stays in it (4rtofl/Gasho.GPUI#227).
     #[cfg(target_os = "linux")]
@@ -1052,7 +1083,15 @@ mod tests {
         let key = |section: Section| (section as usize).to_string();
         // The cards of each category, by what names them: a section's number, or the card's own name.
         let shown: [(Category, Vec<String>); 8] = [
-            (Category::Display, vec![key(Section::Text)]),
+            (
+                Category::Display,
+                // 「言語」 is Gasho Canary's alone (display-language).
+                if cfg!(feature = "canary") {
+                    vec!["language".into(), key(Section::Text)]
+                } else {
+                    vec![key(Section::Text)]
+                },
+            ),
             (Category::Notify, vec![key(Section::Notify), key(Section::Home)]),
             (
                 Category::Claude,
