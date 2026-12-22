@@ -1057,7 +1057,7 @@ pub struct MachineInfo {
     /// Whether `usage.get` reads the usage of any account of Claude Code and Codex.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_read_account_usage: bool,
-    /// …and of Antigravity's (`agent` antigravity), while the trial feature antigravity-usage is enabled for it.
+    /// …and of Antigravity's (`agent` antigravity). Absent from an older gasho-daemon.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_read_antigravity_usage: bool,
     /// Whether it switches a running session of Claude Code to another account (`session.switchAccount`). Only while
@@ -3220,7 +3220,7 @@ impl Machines {
                 match self.notifications.iter_mut().find(|n| n.id == notification.id) {
                     Some(known) => *known = notification,
                     None => {
-                        self.notifications.push(notification);
+                        self.notifications.insert(0, notification);
                         self.trim_notifications();
                     }
                 }

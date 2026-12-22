@@ -390,8 +390,9 @@ pub(super) struct Reactions {
     pub(super) more_open: bool,
     pub(super) more_highlight: Option<usize>,
     pub(super) more_pressed: bool,
-    /// The post shown as a conversation opens from the records: the Reaction's key and the run.
-    show_run: Option<(String, String)>,
+    /// The post to show of the conversation opened from the records, until its page shows or the user goes elsewhere:
+    /// the Reaction's key and the run.
+    pub(super) show_run: Option<(String, String)>,
 }
 
 impl Reactions {
@@ -462,11 +463,6 @@ impl Reactions {
         let session = &detail.transcript.session_id;
         detail.transcript.machine == r.machine.id
             && (self.chats.get(&r.key()) == Some(session) || r.chat_session().is_some_and(|s| s.session_id == *session))
-    }
-
-    /// The run whose post is to be shown as `key`'s conversation opens.
-    fn take_shown_run(&mut self, key: &str) -> Option<String> {
-        self.show_run.take_if(|(k, _)| k == key).map(|(_, run)| run)
     }
 
     /// The Reactions seen for the first time are taken as read now: what they posted before is not new. Whether that
@@ -540,14 +536,15 @@ impl Root {
 
     /// Opens a Reaction's conversation at the post of `run` (a row of the records).
     pub(super) fn open_reaction_post(&mut self, machine: &str, id: &str, run: &str, cx: &mut Context<Self>) {
-        self.reactions.show_run = Some((key(machine, id), run.to_owned()));
         if self.reactions_open()
             && let Some(detail) = self.detail_mut()
         {
-            // The conversation open already: it is moved to the post at once ([`Self::sync_reactions`]).
+            // The conversation open already: it is moved to the post at once.
             detail.paging.list_open = false;
         }
         self.open_reaction(machine, id, cx);
+        self.reactions.show_run = Some((key(machine, id), run.to_owned()));
+        self.show_asked_post(cx);
     }
 
     /// 「Reactions」: the conversation opened last, else the first of the list; on a narrow window, the list.
@@ -572,6 +569,7 @@ impl Root {
     }
 
     fn show_reactions(&mut self, cx: &mut Context<Self>) {
+        self.reactions.show_run = None;
         self.close_drawer(cx);
         if matches!(&self.screen, Screen::Connected(live) if live.route == Route::Automations) {
             self.sync_reactions(cx);
@@ -669,18 +667,10 @@ impl Root {
             .detail_ref()
             .is_some_and(|d| d.transcript.machine == machine && session.as_ref() == Some(&d.transcript.session_id));
         match session {
-            Some(session) if open => {
-                if let Some(run) = self.reactions.take_shown_run(&key) {
-                    self.show_post(&run, cx);
-                }
-                let _ = session;
-            }
+            Some(_) if open => self.show_asked_post(cx),
             // Its session is there, or was just had: it opens, and shows once it is listed.
             Some(session) if listed_session || self.reactions.chats.get(&key) == Some(&session) => {
                 self.show_session(&machine, &session, Route::Automations, cx);
-                if let Some(run) = self.reactions.take_shown_run(&key) {
-                    self.show_post(&run, cx);
-                }
             }
             _ => {
                 self.leave_reaction_chat(cx);
@@ -711,16 +701,21 @@ impl Root {
         }
     }
 
-    /// Shows the page of the post of `run` in the conversation open.
-    fn show_post(&mut self, run: &str, cx: &mut Context<Self>) {
-        let Screen::Connected(live) = &self.screen else {
+    /// Shows the page of the post asked for from the records, once its conversation is open with its turns read
+    /// (gasho-web's `focusPost`): until then its pages are the posts alone, and a post's place among them is not the one
+    /// it has among the turns.
+    pub(super) fn show_asked_post(&mut self, cx: &mut Context<Self>) {
+        let (Some((key, run)), Screen::Connected(live)) = (&self.reactions.show_run, &self.screen) else {
             return;
         };
-        let Some(pages) = live.pages() else {
+        let open = live
+            .open_reaction()
+            .is_some_and(|(m, a)| self::key(&m.id, &a.id) == *key);
+        let read = (live.detail.as_ref()).is_some_and(|d| d.transcript.turns.is_some());
+        if !open || !read {
             return;
-        };
-        let at = pages.post_place(run);
-        drop(pages);
+        }
+        let at = live.pages().and_then(|pages| pages.post_place(run));
         if let Some(at) = at {
             self.go_page(at, cx);
         }
