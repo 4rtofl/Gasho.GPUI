@@ -18,6 +18,8 @@
 
 mod at_work;
 #[cfg(all(test, target_os = "linux", feature = "canary"))]
+mod key_tests;
+#[cfg(all(test, target_os = "linux", feature = "canary"))]
 mod look_tests;
 #[cfg(all(test, target_os = "linux", feature = "canary"))]
 mod more_tests;
