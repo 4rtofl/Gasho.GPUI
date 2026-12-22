@@ -16,7 +16,7 @@ use std::rc::Rc;
 use gasho_gpui::plugin::{
     self, PluginCatalog, PluginDaemonState, PluginInfo, PluginSetting, SettingKind, UpdateAll, UpdateTarget,
 };
-use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo};
+use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, RESULT_LOST};
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, Rgba, SharedString, Stateful,
     Subscription, Task, Window, div, prelude::*, px,
@@ -151,19 +151,19 @@ impl Plugins {
     /// What was waited for will not be answered: the connection is gone. The removals and the settings' changes that
     /// waited are not sent on the next one, and 「すべて更新」 does not go on.
     pub(super) fn connection_lost(&mut self) {
-        const LOST: &str = "接続が切れました。";
         let requests: Vec<String> = self.pending.values().map(|p| p.request_id.clone()).collect();
         for request_id in requests {
-            let finished = self.finish(&request_id, false, Some(LOST.into()));
+            let finished = self.finish(&request_id, false, Some(RESULT_LOST.into()));
             if let Some((plugin, _)) = finished
                 && self.grid.removal.sent.remove(&plugin)
             {
-                self.errors.insert(plugin, LOST.into());
+                self.errors.insert(plugin, RESULT_LOST.into());
             }
         }
         for (plugin, changes) in self.changes.drain() {
             for (asked, _) in changes {
-                self.setting_errors.insert((plugin.clone(), asked.key), LOST.into());
+                self.setting_errors
+                    .insert((plugin.clone(), asked.key), RESULT_LOST.into());
             }
         }
         self.leave();

@@ -277,7 +277,7 @@ fn note(text: &'static str) -> Div {
 }
 
 /// A note in the middle of the right (Just Chat's `Notice`).
-fn notice(text: &'static str) -> Div {
+fn notice(text: impl Into<SharedString>) -> Div {
     div()
         .debug_selector(|| "reactions-notice".into())
         .mx_auto()
@@ -286,7 +286,7 @@ fn notice(text: &'static str) -> Div {
         .p_6()
         .tw_text_sm()
         .text_color(MUTED_FG())
-        .child(text)
+        .child(text.into())
 }
 
 /// The right while there is no Reaction at all.
@@ -574,6 +574,13 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
             .child(e.to_owned())
     });
     let conversation = match live.detail.as_ref().filter(|d| root.reactions.shows(r, d)) {
+        // Before the conversation open, as gasho-web's: what is written in its box stays with it.
+        _ if !r.machine.connected => notice(format!(
+            "{} はオフラインです。つながると、続きから会話できます。",
+            r.machine.name
+        ))
+        .debug_selector(|| "reaction-offline".into())
+        .into_any_element(),
         Some(detail) => conversation(root, live, detail, wide, cx),
         None => match reactions.chat_error(&key) {
             Some(why) => chat_failed(why, machine, id, cx).into_any_element(),

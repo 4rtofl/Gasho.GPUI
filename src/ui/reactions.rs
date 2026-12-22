@@ -30,7 +30,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use gasho_gpui::automation::{Automation, AutomationFolder, AutomationRun, by_run, month_day_time};
-use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, SessionInfo, SessionStatus};
+use gasho_gpui::state::{
+    ClientToHub, CommandResult, MachineInfo, NOT_CONNECTED, RESULT_LOST, SessionInfo, SessionStatus,
+};
 use gasho_gpui::usage::now_ms;
 use gpui::Context;
 
@@ -50,7 +52,6 @@ pub(super) const EMOJIS: [&str; 23] = [
 pub(super) const MAX_NAME: usize = 80;
 const WAIT: Duration = Duration::from_secs(60);
 const NO_REPLY: &str = "応答がありませんでした。";
-const LOST: &str = "接続が切れました。";
 
 /// The key a Reaction is known by on this machine: `<working server>/<automation>` (gasho-web's `reactionKey`).
 pub(super) fn key(machine: &str, id: &str) -> String {
@@ -237,6 +238,14 @@ pub(super) struct MachineRecords {
     pub(super) error: Option<String>,
 }
 
+impl MachineRecords {
+    /// What was asked has no answer, and the records are read again once the working server is back.
+    fn lost(&mut self) {
+        self.loading = false;
+        self.read = false;
+    }
+}
+
 /// The records of the runs of every working server, kept for the connection (gasho-web's `RunsState` of each).
 #[derive(Debug, Default)]
 pub(super) struct Records {
@@ -290,9 +299,15 @@ impl Records {
 
     /// The connection was lost: what was asked has no answer, and the records are read again once it is back.
     fn connection_lost(&mut self) {
-        for records in self.machines.values_mut() {
-            records.loading = false;
-            records.read = false;
+        self.machines.values_mut().for_each(MachineRecords::lost);
+    }
+
+    /// The records of the `machines` that are away: what runs until they are back is not told.
+    fn away(&mut self, machines: &[MachineInfo]) {
+        for machine in machines.iter().filter(|m| !m.connected) {
+            if let Some(records) = self.machines.get_mut(&machine.id) {
+                records.lost();
+            }
         }
     }
 
@@ -493,10 +508,10 @@ impl Reactions {
         for (_, ask) in self.waiting.drain() {
             match ask {
                 Ask::Switch { key } | Ask::Run { key } | Ask::Remove { key } => {
-                    self.errors.insert(key, LOST.into());
+                    self.errors.insert(key, RESULT_LOST.into());
                 }
                 Ask::Chat { machine, id } => {
-                    self.chat_failed.insert(self::key(&machine, &id), LOST.into());
+                    self.chat_failed.insert(self::key(&machine, &id), RESULT_LOST.into());
                 }
                 Ask::Runs { .. } => {}
             }
@@ -584,9 +599,11 @@ impl Root {
     /// as read, the records are read where they are not yet, and the conversation the pane shows is open (had with
     /// `automation.chat` where it has no session).
     pub(super) fn sync_reactions(&mut self, cx: &mut Context<Self>) {
-        let Screen::Connected(live) = &self.screen else {
+        let Screen::Connected(live) = &mut self.screen else {
             return;
         };
+        live.reaction_records.away(&live.machines.list);
+        let live = &*live;
         if !shown(live) {
             return;
         }
@@ -741,7 +758,7 @@ impl Root {
     ) -> Result<(), String> {
         let request_id = self.request_id();
         let Screen::Connected(live) = &self.screen else {
-            return Err(LOST.into());
+            return Err(NOT_CONNECTED.into());
         };
         live.send(&build(request_id.clone())).map_err(|e| e.to_string())?;
         self.reactions.waiting.insert(request_id.clone(), ask);
