@@ -15,7 +15,7 @@ use gasho_gpui::config;
 use gpui::{Entity, Modifiers, SharedString, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
-use super::super::super::theme::{self, BACKGROUND, rgb};
+use super::super::super::theme::{self, AMBER_400, BACKGROUND, EMERALD, overlay, rgb};
 use super::super::super::trial::theme_at_start;
 use super::super::super::{Screen, ws};
 use super::super::Category;
@@ -23,6 +23,7 @@ use super::super::screen_tests::{at, config_path, machine, redraw, screen, show}
 use super::*;
 
 const GASHO: &str = "gasho";
+const LIGHT: &str = "light";
 const AYU: &str = "ayu-dark";
 const VSCODE: &str = "vscode-dark-2026";
 
@@ -52,6 +53,42 @@ fn assert_drawn_as(id: &str) {
     };
     assert_eq!(BACKGROUND(), rgb(background), "{id}");
     assert!(!theme::set(&theme::of_plugins(&plugins)), "{id}");
+}
+
+/// Light's colors: `:root` of gasho-web's `index.css`, its oklch in sRGB.
+const ROOT: [(Var, u32); 16] = [
+    (Var::Background, 0xffffff),
+    (Var::Foreground, 0x0a0a0a),
+    (Var::Card, 0xffffff),
+    (Var::Surface, 0xfafafa),
+    (Var::SurfaceRaised, 0xffffff),
+    (Var::SurfaceHover, 0xf2f2f2),
+    (Var::Primary, 0x171717),
+    (Var::PrimaryForeground, 0xfafafa),
+    (Var::MutedForeground, 0x737373),
+    (Var::Destructive, 0xe7000b),
+    (Var::Border, 0xe5e5e5),
+    (Var::BorderHover, 0xcecece),
+    (Var::Input, 0xe5e5e5),
+    (Var::Ring, 0xa1a1a1),
+    // `--sidebar` and `--sidebar-border`, which this app draws with these steps.
+    (Var::Neutral950, 0xfafafa),
+    (Var::Neutral800, 0xe5e5e5),
+];
+
+/// Asserts that the window is drawn in Light's colors, the fixed ones and egpui's components' too.
+fn assert_drawn_in_light(cx: &mut VisualTestContext) {
+    for (var, color) in ROOT {
+        assert_eq!(theme::color(var), rgb(color), "{var:?}");
+    }
+    assert_eq!(rgb(AMBER_400), rgb(0xbb4d00));
+    assert_eq!(overlay(0x1a), gpui::rgba(0x0000001a));
+    assert_eq!(egpui_appearance(cx), egpui::Appearance::Light);
+}
+
+/// What egpui's components take the window's theme for.
+fn egpui_appearance(cx: &mut VisualTestContext) -> egpui::Appearance {
+    cx.update(|_, cx| cx.global::<egpui::Theme>().appearance)
 }
 
 /// 「表示」 in a window of its own, gasho-hub having `plugins`, and the file its settings are kept in.
@@ -88,17 +125,18 @@ fn marked(cx: &mut VisualTestContext) -> Vec<&'static str> {
 }
 
 #[gpui::test]
-fn the_three_themes_are_offered_and_gasho_s_own_is_in_use(app: &mut TestAppContext) {
+fn the_themes_are_offered_and_gasho_s_own_is_in_use(app: &mut TestAppContext) {
     let (_, _, cx) = display(app, &[]);
     assert_eq!(
         BuiltinTheme::ALL.map(BuiltinTheme::name),
-        ["Gasho（標準）", "ayu Dark", "VS Code Dark 2026"]
+        ["Gasho（標準）", "ライト", "ayu Dark", "VS Code Dark 2026"]
     );
-    let [gasho, ayu, vscode] = [GASHO, AYU, VSCODE].map(|id| at(cx, &format!("theme-{id}")));
+    let [gasho, light, ayu, vscode] = [GASHO, LIGHT, AYU, VSCODE].map(|id| at(cx, &format!("theme-{id}")));
     assert!(
-        gasho.right() < ayu.left() && ayu.right() < vscode.left(),
+        gasho.right() < light.left() && light.right() < ayu.left(),
         "side by side"
     );
+    assert!(gasho.bottom() < vscode.top(), "as many to a row as it has room for");
     assert_eq!(marked(cx), [GASHO]);
     assert_drawn_as(GASHO);
 }
@@ -123,6 +161,35 @@ fn the_next_run_draws_with_the_theme_picked_from_its_first_frame(app: &mut TestA
     theme::set(&Default::default());
     theme::set(&theme_at_start(saved.as_ref()));
     assert_drawn_as(VSCODE);
+}
+
+#[gpui::test]
+fn light_picked_is_drawn_with_at_once_and_from_the_next_run_s_first_frame(app: &mut TestAppContext) {
+    let (root, path, cx) = display(app, &[]);
+    press(&root, cx, LIGHT);
+    assert_eq!(marked(cx), [LIGHT]);
+    assert_drawn_in_light(cx);
+
+    let saved = config::load(&path).unwrap();
+    assert_eq!(picked(saved.as_ref()), Some(BuiltinTheme::Light));
+    theme::set(&Default::default());
+    theme::set(&theme_at_start(saved.as_ref()));
+    assert_drawn_in_light(cx);
+}
+
+#[gpui::test]
+fn a_dark_theme_picked_after_light_has_its_own_colors_back(app: &mut TestAppContext) {
+    let (root, _, cx) = display(app, &[]);
+    for id in [GASHO, AYU, VSCODE] {
+        press(&root, cx, LIGHT);
+        assert_drawn_in_light(cx);
+        press(&root, cx, id);
+        assert_drawn_as(id);
+        assert_eq!(rgb(AMBER_400), rgb(0xffb900), "{id}");
+        assert_eq!(rgb(EMERALD), rgb(0x00bc7d), "{id}");
+        assert_eq!(overlay(0x1a), gpui::rgba(0xffffff1a), "{id}");
+        assert_eq!(egpui_appearance(cx), egpui::Appearance::Dark, "{id}");
+    }
 }
 
 #[gpui::test]

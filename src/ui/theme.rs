@@ -23,7 +23,9 @@ use super::icons::icon;
 #[cfg(feature = "canary")]
 pub(super) mod builtin;
 mod palette;
+mod shades;
 pub use palette::*;
+pub use shades::*;
 
 /// amber-500: working, waiting for an answer.
 pub const AMBER: u32 = 0xfe9a00;
@@ -33,6 +35,9 @@ pub const EMERALD: u32 = 0x00bc7d;
 pub const SKY: u32 = 0x00a6f4;
 /// violet-500: a plan (ExitPlanMode).
 pub const VIOLET: u32 = 0x8e51ff;
+/// Words in amber-500 and emerald-500.
+pub const AMBER_TEXT: u32 = AMBER;
+pub const EMERALD_TEXT: u32 = EMERALD;
 
 // The other shades of Tailwind 4's palette gasho-web draws with: `tailwindcss/theme.css` 4.3.5, its oklch in sRGB.
 pub const AMBER_50: u32 = 0xfffbeb;
@@ -645,46 +650,177 @@ mod tests {
         })
     }
 
-    /// Each color is Tailwind 4.3.5's, `--color-*` of `tailwindcss/theme.css`; a theme's are tested with it
-    /// (`palette::tests`).
+    /// The dark themes, as their plugins set them, Gasho's own first.
+    fn dark_themes() -> Vec<BTreeMap<String, String>> {
+        let ayu = include_str!("../../tests/fixtures/themes/ayu-dark.json");
+        let vscode = include_str!("../../tests/fixtures/themes/vscode-dark-2026.json");
+        let values = |manifest: &str| {
+            let manifest: serde_json::Value = serde_json::from_str(manifest).unwrap();
+            serde_json::from_value(manifest["theme"].clone()).unwrap()
+        };
+        vec![BTreeMap::new(), values(ayu), values(vscode)]
+    }
+
+    /// Each color is Tailwind 4.3.5's, `--color-*` of `tailwindcss/theme.css`, in each of the dark themes; a theme's are
+    /// tested with it (`palette::tests`).
     #[test]
     fn colors_are_gasho_web_s() {
-        let colors = [
-            ("amber-50", AMBER_50, (0.987, 0.022, 95.277)),
-            ("amber-100", AMBER_100, (0.962, 0.059, 95.617)),
-            ("amber-200", AMBER_200, (0.924, 0.12, 95.746)),
-            ("amber-300", AMBER_300, (0.879, 0.169, 91.605)),
-            ("amber-400", AMBER_400, (0.828, 0.189, 84.429)),
-            ("amber-500", AMBER, (0.769, 0.188, 70.08)),
-            ("amber-900", AMBER_900, (0.414, 0.112, 45.904)),
-            ("amber-950", AMBER_950, (0.279, 0.077, 45.635)),
-            ("emerald-300", EMERALD_300, (0.845, 0.143, 164.978)),
-            ("emerald-400", EMERALD_400, (0.765, 0.177, 163.223)),
-            ("emerald-500", EMERALD, (0.696, 0.17, 162.48)),
-            ("emerald-700", EMERALD_700, (0.508, 0.118, 165.612)),
-            ("emerald-950", EMERALD_950, (0.262, 0.051, 172.552)),
-            ("sky-200", SKY_200, (0.901, 0.058, 230.902)),
-            ("sky-300", SKY_300, (0.828, 0.111, 230.318)),
-            ("sky-400", SKY_400, (0.746, 0.16, 232.661)),
-            ("sky-500", SKY, (0.685, 0.169, 237.323)),
-            ("sky-600", SKY_600, (0.588, 0.158, 241.966)),
-            ("sky-900", SKY_900, (0.391, 0.09, 240.876)),
-            ("sky-950", SKY_950, (0.293, 0.066, 243.157)),
-            ("violet-200", VIOLET_200, (0.894, 0.057, 293.283)),
-            ("violet-300", VIOLET_300, (0.811, 0.111, 293.571)),
-            ("violet-400", VIOLET_400, (0.702, 0.183, 293.541)),
-            ("violet-500", VIOLET, (0.606, 0.25, 292.717)),
-            ("violet-600", VIOLET_600, (0.541, 0.281, 293.009)),
-            ("indigo-600", INDIGO_600, (0.511, 0.262, 276.966)),
-            ("red-300", RED_300, (0.808, 0.114, 19.571)),
-            ("red-500", RED_500, (0.637, 0.237, 25.331)),
-            ("red-600", RED_600, (0.577, 0.245, 27.325)),
-            ("rose-500", ROSE_500, (0.645, 0.246, 16.439)),
-            ("rose-600", ROSE_600, (0.586, 0.253, 17.585)),
-            ("orange-700", ORANGE_700, (0.553, 0.195, 38.402)),
+        for theme in dark_themes() {
+            set(&theme);
+            let colors = [
+                ("amber-50", rgb(AMBER_50), (0.987, 0.022, 95.277)),
+                ("amber-100", rgb(AMBER_100), (0.962, 0.059, 95.617)),
+                ("amber-200", rgb(AMBER_200), (0.924, 0.12, 95.746)),
+                ("amber-300", rgb(AMBER_300), (0.879, 0.169, 91.605)),
+                ("amber-400", rgb(AMBER_400), (0.828, 0.189, 84.429)),
+                ("amber-500", rgb(AMBER), (0.769, 0.188, 70.08)),
+                ("amber-500", rgb(AMBER_TEXT), (0.769, 0.188, 70.08)),
+                ("amber-900", rgb(AMBER_900), (0.414, 0.112, 45.904)),
+                ("amber-950", rgb(AMBER_950), (0.279, 0.077, 45.635)),
+                ("cyan-200", rgb(CYAN_200), (0.917, 0.08, 205.041)),
+                ("cyan-300", rgb(CYAN_300), (0.865, 0.127, 207.078)),
+                ("cyan-500", rgb(CYAN), (0.715, 0.143, 215.221)),
+                ("emerald-300", rgb(EMERALD_300), (0.845, 0.143, 164.978)),
+                ("emerald-400", rgb(EMERALD_400), (0.765, 0.177, 163.223)),
+                ("emerald-500", rgb(EMERALD), (0.696, 0.17, 162.48)),
+                ("emerald-500", rgb(EMERALD_TEXT), (0.696, 0.17, 162.48)),
+                ("emerald-700", rgb(EMERALD_700), (0.508, 0.118, 165.612)),
+                ("emerald-950", rgb(EMERALD_950), (0.262, 0.051, 172.552)),
+                ("sky-200", rgb(SKY_200), (0.901, 0.058, 230.902)),
+                ("sky-300", rgb(SKY_300), (0.828, 0.111, 230.318)),
+                ("sky-400", rgb(SKY_400), (0.746, 0.16, 232.661)),
+                ("sky-500", rgb(SKY), (0.685, 0.169, 237.323)),
+                ("sky-600", rgb(SKY_600), (0.588, 0.158, 241.966)),
+                ("sky-900", rgb(SKY_900), (0.391, 0.09, 240.876)),
+                ("sky-950", rgb(SKY_950), (0.293, 0.066, 243.157)),
+                ("violet-200", rgb(VIOLET_200), (0.894, 0.057, 293.283)),
+                ("violet-300", rgb(VIOLET_300), (0.811, 0.111, 293.571)),
+                ("violet-400", rgb(VIOLET_400), (0.702, 0.183, 293.541)),
+                ("violet-500", rgb(VIOLET), (0.606, 0.25, 292.717)),
+                ("violet-600", rgb(VIOLET_600), (0.541, 0.281, 293.009)),
+                ("indigo-600", rgb(INDIGO_600), (0.511, 0.262, 276.966)),
+                ("blue-300", rgb(BLUE_300), (0.809, 0.105, 251.813)),
+                ("blue-400", rgb(BLUE_400), (0.707, 0.165, 254.624)),
+                ("red-300", rgb(RED_300), (0.808, 0.114, 19.571)),
+                ("red-400", rgb(RED_400), (0.704, 0.191, 22.216)),
+                ("red-500", rgb(RED_500), (0.637, 0.237, 25.331)),
+                ("red-600", rgb(RED_600), (0.577, 0.245, 27.325)),
+                ("rose-500", rgb(ROSE_500), (0.645, 0.246, 16.439)),
+                ("rose-600", rgb(ROSE_600), (0.586, 0.253, 17.585)),
+                ("orange-700", rgb(ORANGE_700), (0.553, 0.195, 38.402)),
+            ];
+            for (name, color, (l, c, h)) in colors {
+                let (color, tailwind) = (to_hex(color), oklch(l, c, h));
+                assert_eq!(format!("{color:06x}"), format!("{tailwind:06x}"), "{name}");
+            }
+        }
+    }
+
+    /// What is laid translucent over a ground, in each of the dark themes: in the color itself, in white and in black.
+    #[test]
+    fn what_is_laid_over_a_ground_in_the_dark_is_white_or_black() {
+        for theme in dark_themes() {
+            set(&theme);
+            assert_eq!(alpha(AMBER, 0x4d), alpha(gpui::rgb(0xfe9a00), 0x4d));
+            assert_eq!(soft(SKY_400), alpha(gpui::rgb(0x00bcff), 0x1a));
+            assert_eq!(edge(EMERALD), alpha(gpui::rgb(0x00bc7d), 0x66));
+            assert_eq!(overlay(0x12), gpui::rgba(0xffffff12));
+            assert_eq!(overlay(0xff), gpui::rgb(0xffffff));
+            assert_eq!(well(0x4d), gpui::rgba(0x0000004d));
+            assert_eq!(shadow(0.6), hsla(0., 0., 0., 0.6));
+        }
+    }
+
+    /// `over` as it is drawn on the opaque `ground`.
+    #[cfg(feature = "canary")]
+    fn drawn_on(ground: Rgba, over: Rgba) -> Rgba {
+        let mixed = |over_channel: f32, channel: f32| over_channel * over.a + channel * (1. - over.a);
+        Rgba {
+            r: mixed(over.r, ground.r),
+            g: mixed(over.g, ground.g),
+            b: mixed(over.b, ground.b),
+            a: 1.,
+        }
+    }
+
+    /// WCAG 2's contrast ratio of two opaque colors.
+    #[cfg(feature = "canary")]
+    fn contrast(a: Rgba, b: Rgba) -> f32 {
+        let luminance = |color: Rgba| {
+            let [r, g, b] = [color.r, color.g, color.b].map(|x| {
+                if x <= 0.04045 {
+                    x / 12.92
+                } else {
+                    ((x + 0.055) / 1.055).powf(2.4)
+                }
+            });
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        };
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// WCAG 2.1's 4.5:1 for text (its success criterion 1.4.3), on the grounds a screen, a card and the sidebar have,
+    /// and a state's on the ground of its mark.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn light_s_text_stands_out_from_its_ground() {
+        set(&builtin::BuiltinTheme::Light.values());
+        let read = |name: &str, text: Rgba, ground: Rgba| {
+            let ratio = contrast(drawn_on(ground, text), ground);
+            assert!(ratio >= 4.5, "{name}: {ratio:.2} on #{:06x}", to_hex(ground));
+        };
+        let grounds = [BACKGROUND(), CARD(), SURFACE(), SURFACE_RAISED(), SIDEBAR_BG()];
+        let texts = [
+            ("foreground", FOREGROUND()),
+            ("muted-foreground", MUTED_FG()),
+            ("destructive", DESTRUCTIVE()),
+            ("neutral-300", NEUTRAL_300()),
+            ("neutral-400", NEUTRAL_400()),
+            ("neutral-500", SUBTLE_FG()),
+            ("amber-50", rgb(AMBER_50)),
+            ("amber-100", rgb(AMBER_100)),
+            ("amber-200", rgb(AMBER_200)),
+            ("amber-300", rgb(AMBER_300)),
+            ("amber-400", rgb(AMBER_400)),
+            ("amber-500", rgb(AMBER_TEXT)),
+            ("cyan-200", rgb(CYAN_200)),
+            ("cyan-300", rgb(CYAN_300)),
+            ("emerald-300", rgb(EMERALD_300)),
+            ("emerald-400", rgb(EMERALD_400)),
+            ("emerald-500", rgb(EMERALD_TEXT)),
+            ("sky-200", rgb(SKY_200)),
+            ("sky-300", rgb(SKY_300)),
+            ("violet-200", rgb(VIOLET_200)),
+            ("violet-300", rgb(VIOLET_300)),
+            ("violet-400", rgb(VIOLET_400)),
+            ("blue-300", rgb(BLUE_300)),
+            ("blue-400", rgb(BLUE_400)),
+            ("red-300", rgb(RED_300)),
+            ("red-400", rgb(RED_400)),
+            ("rose-500", rgb(ROSE_500)),
         ];
-        for (name, color, (l, c, h)) in colors {
-            assert_eq!(format!("{color:06x}"), format!("{:06x}", oklch(l, c, h)), "{name}");
+        for ground in grounds {
+            for (name, text) in texts {
+                read(name, text, ground);
+            }
+            for (name, text, mark) in [
+                ("amber-200", rgb(AMBER_200), alpha(AMBER, 0x1a)),
+                ("amber-300", rgb(AMBER_300), alpha(AMBER, 0x26)),
+                ("amber-400", rgb(AMBER_400), alpha(AMBER, 0x1a)),
+                ("cyan-200", rgb(CYAN_200), alpha(CYAN, 0x26)),
+                ("cyan-300", rgb(CYAN_300), alpha(CYAN, 0x1a)),
+                ("emerald-300", rgb(EMERALD_300), alpha(EMERALD, 0x26)),
+                ("emerald-400", rgb(EMERALD_400), alpha(EMERALD, 0x1a)),
+                ("sky-300", rgb(SKY_300), alpha(SKY, 0x26)),
+                ("violet-200", rgb(VIOLET_200), alpha(VIOLET, 0x26)),
+                ("violet-300", rgb(VIOLET_300), alpha(VIOLET, 0x1a)),
+                ("red-300", rgb(RED_300), alpha(RED_500, 0x33)),
+                ("red-400", rgb(RED_400), alpha(RED_500, 0x1a)),
+                ("red-400", rgb(RED_400), alpha(ROSE_500, 0x1a)),
+            ] {
+                read(name, text, drawn_on(ground, mark));
+            }
         }
     }
 

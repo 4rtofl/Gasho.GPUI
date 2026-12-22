@@ -157,6 +157,11 @@ pub(in crate::ui) fn theme_in_use(root: &Root, plugins: &[PluginInfo]) -> BTreeM
     themes::in_use(root.picked_theme, plugins).values()
 }
 
+/// Whether a theme's `values` are a light one's: Light's.
+pub(in crate::ui) fn is_light(_values: &BTreeMap<String, String>) -> bool {
+    false
+}
+
 /// The card to pick it in 設定 › 表示, which is found by these words too.
 pub(in crate::ui) fn theme_card(page: &Page, cx: &Context<Root>) -> Option<Div> {
     Some(themes::card(page, cx))

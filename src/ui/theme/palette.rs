@@ -6,7 +6,8 @@
 //! `.dark`) and the steps of Tailwind CSS's neutral gray (`--color-neutral-*`), read as the screen is drawn. Each is
 //! Gasho's own until a theme plugin is enabled, as gasho-web's `plugins/theme.ts` sets the enabled theme's values over
 //! its own CSS variables. Gasho Canary's are those of the theme picked in its settings instead (`theme/builtin.rs`). The
-//! colors Tailwind's other classes draw with (emerald-400, …) are not a theme's, and stay the constants of [`super`].
+//! colors Tailwind's other classes draw with (emerald-400, …) are not a theme's, and stay the constants of [`super`],
+//! which Light alone draws in others ([`super::Shade`]).
 //!
 //! The functions keep the names of the constants they took the place of, so that `FOREGROUND()` reads as the
 //! `text-foreground` it is.
@@ -16,6 +17,8 @@ use std::collections::BTreeMap;
 #[cfg(any(test, not(feature = "canary")))]
 use gasho_gpui::plugin::{PluginInfo, enabled_themes};
 use gpui::{Rgba, rgba};
+
+use crate::ui::trial;
 
 macro_rules! variables {
     ($($slot:ident = $name:literal, $default:literal;)*) => {
@@ -65,11 +68,19 @@ variables! {
 
 const COUNT: usize = NAMES.len();
 
-/// The color of each of a theme's variables.
+/// The color of each of a theme's variables, and whether the theme is a light one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::ui) struct ThemeColors([u32; COUNT]);
+pub(in crate::ui) struct ThemeColors {
+    colors: [u32; COUNT],
+    light: bool,
+}
 
 impl ThemeColors {
+    const GASHO: Self = Self {
+        colors: DEFAULTS,
+        light: false,
+    };
+
     /// Those of the theme's `values` (by name, as a theme plugin's manifest has them) over Gasho's own colors, which
     /// those it leaves out keep, as gasho-web sets the values of the enabled theme over its own CSS variables. The names
     /// it does not know and the values it cannot read as a color leave Gasho's own.
@@ -82,21 +93,24 @@ impl ThemeColors {
                 colors[i] = color;
             }
         }
-        Self(colors)
+        Self {
+            colors,
+            light: trial::is_light(values),
+        }
     }
 
     pub(in crate::ui) fn get(self, var: Var) -> Rgba {
-        rgba(self.0[var as usize])
+        rgba(self.colors[var as usize])
     }
 }
 
 // The colors in use. The app draws on one thread, and reads them there: they are the process's. Each test has its own
 // (its own thread), so that one that sets a theme does not change the colors another draws with.
 #[cfg(not(test))]
-static IN_USE: std::sync::RwLock<ThemeColors> = std::sync::RwLock::new(ThemeColors(DEFAULTS));
+static IN_USE: std::sync::RwLock<ThemeColors> = std::sync::RwLock::new(ThemeColors::GASHO);
 #[cfg(test)]
 thread_local! {
-    static IN_USE: std::cell::Cell<ThemeColors> = const { std::cell::Cell::new(ThemeColors(DEFAULTS)) };
+    static IN_USE: std::cell::Cell<ThemeColors> = const { std::cell::Cell::new(ThemeColors::GASHO) };
 }
 
 fn in_use() -> ThemeColors {
@@ -119,6 +133,11 @@ fn put(colors: ThemeColors) {
 /// The color of `var` now.
 pub(in crate::ui) fn color(var: Var) -> Rgba {
     in_use().get(var)
+}
+
+/// Whether the theme drawn with is a light one.
+pub(in crate::ui) fn is_light() -> bool {
+    in_use().light
 }
 
 /// The values of the theme to use of `plugins`, by name, as gasho-web's `enabledThemes(plugins)[0]`

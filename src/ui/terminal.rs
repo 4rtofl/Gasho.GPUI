@@ -634,6 +634,11 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
         .into_any_element()
 }
 
+/// The colors of what is said over the terminal: of how its shell ended, and of its opening.
+fn over_colors() -> (gpui::Rgba, gpui::Rgba) {
+    (NEUTRAL_100(), NEUTRAL_400())
+}
+
 /// "開き直す", after the shell ended (`rounded-md border border-white/30 px-2 py-0.5 hover:bg-white/10`).
 fn retry_button(cx: &Context<Root>) -> impl IntoElement + use<> {
     div()
@@ -1557,6 +1562,42 @@ mod tests {
     }
 
     // FitAddon's `proposeDimensions`, from the width and height in whole pixels: 2 columns and a row at least.
+    /// Each run of the terminal's text, with its color and its ground's.
+    #[cfg(feature = "canary")]
+    fn colored(root: &Entity<Root>, cx: &VisualTestContext) -> Vec<(String, u32, u32)> {
+        root.read_with(cx, |root, _| {
+            let screen = root.terminal.as_ref().unwrap().terminal.screen();
+            super::screen_spans(screen, Bounds::default(), size(px(8.), px(16.)))
+                .into_iter()
+                .map(|span| (span.text.to_string(), span.style.fg, span.style.bg))
+                .collect()
+        })
+    }
+
+    /// Light (theme-setting) leaves the terminal dark, and what is laid over it in the colors of the dark theme.
+    #[cfg(feature = "canary")]
+    #[gpui::test]
+    fn the_terminal_is_as_dark_in_light(app: &mut TestAppContext) {
+        use super::super::theme::{self, builtin::BuiltinTheme};
+
+        let (root, cx) = terminal_window(app, "plain\x1b[31mred\x1b[7mon red\x1b[0m");
+        let dark = colored(&root, cx);
+        assert_eq!(
+            dark,
+            [
+                ("plain".to_owned(), 0xe6e6e6, 0x16171b),
+                ("red".to_owned(), 0xf0716b, 0x16171b),
+                ("on red".to_owned(), 0x16171b, 0xf0716b),
+            ]
+        );
+        let said = super::over_colors();
+        cx.update(|_, cx| theme::draw_with(&BuiltinTheme::Light.values(), cx));
+        drawn(&root, cx);
+        assert_eq!(theme::BACKGROUND(), theme::rgb(0xffffff));
+        assert_eq!(colored(&root, cx), dark);
+        assert_eq!(super::over_colors(), said);
+    }
+
     #[test]
     fn fitaddon_fits_as_many_cells_as_go_in() {
         let cell = size(px(7.8), px(15.));

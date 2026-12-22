@@ -11,11 +11,13 @@ use std::collections::BTreeMap;
 use gasho_gpui::plugin::{PluginInfo, enabled_themes};
 
 mod ayu_dark;
+mod light;
 mod vscode_dark_2026;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::ui) enum BuiltinTheme {
     Gasho,
+    Light,
     AyuDark,
     VscodeDark2026,
 }
@@ -28,6 +30,7 @@ impl BuiltinTheme {
     pub(in crate::ui) fn id(self) -> &'static str {
         match self {
             Self::Gasho => "gasho",
+            Self::Light => "light",
             Self::AyuDark => "ayu-dark",
             Self::VscodeDark2026 => "vscode-dark-2026",
         }
@@ -36,6 +39,7 @@ impl BuiltinTheme {
     pub(in crate::ui) fn name(self) -> &'static str {
         match self {
             Self::Gasho => "Gasho（標準）",
+            Self::Light => "ライト",
             Self::AyuDark => "ayu Dark",
             Self::VscodeDark2026 => "VS Code Dark 2026",
         }
@@ -58,6 +62,7 @@ impl BuiltinTheme {
     pub(in crate::ui) fn values(self) -> BTreeMap<String, String> {
         let values: &[(&str, &str)] = match self {
             Self::Gasho => &[],
+            Self::Light => light::VALUES,
             Self::AyuDark => ayu_dark::VALUES,
             Self::VscodeDark2026 => vscode_dark_2026::VALUES,
         };
