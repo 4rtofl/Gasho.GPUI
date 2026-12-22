@@ -692,6 +692,53 @@ fn the_size_of_a_file_is_told_without_reading_it() {
     );
 }
 
+// Condition 3 of 4rtofl/Gasho.GPUI#742: a video is asked for a part at a time.
+#[test]
+fn a_part_of_a_file_is_read_and_anything_but_that_part_refused() {
+    use std::sync::atomic::AtomicBool;
+
+    let server = Server::start(|request| match request.path.as_str() {
+        "/media/m1/s1?path=%2Fa%20b.mp4" => image(206, "video/mp4", "cde"),
+        "/media/m1/s1?path=%2Fwhole.mp4" => image(200, "video/mp4", "abcdefgh"),
+        "/media/m1/s1?path=%2Fshort.mp4" => image(206, "video/mp4", "c"),
+        "/media/m1/s1?path=%2Fgone.mp4" => image(404, "text/plain", "ファイルがありません。"),
+        _ => image(401, "text/plain", ""),
+    });
+    let part = |path: &str, length| {
+        let stop = AtomicBool::new(false);
+        hub::fetch_media_range(
+            &hub::agent(),
+            &server.url,
+            &device(),
+            "m1",
+            "s1",
+            path,
+            2,
+            length,
+            &stop,
+        )
+    };
+    assert_eq!(part("/a b.mp4", 3), Ok(b"cde".to_vec()));
+    let request = &server.requests()[0];
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.header("range"), Some("bytes=2-4"));
+    assert_eq!(request.header("cookie"), Some("gasho_device=dev1.tok1"));
+    assert_eq!(part("/a b.mp4", 0), Ok(Vec::new()));
+    assert_eq!(server.requests().len(), 1, "nothing is asked for nothing");
+
+    for (path, said) in [
+        ("/whole.mp4", "途中から"),
+        ("/short.mp4", "変わりました"),
+        ("/gone.mp4", "404"),
+    ] {
+        match part(path, 3) {
+            Err(Error::Other(message)) => assert!(message.contains(said), "{path}: {message}"),
+            other => panic!("{path}: {other:?}"),
+        }
+    }
+    assert_eq!(part("/other.mp4", 3), Err(Error::Unauthorized));
+}
+
 // 4rtofl/Gasho.Epic#1260: closing the Viewer ends the reading, and gasho-hub's with it.
 #[test]
 fn media_is_read_no_further_once_told_to_stop() {

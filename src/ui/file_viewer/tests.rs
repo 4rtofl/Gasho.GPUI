@@ -97,19 +97,24 @@ fn a_file_kept_for_another_app_has_its_name_and_only_this_person_reads_it() {
 fn a_file_over_50_mb_is_read_by_no_format() {
     assert_eq!(format_for("a.zip", MAX_BYTES + 1).err(), Some(TOO_LARGE));
     assert_eq!(format_for("notes.md", MAX_BYTES + 1).err(), Some(TOO_LARGE));
+    // But for a video, which is played before it is all read (4rtofl/Gasho.GPUI#742).
+    assert!(format_for("a.mp4", 200 * MAX_BYTES).is_ok());
     // One that no format reads is not too large to be opened elsewhere.
     assert!(format_for("a.zip", MAX_BYTES).err().is_some_and(|why| why != TOO_LARGE));
     assert!(format_for("notes.md", 1024 * 1024).is_ok());
 }
 
 #[test]
-fn a_sound_is_read_as_one_whatever_the_case_of_its_name() {
+fn a_sound_and_a_video_are_read_as_such_whatever_the_case_of_their_names() {
     for (name, id) in [
         ("a.mp3", "audio"),
         ("a.wav", "audio"),
         ("a.m4a", "audio"),
         ("録音.FLAC", "audio"),
         ("a.mp3.txt", "text"),
+        ("a.mp4", "video"),
+        ("画面.MOV", "video"),
+        ("a.webm", "video"),
         ("mp3", "text"),
     ] {
         assert_eq!(Format::of(name).map(|format| format.id), Some(id), "{name}");
@@ -228,7 +233,7 @@ mod reading {
 }
 
 #[cfg(target_os = "linux")]
-mod window {
+pub(super) mod window {
     use std::cell::RefCell;
     use std::process::Command;
     use std::sync::Arc;
@@ -282,12 +287,12 @@ mod window {
         command
     }
 
-    fn no_text() -> Command {
+    pub(in crate::ui::file_viewer) fn no_text() -> Command {
         sh(r#"cat > /dev/null; printf '"unknown"'"#)
     }
 
     /// A window on the session s1 in /repo, through `hub`, whose files are read by `reader`.
-    fn window<'a>(
+    pub(in crate::ui::file_viewer) fn window<'a>(
         app: &'a mut TestAppContext,
         hub: &Server,
         reader: fn() -> Command,
@@ -314,7 +319,7 @@ mod window {
         (root, cx)
     }
 
-    fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    pub(in crate::ui::file_viewer) fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
         for _ in 0..3 {
             root.update(cx, |root, cx| {
                 root.parts.conversation.update(cx, |_, cx| cx.notify());
@@ -324,11 +329,11 @@ mod window {
         }
     }
 
-    fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
+    pub(in crate::ui::file_viewer) fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
         cx.debug_bounds(selector).is_some()
     }
 
-    fn click(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str) {
+    pub(in crate::ui::file_viewer) fn click(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str) {
         let at = cx
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} is drawn"));
@@ -337,7 +342,7 @@ mod window {
     }
 
     /// The conversation has `entry` alone.
-    fn said(root: &Entity<Root>, cx: &mut VisualTestContext, entry: TranscriptEntry) {
+    pub(in crate::ui::file_viewer) fn said(root: &Entity<Root>, cx: &mut VisualTestContext, entry: TranscriptEntry) {
         root.update(cx, |root, _| {
             let transcript = &mut root.detail_mut().expect("the session is open").transcript;
             transcript.entries = vec![entry];
@@ -361,7 +366,7 @@ mod window {
     }
 
     /// Claude sends the file at `path`.
-    fn sent(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str) {
+    pub(in crate::ui::file_viewer) fn sent(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str) {
         let entry = json!({"uuid": "a", "role": "assistant", "blocks": [
             {"type": "tool_use", "id": "t1", "name": "SendUserFile", "sent": {"files": [{"path": path, "kind": "file"}]}}
         ]});
@@ -379,7 +384,7 @@ mod window {
         redraw(root, cx);
     }
 
-    fn close(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    pub(in crate::ui::file_viewer) fn close(root: &Entity<Root>, cx: &mut VisualTestContext) {
         click(root, cx, "file-viewer-close");
         assert!(!drawn(cx, "file-viewer"));
         assert!(root.read_with(cx, |root, _| !root.detail_ref().unwrap().viewing()));
@@ -693,16 +698,17 @@ mod window {
 
     thread_local! {
         /// The sound given to the device of a test, and what tells it to stop.
-        static PLAYED: RefCell<Option<(Shared, Arc<AtomicBool>)>> = const { RefCell::new(None) };
+        pub(in crate::ui::file_viewer) static PLAYED: RefCell<Option<(Shared, Arc<AtomicBool>)>> =
+            const { RefCell::new(None) };
     }
 
-    fn device(playback: Shared, stop: Arc<AtomicBool>) -> Result<(), String> {
+    pub(in crate::ui::file_viewer) fn device(playback: Shared, stop: Arc<AtomicBool>) -> Result<(), String> {
         PLAYED.set(Some((playback, stop)));
         Ok(())
     }
 
     /// The device plays `seconds` of the sound: how loud it was. The window then has the time to look at where it is.
-    fn hear(root: &Entity<Root>, cx: &mut VisualTestContext, seconds: f32) -> f32 {
+    pub(in crate::ui::file_viewer) fn hear(root: &Entity<Root>, cx: &mut VisualTestContext, seconds: f32) -> f32 {
         let mut out = vec![0.; (seconds * 8000.) as usize * 2];
         PLAYED.with_borrow(|played| {
             let (playback, _) = played.as_ref().expect("the device was given a sound");
@@ -715,7 +721,7 @@ mod window {
         out.iter().fold(0_f32, |loudest, side| loudest.max(side.abs()))
     }
 
-    fn stopped() -> bool {
+    pub(in crate::ui::file_viewer) fn stopped() -> bool {
         PLAYED.with_borrow(|played| {
             let (playback, stop) = played.as_ref().expect("the device was given a sound");
             stop.load(Ordering::Relaxed) && !lock(playback).playing
