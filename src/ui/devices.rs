@@ -678,7 +678,14 @@ pub(super) fn render_rename(
         .child(
             div()
                 .mt_4()
-                .child(field_label("名前").child(inputs[DEVICE_NAME].clone())),
+                // `disabled:opacity-60`, while the name sent waits.
+                .child(
+                    field_label("名前").child(
+                        div()
+                            .when(d.busy, |b| b.opacity(0.6))
+                            .child(inputs[DEVICE_NAME].clone()),
+                    ),
+                ),
         )
         .children(error_text(d.error.clone()).map(|e| div().mt_2().child(e)))
         .child(
@@ -2033,5 +2040,54 @@ mod dialog_tests {
         let (agent, login) = (bounds(cx, "agent-m1-0"), bounds(cx, "agent-command-m1-0"));
         assert_eq!(login.top() - agent.bottom(), px(6.));
         assert_eq!(login.left() - agent.left(), px(16.));
+    }
+
+    // gasho-web's `disabled={busy}` on the name of the devices' `RenameDialog`: while the name sent waits for gasho-hub,
+    // nothing is typed in the field and a click gives it no focus, Tab passes it over, it lets the focus go, as Chromium
+    // does a field being disabled, and the pointer over it is the arrow; refused, the field can be typed in again.
+    #[gpui::test]
+    fn a_device_s_name_takes_nothing_while_it_is_sent(app: &mut gpui::TestAppContext) {
+        use gpui::{CursorStyle, Focusable, Modifiers, VisualTestContext, point};
+
+        use crate::ui::dialogs::Stop;
+        use crate::ui::parts::cursor_at;
+
+        let (root, cx) = screen(app);
+        root.update(cx, |root, cx| {
+            assert!(root.open_device_rename(&device("dev2", "build", "machine", false), cx));
+        });
+        redraw(&root, cx);
+        let field = root.read_with(cx, |root, _| root.inputs[DEVICE_NAME].clone());
+        let waits = |cx: &mut VisualTestContext| field.read_with(cx, |field, _| field.is_read_only());
+        let focused = |cx: &mut VisualTestContext| cx.update(|window, cx| field.focus_handle(cx).is_focused(window));
+        let tab_stop = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, cx| {
+                let stops = root.dialog_stops(cx).expect("the dialog's stops");
+                stops.contains(&(Stop::Field(DEVICE_NAME), true))
+            })
+        };
+        cx.update(|window, cx| window.focus(&field.focus_handle(cx), cx));
+        root.update(cx, |root, cx| {
+            root.set_value(DEVICE_NAME, "ci", cx);
+            root.save_device_name(cx);
+            // Answered below, in place of gasho-hub.
+            assert!(root.devices.http.take().is_some(), "a request must have been sent");
+        });
+        redraw(&root, cx);
+        root.read_with(cx, |root, _| assert!(open_rename(root).busy, "it waits for gasho-hub"));
+        assert!(waits(cx), "nothing is typed in it");
+        assert!(!focused(cx), "it lets the focus go");
+        assert!(!tab_stop(cx), "Tab passes it over");
+        let at = field.read_with(cx, |field, _| field.painted().expect("drawn").0) + point(px(2.), px(2.));
+        assert_eq!(cursor_at(cx, at), CursorStyle::Arrow);
+        cx.simulate_click(at, Modifiers::none());
+        cx.run_until_parked();
+        assert!(!focused(cx), "a click gives it no focus");
+
+        root.update(cx, |root, cx| root.device_answered(true, Err("refused".into()), cx));
+        redraw(&root, cx);
+        assert!(!waits(cx), "refused, it can be typed in again");
+        assert!(tab_stop(cx));
+        assert_eq!(cursor_at(cx, at), CursorStyle::IBeam);
     }
 }

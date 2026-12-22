@@ -5334,7 +5334,8 @@ impl Render for Root {
         self.sync_sent_page();
         // The fields first: 「登録する」 beside each is a control of the dialog.
         self.sync_repo_fields(cx);
-        self.blur_waiting_repo_field(window, cx);
+        self.sync_name_fields(cx);
+        self.blur_waiting_fields(window, cx);
         self.sync_dialog_focus(cx);
         self.sync_offer_lists(window, cx);
         self.sync_menu_focus(window, cx);

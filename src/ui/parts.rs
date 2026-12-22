@@ -792,6 +792,22 @@ pub(super) fn window_for_test(
     (root, cx)
 }
 
+/// The pointer the window shows once the mouse is moved to `at`.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn cursor_at(cx: &mut gpui::VisualTestContext, at: gpui::Point<Pixels>) -> gpui::CursorStyle {
+    cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    cx.run_until_parked();
+    let id = cx.update(|window, _| window.window_handle().window_id().as_u64());
+    // Read away from the window: the one being updated tells nothing of itself.
+    let state = cx.cx.update(|cx| cx.debug_state());
+    let window = state["windows"]
+        .as_array()
+        .and_then(|windows| windows.iter().find(|w| w["id"] == id))
+        .unwrap_or_else(|| panic!("window {id} in {state}"));
+    serde_json::from_value(window["cursor_style"].clone())
+        .unwrap_or_else(|e| panic!("a pointer over {at:?}: {e}, in {window}"))
+}
+
 /// How many times each view was drawn, for the tests to tell a view drawn anew from one gpui drew from its cache.
 #[cfg(all(test, target_os = "linux"))]
 pub(super) mod drawn {

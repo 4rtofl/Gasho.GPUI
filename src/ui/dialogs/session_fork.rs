@@ -237,7 +237,11 @@ pub(super) fn render(
         .child(
             div()
                 .mt_4()
-                .child(field_label(format!("新しいセッションの名前（{}この名前で出ます）", d.named_in)).child(field.clone())),
+                // `disabled:opacity-60`, while the fork asked for waits.
+                .child(
+                    field_label(format!("新しいセッションの名前（{}この名前で出ます）", d.named_in))
+                        .child(div().when(busy, |b| b.opacity(0.6)).child(field.clone())),
+                ),
         )
         .children(account)
         .children(error_text(d.error.clone()).map(|e| div().mt_2().child(e)))

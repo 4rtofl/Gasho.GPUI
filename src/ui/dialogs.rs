@@ -351,11 +351,12 @@ impl Dialog {
         match self {
             Self::ClonePalette(d) if d.step.in_input() => &[CLONE_QUERY],
             Self::WorktreeName(_) => &[WORKTREE_NAME],
-            Self::DeviceRename(_) => &[DEVICE_NAME],
-            Self::SessionRename(d) if d.notice.is_none() => &[SESSION_NAME],
+            // The name sent is passed over while it waits (gasho-web's `disabled={busy}`).
+            Self::DeviceRename(d) if !d.busy => &[DEVICE_NAME],
+            Self::SessionRename(d) if d.notice.is_none() && d.busy.is_none() => &[SESSION_NAME],
             Self::Reaction(_) => &[REACTION_NAME],
             Self::WorktreeNames(_) => &[NAMES_SEARCH, NAMES_REPLACE],
-            Self::SessionFork(d) if d.notice.is_none() => &[FORK_NAME],
+            Self::SessionFork(d) if d.notice.is_none() && d.busy.is_none() => &[FORK_NAME],
             Self::AccountAdd(d) => d.fields(),
             _ => &[],
         }
@@ -677,6 +678,9 @@ fn folder_repo_name(path: &str) -> &str {
 /// Whether 「登録する」 registers the folder typed in.
 /// Whether 「登録する」 of `machine` can be pressed: a folder typed in its field, the IME done with it, and the working
 /// server busy with no other.
+/// The names the dialogs send, typed in their fields: renaming a session, forking it and renaming a device.
+const SENT_NAMES: [usize; 3] = [SESSION_NAME, FORK_NAME, DEVICE_NAME];
+
 fn repos_ready(d: &Repos, machine: &str, field: &Entity<TextInput>, cx: &App) -> bool {
     let field = field.read(cx);
     d.busy_with(machine).is_none() && !field.text().trim().is_empty() && !field.is_composing()
@@ -802,14 +806,14 @@ impl Dialog {
                 stops.push(control(Control::Confirm, worktree_name_ready(d, inputs, cx)));
             }
             Self::DeviceRename(d) => {
-                stops.push((Stop::Field(DEVICE_NAME), true));
+                stops.push((Stop::Field(DEVICE_NAME), !d.busy));
                 stops.push(control(Control::Cancel, !d.busy));
                 stops.push(control(Control::Confirm, devices::rename_ready(d, inputs, cx)));
             }
             Self::SessionRename(d) if d.notice.is_some() => stops.push(control(Control::Cancel, true)),
             Self::SessionRename(d) => {
                 let field = inputs[SESSION_NAME].read(cx);
-                stops.push((Stop::Field(SESSION_NAME), true));
+                stops.push((Stop::Field(SESSION_NAME), d.busy.is_none()));
                 stops.push(control(Control::Cancel, d.busy.is_none()));
                 stops.push(control(
                     Control::Confirm,
@@ -3364,7 +3368,12 @@ impl Root {
             let field = match self.dialog_focus.repo_fields.get(&machine) {
                 Some(field) => field.clone(),
                 None => {
-                    let field = cx.new(|cx| TextInput::new(false, "", super::launcher::FOLDER_PLACEHOLDER, cx));
+                    // gasho-web's `FIELD` with `font-mono`.
+                    let field = cx.new(|cx| {
+                        TextInput::new(false, "", super::launcher::FOLDER_PLACEHOLDER, cx)
+                            .form()
+                            .font_mono()
+                    });
                     let id = machine.clone();
                     cx.subscribe(&field, move |this, _, event, cx| {
                         if matches!(event, super::input::InputEvent::Submit) {
@@ -3382,13 +3391,41 @@ impl Root {
         }
     }
 
-    /// A field of the registering dialog whose working server waits lets the focus go, as Chromium's does a field
-    /// disabled.
-    pub(super) fn blur_waiting_repo_field(&self, window: &mut Window, cx: &mut App) {
-        let waiting = self.dialog_focus.repo_fields.values().any(|field| {
-            let field = field.read(cx);
-            field.is_read_only() && field.focus_handle(cx).is_focused(window)
-        });
+    /// Nothing is typed in the name a dialog sent while it waits for the answer (gasho-web's `disabled={busy}`), and
+    /// the names of the others can be typed in.
+    pub(super) fn sync_name_fields(&mut self, cx: &mut Context<Self>) {
+        let waiting = match &self.screen {
+            Screen::Connected(live) => match &live.dialog {
+                Some(Dialog::SessionRename(d)) if d.busy.is_some() => Some(SESSION_NAME),
+                Some(Dialog::SessionFork(d)) if d.busy.is_some() => Some(FORK_NAME),
+                Some(Dialog::DeviceRename(d)) if d.busy => Some(DEVICE_NAME),
+                _ => None,
+            },
+            _ => None,
+        };
+        for index in SENT_NAMES {
+            let read_only = waiting == Some(index);
+            if self.inputs[index].read(cx).is_read_only() != read_only {
+                self.inputs[index].update(cx, |field, cx| {
+                    field.set_read_only(read_only);
+                    cx.notify();
+                });
+            }
+        }
+    }
+
+    /// A field that waits lets the focus go, as Chromium's does a field disabled: that of a working server waiting in
+    /// the registering dialog, or the name a dialog sent.
+    pub(super) fn blur_waiting_fields(&self, window: &mut Window, cx: &mut App) {
+        let waiting = self
+            .dialog_focus
+            .repo_fields
+            .values()
+            .chain(SENT_NAMES.iter().map(|&index| &self.inputs[index]))
+            .any(|field| {
+                let field = field.read(cx);
+                field.is_read_only() && field.focus_handle(cx).is_focused(window)
+            });
         if waiting {
             window.blur(cx);
         }
@@ -4719,6 +4756,153 @@ mod root_tests {
         cx.run_until_parked();
         assert!(waits(cx), "taking a repository off");
         assert_eq!(tab_stops(cx), [false, true]);
+    }
+
+    // gasho-web's `FIELD` with `font-mono` on a working server's field: the folder is typed in the monospaced font, at
+    // the `text-sm` of the dialog's other fields.
+    #[gpui::test]
+    fn a_server_s_field_is_typed_in_the_monospaced_font(app: &mut gpui::TestAppContext) {
+        use gpui::px;
+
+        use super::super::theme::MONO;
+
+        let (root, cx) = repos_window(
+            app,
+            vec![json!({"id": "m1", "name": "box", "connected": true, "repos": [], "folderRepos": []})],
+        );
+        let field = root.read_with(cx, |root, _| root.dialog_focus.repo_fields["m1"].clone());
+        field.update(cx, |field, cx| field.set_text("/r3", cx));
+        cx.run_until_parked();
+        let (family, size) = field.read_with(cx, |field, _| {
+            let (_, font, size) = field.painted().expect("drawn");
+            (font.family.clone(), size)
+        });
+        assert_eq!((family.as_ref(), size), (MONO, px(14.)));
+    }
+
+    // Chromium's `input:disabled { cursor: default }`, which gasho-web keeps: the pointer over a working server's field
+    // is the arrow while the server waits, and the I-beam over another server's field, which can be typed in.
+    #[gpui::test]
+    fn the_pointer_over_a_server_s_field_is_the_arrow_while_the_server_waits(app: &mut gpui::TestAppContext) {
+        use gpui::{CursorStyle, point, px};
+
+        use super::super::parts::cursor_at;
+        use super::super::sidebar::heading::tests::connect_to;
+
+        let (root, cx) = repos_window(
+            app,
+            vec![
+                json!({"id": "m1", "name": "box", "connected": true, "repos": [], "folderRepos": []}),
+                json!({"id": "m3", "name": "other", "connected": true, "repos": [], "folderRepos": []}),
+            ],
+        );
+        let over = |machine: &str, cx: &mut gpui::VisualTestContext| {
+            let field = root.read_with(cx, |root, _| root.dialog_focus.repo_fields[machine].clone());
+            field.read_with(cx, |field, _| field.painted().expect("drawn").0) + point(px(2.), px(2.))
+        };
+        let at = over("m1", cx);
+        assert_eq!(cursor_at(cx, at), CursorStyle::IBeam, "it can be typed in");
+
+        let field = root.read_with(cx, |root, _| root.dialog_focus.repo_fields["m1"].clone());
+        field.update(cx, |field, cx| field.set_text("/r3", cx));
+        let sent = root.update(cx, |root, cx| {
+            let sent = connect_to(root, vec!["repo.register"], cx);
+            root.register_typed("m1", cx);
+            sent
+        });
+        sent().expect("repo.register");
+        cx.run_until_parked();
+        let at = over("m1", cx);
+        assert_eq!(cursor_at(cx, at), CursorStyle::Arrow, "its server waits");
+        let other = over("m3", cx);
+        assert_eq!(cursor_at(cx, other), CursorStyle::IBeam, "another server's");
+    }
+
+    // gasho-web's `disabled={busy}` on the name of `NameDialog`, which renames and forks a session: while the name sent
+    // waits for its answer, nothing is typed in the field and a click gives it no focus, Tab passes it over, it lets the
+    // focus go, as Chromium does a field being disabled, and the pointer over it is the arrow; refused, the field can be
+    // typed in again.
+    #[gpui::test]
+    fn a_session_s_name_takes_nothing_while_it_is_sent(app: &mut gpui::TestAppContext) {
+        use gpui::{CursorStyle, Focusable, Modifiers, VisualTestContext, point, px};
+
+        use super::super::parts::{cursor_at, window_for_test};
+        use super::super::sidebar::heading::tests::connect_to;
+        use super::super::tests::hub_event;
+        use super::super::{FORK_NAME, SESSION_NAME};
+
+        let (root, cx) = window_for_test(app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list = vec![machine(json!({
+                "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0",
+                "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}]
+            }))]
+            .into();
+            root
+        });
+        cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+        cx.run_until_parked();
+        let sent = root.update(cx, |root, cx| {
+            connect_to(root, vec!["session.rename", "session.fork"], cx)
+        });
+        for (index, kind) in [(SESSION_NAME, "session.rename"), (FORK_NAME, "session.fork")] {
+            root.update_in(cx, |root, window, cx| {
+                if index == SESSION_NAME {
+                    root.ask_rename("m1", "s1", window, cx);
+                } else {
+                    root.ask_fork("m1", "s1", window, cx);
+                }
+            });
+            cx.run_until_parked();
+            let field = root.read_with(cx, |root, _| root.inputs[index].clone());
+            let waits = |cx: &mut VisualTestContext| field.read_with(cx, |field, _| field.is_read_only());
+            let focused =
+                |cx: &mut VisualTestContext| cx.update(|window, cx| field.focus_handle(cx).is_focused(window));
+            let tab_stop = |cx: &mut VisualTestContext| {
+                root.read_with(cx, |root, cx| {
+                    let stops = root.dialog_stops(cx).expect("the dialog's stops");
+                    stops.contains(&(Stop::Field(index), true))
+                })
+            };
+            cx.update(|window, cx| window.focus(&field.focus_handle(cx), cx));
+            root.update(cx, |root, cx| {
+                root.set_value(index, "new", cx);
+                if index == SESSION_NAME {
+                    root.save_session_name(cx);
+                } else {
+                    root.send_fork(cx);
+                }
+            });
+            let asked = sent().expect(kind);
+            cx.run_until_parked();
+            assert!(waits(cx), "{kind}: nothing is typed in it");
+            assert!(!focused(cx), "{kind}: it lets the focus go");
+            assert!(!tab_stop(cx), "{kind}: Tab passes it over");
+            let at = field.read_with(cx, |field, _| field.painted().expect("drawn").0) + point(px(2.), px(2.));
+            assert_eq!(cursor_at(cx, at), CursorStyle::Arrow, "{kind}");
+            cx.simulate_click(at, Modifiers::none());
+            cx.run_until_parked();
+            assert!(!focused(cx), "{kind}: a click gives it no focus");
+
+            root.update(cx, |root, cx| {
+                root.ws_event(
+                    hub_event(json!({
+                        "type": "command.result", "requestId": asked["requestId"], "machine": "m1",
+                        "result": {"ok": false, "error": "refused"}
+                    })),
+                    cx,
+                );
+            });
+            cx.run_until_parked();
+            assert!(!waits(cx), "{kind}: refused, it can be typed in again");
+            assert!(tab_stop(cx), "{kind}");
+            assert_eq!(cursor_at(cx, at), CursorStyle::IBeam, "{kind}");
+            root.update(cx, |root, cx| root.close_modal(cx));
+            cx.run_until_parked();
+        }
     }
 
     // gasho-web's `max-h-48` list of the sessions that end with the worktree: past it, the list scrolls in itself, and
