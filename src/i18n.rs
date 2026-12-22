@@ -70,7 +70,9 @@ macro_rules! language {
     };
 }
 
+pub static ARABIC: Language = language!("ar", "العربية");
 pub static ENGLISH: Language = language!("en", "English");
+pub static HEBREW: Language = language!("he", "עברית");
 pub static JAPANESE: Language = language!("ja", "日本語");
 
 impl Language {
@@ -86,6 +88,11 @@ impl Language {
     /// Its name in `language`.
     pub fn name_in(&self, language: &'static Language) -> Cow<'static, str> {
         language.text(&format!("language-name-{}", self.tag))
+    }
+
+    /// Whether it is read from right to left.
+    fn reads_right_to_left(&self) -> bool {
+        matches!(self.tag, "ar" | "he")
     }
 
     /// The text `id`, which has nothing to fill in.
@@ -122,9 +129,9 @@ impl Language {
     fn read(&self) -> FluentBundle<FluentResource> {
         let tag = self.tag.parse().expect("a language is named by its BCP 47 tag");
         let mut texts = FluentBundle::new_concurrent(vec![tag]);
-        // The marks Fluent puts around what it fills in, for text read in both directions, would be in every text copied
-        // or compared.
-        texts.set_use_isolating(false);
+        // The marks Fluent puts around what it fills in keep an English name in an Arabic text from moving the words
+        // beside it. In the other languages they would only be in every text copied or compared.
+        texts.set_use_isolating(self.reads_right_to_left());
         texts.set_formatter(Some(|value, _| match value {
             // Fluent's NUMBER groups the digits unless told not to; fluent-bundle leaves that to its user.
             FluentValue::Number(n) if n.options.use_grouping && n.value >= 0. && n.value.fract() == 0. => {
@@ -221,6 +228,11 @@ pub fn text_with<'a>(id: &str, args: impl IntoIterator<Item = (&'a str, FluentVa
     in_use().text_with(id, args)
 }
 
+/// Whether the screens are in a language read from right to left.
+pub fn reads_right_to_left() -> bool {
+    in_use().reads_right_to_left()
+}
+
 /// The texts the text `id` lists, with spaces between them: the names of the months, for one.
 pub fn list(id: &str) -> Vec<String> {
     text(id).split_whitespace().map(str::to_owned).collect()
@@ -235,9 +247,12 @@ pub fn around<'a>(
 ) -> (String, String) {
     // Of the characters kept for a program's own use: in no text.
     const HERE: &str = "\u{e000}";
-    let mut text = text_with(id, args.into_iter().chain([(place, HERE.into())]));
-    let after = (text.find(HERE)).map_or_else(String::new, |at| text.split_off(at)[HERE.len()..].to_owned());
-    (text, after)
+    let text = text_with(id, args.into_iter().chain([(place, HERE.into())]));
+    let (before, after) = text.split_once(HERE).unwrap_or((&text, ""));
+    // The marks around the place (`Language::read`) hold nothing now.
+    let before = before.strip_suffix('\u{2068}').unwrap_or(before);
+    let after = after.strip_prefix('\u{2069}').unwrap_or(after);
+    (before.to_owned(), after.to_owned())
 }
 
 /// The number `n` written without its digits grouped: `1234`, not `1,234`.

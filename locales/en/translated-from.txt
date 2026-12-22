@@ -1199,7 +1199,9 @@ home-waits-for-plan ce406b60 32ac075e
 language 9682ba3b a4fe6526
 language-description 473cf6de 331be139
 language-in-use 72a0772b e9f9320d
+language-name-ar 15ac71e1 bafb66f3
 language-name-en 57b8fc27 ba118bf7
+language-name-he 6a6482b0 33e00df2
 language-name-ja 77710aed be4ee906
 language-none-found c911a6fe 58d29fba
 language-not-saved 85152121 3dc5e4a8
