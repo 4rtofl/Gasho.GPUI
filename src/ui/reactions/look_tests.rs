@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use super::super::REACTION_NAME;
 use super::super::automations::Column;
 use super::super::dialogs::{Control, Dialog, Stop};
-use super::super::input::TextInput;
+use super::super::input::{InputEvent, TextInput};
 use super::super::markdown_view::COPIED_FOR;
 use super::super::sidebar::heading::tests::{connect, connect_to};
 use super::super::tooltip::said_over;
@@ -28,6 +28,17 @@ fn click(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str) {
     let on = at(cx, selector).unwrap_or_else(|| panic!("{selector} is drawn"));
     cx.simulate_click(on.center(), Modifiers::none());
     redraw(root, cx);
+}
+
+/// The name field heard as `Root::new` hears its fields, which the tests' window does not: Enter, Tab and what is typed.
+fn hear_the_name(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    root.update_in(cx, |root, window, cx| {
+        let field = root.inputs[REACTION_NAME].clone();
+        cx.subscribe_in(&field, window, |root, _, event: &InputEvent, window, cx| {
+            root.input_event(REACTION_NAME, event, window, cx)
+        })
+        .detach();
+    });
 }
 
 /// The dialog of a new Reaction, opened with its name field ready to type in.
@@ -80,6 +91,7 @@ fn a_name_there_already_is_said_as_it_is_typed_and_cannot_be_sent(app: &mut Test
     const PROBLEM: &str = "reaction-dialog-problem-この working server に、同じ名前の Reaction があります。";
     let (root, cx) = window(app, 1280., true, Route::Automations);
     let sent = root.update(cx, |root, cx| connect(root, "automation.create", cx));
+    hear_the_name(&root, cx);
     new_reaction(&root, cx);
     assert!(at(cx, PROBLEM).is_none());
     assert!(!can_send(&root, cx), "no name yet");
@@ -127,6 +139,7 @@ fn a_name_too_long_is_said_and_cannot_be_sent(app: &mut TestAppContext) {
 fn why_it_was_refused_goes_as_the_name_is_typed_again(app: &mut TestAppContext) {
     let (root, cx) = window(app, 1280., true, Route::Automations);
     let sent = root.update(cx, |root, cx| connect(root, "automation.create", cx));
+    hear_the_name(&root, cx);
     new_reaction(&root, cx);
     cx.simulate_input("nightly");
     cx.simulate_keystrokes("enter");
@@ -309,6 +322,7 @@ fn the_button_says_it_is_being_removed_until_the_answer_comes(app: &mut TestAppC
 #[gpui::test]
 fn an_emoji_not_offered_has_its_own_cell_at_the_end(app: &mut TestAppContext) {
     let (root, cx) = window(app, 1280., true, Route::Automations);
+    hear_the_name(&root, cx);
     let edit = |root: &Entity<Root>, cx: &mut VisualTestContext| {
         root.update_in(cx, |root, window, cx| {
             root.open_reaction_dialog(Some(("m1".into(), "a1".into())), window, cx)
