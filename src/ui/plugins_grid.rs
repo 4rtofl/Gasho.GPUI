@@ -88,7 +88,8 @@ pub(super) struct Removal {
     pub(super) toast: Option<Entity<UndoToast>>,
     /// The plugin (id, name) whose removal waits while 「元に戻す」 is offered.
     pub(super) waiting: Option<(String, String)>,
-    /// The plugins whose removal was sent: shown as not installed until they are gone.
+    /// The plugins whose removal was sent, or is once the command they wait for is answered: shown as not installed
+    /// until they are gone.
     pub(super) sent: HashSet<String>,
 }
 
@@ -250,7 +251,8 @@ impl Root {
         cx.notify();
     }
 
-    fn grid_send_removal(&mut self, id: &str, cx: &mut Context<Self>) {
+    /// Sends the removal of `id`; while it waits for another command, [`Root::plugin_free`] does once that ends.
+    pub(super) fn grid_send_removal(&mut self, id: &str, cx: &mut Context<Self>) {
         self.plugins.grid.removal.sent.insert(id.to_owned());
         let plugin = id.to_owned();
         self.plugin_command(

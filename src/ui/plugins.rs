@@ -148,13 +148,18 @@ impl Plugins {
         std::iter::once(&self.search).chain(self.fields.values().map(|f| &f.input))
     }
 
-    /// What was waited for will not be answered: the connection is gone. The settings' changes that waited are not sent
-    /// on the next one, and 「すべて更新」 does not go on.
+    /// What was waited for will not be answered: the connection is gone. The removals and the settings' changes that
+    /// waited are not sent on the next one, and 「すべて更新」 does not go on.
     pub(super) fn connection_lost(&mut self) {
         const LOST: &str = "接続が切れました。";
         let requests: Vec<String> = self.pending.values().map(|p| p.request_id.clone()).collect();
         for request_id in requests {
-            self.finish(&request_id, false, Some(LOST.into()));
+            let finished = self.finish(&request_id, false, Some(LOST.into()));
+            if let Some((plugin, _)) = finished
+                && self.grid.removal.sent.remove(&plugin)
+            {
+                self.errors.insert(plugin, LOST.into());
+            }
         }
         for (plugin, changes) in self.changes.drain() {
             for (asked, _) in changes {
@@ -287,8 +292,8 @@ impl Root {
             timer.await;
             this.update(cx, |this, cx| {
                 const NO_ANSWER: &str = "応答がありませんでした。";
-                if let Some((plugin, _)) = this.plugins.finish(&id, false, Some(NO_ANSWER.into())) {
-                    this.plugin_free(&plugin, cx);
+                if let Some((plugin, op)) = this.plugins.finish(&id, false, Some(NO_ANSWER.into())) {
+                    this.plugin_free(&plugin, op, cx);
                 }
             })
             .ok();
@@ -334,11 +339,14 @@ impl Root {
         if result.ok && matches!(op, Op::Put | Op::Update) {
             self.grid_done(&plugin, op == Op::Put, cx);
         }
-        self.plugin_free(&plugin, cx);
+        self.plugin_free(&plugin, op, cx);
     }
 
-    /// `plugin` waits for no command now: what waited for that goes on.
-    fn plugin_free(&mut self, plugin: &str, cx: &mut Context<Self>) {
+    /// `plugin` waits for no command now, as `op` ended: what waited for that goes on, its removal first.
+    fn plugin_free(&mut self, plugin: &str, op: Op, cx: &mut Context<Self>) {
+        if op != Op::Remove && self.plugins.grid.removal.sent.contains(plugin) {
+            self.grid_send_removal(plugin, cx);
+        }
         self.send_plugin_changes(plugin, cx);
         self.plugins_update_all_step(cx);
         cx.notify();
@@ -469,6 +477,7 @@ impl Root {
     /// Sends the change of a setting once `plugin` waits for no other command (gasho-web sends each at once), in place
     /// of one of the same setting that waits still.
     fn change_plugin(&mut self, plugin: &str, asked: Asked, build: Build, cx: &mut Context<Self>) {
+        self.plugins.errors.remove(plugin);
         self.plugins
             .setting_errors
             .remove(&(plugin.to_owned(), asked.key.clone()));
@@ -489,8 +498,13 @@ impl Root {
                 .setting_errors
                 .remove(&(plugin.to_owned(), asked.key.clone()));
             self.plugins.setting_sent.insert(plugin.to_owned(), asked);
-            self.plugin_command(plugin, Op::Setting, build, cx);
+            // Not `plugin_command`: why the plugin was not removed stays on its card.
+            if let Some(Err(e)) = self.send_plugin_command(plugin, Op::Setting, build, cx) {
+                let error = format!("{}{e}", Op::Setting.failure());
+                self.plugins.fail(plugin, Op::Setting, error.into());
+            }
         }
+        cx.notify();
     }
 
     /// Saves what was typed for a text or number setting: on Enter, and as it loses the focus (`onBlur`) when something
