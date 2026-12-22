@@ -385,7 +385,7 @@ impl Ui<'_> {
         }
         // What is written in or slid is as wide as there is room for; the others as wide as they are.
         let room = self.room.get();
-        let each = room.min(((room - 24.) / 2.).max(150.));
+        let each = layout::each(room, self.beside);
         let children = stack.children.iter().map(|&id| {
             let grows = matches!(
                 self.tree.node(id).map(|node| &node.part),
@@ -642,6 +642,8 @@ impl Ui<'_> {
         .reduced_to(1.);
         self.mark(div(), format!("g2-value-{}", self.count("value")))
             .flex_1()
+            // Told, as gpui would keep the label on one line.
+            .min_w(px(layout::value_room(&shown.label, size * wide).min(self.room.get())))
             .max_w_full()
             .flex()
             .flex_col()

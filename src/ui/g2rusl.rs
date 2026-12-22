@@ -32,7 +32,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use egpui::SpotlightCard;
-use g2rusl::tree::NodeId;
+use g2rusl::tree::{NodeId, Part};
 use gasho_gpui::markdown::Inline;
 use gasho_gpui::reply_visual::cards::layout::{self, Kind as Group};
 use gasho_gpui::reply_visual::cards::{Cut, cut};
@@ -381,7 +381,15 @@ fn group_of(ui: &Ui, kind: Group, nodes: &[NodeId]) -> AnyElement {
             .gap_y(px(gap))
             .children(parts)
     } else if kind == Group::Actions {
-        group.flex_wrap().items_center().gap(px(12.)).children(parts)
+        // A reset has no edge: its words begin where the parts over it do.
+        let first = nodes.first().and_then(|&id| ui.tree.node(id)).map(|node| &node.part);
+        let bare = matches!(first, Some(Part::Reset(_))) && !ui.sent;
+        group
+            .flex_wrap()
+            .items_center()
+            .gap(px(12.))
+            .when(bare, |group| group.ml(px(-send::BARE)))
+            .children(parts)
     } else {
         group.flex_col().gap(px(gap)).children(parts)
     };

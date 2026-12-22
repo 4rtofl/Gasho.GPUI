@@ -206,6 +206,7 @@ pub(super) fn reset(ui: &Ui, reset: &Reset) -> AnyElement {
         lit: ui.colors.fill,
         edge: None,
         text: ui.colors.soft,
+        sides: BARE,
     };
     let label = SharedString::from(reset.label.to_string());
     pressed(ui, id, selector, reset.enabled, look, label, move |cx| {
@@ -221,7 +222,14 @@ struct Look {
     lit: gpui::Hsla,
     edge: Option<gpui::Hsla>,
     text: gpui::Hsla,
+    /// The room at the left and the right of the words.
+    sides: f32,
 }
+
+/// The sides of a button of words alone.
+pub(super) const BARE: f32 = 12.;
+/// The sides of the others.
+const SIDES: f32 = 18.;
 
 impl Look {
     fn of(ui: &Ui, primary: bool) -> Self {
@@ -232,6 +240,7 @@ impl Look {
                 lit: mix_oklab(colors.ink, colors.ground, 0.12),
                 edge: None,
                 text: colors.ground,
+                sides: SIDES,
             }
         } else {
             Self {
@@ -239,6 +248,7 @@ impl Look {
                 lit: colors.fill,
                 edge: Some(colors.edge),
                 text: colors.ink,
+                sides: SIDES,
             }
         }
     }
@@ -263,7 +273,7 @@ fn pressed(
     button
         .min_h(px(44.))
         .max_w_full()
-        .px(px(18.))
+        .px(px(look.sides))
         .flex()
         .items_center()
         .rounded(px(11.))

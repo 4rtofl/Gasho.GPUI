@@ -224,6 +224,14 @@ fn the_sides_and_the_sliders_fit_their_room() {
     for room in [190f32, 220., 280., 400.] {
         assert!(layout::bars(room) as f32 * 7. - 4. + 60. <= room, "{room}");
     }
+    // Two in a row, or one where they would be too narrow, and beside a picture.
+    assert_eq!(layout::each(600., false), 288.);
+    assert_eq!(layout::each(300., false), 300.);
+    assert_eq!(layout::each(400., true), 400.);
+    // A label goes on more lines before it takes the room of the values beside it; its words stay whole.
+    assert_eq!(layout::value_room("太陽から（地球 = 1）", 30.), 39.);
+    assert_eq!(layout::value_room("今", 120.), 120.);
+    assert!(layout::value_room("darwin-arm64", 30.) > 90.);
     assert_eq!(layout::value_size(1, false, false), 52.);
     assert_eq!(layout::value_size(2, false, false), 40.);
     assert_eq!(layout::value_size(7, false, false), 28.);

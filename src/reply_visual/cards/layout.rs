@@ -107,6 +107,25 @@ pub fn bars(room: f32) -> usize {
     (((room - VALUE + 4.) / 7.).max(0.) as usize).clamp(12, 36)
 }
 
+/// How wide each of what is slid or written in is in a row of `room`: two beside each other where there is room for
+/// them, or the row's own beside a picture.
+pub fn each(room: f32, beside_picture: bool) -> f32 {
+    const BETWEEN: f32 = 24.;
+    const LEAST: f32 = 150.;
+    let half = (room - BETWEEN) / 2.;
+    if beside_picture || half < LEAST { room } else { half }
+}
+
+/// The least a value takes beside others, its figures `figures` wide: its label goes on as many lines as it takes, but
+/// no word of it is cut.
+pub fn value_room(label: &str, figures: f32) -> f32 {
+    /// The size of the label.
+    const LABEL: f32 = 13.;
+    let words = label.split(|c: char| !c.is_ascii_graphic());
+    let longest = words.map(str::len).max().unwrap_or_default() as f32 * 0.62;
+    figures.max(longest.max(3.) * LABEL)
+}
+
 /// The size of a value, by how many are beside it: large in a wide card, smaller beside a picture, and again where the
 /// card is narrow.
 pub fn value_size(count: usize, beside_picture: bool, narrow: bool) -> f32 {
