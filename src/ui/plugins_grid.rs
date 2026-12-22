@@ -1241,6 +1241,9 @@ fn machine_states(info: &PluginInfo, machines: &[MachineInfo]) -> Div {
 
 // Linux only, as `ui::tests`, whose Root these use.
 #[cfg(all(test, target_os = "linux"))]
+mod key_tests;
+
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use gpui::{TestAppContext, VisualTestContext, size};
     use serde_json::json;

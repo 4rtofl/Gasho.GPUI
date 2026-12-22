@@ -602,6 +602,12 @@ impl Root {
                 return format!("{name}:{id}");
             }
         }
+        let peeked = (self.plugins.grid.stops.0.borrow().iter())
+            .find(|(_, stop)| stop.focus != focused && stop.focus.contains(&focused, window))
+            .map(|(id, _)| id.clone());
+        if let Some(id) = peeked {
+            return format!("plugins:{id}");
+        }
         if let Some(id) = self.chat_stops().and_then(|chat| chat.focused_id(window)) {
             return format!("chat:{id}");
         }

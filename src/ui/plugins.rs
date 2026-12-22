@@ -990,6 +990,9 @@ fn setting_row(
         .child(control)
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod key_tests;
+
 // Linux only, as `ui::tests`, whose Root these use.
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
