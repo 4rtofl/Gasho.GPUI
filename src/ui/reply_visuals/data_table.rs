@@ -15,6 +15,7 @@ use egpui::data_table::{
     CellValue, ColumnAlign, ColumnWidth, DataTable, DataTableColumn, DataTableRow, DeltaPill, Density, GoodWhen, RowId,
     Sort, Sparkline,
 };
+use gasho_gpui::i18n;
 use gasho_gpui::reply_visual::Format;
 use gasho_gpui::reply_visual::table::{SortValue, cell_text, sort_value};
 use gpui::{AnyElement, App, IntoElement, RenderOnce, SharedString, Window, div, prelude::*};
@@ -90,19 +91,24 @@ fn table(
         .searchable(many)
         // A short table has no toolbar: its rows are counted at a glance.
         .show_count(many)
-        .search_placeholder("行を検索…")
+        .search_placeholder(i18n::text("visuals-rows-search"))
         .labels(|l| {
-            l.count = |n| format!("{n} 件");
-            l.selected = |n| format!("{n} 件を選択中");
-            l.clear_selection = "解除".into();
-            l.default_order = "並べ替え：既定の順".into();
-            l.sort_by = |header| format!("並べ替え：{header}");
-            l.no_results = "該当するものがありません".into();
-            l.empty = "まだ何もありません。".into();
-            l.no_matches = |query| format!("「{query}」に当たる行はありません。");
-            l.clear_search = "検索を解除".into();
-            l.showing = |shown, total| format!("{total} 件中 {shown} 件を表示");
-            l.show_more = |n| format!("さらに {n} 件を表示");
+            l.count = |n| i18n::text_with("visuals-rows-count", [("count", i18n::plain(n))]);
+            l.selected = |n| i18n::text_with("visuals-rows-selected", [("count", i18n::plain(n))]);
+            l.clear_selection = i18n::text("visuals-rows-clear-selection").into();
+            l.default_order = i18n::text("visuals-rows-default-order").into();
+            l.sort_by = |header| i18n::text_with("visuals-rows-sort-by", [("column", header.into())]);
+            l.no_results = i18n::text("visuals-rows-no-results").into();
+            l.empty = i18n::text("visuals-rows-empty").into();
+            l.no_matches = |query| i18n::text_with("visuals-rows-no-matches", [("query", query.into())]);
+            l.clear_search = i18n::text("visuals-rows-clear-search").into();
+            l.showing = |shown, total| {
+                i18n::text_with(
+                    "visuals-rows-showing",
+                    [("shown", i18n::plain(shown)), ("total", i18n::plain(total))],
+                )
+            };
+            l.show_more = |n| i18n::text_with("visuals-rows-show-more", [("count", i18n::plain(n))]);
         })
         .default_sort(default_sort(spec))
         .page_size(PAGE)

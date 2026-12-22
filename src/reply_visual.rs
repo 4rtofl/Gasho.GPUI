@@ -364,19 +364,20 @@ fn money(n: f64, currency: &str, digits: impl Fn(f64) -> String) -> String {
     format!("{sign}{}{}", currency_symbol(currency), digits(n.abs()))
 }
 
-/// What `Intl.NumberFormat("ja-JP")` writes before an amount in the currency.
+/// What `Intl.NumberFormat("ja-JP")` writes before an amount in the currency, the yen's and the yuan's as the language
+/// writes them.
 fn currency_symbol(currency: &str) -> String {
     let symbol = match currency {
         "AUD" => "A$",
         "BRL" => "R$",
         "CAD" => "CA$",
-        "CNY" => "元\u{a0}",
+        "CNY" => return i18n::text("visuals-yuan").into(),
         "EUR" => "€",
         "GBP" => "£",
         "HKD" => "HK$",
         "ILS" => "₪",
         "INR" => "₹",
-        "JPY" => "￥",
+        "JPY" => return i18n::text("visuals-yen").into(),
         "KRW" => "₩",
         "MXN" => "MX$",
         "NZD" => "NZ$",

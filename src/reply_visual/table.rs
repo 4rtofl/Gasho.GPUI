@@ -13,6 +13,8 @@ use std::cmp::Ordering;
 
 use serde_json::Value;
 
+use crate::i18n;
+
 use super::{Format, Style, Table, currency_digits, js, plain};
 
 /// The most rows of a series over time: the latest.
@@ -28,7 +30,12 @@ pub fn to_table(spec: &Value) -> Table {
     let fmt = |n: f64| format.full(n);
     match text_at(spec, "component") {
         "stat-card" => Table {
-            head: strings(&["項目", "値", "前の値", "期間"]),
+            head: texts(&[
+                "visuals-item",
+                "visuals-value",
+                "visuals-previous-value",
+                "visuals-period",
+            ]),
             numeric: vec![false, true, true, false],
             rows: list(spec, "stats")
                 .iter()
@@ -48,12 +55,12 @@ pub fn to_table(spec: &Value) -> Table {
         "bar-chart" => {
             let total = text_at(spec, "variant") == "stacked";
             let series = list(spec, "series");
-            let mut head = vec!["項目".to_owned()];
+            let mut head = texts(&["visuals-item"]);
             head.extend(series.iter().map(|s| text_at(s, "label").to_owned()));
             let mut numeric = vec![false];
             numeric.extend(series.iter().map(|_| true));
             if total {
-                head.push("合計".into());
+                head.push(i18n::text("visuals-total").into());
                 numeric.push(true);
             }
             let rows = list(spec, "data")
@@ -82,7 +89,7 @@ pub fn to_table(spec: &Value) -> Table {
             let data = list(spec, "data");
             let total = sum(data.iter().map(|d| num_at(d, "value").max(0.)));
             Table {
-                head: strings(&["項目", "値", "割合"]),
+                head: texts(&["visuals-item", "visuals-value", "visuals-share"]),
                 numeric: vec![false, true, true],
                 rows: data
                     .iter()
@@ -99,14 +106,19 @@ pub fn to_table(spec: &Value) -> Table {
                         ]
                     })
                     .collect(),
-                note: Some(format!("合計 {}", fmt(total))),
+                note: Some(i18n::text_with("visuals-table-total", [("total", fmt(total).into())])),
             }
         }
         "funnel-chart" => {
             let stages = list(spec, "stages");
             let first = stages.first().map_or(0., |s| num_at(s, "value"));
             Table {
-                head: strings(&["段階", "数", "前の段階から", "最初から"]),
+                head: texts(&[
+                    "visuals-stage",
+                    "visuals-count",
+                    "visuals-of-previous-stage",
+                    "visuals-of-first-stage",
+                ]),
                 numeric: vec![false, true, true, true],
                 rows: stages
                     .iter()
@@ -150,21 +162,26 @@ pub fn to_table(spec: &Value) -> Table {
                 .and_then(Value::as_array)
                 .map_or(&[][..], Vec::as_slice);
             let others: Vec<&str> = keys.iter().copied().filter(|k| *k != key).collect();
-            let mut notes = vec![];
-            if !others.is_empty() {
-                notes.push(format!("期間「{key}」を表にしています（ほかに {}）", others.join("・")));
-            }
-            if points.len() > MAX_ROWS {
-                notes.push(format!("直近の {MAX_ROWS} 点だけ（全 {} 点）", points.len()));
-            }
+            let note = match (!others.is_empty(), points.len() > MAX_ROWS) {
+                (true, true) => Some("visuals-table-range-latest"),
+                (true, false) => Some("visuals-table-range"),
+                (false, true) => Some("visuals-table-latest"),
+                (false, false) => None,
+            };
+            let said = [
+                ("range", key.into()),
+                ("others", i18n::dotted(&others).into()),
+                ("shown", i18n::plain(MAX_ROWS)),
+                ("count", i18n::plain(points.len())),
+            ];
             Table {
-                head: strings(&["日付", "値"]),
+                head: texts(&["visuals-date", "visuals-value"]),
                 numeric: vec![false, true],
                 rows: latest(points, MAX_ROWS)
                     .iter()
                     .map(|p| vec![text_at(p, "date").to_owned(), fmt(num_at(p, "value"))])
                     .collect(),
-                note: (!notes.is_empty()).then(|| notes.join("。")),
+                note: note.map(|id| i18n::text_with(id, said)),
             }
         }
         "activity-heatmap" => {
@@ -181,19 +198,24 @@ pub fn to_table(spec: &Value) -> Table {
             top.truncate(TOP_DAYS);
             Table {
                 head: vec![
-                    "日付".into(),
-                    spec.get("unit").and_then(Value::as_str).unwrap_or("値").to_owned(),
+                    i18n::text("visuals-date").into(),
+                    (spec.get("unit").and_then(Value::as_str))
+                        .map_or_else(|| i18n::text("visuals-value").into(), str::to_owned),
                 ],
                 numeric: vec![false, true],
                 rows: top
                     .iter()
                     .map(|d| vec![text_at(d, "date").to_owned(), fmt(num_at(d, "value"))])
                     .collect(),
-                note: Some(format!(
-                    "{} 〜 {}：合計 {}、{active} 日に活動（多い 7 日を表にしています）",
-                    days.first().map_or("", |d| text_at(d, "date")),
-                    days.last().map_or("", |d| text_at(d, "date")),
-                    fmt(total)
+                note: Some(i18n::text_with(
+                    "visuals-table-days",
+                    [
+                        ("from", days.first().map_or("", |d| text_at(d, "date")).into()),
+                        ("to", days.last().map_or("", |d| text_at(d, "date")).into()),
+                        ("total", fmt(total).into()),
+                        ("count", i18n::plain(active)),
+                        ("top", i18n::plain(TOP_DAYS)),
+                    ],
                 )),
             }
         }
@@ -201,9 +223,9 @@ pub fn to_table(spec: &Value) -> Table {
             let channels = list(spec, "channels");
             let ranges = list(spec, "ranges");
             let range = ranges.first();
-            let mut head = vec!["区間".to_owned()];
+            let mut head = texts(&["visuals-interval"]);
             head.extend(channels.iter().map(|c| text_at(c, "label").to_owned()));
-            head.push("合計".into());
+            head.push(i18n::text("visuals-total").into());
             let mut numeric = vec![false];
             numeric.extend(channels.iter().map(|_| true));
             numeric.push(true);
@@ -227,7 +249,7 @@ pub fn to_table(spec: &Value) -> Table {
                 numeric,
                 note: range
                     .filter(|_| ranges.len() > 1)
-                    .map(|r| format!("「{}」を表にしています", text_at(r, "label"))),
+                    .map(|r| i18n::text_with("visuals-table-tab", [("range", text_at(r, "label").into())])),
             }
         }
         "earnings" => {
@@ -243,7 +265,12 @@ pub fn to_table(spec: &Value) -> Table {
             let sources = list(period, "sources");
             let total = sum(sources.iter().map(|s| num_at(s, "amount")));
             Table {
-                head: strings(&["出どころ", "金額", "割合", "前の期間から"]),
+                head: texts(&[
+                    "visuals-revenue-source",
+                    "visuals-amount",
+                    "visuals-share",
+                    "visuals-since-previous",
+                ]),
                 numeric: vec![false, true, true, true],
                 rows: sources
                     .iter()
@@ -266,14 +293,17 @@ pub fn to_table(spec: &Value) -> Table {
                         ]
                     })
                     .collect(),
-                note: Some(format!(
-                    "{}：合計 {}{}",
-                    text_at(period, "label"),
-                    money.full(total),
-                    period
-                        .get("previous")
-                        .map(|p| format!("（前の期間 {}）", money.full(num(p))))
-                        .unwrap_or_default()
+                note: Some(i18n::text_with(
+                    if period.get("previous").is_some() {
+                        "visuals-table-earnings-previous"
+                    } else {
+                        "visuals-table-earnings"
+                    },
+                    [
+                        ("period", text_at(period, "label").into()),
+                        ("total", money.full(total).into()),
+                        ("previous", money.full(num_at(period, "previous")).into()),
+                    ],
                 )),
             }
         }
@@ -282,7 +312,14 @@ pub fn to_table(spec: &Value) -> Table {
             let price = currency(code, Some(currency_digits(code)));
             let bars = list(spec, "bars");
             Table {
-                head: strings(&["日付", "始値", "高値", "安値", "終値", "出来高"]),
+                head: texts(&[
+                    "visuals-date",
+                    "visuals-open",
+                    "visuals-high",
+                    "visuals-low",
+                    "visuals-close",
+                    "visuals-volume",
+                ]),
                 numeric: vec![false, true, true, true, true, true],
                 rows: latest(bars, MAX_BARS)
                     .iter()
@@ -293,8 +330,12 @@ pub fn to_table(spec: &Value) -> Table {
                         row
                     })
                     .collect(),
-                note: (bars.len() > MAX_BARS)
-                    .then(|| format!("直近の {MAX_BARS} 本を表にしています（全 {} 本）", bars.len())),
+                note: (bars.len() > MAX_BARS).then(|| {
+                    i18n::text_with(
+                        "visuals-table-bars",
+                        [("shown", i18n::plain(MAX_BARS)), ("count", i18n::plain(bars.len()))],
+                    )
+                }),
             }
         }
         "data-table" => {
@@ -497,8 +538,9 @@ fn latest(items: &[Value], most: usize) -> &[Value] {
     &items[items.len().saturating_sub(most)..]
 }
 
-fn strings(items: &[&str]) -> Vec<String> {
-    items.iter().map(|&s| s.to_owned()).collect()
+/// The texts `ids`: the names of the columns that are not the block's own.
+fn texts(ids: &[&str]) -> Vec<String> {
+    ids.iter().map(|id| i18n::text(id).into()).collect()
 }
 
 /// Added from the first, as JavaScript's `reduce` does.
