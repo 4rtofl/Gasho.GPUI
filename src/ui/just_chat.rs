@@ -1460,6 +1460,198 @@ mod tests {
         assert_eq!(f32::from(remove.left() - rename.right()), 2.);
     }
 
+    /// The window drawn anew.
+    #[cfg(target_os = "linux")]
+    fn redraw(root: &Entity<Root>, cx: &mut gpui::VisualTestContext) {
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+
+    // 4rtofl/Gasho.Epic#1239 (6-39), gasho-web's Just Chat's `RenameForm`: one input (`INPUT`: `h-7 border px-2
+    // text-sm`) with `maxLength={200} placeholder={title} disabled={busy}`.
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn a_chat_s_name_is_typed_in_one_box_that_says_the_name_it_has_and_waits_while_saved(
+        app: &mut gpui::TestAppContext,
+    ) {
+        let key = Key::new("machine", "new");
+        let (root, cx) = chat_window(app, 1200., Page::Chat(key.clone()));
+        let typed = |cx: &mut gpui::VisualTestContext| root.read_with(cx, |root, cx| root.value(RENAME, cx));
+        root.update(cx, |root, cx| root.chat_rename(cx));
+        redraw(&root, cx);
+        root.update(cx, |root, cx| {
+            let chat = root.chat_live().unwrap().chat.chat(&key).unwrap().clone();
+            let has = title(&chat, None);
+            assert!(!has.is_empty());
+            assert_eq!(root.inputs[RENAME].read(cx).placeholder(), has);
+        });
+
+        cx.simulate_input("abc");
+        redraw(&root, cx);
+        assert_eq!(typed(cx), "abc");
+        let at = root.read_with(cx, |root, cx| {
+            root.inputs[RENAME].read(cx).painted().expect("its text is painted").0
+        });
+        let boxes: Vec<_> = crate::ui::parts::painted_boxes(cx)
+            .into_iter()
+            .filter(|b| b.sides == [true; 4] && b.bounds.contains(&at))
+            .collect();
+        assert_eq!(boxes.len(), 1, "{boxes:?}");
+        assert_eq!(boxes[0].bounds.size.height, px(28.));
+        assert_eq!(at.x - boxes[0].bounds.left(), px(1. + 8.));
+
+        root.update(cx, |root, _| {
+            let pending = &mut root.chat_live().unwrap().chat.pending;
+            pending.insert("rename".into(), Operation::Rename(key.clone()));
+        });
+        redraw(&root, cx);
+        cx.simulate_input("d");
+        assert_eq!(typed(cx), "abc", "while it is saved");
+        root.update(cx, |root, cx| {
+            root.chat_result("rename", Err("断られました。".into()), cx)
+        });
+        redraw(&root, cx);
+        cx.simulate_input(&"d".repeat(210));
+        assert_eq!(typed(cx), format!("abc{}", "d".repeat(197)));
+    }
+
+    // 4rtofl/Gasho.Epic#1239 (6-40): gasho-web's `remove` ends with `setConfirming(false)`, whatever came of it.
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn a_chat_that_was_not_removed_says_why_and_asks_no_more(app: &mut gpui::TestAppContext) {
+        let root = app.new(|cx| super::super::tests::root_for_test("", "", cx));
+        root.update(app, |root, cx| {
+            open_chat_taking_files(root);
+            let (open, other) = (Key::new("machine", "chat"), Key::new("machine", "other"));
+            let ends: [fn(Key) -> Operation; 2] = [Operation::End, Operation::Remove];
+            for end in ends {
+                for (key, asks) in [(&other, true), (&open, false)] {
+                    let chat = &mut root.chat_live().unwrap().chat;
+                    chat.confirm_remove = true;
+                    chat.pending.insert("end".into(), end(key.clone()));
+                    root.chat_result("end", Err("断られました。".into()), cx);
+                    let chat = &root.chat_live().unwrap().chat;
+                    assert_eq!(chat.confirm_remove, asks, "only the one asked about");
+                    let why = chat.chats[key].error.as_deref();
+                    assert!(why.is_some_and(|why| why.ends_with("断られました。")), "{why:?}");
+                }
+            }
+        });
+    }
+
+    // 4rtofl/Gasho.Epic#1239 (6-41): gasho-web's `launchChat` and `resume`, whose session goes on though Just Chat could
+    // not keep it. One whose id changed (`/clear`), which gasho-web keeps without a word, is told too.
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn a_session_not_kept_in_the_list_is_told_by_how_it_came(app: &mut gpui::TestAppContext) {
+        const WHY: &str = "チャットの一覧に覚えられませんでした：Gasho サーバーにつながっていません。";
+        let key = Key::new("machine", "chat");
+        let told = |root: &mut Root| {
+            let chats = &root.chat_live().unwrap().chat.chats;
+            chats[&key].error.clone().expect("it is told")
+        };
+        let starts: [(fn(Key) -> Operation, &str); 2] = [
+            (Operation::Launch, "セッションは起動しましたが、"),
+            (Operation::Resume, "会話は再開しましたが、"),
+        ];
+        for (start, before) in starts {
+            let root = app.new(|cx| super::super::tests::root_for_test("", "", cx));
+            root.update(app, |root, cx| {
+                open_chat_taking_files(root);
+                let pending = &mut root.chat_live().unwrap().chat.pending;
+                pending.insert("start".into(), start(key.clone()));
+                // Nothing is connected: what would keep it cannot be asked.
+                root.chat_result("start", Ok(json!("started")), cx);
+                assert_eq!(told(root), format!("{before}{WHY}"));
+                root.chat_retry_attach(cx);
+                assert_eq!(told(root), format!("{before}{WHY}"), "tried again");
+                root.chat_live().unwrap().chat.select(Page::Chat(key.clone()));
+                root.chat_retry_attach(cx);
+                assert_eq!(told(root), format!("{before}{WHY}"), "opened again");
+            });
+        }
+
+        let root = app.new(|cx| super::super::tests::root_for_test("", "", cx));
+        root.update(app, |root, cx| {
+            open_chat_taking_files(root);
+            let session = &mut root.chat_live().unwrap().machines.list[0].sessions[0];
+            session.session_id = "cleared".into();
+            session.previous_session_ids = vec!["session".into()];
+            root.chat_sync(cx);
+            assert_eq!(told(root), format!("セッションを{WHY}"));
+        });
+    }
+
+    // 4rtofl/Gasho.Epic#1239 (6-41): gasho-web's Just Chat's `Settings`, 「覚えられませんでした：{error}」, and what its
+    // `setShared` says when gasho-hub gives no reason.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_working_server_that_was_not_kept_is_told_as_gasho_web_does() {
+        use crate::ui::detail::layer_tests::Written;
+
+        let written = std::sync::Arc::new(Written::default());
+        let mut app = gpui::TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = chat_window(&mut app, 1200., Page::New);
+        root.update(cx, |root, cx| {
+            root.chat_settings(cx);
+            root.set_chat_machine("machine", cx);
+        });
+        redraw(&root, cx);
+        assert!(written.drew("覚えられませんでした：Gasho サーバーにつながっていません。"));
+        for (error, said) in [
+            ("断られました。", "覚えられませんでした：断られました。"),
+            (
+                "変えられませんでした。",
+                "覚えられませんでした：値を保存できませんでした。",
+            ),
+        ] {
+            root.update(cx, |root, _| {
+                let at = (JustChat::ID.to_owned(), WORKING_SERVER.to_owned());
+                root.plugins.setting_errors.insert(at, error.into());
+            });
+            redraw(&root, cx);
+            assert!(written.drew(said), "{said}");
+        }
+    }
+
+    // 4rtofl/Gasho.Epic#1239 (6-42): gasho-web's `ChatPage`'s own notes, `<div className="p-6 text-sm …">` at the top
+    // left of the right, not its `Notice` in the middle.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn while_the_lists_are_read_and_without_the_chat_the_right_says_so_at_its_top_left() {
+        use crate::ui::detail::layer_tests::Written;
+
+        let gone = || Page::Chat(Key::new("machine", "gone"));
+        for (page, read, said) in [
+            (
+                gone(),
+                true,
+                "このチャットは見つかりません。削除されたか、その working server がオフラインです。",
+            ),
+            (gone(), false, "読み込み中…"),
+            (Page::Latest, false, "読み込み中…"),
+        ] {
+            let written = std::sync::Arc::new(Written::default());
+            let mut app =
+                gpui::TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+            let (root, cx) = chat_window(&mut app, 1200., page);
+            root.update(cx, |root, _| {
+                let live = root.chat_live().unwrap();
+                live.link = Link::Online;
+                if !read {
+                    live.chat.lists.clear();
+                }
+            });
+            redraw(&root, cx);
+            let note = cx.debug_bounds("chat-note").expect("the note");
+            // The list, 288 wide, has its button 8 from its corner.
+            let new = cx.debug_bounds("chat-new").expect("the list");
+            let list = new.origin - gpui::point(px(8.), px(8.));
+            assert_eq!(note.origin, list + gpui::point(px(288.), px(0.)), "{said}");
+            assert!(written.drew(said), "{said}");
+        }
+    }
+
     #[cfg(target_os = "linux")]
     #[gpui::test]
     fn a_narrow_window_shows_the_list_or_the_chat_and_the_arrow_goes_back_to_the_list(app: &mut gpui::TestAppContext) {

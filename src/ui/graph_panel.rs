@@ -1018,6 +1018,47 @@ mod tests {
         assert_eq!(shown.subjects[2].offset(), point(px(0.), px(0.)));
     }
 
+    // 4rtofl/Gasho.Epic#1239 (4-18): gasho-web's `bg-emerald-500/[0.07]` over the ground, which a theme colors: the rows
+    // of the head, and the middle of its dot where it merges.
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn the_head_is_on_emerald_at_7_percent_over_the_theme_s_ground(app: &mut gpui::TestAppContext) {
+        struct Rows(GraphPanel);
+        impl gpui::Render for Rows {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let shown = self.0.shown.as_ref().expect("a graph");
+                let main = GitBranch {
+                    name: "main".into(),
+                    remote: false,
+                    hash: "m".into(),
+                    upstream: None,
+                    upstream_gone: false,
+                    ahead: None,
+                    behind: None,
+                };
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(branch_row(&shown.graph, &main, 0, true))
+                    .children(commit_rows(shown, 0..3, Columns::of(620.)))
+            }
+        }
+        for (ground, head) in [("#0a0a0a", 0x091612ff_u32), ("#121314", 0x111f1bff)] {
+            crate::ui::theme::set(&[("background".to_owned(), ground.to_owned())].into());
+            let mut merge = graph(vec![commit("m", &["b", "a"]), commit("b", &["a"]), commit("a", &[])]);
+            merge.head = Some("main".into());
+            merge.head_hash = Some("m".into());
+            let mut panel = GraphPanel::default();
+            panel.show(merge);
+            let (_, cx) = app.add_window_view(|_, _| Rows(panel));
+            cx.run_until_parked();
+            let boxes = crate::ui::parts::painted_boxes(cx);
+            let on_head = boxes.iter().filter(|b| b.ground == head).count();
+            assert_eq!(on_head, 3, "on {ground}: {boxes:?}");
+        }
+    }
+
     #[test]
     fn only_the_commits_asked_for_are_made() {
         let mut panel = GraphPanel::default();

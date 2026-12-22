@@ -136,4 +136,24 @@ mod tests {
         assert_eq!(summary("3", 26, "トークン"), "過去 6 か月で 3 トークン");
         assert_eq!(summary("3", 5, "トークン"), "過去 5 週間で 3 トークン");
     }
+
+    // 4rtofl/Gasho.Epic#1239 (4-18): gasho-web's `fill-white/[0.06]`, over whatever ground a theme gives.
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn a_day_without_use_is_white_at_6_percent_over_its_ground(app: &mut gpui::TestAppContext) {
+        struct Weeks;
+        impl gpui::Render for Weeks {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let days = vec![HeatDay::new("2026-12-21", 3.)];
+                let map = calendar("weeks", days, "2026-12-22".into(), 8, "件".into(), false);
+                div().size_full().child(map)
+            }
+        }
+        let (_, cx) = app.add_window_view(|_, _| Weeks);
+        cx.run_until_parked();
+        let boxes = crate::ui::parts::painted_boxes(cx);
+        // Seven weeks and the days of this one, but the day with use.
+        let empty = boxes.iter().filter(|b| b.ground == 0xffffff0f).count();
+        assert!(empty >= 7 * 7, "{empty} of {boxes:?}");
+    }
 }

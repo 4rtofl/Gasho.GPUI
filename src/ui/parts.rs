@@ -808,6 +808,44 @@ pub(super) fn cursor_at(cx: &mut gpui::VisualTestContext, at: gpui::Point<Pixels
         .unwrap_or_else(|e| panic!("a pointer over {at:?}: {e}, in {window}"))
 }
 
+/// A box the window painted: its ground and the color of its border as 0xRRGGBBAA, 0 without one, and the sides its
+/// border is on (the top, the right, the bottom and the left).
+#[cfg(all(test, target_os = "linux"))]
+#[derive(Debug)]
+pub(super) struct PaintedBox {
+    pub(super) bounds: gpui::Bounds<Pixels>,
+    pub(super) ground: u32,
+    pub(super) border: u32,
+    pub(super) sides: [bool; 4],
+}
+
+/// The boxes the window painted last.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn painted_boxes(cx: &mut gpui::VisualTestContext) -> Vec<PaintedBox> {
+    let (scale, quads) = cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
+    let hex = |color: gpui::Hsla| {
+        let color = gpui::Rgba::from(color);
+        (super::theme::to_hex(color) << 8) | (color.a * 255.).round() as u32
+    };
+    quads
+        .into_iter()
+        .map(|quad| {
+            let widths = quad.border_widths;
+            let sides = [widths.top, widths.right, widths.bottom, widths.left].map(|width| width.0 > 0.);
+            PaintedBox {
+                bounds: quad.bounds.map(|at| px(at.0 / scale)),
+                ground: quad.background.as_solid().map_or(0, hex),
+                border: if sides.contains(&true) {
+                    hex(quad.border_color)
+                } else {
+                    0
+                },
+                sides,
+            }
+        })
+        .collect()
+}
+
 /// How many times each view was drawn, for the tests to tell a view drawn anew from one gpui drew from its cache.
 #[cfg(all(test, target_os = "linux"))]
 pub(super) mod drawn {

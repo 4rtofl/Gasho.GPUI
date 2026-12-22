@@ -2294,6 +2294,31 @@ pub(super) mod tests {
         assert!(said(&root, cx).contains(&"tools-name · Tools · box".to_owned()));
     }
 
+    // 4rtofl/Gasho.Epic#1239 (8-13): gasho-web's `hover:bg-neutral-900`, which a theme's `--color-neutral-900` colors.
+    #[test]
+    fn a_row_under_the_pointer_is_on_the_theme_s_neutral_900() {
+        use gpui::Modifiers;
+
+        super::super::theme::set(&[("neutral-900".to_owned(), "#202122".to_owned())].into());
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = heading_window(&mut app, Grouping::Flat);
+        for row in [
+            format!("worktree-{}", worktree::key("m1", "/r2")),
+            "sidebar-accounts".to_owned(),
+        ] {
+            let at = laid(&root, cx, row.clone());
+            cx.simulate_mouse_move(at.center(), None, Modifiers::none());
+            laid(&root, cx, row.clone());
+            cx.executor().advance_clock(Duration::from_secs(1));
+            laid(&root, cx, row.clone());
+            let boxes = super::super::parts::painted_boxes(cx);
+            assert!(
+                (boxes.iter()).any(|b| b.ground == 0x202122ff && b.bounds.contains(&at.center())),
+                "{row} at {at:?}: {boxes:?}"
+            );
+        }
+    }
+
     // As gasho-web's `:hover`, a key leaves the list holding its order while the pointer is over it; and folded, the
     // アカウント button tells its name until the pointer leaves it.
     #[test]

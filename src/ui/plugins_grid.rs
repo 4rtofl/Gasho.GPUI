@@ -1437,7 +1437,10 @@ mod tests {
 
         remove(cx);
         root.update(cx, |root, _| root.plugins.connection_lost());
-        assert_eq!(why(cx).as_deref(), Some("接続が切れました。"));
+        assert_eq!(
+            why(cx).as_deref(),
+            Some("Gasho サーバーとの接続が切れたので、結果が分かりません。")
+        );
         assert_eq!(root.read_with(cx, |root, _| on_installed_tab(root)), ["a"]);
     }
 

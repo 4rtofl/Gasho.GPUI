@@ -935,6 +935,40 @@ mod window_tests {
         assert!(drawn(cx, "reply-card"), "a turn before the latest");
     }
 
+    // 4rtofl/Gasho.Epic#1239 (2-17): gasho-web's `border-border/60` and `bg-border/60`, which a theme's `--border` colors.
+    #[test]
+    fn the_thin_lines_of_a_turn_are_60_percent_of_the_theme_s_border() {
+        use super::super::super::parts::painted_boxes;
+
+        const THEME_60: u32 = 0x33669999;
+        super::super::super::theme::set(&[("border".to_owned(), "#336699".to_owned())].into());
+        let mut app = TestAppContext::single();
+        let (_, cx) = window(&mut app, session("idle", true, false), conversation(false));
+        let told = cx.debug_bounds("working-told").expect("what it wrote");
+        assert!(
+            (painted_boxes(cx).iter()).any(|b| b.bounds.contains(&told.center())
+                && b.sides == [true, false, false, false]
+                && b.border == THEME_60),
+            "over what it wrote"
+        );
+
+        // A step open: the timeline's line, and the edge of the step's parts.
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, session("busy", false, false), conversation(false));
+        click(cx, "activity-step");
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        redraw(&root, cx);
+        let parts = cx.debug_bounds("activity-parts").expect("the step is open");
+        let boxes = painted_boxes(cx);
+        assert!(
+            (boxes.iter()).any(|b| b.bounds.contains(&parts.center())
+                && b.sides == [false, false, false, true]
+                && b.border == THEME_60),
+            "beside its parts: {boxes:?}"
+        );
+        assert!(boxes.iter().any(|b| b.ground == THEME_60), "the timeline's: {boxes:?}");
+    }
+
     // gasho-web's `VisualSkeleton` in what the agent wrote while it waits (`ReplyVisuals` under `VisualTurnOf`): while
     // the session is at its work, a gasho-ui block not closed yet is one being made (`p-4`; a line of `text-xs`, then
     // `mt-3` and a pulsing box 150px high); once it is done, one that cannot be drawn.
