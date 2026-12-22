@@ -153,11 +153,13 @@ fn dates_are_written_as_the_language_writes_them() {
     assert_eq!(dates::year_month(2026, 1), "2026年1月");
     assert_eq!(dates::year_month_day(2026, 12, 16), "2026年12月16日");
     assert_eq!(dates::year_month_day_weekday(2026, 12, 16, 3), "2026年12月16日(水)");
+    assert_eq!(dates::month_day_in_figures(12, "06"), "12/06");
     use_language_on_this_thread(&ENGLISH);
     assert_eq!(dates::month_day(12, 6), "Dec 6");
     assert_eq!(dates::year_month(2026, 1), "Jan 2026");
     assert_eq!(dates::year_month_day(2026, 12, 16), "Dec 16, 2026");
     assert_eq!(dates::year_month_day_weekday(2026, 12, 16, 3), "Wed, Dec 16, 2026");
+    assert_eq!(dates::year_month_day_in_figures(2026, 12, 6), "12/6/2026");
 }
 
 #[test]
@@ -223,6 +225,7 @@ fn numbers_are_grouped_and_given_decimals_as_the_language_writes_them() {
 mod thirty {
     use std::collections::BTreeSet;
 
+    use gasho_gpui::attachment::format_bytes;
     use gasho_gpui::i18n::{CZECH, FRENCH, GERMAN, POLISH, ROMANIAN, RUSSIAN, SPANISH, UKRAINIAN};
     use gasho_gpui::trial::LANGUAGES;
     use gasho_gpui::usage::relative_time;
@@ -300,6 +303,22 @@ mod thirty {
         assert_eq!(days(&CZECH), ["před 3 dny", "před 5 dny", "před 21 dny"]);
         assert_eq!(days(&UKRAINIAN), ["3 дні тому", "5 днів тому", "21 день тому"]);
         assert_eq!(days(&ROMANIAN), ["acum 3 zile", "acum 5 zile", "acum 21 de zile"]);
+    }
+
+    #[test]
+    fn dates_and_sizes_are_written_as_each_language_writes_them() {
+        for (language, day, size) in [
+            (&GERMAN, "6.12.", "1,5 KB"),
+            (&FRENCH, "6/12", "1,5 Ko"),
+            (&RUSSIAN, "6.12", "1,5 КБ"),
+        ] {
+            use_language_on_this_thread(language);
+            assert_eq!(
+                (dates::month_day_in_figures(12, "6"), format_bytes(1536)),
+                (day.into(), size.into()),
+                "{language:?}"
+            );
+        }
     }
 
     #[test]

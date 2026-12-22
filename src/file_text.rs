@@ -108,15 +108,20 @@ pub fn line_count(text: &str) -> usize {
 
 pub fn format_bytes(size: u64) -> String {
     if size < 1024 {
-        return format!("{size} B");
+        return i18n::bytes("number-bytes", &size.to_string());
     }
     let kb = size as f64 / 1024.;
-    let (amount, unit) = if kb < 1024. { (kb, "KB") } else { (kb / 1024., "MB") };
-    if amount < 10. {
-        i18n::decimal(&format!("{:.1} {unit}", (amount * 10. - 1e-9).ceil() / 10.))
+    let (amount, unit) = if kb < 1024. {
+        (kb, "number-kilobytes")
     } else {
-        format!("{:.0} {unit}", amount.round())
-    }
+        (kb / 1024., "number-megabytes")
+    };
+    let amount = if amount < 10. {
+        format!("{:.1}", (amount * 10. - 1e-9).ceil() / 10.)
+    } else {
+        format!("{:.0}", amount.round())
+    };
+    i18n::bytes(unit, &amount)
 }
 
 pub fn is_markdown(path: &str) -> bool {

@@ -425,7 +425,10 @@ pub fn memory_meter(memory: &MachineMemory) -> MemoryMeter {
     MemoryMeter {
         percent,
         level,
-        amount: i18n::decimal(&format!("{:.1} / {:.1} GB", memory.used / GB, memory.total / GB)),
+        amount: i18n::bytes(
+            "number-gigabytes",
+            &format!("{:.1} / {:.1}", memory.used / GB, memory.total / GB),
+        ),
     }
 }
 

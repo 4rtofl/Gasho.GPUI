@@ -59,5 +59,8 @@ time-month-day = { $month } { $day }
 time-year-month = { $month } { $year }
 time-year-month-day = { $month } { $day }, { $year }
 time-year-month-day-weekday = { $weekday }, { $month } { $day }, { $year }
+# The same in figures alone, where there is little room; { $day } may be 06.
+time-month-day-figures = { $month }/{ $day }
+time-year-month-day-figures = { $month }/{ $day }/{ $year }
 # { $date } is time-month-day, and { $time } such as 9:05.
 time-date-time = { $date }, { $time }

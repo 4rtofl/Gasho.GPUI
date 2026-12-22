@@ -16,3 +16,9 @@ number-units = 3 K M B T
 number-in-units = { $number }{ $unit }
 # A share of a whole, too small for a decimal.
 number-under-a-tenth-percent = Under 0.1%
+
+# How big files and the memory are, { $number } such as 1.5, or "17.0 / 32.0" of the memory.
+number-bytes = { $number } B
+number-kilobytes = { $number } KB
+number-megabytes = { $number } MB
+number-gigabytes = { $number } GB

@@ -335,6 +335,11 @@ pub fn decimal(number: &str) -> String {
     number.replace('.', &text("number-decimal"))
 }
 
+/// `number`, written of digits and a point, in the unit the text `unit` gives it: 1.5 MB, or 1,5 Mo in French.
+pub fn bytes(unit: &str, number: &str) -> String {
+    text_with(unit, [("number", decimal(number).into())])
+}
+
 /// `number`, as the screens show it, of the units `unit` ([`number_units`]): 1.2万, 12.3K, or 12,3 Tsd. in German.
 pub fn in_units(number: String, unit: &str) -> String {
     text_with("number-in-units", [("number", number.into()), ("unit", unit.into())])
@@ -369,6 +374,19 @@ pub mod dates {
     /// 「12月6日」, "Dec 6".
     pub fn month_day(month: i64, day: i64) -> String {
         text_with("time-month-day", [("month", name(month).into()), ("day", plain(day))])
+    }
+
+    /// 12/6, or 6.12. in German: `day` in figures, with the zero that it may have before it.
+    pub fn month_day_in_figures(month: i64, day: &str) -> String {
+        text_with("time-month-day-figures", [("month", plain(month)), ("day", day.into())])
+    }
+
+    /// 2026/12/6, or 6.12.2026 in German.
+    pub fn year_month_day_in_figures(year: i64, month: i64, day: i64) -> String {
+        text_with(
+            "time-year-month-day-figures",
+            [("year", plain(year)), ("month", plain(month)), ("day", plain(day))],
+        )
     }
 
     /// 「2026年12月」, "Dec 2026".
