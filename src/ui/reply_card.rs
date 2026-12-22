@@ -45,6 +45,7 @@ use gpui::{
 use super::agent_activity::{self, Part, Status, Title};
 use super::anim::{self, Motion, Slots, mix_oklab, motion_reduced};
 use super::clock::Clock;
+use super::conversation_pick::{Kind, TextPicks};
 use super::detail::{self, CallShown, Files, Layout, chat_px, place, tool_summary};
 use super::icons::icon;
 use super::session_tabs::agent_mark_sized;
@@ -522,7 +523,7 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
         })
         .child(header);
     if let Some(title) = turn.title {
-        card = card.child(heading(key, title, scale).into_any_element());
+        card = card.child(heading(key, title, &drawn.detail.text_picks, scale).into_any_element());
     }
     if !body.is_empty() {
         card = card.child(
@@ -781,7 +782,7 @@ fn state(
 /// What the header says of how the turn goes (`STATUS_LABELS`).
 /// A page's heading in its card (`CardHeading`, `mt-2.5 text-[18px] leading-snug font-semibold`): ✦ before a heading
 /// Haiku made (`mr-1.5 text-[0.7em]`).
-fn heading(key: &str, title: &TurnTitle, scale: f32) -> impl IntoElement + use<> {
+fn heading(key: &str, title: &TurnTitle, picks: &TextPicks, scale: f32) -> impl IntoElement + use<> {
     div()
         .debug_selector(|| "reply-card-heading".into())
         .mt(px(10.))
@@ -803,7 +804,11 @@ fn heading(key: &str, title: &TurnTitle, scale: f32) -> impl IntoElement + use<>
                     .child("✦"),
             )
         })
-        .child(div().min_w_0().child(title.text.clone()))
+        .child(
+            div()
+                .min_w_0()
+                .child(picks.text_in(Kind::Block, format!("reply-heading-{key}"), title.text.clone())),
+        )
 }
 
 fn status_label(status: ReplyStatus) -> &'static str {

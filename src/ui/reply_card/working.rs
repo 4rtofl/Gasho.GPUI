@@ -454,6 +454,7 @@ fn activity_of(
         hidden: before,
         wide: drawn.wide,
         scale: drawn.scale,
+        picks: drawn.detail.text_picks.clone(),
     }
 }
 
