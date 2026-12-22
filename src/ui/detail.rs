@@ -8,6 +8,7 @@
 use crate::ui::theme::rgb;
 use gasho_gpui::attachment::{MessagePart, message_parts, sent_attachment};
 use gasho_gpui::emoji;
+use gasho_gpui::i18n;
 use gasho_gpui::image_view::{self, is_attached_image};
 use gasho_gpui::markdown::{self, Block, Html};
 use gasho_gpui::motion::{CubicBezier, Tween, ease};
@@ -2731,8 +2732,12 @@ pub(super) fn pretty(input: &str) -> String {
 
 /// What a result says about itself in a fold: "結果（1,234 文字）" or "エラー（…）", counting as JavaScript's `length`.
 pub(super) fn result_label(content: &str, is_error: bool) -> String {
-    let count = gasho_gpui::dashboard::grouped(content.encode_utf16().count() as u64);
-    format!("{}（{count} 文字）", if is_error { "エラー" } else { "結果" })
+    let count = [("count", content.encode_utf16().count().into())];
+    if is_error {
+        i18n::text_with("conversation-tool-error", count)
+    } else {
+        i18n::text_with("conversation-tool-result", count)
+    }
 }
 
 /// A labelled part of a fold: a call's input, or its result.
@@ -2813,7 +2818,7 @@ impl<'a> CallShown<'a> {
     fn parts(&self) -> [FoldPart<'a>; 2] {
         [
             FoldPart {
-                label: "入力".into(),
+                label: i18n::text("conversation-tool-input").into_owned(),
                 text: pretty(self.input).into(),
                 error: false,
             },
@@ -2955,7 +2960,7 @@ fn tools_fold(
                         .debug_selector(|| "tools-count".into())
                         .flex_none()
                         .tabular_nums()
-                        .child(format!("ツール {} 回", calls.len())),
+                        .child(i18n::text_with("conversation-tools", [("count", calls.len().into())])),
                 )
                 .when_some(latest.filter(|_| !open), |b, latest| {
                     b.child(

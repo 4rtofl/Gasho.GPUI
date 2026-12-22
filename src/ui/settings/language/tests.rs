@@ -200,7 +200,10 @@ fn the_languages_are_looked_at_and_picked_by_the_keys(app: &mut TestAppContext) 
     redraw(&root, cx);
     assert_eq!(key(cx, "enter"), Some(&JAPANESE));
     key(cx, "escape");
-    assert_eq!(root.read_with(cx, |root, cx| root.language.search.read(cx).text().to_owned()), "");
+    assert_eq!(
+        root.read_with(cx, |root, cx| root.language.search.read(cx).text().to_owned()),
+        ""
+    );
     assert!(in_search(cx));
     key(cx, "escape");
     assert!(!in_search(cx));
