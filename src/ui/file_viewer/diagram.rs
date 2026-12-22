@@ -65,7 +65,7 @@ impl Drawing {
         let (width, height) = (pixmap.width(), pixmap.height());
         let mut pixels = pixmap.take();
         // gpui's are BGRA. None is see-through, the ground being under them all.
-        for pixel in pixels.chunks_exact_mut(4) {
+        for pixel in pixels.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
         }
         let image = image::RgbaImage::from_raw(width, height, pixels)?;
