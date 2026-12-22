@@ -1513,11 +1513,11 @@ mod tests {
     fn the_buttons_are_of_what_the_working_server_switches_and_fable_only_where_it_can_be_picked() {
         let mut m = machine();
         m.features = vec!["model".into()];
-        let p = pickers(&m, &chat("Opus 5.5", 0., None), &Picks::default(), None).unwrap();
+        let p = pickers(&m, &chat("Opus 5.5", None), &Picks::default(), 0., None).unwrap();
         assert!(p.efforts.is_none());
         assert!(!p.models.is_empty());
         m.features = vec!["effort".into()];
-        let p = pickers(&m, &chat("Opus 5.5", 0., None), &Picks::default(), None).unwrap();
+        let p = pickers(&m, &chat("Opus 5.5", None), &Picks::default(), 0., None).unwrap();
         assert!(p.models.is_empty());
         assert!(p.efforts.is_some());
 
@@ -1528,7 +1528,7 @@ mod tests {
             name: "Fable 5".into(),
         });
         pro.claude_subscription_type = Some("pro".into());
-        let p = pickers(&pro, &chat("Fable 5", 0., None), &Picks::default(), None).unwrap();
+        let p = pickers(&pro, &chat("Fable 5", None), &Picks::default(), 0., None).unwrap();
         assert_eq!(
             ids(&p.models),
             [format!("{KEEP}*"), "opus".into(), "sonnet".into(), "haiku".into()]
@@ -1536,7 +1536,7 @@ mod tests {
         assert_eq!(p.models[0].name, "Fable 5");
         assert_eq!(p.model, KEEP);
         pro.claude_subscription_type = Some("max".into());
-        let p = pickers(&pro, &chat("Fable 5", 0., None), &Picks::default(), None).unwrap();
+        let p = pickers(&pro, &chat("Fable 5", None), &Picks::default(), 0., None).unwrap();
         assert_eq!(ids(&p.models), ["opus", "fable*", "sonnet", "haiku"]);
 
         // An agent other than Claude Code that lists no models of its own has none.
@@ -2062,7 +2062,7 @@ mod tests {
         assert_eq!(p.model, "claude-opus-4-8");
         assert_eq!(p.choice(&p.model).map(|c| c.name.as_str()), Some("Opus 4.8"));
         // A chat's list is the same.
-        let p = pickers(&m, &chat("Mythos 5.2", 0., None), &Picks::default(), Some(&catalog)).unwrap();
+        let p = pickers(&m, &chat("Mythos 5.2", None), &Picks::default(), 0., Some(&catalog)).unwrap();
         assert_eq!(ids(&p.models), ["opus", "sonnet", "haiku", "claude-mythos-5-2*", MORE]);
         assert_eq!(p.model, "claude-mythos-5-2");
     }
@@ -2202,7 +2202,7 @@ mod tests {
         let p = at(&picked("haiku"));
         assert_eq!(p.efforts, None);
         // A chat's slider too.
-        let p = pickers(&m, &chat("Haiku 5.5", 0., None), &Picks::default(), Some(&catalog)).unwrap();
+        let p = pickers(&m, &chat("Haiku 5.5", None), &Picks::default(), 0., Some(&catalog)).unwrap();
         assert_eq!(p.efforts, None);
         // A model the list does not have: all of them, as without it.
         let p = session_pickers(
