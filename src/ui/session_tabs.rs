@@ -38,9 +38,9 @@ use gasho_gpui::state::{
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, basename, shown_status};
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Context, Div, FontWeight, MouseButton, MouseDownEvent, Pixels, Point,
-    ScrollEvent, ScrollHandle, SharedString, Size, Stateful, Window, canvas, deferred, div, point, prelude::*, px,
-    size,
+    AnyElement, App, AvailableSpace, Bounds, Context, Div, FocusHandle, FontWeight, MouseButton, MouseDownEvent,
+    Pixels, Point, ScrollEvent, ScrollHandle, SharedString, Size, Stateful, Window, canvas, deferred, div, point,
+    prelude::*, px, size,
 };
 
 use super::accounts::{account_choice_name, account_name};
@@ -51,11 +51,13 @@ use super::badge;
 use super::builtin_plugins::TERMINAL_TEST;
 use super::detail::View;
 use super::dialogs::Menu;
+use super::focus_ring::focus_visible;
 use super::icons::icon;
 use super::parts::RootLayers;
 use super::scrollbar::ScrollbarsExt;
 use super::select::{OnPick, Select, SelectOption};
 use super::sortable::{Mode, Sorter};
+use super::tab_stops::{KeyedExt, Stops, act};
 use super::theme::*;
 use super::tooltip;
 use super::{Detail, History, Live, OutsideBanner, Popover, Root, Route, Screen, SidePanel};
@@ -73,6 +75,12 @@ pub(super) struct TabSort {
     scrolled_to: RefCell<Option<(String, String)>>,
     /// The `session.pin`s not answered yet.
     pinning: Vec<Pinning>,
+    /// The controls of the tabs' row, of a worktree's page and of the page of a session not shown, which Tab comes to.
+    pub(super) stops: Stops,
+    /// The one of them the keys brought the focus to, as the frame being drawn has it.
+    keyed: Option<FocusHandle>,
+    /// What had the focus as the past conversations' list opened, and the list's own, while it is open.
+    pub(super) history_opener: Option<(FocusHandle, FocusHandle)>,
 }
 
 impl TabSort {
@@ -86,6 +94,9 @@ impl TabSort {
             scroll,
             scrolled_to: RefCell::default(),
             pinning: Vec::new(),
+            stops: Stops::default(),
+            keyed: None,
+            history_opener: None,
         }
     }
 
@@ -437,8 +448,11 @@ impl Root {
         cancelled
     }
 
-    /// Before the tabs are drawn: the one dragged follows the pointer again.
+    /// Before the tabs are drawn: the one dragged follows the pointer again, and what the keys are at is found.
     pub(super) fn tab_sorting_frame(&mut self, window: &mut Window, cx: &App) {
+        self.tab_sort.keyed = (self.tab_sort.stops.focused_stop(window))
+            .map(|stop| stop.focus)
+            .filter(|focus| focus_visible(focus, window, cx));
         if self.tab_sort.sort.frame(cx.background_executor().now()) {
             window.request_animation_frame();
         }
@@ -719,6 +733,7 @@ pub fn render_tabs(
                     s.session_id == detail.transcript.session_id,
                     live,
                     &unread,
+                    sort,
                     layers.root,
                     cx,
                 )
@@ -767,20 +782,26 @@ pub fn render_tabs(
         &detail.history,
         popover,
         Tabbed { sessions, reactions },
-        Some(&sort.scroll),
+        sort,
+        true,
         layers,
         room,
         narrow,
         cx,
     )
     // Outside the tabs, so it stays in view however far they scroll.
-    .children(toggle.map(|open| div().mr_2().child(header_toggle("tabs-header", open, cx))))
+    .children(toggle.map(|open| div().mr_2().child(header_toggle("tabs-header", open, &sort.stops, cx))))
 }
 
 /// The button that hides or shows the header (gasho-web's `SessionHeaderToggle`: `size-8 rounded-lg
 /// text-muted-foreground transition-colors hover:bg-surface-raised hover:text-foreground`). Its icon turns as the header
 /// goes; under the pointer, the bright one shows over the muted one as the ground comes.
-pub(super) fn header_toggle(id: &'static str, header_open: bool, cx: &Context<Root>) -> Hovered<Stateful<Div>> {
+pub(super) fn header_toggle(
+    id: &'static str,
+    header_open: bool,
+    stops: &Stops,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let label = if header_open {
         "ヘッダーを隠す"
     } else {
@@ -828,11 +849,14 @@ pub(super) fn header_toggle(id: &'static str, header_open: bool, cx: &Context<Ro
                     .child(lit),
             )
         })
+        .keyed(&stops.stop(id, cx), act(cx, |this, _, cx| this.toggle_header(cx)))
+        .button_outline()
 }
 
 pub(super) fn render_worktree_tabs(
     live: &Live,
     machine: &MachineInfo,
+    sort: &TabSort,
     popover: Option<Popover>,
     layers: RootLayers,
     narrow: bool,
@@ -849,7 +873,8 @@ pub(super) fn render_worktree_tabs(
         &live.worktree_history,
         popover,
         Tabbed::default(),
-        None,
+        sort,
+        false,
         layers,
         super::window_controls::shown(),
         narrow,
@@ -865,7 +890,7 @@ struct Tabbed {
 }
 
 /// The row of the tabs (gasho-web's `nav`): the worktree's past conversations, the sessions' tabs and "+", which scroll
-/// together sideways in `scroll`. With `room`, it ends where the window's buttons begin
+/// together sideways in `sort`'s, where it `scrolls`. With `room`, it ends where the window's buttons begin
 /// ([`super::window_controls`]), and its tabs scroll in what is left. Its sides are `px-2 md:px-4`: 8px in a `narrow`
 /// window, 16px in a wider one.
 #[allow(clippy::too_many_arguments)]
@@ -876,12 +901,15 @@ fn tab_bar(
     history: &History,
     popover: Option<Popover>,
     tabbed: Tabbed,
-    scroll: Option<&ScrollHandle>,
+    sort: &TabSort,
+    scrolls: bool,
     layers: RootLayers,
     room: bool,
     narrow: bool,
     cx: &Context<Root>,
 ) -> gpui::Div {
+    let scroll = scrolls.then_some(&sort.scroll);
+    let stop = |id: &'static str| sort.stops.stop_in(id, &sort.scroll, cx);
     let launching = live.tab_launching();
     let can_launch = !launching && machine.is_some_and(|m| m.connected && m.can_launch);
     // A past conversation opens again as a session started (gasho-web's `SessionHistory`: `canResume && canLaunch`).
@@ -919,7 +947,12 @@ fn tab_bar(
                 this.open_menu(Menu::TabLaunch(key.clone()), event.position, cx);
             }),
         )
-    });
+    })
+    .keyed_if(
+        &stop("tabs-launch"),
+        can_launch.then(|| act(cx, |this, _, cx| this.launch_in_worktree(cx))),
+    )
+    .button_outline();
     let tabs = div()
         .id("tabs")
         .debug_selector(|| "tabs".into())
@@ -943,7 +976,12 @@ fn tab_bar(
                     .when(can_resume, |b| {
                         b.tooltip(super::tooltip::text("過去の会話を開き直す"))
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::History, cx)))
-                    }),
+                    })
+                    .keyed_if(
+                        &stop("tabs-history"),
+                        can_resume.then(|| act(cx, |this, _, cx| this.toggle_popover(Popover::History, cx))),
+                    )
+                    .button_outline(),
                 )
                 .when(history_open, |b| {
                     b.child(place_history(render_history(
@@ -1081,23 +1119,36 @@ fn row_button(
 
 /// A session's tab: pinned, or of a session a Reaction started, with its status and agent only, and without its "×"
 /// (gasho-web's `short`).
+#[allow(clippy::too_many_arguments)]
 fn render_tab(
     machine: &MachineInfo,
     session: &SessionInfo,
     active: bool,
     live: &Live,
     unread: &Unread,
+    sort: &TabSort,
     over: &Slots,
     cx: &Context<Root>,
 ) -> Hovered<Stateful<gpui::Div>> {
     let (open_m, open_s) = (machine.id.clone(), session.session_id.clone());
     let (menu_m, menu_s) = (open_m.clone(), open_s.clone());
     let (close_m, close_s) = (machine.id.clone(), session.session_id.clone());
+    let keyed = (machine.id.clone(), session.session_id.clone());
+    let (open_key, close_key) = (keyed.clone(), keyed);
+    let stop = |part: &str| (sort.stops).stop_in(format!("{part}-{}", session.session_id), &sort.scroll, cx);
+    let close_stop = stop("tab-close");
     // Removed at once, it spins until it is gone, as bright as it was. Another tab's removal does not wait for it.
     let removing = live.tab_removing(&machine.id, &session.session_id);
     let unavailable = super::dialogs::session_actions_unavailable(machine);
     let can_close = session.managed && unavailable.is_none() && !removing;
-    let close_opacity = if can_close || removing { 0.6 } else { 0.25 };
+    let close_opacity = if can_close && sort.keyed.as_ref() == Some(&close_stop.focus) {
+        // `focus-visible:opacity-100`.
+        1.
+    } else if can_close || removing {
+        0.6
+    } else {
+        0.25
+    };
     let close_title = unavailable.unwrap_or_else(|| {
         if removing {
             "削除しています…"
@@ -1206,7 +1257,16 @@ fn render_tab(
                                 "バックグラウンドで {background} 件実行中"
                             ))),
                     )
-                }),
+                })
+                .keyed(
+                    &stop("tab-open"),
+                    act(cx, move |this, _, cx| {
+                        if !active {
+                            this.open_session(&open_key.0, &open_key.1, cx);
+                        }
+                    }),
+                )
+                .button_outline(),
         )
         // A short tab has none (the menu's 削除 removes it).
         .when(!short, |b| {
@@ -1245,7 +1305,11 @@ fn render_tab(
                         let along = if can_close { along } else { 0. };
                         b.opacity(close_opacity + (1. - close_opacity) * along)
                             .bg(gpui::hsla(0., 0., 1., 0.15 * along))
-                    }),
+                    })
+                    .keyed_if(
+                        &close_stop,
+                        can_close.then(|| act(cx, move |this, _, cx| this.close_tab(&close_key.0, &close_key.1, cx))),
+                    ),
             )
         })
         .when(active, |b| {
@@ -1447,7 +1511,11 @@ fn render_history(
                 div().flex().justify_end().child(
                     button("history-notice-open", "開く", true)
                         .debug_selector(|| "history-notice-open".into())
-                        .on_click(cx.listener(|this, _, _, cx| this.open_history_notice(cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.open_history_notice(cx)))
+                        .keyed(
+                            &history.stops.stop("history-notice-open", cx),
+                            act(cx, |this, _, cx| this.open_history_notice(cx)),
+                        ),
                 ),
             )
             .into_any_element()
@@ -1504,13 +1572,15 @@ fn render_history(
             .debug_selector(|| "history-list".into())
             .max_h(px(384.))
             .min_h_0()
+            .track_scroll(&history.scroll)
             .overflow_y_scroll()
             .flex()
             .flex_col()
             .children(list.iter().map(|c| {
-                let id = c.session_id.clone();
+                let (id, by_key) = (c.session_id.clone(), c.session_id.clone());
                 let now = now_ms();
                 let row = SharedString::from(format!("history-{}", c.session_id));
+                let stop = history.stops.stop_in(row.clone(), &history.scroll, cx);
                 let when = relative_time(c.last_activity_at, now);
                 let second = match history_place(&c.cwd, folder) {
                     Some(place) => format!("{when} · {place}"),
@@ -1563,8 +1633,14 @@ fn render_history(
                             over,
                         ))
                     })
+                    .keyed_if(
+                        &stop,
+                        (resuming.is_none()).then(|| act(cx, move |this, _, cx| this.resume_from_tabs(&by_key, cx))),
+                    )
+                    .button_outline()
             }))
-            .scrollbars();
+            .scrollbars()
+            .handle(&history.scroll);
         div()
             .flex()
             .flex_col()
@@ -1582,9 +1658,9 @@ fn render_history(
     } else {
         div().into_any_element()
     };
-    div()
-        .id("history-popover")
-        .debug_selector(|| "history-popover".into())
+    (history.stops.stop(History::LIST, cx))
+        .around(div().id(History::LIST))
+        .debug_selector(|| History::LIST.into())
         .flex()
         .flex_col()
         .p(px(6.))
@@ -2052,6 +2128,9 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
             )
         })
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod key_tests;
 
 #[cfg(test)]
 mod tests {

@@ -343,6 +343,8 @@ pub struct SidebarState {
     tip: sidebar::Tip,
     /// The row or heading pressed last, which Alt+↑↓ moves, until the mouse is pressed outside the list.
     focused: Option<(sidebar::sorting::SortList, String)>,
+    /// Its controls, which Tab comes to.
+    stops: tab_stops::Stops,
     /// The worktrees dropped under another heading, shown there until gasho-hub answers.
     placing: Vec<Placing>,
     /// Those refused of a drop that others of are still in [`Self::placing`], and how many drops there were.
@@ -453,6 +455,7 @@ impl SidebarState {
             refused: Vec::new(),
             drops: 0,
             move_error: None,
+            stops: tab_stops::Stops::default(),
             narrow: false,
             drawer: false,
             selection: HashSet::new(),
@@ -1006,11 +1009,21 @@ struct History {
     accounts: HashMap<String, String>,
     /// Resumed with something to tell before going to it: the session, and what it tells (gasho-web's `notice`).
     notice: Option<(String, SharedString)>,
-    /// The focus of the fields of the accounts.
+    /// The focus of the fields of the accounts, of the conversations and of the list around them ([`History::LIST`]).
     stops: tab_stops::Stops,
+    /// What the conversations scroll in.
+    scroll: ScrollHandle,
 }
 
 impl History {
+    /// The id of the stop around the list, which has the focus while no control in it does.
+    const LIST: &str = "history-popover";
+
+    /// Whether a control of the list has the focus, not the list itself.
+    fn control_focused(&self, window: &Window, cx: &App) -> bool {
+        (self.stops.focused_stop(window)).is_some_and(|stop| stop.focus != self.stops.get(Self::LIST, cx))
+    }
+
     fn connection_lost(&mut self) {
         let reading = self.reading.take().is_some();
         if self.resuming.take().is_some() || reading {
@@ -3585,13 +3598,26 @@ impl Root {
         (detail.marks.marked_inside(&focused, window)).or_else(|| detail.figures.holding(&focused, window))
     }
 
-    /// Brings the control of the open session's screen that has the focus into view, as a browser does as Tab brings it
-    /// there: one of the conversation in it, one over the message box in the list it is in, one of a card of questions
-    /// in its list of questions and in the list of the cards.
+    /// Brings the control that has the focus into view, as a browser does as Tab brings it there: one of the sidebar in
+    /// it, one of the tabs' row across it, one of the files in their list, and, of the open session's screen, one of the
+    /// conversation in it, one over the message box in the list it is in, one of a card of questions in its list of
+    /// questions and in the list of the cards.
     fn reveal_focused(&self, window: &Window, cx: &App) {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
+        self.sidebar.reveal_focused(window, cx);
+        if let Some(stop) = self.tab_sort.stops.focused_stop(window)
+            && let Some(tabs) = stop
+                .within
+                .as_ref()
+                .filter(|_| matches!(live.route, Route::Session { .. }))
+        {
+            tab_stops::reveal_across(stop.bounds(), tabs);
+        }
+        if let Some(stop) = self.files.stops.focused_stop(window) {
+            tab_stops::reveal(stop.bounds(), &stop.within);
+        }
         let Some(detail) = &live.detail else {
             return;
         };
@@ -5412,6 +5438,7 @@ impl Render for Root {
         #[cfg(feature = "canary")]
         self.sync_add_repo(window, cx);
         self.sync_accounts_focus(window, cx);
+        self.sync_history_focus(window, cx);
         self.sync_viewer_focus(window, cx);
         self.focus_opened_dialog(window, cx);
         if let Some(opener) = self.closed_opener() {
@@ -5478,8 +5505,8 @@ impl Render for Root {
                         | Popover::Plus
                 )
             ) && self.focus.is_focused(window))
-            // So did the list of the Reactions behind 「＋N」.
-            && !(self.reactions.more_open && self.focus.is_focused(window))
+            // So did a menu ([`Self::sync_menu_focus`]), as one opened by a key from the sidebar.
+            && !(self.menu_keys && self.focus.is_focused(window))
             && !self.toolbar_focus.has(window)
         {
             // gasho-web's settings put the keys in none of their fields by themselves: their search box lights as it is
@@ -5550,7 +5577,7 @@ impl Render for Root {
             (Route::Session { .. }, Some(_), Some(alone)) => alone,
             // gasho-web's `SessionNotShown`, in place of the rest of the session's screen.
             (Route::Session { .. }, Some(_), _) if let Some(why) = &not_shown => {
-                pages::render_session_not_shown(why, &self.parts.layers(), cx)
+                pages::render_session_not_shown(why, &self.tab_sort.stops, &self.parts.layers(), cx)
             }
             (Route::Session { .. }, Some(detail), None) => {
                 let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
@@ -5614,7 +5641,8 @@ impl Render for Root {
                 let outside_banner = self.outside_banner_for(live, machine, path);
                 let layers = self.parts.layers();
                 let narrow = self.sidebar.narrow;
-                pages::render_worktree(live, machine, entry, self.popover, outside_banner, layers, narrow, cx)
+                let (tabs, popover) = (&self.tab_sort, self.popover);
+                pages::render_worktree(live, machine, entry, tabs, popover, outside_banner, layers, narrow, cx)
                     .into_any_element()
             }
             (Route::Devices, _, _) => {
@@ -5662,6 +5690,7 @@ impl Render for Root {
                 b.child(sidebar::render_top_bar(
                     matches!(live.link, Link::Online),
                     self.top_bar(live, cx),
+                    &self.sidebar.stops,
                     cx,
                 ))
             })
@@ -6726,7 +6755,8 @@ impl Root {
                 sidebar::TopBar::Session {
                     name: gasho_gpui::state::display_name(session).into(),
                     state: session_tabs::status_badge("top-bar-ping", machine, session, &self.parts.root_motion),
-                    toggle: session_tabs::header_toggle("top-bar-header", self.header_open(), cx).into_any_element(),
+                    toggle: session_tabs::header_toggle("top-bar-header", self.header_open(), &self.tab_sort.stops, cx)
+                        .into_any_element(),
                 }
             }
             _ => sidebar::TopBar::Logo,
