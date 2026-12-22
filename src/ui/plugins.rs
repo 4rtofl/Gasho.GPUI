@@ -29,6 +29,7 @@ use super::dialogs::{Dialog, PluginAsk};
 use super::icons::icon;
 use super::input::{InputEvent, TextInput};
 use super::select::{OnPick, SelectOption, select};
+use super::settings::Settings;
 use super::tab_stops::Stops;
 use super::theme::{
     AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_2XL, RADIUS_LG, RED_400,
@@ -146,6 +147,13 @@ impl Plugins {
 
     pub(super) fn inputs(&self) -> impl Iterator<Item = &Entity<TextInput>> + use<'_> {
         std::iter::once(&self.search).chain(self.fields.values().map(|f| &f.input))
+    }
+
+    /// The fields of the text and number settings in the sections open on the settings screen.
+    pub(super) fn setting_inputs<'a>(&'a self, settings: &'a Settings) -> impl Iterator<Item = &'a Entity<TextInput>> {
+        (self.fields.iter())
+            .filter(|((plugin, _), _)| settings.shows_plugin(plugin))
+            .map(|(_, field)| &field.input)
     }
 
     /// What was waited for will not be answered: the connection is gone. The removals and the settings' changes that
@@ -557,6 +565,33 @@ impl Root {
         self.save_plugin_setting(plugin, key, value, Some(saved), cx);
     }
 
+    /// ↑ and ↓ in the field of a number setting: a step up or down, which is saved as what is typed is.
+    fn step_plugin_number(
+        &mut self,
+        plugin: &str,
+        key: &str,
+        kind: &SettingKind,
+        event: &KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let up = match event.keystroke.key.as_str() {
+            "up" => true,
+            "down" => false,
+            _ => return,
+        };
+        let Some(field) = self.plugins.fields.get(&(plugin.to_owned(), key.to_owned())) else {
+            return;
+        };
+        let input = field.input.read(cx);
+        if event.keystroke.modifiers.modified() || input.is_composing() {
+            return;
+        }
+        if let Some(text) = plugin::step_number(kind, input.text(), &field.saved, up) {
+            field.input.update(cx, |input, cx| input.set_text(&text, cx));
+        }
+        cx.stop_propagation();
+    }
+
     /// Opens or folds a plugin's settings. Opened, each text or number setting has an input with its value now.
     /// Opens a plugin's settings, on the settings screen at its section (gasho-web's `#/settings/p/<plugin>`).
     pub(super) fn open_plugin_settings(&mut self, plugin: &str, cx: &mut Context<Self>) {
@@ -640,7 +675,7 @@ impl Root {
             }
             // `<input maxLength>`: no longer than the setting's `maxLength` as it is typed.
             let input = cx.new(|cx| {
-                let input = TextInput::new(false, &text, "", cx).field().tab_stop();
+                let input = TextInput::new(false, &text, "", cx).field().pass_tab();
                 match max {
                     Some(max) => input.max_len(max),
                     None => input,
@@ -948,7 +983,11 @@ fn setting_row(
                 Some(field) => div()
                     .map(|b| {
                         if number {
+                            let kind = setting.kind.clone();
                             b.w(px(112.))
+                                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                                    this.step_plugin_number(&plugin_id, &key_owned, &kind, event, cx)
+                                }))
                         } else {
                             b.w_full().max_w(px(384.))
                         }
@@ -989,6 +1028,9 @@ fn setting_row(
         )
         .child(control)
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod key_tests;
 
 // Linux only, as `ui::tests`, whose Root these use.
 #[cfg(all(test, target_os = "linux"))]

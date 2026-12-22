@@ -2574,7 +2574,7 @@ impl Root {
             }),
             cx.new(|cx| launch_field(FOLDER, cx)),
             cx.new(|cx| launch_field(LAUNCH_NAME, cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx).chat_name()),
+            cx.new(|cx| TextInput::new(false, "", "", cx).chat_name().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "worktree・セッション・操作を検索", cx).bare()),
             cx.new(|cx| launch_field(FOLDER_NAME, cx)),
             cx.new(|cx| launch_field(CLONE_REPO, cx)),
@@ -3616,6 +3616,10 @@ impl Root {
         if let Some(stop) = self.files.stops.focused_stop(window) {
             tab_stops::reveal(stop.bounds(), &stop.within);
         }
+        let page = self.chat_stops().unwrap_or(&self.automations.stops);
+        if let Some(stop) = page.focused_stop(window) {
+            tab_stops::reveal(stop.bounds(), &stop.within);
+        }
         let Some(detail) = &live.detail else {
             return;
         };
@@ -3685,8 +3689,8 @@ impl Root {
                 {
                     return;
                 }
-                // Through the open session's screen, as a browser's Tab goes through its page.
-                if matches!(index, INPUT | PAGE_QUERY) && self.tab_session(*back, window, cx) {
+                // Through the open session's screen or the Chat page, as a browser's Tab goes through its page.
+                if matches!(index, INPUT | PAGE_QUERY | RENAME) && self.tab_session(*back, window, cx) {
                     return;
                 }
                 // From the message box, to the buttons under it (gasho-web's order).
@@ -6806,6 +6810,7 @@ impl Root {
 
     fn additional_fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
         let unobscured = self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing());
+        let settings = matches!(&self.screen, Screen::Connected(live) if live.route == Route::Settings);
         self.form_fields()
             .chain(trial::sidebar_field(&self.sidebar))
             .chain(self.accounts.inputs().filter(move |_| unobscured))
@@ -6813,6 +6818,12 @@ impl Root {
             .chain(
                 (unobscured && self.plugins_open())
                     .then(|| self.plugins.inputs())
+                    .into_iter()
+                    .flatten(),
+            )
+            .chain(
+                (unobscured && settings)
+                    .then(|| self.plugins.setting_inputs(&self.settings))
                     .into_iter()
                     .flatten(),
             )
