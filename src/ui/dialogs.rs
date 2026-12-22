@@ -4736,7 +4736,7 @@ mod root_tests {
     // to move to Gasho.
     #[gpui::test]
     fn a_registered_path_and_a_conversation_to_move_show_whole_under_the_pointer(app: &mut gpui::TestAppContext) {
-        use super::super::parts::title_of;
+        use super::super::tooltip::said_over;
 
         {
             let path = "/home/me/work/a-folder-of-folders/another-folder-in-it/and-the-repository-at-the-end";
@@ -4746,12 +4746,14 @@ mod root_tests {
                     json!({"id": "m1", "name": "box", "connected": true, "repos": [{"path": path}], "folderRepos": []}),
                 ],
             );
-            assert!(title_of(cx, "registered-repo-path").is_some());
+            let (said, _) = said_over(cx, "registered-repo-path").expect("the whole path");
+            assert_eq!(said, path);
         }
         let (root, cx) = confirming_window(app);
         root.update(cx, |root, cx| root.ask_end_outside("m1", "/repo-wt", cx));
         cx.run_until_parked();
-        assert!(title_of(cx, "end-outside-name-o1").is_some());
+        let (said, _) = said_over(cx, "end-outside-name-o1").expect("its name");
+        assert_eq!(said, "repo-wt", "without a name of its own, its folder's");
     }
 
     // gasho-web's `MachineRepos`: a working server whose gasho-daemon tells no repositories (`repos` undefined) is too

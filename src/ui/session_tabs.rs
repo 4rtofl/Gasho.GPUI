@@ -2274,9 +2274,10 @@ mod history {
     use gpui::{TestAppContext, size};
     use serde_json::json;
 
-    use super::super::parts::{title_of, window_for_test};
+    use super::super::parts::window_for_test;
     use super::super::sidebar::heading::tests::{connect, live, machine};
     use super::super::tests::{hub_event, root_for_test};
+    use super::super::tooltip::said_over;
     use super::*;
 
     fn past(id: &str, agent: Option<&str>, cwd: &str) -> PastConversation {
@@ -2371,13 +2372,14 @@ mod history {
     // gasho-web's `title={c.title}` on the row; one without a title has nothing to say.
     #[test]
     fn a_past_conversation_s_title_shows_whole_under_the_pointer() {
+        const TITLE: &str = "起動のフォームで打った名前が消える不具合を調べて、直し方を決める会話の続き";
         let mut app = TestAppContext::single();
         let (root, cx) = window_for_test(&mut app, |cx| {
             let mut root = root_for_test("m1", "s1", cx);
             live(&mut root).machines.list = vec![machine()].into();
             root.popover = Some(Popover::History);
             let long = PastConversation {
-                title: Some("起動のフォームで打った名前が消える不具合を調べて、直し方を決める会話の続き".into()),
+                title: Some(TITLE.into()),
                 ..past("c1", None, "/app-wt")
             };
             let untitled = PastConversation {
@@ -2390,8 +2392,9 @@ mod history {
         cx.simulate_resize(size(px(1440.), px(900.)));
         root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
-        assert!(title_of(cx, "history-c1").is_some());
-        assert!(title_of(cx, "history-c2").is_none());
+        let (said, _) = said_over(cx, "history-c1").expect("its title");
+        assert_eq!(said, TITLE);
+        assert!(said_over(cx, "history-c2").is_none());
     }
 
     // gasho-web's `sendCommand` answers what it cannot send with the reason alone: the past conversations, the tabs'

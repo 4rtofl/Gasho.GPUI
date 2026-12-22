@@ -1881,8 +1881,9 @@ mod root_tests {
     use gpui::{Entity, VisualTestContext, px};
     use serde_json::json;
 
-    use super::super::parts::{title_of, window_for_test};
+    use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
+    use super::super::tooltip::said_over;
     use super::super::{CLONE_QUERY, Root, Screen};
     use super::{Action, Dialog, Place, Row, SKELETON_WIDTHS, Step, Tone, actions, elapsed, rows};
 
@@ -2215,15 +2216,14 @@ mod root_tests {
             cx.notify();
         });
         cx.run_until_parked();
-        for selector in ["clone-palette-chip-repo", "clone-palette-chip-place"] {
-            let chip = cx.debug_bounds(selector).expect("drawn");
-            let title = title_of(cx, selector).unwrap_or_else(|| panic!("{selector} says nothing"));
-            assert!(
-                title.size.width > chip.size.width,
-                "{selector}: more than the chip shows"
-            );
+        for (selector, says) in [
+            ("clone-palette-chip-repo", "https://github.com/owner/repo.git"),
+            ("clone-palette-chip-place", "box /home/me/work"),
+            ("clone-palette-sub-target", "owner/repo を box に clone します"),
+        ] {
+            let (said, _) = said_over(cx, selector).unwrap_or_else(|| panic!("{selector} says nothing"));
+            assert_eq!(said, says, "{selector}");
         }
-        assert!(title_of(cx, "clone-palette-sub-target").is_some());
     }
 
     // Enter picks the row, Backspace in the empty box goes back, ↑↓ go round; the clone, its answers, and what is next.
