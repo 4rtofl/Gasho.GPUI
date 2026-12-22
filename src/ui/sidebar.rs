@@ -2175,10 +2175,12 @@ pub(super) mod tests {
         cx.executor().advance_clock(Duration::from_millis(800));
         assert!(!pulled(cx, empty, 100.), "closed");
 
-        for sorted in [
-            format!("sortable-{}", worktree::key("m1", "/r1")),
-            format!("heading-{}", worktree::key("m1", "/r1")),
+        // A row alone under its heading is not sorted: the row is one of the undivided list.
+        for (grouping, sorted) in [
+            (Grouping::Flat, format!("sortable-{}", worktree::key("m1", "/r2"))),
+            (Grouping::Repo, format!("heading-{}", worktree::key("m1", "/r1"))),
         ] {
+            root.update(cx, |root, cx| root.pick_grouping(grouping, cx));
             open(cx);
             let at = laid(&root, cx, sorted.clone()).center();
             assert!(pulled(cx, at, 100.), "{sorted}");
