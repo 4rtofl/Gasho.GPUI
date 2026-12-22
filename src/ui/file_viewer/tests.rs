@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The conditions of 4rtofl/Gasho.GPUI#661, tried on Gasho Canary's window through a gasho-hub of the test's own
-//! (Linux), and on the parts under it.
+//! (Linux), and on the parts under it. Those of #727 are on the files an archive holds, with `archive/tests.rs`.
 
 use super::formats::{Contents, Format, kind};
 use super::local::{is_program, keep, local_name};
@@ -98,13 +98,13 @@ fn a_file_over_50_mb_is_read_by_no_format() {
     assert_eq!(format_for("a.zip", MAX_BYTES + 1).err(), Some(TOO_LARGE));
     assert_eq!(format_for("notes.md", MAX_BYTES + 1).err(), Some(TOO_LARGE));
     // One that no format reads is not too large to be opened elsewhere.
-    assert!(format_for("a.zip", MAX_BYTES).err().is_some_and(|why| why != TOO_LARGE));
+    assert!(format_for("a.bin", MAX_BYTES).err().is_some_and(|why| why != TOO_LARGE));
     assert!(format_for("notes.md", 1024 * 1024).is_ok());
 }
 
 #[test]
 fn a_text_is_told_by_its_bytes_and_any_other_file_is_not_read_as_one() {
-    let read = |bytes: &[u8]| (Format::by_id("text").unwrap().read)(bytes.to_vec());
+    let read = |bytes: &[u8]| (Format::by_id("text").unwrap().read)(bytes.to_vec(), 0);
     assert_eq!(read("こんにちは\n".as_bytes()), Contents::Text("こんにちは\n".into()));
     assert_eq!(read(b"PK\x03\x04\x00\x00"), Contents::Unknown, "a NUL");
     assert_eq!(read(b"\x82\xb1\x82\xf1"), Contents::Unknown, "Shift_JIS");
@@ -122,8 +122,10 @@ mod reading {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
-    use super::super::formats::Contents;
-    use super::super::reader::{Failure, WITHIN, read};
+    use super::super::TOO_LARGE;
+    use super::super::formats::{Contents, Format};
+    use super::super::inner::InnerFile;
+    use super::super::reader::{Failure, READER, WITHIN, read};
 
     fn sh(script: &str) -> Command {
         let mut command = Command::new("sh");
@@ -132,7 +134,7 @@ mod reading {
     }
 
     fn read_by(command: Command, bytes: usize, within: Duration) -> Result<Contents, Failure> {
-        read(command, vec![b'a'; bytes], within, &AtomicBool::new(false))
+        read(command, Arc::new(vec![b'a'; bytes]), within, &AtomicBool::new(false))
     }
 
     #[test]
@@ -204,9 +206,68 @@ mod reading {
             closing.store(true, Ordering::Relaxed);
         });
         let started = Instant::now();
-        assert_eq!(read(endless(), vec![b'a'], WITHIN, &stop), Err(Failure::Stopped));
+        assert_eq!(
+            read(endless(), Arc::new(vec![b'a']), WITHIN, &stop),
+            Err(Failure::Stopped)
+        );
         assert!(started.elapsed() < Duration::from_secs(10), "it was ended");
         closed.join().unwrap();
+    }
+
+    fn inner() -> InnerFile {
+        InnerFile {
+            format: Format::by_id("archive").unwrap(),
+            bytes: Arc::new(b"PK".to_vec()),
+            part: 7,
+        }
+    }
+
+    fn opened(script: &str) -> Result<Vec<u8>, String> {
+        inner().take(sh(script), &AtomicBool::new(false))
+    }
+
+    // Conditions 4 and 7 of #727: why a file is not taken out of the one that holds it.
+    #[test]
+    fn a_file_held_by_another_is_what_the_process_gives_or_why_it_does_not() {
+        assert_eq!(opened("cat; printf ' and more'"), Ok(b"PK and more".to_vec()));
+        assert_eq!(
+            opened("printf half; printf 'パスワード' >&2; exit 4"),
+            Err("パスワード".into())
+        );
+        for script in ["printf half; kill -SEGV $$", "printf half; exit 1"] {
+            assert_eq!(opened(script), Err(Failure::Crashed.said().into()), "{script}");
+        }
+    }
+
+    // Condition 5 of #727. An archive may say its file is smaller than it is.
+    #[test]
+    fn a_file_held_by_another_is_read_to_50_mb_and_no_further() {
+        let largest = opened("head -c 52428800 /dev/zero").map(|bytes| bytes.len());
+        assert_eq!(largest, Ok(50 * 1024 * 1024));
+        let started = Instant::now();
+        assert_eq!(opened("exec cat /dev/zero"), Err(TOO_LARGE.into()));
+        assert!(started.elapsed() < WITHIN, "it was not read to its end");
+    }
+
+    // Condition 6 of #727: the name in the archive has no part in where the file goes. One over 50 MB is saved too.
+    #[test]
+    fn a_file_held_by_another_is_saved_whole_where_it_is_told_or_not_at_all() {
+        let folder = std::env::temp_dir().join(format!("gasho-gpui-inner-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let there = || std::fs::read_dir(&folder).unwrap().count();
+        let to = folder.join("a.bin");
+
+        READER.set(Some(|| sh("printf half; printf 'だめ' >&2; exit 4")));
+        let refused = inner().saving()(&to).map_err(|error| error.to_string());
+        assert_eq!(refused, Err("だめ".into()));
+        assert_eq!(there(), 0, "nothing is left of it");
+
+        // It is told which file, and to take it out.
+        READER.set(Some(|| sh(r#"[ "$0 $1" = "7 take" ] && head -c 60000000 /dev/zero"#)));
+        assert_eq!(inner().saving()(&to).ok(), Some(60_000_000));
+        assert_eq!(std::fs::metadata(&to).unwrap().len(), 60_000_000);
+        assert_eq!(there(), 1);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }
 
@@ -653,5 +714,131 @@ mod window {
         ));
         close(&root, cx);
         assert!(drawn(cx, "panel-file-viewer"), "it can be tried again");
+    }
+
+    /// A process that reads any archive as one of the same files, and takes them out: `$1` is then `take`, and `$0` is
+    /// always the number of the file. What `cat` reads is the file itself, `hello` when it is the text of the archive.
+    fn archive() -> Command {
+        sh(concat!(
+            r#"bytes=$(cat)
+            case "$1 $0 $bytes" in
+              "take 0 "*) cat '"#,
+            env!("CARGO_MANIFEST_DIR"),
+            r#"/tests/fixtures/archive/shot.png' ;;
+              "take 1 "*) printf hello ;;
+              "take 2 "*) printf 'パスワードが付いているので、開けません。' >&2; exit 4 ;;
+              *hello) printf '{"text":"hello"}' ;;
+              *) printf '%s' '{"archive":{"files":4,"size":2048,"cut":false,"rows":[
+                {"name":"..","depth":0,"modified":null,"file":null},
+                {"name":"notes.txt","depth":1,"modified":null,"file":{"part":1,"size":5}},
+                {"name":"images","depth":0,"modified":null,"file":null},
+                {"name":"shot.png","depth":1,"modified":"2025/12/14 15:07:06","file":{"part":0,"size":98}},
+                {"name":"big.bin","depth":0,"modified":null,"file":{"part":3,"size":52428801}},
+                {"name":"secret.txt","depth":0,"modified":null,"file":{"part":2,"size":7}}
+              ]}}' ;;
+            esac"#
+        ))
+    }
+
+    fn archive_open<'a>(app: &'a mut TestAppContext, hub: &Server) -> (Entity<Root>, &'a mut VisualTestContext) {
+        let (root, cx) = window(app, hub, archive);
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-archive"));
+        (root, cx)
+    }
+
+    // Conditions 1 and 2 of #727.
+    #[test]
+    fn a_file_pressed_in_an_archive_opens_over_its_list_and_closing_it_goes_back_there() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = archive_open(&mut app, &hub);
+        assert!(drawn(
+            cx,
+            "file-viewer-facts ZIP ファイル · 2 B · ファイル 4 件 · 展開すると 2.0 KB"
+        ));
+
+        // A folder pressed hides what it holds, and shows it again.
+        click(&root, cx, "file-viewer-entry images");
+        assert!(!drawn(cx, "file-viewer-entry shot.png"));
+        assert!(drawn(cx, "file-viewer-entry notes.txt"));
+        click(&root, cx, "file-viewer-entry images");
+
+        let image = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| {
+                let detail = root.detail_ref().unwrap();
+                (
+                    detail.attached.as_ref().map(|image| image.name.clone()),
+                    detail.media.len(),
+                )
+            })
+        };
+        click(&root, cx, "file-viewer-entry shot.png");
+        assert_eq!(image(&root, cx), (Some("shot.png".into()), 1));
+        assert!(drawn(cx, "attached-viewer-stage"));
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert_eq!(image(&root, cx), (None, 0), "the image is not kept");
+        assert!(drawn(cx, "file-viewer-archive"), "the list is back");
+
+        click(&root, cx, "file-viewer-entry notes.txt");
+        assert!(drawn(cx, "file-viewer-text"));
+        click(&root, cx, "file-viewer-close");
+        assert!(drawn(cx, "file-viewer-archive"), "the list is back");
+        close(&root, cx);
+        assert!(
+            hub.routes().iter().all(|route| route.ends_with("a.zip")),
+            "the files in it are asked of no one: {:?}",
+            hub.routes()
+        );
+    }
+
+    // Conditions 4 and 5 of #727.
+    #[test]
+    fn a_file_in_an_archive_that_does_not_open_says_why_with_the_way_to_save_it() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = archive_open(&mut app, &hub);
+        click(&root, cx, "file-viewer-entry secret.txt");
+        assert!(drawn(cx, "file-viewer-said パスワードが付いているので、開けません。"));
+        assert!(drawn(cx, "file-viewer-save"));
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+
+        click(&root, cx, "file-viewer-entry big.bin");
+        assert!(drawn(
+            cx,
+            "file-viewer-said 大きすぎるので、中身は表示しません。表示できるのは 50MB までです。"
+        ));
+        assert!(drawn(cx, "file-viewer-save"));
+        assert!(!drawn(cx, "file-viewer-open-elsewhere"));
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-archive"));
+    }
+
+    // Condition 6 of #727: `notes.txt` is in `..` there.
+    #[test]
+    fn a_file_in_an_archive_is_saved_where_the_person_picks_and_nowhere_else() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = archive_open(&mut app, &hub);
+        let folder = std::env::temp_dir().join(format!("gasho-gpui-archive-{}", std::process::id()));
+        let picked = folder.join("in/picked.txt");
+        std::fs::create_dir_all(folder.join("in")).unwrap();
+        click(&root, cx, "file-viewer-entry-save notes.txt");
+        assert!(drawn(cx, "file-viewer-archive"), "the button does not open the file");
+        assert!(cx.did_prompt_for_new_path());
+        let to = picked.clone();
+        cx.simulate_new_path_selection(move |_| Some(to));
+        redraw(&root, cx);
+        assert_eq!(std::fs::read(&picked).unwrap(), b"hello");
+        for folder in [&folder, &folder.join("in")] {
+            assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1, "{folder:?}");
+        }
+        let notice = root.read_with(cx, |root, _| root.detail_ref().unwrap().notice.clone());
+        assert_eq!(notice.as_deref(), Some(&*format!("保存しました: {}", picked.display())));
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }
