@@ -1065,8 +1065,8 @@ mod tests {
                 waiting(root, "b", "r2", Op::Remove, cx);
                 root.plugins.connection_lost();
                 assert!(root.plugins.pending.is_empty());
-                assert_eq!(root.plugins.errors["a"], "接続が切れました。");
-                assert_eq!(root.plugins.errors["b"], "接続が切れました。");
+                assert_eq!(root.plugins.errors["a"], RESULT_LOST);
+                assert_eq!(root.plugins.errors["b"], RESULT_LOST);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1278,7 +1278,7 @@ mod tests {
             root.plugins.connection_lost();
             assert!(root.plugins.pending.is_empty());
             for lost in ["limit", "token"] {
-                assert_eq!(root.plugins.setting_errors[&key(lost)], "接続が切れました。", "{lost}");
+                assert_eq!(root.plugins.setting_errors[&key(lost)], RESULT_LOST, "{lost}");
             }
             // Connected again, only what is changed then is sent.
             let sent = connect_to(root, vec!["plugin.setting"], cx);
@@ -1316,7 +1316,7 @@ mod tests {
             assert_eq!(sent().expect("the change")["key"], "limit");
             root.plugins.connection_lost();
             assert!(!hidden(root));
-            assert_eq!(why(root).as_deref(), Some("接続が切れました。"));
+            assert_eq!(why(root).as_deref(), Some(RESULT_LOST));
 
             let sent = connect_to(root, KINDS.to_vec(), cx);
             change_and_remove(root, cx);
@@ -1620,7 +1620,7 @@ mod tests {
             root.plugins.connection_lost();
             assert!(root.plugins.pending.is_empty());
             assert!(!root.plugins.updating_all());
-            assert_eq!(root.plugins.errors["a"], "接続が切れました。");
+            assert_eq!(root.plugins.errors["a"], RESULT_LOST);
 
             let sent = connect_to(root, vec!["plugin.enable", "plugin.update"], cx);
             root.start_plugin_update_all(targets[..1].to_vec(), cx);
@@ -1637,7 +1637,10 @@ mod tests {
                 updating_first(root, targets, "r1", cx);
                 root.plugins.connection_lost();
                 let all = root.plugins.all.as_ref().unwrap();
-                assert_eq!(all.failures["a"], "1.1.0 に更新できませんでした。接続が切れました。");
+                assert_eq!(
+                    all.failures["a"],
+                    "1.1.0 に更新できませんでした。Gasho サーバーとの接続が切れたので、結果が分かりません。"
+                );
                 assert!(all.is_finished() && all.failures.len() == 1);
                 assert!(root.plugins.errors.is_empty());
             });
