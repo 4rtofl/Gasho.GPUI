@@ -870,7 +870,8 @@ impl Dialog {
             #[cfg(feature = "canary")]
             Self::Schedule(d) => {
                 let free = d.busy.is_none();
-                let today = gasho_gpui::schedule::day_of(d.now, d.offset);
+                let today = gasho_gpui::schedule::day_of(d.now, d.clock);
+                stops.push(control(Control::Close, free));
                 stops.push(control(
                     Control::ScheduleMonth(false),
                     free && d.month > gasho_gpui::schedule::first_of_month(today, 0),
@@ -1214,6 +1215,7 @@ fn title(
         .child(pressable(
             div()
                 .id("dialog-close")
+                .debug_selector(|| "dialog-close".into())
                 .flex_none()
                 .rounded(px(RADIUS_SM))
                 // The border its focus shows takes a pixel of the padding: it stays the same size.
