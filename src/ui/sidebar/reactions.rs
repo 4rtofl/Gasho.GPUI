@@ -111,11 +111,7 @@ fn fold_button(folded: bool, stop: &Stop, cx: &Context<Root>) -> impl IntoElemen
         .size(px(20.))
         .rounded(px(RADIUS_MD))
         .cursor_pointer()
-        .tooltip(tooltip::text(if folded {
-            "Reactions を開く"
-        } else {
-            "Reactions を畳む"
-        }))
+        .tooltip(tooltip::text(if folded { "開く" } else { "畳む" }))
         .on_click(cx.listener(|this, _, _, cx| this.toggle_fold_reactions(cx)))
         .hover_group(FOLD)
         .hover_now(|b| b.bg(SECONDARY()))

@@ -18,7 +18,7 @@ use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::Settings;
 use super::super::tab_stops::{KeyedExt, act};
-use super::super::{Detail, Live, Root, SidebarState, sidebar};
+use super::super::{Detail, Live, Root, SidebarState, sidebar, tooltip};
 
 /// The open session's 「＋」 has no items beyond 「ファイルを添付」: the box keeps its attach button.
 pub(in crate::ui) fn plus_items(_live: &Live) -> Vec<PlusItem> {
@@ -70,6 +70,7 @@ pub(in crate::ui) fn repo_button(root: &Root, _: &Live, _ordered: bool, cx: &Con
     let state = &root.sidebar;
     sidebar::section_button("repo-clone", "book-open", false, false)
         .debug_selector(|| "repo-clone".into())
+        .tooltip(tooltip::text("リポジトリを clone"))
         .on_click(cx.listener(|this, _, window, cx| {
             this.close_drawer(cx);
             this.open_clone(window, cx);

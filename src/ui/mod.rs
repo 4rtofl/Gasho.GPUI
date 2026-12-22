@@ -345,7 +345,10 @@ pub struct SidebarState {
     stops: tab_stops::Stops,
     /// The worktrees dropped under another heading, shown there until gasho-hub answers.
     placing: Vec<Placing>,
-    /// Why the last one dropped under another heading could not be put there, told under the worktrees' heading until
+    /// Those refused of a drop that others of are still in [`Self::placing`], and how many drops there were.
+    refused: Vec<Refused>,
+    drops: u64,
+    /// Why those dropped last under another heading could not be put there, told under the worktrees' heading until
     /// the task clears it ([`MOVE_ERROR`]) or another is dropped.
     move_error: Option<(SharedString, Task<()>)>,
     /// The window was narrower than [`sidebar::NARROW`] when last drawn: the sidebar is not beside the page then, but
@@ -367,8 +370,18 @@ struct Placing {
     request_id: String,
     key: String,
     heading: Option<String>,
-    /// The category it was dropped from.
+    /// The category it was dropped from, with its rows as they showed.
     from: String,
+    before: Vec<String>,
+    /// Which drop it is of, and its place among the rows of that.
+    drop: (u64, usize),
+}
+
+/// A row of a drop ([`Placing`]) that could not be put under another heading, told with the others of its drop.
+struct Refused {
+    key: String,
+    reason: String,
+    drop: (u64, usize),
 }
 
 impl SidebarState {
@@ -437,6 +450,8 @@ impl SidebarState {
             tip: sidebar::Tip::default(),
             focused: None,
             placing: Vec::new(),
+            refused: Vec::new(),
+            drops: 0,
             move_error: None,
             stops: tab_stops::Stops::default(),
             narrow: false,
@@ -3635,6 +3650,7 @@ impl Root {
             }
             InputEvent::Edited if index == DEVICE_NAME => self.device_name_edited(cx),
             InputEvent::Edited if index == SESSION_NAME => self.session_name_edited(cx),
+            InputEvent::Edited if index == WORKTREE_NAME => self.worktree_name_edited(cx),
             // The glyph follows the name written.
             InputEvent::Edited if index == REACTION_NAME => cx.notify(),
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
@@ -6214,23 +6230,36 @@ impl Root {
         let placing = self.sidebar.placing.remove(at);
         if !result.ok {
             self.unplace_held(&placing);
-            self.show_move_error(&placing.key, result.error.as_deref().unwrap_or("理由は不明です"), cx);
+            self.sidebar.refused.push(Refused {
+                key: placing.key,
+                reason: result.error.clone().unwrap_or_else(|| "理由は不明です".into()),
+                drop: placing.drop,
+            });
         }
+        self.tell_refused(cx);
         cx.notify();
     }
 
-    /// Tells under the worktrees' heading, for [`MOVE_ERROR`], that the worktree `key` could not be put under another
-    /// heading, and why: as gasho-web's `moveRow`, 「<name>」を移せませんでした（<reason>）。
-    fn show_move_error(&mut self, key: &str, reason: &str, cx: &mut Context<Self>) {
+    /// Tells under the worktrees' heading, for [`MOVE_ERROR`], that the worktrees `refused` could not be put under
+    /// another heading, and why: as gasho-web's `moveRow`, 「<name>」「<name>」を移せませんでした（<reason>、<reason>）。
+    fn show_move_error(&mut self, refused: &[Refused], cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
         let worktrees = live.machines.list.worktrees();
-        let title = worktrees
-            .iter()
-            .find(|e| e.key == key)
-            .map_or(key, WorktreeEntry::title);
-        let text = format!("「{title}」を移せませんでした（{reason}）。");
+        let mut names = String::new();
+        let mut reasons: Vec<&str> = Vec::new();
+        for r in refused {
+            let title = worktrees
+                .iter()
+                .find(|e| e.key == r.key)
+                .map_or(r.key.as_str(), WorktreeEntry::title);
+            names.push_str(&format!("「{title}」"));
+            if !reasons.contains(&r.reason.as_str()) {
+                reasons.push(&r.reason);
+            }
+        }
+        let text = format!("{names}を移せませんでした（{}）。", reasons.join("、"));
         let clear = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(MOVE_ERROR).await;
             this.update(cx, |this, cx| {
@@ -6759,11 +6788,6 @@ impl Root {
             .iter()
             .find(|m| m.connected && m.can_launch)
             .or_else(|| machines.first());
-        if machine.is_none() && placement == LaunchPlacement::Modal {
-            self.notice = Some("セッションを起動できる working server がありません".into());
-            cx.notify();
-            return;
-        }
         let machine = machine.map(|m| m.id.clone()).unwrap_or_default();
         self.sidebar.close_menus();
         self.open_launcher(&machine, "", placement, cx);
@@ -9324,7 +9348,12 @@ mod tests {
         });
         let key = worktree::key("m1", "/repo");
         root.update(&mut app, |root, cx| {
-            root.show_move_error(&key, "見出しがありません", cx)
+            let refused = Refused {
+                key,
+                reason: "見出しがありません".into(),
+                drop: (1, 0),
+            };
+            root.show_move_error(&[refused], cx)
         });
         let told = |app: &mut gpui::TestAppContext| {
             root.read_with(app, |root, _| {
