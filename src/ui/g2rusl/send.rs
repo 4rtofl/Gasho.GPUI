@@ -18,6 +18,7 @@ use gpui::{AnyElement, App, Entity, FontWeight, SharedString, WeakEntity, Window
 
 use super::card::Card;
 use super::parts::Ui;
+use super::player;
 use super::themed::themed;
 use crate::ui::Root;
 use crate::ui::anim::{HoverColorsExt, mix_oklab};
@@ -39,6 +40,7 @@ fn send_words(root: &WeakEntity<Root>, card: &Card, text: &Arc<str>, cx: &mut Ap
         return;
     }
     card.sending(text.clone());
+    player::leave(card);
     let sender = card.key.sender();
     let sent = root.update(cx, |root, cx| {
         // The conversation open is the card's: it is drawn there alone.

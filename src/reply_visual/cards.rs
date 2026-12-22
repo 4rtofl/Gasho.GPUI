@@ -10,10 +10,12 @@
 //! - [`path`]: a path as SVG writes it.
 //! - [`ticks`]: the numbers along the sides of a plot.
 //! - [`follow`]: numbers that go to where they are set little by little.
+//! - [`sound`]: the waves of its sound.
 
 pub mod follow;
 pub mod layout;
 pub mod path;
+pub mod sound;
 #[cfg(test)]
 mod tests;
 pub mod ticks;

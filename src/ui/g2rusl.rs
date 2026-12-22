@@ -13,7 +13,8 @@
 //! - [`parts`]: each part of its tree, drawn by [`parts::Ui::node`].
 //! - [`controls`]: those that set a value; [`send`]: the buttons that send.
 //! - [`picture`]: drawings and plots, drawn over the conversation so that their frames do not draw it again.
-//! - [`sound`] and [`scene`]: what stands for those for now.
+//! - [`sound`]: the button of a sound, and [`player`] what plays it.
+//! - [`scene`]: what stands for a solid for now.
 //! - [`live`]: what a card shows of now.
 
 pub(in crate::ui) mod card;
@@ -21,6 +22,7 @@ mod controls;
 mod live;
 mod parts;
 mod picture;
+mod player;
 mod scene;
 mod send;
 mod sound;
@@ -325,6 +327,7 @@ fn frame(md: &Md, key: &str, card: &Rc<Card>, path: &Path) -> AnyElement {
 /// how wide the card is.
 fn clock(ui: &Ui) -> AnyElement {
     let (card, root) = (ui.card.clone(), ui.md.cx.weak_entity());
+    card.root.replace(Some(root.clone()));
     let id = SharedString::from(format!("{}-g2-clock", ui.key));
     let over = Motion::new(id, Animation::new(STILL), move |_| {
         let (card, root) = (card.clone(), root.clone());

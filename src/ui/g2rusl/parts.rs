@@ -344,7 +344,7 @@ impl Ui<'_> {
             Part::Canvas(canvas) => picture::canvas(self, id, canvas),
             Part::Plot(plot) => picture::plot(self, id, plot),
             Part::Scene(_) => scene::scene(self, id),
-            Part::Sound(_) => sound::sound(self, id),
+            Part::Sound(played) => sound::sound(self, played),
             Part::Figure(spec) => self.figure(spec),
         }
     }
