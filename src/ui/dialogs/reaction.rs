@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The dialog that makes a Reaction (`automation.create`) and changes its name and emoji (`automation.edit`), as the
-//! Reactions' prototype draws it (4rtofl/Gasho.Epic#823): the glyph it will have, its name, the working server it is
-//! made on (only while two or more keep Reactions), and the emoji, 「絵文字なし」 (its name's initials) first. What it
+//! Reactions' prototype draws it (4rtofl/Gasho.Epic#823): the working server it is made on (only while two or more keep
+//! Reactions), the glyph it will have, its name, and the emoji, 「絵文字なし」 (its name's initials) first. What it
 //! does is decided in its conversation, after it is made.
 
 use std::rc::Rc;
@@ -71,6 +71,16 @@ impl ReactionDialog {
                 .was
                 .as_ref()
                 .is_none_or(|(was, emoji)| was != name || *emoji != self.emoji)
+    }
+
+    /// The emoji offered: one it was given elsewhere (`gasho-daemon automation edit --emoji`) has a cell of its own at
+    /// the end (gasho-web's `choices`).
+    fn choices(&self) -> Vec<SharedString> {
+        let was = self.was.as_ref().and_then(|(_, emoji)| emoji.as_deref());
+        let elsewhere = was.filter(|emoji| !EMOJIS.contains(emoji));
+        (EMOJIS.into_iter().chain(elsewhere))
+            .map(|emoji| SharedString::from(emoji.to_owned()))
+            .collect()
     }
 
     /// Whether the working server it is made on is picked: one is made, and two or more keep Reactions.
@@ -199,19 +209,21 @@ pub(super) fn render(
             (!busy).then_some(pick),
         )))
     });
+    let choices = d.choices();
     let picked = match &d.emoji {
         None => Some(0),
-        Some(emoji) => EMOJIS.iter().position(|e| e == emoji).map(|i| i + 1),
+        Some(emoji) => choices.iter().position(|e| e == emoji.as_str()).map(|i| i + 1),
     };
+    let offered = choices.clone();
     let emojis = Radios::new(
-        vec![!busy; EMOJIS.len() + 1],
+        vec![!busy; choices.len() + 1],
         picked,
         focus.get(&EMOJI),
         &focus.panel,
         cx,
-        |this, i, cx| {
+        move |this, i, cx| {
             if let Some(Dialog::Reaction(d)) = this.live_mut().and_then(|l| l.dialog.as_mut()) {
-                d.emoji = i.checked_sub(1).map(|i| EMOJIS[i].to_owned());
+                d.emoji = i.checked_sub(1).map(|i| offered[i].to_string());
                 cx.notify();
             }
         },
@@ -241,14 +253,17 @@ pub(super) fn render(
         .font_weight(FontWeight::MEDIUM)
         .text_color(MUTED_FG())
         .child(initial);
-    let cells = EMOJIS.iter().enumerate().map(|(i, e)| {
-        cell(i + 1, format!("reaction-emoji-{i}").into(), (*e).into())
+    let cells = choices.into_iter().enumerate().map(|(i, e)| {
+        cell(i + 1, format!("reaction-emoji-{i}").into(), e.clone())
             .text_size(px(20.))
-            .child(*e)
+            .child(e)
     });
-    let rows: Vec<gpui::Div> = std::iter::once(none.into_any_element())
+    let mut cells: Vec<gpui::AnyElement> = std::iter::once(none.into_any_element())
         .chain(cells.map(IntoElement::into_any_element))
-        .collect::<Vec<_>>()
+        .collect();
+    // The last row's cells are as wide as the others', as a grid's.
+    cells.resize_with(cells.len().next_multiple_of(COLUMNS), || div().into_any_element());
+    let rows: Vec<gpui::Div> = cells
         .chunks_mut(COLUMNS)
         .map(|row| {
             div().flex().gap_1().children(row.iter_mut().map(|cell| {
@@ -262,6 +277,7 @@ pub(super) fn render(
         .flex()
         .flex_col()
         .child(super::title(title, description, busy, focus.get(&Control::Close), cx))
+        .children(server)
         .child(
             div().mt_4().flex().items_center().gap_3().child(preview).child(
                 div()
@@ -270,7 +286,6 @@ pub(super) fn render(
                     .child(field_label("名前").child(inputs[REACTION_NAME].clone())),
             ),
         )
-        .children(server)
         .child(
             div()
                 .mt_4()

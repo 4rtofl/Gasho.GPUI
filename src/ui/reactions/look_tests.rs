@@ -343,7 +343,9 @@ fn an_emoji_not_offered_has_its_own_cell_at_the_end(app: &mut TestAppContext) {
         live(root).machines.list[0].automations.as_mut().unwrap()[0].emoji = Some("🦀".into())
     });
     edit(&root, cx);
-    assert!(at(cx, "reaction-emoji-23").is_some(), "after the 23 offered");
+    let elsewhere = at(cx, "reaction-emoji-23").expect("after the 23 offered");
+    let first = at(cx, "reaction-emoji-0").expect("offered");
+    assert_eq!(elsewhere.size, first.size, "as wide, alone in its row");
     let picked_look = border_alpha(cx, "reaction-emoji-23");
     assert!(picked_look > 0., "shown as the one picked");
     click(&root, cx, "reaction-emoji-0");

@@ -857,10 +857,10 @@ impl Dialog {
                 let field = inputs[REACTION_NAME].read(cx);
                 let free = d.busy.is_none();
                 stops.push(control(Control::Close, free));
-                stops.push((Stop::Field(REACTION_NAME), true));
                 if d.picks_server(live) {
                     stops.push(control(Control::ReactionServer, free));
                 }
+                stops.push((Stop::Field(REACTION_NAME), true));
                 stops.push(control(reaction::EMOJI, free));
                 stops.push(control(Control::Cancel, free));
                 stops.push(control(
