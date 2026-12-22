@@ -25,6 +25,7 @@ const KINDS: &[&str] = &[
     "account.login.cancel",
     "account.api.add",
     "screen.grant",
+    "automation.create",
 ];
 
 /// The working server m1, with the session s1, a worktree on the branch feat-a, and `accounts`.
@@ -467,6 +468,132 @@ fn a_senju_clicked_is_picked_and_the_arrows_go_on_from_it(app: &mut TestAppConte
     );
     press(&root, cx, "down");
     assert_eq!(grant(&root, cx).0.as_deref(), Some("d1"));
+}
+
+/// 「新しい Reaction」 open, with `servers` working servers that keep Reactions, m1 the first.
+#[cfg(feature = "canary")]
+fn open_new_reaction(root: &Entity<Root>, cx: &mut VisualTestContext, servers: usize) {
+    act(root, cx, |root, window, cx| {
+        let keeping = (1..=servers).map(|i| {
+            json!({"id": format!("m{i}"), "name": format!("box{i}"), "connected": true, "canReactions": true,
+                "automations": [], "sessions": []})
+        });
+        root.live_mut().expect("connected").machines.list =
+            serde_json::from_value(keeping.collect()).expect("the working servers");
+        root.open_reaction_dialog(None, window, cx);
+    });
+}
+
+/// The working server and the emoji picked in the dialog open, and whether it was sent (or could not be).
+#[cfg(feature = "canary")]
+fn reaction(root: &Entity<Root>, cx: &mut VisualTestContext) -> (String, Option<String>, bool) {
+    dialog(root, cx, |d| match d {
+        Dialog::Reaction(d) => (
+            d.machine.clone(),
+            d.emoji.clone(),
+            d.busy.is_some() || d.error.is_some(),
+        ),
+        _ => panic!("「新しい Reaction」 is open"),
+    })
+    .expect("a dialog is open")
+}
+
+// 6-17: the emoji of gasho-web's `ReactionDialog`: one stop, on the one picked, and the arrows pick in their rows of 8,
+// ←→ the one before or after and ↑↓ the one above or below, or the first or the last where there is none. Reactions are
+// a trial feature, Gasho Canary's.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn the_emoji_are_one_stop_and_the_arrows_pick_in_their_rows(app: &mut TestAppContext) {
+    use super::super::focus_ring::drawn as ring;
+
+    let (root, cx, next) = window(app, json!({}));
+    open_new_reaction(&root, cx, 1);
+    act(&root, cx, |root, _, cx| root.set_value(REACTION_NAME, "ci-fix", cx));
+    let mut stops = vec![Stop::Field(REACTION_NAME)];
+    stops.extend(controls([
+        Control::Choices(0),
+        Control::Cancel,
+        Control::Confirm,
+        Control::Close,
+    ]));
+    assert_eq!(round(&root, cx), stops);
+
+    tab_to(&root, cx, Control::Choices(0));
+    for (key, emoji) in [
+        ("left", None),
+        ("up", None),
+        ("right", Some("👀")),
+        ("right", Some("🩹")),
+        ("down", Some("🧹")),
+        ("down", Some("🔍")),
+        ("down", Some("🤝")),
+        ("right", Some("🤝")),
+        ("up", Some("🧭")),
+    ] {
+        let before = ring::times();
+        press(&root, cx, key);
+        let picked = ("m1".to_owned(), emoji.map(str::to_owned), false);
+        assert_eq!(reaction(&root, cx), picked, "{key}");
+        assert_eq!(at(&root, cx), Some(Stop::Control(Control::Choices(0))), "{key}");
+        assert!(
+            ring::times() > before && !ring::last_outline(),
+            "{key}: gasho-web's ring in its cell"
+        );
+    }
+    press(&root, cx, "enter space");
+    assert!(!reaction(&root, cx).2, "nothing is sent");
+
+    tab_to(&root, cx, Control::Confirm);
+    press(&root, cx, "enter");
+    let wire = next();
+    assert_eq!(
+        (&wire["type"], &wire["name"], &wire["emoji"]),
+        (&json!("automation.create"), &json!("ci-fix"), &json!("🧭"))
+    );
+    // While it is made, it stays as it was sent.
+    let cell = cx.debug_bounds("reaction-emoji-0").expect("the first emoji").center();
+    cx.simulate_click(cell, gpui::Modifiers::none());
+    draw(&root, cx);
+    assert_eq!(reaction(&root, cx).1.as_deref(), Some("🧭"));
+}
+
+// 6-17: with two working servers or more, Tab comes to which one it is made on, a browser's `<select>`: ↑↓ pick at once,
+// and Enter and Space open its list.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn the_working_server_a_reaction_is_made_on_is_picked_by_the_keys(app: &mut TestAppContext) {
+    let (root, cx, next) = window(app, json!({}));
+    open_new_reaction(&root, cx, 2);
+    let mut stops = vec![Stop::Field(REACTION_NAME)];
+    stops.extend(controls([
+        Control::ReactionServer,
+        Control::Choices(0),
+        Control::Cancel,
+        Control::Close,
+    ]));
+    assert_eq!(round(&root, cx), stops, "「作成する」 waits for a name");
+
+    tab_to(&root, cx, Control::ReactionServer);
+    for (keys, machine, list) in [
+        ("down", "m2", false),
+        ("up", "m1", false),
+        ("enter", "m1", true),
+        ("down enter", "m2", false),
+        ("space", "m2", true),
+        ("up space", "m1", false),
+        ("enter", "m1", true),
+        ("escape", "m1", false),
+    ] {
+        press(&root, cx, keys);
+        assert_eq!(reaction(&root, cx), (machine.to_owned(), None, false), "{keys}");
+        assert_eq!(cx.debug_bounds("reaction-server-list").is_some(), list, "{keys}");
+        assert_eq!(at(&root, cx), Some(Stop::Control(Control::ReactionServer)), "{keys}");
+    }
+    press(&root, cx, "down");
+    act(&root, cx, |root, _, cx| root.set_value(REACTION_NAME, "ci-fix", cx));
+    tab_to(&root, cx, Control::Confirm);
+    press(&root, cx, "enter");
+    assert_eq!(next()["machine"], "m2");
 }
 
 // 8-16: gasho-web's dialogs give the focus back to what had it (`lib/focus-back.ts`).
