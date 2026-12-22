@@ -2528,8 +2528,8 @@ impl Root {
             cx.new(|cx| launch_field(CLONE_REPO, cx)),
             cx.new(|cx| launch_field(CLONE_AS, cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
-            cx.new(|cx| TextInput::new(false, "", "新しい見出しの名前", cx).field().tab_stop()),
-            cx.new(|cx| TextInput::new(false, "", "見出しの名前", cx).field().tab_stop()),
+            cx.new(|cx| settings::heading_field("新しい見出しの名前", cx)),
+            cx.new(|cx| settings::heading_field("見出しの名前", cx)),
             cx.new(|cx| TextInput::new(false, "", "feat/", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
@@ -3625,6 +3625,7 @@ impl Root {
                         window.focus_next(cx);
                     }
                     focus_ring::moved_by_key(window, cx);
+                    self.write_heading_tabbed(window, cx);
                     return;
                 }
                 // Past the last field, or back from the first, through the sidebar's tiles, where it has them.
@@ -5428,6 +5429,8 @@ impl Render for Root {
                         | Popover::Plus
                 )
             ) && self.focus.is_focused(window))
+            // So did the list of the Reactions behind 「＋N」.
+            && !(self.reactions.more_open && self.focus.is_focused(window))
             && !self.toolbar_focus.has(window)
         {
             // gasho-web's settings put the keys in none of their fields by themselves: their search box lights as it is
@@ -6835,6 +6838,8 @@ impl Root {
                 if self.sidebar.filter_open && !m.modified() && self.filter_key(&keystroke.key, window, cx) => {}
             "up" | "down" | "home" | "end" | "enter" | "space"
                 if self.sidebar.more_open && !m.modified() && self.more_key(&keystroke.key, window, cx) => {}
+            "up" | "down" | "home" | "end" | "enter" | "space"
+                if self.reactions.more_open && !m.modified() && self.reactions_more_key(&keystroke.key, cx) => {}
             "escape" if self.modal_open() => self.close_modal(cx),
             "escape" if viewing => self.close_viewer(cx),
             "left" if viewing => self.step_viewer(-1, cx),
@@ -6878,7 +6883,9 @@ impl Root {
                     cx.notify();
                 }
             }
-            "tab" if self.tab_home_tiles(keystroke, window, cx) || self.tab_controls(keystroke, window, cx) => {}
+            "tab" if self.tab_home_tiles(keystroke, window, cx) || self.tab_controls(keystroke, window, cx) => {
+                self.write_heading_tabbed(window, cx)
+            }
             "tab"
                 if !m.control
                     && !m.alt
@@ -8336,11 +8343,16 @@ impl Root {
     /// Keeps `pick` for the next message, and `close`s the popover it was picked in.
     fn pick(&mut self, pick: pickers::Pick, close: bool, cx: &mut Context<Self>) {
         if let pickers::Pick::More(more) = pick {
-            // The list stays open, the keys on its first row.
+            // The list stays open, the keys on the model picked among the others, else on the first of them, or back
+            // on 「その他のモデル」 (gasho-web's `openMore` and `back`).
             if let Some(detail) = self.detail_mut() {
                 detail.models_more = more;
             }
-            self.list_keys.active = Some(0);
+            let row = self.box_pickers().and_then(|p| {
+                let to = if more { &*p.model } else { pickers::MORE };
+                p.models.iter().position(|m| m.id == to)
+            });
+            self.list_keys.active = Some(row.unwrap_or(usize::from(more)));
             cx.notify();
             return;
         }
