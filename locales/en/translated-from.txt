@@ -1093,8 +1093,8 @@ home-did-delete-unnamed 7a74b779 e6b8fda0
 home-did-delete-worktree 94e8b512 4b42fdb8
 home-did-delete-worktree-force eee88245 d46f53ad
 home-did-deny 11095d97 da404deb
-home-did-disable-plugin b7d121af 7ee9ee31
-home-did-enable-plugin e7d4e72d cc0288c5
+home-did-disable-plugin b7d121af 1bb689cb
+home-did-enable-plugin e7d4e72d 96ac686f
 home-did-end-outside 7990bf13 65b4155a
 home-did-end-terminal 98513144 c6adfd55
 home-did-fork ea6c8ab5 c0f2c3d3

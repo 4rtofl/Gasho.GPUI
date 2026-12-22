@@ -138,8 +138,8 @@ home-did-screen-times-on-others = { $count ->
     [one] { $count } screen action · { $device } and others
    *[other] { $count } screen actions · { $device } and others
 }
-home-did-enable-plugin = Turned on a plugin
-home-did-disable-plugin = Turned off a plugin
+home-did-enable-plugin = Enabled a plugin
+home-did-disable-plugin = Disabled a plugin
 home-did-move-plugin = Changed a plugin’s working servers
 home-did-set-plugin = Changed a plugin setting
 home-did-add-plugin = Added a plugin
