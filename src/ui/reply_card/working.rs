@@ -344,6 +344,24 @@ fn work_steps_view(
                 StepState::Current if !open => step_now(&row_key, &s.calls, drawn).map(IntoElement::into_any_element),
                 _ => None,
             };
+            let description = if s.calls.is_empty() {
+                description
+            } else {
+                // egpui's row takes the focus itself: it is marked inside it, from its title's line, above this, for Tab
+                // to bring it into view.
+                let id = format!("work-step-{row_key}");
+                let mark = drawn.detail.marks.stop(id.clone(), cx);
+                let row = mark
+                    .drawn(div().id(SharedString::from(id.clone())))
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .top(px(-24. * drawn.scale))
+                    .child(mark.mark(format!("{id}-mark").into()));
+                let description = div().relative().flex().flex_col().children(description).child(row);
+                Some(description.into_any_element())
+            };
             let opens = (!s.calls.is_empty()).then(|| {
                 let (card, step) = (turn_key.to_owned(), key.clone());
                 let content = state.drawn_open(&key, now).then(|| {
@@ -499,6 +517,8 @@ fn told_fold(key: &str, told: &str, open: bool, drawn: &Drawn<'_>, cx: &Context<
     };
     let scale = drawn.scale;
     let toggle = key.to_owned();
+    let id = SharedString::from(format!("working-told-{key}"));
+    let stop = drawn.detail.stops.stop(id.clone(), cx);
     let blocks = drawn.detail.transcript_cache.card_markdown(told);
     let body = div()
         .text_size(chat_px(14., scale))
@@ -513,7 +533,24 @@ fn told_fold(key: &str, told: &str, open: bool, drawn: &Drawn<'_>, cx: &Context<
             scale,
             cx,
         ));
-    div()
+    let fold = smooth_accordion(
+        id.clone(),
+        div()
+            .w_full()
+            .min_w_0()
+            .truncate()
+            .text_size(chat_px(14., scale))
+            .font_weight(FontWeight::NORMAL)
+            .line_height(relative(RELAXED))
+            .child(title),
+        open,
+        true,
+        cx.listener(move |this, _, _, cx| this.toggle_told(&toggle, cx)),
+        body,
+        cx,
+    )
+    .focus_handle(&stop.focus);
+    stop.drawn(div().id(SharedString::from(format!("{id}-line"))))
         .debug_selector(|| "working-told".into())
         .mt_2()
         .border_t_1()
@@ -522,22 +559,7 @@ fn told_fold(key: &str, told: &str, open: bool, drawn: &Drawn<'_>, cx: &Context<
         .pt(px(6.))
         .flex()
         .flex_col()
-        .child(smooth_accordion(
-            SharedString::from(format!("working-told-{key}")),
-            div()
-                .w_full()
-                .min_w_0()
-                .truncate()
-                .text_size(chat_px(14., scale))
-                .font_weight(FontWeight::NORMAL)
-                .line_height(relative(RELAXED))
-                .child(title),
-            open,
-            true,
-            cx.listener(move |this, _, _, cx| this.toggle_told(&toggle, cx)),
-            body,
-            cx,
-        ))
+        .child(fold)
 }
 
 /// The work the session runs in the background, in the conversation (`BackgroundList`), under `title`: each with how

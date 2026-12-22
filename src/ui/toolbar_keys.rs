@@ -71,12 +71,18 @@ impl ToolbarFocus {
 }
 
 impl Root {
-    /// Nothing in the window has the focus, as what had it is no longer drawn: a button under the message box that
-    /// can no longer be pressed, or is gone, gives it up as a browser's `button` does (its focus fixup rule), and the
-    /// screen's first field takes the keys, as with nothing focused. Else the keys would come to the button once it is
-    /// back: Enter to the stop button that the send button turns into as it sends.
+    /// Nothing in the window has the focus, as what had it is no longer drawn: a button under the message box or around
+    /// the conversation, or one of the page shown, that can no longer be pressed, or is gone, gives it up as a browser's
+    /// `button` does (its focus fixup rule), and the screen's first field takes the keys, as with nothing focused. Else
+    /// the keys would come to the button once it is back: Enter to the stop button that the send button turns into as it
+    /// sends.
     pub(super) fn focus_lost(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
-        if self.toolbar_focus.has(window) {
+        let of_session = matches!(&self.screen, Screen::Connected(live) if live.detail.as_ref().is_some_and(|detail| {
+            detail.over.focused(window)
+                || detail.viewer_stops.focused(window)
+                || (live.shown_turns().is_some() && detail.stops.focused(window))
+        }));
+        if of_session || self.toolbar_focus.has(window) {
             window.blur(cx);
             // gpui draws nothing anew for what its focus-lost listeners do: the field takes the keys on the next frame.
             window.on_next_frame(|window, _| window.refresh());

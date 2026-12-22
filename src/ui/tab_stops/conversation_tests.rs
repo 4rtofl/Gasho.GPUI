@@ -423,7 +423,8 @@ fn enter_goes_to_the_latest_message_and_the_button_gives_up_the_focus_as_it_goes
     settle(&root, cx);
     assert!(detail(&root, cx, Detail::near_end));
     assert_eq!(at(&root, cx), message_box());
-    assert!(!over(&round_from_the_box(&root, cx, false)).contains(&"to-latest"));
+    tab(&root, cx, true);
+    assert_ne!(at(&root, cx), "over:to-latest", "gone from before the box");
 }
 
 // gasho-web's `PageControls`: ‹ ›, each tick and 「一覧」 are `<button>`s, › `disabled` on the latest page and ‹ on the

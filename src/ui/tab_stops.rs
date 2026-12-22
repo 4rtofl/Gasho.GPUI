@@ -16,7 +16,7 @@ use gpui::{
 };
 
 use super::dialogs::Dialog;
-use super::focus_ring::FocusRingExt;
+use super::focus_ring::{FocusRingExt, Ringed};
 use super::{Popover, Root, Route, Screen};
 
 /// Enter and Space, as a `button` takes them.
@@ -30,6 +30,8 @@ pub(super) const LINK_KEYS: &[&str] = &["enter"];
 pub(super) struct Stop {
     pub(super) focus: FocusHandle,
     layout: ScrollHandle,
+    /// What scrolls it into view, of a control that is in none of the conversation's ([`Stops::stop_in`]).
+    pub(super) within: Option<ScrollHandle>,
 }
 
 impl Stop {
@@ -37,6 +39,7 @@ impl Stop {
         Self {
             focus: cx.focus_handle().tab_stop(true),
             layout: ScrollHandle::new(),
+            within: None,
         }
     }
 
@@ -80,6 +83,19 @@ impl Stop {
     ) -> E {
         presses(self.drawn(control), &self.focus, keys, act)
     }
+
+    /// `control`, a `button` doing `act`, ringed while the keys brought the focus to it. While it is `disabled`
+    /// (`None`) the keys do not come to it, and it gives up the focus it had ([`Root::focus_lost`]).
+    pub(super) fn button<E: StatefulInteractiveElement + Styled + IntoElement + 'static>(
+        &self,
+        control: E,
+        act: Option<impl Fn(&mut Window, &mut App) + 'static>,
+    ) -> Ringed<E> {
+        match act {
+            Some(act) => self.presses(control, BUTTON_KEYS, act).focus_ring(Some(&self.focus)),
+            None => control.focus_ring(None),
+        }
+    }
 }
 
 /// The focus of each control of a screen the keys come to, by its id, made as it is first drawn.
@@ -98,6 +114,18 @@ impl Stops {
             .borrow_mut()
             .entry(id.into())
             .or_insert_with(|| Stop::new(cx))
+            .clone()
+    }
+
+    /// The control `id`, which `within` scrolls into view.
+    pub(super) fn stop_in(&self, id: impl Into<SharedString>, within: &ScrollHandle, cx: &App) -> Stop {
+        self.0
+            .borrow_mut()
+            .entry(id.into())
+            .or_insert_with(|| Stop {
+                within: Some(within.clone()),
+                ..Stop::new(cx)
+            })
             .clone()
     }
 
@@ -281,8 +309,9 @@ impl Root {
         }
     }
 
-    /// Takes Tab (Shift+Tab `back`) round the controls of a plugin's detail or of the accounts' list alone, while it
-    /// is open over any screen, as gasho-web's dialog and popover hold the focus: true where it did.
+    /// Takes Tab (Shift+Tab `back`) round the controls of an image open over the window, of a plugin's detail or of the
+    /// accounts' list alone, while it is open over any screen, as gasho-web's dialogs and popover hold the focus: true
+    /// where it did.
     pub(super) fn tab_held(&self, back: bool, window: &mut Window, cx: &mut App) -> bool {
         let Screen::Connected(live) = &self.screen else {
             return false;
@@ -291,19 +320,26 @@ impl Root {
             .then(|| self.plugins.grid.detail_focus.as_ref())
             .flatten();
         let accounts = self.accounts.open && !self.modal_open();
-        if !(accounts || detail.is_some()) || self.palette.is_some() || self.menu.is_some() || self.sidebar.drawer {
+        let viewed = (live.detail.as_ref()).filter(|detail| detail.viewing() && !self.modal_open());
+        if !(accounts || detail.is_some() || viewed.is_some())
+            || self.palette.is_some()
+            || self.menu.is_some()
+            || self.sidebar.drawer
+        {
             return false;
         }
-        round_until(back, window, cx, |window, cx| match detail {
-            Some(detail) => detail.contains_focused(window, cx),
-            None => self.accounts.has_focus(window, cx),
+        round_until(back, window, cx, |window, cx| match (viewed, detail) {
+            (Some(viewed), _) => viewed.viewer_stops.focused(window),
+            (None, Some(detail)) => detail.contains_focused(window, cx),
+            (None, None) => self.accounts.has_focus(window, cx),
         });
         super::focus_ring::moved_by_key(window, cx);
         true
     }
 
-    /// Whether the focus is on a control of the accounts' list, a plugin's detail or the screen shown, which the render
-    /// leaves where it is: a control that is no longer drawn keeps the focus, so those of a screen left count for none.
+    /// Whether the focus is on a control of the accounts' list, a plugin's detail, an image open over the window or the
+    /// screen shown, which the render leaves where it is: a control that is no longer drawn keeps the focus, so those of
+    /// a screen left count for none.
     pub(super) fn screen_control_focused(&self, window: &Window, cx: &App) -> bool {
         let Screen::Connected(live) = &self.screen else {
             return matches!(self.screen, Screen::Pair | Screen::Retry) && self.auth_stops.focused(window);
@@ -316,6 +352,7 @@ impl Root {
                     .detail_focus
                     .as_ref()
                     .is_some_and(|f| f.contains_focused(window, cx)))
+            || (live.detail.as_ref()).is_some_and(|detail| detail.viewing() && detail.viewer_stops.focused(window))
             || match live.route {
                 Route::Devices => self.devices.stops.focused(window),
                 Route::Accounts => self.accounts.has_focus(window, cx),
@@ -325,9 +362,10 @@ impl Root {
                 Route::Plugins => {
                     grid.stops.focused(window) || grid.tab_focus.as_ref().is_some_and(|f| f.is_focused(window))
                 }
-                // The conversation's controls, egpui's steps in it, and the cards of questions'.
+                // The conversation's controls, those around it, egpui's steps in it, and the cards of questions'.
                 Route::Session { .. } => live.detail.as_ref().is_some_and(|detail| {
                     detail.stops.focused(window)
+                        || detail.over.focused(window)
                         || self.marked_focused(detail, window, cx).is_some()
                         || detail.focused_question(window).is_some()
                 }),
@@ -354,15 +392,36 @@ impl Root {
     }
 
     fn focus_into_accounts(&self, window: &mut Window, cx: &mut App) {
-        if !self.accounts.open || self.accounts.has_focus(window, cx) {
-            return;
+        if self.accounts.open {
+            focus_into(window, cx, |window, cx| self.accounts.has_focus(window, cx));
         }
-        let before = window.focused(cx);
-        window.blur(cx);
-        if !round_until(false, window, cx, |window, cx| self.accounts.has_focus(window, cx))
-            && let Some(before) = before
-        {
-            window.focus(&before, cx);
+    }
+
+    /// Moves the focus to the first control of an image as it opens over the window, and back to what had it as it
+    /// closes, as gasho-web's dialog does.
+    pub(super) fn sync_viewer_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = window.focused(cx).unwrap_or_else(|| self.focus.clone());
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        if detail.viewing() {
+            if detail.viewer_opener.is_some() {
+                return;
+            }
+            detail.viewer_opener = Some(focused);
+            // Among the controls as the frame being drawn has them.
+            let root = cx.weak_entity();
+            window.defer(cx, move |window, cx| {
+                root.update(cx, |root, cx| root.focus_into_viewer(window, cx)).ok();
+            });
+        } else if let Some(opener) = detail.viewer_opener.take() {
+            self.focus_back(&opener, window, cx);
+        }
+    }
+
+    fn focus_into_viewer(&self, window: &mut Window, cx: &mut App) {
+        if let Some(detail) = self.detail_ref().filter(|detail| detail.viewing()) {
+            focus_into(window, cx, |window, _| detail.viewer_stops.focused(window));
         }
     }
 }
@@ -473,6 +532,21 @@ impl Root {
             self.sidebar.drawer,
             self.modal_open()
         )
+    }
+}
+
+/// Moves the focus to the first control drawn that `held` says is one of those it holds, unless it is on one: where none
+/// is, it stays where it was.
+fn focus_into(window: &mut Window, cx: &mut App, held: impl Fn(&Window, &App) -> bool) {
+    if held(window, cx) {
+        return;
+    }
+    let before = window.focused(cx);
+    window.blur(cx);
+    if !round_until(false, window, cx, held)
+        && let Some(before) = before
+    {
+        window.focus(&before, cx);
     }
 }
 
@@ -1116,6 +1190,13 @@ pub(super) mod session_tests {
         })
     }
 
+    /// Tab goes on from 「最新の発言へ」, which is after the conversation while it is not at its end.
+    fn pass_to_latest(root: &Entity<Root>, cx: &mut VisualTestContext, back: bool) {
+        if at(root, cx) == "over:to-latest" {
+            tab(root, cx, back);
+        }
+    }
+
     // As a browser brings the control the focus comes to into view: the first fold, at the top of a conversation
     // taller than the window, and the last, at its bottom.
     #[gpui::test]
@@ -1131,6 +1212,7 @@ pub(super) mod session_tests {
 
         for (back, id) in [(false, first), (true, last), (false, first)] {
             tab(&root, cx, back);
+            pass_to_latest(&root, cx, back);
             assert_eq!(at(&root, cx), format!("session:{id}"));
             let (stop, view) = bounds_of(&root, cx, id);
             assert!(
@@ -1349,6 +1431,7 @@ pub(super) mod session_tests {
         assert_eq!(at(&root, cx), "session:fold-1-0", "at the top");
 
         tab(&root, cx, true);
+        pass_to_latest(&root, cx, true);
         let link = stop_at(&root, cx);
         assert!(link.ends_with("-link-0"), "round to the last: {link}");
         let (area, view) = bounds_of(&root, cx, &link);
