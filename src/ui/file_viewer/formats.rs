@@ -7,11 +7,17 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::model::{Model, read_glb, read_obj, read_stl};
+use super::{MAX_BYTES, TOO_LARGE};
+
 /// What the bytes of a file are read into, by the process that reads them (`reader.rs`), for the window to draw.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum Contents {
     Text(String),
+    Model(Box<Model>),
+    /// Why the file cannot be read: it has a password, or is broken.
+    Refused(String),
     /// The bytes are not of the format.
     Unknown,
 }
@@ -28,14 +34,37 @@ pub(super) struct Format {
 }
 
 /// The first that takes a file's name reads the file. A text goes by any name, and is told by its bytes: it is the last.
-static FORMATS: &[Format] = &[Format {
-    id: "text",
-    takes: |_| true,
-    // As gasho-daemon reads one for the file panel.
-    max_bytes: 1024 * 1024,
-    too_large: "この形式の中身は表示できません（テキストのファイルなら、1MB まで表示できます）。",
-    read: text,
-}];
+static FORMATS: &[Format] = &[
+    Format {
+        id: "stl",
+        takes: |name| has_extension(name, &["stl"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        read: read_stl,
+    },
+    Format {
+        id: "obj",
+        takes: |name| has_extension(name, &["obj"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        read: read_obj,
+    },
+    Format {
+        id: "glb",
+        takes: |name| has_extension(name, &["glb"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        read: read_glb,
+    },
+    Format {
+        id: "text",
+        takes: |_| true,
+        // As gasho-daemon reads one for the file panel.
+        max_bytes: 1024 * 1024,
+        too_large: "この形式の中身は表示できません（テキストのファイルなら、1MB まで表示できます）。",
+        read: text,
+    },
+];
 
 impl Format {
     pub(super) fn of(name: &str) -> Option<&'static Format> {
@@ -60,6 +89,16 @@ pub(super) fn extension(name: &str) -> Option<&str> {
     name.rsplit_once('.')
         .map(|(_, extension)| extension)
         .filter(|extension| !extension.is_empty())
+}
+
+/// Whether the extension of the file `name` is one of `extensions`, whatever its case.
+fn has_extension(name: &str, extensions: &[&str]) -> bool {
+    extension(name).is_some_and(|extension| extensions.iter().any(|other| extension.eq_ignore_ascii_case(other)))
+}
+
+/// Whether the file `name` is a 3D model, which is seen in the Viewer also when what is in it is a text.
+pub(super) fn is_model(name: &str) -> bool {
+    has_extension(name, &["stl", "obj", "glb"])
 }
 
 /// What kind of file `name` is, by its extension: 「ZIP ファイル」.

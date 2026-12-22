@@ -1850,6 +1850,7 @@ dependencies = [
  "gpui_platform",
  "icu_normalizer",
  "icu_segmenter",
+ "image",
  "indexmap",
  "libc",
  "markdown",

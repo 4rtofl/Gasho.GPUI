@@ -1,0 +1,128 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! An obj: a text of corners and of the faces between them. y is up, as most programs write one. Its colors are in files
+//! beside it, which are not read, and it does not tell what it is measured in.
+
+use std::collections::HashMap;
+
+use super::{BROKEN, Look, Model, PLAIN, Read, Shape, UNPAINTED, lines, three, unit};
+
+/// A corner of a face, by the numbers of where it is and of which way it faces, from 0.
+type Corner = (usize, Option<usize>);
+
+pub(super) fn read(bytes: &[u8]) -> Read<Model> {
+    let mut points = Vec::new();
+    let mut normals = Vec::new();
+    let mut shape = Shape::default();
+    let mut known: HashMap<Corner, u32> = HashMap::new();
+    for mut words in lines(bytes) {
+        match words.next() {
+            Some(b"v") => points.push(three(&mut words).ok_or(BROKEN)?),
+            Some(b"vn") => {
+                let normal = three(&mut words).ok_or(BROKEN)?.map(|side| side as f32);
+                normals.push(unit(normal).unwrap_or_default());
+            }
+            Some(b"f") => {
+                let mut face = Vec::new();
+                let mut numbers = Vec::new();
+                for word in words.take_while(|word| !word.starts_with(b"#")) {
+                    let corner = corner(word, points.len(), normals.len()).ok_or(BROKEN)?;
+                    let point = points[corner.0];
+                    face.push(point);
+                    numbers.push(match known.get(&corner) {
+                        Some(&number) => number,
+                        None => {
+                            let look = Look {
+                                normal: corner.1.map_or(UNPAINTED.normal, |normal| normals[normal]),
+                                ..UNPAINTED
+                            };
+                            let number = shape.corner(point, look)?;
+                            known.insert(corner, number);
+                            number
+                        }
+                    });
+                }
+                if face.len() < 3 {
+                    return Err(BROKEN.into());
+                }
+                for triangle in cut(&face) {
+                    shape.triangle(triangle.map(|corner| numbers[corner]))?;
+                }
+            }
+            _ => {}
+        }
+    }
+    shape.paint(PLAIN);
+    shape.finish(false)
+}
+
+/// `1`, `1/2`, `1/2/3` or `1//3`: where it is, where it is on a picture and which way it faces.
+fn corner(word: &[u8], points: usize, normals: usize) -> Option<Corner> {
+    let mut numbers = std::str::from_utf8(word).ok()?.split('/');
+    let point = numbered(numbers.next()?, points)?;
+    let normal = match numbers.nth(1) {
+        Some(number) if !number.is_empty() => Some(numbered(number, normals)?),
+        _ => None,
+    };
+    Some((point, normal))
+}
+
+/// What a face calls `number`, of the `count` read so far: they count from 1, or back from the last with a minus.
+fn numbered(number: &str, count: usize) -> Option<usize> {
+    let at = match number.parse::<i64>().ok()? {
+        0 => return None,
+        number @ 1.. => number - 1,
+        number => number + count as i64,
+    };
+    usize::try_from(at).ok().filter(|&at| at < count)
+}
+
+/// The triangles of a face, by the numbers of its corners. One of more than three corners may turn inward, as an L does:
+/// a triangle is cut off at a corner that turns outward and has no other within it, until three are left.
+fn cut(face: &[[f64; 3]]) -> Vec<[usize; 3]> {
+    // Which way it faces: the longest side of that is the axis it is seen along.
+    let mut normal = [0.; 3];
+    for (a, b) in face.iter().zip(face.iter().cycle().skip(1)) {
+        for (axis, side) in normal.iter_mut().enumerate() {
+            let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+            *side += (a[u] - b[u]) * (a[v] + b[v]);
+        }
+    }
+    let along = (1..3).fold(0, |most, axis| {
+        if normal[axis].abs() > normal[most].abs() {
+            axis
+        } else {
+            most
+        }
+    });
+    let (u, v) = ((along + 1) % 3, (along + 2) % 3);
+    let turn = |a: usize, b: usize, c: usize| {
+        let [a, b, c] = [a, b, c].map(|corner| face[corner]);
+        ((b[u] - a[u]) * (c[v] - a[v]) - (b[v] - a[v]) * (c[u] - a[u])) * normal[along].signum()
+    };
+    let mut left: Vec<usize> = (0..face.len()).collect();
+    let mut triangles = Vec::with_capacity(face.len().saturating_sub(2));
+    while left.len() > 3 {
+        let count = left.len();
+        let about = |at: usize| [left[(at + count - 1) % count], left[at], left[(at + 1) % count]];
+        let outward = (0..count).find(|&at| {
+            let [a, b, c] = about(at);
+            // One on a side of the triangle is within it too: past it, the face turns inward.
+            let within = |other: usize| {
+                [a, b, c].iter().all(|&corner| face[corner] != face[other])
+                    && turn(a, b, other) >= 0.
+                    && turn(b, c, other) >= 0.
+                    && turn(c, a, other) >= 0.
+            };
+            turn(a, b, c) > 0. && !left.iter().any(|&other| within(other))
+        });
+        // A face that crosses itself may have none.
+        let at = outward.unwrap_or(1);
+        triangles.push(about(at));
+        left.remove(at);
+    }
+    triangles.extend(<[usize; 3]>::try_from(left).ok());
+    triangles
+}

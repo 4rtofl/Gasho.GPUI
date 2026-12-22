@@ -1786,6 +1786,7 @@ fn render_file(
                 })
                 .when(lines.is_some(), |b| {
                     b.child(view_options(files, has_views(path) && draft.is_none(), cx))
+                        .children(trial::panel_file_button(detail, path, cx))
                 }),
         );
     }

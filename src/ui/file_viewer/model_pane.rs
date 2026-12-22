@@ -1,0 +1,381 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! A 3D model in the Viewer, which a drag turns and the wheel zooms. It is drawn apart from the window
+//! (`model/draw.rs`), one picture after another: a rough one as it is moved, which is there soon, and a fine one once it
+//! is left alone.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use gasho_gpui::dashboard::grouped;
+use gasho_gpui::image_view::{WHEEL_LINE, wheel_factor};
+use gpui::{
+    Bounds, Context, CursorStyle, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent,
+    Pixels, Point, RenderImage, ScrollEvent, Task, canvas, div, img, prelude::*, px,
+};
+use image::{Frame as ImageFrame, RgbaImage};
+
+use super::super::Root;
+use super::super::dock_panel::panel_button;
+use super::super::tooltip;
+use super::Stage;
+use super::model::Model;
+use super::model::draw::{Frame, View, draw};
+
+/// A model of more triangles is drawn with no more pixels than the window's as it is moved, whatever the screen's.
+const MANY: usize = 100_000;
+/// The most samples a fine picture has: beyond, one to a pixel.
+const MOST_SAMPLES: usize = 16_000_000;
+
+/// The ways to look at it that a button goes back to.
+const VIEWS: [(&str, &str, &str, View); 3] = [
+    (
+        "file-viewer-front",
+        "正面",
+        "正面の向きと、全体が収まる大きさに戻す",
+        View::FRONT,
+    ),
+    (
+        "file-viewer-top",
+        "上",
+        "上から見る向きにして、全体が収まる大きさに戻す",
+        View::TOP,
+    ),
+    (
+        "file-viewer-side",
+        "横",
+        "右から見る向きにして、全体が収まる大きさに戻す",
+        View::SIDE,
+    ),
+];
+
+/// A picture of the model: how it is looked at, and how finely.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Look {
+    view: View,
+    frame: Frame,
+}
+
+struct Drawing {
+    look: Look,
+    /// Set once it is of no use, to stop it.
+    unwanted: Arc<AtomicBool>,
+    _drawing: Task<()>,
+}
+
+impl Drop for Drawing {
+    fn drop(&mut self) {
+        self.unwanted.store(true, Ordering::Relaxed);
+    }
+}
+
+pub(super) struct ModelPane {
+    model: Arc<Model>,
+    pub(super) view: View,
+    /// The box, as last laid out, and how many of the screen's pixels one of the window's takes.
+    stage: Option<(Bounds<Pixels>, f32)>,
+    /// Where the pointer was as the model is dragged.
+    drag: Option<Point<Pixels>>,
+    drawn: Option<(Look, Arc<RenderImage>)>,
+    drawing: Option<Drawing>,
+}
+
+/// `length` with four digits that tell something, or all of those before the point: 12.5, 0.01235, 1235.
+fn length(length: f64) -> String {
+    if length == 0. {
+        return "0".into();
+    }
+    if !(1e-6..1e9).contains(&length) {
+        return format!("{length:.3e}");
+    }
+    let decimals = (3. - length.log10().floor()).max(0.) as usize;
+    let digits = format!("{length:.decimals$}");
+    if decimals == 0 {
+        return digits;
+    }
+    digits.trim_end_matches('0').trim_end_matches('.').into()
+}
+
+impl ModelPane {
+    pub(super) fn new(model: Model) -> Self {
+        Self {
+            model: Arc::new(model),
+            view: View::FRONT,
+            stage: None,
+            drag: None,
+            drawn: None,
+            drawing: None,
+        }
+    }
+
+    /// The rough picture to draw of it as it is looked at now, and the fine one, once the box is laid out.
+    fn looks(&self) -> Option<[Look; 2]> {
+        let (bounds, device) = self.stage?;
+        let frame = |scale: f32| Frame {
+            width: (f32::from(bounds.size.width) * scale).round() as usize,
+            height: (f32::from(bounds.size.height) * scale).round() as usize,
+            smooth: 1,
+        };
+        let mut fine = frame(device);
+        let rough = if self.model.count() > MANY {
+            frame(device.min(1.))
+        } else {
+            fine
+        };
+        if rough.width == 0 || rough.height == 0 {
+            return None;
+        }
+        if fine.width * fine.height * 4 <= MOST_SAMPLES {
+            fine.smooth = 2;
+        }
+        Some([rough, fine].map(|frame| Look { view: self.view, frame }))
+    }
+
+    /// The picture to draw next, when the one that is there is not what is to be seen.
+    fn wanted(&self) -> Option<Look> {
+        let [rough, fine] = self.looks()?;
+        match &self.drawn {
+            Some((drawn, _)) if *drawn == fine => None,
+            Some((drawn, _)) if *drawn == rough => self.drag.is_none().then_some(fine),
+            _ => Some(rough),
+        }
+    }
+
+    /// How the picture that is there looks at it.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn drawn_view(&self) -> Option<View> {
+        self.drawn.as_ref().map(|(look, _)| look.view)
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn is_drawing(&self) -> bool {
+        self.drawing.is_some()
+    }
+
+    /// How deep, how wide and how high it is.
+    fn size(&self) -> String {
+        let [width, height, depth] = self.model.size.map(length);
+        let unit = if self.model.meters { " m" } else { "" };
+        format!("縦 {depth} × 横 {width} × 高さ {height}{unit}")
+    }
+
+    pub(super) fn render(&self, cx: &Context<Root>) -> impl IntoElement + use<> {
+        let root = cx.entity().downgrade();
+        let dragged = self.drag.is_some().then(|| root.clone());
+        div()
+            .id("file-viewer-model")
+            .debug_selector(|| "file-viewer-model".into())
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .cursor(if self.drag.is_some() {
+                CursorStyle::ClosedHand
+            } else {
+                CursorStyle::OpenHand
+            })
+            .children(self.drawn.as_ref().map(|(_, picture)| {
+                img(picture.clone())
+                    .debug_selector(|| "file-viewer-model-drawn".into())
+                    .absolute()
+                    .size_full()
+                    .object_fit(ObjectFit::Fill)
+            }))
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let device = window.scale_factor();
+                        cx.defer(move |cx| {
+                            let _ = root.update(cx, |this, cx| this.viewed_model_laid_out(bounds, device, cx));
+                        });
+                    },
+                    // Wherever the pointer goes in the window, until the button is let go of.
+                    move |_, _, window, _| {
+                        let Some(root) = dragged else {
+                            return;
+                        };
+                        let moved = root.clone();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                            if phase.bubble() {
+                                let _ = moved.update(cx, |this, cx| this.drag_viewed_model(event, cx));
+                            }
+                        });
+                        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                            if phase.bubble() && event.button == MouseButton::Left {
+                                let _ =
+                                    root.update(cx, |this, cx| this.change_viewed_model(cx, |pane| pane.drag = None));
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    this.change_viewed_model(cx, |pane| pane.drag = Some(event.position));
+                }),
+            )
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                let up = f32::from(event.delta.pixel_delta(px(WHEEL_LINE)).y);
+                this.zoom_viewed_model(wheel_factor(up, event.modifiers.control), event.position, cx);
+                cx.stop_propagation();
+            }))
+            .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
+                this.zoom_viewed_model(1. + event.delta, event.position, cx);
+                cx.stop_propagation();
+            }))
+    }
+
+    /// Under the box: how large the model is, how many triangles it is made of, and the ways to look at it.
+    pub(super) fn render_options(&self, cx: &Context<Root>) -> impl IntoElement + use<> {
+        let size = self.size();
+        let count = format!("三角形 {} 個", grouped(self.model.count() as u64));
+        let (size_selector, count_selector) =
+            (format!("file-viewer-size {size}"), format!("file-viewer-count {count}"));
+        div()
+            .flex_1()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x_3()
+            .gap_y_2()
+            .child(
+                div()
+                    .id("file-viewer-size")
+                    .debug_selector(move || size_selector)
+                    .when(!self.model.meters, |b| {
+                        b.tooltip(tooltip::text(
+                            "このファイルには長さの単位が書かれていない。3D プリントのソフトの多くは mm と読む",
+                        ))
+                    })
+                    .child(size),
+            )
+            .child(div().debug_selector(move || count_selector).child(count))
+            .children(self.model.pictures_missing.then(|| {
+                div()
+                    .debug_selector(|| "file-viewer-pictures-missing".into())
+                    .child("読めない絵柄は、色だけで表示しています。")
+            }))
+            .child(
+                div()
+                    .ml_auto()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .children(VIEWS.map(|(id, name, tip, view)| {
+                        panel_button(id, true)
+                            .debug_selector(move || id.into())
+                            .tooltip(tooltip::text(tip))
+                            .child(name)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.change_viewed_model(cx, |pane| pane.view = view);
+                            }))
+                    })),
+            )
+    }
+}
+
+impl Root {
+    fn viewed_model(&mut self) -> Option<&mut ModelPane> {
+        match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
+            Stage::Model(pane) => Some(pane.as_mut()),
+            _ => None,
+        }
+    }
+
+    pub(super) fn change_viewed_model(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut ModelPane)) {
+        if let Some(pane) = self.viewed_model() {
+            change(pane);
+            self.draw_viewed_model(cx);
+            cx.notify();
+        }
+    }
+
+    fn viewed_model_laid_out(&mut self, bounds: Bounds<Pixels>, device: f32, cx: &mut Context<Self>) {
+        let stage = Some((bounds, device));
+        if self.viewed_model().is_some_and(|pane| pane.stage != stage) {
+            self.change_viewed_model(cx, |pane| pane.stage = stage);
+        }
+    }
+
+    fn drag_viewed_model(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        self.change_viewed_model(cx, |pane| {
+            // Let go of outside the window.
+            if event.pressed_button != Some(MouseButton::Left) {
+                pane.drag = None;
+            } else if let Some(last) = pane.drag.replace(event.position) {
+                let by = event.position - last;
+                pane.view = pane.view.turned([by.x.into(), by.y.into()]);
+            }
+        });
+    }
+
+    /// Zooms the model by `factor` about `at`, in the window.
+    fn zoom_viewed_model(&mut self, factor: f32, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.change_viewed_model(cx, |pane| {
+            if let Some((bounds, _)) = pane.stage {
+                let at = at - bounds.center();
+                let size = [bounds.size.width.into(), bounds.size.height.into()];
+                pane.view = pane.view.zoomed(factor, [at.x.into(), at.y.into()], size);
+            }
+        });
+    }
+
+    /// Draws the next picture of the model, unless one is being drawn.
+    fn draw_viewed_model(&mut self, cx: &mut Context<Self>) {
+        let Some(pane) = self.viewed_model() else {
+            return;
+        };
+        let next = pane.wanted();
+        if let Some(drawing) = &pane.drawing {
+            // A rough one is shown all the same: what is moved without a stop would otherwise not be seen to move.
+            if drawing.look.frame.smooth > 1 && next != Some(drawing.look) {
+                drawing.unwanted.store(true, Ordering::Relaxed);
+            }
+            return;
+        }
+        let Some(look) = next else {
+            return;
+        };
+        let (model, unwanted) = (pane.model.clone(), Arc::new(AtomicBool::new(false)));
+        let asked = unwanted.clone();
+        let drawn = cx.background_executor().spawn(async move {
+            let Frame { width, height, .. } = look.frame;
+            let pixels = draw(&model, look.view, look.frame, &asked)?;
+            let picture = RgbaImage::from_raw(width as u32, height as u32, pixels)?;
+            Some(Arc::new(RenderImage::new([ImageFrame::new(picture)])))
+        });
+        let drawing = cx.spawn(async move |this, cx| {
+            let drawn = drawn.await;
+            this.update(cx, |this, cx| this.viewed_model_drawn(look, drawn, cx))
+                .ok();
+        });
+        pane.drawing = Some(Drawing {
+            look,
+            unwanted,
+            _drawing: drawing,
+        });
+    }
+
+    /// The picture being drawn is there; none, when it was stopped or could not be drawn.
+    fn viewed_model_drawn(&mut self, look: Look, drawn: Option<Arc<RenderImage>>, cx: &mut Context<Self>) {
+        let Some(pane) = self.viewed_model() else {
+            return;
+        };
+        let stopped = pane
+            .drawing
+            .take()
+            .is_some_and(|drawing| drawing.unwanted.load(Ordering::Relaxed));
+        match drawn {
+            Some(picture) => pane.drawn = Some((look, picture)),
+            None if stopped => {}
+            // Nor could it be the next time.
+            None => return,
+        }
+        self.draw_viewed_model(cx);
+        cx.notify();
+    }
+}
