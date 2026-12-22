@@ -45,7 +45,7 @@ use gpui::{
 use super::agent_activity::{self, Part, Status, Title};
 use super::anim::{self, Motion, Slots, mix_oklab, motion_reduced};
 use super::clock::Clock;
-use super::detail::{self, Files, Layout, chat_px, place, pretty, result_label, tool_summary};
+use super::detail::{self, CallShown, Files, Layout, chat_px, place, tool_summary};
 use super::icons::icon;
 use super::session_tabs::agent_mark_sized;
 use super::stepper::StepperState;
@@ -675,20 +675,16 @@ fn first_line(text: &str) -> &str {
     }
 }
 
-/// A call's id, its tool, its input and its result, as the conversation has them.
+/// A call's id, its tool and its input, as the conversation has them.
+#[derive(Default)]
 struct CallOf<'a> {
     id: Option<&'a str>,
     name: &'a str,
     input: &'a str,
     summary: Option<&'a str>,
-    result: Option<(&'a str, bool)>,
 }
 
 fn call_of<'a>(call: &Call, entries: &'a [TranscriptEntry]) -> CallOf<'a> {
-    let result = call.result.and_then(|at| match &entries[at.entry].blocks[at.block] {
-        TranscriptBlock::ToolResult { content, is_error, .. } => Some((content.as_str(), *is_error)),
-        _ => None,
-    });
     match &entries[call.at.entry].blocks[call.at.block] {
         TranscriptBlock::ToolUse {
             id,
@@ -701,15 +697,8 @@ fn call_of<'a>(call: &Call, entries: &'a [TranscriptEntry]) -> CallOf<'a> {
             name,
             input,
             summary: summary.as_deref(),
-            result,
         },
-        _ => CallOf {
-            id: None,
-            name: "",
-            input: "",
-            summary: None,
-            result,
-        },
+        _ => CallOf::default(),
     }
 }
 
@@ -736,50 +725,20 @@ fn step_title(step: &TurnStep, entries: &[TranscriptEntry]) -> Title {
 /// What a step shows open (`details`): what was said on the way; or a call's input and its result, a skill's arguments
 /// and that it began (`callParts` with `skills`).
 fn step_parts(step: &TurnStep, entries: &[TranscriptEntry]) -> Vec<Part> {
-    let part = |label: &str, text: &str| Part {
-        label: label.to_owned(),
-        text: text.to_owned(),
-        error: false,
-    };
-    let call = match step {
-        TurnStep::Said(_) => return vec![part("途中の発言", said_text(step, entries))],
-        TurnStep::Call(call) => call_of(call, entries),
-    };
-    let or_none = |text: &str| {
-        if text.is_empty() {
-            "（出力なし）".to_owned()
-        } else {
-            text.to_owned()
-        }
-    };
-    let result = |shown: &dyn Fn(&str) -> (String, String)| match call.result {
-        None => part("結果", "（まだありません）"),
-        Some((content, true)) => Part {
-            label: result_label(content, true),
-            text: or_none(content),
-            error: true,
-        },
-        Some((content, false)) => {
-            let (label, text) = shown(content);
-            Part {
-                label,
-                text,
-                error: false,
-            }
-        }
-    };
-    if call.name == turns::SKILL_TOOL
-        && let Some((_, args)) = turns::skill_call(call.input)
-    {
-        return vec![
-            part("引数", if args.is_empty() { "（なし）" } else { &args }),
-            result(&|content| ("結果".to_owned(), or_none(&turns::skill_result_text(content)))),
-        ];
+    match step {
+        TurnStep::Said(_) => vec![Part {
+            label: "途中の発言".into(),
+            text: said_text(step, entries).to_owned(),
+            error: false,
+        }],
+        TurnStep::Call(call) => (CallShown::of(call, entries, true).parts().into_iter())
+            .map(|part| Part {
+                label: part.label,
+                text: part.text.into_owned(),
+                error: part.error,
+            })
+            .collect(),
     }
-    vec![
-        part("入力", &pretty(call.input)),
-        result(&|content| (result_label(content, false), or_none(content))),
-    ]
 }
 
 /// What the header says of how the turn goes, at its right before the time: the pulse and the shimmer while it is
