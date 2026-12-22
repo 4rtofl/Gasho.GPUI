@@ -15,6 +15,7 @@ use gpui::{
 
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
+use super::scrollbar::ScrollbarsExt;
 use super::theme::{MUTED_FG, RADIUS_XL, TwText, border};
 use super::{MediaEntry, Root, Screen, enter, icons::icon, tooltip};
 
@@ -379,7 +380,8 @@ pub(super) fn render(
                 .overflow_y_scroll()
                 .px(px(if wide { 16. } else { 8. }))
                 .pb(px(if wide { 16. } else { 8. }))
-                .child(div().flex().flex_col().gap_2().child(stage).children(info)),
+                .child(div().flex().flex_col().gap_2().child(stage).children(info))
+                .scrollbars(),
         );
     enter::backdrop(
         "attached-viewer-backdrop",

@@ -30,7 +30,7 @@ use super::theme::{MUTED_FG, border_hover};
 use gasho_gpui::motion::ease;
 
 /// `::-webkit-scrollbar { width: 6px; height: 6px }`: the thumb's thickness, and the room the content gives up for it.
-const THICKNESS: f32 = 6.;
+pub(super) const THICKNESS: f32 = 6.;
 /// Chromium's shortest thumb, for a `::-webkit-scrollbar-thumb` of no length of its own: 17px on gasho-web, at any
 /// length of the bar.
 const MIN_THUMB: f32 = 17.;
@@ -68,6 +68,7 @@ fn scrollbars(scroller: Stateful<Div>) -> Scrollbars {
         id: ElementId::NamedChild(Arc::new(id), "scrollbars".into()),
         scroller: Some(Scroller::Div(scroller)),
         handle: None,
+        beside: false,
         element: None,
         layout: Layout::default(),
     }
@@ -91,6 +92,7 @@ pub(super) fn list_scrollbars(id: impl Into<ElementId>, frame: Div, scroll: impl
         id: id.into(),
         scroller: Some(Scroller::List(frame, Rc::new(scroll))),
         handle: None,
+        beside: false,
         element: None,
         layout: Layout::default(),
     }
@@ -144,6 +146,8 @@ pub(super) struct Scrollbars {
     id: ElementId,
     scroller: Option<Scroller>,
     handle: Option<ScrollHandle>,
+    /// [`Scrollbars::beside_content`].
+    beside: bool,
     element: Option<AnyElement>,
     layout: Layout,
 }
@@ -153,6 +157,23 @@ impl Scrollbars {
     pub(super) fn handle(mut self, handle: &ScrollHandle) -> Self {
         self.handle = Some(handle.clone());
         self
+    }
+
+    /// Lays the bar in the room the content leaves at its side, which is as wide or wider: the content gives up none,
+    /// and lies the same with the bar and without (`scrollbar-gutter: stable both-edges`).
+    pub(super) fn beside_content(mut self) -> Self {
+        self.beside = true;
+        self
+    }
+}
+
+/// The scroller's style.
+impl Styled for Scrollbars {
+    fn style(&mut self) -> &mut StyleRefinement {
+        match self.scroller.as_mut().expect("styled before it is laid out") {
+            Scroller::Div(scroller) => scroller.style(),
+            Scroller::List(frame, _) => frame.style(),
+        }
     }
 }
 
@@ -365,7 +386,7 @@ impl Element for Scrollbars {
                 );
                 let borders = borders(style);
                 // Taffy gives up the room on every axis that scrolls, where Chromium does on those that overflow.
-                if gutter.x || gutter.y {
+                if (gutter.x || gutter.y) && !self.beside {
                     style.scrollbar_width = Some(px(THICKNESS).into());
                 }
                 let element = scroller.track_scroll(&handle).into_any_element();
@@ -374,7 +395,7 @@ impl Element for Scrollbars {
             Scroller::List(mut frame, list) => {
                 let style = frame.style();
                 let borders = borders(style);
-                if gutter.y {
+                if gutter.y && !self.beside {
                     style.padding.right = Some(px(THICKNESS).into());
                 }
                 (

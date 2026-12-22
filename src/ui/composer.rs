@@ -46,6 +46,7 @@ use super::pickers::{self, Pickers};
 use super::plus_menu;
 use super::reply_card;
 use super::rich_text::{Inlines, Piece, rich_text};
+use super::scrollbar::{Scrollbars, ScrollbarsExt};
 use super::session_pages::{self, ComposerPages};
 use super::tab_stops::{act, act_on_key_down};
 use super::theme::*;
@@ -320,7 +321,7 @@ fn render_requests(
     tall: Pixels,
     screens: Option<&[MachineInfo]>,
     cx: &Context<Root>,
-) -> gpui::Stateful<gpui::Div> {
+) -> Scrollbars {
     div()
         .id("permissions")
         .min_h_0()
@@ -369,6 +370,8 @@ fn render_requests(
                 _ => render_permission(i, request, detail, prefix, agent, held, cx).into_any_element(),
             }
         }))
+        .scrollbars()
+        .handle(&detail.permission_scroll)
 }
 
 /// What the pages put at the top of the message box, or of the card that takes its place (gasho-web's `paging.top`):
@@ -911,7 +914,8 @@ fn render_terminal_answer(
                                         })),
                                 )
                             })
-                    })),
+                    }))
+                    .scrollbars(),
             )
         })
         .child(
@@ -1139,7 +1143,8 @@ fn render_permission(
                             .text_size(px(11.))
                             .leading_relaxed()
                             .text_color(alpha(FOREGROUND(), 0xcc))
-                            .child(mono_text(clip(&request.input, 20_000))),
+                            .child(mono_text(clip(&request.input, 20_000)))
+                            .scrollbars(),
                     )
                 }),
         )
@@ -1428,7 +1433,9 @@ fn render_questions(
                 .children(
                     (questions.iter().enumerate())
                         .map(|(q, question)| render_question(asks, q, question, form, controls, held, cx)),
-                ),
+                )
+                .scrollbars()
+                .handle(&controls.scroll),
         )
         .child(
             div()
@@ -1669,7 +1676,8 @@ fn render_question(
                     .text_size(px(11.))
                     .leading_relaxed()
                     .text_color(NEUTRAL_300())
-                    .child(mono_text(preview)),
+                    .child(mono_text(preview))
+                    .scrollbars(),
             )
         })
 }
@@ -1915,7 +1923,8 @@ fn render_plan(
                 .border_1()
                 .border_color(border())
                 .bg(rgba(0x00000033))
-                .child(render_markdown(&format!("plan-{}", request.id), plan, detail, cx)),
+                .child(render_markdown(&format!("plan-{}", request.id), plan, detail, cx))
+                .scrollbars(),
         )
         .map(|b| {
             if revising {
@@ -2192,7 +2201,8 @@ fn render_background(
                                 )
                             }),
                         )
-                })),
+                }))
+                .scrollbars(),
         )
         // What the last stop said (`border-t border-white/[0.06] px-3.5 py-2 text-xs`).
         .children(detail.stop_said.as_ref().map(|(said, error)| {

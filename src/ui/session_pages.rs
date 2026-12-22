@@ -43,6 +43,7 @@ use super::input::TextInput;
 use super::markdown_view::{self, Look};
 use super::reactions;
 use super::reply_card::{self, CardsOf};
+use super::scrollbar::ScrollbarsExt;
 use super::theme::*;
 use super::{Detail, INPUT, Live, PAGE_QUERY, Pending, PendingState, Root, Route, Screen};
 
@@ -1181,7 +1182,10 @@ pub(super) fn render(
                         .pt_6()
                         .pb(px(PAGE_END + under))
                         .child(body),
-                )),
+                ))
+                .scrollbars()
+                .handle(&paging.scroll)
+                .beside_content(),
         )
         // Over the message box, which has the ticks at its top: over the end of the page.
         .when_some(pill, |b, pill| {
@@ -3109,7 +3113,9 @@ fn turn_list(
                             .text_color(MUTED_FG())
                             .child("当てはまるやりとりはありません"),
                     )
-                }),
+                })
+                .scrollbars()
+                .handle(&paging.list_scroll),
         )
 }
 
