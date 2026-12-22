@@ -43,6 +43,7 @@ use super::input::TextInput;
 use super::markdown_view::{self, Look};
 use super::reactions;
 use super::reply_card::{self, CardsOf};
+use super::scrollbar::ScrollbarsExt;
 use super::theme::*;
 use super::{Detail, INPUT, Live, PAGE_QUERY, Pending, PendingState, Root, Route, Screen};
 
@@ -1181,7 +1182,10 @@ pub(super) fn render(
                         .pt_6()
                         .pb(px(PAGE_END + under))
                         .child(body),
-                )),
+                ))
+                .scrollbars()
+                .handle(&paging.scroll)
+                .beside_content(),
         )
         // Over the message box, which has the ticks at its top: over the end of the page.
         .when_some(pill, |b, pill| {
@@ -3131,7 +3135,9 @@ fn turn_list(
                             .text_color(MUTED_FG())
                             .child("当てはまるやりとりはありません"),
                     )
-                }),
+                })
+                .scrollbars()
+                .handle(&paging.list_scroll),
         )
 }
 
@@ -4972,7 +4978,8 @@ mod card_tests {
         assert_eq!(bounds(cx, "waiting-steps-heading").top(), card.top() + px(24.));
         let width = f32::from(pages.size.width);
         let column_right = pages.left() + px((width + COLUMN) / 2.);
-        let out = 324_f32.min((width - COLUMN) / 2. - 16.);
+        // `100cqw`: less the room the pages' box keeps for its scrollbar on each side.
+        let out = 324_f32.min((width - 12. - COLUMN) / 2. - 16.);
         assert!(
             (aside.right() - column_right - px(out)).abs() < px(0.5),
             "{aside:?} in {pages:?}"
@@ -5052,6 +5059,8 @@ mod card_tests {
         );
         assert!(bounds(cx, "waiting-steps-list").size.height > bounds(cx, "waiting-steps-scroll").size.height);
         assert!(bounds(cx, "waiting-steps-scroll").top() > bounds(cx, "waiting-steps-heading").bottom());
+        let thumbs = super::super::scrollbar::thumbs_on("waiting-steps-scroll-page-0");
+        assert_eq!(thumbs.map(|thumbs| thumbs.len()), Some(1), "its scrollbar");
 
         let card = bounds(cx, "reply-card");
         let scroll = root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.scroll.clone());

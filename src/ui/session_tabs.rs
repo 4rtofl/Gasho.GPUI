@@ -126,14 +126,13 @@ pub(super) struct TabList {
     kind: TabKind,
 }
 
-/// A `session.pin` not answered yet: refused, the tabs of its worktree go back to the order they were in
-/// (4rtofl/Gasho.Web#370).
+/// A `session.pin` not answered yet: refused, its tab goes back where it was (4rtofl/Gasho.Web#370).
 struct Pinning {
     request_id: String,
-    /// [`worktree::key`] of the worktree.
-    worktree: String,
-    /// The order kept for its tabs before; none while they were in the order they started.
-    before: Option<Vec<String>>,
+    machine: String,
+    session_id: String,
+    /// The tabs of its worktree before, in the order they showed.
+    before: Vec<String>,
     /// Whether it pins the tab or unpins it.
     pinned: bool,
 }
@@ -360,6 +359,8 @@ impl Root {
             return;
         };
         let (key, _, shown) = tab_lists(m, s, &self.tab_sort);
+        let before = [&shown.pinned, &shown.others, &shown.reaction];
+        let before: Vec<String> = before.into_iter().flatten().cloned().collect();
         let but = |list: Vec<String>| list.into_iter().filter(|id| id != session_id);
         let tab = [session_id.to_owned()];
         let (pinned_ids, others, reaction) = (but(shown.pinned), but(shown.others), but(shown.reaction));
@@ -376,11 +377,11 @@ impl Root {
         });
         match sent {
             Ok(request_id) => {
-                let before = self.tab_sort.order.get(&key).cloned();
                 let kept = worktree::remember_order(order, self.tab_sort.saved(&key));
                 self.tab_sort.pinning.push(Pinning {
                     request_id,
-                    worktree: key.clone(),
+                    machine: machine.to_owned(),
+                    session_id: session_id.to_owned(),
                     before,
                     pinned,
                 });
@@ -391,8 +392,8 @@ impl Root {
         cx.notify();
     }
 
-    /// The answer to a `session.pin`, if `request_id` is one's (gasho-web's `pinSession`): refused, the tabs go back to
-    /// the order they were in (4rtofl/Gasho.Web#370), and why shows at the top of the screen.
+    /// The answer to a `session.pin`, if `request_id` is one's (gasho-web's `pinSession`): refused, its tab alone goes
+    /// back where it was among those of its list (4rtofl/Gasho.Web#370), and why shows at the top of the screen.
     pub(super) fn pin_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
         let pinning = &mut self.tab_sort.pinning;
         let Some(at) = pinning.iter().position(|p| p.request_id == request_id) else {
@@ -402,7 +403,22 @@ impl Root {
         if result.ok {
             return;
         }
-        self.keep_tab_order(pinning.worktree, pinning.before);
+        let tabs = match &self.screen {
+            Screen::Connected(live) => live.machines.session(&pinning.machine, &pinning.session_id),
+            _ => None,
+        }
+        .map(|(m, s)| tab_lists(m, s, &self.tab_sort));
+        if let Some((key, started, mut shown)) = tabs {
+            for kind in [TabKind::Pinned, TabKind::Others, TabKind::Reaction] {
+                let list = shown.list_mut(kind);
+                if list.contains(&pinning.session_id) {
+                    *list = worktree::put_back(list, &pinning.session_id, &pinning.before);
+                }
+            }
+            let next = shown.flat();
+            let kept = (next != started.flat()).then(|| worktree::remember_order(next, self.tab_sort.saved(&key)));
+            self.keep_tab_order(key, kept);
+        }
         let failed = if pinning.pinned {
             "タブを固定できませんでした。"
         } else {
@@ -3342,8 +3358,8 @@ mod dragging {
     }
 
     // gasho-web's `pin` and `pinSession` (4rtofl/Gasho.Web#370): pinned, a tab goes after the pinned ones; unpinned,
-    // before the others, at once; gasho-daemon keeps which are, for every screen. Refused, the tabs go back to the order
-    // they were in, and why shows at the top of the screen.
+    // before the others, at once; gasho-daemon keeps which are, for every screen. Refused, the tab goes back where it
+    // was, and why shows at the top of the screen.
     #[cfg(feature = "canary")]
     #[test]
     fn a_tab_pinned_from_its_menu_goes_after_the_pinned_and_back_where_it_was_when_that_is_refused() {
@@ -3398,9 +3414,39 @@ mod dragging {
         assert_eq!((&sent["sessionId"], &sent["pinned"]), (&json!("s1"), &json!(false)));
         assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s3", "s1", "s2"]))]));
         answer(&root, cx, &sent, json!({"ok": false}), None);
-        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s1", "s3", "s2"]))]));
+        // The order they start in, the pinned ones first: nothing is kept.
+        assert_eq!(saved(&path), BTreeMap::new());
         assert_eq!(shown(cx, &three), ["s1", "s3", "s2"]);
         assert_eq!(notice(&root, cx).as_deref(), Some("タブの固定を解除できませんでした。"));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // gasho-web's `putBack`: refused, only the tab pinned goes back, before the one it was before; the others stay in
+    // the order they were dragged into while the answer was awaited.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn a_tab_refused_to_be_pinned_goes_back_alone_among_the_tabs_moved_meanwhile() {
+        let (url, next) = ws_hub(&["session.pin"]);
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_of(&mut app, &path, &four(&[]), 1400.);
+        root.update(cx, |root, cx| {
+            connect_for_test(root, &url, cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+
+        pick_pin(&root, cx, "s3");
+        let sent = next();
+        assert_eq!(shown(cx, &FOUR), ["s3", "s1", "s2", "s4"]);
+        let s2 = tab(cx, "s2").center();
+        drag(&root, cx, "s1", s2);
+        assert_eq!(shown(cx, &FOUR), ["s3", "s2", "s1", "s4"]);
+
+        answer(&root, cx, &sent, json!({"ok": false}), None);
+        settle(&root, cx);
+        assert_eq!(shown(cx, &FOUR), ["s2", "s1", "s3", "s4"]);
+        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s2", "s1", "s3", "s4"]))]));
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 

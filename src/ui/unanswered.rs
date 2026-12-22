@@ -245,22 +245,26 @@ mod tests {
     }
 
     #[test]
-    fn a_worktree_put_under_a_heading_as_the_connection_was_lost_says_so_there() {
+    fn the_worktrees_put_under_a_heading_as_the_connection_was_lost_say_so_there_together() {
         let mut app = TestAppContext::single();
         let root = app.new(|cx| root_for_test("m1", "s1", cx));
         root.update(&mut app, |root, cx| {
             live(root).machines.list = vec![machine()].into();
-            root.sidebar.placing.push(Placing {
-                request_id: "r1".into(),
-                key: worktree::key("m1", "/app-old"),
-                heading: Some("h2".into()),
-                from: "h1".into(),
-            });
+            for (at, path) in ["/app-old", "/app-wt"].into_iter().enumerate() {
+                root.sidebar.placing.push(Placing {
+                    request_id: format!("r{at}"),
+                    key: worktree::key("m1", path),
+                    heading: Some("h2".into()),
+                    from: "h1".into(),
+                    before: Vec::new(),
+                    drop: (1, at),
+                });
+            }
             lost(root, cx);
-            assert!(root.sidebar.placing.is_empty(), "the row is back under its heading");
+            assert!(root.sidebar.placing.is_empty(), "the rows are back under their heading");
             assert_eq!(
                 root.sidebar.move_error.as_ref().map(|(text, _)| text.to_string()),
-                Some(format!("「old」を移せませんでした（{RESULT_LOST}）。"))
+                Some(format!("「old」「wt」を移せませんでした（{RESULT_LOST}）。"))
             );
         });
     }

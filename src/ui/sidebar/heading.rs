@@ -177,8 +177,9 @@ pub(super) fn render(
         })
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(move |this, event: &MouseDownEvent, _, _| {
-                this.press_sorted(SortList::Groups, &press, event.position)
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                this.press_sorted(SortList::Groups, &press, event.position);
+                this.keep_from_drawer(cx);
             }),
         )
         .on_click(cx.listener(move |this, _, _, cx| {
