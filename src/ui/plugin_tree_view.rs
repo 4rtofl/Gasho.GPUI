@@ -15,6 +15,7 @@ use gasho_gpui::plugin_tree::{
 };
 use gpui::{AnyElement, App, Div, Entity, FontWeight, Rgba, SharedString, Window, div, prelude::*, px};
 
+use super::anim::{HoverColorsExt, Hovered};
 use super::icons::{self, icon};
 use super::input::TextInput;
 use super::theme::*;
@@ -85,7 +86,7 @@ fn framed() -> Div {
         .py(px(8.))
 }
 
-fn small_button(id: SharedString, label: String, style: ButtonStyle, enabled: bool) -> gpui::Stateful<Div> {
+fn small_button(id: SharedString, label: String, style: ButtonStyle, enabled: bool) -> Hovered<gpui::Stateful<Div>> {
     let (ground, words) = match style {
         ButtonStyle::Primary => (Some(PRIMARY()), PRIMARY_FG()),
         ButtonStyle::Secondary => (Some(SECONDARY()), FOREGROUND()),
@@ -105,8 +106,10 @@ fn small_button(id: SharedString, label: String, style: ButtonStyle, enabled: bo
         .font_weight(FontWeight::MEDIUM)
         .text_color(words)
         .when_some(ground, |b, g| b.bg(g))
-        .when(matches!(style, ButtonStyle::Ghost), |b| b.hover(|s| s.bg(SECONDARY())))
-        .when(!matches!(style, ButtonStyle::Ghost), |b| b.hover(|s| s.opacity(0.9)))
+        .hover_now(move |s| match style {
+            ButtonStyle::Ghost => s.bg(SECONDARY()),
+            _ => s.opacity(0.9),
+        })
         .when_else(enabled, |b| b.cursor_pointer(), |b| b.opacity(0.5))
         .when(!label.is_empty(), |b| b.child(label))
 }
@@ -346,7 +349,7 @@ impl Drawing<'_> {
                     .tw_text_sm()
                     .text_color(rgb(SKY_400))
                     .cursor_pointer()
-                    .hover(|s| s.underline())
+                    .hover_now(|s| s.underline())
                     .child(label.clone())
                     .on_click(self.act(move || Act::Open(url.clone())))
                     .into_any_element()
@@ -592,10 +595,12 @@ impl Drawing<'_> {
                             .gap(px(6.))
                             .children(self.children(trailing)),
                     )
+                    .hover_now({
+                        let pressable = event.is_some();
+                        move |s| if pressable { s.bg(SECONDARY()) } else { s }
+                    })
                     .when_some(event, |b, e| {
-                        b.cursor_pointer()
-                            .hover(|s| s.bg(SECONDARY()))
-                            .on_click(self.act(move || Act::Event(e.clone())))
+                        b.cursor_pointer().on_click(self.act(move || Act::Event(e.clone())))
                     })
                     .into_any_element()
             }

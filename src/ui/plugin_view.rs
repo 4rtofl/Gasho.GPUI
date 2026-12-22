@@ -30,6 +30,7 @@ use gpui::{
 };
 use serde_json::Value;
 
+use super::anim::HoverColorsExt;
 use super::icons::icon;
 use super::input::{InputEvent, TextInput};
 use super::plugin_tree_view::{Act, Drawing};
@@ -776,7 +777,7 @@ pub(super) fn bubble(live: &Live, window: &Window, cx: &mut Context<Root>) -> Op
                 .rounded(px(RADIUS_MD))
                 .tw_text_sm()
                 .cursor_pointer()
-                .hover(|s| s.bg(SECONDARY()))
+                .hover_now(|s| s.bg(SECONDARY()))
                 .children(
                     item.contribution
                         .icon
@@ -860,7 +861,7 @@ pub(super) fn bubble(live: &Live, window: &Window, cx: &mut Context<Root>) -> Op
                         .cursor_pointer()
                         .rounded(px(RADIUS_SM))
                         .p(px(2.))
-                        .hover(|s| s.bg(SECONDARY()))
+                        .hover_now(|s| s.bg(SECONDARY()))
                         .child(icon("x", 14., MUTED_FG()))
                         .on_click(cx.listener(|root, _, _, cx| root.close_plugin_views(cx))),
                 ),
