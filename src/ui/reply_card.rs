@@ -675,20 +675,16 @@ fn first_line(text: &str) -> &str {
     }
 }
 
-/// A call's id, its tool, its input and its result, as the conversation has them.
+/// A call's id, its tool and its input, as the conversation has them.
+#[derive(Default)]
 struct CallOf<'a> {
     id: Option<&'a str>,
     name: &'a str,
     input: &'a str,
     summary: Option<&'a str>,
-    result: Option<(&'a str, bool)>,
 }
 
 fn call_of<'a>(call: &Call, entries: &'a [TranscriptEntry]) -> CallOf<'a> {
-    let result = call.result.and_then(|at| match &entries[at.entry].blocks[at.block] {
-        TranscriptBlock::ToolResult { content, is_error, .. } => Some((content.as_str(), *is_error)),
-        _ => None,
-    });
     match &entries[call.at.entry].blocks[call.at.block] {
         TranscriptBlock::ToolUse {
             id,
@@ -701,15 +697,8 @@ fn call_of<'a>(call: &Call, entries: &'a [TranscriptEntry]) -> CallOf<'a> {
             name,
             input,
             summary: summary.as_deref(),
-            result,
         },
-        _ => CallOf {
-            id: None,
-            name: "",
-            input: "",
-            summary: None,
-            result,
-        },
+        _ => CallOf::default(),
     }
 }
 
