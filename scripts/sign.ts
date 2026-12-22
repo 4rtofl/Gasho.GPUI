@@ -20,8 +20,10 @@
 //               and the notarization differ
 //   ad-hoc      left as the linker signed it, with no warning
 //
-// One entitlement is given (ENTITLEMENTS): com.apple.security.cs.allow-jit, for wasmtime to run the code it compiles of
-// the plugins' app parts (plugin API 2, 4rtofl/Gasho.Epic#1177), as gasho-daemon has it (Gasho.Daemon#355). Otherwise
+// Two entitlements are given (ENTITLEMENTS): com.apple.security.cs.allow-jit and allow-unsigned-executable-memory, for
+// wasmtime to run the code it compiles of the plugins' app parts (plugin API 2, 4rtofl/Gasho.Epic#1177): wasmtime maps
+// its code without MAP_JIT, which a Mac with System Integrity Protection on refuses without the second
+// (4rtofl/Gasho.Epic#1319), as gasho-daemon has them (Gasho.Daemon#382). Otherwise
 // gasho-gpui makes no code as it runs (Metal's shaders are built with it), loads no library but the system's, and reads
 // no DYLD_* variable. Its window, its connection to gasho-hub and its notifications (notify-rust) ask for none under the
 // hardened runtime (README.md, 署名).
@@ -38,7 +40,8 @@ export const IDENTIFIER = "org.4rtofl.gasho-gpui";
 /** The programs signed, and the identifier of each. */
 export const SIGNED: Record<string, string> = { "gasho-gpui": IDENTIFIER };
 /** The entitlements of the programs that need any: gasho-gpui runs the code wasmtime compiles (the plugins' app parts
- * of plugin API 2), which the hardened runtime refuses without com.apple.security.cs.allow-jit. */
+ * of plugin API 2), which the hardened runtime refuses without com.apple.security.cs.allow-jit and
+ * allow-unsigned-executable-memory. */
 export const ENTITLEMENTS: Record<string, string> = {
   "gasho-gpui": path.join(import.meta.dirname, "gasho-gpui.entitlements"),
 };

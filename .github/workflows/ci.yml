@@ -144,11 +144,15 @@ jobs:
           tar -xzf dist/release/gasho-gpui-darwin-arm64.tar.gz -C dist/launch
           node scripts/check-launch.ts dist/launch/gasho-gpui
       # The signed gasho-gpui (Gasho Canary) runs an app part, with the code wasmtime compiles, under the hardened
-      # runtime: the entitlement allow-jit lets it (scripts/gasho-gpui.entitlements). It draws the tests' component's
-      # view and handles an event of it (`gasho-gpui wasm-check`).
+      # runtime: its entitlements let it (scripts/gasho-gpui.entitlements). It draws the tests' component's view and
+      # handles an event of it (`gasho-gpui wasm-check`). This Mac runs it without allow-unsigned-executable-memory too,
+      # which a Mac with System Integrity Protection on does not (4rtofl/Gasho.Epic#1319): csrutil says which this one
+      # is, and sign.test.ts checks the entitlements.
       - if: matrix.platform == 'darwin-arm64'
         name: wasm (signed)
         run: |
+          csrutil status
+          codesign -d --entitlements - dist/launch/gasho-gpui
           out=$(dist/launch/gasho-gpui wasm-check "$GASHO_APP_PROBE")
           echo "$out"
           node -e 'const v = JSON.parse(process.argv[1]); if (!v.tree?.nodes?.length) throw new Error("no tree");' "$out"
