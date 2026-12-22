@@ -16,6 +16,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
@@ -71,12 +72,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
+      # A draft pull request leaves darwin-arm64 out, since macOS runners are few; leaving draft (ready_for_review) runs
+      # it. Out of the matrix, not skipped by `if`: GitHub counts a skipped required check as a success, and the sub PR's
+      # auto-merge would then merge without macOS.
       matrix:
-        include:
-          - platform: darwin-arm64
-            os: macos-15
-          - platform: windows-x64
-            os: windows-latest
+        include: >-
+          ${{ fromJSON(github.event.pull_request.draft
+          && '[{"platform":"windows-x64","os":"windows-latest"}]'
+          || '[{"platform":"darwin-arm64","os":"macos-15"},{"platform":"windows-x64","os":"windows-latest"}]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2

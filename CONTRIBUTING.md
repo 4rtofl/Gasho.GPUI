@@ -21,6 +21,8 @@ main のルールセットは、PR に次のチェックを求めます。すべ
 
 `clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`windows-x64` は、Gasho（既定のビルド）と Gasho Canary（`--features canary`）の両方を clippy と test にかけます（[docs/canary.md](docs/canary.md)）。
 
+`darwin-arm64` は、Draft の PR では流れません（チェックも付きません）。macOS のランナーが少ないためです。Draft を外すと、push し直さなくても流れ、通るまでマージできません（[4rtofl/Gasho.Epic#1435](https://github.com/4rtofl/Gasho.Epic/issues/1435)）。
+
 `epic-approved` は CI の job ではなく、Gasho.Epic の bot が PR の head に付けるコミットのステータスです（[4rtofl/Gasho.Epic#894](https://github.com/4rtofl/Gasho.Epic/issues/894)）。承認の要る Epic（Epic の bot が、その Epic の PR に承認を求めるもの）の sub PR には pending が付き、その Epic の PR が承認されると、Epic の bot が success にします。それまでは、ほかのチェックが通っても、自動でも人の手でもマージできません。ほかの PR（承認の要らない Epic の sub PR と、sub PR でない PR）には、`.github/workflows/sub-pr-auto-merge.yml` から動く Gasho.Epic の sub PR の bot（Gasho Triage の App）が、すぐ success を付けます。fork からの PR には付かないので、マージできません（fork からは PR を出さない決まりと同じです）。どの Epic が承認を要るかと、付け方の詳しいことは、[Gasho.Epic の README の「承認の要る Epic の sub PR」](https://github.com/4rtofl/Gasho.Epic/blob/main/README.md#承認の要る-epic-の-sub-prepic-approved)にあります。
 
 Gasho（Stable）の `stable` ブランチのルールセットは、`epic-approved` のほかの 5 つを、同じように求めます。`ci.yml` は、どのブランチへの PR でも走ります。`stable` への PR は、main に入った急ぎの直しの cherry-pick だけで、自動ではマージされず、人がマージします（[README の「Gasho（Stable）を出す」](README.md#gashostableを出す)）。
@@ -39,7 +41,7 @@ pipx run reuse==6.3.0 lint
 (cd infra/install && npm test)   # infra/install の Worker を変えたとき（Node.js 24。CI の install-worker と同じ）
 ```
 
-`cargo build`・`cargo clippy`・`cargo test` は手元で流しません。clippy と test は PR の CI（`ci.yml`）に任せ、落ちたら `gh run view <run> --log-failed` で読んで直します。試す前にマージされたくないときは、Draft の PR で CI を回します。sub PR の自動マージは Draft を対象にせず、CI は Draft でも走ります。
+`cargo build`・`cargo clippy`・`cargo test` は手元で流しません。clippy と test は PR の CI（`ci.yml`）に任せ、落ちたら `gh run view <run> --log-failed` で読んで直します。試す前にマージされたくないときは、Draft の PR で CI を回します。sub PR の自動マージは Draft を対象にせず、CI は Draft でも走ります（`darwin-arm64` だけは、Draft を外すと流れます）。
 
 ### バイナリを受け取る
 

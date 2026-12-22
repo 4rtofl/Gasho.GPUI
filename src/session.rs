@@ -23,8 +23,9 @@ fn file_error(e: std::io::Error) -> Error {
 }
 
 /// Checks the saved token with gasho-hub. `Ok(None)` when the device has not paired. When the saved URL now leads
-/// elsewhere (through `/.well-known/gasho-hub`), the new one is saved and the token kept. A gasho-hub whose protocol
-/// this app cannot use is connected to all the same ([`hub::resolve`]).
+/// elsewhere (through `/.well-known/gasho-hub`), the new one is saved and the token kept, if it is on the same host and
+/// not from https back to http. A gasho-hub whose protocol this app cannot use is connected to all the same
+/// ([`hub::resolve`]).
 pub fn connect(agent: &ureq::Agent, path: &Path) -> Result<Option<Connected>, Error> {
     connect_via(agent, path, None)
 }
@@ -53,7 +54,7 @@ fn connect_via(agent: &ureq::Agent, path: &Path, url: Option<&str>) -> Result<Op
 
 /// Pairs with the gasho-hub `url` leads to and saves the token.
 pub fn pair(agent: &ureq::Agent, path: &Path, url: &str, name: &str, code: &str) -> Result<Connected, Error> {
-    let server = hub::resolve(agent, url)?;
+    let server = hub::resolve_to_pair(agent, url)?;
     let device = hub::pair(agent, &server, name, code)?;
     let me = hub::Me {
         id: device.device_id.clone(),

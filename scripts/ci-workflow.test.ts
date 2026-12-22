@@ -49,3 +49,15 @@ test("macOS's job signs Gasho Canary, checks its app as the release does, and st
   assert.ok(launch.includes("ditto -x -k dist/release/gasho-gpui-darwin-arm64.zip dist/launch"));
   assert.ok(launch.includes('node scripts/check-launch.ts "dist/launch/Gasho Canary.app/Contents/MacOS/gasho-gpui"'));
 });
+
+test("A draft pull request makes no job on macOS, and leaving draft makes it", () => {
+  // GitHub counts a job skipped by `if` as a success, so the matrix itself must leave darwin-arm64 out.
+  const m = job("other").match(/include: >-\s+\$\{\{ fromJSON\(github\.event\.pull_request\.draft\s+&& '(.*)'\s+\|\| '(.*)'\) \}\}/);
+  assert.ok(m, "other's matrix depends on the draft");
+  const windows = { platform: "windows-x64", os: "windows-latest" };
+  assert.deepEqual(JSON.parse(m[1]), [windows]);
+  assert.deepEqual(JSON.parse(m[2]), [{ platform: "darwin-arm64", os: "macos-15" }, windows]);
+  assert.match(ci, /\n  pull_request:\n    types: \[opened, synchronize, reopened, ready_for_review\]\n/);
+  // No other job of CI takes a macOS runner.
+  assert.equal(ci.match(/macos-/g)?.length, 1);
+});
