@@ -9289,7 +9289,7 @@ mod tests {
             bytes.extend([0, 0]);
             bytes.extend([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0]);
             // The pixel's color, in LZW.
-            bytes.extend([2, 2, if i % 2 == 0 { 0x44 } else { 0x4c }, 1, 0]);
+            bytes.extend([2, 2, if i.is_multiple_of(2) { 0x44 } else { 0x4c }, 1, 0]);
         }
         bytes.push(0x3b);
         bytes

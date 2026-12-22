@@ -49,11 +49,7 @@ fn decoded(format: ImageFormat, bytes: Vec<u8>, cx: &mut TestAppContext) -> Arc<
 
 /// A window on the session s1 of m1, connected, in which Claude sent `images`, all read. `reduced`: the OS asks for less
 /// motion.
-fn window<'a>(
-    app: &'a mut TestAppContext,
-    reduced: bool,
-    images: Vec<Sent>,
-) -> (Entity<Root>, &'a mut VisualTestContext) {
+fn window(app: &mut TestAppContext, reduced: bool, images: Vec<Sent>) -> (Entity<Root>, &mut VisualTestContext) {
     app.update(|cx| set_motion_reduced(cx, reduced));
     let files: Vec<_> = images
         .iter()
