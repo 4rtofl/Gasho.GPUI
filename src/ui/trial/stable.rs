@@ -17,7 +17,8 @@ use super::super::dialogs::Menu;
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::Settings;
-use super::super::{Detail, Live, Root, SidebarState, sidebar};
+use super::super::tab_stops::{KeyedExt, act};
+use super::super::{Detail, Live, Root, SidebarState, sidebar, tooltip};
 use super::OpenFile;
 
 /// The open session's 「＋」 has no items beyond 「ファイルを添付」: the box keeps its attach button.
@@ -66,13 +67,19 @@ pub(in crate::ui) const REGISTER_HINT: &str =
     "絞り込みのメニューの「リポジトリを登録・解除…」から、このフォルダーを登録できます。";
 
 /// The button beside the worktrees' title that brings a repository in: it clones one from GitHub.
-pub(in crate::ui) fn repo_button(_: &Root, _: &Live, _ordered: bool, cx: &Context<Root>) -> AnyElement {
+pub(in crate::ui) fn repo_button(root: &Root, _: &Live, _ordered: bool, cx: &Context<Root>) -> AnyElement {
+    let state = &root.sidebar;
     sidebar::section_button("repo-clone", "book-open", false, false)
         .debug_selector(|| "repo-clone".into())
+        .tooltip(tooltip::text("リポジトリを clone"))
         .on_click(cx.listener(|this, _, window, cx| {
             this.close_drawer(cx);
             this.open_clone(window, cx);
         }))
+        .keyed(
+            &state.stops.stop("repo-clone", cx),
+            act(cx, |this, window, cx| this.open_clone(window, cx)),
+        )
         .into_any_element()
 }
 

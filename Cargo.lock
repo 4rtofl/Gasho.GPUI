@@ -1891,6 +1891,7 @@ dependencies = [
  "gasho-gpui-just-chat",
  "gpui",
  "gpui_platform",
+ "icu_normalizer",
  "icu_segmenter",
  "indexmap",
  "libc",

@@ -25,14 +25,14 @@ pub const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
 /// Maximum total size of all files attached to a single message (`MAX_FILES_BYTES` on gasho-web).
 pub const MAX_TOTAL_BYTES: usize = 10 * 1024 * 1024;
 
-/// Maximum encoded size for decoding an inline preview thumbnail without risking large allocations.
-pub const MAX_THUMBNAIL_BYTES: usize = 4 * 1024 * 1024;
+/// Maximum total pixel count (`width * height`) allowed before decoding a preview thumbnail: 400 MB as it is decoded,
+/// off the UI thread, of which only the thumbnail is kept. A photo of [`MAX_FILE_BYTES`] has fewer; a file of few bytes
+/// can tell of more.
+pub const MAX_THUMBNAIL_PIXELS: u64 = 100_000_000;
 
-/// Maximum width or height allowed before decoding a preview thumbnail.
-pub const MAX_THUMBNAIL_DIM: u32 = 8192;
-
-/// Maximum total pixel count (`width * height`) allowed before decoding a preview thumbnail (~64 MiB RGBA).
-pub const MAX_THUMBNAIL_PIXELS: u64 = 16_777_216;
+/// Maximum encoded size and pixel count of an animated WebP decoded for a preview thumbnail: gpui decodes all its
+/// frames, each as large as the picture.
+const MAX_ANIMATED_THUMBNAIL: (usize, u64) = (4 * 1024 * 1024, 16_777_216);
 
 /// Maximum edge length (in pixels) of a GPU preview thumbnail stored for the 36px attachment chip.
 pub const THUMBNAIL_EDGE_PX: u32 = 96;
@@ -218,6 +218,26 @@ impl AttachmentQueue {
         }
     }
 
+    /// Takes the files of `from` that fit beside those here, and leaves it the others: the ids those taken had, and
+    /// have now. One that is here already is not left either.
+    pub fn take_fitting(&mut self, from: &mut Self) -> Vec<(u64, u64)> {
+        let mut taken = Vec::new();
+        for mut file in std::mem::take(&mut from.items) {
+            if file.dedup.is_some() && self.items.iter().any(|f| f.dedup == file.dedup) {
+                continue;
+            }
+            if self.items.len() >= MAX_FILES || self.total_bytes().saturating_add(file.size) > MAX_TOTAL_BYTES {
+                from.items.push(file);
+                continue;
+            }
+            self.next_id += 1;
+            taken.push((file.id, self.next_id));
+            file.id = self.next_id;
+            self.items.push(file);
+        }
+        taken
+    }
+
     /// Encodes all queued files into protocol `InputFile` payloads.
     pub fn to_input_files(&self) -> Vec<InputFile> {
         self.items
@@ -384,13 +404,16 @@ pub fn allows_attachments(machine: &MachineInfo, session: &SessionInfo) -> bool 
         && model::supports(&machine.features, "files")
 }
 
-/// Parses image pixel dimensions `(width, height)` from a PNG, JPEG, WebP, or BMP header without decoding pixel data.
+/// Parses image pixel dimensions `(width, height)` from a PNG, JPEG, WebP, GIF, BMP, or TIFF header without decoding
+/// pixel data.
 pub fn image_dimensions(mime: Option<&str>, bytes: &[u8]) -> Option<(u32, u32)> {
     match mime.unwrap_or("").to_ascii_lowercase().as_str() {
         "image/png" => png_dimensions(bytes),
         "image/jpeg" | "image/jpg" => jpeg_dimensions(bytes),
         "image/webp" => webp_dimensions(bytes),
         "image/bmp" => bmp_dimensions(bytes),
+        "image/gif" => gif_dimensions(bytes),
+        "image/tiff" => tiff_dimensions(bytes),
         _ => None,
     }
 }
@@ -421,6 +444,94 @@ fn bmp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     } else {
         None
     }
+}
+
+fn gif_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    let sides = bytes
+        .strip_prefix(b"GIF87a")
+        .or_else(|| bytes.strip_prefix(b"GIF89a"))?;
+    let side = |at: usize| Some(u32::from(u16::from_le_bytes(sides.get(at..at + 2)?.try_into().ok()?)));
+    Some((side(0)?, side(2)?))
+}
+
+fn tiff_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    let little = match bytes.get(..4)? {
+        b"II*\0" => true,
+        b"MM\0*" => false,
+        _ => return None,
+    };
+    let short = |at: usize| {
+        let of = bytes.get(at..)?.first_chunk()?;
+        Some(if little {
+            u16::from_le_bytes(*of)
+        } else {
+            u16::from_be_bytes(*of)
+        })
+    };
+    let long = |at: usize| {
+        let of = bytes.get(at..)?.first_chunk()?;
+        Some(if little {
+            u32::from_le_bytes(*of)
+        } else {
+            u32::from_be_bytes(*of)
+        })
+    };
+    // The first directory: how many entries it has, then each in 12 bytes, its tag, type, count and value.
+    let directory = long(4)? as usize;
+    let entries = short(directory)?;
+    let side = |tag: u16| {
+        let entry = (0..usize::from(entries))
+            .map(|i| directory + 2 + i * 12)
+            .find(|&entry| short(entry) == Some(tag))?;
+        match short(entry + 2)? {
+            3 => short(entry + 8).map(u32::from),
+            4 => long(entry + 8),
+            _ => None,
+        }
+    };
+    Some((side(256)?, side(257)?))
+}
+
+/// The first frame of a GIF, as a GIF of its own; `None` of one cut short or with no frame.
+pub fn first_gif_frame(bytes: &[u8]) -> Option<Vec<u8>> {
+    // How long the colour table is that a field of flags tells of.
+    let colours = |flags: u8| {
+        if flags & 0x80 == 0 {
+            0
+        } else {
+            3usize << ((flags & 7) + 1)
+        }
+    };
+    // Where the blocks of data at `at` end: each its length and as many bytes, an empty one last.
+    let after_data = |mut at: usize| {
+        loop {
+            let length = usize::from(*bytes.get(at)?);
+            at += 1 + length;
+            if length == 0 {
+                return Some(at);
+            }
+        }
+    };
+    let mut at = 13 + colours(*bytes.get(10)?);
+    loop {
+        match *bytes.get(at)? {
+            // An extension: its label, then its data.
+            0x21 => at = after_data(at + 2)?,
+            // The picture: where it goes, its colours, how its codes are written, then its data.
+            0x2c => {
+                let end = after_data(at + 10 + colours(*bytes.get(at + 9)?) + 1)?;
+                let mut frame = bytes.get(..end)?.to_vec();
+                frame.push(0x3b);
+                return Some(frame);
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// Whether a WebP tells of more than one frame.
+fn is_animated_webp(bytes: &[u8]) -> bool {
+    bytes.get(12..16) == Some(&b"VP8X"[..]) && bytes.get(20).is_some_and(|flags| flags & 0x02 != 0)
 }
 
 fn webp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
@@ -498,19 +609,22 @@ fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
-/// Whether an attached image should be decoded for a preview thumbnail (bounds file size, pixel count and format).
+/// Whether an attached image should be decoded for a preview thumbnail (bounds pixel count and format): an SVG always,
+/// which is drawn only as large as the thumbnail.
 pub fn should_decode_thumbnail(mime: Option<&str>, bytes: &[u8]) -> bool {
-    if bytes.is_empty() || bytes.len() > MAX_THUMBNAIL_BYTES {
-        return false;
+    if mime == Some("image/svg+xml") {
+        return !bytes.is_empty();
     }
     let Some((w, h)) = image_dimensions(mime, bytes) else {
         return false;
     };
-    w > 0
-        && h > 0
-        && w <= MAX_THUMBNAIL_DIM
-        && h <= MAX_THUMBNAIL_DIM
-        && (w as u64).saturating_mul(h as u64) <= MAX_THUMBNAIL_PIXELS
+    let (max_bytes, max_pixels) = if is_animated_webp(bytes) {
+        MAX_ANIMATED_THUMBNAIL
+    } else {
+        (MAX_FILE_BYTES, MAX_THUMBNAIL_PIXELS)
+    };
+    let pixels = u64::from(w) * u64::from(h);
+    bytes.len() <= max_bytes && (1..=max_pixels).contains(&pixels)
 }
 
 /// Downsamples a GPUI BGRA8 frame to fit inside `max_edge × max_edge` and encodes it as a 24-bit BMP composited onto
@@ -600,6 +714,9 @@ pub fn downsample_bgra_to_bmp(bgra: &[u8], width: u32, height: u32, max_edge: u3
     Some(out)
 }
 
+/// Why a shell command with files is not sent.
+pub const SHELL_TAKES_NO_FILES: &str = "シェルのコマンドには、ファイルを添付できません。添付を外してください。";
+
 /// Whether `text` is a shell input (`!`) with nothing after `!`.
 pub fn empty_shell_input(text: &str) -> bool {
     let trimmed = text.trim_start();
@@ -622,7 +739,7 @@ pub fn validate_send(text: &str, attachments: &AttachmentQueue, over_limit: bool
             return Err("");
         }
         if !attachments.is_empty() {
-            return Err("シェルのコマンドには、ファイルを添付できません。添付を外してください。");
+            return Err(SHELL_TAKES_NO_FILES);
         }
         return Ok(());
     }
@@ -635,13 +752,14 @@ pub fn validate_send(text: &str, attachments: &AttachmentQueue, over_limit: bool
     Ok(())
 }
 
-/// Whether the composer has sendable content (matches gasho-web `PromptInput` `sendable` and `validate_send`).
+/// Whether the send button can be pressed (gasho-web `PromptInput` `sendable`): pressed on a shell command with files,
+/// it says why it does not send them ([`validate_send`]).
 pub fn can_send(text: &str, attachments_len: usize, over_limit: bool) -> bool {
     if over_limit {
         return false;
     }
     if is_shell_input(text) {
-        !empty_shell_input(text) && attachments_len == 0
+        !empty_shell_input(text)
     } else {
         !text.trim().is_empty() || attachments_len > 0
     }
