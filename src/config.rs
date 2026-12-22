@@ -153,6 +153,10 @@ pub struct Sidebar {
     /// The Reactions' stack is folded under their heading (4rtofl/Gasho.Epic#950).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub reactions_folded: bool,
+    /// The items over the worktrees are tiles with their icon alone (the trial feature sidebar-tiles,
+    /// 4rtofl/Gasho.Epic#1231), and not rows with their names. Gasho keeps it as it is, and shows the rows.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub item_tiles: bool,
     #[serde(skip_serializing_if = "Grouping::is_default")]
     pub grouping: Grouping,
     /// Category IDs are scoped to the grouping that produced them.
