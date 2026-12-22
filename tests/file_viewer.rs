@@ -101,7 +101,7 @@ fn pdf(pages: &[(u32, u32, String)]) -> Vec<u8> {
     )
 }
 
-/// The app, with a PDF open to have its pages drawn.
+/// The app, with a file open to have its pages drawn.
 struct Drawer {
     app: Child,
     input: Option<ChildStdin>,
@@ -111,8 +111,12 @@ struct Drawer {
 impl Drawer {
     /// The app given the PDF `file`, and what it answers of it.
     fn open(file: &[u8]) -> (Self, Value) {
+        Self::open_as("pdf", file)
+    }
+
+    fn open_as(format: &str, file: &[u8]) -> (Self, Value) {
         let mut app = Command::new(env!("CARGO_BIN_EXE_gasho-gpui"))
-            .args(["--read-file", "pdf", GIB])
+            .args(["--read-file", format, GIB])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -139,15 +143,21 @@ impl Drawer {
     }
 
     /// The part at `x` and `y` of the page `page` (from 0), `width` by `height`, at `scale`: how dark each pixel is.
-    fn draw(&mut self, page: usize, scale: f32, [x, y, width, height]: [u32; 4]) -> Vec<Vec<u8>> {
+    fn draw(&mut self, page: usize, scale: f32, part: [u32; 4]) -> Vec<Vec<u8>> {
+        self.colors(page, scale, part)
+            .iter()
+            .map(|row| row.iter().map(|[_, green, ..]| 255 - green).collect())
+            .collect()
+    }
+
+    /// The same, as the blue, the green and the red of each pixel, and how opaque it is.
+    fn colors(&mut self, page: usize, scale: f32, [x, y, width, height]: [u32; 4]) -> Vec<Vec<[u8; 4]>> {
         writeln!(self.input.as_mut().unwrap(), "{page} {scale} {x} {y} {width} {height}").unwrap();
         let pixels = self.answer();
         assert_eq!(pixels.len(), (width * height * 4) as usize);
-        assert!(pixels.chunks(4).all(|pixel| pixel[3] == 255), "on white");
-        pixels
-            .chunks((width * 4) as usize)
-            .map(|row| row.chunks(4).map(|pixel| 255 - pixel[1]).collect())
-            .collect()
+        let pixels = pixels.as_chunks::<4>().0;
+        assert!(pixels.iter().all(|pixel| pixel[3] == 255), "on white");
+        pixels.chunks(width as usize).map(<[_]>::to_vec).collect()
     }
 
     /// Closes the file, which ends the app.
@@ -254,4 +264,107 @@ fn japanese_whose_font_is_not_in_the_pdf_is_drawn() {
         drawn("UniJIS-UTF16-H", ["65E5", "672C", "8A9E"]) == [sun, book, word],
         "whatever its encoding"
     );
+}
+
+// Condition 1 of 4rtofl/Gasho.GPUI#726.
+#[test]
+fn what_is_in_a_docx_is_drawn_on_pages_in_its_order() {
+    let (mut drawer, opened) = Drawer::open_as("docx", include_bytes!("fixtures/word/report.docx"));
+    let letter = json!({"width": 612., "height": 792.});
+    assert_eq!(opened, json!({"Ok": [letter, letter]}));
+    let first = drawer.colors(0, 2., [0, 0, 1224, 1584]);
+    // Each is in a color of its own, given by its blue, green and red: the rows from the first it is on to the last.
+    let rows = |what: &str, color: [u8; 3]| {
+        let on = |row: &Vec<[u8; 4]>| {
+            row.iter()
+                .any(|pixel| pixel.iter().zip(color).all(|(is, its)| is.abs_diff(its) < 40))
+        };
+        let from = first.iter().position(on).unwrap_or_else(|| panic!("no {what}"));
+        (what.to_owned(), from, first.iter().rposition(on).unwrap())
+    };
+    let drawn = [
+        rows("heading", [0, 0, 255]),
+        rows("list", [255, 0, 0]),
+        rows("table", [0, 192, 0]),
+        rows("picture", [255, 0, 255]),
+    ];
+    assert!(
+        drawn.is_sorted_by(|above, below| above.2 < below.1),
+        "one under the other: {drawn:?}"
+    );
+    let second = drawer.draw(1, 1., [0, 0, 612, 792]);
+    assert!(second.concat().iter().any(|dark| *dark > 128), "the second page");
+    drawer.close();
+}
+
+// Conditions 2 and 6. On a machine that has no Japanese font, as Linux in CI, a docx is drawn in the app's own.
+#[test]
+fn japanese_and_a_table_are_drawn_of_a_docx_and_of_a_doc() {
+    for (format, file) in [
+        ("docx", &include_bytes!("fixtures/word/plain.docx")[..]),
+        ("doc", &include_bytes!("fixtures/word/plain.doc")[..]),
+    ] {
+        let (mut drawer, opened) = Drawer::open_as(format, file);
+        assert_eq!(opened["Ok"].as_array().map(Vec::len), Some(1), "{format}: {opened}");
+        let page = drawer.draw(0, 2., [0, 0, 1190, 1584]);
+        drawer.close();
+        // 日, 本 and 中, each on a line of its own, then the table.
+        let lines: Vec<&[Vec<u8>]> = page
+            .split(|row| row.iter().all(|dark| *dark <= 64))
+            .filter(|line| !line.is_empty())
+            .collect();
+        let [sun, book, middle, table, ..] = &lines[..] else {
+            panic!("{format}: {} lines", lines.len());
+        };
+        // How dark each column of a line is. A box in place of each character would be as dark, column by column.
+        let columns = |line: &[Vec<u8>]| -> Vec<u32> {
+            (0..1190)
+                .map(|x| line.iter().map(|row| u32::from(row[x])).sum())
+                .collect()
+        };
+        let differ = |one: &[Vec<u8>], other: &[Vec<u8>]| {
+            let (one, other) = (columns(one), columns(other));
+            let apart: u32 = one.iter().zip(&other).map(|(a, b)| a.abs_diff(*b)).sum();
+            apart * 5 > one.iter().sum::<u32>().max(other.iter().sum())
+        };
+        assert!(
+            differ(sun, book) && differ(book, middle) && differ(middle, sun),
+            "{format}: the same in place of each"
+        );
+        // The lines over, between and under the two rows of the table, 432 points wide.
+        let across: Vec<bool> = table
+            .iter()
+            .map(|row| row.iter().filter(|dark| **dark > 64).count() > 800)
+            .collect();
+        let lines = across.chunk_by(|a, b| a == b).filter(|rows| rows[0]).count();
+        assert_eq!(lines, 3, "{format}");
+    }
+}
+
+// Conditions 3 and 4.
+#[test]
+fn a_word_file_that_does_not_open_is_told_why() {
+    let broken = "ファイルを開けませんでした。Word のファイルとして読めません。壊れている可能性があります。";
+    let locked = "パスワードが付いているので、開けません。";
+    let docx = include_bytes!("fixtures/word/plain.docx");
+    let doc = include_bytes!("fixtures/word/plain.doc");
+    let files: [(&str, &[u8], &str); 10] = [
+        ("docx", include_bytes!("fixtures/word/locked.docx"), locked),
+        ("doc", include_bytes!("fixtures/word/locked.doc"), locked),
+        ("docx", b"", broken),
+        ("docx", b"PK\x03\x04\x00\x00", broken),
+        ("docx", &docx[..docx.len() / 2], broken),
+        // The one named as the other.
+        ("docx", doc, broken),
+        ("doc", docx, broken),
+        ("doc", b"", broken),
+        ("doc", &doc[..1024], broken),
+        // It ends before its text does, and after what tells that it is of Word.
+        ("doc", &doc[..15_000], broken),
+    ];
+    for (format, file, why) in files {
+        let (drawer, opened) = Drawer::open_as(format, file);
+        assert_eq!(opened, json!({"Err": why}), "{format} of {} bytes", file.len());
+        drawer.close();
+    }
 }

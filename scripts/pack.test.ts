@@ -110,6 +110,7 @@ test("pack builds a .tar.gz for macOS and Linux, a .zip for Windows, and manifes
     "licenses/noto-emoji-OFL.txt",
     "licenses/foxit-fonts-BSD.txt",
     "licenses/adobe-cmaps-BSD.txt",
+    "licenses/jpeg-encoder-IJG.txt",
   ]);
   assert.deepEqual(entries[0].data, fs.readFileSync(path.join(root, "native/windows-x64/gasho-gpui.exe")));
   for (const [i, l] of LICENSES.entries()) assert.deepEqual(entries[1 + i].data, fs.readFileSync(path.join(ROOT, "assets", l)));
