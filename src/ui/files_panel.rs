@@ -861,7 +861,7 @@ impl Root {
         cx.notify();
     }
 
-    fn edit_panel_file(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn edit_panel_file(&mut self, cx: &mut Context<Self>) {
         let Some(key) = self.files.key(false).cloned() else {
             return;
         };

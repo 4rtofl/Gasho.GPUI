@@ -12,11 +12,14 @@
 //!
 //! A text that is also drawn as what it says, as a JSON is as a tree, is drawn so in the file panel too (`views.rs`).
 
+mod ansi;
 mod formats;
 mod json;
 mod json_pane;
 mod local;
 mod memory;
+mod notebook;
+mod notebook_pane;
 mod reader;
 #[cfg(test)]
 mod tests;
@@ -363,6 +366,10 @@ impl Root {
                 let text = document.text();
                 let text = (text.len() <= MAX_TEXT).then(|| Box::new(TextPane::new(text, cx)));
                 Stage::Drawn(View::json(document, cx), text)
+            }
+            Ok(Contents::Notebook(notebook)) => {
+                let text = notebook.text().map(|text| Box::new(TextPane::new(text, cx)));
+                Stage::Drawn(View::notebook(notebook, "file-viewer", cx), text)
             }
             Ok(Contents::Refused(why)) => Stage::Said(why.into()),
             Ok(Contents::Unknown) => Stage::Said(NOT_SHOWN.into()),

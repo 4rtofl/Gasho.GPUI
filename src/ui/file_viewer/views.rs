@@ -13,10 +13,12 @@ use super::super::theme::{AMBER_400, RADIUS_XL, SURFACE, TwText, border, rgb};
 use super::formats::{Contents, Format};
 use super::json::{Document, Tree};
 use super::json_pane::JsonPane;
+use super::notebook::Notebook;
+use super::notebook_pane::NotebookPane;
 
 /// The formats of `formats.rs` that the file panel reads too. It has the text already, of 1MB at most, and reads it in
 /// the app: these take no longer than the text is long, and nothing in it crashes them.
-const PANEL_FORMATS: [&str; 2] = ["json", "jsonl"];
+const PANEL_FORMATS: [&str; 3] = ["json", "jsonl", "notebook"];
 
 /// What a text is drawn as.
 pub(super) struct View {
@@ -31,6 +33,15 @@ impl View {
         Self {
             field: Some(pane.read(cx).search().clone()),
             drawn: pane.into(),
+        }
+    }
+
+    /// `place` names where it is shown, to tell its parts from those of another shown at once.
+    pub(super) fn notebook(notebook: Notebook, place: &'static str, cx: &mut Context<Root>) -> Self {
+        let root = cx.entity().downgrade();
+        Self {
+            drawn: cx.new(|cx| NotebookPane::new(notebook, place, root, cx)).into(),
+            field: None,
         }
     }
 
@@ -77,6 +88,7 @@ impl PanelView {
         }
         self.read = match (format.read)(text.as_bytes().to_vec()) {
             Contents::Json(document) => Some(Ok(View::json(document, cx))),
+            Contents::Notebook(notebook) => Some(Ok(View::notebook(notebook, "panel-file", cx))),
             Contents::OnlyText { why, .. } => Some(Err(why.into())),
             _ => None,
         };
