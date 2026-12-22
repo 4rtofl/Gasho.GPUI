@@ -38,7 +38,7 @@ home-last-day-both = 24 השעות האחרונות (Claude Code ו-Codex)
 home-last-day-subagents = 24 השעות האחרונות (כולל תת־סוכנים)
 home-day-before = בהשוואה ל-24 השעות שלפניהן
 # What a point of a number's line is of: from a time to another, such as 9:05 and 11:05, and from an hour to another.
-home-time-range = { $from }–{ $to }
+home-time-range = { "\u200F" }{ $from }–{ $to }
 home-hour-range = בשעות { $from }–{ $to }
 
 ## The sessions
@@ -66,10 +66,10 @@ home-waits = ממתין לך
 
 home-notifications = התראות
 # How many, right after the word before.
-home-notifications-count = { " " }({ $count })
+home-notifications-count = { "\u200F" }{ " " }({ $count })
 home-notifications-spread = הצגת הכול
 home-notifications-stack = קיבוץ
-home-notifications-read = סימון הכול כנקרא
+home-notifications-read = סימון כנקראו
 home-notifications-none = אין התראות חדשות
 
 ## The tokens
@@ -119,7 +119,7 @@ home-did-send-files = { $count ->
 }
 home-did-send-prompt = נשלחה הנחיה
 # { $did }: one of the texts below. { $what }: what it was done to, such as a command.
-home-did-what = { $did }: { $what }
+home-did-what = { "\u200F" }{ $did }: { $what }
 home-did-allow = אושר
 home-did-allow-always = אושר תמיד
 home-did-deny = נדחה

@@ -328,7 +328,7 @@ fn listed_lines(machines: &[MachineInfo], query: &str, add: &AddRepo) -> Vec<Lin
                     repo: Repo::new(&m.id, &r.path),
                     name: name_of(r),
                     place: if several {
-                        format!("{} · {}", m.name, r.path)
+                        i18n::in_a_row([&m.name, &r.path])
                     } else {
                         r.path.clone()
                     },

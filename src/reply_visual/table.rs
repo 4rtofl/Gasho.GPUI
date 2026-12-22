@@ -398,7 +398,7 @@ pub fn cell_text(column: &Value, value: Option<&Value>, block: &Format) -> Strin
             match numbers.as_slice() {
                 [] => String::new(),
                 [one] => format.full(*one),
-                [first, .., last] => format!("{} → {}", format.full(*first), format.full(*last)),
+                [first, .., last] => i18n::from_to(Some(&format.full(*first)), &format.full(*last)),
             }
         }
         _ => String::new(),

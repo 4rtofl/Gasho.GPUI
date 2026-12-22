@@ -12,7 +12,7 @@ chat-yesterday = אתמול
 chat-earlier = קודם לכן
 chat-none = אין עדיין צ׳אטים.
 # { $name }: a working server or an agent. { $problem }: a sentence.
-chat-problem-of = { $name }: { $problem }
+chat-problem-of = { "\u200F" }{ $name }: { $problem }
 
 ## In place of a chat
 
@@ -49,18 +49,18 @@ chat-keep-session = שמירת הסשן ברשימה
 ## Why no chat can be started
 
 # { $server }: a working server's name.
-chat-server-outdated = gasho-daemon ב-{ $server } לא יכול להתחיל צ׳אטים. יש לעדכן את gasho-daemon.
+chat-server-outdated = { "\u200F" }gasho-daemon ב-{ $server } לא יכול להתחיל צ׳אטים. יש לעדכן את gasho-daemon.
 chat-server-part-stopped = הרכיב של Just Chat ב-daemon לא פועל ב-{ $server }.
 chat-server-cannot = לא ניתן להתחיל צ׳אטים בשרת העבודה הזה.
 chat-no-server = אין שרת עבודה שיכול להתחיל צ׳אט. יש לעדכן לגרסה של gasho-daemon שתומכת בצ׳אטים.
 chat-daemon-cannot = הגרסה הזאת של gasho-daemon לא יכולה להתחיל צ׳אטים.
 chat-part-stopped = הרכיב של Just Chat ב-daemon לא פועל.
 # After an agent's name (chat-problem-of).
-chat-agent-outdated = gasho-daemon בשרת העבודה הזה לא יכול להפעיל את הסוכן הזה.
+chat-agent-outdated = { "\u200F" }gasho-daemon בשרת העבודה הזה לא יכול להפעיל את הסוכן הזה.
 chat-agent-not-installed = לא מותקן בשרת העבודה הזה.
 chat-agent-logged-out = נדרשת התחברות.
 chat-agent-cannot = לא ניתן להפעיל אותו בשרת העבודה הזה.
-chat-agent-no-chats = gasho-daemon בשרת העבודה הזה לא תומך בצ׳אטים עם הסוכן הזה.
+chat-agent-no-chats = { "\u200F" }gasho-daemon בשרת העבודה הזה לא תומך בצ׳אטים עם הסוכן הזה.
 
 ## What went wrong
 

@@ -169,8 +169,8 @@ turns-reply-not-sent = تعذّر إرسال التوجيه.
 turns-reply-maybe-sent = ربما لم يُرسل التوجيه. إذا لم يظهر في المحادثة، فأعد المحاولة.
 # On the mark CVP by a model's name. { $tier }: Defense Access, for one.
 turns-cvp = CVP ({ $tier })
-turns-cvp-account = CVP مفعّل في إعدادات الحساب
-turns-cvp-on = CVP مفعّل
+turns-cvp-account = { "\u200F" }CVP مفعّل في إعدادات الحساب
+turns-cvp-on = { "\u200F" }CVP مفعّل
 
 ## What the agent does while it works
 

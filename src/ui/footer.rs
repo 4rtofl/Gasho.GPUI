@@ -181,7 +181,7 @@ fn connection_text(connected: bool, device: &str) -> String {
     if device.is_empty() {
         state.into()
     } else {
-        format!("{state} · {device}")
+        i18n::in_a_row([&state, device])
     }
 }
 

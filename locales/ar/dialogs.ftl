@@ -25,7 +25,7 @@ dialogs-renaming = جارٍ إعادة التسمية…
 dialogs-not-renamed = تعذّرت إعادة التسمية
 dialogs-not-deleted = تعذّر الحذف
 # At the top of the window: the session or the worktree { $name } was not deleted, for { $error }, a sentence.
-dialogs-not-removed = «{ $name }»: { $error }
+dialogs-not-removed = { "\u200F" }«{ $name }»: { $error }
 dialogs-session-gone = لم يُعثر على الجلسة
 
 ## Registering repositories
@@ -38,7 +38,7 @@ dialogs-repos-offline = تظهر هنا المستودعات التي أضفته
 dialogs-repos-none = لا توجد مستودعات مضافة.
 # Beside a repository.
 dialogs-repos-worktrees = { $count ->
-    [one] worktree واحد
+    [one] { "\u200F" }worktree واحد
     [two] { $count } worktrees
     [few] { $count } worktrees
     [many] { $count } worktree
@@ -157,7 +157,7 @@ dialogs-bulk-remove-title = { $count ->
    *[other] هل تريد حذف { $count } worktree؟
 }
 dialogs-bulk-remove-kept = تبقى المحادثات على خوادم العمل الخاصة بها.
-dialogs-bulk-remove-left-out = worktrees لن تُحذف
+dialogs-bulk-remove-left-out = { "\u200F" }worktrees لن تُحذف
 dialogs-bulk-remove-branches = حذف فروعها المحلية أيضًا
 # Under a worktree that was not deleted.
 dialogs-bulk-remove-has = فيه { $changes }
@@ -248,11 +248,11 @@ dialogs-menu-delete = حذف…
 dialogs-menu-unregister = إزالة…
 dialogs-menu-unregister-named = إزالة { $name }…
 dialogs-menu-worktrees = { $count ->
-    [one] worktree واحد محدد
-    [two] { $count } worktrees محددة
-    [few] { $count } worktrees محددة
-    [many] { $count } worktree محدد
-   *[other] { $count } worktree محدد
+    [one] { "\u200F" }worktree واحد محدد
+    [two] { "\u200F" }{ $count } worktrees محددة
+    [few] { "\u200F" }{ $count } worktrees محددة
+    [many] { "\u200F" }{ $count } worktree محدد
+   *[other] { "\u200F" }{ $count } worktree محدد
 }
 dialogs-menu-worktrees-kept = لا يمكن حذف أي من الـ worktrees المحددة.
 dialogs-menu-fork = تفريع…
@@ -264,7 +264,7 @@ dialogs-menu-account-add-old = حدّث gasho-daemon لاستخدام هذا
 # { $provider }: a kind of accounts, such as Codex.
 dialogs-menu-account-default = تعيينه افتراضيًا لـ { $provider }
 # Checked while the account is in the Cyber Verification Program.
-dialogs-menu-account-cvp = CVP مفعّل
+dialogs-menu-account-cvp = { "\u200F" }CVP مفعّل
 dialogs-menu-account-cvp-note = إظهار «CVP» بجانب اسم النموذج في جلسات Opus وSonnet وMythos
 # Of an API connection.
 dialogs-menu-account-remove = إزالة…

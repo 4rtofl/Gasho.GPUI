@@ -23,7 +23,7 @@ dialogs-renaming = משנה שם…
 dialogs-not-renamed = שינוי השם נכשל
 dialogs-not-deleted = המחיקה נכשלה
 # At the top of the window: the session or the worktree { $name } was not deleted, for { $error }, a sentence.
-dialogs-not-removed = "{ $name }": { $error }
+dialogs-not-removed = { "\u200F" }"{ $name }": { $error }
 dialogs-session-gone = הסשן לא נמצא
 
 ## Registering repositories

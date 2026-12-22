@@ -32,9 +32,9 @@ composer-effort-medium = قياسي
 composer-effort-high = يفكّر بتأنٍّ
 composer-effort-xhigh = يفكّر بتأنٍّ أكبر
 composer-effort-max = يفكّر بأقصى قدر من التأنّي
-composer-effort-and-ultracode = Effort وUltracode
+composer-effort-and-ultracode = { "\u200F" }Effort وUltracode
 composer-tools-heading = الأدوات
-composer-tools-both = Ultracode وFast
+composer-tools-both = { "\u200F" }Ultracode وFast
 composer-ultracode-note = يستخدم عدة وكلاء في كل مهمة (في هذه الجلسة فقط)
 composer-fast-note = يسرّع الإخراج (في هذه الجلسة فقط، ويستهلك رصيد الاستخدام)
 

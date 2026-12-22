@@ -499,7 +499,7 @@ fn chat_view(
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .child(format!("{name} · {}", chat.options.agent.label())),
+                                .child(i18n::in_a_row([name, chat.options.agent.label()])),
                         ),
                 ),
         )

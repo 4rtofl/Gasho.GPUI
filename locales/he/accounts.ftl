@@ -75,8 +75,8 @@ accounts-logged-in = ההתחברות הושלמה.
 accounts-logged-out = בוצעה התנתקות מ-"{ $name }".
 accounts-removed = "{ $name }" הוסר.
 accounts-added = "{ $name }" נוסף.
-accounts-cvp-on = CVP הופעל עבור "{ $name }". בסשנים של Opus, Sonnet ו-Mythos בחשבון הזה יופיע "CVP" ליד שם המודל.
-accounts-cvp-off = CVP הושבת עבור "{ $name }".
+accounts-cvp-on = { "\u200F" }CVP הופעל עבור "{ $name }". בסשנים של Opus, Sonnet ו-Mythos בחשבון הזה יופיע "CVP" ליד שם המודל.
+accounts-cvp-off = { "\u200F" }CVP הושבת עבור "{ $name }".
 accounts-switched = בוצעה החלפה ל-"{ $name }". סשנים חדשים ישתמשו בחשבון הזה.
 # { $count }: how many of Codex's turns stopped.
 accounts-switched-stopped = { $count ->

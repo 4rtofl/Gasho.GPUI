@@ -32,9 +32,9 @@ composer-effort-medium = רגיל
 composer-effort-high = חשיבה מעמיקה
 composer-effort-xhigh = חשיבה מעמיקה עוד יותר
 composer-effort-max = החשיבה המעמיקה ביותר
-composer-effort-and-ultracode = Effort ו-Ultracode
+composer-effort-and-ultracode = { "\u200F" }Effort ו-Ultracode
 composer-tools-heading = כלים
-composer-tools-both = Ultracode ו-Fast
+composer-tools-both = { "\u200F" }Ultracode ו-Fast
 composer-ultracode-note = כמה סוכנים בכל משימה (רק בסשן הזה)
 composer-fast-note = פלט מהיר יותר (רק בסשן הזה, מנצל קרדיטי שימוש)
 
@@ -136,7 +136,7 @@ composer-schedule-not-canceled = הביטול נכשל.
 # The dialog that picks the time.
 composer-schedule-heading = תזמון הודעה
 composer-schedule-edit-heading = שינוי מועד השליחה
-composer-schedule-note = gasho-daemon ישלח אותה לסשן הזה במועד שנבחר, גם כש-Gasho סגור.
+composer-schedule-note = { "\u200F" }gasho-daemon ישלח אותה לסשן הזה במועד שנבחר, גם כש-Gasho סגור.
 composer-schedule-time = שעה
 composer-schedule-pick-later = לא ניתן לבחור מועד שכבר עבר.
 composer-schedule-confirm = אישור
@@ -161,7 +161,7 @@ composer-permission-allow = אישור
 composer-permission-always = אישור קבוע ({ $what })
 composer-permission-always-tip = מעכשיו זה יאושר בלי לשאול: { $what }
 composer-permission-deny = דחייה
-composer-permission-deny-claude = Claude יפסיק לעבוד וימתין להנחיה הבאה שלך
+composer-permission-deny-claude = { "\u200F" }Claude יפסיק לעבוד וימתין להנחיה הבאה שלך
 composer-permission-deny-agent = { $agent } יקבל הודעה שהבקשה נדחתה ויגיב בהתאם
 composer-permission-old-daemon = לא ניתן לענות מ-Gasho, כי הגרסה של gasho-daemon בשרת העבודה הזה ישנה מדי. יש לענות במסוף או באפליקציה הרשמית.
 

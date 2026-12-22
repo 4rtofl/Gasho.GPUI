@@ -62,7 +62,7 @@ graph-truncated = { $count ->
 }
 graph-open-commit = فتح الإيداع على GitHub
 # Tooltips of the names beside a commit. { $name }: a branch or a tag. { $upstream }: a branch, such as origin/main.
-graph-head-detached = HEAD (ليس على فرع محدد)
+graph-head-detached = { "\u200F" }HEAD (ليس على فرع محدد)
 graph-ref-checked-out = { $name } (الفرع الحالي)
 graph-ref-synced = { $name }. على نفس إيداع { $upstream }
 graph-ref-checked-out-synced = { $name } (الفرع الحالي). على نفس إيداع { $upstream }

@@ -12,7 +12,7 @@ chat-yesterday = أمس
 chat-earlier = قبل ذلك
 chat-none = لا توجد دردشات بعد.
 # { $name }: a working server or an agent. { $problem }: a sentence.
-chat-problem-of = { $name }: { $problem }
+chat-problem-of = { "\u200F" }{ $name }: { $problem }
 
 ## In place of a chat
 

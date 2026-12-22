@@ -702,7 +702,7 @@ fn mark_view(key: &str, mark: Mark, over: &Slots) -> AnyElement {
             .font_family(MONO)
             .tw_text_xs()
             .text_color(rgb(EMERALD_300))
-            .child(format!("→ {version}"))
+            .child(i18n::from_to(None, &version))
             .into_any_element(),
         Mark::Done => icon("check", 16., rgb(EMERALD_300)).into_any_element(),
         Mark::Warn => icon("triangle-alert", 16., rgb(AMBER_400)).into_any_element(),

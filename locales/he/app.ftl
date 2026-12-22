@@ -25,7 +25,7 @@ app-notification-open = פתיחה
 app-connecting = מתחבר לשרת Gasho…
 app-connect-failed = החיבור לשרת Gasho נכשל
 app-connect-failed-note = החיבור מנוסה שוב באופן אוטומטי. אחרי שינוי ה-URL, יש ללחוץ על "חיבור מחדש".
-app-server-url = URL של השרת
+app-server-url = { "\u200F" }URL של השרת
 app-reconnect = חיבור מחדש
 app-register-again = רישום מחדש
 app-register-title = רישום המכשיר הזה
@@ -104,7 +104,7 @@ app-login-code = קוד
 app-api-name = לדוגמה: שרת ההסקה של החברה
 app-reaction-name = לדוגמה: epic-review
 app-folder-name = לדוגמה: my-workspace
-app-clone-repo = owner/name או URL של GitHub
+app-clone-repo = { "\u200F" }owner/name או URL של GitHub
 app-clone-folder = אם ריק, שם המאגר
 app-other-answer = אחר (תשובה במילים שלך)
 app-plan-feedback = יש לכתוב מה לשנות, ו-Claude יתכנן מחדש
@@ -179,7 +179,7 @@ app-sidebar-not-kept = שמירת המצב של סרגל הצד נכשלה. { $e
 app-agent-available = זמין
 app-agent-logged-out = נדרשת התחברות
 app-agent-unknown = לא ניתן היה לבדוק את המצב
-app-agy-missing = agy לא נמצא (יש להוסיף אותו ל-PATH, או להגדיר את הנתיב שלו ב-GASHO_AGY_BIN)
+app-agy-missing = { "\u200F" }agy לא נמצא (יש להוסיף אותו ל-PATH, או להגדיר את הנתיב שלו ב-GASHO_AGY_BIN)
 app-agy-hub-outdated = כדי להשתמש בו, יש לעדכן את שרת Gasho לגרסה { $version } ומעלה
 
 ## The card of an issue or a pull request of GitHub (src/github_refs.rs)
@@ -210,7 +210,7 @@ app-ref-missing = { "\u2066#" }{ $number }{ "\u2069" } לא נמצא
 app-ref-failed = הטעינה מ-GitHub נכשלה
 app-ref-gh-logged-out = ב-gh שבמחשב הזה נדרשת התחברות. כדי לראות את הפרטים, יש להריץ gh auth login במסוף.
 app-ref-rate-limit = מגבלת ה-API נוצלה. אפשר לנסות שוב בעוד זמן מה.
-app-ref-gh-missing = gh לא מותקן במחשב הזה.
+app-ref-gh-missing = { "\u200F" }gh לא מותקן במחשב הזה.
 
 ## Small parts
 
@@ -276,9 +276,9 @@ app-ws-cookie = לא ניתן להכניס את הטוקן השמור ל-Cookie
 app-ws-no-wait = לא ניתן ליצור את ההמתנה ל-WebSocket: { $error }
 app-ws-no-thread = לא ניתן ליצור את ה-thread של ה-WebSocket: { $error }
 app-ws-handshake = תם הזמן שהוקצב ל-handshake
-app-ws-ping = gasho-hub לא עונה ל-ping
-app-ws-closed = gasho-hub סגר את החיבור
-app-ws-closed-code = gasho-hub סגר את החיבור ({ $code })
-app-ws-closed-why = gasho-hub סגר את החיבור ({ $code }: { $reason })
+app-ws-ping = { "\u200F" }gasho-hub לא עונה ל-ping
+app-ws-closed = { "\u200F" }gasho-hub סגר את החיבור
+app-ws-closed-code = { "\u200F" }gasho-hub סגר את החיבור ({ $code })
+app-ws-closed-why = { "\u200F" }gasho-hub סגר את החיבור ({ $code }: { $reason })
 app-ws-kind = לא ניתן להמתין לחיבור מהסוג הזה
 app-ws-address = לא נמצאה כתובת עבור { $host }

@@ -24,7 +24,7 @@ devices-update-all = تحديث الكل ({ $count })
 # { $index }: the place among { $total } of the one updated now.
 devices-updating-all = جارٍ التحديث ({ $index } من { $total })
 # { $name }: the Gasho server or a working server, and { $step }: one of the steps of an update below.
-devices-updating-step = { $name }: { $step }
+devices-updating-step = { "\u200F" }{ $name }: { $step }
 devices-updating-to = جارٍ التحديث إلى { $version }
 # { $name }: a working server's.
 devices-lost-machine = لا يمكن الوصول إلى { $name }
@@ -222,7 +222,7 @@ devices-unregister-this-note = هذا هو الجهاز الذي تستخدمه 
 devices-unregister-title = هل تريد إلغاء تسجيل { $device }؟
 devices-unregister-note = لن يمكن استخدامه حتى يُسجَّل من جديد.
 # In a sentence. { $kind }: devices-kind-machine, devices-kind-browser or Senju.
-devices-named = { $kind } «{ $name }»
+devices-named = { "\u200F" }{ $kind } «{ $name }»
 devices-kind-machine = خادم العمل
 devices-kind-browser = المتصفح
 

@@ -1060,11 +1060,7 @@ fn session_card(
         .as_ref()
         .map_or_else(|| basename(&s.cwd).to_owned(), |g| format!("{}/{}", g.owner, g.name));
     let branch = s.git_branch.clone().filter(|b| !(b == "HEAD" && s.github.is_none()));
-    let place = [Some(repo), branch, Some(machine.name.clone())]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
+    let place = i18n::in_a_row([Some(repo), branch, Some(machine.name.clone())].into_iter().flatten());
     let tokens = s.tokens.as_ref().map(usage_total).filter(|t| *t > 0);
     let (machine_id, session_id) = (machine.id.clone(), s.session_id.clone());
     let muted = MUTED_FG();

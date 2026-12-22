@@ -237,7 +237,7 @@ settings-versions-daemon = gasho-daemon ({ $name })
 # Beside a working server's version.
 settings-versions-plugin-api-of = واجهة API للمكوّنات الإضافية { $version }
 # A line of what is copied: { $version } is such as gasho-hub: 1.82.0, and { $details } what is said beside it.
-settings-versions-line = { $version } ({ $details })
+settings-versions-line = { "\u200F" }{ $version } ({ $details })
 settings-versions-copy = نسخ الإصدارات
 settings-versions-copied = تم النسخ
 # Beside a version: a newer one, which can be updated to from Gasho, or not.

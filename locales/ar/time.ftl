@@ -76,9 +76,9 @@ time-months = يناير فبراير مارس أبريل مايو يونيو ي
 # The days of the week, Sunday first, with a space between.
 time-weekdays = الأحد الاثنين الثلاثاء الأربعاء الخميس الجمعة السبت
 # { $month } is one of time-months, and { $weekday } of time-weekdays.
-time-month-day = { $day } { $month }
-time-year-month = { $month } { $year }
-time-year-month-day = { $day } { $month } { $year }
-time-year-month-day-weekday = { $weekday }، { $day } { $month } { $year }
+time-month-day = { "\u200F" }{ $day } { $month }
+time-year-month = { "\u200F" }{ $month } { $year }
+time-year-month-day = { "\u200F" }{ $day } { $month } { $year }
+time-year-month-day-weekday = { "\u200F" }{ $weekday }، { $day } { $month } { $year }
 # { $date } is time-month-day, and { $time } such as 9:05.
-time-date-time = { $date }، { $time }
+time-date-time = { "\u200F" }{ $date }، { $time }

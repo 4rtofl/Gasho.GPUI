@@ -13,7 +13,7 @@ senju-level-use = שימוש
 senju-level-view-note = צילום המסך והגדלת התמונה
 senju-level-operate-note = לחיצה, הקלדה, גלילה ועוד (כולל צפייה)
 # { $session }: a session’s name, and { $machine } its working server’s.
-senju-session-on = { $session } ({ $machine })
+senju-session-on = { "\u200F" }{ $session } ({ $machine })
 
 ## A question of a session that asks for a screen
 

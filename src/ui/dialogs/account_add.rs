@@ -49,11 +49,7 @@ impl Added {
         });
         Self {
             name: account.map_or_else(|| provider.name().into_owned(), |a| account_name(a).into_owned()),
-            detail: [Some(provider.name().into_owned()), plan]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" · "),
+            detail: i18n::in_a_row([Some(provider.name().into_owned()), plan].into_iter().flatten()),
         }
     }
 }
@@ -296,7 +292,7 @@ impl AccountAdd {
                 Some(a) => Added::of(Provider::Api, Some(a)),
                 None => Added {
                     name: form.name,
-                    detail: format!("{} · {}", Provider::Api.name(), form.model),
+                    detail: i18n::in_a_row([Provider::Api.name().as_ref(), &form.model]),
                 },
             });
         } else {

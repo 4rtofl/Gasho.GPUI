@@ -80,7 +80,7 @@ usage-offline = שרת העבודה לא מחובר. מוצגים הערכים �
 usage-reading = קורא את מגבלות השימוש…
 usage-reading-models = קורא את המגבלה השבועית של כל מודל…
 usage-none-yet = במסלול של Claude.ai, מגבלות השימוש מופיעות אחרי התשובה הראשונה.
-usage-no-plan = Claude Code בשרת העבודה הזה לא משתמש במסלול של Claude.ai, ולכן אין מגבלות שימוש.
+usage-no-plan = { "\u200F" }Claude Code בשרת העבודה הזה לא משתמש במסלול של Claude.ai, ולכן אין מגבלות שימוש.
 usage-models-by-login = לא ניתן לקרוא את המגבלה השבועית של כל מודל עם ההתחברות של Claude Code בשרת העבודה הזה.
 usage-models-outdated = הגרסה של gasho-daemon בשרת העבודה הזה ישנה מדי ולא יכולה לקרוא את המגבלה השבועית של כל מודל.
 # { $problem }: why the limits could not be read, a sentence of its own.

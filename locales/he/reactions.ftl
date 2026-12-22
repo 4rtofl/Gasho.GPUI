@@ -80,7 +80,7 @@ reactions-when-days = בכל יום { $days } בשעה { $time }
 reactions-when-every-day = בכל יום בשעה { $time }
 reactions-when-unknown = טריגר שהגרסה הזאת של Gasho לא יכולה לקרוא
 # Between days of the week, or working servers: { $before } is one or more of them, and { $next } the next.
-reactions-side-by-side = { $before }, { $next }
+reactions-side-by-side = { "\u200F" }{ $before }, { $next }
 reactions-worktree-of-pr = ה-worktree של הענף של ה-PR
 
 ## The conditions on it, listed after reactions-conditions
@@ -112,9 +112,9 @@ reactions-event-schedule = תזמון: { $time }
 # By ▷.
 reactions-event-manual = הרצה ידנית
 # { $kind }: one of the first four above. { $what }: the number and title of what it was on, such as #12 Fix it.
-reactions-event = { $kind }: { $what }
+reactions-event = { "\u200F" }{ $kind }: { $what }
 # { $detail }: who, and the verdict or the result, with common-dot between them.
-reactions-event-detail = { $event } ({ $detail })
+reactions-event-detail = { "\u200F" }{ $event } ({ $detail })
 reactions-verdict-approved = אושר
 reactions-verdict-changes-requested = התבקשו שינויים
 reactions-verdict-commented = תגובה
@@ -157,7 +157,7 @@ reactions-sort-reaction = מיון: Reaction
 reactions-name-deleted = { $name } (נמחק)
 reactions-history-not-loaded = טעינת ההיסטוריה נכשלה.
 # { $server }: the working server whose records could not be read, and { $why } such as the text above.
-reactions-history-failed = { $server }: { $why }
+reactions-history-failed = { "\u200F" }{ $server }: { $why }
 
 ## A post in its conversation
 

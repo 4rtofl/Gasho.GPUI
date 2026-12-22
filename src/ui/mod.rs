@@ -863,7 +863,7 @@ fn headings(live: &Live) -> Option<&[gasho_gpui::state::WorktreeHeading]> {
 }
 
 fn failed(what: &str, result: &CommandResult) -> SharedString {
-    format!("{what}: {}", why_failed(result)).into()
+    format!("{what}: {}", i18n::apart(&why_failed(result))).into()
 }
 
 /// Why what `result` answers failed, as gasho-hub said it.
@@ -7316,15 +7316,15 @@ impl Root {
                 Some(branch) => i18n::text_with("app-palette-branch", [("branch", branch.as_str().into())]),
                 None => i18n::text_with("app-palette-folder", [("folder", w.label.as_str().into())]),
             });
-            let description = [
-                w.repo.as_deref(),
-                several.then_some(w.machine_name.as_str()),
-                origin.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" · ");
+            let description = i18n::in_a_row(
+                [
+                    w.repo.as_deref(),
+                    several.then_some(w.machine_name.as_str()),
+                    origin.as_deref(),
+                ]
+                .into_iter()
+                .flatten(),
+            );
             items.push(PaletteEntry {
                 dot: Some((format!("worktree-{}", w.key).into(), sidebar::worktree_dot(w, &unread))),
                 ..entry(
@@ -7349,7 +7349,7 @@ impl Root {
                     .then_with(|| a.session_id.cmp(&b.session_id))
             });
             let description = if several {
-                format!("{} · {}", w.title(), w.machine_name)
+                i18n::in_a_row([w.title(), &w.machine_name])
             } else {
                 w.title().to_owned()
             };

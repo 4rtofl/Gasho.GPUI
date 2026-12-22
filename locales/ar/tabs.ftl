@@ -23,7 +23,7 @@ tabs-launch = بدء جلسة جديدة في هذا الـ worktree
 # On a tab's ×. The … is for the question asked first.
 tabs-delete-asks = حذف…
 # On a tab: the session, and the account it runs with.
-tabs-session-of-account = { $session } ({ $account })
+tabs-session-of-account = { "\u200F" }{ $session } ({ $account })
 tabs-account = الحساب: { $account }
 tabs-background = { $count ->
     [one] مهمة واحدة تعمل في الخلفية

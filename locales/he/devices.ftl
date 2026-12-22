@@ -24,7 +24,7 @@ devices-update-all = עדכון הכול ({ $count })
 # { $index }: the place among { $total } of the one updated now.
 devices-updating-all = מעדכן ({ "\u2066" }{ $index }/{ $total }{ "\u2069" })
 # { $name }: the Gasho server or a working server, and { $step }: one of the steps of an update below.
-devices-updating-step = { $name }: { $step }
+devices-updating-step = { "\u200F" }{ $name }: { $step }
 devices-updating-to = מעדכן לגרסה { $version }
 # { $name }: a working server's.
 devices-lost-machine = אין תקשורת עם { $name }
@@ -94,7 +94,7 @@ devices-seconds = { $count ->
 
 ## The cards
 
-devices-hub-version-unknown = gasho-hub · גרסה לא ידועה
+devices-hub-version-unknown = { "\u200F" }gasho-hub · גרסה לא ידועה
 # After "Connected · ".
 devices-version-unknown = גרסה לא ידועה
 devices-not-connected-yet = עדיין לא התחבר
@@ -121,7 +121,7 @@ devices-rolled-back = גרסה { $from } לא עלתה, ולכן גרסה { $to 
 # { $elapsed }: how long, such as 1 hr 30 min.
 devices-db-failed = לא ניתן לכתוב למסד הנתונים (hub.db) כבר { $elapsed } (הכישלון האחרון: { $ago }). המסכים ממשיכים להתעדכן ואפשר להמשיך לעבוד, אבל אירועים, התראות ופעולות לא נרשמים בינתיים. במחשב של שרת Gasho, יש לבדוק את המקום הפנוי בדיסק ואם אפשר לכתוב ל-hub.db.
 devices-codex-old = גרסה ישנה מ-{ $version }, הגרסה שנבדקה עם Gasho
-devices-agy-missing = agy לא נמצא (יש להוסיף אותו ל-PATH, או להגדיר את הנתיב שלו ב-GASHO_AGY_BIN)
+devices-agy-missing = { "\u200F" }agy לא נמצא (יש להוסיף אותו ל-PATH, או להגדיר את הנתיב שלו ב-GASHO_AGY_BIN)
 devices-agy-needs-hub = כדי להשתמש בו, יש לעדכן את שרת Gasho לגרסה { $version } ומעלה
 
 ## The menu of a card
@@ -204,7 +204,7 @@ devices-unregister-this-note = זה המכשיר שנמצא עכשיו בשימ�
 devices-unregister-title = לבטל את הרישום של { $device }?
 devices-unregister-note = לא ניתן יהיה להשתמש בו עד לרישום מחדש.
 # In a sentence. { $kind }: devices-kind-machine, devices-kind-browser or Senju.
-devices-named = { $kind } "{ $name }"
+devices-named = { "\u200F" }{ $kind } "{ $name }"
 devices-kind-machine = שרת העבודה
 devices-kind-browser = הדפדפן
 
@@ -228,7 +228,7 @@ devices-register-copy = העתקת קוד הרישום
 ## Claude Codes started outside Gasho (src/outside.rs)
 
 devices-outside-ended = { $count ->
-    [one] Claude Code נסגר בשיחה אחת. אפשר לפתוח אותה מחדש ב-Gasho, מתוך השיחות הקודמות שמימין לכרטיסיות.
-    [two] Claude Code נסגר ב-2 שיחות. אפשר לפתוח אותן מחדש ב-Gasho, מתוך השיחות הקודמות שמימין לכרטיסיות.
-   *[other] Claude Code נסגר ב-{ $count } שיחות. אפשר לפתוח אותן מחדש ב-Gasho, מתוך השיחות הקודמות שמימין לכרטיסיות.
+    [one] { "\u200F" }Claude Code נסגר בשיחה אחת. אפשר לפתוח אותה מחדש ב-Gasho, מתוך השיחות הקודמות שמימין לכרטיסיות.
+    [two] { "\u200F" }Claude Code נסגר ב-2 שיחות. אפשר לפתוח אותן מחדש ב-Gasho, מתוך השיחות הקודמות שמימין לכרטיסיות.
+   *[other] { "\u200F" }Claude Code נסגר ב-{ $count } שיחות. אפשר לפתוח אותן מחדש ב-Gasho, מתוך השיחות הקודמות שמימין לכרטיסיות.
 }

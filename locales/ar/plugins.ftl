@@ -121,7 +121,7 @@ plugins-state-failed = فشل
 
 plugins-install-ask = هل تريد تثبيت { $name }؟
 # { $version }: such as v1.2.0.
-plugins-version-description = { $version } · { $description }
+plugins-version-description = { "\u200F" }{ $version } · { $description }
 plugins-install-note = يُفعَّل فور تثبيته. تعمل المكوّنات الإضافية بأذونات شاشات Gasho نفسها.
 plugins-install-servers = الجزء الذي يعمل على خوادم العمل يعمل عليها جميعًا، بما فيها ما تسجّله لاحقًا.
 
@@ -143,7 +143,7 @@ plugins-not-updated = تعذّر التحديث.
 plugins-not-updated-to = تعذّر التحديث إلى { $version }.
 plugins-not-removed = تعذّرت الإزالة.
 # { $failed }: one of the texts above, or common-not-changed. { $why }: why, as a sentence.
-plugins-failed-why = { $failed } { $why }
+plugins-failed-why = { "\u200F" }{ $failed } { $why }
 # Why a screen that needs a plugin, such as Just Chat or the terminal, cannot be used.
 plugins-is-missing = المكوّن الإضافي غير مثبّت.
 plugins-is-disabled = المكوّن الإضافي معطّل.

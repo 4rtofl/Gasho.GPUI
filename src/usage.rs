@@ -285,10 +285,10 @@ pub fn account_usage_line(known: Option<&MachineUsage>, agent: &str, now: f64) -
     };
     let rows: Vec<_> = rows.iter().filter(|r| r.resets_at.is_none_or(|at| at > now)).collect();
     (!rows.is_empty()).then(|| {
-        rows.iter()
-            .map(|r| format!("{} {}%", r.short_label(false), clamp_percent(r.percent)))
-            .collect::<Vec<_>>()
-            .join(" · ")
+        i18n::in_a_row(rows.iter().map(|r| {
+            let percent = format!("{}%", clamp_percent(r.percent));
+            format!("{} {}", r.short_label(false), i18n::apart(&percent))
+        }))
     })
 }
 
@@ -345,9 +345,12 @@ pub fn antigravity_usage_lines(known: Option<&MachineUsage>, now: f64) -> Vec<St
             };
             let parts: Vec<_> = antigravity_rows(Some(&one), None)
                 .iter()
-                .filter_map(|r| Some(format!("{} {}%", r.short_label(false), r.shown_percent(now)?)))
+                .filter_map(|r| {
+                    let percent = format!("{}%", r.shown_percent(now)?);
+                    Some(format!("{} {}", r.short_label(false), i18n::apart(&percent)))
+                })
                 .collect();
-            (!parts.is_empty()).then(|| format!("{} {}", g.name, parts.join(" · ")))
+            (!parts.is_empty()).then(|| format!("{} {}", i18n::starting(&g.name), i18n::in_a_row(parts)))
         })
         .collect()
 }

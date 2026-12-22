@@ -2475,7 +2475,7 @@ fn used_by(u: &SkillUse, clock: &Clock) -> String {
         SkillBy::Claude => "turns-skill-by-claude",
     });
     match timestamp(u.ts.as_deref(), clock) {
-        Some(at) => format!("{at} · {by}"),
+        Some(at) => i18n::in_a_row([at.as_str(), &by]),
         None => by.into(),
     }
 }
@@ -2489,7 +2489,7 @@ fn waited(since: Option<f64>, clock: &Clock) -> String {
     let secs = ((clock.now - since) / 1000.).floor().max(0.);
     clock.changes_at(since + (secs + 1.) * 1000.);
     let secs = secs as u64;
-    format!(" · {}:{:02}", secs / 60, secs % 60)
+    i18n::in_a_row(["", &format!("{}:{:02}", secs / 60, secs % 60)])
 }
 
 /// The latest page while Claude waits for the person's answer since `since`, which the message box takes.

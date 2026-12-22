@@ -63,8 +63,8 @@ time-months = ינו׳ פבר׳ מרץ אפר׳ מאי יוני יולי אוג�
 time-weekdays = א׳ ב׳ ג׳ ד׳ ה׳ ו׳ שבת
 # { $month } is one of time-months, and { $weekday } of time-weekdays.
 time-month-day = { $day } ב{ $month }
-time-year-month = { $month } { $year }
+time-year-month = { "\u200F" }{ $month } { $year }
 time-year-month-day = { $day } ב{ $month } { $year }
 time-year-month-day-weekday = { $weekday }, { $day } ב{ $month } { $year }
 # { $date } is time-month-day, and { $time } such as 9:05.
-time-date-time = { $date }, { $time }
+time-date-time = { "\u200F" }{ $date }, { $time }

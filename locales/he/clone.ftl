@@ -56,7 +56,7 @@ clone-launch-pick-made = שימוש בתיקייה הזאת
 
 ## Claude Code's question whether to trust the folder
 
-clone-trust-title = Claude Code עדיין לא נותן אמון בתיקייה הזאת
+clone-trust-title = { "\u200F" }Claude Code עדיין לא נותן אמון בתיקייה הזאת
 clone-trust-note = אחרי מתן האמון, Claude Code יוכל לקרוא את הקבצים בתיקייה הזאת, לכתוב בהם ולהריץ פקודות. גם ההגדרות שבתיקייה ייכנסו לשימוש (כמו ההרשאות וה-hooks שב-{ "\u2066.claude/settings.json\u2069" }). יש לתת אמון רק במה שיצרת בעצמך ובמאגרים שמוכרים לך היטב. Claude Code זוכר את הבחירה, והשאלה לא תופיע שוב.
 clone-trust-warnings = אזהרות מ-Claude Code
 clone-trust-mcp = גם אם יש שרתי MCP בקובץ { "\u2066.mcp.json\u2069" } של התיקייה, Gasho לא מפעיל אותם (הסשן מתחיל כשהם מושבתים).
@@ -125,7 +125,7 @@ clone-place-holder = { $count ->
     [two] יש בה 2 תיקיות מהימנות
    *[other] יש בה { $count } תיקיות מהימנות
 }
-clone-place-trusted = Claude Code נותן בה אמון
+clone-place-trusted = { "\u200F" }Claude Code נותן בה אמון
 clone-place-no-match = לא נמצאו תיקיות תואמות. אפשר להזין נתיב של תיקייה, שמתחיל ב-/, ולשכפל אליה.
 # At the right of a working server's name.
 clone-place-server-offline = לא מחובר, ולכן לא ניתן לשכפל עכשיו

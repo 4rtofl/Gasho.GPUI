@@ -48,7 +48,7 @@ home-last-day-both = آخر 24 ساعة (Claude Code وCodex)
 home-last-day-subagents = آخر 24 ساعة (مع الوكلاء الفرعيين)
 home-day-before = مقارنةً بالساعات الـ 24 السابقة
 # What a point of a number's line is of: from a time to another, such as 9:05 and 11:05, and from an hour to another.
-home-time-range = { $from }–{ $to }
+home-time-range = { "\u200F" }{ $from }–{ $to }
 home-hour-range = من الساعة { $from } إلى { $to }
 
 ## The sessions
@@ -76,7 +76,7 @@ home-waits = بانتظارك
 
 home-notifications = الإشعارات
 # How many, right after the word before.
-home-notifications-count = { " " }({ $count })
+home-notifications-count = { "\u200F" }{ " " }({ $count })
 home-notifications-spread = عرض الكل
 home-notifications-stack = تكديس
 home-notifications-read = تعليم الكل كمقروء
@@ -135,7 +135,7 @@ home-did-send-files = { $count ->
 }
 home-did-send-prompt = إرسال توجيه
 # { $did }: one of the texts below. { $what }: what it was done to, such as a command.
-home-did-what = { $did }: { $what }
+home-did-what = { "\u200F" }{ $did }: { $what }
 home-did-allow = سماح
 home-did-allow-always = سماح دائم
 home-did-deny = رفض

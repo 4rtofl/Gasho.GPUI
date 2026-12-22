@@ -39,8 +39,8 @@ accounts-cancel-login 3804deb7 801b3f10
 accounts-code c0ad53fb ebfb38b1
 accounts-code-refused d09d2bf6 88cfb7f2
 accounts-copy-url 56344532 e946e1f2
-accounts-cvp-off 18ed36f5 8d766667
-accounts-cvp-on 54eac3ce 09eb167b
+accounts-cvp-off 18ed36f5 404b8a22
+accounts-cvp-on 54eac3ce 8f9e05e2
 accounts-daemon-too-old 84bd0ec0 2ff70deb
 accounts-default-set f3225c56 534da0c4
 accounts-default-set-stopped 98625edb 1425cb84
@@ -112,7 +112,7 @@ app-agent-needs-model 2349b48e 30500588
 app-agent-not-checked a39deebd 22925c4f
 app-agent-unknown f2667be5 b5276b69
 app-agy-hub-outdated 1d211ff4 2d67f44a
-app-agy-missing 66d217c3 a835a48c
+app-agy-missing 66d217c3 4aa5bf37
 app-api-name d0be14ec 40f88345
 app-attach-pick 2d520a89 9867885d
 app-attach-pick-failed 273e41fc 7fec4bf4
@@ -123,7 +123,7 @@ app-badge f3c70cb7 750e9c6d
 app-cancel-failed 66245610 41df3297
 app-change-server 856252cf b30e60aa
 app-clone-folder a1080936 efaf9f6e
-app-clone-repo d6d9f3d3 16162a5d
+app-clone-repo d6d9f3d3 257e4f07
 app-code-by-command 8d0d72ec 733200fc
 app-code-by-device 7a4d13c8 33ccf81a
 app-code-how c8932659 6deb369f
@@ -235,7 +235,7 @@ app-ref-done 10316394 58d2a9d2
 app-ref-failed 0519b508 dc394c9f
 app-ref-files 8d1c9894 38a4c443
 app-ref-gh-logged-out 6ba52952 ea6487ee
-app-ref-gh-missing 98ddfde0 57f75e09
+app-ref-gh-missing 98ddfde0 59be9339
 app-ref-issue-opened b2fbbdd9 4ca2cad2
 app-ref-merged 23f8cb23 916c287f
 app-ref-missing c4d53f19 3b70425b
@@ -259,7 +259,7 @@ app-search-settings c61813c6 9bbe6176
 app-send-failed 71db9109 9d9e8a57
 app-sent-unknown a1641eb8 65cd3b37
 app-sent-unknown-unread a55a5a60 bbde5158
-app-server-url 68694b06 3e378e06
+app-server-url 68694b06 ff82a7dd
 app-session-missing 4e71e591 fd2c0ed6
 app-session-missing-on 18b60bb1 0cdc1256
 app-session-not-gasho ac879c24 01beeb58
@@ -281,21 +281,21 @@ app-worktree-not-moved-next 921a0f95 b4cca1b4
 app-worktree-of-registered e98be260 a79680ab
 app-worktree-of-registered-named 4ad8a45b 6c53a912
 app-ws-address feccef11 8329013b
-app-ws-closed 17e91d51 20980da4
-app-ws-closed-code bb038de7 d556827e
-app-ws-closed-why dbcb2b6d 89ecca08
+app-ws-closed 17e91d51 1ddde63f
+app-ws-closed-code bb038de7 fcc784a1
+app-ws-closed-why dbcb2b6d 247413f6
 app-ws-cookie 08c847c8 e3a6f8dc
 app-ws-handshake 0fe9a0ba 878ad6f2
 app-ws-kind 58a946d9 875d5149
 app-ws-no-thread c7bc3271 75065986
 app-ws-no-wait 27b4a91c 8a4c75c4
-app-ws-ping 24db8827 94a4e2c8
+app-ws-ping 24db8827 cc13dbab
 app-ws-url a8e50e5c c79c4f22
 chat-agent-cannot 736e353b 41b28305
 chat-agent-logged-out 1f36cf34 00af8b7f
-chat-agent-no-chats f983c4c0 d8df9204
+chat-agent-no-chats f983c4c0 82221c49
 chat-agent-not-installed d4827035 4e4027b2
-chat-agent-outdated e1746dfb 08259c2c
+chat-agent-outdated e1746dfb f4b60168
 chat-answer-unread 03213a85 5bbffd69
 chat-change-server 1bf4be8f a303d12b
 chat-connecting 0a57f288 1daf870a
@@ -318,14 +318,14 @@ chat-not-started 115fea3c 3043e7b9
 chat-offline a9c5af3e 99c26f1c
 chat-open-again 83d137dc cb5b1f77
 chat-part-stopped b1d51750 57bf2c2c
-chat-problem-of 8b752feb 36e88849
+chat-problem-of 8b752feb 2836f861
 chat-rename-tip 913b8070 618e2af9
 chat-reopening 93d0219d 127f67ce
 chat-resumed-not-kept b2a6c6b3 bea0d3eb
 chat-runs-on a6a7410c 68a0aedc
 chat-saving-name 7921b44d 5e64a536
 chat-server-cannot cc4b0f9f dcf83bb7
-chat-server-outdated 8cd5b943 0ec830d9
+chat-server-outdated 8cd5b943 11476c03
 chat-server-part-stopped b94b1595 74a7a44e
 chat-session-ended 6fbc1c0a a6d8fef6
 chat-session-missing 2a30920a a83355ec
@@ -442,7 +442,7 @@ clone-place-no-match 62dbec6b e53afbf9
 clone-place-repos dbd7f404 3db396ec
 clone-place-server-offline 69fade86 f3a37831
 clone-place-server-old c0a54bc2 db1b122e
-clone-place-trusted 8171b128 d025f673
+clone-place-trusted 8171b128 3f667d0e
 clone-place-typed 5e8194f3 093faddd
 clone-repo-empty 1038a5f8 70b09667
 clone-repo-form b9d01a9b 90edc574
@@ -472,7 +472,7 @@ clone-step-repo 2e3a1f47 4e26b5e5
 clone-trust-mcp 8deade7e 3a0ae700
 clone-trust-note ef61fb17 7186f34b
 clone-trust-start ef3956cf 2a867c69
-clone-trust-title 2d79cccc cde76d57
+clone-trust-title 2d79cccc 8e0eb59a
 clone-trust-warnings 4542beef 50fc0bf1
 common-account f74f2247 0a2c683e
 common-all b55eb06d f6b6bd47
@@ -540,7 +540,7 @@ composer-background-stop-tip 61ec7623 a44757ae
 composer-background-stopping 286b37ee 1331cc25
 composer-chat-placeholder 46cd61d5 3be92c39
 composer-drop c9c0d1ea 4a312935
-composer-effort-and-ultracode 5e396b05 f43a8ebf
+composer-effort-and-ultracode 5e396b05 88dc83af
 composer-effort-high f0e17a7b dc6b634a
 composer-effort-low 99882f33 596be231
 composer-effort-max e0db68eb a07919ae
@@ -574,7 +574,7 @@ composer-permission-always 2def1e12 e6a36354
 composer-permission-always-tip 436e1c4a 91a568f5
 composer-permission-deny 11095d97 dc7d5818
 composer-permission-deny-agent 2ca7e433 5f00b3e5
-composer-permission-deny-claude 085e5c55 389b2fba
+composer-permission-deny-claude 085e5c55 a5f91ff3
 composer-permission-heading b16522bd 8216c041
 composer-permission-input c52a9d8f e9019759
 composer-permission-old-daemon 8c90a868 090fc2ab
@@ -617,7 +617,7 @@ composer-schedule-no-files 41f02de3 d0091aa9
 composer-schedule-not-canceled 66245610 41df3297
 composer-schedule-not-changed 591fa5f0 2c2eea0e
 composer-schedule-not-kept 47207398 526d5e38
-composer-schedule-note be7bc0f9 836d7e9a
+composer-schedule-note be7bc0f9 6820803a
 composer-schedule-past a7a0646e ad70a072
 composer-schedule-pick-later 537cad32 14b338af
 composer-schedule-sends a45463e3 d1574146
@@ -642,7 +642,7 @@ composer-terminal-unanswerable 2afd6dc1 2994a727
 composer-terminal-undelivered 01ef8f48 0ee756d9
 composer-too-long 2eeb549e 0607c2ec
 composer-tool-on-now 5aaeb04a f37d59df
-composer-tools-both 83eaa657 881ad9d7
+composer-tools-both 83eaa657 a8855855
 composer-tools-heading 76389aaa 19fe8442
 composer-ultracode-note e21be0d9 301384e1
 composer-unsent-dismiss f6c244f9 527e6dec
@@ -707,7 +707,7 @@ conversation-viewer-unreadable 9b602d98 75f3197c
 conversation-viewer-unsupported 75c19a86 773da75e
 devices-add-browser 613dd601 91a6bf7c
 devices-add-machine 41ab1c5d b5b52131
-devices-agy-missing 66d217c3 a835a48c
+devices-agy-missing 66d217c3 4aa5bf37
 devices-agy-needs-hub 1d211ff4 2d67f44a
 devices-all-latest 59548b84 811a2a65
 devices-already-starting 8d6b57e1 0adde770
@@ -743,7 +743,7 @@ devices-hub-step-drain 5e107a64 6e31b112
 devices-hub-step-restart 28c2e677 7f6cd899
 devices-hub-step-trial 7a64d4c7 d31ef9ae
 devices-hub-switches ff461b12 ca25888e
-devices-hub-version-unknown 756cf3bc 8a1c0faf
+devices-hub-version-unknown 756cf3bc 0909eb31
 devices-inputs-wait 0a0a8c5e 942103ae
 devices-inputs-wait-one 516438c3 18d87534
 devices-kind-browser 62beb5b6 d9c12b40
@@ -770,7 +770,7 @@ devices-machines 86016804 3f12fd06
 devices-menu-revert 8d4be211 54148dc1
 devices-menu-update fff78df3 0b6d6d3f
 devices-minutes 376b105c e41a3cbd
-devices-named a0e3081f c84d9f20
+devices-named a0e3081f 1d2c5dbc
 devices-no-machines 23c46825 98d2ce79
 devices-no-senju e1fc6d1d fe114258
 devices-not-connected-yet f1058378 224a24b5
@@ -779,7 +779,7 @@ devices-not-logged-in-note f1d9d32d 2f84e43f
 devices-not-started f03b2b77 d22b9501
 devices-offline c86f4f36 c9f12ed4
 devices-offline-note b22c7eef cd4fb377
-devices-outside-ended 69125550 4618c1ac
+devices-outside-ended 69125550 1915475b
 devices-queued 5ecdac25 7c8b4aa4
 devices-register-browser 411d43d5 9a050098
 devices-register-copy cfd8a97f 645d413d
@@ -832,7 +832,7 @@ devices-update-run 038adeb8 d0600985
 devices-update-starting 17dde3be fcb9dcc7
 devices-updated-to 9e84d28f 267ad160
 devices-updating-all 2877ccc2 b1859101
-devices-updating-step 0970791b e379345c
+devices-updating-step 0970791b f77e3ca6
 devices-updating-to 5838022c 06987557
 devices-version-unknown 715227e0 32c619f0
 dialogs-bulk-remove-branches 4fced4c2 c0e1c51a
@@ -889,7 +889,7 @@ dialogs-menu-unregister-named 53e5b3da b01d9dad
 dialogs-menu-worktrees fccc4ce2 6f653631
 dialogs-menu-worktrees-kept 998d459f 55330a80
 dialogs-not-deleted fc71911b eee9dfc8
-dialogs-not-removed 15fb0dc5 e5c564ad
+dialogs-not-removed 15fb0dc5 4a4b6caa
 dialogs-not-renamed 5d9d33ea b79fa11d
 dialogs-rename-run b3a7d39c 618e2af9
 dialogs-renaming afa8da66 7ba728b2
@@ -1047,7 +1047,7 @@ graph-changes e9a73e84 5e090f21
 graph-checked-out 4c2798ce 48b9a6e3
 graph-commits 3ae21a64 663d8a5e
 graph-detached 2ffbbbec 4e831fdc
-graph-head-detached b07988b1 02fb2626
+graph-head-detached b07988b1 9caf2690
 graph-in-sync efb849ce 1bb8c79c
 graph-in-sync-tip 1c195d32 e490aea4
 graph-no-changes 80001750 ddb21770
@@ -1120,7 +1120,7 @@ home-did-trust-and-start ce05cdaa b9853c39
 home-did-unpin 37a83985 1443f593
 home-did-update-daemon c6c1c5ad 158e70e7
 home-did-update-plugin 42c6eb46 bf1b40bc
-home-did-what 2a73f25c 8c69c7e9
+home-did-what 2a73f25c 4afa2c4b
 home-heatmap 770db331 c0dfcbbc
 home-heatmap-best a4010d76 863f910b
 home-heatmap-less 9ef3f345 8090b9bd
@@ -1153,9 +1153,9 @@ home-needs-answer f9e1f3a0 bf78a006
 home-needs-permission b16522bd 8216c041
 home-new-session 3ac0ca90 ee43ca35
 home-notifications 4b6ded8a 95ce3886
-home-notifications-count 5f6bbb1d f3b6ef81
+home-notifications-count 5f6bbb1d 681158d1
 home-notifications-none 8e12f78e 9e7a7572
-home-notifications-read e19311a7 216e16f4
+home-notifications-read e19311a7 acf111d1
 home-notifications-spread c600793b dd9c9e20
 home-notifications-stack c99e8929 6a3e166b
 home-operation-of-ended c3ac3035 2aa51d98
@@ -1179,7 +1179,7 @@ home-show-all d2f59754 b88ad8f7
 home-show-less 595178b6 fdb52dc2
 home-start-session 0cdc0413 7b93574a
 home-tile-move cb8e3ea2 6b966639
-home-time-range a78a8911 b3dd8483
+home-time-range a78a8911 495c866d
 home-title 49339890 74f557f0
 home-tokens e829e44f 12cb1cb5
 home-tokens-cache-read 3f4dd1db e8347089
@@ -1228,7 +1228,7 @@ plugins-disabled 68afbd38 517f32f7
 plugins-disabled-everywhere 52dda5e6 98bf330d
 plugins-enable 71714ba4 8a5f5215
 plugins-enabled-at-once 17948ecc 6b1c4147
-plugins-failed-why c8c5c34c 74ca1917
+plugins-failed-why c8c5c34c 1326a992
 plugins-in-development 8647ac65 8fc8502d
 plugins-install 8f80377d e47b47eb
 plugins-install-ask ff7b1154 e62c6845
@@ -1290,7 +1290,7 @@ plugins-update-to da35cf08 0b6d6d3f
 plugins-updated ab40b2cc 57df93f6
 plugins-updating 74bd3a1f 7304c437
 plugins-updating-all 06207d35 0e84710e
-plugins-version-description 3c067374 a37811cf
+plugins-version-description 3c067374 b16eb984
 plugins-version-needs-api c18fcd37 dda42d7d
 plugins-web-part e1b91810 820dcf19
 plugins-where 2d68403a 76ce7ec8
@@ -1314,10 +1314,10 @@ reactions-edit b9f98b61 6a96e00b
 reactions-edit-note 141042b2 ae281612
 reactions-emoji da02b047 76b5d031
 reactions-enabled 3ac909bf 2ca10b00
-reactions-event 742d7691 91b9a772
+reactions-event 742d7691 feb27b68
 reactions-event-checks d53238b3 2087f58e
 reactions-event-comment 6b9190f5 f2900746
-reactions-event-detail 66fd1899 3fbbd539
+reactions-event-detail 66fd1899 a0356555
 reactions-event-manual 13007196 042967e7
 reactions-event-review 99bc96b0 66af7b61
 reactions-event-review-request 60c318f3 adbfd4c1
@@ -1327,7 +1327,7 @@ reactions-filter-automations ecdfac83 807c0125
 reactions-folder-undecided cd094f34 64737fd2
 reactions-group-draft 23daaffd 868b523f
 reactions-history bf94dc72 fa4252aa
-reactions-history-failed 50d5844e d5ca55c9
+reactions-history-failed 50d5844e fcb98d1b
 reactions-history-not-loaded 820df5a4 1e688660
 reactions-history-note 2500f501 853e83ed
 reactions-if-approved affedb66 c4fada3a
@@ -1385,7 +1385,7 @@ reactions-runs 4cc0542f a0d003f6
 reactions-runs-more 9aa8b69e 25704fdf
 reactions-runs-shown c3905520 6c8a3696
 reactions-session-ended c3ac3035 a9d201b4
-reactions-side-by-side 783513a4 190dd81f
+reactions-side-by-side 783513a4 a506cee0
 reactions-skipped-daily-limit 16454c1a c6ee32d4
 reactions-skipped-no-worktree 88a37e30 abb9b1c5
 reactions-sort-automation 741fbcbc 920deb92
@@ -1455,7 +1455,7 @@ senju-policy-operate-note 0b78234b 6f5653c9
 senju-policy-view 53fea7c9 d99b1a0d
 senju-policy-view-note 4903a643 37fe69da
 senju-revoke aa5bf63d 95de0452
-senju-session-on 7106992b 07930476
+senju-session-on 7106992b 3a0178a2
 senju-stopped 8ac205bc e3b062f7
 senju-stopped-note 421d43a6 eb00f50e
 settings-agent-default ae123eaa c4d4eb68
@@ -1583,7 +1583,7 @@ settings-versions-copy 15f63a51 53f5acac
 settings-versions-daemon 2fa446f9 2c4a4265
 settings-versions-description 6faf6c1c c949233f
 settings-versions-hub 82fd7f3b 987b35ec
-settings-versions-line c83d3c6d 16422e8e
+settings-versions-line c83d3c6d 7e20cffa
 settings-versions-newer 27952238 fff0a83b
 settings-versions-open-updates 1d40b927 b351c97e
 settings-versions-plugin-api 38c6cdb0 8dd8a0cb
@@ -1696,9 +1696,9 @@ tabs-repos-count d96693dd 29c619fa
 tabs-repos-tip ced15d9b 5c4da8f0
 tabs-session-account 662fe8ee b7c758a7
 tabs-session-api 5454d68b 32fec4d3
-tabs-session-of-account 9c76ce39 b7934b67
+tabs-session-of-account 9c76ce39 7fc73232
 tabs-waiting ae6611af ef438bae
-time-date-time 60f7a794 79e6b3cc
+time-date-time 60f7a794 11cf87bc
 time-days 6816cd7b 4e182100
 time-days-ago 25a635bb 95611a09
 time-days-later af0f30b0 d2a09b1a
@@ -1718,7 +1718,7 @@ time-today 5c9cf5e0 63347150
 time-tomorrow 6450d5f8 6e33b691
 time-two-days-ago 51488fb9 9371f60f
 time-weekdays 5826b71b 7f68f67a
-time-year-month c852a5d1 2344c2a4
+time-year-month c852a5d1 6006106a
 time-year-month-day 44655270 a74f026e
 time-year-month-day-weekday 9b2b3328 1156d3c2
 time-yesterday 655d11bd 8b054907
@@ -1849,7 +1849,7 @@ usage-model-week 8a2d01c0 252ec577
 usage-models-by-login 7cda479c f44c3935
 usage-models-not-shown 7da19bdd 7919f7a1
 usage-models-outdated 455a5a7a 2088b95f
-usage-no-plan 3c7d7f78 87bfdd47
+usage-no-plan 3c7d7f78 acd86b57
 usage-none-yet 4d720848 b81f223d
 usage-offline 73bcb806 9bc7d800
 usage-plan-limit 36d6d8a1 f0a7cf3d

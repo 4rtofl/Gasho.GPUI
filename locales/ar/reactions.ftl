@@ -24,7 +24,7 @@ reactions-never-ran = لا يوجد بعد
 
 ## The list of the Reactions
 
-reactions-new = Reaction جديد
+reactions-new = { "\u200F" }Reaction جديد
 # The groups, and the badges of the automations: 停止中 is one paused.
 reactions-group-draft = مسودات
 reactions-enabled = نشط
@@ -100,7 +100,7 @@ reactions-if-comment-by = التعليق من { $author }
 # Also in an event, with the next two: of whom the review was requested, and whose PR it is.
 reactions-requested-of = الطلب موجّه إلى { $reviewer }
 reactions-requested-of-me = الطلب موجّه إليك
-reactions-pr-of = PR من { $author }
+reactions-pr-of = { "\u200F" }PR من { $author }
 
 ## The event that ran it
 
@@ -112,9 +112,9 @@ reactions-event-schedule = الموعد: { $time }
 # By ▷.
 reactions-event-manual = تشغيل يدوي
 # { $kind }: one of the first four above. { $what }: the number and title of what it was on, such as #12 Fix it.
-reactions-event = { $kind }: { $what }
+reactions-event = { "\u200F" }{ $kind }: { $what }
 # { $detail }: who, and the verdict or the result, with common-dot between them.
-reactions-event-detail = { $event } ({ $detail })
+reactions-event-detail = { "\u200F" }{ $event } ({ $detail })
 reactions-verdict-approved = موافقة
 reactions-verdict-changes-requested = طلب تغييرات
 reactions-verdict-commented = تعليق
@@ -159,7 +159,7 @@ reactions-sort-reaction = الفرز: Reaction
 reactions-name-deleted = { $name } (محذوف)
 reactions-history-not-loaded = تعذّر تحميل السجل.
 # { $server }: the working server whose records could not be read, and { $why } such as the text above.
-reactions-history-failed = { $server }: { $why }
+reactions-history-failed = { "\u200F" }{ $server }: { $why }
 
 ## A post in its conversation
 

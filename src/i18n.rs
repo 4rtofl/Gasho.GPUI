@@ -91,7 +91,7 @@ impl Language {
     }
 
     /// Whether it is read from right to left.
-    fn reads_right_to_left(&self) -> bool {
+    pub fn reads_right_to_left(&self) -> bool {
         matches!(self.tag, "ar" | "he")
     }
 
@@ -268,24 +268,65 @@ pub fn plain<'a>(n: impl Into<FluentValue<'a>>) -> FluentValue<'a> {
 
 /// 「a、b」, "a, b": things listed in a sentence.
 pub fn listed<T: AsRef<str>>(items: impl IntoIterator<Item = T>) -> String {
-    joined(items, "common-comma")
+    joined(items, &text("common-comma"))
 }
 
 /// 「a・b」, "a · b": things put side by side, each by itself.
 pub fn dotted<T: AsRef<str>>(items: impl IntoIterator<Item = T>) -> String {
-    joined(items, "common-dot")
+    joined(items, &text("common-dot"))
+}
+
+/// "a · b": names, places and times in a row, with the same dot in every language. After an empty first one, the rest of
+/// a row whose start is drawn apart from it: " · b".
+pub fn in_a_row<T: AsRef<str>>(items: impl IntoIterator<Item = T>) -> String {
+    joined(items, " · ")
 }
 
 fn joined<T: AsRef<str>>(items: impl IntoIterator<Item = T>, between: &str) -> String {
-    let between = text(between);
-    let mut joined = String::new();
-    for (i, item) in items.into_iter().enumerate() {
-        if i > 0 {
-            joined.push_str(&between);
+    let mut items = items.into_iter();
+    let Some(first) = items.next() else {
+        return String::new();
+    };
+    let mut joined = first.as_ref().to_owned();
+    for (i, item) in items.enumerate() {
+        if i == 0 {
+            joined = starting(&joined);
         }
-        joined.push_str(item.as_ref());
+        joined.push_str(between);
+        joined.push_str(&apart(item.as_ref()));
     }
     joined
+}
+
+/// 「1.2 → 1.3」: what changes, and what it changes to, or that alone (「→ 1.3」). The arrow goes as the line is read.
+pub fn from_to(from: Option<&str>, to: &str) -> String {
+    if !reads_right_to_left() {
+        return from.map_or_else(|| format!("→ {to}"), |from| format!("{from} → {to}"));
+    }
+    let to = apart(to);
+    let line = from.map_or_else(|| starting(""), starting);
+    let space = if from.is_some() { " " } else { "" };
+    format!("{line}{space}← {to}")
+}
+
+/// `item` where a line put together of several starts: from the right on screens read from there, whatever the item is
+/// in. A name in English would start it from the left.
+pub fn starting(item: &str) -> String {
+    if !reads_right_to_left() {
+        return item.to_owned();
+    }
+    let item = if item.is_empty() { String::new() } else { apart(item) };
+    format!("\u{200f}{item}")
+}
+
+/// `item` with the marks that keep its letters from being put in order together with those beside it, as Fluent puts
+/// around what a text takes ([`Language::text_with`]).
+pub fn apart(item: &str) -> String {
+    if reads_right_to_left() {
+        format!("\u{2068}{item}\u{2069}")
+    } else {
+        item.to_owned()
+    }
 }
 
 /// The units large numbers are cut short with in the language the screens are in, the smallest first, and how many

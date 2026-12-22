@@ -56,7 +56,7 @@ graph-truncated = { $count ->
 }
 graph-open-commit = פתיחת ה-commit ב-GitHub
 # Tooltips of the names beside a commit. { $name }: a branch or a tag. { $upstream }: a branch, such as origin/main.
-graph-head-detached = HEAD (לא על ענף)
+graph-head-detached = { "\u200F" }HEAD (לא על ענף)
 graph-ref-checked-out = { $name } (הענף הנוכחי)
 graph-ref-synced = { $name }. אותו commit כמו { $upstream }
 graph-ref-checked-out-synced = { $name } (הענף הנוכחי). אותו commit כמו { $upstream }

@@ -240,7 +240,11 @@ fn step_count(calls: usize, errors: usize, scale: f32) -> gpui::Div {
         .tabular_nums()
         .child(tools_said(calls))
         .when(errors > 0, |b| {
-            b.child(div().text_color(rgb(RED)).child(format!(" · {}", errors_said(errors))))
+            b.child(
+                div()
+                    .text_color(rgb(RED))
+                    .child(i18n::in_a_row(["", &errors_said(errors)])),
+            )
         })
 }
 

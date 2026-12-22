@@ -117,7 +117,7 @@ plugins-state-failed = נכשל
 
 plugins-install-ask = להתקין את { $name }?
 # { $version }: such as v1.2.0.
-plugins-version-description = { $version } · { $description }
+plugins-version-description = { "\u200F" }{ $version } · { $description }
 plugins-install-note = הוא מופעל מיד עם ההתקנה. תוספים פועלים עם אותן הרשאות כמו המסכים של Gasho עצמו.
 plugins-install-servers = החלק שפועל בשרתי עבודה יפעל בכולם, גם באלה שיירשמו מאוחר יותר.
 
@@ -139,7 +139,7 @@ plugins-not-updated = העדכון נכשל.
 plugins-not-updated-to = העדכון לגרסה { $version } נכשל.
 plugins-not-removed = ההסרה נכשלה.
 # { $failed }: one of the texts above, or common-not-changed. { $why }: why, as a sentence.
-plugins-failed-why = { $failed } { $why }
+plugins-failed-why = { "\u200F" }{ $failed } { $why }
 # Why a screen that needs a plugin, such as Just Chat or the terminal, cannot be used.
 plugins-is-missing = התוסף לא מותקן.
 plugins-is-disabled = התוסף מושבת.

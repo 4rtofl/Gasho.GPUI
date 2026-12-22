@@ -1592,7 +1592,7 @@ fn render_history(
                     let stop = history.stops.stop_in(row.clone(), &history.scroll, cx);
                     let when = relative_time(c.last_activity_at, now);
                     let second = match history_place(&c.cwd, folder) {
-                        Some(place) => format!("{when} · {place}"),
+                        Some(place) => i18n::in_a_row([when.as_str(), place]),
                         None => when,
                     };
                     div()
@@ -1710,7 +1710,7 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
     let name = open.map_or_else(|| detail.transcript.session_id.clone(), |(_, s)| display_name(s));
     let machine_name = open.map_or_else(|| detail.transcript.machine.clone(), |(m, _)| m.name.clone());
     let place = match open {
-        Some((_, s)) => format!("{machine_name} · {}", s.cwd),
+        Some((_, s)) => i18n::in_a_row([&machine_name, &s.cwd]),
         None => machine_name,
     };
     let mark = open
@@ -2018,14 +2018,14 @@ fn render_meta(
 /// picking one opens it on GitHub.
 fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
     let text = |repo: &SessionRepo, muted: bool| {
-        let detail = [
-            repo.github.as_ref().map(|g| format!("{}/{}", g.owner, g.name)),
-            repo.branch.clone(),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
+        let detail = i18n::in_a_row(
+            [
+                repo.github.as_ref().map(|g| format!("{}/{}", g.owner, g.name)),
+                repo.branch.clone(),
+            ]
+            .into_iter()
+            .flatten(),
+        );
         div()
             .flex_1()
             .min_w_0()
