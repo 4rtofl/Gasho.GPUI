@@ -125,7 +125,7 @@ impl Root {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::super::tests::root_for_test;
-    use super::super::{Draft, Pending, PromptHistory};
+    use super::super::{Draft, Pending, Picks, PromptHistory};
     use super::*;
     use gasho_gpui::attachment::AttachmentQueue;
     use gpui::AppContext as _;
@@ -212,6 +212,63 @@ mod tests {
                 // Nothing is left to move: it changes nothing again.
                 root.follow_cleared(cx);
                 assert_eq!(root.inputs[INPUT].read(cx).text(), "書きかけの指示");
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // gasho-web's moveDraft: what is picked in a session goes with it after /clear also while another is open (s1 goes
+    // on as s2), and nothing is made up for one with nothing picked (s3 goes on as s4).
+    #[test]
+    fn a_cleared_session_not_open_takes_what_is_picked_to_its_new_id() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let listed = |root: &mut Root, sessions: serde_json::Value| {
+                    let Screen::Connected(live) = &mut root.screen else {
+                        unreachable!()
+                    };
+                    live.machines.list = serde_json::from_value(json!([{
+                        "id": "m1", "name": "box", "connected": true, "sessions": sessions
+                    }]))
+                    .unwrap();
+                };
+                listed(
+                    root,
+                    json!([
+                        {"sessionId": "s1", "cwd": "/repo", "status": "idle", "managed": true},
+                        {"sessionId": "s3", "cwd": "/repo", "status": "idle", "managed": true},
+                        {"sessionId": "s5", "cwd": "/repo", "status": "idle", "managed": true}
+                    ]),
+                );
+                let picked = Picks {
+                    model: Some("sonnet".into()),
+                    effort: Some("max".into()),
+                    ultracode: Some(true),
+                    fast: Some(true),
+                    ..Picks::default()
+                };
+                root.detail_mut().unwrap().picks = picked.clone();
+                root.open_session("m1", "s3", cx);
+                root.open_session("m1", "s5", cx);
+
+                listed(
+                    root,
+                    json!([
+                        {"sessionId": "s2", "cwd": "/repo", "status": "idle", "managed": true, "previousSessionIds": ["s1"]},
+                        {"sessionId": "s4", "cwd": "/repo", "status": "idle", "managed": true, "previousSessionIds": ["s3"]},
+                        {"sessionId": "s5", "cwd": "/repo", "status": "idle", "managed": true}
+                    ]),
+                );
+                root.follow_cleared(cx);
+                let moved = HashMap::from([(key("s2"), picked.clone())]);
+                assert_eq!(root.kept_picks, moved);
+                // The list still tells the old IDs as it changes again: what is under the new one stays.
+                root.follow_cleared(cx);
+                assert_eq!(root.kept_picks, moved);
+
+                root.open_session("m1", "s2", cx);
+                assert_eq!(root.detail_ref().unwrap().picks, picked);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
