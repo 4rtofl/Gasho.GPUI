@@ -36,8 +36,8 @@ use gasho_gpui::state::{
 use gasho_gpui::usage::relative_time;
 use gasho_gpui::worktree::basename;
 use gpui::{
-    AnyElement, App, Context, CursorStyle, FocusHandle, FontWeight, Hsla, Keystroke, MouseButton, MouseDownEvent,
-    Pixels, Point, Rgba, SharedString, Window, div, prelude::*, px, relative, rgba,
+    AnyElement, App, Context, CursorStyle, FocusHandle, Font, FontWeight, Hsla, Keystroke, MouseButton, MouseDownEvent,
+    Pixels, Point, Rgba, SharedString, TextRun, Window, div, prelude::*, px, relative, rgba,
 };
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots, TransitionExt, Transitioned, mix_oklab};
@@ -615,7 +615,14 @@ pub fn render_home(
         tile(None)
             .px_2()
             .pb_2()
-            .child(render_notifications(&unread, &root.notifications, now, cx))
+            .child(render_notifications(
+                &unread,
+                &root.notifications,
+                now,
+                tile_width(Size::Small) - 16.,
+                window,
+                cx,
+            ))
             .into_any_element(),
     ));
     tiles.push((
@@ -1521,8 +1528,13 @@ fn render_notifications(
     unread: &[&GashoNotification],
     state: &Notifications,
     now: f64,
+    width: f32,
+    window: &Window,
     cx: &Context<Root>,
 ) -> AnyElement {
+    /// What egpui draws round the heading, with the bell, and round each button.
+    const BELL: f32 = 8. + 14. + 8.;
+    const BUTTON: f32 = 10.;
     let items = unread
         .iter()
         .map(|n| {
@@ -1540,6 +1552,39 @@ fn render_notifications(
                 .time(relative_time(n.at, now))
         })
         .collect();
+    let [heading, spread, stacked, read_all, none] = [
+        "home-notifications",
+        "home-notifications-spread",
+        "home-notifications-stack",
+        "home-notifications-read",
+        "home-notifications-none",
+    ]
+    .map(|id| SharedString::from(i18n::text(id)));
+    let (before, after) = i18n::around("home-notifications-count", "count", []);
+    let button = |text: &str| BUTTON + text_width(text, 11., FontWeight::NORMAL, window);
+    let count = unread.len();
+    let mut taken = BELL
+        + text_width(
+            &format!("{heading}{before}{count}{after}"),
+            12.,
+            FontWeight::MEDIUM,
+            window,
+        );
+    // The buttons egpui draws for as many.
+    if count >= 1 {
+        taken += button(&read_all);
+    }
+    if count >= 2 {
+        taken += 12. + button(&spread).max(button(&stacked));
+    }
+    // egpui would lay the buttons out past the tile's padding: the bell and the number say as much as the heading.
+    // Gasho, in Japanese alone, keeps it as it was.
+    let (heading, before) = if gasho_gpui::trial::LANGUAGES.len() > 1 && taken > width + 8. {
+        (SharedString::default(), before.trim_start().to_owned())
+    } else {
+        (heading, before)
+    };
+    let brackets = (SharedString::from(before), SharedString::from(after));
     let root = cx.entity().downgrade();
     let (dismissed, selected, all) = (root.clone(), root.clone(), root);
     let stack = NotificationStack::new("home-notifications")
@@ -1570,14 +1615,13 @@ fn render_notifications(
         .on_dismiss_all(move |_, cx| {
             all.update(cx, |this, cx| this.read_all_notifications(cx)).ok();
         })
-        .labels(|l| {
-            let (before, after) = i18n::around("home-notifications-count", "count", []);
-            l.heading = i18n::text("home-notifications").into();
-            l.count_brackets = (before.into(), after.into());
-            l.expand = i18n::text("home-notifications-spread").into();
-            l.stack = i18n::text("home-notifications-stack").into();
-            l.read_all = i18n::text("home-notifications-read").into();
-            l.empty = i18n::text("home-notifications-none").into();
+        .labels(move |l| {
+            l.heading = heading.clone();
+            l.count_brackets = brackets.clone();
+            l.expand = spread.clone();
+            l.stack = stacked.clone();
+            l.read_all = read_all.clone();
+            l.empty = none.clone();
         })
         .metrics(|m| {
             m.max_width = None;
@@ -1629,6 +1673,26 @@ fn render_notifications(
         .text_ellipsis()
         .child(stack)
         .into_any_element()
+}
+
+/// The width of `text` on one line in the font of the UI.
+fn text_width(text: &str, size: f32, weight: FontWeight, window: &Window) -> f32 {
+    let run = TextRun {
+        len: text.len(),
+        font: Font {
+            weight,
+            ..gpui::font(super::fonts::sans())
+        },
+        color: Hsla::default(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window
+        .text_system()
+        .layout_line(text, px(size), &[run], None)
+        .width
+        .into()
 }
 
 /// The last day's tokens by kind (a bar of the whole, then each kind) and by session (bars from a common baseline).

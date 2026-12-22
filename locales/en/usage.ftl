@@ -6,7 +6,7 @@
 
 ## The limits' names in the footer, where there is little room
 
-usage-five-hours = 5-hour
+usage-five-hours = 5h
 usage-week = Week
 # { $model }: a model's name, such as Fable.
 usage-model-week = { $model } week
