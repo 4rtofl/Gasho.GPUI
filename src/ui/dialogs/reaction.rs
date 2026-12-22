@@ -9,7 +9,7 @@
 
 use std::rc::Rc;
 
-use gasho_gpui::automation::initials;
+use gasho_gpui::automation::{Automation, initials};
 use gasho_gpui::state::{ClientToHub, CommandResult};
 use gpui::{App, Context, Entity, FocusHandle, FontWeight, SharedString, Window, div, prelude::*, px};
 
@@ -47,11 +47,26 @@ impl ReactionDialog {
         }
     }
 
-    /// Whether what is written can be sent: a name, and, while it changes, something changed.
-    pub(in crate::ui) fn ready(&self, typed: &str) -> bool {
+    /// The automations of its working server, whose names it cannot take.
+    pub(super) fn automations<'a>(&self, live: &'a Live) -> &'a [Automation] {
+        (live.machines.list.iter())
+            .find(|m| m.id == self.machine)
+            .and_then(|m| m.automations.as_deref())
+            .unwrap_or(&[])
+    }
+
+    /// Why what is written cannot be its name among `automations`; none also while nothing is written.
+    fn problem(&self, typed: &str, automations: &[Automation]) -> Option<String> {
+        reactions::name_problem(typed, automations, self.editing.as_deref()).filter(|_| !typed.trim().is_empty())
+    }
+
+    /// Whether what is written can be sent: a name it can have among `automations`, and, while it changes, something
+    /// changed.
+    pub(in crate::ui) fn ready(&self, typed: &str, automations: &[Automation]) -> bool {
         let name = typed.trim();
         self.busy.is_none()
             && !name.is_empty()
+            && self.problem(typed, automations).is_none()
             && self
                 .was
                 .as_ref()
@@ -107,7 +122,8 @@ pub(super) fn render(
     let busy = d.busy.is_some();
     let field = inputs[REACTION_NAME].read(cx);
     let typed = field.text().to_owned();
-    let ready = d.ready(&typed) && !field.is_composing();
+    let automations = d.automations(live);
+    let ready = d.ready(&typed, automations) && !field.is_composing();
     let initial = initials(&typed);
     let (title, description, ok) = match d.editing {
         None => (
@@ -250,6 +266,15 @@ pub(super) fn render(
                 .child(div().tw_text_xs().text_color(MUTED_FG()).child("アイコンの絵文字"))
                 .child(div().flex().flex_col().gap_1().children(rows)),
         )
+        .children(d.problem(&typed, automations).map(|problem| {
+            let selector = format!("reaction-dialog-problem-{problem}");
+            div()
+                .debug_selector(move || selector)
+                .mt_2()
+                .tw_text_sm()
+                .text_color(rgb(AMBER_400))
+                .child(problem)
+        }))
         .children(error_text(d.error.clone()).map(|e| div().mt_3().child(e)))
         .child(
             div()
@@ -332,6 +357,14 @@ impl Root {
         window.focus(&self.focus(REACTION_NAME, cx), cx);
     }
 
+    /// The dialog's name was typed: its glyph follows it, and why it was refused goes (gasho-web's `setError`).
+    pub(in crate::ui) fn reaction_name_edited(&mut self, cx: &mut Context<Self>) {
+        if let Some(Dialog::Reaction(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+            d.error = None;
+        }
+        cx.notify();
+    }
+
     /// The dialog's 「作成する」 or 「変更する」, or Enter in its field.
     pub(in crate::ui) fn send_reaction_dialog(&mut self, cx: &mut Context<Self>) {
         if self.composing(&[REACTION_NAME], cx) {
@@ -344,23 +377,11 @@ impl Root {
         let Some(Dialog::Reaction(d)) = live.dialog.as_ref() else {
             return;
         };
-        if !d.ready(&typed) {
+        if !d.ready(&typed, d.automations(live)) {
             return;
         }
-        let automations = (live.machines.list.iter())
-            .find(|m| m.id == d.machine)
-            .and_then(|m| m.automations.as_deref())
-            .unwrap_or(&[]);
-        let problem = reactions::name_problem(&typed, automations, d.editing.as_deref());
         let name = typed.trim().to_owned();
         let (machine, editing, emoji, was) = (d.machine.clone(), d.editing.clone(), d.emoji.clone(), d.was.clone());
-        if let Some(problem) = problem {
-            if let Some(Dialog::Reaction(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
-                d.error = Some(problem.into());
-            }
-            cx.notify();
-            return;
-        }
         let sent = self.send_command(|request_id| match editing {
             None => ClientToHub::AutomationCreate {
                 request_id,
@@ -413,15 +434,15 @@ mod tests {
     #[gpui::test]
     fn a_new_one_needs_a_name_and_a_change_needs_something_changed(cx: &mut gpui::TestAppContext) {
         let new = dialog(cx, None);
-        assert!(!new.ready("  "));
-        assert!(new.ready("ci-fix"));
+        assert!(!new.ready("  ", &[]));
+        assert!(new.ready("ci-fix", &[]));
         let mut edit = dialog(cx, Some(("ci-fix", Some("🩹"))));
-        assert!(!edit.ready(" ci-fix "), "nothing changed");
-        assert!(edit.ready("ci-fix2"));
+        assert!(!edit.ready(" ci-fix ", &[]), "nothing changed");
+        assert!(edit.ready("ci-fix2", &[]));
         edit.emoji = None;
-        assert!(edit.ready("ci-fix"), "the emoji taken away");
+        assert!(edit.ready("ci-fix", &[]), "the emoji taken away");
         edit.busy = Some("r".into());
-        assert!(!edit.ready("ci-fix"));
+        assert!(!edit.ready("ci-fix", &[]));
     }
 
     #[gpui::test]

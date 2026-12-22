@@ -673,7 +673,7 @@ fn the_dialog_makes_a_reaction_with_a_name_and_an_emoji(app: &mut TestAppContext
             (d.editing.as_deref(), d.machine.as_str(), d.emoji.as_deref()),
             (None, "m1", None)
         );
-        assert!(!d.ready(""));
+        assert!(!d.ready("", &[]));
     });
 
     root.update(cx, |root, cx| root.close_modal(cx));
@@ -686,7 +686,7 @@ fn the_dialog_makes_a_reaction_with_a_name_and_an_emoji(app: &mut TestAppContext
             panic!("the dialog is open");
         };
         assert_eq!((d.editing.as_deref(), d.emoji.as_deref()), (Some("a1"), Some("🩹")));
-        assert!(!d.ready("ci-fix"), "nothing changed yet");
+        assert!(!d.ready("ci-fix", &[]), "nothing changed yet");
     });
 }
 

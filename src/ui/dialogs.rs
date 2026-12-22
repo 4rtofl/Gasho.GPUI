@@ -829,7 +829,7 @@ impl Dialog {
                 stops.push(control(Control::Cancel, free));
                 stops.push(control(
                     Control::Confirm,
-                    d.ready(field.text()) && !field.is_composing(),
+                    d.ready(field.text(), d.automations(live)) && !field.is_composing(),
                 ));
             }
             #[cfg(feature = "canary")]
