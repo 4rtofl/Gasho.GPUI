@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::super::player::TICK;
+use super::super::player::{TICK, turned_on};
 use super::*;
 use crate::ui::Route;
 use crate::ui::sound_output::{DEVICE, Shared, lock};
@@ -19,7 +19,7 @@ const ONCE: &str = r#"state on = false
 state high = 440
 live at = sound()
 <Card title="音">
-  <Text>{`${round(at, 1)} 秒`}</Text>
+  <Text>{`${round(at, 1)} 秒、${on ? "再生中" : "停止中"}`}</Text>
   <Slider bind={high} label="高さ" min={220} max={880} step={220} unit="Hz" />
   <Sound bind={on} label="鳴らす">
     <Note pitch={high} length={0.5} />
@@ -119,7 +119,7 @@ fn a_card_with_a_sound_is_silent_until_it_is_pressed() {
             look(&root, cx);
         }
         assert_eq!(opened(), 0, "{source}");
-        assert!(!the_card().tree_json().contains("\"on\":true"), "{source}");
+        assert!(turned_on(&the_card().tree()).is_empty(), "{source}");
     }
     // Nor by another value than its own.
     let mut app = TestAppContext::single();
