@@ -29,7 +29,7 @@ pub(super) use screen::{intro, render};
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
-use gasho_gpui::automation::{Automation, AutomationFolder, AutomationRun, by_run, month_day_time};
+use gasho_gpui::automation::{Automation, AutomationFolder, AutomationRun, AutomationTrigger, by_run, month_day_time};
 use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, SessionInfo, SessionStatus};
 use gasho_gpui::usage::now_ms;
 use gpui::Context;
@@ -169,13 +169,19 @@ pub(super) fn stack_tip(a: &Automation, offset: i64) -> String {
     }
 }
 
-/// Why ▷ cannot run a Reaction now; none when it can (gasho-web's `cannotRunText`). A draft has nothing to do yet, and
-/// one that starts in the pull request's worktree has no pull request to run for.
+/// Why ▷ cannot run a Reaction now; none when it can (gasho-web's `cannotRunText`). A draft has nothing to do yet, one
+/// that starts in the pull request's worktree has no pull request to run for, and one that starts in the folder of the
+/// session that stopped has no such session.
 pub(super) fn cannot_run(a: &Automation) -> Option<&'static str> {
     if a.draft {
         return Some("いつ何をするかが決まると動かせます");
     }
     if matches!(a.folder, Some(AutomationFolder::Worktree)) {
+        if matches!(a.trigger, Some(AutomationTrigger::Session { .. })) {
+            return Some(
+                "止まったセッションのフォルダーで動く Reaction は、止まったセッションが決まらないので、今すぐは動かせません",
+            );
+        }
         return Some("PR のブランチの worktree で動く Reaction は、動かす PR が決まらないので、今すぐは動かせません");
     }
     None
@@ -983,7 +989,7 @@ impl Root {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gasho_gpui::automation::{AutomationEvent, AutomationTrigger};
+    use gasho_gpui::automation::AutomationEvent;
 
     fn automation(id: &str, name: &str) -> Automation {
         serde_json::from_value(serde_json::json!({"id": id, "name": name, "enabled": true})).unwrap()

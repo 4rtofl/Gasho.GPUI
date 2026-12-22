@@ -528,7 +528,7 @@ fn automation_card(
             .when(matches!(a.folder, Some(AutomationFolder::Path { .. })), |b| {
                 b.font_family(MONO)
             })
-            .child(a.folder.as_ref().map_or("まだ決まっていません", folder_text).to_owned()),
+            .child(folder_text(a).to_owned()),
     )];
     if let Some(prompt) = &a.prompt {
         terms.push((term("送る文"), div().min_w_0().font_family(MONO).child(prompt.clone())));
