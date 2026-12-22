@@ -76,6 +76,7 @@ CI の `fmt` が `scripts/check-translations.ts` で確かめ、次のどれか�
 - どれかの言語に訳が無い文、どこからも使っていない文
 - 日本語の文を変えたあと、訳を直していない文
 - 差し込み（`{ $name }`）の名前が、日本語と合わない訳
+- 使える単語を用語集に並べた言語（toki pona。[locales/tok/glossary.md](locales/tok/glossary.md)）で、そこに無い単語を使った訳
 - `src/` に直接書いた日本語。コメント・試験・`eprintln!` の文と、`not_shown!`（`src/i18n.rs`）の中は調べません。`not_shown!` に入れるのは、利用者が打った文や gasho-hub から届いた文と比べる語のように、画面に出ない日本語だけです
 
 手元で `node scripts/check-translations.ts` を流すと、足りないものを出し、どの日本語から訳したかの記録（`locales/<言語>/translated-from.txt`）を書きます。記録は手で直さず、一緒にコミットします。日本語の誤字を直しただけで、訳がそのままで合うときは、`--still-fits <id>` を付けて流します。
