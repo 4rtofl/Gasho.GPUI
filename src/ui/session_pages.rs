@@ -23,7 +23,7 @@ use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
 use gasho_gpui::usage::{iso_time, now_ms, parse_iso};
 use gpui::{
-    Anchor, Animation, AnimationExt, AnyElement, Bounds, Context, Div, ElementId, Entity, Focusable, FontWeight,
+    Anchor, Animation, AnimationExt, AnyElement, Bounds, Context, Div, ElementId, Entity, FontWeight,
     HoverListenerMode, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
     ScrollEvent, ScrollHandle, SharedString, StyleRefinement, Window, anchored, deferred, div, point, prelude::*, px,
     rgba,
@@ -873,14 +873,7 @@ impl Root {
     /// stops, unless what to change is being written). Not while a field has the keys. `true` when the key was the
     /// card's.
     pub(super) fn card_key(&mut self, key: &str, window: &Window, cx: &mut Context<Self>) -> bool {
-        let typing = self
-            .visible_fields(cx)
-            .iter()
-            .any(|&i| self.focus(i, cx).is_focused(window))
-            || self
-                .form_fields()
-                .any(|f| f.read(cx).focus_handle(cx).is_focused(window));
-        !typing && self.answer_card_key(key, cx)
+        self.field_in_focus(window, cx).is_none() && self.answer_card_key(key, cx)
     }
 
     /// What [`Root::card_key`] does with a key that is the card's.
