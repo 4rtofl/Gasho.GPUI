@@ -185,6 +185,19 @@ fn the_chevron_folds_the_stack_and_the_heading_opens_the_screen(app: &mut TestAp
     root.update(cx, |root, _| assert_eq!(live(root).route, Route::Automations));
 }
 
+// gasho-web's `title` of it.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn the_chevron_says_whether_it_folds_or_unfolds(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, Route::Home);
+    for says in ["畳む", "開く"] {
+        let said = super::super::tooltip::said_over(cx, "reactions-fold").map(|(text, _)| text);
+        assert_eq!(said.as_deref(), Some(says));
+        root.update(cx, |root, cx| root.toggle_fold_reactions(cx));
+        redraw(&root, cx);
+    }
+}
+
 // Folded, the Reactions are the smile's row, with the blue dot while one has posts not read.
 #[cfg(feature = "canary")]
 #[gpui::test]
