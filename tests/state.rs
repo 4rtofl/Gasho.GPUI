@@ -2306,12 +2306,14 @@ fn reads_the_messages_that_change_what_a_snapshot_told() {
 
     machines.apply(read(r#"{"type":"notification.read","ids":["n1","unknown"]}"#));
     assert_eq!(machines.unread(), 1);
-    // The same id again replaces it in place.
+    // The same id again replaces it in place: it is neither listed twice nor moved to the top. (gasho-web puts what is
+    // told on top without looking at the id, and would list it twice; gasho-hub gives each one an id of its own.)
     machines.apply(read(
-        r#"{"type":"notification","notification":{"id":"n2","machine":"m1","sessionId":"s1","kind":"done","title":"b2","read":true}}"#,
+        r#"{"type":"notification","notification":{"id":"n1","machine":"m1","sessionId":"s1","kind":"permission","title":"a2","read":true}}"#,
     ));
-    assert_eq!(machines.notifications.len(), 2);
-    assert_eq!((machines.notifications[1].title.as_str(), machines.unread()), ("b2", 0));
+    let titles: Vec<&str> = machines.notifications.iter().map(|n| n.title.as_str()).collect();
+    assert_eq!(titles, ["b", "a2"]);
+    assert_eq!(machines.unread(), 1);
 
     machines.apply(read(r#"{"type":"machine.memory","machine":"m1"}"#));
     assert!(!machines.memory.contains_key("m1"));
@@ -2323,6 +2325,26 @@ fn reads_the_messages_that_change_what_a_snapshot_told() {
     ));
     machines.apply(HubToClient::MachineRemoved { id: "m1".into() });
     assert!(machines.memory.is_empty() && machines.list.is_empty());
+}
+
+// 4rtofl/Gasho.Epic#1234 (4-1), as gasho-web's store: what is told comes on top of those the snapshot told, newest
+// first, so that the home's stack shows it.
+#[test]
+fn a_notification_told_comes_before_those_there() {
+    let mut machines = Machines::default();
+    machines.apply(read(
+        r#"{"type":"snapshot","machines":[],"notifications":[
+            {"id":"n2","machine":"m1","sessionId":"s1","at":2,"kind":"done","title":"b","read":false},
+            {"id":"n1","machine":"m1","sessionId":"s1","at":1,"kind":"done","title":"a","read":false}]}"#,
+    ));
+    for json in [
+        r#"{"type":"notification","notification":{"id":"n3","machine":"m1","sessionId":"s1","at":3,"kind":"permission","title":"c","read":false}}"#,
+        r#"{"type":"notification","notification":{"id":"n4","machine":"m1","sessionId":"s1","at":4,"kind":"done","title":"d","read":false}}"#,
+    ] {
+        machines.apply(read(json));
+    }
+    let listed: Vec<&str> = machines.home_notifications().map(|n| n.id.as_str()).collect();
+    assert_eq!(listed, ["n4", "n3", "n2", "n1"]);
 }
 
 #[test]
@@ -2342,8 +2364,7 @@ fn keeps_the_notifications_of_the_latest_times() {
     }
     assert_eq!(machines.notifications.len(), MAX_NOTIFICATIONS);
     // Told late, older than all those kept: it is the one that goes. Not as gasho-web's `slice(0, 200)`, which keeps
-    // the ones told last: the list here has the snapshot's newest first, then those told after it, oldest first, so no
-    // place in it is the oldest. Both forget the same one, unless one with an older time comes late like this.
+    // the ones told last. Both forget the same one, unless one with an older time comes late like this.
     machines.apply(told(MAX_NOTIFICATIONS, 1.));
     assert_eq!(machines.notifications.len(), MAX_NOTIFICATIONS);
     assert!(
