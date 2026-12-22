@@ -567,6 +567,9 @@ impl Root {
                 return format!("{name}:{id}");
             }
         }
+        if let Some(id) = self.chat_stops().and_then(|stops| stops.focused_id(window)) {
+            return format!("chat:{id}");
+        }
         let history = self.open_history().and_then(|history| history.stops.focused_id(window));
         if let Some(id) = history {
             return format!("history:{id}");
@@ -943,7 +946,7 @@ pub(super) mod session_tests {
     use super::super::test_hub::ws_hub;
     use super::super::tests::{connect_for_test, root_for_test};
     use super::super::theme::{RING, alpha};
-    use super::super::{INPUT, PAGE_QUERY, Root, Screen, SidePanel};
+    use super::super::{INPUT, PAGE_QUERY, RENAME, Root, Screen, SidePanel};
 
     /// A window on the session s1, its conversation `entries` loaded, and what it asks (`requests`). Not `listed`, the
     /// working server does not list it: the conversation is drawn without cards, and with no message box.
@@ -996,12 +999,12 @@ pub(super) mod session_tests {
         cx.update(|window, cx| root.read(cx).focus_described(window, cx))
     }
 
-    /// Tab (Shift+Tab, `back`) pressed: in the message box and in the field of the list of the turns, their own, which
-    /// the tests' window does not hear from them.
+    /// Tab (Shift+Tab, `back`) pressed: in the message box and in the fields of the list of the turns and of a chat's
+    /// name, their own, which the tests' window does not hear from them.
     pub(in crate::ui) fn tab(root: &Entity<Root>, cx: &mut VisualTestContext, back: bool) {
         let field = cx.update(|window, cx| {
             let root = root.read(cx);
-            [INPUT, PAGE_QUERY]
+            [INPUT, PAGE_QUERY, RENAME]
                 .into_iter()
                 .find(|&i| root.focus(i, cx).is_focused(window))
         });

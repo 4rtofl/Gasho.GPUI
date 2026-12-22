@@ -22,6 +22,8 @@ use super::icons::icon;
 use super::theme::*;
 use super::*;
 
+#[cfg(all(test, target_os = "linux"))]
+mod key_tests;
 mod view;
 
 pub(super) use view::render;
