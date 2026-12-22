@@ -97,14 +97,14 @@ impl Player {
     /// Its next answer and the bytes that go with it, once it has those of the file it asks for before.
     fn answer(&mut self) -> (Value, Vec<u8>) {
         loop {
-            let mut output = self.app.stdout.as_ref().unwrap();
+            let output = self.app.stdout.as_mut().unwrap();
             let [json, bytes] = [(); 2].map(|()| {
                 let mut length = [0; 4];
-                Read::read_exact(&mut output, &mut length).unwrap();
+                output.read_exact(&mut length).unwrap();
                 vec![0; u32::from_be_bytes(length) as usize]
             });
             let [json, bytes] = [json, bytes].map(|mut part| {
-                Read::read_exact(&mut output, &mut part).unwrap();
+                output.read_exact(&mut part).unwrap();
                 part
             });
             let answer: Value = serde_json::from_slice(&json).unwrap();

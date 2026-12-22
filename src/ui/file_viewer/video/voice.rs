@@ -123,10 +123,7 @@ impl Voice {
         if start >= end {
             return samples;
         }
-        loop {
-            let Some((from, frames)) = self.past.pop_front().or_else(|| self.decoded()) else {
-                break;
-            };
+        while let Some((from, frames)) = self.past.pop_front().or_else(|| self.decoded()) {
             for (at, sides) in (from..end).zip(&frames).filter(|(at, _)| *at >= start) {
                 let at = (at - start) as usize * 4;
                 for (side, bytes) in sides.iter().zip(samples[at..at + 4].as_chunks_mut::<2>().0.iter_mut()) {
