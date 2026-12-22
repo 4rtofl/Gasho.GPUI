@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The conditions of 4rtofl/Gasho.GPUI#661, tried on Gasho Canary's window through a gasho-hub of the test's own
-//! (Linux), and on the parts under it.
+//! (Linux), and on the parts under it; and those of #732, a 3D model, on that window (`model/tests.rs` has the rest).
 
 use super::formats::{Contents, Format, kind};
 use super::local::{is_program, keep, local_name};
@@ -217,13 +217,16 @@ mod window {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
-    use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+    use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
     use serde_json::json;
 
     use super::super::super::parts::window_for_test;
     use super::super::super::test_hub::{Reply, Server};
     use super::super::super::tests::root_for_test;
     use super::super::super::{Root, Screen};
+    use super::super::formats::Format;
+    use super::super::model::draw::View;
+    use super::super::model_pane::ModelPane;
     use super::super::reader::READER;
     use super::super::{MAX_BYTES, Stage};
 
@@ -653,5 +656,142 @@ mod window {
         ));
         close(&root, cx);
         assert!(drawn(cx, "panel-file-viewer"), "it can be tried again");
+    }
+
+    /// A box of 40 × 12 × 30, as an obj has it.
+    const BLOCK: &str = "v 0 0 0\nv 40 0 0\nv 0 12 0\nv 40 12 0\nv 0 0 30\nv 40 0 30\nv 0 12 30\nv 40 12 30\n\
+        f 1 2 4 3\nf 5 6 8 7\nf 1 2 6 5\nf 3 4 8 7\nf 1 3 7 5\nf 2 4 8 6\n";
+
+    /// A process that answers what a file of `format` with `bytes` is read into, whatever it is given.
+    fn reads(format: &str, bytes: &str) -> Command {
+        let contents = (Format::by_id(format).unwrap().read)(bytes.into());
+        let mut command = sh(r#"cat > /dev/null; printf %s "$0""#);
+        command.arg(serde_json::to_string(&contents).unwrap());
+        command
+    }
+
+    fn model_pane(root: &Root) -> &ModelPane {
+        match &root.detail_ref().unwrap().file_viewing.open.as_ref().unwrap().stage {
+            Stage::Model(pane) => pane,
+            _ => panic!("the model is shown"),
+        }
+    }
+
+    /// The way the model is looked at, and the way the picture that is there does.
+    fn looked_at(root: &Entity<Root>, cx: &mut VisualTestContext) -> (View, Option<View>) {
+        root.read_with(cx, |root, _| {
+            let pane = model_pane(root);
+            (pane.view, pane.drawn_view())
+        })
+    }
+
+    // #732, conditions 1, 2 and 3.
+    #[test]
+    fn a_model_is_drawn_and_measured_and_a_drag_turns_it_until_a_button_puts_it_back() {
+        let hub = hub(&[("block.obj", BLOCK)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads("obj", BLOCK));
+        sent(&root, cx, "/repo/block.obj");
+        click(&root, cx, "sent-file-chip");
+        for part in [
+            "file-viewer-model-drawn",
+            "file-viewer-size 縦 30 × 横 40 × 高さ 12",
+            "file-viewer-count 三角形 12 個",
+            "file-viewer-save",
+        ] {
+            assert!(drawn(cx, part), "{part}");
+        }
+        // Smaller, for the pictures to be drawn soon.
+        cx.simulate_resize(size(px(900.), px(500.)));
+        redraw(&root, cx);
+        assert_eq!(looked_at(&root, cx), (View::FRONT, Some(View::FRONT)));
+
+        let at = cx.debug_bounds("file-viewer-model").unwrap().center();
+        let at = at.map(|side| side.round());
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        cx.simulate_mouse_move(at + point(px(60.), px(20.)), MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        let turned = View::FRONT.turned([60., 20.]);
+        assert_eq!(looked_at(&root, cx), (turned, Some(turned)));
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(looked_at(&root, cx), (turned, Some(turned)), "it is let go of");
+
+        for (button, view) in [
+            ("file-viewer-front", View::FRONT),
+            ("file-viewer-top", View::TOP),
+            ("file-viewer-side", View::SIDE),
+        ] {
+            click(&root, cx, button);
+            assert_eq!(looked_at(&root, cx), (view, Some(view)), "{button}");
+        }
+    }
+
+    // #732, condition 5: however long the model takes to be drawn, the window is not what draws it. That one of a million
+    // triangles is read apart from it too is tried in `tests/file_viewer.rs`.
+    #[test]
+    fn the_window_goes_on_while_a_model_is_drawn() {
+        let hub = hub(&[("block.obj", BLOCK)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads("obj", BLOCK));
+        sent(&root, cx, "/repo/block.obj");
+        click(&root, cx, "sent-file-chip");
+        root.update(cx, |root, cx| {
+            root.change_viewed_model(cx, |pane| pane.view = View::TOP);
+            let pane = model_pane(root);
+            assert!(pane.is_drawing());
+            assert_eq!(
+                pane.drawn_view(),
+                Some(View::FRONT),
+                "it has not waited for the picture"
+            );
+            root.close_viewer(cx);
+        });
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"));
+    }
+
+    // #732, condition 6.
+    #[test]
+    fn a_broken_model_is_said_to_be_so_and_the_next_one_opens() {
+        let hub = hub(&[("a.glb", "glTF"), ("block.obj", BLOCK)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads("glb", "glTF"));
+        sent(&root, cx, "/repo/a.glb");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(
+            cx,
+            "file-viewer-said ファイルが壊れているので、開けませんでした。"
+        ));
+        assert!(drawn(cx, "file-viewer-save"));
+        close(&root, cx);
+
+        READER.set(Some(|| reads("obj", BLOCK)));
+        sent(&root, cx, "/repo/block.obj");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-model-drawn"));
+    }
+
+    // #732, condition 1: also when what is in it is a text, which the panel has under the Viewer.
+    #[test]
+    fn a_model_in_text_opens_from_the_panel_which_keeps_the_text() {
+        let hub = hub(&[("block.obj", BLOCK)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads("obj", BLOCK));
+        let file = json!({"path": "block.obj", "size": BLOCK.len(), "mtime": 1, "text": BLOCK, "writable": true});
+        root.update(cx, |root, cx| {
+            root.open_file("block.obj".into(), cx);
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+            cx.notify();
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-model-drawn"));
+        close(&root, cx);
+        assert!(drawn(cx, "panel-file-text"));
+        click(&root, cx, "panel-file-viewer");
+        assert!(drawn(cx, "file-viewer-model-drawn"));
     }
 }
