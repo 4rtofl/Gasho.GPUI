@@ -6,6 +6,8 @@
 //! one stop of Tab, at the one picked, and ↑↓←→ pick the one before or after it, round the ends and past those that
 //! cannot be picked. The group has one focus, drawn on the one picked: as an arrow picks another, the focus is there.
 //!
+//! A group in rows ([`Radios::in_rows`]) is one stop too, and its arrows go by the rows.
+//!
 //! In gasho-web Enter also sends the form the radio buttons are in; here it only picks, so that what a dialog lets
 //! happen is always asked of its own button.
 
@@ -24,6 +26,8 @@ pub(super) struct Radios {
     /// The one Tab comes to: the one picked, or the first that can be.
     at: usize,
     focus: Option<ScrollFocus>,
+    /// How many are in a row, of a group in rows.
+    columns: Option<usize>,
     /// Where each is drawn, to bring the one an arrow picks into the view of `scroll`.
     drawn: Rc<[ScrollHandle]>,
     scroll: ScrollHandle,
@@ -52,13 +56,21 @@ impl Radios {
             usable: usable.into(),
             at,
             focus: focus.cloned(),
+            columns: None,
             drawn: drawn.into(),
             scroll: scroll.clone(),
             pick: Rc::new(cx.listener(move |root, i: &usize, _, cx| pick(root, *i, cx))),
         }
     }
 
-    /// The focus the one at `i` shows the ring of, round its circle: none but at the one Tab comes to.
+    /// The group in rows of `columns`, as gasho-web's emoji of a Reaction: ←→ pick the one before or after, ↑↓ the one
+    /// above or below, and the first or the last where there is none that way.
+    pub(super) fn in_rows(mut self, columns: usize) -> Self {
+        self.columns = Some(columns);
+        self
+    }
+
+    /// The focus the one at `i` shows the ring of, none but at the one Tab comes to.
     pub(super) fn focus(&self, i: usize) -> Option<&FocusHandle> {
         self.focus.as_ref().filter(|_| i == self.at).map(|focus| &focus.handle)
     }
@@ -80,8 +92,9 @@ impl Radios {
         let Some(focus) = self.focus(i) else {
             return option;
         };
-        let (usable, drawn, scroll, pick) = (
+        let (usable, columns, drawn, scroll, pick) = (
             self.usable.clone(),
+            self.columns,
             self.drawn.clone(),
             self.scroll.clone(),
             self.pick.clone(),
@@ -92,10 +105,20 @@ impl Radios {
                 if event.keystroke.modifiers.modified() {
                     return;
                 }
-                let to = match event.keystroke.key.as_str() {
-                    "up" | "left" => next_stop(&usable, Some(i), true),
-                    "down" | "right" => next_stop(&usable, Some(i), false),
-                    "space" | "enter" => usable[i].then_some(i),
+                let key = event.keystroke.key.as_str();
+                let back = matches!(key, "up" | "left");
+                let to = match (key, columns) {
+                    ("up" | "left" | "down" | "right", None) => next_stop(&usable, Some(i), back),
+                    ("up" | "left" | "down" | "right", Some(columns)) => {
+                        let by = if matches!(key, "up" | "down") { columns } else { 1 };
+                        let to = if back {
+                            i.saturating_sub(by)
+                        } else {
+                            (i + by).min(usable.len() - 1)
+                        };
+                        usable[to].then_some(to)
+                    }
+                    ("space" | "enter", _) => usable[i].then_some(i),
                     _ => return,
                 };
                 if let Some(to) = to {

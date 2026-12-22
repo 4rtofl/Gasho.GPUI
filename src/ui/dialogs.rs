@@ -498,6 +498,8 @@ pub enum Control {
     AccountDeviceCode,
     AccountSend,
     AccountKeyShown,
+    /// The working server a Reaction is made on.
+    ReactionServer,
     /// The registration's 「コードを発行」 and 「新しいコードを発行」.
     Issue,
     /// The registration's code, which copies it, and its copy button.
@@ -856,6 +858,10 @@ impl Dialog {
                 let free = d.busy.is_none();
                 stops.push(control(Control::Close, free));
                 stops.push((Stop::Field(REACTION_NAME), true));
+                if d.picks_server(live) {
+                    stops.push(control(Control::ReactionServer, free));
+                }
+                stops.push(control(reaction::EMOJI, free));
                 stops.push(control(Control::Cancel, free));
                 stops.push(control(
                     Control::Confirm,
