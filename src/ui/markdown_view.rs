@@ -81,8 +81,8 @@ pub(super) struct Md<'a> {
     /// Where its moving parts move, as [`place`] takes it: the box that stands for a picture being read pulses, a
     /// figure being made turns and pulses.
     pub(super) layer: Option<&'a Slots>,
-    /// In the conversation, whose text is picked out with the mouse: where its pieces of text say they are drawn.
-    pub(super) picks: Option<&'a TextPicks>,
+    /// Its text is picked out with the mouse: where its pieces of text say they are drawn.
+    pub(super) picks: &'a TextPicks,
     pub(super) cx: &'a Context<'a, Root>,
 }
 
@@ -289,7 +289,7 @@ impl Md<'_> {
                     // gasho-web's `FenceView` and `ReplyVisual` (`my-4`).
                     let read = self.detail.transcript_cache.visual(code, self.data_table);
                     let drawn = match (&read.visual, &read.check.spec) {
-                        (Some(visual), Some(spec)) => reply_visuals::figure(key, visual, spec, self),
+                        (Some(visual), Some(spec)) => reply_visuals::figure(key, visual, spec, self, path),
                         _ if self.visual_turn == VisualTurn::Streaming && *open != Some(false) => {
                             reply_visuals::being_made(key, read.named, self.layer)
                         }
@@ -330,21 +330,15 @@ impl Md<'_> {
         if peeks { rich.peeks(self.peeks()) } else { rich }
     }
 
-    /// `inlines` drawn as `id`, a piece of the conversation's text in `path`.
+    /// `inlines` drawn as `id`, a piece of the text in `path`.
     fn rich_piece(&self, id: SharedString, inlines: Inlines, path: &Path) -> AnyElement {
-        if self.picks.is_none() {
-            return self.rich(id, inlines).into_any_element();
-        }
         let mark = Mark::new(id.clone(), inlines.text.clone(), path.clone(), Copied::of(&inlines));
         self.piece(self.rich(id, inlines), mark)
     }
 
-    /// `element`, a piece of the conversation's text, `mark`.
-    fn piece(&self, element: impl Laid, mark: Mark) -> AnyElement {
-        match self.picks {
-            Some(picks) => picks.piece(element, mark).into_any_element(),
-            None => element.into_any_element(),
-        }
+    /// `element`, a piece of the text, `mark`.
+    pub(super) fn piece(&self, element: impl Laid, mark: Mark) -> AnyElement {
+        self.picks.piece(element, mark).into_any_element()
     }
 
     /// The focus of each of the links of `inlines`, drawn as `id`.
@@ -703,7 +697,8 @@ impl Md<'_> {
                     .map(|(r, row)| cells(row, r + 1))
                     .collect(),
                 outline: self.look == Look::Text,
-                picks: (self.picks).map(|picks| (picks.clone(), path.inside(key.to_owned(), Kind::Block))),
+                picks: self.picks.clone(),
+                path: path.inside(key.to_owned(), Kind::Block),
             })
             .scrollbars()
     }
@@ -713,8 +708,9 @@ impl Md<'_> {
 const FIGURE_CELL_X: f32 = 12.;
 
 /// A figure's table, as gasho-web's `TableView` draws it: in a rounded frame, 12.5px, its columns of numbers aligned
-/// to the right; the line under it (`note`) in 11.5px.
-pub(super) fn figure_table(key: &str, table: &reply_visual::Table) -> Div {
+/// to the right; the line under it (`note`) in 11.5px. Its text is picked from in `path`.
+pub(super) fn figure_table(key: &str, table: &reply_visual::Table, picks: &TextPicks, path: &Path) -> Div {
+    let path = path.inside(key.to_owned(), Kind::Block);
     let cells = |row: &[String]| {
         row.iter()
             .map(|cell| TableCell {
@@ -752,7 +748,8 @@ pub(super) fn figure_table(key: &str, table: &reply_visual::Table) -> Div {
                     head: cells(&table.head),
                     rows: table.rows.iter().map(|row| cells(row)).collect(),
                     outline: false,
-                    picks: None,
+                    picks: picks.clone(),
+                    path: path.clone(),
                 })
                 .scrollbars(),
         )
@@ -765,7 +762,16 @@ pub(super) fn figure_table(key: &str, table: &reply_visual::Table) -> Div {
                     .py(px(6.))
                     .text_size(px(11.5))
                     .text_color(MUTED_FG())
-                    .child(note),
+                    .child({
+                        let key = SharedString::from(format!("{key}-note"));
+                        let mark = Mark::new(
+                            key.clone(),
+                            note.clone().into(),
+                            path.inside(key, Kind::Paragraph),
+                            Copied::Drawn,
+                        );
+                        picks.piece(StyledText::new(note), mark)
+                    }),
             )
         })
 }
@@ -847,9 +853,9 @@ struct TableFit {
     rows: Vec<Vec<TableCell>>,
     /// Its links are ringed as Chromium rings an `<a>` ([`RichText::keys`]).
     outline: bool,
-    /// In the conversation: where its cells say they are drawn, and where it is (a `table`, whose rows are `tr`s and
-    /// cells `th`s and `td`s).
-    picks: Option<(TextPicks, Path)>,
+    /// Where its cells say they are drawn, and where it is (a `table`, whose rows are `tr`s and cells `th`s and `td`s).
+    picks: TextPicks,
+    path: Path,
 }
 
 /// How a table's cells look.
@@ -925,14 +931,11 @@ impl TableFit {
     fn cell(&self, cell: &TableCell, r: usize, c: usize) -> AnyElement {
         let key = SharedString::from(format!("{}-{r}-{c}", self.key));
         let text = rich_text(key.clone(), cell.inlines.clone()).keys(cell.stops.clone(), self.outline);
-        let Some((picks, path)) = &self.picks else {
-            return text.into_any_element();
-        };
-        let path = path
+        let path = (self.path)
             .inside(format!("{}-r{r}", self.key), Kind::Block)
             .inside(key.clone(), Kind::Cell);
         let mark = Mark::new(key, cell.inlines.text.clone(), path, Copied::of(&cell.inlines));
-        picks.piece(text, mark).into_any_element()
+        self.picks.piece(text, mark).into_any_element()
     }
 
     fn build(&self, fits: &[Fit]) -> AnyElement {
@@ -987,11 +990,6 @@ impl TableFit {
             .children(self.rows.iter().enumerate().map(|(r, cells)| row(cells, false, r + 1)))
             .into_any_element()
     }
-}
-
-/// `border-border/60`: a body row's line, white at 6%.
-fn border_60() -> gpui::Rgba {
-    alpha(0xffffff, 0x0f)
 }
 
 impl Element for TableFit {
@@ -1809,7 +1807,7 @@ mod window_tests {
                     wide: false,
                     pictures: None,
                     layer: None,
-                    picks: None,
+                    picks: &detail.text_picks,
                     cx: &*cx,
                 };
                 md.text_inlines(&spans).links.len()

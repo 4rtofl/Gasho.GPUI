@@ -284,7 +284,7 @@ fn takes_only_the_result_of_its_own_request() {
     assert!(flow.is_sending());
     assert_eq!(
         flow.result("r1", &CommandResult::default()),
-        Some(LaunchOutcome::Failed("理由は不明です".into()))
+        Some(LaunchOutcome::Failed("起動できませんでした。".into()))
     );
     // Cancel does nothing while sending.
     flow.sent(web(), "r3".into(), false);

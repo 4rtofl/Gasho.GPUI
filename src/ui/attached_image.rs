@@ -17,6 +17,7 @@ use super::anim::HoverColorsExt;
 use super::detail::{VIEWER_BUTTON, viewer_icon};
 use super::dock_panel::panel_button;
 use super::scrollbar::ScrollbarsExt;
+use super::tab_stops::{Stops, act};
 use super::theme::{MUTED_FG, RADIUS_XL, TwText, border};
 use super::{MediaEntry, Root, Screen, enter, icons::icon, tooltip};
 
@@ -192,12 +193,14 @@ impl Root {
 /// The image over the whole window, as gasho-web's `AttachmentDialog` with its `AttachedImage`: its name and the close
 /// button above it, the box it is shown in (70 % of the window high, with squares behind where the image is
 /// transparent), and under it its size, how large it is shown, and the way back to the whole image. Esc closes it too.
-/// Its backdrop and what it shows each fade in. `window`: the window's size, which the box and the margins follow.
+/// Its backdrop and what it shows each fade in. `window`: the window's size, which the box and the margins follow; the
+/// keys come to its buttons by `stops`.
 pub(super) fn render(
     entry: Option<&MediaEntry>,
     viewer: &AttachedViewer,
     online: bool,
     window: gpui::Size<Pixels>,
+    stops: &Stops,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let image = match entry {
@@ -300,6 +303,12 @@ pub(super) fn render(
             .border_color(border()),
     );
     let info = geometry.map(|(natural, _, view)| {
+        // In the colour of the line it is in.
+        let fit = panel_button("attached-viewer-fit", true)
+            .debug_selector(|| "attached-viewer-fit".into())
+            .tooltip(tooltip::text("画像の全体が収まる大きさに戻す"))
+            .child(icon("maximize", 14., MUTED_FG()))
+            .child("全体を表示");
         div()
             .flex()
             .flex_wrap()
@@ -323,16 +332,25 @@ pub(super) fn render(
                             .child(format!("{}%", (view.scale * 100.).round())),
                     )
                     .child(
-                        // In the colour of the line it is in.
-                        panel_button("attached-viewer-fit", true)
-                            .debug_selector(|| "attached-viewer-fit".into())
-                            .tooltip(tooltip::text("画像の全体が収まる大きさに戻す"))
-                            .child(icon("maximize", 14., MUTED_FG()))
-                            .child("全体を表示")
-                            .on_click(cx.listener(|this, _, _, cx| this.fit_attached_image(cx))),
+                        stops
+                            .stop("fit", cx)
+                            .button(fit, Some(act(cx, |this, _, cx| this.fit_attached_image(cx))))
+                            .button_outline(),
                     ),
             )
     });
+    let close = div()
+        .id("attached-viewer-close")
+        .tooltip(tooltip::text("閉じる（Esc）"))
+        .size(px(36.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .cursor_pointer()
+        .hover_now(|b| b.bg(rgba(0xffffff1a)))
+        .hover_group(VIEWER_BUTTON)
+        .child(viewer_icon("x", 20.));
     let shown = div()
         .flex_1()
         .min_h_0()
@@ -359,19 +377,11 @@ pub(super) fn render(
                         .child(SharedString::from(viewer.name.clone())),
                 )
                 .child(
-                    div()
-                        .id("attached-viewer-close")
-                        .tooltip(tooltip::text("閉じる（Esc）"))
-                        .size(px(36.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .cursor_pointer()
-                        .hover_now(|b| b.bg(rgba(0xffffff1a)))
-                        .hover_group(VIEWER_BUTTON)
-                        .child(viewer_icon("x", 20.))
-                        .on_click(cx.listener(|this, _, _, cx| this.close_viewer(cx))),
+                    stops
+                        .stop("close", cx)
+                        .button(close, Some(act(cx, |this, _, cx| this.close_viewer(cx))))
+                        // `focus-visible:ring-white/60`.
+                        .ring_color(rgba(0xffffff99)),
                 ),
         )
         .child(
