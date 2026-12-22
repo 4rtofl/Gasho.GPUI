@@ -22,6 +22,7 @@ use super::super::markdown_view::COPIED_FOR;
 use super::super::sidebar::heading::tests::{connect, connect_to};
 use super::super::tooltip::said_over;
 use super::super::{Root, Route, Screen};
+use super::EMOJIS;
 use super::screen_tests::{HOUR, T, answer, at, live, redraw, run, turn, window};
 
 fn click(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str) {
@@ -356,9 +357,11 @@ fn an_emoji_not_offered_has_its_own_cell_at_the_end(app: &mut TestAppContext) {
     root.update_in(cx, |root, window, cx| {
         window.focus(&root.focus(REACTION_NAME, cx), cx);
     });
-    cx.simulate_keystrokes("tab left right");
-    redraw(&root, cx);
-    assert_eq!(picked(&root, cx).as_deref(), Some("🦀"));
+    for (keys, emoji) in [("tab", "🦀"), ("left", EMOJIS[22]), ("right", "🦀")] {
+        cx.simulate_keystrokes(keys);
+        redraw(&root, cx);
+        assert_eq!(picked(&root, cx).as_deref(), Some(emoji), "{keys}");
+    }
 }
 
 // 6-27 (gasho-web's form): the working server it is made on, then its name, then its emoji.
