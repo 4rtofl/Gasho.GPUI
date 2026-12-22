@@ -2958,7 +2958,7 @@ fn slash_row(skill: &SkillInfo, row: usize, at: usize, typed: usize) -> AnyEleme
                 div()
                     .id(("slash-description", row))
                     .debug_selector(move || format!("slash-description-{row}"))
-                    .tooltip(tooltip::wrapped(description.clone()))
+                    .tooltip(tooltip::text(description.clone()))
                     .flex_1()
                     .min_w_0()
                     .truncate()

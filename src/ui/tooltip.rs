@@ -33,43 +33,30 @@ pub(in crate::ui) fn face(label: SharedString) -> Div {
         .child(label)
 }
 
-struct Tip {
-    label: SharedString,
-    /// The label goes on to other lines at [`WRAPS_AT`].
-    wraps: bool,
-}
-
-/// How wide a long label is before it wraps, as a browser wraps a long `title`.
-const WRAPS_AT: f32 = 480.;
+struct Tip(SharedString);
 
 /// gpui puts a tooltip 1 to the right of the pointer and 1 below it, over the pointer: a browser's `title`, below it.
 const UNDER_POINTER: f32 = 20.;
 
+/// The widest a tooltip is drawn: a longer label goes on in lines under the first, as a browser's `title` does.
+const MAX_WIDTH: f32 = 480.;
+
 impl Render for Tip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        #[cfg(all(test, target_os = "linux"))]
-        SAID.set(Some(self.label.clone()));
-        let face = face(self.label.clone()).when(self.wraps, |face| {
-            face.flex().flex_col().max_w(px(WRAPS_AT)).whitespace_normal()
-        });
-        div().flex().flex_col().items_start().pt(px(UNDER_POINTER)).child(face)
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let room = window.viewport_size().width - px(16.);
+        div()
+            .pt(px(UNDER_POINTER))
+            .child(face(self.0.clone()).whitespace_normal().max_w(room.min(px(MAX_WIDTH))))
     }
 }
 
 /// gasho-web's `title`: `label` by the pointer once it rests on the part.
 pub(in crate::ui) fn text(label: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    tip(label.into(), false)
-}
-
-/// [`text`] of a label that may be long, such as a skill's description: it wraps.
-pub(in crate::ui) fn wrapped(label: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    tip(label.into(), true)
-}
-
-fn tip(label: SharedString, wraps: bool) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let label = label.into();
     move |_, cx| {
-        let label = label.clone();
-        cx.new(|_| Tip { label, wraps }).into()
+        #[cfg(all(test, target_os = "linux"))]
+        SAID.set(Some(label.clone()));
+        cx.new(|_| Tip(label.clone())).into()
     }
 }
 
