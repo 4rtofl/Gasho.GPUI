@@ -33,7 +33,7 @@ use super::reply_visuals;
 use super::rich_text::{CODE_ROOM, Inlines, Link, Piece, RichText, Title, rich_text, runs_of};
 use super::tab_stops::{BUTTON_KEYS, Stop, act};
 use super::theme::*;
-use super::{Detail, MediaEntry, Root};
+use super::{Detail, MediaEntry, Root, trial};
 
 /// How long a copy button says it copied (`useCopy`).
 pub(super) const COPIED_FOR: Duration = Duration::from_millis(1800);
@@ -612,7 +612,7 @@ impl Md<'_> {
                                 let path = figure.inside(format!("{key}-pre"), Kind::Block);
                                 let mark =
                                     Mark::new(format!("{key}-code-text"), drawn.clone(), path, Copied::code(code));
-                                self.piece(mono_text(drawn), mark)
+                                self.piece(trial::code_text(self.detail, lang, drawn, self.cx), mark)
                             }),
                     )
                     .focus_ring(Some(&code_stop.focus))

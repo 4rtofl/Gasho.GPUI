@@ -7,9 +7,10 @@
 use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
-use gpui::{AnyElement, Context, Div, Entity, InteractiveElement, IntoElement, ScrollHandle, Window};
+use gpui::{AnyElement, Context, Div, Entity, InteractiveElement, IntoElement, ScrollHandle, SharedString, Window};
 
 use super::super::dialogs::Menu;
+use super::super::fonts::{MonoText, mono_text};
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
 use super::super::sidebar::add_repo;
@@ -135,4 +136,13 @@ pub(in crate::ui) fn limit_meter(row: &LimitRow, now: f64, meter: Div) -> Div {
 /// …and 「現在：7日中3日目」 at the right of `reset`, when it starts again.
 pub(in crate::ui) fn limit_reset(row: &LimitRow, now: f64, reset: Div) -> Div {
     week_pace::beside_reset(row, now, reset)
+}
+
+/// The colors of the file the files panel shows (code-highlight, 4rtofl/Gasho.Epic#1274)…
+pub(in crate::ui) use super::super::highlight::FileColors;
+
+/// …and the text `text` of a code block said to be in `lang`, in its colors.
+pub(in crate::ui) fn code_text(detail: &Detail, lang: &str, text: SharedString, cx: &Context<Root>) -> MonoText {
+    let colors = detail.transcript_cache.code_colors.draw(lang, &text, cx);
+    mono_text(text).colored(colors)
 }

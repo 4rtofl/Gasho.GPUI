@@ -8,11 +8,14 @@ use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, Context, Div, Entity, InteractiveElement, IntoElement, ScrollHandle, StatefulInteractiveElement, Window,
+    AnyElement, Context, Div, Entity, InteractiveElement, IntoElement, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Window,
 };
 
 use super::super::dialogs::Menu;
+use super::super::fonts::{MonoText, mono_text};
 use super::super::input::TextInput;
+use super::super::pick_text::PickText;
 use super::super::plus_menu::PlusItem;
 use super::super::{Detail, Live, Root, SidebarState, sidebar};
 
@@ -119,4 +122,23 @@ pub(in crate::ui) fn limit_meter(_: &LimitRow, _now: f64, meter: Div) -> Div {
 /// …and only when it starts again is under it.
 pub(in crate::ui) fn limit_reset(_: &LimitRow, _now: f64, reset: Div) -> Div {
     reset
+}
+
+/// The file the files panel shows is in one color (no code-highlight)…
+#[derive(Default)]
+pub(in crate::ui) struct FileColors;
+
+impl FileColors {
+    pub(in crate::ui) fn draw(&self, _path: &str, _: &SharedString, _: &Context<Root>) {}
+
+    pub(in crate::ui) fn line(&self, _line: usize, drawn: PickText) -> PickText {
+        drawn
+    }
+
+    pub(in crate::ui) fn forget(&self) {}
+}
+
+/// …as is a code block.
+pub(in crate::ui) fn code_text(_: &Detail, _lang: &str, text: SharedString, _: &Context<Root>) -> MonoText {
+    mono_text(text)
 }
