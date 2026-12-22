@@ -273,8 +273,10 @@ impl Root {
         }
     }
 
-    fn open_plugin_detail(&mut self, id: &str, cx: &mut Context<Self>) {
+    fn open_plugin_detail(&mut self, id: &str, window: &Window, cx: &mut Context<Self>) {
+        let opener = self.dialog_opener_now(window, cx);
         self.open_dialog(Dialog::PluginDetail(id.to_owned()), cx);
+        self.dialog_opener = opener;
     }
 }
 
@@ -660,7 +662,7 @@ fn plugin_card(
     let id = e.id.clone();
     let open = cx.listener({
         let id = id.clone();
-        move |this, _, _, cx| this.open_plugin_detail(&id, cx)
+        move |this, _, window, cx| this.open_plugin_detail(&id, window, cx)
     });
     let top = div()
         .id(SharedString::from(format!("plugin-card-open-{}", e.id)))
@@ -906,8 +908,8 @@ fn card_button(
         .child(content)
         .when(enabled, |b| {
             b.cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| match press {
-                    Press::Open => this.open_plugin_detail(&id, cx),
+                .on_click(cx.listener(move |this, _, window, cx| match press {
+                    Press::Open => this.open_plugin_detail(&id, window, cx),
                     Press::Install => this.grid_install(&id, false, true, cx),
                     Press::Update => this.update_plugin(&id, cx),
                 }))
@@ -1347,7 +1349,7 @@ mod tests {
             .unwrap();
         });
         for (id, linked) in [("just-chat", true), ("kept", true), ("browser", false), ("off", false)] {
-            root.update(cx, |root, cx| root.open_plugin_detail(id, cx));
+            cx.update(|window, cx| root.update(cx, |root, cx| root.open_plugin_detail(id, window, cx)));
             redraw(&root, cx);
             assert!(root.read_with(cx, |root, _| root.modal_open()), "{id}'s detail is open");
             assert_eq!(cx.debug_bounds("plugin-detail-settings").is_some(), linked, "{id}");

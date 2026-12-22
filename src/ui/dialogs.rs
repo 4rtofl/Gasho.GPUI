@@ -19,7 +19,7 @@ use gasho_gpui::bulk_update::UpdateTarget;
 use gasho_gpui::folders::daemon_at_least;
 use gasho_gpui::outside;
 use gasho_gpui::state::{
-    AgentAccount, CLAUDE, ClientToHub, CommandResult, FolderRepo, MachineInfo, ScreenLevel, SessionInfo, SessionStatus,
+    AgentAccount, CLAUDE, ClientToHub, CommandResult, FolderRepo, MachineInfo, SessionInfo, SessionStatus,
     WorktreeChanges, display_name,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
@@ -487,13 +487,17 @@ pub enum Control {
     Confirm,
     /// 「名前を消す」 of the dialog naming a worktree.
     Clear,
-    /// A Senju of the dialog that lets a session use its screens, by its id.
-    ScreenDevice(String),
-    /// A level of it.
-    ScreenLevel(ScreenLevel),
-    /// An account to switch a session to, by its id.
-    #[cfg(feature = "canary")]
-    SwitchTarget(String),
+    /// A group of the dialog's radio buttons, by its place among them: one stop, the arrows picking in it
+    /// ([`super::radios`]).
+    Choices(usize),
+    /// Adding an account: 「もう一度始める」, 「認証のページを開く」, 「URL をコピー」, the code to type in the page, which
+    /// copies it, 「送る」 beside the code the page gave, and the eye in the API key's field.
+    AccountRestart,
+    AccountPage,
+    AccountCopy,
+    AccountDeviceCode,
+    AccountSend,
+    AccountKeyShown,
     /// The registration's 「コードを発行」 and 「新しいコードを発行」.
     Issue,
     /// The registration's code, which copies it, and its copy button.
@@ -527,7 +531,8 @@ pub enum Stop {
 /// The focus of the controls of the dialogs Tab goes through, and what scrolls to show the one Tab goes to.
 pub struct DialogFocus {
     pub(super) controls: HashMap<Control, ScrollFocus>,
-    /// A dialog asking to confirm has opened, and its cancel is to get the focus as it is drawn.
+    /// A dialog has opened that one of its controls is to get the focus of as it is drawn: the first of its choices,
+    /// or the cancel of one asking to confirm.
     opened: bool,
     /// The launch form has opened as a dialog, and its first field is to get the focus as it is drawn (gasho-web's
     /// `onOpenAutoFocus`).
@@ -689,14 +694,28 @@ fn repos_ready(d: &Repos, machine: &str, field: &Entity<TextInput>, cx: &App) ->
     d.busy_with(machine).is_none() && !field.text().trim().is_empty() && !field.is_composing()
 }
 
+/// How many of the names of `plan` 「N 件を変更する」 changes.
+fn name_changes(plan: &[PlannedName]) -> usize {
+    plan.iter().filter(|p| p.to_send().is_some()).count()
+}
+
+/// Whether 「N 件を変更する」 can be pressed, changing `changes` names.
+fn worktree_names_ready(d: &WorktreeNames, changes: usize, inputs: &[Entity<TextInput>], cx: &App) -> bool {
+    let composing = [NAMES_SEARCH, NAMES_REPLACE]
+        .iter()
+        .any(|&i| inputs[i].read(cx).is_composing());
+    d.busy.is_empty() && changes > 0 && !composing
+}
+
 impl Dialog {
-    /// Whether it picks when a message is sent (scheduled-messages, Gasho Canary's): what had the focus gets it back as
-    /// it closes.
-    fn picks_a_time(&self) -> bool {
+    /// Whether one of its radio buttons has the focus as it opens, as the first control of gasho-web's (Radix's
+    /// `Dialog`).
+    fn opens_on_choices(&self) -> bool {
         #[cfg(feature = "canary")]
-        return matches!(self, Self::Schedule(_));
-        #[cfg(not(feature = "canary"))]
-        false
+        if matches!(self, Self::SwitchAccount(_)) {
+            return true;
+        }
+        matches!(self, Self::ScreenGrant(_))
     }
 
     /// Whether it asks to confirm what was picked (gasho-web's `AlertDialog`): its cancel has the focus as it opens.
@@ -714,9 +733,9 @@ impl Dialog {
         )
     }
 
-    /// What Tab goes through in the registering, the clone or a confirming dialog, in the order they show, each with
-    /// whether it can be used now: one that cannot is passed over, as a disabled button of gasho-web is. `None` for the
-    /// other dialogs.
+    /// What Tab goes through in the dialog, in the order they show, each with whether it can be used now: one that
+    /// cannot is passed over, as a disabled button of gasho-web is. `None` for the clone palette, and for a plugin's
+    /// detail, which [`Root::tab_held`] goes round.
     pub(super) fn stops(
         &self,
         live: &Live,
@@ -808,6 +827,15 @@ impl Dialog {
                 stops.push(control(Control::Cancel, free));
                 stops.push(control(Control::Confirm, worktree_name_ready(d, inputs, cx)));
             }
+            Self::WorktreeNames(d) => {
+                let text = |field: usize| inputs[field].read(cx).text();
+                let changes = name_changes(&plan_names(live, d, text(NAMES_SEARCH), text(NAMES_REPLACE)));
+                stops.push((Stop::Field(NAMES_SEARCH), true));
+                stops.push((Stop::Field(NAMES_REPLACE), true));
+                stops.push(control(Control::Cancel, d.busy.is_empty()));
+                stops.push(control(Control::Confirm, worktree_names_ready(d, changes, inputs, cx)));
+            }
+            Self::AccountAdd(d) => stops.extend(d.stops(matches!(live.link, super::Link::Online), inputs, cx)),
             Self::DeviceRename(d) => {
                 stops.push((Stop::Field(DEVICE_NAME), !d.busy));
                 stops.push(control(Control::Cancel, !d.busy));
@@ -1285,7 +1313,7 @@ pub fn render(
         Dialog::AccountAdd(d) => modal(
             "account-add",
             448.,
-            account_add::render(d, inputs, matches!(live.link, super::Link::Online), layer, cx),
+            account_add::render(d, inputs, matches!(live.link, super::Link::Online), focus, layer, cx),
             None,
             cx,
         ),
@@ -1299,7 +1327,7 @@ pub fn render(
         Dialog::WorktreeNames(d) => modal(
             "worktree-names",
             512.,
-            render_worktree_names(live, d, inputs, cx),
+            render_worktree_names(live, d, inputs, focus, cx),
             None,
             cx,
         ),
@@ -1706,14 +1734,14 @@ fn render_worktree_names(
     live: &Live,
     d: &WorktreeNames,
     inputs: &[Entity<TextInput>],
+    focus: &DialogFocus,
     cx: &Context<Root>,
 ) -> impl IntoElement {
     let busy = !d.busy.is_empty();
     let (search, replacement) = (inputs[NAMES_SEARCH].read(cx), inputs[NAMES_REPLACE].read(cx));
-    let composing = search.is_composing() || replacement.is_composing();
     let plan = plan_names(live, d, search.text(), replacement.text());
-    let changes = plan.iter().filter(|p| p.to_send().is_some()).count();
-    let ready = !busy && !composing && changes > 0;
+    let changes = name_changes(&plan);
+    let ready = worktree_names_ready(d, changes, inputs, cx);
     let muted = |text: String| div().flex_1().min_w_0().truncate().text_color(MUTED_FG()).child(text);
     let rows = plan.into_iter().map(|p| {
         let error = d.failed.get(&p.key).cloned().or(match &p.after {
@@ -1805,12 +1833,14 @@ fn render_worktree_names(
                 .flex()
                 .justify_end()
                 .gap_2()
-                .child(
-                    secondary("worktree-names-cancel", "キャンセル", !busy).when(!busy, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))
-                    }),
-                )
-                .child(
+                .child(pressable_button(
+                    secondary("worktree-names-cancel", "キャンセル", !busy),
+                    focus.get(&Control::Cancel),
+                    !busy,
+                    cx,
+                    |this, _, cx| this.close_modal(cx),
+                ))
+                .child(pressable_button(
                     primary(
                         "worktree-names-save",
                         if busy {
@@ -1821,11 +1851,12 @@ fn render_worktree_names(
                             "変更する".to_owned()
                         },
                         ready,
-                    )
-                    .when(ready, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| this.rename_worktrees(cx)))
-                    }),
-                ),
+                    ),
+                    focus.get(&Control::Confirm),
+                    ready,
+                    cx,
+                    |this, _, cx| this.rename_worktrees(cx),
+                )),
         )
 }
 
@@ -3089,7 +3120,8 @@ impl Root {
         }
         self.dialog_opener = None;
         // The registration's first is its ✕, as Radix's `Dialog` gives the focus to its first control.
-        self.dialog_focus.opened = dialog.confirms() || matches!(dialog, Dialog::DeviceRegister(_));
+        self.dialog_focus.opened =
+            dialog.confirms() || dialog.opens_on_choices() || matches!(dialog, Dialog::DeviceRegister(_));
         self.keep_home_launcher(cx);
         let Screen::Connected(live) = &mut self.screen else {
             return;
@@ -3106,20 +3138,13 @@ impl Root {
         cx.notify();
     }
 
-    /// Whether the registering, the clone, a name or a confirming dialog is open: what had the focus gets it back as it
-    /// closes.
+    /// Whether a dialog is open (the launch form is none of them): what had the focus gets it back as it closes.
     fn focus_dialog_open(&self) -> bool {
-        matches!(&self.screen, Screen::Connected(live)
-            if live.dialog.as_ref().is_some_and(|d| matches!(d,
-                Dialog::Repos(_) | Dialog::ClonePalette(_) | Dialog::WorktreeName(_)
-                    | Dialog::DeviceRename(_) | Dialog::DeviceRegister(_) | Dialog::SessionRename(_)
-                    | Dialog::Reaction(_))
-                || d.picks_a_time()
-                || d.confirms()))
+        matches!(&self.screen, Screen::Connected(live) if live.dialog.is_some())
     }
 
-    /// What had the focus as the registering or the clone dialog opens, given back when it closes: what had it before,
-    /// while one of them is open already (and gives way to the other).
+    /// What had the focus as a dialog opens, given back when it closes: what had it before, while one is open already
+    /// (and gives way to the other).
     pub(super) fn dialog_opener_now(&mut self, window: &Window, cx: &App) -> Option<FocusHandle> {
         if self.focus_dialog_open() {
             self.dialog_opener.take()
@@ -3235,8 +3260,9 @@ impl Root {
         }
     }
 
-    /// As gasho-web's `AlertDialog` opens, the focus goes to its cancel (as a script's `focus()`: the ring shows only
-    /// where a key was pressed last), and back to what had it once it closes (`lib/focus-back.ts`).
+    /// As gasho-web's `AlertDialog` opens, the focus goes to its cancel, and as a dialog of radio buttons does, to the
+    /// one picked (as a script's `focus()`: the ring shows only where a key was pressed last), and back to what had it
+    /// once it closes (`lib/focus-back.ts`).
     pub(super) fn focus_opened_dialog(&mut self, window: &mut Window, cx: &mut App) {
         for (flag, control) in [
             (
@@ -3255,15 +3281,26 @@ impl Root {
         if !std::mem::take(&mut self.dialog_focus.opened) {
             return;
         }
-        let first = (self.dialog_focus.get(&Control::Cancel)).or_else(|| self.dialog_focus.get(&Control::Close));
-        let Some(cancel) = first.map(|f| f.handle.clone()) else {
+        let choices = self
+            .dialog_stops(cx)
+            .into_iter()
+            .flatten()
+            .find_map(|(stop, usable)| match stop {
+                Stop::Control(control @ Control::Choices(_)) if usable => Some(control),
+                _ => None,
+            });
+        let first = [choices, Some(Control::Cancel), Some(Control::Close)]
+            .into_iter()
+            .flatten()
+            .find_map(|control| self.dialog_focus.get(&control));
+        let Some(first) = first.map(|f| f.handle.clone()) else {
             return;
         };
         // One opened from a menu keeps the menu's opener, which [`Self::sync_menu_focus`] gave it before.
         if self.dialog_opener.is_none() {
             self.dialog_opener = window.focused(cx);
         }
-        window.focus(&cancel, cx);
+        window.focus(&first, cx);
     }
 
     /// Whether the focus is on a control of a dialog, on the search box of a list of it, or on a field of a folder to

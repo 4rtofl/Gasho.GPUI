@@ -11,10 +11,12 @@
 use std::time::Duration;
 
 use gasho_gpui::state::{AgentAccount, CLAUDE, ClientToHub, CommandResult, MachineInfo, SessionInfo, SessionStatus};
-use gpui::{Context, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui::{Context, FocusHandle, FontWeight, SharedString, Window, div, prelude::*, px};
 
 use super::super::accounts::{account_choice_name, plan_label};
+use super::super::focus_ring::FocusRingExt;
 use super::super::plus_menu::PlusItem;
+use super::super::radios::Radios;
 use super::super::screens::radio;
 use super::super::theme::*;
 use super::{Control, Dialog, DialogFocus, LOST, Root, Screen, error_text, pressable_button, primary, secondary};
@@ -161,22 +163,30 @@ impl SwitchAccount {
         self.picked(&targets(m, s)).map(|a| a.id.clone())
     }
 
-    /// What Tab goes through: each account to switch to, then the buttons.
+    /// What Tab goes through: the accounts to switch to, then the buttons.
     pub(super) fn stops(&self, live: &Live) -> Vec<(Control, bool)> {
         let free = self.busy.is_none();
-        let targets = self.session(live).map(|(m, s)| targets(m, s)).unwrap_or_default();
-        let mut stops: Vec<_> = targets
-            .iter()
-            .map(|a| (Control::SwitchTarget(a.id.clone()), free))
-            .collect();
+        let mut stops = vec![];
+        if self.session(live).is_some_and(|(m, s)| !targets(m, s).is_empty()) {
+            stops.push((TARGETS, free));
+        }
         stops.push((Control::Cancel, free));
         stops.push((Control::Confirm, self.to_send(live).is_some()));
         stops
     }
 }
 
-/// An account to switch to: its circle, its name, and its plan at the right where it is known.
-fn target_row(account: &AgentAccount, on: bool, enabled: bool) -> gpui::Stateful<gpui::Div> {
+/// The dialog's radio buttons: the accounts to switch to.
+const TARGETS: Control = Control::Choices(0);
+
+/// An account to switch to: its circle, ringed while the keys brought `focus` to it, its name, and its plan at the
+/// right where it is known.
+fn target_row(
+    account: &AgentAccount,
+    on: bool,
+    enabled: bool,
+    focus: Option<&FocusHandle>,
+) -> gpui::Stateful<gpui::Div> {
     let selector = format!("switch-account-target-{}", account.id);
     let id = SharedString::from(selector.clone());
     div()
@@ -193,7 +203,7 @@ fn target_row(account: &AgentAccount, on: bool, enabled: bool) -> gpui::Stateful
         .when(on, |b| b.bg(alpha(PRIMARY(), 0x0f)))
         .when(enabled, |b| b.cursor_pointer())
         .when(!enabled, |b| b.opacity(0.5))
-        .child(radio(on))
+        .child(radio(on).focus_ring(focus).browser_outline())
         .child(
             div()
                 .flex_1()
@@ -217,22 +227,25 @@ pub(super) fn render(
     let free = d.busy.is_none();
     let found = d.session(live);
     let targets = found.map(|(m, s)| targets(m, s)).unwrap_or_default();
-    let picked = d.picked(&targets).map(|a| a.id.clone());
+    let picked = d.picked(&targets).map(|a| a.id.as_str());
+    let ids: Vec<String> = targets.iter().map(|a| a.id.clone()).collect();
+    let radios = Radios::new(
+        vec![free; targets.len()],
+        targets.iter().position(|a| picked == Some(a.id.as_str())),
+        focus.get(&TARGETS),
+        &focus.panel,
+        cx,
+        move |this, i, cx| this.pick_switch_account(&ids[i], cx),
+    );
     let hibernated = found.is_some_and(|(_, s)| s.hibernation.as_deref() == Some("hibernated"));
     let own = found.and_then(|(m, s)| current_account(m, s)).map(account_choice_name);
     // Not while it switches: what the session does meanwhile is the switch's own.
     let blocked = found.and_then(|(m, s)| refused(m, s)).filter(|_| free);
     let ready = d.to_send(live).is_some();
-    let rows = targets.iter().map(|a| {
-        let id = a.id.clone();
-        pressable_button(
-            target_row(a, picked.as_ref() == Some(&a.id), free),
-            focus.get(&Control::SwitchTarget(a.id.clone())),
-            free,
-            cx,
-            move |this, _, cx| this.pick_switch_account(&id, cx),
-        )
-    });
+    let rows = targets
+        .iter()
+        .enumerate()
+        .map(|(i, a)| radios.option(i, target_row(a, picked == Some(a.id.as_str()), free, radios.focus(i))));
     let error = d.error.clone().or(blocked.map(Into::into));
     div()
         .flex()

@@ -5,6 +5,8 @@
 //! The keys in the dialogs (4rtofl/Gasho.Epic#1236): what Tab goes through, what Enter presses, and where the focus is
 //! once a dialog has closed. The keys of 「アカウントを切り替え」 are with its own tests.
 
+#[cfg(feature = "canary")]
+use gasho_gpui::state::ScreenLevel;
 use gpui::{Entity, FocusHandle, Keystroke, TestAppContext, VisualTestContext, size};
 use serde_json::{Value, json};
 

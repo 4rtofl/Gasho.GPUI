@@ -52,6 +52,7 @@ mod plugins_grid;
 mod plus_menu;
 #[cfg(feature = "canary")]
 mod question_bubble;
+mod radios;
 mod range;
 mod reactions;
 mod ref_card;
