@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The menu at the right of the worktrees' title, as gasho-web's `repo-filter.tsx`: it narrows the list to some
-//! repositories, groups it, nests it, and opens the dialog that registers repositories. It opens at the right of its
+//! repositories, groups it, nests it, and, in Gasho, opens the dialog that registers repositories. It opens at the right of its
 //! button beside the page, and below it in the drawer, moved up over it as far as it needs to fit; the repositories'
 //! rows scroll in a box of about eight rows, which shrinks first on a low window, while the parts under it show whole.
 //! Pressing outside it, or its button again, closes it.
@@ -18,7 +18,6 @@ use gpui::{
     point, prelude::*, px, size,
 };
 
-use super::super::Root;
 use super::super::anim::{self, HoverColorsExt, Timing, TransitionExt, mix_oklab};
 use super::super::enter;
 use super::super::icons::icon;
@@ -26,6 +25,7 @@ use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::{
     FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, SURFACE, SURFACE_RAISED, TwShadow, TwText, border,
 };
+use super::super::{Root, trial};
 
 /// The room between the menu and its button, and between the menu and the window's edges (gasho-web's `GAP`, `EDGE`).
 const GAP: f32 = 4.;
@@ -81,7 +81,8 @@ pub(in crate::ui) fn items(choices: &[RepoChoice], manual_offered: bool) -> Vec<
     std::iter::once(FilterItem::Repo(None))
         .chain(choices.iter().map(|c| FilterItem::Repo(Some(c.key.clone()))))
         .chain(groupings(manual_offered).map(|(g, ..)| FilterItem::Grouping(g)))
-        .chain([FilterItem::Nest, FilterItem::Manage])
+        .chain([FilterItem::Nest])
+        .chain(trial::registers_in_filter().then_some(FilterItem::Manage))
         .collect()
 }
 
@@ -250,12 +251,14 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
             "worktree を入れ子にする".into_any_element(),
             FilterItem::Nest,
         )))
-        .child(section(None).child(item(
-            "repo-manage".into(),
-            icon("folder-git-2", 16., MUTED_FG()).into_any_element(),
-            "リポジトリを登録・解除…".into_any_element(),
-            FilterItem::Manage,
-        )))
+        .when(trial::registers_in_filter(), |b| {
+            b.child(section(None).child(item(
+                "repo-manage".into(),
+                icon("folder-git-2", 16., MUTED_FG()).into_any_element(),
+                "リポジトリを登録・解除…".into_any_element(),
+                FilterItem::Manage,
+            )))
+        })
         .scrollbars();
     let (corner, offset) = if filter.below {
         (Anchor::TopRight, point(px(0.), px(GAP)))

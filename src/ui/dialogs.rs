@@ -95,7 +95,8 @@ pub(super) fn session_actions_unavailable(machine: &MachineInfo) -> Option<Strin
 }
 
 /// What the lost connection leaves untold.
-const LOST: &str = "接続が切れたため、結果を確かめられませんでした。届いていない場合はもう一度送ってください";
+pub(super) const LOST: &str =
+    "接続が切れたため、結果を確かめられませんでした。届いていない場合はもう一度送ってください";
 
 pub enum Dialog {
     Repos(Repos),
@@ -645,7 +646,7 @@ pub(super) fn next_stop(usable: &[bool], at: Option<usize>, back: bool) -> Optio
 }
 
 /// The repositories of the folders Claude Code trusts on `m` that are offered to register: those not registered yet.
-fn offered_repos(m: &MachineInfo) -> Vec<&FolderRepo> {
+pub(super) fn offered_repos(m: &MachineInfo) -> Vec<&FolderRepo> {
     let mut offered: Vec<&FolderRepo> = m
         .folder_repos
         .iter()
@@ -670,7 +671,7 @@ fn none_offered(found: &[FolderRepo]) -> &'static str {
 }
 
 /// The name of a repository offered to register (gasho-web's `folderRepoName`): its folder's, without ".git".
-fn folder_repo_name(path: &str) -> &str {
+pub(super) fn folder_repo_name(path: &str) -> &str {
     let name = basename(path);
     name.strip_suffix(".git").unwrap_or(name)
 }
@@ -2160,8 +2161,7 @@ pub(super) fn menu_backdrop(window: &mut Window, cx: &mut Context<Root>) -> impl
             .inset_0()
             .occlude()
             .on_any_mouse_down(cx.listener(|this, _, _, cx| {
-                this.sidebar.filter_open = false;
-                this.sidebar.more_open = false;
+                this.sidebar.close_menus();
                 this.reactions.more_open = false;
                 this.close_menu(cx);
             })),
@@ -3039,8 +3039,7 @@ impl Root {
         }
         self.menu = None;
         self.palette = None;
-        self.sidebar.filter_open = false;
-        self.sidebar.more_open = false;
+        self.sidebar.close_menus();
         cx.notify();
     }
 
@@ -3281,8 +3280,7 @@ impl Root {
         anchor: gpui::Anchor,
         cx: &mut Context<Self>,
     ) {
-        self.sidebar.filter_open = false;
-        self.sidebar.more_open = false;
+        self.sidebar.close_menus();
         self.menu = Some(OpenMenu {
             menu,
             at,

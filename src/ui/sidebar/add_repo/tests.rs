@@ -243,7 +243,7 @@ fn a_path_typed_is_registered_and_why_it_could_not_be_shows_under_its_row() {
     });
 
     // Typing on takes it away, and the folder is registered as the repository gasho-daemon answers with.
-    cx.simulate_input("/web");
+    cx.simulate_input("web");
     settle(&root, cx);
     assert!(!drawn(cx, "repo-add-refused"));
     press(&root, cx, "repo-add-offer-m1:/home/me/notes/web");
@@ -257,6 +257,25 @@ fn a_path_typed_is_registered_and_why_it_could_not_be_shows_under_its_row() {
     );
     assert!(drawn(cx, "repo-add-done-m1:/home/me/web"));
     assert!(drawn(cx, "repo-add-offer-m1:/r/audipp"), "what was typed is gone");
+}
+
+/// With several working servers, the folder typed is offered on each connected, and registered on the one picked.
+#[test]
+fn a_path_typed_is_registered_on_the_working_server_picked() {
+    let mut linux = box_();
+    (linux["id"], linux["name"]) = (json!("m2"), json!("linux"));
+    let offline = json!({"id": "m3", "name": "mini", "connected": false, "sessions": []});
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, vec![box_(), linux, offline], 1400.);
+    let sent = sent(&root, cx, &["repo.register"]);
+    press(&root, cx, "repo-add");
+    cx.simulate_input("/srv/app");
+    settle(&root, cx);
+    assert!(drawn(cx, "repo-add-offer-m1:/srv/app"));
+    assert!(!drawn(cx, "repo-add-offer-m3:/srv/app"));
+    press(&root, cx, "repo-add-offer-m2:/srv/app");
+    let wire = sent().expect("repo.register");
+    assert_eq!((&wire["machine"], &wire["path"]), (&json!("m2"), &json!("/srv/app")));
 }
 
 // 完了の条件 4: 「GitHub から clone…」を押すと clone の画面が開き、clone が終わったあとリポジトリがサイドバーに出る.
@@ -440,6 +459,30 @@ fn the_panel_opens_beside_the_sidebar_or_below_its_button_and_closes() {
     // Past the drawer's edge too, a press in the panel is its own.
     press(&root, cx, "repo-add-offer-m1:/r/nakamaba");
     assert!(drawn(cx, "repo-add-panel"));
+}
+
+/// The panel goes with the sidebar's list it is in: the window narrowed, or another screen in the list's place, the keys
+/// go on elsewhere.
+#[test]
+fn the_panel_closes_with_the_list_it_is_in() {
+    for narrowed in [true, false] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, vec![box_()], 1400.);
+        press(&root, cx, "repo-add");
+        assert!(drawn(cx, "repo-add-panel"));
+        if narrowed {
+            cx.simulate_resize(size(px(390.), px(900.)));
+        } else {
+            root.update(cx, |root, cx| root.go(Route::Settings, cx));
+        }
+        settle(&root, cx);
+        cx.update(|window, cx| {
+            let add = &root.read(cx).sidebar.add_repo;
+            assert!(!add.is_open(), "narrowed: {narrowed}");
+            assert!(!add.focused(window, cx));
+        });
+        assert!(!drawn(cx, "menu-backdrop"), "narrowed: {narrowed}");
+    }
 }
 
 /// The command palette's item opens it however the sidebar is: folded, in the drawer, or the settings in its place.

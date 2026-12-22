@@ -34,7 +34,7 @@ use super::theme::{
     AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, NEUTRAL_400, NEUTRAL_DOT, Ping, RADIUS_LG, RADIUS_MD, RING,
     SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, StatusDot, TwShadow, TwText, UNKNOWN_DOT, alpha, dot, status_dot,
 };
-use super::{Live, Root, Route, Screen, SidebarState, settings, window_controls};
+use super::{Live, Root, Route, Screen, SidebarState, settings, trial, window_controls};
 use sorting::SortList;
 
 #[cfg(feature = "canary")]
@@ -239,23 +239,29 @@ impl Reveal {
                     }
                     return;
                 };
-                let view = scroll.bounds();
-                let mut offset = scroll.offset();
-                if row.top() < view.top() {
-                    offset.y += view.top() - row.top();
-                } else if row.bottom() > view.bottom() {
-                    offset.y -= (row.bottom() - view.bottom()).min(row.top() - view.top());
-                }
-                if offset != scroll.offset() {
-                    scroll.set_offset(offset);
-                    window.request_animation_frame();
-                }
+                bring_into_view(row, &scroll, window);
                 *revealed.borrow_mut() = open.clone();
             },
             |_, _, _, _| {},
         )
         .flex_none()
         .h_0()
+    }
+}
+
+/// Scrolls the list in `scroll` as little as brings the part of it laid out at `row` whole into view, or its top where
+/// it is too tall.
+fn bring_into_view(row: Bounds<Pixels>, scroll: &ScrollHandle, window: &mut gpui::Window) {
+    let view = scroll.bounds();
+    let mut offset = scroll.offset();
+    if row.top() < view.top() {
+        offset.y += view.top() - row.top();
+    } else if row.bottom() > view.bottom() {
+        offset.y -= (row.bottom() - view.bottom()).min(row.top() - view.top());
+    }
+    if offset != scroll.offset() {
+        scroll.set_offset(offset);
+        window.request_animation_frame();
     }
 }
 
@@ -432,6 +438,11 @@ fn reactions_section(root: &Root, live: &Live, _: &SidebarLook, cx: &Context<Roo
         .into_any_element()
 }
 
+/// The room between the buttons beside the worktrees' title, and at the right of the last; and a button's side.
+const TITLE_GAP: f32 = 4.;
+const TITLE_RIGHT: f32 = 12.;
+const TITLE_BUTTON: f32 = 24.;
+
 /// The worktrees' title with the buttons beside it, and under it the notice of the last row dropped under another
 /// heading that could not be put there. Folded to icons, a line.
 fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
@@ -468,11 +479,11 @@ fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
             .relative()
             .flex()
             .items_center()
-            .gap_1()
+            .gap(px(TITLE_GAP))
             .pt_4()
             .pb_1()
             .pl(px(18.))
-            .pr(px(12.))
+            .pr(px(TITLE_RIGHT))
             .child(
                 div()
                     .flex_1()
@@ -488,14 +499,7 @@ fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
                 filter,
                 cx,
             ))
-            .child(
-                section_button("repo-clone", "book-open", false, false)
-                    .debug_selector(|| "repo-clone".into())
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.close_drawer(cx);
-                        this.open_clone(window, cx);
-                    })),
-            )
+            .child(trial::repo_button(root, live, list.ordered, cx))
             .when(list.ordered, |b| {
                 b.child(
                     section_button("order-reset", "list-restart", false, false)
@@ -557,6 +561,7 @@ fn rows(root: &Root, live: &Live, sidebar_look: &SidebarLook, cx: &Context<Root>
             sorted.as_ref().is_some_and(|sorted| state.sort.raised(sorted, &key)),
             state.sort.dragging(),
         );
+        let entry = &list.entries[rows[0].index];
         let body = div()
             .flex()
             .flex_col()
@@ -569,6 +574,9 @@ fn rows(root: &Root, live: &Live, sidebar_look: &SidebarLook, cx: &Context<Root>
                     row
                 }
             }));
+        // Under its heading, the repository is lit whole.
+        let folder = entry.repo_folder.as_deref().filter(|_| list.grouping != Grouping::Repo);
+        let body = trial::lit_repo(state, &entry.machine_id, folder, 0., body);
         match sorted {
             Some(sorted) => sortable(state, sorted, key, generation, true, body, cx),
             None => body.into_any_element(),
@@ -617,10 +625,18 @@ fn rows(root: &Root, live: &Live, sidebar_look: &SidebarLook, cx: &Context<Root>
                         rows.iter()
                             .map(|rows| block(rows, sorted.clone(), Look { lit: false, ..look })),
                     );
+                let body = match &group.repo {
+                    Some((machine, folder)) if list.grouping == Grouping::Repo => {
+                        trial::lit_repo(state, machine, Some(folder), heading::ABOVE, body)
+                    }
+                    _ => body,
+                };
                 sortable(state, SortList::Groups, id, generation, false, body, cx)
             }))
         })
+        .children(trial::no_repos(live, look.collapsed, cx))
         .child(state.reveal.open_in_view(list.open, &state.list_scroll))
+        .children(trial::lit_repo_in_view(state, &state.list_scroll))
         .into_any_element()
 }
 
@@ -1101,11 +1117,16 @@ fn count(label: impl Into<SharedString>) -> impl IntoElement {
 /// A button at the right of a section's title (gasho-web's `SECTION_BUTTON`): its icon bright while it is `on`, and
 /// under the pointer, on a ground that comes in, unless `still`, as gasho-web's while its menu is open (Radix's modal
 /// menu leaves the page out of the pointer's reach).
-fn section_button(id: &'static str, name: &'static str, on: bool, still: bool) -> Hovered<gpui::Stateful<gpui::Div>> {
+pub(super) fn section_button(
+    id: &'static str,
+    name: &'static str,
+    on: bool,
+    still: bool,
+) -> Hovered<gpui::Stateful<gpui::Div>> {
     div()
         .id(id)
         .flex_none()
-        .size(px(24.))
+        .size(px(TITLE_BUTTON))
         .flex()
         .items_center()
         .justify_center()
@@ -2592,10 +2613,16 @@ pub(super) mod tests {
         let first = format!("repo-{}", worktree::key("m1", "/repo00")).leak();
         let repos = cx.debug_bounds("repo-filter-repos").unwrap();
         assert_eq!(cx.debug_bounds(first).unwrap().size.width, repos.size.width - px(6.));
+        // The menu's last item: Gasho Canary's has none that registers repositories (add-repo).
+        let last = if cfg!(feature = "canary") {
+            "nest"
+        } else {
+            "repo-manage"
+        };
         // The menu's border and padding.
         let inside_menu = |cx: &mut gpui::VisualTestContext| {
             let menu = cx.debug_bounds("repo-filter-menu").unwrap();
-            menu.size.width - px(2. + 12.) - cx.debug_bounds("repo-manage").unwrap().size.width
+            menu.size.width - px(2. + 12.) - cx.debug_bounds(last).unwrap().size.width
         };
         assert_eq!(inside_menu(cx), px(0.));
 
@@ -2608,8 +2635,8 @@ pub(super) mod tests {
             repos.size.height < px(256.) && repos.size.height >= px(32.),
             "{repos:?}"
         );
-        let manage = cx.debug_bounds("repo-manage").unwrap();
-        assert!(manage.bottom() <= menu.bottom(), "the parts under it show whole");
+        let last = cx.debug_bounds(last).unwrap();
+        assert!(last.bottom() <= menu.bottom(), "the parts under it show whole");
 
         // Lower than its parts that do not shrink: the menu scrolls, and gives up its bar's room.
         cx.simulate_resize(size(px(1400.), px(240.)));

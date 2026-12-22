@@ -43,7 +43,7 @@ use super::theme::{
     AMBER, AMBER_300, AMBER_400, EMERALD_400, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_LG, RED_300, RED_400,
     SURFACE, SURFACE_HOVER, SURFACE_RAISED, TwShadow, TwText, alpha, border,
 };
-use super::{CLONE_QUERY, LaunchPlacement, Live, Root, Screen};
+use super::{CLONE_QUERY, LaunchPlacement, Live, Root, Screen, trial};
 
 /// The one colour besides black and greys: the mark of the row picked, what goes on, and the steps done (`ACCENT`).
 pub(super) const ACCENT: u32 = EMERALD_400;
@@ -89,8 +89,6 @@ pub(super) struct Unfinished {
     pub reason: String,
     pub hint: String,
 }
-
-const REGISTER_HINT: &str = "絞り込みのメニューの「リポジトリを登録・解除…」から、このフォルダーを登録できます。";
 
 /// Where the dialog is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -273,12 +271,13 @@ fn unfinished(path: &str, registering: bool, daemon_gone: bool) -> Unfinished {
             path: path.into(),
             reason: format!("登録の途中で{between}接続が切れました。"),
             hint: format!(
-                "サイドバーの一覧に出ないときは、{}{REGISTER_HINT}",
+                "サイドバーの一覧に出ないときは、{}{}",
                 if daemon_gone {
                     "working server がつながってから、"
                 } else {
                     ""
-                }
+                },
+                trial::REGISTER_HINT
             ),
         }
     } else {
@@ -289,12 +288,13 @@ fn unfinished(path: &str, registering: bool, daemon_gone: bool) -> Unfinished {
                 "clone の途中で{between}接続が切れました。working server では clone が続いていることがあります。"
             ),
             hint: format!(
-                "clone が終わると、このフォルダーができます。{}{REGISTER_HINT}",
+                "clone が終わると、このフォルダーができます。{}{}",
                 if daemon_gone {
                     "working server がつながったら、"
                 } else {
                     ""
-                }
+                },
+                trial::REGISTER_HINT
             ),
         }
     }
@@ -1225,6 +1225,8 @@ impl Root {
         } else if result.ok {
             let path = result.path.clone().unwrap_or(path);
             self.show_cloned(&place.machine, &path);
+            #[cfg(feature = "canary")]
+            self.light_cloned(&place.machine, &path);
             Step::Done { repo, place, path }
         } else {
             Step::Unregistered {
