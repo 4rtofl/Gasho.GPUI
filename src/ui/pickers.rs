@@ -9,7 +9,8 @@
 //! switched to when the next message is sent: Claude Code's `model` and `effort`, or the `agentModel` and `agentEffort`
 //! of an agent that lists its own models (Codex, Antigravity). The session screen's box also has the button of the
 //! tools right of its effort level, with Ultracode and Fast (gasho-web's `ToolsPicker`, the trial feature
-//! [`PROMPT_TOOLS`](gasho_gpui::state::PROMPT_TOOLS)); without it, Ultracode is in the effort menu.
+//! [`PROMPT_TOOLS`](gasho_gpui::state::PROMPT_TOOLS)), and 「回答を簡略化」 (`simplify.rs`, Gasho Canary's); without it,
+//! Ultracode is in the effort menu.
 
 use crate::ui::theme::rgb;
 use egpui::PromptToolButton;
@@ -19,7 +20,7 @@ use gasho_gpui::motion::{Tween, ease};
 use gasho_gpui::reply_turns::{cvp_model_label, cvp_tip, model_cvp};
 use gasho_gpui::state::{ApiConnection, CLAUDE, CatalogModel, MachineInfo, SessionCvp, SessionInfo};
 use gpui::{
-    AnyElement, App, ClickEvent, FocusHandle, FontWeight, HoverListenerMode, Hsla, MouseButton, ScrollHandle,
+    AnyElement, App, ClickEvent, FocusHandle, FontWeight, HoverListenerMode, Hsla, MouseButton, Role, ScrollHandle,
     SharedString, Transformation, Window, div, percentage, prelude::*, px, relative, rgba,
 };
 
@@ -116,6 +117,8 @@ impl Switch {
 pub(super) enum Tool {
     Ultracode,
     Fast,
+    /// 「回答を簡略化」 ([`super::trial::simplify_switch`]).
+    Simplify,
 }
 
 impl Tool {
@@ -123,14 +126,16 @@ impl Tool {
         match self {
             Self::Ultracode => "Ultracode",
             Self::Fast => "Fast",
+            Self::Simplify => "回答を簡略化",
         }
     }
 
-    /// Its icon, also on the button while it is on: Ultracode's Workflow, Fast's Zap.
+    /// Its icon, also on the button while it is on: Ultracode's Workflow, Fast's Zap, 「回答を簡略化」's lines.
     fn icon(self) -> &'static str {
         match self {
             Self::Ultracode => "workflow",
             Self::Fast => "zap",
+            Self::Simplify => "text-align-start",
         }
     }
 
@@ -139,13 +144,16 @@ impl Tool {
         match self {
             Self::Ultracode => (VIOLET_300, VIOLET),
             Self::Fast => (CYAN_300, CYAN),
+            Self::Simplify => (EMERALD_300, EMERALD),
         }
     }
 
-    fn description(self) -> &'static str {
+    /// What it does, under its name; 「回答を簡略化」 is its name alone (4rtofl/Gasho.Epic#1444).
+    fn description(self) -> Option<&'static str> {
         match self {
-            Self::Ultracode => "どの作業も複数のエージェントで進める（このセッションだけ）",
-            Self::Fast => "出力を速くする（このセッションだけ。使用量のクレジットを使う）",
+            Self::Ultracode => Some("どの作業も複数のエージェントで進める（このセッションだけ）"),
+            Self::Fast => Some("出力を速くする（このセッションだけ。使用量のクレジットを使う）"),
+            Self::Simplify => None,
         }
     }
 
@@ -153,42 +161,81 @@ impl Tool {
         match self {
             Self::Ultracode => "ultracode",
             Self::Fast => "fast",
+            Self::Simplify => "simplify",
         }
     }
 }
 
 /// The tools the session screen's box switches with their button (gasho-web's `ToolsPicker`): Ultracode and Fast,
-/// each where the working server and the agent switch it, and Fast not on a model that does not have it.
+/// each where the working server and the agent switch it, and Fast not on a model that does not have it; and
+/// 「回答を簡略化」, of any agent that takes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Tools {
     pub(super) ultracode: Option<Switch>,
     pub(super) fast: Option<Switch>,
+    pub(super) simplify: Option<Switch>,
 }
 
 impl Tools {
+    /// Them, where there is any to switch.
+    fn offered(self) -> Option<Self> {
+        self.rows().next().is_some().then_some(self)
+    }
+
     /// The menu's rows, in its order.
     pub(super) fn rows(self) -> impl Iterator<Item = (Tool, Switch)> {
-        [(Tool::Ultracode, self.ultracode), (Tool::Fast, self.fast)]
-            .into_iter()
-            .filter_map(|(tool, switch)| Some((tool, switch?)))
+        [
+            (Tool::Ultracode, self.ultracode),
+            (Tool::Fast, self.fast),
+            (Tool::Simplify, self.simplify),
+        ]
+        .into_iter()
+        .filter_map(|(tool, switch)| Some((tool, switch?)))
     }
 
     pub(super) fn pending(self) -> bool {
         self.rows().any(|(_, switch)| switch.pending())
     }
 
-    /// The button's tooltip (gasho-web's `title`): 送るときに切り替えます while any is pending, else the tools offered
-    /// ("Ultracode と Fast").
+    /// The button's tooltip (gasho-web's `title`), which is its name for assistive technology too: 送るときに切り替えます
+    /// while any is pending, else the tools offered ("Ultracode と Fast"); and that 「回答を簡略化」 is on.
     pub(super) fn title(self) -> String {
+        let simplify = self.simplify.is_some_and(|switch| switch.value);
         if self.pending() {
-            return "送るときに切り替えます".into();
+            let on = if simplify {
+                "（回答を簡略化：オン）"
+            } else {
+                ""
+            };
+            return format!("送るときに切り替えます{on}");
         }
         let names: Vec<&str> = self.rows().map(|(tool, _)| tool.name()).collect();
-        names.join(" と ")
+        let names = names.join(if names.len() > 2 { "・" } else { " と " });
+        // The last of them.
+        format!("{names}{}", if simplify { "（オン）" } else { "" })
     }
 }
 
 impl Pickers {
+    /// The button of the `tools` alone.
+    fn of_tools(tools: Tools) -> Self {
+        Self {
+            models: Vec::new(),
+            more: Vec::new(),
+            upper: Vec::new(),
+            model: String::new(),
+            model_pending: false,
+            efforts: None,
+            note: None,
+            own: true,
+            current: None,
+            ultracode: None,
+            tools: Some(tools),
+            menu: true,
+            cvp: None,
+        }
+    }
+
     /// The list with 「その他のモデル」 open in its place where `more`: 戻る ([`BACK`]), then the other models.
     pub(super) fn opened(mut self, more: bool) -> Self {
         if more && !self.more.is_empty() {
@@ -394,7 +441,8 @@ pub(super) fn pickers(
 /// models with the default among them ([`model::session_choices`]), the one picked or used shown (the default while
 /// that is not known), its effort levels, and Ultracode and Fast on the button of the `tools` (the trial feature
 /// [`PROMPT_TOOLS`](gasho_gpui::state::PROMPT_TOOLS)), or else Ultracode in the effort menu; for an agent that lists
-/// its own models, as in a chat. None for another agent, or one whose list did not come through.
+/// its own models, as in a chat. None for another agent, or one whose list did not come through. An agent of either
+/// kind has the button of the tools too where it takes 「回答を簡略化」 ([`super::trial::simplify_switch`]).
 pub(super) fn session_pickers(
     machine: &MachineInfo,
     session: &SessionInfo,
@@ -405,6 +453,12 @@ pub(super) fn session_pickers(
 ) -> Option<Pickers> {
     let agent = session.agent();
     let offers = |feature: &str| model::supports(&machine.features, feature) && machine.can_do(agent, feature);
+    let simplify = super::trial::simplify_switch(machine, session, picks.simplify).filter(|_| tools);
+    let others = Tools {
+        ultracode: None,
+        fast: None,
+        simplify,
+    };
     if let Some(own) = machine
         .agents
         .get(agent)
@@ -416,11 +470,12 @@ pub(super) fn session_pickers(
             model_pending: false,
             note: None,
             menu: true,
+            tools: others.offered(),
             ..own_pickers(own, session, picks, offers)
         });
     }
     if agent != CLAUDE {
-        return None;
+        return others.offered().map(Pickers::of_tools);
     }
     let catalog = catalog.filter(|c| !c.is_empty());
     // Claude Code's list says whether Fable can be picked, where there is one.
@@ -501,8 +556,9 @@ pub(super) fn session_pickers(
         let tools = Tools {
             ultracode: offers("ultracode").then_some(ultracode),
             fast: fast_offered(machine, session, &shown, catalog).then_some(fast),
+            simplify,
         };
-        (None, (tools.rows().next().is_some()).then_some(tools))
+        (None, tools.offered())
     } else {
         ((efforts.is_some() && offers("ultracode")).then_some(ultracode), None)
     };
@@ -790,45 +846,52 @@ fn tools_button(
     let lit: Vec<_> = tools
         .rows()
         .filter(|(_, switch)| switch.value)
-        .map(|(tool, _)| (tool.icon(), tool.colors().0))
+        .map(|(tool, _)| (tool, tool.colors().0))
         .collect();
     let pending = tools.pending();
     div()
         .relative()
-        .child(tipped(
-            "pick-tools-tip",
-            title,
-            button(
-                "pick-tools",
-                enabled,
-                open,
-                wide,
-                false,
-                (side(wide), side(wide)),
-                &keys.focus.tools,
-            )
-            .on_click(
-                on.listener(|this: &mut Root, event: &ClickEvent, window: &mut Window, cx| {
-                    if !event.is_keyboard() {
-                        this.toggle_list(Popover::Tools, false, window, cx)
+        .child(
+            tipped(
+                "pick-tools-tip",
+                title.clone(),
+                button(
+                    "pick-tools",
+                    enabled,
+                    open,
+                    wide,
+                    false,
+                    (side(wide), side(wide)),
+                    &keys.focus.tools,
+                )
+                .on_click(
+                    on.listener(|this: &mut Root, event: &ClickEvent, window: &mut Window, cx| {
+                        if !event.is_keyboard() {
+                            this.toggle_list(Popover::Tools, false, window, cx)
+                        }
+                    }),
+                )
+                .content(move |state| {
+                    let mut content = vec![icon("sliders-horizontal", 16., state.ink).into_any_element()];
+                    content.extend(lit.into_iter().map(|(tool, color)| {
+                        icon(tool.icon(), 14., rgb(color))
+                            .debug_selector(move || format!("pick-tools-{}", tool.id()))
+                            .into_any_element()
+                    }));
+                    if wide {
+                        content.push(icon("chevron-down", 14., state.ink).into_any_element());
                     }
+                    if pending {
+                        content.push(pending_dot().into_any_element());
+                    }
+                    content
                 }),
             )
-            .content(move |state| {
-                let mut content = vec![icon("sliders-horizontal", 16., state.ink).into_any_element()];
-                content.extend(
-                    lit.into_iter()
-                        .map(|(name, color)| icon(name, 14., rgb(color)).into_any_element()),
-                );
-                if wide {
-                    content.push(icon("chevron-down", 14., state.ink).into_any_element());
-                }
-                if pending {
-                    content.push(pending_dot().into_any_element());
-                }
-                content
-            }),
-        ))
+            // Its icons say nothing to assistive technology.
+            .role(Role::Button)
+            .aria_label(title)
+            .aria_expanded(open),
+        )
         .when(open, |b| b.child(tools_menu(tools, keys, on)))
         .into_any_element()
 }
@@ -864,11 +927,13 @@ fn menu_title(title: &'static str) -> impl IntoElement {
 /// its icon, its name with いまオン while the session uses it, what it does or 送るときに切り替えます while what is
 /// picked differs, and the switch. It keeps the menu open.
 fn tool_row(tool: Tool, switch: Switch, row: usize, lit: bool, on: &Listeners<Root>) -> gpui::Stateful<gpui::Div> {
-    let description = if switch.pending() {
-        "送るときに切り替えます"
-    } else {
-        tool.description()
-    };
+    let description = tool.description().map(|description| {
+        if switch.pending() {
+            "送るときに切り替えます"
+        } else {
+            description
+        }
+    });
     let now = switch.current;
     let icon_color = tool.colors().0;
     menu_item((tool.id(), row), lit, on)
@@ -892,7 +957,7 @@ fn tool_row(tool: Tool, switch: Switch, row: usize, lit: bool, on: &Listeners<Ro
                         .child(menu_name(tool.name().into()))
                         .when(now, |b| b.child(now_badge("いまオン"))),
                 )
-                .child(menu_description(description.into())),
+                .children(description.map(|text| menu_description(text.into()))),
         )
         .child(switch_look(tool, switch.value))
         .on_click(on.listener(move |this: &mut Root, _: &ClickEvent, _, cx| this.toggle_prompt_tool(tool, now, cx)))
@@ -1097,6 +1162,7 @@ fn switch_look(tool: Tool, on: bool) -> impl IntoElement {
             match tool {
                 Tool::Ultracode => "ultracode-switch",
                 Tool::Fast => "fast-switch",
+                Tool::Simplify => "simplify-switch",
             },
             if on { 1. } else { 0. },
             Tween::TRANSITION,
@@ -1164,7 +1230,7 @@ fn button(
 }
 
 /// `button` with the words that say what it does by the pointer once it rests on it.
-fn tipped(id: &'static str, tip: impl Into<SharedString>, button: impl IntoElement) -> impl IntoElement {
+fn tipped(id: &'static str, tip: impl Into<SharedString>, button: impl IntoElement) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .flex_none()

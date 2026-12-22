@@ -57,6 +57,7 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | week-pace | Canary だけのモジュール（`ui/week_pace.rs`） | セッションのフッターの詳しい表示の、週の上限の棒の縦線（今が週のどこか）と「現在：7日中3日目」 |
 | sidebar-tiles | Canary だけのモジュール（`ui/sidebar/tiles.rs`・`ui/settings/item_look.rs`） | サイドバーの上の項目を、アイコンだけのタイルで出す設定（設定 › サイドバーの「サイドバーの項目の表示」）と、そのタイル |
 | g2rusl | Canary だけのモジュール（`ui/g2rusl.rs`・`reply_visual/cards.rs`）と `asks_for_g2rusl`・crate `g2rusl`・`cpal` | 返答の札（`[g2:…]`）の場所に描く、動かせるカード（`session.launch` の `g2rusl`。`canLaunchG2rusl` を言う gasho-daemon にだけ送る）。Gasho では札の行のまま。カードの音は `ui/sound_output.rs` が鳴らす。macOS と Windows は crate `cpal` で、Linux は鳴らすときに `libasound.so.2` を読み込んで鳴らす（無くても、アプリは起動する） |
+| g2rusl（回答を簡略化） | Canary だけのモジュール（`ui/simplify.rs`） | 入力欄のツールの一覧の「回答を簡略化」（`session.input` の `simplify`。`operations` に `simplify` のあるエージェントのセッションにだけ出す） |
 | sidebar-items | 定数 `SIDEBAR_ITEMS` | サイドバーの項目の並べ替え・隠す・「その他のツール」 |
 | unified-accounts | 定数 `UNIFIED_ACCOUNTS` | working server ごとにまとめたアカウントの一覧 |
 | prompt-tools | 定数 `PROMPT_TOOLS` | 入力欄のツールのボタン（Ultracode と Fast） |

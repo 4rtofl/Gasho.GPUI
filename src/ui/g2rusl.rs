@@ -23,6 +23,7 @@ mod live;
 mod parts;
 mod picture;
 mod player;
+mod pull;
 mod scene;
 mod send;
 mod sound;

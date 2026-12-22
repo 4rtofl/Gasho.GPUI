@@ -77,6 +77,10 @@ pub(super) const ICONS: &[(&str, &str)] = &[
         r#"<path d="M3 5h.01"/><path d="M3 12h.01"/><path d="M3 19h.01"/><path d="M8 5h13"/><path d="M8 12h13"/><path d="M8 19h13"/>"#,
     ),
     (
+        "text-align-start",
+        r#"<path d="M21 5H3"/><path d="M15 12H3"/><path d="M17 19H3"/>"#,
+    ),
+    (
         "maximize",
         r#"<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>"#,
     ),

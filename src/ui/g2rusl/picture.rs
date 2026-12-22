@@ -757,7 +757,9 @@ impl Drawing {
     fn of_plot(plot: &Plot, colors: &Palette) -> [Self; 2] {
         let (low, high, step) = range(plot);
         let bottom = plot.height - 22.;
-        let up = |y: f64| bottom - (y - low) / (high - low) * (bottom - 12.);
+        // What the numbers are of is over them.
+        let top = if plot.unit.is_some() { 30. } else { 12. };
+        let up = |y: f64| bottom - (y - low) / (high - low) * (bottom - top);
         let across = Across::of(plot);
         let mut around = Self::new();
         let whole = |p: At| p;
@@ -766,6 +768,9 @@ impl Drawing {
             let line = [Segment::Move((LEFT, at)), Segment::Line((PLOT, at))];
             around.path(&line, &Look::line(colors.faint, 1.), whole, 1., 1.);
             around.words(&number(y), (LEFT - 6., at), SMALL, colors.soft, Anchor::End, false, 1.);
+        }
+        if let Some(unit) = &plot.unit {
+            around.words(unit, (4., 9.), SMALL, colors.soft, Anchor::Start, false, 1.);
         }
         for (x, text) in across.written() {
             let at = (x, plot.height - 11.);

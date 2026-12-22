@@ -24,7 +24,7 @@ use gpui::{App, EntityId, SharedString, WeakEntity, Window};
 
 use super::controls::Written;
 use super::player;
-use super::send::Pulled;
+use super::pull::Pulled;
 use crate::ui::Root;
 use crate::ui::anim::motion_reduced;
 
