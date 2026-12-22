@@ -3506,7 +3506,7 @@ mod said_tests {
 mod chat_box_tests {
     use std::time::Duration;
 
-    use gasho_gpui::state::{CommandResult, HubToClient};
+    use gasho_gpui::state::{CommandResult, HubToClient, NOT_CONNECTED, RESULT_LOST};
     use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
     use serde_json::{Value, json};
 
@@ -4124,7 +4124,7 @@ mod chat_box_tests {
 
                 // Not connected: why it could not be sent.
                 root.wake(cx);
-                assert_eq!(said(root), (Some("gasho-hub に接続していません".into()), None));
+                assert_eq!(said(root), (Some(NOT_CONNECTED.into()), None));
 
                 let Screen::Connected(live) = &mut root.screen else {
                     unreachable!("the tests' window is connected")
@@ -4163,7 +4163,7 @@ mod chat_box_tests {
                 assert_eq!(detail.waking, None, "no answer comes");
                 assert_eq!(
                     hibernation_note(machine, session, detail.wake_error.as_ref()),
-                    Some(("接続が切れたため、再開できたかを確かめられませんでした".into(), true))
+                    Some((RESULT_LOST.into(), true))
                 );
                 assert_eq!(detail.error.clone().map(|e| e.to_string()), None, "not under the box");
             });

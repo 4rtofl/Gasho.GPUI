@@ -2615,6 +2615,34 @@ mod tests {
         );
     }
 
+    // gasho-web's `go({ name: "devices", section: "updates" })`, which the band's button does.
+    #[test]
+    fn the_band_s_button_opens_the_devices_at_their_updates() {
+        let mut app = TestAppContext::single();
+        // Low, so that the screen has more than it shows.
+        let (root, cx) = window(&mut app, 1400., |root| {
+            serving(root, idle());
+            live(root).protocol = Some(ProtocolMismatch::HubTooOld(0));
+        });
+        cx.simulate_resize(size(px(1400.), px(400.)));
+        root.update(cx, |root, cx| root.go(Route::Devices, cx));
+        cx.run_until_parked();
+        let top = cx.debug_bounds("devices-summary").expect("the updates are drawn").top();
+
+        root.update(cx, |root, cx| root.go(Route::Home, cx));
+        cx.run_until_parked();
+        let action = cx.debug_bounds("protocol-action").expect("the band has its button");
+        cx.simulate_click(action.center(), gpui::Modifiers::none());
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(route(&root, cx), Route::Devices);
+        let updates = cx.debug_bounds("devices-summary").expect("the updates are drawn").top();
+        assert!(
+            updates < top,
+            "{updates:?}, and {top:?} where the screen opens at its top"
+        );
+    }
+
     // gasho-web's `useWorktreeLaunch`: why the tabs' "+" could not start a session is told among the tabs, not over
     // every screen, until another page opens.
     #[test]

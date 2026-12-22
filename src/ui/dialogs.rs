@@ -19,8 +19,8 @@ use gasho_gpui::bulk_update::UpdateTarget;
 use gasho_gpui::folders::daemon_at_least;
 use gasho_gpui::outside;
 use gasho_gpui::state::{
-    AgentAccount, CLAUDE, ClientToHub, CommandResult, FolderRepo, MachineInfo, SessionInfo, SessionStatus,
-    WorktreeChanges, display_name,
+    AgentAccount, CLAUDE, ClientToHub, CommandResult, FolderRepo, MachineInfo, NOT_CONNECTED, RESULT_LOST, SessionInfo,
+    SessionStatus, WorktreeChanges, display_name,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, Renamed, basename, is_inside, remove_problem, rename_by_replacing, shown_status};
@@ -97,8 +97,7 @@ pub(super) fn session_actions_unavailable(machine: &MachineInfo) -> Option<Strin
 }
 
 /// What the lost connection leaves untold.
-pub(super) const LOST: &str =
-    "接続が切れたため、結果を確かめられませんでした。届いていない場合はもう一度送ってください";
+pub(super) const LOST: &str = RESULT_LOST;
 
 pub enum Dialog {
     Repos(Repos),
@@ -3081,7 +3080,8 @@ impl Root {
     /// it closes (Radix's `ContextMenu` and `DropdownMenu`). A dialog opened from it gives them back there too as it
     /// closes.
     pub(super) fn sync_menu_focus(&mut self, window: &mut Window, cx: &mut App) {
-        let open = self.menu.is_some() || self.sidebar.filter_open || self.sidebar.more_open;
+        let open =
+            self.menu.is_some() || self.sidebar.filter_open || self.sidebar.more_open || self.reactions.more_open;
         if open && !self.menu_keys {
             self.menu_keys = true;
             self.menu_opener = window.focused(cx).filter(|f| *f != self.focus);
@@ -3461,9 +3461,7 @@ impl Root {
     /// Sends a command built from a new `requestId`: the `requestId`, or why it could not be sent.
     pub(super) fn send_command(&mut self, build: impl FnOnce(String) -> ClientToHub) -> Result<String, SharedString> {
         let request_id = self.request_id();
-        let live = self
-            .live_mut()
-            .ok_or_else(|| SharedString::from("gasho-hub に接続していません"))?;
+        let live = self.live_mut().ok_or_else(|| SharedString::from(NOT_CONNECTED))?;
         live.send(&build(request_id.clone()))
             .map(|()| request_id)
             .map_err(|e| e.to_string().into())

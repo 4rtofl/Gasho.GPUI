@@ -1242,6 +1242,7 @@ fn machine_states(info: &PluginInfo, machines: &[MachineInfo]) -> Div {
 // Linux only, as `ui::tests`, whose Root these use.
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use gasho_gpui::state::NOT_CONNECTED;
     use gpui::{TestAppContext, VisualTestContext, size};
     use serde_json::json;
 
@@ -1500,9 +1501,6 @@ mod tests {
         redraw(&root, cx);
         assert!(targets(cx).is_empty());
     }
-
-    /// Why a card's button did nothing without a connection to gasho-hub.
-    const NOT_CONNECTED: &str = "Gasho サーバーにつながっていません。";
 
     // 4rtofl/Gasho.Epic#1239 (6-7), as gasho-web's buttons, which are pressed without a connection too: 「入れる」,
     // 「更新」 and 「無効にする」 say on the plugin's card why nothing was done.
