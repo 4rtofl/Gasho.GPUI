@@ -38,3 +38,14 @@ test("macOS's and Windows's jobs check both apps too", () => {
     assert.ok(other.includes(run), `other runs ${run.trim()}`);
   }
 });
+
+// 4rtofl/Gasho.GPUI#766: the app is Gasho Canary's, so CI signs the build the release signs.
+test("macOS's job signs Gasho Canary, checks its app as the release does, and starts it from its zip", () => {
+  const steps = job("other").split(/\n(?= {6}- )/);
+  const step = (run: string) => steps.find((s) => s.includes(run)) ?? "";
+  assert.match(step("node scripts/native.ts"), /\n {10}GASHO_NATIVE_FEATURES: canary\b/);
+  assert.match(step("node scripts/check-release.ts"), /\n {10}GASHO_NATIVE_FEATURES: canary\b/);
+  const launch = step("node scripts/check-launch.ts");
+  assert.ok(launch.includes("ditto -x -k dist/release/gasho-gpui-darwin-arm64.zip dist/launch"));
+  assert.ok(launch.includes('node scripts/check-launch.ts "dist/launch/Gasho Canary.app/Contents/MacOS/gasho-gpui"'));
+});
