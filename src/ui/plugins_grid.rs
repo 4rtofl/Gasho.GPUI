@@ -1242,7 +1242,7 @@ fn machine_states(info: &PluginInfo, machines: &[MachineInfo]) -> Div {
 // Linux only, as `ui::tests`, whose Root these use.
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use gasho_gpui::state::NOT_CONNECTED;
+    use gasho_gpui::state::{NOT_CONNECTED, RESULT_LOST};
     use gpui::{TestAppContext, VisualTestContext, size};
     use serde_json::json;
 
@@ -1437,10 +1437,7 @@ mod tests {
 
         remove(cx);
         root.update(cx, |root, _| root.plugins.connection_lost());
-        assert_eq!(
-            why(cx).as_deref(),
-            Some("Gasho サーバーとの接続が切れたので、結果が分かりません。")
-        );
+        assert_eq!(why(cx).as_deref(), Some(RESULT_LOST));
         assert_eq!(root.read_with(cx, |root, _| on_installed_tab(root)), ["a"]);
     }
 
