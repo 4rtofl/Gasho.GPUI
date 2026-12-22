@@ -427,7 +427,8 @@ struct State {
     unit: Unit,
     base: Option<(Spot, Spot)>,
     dragging: bool,
-    /// Where the button went down on a control among the text ([`TextPicks::hold`]).
+    /// Where the button went down on a control among the text (`TextPicks::hold`).
+    #[cfg(feature = "canary")]
     held: Option<Point<Pixels>>,
     /// Where the pointer was last while it drags.
     pointer: Option<Point<Pixels>>,
@@ -656,6 +657,7 @@ impl TextPicks {
 
     /// The button went down at `position` on a control among the text, which moves with it: [`TextPicks::press`], told
     /// next, picks nothing there, and lets go of what was picked.
+    #[cfg(feature = "canary")]
     pub(super) fn hold(&self, position: Point<Pixels>) {
         self.state.borrow_mut().held = Some(position);
     }
@@ -664,6 +666,7 @@ impl TextPicks {
     /// `extend`, moves the pick's end there. Whether what is picked changed.
     pub(super) fn press(&self, position: Point<Pixels>, extend: bool, clicks: usize) -> bool {
         let mut state = self.state.borrow_mut();
+        #[cfg(feature = "canary")]
         if state.held.take() == Some(position) {
             drop(state);
             return self.clear();

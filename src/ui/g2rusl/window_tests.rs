@@ -54,12 +54,12 @@ state page = 2
   <Field bind={name} label="名前" />
   <Select bind={tone} label="絞る"><Option value="all" label="すべて" /><Option value="done" label="済み" /></Select>
   <Segment bind={look} label="形"><Option value="line" label="線" /><Option value="bar" label="棒" /></Segment>
-  <Choice bind={plan} label="案"><Option value="A" /></Choice>
+  <Choice bind={plan} label="案"><Option value="A" /><Option value="B" /></Choice>
   <Checkbox bind={on} label="出す" switch />
   <Step bind={page} label="ページ" min={1} max={5} />
   <Disclosure summary="ほか">中身</Disclosure>
   <Link href="https://example.com/">外の頁</Link>
-  <Send text={`${many}`}>送る</Send>
+  <Send text={`${many}、${name}、${tone}、${look}、${plan}、${page}、${on ? "出す" : ""}`}>送る</Send>
   <Reset>戻す</Reset>
 </Card>"#;
 
@@ -404,7 +404,7 @@ fn a_drag_from_a_control_picks_no_text() {
             let mut app = TestAppContext::single();
             let (root, cx) = window(&mut app, source);
             wide(&root, cx, 1400.);
-            cx.simulate_resize(size(px(1400.), px(1600.)));
+            cx.simulate_resize(size(px(1400.), px(2000.)));
             settle(&root, cx);
             assert!(
                 picked_from(&root, cx, "g2-title", 1).is_some(),
@@ -516,7 +516,7 @@ fn the_picture_of_a_high_card_stays_in_sight() {
     let (root, cx) = window(&mut app, RECONNECT);
     cx.simulate_resize(size(px(1400.), px(700.)));
     settle(&root, cx);
-    let scroll = root.read_with(cx, |root, _| root.detail_ref().expect("open").paging.scroll.clone());
+    let scroll = root.read_with(cx, |root, _| root.detail_ref().expect("open").scroll.clone());
     let to = |cx: &mut VisualTestContext, y: Pixels| {
         scroll.set_offset(point(px(0.), y));
         settle(&root, cx);
