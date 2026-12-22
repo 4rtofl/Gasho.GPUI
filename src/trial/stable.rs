@@ -51,7 +51,7 @@ pub const REACTIONS: bool = false;
 /// ctrl-enter-send: neither the settings' 「一般」 nor the choice saved is seen, and Enter sends.
 pub const CTRL_ENTER_SEND: bool = false;
 
-/// cvp-model-label: no 「CVP」 after a model, and no account is set as in the Cyber Verification Program from the list.
+/// cvp-model-label: no 「CVP」 after a model, nor in an account's row.
 pub const CVP_MODEL_LABEL: bool = false;
 
 /// model-catalog: the message box's model list and the settings' default model are the five aliases.

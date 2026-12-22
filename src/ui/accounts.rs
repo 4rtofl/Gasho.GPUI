@@ -105,12 +105,6 @@ enum Operation {
         name: String,
         provider: Option<&'static str>,
     },
-    /// Sets whether Claude Code's account is in the Cyber Verification Program (`account.cvp.set`).
-    Cvp {
-        account: String,
-        name: String,
-        enabled: bool,
-    },
 }
 
 impl Operation {
@@ -120,7 +114,7 @@ impl Operation {
             Self::Start(_) => 25,
             Self::Code(_) => 45,
             Self::Switch { .. } => 75,
-            Self::Logout { .. } | Self::Cancel(_) | Self::Cvp { .. } => 30,
+            Self::Logout { .. } | Self::Cancel(_) => 30,
         })
     }
 }
@@ -229,12 +223,6 @@ impl AgentUi {
             }
             Operation::Logout { name, api: true, .. } => format!("{name} を消しました。"),
             Operation::Logout { name, .. } => format!("{name} をログアウトしました。"),
-            Operation::Cvp {
-                name, enabled: true, ..
-            } => format!(
-                "{name} の CVP を有効にしました。このアカウントの Opus・Sonnet・Mythos のセッションで、モデル名に「CVP」と出します。"
-            ),
-            Operation::Cvp { name, .. } => format!("{name} の CVP を無効にしました。"),
             Operation::Switch { name, provider, .. } => {
                 let done = match provider {
                     Some(provider) => format!("{name} を {provider} の既定にしました。"),
@@ -647,13 +635,6 @@ impl Root {
                 machine: target,
                 agent,
                 account: account.clone(),
-            },
-            Operation::Cvp { account, enabled, .. } => ClientToHub::AccountCvpSet {
-                request_id,
-                machine: target,
-                agent,
-                account: account.clone(),
-                enabled: *enabled,
             },
         };
         row.confirm = None;

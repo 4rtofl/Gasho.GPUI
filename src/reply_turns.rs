@@ -660,11 +660,10 @@ pub fn cvp_model_label(name: impl Into<String>, cvp: Option<&SessionCvp>) -> Str
 }
 
 /// What the pointer resting on a model with 「CVP」 says, as gasho-web's: its tier where Claude Code said it
-/// ("CVP（Defense Access）"), else where it was known from.
+/// ("CVP（Defense Access）"), else that the program is on.
 pub fn cvp_tip(cvp: &SessionCvp) -> String {
     match cvp.tier.as_deref().and_then(cvp_tier_name) {
         Some(tier) => format!("CVP（{tier}）"),
-        None if cvp.source == "account" => "アカウントの設定で CVP が有効".to_owned(),
         None => "CVP が有効".to_owned(),
     }
 }
