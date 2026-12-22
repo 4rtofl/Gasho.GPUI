@@ -5386,7 +5386,7 @@ mod content_tests {
     // `SkillTags`, and of the last line of its `TickPreview`: of one long line, and of lines of their own.
     #[test]
     fn what_a_typed_skill_does_and_a_tick_s_preview_past_two_lines_are_cut_with_an_ellipsis() {
-        let one = |text: &str| text.repeat(12);
+        let one = |text: &str| text.repeat(40);
         let lines = |text: &str| [text; 4].join("\n");
         for (description, prompt, cut) in [
             ("PDF を読む".to_owned(), "/pdf a.pdf".to_owned(), false),
