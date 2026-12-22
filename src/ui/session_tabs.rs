@@ -105,9 +105,9 @@ impl TabSort {
         self.order.get(key).map_or(&[], Vec::as_slice)
     }
 
-    /// The connection was lost: the `session.pin`s sent are not answered.
-    pub(super) fn connection_lost(&mut self) {
-        self.pinning.clear();
+    /// The `requestId`s of the `session.pin`s not answered yet, the oldest first.
+    pub(super) fn pinning(&self) -> impl DoubleEndedIterator<Item = &str> {
+        self.pinning.iter().map(|p| p.request_id.as_str())
     }
 }
 
@@ -2668,6 +2668,8 @@ mod dragging {
     use std::time::Duration;
 
     use gasho_gpui::config::{self, Config};
+    #[cfg(feature = "canary")]
+    use gasho_gpui::{state::RESULT_LOST, ws};
     use gpui::{Bounds, Entity, Modifiers, ScrollDelta, TestAppContext, VisualTestContext, point, size};
     use serde_json::{Value, json};
 
@@ -3428,6 +3430,37 @@ mod dragging {
     #[cfg(feature = "canary")]
     fn notice(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
         root.read_with(cx, |root, _| root.notice.as_ref().map(ToString::to_string))
+    }
+
+    // As where gasho-hub refuses them (gasho-web's `endWaits`).
+    #[cfg(feature = "canary")]
+    #[test]
+    fn tabs_go_back_where_they_were_once_the_connection_is_lost_in_their_pins() {
+        let (url, next) = ws_hub(&["session.pin"]);
+        let path = config_file(BTreeMap::new());
+        let sessions = ["s1", "s2", "s3"].map(|id| json!({"sessionId": id, "pinned": id == "s1"}));
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_of(&mut app, &path, &sessions, 1400.);
+        root.update(cx, |root, cx| {
+            connect_for_test(root, &url, cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let three = ["s1", "s2", "s3"];
+        for id in ["s3", "s2"] {
+            pick_pin(&root, cx, id);
+            assert_eq!(next()["sessionId"], json!(id));
+        }
+        assert_ne!(saved(&path), BTreeMap::new());
+
+        root.update(cx, |root, cx| {
+            root.ws_event(ws::Event::Reconnecting { error: "lost".into() }, cx);
+        });
+        settle(&root, cx);
+        assert_eq!(saved(&path), BTreeMap::new());
+        assert_eq!(shown(cx, &three), three);
+        assert_eq!(notice(&root, cx).as_deref(), Some(RESULT_LOST));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     // gasho-web's `pin` and `pinSession` (4rtofl/Gasho.Web#370): pinned, a tab goes after the pinned ones; unpinned,

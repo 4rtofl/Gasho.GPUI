@@ -501,7 +501,7 @@ impl Root {
         );
         self.sidebar.move_error = None;
         if self.sidebar.placing.is_empty() {
-            // Of a drop whose other answers were lost with the connection.
+            // Of a drop whose other answers were left with the sign-out.
             self.sidebar.refused.clear();
         }
         self.sidebar.drops += 1;
