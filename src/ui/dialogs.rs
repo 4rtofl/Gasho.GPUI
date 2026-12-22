@@ -5111,6 +5111,7 @@ mod root_tests {
         let session = |id: &str| {
             json!({
                 "sessionId": id, "cwd": "/repo-wt", "managed": false, "status": "idle", "pid": 100,
+                "name": "端末", "title": format!("{id} の{}", "とても長い題".repeat(12)),
                 "worktree": {"path": "/repo-wt", "repo": "/repo", "branch": "feat"}
             })
         };
@@ -5221,6 +5222,19 @@ mod root_tests {
             cx.update(|window, _| input.is_focused(window)),
             "the focus is back in the message box"
         );
+    }
+
+    // gasho-web's `sessionLabel` and `title`: a session of a terminal is named by its title before its name.
+    #[gpui::test]
+    fn the_whole_name_of_a_session_to_end_is_said_under_the_pointer(app: &mut gpui::TestAppContext) {
+        let (root, cx) = confirming_window(app);
+        root.update(cx, |root, cx| root.ask_end_outside("m1", "/repo-wt", cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let said = super::super::tooltip::said_over(cx, "end-outside-o1").expect("its name");
+        assert_eq!(said.0, format!("o1 の{}", "とても長い題".repeat(12)));
     }
 
     #[gpui::test]

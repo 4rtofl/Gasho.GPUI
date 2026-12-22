@@ -4132,17 +4132,22 @@ mod chat_box_tests {
     }
 
     // gasho-web's MessageInput says nothing of a stop that went well, and of one that did not what went wrong.
+    // gasho-web's `stop` and `WaitingInputs`: nothing of what went well, and what went wrong as gasho-daemon says it.
     #[test]
-    fn a_chat_says_only_what_went_wrong_with_a_stop() {
+    fn a_stop_and_a_taking_back_say_only_what_went_wrong_in_gasho_s_words() {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, _| {
-                let stop = |root: &mut Root, result: Value| {
+                let answered = |root: &mut Root, cancelling: bool, result: Value| {
                     let Screen::Connected(live) = &mut root.screen else {
                         unreachable!("the tests' window is connected")
                     };
                     let detail = live.detail.as_mut().expect("the session is open");
-                    detail.interrupting = Some("r1".into());
+                    if cancelling {
+                        detail.cancelling = Some(("r1".into(), "i1".into()));
+                    } else {
+                        detail.interrupting = Some("r1".into());
+                    }
                     live.message_for_open_detail(HubToClient::CommandResult {
                         request_id: "r1".into(),
                         machine: "m1".into(),
@@ -4154,14 +4159,25 @@ mod chat_box_tests {
                         detail.notice.clone().map(|n| n.to_string()),
                     )
                 };
-                set_session(root, &json!({"profile": "chat"}));
-                assert_eq!(stop(root, json!({"ok": true})), (None, None));
-                assert_eq!(
-                    stop(root, json!({"ok": false})),
-                    (Some("止められませんでした。".into()), None)
-                );
-                set_session(root, &json!({}));
-                assert_eq!(stop(root, json!({"ok": true})), (None, Some("中断しました".into())));
+                for session in [json!({"profile": "chat"}), json!({})] {
+                    set_session(root, &session);
+                    for (cancelling, failed) in [(false, "止められませんでした。"), (true, "取り消せませんでした。")]
+                    {
+                        assert_eq!(answered(root, cancelling, json!({"ok": true})), (None, None));
+                        assert_eq!(
+                            answered(root, cancelling, json!({"ok": false})),
+                            (Some(failed.into()), None)
+                        );
+                        assert_eq!(
+                            answered(root, cancelling, json!({"ok": false, "error": "もう終わっています。"})),
+                            (Some("もう終わっています。".into()), None)
+                        );
+                    }
+                    assert_eq!(
+                        answered(root, false, json!({"ok": true, "warning": "1 つ残っています。"})),
+                        (None, Some("1 つ残っています。".into()))
+                    );
+                }
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -4295,6 +4311,43 @@ mod question_tests {
         assert!(cx.debug_bounds("question-preview-1").is_none(), "several");
         click(&root, cx, "option-0-2");
         assert!(cx.debug_bounds("question-preview-0").is_none(), "the words chosen");
+    }
+
+    // `<pre className="max-h-60 overflow-auto">`: a drawing in characters keeps its lines, scrolled to their ends.
+    #[test]
+    fn a_choice_s_preview_keeps_its_lines_and_scrolls_both_ways() {
+        let mut app = TestAppContext::single();
+        let wide = "─".repeat(400);
+        let short = [wide.as_str(), "│ 案 │", &wide].join("\n");
+        let long = vec!["│ 案 │"; 40].join("\n");
+        let options = json!([{"label": "A", "preview": short}, {"label": "B", "preview": long}]);
+        let (root, cx) = asked(&mut app, json!([{"question": "どちら", "options": options}]), 900.);
+        let scroll = |cx: &mut VisualTestContext, x: f32, y: f32| {
+            let position = at(cx, "question-preview-0").center();
+            cx.simulate_event(gpui::ScrollWheelEvent {
+                position,
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(x), px(y))),
+                ..Default::default()
+            });
+            settle(&root, cx);
+        };
+        click(&root, cx, "option-0-0");
+        settle(&root, cx);
+        let (frame, text) = (at(cx, "question-preview-0"), at(cx, "question-preview-text-0"));
+        assert!(text.size.width > frame.size.width, "{text:?} in {frame:?}");
+        // Three lines of `text-[11px] leading-relaxed` in `py-2`.
+        let lines = px(3. * 11. * 1.625 + 16.);
+        assert!((frame.size.height - lines).abs() < px(1.5), "{frame:?}");
+        scroll(cx, -60., 0.);
+        assert_eq!(at(cx, "question-preview-text-0").left(), text.left() - px(60.));
+
+        click(&root, cx, "option-0-1");
+        settle(&root, cx);
+        let (frame, text) = (at(cx, "question-preview-0"), at(cx, "question-preview-text-0"));
+        assert_eq!(frame.size.height, px(240.));
+        assert!(text.size.height > frame.size.height);
+        scroll(cx, 0., -60.);
+        assert_eq!(at(cx, "question-preview-text-0").top(), text.top() - px(60.));
     }
 
     // The band's buttons: 回答する sends what is chosen (the words only where they are chosen), 答えずに止める denies.
@@ -4548,6 +4601,38 @@ mod answer_tests {
         reply(&root, cx, &wire, json!({"ok": true}));
         click(cx, "option-0-1");
         assert_eq!(picked(cx), [0], "once it was taken");
+    }
+
+    // `max-h-[40vh]`.
+    #[test]
+    fn a_plan_takes_40_percent_of_the_window_s_height_and_scrolls() {
+        let mut app = TestAppContext::single();
+        let plan = (1..=100).map(|i| format!("{i}. 手順")).collect::<Vec<_>>().join("\n");
+        let (root, cx, _next) = waiting(
+            &mut app,
+            json!({"id": "p1", "toolName": "ExitPlanMode", "input": "{}", "plan": plan}),
+        );
+        for tall in [1200., 700.] {
+            cx.simulate_resize(size(px(1200.), px(tall)));
+            draw(&root, cx);
+            let plan = cx.debug_bounds("plan-0").expect("the plan");
+            assert_eq!(plan.size.height, px(tall * 0.4), "a window {tall} high");
+        }
+    }
+
+    // `ScreenCard`'s 断る under the reason: `bg-red-500/15 text-red-300`, where the one that opens it has no ground.
+    #[test]
+    fn the_button_that_refuses_a_screen_under_the_reason_is_on_red() {
+        let mut look = |look| {
+            let mut button = card_button("refuse", "断る", look, true);
+            let style = button.style().clone();
+            (style.background, style.text.color)
+        };
+        assert_eq!(
+            look(Look::Refuse),
+            (Some(gpui::rgba(0xfb2c3626).into()), Some(gpui::rgb(0xffa2a2).into()))
+        );
+        assert_eq!(look(Look::Deny).0, None);
     }
 
     // gasho-web's `PlanCard`: 直してほしいところを伝える opens the field with the focus; Enter breaks the line, and

@@ -486,6 +486,26 @@ mod tests {
         assert_eq!(shown(text, Some(at + 1)), "引用\n続き\n\n• 一つ\n- 二つ\n\n1. 番号");
     }
 
+    // gasho-web hides each `QuoteMark` with the space after it.
+    #[test]
+    fn a_quote_in_a_quote_or_in_a_list_is_drawn_without_its_marks_too() {
+        for (text, drawn) in [
+            ("> > a\n> > b", "a\nb"),
+            (">> a\n>>b", "a\nb"),
+            ("> > > a", "a"),
+            ("- > a\n  > b", "• a\n  b"),
+            ("1. > a", "1. a"),
+            ("> - > a\n>   > b", "• a\n  b"),
+            // Lines that go on without the marks, or with one of them.
+            ("> > a\n> b\nc", "a\nb\nc"),
+        ] {
+            assert_eq!(shown(text, None), drawn, "{text}");
+        }
+        // The cursor on a line shows its marks alone.
+        assert_eq!(shown("> > a\n> > b", Some(0)), "> > a\nb");
+        assert_eq!(shown("- > a\n  > b", Some(9)), "• a\n  > b");
+    }
+
     #[test]
     fn a_fenced_code_block_hides_its_fences_off_its_lines() {
         let text = "前\n```rust\nlet a = 1;\n```\n後";

@@ -4384,6 +4384,37 @@ mod layer_tests {
         cx.run_until_parked();
     }
 
+    // gasho-web's `compaction:${summary.uuid}`: the mark before it comes with the page read after it was opened.
+    #[test]
+    fn a_summary_opened_stays_open_as_its_mark_is_read_before_it() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let entry = |value: serde_json::Value| -> TranscriptEntry { serde_json::from_value(value).expect("an entry") };
+        root.update(cx, |root, _| {
+            sending(root, true, &[], vec![]);
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            transcript.start = 10;
+            transcript.entries = vec![entry(serde_json::json!({
+                "uuid": "s", "role": "user", "compaction": "summary", "blocks": [{"type": "text", "text": "ここまで"}]
+            }))];
+        });
+        redraw(&root, cx);
+        let line = cx.debug_bounds("compaction").expect("its line").center();
+        cx.simulate_click(line, Modifiers::none());
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("compaction-summary").is_some(), "opened");
+        root.update(cx, |root, _| {
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            transcript.start = 9;
+            let mark = serde_json::json!({"uuid": "m", "role": "system", "compaction": "mark", "blocks": []});
+            transcript.entries.insert(0, entry(mark));
+            transcript.revision += 1;
+        });
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("compaction-summary").is_some(), "still open");
+    }
+
     // As gasho-web's `SLOT` and `CELL`: one image alone in a slot 320px high (240px in a narrow window), several in cells
     // 160px high, three a row (128px, two a row).
     #[test]
@@ -5495,7 +5526,7 @@ mod tests {
             panic!("expected one run of calls: {items:?}");
         };
         let parts = |i: usize| {
-            CallShown::of(&calls[i], &entries)
+            CallShown::of(&calls[i], &entries, false)
                 .parts()
                 .map(|p| (p.label, p.text.into_owned(), p.error))
         };
@@ -5523,11 +5554,54 @@ mod tests {
             ]
         );
         // The result is shown from its entry, not copied.
-        let shown = CallShown::of(&calls[0], &entries);
+        let shown = CallShown::of(&calls[0], &entries, false);
         let TranscriptBlock::ToolResult { content, .. } = &entries[1].blocks[0] else {
             unreachable!();
         };
         assert!(std::ptr::eq(shown.result.unwrap().0, content.as_str()));
+    }
+
+    // gasho-web's `callParts` and `skillLine`, on the pages.
+    #[test]
+    fn a_skill_s_fold_shows_its_arguments_and_that_it_began_on_the_pages() {
+        let entries: Vec<TranscriptEntry> = serde_json::from_value(serde_json::json!([
+            {"uuid": "a1", "role": "assistant", "blocks": [
+                {"type": "tool_use", "id": "t1", "name": "Skill", "input": "{\"skill\":\"pdf\",\"args\":\"a.pdf\"}"},
+                {"type": "tool_use", "id": "t2", "name": "Skill", "input": "{\"skill\":\"pdf\"}"},
+                {"type": "tool_use", "id": "t3", "name": "Bash", "input": "{\"command\":\"ls\"}"}
+            ]},
+            {"uuid": "u1", "role": "user", "blocks": [
+                {"type": "tool_result", "toolUseId": "t1", "content": "Launching skill: pdf"},
+                {"type": "tool_result", "toolUseId": "t2", "content": "ありません", "isError": true}
+            ]}
+        ]))
+        .unwrap();
+        let items = transcript_group::group(&entries);
+        let [Item::ToolRun { calls, .. }] = items.as_slice() else {
+            panic!("expected one run of calls: {items:?}");
+        };
+        let shown = |i: usize, skills| {
+            let shown = CallShown::of(&calls[i], &entries, skills);
+            let parts = shown.parts().map(|p| (p.label, p.text.into_owned()));
+            (shown.summary.into_owned(), parts)
+        };
+        let part = |label: &str, text: &str| (label.to_owned(), text.to_owned());
+        assert_eq!(
+            shown(0, true),
+            (
+                "pdf a.pdf".into(),
+                [part("引数", "a.pdf"), part("結果", "pdf を始めました")]
+            )
+        );
+        assert_eq!(
+            shown(1, true),
+            (
+                "pdf".into(),
+                [part("引数", "（なし）"), part("エラー（5 文字）", "ありません")]
+            )
+        );
+        assert_eq!(shown(2, true), shown(2, false), "no skill");
+        assert_eq!(shown(0, false).1[0].0, "入力", "in the conversation");
     }
 
     #[test]
