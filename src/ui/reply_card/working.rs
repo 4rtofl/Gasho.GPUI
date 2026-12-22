@@ -963,11 +963,15 @@ mod window_tests {
         redraw(&root, cx);
         let parts = cx.debug_bounds("activity-parts").expect("the step is open");
         let lines = painted_lines(cx);
-        let (beside, others): (Vec<_>, Vec<_>) = (lines.iter())
+        let beside_parts: Vec<bool> = (lines.iter())
             .filter(|(line, color)| *color == THEME_60 && line.size.width == px(1.))
-            .partition(|(line, _)| near(line.left(), parts.left()));
-        assert!(!beside.is_empty(), "beside its parts, at {parts:?}: {lines:?}");
-        assert!(!others.is_empty(), "the timeline's: {lines:?}");
+            .map(|(line, _)| near(line.left(), parts.left()))
+            .collect();
+        assert!(
+            beside_parts.contains(&true),
+            "beside its parts, at {parts:?}: {lines:?}"
+        );
+        assert!(beside_parts.contains(&false), "the timeline's: {lines:?}");
     }
 
     // gasho-web's `VisualSkeleton` in what the agent wrote while it waits (`ReplyVisuals` under `VisualTurnOf`): while
