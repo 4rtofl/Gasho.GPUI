@@ -1,0 +1,604 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! The conditions of 4rtofl/Gasho.GPUI#661, tried on Gasho Canary's window through a gasho-hub of the test's own
+//! (Linux), and on the parts under it.
+
+use super::formats::{Contents, Format, kind};
+use super::local::{is_program, keep, local_name};
+use super::{MAX_BYTES, TOO_LARGE, format_for};
+
+// Condition 3, whose list is the same on every OS.
+#[test]
+fn a_file_the_os_would_run_is_a_program_whatever_its_case_or_what_follows_its_name() {
+    for name in [
+        "setup.exe",
+        "Setup.EXE",
+        "Gasho.app",
+        "install.sh",
+        "run.command",
+        "a.bat",
+        "a.ps1",
+        "a.vbs",
+        "a.js",
+        "a.jar",
+        "a.desktop",
+        "a.AppImage",
+        "a.deb",
+        "a.dmg",
+        "a.pkg",
+        "a.lnk",
+        "report.pdf.exe",
+        // Windows drops what ends these names as it saves them.
+        "a.exe.",
+        "a.exe ",
+        "a.exe. .",
+    ] {
+        assert!(is_program(&local_name(name)), "{name}");
+    }
+    for name in [
+        "a.zip",
+        "a.pdf",
+        "a.docx",
+        "a.html",
+        "a.md",
+        "exe",
+        "sh",
+        "a.exe.zip",
+        "資料",
+    ] {
+        assert!(!is_program(&local_name(name)), "{name}");
+    }
+}
+
+#[test]
+fn a_name_is_saved_as_every_os_can_save_it() {
+    for (name, saved) in [
+        ("資料 1.zip", "資料 1.zip"),
+        ("a:b|c?.zip", "a_b_c_.zip"),
+        ("..\\..\\a.zip", ".._.._a.zip"),
+        ("a\u{0}\n.zip", "a__.zip"),
+        ("...", "file"),
+        ("", "file"),
+        ("nul.zip", "_nul.zip"),
+        ("COM1", "_COM1"),
+        ("com10.zip", "com10.zip"),
+    ] {
+        assert_eq!(local_name(name), saved, "{name:?}");
+    }
+}
+
+#[test]
+fn a_file_kept_for_another_app_has_its_name_and_only_this_person_reads_it() {
+    let file = keep("資料.zip", |to| std::fs::write(to, b"PK").map(|()| 2)).unwrap();
+    let again = keep("資料.zip", |to| std::fs::write(to, b"PK").map(|()| 2)).unwrap();
+    assert_ne!(file, again, "the one another app may have open is not written over");
+    assert_eq!(file.file_name().unwrap(), "資料.zip");
+    assert_eq!(std::fs::read(&file).unwrap(), b"PK");
+    assert!(std::fs::metadata(&file).unwrap().permissions().readonly());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = std::fs::metadata(file.parent().unwrap()).unwrap();
+        assert_eq!(folder.permissions().mode() & 0o777, 0o700);
+    }
+    for file in [file, again] {
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+}
+
+// Condition 4.
+#[test]
+fn a_file_over_50_mb_is_read_by_no_format() {
+    assert_eq!(format_for("a.zip", MAX_BYTES + 1).err(), Some(TOO_LARGE));
+    assert_eq!(format_for("notes.md", MAX_BYTES + 1).err(), Some(TOO_LARGE));
+    // One that no format reads is not too large to be opened elsewhere.
+    assert!(format_for("a.zip", MAX_BYTES).err().is_some_and(|why| why != TOO_LARGE));
+    assert!(format_for("notes.md", 1024 * 1024).is_ok());
+}
+
+#[test]
+fn a_text_is_told_by_its_bytes_and_any_other_file_is_not_read_as_one() {
+    let read = |bytes: &[u8]| (Format::by_id("text").unwrap().read)(bytes.to_vec());
+    assert_eq!(read("こんにちは\n".as_bytes()), Contents::Text("こんにちは\n".into()));
+    assert_eq!(read(b"PK\x03\x04\x00\x00"), Contents::Unknown, "a NUL");
+    assert_eq!(read(b"\x82\xb1\x82\xf1"), Contents::Unknown, "Shift_JIS");
+    assert_eq!(kind("a.tar.gz"), "GZ ファイル");
+    assert_eq!(kind("Makefile"), "ファイル");
+    assert_eq!(kind("第 1 章. はじめに"), "ファイル");
+}
+
+/// What reads a file apart from the app: conditions 5, 6 and 7. The app itself, started to read one, is tried in
+/// `tests/file_viewer.rs`.
+#[cfg(unix)]
+mod reading {
+    use std::process::Command;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    use super::super::formats::Contents;
+    use super::super::reader::{Failure, WITHIN, read};
+
+    fn sh(script: &str) -> Command {
+        let mut command = Command::new("sh");
+        command.args(["-c", script]);
+        command
+    }
+
+    fn read_by(command: Command, bytes: usize, within: Duration) -> Result<Contents, Failure> {
+        read(command, vec![b'a'; bytes], within, &AtomicBool::new(false))
+    }
+
+    #[test]
+    fn the_answer_of_the_process_is_what_the_file_is_read_into() {
+        // More than a pipe holds, both ways.
+        let echo = r#"printf '{"text":"'; cat; printf '"}'"#;
+        assert_eq!(
+            read_by(sh(echo), 1024 * 1024, WITHIN),
+            Ok(Contents::Text("a".repeat(1024 * 1024)))
+        );
+        assert_eq!(
+            read_by(sh(r#"cat > /dev/null; printf '"unknown"'"#), 1, WITHIN),
+            Ok(Contents::Unknown)
+        );
+    }
+
+    // Condition 5.
+    #[test]
+    fn a_process_that_crashes_or_answers_no_contents_is_a_failure_and_not_the_apps() {
+        for script in [
+            "exit 3",
+            "kill -SEGV $$",
+            "kill -ABRT $$",
+            // It does not read the file, and answers something else.
+            "exit 0",
+            "printf 'oops'",
+            // It crashes having answered.
+            r#"printf '"unknown"'; exit 1"#,
+        ] {
+            assert_eq!(
+                read_by(sh(script), 1024 * 1024, WITHIN),
+                Err(Failure::Crashed),
+                "{script}"
+            );
+        }
+        assert_eq!(
+            read_by(Command::new("/nonexistent/gasho"), 1, WITHIN),
+            Err(Failure::Crashed)
+        );
+    }
+
+    /// `sleep`, and not a shell that starts it: ending the process ends all of it.
+    fn endless() -> Command {
+        let mut command = Command::new("sleep");
+        command.arg("60");
+        command
+    }
+
+    // Condition 6.
+    #[test]
+    fn a_process_that_does_not_end_is_ended_in_30_seconds() {
+        assert_eq!(WITHIN, Duration::from_secs(30));
+        let started = Instant::now();
+        assert_eq!(
+            read_by(endless(), 1024 * 1024, Duration::from_millis(200)),
+            Err(Failure::TimedOut)
+        );
+        assert!(started.elapsed() >= Duration::from_millis(200));
+        assert!(started.elapsed() < Duration::from_secs(10), "it was ended");
+    }
+
+    // Condition 7.
+    #[test]
+    fn a_process_is_ended_once_the_viewer_closes() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let closing = stop.clone();
+        let closed = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            closing.store(true, Ordering::Relaxed);
+        });
+        let started = Instant::now();
+        assert_eq!(read(endless(), vec![b'a'], WITHIN, &stop), Err(Failure::Stopped));
+        assert!(started.elapsed() < Duration::from_secs(10), "it was ended");
+        closed.join().unwrap();
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod window {
+    use std::process::Command;
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+
+    use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
+    use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+    use serde_json::json;
+
+    use super::super::super::parts::window_for_test;
+    use super::super::super::test_hub::{Reply, Server};
+    use super::super::super::tests::root_for_test;
+    use super::super::super::{Root, Screen};
+    use super::super::reader::READER;
+    use super::super::{MAX_BYTES, Stage};
+
+    const ATTACHED: &str = "/home/me/gasho/attachments/s1/20261222T123456-1-";
+
+    fn reply(status: u16, body: &str) -> Reply {
+        Reply {
+            status,
+            headers: vec![("content-type".into(), "application/octet-stream".into())],
+            body: body.into(),
+        }
+    }
+
+    /// A gasho-hub whose `/media/` answers each path that ends as one of `files` with its contents, and refuses the
+    /// others, as an older gasho-daemon does.
+    fn hub(files: &'static [(&'static str, &'static str)]) -> Server {
+        Server::start(move |request| {
+            match files.iter().find(|(name, _)| {
+                request.path.starts_with("/media/m1/s1?path=")
+                    && request.path.trim_end_matches("&download=1").ends_with(name)
+            }) {
+                Some((_, body)) => reply(200, body),
+                None => reply(
+                    403,
+                    "この会話で Claude が送ったファイルでも、添付したファイルでもありません。",
+                ),
+            }
+        })
+    }
+
+    /// A process that reads any file as `answer` says.
+    fn sh(answer: &str) -> Command {
+        let mut command = Command::new("sh");
+        command.args(["-c", answer]);
+        command
+    }
+
+    fn no_text() -> Command {
+        sh(r#"cat > /dev/null; printf '"unknown"'"#)
+    }
+
+    /// A window on the session s1 in /repo, through `hub`, whose files are read by `reader`.
+    fn window<'a>(
+        app: &'a mut TestAppContext,
+        hub: &Server,
+        reader: fn() -> Command,
+    ) -> (Entity<Root>, &'a mut VisualTestContext) {
+        READER.set(Some(reader));
+        let url = hub.url.clone();
+        let (root, cx) = window_for_test(app, move |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.connected.server = url;
+            live.machines.list = vec![
+                serde_json::from_value(json!({
+                    "id": "m1", "name": "box", "connected": true,
+                    "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle"}]
+                }))
+                .expect("a machine"),
+            ]
+            .into();
+            root
+        });
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        (root, cx)
+    }
+
+    fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        for _ in 0..3 {
+            root.update(cx, |root, cx| {
+                root.parts.conversation.update(cx, |_, cx| cx.notify());
+                cx.notify();
+            });
+            cx.run_until_parked();
+        }
+    }
+
+    fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
+        cx.debug_bounds(selector).is_some()
+    }
+
+    fn click(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str) {
+        let at = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"));
+        cx.simulate_click(at.center(), Modifiers::none());
+        redraw(root, cx);
+    }
+
+    /// The conversation has `entry` alone.
+    fn said(root: &Entity<Root>, cx: &mut VisualTestContext, entry: TranscriptEntry) {
+        root.update(cx, |root, _| {
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            transcript.entries = vec![entry];
+            transcript.revision += 1;
+        });
+        redraw(root, cx);
+    }
+
+    /// The person sends the file called `name`.
+    fn attached(root: &Entity<Root>, cx: &mut VisualTestContext, name: &str) {
+        let entry = TranscriptEntry {
+            uuid: "u".into(),
+            role: TranscriptRole::User,
+            blocks: [TranscriptBlock::Text {
+                text: format!("見て\n@{ATTACHED}{name}"),
+            }]
+            .into(),
+            ..TranscriptEntry::default()
+        };
+        said(root, cx, entry);
+    }
+
+    /// Claude sends the file at `path`.
+    fn sent(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str) {
+        let entry = json!({"uuid": "a", "role": "assistant", "blocks": [
+            {"type": "tool_use", "id": "t1", "name": "SendUserFile", "sent": {"files": [{"path": path, "kind": "file"}]}}
+        ]});
+        said(root, cx, serde_json::from_value(entry).expect("an entry"));
+    }
+
+    /// The file at `path` is opened from its folder in the file panel, and gasho-daemon answers that it is no text.
+    fn pressed_in_panel(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str) {
+        let file = json!({"path": path, "size": 4, "mtime": 1, "binary": true, "writable": true});
+        root.update(cx, |root, cx| {
+            root.open_file(path.into(), cx);
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+            cx.notify();
+        });
+        redraw(root, cx);
+    }
+
+    fn close(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        click(root, cx, "file-viewer-close");
+        assert!(!drawn(cx, "file-viewer"));
+        assert!(root.read_with(cx, |root, _| !root.detail_ref().unwrap().viewing()));
+    }
+
+    // Condition 1.
+    #[test]
+    fn a_zip_opens_from_the_panel_from_claude_and_from_the_person_with_its_kind_its_size_and_what_to_do_with_it() {
+        let hub = hub(&[("a.zip", "PK\u{3}\u{4}")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        let shows = |cx: &mut VisualTestContext, from: &str| {
+            for part in [
+                "file-viewer",
+                "file-viewer-facts ZIP ファイル · 4 B",
+                "file-viewer-said この形式の中身は表示できません。",
+                "file-viewer-save",
+                "file-viewer-open-elsewhere",
+            ] {
+                assert!(drawn(cx, part), "{from}: {part}");
+            }
+        };
+
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        shows(cx, "Claude");
+        close(&root, cx);
+
+        attached(&root, cx, "a.zip");
+        click(&root, cx, "attachment-chip");
+        shows(cx, "the person");
+        close(&root, cx);
+
+        pressed_in_panel(&root, cx, "out/a.zip");
+        shows(cx, "the panel");
+        close(&root, cx);
+        // The panel says as before that it does not show the file, and has the way back.
+        click(&root, cx, "panel-file-viewer");
+        shows(cx, "the panel again");
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"), "Esc closes it");
+
+        let routes = hub.routes();
+        for path in ["%2Frepo%2Fa.zip", "20261222T123456-1-a.zip", "%2Frepo%2Fout%2Fa.zip"] {
+            assert!(routes.iter().any(|route| route.ends_with(path)), "{path}: {routes:?}");
+        }
+    }
+
+    // Condition 2.
+    #[test]
+    fn the_app_of_the_os_opens_the_file_saved_here_by_its_name() {
+        let hub = hub(&[("a.zip", "PK\u{3}\u{4}")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        attached(&root, cx, "a.zip");
+        click(&root, cx, "attachment-chip");
+        assert_eq!(cx.opened_path(), None);
+        click(&root, cx, "file-viewer-open-elsewhere");
+        let file = cx.opened_path().expect("the OS is asked to open it");
+        assert_eq!(file.file_name().unwrap(), "a.zip", "the name the person gave it");
+        assert_eq!(std::fs::read(&file).unwrap(), b"PK\x03\x04");
+        assert!(drawn(cx, "file-viewer-open-elsewhere"), "it can be opened again");
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+
+        // 「保存」 asks where to.
+        assert!(!cx.did_prompt_for_new_path());
+        click(&root, cx, "file-viewer-save");
+        assert!(cx.did_prompt_for_new_path());
+    }
+
+    // Condition 3.
+    #[test]
+    fn a_program_is_only_saved() {
+        let hub = hub(&[("setup.exe", "MZ"), ("install.sh", "#!/bin/sh"), ("Gasho.app", "x")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        for path in ["/repo/setup.exe", "/repo/install.sh", "/repo/Gasho.app"] {
+            sent(&root, cx, path);
+            click(&root, cx, "sent-file-chip");
+            assert!(drawn(cx, "file-viewer-save"), "{path}");
+            assert!(!drawn(cx, "file-viewer-open-elsewhere"), "{path}");
+            close(&root, cx);
+        }
+    }
+
+    // Condition 4.
+    #[test]
+    fn a_file_over_50_mb_is_not_read_and_says_so_with_the_way_to_save_it() {
+        let hub = Server::start(|_| reply(200, "").header("content-length", &(MAX_BYTES + 1).to_string()));
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        sent(&root, cx, "/repo/big.zip");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(
+            cx,
+            "file-viewer-said 大きすぎるので、中身は表示しません。表示できるのは 50MB までです。"
+        ));
+        assert!(drawn(cx, "file-viewer-facts ZIP ファイル · 50 MB"));
+        assert!(drawn(cx, "file-viewer-save"));
+        assert!(!drawn(cx, "file-viewer-open-elsewhere"));
+        assert_eq!(
+            hub.routes(),
+            ["HEAD /media/m1/s1?path=%2Frepo%2Fbig.zip"],
+            "its size alone"
+        );
+    }
+
+    // Conditions 5 and 6: what reads the file is tried above, and here what the window says of it.
+    #[test]
+    fn a_file_whose_reading_crashes_is_said_not_to_open_and_the_app_goes_on() {
+        let hub = hub(&[("a.zip", "PK"), ("notes.txt", "hello")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || sh("kill -SEGV $$"));
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(
+            cx,
+            "file-viewer-said ファイルを開けませんでした。中身を読み取る処理が、途中で止まりました。"
+        ));
+        assert!(drawn(cx, "file-viewer-save"));
+        assert!(drawn(cx, "file-viewer-open-elsewhere"));
+        close(&root, cx);
+
+        READER.set(Some(|| sh(r#"cat > /dev/null; printf '{"text":"hello"}'"#)));
+        sent(&root, cx, "/repo/notes.txt");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-text"), "the next file opens");
+    }
+
+    // Condition 7: what reads the file stops at this flag (`reading`, and `tests/hub.rs`).
+    #[test]
+    fn closing_the_viewer_stops_what_reads_the_file() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        let stop = root.update(cx, |root, cx| {
+            root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), None, cx);
+            let viewer = root.detail_ref().unwrap().file_viewing.open.as_ref().unwrap();
+            assert!(matches!(viewer.stage, Stage::Reading));
+            Arc::clone(&viewer.stop)
+        });
+        assert!(!stop.load(Ordering::Relaxed));
+        root.update(cx, |root, cx| root.close_viewer(cx));
+        assert!(stop.load(Ordering::Relaxed));
+        redraw(&root, cx);
+        assert_eq!(hub.routes(), Vec::<String>::new(), "it had not begun");
+        assert!(!drawn(cx, "file-viewer"));
+    }
+
+    // Condition 8: a text and an image the panel shows stay in it, and an image of the conversation opens as it did. A
+    // text of the conversation, which opened nothing, opens as the panel shows it.
+    #[test]
+    fn an_image_and_a_text_open_as_they_did() {
+        let hub = hub(&[("notes.txt", "hello"), ("notes.md", "# hello"), ("shot.png", "PNG")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"cat > /dev/null; printf '{"text":"hello\\nworld"}'"#)
+        });
+        let viewing = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| {
+                let detail = root.detail_ref().unwrap();
+                (detail.attached.is_some(), detail.file_viewing.open.is_some())
+            })
+        };
+        let in_panel = |root: &Entity<Root>, cx: &mut VisualTestContext, file: serde_json::Value| {
+            root.update(cx, |root, cx| {
+                root.open_file(file["path"].as_str().unwrap().into(), cx);
+                root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+                cx.notify();
+            });
+            redraw(root, cx);
+        };
+
+        in_panel(
+            &root,
+            cx,
+            json!({"path": "notes.txt", "size": 5, "mtime": 1, "text": "hello", "writable": true}),
+        );
+        assert!(drawn(cx, "panel-file-text"));
+        assert_eq!(viewing(&root, cx), (false, false), "the panel shows the text");
+        in_panel(
+            &root,
+            cx,
+            json!({"path": "shot.png", "size": 9, "mtime": 1, "tooLarge": true, "writable": true}),
+        );
+        assert_eq!(
+            viewing(&root, cx),
+            (false, false),
+            "the panel says why it shows no image"
+        );
+        root.update(cx, |root, cx| root.close_panel(cx));
+        redraw(&root, cx);
+
+        for name in ["notes.txt", "notes.md"] {
+            attached(&root, cx, name);
+            click(&root, cx, "attachment-chip");
+            assert!(drawn(cx, "file-viewer-text"), "{name}");
+            assert!(drawn(cx, "file-viewer-open-elsewhere"), "{name}");
+            close(&root, cx);
+        }
+
+        attached(&root, cx, "shot.png");
+        let image = ["attachment-thumbnail", "attachment-chip"]
+            .into_iter()
+            .find(|&part| drawn(cx, part))
+            .expect("the image is drawn");
+        click(&root, cx, image);
+        assert_eq!(viewing(&root, cx), (true, false));
+    }
+
+    // Condition 9.
+    #[test]
+    fn a_file_an_older_gasho_daemon_refuses_leaves_the_panel_as_it_was() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        pressed_in_panel(&root, cx, "out/a.zip");
+        assert_eq!(
+            hub.routes(),
+            ["HEAD /media/m1/s1?path=%2Frepo%2Fout%2Fa.zip"],
+            "gasho-daemon is asked"
+        );
+        assert!(drawn(cx, "panel-content"));
+        assert!(!drawn(cx, "file-viewer"));
+        assert!(!drawn(cx, "panel-file-viewer"), "nor a button that would open nothing");
+    }
+
+    // A file the panel reads again, by its button or as the connection comes back, opens nothing over the window.
+    #[test]
+    fn only_a_file_just_opened_in_the_panel_opens_the_viewer() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        pressed_in_panel(&root, cx, "a.zip");
+        assert!(drawn(cx, "file-viewer"));
+        close(&root, cx);
+        root.update(cx, |root, cx| {
+            let file = json!({"path": "a.zip", "size": 4, "mtime": 1, "binary": true, "writable": true});
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+            cx.notify();
+        });
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"));
+        assert!(drawn(cx, "panel-file-viewer"));
+    }
+}

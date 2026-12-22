@@ -607,6 +607,80 @@ fn download_media_reports_401_and_http_errors_without_creating_file() {
     assert!(!dest.exists());
 }
 
+// 4rtofl/Gasho.Epic#1260: the Viewer asks for the size alone first.
+#[test]
+fn the_size_of_a_file_is_told_without_reading_it() {
+    let server = Server::start(|request| match request.path.as_str() {
+        "/media/m1/s1?path=%2Fwork%2Fa.zip" => image(200, "application/zip", "").header("content-length", "62914560"),
+        "/media/m1/s1?path=%2Fwork%2Fgone.zip" => image(404, "text/plain", ""),
+        _ => image(403, "text/plain", ""),
+    });
+    let size = |path: &str| hub::media_size(&hub::agent(), &server.url, &device(), "m1", "s1", path);
+    assert_eq!(size("/work/a.zip"), Ok(62_914_560));
+    let request = &server.requests()[0];
+    assert_eq!(request.route(), "HEAD /media/m1/s1?path=%2Fwork%2Fa.zip");
+    assert_eq!(request.header("cookie"), Some("gasho_device=dev1.tok1"));
+    for (path, said) in [("/work/gone.zip", "ファイルがありません"), ("/etc/a.zip", "403")] {
+        match size(path) {
+            Err(Error::Other(message)) => assert!(message.contains(said), "{message}"),
+            other => panic!("{path}: {other:?}"),
+        }
+    }
+
+    let server = Server::start(|_| image(401, "text/plain", ""));
+    assert_eq!(
+        hub::media_size(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.zip"),
+        Err(Error::Unauthorized)
+    );
+}
+
+// 4rtofl/Gasho.Epic#1260: closing the Viewer ends the reading, and gasho-hub's with it.
+#[test]
+fn media_is_read_no_further_once_told_to_stop() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let stop = Arc::new(AtomicBool::new(false));
+    let closing = stop.clone();
+    // Whether the app closed the connection before the 10 seconds a file sent slowly is given here.
+    let closed = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let _ = stream.read(&mut [0u8; 1024]);
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: 52428800\r\n\r\n")
+            .unwrap();
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(10) {
+            if stream.write_all(&[0u8; 1024]).is_err() {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(1));
+            if started.elapsed() > Duration::from_millis(100) {
+                closing.store(true, Ordering::Relaxed);
+            }
+        }
+        false
+    });
+    let read = hub::fetch_media_until(
+        &hub::download_agent(),
+        &url,
+        &device(),
+        "m1",
+        "s1",
+        "/work/a.zip",
+        50 * 1024 * 1024,
+        &stop,
+    );
+    assert!(matches!(read, Err(Error::Other(_))), "{read:?}");
+    assert!(closed.join().unwrap(), "the connection is closed");
+}
+
 #[test]
 fn download_media_preserves_existing_file_when_transfer_aborts() {
     use std::io::{Read, Write};

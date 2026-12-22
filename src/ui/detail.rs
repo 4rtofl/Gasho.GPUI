@@ -4541,7 +4541,8 @@ mod layer_tests {
     }
 
     // 4rtofl/Gasho.Epic#486: a file the person sent that is not an image opens nothing as its chip is pressed, while the
-    // working server is connected too; an image sent, opened as it is pressed, closes with Esc.
+    // working server is connected too (Gasho Canary's Viewer opens it: `file_viewer/tests.rs`); an image sent, opened as
+    // it is pressed, closes with Esc.
     #[test]
     fn a_chip_of_a_file_that_is_no_image_opens_nothing_and_esc_closes_an_image_sent() {
         let mut cx = TestAppContext::single();
@@ -4571,11 +4572,14 @@ mod layer_tests {
             cx.debug_bounds("attachment-thumbnail").is_none(),
             "no picture of a text"
         );
-        let chip = cx.debug_bounds("attachment-chip").expect("the chip is drawn");
-        cx.simulate_click(chip.center(), Modifiers::none());
-        redraw(&root, cx);
-        assert!(!attached(&root, cx), "a text opens nothing");
-        assert!(root.read_with(cx, |root, _| !root.detail_ref().unwrap().viewing()));
+        #[cfg(not(feature = "canary"))]
+        {
+            let chip = cx.debug_bounds("attachment-chip").expect("the chip is drawn");
+            cx.simulate_click(chip.center(), Modifiers::none());
+            redraw(&root, cx);
+            assert!(!attached(&root, cx), "a text opens nothing");
+            assert!(root.read_with(cx, |root, _| !root.detail_ref().unwrap().viewing()));
+        }
 
         root.update(cx, |root, _| said(root, "shot.png"));
         redraw(&root, cx);
