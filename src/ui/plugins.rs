@@ -8,11 +8,13 @@
 
 use crate::ui::theme::SURFACE;
 use crate::ui::theme::rgb;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use std::rc::Rc;
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin::{
     self, PluginCatalog, PluginDaemonState, PluginInfo, PluginSetting, SettingKind, UpdateAll, UpdateTarget,
 };
@@ -27,7 +29,7 @@ use super::anim::{self, HoverColorsExt, Hovered, Slots};
 use super::devices::{note, row};
 use super::dialogs::{Dialog, PluginAsk};
 use super::icons::icon;
-use super::input::{InputEvent, TextInput};
+use super::input::{InputEvent, Placeholder, TextInput};
 use super::select::{OnPick, SelectOption, select};
 use super::tab_stops::Stops;
 use super::theme::{
@@ -59,13 +61,13 @@ impl Op {
         }
     }
 
-    fn failure(self) -> &'static str {
-        match self {
-            Self::Enable | Self::Setting => "変えられませんでした。",
-            Self::Put => "入れられませんでした。",
-            Self::Update => "更新できませんでした。",
-            Self::Remove => "外せませんでした。",
-        }
+    fn failure(self) -> Cow<'static, str> {
+        i18n::text(match self {
+            Self::Enable | Self::Setting => "common-not-changed",
+            Self::Put => "plugins-not-installed-now",
+            Self::Update => "plugins-not-updated",
+            Self::Remove => "plugins-not-removed",
+        })
     }
 }
 
@@ -110,7 +112,7 @@ pub(super) struct Plugins {
 impl Plugins {
     pub(super) fn new(cx: &mut Context<Root>) -> Self {
         let search = cx.new(|cx| {
-            TextInput::new(false, "", "名前・できることで探す", cx)
+            TextInput::new(false, "", Placeholder::Text("plugins-search"), cx)
                 .search()
                 .pass_tab()
         });
@@ -140,7 +142,7 @@ impl Plugins {
     pub(super) fn connection_lost(&mut self) {
         let requests: Vec<String> = self.pending.values().map(|p| p.request_id.clone()).collect();
         for request_id in requests {
-            self.finish(&request_id, false, Some("接続が切れました。".into()));
+            self.finish(&request_id, false, Some(i18n::text("common-connection-lost").into()));
         }
         self.leave();
     }
@@ -171,7 +173,7 @@ impl Plugins {
             .as_mut()
             .is_some_and(|all| all.answered(request_id, ok, why.as_deref()));
         if !ok && !in_all {
-            let error = why.unwrap_or_else(|| pending.op.failure().to_owned());
+            let error = why.unwrap_or_else(|| pending.op.failure().into());
             self.fail(&plugin, pending.op, error.into());
         } else {
             self.setting_sent.remove(&plugin);
@@ -243,8 +245,8 @@ impl Root {
         let timeout = cx.spawn(async move |this, cx| {
             timer.await;
             this.update(cx, |this, cx| {
-                const NO_ANSWER: &str = "応答がありませんでした。";
-                if this.plugins.finish(&id, false, Some(NO_ANSWER.into())).is_some() {
+                let no_answer = i18n::text("common-no-reply").into();
+                if this.plugins.finish(&id, false, Some(no_answer)).is_some() {
                     this.plugins_update_all_step(cx);
                     cx.notify();
                 }
@@ -275,7 +277,8 @@ impl Root {
         }
         self.plugins.errors.remove(plugin);
         if let Some(Err(e)) = self.send_plugin_command(plugin, op, build, cx) {
-            self.plugins.fail(plugin, op, format!("{}{e}", op.failure()).into());
+            self.plugins
+                .fail(plugin, op, plugin::failed_why(&op.failure(), &e).into());
         }
         cx.notify();
     }
@@ -343,7 +346,7 @@ impl Root {
             match sent {
                 Some(Ok(request_id)) => all.sent(request_id),
                 Some(Err(why)) => all.send_failed(&why),
-                None => all.send_failed("ほかの変更が終わるのを待っています。"),
+                None => all.send_failed(&i18n::text("plugins-waiting")),
             }
         }
         cx.notify();
@@ -646,8 +649,18 @@ pub(super) fn update_all_button(label: String, running: bool, enabled: bool, lay
 /// What 「すべて更新」 says: how many it can update, or which one it is updating.
 pub(super) fn update_all_label(plugins: &Plugins, count: usize) -> (String, bool) {
     match plugins.all.as_ref().and_then(|all| all.progress()) {
-        Some((index, total, target)) => (format!("更新しています（{index}/{total}）：{}", target.name), true),
-        None => (format!("すべて更新（{count}）"), false),
+        Some((index, total, target)) => {
+            let args = [
+                ("index", i18n::plain(index)),
+                ("total", i18n::plain(total)),
+                ("name", target.name.as_str().into()),
+            ];
+            (i18n::text_with("plugins-updating-all", args), true)
+        }
+        None => (
+            i18n::text_with("plugins-update-all", [("count", i18n::plain(count))]),
+            false,
+        ),
     }
 }
 
@@ -672,14 +685,14 @@ pub(super) fn catalog_status(catalog: Option<&PluginCatalog>) -> Option<Div> {
             div()
                 .tw_text_sm()
                 .text_color(MUTED_FG())
-                .child("Gasho サーバーに入っているプラグインです。"),
+                .child(i18n::text("plugins-on-server")),
         );
     };
     catalog.error.as_ref().map(|error| {
-        div()
-            .tw_text_xs()
-            .text_color(rgb(RED_400))
-            .child(format!("一覧を読めませんでした：{error}"))
+        div().tw_text_xs().text_color(rgb(RED_400)).child(i18n::text_with(
+            "plugins-catalog-failed",
+            [("why", error.as_str().into())],
+        ))
     })
 }
 
@@ -689,16 +702,18 @@ pub(super) fn web_unused(info: &PluginInfo) -> bool {
 }
 
 /// The dot and the words of a daemon part's state (gasho-web's `STATE`): none for a state it has no words for.
-pub(super) fn state_look(state: Option<PluginDaemonState>) -> (Option<&'static str>, gpui::Rgba, Rgba) {
-    let muted = MUTED_FG();
-    match state {
-        Some(PluginDaemonState::Running) => (Some("動いている"), rgb(EMERALD_400), rgb(EMERALD_400)),
-        Some(PluginDaemonState::Old) => (Some("gasho-daemon が古い"), rgb(AMBER_400), rgb(AMBER_400)),
-        Some(PluginDaemonState::Failed) => (Some("失敗"), rgb(RED_400), rgb(RED_400)),
-        Some(PluginDaemonState::Offline) => (Some("オフライン"), MUTED_FG(), alpha(MUTED_FG(), 0x80)),
-        Some(s @ (PluginDaemonState::Stopped | PluginDaemonState::Off)) => (Some(s.label()), MUTED_FG(), muted),
-        Some(PluginDaemonState::Unknown) | None => (None, MUTED_FG(), alpha(MUTED_FG(), 0x80)),
-    }
+pub(super) fn state_look(state: Option<PluginDaemonState>) -> (Option<Cow<'static, str>>, gpui::Rgba, Rgba) {
+    let words = state
+        .filter(|s| *s != PluginDaemonState::Unknown)
+        .map(PluginDaemonState::label);
+    let (color, dot) = match state {
+        Some(PluginDaemonState::Running) => (rgb(EMERALD_400), rgb(EMERALD_400)),
+        Some(PluginDaemonState::Old) => (rgb(AMBER_400), rgb(AMBER_400)),
+        Some(PluginDaemonState::Failed) => (rgb(RED_400), rgb(RED_400)),
+        Some(PluginDaemonState::Stopped | PluginDaemonState::Off) => (MUTED_FG(), MUTED_FG()),
+        Some(PluginDaemonState::Offline | PluginDaemonState::Unknown) | None => (MUTED_FG(), alpha(MUTED_FG(), 0x80)),
+    };
+    (words, color, dot)
 }
 
 /// The settings a plugin built into this app keeps itself, above those of its manifest: Just Chat's working server.
@@ -886,7 +901,7 @@ fn setting_row(
                     div()
                         .text_size(px(11.))
                         .text_color(MUTED_FG())
-                        .child("すべての端末で共通の設定"),
+                        .child(i18n::text("plugins-setting-shared")),
                 )
                 .children(
                     (plugins.setting_errors.get(&(info.id.clone(), key.to_owned())))

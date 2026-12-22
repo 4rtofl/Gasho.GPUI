@@ -8,10 +8,12 @@
 //! `lib/automations.ts`. With the trial feature [`crate::trial::REACTIONS`] (4rtofl/Gasho.Epic#823), the screens call
 //! them Reactions: each has a name and an emoji, its own conversation, and its runs posted in it.
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
-use crate::local_time;
+use crate::{i18n, local_time};
 
 /// What starts an automation's session: an event on GitHub, or a time. `repo`: the repository on GitHub
 /// ("owner/name"). `author`: by this login only. `body`: whose text has this in it, as written.
@@ -233,57 +235,69 @@ where
     ))
 }
 
-fn review_state(state: &str) -> &str {
-    match state {
-        "approved" => "承認",
-        "changes_requested" => "変更の要求",
-        "commented" => "コメント",
-        other => other,
-    }
+fn review_state(state: &str) -> Cow<'_, str> {
+    i18n::text(match state {
+        "approved" => "reactions-verdict-approved",
+        "changes_requested" => "reactions-verdict-changes-requested",
+        "commented" => "reactions-verdict-commented",
+        other => return other.into(),
+    })
 }
 
-fn conclusion(state: &str) -> &str {
-    match state {
-        "success" => "成功",
-        "failure" => "失敗",
-        other => other,
-    }
+fn conclusion(state: &str) -> Cow<'_, str> {
+    i18n::text(match state {
+        "success" => "reactions-result-success",
+        "failure" => "reactions-result-failure",
+        other => return other.into(),
+    })
 }
 
-fn day(day: &str) -> &str {
-    match day {
-        "sun" => "日",
-        "mon" => "月",
-        "tue" => "火",
-        "wed" => "水",
-        "thu" => "木",
-        "fri" => "金",
-        "sat" => "土",
-        other => other,
-    }
+fn day(day: &str) -> String {
+    let week = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+    (week.iter().position(|d| *d == day)).map_or_else(|| day.to_owned(), i18n::dates::weekday)
+}
+
+/// 「月・金」, "Mon, Fri": days of the week or names, as a sentence has them.
+pub fn side_by_side(names: impl IntoIterator<Item = String>) -> String {
+    let joined = names.into_iter().reduce(|before, next| {
+        i18n::text_with(
+            "reactions-side-by-side",
+            [("before", before.into()), ("next", next.into())],
+        )
+    });
+    joined.unwrap_or_default()
+}
+
+/// The text `id` with `value` in the place `name`.
+fn filled(id: &str, name: &str, value: &str) -> String {
+    i18n::text_with(id, [(name, value.into())])
 }
 
 /// The event that starts it: 「4rtofl/Gasho.Epic の PR にレビューが付いたとき」 (gasho-web's `triggerText`).
 pub fn trigger_text(trigger: &AutomationTrigger) -> String {
     match trigger {
-        AutomationTrigger::Review { repo, .. } => format!("{repo} の PR にレビューが付いたとき"),
-        AutomationTrigger::Checks { repo, .. } => format!("{repo} の PR の CI が終わったとき"),
+        AutomationTrigger::Review { repo, .. } => filled("reactions-when-review", "repo", repo),
+        AutomationTrigger::Checks { repo, .. } => filled("reactions-when-checks", "repo", repo),
         AutomationTrigger::Comment { repo, on, .. } => {
-            let on = match on.as_deref() {
-                Some("issue") => "Issue",
-                Some("pr") => "PR",
-                _ => "Issue か PR",
+            let id = match on.as_deref() {
+                Some("issue") => "reactions-when-comment-issue",
+                Some("pr") => "reactions-when-comment-pr",
+                _ => "reactions-when-comment",
             };
-            format!("{repo} の {on} にコメントが付いたとき")
+            filled(id, "repo", repo)
         }
-        AutomationTrigger::ReviewRequest { repo, .. } => format!("{repo} の PR にレビューの依頼が来たとき"),
+        AutomationTrigger::ReviewRequest { repo, .. } => filled("reactions-when-review-request", "repo", repo),
         AutomationTrigger::Schedule { at, days } => match days.as_deref() {
             Some(days) if !days.is_empty() => {
-                format!("{}曜の{at}", days.iter().map(|d| day(d)).collect::<Vec<_>>().join("・"))
+                let days = side_by_side(days.iter().map(|d| day(d)));
+                i18n::text_with(
+                    "reactions-when-days",
+                    [("days", days.into()), ("time", at.as_str().into())],
+                )
             }
-            _ => format!("毎日 {at}"),
+            _ => filled("reactions-when-every-day", "time", at),
         },
-        AutomationTrigger::Unknown => "この版の Gasho では読めないきっかけ".into(),
+        AutomationTrigger::Unknown => i18n::text("reactions-when-unknown").into(),
     }
 }
 
@@ -295,36 +309,45 @@ pub fn condition_texts(trigger: &AutomationTrigger) -> Vec<String> {
             author, state, body, ..
         } => {
             if let Some(author) = author {
-                out.push(format!("{author} のレビュー"));
+                out.push(filled("reactions-if-reviewed-by", "author", author));
             }
             if let Some(state) = state {
-                out.push(format!("判定が{}", review_state(state)));
+                out.push(match state.as_str() {
+                    "approved" => i18n::text("reactions-if-approved").into(),
+                    "changes_requested" => i18n::text("reactions-if-changes-requested").into(),
+                    "commented" => i18n::text("reactions-if-commented").into(),
+                    other => filled("reactions-if-verdict", "state", other),
+                });
             }
             if let Some(body) = body {
-                out.push(format!("本文に「{body}」がある"));
+                out.push(filled("reactions-if-body", "body", body));
             }
         }
         AutomationTrigger::Checks {
             conclusion: Some(c), ..
-        } => out.push(format!("結果が{}", conclusion(c))),
+        } => out.push(match c.as_str() {
+            "success" => i18n::text("reactions-if-success").into(),
+            "failure" => i18n::text("reactions-if-failure").into(),
+            other => filled("reactions-if-result", "state", other),
+        }),
         AutomationTrigger::Comment { author, body, .. } => {
             if let Some(author) = author {
-                out.push(format!("{author} のコメント"));
+                out.push(filled("reactions-if-comment-by", "author", author));
             }
             if let Some(body) = body {
-                out.push(format!("本文に「{body}」がある"));
+                out.push(filled("reactions-if-body", "body", body));
             }
         }
         AutomationTrigger::ReviewRequest { reviewer, author, .. } => {
             if let Some(reviewer) = reviewer {
                 out.push(if reviewer == "@me" {
-                    "自分への依頼".into()
+                    i18n::text("reactions-requested-of-me").into()
                 } else {
-                    format!("{reviewer} への依頼")
+                    filled("reactions-requested-of", "reviewer", reviewer)
                 });
             }
             if let Some(author) = author {
-                out.push(format!("{author} の PR"));
+                out.push(filled("reactions-pr-of", "author", author));
             }
         }
         _ => {}
@@ -333,39 +356,30 @@ pub fn condition_texts(trigger: &AutomationTrigger) -> Vec<String> {
 }
 
 /// Where its session starts (gasho-web's `folderText`).
-pub fn folder_text(folder: &AutomationFolder) -> &str {
+pub fn folder_text(folder: &AutomationFolder) -> Cow<'_, str> {
     match folder {
-        AutomationFolder::Path { path } => path,
-        _ => "PR のブランチの worktree",
+        AutomationFolder::Path { path } => path.into(),
+        _ => i18n::text("reactions-worktree-of-pr"),
     }
 }
-
-fn kind(kind: &str) -> &str {
-    match kind {
-        "review" => "レビュー",
-        "checks" => "CI の終了",
-        "comment" => "コメント",
-        "schedule" => "時刻",
-        "reviewRequest" => "レビューの依頼",
-        "manual" => MANUAL,
-        other => other,
-    }
-}
-
-/// A run by ▷ (`manual`): it has no event of its own.
-const MANUAL: &str = "今すぐ動かした";
 
 /// The event a run was for (gasho-web's `eventText`): 「レビュー #12 直す（approver・変更の要求）」, 「時刻 09:00」 (in
 /// the time `offset` seconds east of UTC), 「レビューの依頼 #12 直す（alice への依頼・bob の PR）」.
 pub fn event_text(event: &AutomationEvent, offset: i64) -> String {
-    if event.kind == "schedule" {
-        return format!("{} {}", kind("schedule"), local_time::clock_time(event.at, offset));
-    }
-    if event.kind == "manual" {
-        return MANUAL.into();
-    }
+    let kind = match event.kind.as_str() {
+        "review" => i18n::text("reactions-event-review"),
+        "checks" => i18n::text("reactions-event-checks"),
+        "comment" => i18n::text("reactions-event-comment"),
+        "reviewRequest" => i18n::text("reactions-event-review-request"),
+        "schedule" => {
+            let time = local_time::clock_time(event.at, offset);
+            return filled("reactions-event-schedule", "time", &time);
+        }
+        // A run by ▷: it has no event of its own.
+        "manual" => return i18n::text("reactions-event-manual").into(),
+        other => other.into(),
+    };
     let what = [
-        Some(kind(&event.kind).to_owned()),
         event.number.map(|n| format!("#{n}")),
         event.title.clone().filter(|t| !t.is_empty()),
     ]
@@ -373,10 +387,15 @@ pub fn event_text(event: &AutomationEvent, offset: i64) -> String {
     .flatten()
     .collect::<Vec<_>>()
     .join(" ");
+    let what = if what.is_empty() {
+        kind.into()
+    } else {
+        i18n::text_with("reactions-event", [("kind", kind.into()), ("what", what.into())])
+    };
     let detail: Vec<String> = if event.kind == "reviewRequest" {
         [
-            event.reviewer.as_ref().map(|r| format!("{r} への依頼")),
-            event.author.as_ref().map(|a| format!("{a} の PR")),
+            (event.reviewer.as_ref()).map(|r| filled("reactions-requested-of", "reviewer", r)),
+            (event.author.as_ref()).map(|a| filled("reactions-pr-of", "author", a)),
         ]
         .into_iter()
         .flatten()
@@ -386,9 +405,9 @@ pub fn event_text(event: &AutomationEvent, offset: i64) -> String {
             event.author.clone().filter(|a| !a.is_empty()),
             event.state.as_deref().map(|s| {
                 if event.kind == "checks" {
-                    conclusion(s).to_owned()
+                    conclusion(s).into()
                 } else {
-                    review_state(s).to_owned()
+                    review_state(s).into()
                 }
             }),
         ]
@@ -399,17 +418,20 @@ pub fn event_text(event: &AutomationEvent, offset: i64) -> String {
     if detail.is_empty() {
         what
     } else {
-        format!("{what}（{}）", detail.join("・"))
+        i18n::text_with(
+            "reactions-event-detail",
+            [("event", what.into()), ("detail", i18n::dotted(detail).into())],
+        )
     }
 }
 
 /// Why a run started nothing; none for one that started a session (gasho-web's `skipText`).
-pub fn skip_text(run: &AutomationRun) -> Option<&'static str> {
-    Some(match run.skipped.as_deref()? {
-        "noWorktree" => "worktree が無いので見送りました",
-        "dailyLimit" => "1 日に起動できる数を超えたので見送りました",
-        _ => "起動できませんでした",
-    })
+pub fn skip_text(run: &AutomationRun) -> Option<Cow<'static, str>> {
+    Some(i18n::text(match run.skipped.as_deref()? {
+        "noWorktree" => "reactions-skipped-no-worktree",
+        "dailyLimit" => "reactions-skipped-daily-limit",
+        _ => "reactions-not-started",
+    }))
 }
 
 /// What the Reactions' record says came of a run (gasho-web's `resultText`): why it started nothing, that it works, the
@@ -419,14 +441,14 @@ pub fn result_text(run: &AutomationRun) -> String {
         return skipped.into();
     }
     if run.working() {
-        return "動いています".into();
+        return i18n::text("reactions-running").into();
     }
     let first = (run.summary.as_deref().unwrap_or_default().trim().lines())
         .find(|line| !line.trim().is_empty())
         .map(|line| line.trim_start_matches('#').trim_start().to_owned());
     match first {
         Some(first) => first,
-        None if run.finished_at.is_some() => "返答の文はありません".into(),
+        None if run.finished_at.is_some() => i18n::text("reactions-no-reply").into(),
         None => "-".into(),
     }
 }
@@ -544,7 +566,10 @@ mod tests {
             r#"{"id":"r","automationId":"a","name":"n","at":0,"event":{"kind":"schedule","at":0},"skipped":"dailyLimit"}"#,
         )
         .unwrap();
-        assert_eq!(skip_text(&run), Some("1 日に起動できる数を超えたので見送りました"));
+        assert_eq!(
+            skip_text(&run).as_deref(),
+            Some("1 日に起動できる数を超えたので見送りました")
+        );
     }
 
     #[test]

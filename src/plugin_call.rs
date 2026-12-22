@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::i18n;
 use crate::state::{ClientToHub, HubToClient};
 
 /// How long to wait for the answer: a little longer than gasho-hub waits for the longest method (120 s).
@@ -81,8 +82,8 @@ impl fmt::Display for CallError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Failed(why) => f.write_str(why),
-            Self::TimedOut => f.write_str("応答がありませんでした。"),
-            Self::Unknown => f.write_str("Gasho サーバーとの接続が切れたので、結果が分かりません。"),
+            Self::TimedOut => f.write_str(&i18n::text("common-no-reply")),
+            Self::Unknown => f.write_str(&i18n::text("plugins-result-unknown")),
         }
     }
 }

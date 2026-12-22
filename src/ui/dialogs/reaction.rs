@@ -10,6 +10,7 @@
 use std::rc::Rc;
 
 use gasho_gpui::automation::initials;
+use gasho_gpui::i18n;
 use gasho_gpui::state::{ClientToHub, CommandResult};
 use gpui::{App, Context, Entity, FocusHandle, FontWeight, SharedString, Window, div, prelude::*, px};
 
@@ -19,7 +20,7 @@ use super::super::reactions::{self, EMOJIS};
 use super::super::select::{OnPick, SelectOption, select};
 use super::super::theme::*;
 use super::{
-    Control, Dialog, DialogFocus, LOST, Live, Root, Screen, error_text, field_label, pressable_button, primary,
+    Control, Dialog, DialogFocus, Live, Root, Screen, error_text, field_label, lost, pressable_button, primary,
     secondary,
 };
 use crate::ui::REACTION_NAME;
@@ -43,7 +44,7 @@ pub struct ReactionDialog {
 impl ReactionDialog {
     pub(super) fn connection_lost(&mut self) {
         if self.busy.take().is_some() {
-            self.error = Some(LOST.into());
+            self.error = Some(lost());
         }
     }
 
@@ -63,12 +64,11 @@ impl ReactionDialog {
     pub(super) fn answered(&mut self, request_id: &str, result: &CommandResult) -> Option<Result<Made, ()>> {
         self.busy.take_if(|r| r == request_id)?;
         if !result.ok {
-            let error = result.error.as_deref().unwrap_or(if self.editing.is_some() {
-                "変えられませんでした。"
-            } else {
-                "作れませんでした。"
+            self.error = Some(match &result.error {
+                Some(error) => error.clone().into(),
+                None if self.editing.is_some() => i18n::text("common-not-changed").into(),
+                None => i18n::text("reactions-not-created").into(),
             });
-            self.error = Some(error.to_owned().into());
             return Some(Err(()));
         }
         Some(Ok(Made {
@@ -111,22 +111,14 @@ pub(super) fn render(
     let initial = initials(&typed);
     let (title, description, ok) = match d.editing {
         None => (
-            "新しい Reaction",
-            "サイドバーと一覧に出る絵文字と名前を決めます。いつ何をするかは、作ったあとの会話で決めます。",
-            if busy {
-                "作成しています…"
-            } else {
-                "作成する"
-            },
+            i18n::text("reactions-new"),
+            i18n::text("reactions-new-note"),
+            i18n::text(if busy { "reactions-creating" } else { "reactions-create" }),
         ),
         Some(_) => (
-            "名前と絵文字を変える",
-            "サイドバーと一覧に出る絵文字と名前を変えます。",
-            if busy {
-                "変更しています…"
-            } else {
-                "変更する"
-            },
+            i18n::text("reactions-edit"),
+            i18n::text("reactions-edit-note"),
+            i18n::text(if busy { "common-changing" } else { "common-change" }),
         ),
     };
     let (glyph, emoji) = match &d.emoji {
@@ -165,13 +157,15 @@ pub(super) fn render(
             }
         });
         let pick = Rc::new(move |i, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as OnPick;
-        div().mt_4().child(field_label("working server").child(select(
-            "reaction-server",
-            d.server.clone(),
-            options,
-            at,
-            Some(pick),
-        )))
+        div()
+            .mt_4()
+            .child(field_label(i18n::text("reactions-working-server")).child(select(
+                "reaction-server",
+                d.server.clone(),
+                options,
+                at,
+                Some(pick),
+            )))
     });
     let cell = |id: SharedString, label: SharedString, on: bool, pick: Option<String>| {
         div()
@@ -198,7 +192,7 @@ pub(super) fn render(
     };
     let none = cell(
         "reaction-emoji-none".into(),
-        "絵文字なし（名前の頭文字）".into(),
+        i18n::text("reactions-no-emoji").into(),
         d.emoji.is_none(),
         None,
     )
@@ -237,7 +231,7 @@ pub(super) fn render(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(field_label("名前").child(inputs[REACTION_NAME].clone())),
+                    .child(field_label(i18n::text("common-name")).child(inputs[REACTION_NAME].clone())),
             ),
         )
         .children(server)
@@ -247,7 +241,12 @@ pub(super) fn render(
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .child(div().tw_text_xs().text_color(MUTED_FG()).child("アイコンの絵文字"))
+                .child(
+                    div()
+                        .tw_text_xs()
+                        .text_color(MUTED_FG())
+                        .child(i18n::text("reactions-emoji")),
+                )
                 .child(div().flex().flex_col().gap_1().children(rows)),
         )
         .children(error_text(d.error.clone()).map(|e| div().mt_3().child(e)))
@@ -258,7 +257,7 @@ pub(super) fn render(
                 .justify_end()
                 .gap_2()
                 .child(pressable_button(
-                    secondary("reaction-dialog-cancel", "キャンセル", !busy),
+                    secondary("reaction-dialog-cancel", i18n::text("common-cancel"), !busy),
                     focus.get(&Control::Cancel),
                     !busy,
                     cx,
