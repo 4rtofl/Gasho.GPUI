@@ -692,6 +692,7 @@ impl Root {
             paging.scroll.set_offset(point(px(0.), px(0.)));
         }
         live.load_for_page();
+        self.reactions.show_run = None;
         cx.notify();
     }
 
