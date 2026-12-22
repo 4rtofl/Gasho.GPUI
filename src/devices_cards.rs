@@ -8,7 +8,10 @@
 //! is to be done about it (failed, went back by itself, not updatable from Gasho, not answering, not logged in).
 //! gasho-web's own card is not here: this app has none.
 
+use std::borrow::Cow;
+
 use crate::bulk_update::version_key;
+use crate::i18n;
 use crate::state::{
     ANTIGRAVITY, ANTIGRAVITY_HUB_VERSION, AntigravityAbsence, CLAUDE, CODEX, LatestVersions, MachineInfo, OTHER_AGENTS,
     ServerInfo, UpdateFailure, UpdateInfo, UpdateProgress, UpdateRollback, agent_login_command, agent_name,
@@ -71,32 +74,30 @@ pub fn pair_command(server: &str, code: &str) -> String {
     format!("{DAEMON_INSTALL} -s -- --server {server} --code {code}")
 }
 
-/// The steps of gasho-daemon's update in their order, as the screen says them (gasho-web's `STEP_LABEL`).
+/// The steps of gasho-daemon's update in their order, with the texts the screen says them in (gasho-web's
+/// `STEP_LABEL`).
 const STEP_LABEL: [(&str, &str); 5] = [
-    ("install", "新しいバージョンを取り込んでいます"),
-    ("check", "起動できるか確かめています"),
-    ("wait", "送るのを待っている入力を、送り終えるまで待っています"),
-    ("restart", "切り替えて、動かし直しています"),
-    ("trial", "新しいバージョンを確かめています"),
+    ("install", "devices-step-install"),
+    ("check", "devices-step-check"),
+    ("wait", "devices-step-wait"),
+    ("restart", "devices-step-restart"),
+    ("trial", "devices-step-trial"),
 ];
 
 /// The steps of the Gasho server's update, as [`STEP_LABEL`] (gasho-web's `HUB_STEP_LABEL`).
 const HUB_STEP_LABEL: [(&str, &str); 5] = [
-    ("install", "新しいバージョンを取り込んでいます"),
-    ("check", "起動できるか、データベースを開けるかを確かめています"),
-    ("drain", "処理中の命令が終わるのを待っています"),
-    ("restart", "切り替えて、起動し直しています"),
-    (
-        "trial",
-        "新しいバージョンを確かめています（1分ほど。起動できなければ、自動で前のバージョンに戻ります）",
-    ),
+    ("install", "devices-step-install"),
+    ("check", "devices-hub-step-check"),
+    ("drain", "devices-hub-step-drain"),
+    ("restart", "devices-hub-step-restart"),
+    ("trial", "devices-hub-step-trial"),
 ];
 
 /// An update under way, before its trial: its step as the screen says it, and how far it is (0 to 1).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Updating {
     pub version: String,
-    pub label: &'static str,
+    pub label: Cow<'static, str>,
     pub done: f64,
 }
 
@@ -154,13 +155,11 @@ pub struct PartOf<'a> {
 
 /// A step's label, and how far an update is at it (gasho-web's `doneAt`): its place among the steps over their number.
 /// One this app does not know of, from a newer program, is said only to be under way, from the start.
-fn step_at(labels: &[(&str, &'static str)], step: &str) -> (&'static str, f64) {
-    labels
-        .iter()
-        .position(|(key, _)| *key == step)
-        .map_or(("処理中です", 0.), |i| {
-            (labels[i].1, i as f64 / labels.len() as f64)
-        })
+fn step_at(labels: &[(&str, &str)], step: &str) -> (Cow<'static, str>, f64) {
+    let at = labels.iter().position(|(key, _)| *key == step);
+    let label = at.map_or("devices-step-unknown", |i| labels[i].1);
+    let done = at.unwrap_or_default() as f64 / labels.len() as f64;
+    (i18n::text(label), done)
 }
 
 /// Whether `version` is newer than the one running: the update to it is still to be done (gasho-web's `stillNewer`).
@@ -189,7 +188,7 @@ fn follow(
     part: &mut Part,
     progress: Option<&UpdateProgress>,
     connected: bool,
-    labels: &[(&str, &'static str)],
+    labels: &[(&str, &str)],
     t: &impl Times,
 ) {
     let Some(progress) = progress else {
@@ -282,7 +281,7 @@ pub fn hub_part(server: Option<&ServerInfo>, connected: bool, o: &PartOf, t: &im
     let running = server.map(|s| s.version.as_str());
     let mut part = Part {
         machine: None,
-        name: "Gasho サーバー".into(),
+        name: i18n::text("common-gasho-server").into(),
         to: o.to.clone().filter(|_| connected),
         ..Part::default()
     };
@@ -392,13 +391,26 @@ pub struct SummaryOf<'a> {
     pub version: Option<&'a str>,
 }
 
-/// `name` and the words after it, with a space between when the name ends in Latin letters or digits (「Web を」).
-fn then(name: &str, words: &str) -> String {
-    if name.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '.' || c == ')') {
-        format!("{name} {words}")
+/// That the working server `name` cannot be reached: Japanese puts a space after a name that ends in Latin letters or
+/// digits (「Web に」).
+fn lost_machine(name: &str) -> String {
+    let latin = name.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '.' || c == ')');
+    let id = if latin {
+        "devices-lost-machine-latin"
     } else {
-        format!("{name}{words}")
-    }
+        "devices-lost-machine"
+    };
+    i18n::text_with(id, [("name", name.into())])
+}
+
+/// The text `id`, which names a version.
+fn with_version(id: &str, version: &str) -> String {
+    i18n::text_with(id, [("version", version.into())])
+}
+
+/// 「Gasho サーバー：新しいバージョンを取り込んでいます」: the part `name`, and the step its update is at.
+fn updating_step(name: &str, step: &str) -> String {
+    i18n::text_with("devices-updating-step", [("name", name.into()), ("step", step.into())])
 }
 
 /// The highest of the versions; the first of those as high.
@@ -413,10 +425,8 @@ pub fn names_of(parts: &[Part]) -> String {
 
 fn names<'a>(parts: impl Iterator<Item = &'a Part> + Clone) -> String {
     let machines = parts.clone().filter(|p| p.machine.is_some()).count();
-    (parts.filter(|p| p.machine.is_none()).map(|p| p.name.clone()))
-        .chain((machines > 0).then(|| format!("working server {machines} 台")))
-        .collect::<Vec<_>>()
-        .join("・")
+    let machines = (machines > 0).then(|| i18n::text_with("devices-machine-count", [("count", i18n::plain(machines))]));
+    i18n::dotted((parts.filter(|p| p.machine.is_none()).map(|p| p.name.clone())).chain(machines))
 }
 
 fn says(mark: SummaryMark, title: impl Into<String>, sub: Option<String>, update: bool, check: bool) -> Summary {
@@ -441,16 +451,19 @@ pub fn summarize(o: &SummaryOf, t: &impl Times) -> Summary {
     if let Some(run) = &o.run {
         let part = parts.iter().find(|p| p.machine.as_deref() == run.machine);
         let (done, label) = match part {
-            Some(Part { updating: Some(u), .. }) => (u.done, Some(u.label)),
-            Some(Part { trial: true, .. }) => (0.9, Some("新しいバージョンを確かめています")),
+            Some(Part { updating: Some(u), .. }) => (u.done, Some(u.label.clone())),
+            Some(Part { trial: true, .. }) => (0.9, Some(i18n::text("devices-step-trial"))),
             _ => (0., None),
         };
-        let sub = label.map_or_else(|| run.name.to_owned(), |label| format!("{}：{label}", run.name));
+        let sub = label.map_or_else(|| run.name.to_owned(), |label| updating_step(run.name, &label));
         return Summary {
             bar: Some((run.index as f64 - 1. + done) / run.total as f64),
             ..says(
                 Busy,
-                format!("更新しています（{}/{}）", run.index, run.total),
+                i18n::text_with(
+                    "devices-updating-all",
+                    [("index", i18n::plain(run.index)), ("total", i18n::plain(run.total))],
+                ),
                 Some(sub),
                 false,
                 false,
@@ -458,122 +471,92 @@ pub fn summarize(o: &SummaryOf, t: &impl Times) -> Summary {
         };
     }
     if let Some(lost) = parts.iter().find(|p| p.lost) {
-        let restarted = if lost.machine.is_some() {
-            "動かし直してから2分以上たちました"
+        let (title, since) = if lost.machine.is_some() {
+            (lost_machine(&lost.name), "devices-lost-machine-since")
         } else {
-            "起動し直してから2分以上たちました"
+            (i18n::text("devices-lost-hub").into(), "devices-lost-hub-since")
         };
-        return says(
-            Warn,
-            then(&lost.name, "につながりません"),
-            Some(restarted.into()),
-            false,
-            false,
-        );
+        return says(Warn, title, Some(i18n::text(since).into()), false, false);
     }
     if let Some((part, u)) = parts.iter().find_map(|p| Some((p, p.updating.as_ref()?))) {
         return Summary {
             bar: Some(u.done),
             ..says(
                 Busy,
-                format!("{} に更新しています", u.version),
-                Some(format!("{}：{}", part.name, u.label)),
+                with_version("devices-updating-to", &u.version),
+                Some(updating_step(&part.name, &u.label)),
                 false,
                 false,
             )
         };
     }
     if !o.connected {
-        let sub = "つながり直すと、今の状態を出します";
-        return says(
-            Off,
-            "Gasho サーバーにつながっていません",
-            Some(sub.into()),
-            false,
-            false,
-        );
+        let sub = i18n::text("devices-offline-note");
+        return says(Off, i18n::text("devices-offline"), Some(sub.into()), false, false);
     }
     let update = parts.iter().any(|p| p.to.is_some());
     let not_updated: Vec<&NotUpdated> = parts.iter().filter_map(|p| p.not_updated.as_ref()).collect();
     if !not_updated.is_empty() {
         let title = highest(not_updated.iter().filter_map(|n| n.version.as_deref())).map_or_else(
-            || "更新できなかったものがあります".to_owned(),
-            |v| format!("{v} にできなかったものがあります"),
+            || i18n::text("devices-some-not-updated").into(),
+            |v| with_version("devices-some-not-updated-to", v),
         );
-        let sub = format!("{} つは前のバージョンのままです", not_updated.len());
+        let sub = i18n::text_with("devices-still-previous", [("count", i18n::plain(not_updated.len()))]);
         return says(Warn, title, Some(sub), update, true);
     }
     if let Some(first) = o.logins.first() {
-        let name = agent_name(first.agent);
-        let sub = format!("{} で {name} を使えません", first.machine);
-        return says(Warn, format!("{name} にログインしていません"), Some(sub), update, true);
+        let agent = agent_name(first.agent);
+        let title = i18n::text_with("devices-not-logged-in", [("agent", agent.into())]);
+        let sub = i18n::text_with(
+            "devices-not-logged-in-note",
+            [("machine", first.machine.as_str().into()), ("agent", agent.into())],
+        );
+        return says(Warn, title, Some(sub), update, true);
     }
     if o.db_failing {
-        let sub = "そのあいだのイベント・通知・操作の記録は残りません";
-        return says(
-            Warn,
-            "Gasho サーバーがデータベースに書き込めていません",
-            Some(sub.into()),
-            update,
-            true,
-        );
+        let sub = i18n::text("devices-db-failing-note");
+        return says(Warn, i18n::text("devices-db-failing"), Some(sub.into()), update, true);
     }
     if o.latest.is_some_and(|l| l.checking) {
-        return says(Busy, "最新のバージョンを調べています", None, false, true);
+        return says(Busy, i18n::text("devices-checking"), None, false, true);
     }
     let manual = parts.iter().filter(|p| p.manual.is_some());
     let manual_sub = (manual.clone().next().is_some())
-        .then(|| then(&names(manual.clone()), "は、そのマシンでコマンドを実行して更新します"));
+        .then(|| i18n::text_with("devices-update-by-command", [("names", names(manual.clone()).into())]));
     if update {
         let updatable = parts.iter().filter(|p| p.to.is_some());
         let to = highest(updatable.clone().filter_map(|p| p.to.as_deref())).unwrap_or_default();
-        let sub = manual_sub.unwrap_or_else(|| then(&names(updatable), "を更新できます"));
-        return says(Up, format!("{to} が出ています"), Some(sub), true, true);
+        let sub =
+            manual_sub.unwrap_or_else(|| i18n::text_with("devices-can-update", [("names", names(updatable).into())]));
+        return says(Up, with_version("devices-update-out", to), Some(sub), true, true);
     }
     if let Some(to) = highest(manual.filter_map(|p| p.manual.as_deref())) {
-        return says(Up, format!("{to} が出ています"), manual_sub, false, true);
+        return says(Up, with_version("devices-update-out", to), manual_sub, false, true);
     }
     let updated = parts.iter().filter(|p| p.updated.is_some());
     if let Some(to) = highest(updated.clone().filter_map(|p| p.updated.as_deref())) {
-        return says(Done, format!("{to} に更新しました"), Some(names(updated)), false, true);
+        let title = with_version("devices-updated-to", to);
+        return says(Done, title, Some(names(updated)), false, true);
     }
     let Some(latest) = o.latest else {
-        return says(
-            Latest,
-            "この Gasho サーバーは、最新のバージョンを調べていません",
-            None,
-            false,
-            false,
-        );
+        return says(Latest, i18n::text("devices-does-not-check"), None, false, false);
     };
     if let Some(error) = &latest.error {
-        return says(
-            Warn,
-            "最新のバージョンを調べられませんでした",
-            Some(error.clone()),
-            false,
-            true,
-        );
+        let title = i18n::text("devices-check-failed");
+        return says(Warn, title, Some(error.clone()), false, true);
     }
     if latest.daemon.is_none() && latest.hub.is_none() {
-        return says(
-            Latest,
-            "最新のバージョンは、まだわかりません",
-            latest.hub_error.clone(),
-            false,
-            true,
-        );
+        let title = i18n::text("devices-latest-unknown");
+        return says(Latest, title, latest.hub_error.clone(), false, true);
     }
     // gasho-web's `relativeTime` says "-" of no time.
     let ago = latest.checked_at.map_or_else(|| "-".to_owned(), |at| t.ago(at));
-    let checked = format!("{ago}に調べました");
-    let sub = latest.hub_error.clone().unwrap_or_else(|| {
-        (o.version.filter(|v| !v.is_empty()).into_iter())
-            .chain([checked.as_str()])
-            .collect::<Vec<_>>()
-            .join("・")
-    });
-    says(Latest, "すべて最新です", Some(sub), false, true)
+    let checked = i18n::text_with("devices-checked", [("ago", ago.into())]);
+    let sub = latest
+        .hub_error
+        .clone()
+        .unwrap_or_else(|| i18n::dotted((o.version.filter(|v| !v.is_empty()).into_iter()).chain([checked.as_str()])));
+    says(Latest, i18n::text("devices-all-latest"), Some(sub), false, true)
 }
 
 /// How a card's note looks (gasho-web's `CardNote.tone`).
@@ -604,20 +587,21 @@ fn note(tone: Tone, text: impl Into<String>, detail: Option<String>, command: Op
 }
 
 fn failed_note(f: &UpdateFailure, t: &impl Times) -> CardNote {
-    let text = format!(
-        "{} への更新に失敗しました（{}）。何も変えていません。",
-        f.version,
-        t.ago(f.at)
+    let text = i18n::text_with(
+        "devices-update-failed",
+        [("version", f.version.as_str().into()), ("ago", t.ago(f.at).into())],
     );
     note(Tone::Error, text, Some(f.error.clone()).filter(|e| !e.is_empty()), None)
 }
 
 fn rolled_back_note(r: &UpdateRollback, t: &impl Times) -> CardNote {
-    let text = format!(
-        "{} が起動しなかったので、{} に自動で戻しました（{}）。",
-        r.from,
-        r.to,
-        t.ago(r.at)
+    let text = i18n::text_with(
+        "devices-rolled-back",
+        [
+            ("from", r.from.as_str().into()),
+            ("to", r.to.as_str().into()),
+            ("ago", t.ago(r.at).into()),
+        ],
     );
     note(Tone::Warn, text, r.error.clone().filter(|e| !e.is_empty()), None)
 }
@@ -641,8 +625,8 @@ pub fn machine_notes(
     if lost {
         notes.push(note(
             Tone::Warn,
-            "動かし直してから2分以上たっても、つながりません。working server のログを見てください。",
-            Some("Ubuntu：journalctl --user -u gasho-daemon、Mac：~/Library/Logs/gasho-daemon.log".into()),
+            i18n::text("devices-lost-machine-note"),
+            Some(i18n::text("devices-lost-machine-log").into()),
             None,
         ));
     }
@@ -650,16 +634,11 @@ pub fn machine_notes(
     if m.connected && !busy {
         let reinstall = |text: String| note(Tone::Muted, text, None, Some(DAEMON_INSTALL.into()));
         match (update, reinstall_to(m, latest)) {
-            (None, _) => notes.push(reinstall(
-                "このバージョンは Gasho から更新できません。一度このコマンドで更新すると、次から Gasho で更新できます。"
-                    .into(),
-            )),
-            (Some(_), Some(to)) => notes.push(reinstall(format!(
-                "このバージョンは Gasho から {to} に更新できません。一度このコマンドで更新すると、次から Gasho で更新できます。"
-            ))),
+            (None, _) => notes.push(reinstall(i18n::text("devices-machine-install").into())),
+            (Some(_), Some(to)) => notes.push(reinstall(with_version("devices-machine-install-to", to))),
             (Some(u), None) if !u.can_update => notes.push(note(
                 Tone::Muted,
-                u.reason.as_deref().unwrap_or("Gasho からは更新できません。"),
+                (u.reason.clone()).unwrap_or_else(|| i18n::text("devices-cannot-update").into()),
                 None,
                 u.command.clone(),
             )),
@@ -694,8 +673,8 @@ pub fn hub_notes(
     if lost {
         notes.push(note(
             Tone::Warn,
-            "起動し直してから2分以上たっても、つながりません。Gasho サーバーのマシンでログを見てください。",
-            Some("Ubuntu：journalctl --user -u gasho-hub、Mac：~/Library/Logs/gasho-hub.log".into()),
+            i18n::text("devices-lost-hub-note"),
+            Some(i18n::text("devices-lost-hub-log").into()),
             None,
         ));
     }
@@ -706,14 +685,14 @@ pub fn hub_notes(
     if server.is_none() {
         notes.push(note(
             Tone::Muted,
-            "このバージョンは Gasho から更新できません。一度このコマンドを実行すると、次から Gasho で更新できます。",
+            i18n::text("devices-hub-install"),
             None,
             Some(HUB_INSTALL.into()),
         ));
     } else if update.is_none_or(|u| !u.can_update) && !busy {
         notes.push(note(
             Tone::Muted,
-            (update.and_then(|u| u.reason.as_deref())).unwrap_or("Gasho からは更新できません。"),
+            (update.and_then(|u| u.reason.clone())).unwrap_or_else(|| i18n::text("devices-cannot-update").into()),
             None,
             update.and_then(|u| u.command.clone()),
         ));
@@ -725,10 +704,9 @@ pub fn hub_notes(
         notes.push(failed_note(failed, t));
     }
     if let Some(f) = server.and_then(|s| s.db_write_failed.as_ref()) {
-        let text = format!(
-            "データベース（hub.db）に書き込めていません（{}前から。最後の失敗は{}）。画面の更新と操作は続きますが、そのあいだのイベント・通知・操作の記録は残りません。Gasho サーバーのマシンのディスクの空きと、hub.db に書き込めるかを確かめてください。",
-            t.elapsed(f.since),
-            t.ago(f.at)
+        let text = i18n::text_with(
+            "devices-db-failed",
+            [("elapsed", t.elapsed(f.since).into()), ("ago", t.ago(f.at).into())],
         );
         notes.push(note(
             Tone::Error,
@@ -795,15 +773,15 @@ pub fn agent_lines(m: &MachineInfo, hub_version: Option<&str>) -> Vec<AgentLine>
                 }
             } else if agent == CODEX && outdated {
                 line.state = AgentState::Problem;
-                line.note = Some(format!("Gasho で確かめた {CODEX_CHECKED_VERSION} より古い版"));
+                line.note = Some(with_version("devices-codex-old", CODEX_CHECKED_VERSION));
             }
             Some(line)
         })
         .collect();
     if let Some(absence) = m.antigravity_absence(hub_version) {
         let note = match absence {
-            AntigravityAbsence::Agy => "agy が見つかりません（PATH に置くか、GASHO_AGY_BIN で指します）".to_owned(),
-            AntigravityAbsence::Hub => format!("Gasho サーバーを {ANTIGRAVITY_HUB_VERSION} 以降に更新すると使えます"),
+            AntigravityAbsence::Agy => i18n::text("devices-agy-missing").into(),
+            AntigravityAbsence::Hub => with_version("devices-agy-needs-hub", ANTIGRAVITY_HUB_VERSION),
         };
         lines.push(AgentLine {
             agent: ANTIGRAVITY,

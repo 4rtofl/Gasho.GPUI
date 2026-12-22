@@ -89,7 +89,7 @@ fn machine_card(id: &str) -> Part {
 fn updating(version: &str, label: &'static str, done: f64) -> Option<Updating> {
     Some(Updating {
         version: version.into(),
-        label,
+        label: label.into(),
         done,
     })
 }
@@ -682,7 +682,10 @@ fn the_gasho_server_is_told_as_a_working_server_with_its_own_steps() {
     server.update.as_mut().unwrap().progress = progress("1.4.0", "restart", NOW - 3. * MINUTE);
     let part = hub_part(Some(&server), false, &o, &t);
     assert!(part.lost);
-    assert_eq!(part.updating.map(|u| u.label), Some("切り替えて、起動し直しています"));
+    assert_eq!(
+        part.updating.map(|u| u.label).as_deref(),
+        Some("切り替えて、起動し直しています")
+    );
 
     let mut server = hub("1.4.0");
     server.update.as_mut().unwrap().progress = progress("1.4.0", "trial", NOW);

@@ -8,8 +8,10 @@
 //! be chosen in the words gasho-daemon refuses with; what the screen cannot see (work scheduled in the session, say)
 //! gasho-daemon refuses, and the dialog shows its answer. gasho-web has the same item and dialog, with the same words.
 
+use std::borrow::Cow;
 use std::time::Duration;
 
+use gasho_gpui::i18n;
 use gasho_gpui::state::{AgentAccount, CLAUDE, ClientToHub, CommandResult, MachineInfo, SessionInfo, SessionStatus};
 use gpui::{Context, FontWeight, SharedString, Window, div, prelude::*, px};
 
@@ -17,32 +19,27 @@ use super::super::accounts::{account_choice_name, plan_label};
 use super::super::plus_menu::PlusItem;
 use super::super::screens::radio;
 use super::super::theme::*;
-use super::{Control, Dialog, DialogFocus, LOST, Root, Screen, error_text, pressable_button, primary, secondary};
+use super::{Control, Dialog, DialogFocus, Root, Screen, error_text, lost, pressable_button, primary, secondary};
 use crate::ui::Live;
 
 /// As long as gasho-web waits (`SWITCH_WAIT_MS`): the session hibernates, then starts again with the account.
 const WAIT: Duration = Duration::from_secs(120);
-const NO_REPLY: &str = "応答がありませんでした。";
 
-pub(in crate::ui) const NOT_CLAUDE: &str = "アカウントを切り替えられるのは、Claude Code のセッションだけです。";
-pub(in crate::ui) const API_STAYS: &str =
-    "API 接続で動いている会話は、ほかのアカウントへ切り替えられません（会話の中身を、別の接続先へ送らないため）。";
-pub(in crate::ui) const IN_TURN: &str =
-    "ターンの最中は、アカウントを切り替えられません。待ち状態になってから切り替えてください。";
-pub(in crate::ui) const INPUT_WAITS: &str =
-    "送る順番を待っている指示があります。送り終わって待ち状態になってから切り替えてください。";
-pub(in crate::ui) const BACKGROUND: &str =
-    "バックグラウンドの作業が動いています。終わるか止めてから切り替えてください。";
-pub(in crate::ui) const NO_TARGET: &str =
-    "切り替えられるアカウントがありません。アカウントの画面でログインしてください。";
+/// The texts that say why ([`refused`]), by their ids.
+pub(in crate::ui) const NOT_CLAUDE: &str = "accounts-switch-not-claude";
+pub(in crate::ui) const API_STAYS: &str = "accounts-switch-api-stays";
+pub(in crate::ui) const IN_TURN: &str = "accounts-switch-in-turn";
+pub(in crate::ui) const INPUT_WAITS: &str = "accounts-switch-input-waits";
+pub(in crate::ui) const BACKGROUND: &str = "accounts-switch-background";
+pub(in crate::ui) const NO_TARGET: &str = "accounts-switch-no-target";
 
 /// What the dialog says the switch does: a hibernated session only takes the account, for when it wakes.
-pub(in crate::ui) fn about(hibernated: bool) -> &'static str {
-    if hibernated {
-        "休止中のセッションは、次に再開するときに、選んだアカウントで動きます。"
+pub(in crate::ui) fn about(hibernated: bool) -> Cow<'static, str> {
+    i18n::text(if hibernated {
+        "accounts-switch-about-paused"
     } else {
-        "このセッションを休止し、選んだアカウントで同じ会話を再開します。プロンプトのキャッシュが切れるため、次の返答は時間がかかり、使用量も多めになります。"
-    }
+        "accounts-switch-about"
+    })
 }
 
 fn claude_accounts(m: &MachineInfo) -> &[AgentAccount] {
@@ -74,8 +71,8 @@ pub(in crate::ui) fn targets<'a>(m: &'a MachineInfo, s: &SessionInfo) -> Vec<&'a
     targets
 }
 
-/// Why the session cannot be switched to another account now, as the item and the dialog say it, the first that holds
-/// in this order; none while it can. A hibernated session is switched whatever it was doing.
+/// Why the session cannot be switched to another account now, by the id of the text the item and the dialog say it
+/// with, the first that holds in this order; none while it can. A hibernated session is switched whatever it was doing.
 pub(in crate::ui) fn refused(m: &MachineInfo, s: &SessionInfo) -> Option<&'static str> {
     if s.agent() != CLAUDE {
         return Some(NOT_CLAUDE);
@@ -101,9 +98,9 @@ pub(in crate::ui) fn plus_item(live: &Live) -> Option<PlusItem> {
     let offered = m.can_switch_account && s.managed;
     offered.then(|| PlusItem {
         id: "switch-account",
-        label: "アカウントを切り替え".into(),
+        label: i18n::text("accounts-switch-title").into(),
         icon: "arrow-left-right",
-        disabled: refused(m, s).map(Into::into),
+        disabled: refused(m, s).map(|why| i18n::text(why).into()),
         run: |root, window, cx| root.ask_switch_account(window, cx),
     })
 }
@@ -121,7 +118,7 @@ pub struct SwitchAccount {
 impl SwitchAccount {
     pub(super) fn connection_lost(&mut self) {
         if self.busy.take().is_some() {
-            self.error = Some(LOST.into());
+            self.error = Some(lost());
         }
     }
 
@@ -131,11 +128,8 @@ impl SwitchAccount {
         if result.ok {
             return Some(true);
         }
-        let error = result
-            .error
-            .as_deref()
-            .unwrap_or("アカウントを切り替えられませんでした。");
-        self.error = Some(error.to_owned().into());
+        let error = (result.error.clone()).unwrap_or_else(|| i18n::text("accounts-switch-failed").into());
+        self.error = Some(error.into());
         Some(false)
     }
 
@@ -233,7 +227,7 @@ pub(super) fn render(
             move |this, _, cx| this.pick_switch_account(&id, cx),
         )
     });
-    let error = d.error.clone().or(blocked.map(Into::into));
+    let error = (d.error.clone()).or_else(|| blocked.map(|why| i18n::text(why).into()));
     div()
         .flex()
         .flex_col()
@@ -241,7 +235,7 @@ pub(super) fn render(
             div()
                 .tw_text_base()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child("アカウントを切り替え"),
+                .child(i18n::text("accounts-switch-title")),
         )
         .child(
             div()
@@ -253,7 +247,7 @@ pub(super) fn render(
                 .tw_text_sm()
                 .text_color(MUTED_FG())
                 .child(about(hibernated))
-                .children(own.map(|name| format!("今のアカウント：{name}"))),
+                .children(own.map(|name| i18n::text_with("accounts-switch-current", [("name", name.into())]))),
         )
         .child(div().mt_4().flex().flex_col().gap(px(6.)).children(rows))
         .children(error_text(error).map(|e| div().debug_selector(|| "switch-account-error".into()).mt_3().child(e)))
@@ -267,7 +261,7 @@ pub(super) fn render(
                     div()
                         .debug_selector(|| "switch-account-cancel".into())
                         .child(pressable_button(
-                            secondary("switch-account-cancel", "キャンセル", free),
+                            secondary("switch-account-cancel", i18n::text("common-cancel"), free),
                             focus.get(&Control::Cancel),
                             free,
                             cx,
@@ -280,7 +274,11 @@ pub(super) fn render(
                         .child(pressable_button(
                             primary(
                                 "switch-account-confirm",
-                                if free { "切り替える" } else { "切り替え中…" },
+                                i18n::text(if free {
+                                    "accounts-switch-run"
+                                } else {
+                                    "accounts-switch-running"
+                                }),
                                 ready,
                             ),
                             focus.get(&Control::Confirm),
@@ -327,7 +325,7 @@ impl Root {
     }
 
     /// The dialog's 「切り替える」: `session.switchAccount`, answered by the session's gasho-daemon once the session has
-    /// started again with the account, or else after [`WAIT`] with [`NO_REPLY`].
+    /// started again with the account, or else after [`WAIT`] with that there was no answer.
     fn send_switch_account(&mut self, cx: &mut Context<Self>) {
         let Some(live) = self.live_mut() else {
             return;
@@ -354,7 +352,7 @@ impl Root {
                         cx.background_executor().timer(WAIT).await;
                         this.update(cx, |this, cx| {
                             let none = CommandResult {
-                                error: Some(NO_REPLY.into()),
+                                error: Some(i18n::text("common-no-reply").into()),
                                 ..Default::default()
                             };
                             this.dialog_result(&request_id, &none, cx);
@@ -594,7 +592,10 @@ mod window_tests {
     #[gpui::test]
     fn mid_turn_the_item_cannot_be_chosen_and_says_why(app: &mut TestAppContext) {
         let (root, cx, _next) = window(app, session(json!({"status": "busy"})), json!({}));
-        assert_eq!(item(&root, cx).and_then(|i| i.disabled).as_deref(), Some(IN_TURN));
+        assert_eq!(
+            item(&root, cx).and_then(|i| i.disabled).as_deref(),
+            Some(&*i18n::text(IN_TURN))
+        );
         click(&root, cx, "plus-menu-button");
         click(&root, cx, "plus-switch-account");
         assert!(dialog(&root, cx, |_| ()).is_none(), "nothing opens");
@@ -652,7 +653,7 @@ mod window_tests {
         cx.run_until_parked();
         assert_eq!(
             dialog(&root, cx, |d| (d.busy.is_some(), d.error.clone())),
-            Some((false, Some(NO_REPLY.into())))
+            Some((false, Some(i18n::text("common-no-reply").into())))
         );
     }
 }

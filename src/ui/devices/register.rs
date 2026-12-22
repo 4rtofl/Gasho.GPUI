@@ -6,7 +6,7 @@
 //! issued as it opens, once; it is copied by a click, counted down, and issued again once it has expired. Its tabs say
 //! what to do with it on a browser and on a working server, the first the one of the 「＋」 pressed.
 
-use gasho_gpui::{devices_cards, hub::PairingCode, usage::now_ms};
+use gasho_gpui::{devices_cards, hub::PairingCode, i18n, usage::now_ms};
 use gpui::{
     AnyElement, ClipboardItem, Context, Div, FontWeight, KeyDownEvent, SharedString, Window, div, prelude::*, px,
 };
@@ -124,7 +124,7 @@ impl Root {
     pub(in crate::ui) fn issue_code(&mut self, cx: &mut Context<Self>) {
         let sent = self.device_request(DeviceRequest::Pairing, cx);
         if let Some(d) = self.register_dialog() {
-            d.error = (!sent).then(|| "コードを発行できませんでした。".into());
+            d.error = (!sent).then(|| i18n::text("devices-code-failed").into());
         }
         cx.notify();
     }
@@ -180,7 +180,7 @@ pub(in crate::ui) fn render(
             .gap_3()
             .child(div().tw_text_sm().text_color(rgb(RED_400)).child(error))
             .child(pressable_button(
-                secondary("register-issue", "コードを発行", true),
+                secondary("register-issue", i18n::text("devices-code-new"), true),
                 focus.get(&Control::Issue),
                 true,
                 cx,
@@ -205,14 +205,14 @@ pub(in crate::ui) fn render(
                         RegisterTab::Browser => div()
                             .text_size(px(13.))
                             .text_color(MUTED_FG())
-                            .child("新しい端末で Gasho を開き、このコードを入力します。"),
+                            .child(i18n::text("devices-register-browser")),
                         RegisterTab::Machine => div()
                             .child(
                                 div()
                                     .debug_selector(|| "register-command-hint".into())
                                     .text_size(px(13.))
                                     .text_color(MUTED_FG())
-                                    .child("そのマシンで、このコマンドを実行します。"),
+                                    .child(i18n::text("devices-register-machine")),
                             )
                             .child(pressable_button(
                                 command_line("register-command", command.clone())
@@ -232,7 +232,7 @@ pub(in crate::ui) fn render(
             .mt_4()
             .tw_text_sm()
             .text_color(MUTED_FG())
-            .child("コードを発行しています…")
+            .child(i18n::text("devices-code-issuing"))
             .into_any_element()
     };
     div()
@@ -248,7 +248,7 @@ pub(in crate::ui) fn render(
                     div()
                         .tw_text_base()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("端末を登録"),
+                        .child(i18n::text("devices-register-title")),
                 )
                 .child(pressable_button(
                     icon_button("register-close").child(icon("x", 18., MUTED_FG())),
@@ -332,7 +332,10 @@ fn code_line(
                 .tw_text_xs()
                 .whitespace_nowrap()
                 .text_color(MUTED_FG())
-                .child(format!("あと {}:{:02}", left / 60, left % 60))
+                .child(i18n::text_with(
+                    "devices-code-left",
+                    [("time", format!("{}:{:02}", left / 60, left % 60).into())],
+                ))
         } else {
             div()
                 .flex()
@@ -340,14 +343,14 @@ fn code_line(
                 .gap_2()
                 .tw_text_xs()
                 .whitespace_nowrap()
-                .child(div().text_color(rgb(RED_400)).child("期限切れ"))
+                .child(div().text_color(rgb(RED_400)).child(i18n::text("devices-code-expired")))
                 .child(pressable_button(
                     div()
                         .id("register-again")
                         .cursor_pointer()
                         .text_color(FOREGROUND())
                         .hover_now(|s| s.underline())
-                        .child("新しいコードを発行"),
+                        .child(i18n::text("devices-code-again")),
                     focus.get(&Control::Issue),
                     true,
                     cx,
@@ -359,11 +362,11 @@ fn code_line(
 /// 「ブラウザ」 and 「working server」 (gasho-web's `Tabs.List`): only the tab picked takes the focus, and ← → Home End
 /// pick the other (Radix's `Tabs`).
 fn tabs(at: RegisterTab, focus: &DialogFocus, cx: &Context<Root>) -> Div {
-    let tab = |tab: RegisterTab, label: &'static str| {
+    let tab = |tab: RegisterTab, key: &'static str, label: &'static str| {
         let on = tab == at;
         let el = div()
-            .id(label)
-            .debug_selector(move || format!("register-tab-{label}"))
+            .id(key)
+            .debug_selector(move || format!("register-tab-{key}"))
             .flex_1()
             .h_8()
             .flex()
@@ -374,7 +377,7 @@ fn tabs(at: RegisterTab, focus: &DialogFocus, cx: &Context<Root>) -> Div {
             .text_color(if on { FOREGROUND() } else { MUTED_FG() })
             .when(on, |b| b.bg(SURFACE_HOVER()))
             .cursor_pointer()
-            .child(label)
+            .child(i18n::text(label))
             .on_click(cx.listener(move |this, _, _, cx| this.pick_register_tab(tab, cx)))
             // The keys reach only the tab picked, which has the focus.
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
@@ -400,6 +403,6 @@ fn tabs(at: RegisterTab, focus: &DialogFocus, cx: &Context<Root>) -> Div {
         .border_color(border())
         .bg(alpha(SURFACE_RAISED(), 0x80))
         .p_1()
-        .child(tab(RegisterTab::Browser, "ブラウザ"))
-        .child(tab(RegisterTab::Machine, "working server"))
+        .child(tab(RegisterTab::Browser, "browser", "devices-tab-browser"))
+        .child(tab(RegisterTab::Machine, "machine", "devices-tab-machine"))
 }

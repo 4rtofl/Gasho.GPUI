@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use gasho_gpui::bulk_update::{
-    ALL_NOTE, Outcome, UpdateAll, WAIT, changes_url, daemon_update_to, hub_outcome, items, targets, trial_label,
+    Outcome, UpdateAll, WAIT, all_note, changes_url, daemon_update_to, hub_outcome, items, targets, trial_label,
     update_outcome,
 };
 use gasho_gpui::state::{
@@ -160,7 +160,7 @@ fn the_dialog_names_each_update_and_what_waits_on_it() {
         list[1].changes.as_deref(),
         Some("https://github.com/4rtofl/Gasho.Hub/compare/hub-v1.3.0...hub-v1.4.0")
     );
-    assert!(ALL_NOTE.starts_with("上から順に"));
+    assert!(all_note().starts_with("上から順に"));
 }
 
 #[test]
