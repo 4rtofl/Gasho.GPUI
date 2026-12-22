@@ -1306,6 +1306,21 @@ struct DefaultModelCards {
     at: Option<usize>,
 }
 
+/// The card of the saved default model `current` while it is not among those offered, not to be picked (gasho-web's
+/// `missing`): Fable where only the Pro plan is, or a model no working server's list has.
+fn missing_model_card(current: &str) -> ModelCard {
+    let (name, why) = match current {
+        "fable" => ("Fable", "Pro プランでは使えません"),
+        _ => (current, "どの working server の一覧にもありません"),
+    };
+    ModelCard {
+        name: name.into(),
+        description: Some(why.into()),
+        disabled: true,
+        toggles: false,
+    }
+}
+
 /// The cards of a new session's default model from the working servers' `catalog` ([`model::arrange`]): 既定, the
 /// upper rows, and 「その他のモデル」 last, after which the other models are shown where `open`; closed, it names and
 /// marks the `current` one where that is among them. A default none of them is comes first, not to be picked.
@@ -1328,12 +1343,7 @@ fn default_model_cards(catalog: &[CatalogModel], current: Option<&str>, open: bo
     };
     let listed = current.is_none_or(|c| c == "default" || catalog.iter().any(|m| m.value == c));
     if let Some(current) = current.filter(|_| !listed) {
-        list.cards.push(ModelCard {
-            name: current.to_owned(),
-            description: Some("この working server の Claude Code の一覧にありません".into()),
-            disabled: true,
-            toggles: false,
-        });
+        list.cards.push(missing_model_card(current));
         list.picks.push(CardPick::Nothing);
         list.at = Some(0);
     }
@@ -1409,8 +1419,8 @@ fn catalog_model_cards(catalog: &[CatalogModel], page: &Page, cx: &Context<Root>
 }
 
 /// The cards of a new session's default model from [`model::MODELS`], where Claude Code's list is not picked from
-/// ([`default_model_cards`]): Fable among them where `offers_fable`. A default none of them is comes first, not to be
-/// picked (gasho-web's `missing`).
+/// ([`default_model_cards`]): Fable among them where `offers_fable`. A default none of them is comes first
+/// ([`missing_model_card`]).
 fn alias_model_cards(current: Option<&str>, offers_fable: bool) -> DefaultModelCards {
     let current = current.unwrap_or("default");
     let mut list = DefaultModelCards {
@@ -1438,18 +1448,7 @@ fn alias_model_cards(current: Option<&str>, offers_fable: bool) -> DefaultModelC
         list.picks.push(CardPick::Model(value));
     }
     if list.at.is_none() {
-        let (name, why) = if current == "fable" {
-            ("Fable", "Pro プランでは使えません")
-        } else {
-            (current, "どの working server の一覧にもありません")
-        };
-        let missing = ModelCard {
-            name: name.into(),
-            description: Some(why.into()),
-            disabled: true,
-            toggles: false,
-        };
-        list.cards.insert(0, missing);
+        list.cards.insert(0, missing_model_card(current));
         list.picks.insert(0, CardPick::Nothing);
         list.at = Some(0);
     }
