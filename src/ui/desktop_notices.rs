@@ -84,7 +84,7 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use gpui::{AppContext, Entity, TestAppContext};
+    use gpui::{App, AppContext, Entity};
     use serde_json::{Value, json};
 
     use super::super::tests::{hub_event, root_for_test};
@@ -95,9 +95,9 @@ mod tests {
     type Shown = Rc<RefCell<Vec<(String, String)>>>;
 
     /// The app's state with the notifications on, keeping what it shows.
-    fn recording(app: &mut TestAppContext) -> (Entity<Root>, Shown) {
+    fn recording(cx: &mut App) -> (Entity<Root>, Shown) {
         let shown = Shown::default();
-        let root = app.new(|cx| {
+        let root = cx.new(|cx| {
             let mut root = root_for_test("", "", cx);
             root.notify.enabled = true;
             root.desktop = Box::new({
@@ -134,14 +134,23 @@ mod tests {
         root.ws_event(snapshot(notifications), cx);
     }
 
+    /// Not a `#[gpui::test]`: a snapshot has the app icon's badge connect to D-Bus on a thread of its own, which that one
+    /// takes for a test that is not deterministic.
+    fn run(test: impl FnOnce(&mut Root, &Shown, &mut Context<Root>) + 'static) {
+        gpui_platform::headless().run(|cx| {
+            let (root, shown) = recording(cx);
+            root.update(cx, |root, cx| test(root, &shown, cx));
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
     fn done(session: &str) -> (String, String) {
         (session.into(), "応答が終わりました".into())
     }
 
-    #[gpui::test]
-    fn what_came_while_the_connection_was_lost_shows_once_as_it_is_back(app: &mut TestAppContext) {
-        let (root, shown) = recording(app);
-        root.update(app, |root, cx| {
+    #[test]
+    fn what_came_while_the_connection_was_lost_shows_once_as_it_is_back() {
+        run(|root, shown, cx| {
             let before = told("before", "s1", false);
             // The first connection: what it has came before the app was there to miss it.
             root.ws_event(snapshot(std::slice::from_ref(&before)), cx);
@@ -166,10 +175,9 @@ mod tests {
         });
     }
 
-    #[gpui::test]
-    fn the_first_connection_after_registering_again_shows_nothing(app: &mut TestAppContext) {
-        let (root, shown) = recording(app);
-        root.update(app, |root, cx| {
+    #[test]
+    fn the_first_connection_after_registering_again_shows_nothing() {
+        run(|root, shown, cx| {
             root.ws_event(snapshot(&[]), cx);
             let Screen::Connected(live) = &root.screen else {
                 unreachable!("the tests' window is connected")
