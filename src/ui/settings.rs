@@ -2864,6 +2864,42 @@ mod tests {
         .expect("a machine")
     }
 
+    // gasho-web's `missing` of `ClaudeDefaults`: a default saved that is not offered comes first, picked, by its name and
+    // why it is not to be picked: Fable where only the Pro plan is, any other for being in no working server's list.
+    #[test]
+    fn a_default_model_not_offered_is_named_with_why_before_the_aliases() {
+        let first = |list: &DefaultModelCards| {
+            let card = &list.cards[0];
+            (card.description.clone(), card.disabled, list.picks[0].clone())
+        };
+        let list = alias_model_cards(Some("claude-opus-4-1"), true);
+        assert_eq!(
+            card_names(&list),
+            ["claude-opus-4-1*", "既定", "Opus", "Fable", "Sonnet", "Haiku"]
+        );
+        let none_has_it = "どの working server の一覧にもありません";
+        assert_eq!(first(&list), (Some(none_has_it.into()), true, CardPick::Nothing));
+        assert_eq!(
+            list.picks[1..3],
+            [CardPick::Model(None), CardPick::Model(Some("opus".into()))]
+        );
+
+        let list = alias_model_cards(Some("fable"), false);
+        assert_eq!(card_names(&list), ["Fable*", "既定", "Opus", "Sonnet", "Haiku"]);
+        let on_pro = "Pro プランでは使えません";
+        assert_eq!(first(&list), (Some(on_pro.into()), true, CardPick::Nothing));
+
+        // Those offered are marked where they are, and Claude Code's own is 既定.
+        for (saved, names) in [
+            (Some("fable"), ["既定", "Opus", "Fable*", "Sonnet", "Haiku"]),
+            (Some("sonnet"), ["既定", "Opus", "Fable", "Sonnet*", "Haiku"]),
+            (Some("default"), ["既定*", "Opus", "Fable", "Sonnet", "Haiku"]),
+            (None, ["既定*", "Opus", "Fable", "Sonnet", "Haiku"]),
+        ] {
+            assert_eq!(card_names(&alias_model_cards(saved, true)), names, "{saved:?}");
+        }
+    }
+
     // 「設定の既定のモデルの一覧を、それから作る」: the working servers' lists, the first one's order, with Mythos 5.2
     // among the upper cards and 「その他のモデル」 as the last, which opens the others after it.
     #[test]
