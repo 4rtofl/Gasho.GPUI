@@ -1409,6 +1409,54 @@ fn catalog_model_cards(catalog: &[CatalogModel], page: &Page, cx: &Context<Root>
     model_cards("claude-model", list.cards, list.at, Some(pick), page, cx)
 }
 
+/// The cards of a new session's default model from [`model::MODELS`], where Claude Code's list is not picked from
+/// ([`default_model_cards`]): Fable among them where `offers_fable`. A default none of them is comes first, not to be
+/// picked (gasho-web's `missing`).
+fn alias_model_cards(current: Option<&str>, offers_fable: bool) -> DefaultModelCards {
+    let current = current.unwrap_or("default");
+    let mut list = DefaultModelCards {
+        cards: Vec::new(),
+        picks: Vec::new(),
+        at: None,
+    };
+    for (id, name, description) in model::MODELS {
+        if id == "fable" && !offers_fable {
+            continue;
+        }
+        if id == current {
+            list.at = Some(list.cards.len());
+        }
+        let (value, description) = match id {
+            "default" => (None, "working server の Claude Code の設定のまま"),
+            _ => (Some(id.to_owned()), description),
+        };
+        list.cards.push(ModelCard {
+            name: name.into(),
+            description: Some(description.into()),
+            disabled: false,
+            toggles: false,
+        });
+        list.picks.push(CardPick::Model(value));
+    }
+    if list.at.is_none() {
+        let (name, why) = if current == "fable" {
+            ("Fable", "Pro プランでは使えません")
+        } else {
+            (current, "どの working server の一覧にもありません")
+        };
+        let missing = ModelCard {
+            name: name.into(),
+            description: Some(why.into()),
+            disabled: true,
+            toggles: false,
+        };
+        list.cards.insert(0, missing);
+        list.picks.insert(0, CardPick::Nothing);
+        list.at = Some(0);
+    }
+    list
+}
+
 /// Claude Code's category: whether it is the default agent, and the model and effort level its new sessions start
 /// with (gasho-web's `ClaudeDefaults`).
 fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
@@ -1424,41 +1472,15 @@ fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
         .iter()
         .any(|m| m.claude_subscription_type.as_deref() == Some("pro"));
     let current = server.default_model.as_deref();
-    let models: Vec<_> = model::MODELS
-        .into_iter()
-        .filter(|&(id, ..)| offers_fable || id != "fable")
-        .collect();
-    let listed = models.iter().position(|&(id, ..)| id == current.unwrap_or("default"));
-    let unshown = listed.is_none().then(|| ModelCard {
-        name: "Fable".into(),
-        description: Some("Pro プランでは使えません".into()),
-        disabled: true,
-        toggles: false,
-    });
-    let first = usize::from(unshown.is_some());
-    let values: Vec<Option<&'static str>> = models.iter().map(|&(id, ..)| (id != "default").then_some(id)).collect();
-    let cards = unshown
-        .into_iter()
-        .chain(models.iter().map(|&(id, name, description)| ModelCard {
-            name: name.into(),
-            description: Some(if id == "default" {
-                "working server の Claude Code の設定のまま".into()
-            } else {
-                description.into()
-            }),
-            disabled: false,
-            toggles: false,
-        }))
-        .collect();
+    let DefaultModelCards { cards, picks, at } = alias_model_cards(current, offers_fable);
     let pick = settings.model.pending.is_none().then(|| {
         let listener = cx.listener(move |this, &i: &usize, _, cx| {
-            if let Some(&value) = i.checked_sub(first).and_then(|i| values.get(i)) {
-                this.set_default(Section::Model, value, cx)
+            if let Some(CardPick::Model(value)) = picks.get(i) {
+                this.set_default(Section::Model, value.as_deref(), cx)
             }
         });
         Rc::new(move |i, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as PickCard
     });
-    let at = Some(listed.map_or(0, |at| at + first));
     shown.push(card(
         (Section::Model as usize).to_string(),
         "モデル".into(),
