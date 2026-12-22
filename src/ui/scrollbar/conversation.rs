@@ -194,7 +194,7 @@ fn what_scrolls_in_the_conversation_has_a_thumb_where_it_overflows() {
         said("e0", "user", &shell),
         {"uuid": "e1", "role": "user", "compaction": "summary",
             "blocks": [{"type": "text", "text": paragraphs(60)}]},
-        // An agent's own, on its timeline and not in the card's activity.
+        // An agent's own, in a fold of its own and not in the card's activity.
         {"uuid": "e2", "role": "assistant", "isSidechain": true, "blocks": [
             {"type": "tool_use", "id": "t1", "name": "Bash", "input": "{\"command\":\"ls\"}"}
         ]},
@@ -206,13 +206,13 @@ fn what_scrolls_in_the_conversation_has_a_thumb_where_it_overflows() {
     let (root, cx) = window(&mut app, json!({}), entries, 900.);
     root.update(cx, |root, _| {
         let toggled = root.detail_mut().expect("the session is open").toggled.make_mut();
-        toggled.extend(["compaction-1", "tools-2-0", "2-0"].map(str::to_owned));
+        toggled.extend(["compaction-1", "2-0"].map(str::to_owned));
     });
     settle(&root, cx);
     has_one_down("shell-output-0");
     has_one_down("compaction-1-body");
-    assert_eq!(thumbs_on("step-body-2-0-0"), Some(vec![]), "the input, a line");
-    has_one_down("step-body-2-0-1");
+    assert_eq!(thumbs_on("fold-body-2-0-0"), Some(vec![]), "the input, a line");
+    has_one_down("fold-body-2-0-1");
     has_one_across("-code");
     has_one_across("-table");
 }
