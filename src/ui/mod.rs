@@ -2469,6 +2469,9 @@ pub struct Root {
     /// 「Ctrl+Enter で送信する」 as chosen in 「一般」: used only where the trial feature ctrl-enter-send is Gasho's
     /// ([`gasho_gpui::trial::CTRL_ENTER_SEND`]).
     ctrl_enter_send: bool,
+    /// The theme picked in 「表示」, drawn with whichever theme plugin is enabled; none until one is (theme-setting).
+    #[cfg(feature = "canary")]
+    picked_theme: Option<theme::builtin::BuiltinTheme>,
     window_active: bool,
     parts: parts::Parts,
 }
@@ -2485,8 +2488,10 @@ impl Root {
         }
         let saved = path.as_deref().ok().and_then(|path| config::load(path).ok().flatten());
         // The theme in use when the app was left, from the first frame on (gasho-web's index.html).
-        theme::set(saved.as_ref().map_or(&BTreeMap::new(), |c| &c.theme));
+        theme::set(&trial::theme_at_start(saved.as_ref()));
         theme::set_egpui_theme(cx);
+        #[cfg(feature = "canary")]
+        let picked_theme = settings::themes::picked(saved.as_ref());
         let chat_text_size = saved
             .as_ref()
             .and_then(|c| c.chat_text_size)
@@ -2695,6 +2700,8 @@ impl Root {
             chat_text_size,
             notify,
             ctrl_enter_send,
+            #[cfg(feature = "canary")]
+            picked_theme,
             window_active: window.is_window_active(),
             parts: parts::Parts::new(cx),
         };
@@ -6244,6 +6251,8 @@ impl Root {
             size: self.chat_text_size,
             notify: &self.notify,
             ctrl_enter_send: self.ctrl_enter_send,
+            #[cfg(feature = "canary")]
+            picked_theme: self.picked_theme,
             settings: &self.settings,
             inputs: &self.inputs,
             narrow: self.sidebar.narrow,
@@ -9093,6 +9102,7 @@ mod tests {
                             panel_flags: Default::default(),
                             outside_dismissed: Default::default(),
                             theme: Default::default(),
+                            picked_theme: None,
                             reactions_opened: Default::default(),
                             reactions_last: None,
                             session_header_hidden: false,
@@ -9436,6 +9446,8 @@ mod tests {
             chat_text_size: config::CHAT_TEXT_DEFAULT,
             notify: config::Notify::default(),
             ctrl_enter_send: false,
+            #[cfg(feature = "canary")]
+            picked_theme: None,
             window_active: false,
             parts: parts::Parts::new(cx),
         }

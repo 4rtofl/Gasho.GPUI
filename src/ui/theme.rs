@@ -19,6 +19,8 @@ use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots, TransitionE
 use super::fonts::mono_text;
 use super::icons::icon;
 
+#[cfg(feature = "canary")]
+pub(super) mod builtin;
 mod palette;
 pub use palette::*;
 

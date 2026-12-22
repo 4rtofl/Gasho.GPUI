@@ -73,6 +73,7 @@ pub fn pair(agent: &ureq::Agent, path: &Path, url: &str, name: &str, code: &str)
         outside_dismissed: saved.as_ref().map(|c| c.outside_dismissed.clone()).unwrap_or_default(),
         panel_flags: saved.as_ref().map(|c| c.panel_flags.clone()).unwrap_or_default(),
         theme: saved.as_ref().map(|c| c.theme.clone()).unwrap_or_default(),
+        picked_theme: saved.as_ref().and_then(|c| c.picked_theme.clone()),
         reactions_opened: saved.as_ref().map(|c| c.reactions_opened.clone()).unwrap_or_default(),
         reactions_last: saved.as_ref().and_then(|c| c.reactions_last.clone()),
         session_header_hidden: saved.as_ref().is_some_and(|c| c.session_header_hidden),
