@@ -27,8 +27,8 @@ use gasho_gpui::transcript_group::is_shell_input;
 use gpui::{App, FocusHandle, Keystroke, ScrollHandle, Window};
 
 use super::focus_ring::focus_by_last_input;
-use super::pickers::{Pickers, Tool};
-use super::{INPUT, Popover, Root, Screen};
+use super::pickers::{BACK, MORE, Pick, Pickers, Tool};
+use super::{History, INPUT, Popover, Root, Screen};
 
 /// The buttons of the toolbar that take the focus.
 pub(super) struct ToolbarFocus {
@@ -71,12 +71,42 @@ impl ToolbarFocus {
 }
 
 impl Root {
-    /// Nothing in the window has the focus, as what had it is no longer drawn: a button under the message box that
-    /// can no longer be pressed, or is gone, gives it up as a browser's `button` does (its focus fixup rule), and the
-    /// screen's first field takes the keys, as with nothing focused. Else the keys would come to the button once it is
-    /// back: Enter to the stop button that the send button turns into as it sends.
+    /// Nothing in the window has the focus, as what had it is no longer drawn: a button under the message box or around
+    /// the conversation, or one of the page shown, that can no longer be pressed, or is gone, gives it up as a browser's
+    /// `button` does (its focus fixup rule), and the screen's first field takes the keys, as with nothing focused. Else
+    /// the keys would come to the button once it is back: Enter to the stop button that the send button turns into as it
+    /// sends.
     pub(super) fn focus_lost(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
-        if self.toolbar_focus.has(window) {
+        // What is around it takes the keys as a control in it goes, as Radix's popover does: a conversation of the list
+        // while one opens again. The panel does as a folder opens from its list, whose rows go. So does what is around the
+        // buttons that ask whether to remove a chat or a Reaction, as they come and go: Tab goes on from there, as a
+        // browser's does from where a button was.
+        let history = self.open_history().filter(|history| history.stops.focused(window));
+        let around = match history {
+            Some(history) => Some(history.stops.get(History::LIST, cx)),
+            None => (self.files.stops.focused(window))
+                .then(|| self.panel_focus.clone())
+                .or_else(|| self.around_actions(window, cx)),
+        };
+        if let Some(around) = around.filter(|around| self.focus.contains(around, window)) {
+            window.focus(&around, cx);
+            window.on_next_frame(|window, _| window.refresh());
+            return;
+        }
+        let of_session = matches!(&self.screen, Screen::Connected(live) if live.detail.as_ref().is_some_and(|detail| {
+            detail.over.focused(window)
+                || detail.viewer_stops.focused(window)
+                || (live.shown_turns().is_some() && detail.stops.focused(window))
+        }));
+        if of_session
+            || history.is_some()
+            || self.toolbar_focus.has(window)
+            || self.sidebar.stops.focused(window)
+            || self.tab_sort.stops.focused(window)
+            || self.files.stops.focused(window)
+            || self.chat_stops().is_some_and(|chat| chat.focused(window))
+            || (self.reactions_open() && self.automations.stops.focused(window))
+        {
             window.blur(cx);
             // gpui draws nothing anew for what its focus-lost listeners do: the field takes the keys on the next frame.
             window.on_next_frame(|window, _| window.refresh());
@@ -394,11 +424,20 @@ impl Root {
             return false;
         }
         let at = self.list_keys.active.unwrap_or(0).min(n - 1);
+        let within = pickers.models[0].id == BACK;
         let to = match key {
             "down" => (at + 1) % n,
             "up" => (at + n - 1) % n,
             "home" => 0,
             "end" => n - 1,
+            "right" if pickers.models[at].id == MORE => {
+                self.pick_in_list(Pick::More(true), window, cx);
+                return true;
+            }
+            "left" | "escape" if within => {
+                self.pick_in_list(Pick::More(false), window, cx);
+                return true;
+            }
             "enter" | "space" => {
                 let pick = pickers.pick_model(&pickers.models[at].id);
                 self.pick_in_list(pick, window, cx);

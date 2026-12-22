@@ -4,15 +4,18 @@
 
 //! Text that is picked out with the mouse and copied, as a browser's text is (gasho-web's file panel shows its text in
 //! plain `span`s): the lines of the file panel's text view. Each line is a piece; a pick runs from a place in one piece
-//! to a place in another, and takes the line breaks between them.
+//! to a place in another, and takes the line breaks between them. Only the lines that show are drawn, so that it is not
+//! picked from as the conversation is ([`TextPicks`](super::conversation_pick::TextPicks)); two clicks pick a word and
+//! three a line, and a drag past the panel's edge scrolls it, as there.
 
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
     App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, Point,
-    SharedString, Styled, TextLayout, Window, fill, point, px, rgba, size,
+    ScrollHandle, SharedString, Styled, TextLayout, Window, fill, point, px, rgba, size,
 };
 
+use super::conversation_pick::{Unit, autoscrolled_to, boundary, word_in};
 use super::fonts::{MonoText, mono_text};
 
 /// The ground of what is picked, as the text fields draw it (white at 20%).
@@ -27,16 +30,26 @@ pub(super) struct Spot {
     pub(super) at: usize,
 }
 
-/// The pieces drawn in the last frame, where they were laid out.
-type Seen = Rc<RefCell<Vec<(usize, TextLayout)>>>;
+/// The pieces drawn in the last frame, their text and where they were laid out, of so many in the text.
+#[derive(Default)]
+struct Seen {
+    drawn: Vec<(usize, SharedString, TextLayout)>,
+    pieces: usize,
+}
 
 /// What is picked of a text, and where its pieces were drawn, for the mouse to pick by.
 #[derive(Default)]
 pub(super) struct Pick {
     /// Where the pick started, and where it goes to.
     pub(super) ends: Option<(Spot, Spot)>,
-    pub(super) dragging: bool,
-    seen: Seen,
+    /// What a drag from the press goes on by, and the word or the line it picked first.
+    unit: Unit,
+    base: Option<(Spot, Spot)>,
+    /// The button is held since the press.
+    dragging: bool,
+    /// Where the pointer was last dragged to since: nothing scrolls for the press alone.
+    pointer: Option<Point<Pixels>>,
+    seen: Rc<RefCell<Seen>>,
 }
 
 impl Pick {
@@ -60,9 +73,9 @@ impl Pick {
     /// The place under `position`, in the window, among the pieces drawn: the nearest of them, above or below them.
     pub(super) fn spot_at(&self, position: Point<Pixels>) -> Option<Spot> {
         let seen = self.seen.borrow();
-        let (piece, layout) = seen
-            .iter()
-            .min_by(|(_, a), (_, b)| distance(a.bounds(), position.y).total_cmp(&distance(b.bounds(), position.y)))?;
+        let (piece, _, layout) = (seen.drawn.iter()).min_by(|(_, _, a), (_, _, b)| {
+            distance(a.bounds(), position.y).total_cmp(&distance(b.bounds(), position.y))
+        })?;
         let bounds = layout.bounds();
         // Above or below the line, as on its first or last row.
         let y = position
@@ -77,16 +90,58 @@ impl Pick {
         })
     }
 
-    /// Starts picking at `position`, or with `extend`, moves the pick's end there.
-    pub(super) fn press(&mut self, position: Point<Pixels>, extend: bool) {
+    /// What the unit of the pick takes at `spot`: nothing by characters, else the word there, or the line with its
+    /// line break; at a line's end, its line break is the word.
+    fn unit_at(&self, spot: Spot) -> Option<(Spot, Spot)> {
+        let seen = self.seen.borrow();
+        let (_, text, _) = seen.drawn.iter().find(|(piece, ..)| *piece == spot.piece)?;
+        let at = boundary(text, spot.at);
+        let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+        let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+        let here = |at| Spot { piece: spot.piece, at };
+        let next = if end < text.len() {
+            Some(here(end + 1))
+        } else {
+            (spot.piece + 1 < seen.pieces).then_some(Spot {
+                piece: spot.piece + 1,
+                at: 0,
+            })
+        };
+        match (self.unit, next) {
+            (Unit::Character, _) => None,
+            (Unit::Word, Some(next)) if at == end => Some((here(at), next)),
+            (Unit::Word, _) => {
+                let word = word_in(&text[start..end], at - start, false)?;
+                Some((here(start + word.start), here(start + word.end)))
+            }
+            (Unit::Paragraph, next) => Some((here(start), next.unwrap_or(here(end)))),
+        }
+    }
+
+    /// Moves the pick's end to `spot`, by the unit it was picked by, as the conversation's.
+    fn extend_to(&mut self, spot: Spot) {
+        self.ends = match (self.base, self.unit_at(spot), self.ends) {
+            (Some((first, last)), Some((from, to)), _) => Some(if spot < first { (last, from) } else { (first, to) }),
+            (_, _, Some((start, _))) => Some((start, spot)),
+            (_, _, None) => Some((spot, spot)),
+        };
+    }
+
+    /// Starts picking at `position`: a place, or with two clicks a word, with three or more a line; or with `extend`,
+    /// moves the pick's end there.
+    pub(super) fn press(&mut self, position: Point<Pixels>, extend: bool, clicks: usize) {
         let Some(spot) = self.spot_at(position) else {
             return;
         };
-        self.ends = match self.ends {
-            Some((start, _)) if extend => Some((start, spot)),
-            _ => Some((spot, spot)),
-        };
+        if extend && self.ends.is_some() {
+            self.extend_to(spot);
+        } else {
+            self.unit = Unit::of(clicks);
+            self.base = self.unit_at(spot);
+            self.ends = Some(self.base.unwrap_or((spot, spot)));
+        }
         self.dragging = true;
+        self.pointer = None;
     }
 
     /// Moves the pick's end to `position` while the button is held. Whether the pick changed.
@@ -94,21 +149,53 @@ impl Pick {
         if !self.dragging {
             return false;
         }
-        let Some(spot) = self.spot_at(position) else {
+        self.pointer = Some(position);
+        let before = self.ends;
+        if let Some(spot) = self.spot_at(position) {
+            self.extend_to(spot);
+        }
+        self.ends != before
+    }
+
+    /// The button is let go of: the pointer moves the pick's end no more.
+    pub(super) fn release(&mut self) {
+        self.dragging = false;
+        self.pointer = None;
+    }
+
+    /// Where the pointer dragging would scroll the text to in `scroll`, a frame's step away.
+    pub(super) fn to_scroll(&self, scroll: &ScrollHandle) -> Option<Pixels> {
+        autoscrolled_to(scroll, self.pointer?)
+    }
+
+    /// Moves the pick's end to the pointer dragging in the text as it is drawn now, and scrolls the text by a frame's
+    /// step under it. Whether the next frame shows more of either.
+    pub(super) fn follow(&mut self, scroll: &ScrollHandle) -> bool {
+        let Some(pointer) = self.pointer else {
             return false;
         };
-        match &mut self.ends {
-            Some((_, end)) if *end != spot => {
-                *end = spot;
-                true
-            }
-            _ => false,
+        let moved = self.drag(pointer);
+        let to = self.to_scroll(scroll);
+        if let Some(to) = to {
+            scroll.set_offset(point(scroll.offset().x, to));
         }
+        moved || to.is_some()
+    }
+
+    /// Where the byte `at` of the piece `piece` was drawn, halfway down its line.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn place_in(&self, piece: usize, at: usize) -> Option<Point<Pixels>> {
+        let seen = self.seen.borrow();
+        let (_, _, layout) = seen.drawn.iter().find(|(drawn, ..)| *drawn == piece)?;
+        let place = layout.position_for_index(at)?;
+        Some(point(place.x, place.y + layout.line_height() / 2.))
     }
 
     /// Picks the whole of `pieces`.
     pub(super) fn all(&mut self, pieces: &[SharedString]) {
         if let Some(last) = pieces.len().checked_sub(1) {
+            self.unit = Unit::Character;
+            self.base = None;
             self.ends = Some((
                 Spot::default(),
                 Spot {
@@ -135,19 +222,23 @@ impl Pick {
         Some(text)
     }
 
-    /// A canvas drawn before the pieces, which forgets where they were drawn in the frame before.
-    pub(super) fn frame(&self) -> impl IntoElement + use<> {
+    /// A canvas drawn before the pieces, `pieces` in all, which forgets where they were drawn in the frame before.
+    pub(super) fn frame(&self, pieces: usize) -> impl IntoElement + use<> {
         let seen = self.seen.clone();
-        gpui::canvas(move |_, _, _| seen.borrow_mut().clear(), |_, _, _, _| {})
-            .absolute()
-            .size_0()
+        let forget = move |_, _: &mut Window, _: &mut App| {
+            let mut seen = seen.borrow_mut();
+            seen.drawn.clear();
+            seen.pieces = pieces;
+        };
+        gpui::canvas(forget, |_, _, _, _| {}).absolute().size_0()
     }
 
     /// The piece `piece`, `text`, with what is picked of it on its ground.
     pub(super) fn piece(&self, piece: usize, text: SharedString) -> PickText {
         PickText {
             picked: self.in_piece(piece, text.len()),
-            text: mono_text(text),
+            drawn: mono_text(text.clone()),
+            text,
             piece,
             seen: self.seen.clone(),
         }
@@ -166,10 +257,11 @@ fn distance(bounds: Bounds<Pixels>, y: Pixels) -> f32 {
 
 /// A piece of a text that is picked: [`mono_text`], with the ground of what is picked of it drawn under it.
 pub(super) struct PickText {
-    text: MonoText,
+    text: SharedString,
+    drawn: MonoText,
     piece: usize,
     picked: Option<(usize, usize, bool)>,
-    seen: Seen,
+    seen: Rc<RefCell<Seen>>,
 }
 
 impl Element for PickText {
@@ -191,7 +283,7 @@ impl Element for PickText {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        self.text.request_layout(id, inspector_id, window, cx)
+        self.drawn.request_layout(id, inspector_id, window, cx)
     }
 
     fn prepaint(
@@ -203,8 +295,9 @@ impl Element for PickText {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.text.prepaint(id, inspector_id, bounds, state, window, cx);
-        self.seen.borrow_mut().push((self.piece, self.text.layout().clone()));
+        self.drawn.prepaint(id, inspector_id, bounds, state, window, cx);
+        let drawn = (self.piece, self.text.clone(), self.drawn.layout().clone());
+        self.seen.borrow_mut().drawn.push(drawn);
     }
 
     fn paint(
@@ -218,12 +311,12 @@ impl Element for PickText {
         cx: &mut App,
     ) {
         if let Some((from, to, line_break)) = self.picked {
-            let layout = self.text.layout();
+            let layout = self.drawn.layout();
             for quad in picked_quads(layout, bounds, from, to, line_break) {
                 window.paint_quad(fill(quad, rgba(PICKED)));
             }
         }
-        self.text.paint(id, inspector_id, bounds, state, prepaint, window, cx);
+        (self.drawn).paint(id, inspector_id, bounds, state, prepaint, window, cx);
     }
 }
 
