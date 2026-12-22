@@ -46,6 +46,7 @@ use super::focus_ring::{self, FocusRingExt};
 use super::heatmap::activity_heatmap;
 use super::icons::icon;
 use super::pages;
+use super::reading;
 use super::screens::{self, SenjuOps};
 use super::scrollbar::ScrollbarsExt;
 use super::sortable::{Mode, Sorter};
@@ -1353,7 +1354,7 @@ impl Root {
             return;
         }
         let index = self.home_tiles.ids.iter().position(|&tile| tile == id).unwrap();
-        let to = match key.key.as_str() {
+        let to = match reading::along(&key.key) {
             "left" | "up" => index.checked_sub(1),
             "right" | "down" => Some(index + 1),
             "home" => Some(0),

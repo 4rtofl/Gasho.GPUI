@@ -43,6 +43,7 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::markdown_view::{self, Look};
 use super::reactions;
+use super::reading;
 use super::reply_card::{self, CardsOf};
 use super::theme::*;
 use super::{Detail, INPUT, Live, PAGE_QUERY, Pending, PendingState, Root, Route, Screen};
@@ -1051,8 +1052,7 @@ fn no_page(detail: &Detail, online: bool) -> NoPage {
 fn page_key(event: &KeyDownEvent) -> Option<isize> {
     match event.keystroke.key.as_str() {
         _ if event.keystroke.modifiers.modified() => None,
-        "left" => Some(-1),
-        "right" => Some(1),
+        key @ ("left" | "right") => Some(reading::step(key)),
         _ => None,
     }
 }

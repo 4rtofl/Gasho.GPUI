@@ -8,7 +8,7 @@
 
 use gpui::{Context, Keystroke};
 
-use super::{Root, Route, Screen, SidePanel};
+use super::{Root, Route, Screen, SidePanel, reading};
 
 /// Where the screen is, as gasho-web's hash holds it: the page, and the panel beside a session's conversation.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,7 +48,8 @@ impl Way {
         }
     }
 
-    /// A browser's keys for it: Alt+←/→, or ⌘[ / ⌘] on macOS, whose Option+←/→ move by words in a field.
+    /// A browser's keys for it: Alt+←/→ (the other way round where the screens are read from right to left), or ⌘[ / ⌘]
+    /// on macOS, whose Option+←/→ move by words in a field.
     pub(super) fn of_key(keystroke: &Keystroke) -> Option<Self> {
         let m = keystroke.modifiers;
         let (held, back, forward) = if cfg!(target_os = "macos") {
@@ -59,7 +60,7 @@ impl Way {
         if !held || m.number_of_modifiers() != 1 {
             return None;
         }
-        match keystroke.key.as_str() {
+        match reading::along(&keystroke.key) {
             key if key == back => Some(Self::Back),
             key if key == forward => Some(Self::Forward),
             _ => None,

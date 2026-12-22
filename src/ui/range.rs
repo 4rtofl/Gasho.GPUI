@@ -4,15 +4,17 @@
 
 //! A browser's slider (`<input type="range">`), as gasho-web's settings have it (`h-6 min-w-0 flex-1
 //! accent-foreground`): a track whose part up to the thumb is in the accent color, and a round thumb, `min` on the left
-//! and `max` on the right, by steps of 1. ←/↓ take it a step lower, →/↑ a step higher, Page Down and Page Up a tenth of
-//! the way (a step at least), Home and End to the ends; a press on it takes it to the step nearest, and so does a drag.
-//! The browser draws its own: this one is a 4px track and a 16px thumb in its place.
+//! and `max` on the right, by steps of 1. ←/↓ take it a step lower, →/↑ a step higher (← and → the other way round
+//! where the screens are read from right to left), Page Down and Page Up a tenth of the way (a step at least), Home and
+//! End to the ends; a press on it takes it to the step nearest, and so does a drag. The browser draws its own: this one
+//! is a 4px track and a 16px thumb in its place.
 
 use std::rc::Rc;
 
 use gpui::{App, FocusHandle, KeyDownEvent, MouseButton, MouseMoveEvent, Window, div, prelude::*, px, relative};
 
 use super::focus_ring::FocusRingExt;
+use super::reading;
 use super::theme::{FOREGROUND, alpha};
 
 /// The thumb's size; its centre goes from half of it in from the left to half of it in from the right.
@@ -28,7 +30,7 @@ pub(super) type OnChange = Rc<dyn Fn(u16, &mut Window, &mut App)>;
 /// Where `key` takes the slider from `value`, between `min` and `max`: none for a key it does not take.
 fn stepped(key: &str, value: u16, min: u16, max: u16) -> Option<u16> {
     let page = ((max - min) / 10).max(1);
-    Some(match key {
+    Some(match reading::along(key) {
         "left" | "down" => value.saturating_sub(1).max(min),
         "right" | "up" => (value + 1).min(max),
         "pagedown" => value.saturating_sub(page).max(min),

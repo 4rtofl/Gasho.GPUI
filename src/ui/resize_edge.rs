@@ -16,7 +16,7 @@ use gpui::{
 
 use super::anim::{TransitionExt, mix_oklab};
 use super::theme::alpha;
-use super::{Root, focus_ring, sidebar, tooltip};
+use super::{Root, focus_ring, reading, sidebar, tooltip};
 
 /// How far ←/→ move a focused edge.
 const STEP: f32 = 8.;
@@ -112,7 +112,7 @@ impl EdgeFocus {
 
 /// The step ←/→ move an edge by: out of its pane, or into it.
 fn step(keystroke: &Keystroke, pane: Pane) -> Option<f32> {
-    let towards = match keystroke.key.as_str() {
+    let towards = match reading::along(&keystroke.key) {
         "left" => -1.,
         "right" => 1.,
         _ => return None,
