@@ -31,7 +31,7 @@ use super::dialogs::RemoveInTurn;
 use super::focus_ring::FocusRingExt;
 use super::icons::icon;
 use super::session_tabs::Unread;
-use super::tab_stops::{self, BUTTON_KEYS, KeyedExt, Stop, act};
+use super::tab_stops::{self, BUTTON_KEYS, KeyedExt, Stop, Stops, act, on_keys};
 use super::theme::{
     AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, NEUTRAL_400, NEUTRAL_DOT, Ping, RADIUS_LG, RADIUS_MD, RING,
     SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, StatusDot, TwShadow, TwText, UNKNOWN_DOT, alpha, dot, status_dot,
@@ -924,7 +924,7 @@ pub enum TopBar {
 /// sidebar over the page, what `shows`, and 「再接続中…」 while the connection is down (`connected`: up). While the
 /// window has the app's titlebar, the window's buttons are at its right, and it drags the window where nothing is
 /// pressed.
-pub fn render_top_bar(connected: bool, shows: TopBar, cx: &Context<Root>) -> impl IntoElement + use<> {
+pub fn render_top_bar(connected: bool, shows: TopBar, stops: &Stops, cx: &Context<Root>) -> impl IntoElement + use<> {
     let controls = window_controls::shown();
     let trigger =
             // `dark:text-neutral-400 transition-colors dark:hover:bg-neutral-800 dark:hover:text-white`.
@@ -939,6 +939,12 @@ pub fn render_top_bar(connected: bool, shows: TopBar, cx: &Context<Root>) -> imp
                 })
                 .icon(|size, color| icon("panel-left", f32::from(size), color).into_any_element())
                 .on_click(cx.listener(|this, _, _, cx| this.open_drawer(cx)));
+    // egpui's keeps the focus of its button to itself: what is around it tells that it has the keys.
+    let around = stops
+        .stop("sidebar-open", cx)
+        .around(div().id("sidebar-opener"))
+        .flex_none();
+    let trigger = on_keys(around, BUTTON_KEYS, act(cx, |this, _, cx| this.open_drawer(cx))).child(trigger);
     let bar = div()
         .debug_selector(|| "top-bar".into())
         .relative()

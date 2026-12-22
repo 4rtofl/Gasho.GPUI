@@ -295,7 +295,7 @@ pub(super) fn presses<E: StatefulInteractiveElement>(
 }
 
 /// `control`, doing `act` as one of `keys` goes down with the focus in it.
-fn on_keys<E: InteractiveElement>(
+pub(super) fn on_keys<E: InteractiveElement>(
     control: E,
     keys: &'static [&'static str],
     act: impl Fn(&mut Window, &mut App) + 'static,
@@ -433,6 +433,10 @@ impl Root {
         };
         (self.accounts.open && self.accounts.has_focus(window, cx))
             || (!self.sidebar.narrow && self.sidebar.stops.focused(window))
+            // The button that opens the drawer, which gives the keys back as it does.
+            || (self.sidebar.narrow
+                && !self.sidebar.drawer
+                && (window.focused(cx)).is_some_and(|focused| self.sidebar.stops.holding(&focused, window).is_some()))
             || (matches!(live.route, Route::Session { .. } | Route::Worktree { .. })
                 && self.tab_sort.stops.focused(window))
             || self.open_history().is_some_and(|history| history.stops.focused(window))
