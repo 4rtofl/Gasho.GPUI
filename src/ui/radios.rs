@@ -19,6 +19,9 @@ use super::dialogs::next_stop;
 use super::tab_stops::reveal;
 use super::{Root, ScrollFocus};
 
+/// What picks one of a group.
+type Pick = Rc<dyn Fn(&usize, &mut Window, &mut App)>;
+
 /// A group being drawn.
 pub(super) struct Radios {
     /// Whether each can be picked now.
@@ -31,7 +34,7 @@ pub(super) struct Radios {
     /// Where each is drawn, to bring the one an arrow picks into the view of `scroll`.
     drawn: Rc<[ScrollHandle]>,
     scroll: ScrollHandle,
-    pick: Rc<dyn Fn(&usize, &mut Window, &mut App)>,
+    pick: Pick,
 }
 
 impl Radios {
