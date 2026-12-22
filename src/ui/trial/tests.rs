@@ -15,6 +15,7 @@ use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px
 use serde_json::json;
 
 use super::super::dialogs::Dialog;
+use super::super::fonts::laid_out;
 use super::super::parts::window_for_test;
 #[cfg(not(feature = "canary"))]
 use super::super::session_tabs::{Unread, session_status_dot};
@@ -317,4 +318,61 @@ fn gasho_canary_registers_repositories_in_the_sidebar_s_panel() {
     pick_register_in_palette(&root, cx);
     assert!(drawn(cx, "repo-add-panel"));
     assert!(!closes_dialog(&root, cx, |_| true));
+}
+
+/// How many colors the code block of a reply and a line of a file are drawn in, both of Rust.
+fn colors_of_code(root: &Entity<Root>, cx: &mut VisualTestContext) -> (usize, usize) {
+    let colors = |text: &str| {
+        let seen = laid_out::take();
+        let (_, pieces) = (seen.iter().rev())
+            .find(|(laid, _)| laid.as_ref() == text)
+            .unwrap_or_else(|| panic!("{text:?} is drawn"));
+        let mut colors: Vec<_> = pieces.iter().map(|(_, color)| *color).collect();
+        colors.dedup();
+        // None of its own: all in the window's.
+        colors.len().max(1)
+    };
+    let code = "// a note\nlet name = \"text\";";
+    let entry = json!({
+        "uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": format!("```rust\n{code}\n```")}]
+    });
+    let file = json!({
+        "path": "a.rs", "size": code.len(), "mtime": 0, "writable": true, "hash": "h1", "text": code
+    });
+    laid_out::take();
+    root.update(cx, |root, cx| {
+        let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+        let entries = vec![serde_json::from_value(entry).expect("an entry")];
+        assert!(transcript.apply_page("m1", "s1", entries, 0, 1, None, false));
+        transcript.loaded = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let block = colors(code);
+    root.update(cx, |root, cx| {
+        root.open_file("a.rs".into(), cx);
+        root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    (block, colors("let name = \"text\";"))
+}
+
+/// Gasho: a code is in one color in the conversation and in the files panel (code-highlight).
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_shows_a_code_in_one_color() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    assert_eq!(colors_of_code(&root, cx), (1, 1));
+}
+
+/// Gasho Canary: its comment, its keyword and its string have colors of their own.
+#[cfg(feature = "canary")]
+#[test]
+fn gasho_canary_shows_a_code_in_its_colors() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    // The comment, `let`, ` name = `, the string and `;`; without the comment in the file's line.
+    assert_eq!(colors_of_code(&root, cx), (6, 4));
 }
