@@ -2108,6 +2108,9 @@ fn line_number(i: usize, width: f32) -> gpui::Div {
 }
 
 #[cfg(all(test, target_os = "linux"))]
+mod key_tests;
+
+#[cfg(all(test, target_os = "linux"))]
 mod svg_tests {
     use std::time::Duration;
 

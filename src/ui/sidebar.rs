@@ -42,6 +42,8 @@ pub(super) mod add_repo;
 mod filter;
 pub(super) mod heading;
 pub(super) mod items;
+#[cfg(all(test, target_os = "linux"))]
+mod key_tests;
 pub(super) mod more;
 
 pub(super) use heading::{Launching, launch_menu_items};

@@ -10,10 +10,11 @@ use gpui::{Entity, Image, ImageFormat, Modifiers, MouseButton, TestAppContext, V
 use serde_json::{Value, json};
 
 use super::super::anim::set_motion_reduced;
-use super::super::test_hub::ws_hub;
-use super::super::tests::{bmp, connect_for_test};
+use super::super::tests::bmp;
 use super::super::{Detail, INPUT, MediaEntry, PAGE_QUERY, Popover, Root, Screen, SkillInfo};
-use super::session_tests::{at, press_and_let_go, redraw, round_from_the_box, session, tab};
+use super::session_tests::{
+    at, hub, press_and_let_go, redraw, round_from_the_box, session, settle, tab, tab_to, tab_until,
+};
 
 /// The session s1 with what `state` says of it.
 fn change(root: &Entity<Root>, cx: &mut VisualTestContext, state: Value) {
@@ -43,17 +44,6 @@ fn in_pages(root: &Entity<Root>, cx: &mut VisualTestContext, turns: Value) {
     redraw(root, cx);
 }
 
-/// A gasho-hub, which answers nothing: what waits for the next message of the types `kinds` sent to it.
-fn hub(root: &Entity<Root>, cx: &mut VisualTestContext, kinds: &'static [&'static str]) -> impl Fn() -> Value + use<> {
-    let (url, next) = ws_hub(kinds);
-    root.update(cx, |root, cx| {
-        connect_for_test(root, &url, cx);
-        // What was asked as it connected is not waited for: the conversation is as the test has it.
-        root.detail_mut().unwrap().loading = None;
-    });
-    next
-}
-
 fn detail<T>(root: &Entity<Root>, cx: &mut VisualTestContext, read: impl FnOnce(&Detail) -> T) -> T {
     root.read_with(cx, |root, _| read(root.detail_ref().expect("the session is open")))
 }
@@ -65,32 +55,6 @@ fn answers(root: &Entity<Root>, cx: &mut VisualTestContext) -> usize {
 
 fn message_box() -> String {
     format!("input {INPUT}")
-}
-
-/// The window drawn until what a control that went leaves to do is done: it gives up its focus, and the message box
-/// takes the keys.
-fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
-    for _ in 0..3 {
-        redraw(root, cx);
-    }
-}
-
-/// Tab pressed until the focus comes to where `there` says: where it is.
-fn tab_until(root: &Entity<Root>, cx: &mut VisualTestContext, there: impl Fn(&str) -> bool) -> String {
-    let mut gone = Vec::new();
-    for _ in 0..60 {
-        tab(root, cx, false);
-        let now = at(root, cx);
-        if there(&now) {
-            return now;
-        }
-        gone.push(now);
-    }
-    panic!("Tab did not come there: {gone:?}");
-}
-
-fn tab_to(root: &Entity<Root>, cx: &mut VisualTestContext, to: &str) {
-    tab_until(root, cx, |at| at == to);
 }
 
 /// Where Tab goes until it comes again to where it went first.

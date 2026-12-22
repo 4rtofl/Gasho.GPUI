@@ -323,6 +323,9 @@ pub(super) fn render_notice(notice: SharedString, narrow: bool, cx: &Context<Roo
         )
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod key_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;

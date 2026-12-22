@@ -2028,6 +2028,9 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
         })
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod key_tests;
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};

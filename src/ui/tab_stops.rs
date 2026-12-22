@@ -890,6 +890,53 @@ pub(super) mod session_tests {
         redraw(root, cx);
     }
 
+    /// A gasho-hub, which answers nothing: what waits for the next message of the types `kinds` sent to it.
+    pub(in crate::ui) fn hub(
+        root: &Entity<Root>,
+        cx: &mut VisualTestContext,
+        kinds: &'static [&'static str],
+    ) -> impl Fn() -> Value + use<> {
+        let (url, next) = ws_hub(kinds);
+        root.update(cx, |root, cx| {
+            connect_for_test(root, &url, cx);
+            // What was asked as it connected is not waited for: the conversation is as the test has it.
+            if let Some(detail) = root.detail_mut() {
+                detail.loading = None;
+            }
+        });
+        next
+    }
+
+    /// The window drawn until what a control that went leaves to do is done: it gives up its focus, and the message box
+    /// takes the keys.
+    pub(in crate::ui) fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        for _ in 0..3 {
+            redraw(root, cx);
+        }
+    }
+
+    /// Tab pressed until the focus comes to where `there` says: where it is.
+    pub(in crate::ui) fn tab_until(
+        root: &Entity<Root>,
+        cx: &mut VisualTestContext,
+        there: impl Fn(&str) -> bool,
+    ) -> String {
+        let mut gone = Vec::new();
+        for _ in 0..100 {
+            tab(root, cx, false);
+            let now = at(root, cx);
+            if there(&now) {
+                return now;
+            }
+            gone.push(now);
+        }
+        panic!("Tab did not come there: {gone:?}");
+    }
+
+    pub(in crate::ui) fn tab_to(root: &Entity<Root>, cx: &mut VisualTestContext, to: &str) {
+        tab_until(root, cx, |at| at == to);
+    }
+
     /// Where Tab (Shift+Tab, `back`) goes from the message box, round to it.
     pub(in crate::ui) fn round_from_the_box(
         root: &Entity<Root>,

@@ -2143,6 +2143,69 @@ mod root_tests {
         assert_eq!((row.left() - list.left(), list.right() - row.right()), (px(6.), px(6.)));
     }
 
+    // gasho-web's dialog (Radix's) holds Tab among its buttons and its box: the × of what was picked, then the box. Enter
+    // on a × goes back to that, and the box has the keys again.
+    #[gpui::test]
+    fn tab_goes_round_the_x_of_what_was_picked_and_the_box_and_enter_takes_it_off(app: &mut gpui::TestAppContext) {
+        let (root, cx) = palette_window(app);
+        let at = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| root.read(cx).focus_described(window, cx))
+        };
+        let press = |cx: &mut VisualTestContext, keys: &str| {
+            cx.simulate_keystrokes(keys);
+            cx.run_until_parked();
+        };
+        let (field, repo, place_chip) = (
+            format!("input {CLONE_QUERY}"),
+            "clone:clone-palette-chip-repo",
+            "clone:clone-palette-chip-place",
+        );
+        cx.update(|window, cx| root.update(cx, |root, cx| root.open_clone_palette(window, cx)));
+        cx.run_until_parked();
+        // Nothing is picked: the box alone.
+        press(cx, "tab");
+        assert_eq!(at(&root, cx), field);
+        press(cx, "shift-tab");
+        assert_eq!(at(&root, cx), field);
+
+        let to_the_name = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| root.set_value(CLONE_QUERY, "owner/repo", cx));
+            cx.run_until_parked();
+            for _ in 0..2 {
+                cx.simulate_keystrokes("enter");
+                cx.run_until_parked();
+            }
+            assert!(matches!(step(root, cx), Step::Name { .. }));
+        };
+        to_the_name(&root, cx);
+        press(cx, "shift-tab");
+        assert_eq!(at(&root, cx), place_chip);
+        press(cx, "shift-tab");
+        assert_eq!(at(&root, cx), repo);
+        press(cx, "shift-tab");
+        assert_eq!(at(&root, cx), field, "round to the box");
+        press(cx, "tab");
+        assert_eq!(at(&root, cx), repo);
+        press(cx, "tab");
+        assert_eq!(at(&root, cx), place_chip);
+        press(cx, "enter");
+        assert_eq!(
+            step(&root, cx),
+            Step::Place {
+                repo: picked("owner/repo")
+            }
+        );
+        assert_eq!(at(&root, cx), field, "the box has the keys again");
+
+        press(cx, "shift-tab");
+        assert_eq!(at(&root, cx), repo);
+        press(cx, "space");
+        assert_eq!(step(&root, cx), Step::Repo);
+        assert_eq!(at(&root, cx), field);
+        // In the box, Enter picks its row as before.
+        to_the_name(&root, cx);
+    }
+
     // Enter picks the row, Backspace in the empty box goes back, ↑↓ go round; the clone, its answers, and what is next.
     #[gpui::test]
     fn the_keys_go_through_the_steps_as_gasho_web_s(app: &mut gpui::TestAppContext) {
