@@ -77,11 +77,11 @@ impl Stop {
     /// What gives the keys to the control it is a child of, which takes the mouse itself: Tab comes to it, and one of
     /// `keys` going down does `act`. A press of the mouse on the control leaves the focus where it was, as the control
     /// takes none of its own. The control is ringed by its caller, with the stop's focus.
-    pub(super) fn holder(
+    pub(super) fn holder<F: Fn(&mut Window, &mut App) + 'static>(
         &self,
         keys: &'static [&'static str],
-        act: impl Fn(&mut Window, &mut App) + 'static,
-    ) -> impl IntoElement + use<> {
+        act: F,
+    ) -> impl IntoElement + use<F> {
         self.drawn(div().id(&self.focus))
             .absolute()
             .top_0()

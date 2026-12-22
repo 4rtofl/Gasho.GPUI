@@ -15,7 +15,7 @@ use super::super::tab_stops::session_tests::{
 use super::super::{Root, SidePanel};
 
 /// The window of [`session`] on s1, the folder `path` open beside it, which lists `entries`.
-fn window(app: &mut TestAppContext, path: &str, entries: Value) -> (Entity<Root>, &mut VisualTestContext) {
+fn window<'a>(app: &'a mut TestAppContext, path: &str, entries: Value) -> (Entity<Root>, &'a mut VisualTestContext) {
     let (root, cx) = session(app, true, json!([]), json!([]));
     root.update(cx, |root, cx| root.open_folder(path.into(), cx));
     list(&root, cx, path, entries);
