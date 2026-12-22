@@ -264,8 +264,13 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             tile: VIOLET_600,
             value,
             default: false,
-            scope: Some(EVERY_DEVICE),
-            words: String::new(),
+            // With the card of how the items show, which this device keeps, each card says where it is kept.
+            scope: (!super::super::trial::ITEM_LOOK).then_some(EVERY_DEVICE),
+            words: if super::super::trial::ITEM_LOOK {
+                "サイドバーの項目の表示 名前も出す アイコンだけ タイル".to_owned()
+            } else {
+                String::new()
+            },
         });
     }
     let plugins = super::super::plugins::with_settings(live);
