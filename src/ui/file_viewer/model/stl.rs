@@ -34,7 +34,7 @@ pub(super) fn read(bytes: &[u8]) -> Read<Model> {
         read_text(bytes, &mut shape, &mut known)?;
     } else {
         let triangles = end.and_then(|end| bytes.get(HEAD..end)).ok_or(BROKEN)?;
-        for triangle in triangles.chunks_exact(TRIANGLE) {
+        for triangle in triangles.as_chunks::<TRIANGLE>().0 {
             let number = |at: usize| f32::from_le_bytes(from_fn(|byte| triangle[at + byte]));
             let corners = from_fn(|corner| from_fn(|axis| number(12 + corner * 12 + axis * 4)));
             add(corners, &mut shape, &mut known)?;

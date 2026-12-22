@@ -171,9 +171,8 @@ pub(in crate::ui::file_viewer) fn draw(
             })
             .collect();
         // All of them are waited for, also once one has stopped.
-        bands
-            .into_iter()
-            .fold(true, |drawn, band| band.join().unwrap_or(false) && drawn)
+        let drawn: Vec<bool> = bands.into_iter().map(|band| band.join().unwrap_or(false)).collect();
+        drawn.into_iter().all(|drawn| drawn)
     });
     drawn.then_some(picture)
 }
@@ -400,8 +399,8 @@ impl Band {
                 }
             }
             let [red, green, blue, hides] = sum;
-            if hides > 0 {
-                *pixel = [blue / hides, green / hides, red / hides, hides / samples].map(|channel| channel as u8);
+            if let Some(blue_mean) = blue.checked_div(hides) {
+                *pixel = [blue_mean, green / hides, red / hides, hides / samples].map(|channel| channel as u8);
             }
         }
     }
