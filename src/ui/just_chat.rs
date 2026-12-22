@@ -53,6 +53,18 @@ struct Opened {
     conversation: Conversation,
     error: Option<String>,
     warning: Option<String>,
+    given: Given,
+}
+
+/// How the chat was given its session, which the words that it could not be kept in the list begin with.
+#[derive(Clone, Copy, Default)]
+enum Given {
+    Launched,
+    Resumed,
+    /// It went on under another id (`/clear`). gasho-web keeps that one without a word if it cannot; here the chat then
+    /// has the button that tries again, and so it says why.
+    #[default]
+    Renewed,
 }
 
 struct Starting {
@@ -137,7 +149,11 @@ impl ChatPage {
             && let Some(before) = self.chats.remove(key)
             && self.unattached.contains_key(key)
         {
-            self.opened(key).error = before.error;
+            *self.opened(key) = Opened {
+                error: before.error,
+                given: before.given,
+                ..Opened::default()
+            };
         }
         self.page = page;
         self.editing = false;
@@ -198,6 +214,14 @@ impl ChatPage {
             Page::Chat(key) => Some(key),
             _ => None,
         }
+    }
+
+    /// The chat could not be removed: it says `why`, and asks whether to no more, as on gasho-web.
+    fn not_removed(&mut self, key: &Key, why: String) {
+        if self.selected() == Some(key) {
+            self.confirm_remove = false;
+        }
+        self.opened(key).error = Some(why);
     }
 
     /// The chat the first screen started opens, once its session started or could not, as gasho-web's opens it then.
@@ -516,7 +540,9 @@ impl Root {
                         state
                             .fresh
                             .insert((key.machine.clone(), session_id.clone()), Instant::now() + FRESH_FOR);
-                        state.opened(&key).conversation.started(Ok(()), Instant::now());
+                        let opened = state.opened(&key);
+                        opened.conversation.started(Ok(()), Instant::now());
+                        opened.given = if starting { Given::Launched } else { Given::Resumed };
                         self.chat_attach(key, session_id, cx);
                         cx.spawn(async move |this, cx| {
                             cx.background_executor().timer(FRESH_FOR).await;
@@ -544,8 +570,13 @@ impl Root {
                         state.put(&key.machine, chat);
                     }
                     Err(error) => {
-                        state.opened(&key).error =
-                            Some(format!("セッションをチャットの一覧に保存できませんでした。{error}"));
+                        let opened = state.opened(&key);
+                        let session = match opened.given {
+                            Given::Launched => "セッションは起動しましたが、",
+                            Given::Resumed => "会話は再開しましたが、",
+                            Given::Renewed => "セッションを",
+                        };
+                        opened.error = Some(format!("{session}チャットの一覧に覚えられませんでした：{error}"));
                         state.unattached.insert(key, session_id);
                     }
                 }
@@ -565,7 +596,7 @@ impl Root {
                         Phase::OpenFailed("チャットのセッションを終了しました。".into());
                     self.chat_remove(key, cx);
                 }
-                Err(error) => state.opened(&key).error = Some(format!("セッションを終了できませんでした：{error}")),
+                Err(error) => state.not_removed(&key, format!("セッションを終了できませんでした：{error}")),
             },
             Operation::Remove(key) => match result {
                 Ok(_) => {
@@ -579,7 +610,7 @@ impl Root {
                         state.select(Page::Latest);
                     }
                 }
-                Err(error) => state.opened(&key).error = Some(error),
+                Err(error) => state.not_removed(&key, error),
             },
         }
         cx.notify();
@@ -699,6 +730,9 @@ impl Root {
                         self.show_session(&key.machine, &id, Route::JustChat, cx);
                     }
                     if attach {
+                        if let Some(live) = self.chat_live() {
+                            live.chat.opened(&key).given = Given::Renewed;
+                        }
                         self.chat_attach(key, id, cx);
                     }
                 }
@@ -875,6 +909,24 @@ impl Root {
         }
     }
 
+    /// The field of the open chat's new name says the name it has now, and takes nothing while it is saved (gasho-web's
+    /// `placeholder={title} disabled={busy}`). It keeps the focus then, which a browser takes from what is disabled: the
+    /// next field here is the message box, and Enter pressed once more would send what is written there.
+    pub(super) fn sync_chat_name(&mut self, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else { return };
+        if !live.chat.editing {
+            return;
+        }
+        let Some(key) = live.chat.selected() else { return };
+        let Some(chat) = live.chat.chat(key) else { return };
+        let name = title(chat, chat_session(live, key, chat)).to_owned();
+        let saving = (live.chat.pending.values()).any(|o| matches!(o, Operation::Rename(of) if of == key));
+        self.inputs[RENAME].update(cx, |input, cx| {
+            input.set_placeholder(name, cx);
+            input.set_read_only(saving);
+        });
+    }
+
     pub(super) fn chat_cancel_rename(&mut self, cx: &mut Context<Self>) -> bool {
         if self.chat_open()
             && let Some(live) = self.chat_live()
@@ -975,6 +1027,20 @@ impl Root {
     }
 }
 
+/// Why the working server chosen was not kept, as gasho-web's Just Chat says it: `error`, without the words the settings
+/// of the other plugins begin with, or gasho-web's own (`setShared`) where it gives no reason.
+fn not_kept(error: &str) -> String {
+    let why = error
+        .strip_prefix(super::plugins::Op::Setting.failure())
+        .unwrap_or(error);
+    let why = if why.is_empty() {
+        "値を保存できませんでした。"
+    } else {
+        why
+    };
+    format!("覚えられませんでした：{why}")
+}
+
 /// Just Chat's section of Gasho's settings, as gasho-web's Just Chat draws it there (`Settings`): the working server new
 /// chats start on, picked from a list where those offline cannot be picked, kept on the Gasho server for every screen.
 /// A chat already made goes on on the working server it was made on. `errors`: why the settings could not be changed,
@@ -1030,7 +1096,7 @@ pub(super) fn settings(
                 "新しいチャットを、この working server で起動する。今あるチャットは、作った working server で動き続ける。",
             ))
             .child(control)
-            .children(error.map(|error| div().tw_text_xs().text_color(rgb(RED_400)).child(error.clone())))
+            .children(error.map(|error| div().tw_text_xs().text_color(rgb(RED_400)).child(not_kept(error))))
             .into_any_element(),
     )
 }

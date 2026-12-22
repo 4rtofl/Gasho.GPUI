@@ -984,11 +984,6 @@ impl TableFit {
     }
 }
 
-/// `border-border/60`: a body row's line, white at 6%.
-fn border_60() -> gpui::Rgba {
-    alpha(0xffffff, 0x0f)
-}
-
 impl Element for TableFit {
     type RequestLayoutState = AnyElement;
     type PrepaintState = ();

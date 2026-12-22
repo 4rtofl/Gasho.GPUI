@@ -517,8 +517,7 @@ fn told_fold(key: &str, told: &str, open: bool, drawn: &Drawn<'_>, cx: &Context<
         .debug_selector(|| "working-told".into())
         .mt_2()
         .border_t_1()
-        // `border-border/60`.
-        .border_color(gpui::rgba(0xffffff0f))
+        .border_color(border_60())
         .pt(px(6.))
         .flex()
         .flex_col()

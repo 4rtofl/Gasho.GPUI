@@ -23,8 +23,8 @@ use super::fonts::cjk_in_sans;
 use super::md_input::{self, DisplayLine};
 use super::theme::NEUTRAL_500;
 use super::theme::{
-    BACKGROUND, FOREGROUND, MONO, MUTED_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL, SUBTLE_FG, SURFACE, SURFACE_RAISED,
-    TwText, border, border_hover, input_border,
+    BACKGROUND, FOREGROUND, MONO, MUTED_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL, RING, SUBTLE_FG, SURFACE, SURFACE_RAISED,
+    TwText, alpha, border, border_hover, input_border, with_ring,
 };
 
 pub(super) fn clipboard_images(item: ClipboardItem) -> Vec<Image> {
@@ -188,6 +188,8 @@ pub struct TextInput {
     pressed: Option<Point<Pixels>>,
     /// A code in a small field ([`Self::small_code`]).
     small_code: bool,
+    /// The name of a chat of Just Chat ([`Self::chat_name`]).
+    chat_name: bool,
     /// The clone palette's box ([`Self::palette_box`]).
     palette_box: bool,
     /// Drawn without a box of its own, in a box of the screen's (the palette's search box).
@@ -862,6 +864,7 @@ impl TextInput {
             follow_cursor: false,
             pressed: None,
             small_code: false,
+            chat_name: false,
             palette_box: false,
             bare: false,
             search: false,
@@ -1074,6 +1077,13 @@ impl TextInput {
     pub fn small_code(mut self) -> Self {
         self.small_code = true;
         self
+    }
+
+    /// The field of a chat's name, as gasho-web's Just Chat's `INPUT` with `maxLength={200}`: `h-7 rounded-md border
+    /// border-border px-2 text-sm focus-visible:ring-2 focus-visible:ring-ring/50`.
+    pub fn chat_name(mut self) -> Self {
+        self.chat_name = true;
+        self.max_len(200)
     }
 
     /// The box of the clone palette, drawn bare in it: `font-mono text-[15px]`, with a `placeholder:font-sans
@@ -2043,6 +2053,14 @@ impl Render for TextInput {
             // `h-7 px-2 text-xs`: 28 high, its 16 of a line in the middle of its border.
             .when(self.small_code, |b| {
                 b.h(px(28.)).px_2().py(px(5.)).font_family(MONO).tw_text_xs()
+            })
+            // 28 high, the 20 of a line in the middle of its border.
+            .when(self.chat_name, |b| {
+                b.h(px(28.))
+                    .px_2()
+                    .py(px(3.))
+                    .border_color(border())
+                    .when(focused, |b| b.shadow(with_ring(Vec::new(), 2., alpha(RING(), 0x80))))
             })
             .when(self.bare, |b| {
                 b.px_0().border_0().bg(gpui::transparent_black()).tw_text_base()

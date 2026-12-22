@@ -6,7 +6,7 @@
 //! worktree they were started from, narrowed to some repositories), and the button that folds it to its icons.
 
 use crate::ui::theme::rgb;
-use crate::ui::theme::{NEUTRAL_300, NEUTRAL_950};
+use crate::ui::theme::{NEUTRAL_300, NEUTRAL_900, NEUTRAL_950};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -72,7 +72,9 @@ pub(super) fn row_text() -> gpui::Rgba {
     NEUTRAL_400()
 }
 /// neutral-900: the ground of a row under the mouse.
-const ROW_HOVER: u32 = 0x171717;
+fn row_hover() -> gpui::Rgba {
+    NEUTRAL_900()
+}
 /// White at 4.5% and its ring at 25%: a row selected together with others, as Web marks it.
 const SELECTED_BG: u32 = 0xffffff0b;
 const SELECTED_RING: u32 = 0xffffff40;
@@ -837,7 +839,7 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
             c.border = SIDEBAR_BORDER().into();
             c.primary = FOREGROUND().into();
             c.muted = row_text().into();
-            c.hover_background = rgb(ROW_HOVER).into();
+            c.hover_background = row_hover().into();
             c.active_background = SECONDARY().into();
             c.badge_background = SECONDARY().into();
             c.title = SUBTLE_FG().into();
@@ -1012,10 +1014,10 @@ fn nav_row(id: impl Into<ElementId>, active: bool) -> Hovered<Stateful<Div>> {
 /// `AccountsButton`, `data-[state=open]:bg-neutral-900`).
 pub(super) fn button_row(id: impl Into<ElementId>, active: bool) -> Hovered<Stateful<Div>> {
     nav_row(id, active)
-        .when(active, |b| b.bg(rgb(ROW_HOVER)))
+        .when(active, |b| b.bg(row_hover()))
         .hover_now(move |b| {
             if !active {
-                b.bg(rgb(ROW_HOVER)).text_color(FOREGROUND())
+                b.bg(row_hover()).text_color(FOREGROUND())
             } else {
                 b
             }

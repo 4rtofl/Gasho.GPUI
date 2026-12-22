@@ -59,7 +59,7 @@ impl Op {
         }
     }
 
-    fn failure(self) -> &'static str {
+    pub(super) fn failure(self) -> &'static str {
         match self {
             Self::Enable | Self::Setting => "変えられませんでした。",
             Self::Put => "入れられませんでした。",
@@ -151,7 +151,7 @@ impl Plugins {
     /// What was waited for will not be answered: the connection is gone. The removals and the settings' changes that
     /// waited are not sent on the next one, and 「すべて更新」 does not go on.
     pub(super) fn connection_lost(&mut self) {
-        const LOST: &str = "接続が切れました。";
+        const LOST: &str = gasho_gpui::state::RESULT_LOST;
         let requests: Vec<String> = self.pending.values().map(|p| p.request_id.clone()).collect();
         for request_id in requests {
             let finished = self.finish(&request_id, false, Some(LOST.into()));

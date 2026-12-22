@@ -112,7 +112,7 @@ pub(super) struct Activity {
 
 /// `border-border/60`: the timeline's line and the edge of a step's parts.
 fn line() -> gpui::Rgba {
-    rgba(0xffffff0f)
+    border_60()
 }
 
 /// The activity, with no frame (`bare`): its header and the timeline. The header does not open (`toggles={false}`).

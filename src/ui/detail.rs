@@ -546,7 +546,7 @@ pub(super) const RISE: Tween = Tween::new(160, ease::FRAMER_EASE_IN_OUT);
 
 /// The borders and grounds of the folds of tool calls.
 fn fold_border() -> gpui::Rgba {
-    rgba(0xffffff0f)
+    border_60()
 }
 
 fn fold_ground() -> gpui::Rgba {
@@ -2623,7 +2623,8 @@ fn shell_card(
                         .overflow_y_scroll()
                         .px(px(14.))
                         .py(px(10.))
-                        .when(has_command, |b| b.border_t_1().border_color(fold_border()))
+                        // `border-white/[0.06]`, whatever the theme's border is.
+                        .when(has_command, |b| b.border_t_1().border_color(rgba(0xffffff0f)))
                         .bg(alpha(0x000000, 0x40))
                         .font_family(MONO)
                         .tw_text_xs_by(scale)

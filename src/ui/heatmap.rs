@@ -20,8 +20,10 @@ use gpui::{AnyElement, App, Hsla, Window, div, prelude::*};
 use super::ScrollFocus;
 use super::theme::{NEUTRAL_100, NEUTRAL_500, alpha};
 
-/// The colors of a cell: without use, then by the quarter of the days with use it is in.
-const LEVELS: [u32; 5] = [0x191919, 0x1c398e, 0x1447e6, 0x2b7fff, 0x8ec5ff];
+/// The colors of a cell with use, by the quarter of the days with use it is in.
+const LEVELS: [u32; 4] = [0x1c398e, 0x1447e6, 0x2b7fff, 0x8ec5ff];
+/// How much white a cell without use has over its ground, which a theme colors (`fill-white/[0.06]`).
+const EMPTY: f32 = 0.06;
 const WEEKS: usize = 53;
 const WEEKDAYS: [&str; 7] = ["日", "月", "火", "水", "木", "金", "土"];
 const MONTHS: [&str; 12] = [
@@ -118,7 +120,8 @@ fn summary(total: &str, weeks: usize, unit: &str) -> String {
 }
 
 fn colors(c: &mut ActivityHeatmapColors) {
-    c.levels = LEVELS.map(|color| Hsla::from(rgb(color)));
+    let [low, middle, high, top] = LEVELS.map(|color| Hsla::from(rgb(color)));
+    c.levels = [gpui::white().opacity(EMPTY), low, middle, high, top];
     c.summary = NEUTRAL_100().into();
     c.muted = NEUTRAL_500().into();
     c.cursor = Hsla::from(rgb(0xffffff));
