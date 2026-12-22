@@ -94,10 +94,11 @@ fn gasho_has_none_of_the_trial_features() {
 #[cfg(not(feature = "canary"))]
 #[test]
 fn gasho_is_in_japanese_with_no_languages_to_pick_from() {
-    let saved: gasho_gpui::config::Config =
-        serde_json::from_value(json!({"server": "http://127.0.0.1:7742", "language": "en"})).expect("the settings");
+    let saved = ["en", "tok"].map(|language| -> gasho_gpui::config::Config {
+        serde_json::from_value(json!({"server": "http://127.0.0.1:7742", "language": language})).expect("the settings")
+    });
     for os in [Some("en-US"), Some("ja-JP"), None] {
-        for saved in [Some(&saved), None] {
+        for saved in saved.iter().map(Some).chain([None]) {
             assert_eq!(language_at_start(saved, os), &JAPANESE, "{os:?}");
         }
     }
