@@ -165,8 +165,14 @@ fn written(tag: &str) -> BTreeMap<String, String> {
 // That each text is there at all: scripts/check-translations.ts.
 #[test]
 fn what_japanese_words_say_is_said_in_arabic_and_in_hebrew_by_words_of_theirs() {
-    // The units large numbers are cut short with are K, M, B and T in both.
-    let shared = ["number-units"];
+    // The units large numbers are cut short with are K, M, B and T in both, and dates only put days, months and years
+    // side by side.
+    let shared = [
+        "number-units",
+        "time-month-day",
+        "time-year-month",
+        "time-year-month-day",
+    ];
     let japanese = written("ja");
     for (tag, letters) in [("ar", '\u{0600}'..='\u{06ff}'), ("he", '\u{0590}'..='\u{05ff}')] {
         let texts = written(tag);

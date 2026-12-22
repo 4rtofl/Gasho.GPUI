@@ -313,5 +313,9 @@ pub(super) mod tests {
         assert_eq!(step(&key("left"), Pane::Panel), Some(8.));
         assert_eq!(step(&key("right"), Pane::Panel), Some(-8.));
         assert_eq!(step(&key("up"), Pane::Panel), None);
+        // The sidebar is on the right there, and the edge dragged is its left one (4rtofl/Gasho.Epic#1310).
+        i18n::use_language_on_this_thread(&i18n::ARABIC);
+        assert_eq!(step(&key("left"), Pane::Sidebar), Some(8.));
+        assert_eq!(step(&key("right"), Pane::Panel), Some(8.));
     }
 }

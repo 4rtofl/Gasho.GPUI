@@ -170,6 +170,8 @@ pub(super) fn range(
 
 #[cfg(test)]
 mod tests {
+    use gasho_gpui::i18n::{HEBREW, use_language_on_this_thread};
+
     use super::*;
 
     // A browser's range: a step with the arrows, a tenth of the way with Page Up and Page Down, the ends with Home and
@@ -191,5 +193,14 @@ mod tests {
         assert_eq!([at("pageup", 14), at("pagedown", 12)], [Some(15), Some(12)]);
         assert_eq!(stepped("pageup", 0, 0, 100), Some(10));
         assert_eq!(at("tab", 14), None);
+    }
+
+    // 4rtofl/Gasho.Epic#1310: the least is on the right there.
+    #[test]
+    fn left_takes_it_a_step_higher_on_screens_read_from_right_to_left() {
+        use_language_on_this_thread(&HEBREW);
+        let at = |key| stepped(key, 14, 12, 20);
+        assert_eq!([at("left"), at("up")], [Some(15), Some(15)]);
+        assert_eq!([at("right"), at("down")], [Some(13), Some(13)]);
     }
 }

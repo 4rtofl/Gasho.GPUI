@@ -136,6 +136,8 @@ impl Root {
 
 #[cfg(test)]
 mod tests {
+    use gasho_gpui::i18n::{ARABIC, use_language_on_this_thread};
+
     use super::*;
 
     #[test]
@@ -153,5 +155,14 @@ mod tests {
         for other in ["left", "ctrl-alt-left", "alt-shift-left", "alt-up", "ctrl-left"] {
             assert_eq!(key(other), None, "{other}");
         }
+        // As the arrows of the buttons point there; the brackets are where they were on the keyboard
+        // (4rtofl/Gasho.Epic#1310).
+        use_language_on_this_thread(&ARABIC);
+        let back = if cfg!(target_os = "macos") {
+            "cmd-["
+        } else {
+            "alt-right"
+        };
+        assert_eq!(key(back), Some(Way::Back));
     }
 }
