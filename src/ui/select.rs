@@ -117,6 +117,7 @@ impl RenderOnce for Select {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| Open::default());
         let Open { open, highlight } = *state.read(cx);
+        let open = open && self.pick.is_some();
         let enabled: Rc<[bool]> = self.options.iter().map(|option| option.enabled).collect();
         let selected = self.selected;
         let label = selected
@@ -125,8 +126,6 @@ impl RenderOnce for Select {
             .unwrap_or_default();
         let id = self.id.clone();
         let focused = self.focus.is_focused(window);
-        // Not left over a dialog that opened meanwhile and took the focus.
-        let open = open && focused && self.pick.is_some();
         let opening = {
             let state = state.clone();
             let enabled = enabled.clone();
@@ -418,17 +417,6 @@ mod tests {
         ] {
             assert_eq!(press(&field, cx, keys), want, "{keys}");
         }
-    }
-
-    // Drawn over the dialogs, the list is not left over one that takes the focus as it opens (Ctrl+N's launch form).
-    #[gpui::test]
-    fn the_list_goes_as_the_focus_leaves_the_field(app: &mut TestAppContext) {
-        let (field, cx) = field(app);
-        assert!(press(&field, cx, "enter").1);
-        cx.update(|window, cx| window.blur(cx));
-        field.update(cx, |_, cx| cx.notify());
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("s-list").is_none());
     }
 
     // Pressed, the field opens its list under it; an option not enabled is not picked, and a press outside closes it.
