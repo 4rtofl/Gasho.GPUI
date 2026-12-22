@@ -49,6 +49,8 @@ tabs-history-open = Open
 # Back to the home.
 tabs-home = Home
 tabs-session-account = This session’s account (not the default)
+# { $model }: the model asked for through an API key.
+tabs-session-api = This session’s API connection ({ $model })
 tabs-waiting = Waiting for you
 tabs-files = Files
 tabs-files-tip = Open the files in this session’s folder

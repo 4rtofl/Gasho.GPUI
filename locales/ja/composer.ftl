@@ -46,6 +46,7 @@ composer-chat-placeholder = メッセージを入力…
 composer-read-only = Gasho からは入力できません
 # A badge: what is written is a shell command.
 composer-shell = シェル
+composer-shell-tip = 「!」で始まる入力は、Claude Code のシェルモードで、そのままシェルのコマンドとして実行します
 # The send button, under the pointer.
 composer-send = 送信
 composer-send-run = 実行
@@ -116,13 +117,10 @@ composer-schedule-cancel = 取り消し
 # Takes away a message that failed.
 composer-schedule-dismiss = 消す
 # The message being written is to be sent at once again.
-composer-schedule-clear = 予約をやめる
 composer-schedule-no-files = 添付ファイルつきのメッセージは予約できません。添付を外すか、予約をやめてください。
 composer-schedule-past = 送る日時を過ぎました。日時を選び直してください。
 composer-schedule-not-kept = 予約できませんでした。
-composer-schedule-not-kept-why = 予約できませんでした: { $error }
 composer-schedule-not-canceled = 取り消せませんでした。
-composer-schedule-not-canceled-why = 取り消せませんでした: { $error }
 # The dialog that picks the time.
 composer-schedule-heading = メッセージを予約
 composer-schedule-edit-heading = 予約の日時を変更

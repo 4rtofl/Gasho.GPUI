@@ -41,7 +41,6 @@ senju-revoke = やめさせる
 # The button that opens the dialog below.
 senju-grant = 画面を許す
 senju-not-revoked = やめさせられませんでした。
-senju-connection-lost = 接続が切れたため、確かめられませんでした。
 
 ## The dialog that allows a session a screen
 

@@ -13,7 +13,7 @@ use std::rc::Rc;
 use gasho_gpui::dashboard::session_label;
 use gasho_gpui::i18n;
 use gasho_gpui::state::{
-    ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, CommandResult, QWEN, SessionInfo, SessionStatus, agent_name,
+    ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, CommandResult, QWEN, SessionInfo, SessionStatus, agent_name, not_connected,
 };
 use gasho_gpui::worktree::{self, shown_status};
 use gpui::{Context, FontWeight, HighlightStyle, SharedString, div, prelude::*, px};
@@ -272,9 +272,7 @@ impl Root {
     /// as the tabs are before it goes.
     fn send_removal(&mut self, machine: &str, session_id: &str, asked: bool) -> Result<String, SharedString> {
         let (label, after) = {
-            let live = self
-                .live_mut()
-                .ok_or_else(|| SharedString::from(i18n::text("common-hub-not-connected")))?;
+            let live = self.live_mut().ok_or_else(|| SharedString::from(not_connected()))?;
             let (m, session) = live
                 .machines
                 .session(machine, session_id)

@@ -8,7 +8,8 @@
 
 clone-launch-title = 新しいセッションを起動する
 clone-launch-note = working server でセッションを起動します。Gasho から入力できます。
-clone-launch-note-claude = working server で claude --remote-control を起動します。Gasho から入力でき、公式アプリからも操作できます。
+# { $command }: claude --remote-control, in the font of code.
+clone-launch-note-claude = working server で { $command } を起動します。Gasho から入力でき、公式アプリからも操作できます。
 clone-launch-no-server = 起動できる working server がありません。接続していて、セッションの端末を作れる working server が必要です（gasho-daemon の doctor の「端末」）。
 # Over the field that picks one.
 clone-launch-server = working server
@@ -41,13 +42,13 @@ clone-launch-new-folder-name = 選んだフォルダーの中に作るフォル�
 clone-launch-make = 作る
 clone-launch-making = 作っています…
 clone-launch-made = フォルダーを作って、選びました
-# Before a colon and why.
-clone-launch-not-made = フォルダーを作れませんでした
+clone-launch-not-made = フォルダーを作れませんでした。
 clone-launch-repo = リポジトリ（owner/name か、GitHub の URL）
 clone-launch-repo-example = 例：owner/repo
 clone-launch-clone-name = フォルダーの名前（任意。空ならリポジトリの名前）
 clone-launch-clone-name-empty = clone 先のフォルダーの名前を入れてください。
-clone-launch-clone-note = { $server } の GitHub CLI で gh repo clone します。gh のログインが要ります。大きいリポジトリでは数分かかります。
+# { $command }: gh repo clone, in the font of code.
+clone-launch-clone-note = { $server } の GitHub CLI で { $command } します。gh のログインが要ります。大きいリポジトリでは数分かかります。
 clone-launch-clone = clone する
 clone-launch-cloning = clone しています…
 clone-launch-cloned = { $repo } を clone しました

@@ -18,7 +18,7 @@ use std::{
 use gasho_gpui::{
     i18n,
     plugin::{PluginInfo, installed_builtin},
-    state::{ClientToHub, HubToClient},
+    state::{ClientToHub, HubToClient, not_connected},
     terminal::{REQUEST_PREFIX, Size, Status, Terminal},
 };
 use gpui::{
@@ -184,7 +184,7 @@ impl Root {
 
     fn terminal_problem(&self, panel: &Panel) -> Option<String> {
         let Screen::Connected(live) = &self.screen else {
-            return Some(i18n::text("common-not-connected").into());
+            return Some(not_connected().into());
         };
         if self.terminal_reconnecting(panel) {
             return Some(i18n::text(RECONNECTING).into());
@@ -275,7 +275,7 @@ impl Root {
         {
             return live.send(message);
         }
-        Err(gasho_gpui::hub::Error::Other(i18n::text("common-not-connected").into()))
+        Err(gasho_gpui::hub::Error::Other(not_connected().into()))
     }
 
     pub(super) fn terminal_message(&mut self, message: HubToClient, cx: &mut Context<Self>) {

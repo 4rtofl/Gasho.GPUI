@@ -11,6 +11,7 @@ reactions-automations = 自動処理
 reactions-automations-list = 一覧
 reactions-automations-none = 自動処理はありません。セッションで「PR にレビューが付いたら /auto-review-triage を流して」のように頼むと作られます。
 reactions-with-chrome = Chrome つき
+reactions-with-chrome-tip = 起動するセッションに Claude in Chrome が付きます
 reactions-draft = 作りかけ（いつ何をするかは、まだ決まっていません）
 # { $conditions }: the conditions below, with common-comma between them.
 reactions-conditions = 条件：{ $conditions }
@@ -41,6 +42,7 @@ reactions-older-daemon = { $names } の gasho-daemon は古いので、その自
 reactions-not-found = この Reaction は見つかりません。削除されたか、その working server がオフラインです。
 reactions-chat-preparing = 会話を用意しています…
 reactions-chat-failed = 会話を用意できませんでした。
+reactions-offline = { $server } はオフラインです。つながると、続きから会話できます。
 reactions-intro-draft = この会話で、いつ何をするかを決めます。たとえば「4rtofl/Gasho.Epic の PR に変更の要求のレビューが付いたら、その worktree で /auto-review-triage を流して」と書いてください。
 reactions-intro = この会話で、出来事・条件・送る文を変えたり、止めたりできます。動いた結果は、ここに投稿されます。
 reactions-pause = 止める
@@ -65,6 +67,7 @@ reactions-name-empty = 名前を書いてください。
 reactions-name-long = 名前は { $max } 文字までです。
 reactions-name-taken = この working server に、同じ名前の Reaction があります。
 reactions-not-created = 作れませんでした。
+reactions-not-run = 動かせませんでした。
 
 ## What starts it (src/automation.rs)
 
@@ -152,7 +155,8 @@ reactions-sort-automation = 並べ替え：自動処理
 reactions-sort-reaction = 並べ替え：Reaction
 reactions-name-deleted = { $name }（削除済み）
 reactions-history-not-loaded = 記録を読めませんでした。
-reactions-failed = できませんでした。
+# { $server }: the working server whose records could not be read, and { $why } such as the text above.
+reactions-history-failed = { $server }：{ $why }
 
 ## A post in its conversation
 

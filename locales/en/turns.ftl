@@ -71,6 +71,9 @@ turns-heading = Turn { $turn } · You
 turns-heading-at = Turn { $turn } · You · { $time }
 # Over what a Reaction posted. { $name }: the Reaction's.
 turns-heading-post = Turn { $turn } · { $name } ran · { $time }
+# A Reaction's post in the list of the turns: what happened, and which Reaction it is of.
+turns-post-event = Event: { $event }
+turns-post-ran = { $name } ran
 # To the page of the turn that asked.
 turns-answers-ask = Answers the question in turn { $turn }
 # To the page of the turn that answers, { $prompt } its prompt.

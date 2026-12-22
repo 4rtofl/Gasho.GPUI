@@ -5,6 +5,8 @@
 //! What the command palette (Ctrl+K / ⌘K) finds: every word typed must be in an item's label, its second line or its
 //! group, as gasho-web's `command-palette.tsx` matches them.
 
+use icu_normalizer::ComposingNormalizerBorrowed;
+
 /// A row of the palette, as it is searched.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PaletteItem {
@@ -14,8 +16,9 @@ pub struct PaletteItem {
     pub description: String,
 }
 
-/// `text` as it is compared: in lower case, full-width letters, digits and spaces (typed with a Japanese input method
-/// left on) as their ASCII ones.
+/// `text` as it is compared: in lower case, and in NFKC, where full-width letters, digits and spaces (typed with a
+/// Japanese input method left on) are their ASCII ones, half-width kana are the full-width ones, ① is 1, and a kana and
+/// its mark apart are the one letter (gasho-web's `normalize("NFKC").toLowerCase()`).
 pub fn fold(text: &str) -> String {
     let mut folded = String::with_capacity(text.len());
     fold_into(text, &mut folded);
@@ -29,15 +32,8 @@ fn fold_into(text: &str, folded: &mut String) {
         folded[start..].make_ascii_lowercase();
         return;
     }
-    folded.extend(
-        text.chars()
-            .map(|c| match c {
-                '\u{3000}' => ' ',
-                '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
-                _ => c,
-            })
-            .flat_map(char::to_lowercase),
-    );
+    let text = ComposingNormalizerBorrowed::new_nfkc().normalize(text);
+    folded.extend(text.chars().flat_map(char::to_lowercase));
 }
 
 /// The text and group of each command, folded once for all the searches while the commands stay the same.

@@ -16,7 +16,7 @@ use gasho_gpui::hub::{self, ProtocolMismatch};
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome};
 use gasho_gpui::state::{
     ClientToHub, CommandResult, HubToClient, InputFile, Machines, PastConversation, PermissionDecision, PlanMode,
-    QuestionAnswer, SessionStatus, TokenDay,
+    QuestionAnswer, SessionStatus, TokenDay, not_connected,
 };
 use gasho_gpui::ws::{Client, Event, Options};
 use serde_json::{Value, json};
@@ -473,6 +473,116 @@ fn a_snapshot_makes_the_next_wait_the_shortest_again() {
     client.join();
 }
 
+// gasho-web's `lib/store.ts`: `backoff` from 1 second to 15, `PING_INTERVAL_MS`, `PONG_TIMEOUT_MS`.
+#[test]
+fn waits_as_long_as_gasho_web() {
+    let options = Options::default();
+    assert_eq!(options.min_backoff, Duration::from_secs(1));
+    assert_eq!(options.max_backoff, Duration::from_secs(15));
+    assert_eq!(options.heartbeat, Duration::from_secs(25));
+    assert_eq!(options.pong_timeout, Duration::from_secs(8));
+}
+
+fn reconnecting(events: &Receiver<Event>) -> String {
+    until(events, |e| match e {
+        Event::Reconnecting { error } => Some(error.clone()),
+        _ => None,
+    })
+}
+
+// gasho-web's `retryNow` as the page is seen again.
+#[test]
+fn checking_ends_the_wait_to_reconnect_and_starts_again_from_the_shortest() {
+    let (url, conns) = hub();
+    let slower = Options {
+        min_backoff: Duration::from_millis(250),
+        max_backoff: Duration::from_secs(60),
+        ..options()
+    };
+    let (client, events) = start(&url, slower);
+    // Cut 4 times before a snapshot, after waits of 250, 500 and 1000 ms: the next is 2 seconds.
+    for _ in 0..4 {
+        accept(&conns).close(1001);
+        reconnecting(&events);
+    }
+    let asked = Instant::now();
+    client.check();
+    let conn = accept(&conns);
+    let waited = conn.at - asked;
+    assert!(waited < Duration::from_millis(1500), "{waited:?}");
+    // Not from the shortest, the next would be 4 seconds.
+    conn.close(1001);
+    let cut = Instant::now();
+    let waited = accept(&conns).at - cut;
+    assert!(waited < Duration::from_secs(2), "{waited:?}");
+    client.join();
+}
+
+// gasho-web's `checkAlive` as the page is seen again, and `dropped`: a new connection at once, not after the wait.
+#[test]
+fn checking_pings_at_once_and_reconnects_without_waiting_when_nothing_comes() {
+    let (url, conns) = hub();
+    let quiet = Options {
+        heartbeat: Duration::from_secs(60),
+        min_backoff: Duration::from_secs(4),
+        max_backoff: Duration::from_secs(60),
+        ..options()
+    };
+    let (client, events) = start(&url, quiet);
+    let mut conn = accept(&conns);
+    conn.send(r#"{"type":"snapshot","machines":[],"heartbeat":true}"#);
+    message(&events);
+    client.check();
+    assert_eq!(conn.text(), r#"{"type":"ping"}"#, "not after the heartbeat's minute");
+    conn.send(r#"{"type":"pong"}"#);
+    message(&events);
+
+    client.check();
+    assert_eq!(conn.text(), r#"{"type":"ping"}"#);
+    let error = reconnecting(&events);
+    let lost = Instant::now();
+    assert!(error.contains("ping"), "{error}");
+    let waited = accept(&conns).at.saturating_duration_since(lost);
+    assert!(waited < Duration::from_secs(2), "{waited:?}");
+    client.join();
+}
+
+#[test]
+fn checking_asks_nothing_of_a_hub_without_heartbeat() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    conn.send(r#"{"type":"snapshot","machines":[]}"#);
+    message(&events);
+    client.check();
+    conn.socket
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_millis(400)))
+        .unwrap();
+    assert!(conn.socket.read().is_err(), "nothing is sent");
+    client.join();
+}
+
+// gasho-web's `heard`: a hub that sends anything is there, a type this app does not know or cannot read included.
+#[test]
+fn any_message_after_a_ping_ends_the_wait_for_its_pong() {
+    let (url, conns) = hub();
+    let (client, _events) = start(&url, options());
+    let mut conn = accept(&conns);
+    conn.send(r#"{"type":"snapshot","machines":[],"heartbeat":true}"#);
+    for answer in [
+        r#"{"type":"future.message"}"#,
+        // Of a type it knows, without what it is to have.
+        r#"{"type":"latest"}"#,
+        r#"{"type":"notification.read","ids":[]}"#,
+    ] {
+        assert_eq!(conn.text(), r#"{"type":"ping"}"#);
+        conn.send(answer);
+    }
+    assert_eq!(conn.text(), r#"{"type":"ping"}"#, "the same connection is asked on");
+    client.join();
+}
+
 fn input(request_id: &str, text: &str) -> ClientToHub {
     ClientToHub::SessionInput {
         request_id: request_id.into(),
@@ -682,6 +792,25 @@ fn sending_after_stopping_fails() {
     until(&events, |e| (*e == Event::Connected).then_some(()));
     client.stop();
     assert!(client.send(&input("r1", "late")).is_err());
+    client.join();
+}
+
+// gasho-web's `sendCommand`, whose answer the screens show as it is.
+#[test]
+fn sending_while_not_connected_says_so_as_gasho_web() {
+    let (client, events) = start(&common::closed_url(), options());
+    reconnecting(&events);
+    for sent in [
+        client.send(&input("r1", "offline")),
+        client.send_with(|| input("r2", "offline")),
+    ] {
+        assert_eq!(sent.unwrap_err().to_string(), &*not_connected());
+    }
+    client.stop();
+    assert_eq!(
+        client.send(&input("r3", "late")).unwrap_err().to_string(),
+        &*not_connected()
+    );
     client.join();
 }
 

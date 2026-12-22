@@ -1,0 +1,196 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! The desktop notifications of what gasho-hub tells ([`gasho_gpui::notify`]): the news as it comes, what came while
+//! the connection was lost once it is back, and why the OS did not show one, told in the settings.
+
+use std::cell::LazyCell;
+use std::collections::HashSet;
+
+use gasho_gpui::i18n;
+use gasho_gpui::notify::{self, Notice};
+use gasho_gpui::state::{GashoNotification, HubToClient, Machines};
+use gasho_gpui::usage::now_ms;
+use gpui::Context;
+
+use super::Root;
+
+/// Shows a notification on the desktop, and calls back once it is clicked. The tests keep what they are given instead.
+pub(super) type Show = Box<dyn Fn(Notice, Box<dyn FnOnce() + Send>)>;
+
+/// The OS's notifications, asked for from the first one on.
+pub(super) fn os(cx: &mut Context<Root>) -> Show {
+    let (tell, told) = async_channel::unbounded();
+    cx.spawn(async move |this, cx| {
+        while let Ok(told) = told.recv().await {
+            if this.update(cx, |this, cx| this.notice_told(told, cx)).is_err() {
+                return;
+            }
+        }
+    })
+    .detach();
+    let desktop = LazyCell::new(move || {
+        notify::Desktop::start(move |told| {
+            tell.send_blocking(told).ok();
+        })
+    });
+    Box::new(move |notice, clicked| desktop.show(notice, clicked))
+}
+
+/// The ids of the notifications known as `message` comes, for [`Root::show_missed`]: none unless it is the snapshot of
+/// a connection made again. The first of a sign-in tells what came before the app was there to miss it.
+pub(super) fn known_before(message: &HubToClient, machines: &Machines) -> Option<HashSet<String>> {
+    (matches!(message, HubToClient::Snapshot { .. }) && machines.received)
+        .then(|| machines.notifications.iter().map(|n| n.id.clone()).collect())
+}
+
+impl Root {
+    pub(super) fn show_notification(
+        show: &Show,
+        notification: &GashoNotification,
+        machines: &Machines,
+        cx: &mut Context<Self>,
+    ) {
+        let clicked = Self::on_notification_clicked(notification, cx);
+        show(notify::notice(notification, machines), Box::new(clicked));
+    }
+
+    /// Shows what came while the connection was lost: `machines` as the new one's snapshot left them, `known` from
+    /// before it ([`known_before`]).
+    pub(super) fn show_missed(
+        show: &Show,
+        settings: &gasho_gpui::config::Notify,
+        known: &HashSet<String>,
+        machines: &Machines,
+        cx: &mut Context<Self>,
+    ) {
+        let in_front = cx.active_window().is_some();
+        for notification in notify::missed(machines, known, settings, in_front, now_ms()) {
+            Self::show_notification(show, notification, machines, cx);
+        }
+    }
+
+    /// The OS showed a notification, or why it did not.
+    pub(super) fn notice_told(&mut self, told: Result<(), String>, cx: &mut Context<Self>) {
+        self.settings.notify_failed = told
+            .err()
+            .map(|why| i18n::text_with("settings-notify-not-shown", [("why", why.into())]).into());
+        cx.notify();
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gpui::{App, AppContext, Entity};
+    use serde_json::{Value, json};
+
+    use super::super::tests::{hub_event, root_for_test};
+    use super::super::{Screen, ws};
+    use super::*;
+
+    /// What was shown, as `(title, body)`.
+    type Shown = Rc<RefCell<Vec<(String, String)>>>;
+
+    /// The app's state with the notifications on, keeping what it shows.
+    fn recording(cx: &mut App) -> (Entity<Root>, Shown) {
+        let shown = Shown::default();
+        let root = cx.new(|cx| {
+            let mut root = root_for_test("", "", cx);
+            root.notify.enabled = true;
+            root.desktop = Box::new({
+                let shown = shown.clone();
+                move |notice, _| shown.borrow_mut().push((notice.title, notice.body))
+            });
+            root
+        });
+        (root, shown)
+    }
+
+    fn told(id: &str, session: &str, read: bool) -> Value {
+        json!({
+            "id": id, "machine": "m1", "sessionId": session, "at": now_ms() - 60_000., "kind": "done", "title": id,
+            "read": read
+        })
+    }
+
+    /// The snapshot of a connection: the sessions 設計 (s1) and 実装 (s2) on m1, and `notifications`.
+    fn snapshot(notifications: &[Value]) -> ws::Event {
+        hub_event(json!({
+            "type": "snapshot",
+            "machines": [{"id": "m1", "name": "box", "connected": true, "sessions": [
+                {"sessionId": "s1", "managed": true, "cwd": "/repo", "status": "idle", "title": "設計"},
+                {"sessionId": "s2", "managed": true, "cwd": "/repo", "status": "idle", "title": "実装"}
+            ]}],
+            "notifications": notifications
+        }))
+    }
+
+    fn connect_again(root: &mut Root, notifications: &[Value], cx: &mut Context<Root>) {
+        root.ws_event(ws::Event::Reconnecting { error: "lost".into() }, cx);
+        root.ws_event(ws::Event::Connected, cx);
+        root.ws_event(snapshot(notifications), cx);
+    }
+
+    /// Not a `#[gpui::test]`: a snapshot has the app icon's badge connect to D-Bus on a thread of its own, which that one
+    /// takes for a test that is not deterministic.
+    fn run(test: impl FnOnce(&mut Root, &Shown, &mut Context<Root>) + 'static) {
+        gpui_platform::headless().run(|cx| {
+            let (root, shown) = recording(cx);
+            root.update(cx, |root, cx| test(root, &shown, cx));
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    fn done(session: &str) -> (String, String) {
+        (session.into(), "応答が終わりました".into())
+    }
+
+    #[test]
+    fn what_came_while_the_connection_was_lost_shows_once_as_it_is_back() {
+        run(|root, shown, cx| {
+            let before = told("before", "s1", false);
+            // The first connection: what it has came before the app was there to miss it.
+            root.ws_event(snapshot(std::slice::from_ref(&before)), cx);
+            assert!(shown.borrow().is_empty());
+            // One told as it comes.
+            let live = told("live", "s1", false);
+            root.ws_event(hub_event(json!({"type": "notification", "notification": live})), cx);
+            assert_eq!(shown.take(), [done("設計")]);
+
+            // Known before, or read elsewhere meanwhile: not again.
+            let known = [before, live];
+            connect_again(root, &known, cx);
+            assert!(shown.borrow().is_empty());
+            let mut all = known.to_vec();
+            all.extend([told("missed", "s2", false), told("read", "s1", true)]);
+            connect_again(root, &all, cx);
+            assert_eq!(shown.take(), [done("実装")]);
+            // The connection lost again and again: each shows once.
+            connect_again(root, &all, cx);
+            connect_again(root, &all, cx);
+            assert!(shown.borrow().is_empty());
+        });
+    }
+
+    #[test]
+    fn the_first_connection_after_registering_again_shows_nothing() {
+        run(|root, shown, cx| {
+            root.ws_event(snapshot(&[]), cx);
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let mut registered = live.connected.clone();
+            // Nowhere to connect to: the test tells what comes.
+            registered.server.clear();
+            root.ws_event(ws::Event::Unauthorized, cx);
+            assert!(matches!(root.screen, Screen::Pair));
+            root.connected(registered, cx);
+            root.ws_event(snapshot(&[told("meanwhile", "s1", false)]), cx);
+            assert!(shown.borrow().is_empty(), "{shown:?}");
+        });
+    }
+}

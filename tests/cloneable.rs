@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use gasho_gpui::cloneable::{Cloneable, CloneableList, CloneableRepos, FRESH, matching_repos, merge};
-use gasho_gpui::state::{CloneableRepo, CommandResult};
+use gasho_gpui::state::{CloneableRepo, CommandResult, result_lost};
 
 fn repo(owner: &str, name: &str) -> CloneableRepo {
     CloneableRepo {
@@ -48,7 +48,7 @@ fn the_repositories_are_read_again_only_a_minute_after() {
     kept.sent("m2", "r3".into());
     kept.connection_lost(now);
     assert!(kept.wants("m2", now));
-    assert!(kept.repos(&["m2"]).error.is_some());
+    assert_eq!(kept.repos(&["m2"]).error.as_deref(), Some(&*result_lost()));
 }
 
 // gasho-web's `mergeCloneable`.
