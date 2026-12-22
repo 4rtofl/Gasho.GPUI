@@ -4,8 +4,9 @@
 
 //! After /clear, Claude Code goes on in the same process under a new session ID (the session's
 //! `previous_session_ids`): what its message box holds goes with it, as gasho-web's `moveDrafts` (`lib/store.ts`)
-//! moves the draft, the messages sent that are not typed yet and the texts sent before, and the page open on the old
-//! ID goes to the new one (`App.tsx`'s `movedTo`), the cursor where it was (`lib/drafts.ts`'s `moveDraft`).
+//! moves the draft, what is picked, the messages sent that are not typed yet and the texts sent before, and the page
+//! open on the old ID goes to the new one (`App.tsx`'s `movedTo`), the cursor where it was (`lib/drafts.ts`'s
+//! `moveDraft`).
 
 use super::{INPUT, Live, PendingState, Root, Route, Screen, SidePanel};
 use gpui::Context;
@@ -89,6 +90,9 @@ impl Root {
     fn move_session_state(&mut self, from: &Key, to: &Key) {
         if let Some(draft) = self.drafts.remove(from) {
             self.drafts.insert(to.clone(), draft);
+        }
+        if let Some(picks) = self.kept_picks.remove(from) {
+            self.kept_picks.insert(to.clone(), picks);
         }
         self.files.move_drafts(&from.0, &from.1, &to.1);
         if let Some(history) = self.prompt_histories.remove(from) {
