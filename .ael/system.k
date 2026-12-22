@@ -200,6 +200,18 @@ impl.Bind(ref.component("ui_support")) {
     owns = [impl.glob("src/motion.rs"), impl.glob("src/text_edit.rs")]
 }
 
+ael.Component("texts") {
+    title = "画面の文の訳"
+    statement = "画面の文を、使っている言語の訳のファイルから引く。その言語の訳が無い文は、英語で返す。"
+    description = "src/i18n.rs と、言語ごとの Fluent のファイル locales/<言語のタグ>/<画面>.ftl（4rtofl/Gasho.Epic#1286）。"
+    parent = ref.component("library")
+    uses = [ael.Use(ref.component("screen_state")) {purpose = "数の桁の区切りを使う。"}]
+}
+
+impl.Bind(ref.component("texts")) {
+    owns = [impl.glob("src/i18n.rs"), impl.glob("locales/**")]
+}
+
 ael.Component("platform") {
     title = "OS とのつなぎ"
     statement = "アイコン・バッジ・通知・動きを減らす設定・時刻のずれを、macOS・Linux・Windows それぞれの仕組みで扱う。"

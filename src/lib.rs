@@ -24,6 +24,7 @@ pub mod folders;
 pub mod github_refs;
 pub mod graph_layout;
 pub mod hub;
+pub mod i18n;
 pub mod image_view;
 pub mod launch;
 pub mod local_time;
