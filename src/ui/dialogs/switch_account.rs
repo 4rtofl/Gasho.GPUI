@@ -732,5 +732,8 @@ mod window_tests {
         press(&root, cx, "escape");
         assert!(dialog(&root, cx, |_| ()).is_none());
         assert!(on_plus(cx));
+        let ringed =
+            cx.update(|window, cx| egpui::focus::is_focus_visible(&root.read(cx).toolbar_focus.attach, window, cx));
+        assert!(ringed, "closed by a key, the button shows its ring");
     }
 }

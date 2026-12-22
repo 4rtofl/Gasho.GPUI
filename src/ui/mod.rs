@@ -2768,7 +2768,7 @@ impl Root {
     /// what had it has left the page.
     fn focus_back(&self, opener: &FocusHandle, window: &mut Window, cx: &mut App) {
         if self.focus.contains(opener, window) {
-            window.focus(opener, cx);
+            focus_ring::focus_by_last_input(opener, window, cx);
         }
     }
 
