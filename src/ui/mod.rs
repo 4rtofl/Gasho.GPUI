@@ -5065,7 +5065,9 @@ impl Root {
         let Some(detail) = self.detail_ref() else {
             return;
         };
-        if detail
+        if self.on_message_box(event.position) {
+            self.let_go_of_text(cx);
+        } else if detail
             .text_picks
             .press(event.position, event.modifiers.shift, event.click_count)
         {

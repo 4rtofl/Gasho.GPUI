@@ -287,6 +287,12 @@ fn a_pick_in_a_card_does_not_go_on_into_the_conversation_nor_one_there_into_the_
     assert_eq!(card.text(), None, "let go of by the press out of it");
     assert_eq!(conversation.text().as_deref(), Some("会話"));
     assert_eq!(copy(cx), "会話");
+
+    // Nor does one from the message box, which is over the conversation too.
+    let field = cx.debug_bounds("message-box").expect("the message box").center();
+    drag(cx, field, message);
+    cx.simulate_mouse_up(message, MouseButton::Left, Modifiers::none());
+    assert_eq!(conversation.text(), None);
 }
 
 #[test]

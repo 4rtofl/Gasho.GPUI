@@ -873,8 +873,14 @@ impl TextPicks {
     pub(super) fn place_in(&self, text: &str, at: usize) -> Option<Point<Pixels>> {
         let state = self.state.borrow();
         let piece = state.drawn.iter().find(|piece| piece.text.as_ref() == text)?;
-        let place = piece.layout.position_for_index(at)?;
-        Some(point(place.x, place.y + piece.layout.line_height() / 2.))
+        let (start, place) = (
+            piece.layout.position_for_index(0)?,
+            piece.layout.position_for_index(at)?,
+        );
+        // GPUI's place is in a text at the left of its box, however it is aligned.
+        let lines = lines_of(&piece.layout, text, 0..text.len(), piece.align, piece.layout.bounds());
+        let shift = lines.first().map_or(px(0.), |line| line.left - start.x);
+        Some(point(place.x + shift, place.y + piece.layout.line_height() / 2.))
     }
 }
 
