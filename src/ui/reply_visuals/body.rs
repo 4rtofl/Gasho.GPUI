@@ -88,9 +88,11 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
             // EGPUI drops weeks that do not fit, including them neither in the cells nor in the total.
             div()
                 .id(id)
+                .debug_selector(|| "heatmap-box".into())
                 .overflow_x_scroll()
                 .child(
                     div()
+                        .debug_selector(|| "heatmap-weeks".into())
                         .min_w(px(20. + 14. * weeks as f32 - 3.))
                         .child(heatmap::growing(SharedString::from(format!("{key}-born")), map)),
                 )
@@ -481,6 +483,31 @@ fn candle_frames(bars: usize) -> Vec<(&'static str, Option<usize>)> {
     frames
 }
 
+/// The number `n` stands for, of `numbers`.
+fn settled(n: f64, _numbers: &[f64]) -> f64 {
+    n
+}
+
+/// The numbers a number tile counts to.
+fn stat_numbers(_s: &Value) -> Vec<f64> {
+    Vec::new()
+}
+
+/// As [`settled`], where a part's numbers come as they are, and its totals counted up.
+fn total_or_part(n: f64, _numbers: &[f64]) -> f64 {
+    n
+}
+
+/// The numbers a donut writes.
+fn donut_numbers(_values: &[f64]) -> Vec<f64> {
+    Vec::new()
+}
+
+/// The numbers a traffic card writes.
+fn traffic_numbers(_ranges: &[Value], _ids: &[String]) -> Vec<f64> {
+    Vec::new()
+}
+
 fn weeks(first: &str, last: &str) -> Option<usize> {
     let midnight = |date: &str| parse_iso(&format!("{date}T00:00:00Z"));
     let span = midnight(last)? - midnight(first)?;
@@ -651,6 +678,74 @@ mod tests {
         assert_eq!(delta(&json!({"value":4,"previous":0})), None);
         assert_eq!(delta(&json!({"value":-6,"previous":-8})), Some(25.));
         assert_eq!(delta(&json!({"value":4,"previous":8,"delta":0})), Some(0.));
+    }
+
+    /// As egpui gives a number it counted up to: the `f32` nearest to it.
+    fn counted(n: f64) -> f64 {
+        f64::from(n as f32)
+    }
+
+    // 4rtofl/Gasho.Epic#1238: gasho-web counts in doubles, and stops at the number written.
+    #[test]
+    fn a_number_tile_stops_at_the_number_its_block_has() {
+        let shown = |stat: Value| {
+            let format = Format::read(stat.get("format")).expect("a format");
+            format.full(settled(counted(number(&stat["value"])), &stat_numbers(&stat)))
+        };
+        assert_eq!(shown(json!({"value": 123_456_789})), "123,456,789");
+        assert_eq!(shown(json!({"value": -123_456_789})), "-123,456,789");
+        assert_eq!(
+            shown(json!({"value": 9_007_199_254_740_991_i64})),
+            "9,007,199,254,740,991"
+        );
+        let usd = json!({"style": "currency", "currency": "USD"});
+        assert_eq!(shown(json!({"value": 1_234_567.89, "format": usd})), "$1,234,567.89");
+        assert_eq!(shown(json!({"value": -1_234_567.89, "format": usd})), "-$1,234,567.89");
+        let percent = json!({"style": "percent"});
+        assert_eq!(shown(json!({"value": 2.35, "format": percent})), "2.4%");
+        assert_eq!(shown(json!({"value": 1.15, "format": percent})), "1.2%");
+
+        // The points of its trend as they are pointed at; the numbers on the way to one stay as they are.
+        let stat = json!({"value": 123_456_789, "trend": [100_000_001, 110_000_001.5]});
+        let numbers = stat_numbers(&stat);
+        assert_eq!(settled(counted(100_000_001.), &numbers), 100_000_001.);
+        assert_eq!(settled(counted(110_000_001.5), &numbers), 110_000_001.5);
+        for on_the_way in [0., 61_728_396., 123_456_784., 123_456_800.] {
+            assert_eq!(settled(on_the_way, &numbers), on_the_way);
+        }
+    }
+
+    #[test]
+    fn a_donut_s_total_is_the_sum_of_the_parts_its_legend_leaves_on() {
+        let values = [123_456_789., 1_234_567.89, 0.1, 40.];
+        let numbers = donut_numbers(&values);
+        // With all of them, without the first, without the second, and without either.
+        for off in 0..4 {
+            let on = values.iter().enumerate().filter(|(i, _)| off & (1 << i) == 0);
+            let total: f64 = on.map(|(_, value)| value).sum();
+            assert_eq!(total_or_part(counted(total), &numbers), total, "without {off:02b}");
+        }
+        // The legend's numbers come as they are.
+        for value in values {
+            assert_eq!(total_or_part(value, &numbers), value);
+        }
+        assert_eq!(total_or_part(0., &numbers).to_string(), "0", "as it starts to count");
+    }
+
+    #[test]
+    fn a_traffic_card_s_total_is_the_sum_of_its_range_s_points() {
+        let ids = ["a".to_owned(), "b".to_owned()];
+        let ranges = [
+            json!({"points": [{"values": {"a": 123_456_789, "b": 1}}, {"values": {"a": 2.5}}]}),
+            json!({"points": [{"values": {"a": 1_000_000_001}}, {"values": {"b": 2}}]}),
+        ];
+        let numbers = traffic_numbers(&ranges, &ids);
+        for total in [123_456_792.5, 1_000_000_003.] {
+            assert_eq!(total_or_part(counted(total), &numbers), total);
+        }
+        for part in [123_456_789., 1., 123_456_790., 2.5, 1_000_000_001., 2.] {
+            assert_eq!(total_or_part(part, &numbers), part, "in the tooltip");
+        }
     }
 
     #[test]
