@@ -176,6 +176,22 @@ fn enter_and_space_answer_nothing_while_no_button_of_the_card_has_the_focus(app:
     }
 }
 
+// A card in the message box's place leaves the keys to the window: a browser goes on from where the box was, not from
+// the top of the page.
+#[gpui::test]
+fn tab_goes_on_from_where_the_message_box_was_to_the_card_in_its_place(app: &mut TestAppContext) {
+    let (root, cx) = session(app, true, entries(), json!([bash("p1")]));
+    in_pages(&root, cx, turns());
+    let window = root.read_with(cx, |root, _| root.focus.clone());
+    cx.update(|w, cx| w.focus(&window, cx));
+    redraw(&root, cx);
+    let gone = round(&root, cx);
+    assert!(gone[0].starts_with("over:"), "{gone:?}");
+    let allow = gone.iter().position(|at| at == "over:allow-p1");
+    let sidebar = gone.iter().position(|at| at.starts_with("sidebar:"));
+    assert!(allow.is_some() && allow < sidebar, "{gone:?}");
+}
+
 // The button an answer was given by gives up the focus as it can no longer be pressed, as a browser's `disabled` one
 // does: Enter again does not answer the request that comes in its place.
 #[gpui::test]
