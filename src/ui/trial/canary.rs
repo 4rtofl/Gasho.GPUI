@@ -10,11 +10,15 @@ use gasho_gpui::config::Config;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
 use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
-use gpui::{AnyElement, Context, Div, Entity, InteractiveElement, IntoElement, Window};
+use gasho_gpui::worktree::grouping::Grouping;
+use gpui::{AnyElement, Context, Div, Entity, InteractiveElement, IntoElement, ScrollHandle, Window};
 
+use super::super::dialogs::Menu;
+use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{Page, themes};
-use super::super::{Detail, Live, Root, dialogs, question_bubble, scheduled, week_pace};
+use super::super::sidebar::add_repo;
+use super::super::{Detail, Live, Root, SidebarState, dialogs, question_bubble, scheduled, week_pace};
 
 /// The items the trial features add to the open session's 「＋」 after 「ファイルを添付」, each where the working server
 /// answers it: 「メッセージを予約」 (scheduled-messages, 4rtofl/Gasho.Epic#849) and 「アカウントを切り替え」
@@ -71,6 +75,60 @@ pub(in crate::ui) fn take_keys<E: InteractiveElement>(shell: E, root: &Entity<Ro
 /// Whether the message written is kept by gasho-daemon to send at the time picked, rather than sent at once.
 pub(in crate::ui) fn sends_later(detail: &Detail) -> bool {
     detail.send_at.is_some()
+}
+
+/// Where the clone's screen says a repository it could not register can be (add-repo, 4rtofl/Gasho.Epic#1225, as are
+/// those that follow).
+pub(in crate::ui) const REGISTER_HINT: &str = "サイドバーの「リポジトリを追加」から、このフォルダーを登録できます。";
+
+/// The button beside the worktrees' title that brings a repository in: 「リポジトリを追加」, with its panel. `ordered`: the
+/// button that puts the order back is at its right.
+pub(in crate::ui) fn repo_button(root: &Root, live: &Live, ordered: bool, cx: &Context<Root>) -> AnyElement {
+    add_repo::button(root, live, ordered, cx)
+}
+
+/// The filter's menu has no 「リポジトリを登録・解除…」: the panel is beside it.
+pub(in crate::ui) fn registers_in_filter() -> bool {
+    false
+}
+
+/// The command palette's 「リポジトリを登録・解除…」 opens the panel.
+pub(in crate::ui) fn register_repos(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) {
+    root.show_add_repo(cx);
+}
+
+pub(in crate::ui) fn sidebar_panel_open(state: &SidebarState) -> bool {
+    state.add_repo.is_open()
+}
+
+pub(in crate::ui) fn close_sidebar_panel(state: &mut SidebarState) {
+    state.add_repo.close();
+}
+
+/// The field a trial feature's panel in the sidebar has.
+pub(in crate::ui) fn sidebar_field(state: &SidebarState) -> Option<&Entity<TextInput>> {
+    state.add_repo.field()
+}
+
+/// What the list shows with no repository in it.
+pub(in crate::ui) fn no_repos(live: &Live, collapsed: bool, cx: &Context<Root>) -> Option<AnyElement> {
+    add_repo::none_yet(live, collapsed, cx)
+}
+
+/// `body`, a part of the list of the repository in the folder `folder` of `machine`: lit from `top` down while that is
+/// the one registered last.
+pub(in crate::ui) fn lit_repo(state: &SidebarState, machine: &str, folder: Option<&str>, top: f32, body: Div) -> Div {
+    add_repo::lit(state, machine, folder, top, body)
+}
+
+/// Last in the list, which scrolls in `scroll`: scrolls it to the repository lit.
+pub(in crate::ui) fn lit_repo_in_view(state: &SidebarState, scroll: &ScrollHandle) -> Option<AnyElement> {
+    add_repo::lit_in_view(state, scroll)
+}
+
+/// The menu of the worktree `key`'s row: it takes off the worktree's repository too where no heading's menu does.
+pub(in crate::ui) fn worktree_menu(live: &Live, grouping: Grouping, key: &str) -> Menu {
+    add_repo::worktree_menu(live, grouping, key)
 }
 
 /// The bar `meter` of the limit `row` in the usage details, with a line over it where a weekly limit's week is now

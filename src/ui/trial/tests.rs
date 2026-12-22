@@ -8,16 +8,20 @@
 
 use std::time::Duration;
 
-use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
+#[cfg(not(feature = "canary"))]
+use gasho_gpui::worktree;
+use gasho_gpui::worktree::grouping::Grouping;
+use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
 use serde_json::json;
 
+use super::super::dialogs::Dialog;
 use super::super::parts::window_for_test;
 #[cfg(not(feature = "canary"))]
 use super::super::session_tabs::{Unread, session_status_dot};
 use super::super::tests::root_for_test;
 #[cfg(not(feature = "canary"))]
 use super::super::theme::{BACKGROUND, Ping, StatusDot, rgb};
-use super::super::{INPUT, LaunchPlacement, Root, Route, Screen, ws};
+use super::super::{INPUT, LaunchPlacement, PALETTE, Root, Route, Screen, ws};
 
 /// A window on the session s1 of m1, whose gasho-daemon pins tabs, switches accounts, keeps messages to send later and
 /// Reactions, and switches the model, the effort, Ultracode and Fast; s2 is pinned.
@@ -232,4 +236,115 @@ fn gasho_canary_has_the_trial_features() {
     );
     assert!(!drawn(cx, "tab-close-s2"));
     assert!(drawn(cx, "reactions-heading"), "reactions");
+}
+
+/// [`window`] with the repository /r/app registered on m1, whose worktrees are in one list.
+fn window_with_repo(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
+    let (root, cx) = window(app);
+    let machine = json!({"type": "machine", "machine": {
+        "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.99.0", "canLaunch": true,
+        "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle", "startedAt": 1}],
+        "repos": [{"path": "/r/app", "worktrees": [{"path": "/r/app", "branch": "main"}]}],
+        "folderRepos": [{"path": "/r/other", "worktreeCount": 1}]
+    }});
+    let event = ws::Event::Message(serde_json::from_value(machine).expect("a machine"));
+    root.update(cx, |root, cx| {
+        root.ws_event(event, cx);
+        root.pick_grouping(Grouping::Flat, cx);
+    });
+    settle(&root, cx);
+    (root, cx)
+}
+
+fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        cx.executor().advance_clock(Duration::from_millis(500));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+}
+
+fn press(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str, button: MouseButton) {
+    let at = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn"))
+        .center();
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.simulate_mouse_down(at, button, Modifiers::none());
+    cx.simulate_mouse_up(at, button, Modifiers::none());
+    settle(root, cx);
+}
+
+/// 「リポジトリを登録・解除…」 is picked in the command palette.
+fn pick_register_in_palette(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| root.update(cx, |root, cx| root.toggle_palette(window, cx)));
+    root.update(cx, |root, cx| root.set_value(PALETTE, "リポジトリを登録", cx));
+    settle(root, cx);
+    cx.update(|window, cx| root.update(cx, |root, cx| root.run_palette_row(0, window, cx)));
+    settle(root, cx);
+}
+
+/// Whether the dialog open is one that `is` tells, once it is closed.
+fn closes_dialog(root: &Entity<Root>, cx: &mut VisualTestContext, is: fn(&Dialog) -> bool) -> bool {
+    let was = root.update(cx, |root, cx| {
+        let Screen::Connected(live) = &root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        let was = live.dialog.as_ref().is_some_and(is);
+        root.close_modal(cx);
+        was
+    });
+    settle(root, cx);
+    was
+}
+
+/// Gasho: 完了の条件 9 of 4rtofl/Gasho.GPUI#649. The worktrees' title has the clone's button, the filter's menu and
+/// the command palette open the dialog that registers repositories, a worktree's menu takes none off, and a list with
+/// no repository says nothing.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_registers_repositories_in_its_dialog() {
+    let registers = |d: &Dialog| matches!(d, Dialog::Repos(_));
+    let mut app = TestAppContext::single();
+    let (root, cx) = window_with_repo(&mut app);
+    assert!(!drawn(cx, "repo-add"));
+    press(&root, cx, "repo-clone", MouseButton::Left);
+    assert!(closes_dialog(&root, cx, |d| matches!(d, Dialog::ClonePalette(_))));
+    press(&root, cx, "repo-filter", MouseButton::Left);
+    press(&root, cx, "repo-manage", MouseButton::Left);
+    assert!(closes_dialog(&root, cx, registers));
+    pick_register_in_palette(&root, cx);
+    assert!(closes_dialog(&root, cx, registers));
+
+    let row = format!("sortable-{}", worktree::key("m1", "/r/app")).leak();
+    press(&root, cx, row, MouseButton::Right);
+    assert!(root.read_with(cx, |root, _| root.menu.is_some()));
+    assert!(!drawn(cx, "menu-worktree-unregister"));
+
+    let none = json!({"type": "machine", "machine": {
+        "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.99.0", "sessions": [], "repos": []
+    }});
+    let event = ws::Event::Message(serde_json::from_value(none).expect("a machine"));
+    root.update(cx, |root, cx| root.ws_event(event, cx));
+    settle(&root, cx);
+    assert!(!drawn(cx, "repo-none"));
+}
+
+/// Gasho Canary: 完了の条件 8 of 4rtofl/Gasho.GPUI#649. The title has 「リポジトリを追加」 in place of the clone's button,
+/// the filter's menu does not register repositories, and the command palette's item opens the panel.
+#[cfg(feature = "canary")]
+#[test]
+fn gasho_canary_registers_repositories_in_the_sidebar_s_panel() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window_with_repo(&mut app);
+    assert!(drawn(cx, "repo-add"));
+    assert!(!drawn(cx, "repo-clone"));
+    press(&root, cx, "repo-filter", MouseButton::Left);
+    assert!(drawn(cx, "nest"));
+    assert!(!drawn(cx, "repo-manage"));
+    cx.simulate_keystrokes("escape");
+    settle(&root, cx);
+    pick_register_in_palette(&root, cx);
+    assert!(drawn(cx, "repo-add-panel"));
+    assert!(!closes_dialog(&root, cx, |_| true));
 }

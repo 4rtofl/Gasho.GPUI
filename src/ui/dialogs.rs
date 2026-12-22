@@ -45,7 +45,7 @@ use super::session_tabs::{pings, session_dot};
 use super::theme::*;
 use super::{
     CLONE_QUERY, DEVICE_NAME, FORK_NAME, LaunchPlacement, Live, NAMES_REPLACE, NAMES_SEARCH, REACTION_NAME, Root,
-    Route, SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed,
+    Route, SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed, trial,
 };
 
 pub(super) mod account_add;
@@ -95,7 +95,8 @@ pub(super) fn session_actions_unavailable(machine: &MachineInfo) -> Option<Strin
 }
 
 /// What the lost connection leaves untold.
-const LOST: &str = "接続が切れたため、結果を確かめられませんでした。届いていない場合はもう一度送ってください";
+pub(super) const LOST: &str =
+    "接続が切れたため、結果を確かめられませんでした。届いていない場合はもう一度送ってください";
 
 pub enum Dialog {
     Repos(Repos),
@@ -645,7 +646,7 @@ pub(super) fn next_stop(usable: &[bool], at: Option<usize>, back: bool) -> Optio
 }
 
 /// The repositories of the folders Claude Code trusts on `m` that are offered to register: those not registered yet.
-fn offered_repos(m: &MachineInfo) -> Vec<&FolderRepo> {
+pub(super) fn offered_repos(m: &MachineInfo) -> Vec<&FolderRepo> {
     let mut offered: Vec<&FolderRepo> = m
         .folder_repos
         .iter()
@@ -670,7 +671,7 @@ fn none_offered(found: &[FolderRepo]) -> &'static str {
 }
 
 /// The name of a repository offered to register (gasho-web's `folderRepoName`): its folder's, without ".git".
-fn folder_repo_name(path: &str) -> &str {
+pub(super) fn folder_repo_name(path: &str) -> &str {
     let name = basename(path);
     name.strip_suffix(".git").unwrap_or(name)
 }
@@ -868,6 +869,15 @@ impl Dialog {
 pub enum Menu {
     /// A worktree of the sidebar, by its key.
     Worktree(String),
+    /// A worktree of the sidebar, by its key, whose menu also takes off its repository, registered at `path` on `machine`
+    /// (the trial feature add-repo).
+    #[cfg(feature = "canary")]
+    WorktreeInRepo {
+        key: String,
+        machine: String,
+        path: String,
+        title: String,
+    },
     /// The worktrees of the sidebar selected together, by key, in the order they show.
     Worktrees(Vec<String>),
     /// A session's tab.
@@ -917,6 +927,8 @@ impl Menu {
     pub(super) fn target_exists(&self, live: &Live) -> bool {
         match self {
             Self::Worktree(key) => live.machines.list.worktrees().iter().any(|entry| entry.key == *key),
+            #[cfg(feature = "canary")]
+            Self::WorktreeInRepo { key, .. } => live.machines.list.worktrees().iter().any(|entry| entry.key == *key),
             Self::Worktrees(keys) => {
                 let entries = live.machines.list.worktrees();
                 keys.iter().all(|key| entries.iter().any(|entry| entry.key == *key))
@@ -2160,8 +2172,7 @@ pub(super) fn menu_backdrop(window: &mut Window, cx: &mut Context<Root>) -> impl
             .inset_0()
             .occlude()
             .on_any_mouse_down(cx.listener(|this, _, _, cx| {
-                this.sidebar.filter_open = false;
-                this.sidebar.more_open = false;
+                this.sidebar.close_menus();
                 this.reactions.more_open = false;
                 this.close_menu(cx);
             })),
@@ -2250,6 +2261,13 @@ pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
                 removable.then(|| MenuAction::RemoveWorktree(key.clone())),
             ]
         }
+        #[cfg(feature = "canary")]
+        Menu::WorktreeInRepo {
+            key,
+            machine,
+            path,
+            title,
+        } => super::sidebar::add_repo::worktree_menu_actions(live, key, machine, path, title),
         Menu::Worktrees(keys) => vec![
             Some(MenuAction::RenameWorktrees(keys.clone())),
             BulkRemove::can_remove(&live.machines.list, &live.remove_in_turn, keys)
@@ -2428,6 +2446,28 @@ fn text_item(
         .hover_now(move |b| if enabled { b.bg(SURFACE_RAISED()) } else { b })
 }
 
+/// The top of a worktree's menu: its name, and what the name stands in for, as gasho-web's menu shows it where no
+/// pointer hovers.
+fn worktree_header(entry: &worktree::WorktreeEntry) -> gpui::Div {
+    div()
+        .max_w(px(288.))
+        .px(px(10.))
+        .pt_1()
+        .pb(px(6.))
+        .tw_text_xs()
+        .text_color(MUTED_FG())
+        .child(div().truncate().child(entry.title().to_owned()))
+        .when(entry.name.is_some(), |b| {
+            b.child(
+                div()
+                    .truncate()
+                    .font_family(MONO)
+                    .text_size(px(11.))
+                    .child(mono_text(entry.origin())),
+            )
+        })
+}
+
 fn menu_item(
     id: &'static str,
     name: &'static str,
@@ -2519,26 +2559,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             };
             let problem = worktree_remove_problem(live, entry_of);
             div()
-                .child(
-                    div()
-                        .max_w(px(288.))
-                        .px(px(10.))
-                        .pt_1()
-                        .pb(px(6.))
-                        .tw_text_xs()
-                        .text_color(MUTED_FG())
-                        .child(div().truncate().child(entry_of.title().to_owned()))
-                        // What the name stands in for, as gasho-web's menu shows it where no pointer hovers.
-                        .when(entry_of.name.is_some(), |b| {
-                            b.child(
-                                div()
-                                    .truncate()
-                                    .font_family(MONO)
-                                    .text_size(px(11.))
-                                    .child(mono_text(entry_of.origin())),
-                            )
-                        }),
-                )
+                .child(worktree_header(entry_of))
                 .child(entry(
                     menu_item("menu-worktree-rename", "pencil", "名前を変更…", true, false, lit(0)),
                     0,
@@ -2547,6 +2568,46 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                 .child(entry(
                     menu_item("menu-worktree-remove", "trash-2", "削除…", usable(1), true, lit(1)),
                     1,
+                ))
+                .when_some(problem, |b, problem| b.child(note(problem)))
+        }
+        #[cfg(feature = "canary")]
+        Menu::WorktreeInRepo {
+            key,
+            machine,
+            path,
+            title,
+        } => {
+            let entries = live.machines.list.worktrees();
+            let Some(entry_of) = entries.iter().find(|e| e.key == *key) else {
+                return div().into_any_element();
+            };
+            let machine = live.machines.list.iter().find(|m| m.id == *machine);
+            let kept = machine.and_then(|m| worktree::unregister_problem(m, path));
+            let problem = worktree_remove_problem(live, entry_of);
+            div()
+                .child(worktree_header(entry_of))
+                .child(entry(
+                    menu_item("menu-worktree-rename", "pencil", "名前を変更…", true, false, lit(0)),
+                    0,
+                ))
+                .child(entry(
+                    menu_item(
+                        "menu-worktree-unregister",
+                        "circle-minus",
+                        format!("{title} の登録を外す…"),
+                        usable(1),
+                        true,
+                        lit(1),
+                    )
+                    .debug_selector(|| "menu-worktree-unregister".into()),
+                    1,
+                ))
+                .when_some(kept, |b, kept| b.child(note(kept)))
+                .child(separator())
+                .child(entry(
+                    menu_item("menu-worktree-remove", "trash-2", "削除…", usable(2), true, lit(2)),
+                    2,
                 ))
                 .when_some(problem, |b, problem| b.child(note(problem)))
         }
@@ -3039,8 +3100,7 @@ impl Root {
         }
         self.menu = None;
         self.palette = None;
-        self.sidebar.filter_open = false;
-        self.sidebar.more_open = false;
+        self.sidebar.close_menus();
         cx.notify();
     }
 
@@ -3281,8 +3341,7 @@ impl Root {
         anchor: gpui::Anchor,
         cx: &mut Context<Self>,
     ) {
-        self.sidebar.filter_open = false;
-        self.sidebar.more_open = false;
+        self.sidebar.close_menus();
         self.menu = Some(OpenMenu {
             menu,
             at,
@@ -3301,7 +3360,7 @@ impl Root {
         let menu = if selection.len() > 1 && selection.iter().any(|k| k == key) {
             Menu::Worktrees(selection)
         } else {
-            Menu::Worktree(key.to_owned())
+            trial::worktree_menu(live, self.sidebar.grouping, key)
         };
         self.open_menu(menu, at, cx);
     }
