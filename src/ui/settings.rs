@@ -2890,7 +2890,11 @@ mod tests {
             list.cards[0].description.as_deref(),
             Some("working server の Claude Code の設定のまま")
         );
-        assert_eq!(list.cards[1].description.as_deref(), Some("Most capable"));
+        assert_eq!(
+            list.cards[1].description.as_deref(),
+            Some("複雑な作業にも、普段の作業にも"),
+            "an alias, in Gasho's words"
+        );
         assert_eq!(
             list.picks,
             [
@@ -3184,7 +3188,7 @@ mod tests {
                 assert_eq!(shown(root), ["done", "error"]);
                 assert_eq!(
                     root.settings.home_kinds.error.as_ref().map(SharedString::as_str),
-                    Some("設定を変更できませんでした: 断りました。")
+                    Some("断りました。")
                 );
                 root.ws_event(next_event(), cx);
                 check_home(root, &["done", "permission", "error"]);
@@ -3247,7 +3251,7 @@ mod tests {
         assert!(settings.model.pending.is_none());
         assert_eq!(
             settings.model.error.as_ref().map(SharedString::as_str),
-            Some("設定の変更がタイムアウトしました。")
+            Some("応答がありませんでした。")
         );
         assert!(settings.effort.pending.is_some());
 
@@ -3262,6 +3266,51 @@ mod tests {
         assert!(settings.model.pending.is_none());
         assert!(settings.model.error.is_none());
         assert!(!settings.timeout("retry"));
+    }
+
+    // gasho-web's settings: why gasho-hub refused as it says it, else 「変えられませんでした。」, with nothing before it.
+    #[test]
+    fn a_change_refused_says_why_as_gasho_hub_does_or_that_it_was_not_made() {
+        let refused = |error: Option<&str>| {
+            let mut settings = Settings::default();
+            settings.model.pending = Some(pending("model"));
+            settings.result(
+                "model",
+                &CommandResult {
+                    error: error.map(str::to_owned),
+                    ..Default::default()
+                },
+            );
+            settings.model.error.map(|error| error.to_string())
+        };
+        assert_eq!(refused(Some("断りました。")).as_deref(), Some("断りました。"));
+        assert_eq!(refused(None).as_deref(), Some("変えられませんでした。"));
+    }
+
+    // Not sent, it says why, with nothing before it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_change_not_sent_says_only_why() {
+        use super::super::tests::root_for_test;
+
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!("connected")
+                };
+                live.machines.server = Some(gasho_gpui::state::ServerInfo {
+                    home_notification_kinds: Some(vec!["done".into()]),
+                    ..Default::default()
+                });
+                root.set_home_kind("permission", true, cx);
+                assert_eq!(
+                    root.settings.home_kinds.error.as_ref().map(SharedString::as_str),
+                    Some("gasho-hub に接続していません")
+                );
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
     }
 
     #[test]

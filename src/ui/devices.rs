@@ -945,11 +945,7 @@ pub(super) fn render_update(
                 .text_color(MUTED_FG())
                 .child(list)
                 .child(div().child(bulk_update::ALL_NOTE));
-            (
-                format!("{} 件を順に更新しますか？", items.len()),
-                body,
-                "更新する".into(),
-            )
+            (bulk_update::all_title(&items), body, "更新する".into())
         }
     };
     div()
@@ -1471,7 +1467,7 @@ mod dialog_tests {
                 assert!(!root.devices_tick(now + 9_000.));
                 assert!(root.devices_tick(now + 10_000.));
                 assert!(root.devices.pending.is_empty());
-                assert!(root.devices.error.is_some());
+                assert_eq!(root.notice.as_deref(), Some("更新の開始を確認できませんでした。"));
 
                 // Off the screen, nothing it shows is drawn.
                 if let Screen::Connected(live) = &mut root.screen {
@@ -1736,6 +1732,245 @@ mod dialog_tests {
     /// Whether `a` and `b` are the same but for the half pixel a layout rounds to.
     fn near(a: gpui::Pixels, b: gpui::Pixels) -> bool {
         (a - b).abs() <= px(1.)
+    }
+
+    /// Whether what `selector` is has a `title`, which shows once the pointer rests on it.
+    fn titled(cx: &mut gpui::VisualTestContext, selector: &'static str) -> bool {
+        let at = bounds(cx, selector).center();
+        cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+        cx.executor().advance_clock(Duration::from_millis(600));
+        cx.run_until_parked();
+        let shown = cx.debug_bounds("tooltip").is_some();
+        cx.simulate_mouse_move(gpui::point(px(1.), px(1.)), None, gpui::Modifiers::none());
+        cx.run_until_parked();
+        shown
+    }
+
+    /// The Gasho server, to be updated to 1.61.0.
+    fn hub_target() -> UpdateTarget {
+        UpdateTarget {
+            machine: None,
+            name: "Gasho サーバー".into(),
+            version: "1.61.0".into(),
+            back: false,
+        }
+    }
+
+    fn refused() -> CommandResult {
+        CommandResult {
+            error: Some("処理中の命令があります".into()),
+            ..Default::default()
+        }
+    }
+
+    // gasho-web's `CardHeader`: a card's name is the page's own 16px, on a line of 24px.
+    #[gpui::test]
+    fn the_names_of_the_cards_are_16px(app: &mut gpui::TestAppContext) {
+        let (_root, cx) = screen(app);
+        for name in ["card-name-hub", "card-name-m1", "card-name-build"] {
+            assert_eq!(bounds(cx, name).size.height, px(24.), "{name}");
+        }
+    }
+
+    // gasho-web's `relativeTime` of no time.
+    #[test]
+    fn a_device_not_known_to_have_connected_shows_a_hyphen() {
+        assert_eq!(cards::last_seen(None, |_| unreachable!("no time to tell")), "-");
+        assert_eq!(cards::last_seen(Some(1.), |at| format!("{at}")), "1");
+    }
+
+    // gasho-web's `title`s of the buttons that are only an icon, of the code, and of a browser's last connection.
+    #[gpui::test]
+    fn the_buttons_without_words_say_what_they_do_under_the_pointer(app: &mut gpui::TestAppContext) {
+        let (root, cx) = screen(app);
+        offer_updates(&root, cx, 1000.);
+        for part in [
+            "devices-latest",
+            "devices-register-machine",
+            "devices-register-browser",
+            "devices-last-seen-beta",
+        ] {
+            assert!(titled(cx, part), "{part}");
+        }
+        cx.update(|window, cx| {
+            root.update(cx, |root, cx| {
+                root.open_device_register(RegisterTab::Browser, window, cx)
+            })
+        });
+        root.update(cx, |root, cx| {
+            let code = PairingCode {
+                code: "ABCD-EFGH".into(),
+                expires_at: now_ms() + 600_000.,
+            };
+            answer(root, Ok(DeviceReply::Pairing(code)), cx);
+        });
+        redraw(&root, cx);
+        redraw(&root, cx);
+        for part in ["register-code", "register-copy-copy"] {
+            assert!(titled(cx, part), "{part}");
+        }
+    }
+
+    // gasho-web's `ConfirmAll`: each on a line, its icon, its name, and its versions, which open its changes on GitHub;
+    // what waits on a working server is this app's own.
+    #[gpui::test]
+    fn the_dialog_of_update_all_has_each_on_a_line_with_its_changes_and_says_what_waits(
+        app: &mut gpui::TestAppContext,
+    ) {
+        let (root, cx) = screen(app);
+        root.update(cx, |root, _| {
+            if let Screen::Connected(live) = &mut root.screen {
+                live.machines.list[0].sessions = vec![gasho_gpui::state::SessionInfo {
+                    session_id: "s1".into(),
+                    pending_inputs: 2,
+                    ..Default::default()
+                }];
+            }
+        });
+        offer_updates(&root, cx, 1000.);
+        let all = bounds(cx, "devices-update-all");
+        cx.simulate_click(all.center(), gpui::Modifiers::none());
+        redraw(&root, cx);
+        redraw(&root, cx);
+        for (icon, name, versions) in [
+            ("update-all-icon-0", "update-all-name-0", "update-all-versions-0"),
+            ("update-all-icon-1", "update-all-name-1", "update-all-versions-1"),
+        ] {
+            let [icon, name, versions] = [icon, name, versions].map(|part| bounds(cx, part));
+            assert!(near(icon.center().y, name.center().y), "{icon:?} before {name:?}");
+            assert!(
+                near(versions.center().y, name.center().y),
+                "{versions:?} after {name:?}"
+            );
+            assert!(near(name.left() - icon.right(), px(10.)), "{icon:?} before {name:?}");
+            assert!(
+                near(versions.left() - name.right(), px(10.)),
+                "{versions:?} after {name:?}"
+            );
+        }
+        bounds(cx, "update-all-inputs-0");
+        for none in ["update-all-requests-0", "update-all-inputs-1", "update-all-requests-1"] {
+            assert!(cx.debug_bounds(none).is_none(), "{none} waits for nothing");
+        }
+        assert!(titled(cx, "update-all-versions-0"));
+        let hub = bounds(cx, "update-all-versions-1");
+        cx.simulate_click(hub.center(), gpui::Modifiers::none());
+        assert_eq!(
+            cx.opened_url().as_deref(),
+            Some("https://github.com/4rtofl/Gasho.Hub/compare/hub-v1.60.0...hub-v1.61.0")
+        );
+    }
+
+    // gasho-web's 「ブラウザ」 has only why the list was not read in its place: what else went wrong is said over the
+    // screen, and the browsers stay listed.
+    #[gpui::test]
+    fn what_was_not_sent_or_refused_is_said_over_the_screen_and_the_browsers_stay_listed(
+        app: &mut gpui::TestAppContext,
+    ) {
+        let (root, cx) = screen(app);
+        type Fail = fn(&mut Root, &mut Context<Root>);
+        let failures: [(&str, Fail); 3] = [
+            ("gasho-hub に接続していません", |root, cx| {
+                root.check_latest(cx)
+            }),
+            (
+                "更新を始められませんでした: 処理中の命令があります",
+                |root, cx| {
+                    root.devices.pending.insert("r1".into(), (hub_target(), now_ms()));
+                    root.devices_result("r1", &refused(), cx);
+                },
+            ),
+            ("更新の開始を確認できませんでした。", |root, _| {
+                (root.devices.pending).insert("r2".into(), (hub_target(), now_ms() - 20_000.));
+                assert!(root.devices_tick(now_ms()));
+            }),
+        ];
+        for (why, fail) in failures {
+            root.update(cx, |root, cx| {
+                root.notice = None;
+                fail(root, cx);
+                assert_eq!(root.notice.as_deref(), Some(why));
+                assert_eq!(root.devices.error, None, "{why}");
+            });
+            redraw(&root, cx);
+            redraw(&root, cx);
+            bounds(cx, "notice-text");
+            bounds(cx, "devices-browser-alpha");
+        }
+        root.update(cx, |root, cx| {
+            root.device_answered(false, Err("読めませんでした".into()), cx);
+            assert_eq!(root.devices.error.as_deref(), Some("読めませんでした"));
+        });
+        redraw(&root, cx);
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("devices-browser-alpha").is_none());
+    }
+
+    // gasho-web's `transition-[width] duration-1000` of the bar.
+    #[gpui::test]
+    fn the_bar_of_an_update_moves_to_its_new_width_over_a_second(app: &mut gpui::TestAppContext) {
+        let (root, cx) = screen(app);
+        let step = |cx: &mut gpui::VisualTestContext, step: &str| {
+            root.update(cx, |root, _| {
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.machines.list[0].update = serde_json::from_value(serde_json::json!({
+                        "canUpdate": true, "progress": {"version": "1.61.0", "step": step, "at": 0}
+                    }))
+                    .expect("an update under way");
+                }
+            });
+            redraw(&root, cx);
+        };
+        let filled = |cx: &mut gpui::VisualTestContext| f32::from(bounds(cx, "devices-summary-bar").size.width);
+        let after = |cx: &mut gpui::VisualTestContext, millis: u64| {
+            cx.executor().advance_clock(Duration::from_millis(millis));
+            redraw(&root, cx);
+            filled(cx)
+        };
+        // The second of the five steps, then the fourth: 20%, then 60%.
+        step(cx, "check");
+        let from = filled(cx);
+        assert!(from > 0.);
+        step(cx, "restart");
+        assert!((filled(cx) - from).abs() <= 1., "set off from {from}: {}", filled(cx));
+        let half = after(cx, 500);
+        let to = after(cx, 500);
+        assert!(from < half && half < to, "from {from}, {half}, to {to}");
+        assert!((to - 3. * from).abs() <= 2., "from {from} to {to}");
+    }
+
+    // gasho-web's failures of 「すべて更新」 are the screen's own: gone with it, and the one left to go on is not told of.
+    #[gpui::test]
+    fn leaving_the_screen_forgets_what_update_all_could_not_do(app: &mut gpui::TestAppContext) {
+        let (root, cx) = screen(app);
+        offer_updates(&root, cx, 1000.);
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("connected")
+            };
+            let mut all = UpdateAll::new(bulk_update::targets(&live.machines));
+            assert!(all.begin_next(&live.machines, Instant::now()).is_some());
+            all.send_failed("つながっていません");
+            assert!(all.begin_next(&live.machines, Instant::now()).is_some());
+            all.sent("r1".into());
+            root.devices.all = Some(all);
+            root.devices.pending.insert("r1".into(), (hub_target(), now_ms()));
+        });
+        redraw(&root, cx);
+        redraw(&root, cx);
+        bounds(cx, "machine-m1-note-0");
+        root.update(cx, |root, cx| {
+            root.go(Route::Home, cx);
+            root.devices_result("r1", &refused(), cx);
+            assert_eq!(root.notice, None);
+            root.go(Route::Devices, cx);
+            // Its list is not read again here.
+            root.devices.http = None;
+        });
+        redraw(&root, cx);
+        redraw(&root, cx);
+        bounds(cx, "devices-machine-m1");
+        assert!(cx.debug_bounds("machine-m1-note-0").is_none());
     }
 
     // gasho-web's `SummaryPanel` under 40rem (4rtofl/Gasho.Epic#970): 「今すぐ調べる」 stays at the right of the

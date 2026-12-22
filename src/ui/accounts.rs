@@ -1679,6 +1679,33 @@ mod tests {
         assert_eq!(row.notice, Some(Ok("a1@example.com をログアウトしました。".into())));
     }
 
+    // gasho-web's `setCvp`: turned on, it says where the sessions show it.
+    #[test]
+    fn turning_the_cvp_on_says_where_it_shows() {
+        let switched = |enabled: bool| {
+            let mut row = AgentUi::default();
+            let operation = Operation::Cvp {
+                account: "a1".into(),
+                name: "a1@example.com".into(),
+                enabled,
+            };
+            let done = CommandResult {
+                ok: true,
+                ..Default::default()
+            };
+            row.finish(operation, &done, 1);
+            row.notice
+        };
+        assert_eq!(
+            switched(true),
+            Some(Ok("a1@example.com の CVP を有効にしました。このアカウントの Opus・Sonnet・Mythos のセッションで、モデル名に「CVP」と出します。".into()))
+        );
+        assert_eq!(
+            switched(false),
+            Some(Ok("a1@example.com の CVP を無効にしました。".into()))
+        );
+    }
+
     #[test]
     fn device_login_reports_failure_and_completion_from_machine_updates() {
         let login = device_login();
@@ -1948,11 +1975,111 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod window_tests {
-    use gpui::{TestAppContext, size};
+    use std::time::Duration;
+
+    use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, size};
+    use serde_json::json;
 
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
     use super::*;
+
+    fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        for _ in 0..2 {
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+    }
+
+    /// The accounts' screen in a window `width` wide, with two accounts of Claude Code on m1: home, the default, and c2.
+    fn accounts_window(app: &mut TestAppContext, width: f32) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx) = window_for_test(app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            root.go(super::super::Route::Accounts, cx);
+            if let Screen::Connected(live) = &mut root.screen {
+                live.machines.list = vec![
+                    serde_json::from_value(json!({
+                        "id": "m1", "name": "box", "connected": true, "canManageAccounts": true,
+                        "canReadAccountUsage": true, "canSetAccountCvp": true,
+                        "accounts": {"claude": {"accounts": [
+                            {"id": "home", "status": "available", "email": "you@example.com", "default": true},
+                            {"id": "c2", "status": "available", "email": "work@example.com", "default": false,
+                             "cvp": true},
+                        ]}},
+                    }))
+                    .expect("a machine"),
+                ]
+                .into();
+                root.accounts.sync(&live.machines.list, false);
+            }
+            root
+        });
+        cx.simulate_resize(size(px(width), px(900.)));
+        redraw(&root, cx);
+        (root, cx)
+    }
+
+    // gasho-web's `AccountUsage`: its line is cut where the list is too narrow, and its `title` tells all of it, in lines
+    // no wider than the window.
+    #[test]
+    fn an_account_s_usage_is_told_in_full_under_the_pointer() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = accounts_window(&mut app, 420.);
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("connected")
+            };
+            let failed = gasho_gpui::state::MachineUsage {
+                error: Some("使用量を読めませんでした。".repeat(8)),
+                ..Default::default()
+            };
+            let account = ("m1".into(), CLAUDE.into(), Some("c2".into()));
+            live.machines.account_usage.insert(account, failed);
+        });
+        redraw(&root, cx);
+        let line = cx
+            .debug_bounds("account-usage-0")
+            .expect("why it was not read is drawn");
+        cx.simulate_mouse_move(line.center(), None, Modifiers::none());
+        cx.executor().advance_clock(Duration::from_millis(600));
+        cx.run_until_parked();
+        let tip = cx.debug_bounds("tooltip").expect("it is told in full");
+        assert!(
+            tip.left() >= px(0.) && tip.right() <= px(420.),
+            "in the window: {tip:?}"
+        );
+        assert!(tip.size.height > px(24.), "in more than one line: {tip:?}");
+        cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tooltip").is_none(), "gone once the pointer leaves");
+    }
+
+    // gasho-web's `CheckboxItem` of 「CVP が有効」: what it does under its name, a switch 28 by 16 at its right, and a line
+    // between it and what is above and below it (`my-1 h-px`).
+    #[cfg(feature = "canary")]
+    #[test]
+    fn the_cvp_s_item_says_what_it_does_and_has_a_switch() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = accounts_window(&mut app, 1280.);
+        root.update(cx, |root, cx| {
+            let menu = super::super::dialogs::Menu::Account {
+                machine: "m1".into(),
+                agent: CLAUDE,
+                account: "c2".into(),
+            };
+            root.open_menu(menu, point(px(400.), px(200.)), cx);
+        });
+        redraw(&root, cx);
+        let mut bounds = |name: &'static str| cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is drawn"));
+        let [default, cvp, logout] =
+            ["menu-account-default", "menu-account-cvp", "menu-account-logout"].map(&mut bounds);
+        assert_eq!(cvp.top() - default.bottom(), px(9.));
+        assert_eq!(logout.top() - cvp.bottom(), px(9.));
+        let [note, switch] = ["menu-account-cvp-note", "menu-account-cvp-switch"].map(&mut bounds);
+        assert_eq!(switch.size, size(px(28.), px(16.)));
+        assert_eq!(cvp.right() - switch.right(), px(10.));
+        assert!(note.right() <= switch.left(), "{note:?} beside {switch:?}");
+    }
 
     // The parent's 2: gasho-web's `AccountsView` is `p-4 md:p-6`, 16px in from its page in a window narrower than
     // 768px and 24px from there, by the window's width.

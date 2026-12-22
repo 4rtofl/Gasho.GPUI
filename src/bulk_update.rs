@@ -200,6 +200,11 @@ pub fn items(machines: &Machines, targets: &[UpdateTarget]) -> Vec<UpdateItem> {
         .collect()
 }
 
+/// What 「すべて更新」's dialog asks of the `items` it lists.
+pub fn all_title(items: &[UpdateItem]) -> String {
+    format!("{} 件を順に更新しますか？", items.len())
+}
+
 /// What 「すべて更新」's dialog says under the list.
 pub const ALL_NOTE: &str = "上から順に、前の更新が終わってから次を更新します。うまくいかなかったものは何も変えずに、残りを続けます。この画面を離れると、そのあとは更新しません。";
 

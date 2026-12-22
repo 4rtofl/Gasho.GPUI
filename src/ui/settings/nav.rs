@@ -869,6 +869,8 @@ mod tests {
         assert_eq!(ids(&search(&rows, "opus")), [Category::Claude]);
         assert_eq!(ids(&search(&rows, "ＥＦＦＯＲＴ　ｆａｂｌｅ")), [Category::Claude]);
         assert_eq!(ids(&search(&rows, "15px 見本")), [Category::Display]);
+        assert_eq!(ids(&search(&rows, "ベル")), [Category::Notify]);
+        assert_eq!(ids(&search(&rows, "プラグインの API")), [Category::About]);
         // NFKC, as gasho-web's: half-width katakana, with their (han)dakuten, and circled numbers.
         assert_eq!(ids(&search(&rows, "ｵﾌ")), [Category::Notify]);
         assert_eq!(ids(&search(&rows, "ﾊﾞｰｼﾞｮﾝ")), [Category::About]);

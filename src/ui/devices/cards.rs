@@ -785,6 +785,11 @@ fn part_card(
         .into_any_element()
 }
 
+/// When a device was last connected (`at`), as `ago` tells it.
+pub(in crate::ui) fn last_seen(at: Option<f64>, ago: impl FnOnce(f64) -> String) -> String {
+    at.map_or_else(|| "—".into(), ago)
+}
+
 /// Whether it is connected, by a dot, and `text` (gasho-web's `StatusLine`).
 fn status_line(connected: bool, text: impl IntoElement) -> Div {
     div()
@@ -823,10 +828,7 @@ fn machine_card(
     let state = if m.connected {
         "接続中".to_owned()
     } else {
-        format!(
-            "オフライン・{}",
-            m.last_seen.map_or_else(|| "—".to_owned(), |at| clock.relative(at))
-        )
+        format!("オフライン・{}", last_seen(m.last_seen, |at| clock.relative(at)))
     };
     let sub = status_line(
         m.connected,
@@ -942,7 +944,7 @@ fn browser_row(
                 .flex_none()
                 .text_size(px(13.))
                 .text_color(MUTED_FG())
-                .child(d.last_seen_at.map_or_else(|| "—".to_owned(), |at| clock.relative(at))),
+                .child(last_seen(d.last_seen_at, |at| clock.relative(at))),
         )
         .children(card_menu(live, devices, Some(d.id.as_str()), cx))
         .into_any_element()
