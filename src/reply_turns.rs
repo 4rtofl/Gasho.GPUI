@@ -1130,10 +1130,7 @@ mod tests {
     fn a_session_in_the_cyber_verification_program_says_cvp_after_its_model_while_the_beta_feature_is_on() {
         let on = cvp_session(Some(cvp(true, None, "account")));
         assert_eq!(shown(&on, true).as_deref(), Some("Opus 5.5 CVP"));
-        assert_eq!(
-            session_cvp(&on, true).map(cvp_tip).as_deref(),
-            Some("アカウントの設定で CVP が有効")
-        );
+        assert_eq!(session_cvp(&on, true).map(cvp_tip).as_deref(), Some("CVP が有効"));
         let refused = cvp_session(Some(cvp(true, Some("defense"), "refusal")));
         assert_eq!(shown(&refused, true).as_deref(), Some("Opus 5.5 CVP"));
         assert_eq!(
@@ -1149,10 +1146,7 @@ mod tests {
             "CVP（Specialized Access）"
         );
         assert_eq!(cvp_tip(&cvp(true, None, "refusal")), "CVP が有効");
-        assert_eq!(
-            cvp_tip(&cvp(true, Some("other"), "account")),
-            "アカウントの設定で CVP が有効"
-        );
+        assert_eq!(cvp_tip(&cvp(true, Some("other"), "account")), "CVP が有効");
     }
 
     #[test]

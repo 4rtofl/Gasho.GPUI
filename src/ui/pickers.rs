@@ -2653,10 +2653,7 @@ mod window_tests {
         let cvp = shown_cvp(&root, cx);
         assert_eq!(cvp.as_ref(), Some(&account));
         assert_eq!(cvp_model_label("Opus 5.5", cvp.as_ref()), "Opus 5.5 CVP");
-        assert_eq!(
-            cvp.as_ref().map(cvp_tip).as_deref(),
-            Some("アカウントの設定で CVP が有効")
-        );
+        assert_eq!(cvp.as_ref().map(cvp_tip).as_deref(), Some("CVP が有効"));
         // Each model of the list as the program reaches it: not Haiku.
         let names = root.read_with(cx, |root, _| {
             row_names(&root.box_pickers().expect("the buttons are drawn"))

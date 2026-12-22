@@ -4428,62 +4428,7 @@ fn shows_removed_worktree(route: &Route, machine: &str, path: &str, ended: &[Str
 
 #[cfg(test)]
 mod tests {
-    use super::{account_cvp, menu_step, next_stop};
-    use gasho_gpui::state::Machines;
-    use serde_json::json;
-
-    /// A working server with Claude Code's account c1 (`cvp` as given), an API connection and Codex's account, whose
-    /// gasho-daemon keeps the program where `keeps`.
-    fn cvp_machines(keeps: bool, cvp: Option<bool>) -> Machines {
-        let mut machines = Machines::default();
-        machines.list = vec![
-            serde_json::from_value(json!({
-                "id": "m1", "name": "box", "connected": true, "canManageAccounts": true,
-                "canSetAccountCvp": keeps,
-                "accounts": {
-                    "claude": {"accounts": [
-                        {"id": "c1", "status": "available", "default": true, "cvp": cvp},
-                        {"id": "q1", "status": "available", "default": false, "api": {"name": "Qwen", "model": "qwen3"}},
-                    ]},
-                    "codex": {"accounts": [{"id": "home", "status": "available", "default": true}]},
-                },
-            }))
-            .expect("a machine"),
-        ]
-        .into();
-        machines
-    }
-
-    fn cvp_of(machines: &Machines, agent: &str, account: &str, on: bool) -> Option<bool> {
-        let m = &machines.list[0];
-        let a = m.agent_accounts(agent)?.accounts.iter().find(|a| a.id == account)?;
-        account_cvp(machines, "m1", agent, a, on)
-    }
-
-    // 4rtofl/Gasho.Epic#1069: 「CVP が有効」 is in the 「…」 of Claude Code's accounts alone, where gasho-daemon keeps
-    // it and the trial feature cvp-model-label is on, checked as the account is set.
-    #[test]
-    fn claude_code_s_accounts_switch_the_cyber_verification_program_with_the_trial_feature_on() {
-        assert_eq!(
-            cvp_of(&cvp_machines(true, Some(true)), "claude", "c1", true),
-            Some(true)
-        );
-        assert_eq!(cvp_of(&cvp_machines(true, None), "claude", "c1", true), Some(false));
-        let machines = cvp_machines(true, Some(false));
-        assert_eq!(cvp_of(&machines, "claude", "c1", true), Some(false));
-        assert_eq!(cvp_of(&machines, "claude", "q1", true), None, "not an API connection");
-        assert_eq!(cvp_of(&machines, "codex", "home", true), None, "not Codex");
-        assert_eq!(
-            cvp_of(&cvp_machines(false, Some(true)), "claude", "c1", true),
-            None,
-            "an older gasho-daemon"
-        );
-        assert_eq!(
-            cvp_of(&cvp_machines(true, Some(true)), "claude", "c1", false),
-            None,
-            "the trial feature off"
-        );
-    }
+    use super::{menu_step, next_stop};
 
     // gasho-web's 「ローカルのブランチ <code className="font-mono">…</code> も消す」 of the dialog removing a worktree.
     #[test]

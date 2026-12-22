@@ -1691,33 +1691,6 @@ mod tests {
         assert_eq!(row.notice, Some(Ok("a1@example.com をログアウトしました。".into())));
     }
 
-    // gasho-web's `setCvp`: turned on, it says where the sessions show it.
-    #[test]
-    fn turning_the_cvp_on_says_where_it_shows() {
-        let switched = |enabled: bool| {
-            let mut row = AgentUi::default();
-            let operation = Operation::Cvp {
-                account: "a1".into(),
-                name: "a1@example.com".into(),
-                enabled,
-            };
-            let done = CommandResult {
-                ok: true,
-                ..Default::default()
-            };
-            row.finish(operation, &done, 1);
-            row.notice
-        };
-        assert_eq!(
-            switched(true),
-            Some(Ok("a1@example.com の CVP を有効にしました。このアカウントの Opus・Sonnet・Mythos のセッションで、モデル名に「CVP」と出します。".into()))
-        );
-        assert_eq!(
-            switched(false),
-            Some(Ok("a1@example.com の CVP を無効にしました。".into()))
-        );
-    }
-
     #[test]
     fn device_login_reports_failure_and_completion_from_machine_updates() {
         let login = device_login();
@@ -2067,31 +2040,60 @@ mod window_tests {
         assert!(cx.debug_bounds("tooltip").is_none(), "gone once the pointer leaves");
     }
 
-    // gasho-web's `CheckboxItem` of 「CVP が有効」: what it does under its name, a switch 28 by 16 at its right, and a line
-    // between it and what is above and below it (`my-1 h-px`).
-    #[cfg(feature = "canary")]
+    // 4rtofl/Gasho.Epic#1442: gasho-daemon tells itself whether an account is in the Cyber Verification Program, so the
+    // 「…」 of Claude Code's accounts does not switch it, even where an older gasho-daemon says `canSetAccountCvp`. What is
+    // left stands apart by one line alone (`my-1 h-px`), and by none where it is alone.
     #[test]
-    fn the_cvp_s_item_says_what_it_does_and_has_a_switch() {
+    fn an_account_s_menu_does_not_switch_the_cvp() {
+        use super::super::dialogs::{Menu, MenuAction, menu_actions};
+
         let mut app = TestAppContext::single();
         let (root, cx) = accounts_window(&mut app, 1280.);
-        root.update(cx, |root, cx| {
-            let menu = super::super::dialogs::Menu::Account {
+        let mut open = |account: &str| {
+            let menu = Menu::Account {
                 machine: "m1".into(),
                 agent: CLAUDE,
-                account: "c2".into(),
+                account: account.into(),
             };
-            root.open_menu(menu, point(px(400.), px(200.)), cx);
-        });
-        redraw(&root, cx);
-        let mut bounds = |name: &'static str| cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is drawn"));
-        let [default, cvp, logout] =
-            ["menu-account-default", "menu-account-cvp", "menu-account-logout"].map(&mut bounds);
-        assert_eq!(cvp.top() - default.bottom(), px(9.));
-        assert_eq!(logout.top() - cvp.bottom(), px(9.));
-        let [note, switch] = ["menu-account-cvp-note", "menu-account-cvp-switch"].map(&mut bounds);
-        assert_eq!(switch.size, size(px(28.), px(16.)));
-        assert_eq!(cvp.right() - switch.right(), px(10.));
-        assert!(note.right() <= switch.left(), "{note:?} beside {switch:?}");
+            let actions = root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &root.screen else {
+                    unreachable!("connected")
+                };
+                let actions = menu_actions(live, &menu);
+                root.open_menu(menu, point(px(400.), px(200.)), cx);
+                actions
+            });
+            redraw(&root, cx);
+            let bounds =
+                ["menu-account-default", "menu-account-cvp", "menu-account-logout"].map(|n| cx.debug_bounds(n));
+            (actions, bounds)
+        };
+
+        let (actions, [default, cvp, logout]) = open("c2");
+        assert!(
+            matches!(
+                actions[..],
+                [
+                    Some(MenuAction::AccountDefault { .. }),
+                    Some(MenuAction::AccountLogout { .. })
+                ]
+            ),
+            "{} items",
+            actions.len()
+        );
+        assert!(cvp.is_none(), "no 「CVP が有効」");
+        let default = default.expect("made the default from there");
+        let logout = logout.expect("logged out from there");
+        assert_eq!(logout.top() - default.bottom(), px(9.), "one line between them");
+
+        let (actions, [default, cvp, logout]) = open("home");
+        assert!(
+            matches!(actions[..], [Some(MenuAction::AccountLogout { .. })]),
+            "{} items",
+            actions.len()
+        );
+        assert!(default.is_none() && cvp.is_none(), "the default is logged out alone");
+        assert!(logout.is_some());
     }
 
     // As the list opens, the usage of Antigravity's accounts is asked for only where the list has their rows: the one
