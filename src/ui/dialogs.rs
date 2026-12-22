@@ -2527,6 +2527,53 @@ fn menu_item(
         .child(label.into())
 }
 
+/// 「CVP が有効」 of an account's menu (gasho-web's `CheckboxItem`): what it does under its name, and a switch 28 by 16
+/// at its right, both it and the shield green while it is `on`.
+fn cvp_item(on: bool, highlighted: bool) -> Hovered<gpui::Stateful<gpui::Div>> {
+    div()
+        .id("menu-account-cvp")
+        .debug_selector(|| "menu-account-cvp".into())
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .px(px(10.))
+        .py(px(6.))
+        .rounded(px(RADIUS_LG))
+        .cursor_pointer()
+        .when(highlighted, |b| b.bg(SURFACE_RAISED()))
+        .hover_now(|b| b.bg(SURFACE_RAISED()))
+        .child(icon("shield-check", 16., if on { rgb(EMERALD) } else { MUTED_FG() }))
+        .child(
+            div().flex_1().min_w_0().child("CVP が有効").child(
+                div()
+                    .debug_selector(|| "menu-account-cvp-note".into())
+                    .text_size(px(11.))
+                    .line_height(px(16.))
+                    .text_color(MUTED_FG())
+                    .child("Opus・Sonnet・Mythos のセッションのモデル名に「CVP」と出す"),
+            ),
+        )
+        .child(
+            div()
+                .debug_selector(|| "menu-account-cvp-switch".into())
+                .relative()
+                .flex_none()
+                .w(px(28.))
+                .h(px(16.))
+                .rounded_full()
+                .bg(if on { rgb(EMERALD) } else { SURFACE_HOVER() })
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(2.))
+                        .left(px(if on { 14. } else { 2. }))
+                        .size(px(12.))
+                        .rounded_full()
+                        .bg(rgb(0xffffff)),
+                ),
+        )
+}
+
 /// The item `i` of the menu: a click does what it does, and the pointer over it highlights it, from where the keys go
 /// on (Radix's `onPointerMove`).
 fn menu_entry(
@@ -2847,31 +2894,13 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                             true,
                             false,
                             lit(0),
-                        ),
+                        )
+                        .debug_selector(|| "menu-account-default".into()),
                         0,
                     ))
+                    .when(cvp.is_some(), |b| b.child(separator()))
                 })
-                // A check item (Radix's `CheckboxItem`): its check while it is on.
-                .when_some(cvp, |b, on| {
-                    b.child(entry(
-                        menu_item(
-                            "menu-account-cvp",
-                            "shield-check",
-                            "CVP が有効",
-                            true,
-                            false,
-                            lit(cvp_at),
-                        )
-                        .child(
-                            div()
-                                .ml_auto()
-                                .flex_none()
-                                .size(px(16.))
-                                .when(on, |b| b.child(icon("check", 16., FOREGROUND()))),
-                        ),
-                        cvp_at,
-                    ))
-                })
+                .when_some(cvp, |b, on| b.child(entry(cvp_item(on, lit(cvp_at)), cvp_at)))
                 .when(logout > 0, |b| b.child(separator()))
                 .child(entry(
                     menu_item(
@@ -2881,7 +2910,8 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                         true,
                         true,
                         lit(logout),
-                    ),
+                    )
+                    .debug_selector(|| "menu-account-logout".into()),
                     logout,
                 ))
         }
