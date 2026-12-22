@@ -38,9 +38,15 @@ struct Tip(SharedString);
 /// gpui puts a tooltip 1 to the right of the pointer and 1 below it, over the pointer: a browser's `title`, below it.
 const UNDER_POINTER: f32 = 20.;
 
+/// The widest a tooltip is drawn: a longer label goes on in lines under the first, as a browser's `title` does.
+const MAX_WIDTH: f32 = 480.;
+
 impl Render for Tip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().pt(px(UNDER_POINTER)).child(face(self.0.clone()))
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let room = window.viewport_size().width - px(16.);
+        div()
+            .pt(px(UNDER_POINTER))
+            .child(face(self.0.clone()).whitespace_normal().max_w(room.min(px(MAX_WIDTH))))
     }
 }
 

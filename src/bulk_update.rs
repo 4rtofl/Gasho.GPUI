@@ -167,7 +167,7 @@ pub struct UpdateItem {
     pub changes: Option<String>,
 }
 
-/// What 「すべて更新」's dialog lists, in the order it updates them (gasho-web's `ConfirmUpdateEverything`).
+/// What 「すべて更新」's dialog lists, in the order it updates them (gasho-web's `ConfirmAll`).
 pub fn items(machines: &Machines, targets: &[UpdateTarget]) -> Vec<UpdateItem> {
     targets
         .iter()
@@ -200,8 +200,19 @@ pub fn items(machines: &Machines, targets: &[UpdateTarget]) -> Vec<UpdateItem> {
         .collect()
 }
 
+/// What 「すべて更新」's dialog asks of the `items` it lists: with the version they go to, where it is one for all.
+pub fn all_title(items: &[UpdateItem]) -> String {
+    let count = items.len();
+    match items.split_first() {
+        Some((first, rest)) if rest.iter().all(|item| item.to == first.to) => {
+            format!("{count} つを {} に更新しますか？", first.to)
+        }
+        _ => format!("{count} つを更新しますか？"),
+    }
+}
+
 /// What 「すべて更新」's dialog says under the list.
-pub const ALL_NOTE: &str = "上から順に、前の更新が終わってから次を更新します。うまくいかなかったものは何も変えずに、残りを続けます。この画面を離れると、そのあとは更新しません。";
+pub const ALL_NOTE: &str = "上から順に更新します。セッションは止まりません。この画面を離れると、残りは更新しません。";
 
 /// Where a working server's update stands, as 「すべて更新」 waits for it before the next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -326,10 +337,11 @@ impl UpdateAll {
         self.queue.iter().any(|t| t.machine.as_deref() == machine)
     }
 
-    /// Leaves the rest: the screen was left.
+    /// Leaves the rest and forgets what failed: the screen was left (gasho-web keeps both in it).
     pub fn cancel(&mut self) {
         self.queue.clear();
         self.running = None;
+        self.failures.clear();
     }
 
     /// Whether nothing is left to do.

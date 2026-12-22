@@ -1508,6 +1508,7 @@ fn render_history(
                         b.cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| this.resume_from_tabs(&id, cx)))
                     })
+                    .when_some(c.title.clone(), |b, title| b.tooltip(tooltip::text(title)))
                     .child(
                         div()
                             .flex_1()
@@ -1611,9 +1612,13 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
     let mark = open
         .filter(|_| live.machines.shows_agents())
         .and_then(|(_, s)| agent_mark("header-agent", s.agent()));
-    let account = open
-        .and_then(|(m, s)| other_account(m, s))
-        .map(|a| account_name(a).to_owned());
+    let account = open.and_then(|(m, s)| other_account(m, s)).map(|a| {
+        let title = match &a.api {
+            Some(api) => format!("このセッションの API 接続（{}）", api.model),
+            None => "このセッションのアカウント（既定でないもの）".to_owned(),
+        };
+        (account_name(a).to_owned(), title)
+    });
     div()
         .debug_selector(|| "session-header".into())
         .flex_none()
@@ -1680,7 +1685,7 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
                                         .truncate()
                                         .child(place),
                                 )
-                                .children(account.map(|name| {
+                                .children(account.map(|(name, title)| {
                                     div()
                                         .id("header-account")
                                         .debug_selector(|| "header-account".into())
@@ -1689,7 +1694,7 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
                                         .flex()
                                         .items_center()
                                         .gap_1()
-                                        .tooltip(tooltip::text("このセッションのアカウント（既定でないもの）"))
+                                        .tooltip(tooltip::text(title))
                                         .child(icon("circle-user-round", 12., MUTED_FG()))
                                         .child(div().max_w(px(224.)).truncate().child(name))
                                 })),
@@ -2457,6 +2462,52 @@ mod history {
         let button = cx.debug_bounds("tabs-history").expect("the button");
         let list = cx.debug_bounds("history-popover").expect("the list");
         (button, list)
+    }
+
+    // gasho-web's `title={c.title}`.
+    #[test]
+    fn a_past_conversation_s_whole_title_is_said_under_the_pointer() {
+        let mut app = TestAppContext::single();
+        let title = "入力欄の道具とメニューを揃える ".repeat(8);
+        let mut c1 = past("c1", None, "/app-wt");
+        c1.title = Some(title.clone());
+        let mut c2 = past("c2", None, "/app-wt");
+        c2.title = None;
+        let (root, cx) = window_for_test(&mut app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            live(&mut root).machines.list = vec![machine()].into();
+            root.popover = Some(Popover::History);
+            history(&mut root).list = Some(vec![c1, c2]);
+            root
+        });
+        history_drawn(&root, cx, 1440., 900.);
+        let said = tooltip::said_over(cx, "history-c1").expect("it says its title");
+        assert_eq!(said.0, title);
+        assert!(tooltip::said_over(cx, "history-c2").is_none(), "it has none");
+    }
+
+    // Nothing before what went wrong.
+    #[test]
+    fn a_past_conversation_that_cannot_be_asked_for_says_why_alone() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                live(root).machines.list = vec![machine()].into();
+                let why = live(root)
+                    .send(&ClientToHub::SessionInterrupt {
+                        request_id: "r".into(),
+                        machine: "m1".into(),
+                        session_id: "s1".into(),
+                    })
+                    .expect_err("the tests' window has no connection")
+                    .to_string();
+                root.resume_from_tabs("c1", cx);
+                assert_eq!(history(root).error.as_ref().map(|e| e.to_string()), Some(why.clone()));
+                root.read_tab_history(cx);
+                assert_eq!(history(root).error.as_ref().map(|e| e.to_string()), Some(why));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
     }
 
     // The list placed as Radix places it, by where its button is drawn: under it at its left in a wide window; in
@@ -3475,6 +3526,7 @@ mod header_tests {
     use super::super::parts::window_for_test;
     use super::super::test_hub::temp_dir;
     use super::super::tests::root_for_test;
+    use super::super::tooltip::said_over;
     use super::*;
 
     /// A window `width` by `height` on s1 of the working server `machine` (m1), keeping its settings in `path`.
@@ -3657,6 +3709,34 @@ mod header_tests {
             assert!(titled(cx, selector), "{selector}");
         }
         assert!(!titled(cx, "meta-repo"), "the repository has none");
+    }
+
+    // The `title` of the header's account (`views/session.tsx`): of an API connection, with its model.
+    #[test]
+    fn the_header_s_account_says_whether_it_is_an_api_connection() {
+        for (account, says) in [
+            ("q1", "このセッションの API 接続（qwen3）"),
+            ("a1", "このセッションのアカウント（既定でないもの）"),
+        ] {
+            let mut app = TestAppContext::single();
+            let mut m1 = machine("0.11.0", json!({"account": account}));
+            m1.as_object_mut().unwrap().extend(
+                json!({
+                    "canPickAccount": true,
+                    "accounts": {"claude": {"accounts": [
+                        {"id": "home", "status": "available", "default": true},
+                        {"id": "a1", "status": "available", "default": false, "email": "work@example.com"},
+                        {"id": "q1", "status": "available", "default": false, "api": {"name": "社内", "model": "qwen3"}}
+                    ]}}
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            );
+            let (_, cx) = on(&mut app, WIDE, m1, None);
+            let (said, _) = said_over(cx, "header-account").expect("not its agent's default");
+            assert_eq!(said, says);
+        }
     }
 
     // gasho-web's `BackLink` is an `inline-flex` button on a line of the header's own text (16px, `leading-normal`):

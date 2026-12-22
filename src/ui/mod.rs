@@ -8,6 +8,7 @@
 mod accordion;
 mod accounts;
 mod agent_activity;
+mod anchored_list;
 mod anim;
 mod attached_image;
 mod auth;
@@ -52,6 +53,7 @@ mod plugins_grid;
 mod plus_menu;
 #[cfg(feature = "canary")]
 mod question_bubble;
+mod radios;
 mod range;
 mod reactions;
 mod ref_card;
@@ -307,6 +309,10 @@ pub struct SidebarState {
     folded: HashSet<String>,
     /// The Reactions' stack is folded under their heading ([`config::Sidebar::reactions_folded`]).
     reactions_folded: bool,
+    /// The items show as tiles with their icon alone ([`config::Sidebar::item_tiles`]), in Gasho Canary.
+    item_tiles: bool,
+    #[cfg(feature = "canary")]
+    tiles: sidebar::tiles::Tiles,
     /// The keys of the worktrees in the order they were dragged into; empty until one is.
     order: Vec<String>,
     grouping: Grouping,
@@ -397,6 +403,9 @@ impl SidebarState {
             window_height: 0.,
             folded: kept.folded.iter().cloned().collect(),
             reactions_folded: kept.reactions_folded,
+            item_tiles: kept.item_tiles,
+            #[cfg(feature = "canary")]
+            tiles: sidebar::tiles::Tiles::default(),
             order: kept.order.clone(),
             grouping: kept.grouping,
             folded_groups: kept.folded_groups.clone(),
@@ -1566,8 +1575,8 @@ impl Detail {
             .is_some_and(|a| !matches!(a, Answer::Failed(_)))
     }
 
-    /// What gasho-web's `MessageInput` says of a command's result under a chat's box: the error as the working server
-    /// gave it, else `failed`, or the warning.
+    /// What gasho-web says of a command's result under the box: the error as the working server gave it, else `failed`,
+    /// or the warning.
     fn said(&mut self, result: &CommandResult, failed: &'static str) {
         self.notice = None;
         self.error = None;
@@ -1575,26 +1584,6 @@ impl Detail {
             self.error = Some(result.error.clone().map_or(failed.into(), Into::into));
         } else if let Some(warning) = &result.warning {
             self.notice = Some(warning.clone().into());
-        }
-    }
-
-    fn result(&mut self, result: &CommandResult, queued: &'static str) {
-        self.notice = None;
-        self.error = None;
-        if !result.ok {
-            let error = result.error.as_deref().unwrap_or("理由は不明です");
-            self.error = Some(format!("gasho-hub が受け付けませんでした: {error}").into());
-        } else {
-            let notices: Vec<&str> = [
-                (result.queued && !queued.is_empty()).then_some(queued),
-                result.warning.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-            .collect();
-            if !notices.is_empty() {
-                self.notice = Some(notices.join("。").into());
-            }
         }
     }
 }
@@ -2171,7 +2160,7 @@ impl Live {
                         detail.wake_error = Some(composer::WakeError::new(error.clone(), session));
                     }
                 } else if detail.cancelling.take_if(|(r, _)| *r == request_id).is_some() {
-                    detail.result(&result, "");
+                    detail.said(&result, "取り消せませんでした。");
                 } else if detail.history.reading.as_deref() == Some(&request_id)
                     || detail.history.resuming.as_ref().is_some_and(|(r, _)| *r == request_id)
                 {
@@ -2196,18 +2185,7 @@ impl Live {
                         )
                     };
                 } else if detail.interrupting.take_if(|r| *r == request_id).is_some() {
-                    let chat = self
-                        .machines
-                        .session(&detail.transcript.machine, &detail.transcript.session_id)
-                        .is_some_and(|(_, s)| s.profile == Some(SessionProfile::Chat));
-                    if chat {
-                        detail.said(&result, "止められませんでした。");
-                    } else {
-                        detail.result(&result, "");
-                        if result.ok && detail.notice.is_none() {
-                            detail.notice = Some("中断しました".into());
-                        }
-                    }
+                    detail.said(&result, "止められませんでした。");
                 }
             }
             _ => {}
@@ -2767,7 +2745,7 @@ impl Root {
     /// what had it has left the page.
     fn focus_back(&self, opener: &FocusHandle, window: &mut Window, cx: &mut App) {
         if self.focus.contains(opener, window) {
-            window.focus(opener, cx);
+            focus_ring::focus_by_last_input(opener, window, cx);
         }
     }
 
@@ -3623,7 +3601,10 @@ impl Root {
             InputEvent::PastePaths(paths) if index == INPUT => self.drop_paths(paths.take(), cx),
             InputEvent::PastePaths(_) | InputEvent::Blur => {}
             InputEvent::Tab { back } => {
-                if self.tab_dialog(*back, window, cx) || self.tab_held(*back, window, cx) {
+                if self.tab_dialog(*back, window, cx)
+                    || self.tab_held(*back, window, cx)
+                    || (self.sidebar.drawer && trial::tab_item_tiles(self, *back, window, cx))
+                {
                     return;
                 }
                 // Through the open session's screen, as a browser's Tab goes through its page.
@@ -3646,6 +3627,11 @@ impl Root {
                     focus_ring::moved_by_key(window, cx);
                     return;
                 }
+                // Past the last field, or back from the first, through the sidebar's tiles, where it has them.
+                let edge = if *back { at == 0 } else { at + 1 == visible.len() };
+                if edge && trial::tab_item_tiles(self, *back, window, cx) {
+                    return;
+                }
                 let next = if *back {
                     (at + visible.len() - 1) % visible.len()
                 } else {
@@ -3663,6 +3649,9 @@ impl Root {
             window.focus(&self.focus(INPUT, cx), cx);
             return;
         };
+        if at + 1 == visible.len() && trial::tab_item_tiles(self, false, window, cx) {
+            return;
+        }
         window.focus(&self.focus(visible[(at + 1) % visible.len()], cx), cx);
     }
 
@@ -4519,7 +4508,7 @@ impl Root {
             }
             if is_open {
                 if let Some(detail) = self.detail_mut() {
-                    detail.result(result, "");
+                    detail.said(result, "");
                     detail.picks.unapplied(&sending.picks, &result.unapplied);
                 }
                 self.settle_open_pending();
@@ -5405,6 +5394,7 @@ impl Render for Root {
         }
         self.focus_keyed_card(window, cx);
         self.clone_palette_focus(window, cx);
+        let on_tile = trial::item_tile_focused(self, window, cx);
         // A screen change can hide the focused field, leaving the keys with nowhere to go.
         let visible = self.visible_fields(cx);
         if !visible.iter().any(|&i| self.focus(i, cx).is_focused(window))
@@ -5423,6 +5413,7 @@ impl Render for Root {
             && !self.settings.focused(window)
             && !self.screen_control_focused(window, cx)
             && !self.edge_focus.has(window)
+            && !on_tile
             && !self.in_docked_panel(window, cx)
             // The list of the messages sent, the effort level's slider, the model list or the effort menu took the keys
             // from the field as it opened.
@@ -5551,6 +5542,7 @@ impl Render for Root {
                     tall: window.viewport_size().height,
                     toolbar: &self.toolbar_focus,
                     list_active: self.list_keys.active,
+                    list_scroll: &self.list_keys.scroll,
                     plus: self.plus_items(),
                     focus_within,
                     panel: &self.panel,
@@ -6241,6 +6233,7 @@ impl Root {
             order: self.sidebar.order.clone(),
             folded: sorted(&self.sidebar.folded),
             reactions_folded: self.sidebar.reactions_folded,
+            item_tiles: self.sidebar.item_tiles,
             grouping: self.sidebar.grouping,
             folded_groups: self.sidebar.folded_groups.clone(),
             group_order: self.sidebar.group_order.clone(),
@@ -6281,6 +6274,7 @@ impl Root {
             narrow: self.sidebar.narrow,
             width: self.room(),
             plugins: &self.plugins,
+            sidebar: &self.sidebar,
         }
     }
 
@@ -6828,6 +6822,13 @@ impl Root {
             // The card of a number open in a reply closes first, as a popover does.
             "escape" if rich_text::close_card(cx) => {}
             "tab" if !m.control && !m.alt && !m.platform && !m.function && self.tab_held(m.shift, window, cx) => {}
+            "tab"
+                if self.sidebar.drawer
+                    && !m.control
+                    && !m.alt
+                    && !m.platform
+                    && !m.function
+                    && trial::tab_item_tiles(self, m.shift, window, cx) => {}
             "tab" if self.tab_dialog(m.shift, window, cx) => {}
             "escape" if self.palette.is_some() => self.close_palette(cx),
             "escape" if self.menu.is_some() => self.close_menu(cx),
@@ -6881,6 +6882,12 @@ impl Root {
                 }
             }
             "tab" if self.tab_home_tiles(keystroke, window, cx) || self.tab_controls(keystroke, window, cx) => {}
+            "tab"
+                if !m.control
+                    && !m.alt
+                    && !m.platform
+                    && !m.function
+                    && trial::tab_item_tiles(self, m.shift, window, cx) => {}
             "escape" if self.leave_notifications(window, cx) => {}
             "b" if only_secondary => self.toggle_sidebar(cx),
             // The palette closes with it as it opened: it is the palette's own key.
@@ -8166,14 +8173,7 @@ impl Root {
         match (sent, resuming) {
             (Ok(()), Some(session_id)) => history.resuming = Some((id, session_id)),
             (Ok(()), None) => history.reading = Some(id),
-            (Err(e), resuming) => {
-                let action = if resuming.is_some() {
-                    "再開できませんでした"
-                } else {
-                    "履歴を読めませんでした"
-                };
-                history.error = Some(format!("{action}。{e}").into());
-            }
+            (Err(e), _) => history.error = Some(e.to_string().into()),
         }
         cx.notify();
     }
