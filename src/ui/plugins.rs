@@ -283,8 +283,8 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
-        if let Err(e) = live.send(&build(request_id.clone())) {
-            return Some(Err(e.to_string()));
+        if live.send(&build(request_id.clone())).is_err() {
+            return Some(Err("Gasho サーバーにつながっていません。".into()));
         }
         let id = request_id.clone();
         let timer = cx.background_executor().timer(op.wait());
@@ -322,13 +322,14 @@ impl Root {
         }
         self.plugins.errors.remove(plugin);
         if let Some(Err(e)) = self.send_plugin_command(plugin, op, build, cx) {
-            self.plugins.fail(plugin, op, format!("{}{e}", op.failure()).into());
+            self.plugins.fail(plugin, op, e.into());
         }
         cx.notify();
     }
 
     pub(super) fn plugins_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
         let why = result.error.clone().filter(|e| !e.is_empty());
+        let in_all = self.plugins.all.as_ref().is_some_and(|all| all.waits_for(request_id));
         let Some((plugin, op)) = self.plugins.finish(request_id, result.ok, why.clone()) else {
             return;
         };
@@ -336,7 +337,7 @@ impl Root {
             self.plugins.forget(&plugin);
             self.plugins.changes.remove(&plugin);
         }
-        if result.ok && matches!(op, Op::Put | Op::Update) {
+        if result.ok && !in_all && matches!(op, Op::Put | Op::Update) {
             self.grid_done(&plugin, op == Op::Put, cx);
         }
         self.plugin_free(&plugin, op, cx);
@@ -1079,7 +1080,7 @@ mod tests {
             root.update(cx, |root, cx| {
                 root.set_plugin_enabled("github", false, cx);
                 assert!(root.plugins.pending.is_empty());
-                assert!(root.plugins.errors["github"].starts_with("変えられませんでした。"));
+                assert_eq!(root.plugins.errors["github"], "Gasho サーバーにつながっていません。");
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1603,6 +1604,33 @@ mod tests {
         });
     }
 
+    // 4rtofl/Gasho.Epic#1239 (6-10), as gasho-web's `done`, which only a card's own commands set: 「更新しました」 shows on
+    // the card of a plugin updated by itself, and not on those of the ones 「すべて更新」 updated.
+    #[gpui::test]
+    fn only_a_plugin_updated_by_itself_says_that_it_was(app: &mut TestAppContext) {
+        let root = app.new(|cx| root_for_test("m1", "s1", cx));
+        root.update(app, |root, cx| {
+            let sent = connect_to(root, vec!["plugin.update"], cx);
+            let targets = updatable(root);
+            root.start_plugin_update_all(targets[..2].to_vec(), cx);
+            for plugin in ["a", "b"] {
+                let update = sent().expect("updated by 「すべて更新」");
+                assert_eq!(update["plugin"], plugin);
+                answer(root, &update, true, cx);
+                assert!(root.plugins.grid.done.is_empty(), "{plugin}");
+            }
+            assert!(!root.plugins.updating_all());
+
+            root.update_plugin("c", cx);
+            let update = sent().expect("updated by itself");
+            answer(root, &update, true, cx);
+            let done: Vec<(&str, bool)> = (root.plugins.grid.done.iter())
+                .map(|(id, (installed, _))| (id.as_str(), *installed))
+                .collect();
+            assert_eq!(done, [("c", false)]);
+        });
+    }
+
     // The connection lost while all that is left waits for another command: the run is over, and another can start.
     #[gpui::test]
     fn a_lost_connection_ends_update_all_with_a_plugin_waiting_for_another_command(app: &mut TestAppContext) {
@@ -1660,7 +1688,7 @@ mod tests {
                 root.update_plugin("b", cx);
                 assert!(!root.plugins.all.as_ref().unwrap().failures.contains_key("b"));
                 // Its own update says on the card why it could not be sent.
-                assert!(root.plugins.errors["b"].starts_with("更新できませんでした。"));
+                assert_eq!(root.plugins.errors["b"], "Gasho サーバーにつながっていません。");
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
