@@ -2191,6 +2191,56 @@ pub(super) mod tests {
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
+    // gasho-web follows a row held over the whole window (`pointermove` on `window`): it is dragged in the drawer too,
+    // which with its backdrop keeps the mouse from what is under them, and is let go over the backdrop.
+    #[test]
+    fn a_row_is_dragged_in_the_drawer_and_let_go_over_its_backdrop() {
+        use gpui::{Modifiers, MouseButton, VisualTestContext, size};
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = super::super::parts::window_for_test(&mut app, |cx| {
+            let mut root = saving_root(&paired(), cx).0;
+            root.sidebar.grouping = Grouping::Flat;
+            root
+        });
+        cx.simulate_resize(size(px(740.), px(900.)));
+        cx.run_until_parked();
+        root.update(cx, |root, cx| root.open_drawer(cx));
+        cx.run_until_parked();
+        // Once it has slid in.
+        cx.executor().advance_clock(Duration::from_millis(800));
+        let row = |cx: &mut VisualTestContext, path: &str| laid(&root, cx, format!("sortable-m1\u{1f}{path}"));
+        let route = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| match &root.screen {
+                Screen::Connected(live) => live.route.clone(),
+                _ => unreachable!(),
+            })
+        };
+        let opened = route(cx);
+        let (a, c) = (row(cx, "/a"), row(cx, "/c"));
+        assert!(a.top() < c.top());
+
+        let (none, held) = (Modifiers::none(), Some(MouseButton::Left));
+        cx.simulate_mouse_down(c.center(), MouseButton::Left, none);
+        let over = a.center() - point(px(0.), px(10.));
+        for _ in 0..2 {
+            cx.simulate_mouse_move(over, held, none);
+        }
+        assert!(root.read_with(cx, |root, _| root.sidebar.sort.dragging()));
+        // Right of the drawer.
+        let backdrop = point(px(700.), over.y);
+        cx.simulate_mouse_move(backdrop, held, none);
+        cx.simulate_mouse_up(backdrop, MouseButton::Left, none);
+        root.read_with(cx, |root, _| {
+            assert!(!root.sidebar.sort.dragging());
+            assert_eq!(order(root), ["/c", "/a", "/b"]);
+            assert!(root.sidebar.drawer, "still open");
+        });
+        assert_eq!(route(cx), opened);
+        let path = root.read_with(cx, |root, _| root.path.clone().unwrap());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
     // gasho-web's sidebar on a phone: the drawer has no foot, and アカウント is the last of its pages, under 設定, with
     // 「要ログイン」 while a login is needed; it opens the accounts' screen and closes the drawer. A wide window keeps
     // the button at the sidebar's foot, and its pages have no アカウント.
