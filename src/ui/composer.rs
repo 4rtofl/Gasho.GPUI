@@ -43,9 +43,10 @@ use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
 use super::pickers::{self, Pickers};
-use super::plus_menu;
+use super::plus_menu::{self, NO_FILES_IN_SHELL};
 use super::reply_card;
 use super::rich_text::{Inlines, Piece, rich_text};
+use super::scrollbar::{Scrollbars, ScrollbarsExt};
 use super::session_pages::{self, ComposerPages};
 use super::tab_stops::{act, act_on_key_down};
 use super::theme::*;
@@ -156,7 +157,7 @@ pub fn render(
                     }
                 })
                 .when(chat, |b| {
-                    b.children(render_send_failed(detail))
+                    b.children(render_flashed(detail))
                         .children(render_said(machine, session, detail, note))
                 })
                 .into_any_element()
@@ -184,14 +185,22 @@ pub fn render(
     )
 }
 
-/// What gasho-web's `PromptInput` says under a chat's box for [`super::SEND_FAILED_FOR`] once its input was not taken
-/// (`flashError`, on its line with no hint: `min-h-[1.5rem] pt-2 px-3 text-[12px]`, the text `text-rose-500`, on the
-/// page's lines of 1.5).
-fn render_send_failed(detail: &Detail) -> Option<impl IntoElement + use<>> {
-    detail.send_failed.as_ref()?;
+/// What gasho-web's `PromptInput` says for 5 seconds in place of its hint (`flashError`), and its selector: why files
+/// were not attached, or that an input was not taken ([`super::SEND_FAILED_FOR`]).
+fn flashed(detail: &Detail) -> Option<(&'static str, SharedString)> {
+    if let Some((error, _)) = &detail.attach_error {
+        return Some(("attach-error", error.clone()));
+    }
+    (detail.send_failed.as_ref()).map(|_| ("send-failed", "送れませんでした。入力は欄に戻しました。".into()))
+}
+
+/// [`flashed`] under a chat's box, on its line with no hint: `min-h-[1.5rem] pt-2 px-3 text-[12px]`, the text
+/// `text-rose-500`, on the page's lines of 1.5.
+fn render_flashed(detail: &Detail) -> Option<impl IntoElement + use<>> {
+    let (selector, said) = flashed(detail)?;
     Some(
         div()
-            .debug_selector(|| "send-failed".into())
+            .debug_selector(|| selector.into())
             .min_h(px(24.))
             .flex()
             .items_center()
@@ -200,12 +209,7 @@ fn render_send_failed(detail: &Detail) -> Option<impl IntoElement + use<>> {
             .text_size(px(12.))
             .line_height(px(18.))
             .text_color(rgb(ROSE_500))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .child("送れませんでした。入力は欄に戻しました。"),
-            ),
+            .child(div().min_w_0().truncate().child(said)),
     )
 }
 
@@ -320,7 +324,7 @@ fn render_requests(
     tall: Pixels,
     screens: Option<&[MachineInfo]>,
     cx: &Context<Root>,
-) -> gpui::Stateful<gpui::Div> {
+) -> Scrollbars {
     div()
         .id("permissions")
         .min_h_0()
@@ -352,7 +356,7 @@ fn render_requests(
                     render_questions(&asks, form, detail, cx).into_any_element()
                 }
                 (PermissionCard::Plan(plan), Some(form)) => {
-                    render_plan(i, request, plan, form, detail, agent, prefix, held, cx).into_any_element()
+                    render_plan(i, request, plan, form, detail, agent, prefix, tall, held, cx).into_any_element()
                 }
                 (PermissionCard::Screen(ask), Some(form)) => {
                     let asks = ScreenAsks {
@@ -369,6 +373,8 @@ fn render_requests(
                 _ => render_permission(i, request, detail, prefix, agent, held, cx).into_any_element(),
             }
         }))
+        .scrollbars()
+        .handle(&detail.permission_scroll)
 }
 
 /// What the pages put at the top of the message box, or of the card that takes its place (gasho-web's `paging.top`):
@@ -631,7 +637,7 @@ fn render_carded(
                         })
                         .child(
                             div().ml_auto().child(
-                                card_button("write-instead", "指示を書く", Look::Quiet, true).on_click(
+                                card_button("write-instead", "指示を書く", Look::Write, true).on_click(
                                     cx.listener(move |this, _, window, cx| this.write_instead(&id, window, cx)),
                                 ),
                             ),
@@ -660,6 +666,10 @@ enum Look {
     Secondary,
     Quiet,
     Deny,
+    /// 断る under the reason written for it.
+    Refuse,
+    /// 指示を書く under a card that takes the box's place.
+    Write,
 }
 
 fn card_button(
@@ -686,13 +696,18 @@ fn card_button(
         Look::Secondary => b.bg(rgba(0xffffff14)).text_color(FOREGROUND()),
         Look::Quiet => b.text_color(MUTED_FG()),
         Look::Deny => b.text_color(DESTRUCTIVE()),
+        Look::Refuse => b.bg(alpha(RED_500, 0x26)).text_color(rgb(RED_300)),
+        Look::Write => (b.flex().items_center().min_h(px(36.)))
+            .font_weight(FontWeight::NORMAL)
+            .text_color(MUTED_FG()),
     };
     let b = b.hover_now(move |b| match look {
         _ if !enabled => b,
         Look::Primary => b.bg(alpha(PRIMARY(), 0xe6)),
         Look::Secondary => b.bg(rgba(0xffffff24)),
-        Look::Quiet => b.bg(rgba(0xffffff0f)).text_color(FOREGROUND()),
+        Look::Quiet | Look::Write => b.bg(rgba(0xffffff0f)).text_color(FOREGROUND()),
         Look::Deny => b.bg(soft(RED_500)),
+        Look::Refuse => b.bg(alpha(RED_500, 0x40)),
     });
     b.when(enabled, |b| b.cursor_pointer())
         .when(!enabled, |b| b.opacity(0.5))
@@ -911,7 +926,8 @@ fn render_terminal_answer(
                                         })),
                                 )
                             })
-                    })),
+                    }))
+                    .scrollbars(),
             )
         })
         .child(
@@ -1139,7 +1155,8 @@ fn render_permission(
                             .text_size(px(11.))
                             .leading_relaxed()
                             .text_color(alpha(FOREGROUND(), 0xcc))
-                            .child(mono_text(clip(&request.input, 20_000))),
+                            .child(mono_text(clip(&request.input, 20_000)))
+                            .scrollbars(),
                     )
                 }),
         )
@@ -1428,7 +1445,9 @@ fn render_questions(
                 .children(
                     (questions.iter().enumerate())
                         .map(|(q, question)| render_question(asks, q, question, form, controls, held, cx)),
-                ),
+                )
+                .scrollbars()
+                .handle(&controls.scroll),
         )
         .child(
             div()
@@ -1660,7 +1679,9 @@ fn render_question(
                     .mx_2()
                     .mt_1()
                     .max_h(px(240.))
-                    .overflow_y_scroll()
+                    .overflow_scroll()
+                    .flex()
+                    .items_start()
                     .px(px(10.))
                     .py_2()
                     .rounded(px(RADIUS_MD))
@@ -1669,7 +1690,14 @@ fn render_question(
                     .text_size(px(11.))
                     .leading_relaxed()
                     .text_color(NEUTRAL_300())
-                    .child(mono_text(preview)),
+                    .child(
+                        div()
+                            .debug_selector(move || format!("question-preview-text-{q}"))
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .child(mono_text(preview)),
+                    )
+                    .scrollbars(),
             )
         })
 }
@@ -1795,7 +1823,7 @@ fn render_screen(
                     .items_center()
                     .gap_2()
                     .child(
-                        card_button(("screen-refuse", index), refused_label, Look::Deny, ready).when(ready, |b| {
+                        card_button(("screen-refuse", index), refused_label, Look::Refuse, ready).when(ready, |b| {
                             b.on_click(cx.listener(move |this, _, _, cx| this.send_back_plan(&back, cx)))
                         }),
                     )
@@ -1858,7 +1886,8 @@ fn render_screen(
         .child(body)
 }
 
-/// An ExitPlanMode: the plan, to approve in one of two modes, to send back with what to change, or to stop at.
+/// An ExitPlanMode: the plan, to approve in one of two modes, to send back with what to change, or to stop at. In a
+/// window `tall` high.
 #[allow(clippy::too_many_arguments)]
 fn render_plan(
     index: usize,
@@ -1868,6 +1897,7 @@ fn render_plan(
     detail: &Detail,
     agent: &str,
     prefix: &str,
+    tall: Pixels,
     held: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -1905,9 +1935,10 @@ fn render_plan(
         .child(
             div()
                 .id(("plan", index))
+                .debug_selector(move || format!("plan-{index}"))
                 .mx_3()
                 .mt_2()
-                .max_h(px(320.))
+                .max_h(tall * 0.4)
                 .overflow_y_scroll()
                 .px_3()
                 .py_2()
@@ -1915,7 +1946,8 @@ fn render_plan(
                 .border_1()
                 .border_color(border())
                 .bg(rgba(0x00000033))
-                .child(render_markdown(&format!("plan-{}", request.id), plan, detail, cx)),
+                .child(render_markdown(&format!("plan-{}", request.id), plan, detail, cx))
+                .scrollbars(),
         )
         .map(|b| {
             if revising {
@@ -2192,7 +2224,8 @@ fn render_background(
                                 )
                             }),
                         )
-                })),
+                }))
+                .scrollbars(),
         )
         // What the last stop said (`border-t border-white/[0.06] px-3.5 py-2 text-xs`).
         .children(detail.stop_said.as_ref().map(|(said, error)| {
@@ -2430,6 +2463,9 @@ pub(super) const PROMPT_PLACEHOLDER: &str = "Agent への指示を入力…";
 /// What a chat's box says while it is empty (gasho-web's MessageInput).
 pub(super) const CHAT_PLACEHOLDER: &str = "メッセージを入力…";
 
+/// The `title` of the mark that what is written is a shell command.
+const SHELL_TITLE: &str = "「!」で始まる入力は、Claude Code のシェルモードで、そのままシェルのコマンドとして実行します";
+
 /// The pages' parts at the top of a box of [`RADIUS_COMPOSER`] (`-mx-2 -mt-2`): over its padding, to its sides.
 fn top_edge(top: AnyElement) -> Div {
     div().mx(px(-8.)).mt(px(-8.)).flex().flex_col().child(top)
@@ -2497,6 +2533,11 @@ fn render_prompt(
     // send button once near the limit.
     let count = input_len(&text);
     let near_limit = (!session_buttons || view.narrow) && count > MAX_INPUT * 85 / 100;
+    let keys = pickers::Keys {
+        focus: view.toolbar,
+        active: view.list_active,
+        scroll: view.list_scroll,
+    };
     // The model and effort buttons: the session screen's (gasho-web's `Composer`, with the effort level in a menu), or
     // a chat's. Neither is pressed while the working server is offline (`disabled={offline}`).
     let pickers = match &toolbar.buttons {
@@ -2505,10 +2546,7 @@ fn render_prompt(
             managed && machine.connected,
             view.popover,
             view.wide,
-            pickers::Keys {
-                focus: view.toolbar,
-                active: view.list_active,
-            },
+            keys,
             &Listeners::of(cx),
         ),
         _ => Vec::new(),
@@ -2563,6 +2601,9 @@ fn render_prompt(
                 .when(shell, |b| {
                     b.child(
                         div()
+                            .id("shell-mark")
+                            .debug_selector(|| "shell-mark".into())
+                            .tooltip(tooltip::text(SHELL_TITLE))
                             .flex_none()
                             .h(px(32.))
                             .flex()
@@ -2583,31 +2624,40 @@ fn render_prompt(
                         plus_menu::rows(allow_attachments, shell, attachments_len, &view.plus),
                         managed && machine.connected,
                         view.popover == Some(Popover::Plus),
-                        view.list_active,
-                        &view.toolbar.attach,
+                        keys,
                         &on,
                     ))
                 })
                 .when(allow_attachments && view.plus.is_empty(), |b| {
+                    let title = if shell {
+                        NO_FILES_IN_SHELL
+                    } else {
+                        "ファイルを添付"
+                    };
+                    let holder = div().id("attach-files-tip").flex_none().tooltip(tooltip::text(title));
                     b.child(
-                        PromptToolButton::new("attach-files")
-                            .disabled(!can_attach)
-                            .focus_handle(&view.toolbar.attach)
-                            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
-                                // Enter and Space are the window's keys ([`Root::toolbar_key`]).
-                                if !event.is_keyboard() {
-                                    this.pick_attachments(cx);
-                                }
-                            }))
-                            .colors(tool_colors)
-                            .metrics(|m| {
-                                m.height = px(36.);
-                                m.width = Some(px(36.));
-                                m.radius = Some(px(12.));
-                                m.press_scale = Some(0.94);
-                            })
-                            .selectors(|s| s.button = Some("attach-files".into()))
-                            .content(|state| vec![icon("paperclip", 18. * state.scale, state.ink).into_any_element()]),
+                        holder.child(
+                            PromptToolButton::new("attach-files")
+                                .disabled(!can_attach)
+                                .focus_handle(&view.toolbar.attach)
+                                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                                    // Enter and Space are the window's keys ([`Root::toolbar_key`]).
+                                    if !event.is_keyboard() {
+                                        this.pick_attachments(cx);
+                                    }
+                                }))
+                                .colors(tool_colors)
+                                .metrics(|m| {
+                                    m.height = px(36.);
+                                    m.width = Some(px(36.));
+                                    m.radius = Some(px(12.));
+                                    m.press_scale = Some(0.94);
+                                })
+                                .selectors(|s| s.button = Some("attach-files".into()))
+                                .content(|state| {
+                                    vec![icon("paperclip", 18. * state.scale, state.ink).into_any_element()]
+                                }),
+                        ),
                     )
                 })
                 .children(pickers)
@@ -2808,7 +2858,6 @@ fn send_button(
                 // Tab comes to it while it can be pressed (`disabled={!sendReady}`).
                 .focusable(stop || ready)
                 .focus_handle(&view.toolbar.send)
-                .cursor_not_allowed(false)
                 .arrow(|ink, scale| icon("arrow-up", 18. * scale, ink).into_any_element())
                 .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                     // Enter and Space act as they go down ([`act_on_key_down`]).
@@ -2902,7 +2951,7 @@ fn render_slash(list: Option<SlashList>, scroll: &ScrollHandle, on: &Listeners<R
         .enumerate()
         .map(|(i, (skill, at))| {
             let picked = skill.clone();
-            PromptSuggestionRow::new(("slash", i), move || slash_row(&skill, at, typed))
+            PromptSuggestionRow::new(("slash", i), move || slash_row(&skill, i, at, typed))
                 .on_mouse_move(on.listener(move |this, _: &MouseMoveEvent, _, cx| this.hover_slash(i, cx)))
                 .on_click(on.listener(move |this, _: &ClickEvent, _, cx| this.pick_skill(&picked, cx)))
         })
@@ -2910,8 +2959,9 @@ fn render_slash(list: Option<SlashList>, scroll: &ScrollHandle, on: &Listeners<R
     suggestions("slash-list", scroll, rows, list.active)
 }
 
-/// What a row of the "/" list holds: the skill's name, with what was typed underlined, and what it does.
-fn slash_row(skill: &SkillInfo, at: usize, typed: usize) -> AnyElement {
+/// What the `row`th row of the "/" list holds: the skill's name, with what was typed underlined, and what it does, all
+/// of which it says under the pointer.
+fn slash_row(skill: &SkillInfo, row: usize, at: usize, typed: usize) -> AnyElement {
     let name = format!("/{}", skill.name);
     div()
         .flex_1()
@@ -2939,6 +2989,9 @@ fn slash_row(skill: &SkillInfo, at: usize, typed: usize) -> AnyElement {
         .when_some(skill.description.clone(), |b, description| {
             b.child(
                 div()
+                    .id(("slash-description", row))
+                    .debug_selector(move || format!("slash-description-{row}"))
+                    .tooltip(tooltip::text(description.clone()))
                     .flex_1()
                     .min_w_0()
                     .truncate()
@@ -3176,7 +3229,8 @@ fn render_hints(
     narrow: bool,
     cx: &Context<Root>,
 ) -> Option<impl IntoElement + use<>> {
-    if narrow && session.managed && detail.send_failed.is_none() {
+    let flashed = flashed(detail);
+    if narrow && session.managed && flashed.is_none() {
         return None;
     }
     let text = input.read(cx).text();
@@ -3203,14 +3257,16 @@ fn render_hints(
     };
     // `PromptInput`'s own error (`flashError`) in place of the hint; the session's errors are said on the line below
     // ([`render_status`]).
-    let left = if detail.send_failed.is_some() {
+    let left = if let Some((selector, said)) = flashed {
         div()
-            .debug_selector(|| "send-failed".into())
+            .debug_selector(|| selector.into())
             .flex_1()
             .min_w_0()
             .truncate()
+            // The page's lines of 1.5, as high as the hint's keys: the box stays where it is.
+            .line_height(px(18.))
             .text_color(rgb(ROSE_500))
-            .child("送れませんでした。入力は欄に戻しました。")
+            .child(said)
             .into_any_element()
     } else if session.managed {
         div()
@@ -3466,7 +3522,7 @@ mod said_tests {
 mod chat_box_tests {
     use std::time::Duration;
 
-    use gasho_gpui::state::{CommandResult, HubToClient};
+    use gasho_gpui::state::{CommandResult, HubToClient, NOT_CONNECTED, RESULT_LOST};
     use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
     use serde_json::{Value, json};
 
@@ -4084,7 +4140,7 @@ mod chat_box_tests {
 
                 // Not connected: why it could not be sent.
                 root.wake(cx);
-                assert_eq!(said(root), (Some("gasho-hub に接続していません".into()), None));
+                assert_eq!(said(root), (Some(NOT_CONNECTED.into()), None));
 
                 let Screen::Connected(live) = &mut root.screen else {
                     unreachable!("the tests' window is connected")
@@ -4123,7 +4179,7 @@ mod chat_box_tests {
                 assert_eq!(detail.waking, None, "no answer comes");
                 assert_eq!(
                     hibernation_note(machine, session, detail.wake_error.as_ref()),
-                    Some(("接続が切れたため、再開できたかを確かめられませんでした".into(), true))
+                    Some((RESULT_LOST.into(), true))
                 );
                 assert_eq!(detail.error.clone().map(|e| e.to_string()), None, "not under the box");
             });
@@ -4131,18 +4187,22 @@ mod chat_box_tests {
         });
     }
 
-    // gasho-web's MessageInput says nothing of a stop that went well, and of one that did not what went wrong.
+    // gasho-web's `stop` and `WaitingInputs`: nothing of what went well, and what went wrong as gasho-daemon says it.
     #[test]
-    fn a_chat_says_only_what_went_wrong_with_a_stop() {
+    fn a_stop_and_a_taking_back_say_only_what_went_wrong_in_gasho_s_words() {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, _| {
-                let stop = |root: &mut Root, result: Value| {
+                let answered = |root: &mut Root, cancelling: bool, result: Value| {
                     let Screen::Connected(live) = &mut root.screen else {
                         unreachable!("the tests' window is connected")
                     };
                     let detail = live.detail.as_mut().expect("the session is open");
-                    detail.interrupting = Some("r1".into());
+                    if cancelling {
+                        detail.cancelling = Some(("r1".into(), "i1".into()));
+                    } else {
+                        detail.interrupting = Some("r1".into());
+                    }
                     live.message_for_open_detail(HubToClient::CommandResult {
                         request_id: "r1".into(),
                         machine: "m1".into(),
@@ -4154,14 +4214,25 @@ mod chat_box_tests {
                         detail.notice.clone().map(|n| n.to_string()),
                     )
                 };
-                set_session(root, &json!({"profile": "chat"}));
-                assert_eq!(stop(root, json!({"ok": true})), (None, None));
-                assert_eq!(
-                    stop(root, json!({"ok": false})),
-                    (Some("止められませんでした。".into()), None)
-                );
-                set_session(root, &json!({}));
-                assert_eq!(stop(root, json!({"ok": true})), (None, Some("中断しました".into())));
+                for session in [json!({"profile": "chat"}), json!({})] {
+                    set_session(root, &session);
+                    for (cancelling, failed) in [(false, "止められませんでした。"), (true, "取り消せませんでした。")]
+                    {
+                        assert_eq!(answered(root, cancelling, json!({"ok": true})), (None, None));
+                        assert_eq!(
+                            answered(root, cancelling, json!({"ok": false})),
+                            (Some(failed.into()), None)
+                        );
+                        assert_eq!(
+                            answered(root, cancelling, json!({"ok": false, "error": "もう終わっています。"})),
+                            (Some("もう終わっています。".into()), None)
+                        );
+                    }
+                    assert_eq!(
+                        answered(root, false, json!({"ok": true, "warning": "1 つ残っています。"})),
+                        (None, Some("1 つ残っています。".into()))
+                    );
+                }
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -4295,6 +4366,47 @@ mod question_tests {
         assert!(cx.debug_bounds("question-preview-1").is_none(), "several");
         click(&root, cx, "option-0-2");
         assert!(cx.debug_bounds("question-preview-0").is_none(), "the words chosen");
+    }
+
+    // `<pre className="max-h-60 overflow-auto">`: a drawing in characters keeps its lines, scrolled to their ends.
+    #[test]
+    fn a_choice_s_preview_keeps_its_lines_and_scrolls_both_ways() {
+        let mut app = TestAppContext::single();
+        let wide = "─".repeat(400);
+        let short = [wide.as_str(), "│ 案 │", &wide].join("\n");
+        let long = vec!["│ 案 │"; 40].join("\n");
+        let options = json!([{"label": "A", "preview": short}, {"label": "B", "preview": long}]);
+        let (root, cx) = asked(&mut app, json!([{"question": "どちら", "options": options}]), 900.);
+        let scroll = |cx: &mut VisualTestContext, x: f32, y: f32| {
+            let position = at(cx, "question-preview-0").center();
+            cx.simulate_event(gpui::ScrollEvent {
+                position,
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(x), px(y))),
+                ..Default::default()
+            });
+            settle(&root, cx);
+        };
+        click(&root, cx, "option-0-0");
+        settle(&root, cx);
+        let (frame, text) = (at(cx, "question-preview-0"), at(cx, "question-preview-text-0"));
+        assert!(text.size.width > frame.size.width, "{text:?} in {frame:?}");
+        // Three lines of `text-[11px] leading-relaxed`.
+        assert!((text.size.height - px(3. * 11. * 1.625)).abs() < px(1.5), "{text:?}");
+        // From the frame's corner: the cards' own box may scroll with it.
+        let scrolled =
+            |cx: &mut VisualTestContext| at(cx, "question-preview-text-0").origin - at(cx, "question-preview-0").origin;
+        let unscrolled = scrolled(cx);
+        scroll(cx, -60., 0.);
+        assert_eq!(scrolled(cx), unscrolled - gpui::point(px(60.), px(0.)));
+
+        click(&root, cx, "option-0-1");
+        settle(&root, cx);
+        let (frame, text) = (at(cx, "question-preview-0"), at(cx, "question-preview-text-0"));
+        assert_eq!(frame.size.height, px(240.));
+        assert!(text.size.height > frame.size.height);
+        let unscrolled = scrolled(cx);
+        scroll(cx, 0., -60.);
+        assert_eq!(scrolled(cx), unscrolled - gpui::point(px(0.), px(60.)));
     }
 
     // The band's buttons: 回答する sends what is chosen (the words only where they are chosen), 答えずに止める denies.
@@ -4548,6 +4660,38 @@ mod answer_tests {
         reply(&root, cx, &wire, json!({"ok": true}));
         click(cx, "option-0-1");
         assert_eq!(picked(cx), [0], "once it was taken");
+    }
+
+    // `max-h-[40vh]`.
+    #[test]
+    fn a_plan_takes_40_percent_of_the_window_s_height_and_scrolls() {
+        let mut app = TestAppContext::single();
+        let plan = (1..=100).map(|i| format!("{i}. 手順")).collect::<Vec<_>>().join("\n");
+        let (root, cx, _next) = waiting(
+            &mut app,
+            json!({"id": "p1", "toolName": "ExitPlanMode", "input": "{}", "plan": plan}),
+        );
+        for tall in [1200., 700.] {
+            cx.simulate_resize(size(px(1200.), px(tall)));
+            draw(&root, cx);
+            let plan = cx.debug_bounds("plan-0").expect("the plan");
+            assert_eq!(plan.size.height, px(tall * 0.4), "a window {tall} high");
+        }
+    }
+
+    // `ScreenCard`'s 断る under the reason: `bg-red-500/15 text-red-300`, where the one that opens it has no ground.
+    #[test]
+    fn the_button_that_refuses_a_screen_under_the_reason_is_on_red() {
+        let look = |look| {
+            let mut button = card_button("refuse", "断る", look, true);
+            let style = button.style().clone();
+            (style.background, style.text.color)
+        };
+        assert_eq!(
+            look(Look::Refuse),
+            (Some(gpui::rgba(0xfb2c3626).into()), Some(gpui::rgb(0xffa2a2).into()))
+        );
+        assert_eq!(look(Look::Deny).0, None);
     }
 
     // gasho-web's `PlanCard`: 直してほしいところを伝える opens the field with the focus; Enter breaks the line, and
@@ -4982,11 +5126,12 @@ mod details_tests {
     use std::time::Duration;
 
     use gasho_gpui::state::SkillInfo;
-    use gpui::{App, Entity, TestAppContext, VisualTestContext, size};
+    use gpui::{App, CursorStyle, Entity, TestAppContext, VisualTestContext, size};
     use serde_json::{Value, json};
 
-    use super::super::parts::window_for_test;
+    use super::super::parts::{cursor_at, window_for_test};
     use super::super::tests::root_for_test;
+    use super::super::tooltip::said_over;
     use super::super::{INPUT, Screen};
     use super::*;
 
@@ -5122,29 +5267,280 @@ mod details_tests {
         assert!(shown(cx), "typed in again");
     }
 
-    // gasho-web's `flashError`: 5 seconds, from the last one.
+    /// What `selector` says under the pointer.
+    fn said(cx: &mut VisualTestContext, selector: &'static str) -> Option<String> {
+        said_over(cx, selector).map(|(said, _)| said)
+    }
+
+    // The `title`s of `prompt-input.tsx`'s attach button and of the mark of a shell command.
     #[test]
-    fn the_error_of_files_not_attached_goes_after_5_seconds() {
+    fn the_attach_button_and_the_shell_s_mark_say_what_they_are_under_the_pointer() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"features": ["files"]}));
+        let typed = |text: &str, cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| {
+                root.inputs[INPUT].update(cx, |input, cx| input.set_text(text, cx));
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+        typed("ls", cx);
+        assert!(cx.debug_bounds("shell-mark").is_none());
+        assert_eq!(said(cx, "attach-files").as_deref(), Some("ファイルを添付"));
+        typed("!ls", cx);
+        assert_eq!(
+            said(cx, "shell-mark").as_deref(),
+            Some("「!」で始まる入力は、Claude Code のシェルモードで、そのままシェルのコマンドとして実行します")
+        );
+        assert_eq!(
+            said(cx, "attach-files").as_deref(),
+            Some("シェルのコマンドには添付できません"),
+            "disabled, it says why"
+        );
+    }
+
+    // `prompt-input.tsx`'s `title` of a skill's description, which its row cuts.
+    #[test]
+    fn the_whole_description_of_a_skill_is_said_under_the_pointer() {
+        let description = "差分を読んで、直すところを重い順に挙げる。".repeat(20);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"canListSkills": true}));
+        cx.update(|window, cx| {
+            window.focus(&root.read(cx).focus(INPUT, cx), cx);
+            root.update(cx, |root, cx| {
+                let skill = json!({"name": "review", "description": description});
+                root.detail_mut().expect("the session is open").skills =
+                    Some(vec![serde_json::from_value(skill).expect("a skill")]);
+                root.inputs[INPUT].update(cx, |input, cx| input.set_text("/", cx));
+                cx.notify();
+            });
+        });
+        cx.executor().advance_clock(Duration::from_secs(1));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let (said, tip) = said_over(cx, "slash-description-0").expect("it says something");
+        assert_eq!(said, description);
+        // Wrapped, all of it is in the window.
+        assert!(tip.left() >= px(0.) && tip.right() <= px(1200.), "{tip:?}");
+        assert!(tip.top() >= px(0.) && tip.bottom() <= px(900.), "{tip:?}");
+        assert!(tip.size.height > px(16. * 4.), "{tip:?}");
+    }
+
+    // `disabled:cursor-not-allowed` of the send button.
+    #[test]
+    fn the_pointer_is_not_allowed_over_the_send_button_while_there_is_nothing_to_send() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, json!({}));
-        let error = |cx: &mut VisualTestContext| {
+        let over = |text: &str, cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| {
+                root.inputs[INPUT].update(cx, |input, cx| input.set_text(text, cx));
+                cx.notify();
+            });
             cx.run_until_parked();
-            root.read_with(cx, |root, _| root.detail_ref().and_then(|d| d.error.clone()))
+            let send = cx.debug_bounds("send").expect("the send button is drawn");
+            cursor_at(cx, send.center())
         };
-        root.update(cx, |root, cx| root.flash_attach_error(Some("1 つめ".into()), cx));
-        cx.executor().advance_clock(Duration::from_secs(3));
-        root.update(cx, |root, cx| root.flash_attach_error(Some("2 つめ".into()), cx));
-        cx.executor().advance_clock(Duration::from_secs(3));
-        assert_eq!(error(cx).as_deref(), Some("2 つめ"));
-        cx.executor().advance_clock(Duration::from_secs(2));
-        assert_eq!(error(cx), None);
-        // One that something else said meanwhile stays.
-        root.update(cx, |root, cx| root.flash_attach_error(Some("添付".into()), cx));
+        assert_eq!(over("", cx), CursorStyle::OperationNotAllowed);
+        assert_eq!(over("こんにちは", cx), CursorStyle::PointingHand);
+        assert_eq!(over("", cx), CursorStyle::OperationNotAllowed);
+    }
+
+    // gasho-web's `flashError`: in place of the hint, whose line is as high, for 5 seconds from the last one.
+    #[test]
+    fn why_files_were_not_attached_is_said_in_place_of_the_hint_for_5_seconds() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        let at_rest = ["message-box", "hints"].map(|part| cx.debug_bounds(part).expect("it is drawn"));
+        let flash = |why: &'static str, cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| root.flash_attach_error(why.into(), cx));
+            cx.run_until_parked();
+        };
+        let after = |secs: u64, cx: &mut VisualTestContext| {
+            cx.executor().advance_clock(Duration::from_secs(secs));
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            let said = cx.debug_bounds("attach-error").is_some();
+            root.read_with(cx, |root, _| {
+                let detail = root.detail_ref().expect("the session is open");
+                let why = detail.attach_error.as_ref().map(|(why, _)| why.to_string());
+                assert_eq!(why.is_some(), said);
+                why
+            })
+        };
+        flash("1 つめ", cx);
+        assert_eq!(after(3, cx).as_deref(), Some("1 つめ"));
+        let hints = cx.debug_bounds("hints").expect("the hints' line");
+        let error = cx.debug_bounds("attach-error").expect("the error");
+        assert!(hints.contains(&error.center()));
+        assert_eq!(
+            at_rest,
+            ["message-box", "hints"].map(|part| cx.debug_bounds(part).expect("it is drawn")),
+            "nothing moves"
+        );
+        flash("2 つめ", cx);
+        assert_eq!(after(3, cx).as_deref(), Some("2 つめ"));
+        assert_eq!(after(2, cx), None);
+    }
+
+    /// Files of `names` and what they hold, in a folder of their own, dropped on the box.
+    fn drop_files(root: &Entity<Root>, test: &str, files: &[(&str, Vec<u8>)], cx: &mut VisualTestContext) {
+        let dir = std::env::temp_dir().join(format!("gasho-gpui-{test}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let paths = (files.iter())
+            .map(|(name, bytes)| {
+                let path = dir.join(name);
+                std::fs::write(&path, bytes).expect("a file");
+                path
+            })
+            .collect();
+        root.update(cx, |root, cx| root.drop_paths(paths, cx));
+        cx.run_until_parked();
+        std::fs::remove_dir_all(&dir).expect("the folder is ours");
+    }
+
+    // `addFiles` and `removeAttachment` say nothing of what was not sent.
+    #[test]
+    fn why_a_message_was_not_sent_stays_as_files_are_attached_and_taken_off() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"features": ["files"]}));
+        let error =
+            |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.detail_ref().and_then(|d| d.error.clone()));
         root.update(cx, |root, _| {
             root.detail_mut().expect("the session is open").error = Some("送信できませんでした".into())
         });
-        cx.executor().advance_clock(Duration::from_secs(6));
-        assert_eq!(error(cx).as_deref(), Some("送信できませんでした"));
+        drop_files(&root, "keeps-error", &[("a.txt", b"a".to_vec())], cx);
+        let id = root.read_with(cx, |root, _| {
+            root.detail_ref().expect("the session is open").attachments.ids()[0]
+        });
+        assert_eq!(error(cx).as_deref(), Some("送信できませんでした"), "attached");
+        // One too large is said of beside it.
+        let large = vec![0; gasho_gpui::attachment::MAX_FILE_BYTES + 1];
+        drop_files(&root, "keeps-error", &[("large.bin", large)], cx);
+        assert!(cx.debug_bounds("attach-error").is_some());
+        assert_eq!(error(cx).as_deref(), Some("送信できませんでした"), "not attached");
+        root.update(cx, |root, cx| root.remove_attachment(id, cx));
+        assert_eq!(error(cx).as_deref(), Some("送信できませんでした"), "taken off");
+    }
+
+    // `submit` alone minds that a shell command takes no files: they are attached, and the button that sends says why
+    // they are not sent.
+    #[test]
+    fn a_shell_command_takes_files_and_says_it_sends_none_once_sent() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"features": ["files"]}));
+        root.update(cx, |root, cx| {
+            root.inputs[INPUT].update(cx, |input, cx| input.set_text("!ls", cx));
+        });
+        drop_files(&root, "shell", &[("a.txt", b"a".to_vec())], cx);
+        root.update(cx, |root, cx| {
+            root.paste_images(vec![gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![1, 2, 3])], cx);
+        });
+        cx.run_until_parked();
+        let held = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, cx| {
+                let detail = root.detail_ref().expect("the session is open");
+                let why = detail.attach_error.as_ref().map(|(why, _)| why.to_string());
+                let text = root.inputs[INPUT].read(cx).text().to_owned();
+                (text, detail.attachments.names(), why)
+            })
+        };
+        let files = || vec!["a.txt".to_owned(), "image.png".to_owned()];
+        assert_eq!(held(cx), ("!ls".to_owned(), files(), None));
+        let send = cx.debug_bounds("send").expect("the send button is drawn");
+        cx.simulate_click(send.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        let why = "シェルのコマンドには、ファイルを添付できません。添付を外してください。";
+        assert_eq!(held(cx), ("!ls".to_owned(), files(), Some(why.to_owned())));
+        root.read_with(cx, |root, _| {
+            assert_eq!(
+                root.detail_ref().expect("the session is open").error,
+                None,
+                "nothing was sent"
+            );
+        });
+    }
+
+    // `previewUrl` of every `image/` file. What is kept of it is as small as its chip.
+    #[test]
+    fn a_picture_of_any_kind_and_size_has_a_small_thumbnail() {
+        // 1px square, of 2 colours.
+        let gif = [
+            &b"GIF89a\x01\x00\x01\x00\x80\x00\x00"[..],
+            &[0xff, 0, 0, 0, 0, 0xff],
+            b"\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b",
+        ]
+        .concat();
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="4000" height="2000"><rect width="4000" height="2000" fill="#f00"/></svg>"##;
+        // 2px square, gray: 8 entries of 12 bytes, then its 4 pixels.
+        let entry = |tag: u16, value: u32| {
+            [
+                &tag.to_le_bytes()[..],
+                &4u16.to_le_bytes(),
+                &1u32.to_le_bytes(),
+                &value.to_le_bytes(),
+            ]
+            .concat()
+        };
+        let tiff = [
+            b"II*\x00\x08\x00\x00\x00\x08\x00".to_vec(),
+            [
+                (256, 2),
+                (257, 2),
+                (258, 8),
+                (259, 1),
+                (262, 1),
+                (273, 110),
+                (278, 2),
+                (279, 4),
+            ]
+            .map(|(tag, value)| entry(tag, value))
+            .concat(),
+            vec![0; 4],
+            vec![0, 80, 160, 240],
+        ]
+        .concat();
+        // More than 4 MB, and longer than 8192px.
+        let (wide, high) = (8_200u32, 200u32);
+        let bmp = [
+            &b"BM"[..],
+            &(54 + wide * 3 * high).to_le_bytes(),
+            &[0; 4],
+            &54u32.to_le_bytes(),
+            &40u32.to_le_bytes(),
+            &wide.to_le_bytes(),
+            &high.to_le_bytes(),
+            b"\x01\x00\x18\x00",
+            &[0; 24],
+            &vec![0x80; (wide * 3 * high) as usize][..],
+        ]
+        .concat();
+        assert!(bmp.len() > 4 * 1024 * 1024);
+        let files = [
+            ("a.gif", gif),
+            ("b.svg", svg.to_vec()),
+            ("c.tiff", tiff),
+            ("d.bmp", bmp),
+        ];
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"features": ["files"]}));
+        drop_files(&root, "pictures", &files, cx);
+        root.read_with(cx, |root, _| {
+            let detail = root.detail_ref().expect("the session is open");
+            let sizes: Vec<_> = (detail.attachments.items().iter())
+                .map(|file| {
+                    let thumb = detail.attachment_thumbs.get(&file.id);
+                    let size = thumb.unwrap_or_else(|| panic!("{} has a thumbnail", file.name)).size(0);
+                    (file.name.as_str(), size.width.0, size.height.0)
+                })
+                .collect();
+            assert_eq!(
+                sizes,
+                [("a.gif", 1, 1), ("b.svg", 96, 48), ("c.tiff", 2, 2), ("d.bmp", 96, 2)]
+            );
+            // The files are sent as they are.
+            let bytes = |i: usize| &*detail.attachments.items()[i].bytes;
+            assert!((0..4).all(|i| *bytes(i) == files[i].1));
+        });
     }
 
     // gasho-web's `useBackgroundListOpen`: hidden in one session, the list is hidden in the others.

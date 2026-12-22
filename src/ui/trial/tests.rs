@@ -240,6 +240,37 @@ fn gasho_canary_has_the_trial_features() {
     assert!(drawn(cx, "reactions-heading"), "reactions");
 }
 
+/// Gasho: the sidebar's items are rows with their names, and 設定 › サイドバー has no card of how they show
+/// (sidebar-tiles), with a `gpui.json` that Gasho Canary wrote too.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_shows_the_sidebar_s_items_as_rows_whatever_its_settings_say() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    root.update(cx, |root, cx| {
+        root.restore_sidebar(serde_json::from_value(json!({"itemTiles": true})).expect("a sidebar"));
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        // Gasho has the category for the headings alone, which gasho-hub keeps.
+        live.machines.server = Some(serde_json::from_value(json!({"headings": []})).expect("a server"));
+        root.go(Route::Home, cx);
+    });
+    cx.run_until_parked();
+    let home = cx.debug_bounds("nav-home").expect("「ホーム」");
+    let devices = cx.debug_bounds("nav-devices").expect("「端末」");
+    assert!(devices.top() > home.bottom(), "one under the other");
+    assert!(!drawn(cx, "sidebar-tiles"));
+
+    root.update(cx, |root, cx| {
+        root.go(Route::Settings, cx);
+        root.settings.show_sidebar();
+    });
+    cx.run_until_parked();
+    assert!(drawn(cx, "settings-card-7"), "the headings' card");
+    assert!(!drawn(cx, "settings-card-item-look"));
+}
+
 /// [`window`] with the repository /r/app registered on m1, whose worktrees are in one list.
 fn window_with_repo(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
     let (root, cx) = window(app);

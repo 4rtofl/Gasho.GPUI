@@ -9,6 +9,8 @@
 
 mod body;
 mod data_table;
+#[cfg(all(test, target_os = "linux"))]
+mod window_tests;
 
 use std::time::Duration;
 

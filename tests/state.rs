@@ -211,18 +211,24 @@ fn a_snapshot_replaces_the_machines_and_the_last_of_an_id_wins() {
 }
 
 #[test]
-fn a_machine_replaces_the_one_with_its_id_in_place_or_comes_last() {
+fn a_machine_registered_or_renamed_takes_its_place_by_name() {
     let mut machines = Machines::default();
-    machines.apply(snapshot(vec![machine("m1", "a"), machine("m2", "b")]));
+    machines.apply(snapshot(vec![machine("m1", "a"), machine("m2", "c")]));
+    // Registered: whatever its case, among the others.
     machines.apply(HubToClient::Machine {
-        machine: Box::new(machine("m1", "renamed")),
-    });
-    machines.apply(HubToClient::Machine {
-        machine: Box::new(machine("m3", "c")),
+        machine: Box::new(machine("m3", "B")),
     });
     assert_eq!(
         machines.list,
-        vec![machine("m1", "renamed"), machine("m2", "b"), machine("m3", "c")]
+        vec![machine("m1", "a"), machine("m3", "B"), machine("m2", "c")]
+    );
+    // Renamed.
+    machines.apply(HubToClient::Machine {
+        machine: Box::new(machine("m1", "renamed")),
+    });
+    assert_eq!(
+        machines.list,
+        vec![machine("m3", "B"), machine("m2", "c"), machine("m1", "renamed")]
     );
 }
 
@@ -436,16 +442,22 @@ fn machine_removed_takes_the_machine_off_and_an_unknown_id_changes_nothing() {
     assert_eq!(machines, before);
 }
 
+// gasho-web's `sessionLabel`: the name given to a session Gasho started; the title of the others, whose name comes after.
 #[test]
-fn a_session_is_named_by_name_then_title_then_its_folder() {
+fn a_session_gasho_started_is_named_by_its_name_and_the_others_by_their_title() {
     let mut s = session("/home/a/web");
     s.name = Some("mine".into());
     s.title = Some("Fix the build".into());
+    assert_eq!(display_name(&s), "Fix the build");
+    s.managed = true;
     assert_eq!(display_name(&s), "mine");
     s.name = Some("  ".into());
     assert_eq!(display_name(&s), "Fix the build");
     s.title = Some(String::new());
     assert_eq!(display_name(&s), "web");
+    s.managed = false;
+    s.name = Some("mine".into());
+    assert_eq!(display_name(&s), "mine");
 }
 
 #[test]
@@ -464,7 +476,10 @@ fn the_folder_is_read_from_unix_and_windows_paths() {
 #[test]
 fn a_session_with_no_folder_name_falls_back_to_its_cwd_or_id() {
     assert_eq!(display_name(&session("/")), "/");
-    assert_eq!(display_name(&session("")), "s1");
+    let mut s = session("");
+    assert_eq!(display_name(&s), "s1");
+    s.session_id = "0f3b9c1e-77aa-4c55-8d10-2f6d1c0b9e4a".into();
+    assert_eq!(display_name(&s), "0f3b9c1e", "the head of it");
 }
 
 fn sent(message: &ClientToHub) -> Value {
@@ -2306,12 +2321,14 @@ fn reads_the_messages_that_change_what_a_snapshot_told() {
 
     machines.apply(read(r#"{"type":"notification.read","ids":["n1","unknown"]}"#));
     assert_eq!(machines.unread(), 1);
-    // The same id again replaces it in place.
+    // The same id again replaces it in place: it is neither listed twice nor moved to the top. (gasho-web puts what is
+    // told on top without looking at the id, and would list it twice; gasho-hub gives each one an id of its own.)
     machines.apply(read(
-        r#"{"type":"notification","notification":{"id":"n2","machine":"m1","sessionId":"s1","kind":"done","title":"b2","read":true}}"#,
+        r#"{"type":"notification","notification":{"id":"n1","machine":"m1","sessionId":"s1","kind":"permission","title":"a2","read":true}}"#,
     ));
-    assert_eq!(machines.notifications.len(), 2);
-    assert_eq!((machines.notifications[1].title.as_str(), machines.unread()), ("b2", 0));
+    let titles: Vec<&str> = machines.notifications.iter().map(|n| n.title.as_str()).collect();
+    assert_eq!(titles, ["b", "a2"]);
+    assert_eq!(machines.unread(), 1);
 
     machines.apply(read(r#"{"type":"machine.memory","machine":"m1"}"#));
     assert!(!machines.memory.contains_key("m1"));
@@ -2323,6 +2340,26 @@ fn reads_the_messages_that_change_what_a_snapshot_told() {
     ));
     machines.apply(HubToClient::MachineRemoved { id: "m1".into() });
     assert!(machines.memory.is_empty() && machines.list.is_empty());
+}
+
+// 4rtofl/Gasho.Epic#1234 (4-1), as gasho-web's store: what is told comes on top of those the snapshot told, newest
+// first, so that the home's stack shows it.
+#[test]
+fn a_notification_told_comes_before_those_there() {
+    let mut machines = Machines::default();
+    machines.apply(read(
+        r#"{"type":"snapshot","machines":[],"notifications":[
+            {"id":"n2","machine":"m1","sessionId":"s1","at":2,"kind":"done","title":"b","read":false},
+            {"id":"n1","machine":"m1","sessionId":"s1","at":1,"kind":"done","title":"a","read":false}]}"#,
+    ));
+    for json in [
+        r#"{"type":"notification","notification":{"id":"n3","machine":"m1","sessionId":"s1","at":3,"kind":"permission","title":"c","read":false}}"#,
+        r#"{"type":"notification","notification":{"id":"n4","machine":"m1","sessionId":"s1","at":4,"kind":"done","title":"d","read":false}}"#,
+    ] {
+        machines.apply(read(json));
+    }
+    let listed: Vec<&str> = machines.home_notifications().map(|n| n.id.as_str()).collect();
+    assert_eq!(listed, ["n4", "n3", "n2", "n1"]);
 }
 
 #[test]
@@ -2342,8 +2379,7 @@ fn keeps_the_notifications_of_the_latest_times() {
     }
     assert_eq!(machines.notifications.len(), MAX_NOTIFICATIONS);
     // Told late, older than all those kept: it is the one that goes. Not as gasho-web's `slice(0, 200)`, which keeps
-    // the ones told last: the list here has the snapshot's newest first, then those told after it, oldest first, so no
-    // place in it is the oldest. Both forget the same one, unless one with an older time comes late like this.
+    // the ones told last. Both forget the same one, unless one with an older time comes late like this.
     machines.apply(told(MAX_NOTIFICATIONS, 1.));
     assert_eq!(machines.notifications.len(), MAX_NOTIFICATIONS);
     assert!(
