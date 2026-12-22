@@ -50,6 +50,7 @@ use super::{
     input::{InputEvent, TextInput},
     lazy_rows::lazy_rows,
     pick_text::Pick,
+    reading,
     scrollbar::{ScrollbarsExt, vertical_bar_room},
     tab_stops::{LINK_KEYS, Stops, act},
     theme::{
@@ -1176,7 +1177,7 @@ pub(super) fn heading(root: &Root, layer: &Slots, cx: &Context<Root>) -> Option<
         Screen::Connected(live) => live.open_session(),
         _ => None,
     };
-    let subtitle = session.map(|(machine, session)| format!("{} · {}", machine.name, session.cwd).into());
+    let subtitle = session.map(|(machine, session)| i18n::in_a_row([&machine.name, &session.cwd]).into());
     let online = root.files_online();
     let (title, actions) = match &root.panel {
         SidePanel::Folder { .. } => (
@@ -1270,7 +1271,7 @@ fn shows_times(panel_width: f32, bar: f32) -> bool {
 fn entry_facts(entry: &DirEntry, now: f64, times: bool) -> Option<String> {
     let size = entry.size.filter(|_| entry.kind == "file" && !entry.outside)?;
     Some(match entry.mtime.filter(|_| times) {
-        Some(at) => format!("{} · {}", format_bytes(size), relative_time(at, now)),
+        Some(at) => i18n::in_a_row([format_bytes(size), relative_time(at, now)]),
         None => format_bytes(size),
     })
 }
@@ -2055,7 +2056,7 @@ fn file_view(
             .child(files.picks.over(files.scroll.clone()))
             .into_any_element();
     }
-    text_view(files, shown, cx)
+    reading::left_to_right(text_view(files, shown, cx))
 }
 
 /// The text's size and lines (`font-mono text-[12.5px] leading-[1.6]`).

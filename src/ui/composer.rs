@@ -47,6 +47,7 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::pickers::{self, Pickers};
 use super::plus_menu::{self, NO_FILES_IN_SHELL};
+use super::reading;
 use super::reply_card;
 use super::rich_text::{Inlines, Piece, rich_text};
 use super::scrollbar::{Scrollbars, ScrollbarsExt};
@@ -1772,7 +1773,7 @@ fn render_question(
             let key = format!("preview-{permission_id}-{q}");
             let scroll = picks.scroll_of(key.clone());
             let preview = picks.within(&scroll).mono_block(key, preview);
-            b.child(
+            b.child(reading::left_to_right(
                 div()
                     .id(SharedString::from(format!("preview-{index}-{q}")))
                     .debug_selector(move || format!("question-preview-{q}"))
@@ -1800,7 +1801,7 @@ fn render_question(
                     )
                     .scrollbars()
                     .handle(&scroll),
-            )
+            ))
         })
 }
 

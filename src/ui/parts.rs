@@ -37,6 +37,7 @@ use super::anim::{self, Layer, Slots};
 use super::clock::Clock;
 use super::detail::{self, Files, WorkingSlot};
 use super::focus_ring;
+use super::reading;
 use super::reply_card;
 use super::theme::{BACKGROUND, FOREGROUND, TwText};
 use super::trail::Way;
@@ -375,9 +376,14 @@ pub struct Shell {
 
 impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self {
-            root: cx.new(|cx| Root::new(window, cx)),
-        }
+        let root = cx.new(|cx| Root::new(window, cx));
+        Self::over(root, window)
+    }
+
+    /// The view of `window` over `root`, from the side that the language in use is read from.
+    fn over(root: Entity<Root>, window: &mut Window) -> Self {
+        window.set_layout_direction(reading::direction());
+        Self { root }
     }
 }
 
@@ -818,7 +824,7 @@ pub(super) fn window_for_test(
     app: &mut gpui::TestAppContext,
     root: impl FnOnce(&mut Context<Root>) -> Root,
 ) -> (Entity<Root>, &mut gpui::VisualTestContext) {
-    let (shell, cx) = app.add_window_view(|_, cx| Shell { root: cx.new(root) });
+    let (shell, cx) = app.add_window_view(|window, cx| Shell::over(cx.new(root), window));
     let root = shell.read_with(cx, |shell, _| shell.root.clone());
     // What `Root::new` listens to of its window.
     cx.update(|window, cx| {

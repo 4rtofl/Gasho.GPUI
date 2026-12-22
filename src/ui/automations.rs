@@ -36,6 +36,7 @@ use super::badge::{Tone, badge};
 use super::clock::Clock;
 use super::icons::icon;
 use super::input::{Placeholder, TextInput};
+use super::reading;
 use super::scrollbar::ScrollbarsExt;
 use super::select::{OnPick, SelectOption, select};
 use super::tab_stops::{Stops, focusable};
@@ -546,7 +547,10 @@ fn automation_card(
     if let Some(prompt) = &a.prompt {
         terms.push((
             term(i18n::text("reactions-prompt")),
-            div().min_w_0().font_family(MONO).child(prompt.clone()),
+            div()
+                .min_w_0()
+                .font_family(MONO)
+                .child(reading::as_it_reads(prompt, div().child(prompt.clone()))),
         ));
     }
     if show_server {

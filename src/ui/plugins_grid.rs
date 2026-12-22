@@ -34,6 +34,7 @@ use super::peek_card::peek_card;
 use super::plugins::{
     Op, Plugins, catalog_status, empty_box, has_settings, state_look, update_all_button, update_all_label, web_unused,
 };
+use super::reading;
 use super::scrollbar::ScrollbarsExt;
 use super::search_bar::{BarShape, shaped_search_bar};
 use super::sheet::sheet;
@@ -471,13 +472,13 @@ pub(super) fn render(
                     row()
                         .flex_wrap()
                         .gap_3()
-                        .child(animated_tab_list(
+                        .child(reading::keys_along(animated_tab_list(
                             "plugins-tabs",
                             tabs,
                             tab_at,
                             pick,
                             grid.tab_focus.as_ref(),
-                        ))
+                        )))
                         .when(!genres.is_empty(), |b| {
                             let all = std::iter::once((None, i18n::text("common-all").into_owned()))
                                 .chain(genres.iter().map(|g| (Some(g.id.clone()), g.name.clone())));

@@ -14,6 +14,7 @@ use gpui::{AnyElement, Context, Entity, FontWeight, Hsla, SharedString, Window, 
 
 use super::anim::HoverColorsExt;
 use super::icons::icon;
+use super::reading;
 use super::tab_stops::focusable;
 use super::theme::{
     BACKGROUND, DESTRUCTIVE, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_2XL, RADIUS_LG, RADIUS_MD, TwText,
@@ -134,7 +135,10 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                 i18n::text("app-register-title"),
                 i18n::text("app-register-note"),
             ))
-            .children((root.code.clone()).map(|code| field(i18n::text("app-registration-code"), code)))
+            .children(
+                (root.code.clone())
+                    .map(|code| field(i18n::text("app-registration-code"), reading::left_to_right(code))),
+            )
             .child(field(i18n::text("app-device-name"), root.inputs[NAME].clone()))
             .when(root.show_server, |b| {
                 b.child(field(i18n::text("app-server-url"), root.inputs[URL].clone()))

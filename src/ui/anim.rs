@@ -317,7 +317,11 @@ impl Element for Held {
         window: &mut Window,
         _: &mut App,
     ) {
-        self.at.set(Some((bounds, window.content_mask().bounds)));
+        // The layer draws it out of the code or the like it may be in, which has places of its own on screens read from
+        // right to left.
+        let (own, outer) = (window.horizontal_map(), window.outer_horizontal_map());
+        let place = |bounds| own.bounds_in(outer, bounds);
+        self.at.set(Some((place(bounds), place(window.content_mask().bounds))));
     }
 
     fn paint(

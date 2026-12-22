@@ -30,6 +30,7 @@ use gpui::{
 };
 
 use super::anim::HoverColorsExt;
+use super::reading;
 use super::terminal_scrollbar::{self as scrollbar, Lines, Scrollbar};
 use super::theme::TwText;
 use super::{
@@ -527,7 +528,7 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
         message.is_none() && !reconnecting && matches!(panel.terminal.status, Status::Waiting | Status::Opening { .. });
     let said = message.or_else(|| reconnecting.then(|| i18n::text(RECONNECTING).into()));
     let shown = problem.is_none().then(|| {
-        div()
+        let surface = div()
             .id("terminal-surface")
             .debug_selector(|| "terminal-host".into())
             .absolute()
@@ -565,7 +566,8 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
                     root.terminal_changed(cx);
                 }
             }))
-            .child(surface(panel, cx))
+            .child(surface(panel, cx));
+        reading::left_to_right(surface)
     });
     let frame = div()
         .debug_selector(|| "terminal-frame".into())

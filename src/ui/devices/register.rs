@@ -293,6 +293,7 @@ fn code_line(
         .flex()
         .whitespace_nowrap()
         .children(code.code.chars().map(|c| div().mr(px(30. * 0.2)).child(c.to_string())));
+    let spaced = reading::left_to_right(spaced);
     div()
         .flex()
         .flex_wrap()

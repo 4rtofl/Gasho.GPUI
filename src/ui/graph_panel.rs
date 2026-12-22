@@ -15,8 +15,9 @@ use gasho_gpui::state::{GitBranch, GitChanges, GitCommit, GitGraph, SessionInfo}
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::by_name;
 use gpui::{
-    AnyElement, Bounds, Context, Div, FontWeight, IntoElement, PathBuilder, Pixels, Point, Rgba, ScrollHandle,
-    SharedString, Stateful, Window, canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, size,
+    AnyElement, Bounds, Context, Div, FontWeight, IntoElement, LayoutDirection, PathBuilder, Pixels, Point, Rgba,
+    ScrollHandle, SharedString, Stateful, Window, canvas, div, fill, linear_color_stop, linear_gradient, point,
+    prelude::*, px, size,
 };
 
 use gasho_gpui::motion::Tween;
@@ -676,6 +677,20 @@ fn commit_row(
             .text_color(MUTED_FG())
             .child(commit.author.clone())
     };
+    // Read from the other side than the screens are, it would start out of view in a row too short for it.
+    let cut =
+        i18n::reads_right_to_left() && LayoutDirection::of_text(&commit.subject) == Some(LayoutDirection::LeftToRight);
+    let said = div()
+        .id(("graph-subject-text", index))
+        .debug_selector(move || format!("graph-subject-{index}"))
+        .child(commit.subject.clone())
+        .map(|said| {
+            if cut {
+                said.min_w_0().truncate().tooltip(tooltip::text(commit.subject.clone()))
+            } else {
+                said.flex_none().whitespace_nowrap()
+            }
+        });
     div()
         .flex()
         .items_center()
@@ -707,13 +722,13 @@ fn commit_row(
                         .child(
                             div()
                                 .flex()
-                                .flex_none()
+                                .map(|line| if cut { line.w_full() } else { line.flex_none() })
                                 .items_center()
                                 .gap(px(6.))
                                 .pl_1()
                                 .pr_6()
                                 .children(refs(commit, index, head, graph.head.as_deref(), upstreams))
-                                .child(div().flex_none().whitespace_nowrap().child(commit.subject.clone()))
+                                .child(said)
                                 .when(!columns.author, |line| line.child(author().pl_2()))
                                 .when(!columns.id, |line| line.child(short_hash(graph, commit, index))),
                         ),
@@ -1085,7 +1100,7 @@ mod tests {
         }
     }
 
-    // 4rtofl/Gasho.Epic#1310: beside the lanes on the right, and with its start in view where it is longer than the row.
+    // 4rtofl/Gasho.Epic#1310: beside the lanes on the right, with its start in view where it is longer than the row.
     #[cfg(target_os = "linux")]
     #[gpui::test]
     fn a_subject_in_english_is_cut_at_its_end_on_screens_read_from_the_right(app: &mut gpui::TestAppContext) {
@@ -1103,15 +1118,16 @@ mod tests {
         let mut panel = GraphPanel::default();
         panel.show(graph(commits));
         let (_, cx) = app.add_window_view(|window, _| {
-            window.set_layout_direction(reading::direction());
+            window.set_layout_direction(LayoutDirection::RightToLeft);
             Rows(panel)
         });
         cx.simulate_resize(gpui::size(px(400.), px(200.)));
         cx.run_until_parked();
         let long = cx.debug_bounds("graph-subject-0").expect("drawn");
         let short = cx.debug_bounds("graph-subject-1").expect("drawn");
-        assert!(long.left() >= px(0.) && long.right() > px(400.), "{long:?}");
+        assert!(long.left() > px(0.), "{long:?}");
         assert!(short.left() > px(200.), "{short:?}");
+        assert_eq!(long.right(), short.right());
     }
 
     #[test]

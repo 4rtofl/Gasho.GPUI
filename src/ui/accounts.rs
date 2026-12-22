@@ -27,6 +27,7 @@ use gpui::{
 use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots};
 use super::icons::icon;
 use super::input::{InputEvent, Placeholder, TextInput};
+use super::reading;
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stops, focusable};
 use super::theme::{
@@ -502,7 +503,7 @@ pub(super) fn account_name(account: &AgentAccount) -> Cow<'_, str> {
 /// `accountChoiceName`).
 pub(super) fn account_choice_name(account: &AgentAccount) -> String {
     match &account.api {
-        Some(api) => format!("{} · {}", api.name, api.model),
+        Some(api) => i18n::in_a_row([&api.name, &api.model]),
         None => account_name(account).into_owned(),
     }
 }
@@ -1135,14 +1136,14 @@ fn render_agent(
                         name: name.clone(),
                         provider: None,
                     };
-                    let line = [
-                        plan_label(a.plan.as_deref()),
-                        (a.status != "available").then(|| status_label(&a.status).into_owned()),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>()
-                    .join(" · ");
+                    let line = i18n::in_a_row(
+                        [
+                            plan_label(a.plan.as_deref()),
+                            (a.status != "available").then(|| status_label(&a.status).into_owned()),
+                        ]
+                        .into_iter()
+                        .flatten(),
+                    );
                     let usage = (usage && a.status == "available")
                         .then(|| usage_note(machines.usage_of(&machine.id, agent, Some(&a.id)), agent))
                         .flatten();
@@ -1560,10 +1561,9 @@ where
 }
 
 /// A device code as gasho-web spaces it (`tracking-[0.15em]`): its letters 0.15 of the font apart.
-pub(in crate::ui) fn spaced(code: &str) -> Div {
-    div()
-        .flex()
-        .children(code.chars().map(|c| div().mr(px(16. * 0.15)).child(c.to_string())))
+pub(in crate::ui) fn spaced(code: &str) -> AnyElement {
+    let letters = code.chars().map(|c| div().mr(px(16. * 0.15)).child(c.to_string()));
+    reading::left_to_right(div().flex().children(letters))
 }
 
 #[cfg(test)]

@@ -20,6 +20,7 @@ use super::super::anim::{HoverColors, HoverColorsExt};
 use super::super::focus_ring::FocusRingExt;
 use super::super::icons::icon;
 use super::super::input::{InputEvent, Placeholder, TextInput};
+use super::super::reading;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::search_bar::{BarShape, shaped_search_bar};
 use super::super::tab_stops::{BUTTON_KEYS, act, pressable};
@@ -339,17 +340,19 @@ fn looked_at(page: &Page, beside: bool, cx: &Context<Root>) -> Div {
             button,
             &page.settings.stops.get("language-use", cx),
             BUTTON_KEYS,
-            (!set).then(|| act(cx, |this, _, cx| this.use_looked_language(cx))),
+            (!set).then(|| act(cx, |this, window, cx| this.use_looked_language(window, cx))),
         ))
 }
 
-/// A small picture of the home screen in `language`: the sidebar, and beside it two sessions over the message box.
+/// A small picture of the home screen in `language`: the sidebar, and beside it two sessions over the message box. They
+/// start from the side `language` is read from, whichever side the screens now start from.
 fn picture(language: &'static Language) -> Div {
     let text = |id: &str| SharedString::from(language.text(id));
     let tag = language.tag;
+    let turned = language.reads_right_to_left() != i18n::reads_right_to_left();
+    let row = || div().flex().when(turned, |row| row.flex_row_reverse());
     let item = |glyph: &'static str, name: SharedString| {
-        div()
-            .flex()
+        row()
             .items_center()
             .gap_2()
             .h(px(30.))
@@ -359,9 +362,8 @@ fn picture(language: &'static Language) -> Div {
             .child(div().min_w_0().truncate().child(name))
     };
     let session = |name: &'static str| {
-        div()
+        row()
             .flex_none()
-            .flex()
             .items_center()
             .gap_2()
             .h(px(40.))
@@ -378,9 +380,9 @@ fn picture(language: &'static Language) -> Div {
                     .child(text("language-sample-done")),
             )
     };
-    div()
+    row()
         .debug_selector(move || format!("language-sample-{tag}"))
-        .flex()
+        .when(turned, |b| b.text_right())
         .rounded(px(12.))
         .border_1()
         .border_color(input_border())
@@ -389,6 +391,7 @@ fn picture(language: &'static Language) -> Div {
         .line_height(px(18.))
         .child(
             div()
+                .debug_selector(|| "language-sample-sidebar".into())
                 .flex_none()
                 .w(px(124.))
                 .h_full()
@@ -397,7 +400,7 @@ fn picture(language: &'static Language) -> Div {
                 .gap_1()
                 .px_2()
                 .py(px(10.))
-                .border_r_1()
+                .map(|b| if turned { b.border_l_1() } else { b.border_r_1() })
                 .border_color(border())
                 .child(item("home", text("language-sample-home")).bg(alpha(FOREGROUND(), 0x12)))
                 .child(item("puzzle", text("language-sample-plugins")))
@@ -428,7 +431,7 @@ fn picture(language: &'static Language) -> Div {
                         .flex_none()
                         .flex()
                         .items_center()
-                        .justify_end()
+                        .map(|b| if turned { b.justify_start() } else { b.justify_end() })
                         .h(px(44.))
                         .px_2()
                         .rounded(px(12.))
@@ -436,6 +439,7 @@ fn picture(language: &'static Language) -> Div {
                         .border_color(input_border())
                         .child(
                             div()
+                                .debug_selector(|| "language-sample-send".into())
                                 .px_3()
                                 .py_1()
                                 .rounded(px(RADIUS_MD))
@@ -502,13 +506,14 @@ impl Root {
     }
 
     /// Puts the screens in the language looked at from now on, and keeps it for the next run.
-    fn use_looked_language(&mut self, cx: &mut Context<Self>) {
+    fn use_looked_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.task.is_some() {
             return;
         }
         let picked = self.language.looked;
         self.language.picked = picked;
         put_in(self.language.language_of(picked));
+        window.set_layout_direction(reading::direction());
         // Made in the language before: the sample of a conversation.
         self.settings.sample = OnceCell::new();
         self.language.error = self

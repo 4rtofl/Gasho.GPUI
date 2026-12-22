@@ -47,6 +47,7 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::markdown_view::{self, Look, Md, Pictures};
 use super::parts::RootLayers;
+use super::reading;
 use super::scrollbar::{Scrollbars, ScrollbarsExt, THICKNESS};
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, act};
 use super::theme::*;
@@ -2626,7 +2627,7 @@ fn shell_card(
             .bg(bubble_ground())
             .tw_text_sm_by(scale)
             .when_some(command, |b, command| {
-                b.child(
+                b.child(reading::left_to_right(
                     div()
                         .flex()
                         .items_start()
@@ -2644,7 +2645,7 @@ fn shell_card(
                                 .child("!"),
                         )
                         .child(div().flex_1().min_w_0().child(command)),
-                )
+                ))
             })
             .when_some(output, |b, (stdout, stderr)| {
                 let scroll = picks.scroll_of(key.to_owned());
