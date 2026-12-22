@@ -113,7 +113,7 @@ pub fn format_bytes(size: u64) -> String {
     let kb = size as f64 / 1024.;
     let (amount, unit) = if kb < 1024. { (kb, "KB") } else { (kb / 1024., "MB") };
     if amount < 10. {
-        format!("{:.1} {unit}", (amount * 10. - 1e-9).ceil() / 10.)
+        i18n::decimal(&format!("{:.1} {unit}", (amount * 10. - 1e-9).ceil() / 10.))
     } else {
         format!("{:.0} {unit}", amount.round())
     }

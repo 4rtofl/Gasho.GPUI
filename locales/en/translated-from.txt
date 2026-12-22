@@ -1211,6 +1211,9 @@ language-sample-send a6c1ceaf f6f4688f
 language-sample-settings 0d8619aa 74a883a0
 language-search 14971e38 98cdcf4f
 language-use e9bf2ba3 4b088875
+number-decimal cdb4ee2a cdb4ee2a
+number-group d03502c4 d03502c4
+number-in-units ecfabf1d ecfabf1d
 number-under-a-tenth-percent 927d1138 9bc09923
 number-units 10236db3 aaeea343
 plugins-absorbed c37704b1 9fa3de90

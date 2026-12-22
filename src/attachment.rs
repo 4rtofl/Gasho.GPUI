@@ -733,12 +733,12 @@ pub fn format_bytes(n: usize) -> String {
     if n < 1024 * 1024 {
         let kb = n as f64 / 1024.0;
         return if n < 10240 {
-            format!("{kb:.1} KB")
+            i18n::decimal(&format!("{kb:.1} KB"))
         } else {
             format!("{kb:.0} KB")
         };
     }
-    format!("{:.1} MB", n as f64 / 1024.0 / 1024.0)
+    i18n::decimal(&format!("{:.1} MB", n as f64 / 1024.0 / 1024.0))
 }
 
 /// Encodes `bytes` in standard Base64 (RFC 4648 with `=` padding).

@@ -314,20 +314,24 @@ pub fn compact(n: u64) -> String {
         tenths = (n as f64 / size(at) * 10.).round();
     }
     let whole = grouped((tenths / 10.).floor() as u64);
-    let unit = &units[at];
-    match tenths as u64 % 10 {
-        0 => format!("{whole}{unit}"),
-        fraction => format!("{whole}.{fraction}{unit}"),
-    }
+    let number = match tenths as u64 % 10 {
+        0 => whole,
+        fraction => whole + &i18n::decimal(&format!(".{fraction}")),
+    };
+    i18n::in_units(number, &units[at])
 }
 
-/// 1847 → "1,847".
+/// 1847 → "1,847", as the language the screens are in writes it.
 pub fn grouped(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
+    i18n::in_use().grouped(n)
+}
+
+/// `digits` in groups of three, with `mark` between them.
+pub fn in_threes(digits: &str, mark: &str) -> String {
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3 * mark.len());
     for (i, c) in digits.chars().enumerate() {
         if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
+            out.push_str(mark);
         }
         out.push(c);
     }
@@ -348,7 +352,7 @@ pub fn share(part: u64, whole: u64) -> String {
     if rounded.fract() == 0. {
         format!("{rounded:.0}%")
     } else {
-        format!("{rounded:.1}%")
+        i18n::decimal(&format!("{rounded:.1}%"))
     }
 }
 
@@ -421,7 +425,7 @@ pub fn memory_meter(memory: &MachineMemory) -> MemoryMeter {
     MemoryMeter {
         percent,
         level,
-        amount: format!("{:.1} / {:.1} GB", memory.used / GB, memory.total / GB),
+        amount: i18n::decimal(&format!("{:.1} / {:.1} GB", memory.used / GB, memory.total / GB)),
     }
 }
 

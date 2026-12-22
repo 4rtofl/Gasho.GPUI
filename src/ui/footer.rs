@@ -10,6 +10,7 @@
 use std::borrow::Cow;
 
 use crate::ui::theme::rgb;
+use gasho_gpui::dashboard::grouped;
 use gasho_gpui::i18n;
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, MachineInfo, MachineMemory, MachineUsage, SessionInfo};
 use gasho_gpui::usage::{
@@ -631,8 +632,8 @@ fn render_details(
             .child(small(i18n::text_with(
                 "usage-context-tokens",
                 [
-                    ("used", group_digits(context.used).into()),
-                    ("size", group_digits(context.size).into()),
+                    ("used", grouped(context.used).into()),
+                    ("size", grouped(context.size).into()),
                 ],
             )))
             .child(small(told("usage-from-reply", context.at, now)))
@@ -786,19 +787,6 @@ fn claude_limits(
             )
         })
         .when(!machine.connected, |b| b.child(small(i18n::text("usage-offline"))))
-}
-
-/// "64,000".
-fn group_digits(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
 }
 
 #[cfg(test)]

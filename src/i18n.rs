@@ -20,7 +20,7 @@ use std::sync::{OnceLock, PoisonError, RwLock};
 use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 
-use crate::dashboard::grouped;
+use crate::dashboard::in_threes;
 
 /// A language the screens can be in.
 pub struct Language {
@@ -73,6 +73,12 @@ macro_rules! language {
 pub static ENGLISH: Language = language!("en", "English");
 pub static JAPANESE: Language = language!("ja", "日本語");
 
+thread_local! {
+    /// The language of the text being put together, for the numbers in it: what writes them is a function that can hold
+    /// nothing ([`FluentBundle::set_formatter`]).
+    static PUT_TOGETHER_IN: Cell<Option<&'static Language>> = const { Cell::new(None) };
+}
+
 impl Language {
     pub const fn new(tag: &'static str, name: &'static str, files: &'static [&'static str]) -> Self {
         Self {
@@ -102,6 +108,16 @@ impl Language {
         self.or_english(id, Some(&args.into_iter().collect())).into_owned()
     }
 
+    /// Whether it has a translation of its own of the text `id`.
+    pub fn has(&'static self, id: &str) -> bool {
+        self.texts.get_or_init(|| self.read()).has_message(id)
+    }
+
+    /// The number `n` with its digits in groups of three: 1,234, or 1.234 in German.
+    pub fn grouped(&'static self, n: u64) -> String {
+        in_threes(&n.to_string(), &self.text("number-group"))
+    }
+
     fn or_english(&'static self, id: &str, args: Option<&FluentArgs>) -> Cow<'static, str> {
         let text = self.own(id, args).or_else(|| ENGLISH.own(id, args));
         debug_assert!(text.is_some(), "no language has the text {id}");
@@ -113,7 +129,9 @@ impl Language {
         let texts = self.texts.get_or_init(|| self.read());
         let pattern = texts.get_message(id)?.value()?;
         let mut errors = Vec::new();
+        let around = PUT_TOGETHER_IN.replace(Some(self));
         let text = texts.format_pattern(pattern, args, &mut errors);
+        PUT_TOGETHER_IN.set(around);
         debug_assert!(errors.is_empty(), "{id} in {}: {errors:?}", self.tag);
         Some(text)
     }
@@ -128,7 +146,7 @@ impl Language {
         texts.set_formatter(Some(|value, _| match value {
             // Fluent's NUMBER groups the digits unless told not to; fluent-bundle leaves that to its user.
             FluentValue::Number(n) if n.options.use_grouping && n.value >= 0. && n.value.fract() == 0. => {
-                Some(grouped(n.value as u64))
+                PUT_TOGETHER_IN.get().map(|language| language.grouped(n.value as u64))
             }
             _ => None,
         }));
@@ -166,6 +184,7 @@ impl fmt::Debug for Language {
 /// The language used among `offered`: the one `picked` in the settings, by its tag; until one is, or while it is not
 /// offered, the OS's (`os`); and English where that is not offered either.
 pub fn resolve(offered: &[&'static Language], picked: Option<&str>, os: Option<&str>) -> &'static Language {
+    let os = os.map(as_named_here);
     let tagged = |tag: &str| offered.iter().copied().find(|language| language.tag == tag);
     picked
         .and_then(tagged)
@@ -179,6 +198,30 @@ pub fn resolve(offered: &[&'static Language], picked: Option<&str>, os: Option<&
         .or_else(|| tagged(ENGLISH.tag))
         .or_else(|| offered.first().copied())
         .unwrap_or(&ENGLISH)
+}
+
+/// The tag `os` of an OS's language as the languages here are named. The OSes tell Chinese by its script or only by where
+/// it is spoken, and this app by its script; Portuguese outside Brazil is Portugal's, and Norwegian is Bokmål.
+fn as_named_here(os: &str) -> &str {
+    let mut parts = os.split('-');
+    let language = parts.next().unwrap_or_default();
+    let is = |tag: &str| language.eq_ignore_ascii_case(tag);
+    let says = |any: &[&str]| {
+        parts
+            .clone()
+            .any(|part| any.iter().any(|tag| part.eq_ignore_ascii_case(tag)))
+    };
+    if is("zh") {
+        let traditional = says(&["Hant"]) || !says(&["Hans"]) && says(&["TW", "HK", "MO"]);
+        if traditional { "zh-Hant" } else { "zh-Hans" }
+    } else if is("pt") {
+        let brazil = says(&["BR"]) || parts.clone().next().is_none();
+        if brazil { "pt-BR" } else { "pt-PT" }
+    } else if is("no") || is("nn") {
+        "nb"
+    } else {
+        os
+    }
 }
 
 /// The tag of the language the OS is set to, such as `ja-JP`: the first of them where it has several.
@@ -221,9 +264,10 @@ pub fn text_with<'a>(id: &str, args: impl IntoIterator<Item = (&'a str, FluentVa
     in_use().text_with(id, args)
 }
 
-/// The texts the text `id` lists, with spaces between them: the names of the months, for one.
+/// The texts the text `id` lists, with spaces between them: the names of the months, for one. A no-break space is one
+/// inside a name.
 pub fn list(id: &str) -> Vec<String> {
-    text(id).split_whitespace().map(str::to_owned).collect()
+    text(id).split_ascii_whitespace().map(str::to_owned).collect()
 }
 
 /// The text `id` with `args`, as what comes before the place `place` in it and what comes after, for what is drawn there
@@ -283,6 +327,17 @@ pub fn number_units() -> (usize, Vec<String>) {
         "number-units begins with how many digits a unit takes"
     );
     (digits.unwrap_or(3), units)
+}
+
+/// `number`, written of digits and a point, with the mark the language the screens are in puts before the decimals: 1.5,
+/// or 1,5 in German.
+pub fn decimal(number: &str) -> String {
+    number.replace('.', &text("number-decimal"))
+}
+
+/// `number`, as the screens show it, of the units `unit` ([`number_units`]): 1.2万, 12.3K, or 12,3 Tsd. in German.
+pub fn in_units(number: String, unit: &str) -> String {
+    text_with("number-in-units", [("number", number.into()), ("unit", unit.into())])
 }
 
 /// Dates as the language the screens are in writes them (`locales/<tag>/time.ftl`).

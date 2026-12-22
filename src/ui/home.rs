@@ -1190,7 +1190,7 @@ fn session_card(
                         div()
                             .when(tokens.is_none(), |b| b.ml_auto())
                             .tabular_nums()
-                            .child(format!("${cost:.2}")),
+                            .child(i18n::decimal(&format!("${cost:.2}"))),
                     )
                 }),
         );

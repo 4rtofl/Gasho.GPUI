@@ -20,6 +20,7 @@ use serde_json::{Map, Value};
 
 use check::CheckResult;
 
+use crate::dashboard::in_threes;
 use crate::i18n::{self, number_units};
 
 /// The language of the code block.
@@ -463,8 +464,11 @@ fn compact(n: f64) -> String {
             unit += 1;
             continue;
         }
-        let name = unit.checked_sub(1).map_or("", |at| units[at].as_str());
-        return format!("{sign}{}{name}", rounded.written(0, Grouping::Min2));
+        let number = sign.to_owned() + &rounded.written(0, Grouping::Min2);
+        return match unit.checked_sub(1) {
+            Some(at) => i18n::in_units(number, &units[at]),
+            None => number,
+        };
     }
 }
 
@@ -564,7 +568,7 @@ impl Decimal {
         }
         frac.resize(frac.len().max(least as usize), 0);
         let grouped = if grouping == Grouping::Always || int.len() >= 5 {
-            group(&int)
+            in_threes(&int, &i18n::text("number-group"))
         } else {
             int
         };
@@ -572,18 +576,7 @@ impl Decimal {
             grouped
         } else {
             let frac: String = frac.iter().map(|&d| (b'0' + d) as char).collect();
-            format!("{grouped}.{frac}")
+            grouped + &i18n::text("number-decimal") + &frac
         }
     }
-}
-
-fn group(int: &str) -> String {
-    let mut out = String::with_capacity(int.len() + int.len() / 3);
-    for (i, c) in int.chars().enumerate() {
-        if i > 0 && (int.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
 }

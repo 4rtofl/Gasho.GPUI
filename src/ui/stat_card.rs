@@ -10,6 +10,7 @@ use crate::ui::theme::rgb;
 
 use egpui::motion::{Easing, Tween};
 use gasho_gpui::dashboard::{compact, grouped};
+use gasho_gpui::i18n;
 use gpui::{AnyElement, BoxShadow, Div, Hsla, SharedString, div, hsla, prelude::*, px};
 
 use super::ScrollFocus;
@@ -238,7 +239,7 @@ pub(super) fn tenths(value: f64) -> String {
     let tenths = (value * 10.).round().max(0.) as u64;
     match tenths % 10 {
         0 => grouped(tenths / 10),
-        fraction => format!("{}.{fraction}", grouped(tenths / 10)),
+        fraction => grouped(tenths / 10) + &i18n::decimal(&format!(".{fraction}")),
     }
 }
 
