@@ -20,8 +20,7 @@ use serde_json::{Map, Value};
 
 use check::CheckResult;
 
-use crate::dashboard::in_threes;
-use crate::i18n::{self, number_units};
+use crate::i18n::{self, in_threes, number_units};
 
 /// The language of the code block.
 pub const LANG: &str = "gasho-ui";

@@ -326,18 +326,6 @@ pub fn grouped(n: u64) -> String {
     i18n::in_use().grouped(n)
 }
 
-/// `digits` in groups of three, with `mark` between them.
-pub fn in_threes(digits: &str, mark: &str) -> String {
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3 * mark.len());
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push_str(mark);
-        }
-        out.push(c);
-    }
-    out
-}
-
 /// A share in percent with one decimal; one too small for that is not shown as 0.
 pub fn share(part: u64, whole: u64) -> String {
     let pct = if whole > 0 {

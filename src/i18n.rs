@@ -20,8 +20,6 @@ use std::sync::{OnceLock, PoisonError, RwLock};
 use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 
-use crate::dashboard::in_threes;
-
 /// A language the screens can be in.
 pub struct Language {
     /// Its BCP 47 tag, such as `ja`: its folder's name, and how it is kept in `gpui.json`.
@@ -364,6 +362,18 @@ pub fn number_units() -> (usize, Vec<String>) {
         "number-units begins with how many digits a unit takes"
     );
     (digits.unwrap_or(3), units)
+}
+
+/// `digits` in groups of three, with `mark` between them.
+pub fn in_threes(digits: &str, mark: &str) -> String {
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3 * mark.len());
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push_str(mark);
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// `number`, written of digits and a point, with the mark the language the screens are in puts before the decimals: 1.5,
