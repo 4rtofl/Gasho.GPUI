@@ -436,7 +436,11 @@ impl Root {
                     self.automations.stops.focused(window) || self.automations.sort_focus.is_focused(window)
                 }
                 Route::Plugins => {
-                    grid.stops.focused(window) || grid.tab_focus.as_ref().is_some_and(|f| f.is_focused(window))
+                    // The detail's are among them, and gone with it.
+                    let in_closed_detail =
+                        !plugin_detail && (grid.detail_focus.as_ref()).is_some_and(|f| f.contains_focused(window, cx));
+                    (grid.stops.focused(window) && !in_closed_detail)
+                        || grid.tab_focus.as_ref().is_some_and(|f| f.is_focused(window))
                 }
                 // The conversation's controls, those around it, egpui's steps in it, and the cards of questions'.
                 Route::Session { .. } => live.detail.as_ref().is_some_and(|detail| {

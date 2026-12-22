@@ -43,7 +43,7 @@ use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stops, act, act_on_key_down, pres
 use super::tabs::animated_tabs;
 use super::theme::*;
 use super::tooltip;
-use super::{Detail, HEADING_NEW, HEADING_TITLE, Link, Live, Root, Screen, failed, headings};
+use super::{Detail, HEADING_NEW, HEADING_TITLE, Link, Live, Root, Screen, headings};
 
 #[cfg(feature = "canary")]
 pub(super) mod item_look;
@@ -397,7 +397,13 @@ impl Settings {
         if self.headings.answered(id, refused) {
             return false;
         }
-        let error = (!result.ok).then(|| failed("設定を変更できませんでした", result));
+        let why = || {
+            result
+                .error
+                .clone()
+                .map_or("変えられませんでした。".into(), SharedString::from)
+        };
+        let error = (!result.ok).then(why);
         if self.home_kinds.answered(id, error.clone()) || self.items.answered(id, error.clone()) {
             return false;
         }
@@ -406,7 +412,7 @@ impl Settings {
     }
 
     fn timeout(&mut self, id: &str) -> bool {
-        let error = Some(SharedString::from("設定の変更がタイムアウトしました。"));
+        let error = Some(SharedString::from("応答がありませんでした。"));
         self.headings.answered(id, Some("答えが来ませんでした。"))
             || self.home_kinds.answered(id, error.clone())
             || self.items.answered(id, error.clone())
@@ -655,7 +661,7 @@ impl Root {
                 });
                 home.pending.push((request_id, timeout));
             }
-            Err(e) => home.error = Some(format!("設定を変更できませんでした。{e}").into()),
+            Err(e) => home.error = Some(e.to_string().into()),
         }
         cx.notify();
     }
@@ -857,7 +863,7 @@ fn send_change(
                 _timeout: timeout,
             });
         }
-        Err(e) => change.error = Some(format!("設定を変更できませんでした。{e}").into()),
+        Err(e) => change.error = Some(e.to_string().into()),
     }
     cx.notify();
 }
@@ -1310,6 +1316,21 @@ struct DefaultModelCards {
     at: Option<usize>,
 }
 
+/// The card of the saved default model `current` while it is not among those offered, not to be picked (gasho-web's
+/// `missing`): Fable where only the Pro plan is, or a model no working server's list has.
+fn missing_model_card(current: &str) -> ModelCard {
+    let (name, why) = match current {
+        "fable" => ("Fable", "Pro プランでは使えません"),
+        _ => (current, "どの working server の一覧にもありません"),
+    };
+    ModelCard {
+        name: name.into(),
+        description: Some(why.into()),
+        disabled: true,
+        toggles: false,
+    }
+}
+
 /// The cards of a new session's default model from the working servers' `catalog` ([`model::arrange`]): 既定, the
 /// upper rows, and 「その他のモデル」 last, after which the other models are shown where `open`; closed, it names and
 /// marks the `current` one where that is among them. A default none of them is comes first, not to be picked.
@@ -1321,7 +1342,7 @@ fn default_model_cards(catalog: &[CatalogModel], current: Option<&str>, open: bo
         } else {
             m.display_name.clone()
         },
-        description: m.description.clone().filter(|d| !d.is_empty()),
+        description: model::catalog_description(m, catalog),
         disabled: false,
         toggles: false,
     };
@@ -1332,12 +1353,7 @@ fn default_model_cards(catalog: &[CatalogModel], current: Option<&str>, open: bo
     };
     let listed = current.is_none_or(|c| c == "default" || catalog.iter().any(|m| m.value == c));
     if let Some(current) = current.filter(|_| !listed) {
-        list.cards.push(ModelCard {
-            name: current.to_owned(),
-            description: Some("この working server の Claude Code の一覧にありません".into()),
-            disabled: true,
-            toggles: false,
-        });
+        list.cards.push(missing_model_card(current));
         list.picks.push(CardPick::Nothing);
         list.at = Some(0);
     }
@@ -1412,6 +1428,43 @@ fn catalog_model_cards(catalog: &[CatalogModel], page: &Page, cx: &Context<Root>
     model_cards("claude-model", list.cards, list.at, Some(pick), page, cx)
 }
 
+/// The cards of a new session's default model from [`model::MODELS`], where Claude Code's list is not picked from
+/// ([`default_model_cards`]): Fable among them where `offers_fable`. A default none of them is comes first
+/// ([`missing_model_card`]).
+fn alias_model_cards(current: Option<&str>, offers_fable: bool) -> DefaultModelCards {
+    let current = current.unwrap_or("default");
+    let mut list = DefaultModelCards {
+        cards: Vec::new(),
+        picks: Vec::new(),
+        at: None,
+    };
+    for (id, name, description) in model::MODELS {
+        if id == "fable" && !offers_fable {
+            continue;
+        }
+        if id == current {
+            list.at = Some(list.cards.len());
+        }
+        let (value, description) = match id {
+            "default" => (None, "working server の Claude Code の設定のまま"),
+            _ => (Some(id.to_owned()), description),
+        };
+        list.cards.push(ModelCard {
+            name: name.into(),
+            description: Some(description.into()),
+            disabled: false,
+            toggles: false,
+        });
+        list.picks.push(CardPick::Model(value));
+    }
+    if list.at.is_none() {
+        list.cards.insert(0, missing_model_card(current));
+        list.picks.insert(0, CardPick::Nothing);
+        list.at = Some(0);
+    }
+    list
+}
+
 /// Claude Code's category: whether it is the default agent, and the model and effort level its new sessions start
 /// with (gasho-web's `ClaudeDefaults`).
 fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
@@ -1427,41 +1480,15 @@ fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
         .iter()
         .any(|m| m.claude_subscription_type.as_deref() == Some("pro"));
     let current = server.default_model.as_deref();
-    let models: Vec<_> = model::MODELS
-        .into_iter()
-        .filter(|&(id, ..)| offers_fable || id != "fable")
-        .collect();
-    let listed = models.iter().position(|&(id, ..)| id == current.unwrap_or("default"));
-    let unshown = listed.is_none().then(|| ModelCard {
-        name: "Fable".into(),
-        description: Some("Pro プランでは使えません".into()),
-        disabled: true,
-        toggles: false,
-    });
-    let first = usize::from(unshown.is_some());
-    let values: Vec<Option<&'static str>> = models.iter().map(|&(id, ..)| (id != "default").then_some(id)).collect();
-    let cards = unshown
-        .into_iter()
-        .chain(models.iter().map(|&(id, name, description)| ModelCard {
-            name: name.into(),
-            description: Some(if id == "default" {
-                "working server の Claude Code の設定のまま".into()
-            } else {
-                description.into()
-            }),
-            disabled: false,
-            toggles: false,
-        }))
-        .collect();
+    let DefaultModelCards { cards, picks, at } = alias_model_cards(current, offers_fable);
     let pick = settings.model.pending.is_none().then(|| {
         let listener = cx.listener(move |this, &i: &usize, _, cx| {
-            if let Some(&value) = i.checked_sub(first).and_then(|i| values.get(i)) {
-                this.set_default(Section::Model, value, cx)
+            if let Some(CardPick::Model(value)) = picks.get(i) {
+                this.set_default(Section::Model, value.as_deref(), cx)
             }
         });
         Rc::new(move |i, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as PickCard
     });
-    let at = Some(listed.map_or(0, |at| at + first));
     shown.push(card(
         (Section::Model as usize).to_string(),
         "モデル".into(),
@@ -2426,6 +2453,7 @@ fn sample(detail: &Detail, size: u16, cx: &Context<Root>) -> Div {
         pictures: false,
         window_height: px(0.),
         in_card: false,
+        skills: false,
         data_table: false,
         github_refs: false,
         visual_turn: super::detail::VisualTurn::Past,
@@ -2891,6 +2919,42 @@ mod tests {
         .expect("a machine")
     }
 
+    // gasho-web's `missing` of `ClaudeDefaults`: a default saved that is not offered comes first, picked, by its name and
+    // why it is not to be picked: Fable where only the Pro plan is, any other for being in no working server's list.
+    #[test]
+    fn a_default_model_not_offered_is_named_with_why_before_the_aliases() {
+        let first = |list: &DefaultModelCards| {
+            let card = &list.cards[0];
+            (card.description.clone(), card.disabled, list.picks[0].clone())
+        };
+        let list = alias_model_cards(Some("claude-opus-4-1"), true);
+        assert_eq!(
+            card_names(&list),
+            ["claude-opus-4-1*", "既定", "Opus", "Fable", "Sonnet", "Haiku"]
+        );
+        let none_has_it = "どの working server の一覧にもありません";
+        assert_eq!(first(&list), (Some(none_has_it.into()), true, CardPick::Nothing));
+        assert_eq!(
+            list.picks[1..3],
+            [CardPick::Model(None), CardPick::Model(Some("opus".into()))]
+        );
+
+        let list = alias_model_cards(Some("fable"), false);
+        assert_eq!(card_names(&list), ["Fable*", "既定", "Opus", "Sonnet", "Haiku"]);
+        let on_pro = "Pro プランでは使えません";
+        assert_eq!(first(&list), (Some(on_pro.into()), true, CardPick::Nothing));
+
+        // Those offered are marked where they are, and Claude Code's own is 既定.
+        for (saved, names) in [
+            (Some("fable"), ["既定", "Opus", "Fable*", "Sonnet", "Haiku"]),
+            (Some("sonnet"), ["既定", "Opus", "Fable", "Sonnet*", "Haiku"]),
+            (Some("default"), ["既定*", "Opus", "Fable", "Sonnet", "Haiku"]),
+            (None, ["既定*", "Opus", "Fable", "Sonnet", "Haiku"]),
+        ] {
+            assert_eq!(card_names(&alias_model_cards(saved, true)), names, "{saved:?}");
+        }
+    }
+
     // 「設定の既定のモデルの一覧を、それから作る」: the working servers' lists, the first one's order, with Mythos 5.2
     // among the upper cards and 「その他のモデル」 as the last, which opens the others after it.
     #[test]
@@ -2923,7 +2987,11 @@ mod tests {
             list.cards[0].description.as_deref(),
             Some("working server の Claude Code の設定のまま")
         );
-        assert_eq!(list.cards[1].description.as_deref(), Some("Most capable"));
+        assert_eq!(
+            list.cards[1].description.as_deref(),
+            Some("複雑な作業にも、普段の作業にも"),
+            "an alias, in Gasho's words"
+        );
         assert_eq!(
             list.picks,
             [
@@ -2956,6 +3024,16 @@ mod tests {
         // A default no list has: shown first, not to be picked.
         let list = default_model_cards(&catalog, Some("claude-gone-1"), false);
         assert_eq!(card_names(&list)[0], "claude-gone-1*");
+        assert!(list.cards[0].disabled);
+        assert_eq!(
+            list.cards[0].description.as_deref(),
+            Some("どの working server の一覧にもありません")
+        );
+        assert_eq!(list.picks[0], CardPick::Nothing);
+        // Fable is in no list where only the Pro plan is: named so, with why (gasho-web's `missing`).
+        let list = default_model_cards(&catalog, Some("fable"), false);
+        assert_eq!(card_names(&list)[0], "Fable*");
+        assert_eq!(list.cards[0].description.as_deref(), Some("Pro プランでは使えません"));
         assert!(list.cards[0].disabled);
     }
 
@@ -3217,7 +3295,7 @@ mod tests {
                 assert_eq!(shown(root), ["done", "error"]);
                 assert_eq!(
                     root.settings.home_kinds.error.as_ref().map(SharedString::as_str),
-                    Some("設定を変更できませんでした: 断りました。")
+                    Some("断りました。")
                 );
                 root.ws_event(next_event(), cx);
                 check_home(root, &["done", "permission", "error"]);
@@ -3280,7 +3358,7 @@ mod tests {
         assert!(settings.model.pending.is_none());
         assert_eq!(
             settings.model.error.as_ref().map(SharedString::as_str),
-            Some("設定の変更がタイムアウトしました。")
+            Some("応答がありませんでした。")
         );
         assert!(settings.effort.pending.is_some());
 
@@ -3295,6 +3373,51 @@ mod tests {
         assert!(settings.model.pending.is_none());
         assert!(settings.model.error.is_none());
         assert!(!settings.timeout("retry"));
+    }
+
+    // gasho-web's settings: why gasho-hub refused as it says it, else 「変えられませんでした。」, with nothing before it.
+    #[test]
+    fn a_change_refused_says_why_as_gasho_hub_does_or_that_it_was_not_made() {
+        let refused = |error: Option<&str>| {
+            let mut settings = Settings::default();
+            settings.model.pending = Some(pending("model"));
+            settings.result(
+                "model",
+                &CommandResult {
+                    error: error.map(str::to_owned),
+                    ..Default::default()
+                },
+            );
+            settings.model.error.map(|error| error.to_string())
+        };
+        assert_eq!(refused(Some("断りました。")).as_deref(), Some("断りました。"));
+        assert_eq!(refused(None).as_deref(), Some("変えられませんでした。"));
+    }
+
+    // Not sent, it says why, with nothing before it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_change_not_sent_says_only_why() {
+        use super::super::tests::root_for_test;
+
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!("connected")
+                };
+                live.machines.server = Some(gasho_gpui::state::ServerInfo {
+                    home_notification_kinds: Some(vec!["done".into()]),
+                    ..Default::default()
+                });
+                root.set_home_kind("permission", true, cx);
+                assert_eq!(
+                    root.settings.home_kinds.error.as_ref().map(SharedString::as_str),
+                    Some("gasho-hub に接続していません")
+                );
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
     }
 
     #[test]

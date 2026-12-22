@@ -53,6 +53,7 @@ mod plugins_grid;
 mod plus_menu;
 #[cfg(feature = "canary")]
 mod question_bubble;
+mod radios;
 mod range;
 mod reactions;
 mod ref_card;
@@ -1604,8 +1605,8 @@ impl Detail {
             .is_some_and(|a| !matches!(a, Answer::Failed(_)))
     }
 
-    /// What gasho-web's `MessageInput` says of a command's result under a chat's box: the error as the working server
-    /// gave it, else `failed`, or the warning.
+    /// What gasho-web says of a command's result under the box: the error as the working server gave it, else `failed`,
+    /// or the warning.
     fn said(&mut self, result: &CommandResult, failed: &'static str) {
         self.notice = None;
         self.error = None;
@@ -1613,26 +1614,6 @@ impl Detail {
             self.error = Some(result.error.clone().map_or(failed.into(), Into::into));
         } else if let Some(warning) = &result.warning {
             self.notice = Some(warning.clone().into());
-        }
-    }
-
-    fn result(&mut self, result: &CommandResult, queued: &'static str) {
-        self.notice = None;
-        self.error = None;
-        if !result.ok {
-            let error = result.error.as_deref().unwrap_or("理由は不明です");
-            self.error = Some(format!("gasho-hub が受け付けませんでした: {error}").into());
-        } else {
-            let notices: Vec<&str> = [
-                (result.queued && !queued.is_empty()).then_some(queued),
-                result.warning.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-            .collect();
-            if !notices.is_empty() {
-                self.notice = Some(notices.join("。").into());
-            }
         }
     }
 }
@@ -2209,7 +2190,7 @@ impl Live {
                         detail.wake_error = Some(composer::WakeError::new(error.clone(), session));
                     }
                 } else if detail.cancelling.take_if(|(r, _)| *r == request_id).is_some() {
-                    detail.result(&result, "");
+                    detail.said(&result, "取り消せませんでした。");
                 } else if detail.history.reading.as_deref() == Some(&request_id)
                     || detail.history.resuming.as_ref().is_some_and(|(r, _)| *r == request_id)
                 {
@@ -2234,18 +2215,7 @@ impl Live {
                         )
                     };
                 } else if detail.interrupting.take_if(|r| *r == request_id).is_some() {
-                    let chat = self
-                        .machines
-                        .session(&detail.transcript.machine, &detail.transcript.session_id)
-                        .is_some_and(|(_, s)| s.profile == Some(SessionProfile::Chat));
-                    if chat {
-                        detail.said(&result, "止められませんでした。");
-                    } else {
-                        detail.result(&result, "");
-                        if result.ok && detail.notice.is_none() {
-                            detail.notice = Some("中断しました".into());
-                        }
-                    }
+                    detail.said(&result, "止められませんでした。");
                 }
             }
             _ => {}
@@ -2805,7 +2775,7 @@ impl Root {
     /// what had it has left the page.
     fn focus_back(&self, opener: &FocusHandle, window: &mut Window, cx: &mut App) {
         if self.focus.contains(opener, window) {
-            window.focus(opener, cx);
+            focus_ring::focus_by_last_input(opener, window, cx);
         }
     }
 
@@ -4583,7 +4553,7 @@ impl Root {
             }
             if is_open {
                 if let Some(detail) = self.detail_mut() {
-                    detail.result(result, "");
+                    detail.said(result, "");
                     detail.picks.unapplied(&sending.picks, &result.unapplied);
                 }
                 self.settle_open_pending();
@@ -8256,14 +8226,7 @@ impl Root {
         match (sent, resuming) {
             (Ok(()), Some(session_id)) => history.resuming = Some((id, session_id)),
             (Ok(()), None) => history.reading = Some(id),
-            (Err(e), resuming) => {
-                let action = if resuming.is_some() {
-                    "再開できませんでした"
-                } else {
-                    "履歴を読めませんでした"
-                };
-                history.error = Some(format!("{action}。{e}").into());
-            }
+            (Err(e), _) => history.error = Some(e.to_string().into()),
         }
         cx.notify();
     }
