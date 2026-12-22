@@ -84,32 +84,6 @@ fn year() -> Value {
     ]})
 }
 
-// gasho-web's `el.scrollLeft = el.scrollWidth`, as it is first laid out and as its width changes.
-#[test]
-fn a_year_s_heatmap_starts_at_its_latest_week_and_again_as_its_width_changes() {
-    let mut app = TestAppContext::single();
-    let (root, cx) = figure(&mut app, 1400., &year());
-    let at_the_latest = |cx: &mut VisualTestContext| {
-        let (view, weeks) = (drawn(&root, cx, "heatmap-box"), drawn(&root, cx, "heatmap-weeks"));
-        assert!(
-            weeks.size.width > view.size.width + px(1.),
-            "{weeks:?} do not fit in {view:?}"
-        );
-        near(weeks.right(), view.right());
-        view.size.width
-    };
-    let wide = at_the_latest(cx);
-
-    // Where the person scrolled it to stays as it is drawn again.
-    scroll(&root, cx, pixels(20., 0.));
-    let (view, weeks) = (drawn(&root, cx, "heatmap-box"), drawn(&root, cx, "heatmap-weeks"));
-    near(weeks.right() - view.right(), px(20.));
-
-    cx.simulate_resize(size(px(720.), px(900.)));
-    cx.run_until_parked();
-    assert!(at_the_latest(cx) < wide, "a narrower box");
-}
-
 // gasho-web's `overflow-x-auto overflow-y-hidden overscroll-x-contain`: up and down is the conversation's, across is
 // the heatmap's, and flips no page.
 #[test]
@@ -132,11 +106,15 @@ fn a_heatmap_scrolls_only_sideways_and_takes_the_trackpad_s_swipes() {
 
     let page = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.current(2));
     assert_eq!(page(cx), 1);
-    for _ in 0..3 {
-        scroll(&root, cx, pixels(30., 0.));
+    // To the later weeks, then back, the way that flips to the page before: each far enough for a page to flip (60px).
+    for (across, to) in [(-22., left - px(66.)), (22., left)] {
+        for _ in 0..3 {
+            scroll(&root, cx, pixels(across, 0.));
+        }
+        near(drawn(&root, cx, "heatmap-weeks").left(), to);
+        assert_eq!((page(cx), down(cx)), (1, px(0.)), "the page stays");
+        cx.executor().advance_clock(Duration::from_secs(1));
     }
-    assert!(drawn(&root, cx, "heatmap-weeks").left() > left, "it goes back in time");
-    assert_eq!((page(cx), down(cx)), (1, px(0.)), "the page stays");
 }
 
 /// How tall the number tile of `stat` is.

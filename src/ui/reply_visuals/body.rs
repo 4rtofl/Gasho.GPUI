@@ -4,9 +4,6 @@
 
 //! The parts of Web's `Body`, from the spec already normalized by `check_visual`.
 
-use std::cell::Cell;
-use std::rc::Rc;
-
 use egpui::{
     AreaGoodWhen, BarChart, BarChartVariant, BarDatum, BarSeries, CandlestickBar, CandlestickChart, CandlestickLocale,
     CandlestickTimeframe, ChartPoint, DonutChart, DonutChartVariant, DonutDatum, Earnings, EarningsPeriod,
@@ -16,7 +13,7 @@ use egpui::{
 use gasho_gpui::dashboard::civil_from_days;
 use gasho_gpui::reply_visual::{Format, MAX_SERIES, Style, currency_digits};
 use gasho_gpui::usage::parse_iso;
-use gpui::{AnyElement, App, ScrollHandle, SharedString, Window, canvas, div, hsla, point, prelude::*, px};
+use gpui::{AnyElement, App, SharedString, Window, canvas, div, hsla, prelude::*, px};
 use serde_json::Value;
 
 use super::data_table;
@@ -89,12 +86,19 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
                 .collect();
             let unit = spec["unit"].as_str().unwrap_or("件").to_owned();
             let map = heatmap::calendar(id.clone(), data, end, weeks, unit, animate).format(move |n| format.full(n));
-            Weeks {
-                map: heatmap::growing(SharedString::from(format!("{key}-born")), map),
-                id,
-                weeks,
-            }
-            .into_any_element()
+            // EGPUI drops weeks that do not fit, including them neither in the cells nor in the total.
+            div()
+                .id(id)
+                .debug_selector(|| "heatmap-box".into())
+                .overflow_x_scroll()
+                .map(sideways_only)
+                .child(
+                    div()
+                        .debug_selector(|| "heatmap-weeks".into())
+                        .min_w(px(20. + 14. * weeks as f32 - 3.))
+                        .child(heatmap::growing(SharedString::from(format!("{key}-born")), map)),
+                )
+                .into_any_element()
         }
         "bar-chart" => {
             let format = Format::read(spec.get("format"))?;
@@ -607,56 +611,6 @@ fn stat(id: SharedString, s: &Value, spec: &Value, animate: bool) -> Stat {
         id,
         card,
         neutral: s["goodWhen"] == "neither",
-    }
-}
-
-/// A calendar's weeks where they do not fit, scrolled sideways: from the latest of them as it is first laid out, and
-/// again as its width or its weeks change (Web's `el.scrollLeft = el.scrollWidth`). EGPUI would drop those that do not
-/// fit, including them neither in the cells nor in the total.
-#[derive(IntoElement)]
-struct Weeks {
-    id: SharedString,
-    weeks: usize,
-    map: AnyElement,
-}
-
-impl RenderOnce for Weeks {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { id, weeks, map } = self;
-        let kept = window.use_keyed_state(SharedString::from(format!("{id}-scroll")), cx, |_, _| {
-            (ScrollHandle::new(), Rc::new(Cell::new(None)))
-        });
-        let (scroll, laid_out) = kept.read(cx).clone();
-        // Before the box in the frame, whose prepaint then holds it at the end of its weeks.
-        let to_the_latest = canvas(
-            {
-                let scroll = scroll.clone();
-                move |bounds, _, _| {
-                    let now = Some((bounds.size.width, weeks));
-                    if laid_out.replace(now) != now {
-                        scroll.set_offset(point(px(f32::MIN), px(0.)));
-                    }
-                }
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .inset_0();
-        div().relative().min_w_0().flex().flex_col().child(to_the_latest).child(
-            div()
-                .id(id)
-                .debug_selector(|| "heatmap-box".into())
-                .track_scroll(&scroll)
-                .min_w_0()
-                .overflow_x_scroll()
-                .map(sideways_only)
-                .child(
-                    div()
-                        .debug_selector(|| "heatmap-weeks".into())
-                        .min_w(px(20. + 14. * weeks as f32 - 3.))
-                        .child(map),
-                ),
-        )
     }
 }
 
