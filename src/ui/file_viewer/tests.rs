@@ -952,6 +952,16 @@ mod window {
         said(root, cx, serde_json::from_value(entry).expect("an entry"));
     }
 
+    /// Claude says `text` with a file it sends. While it works, what it says alone is on a line of what it does; this is
+    /// drawn as a reply all along.
+    fn replied_with_a_file(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str) {
+        let entry = json!({"uuid": "a", "role": "assistant", "blocks": [
+            {"type": "text", "text": text},
+            {"type": "tool_use", "id": "t1", "name": "SendUserFile", "sent": {"files": [{"path": "/repo/a.txt", "kind": "file"}]}}
+        ]});
+        said(root, cx, serde_json::from_value(entry).expect("an entry"));
+    }
+
     fn fenced(code: &str) -> String {
         format!("図です。\n\n```mermaid\n{code}```\n\n以上です。")
     }
@@ -1107,21 +1117,27 @@ mod window {
             });
             redraw(root, cx);
         };
-        status(&root, cx, "busy");
-        replied(&root, cx, "図です。\n\n```mermaid\nflowchart LR\n  A[a] --> ");
-        assert!(drawn(cx, "code-copy"));
-        assert!(!drawn(cx, "diagram-picture"));
-        let read = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        let unread = |root: &Entity<Root>, cx: &mut VisualTestContext| {
             root.read_with(cx, |root, _| root.detail_ref().unwrap().file_viewing.fences.is_empty())
         };
-        assert!(read(&root, cx), "nothing is read of it yet");
+        let written = "図です。\n\n```mermaid\nflowchart LR\n  A[a] --> ";
+        status(&root, cx, "busy");
+        replied(&root, cx, written);
+        assert!(drawn(cx, "working-said"));
+        assert!(!drawn(cx, "diagram-picture"));
+        assert!(unread(&root, cx), "nothing is read of it yet");
 
-        replied(&root, cx, &fenced(FLOW));
+        replied_with_a_file(&root, cx, written);
+        assert!(drawn(cx, "code-copy"));
+        assert!(!drawn(cx, "diagram-picture"));
+        assert!(unread(&root, cx), "nor of one drawn as a block of code");
+
+        replied_with_a_file(&root, cx, &fenced(FLOW));
         assert!(drawn(cx, "diagram-picture"), "though Claude goes on");
         assert!(!drawn(cx, "code-copy"));
 
         // One never closed is all there once Claude is done, as Markdown reads it.
-        replied(&root, cx, "```mermaid\nflowchart LR\n  C --> D");
+        replied_with_a_file(&root, cx, "```mermaid\nflowchart LR\n  C --> D");
         assert!(drawn(cx, "code-copy"));
         status(&root, cx, "idle");
         assert!(drawn(cx, "diagram-picture"));
