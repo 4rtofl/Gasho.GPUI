@@ -596,6 +596,42 @@ fn the_working_server_a_reaction_is_made_on_is_picked_by_the_keys(app: &mut Test
     assert_eq!(next()["machine"], "m2");
 }
 
+// 6-17: the list opened in a dialog is drawn over the dialog, and an option is picked by a press on it there.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn the_list_of_the_working_servers_is_over_the_dialog_and_is_pressed_there(app: &mut TestAppContext) {
+    let (root, cx, _next) = window(app, json!({}));
+    open_new_reaction(&root, cx, 2);
+    tab_to(&root, cx, Control::ReactionServer);
+    press(&root, cx, "enter");
+    let list = cx.debug_bounds("reaction-server-list").expect("the list is open");
+    let (list, quads) = cx.update(|window, _| (list.scale(window.scale_factor()), window.painted_quads()));
+    let (width, height) = (list.size.width.0, list.size.height.0);
+    let drawn = (quads.iter())
+        .filter(|quad| {
+            let size = quad.bounds.size;
+            (size.width.0 - width).abs() < 1.5 && (size.height.0 - height).abs() < 1.5
+        })
+        .map(|quad| quad.order)
+        .max()
+        .expect("the list is drawn");
+    let behind = (quads.iter())
+        .filter(|quad| quad.bounds.size.width.0 > width + 1.5 && quad.bounds.contains(&list.center()))
+        .map(|quad| quad.order)
+        .max()
+        .expect("the dialog is drawn");
+    assert!(
+        behind < drawn,
+        "the dialog, at {behind}, is drawn over its list, at {drawn}"
+    );
+
+    let option = cx.debug_bounds("reaction-server-option-1").expect("the second one");
+    cx.simulate_click(option.center(), gpui::Modifiers::none());
+    draw(&root, cx);
+    assert_eq!(reaction(&root, cx).0, "m2");
+    assert!(cx.debug_bounds("reaction-server-list").is_none(), "picked, it closes");
+}
+
 // 8-16: gasho-web's dialogs give the focus back to what had it (`lib/focus-back.ts`).
 #[gpui::test]
 fn the_focus_goes_back_to_the_button_each_dialog_was_opened_from(app: &mut TestAppContext) {

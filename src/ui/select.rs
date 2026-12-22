@@ -418,6 +418,17 @@ mod tests {
         }
     }
 
+    // Drawn over the dialogs, the list is not left over one that takes the focus as it opens (Ctrl+N's launch form).
+    #[gpui::test]
+    fn the_list_goes_as_the_focus_leaves_the_field(app: &mut TestAppContext) {
+        let (field, cx) = field(app);
+        assert!(press(&field, cx, "enter").1);
+        cx.update(|window, cx| window.blur(cx));
+        field.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("s-list").is_none());
+    }
+
     // Pressed, the field opens its list under it; an option not enabled is not picked, and a press outside closes it.
     #[gpui::test]
     fn a_press_opens_the_list_under_it_and_picks_an_option_in_it(app: &mut TestAppContext) {
