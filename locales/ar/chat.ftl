@@ -69,8 +69,12 @@ chat-no-session-id = لم يصل معرّف الجلسة.
 chat-session-missing = لم يُعثر على الجلسة المستأنفة.
 chat-session-ended = انتهت جلسة الدردشة.
 chat-session-not-ended = تعذّر إنهاء الجلسة: { $error }
-chat-session-not-kept = تعذّر حفظ الجلسة في قائمة الدردشات. { $error }
-chat-result-lost = انقطع الاتصال، ولذلك فالنتيجة غير معروفة.
+chat-session-not-kept = تعذّر حفظ الجلسة في قائمة الدردشات: { $error }
+chat-launched-not-kept = بدأت الجلسة، لكن تعذّر حفظها في قائمة الدردشات: { $error }
+chat-resumed-not-kept = استؤنفت المحادثة، لكن تعذّر حفظها في قائمة الدردشات: { $error }
+# A setting of Just Chat. { $why } may be chat-value-not-saved.
+chat-setting-not-kept = تعذّر الحفظ: { $why }
+chat-value-not-saved = تعذّر حفظ القيمة.
 chat-answer-unread = تعذّرت قراءة استجابة Just Chat. { $error }
 
 ## What gasho-daemon's log of operations says was done

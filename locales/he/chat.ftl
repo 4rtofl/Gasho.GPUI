@@ -69,8 +69,12 @@ chat-no-session-id = לא התקבל מזהה סשן.
 chat-session-missing = הסשן שנפתח מחדש לא נמצא.
 chat-session-ended = הסשן של הצ׳אט הסתיים.
 chat-session-not-ended = סיום הסשן נכשל: { $error }
-chat-session-not-kept = שמירת הסשן ברשימת הצ׳אטים נכשלה. { $error }
-chat-result-lost = החיבור נותק, ולכן התוצאה אינה ידועה.
+chat-session-not-kept = שמירת הסשן ברשימת הצ׳אטים נכשלה: { $error }
+chat-launched-not-kept = הסשן התחיל, אבל שמירתו ברשימת הצ׳אטים נכשלה: { $error }
+chat-resumed-not-kept = השיחה התחדשה, אבל שמירתה ברשימת הצ׳אטים נכשלה: { $error }
+# A setting of Just Chat. { $why } may be chat-value-not-saved.
+chat-setting-not-kept = השמירה נכשלה: { $why }
+chat-value-not-saved = שמירת הערך נכשלה.
 chat-answer-unread = קריאת התשובה של Just Chat נכשלה. { $error }
 
 ## What gasho-daemon's log of operations says was done

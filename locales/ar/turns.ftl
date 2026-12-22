@@ -77,6 +77,9 @@ turns-heading = الجولة { $turn } · أنت
 turns-heading-at = الجولة { $turn } · أنت · { $time }
 # Over what a Reaction posted. { $name }: the Reaction's.
 turns-heading-post = الجولة { $turn } · تشغيل { $name } · { $time }
+# A Reaction's post in the list of the turns: what happened, and which Reaction it is of.
+turns-post-event = الحدث: { $event }
+turns-post-ran = تم تشغيل { $name }
 # To the page of the turn that asked.
 turns-answers-ask = إجابة عن السؤال في الجولة { $turn }
 # To the page of the turn that answers, { $prompt } its prompt.

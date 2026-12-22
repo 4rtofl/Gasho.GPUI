@@ -79,7 +79,6 @@ files-empty-file = هذا الملف فارغ.
 
 files-not-saved = تعذّر حفظ الملف.
 # The connection was lost while a file was being created or saved.
-files-write-uncertain = انقطع الاتصال، فتعذّر التأكد من كتابة الملف.
 files-conflict = تغيّر هذا الملف بعد أن بدأت تحريره (ربما غيّره Claude). إذا استبدلته، فستُفقد تلك التغييرات.
 # The same, as it is said after it was not saved for that.
 files-conflict-refused = لم يُحفظ الملف. لقد تغيّر بعد أن بدأت تحريره (ربما غيّره Claude). إذا استبدلته، فستُفقد تلك التغييرات.

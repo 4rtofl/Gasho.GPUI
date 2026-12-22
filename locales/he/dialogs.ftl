@@ -6,7 +6,6 @@
 
 ## Several of the dialogs
 
-dialogs-lost = החיבור נותק, ולכן התוצאה אינה ידועה. אם הפעולה לא בוצעה, יש לשלוח שוב.
 # { $name }: a working server.
 dialogs-daemon-too-old = כדי להשתמש בזה יש לעדכן את gasho-daemon ב-{ $name } לגרסה 0.9.0 ומעלה.
 # Beside a working server's name, as common-folder is beside a folder.
@@ -136,7 +135,6 @@ dialogs-worktree-kept = ה-worktree לא נמחק, כי יש בו { $changes }. 
 # Why it cannot be deleted now, as dialogs-worktree-server-gone.
 dialogs-worktree-removing = המחיקה כבר מתבצעת.
 dialogs-worktree-server-gone = שרת העבודה כבר לא מופיע ברשימה.
-dialogs-worktree-remove-not-sent = החיבור נותק לפני שנשלחה בקשת המחיקה.
 dialogs-bulk-remove-title = { $count ->
     [one] למחוק worktree אחד?
     [two] למחוק 2 worktrees?
@@ -243,6 +241,7 @@ dialogs-menu-account-add-old = יש לעדכן את gasho-daemon כדי להשת
 dialogs-menu-account-default = הגדרה כברירת המחדל של { $provider }
 # Checked while the account is in the Cyber Verification Program.
 dialogs-menu-account-cvp = מצב CVP פעיל
+dialogs-menu-account-cvp-note = הצגת "CVP" ליד שם המודל בסשנים של Opus, Sonnet ו-Mythos
 # Of an API connection.
 dialogs-menu-account-remove = הסרה…
 dialogs-menu-account-logout = התנתקות…

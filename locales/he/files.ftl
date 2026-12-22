@@ -75,7 +75,6 @@ files-empty-file = הקובץ הזה ריק.
 
 files-not-saved = שמירת הקובץ נכשלה.
 # The connection was lost while a file was being created or saved.
-files-write-uncertain = החיבור נותק, ולכן לא ידוע אם הקובץ נכתב.
 files-conflict = הקובץ השתנה מאז תחילת העריכה (ייתכן ש-Claude שינה אותו). דריסת הקובץ תגרום לאיבוד השינויים האלה.
 # The same, as it is said after it was not saved for that.
 files-conflict-refused = הקובץ לא נשמר. הוא השתנה מאז תחילת העריכה (ייתכן ש-Claude שינה אותו). דריסת הקובץ תגרום לאיבוד השינויים האלה.

@@ -10,6 +10,9 @@ devices-title = الأجهزة
 # The headings over the cards of the working servers and over the list of the browsers.
 devices-machines = خوادم العمل
 devices-browsers = المتصفحات
+# The ＋ buttons beside those two headings, under the pointer.
+devices-add-machine = تسجيل خادم عمل
+devices-add-browser = تسجيل متصفح
 devices-shown-once-connected = تظهر بعد الاتصال بخادم Gasho.
 devices-no-machines = لا توجد خوادم عمل بعد
 devices-no-senju = لا يوجد Senju بعد
@@ -64,6 +67,8 @@ devices-latest-unknown = أحدث الإصدارات غير معروفة بعد
 devices-all-latest = كل شيء محدّث
 # { $ago }: how long ago, such as 5 minutes ago.
 devices-checked = تم التحقق { $ago }
+# The button that checks, under the pointer.
+devices-check-now = التحقق الآن
 
 ## The steps of an update
 
@@ -102,6 +107,8 @@ devices-hub-version-unknown = إصدار gasho-hub غير معروف
 devices-version-unknown = الإصدار غير معروف
 devices-not-connected-yet = لم يتصل بعد
 devices-this-device = هذا الجهاز
+# When a browser was last connected, under the pointer.
+devices-last-seen = آخر اتصال
 # 「すべて更新」 updates it after the one it updates now.
 devices-queued = في الانتظار
 
@@ -139,15 +146,24 @@ devices-update-hub-title = هل تريد تحديث خادم Gasho إلى { $ver
 devices-revert-hub-title = هل تريد إرجاع خادم Gasho إلى { $version }؟
 devices-update-all-title = { $count ->
     [one] هل تريد تحديث عنصر واحد؟
-    [two] هل تريد تحديث عنصرين بالترتيب؟
-    [few] هل تريد تحديث { $count } عناصر بالترتيب؟
-    [many] هل تريد تحديث { $count } عنصرًا بالترتيب؟
-   *[other] هل تريد تحديث { $count } عنصر بالترتيب؟
+    [two] هل تريد تحديث عنصرين؟
+    [few] هل تريد تحديث { $count } عناصر؟
+    [many] هل تريد تحديث { $count } عنصرًا؟
+   *[other] هل تريد تحديث { $count } عنصر؟
+}
+# { $version }: the one all of them go to.
+devices-update-all-title-to = { $count ->
+    [one] هل تريد تحديث عنصر واحد إلى { $version }؟
+    [two] هل تريد تحديث عنصرين إلى { $version }؟
+    [few] هل تريد تحديث { $count } عناصر إلى { $version }؟
+    [many] هل تريد تحديث { $count } عنصرًا إلى { $version }؟
+   *[other] هل تريد تحديث { $count } عنصر إلى { $version }؟
 }
 devices-update-run = تحديث
 devices-revert-run = إرجاع
 devices-update-starting = جارٍ البدء…
 devices-changes-since = عرض التغييرات منذ { $version } على GitHub
+devices-changes-tip = عرض التغييرات على GitHub
 # { $version } is already on the machine.
 devices-machine-switches = يتم التبديل إلى { $version } المثبّت بالفعل، ثم يُعاد تشغيل gasho-daemon.
 devices-machine-installs = يُثبَّت { $version } ويجري التحقق من إمكانية تشغيله، ثم يتم التبديل إليه ويُعاد تشغيل gasho-daemon. إن لم ينجح ذلك، فلن يتغيّر شيء.
@@ -182,7 +198,7 @@ devices-hub-drains = قبل إعادة التشغيل، ينتظر الخادم 
 devices-hub-restart = أثناء إعادة التشغيل (بضع ثوانٍ)، لا يمكن الاتصال بـ Gasho. وتستمر الجلسات في العمل على خوادم العمل.
 devices-hub-goes-back = إن لم يعمل الإصدار الجديد كما ينبغي (توقف خلال دقيقة واحدة)، يعود الإصدار السابق تلقائيًا.
 devices-hub-reloads = يُعاد تحميل الصفحات المفتوحة بالشاشات الجديدة بعد عودة الاتصال. أما الصفحة التي في مربع رسالتها نص لم يُرسل، فتسأل قبل إعادة التحميل.
-devices-update-all-note = يجري التحديث من الأعلى إلى الأسفل، واحدًا بعد انتهاء الآخر. ما لا ينجح تحديثه يبقى دون تغيير، ويستمر تحديث الباقي. إن غادرت هذه الشاشة، فلن يُحدَّث الباقي.
+devices-update-all-note = يجري التحديث من الأعلى إلى الأسفل. لا تتوقف الجلسات. إن غادرت هذه الشاشة، فلن يُحدَّث الباقي.
 
 ## Why an update did not go
 
@@ -191,9 +207,8 @@ devices-start-unconfirmed = تعذّر التأكد من بدء التحديث.
 devices-start-failed = تعذّر بدء التحديث.
 # Before ": " and the reason.
 devices-start-failed-why = تعذّر بدء التحديث
-# { $why }: a sentence, such as devices-result-unknown.
+# { $why }: a sentence, such as common-result-lost.
 devices-not-started = تعذّر بدء التحديث إلى { $version }. { $why }
-devices-result-unknown = انقطع الاتصال بخادم Gasho، ولذلك فالنتيجة غير معروفة.
 devices-gave-up = لم ينتهِ التحديث إلى { $version } بعد 10 دقائق، فاستمر تحديث الباقي دون انتظاره.
 
 ## The dialogs that rename a device and take its registration back
@@ -225,6 +240,8 @@ devices-code-expired = انتهت الصلاحية
 devices-code-again = الحصول على رمز جديد
 devices-register-browser = افتح Gasho على الجهاز الجديد وأدخل هذا الرمز.
 devices-register-machine = شغّل هذا الأمر على الآلة التي تريد تسجيلها.
+# The button beside the code, under the pointer.
+devices-register-copy = نسخ رمز التسجيل
 
 ## Claude Codes started outside Gasho (src/outside.rs)
 

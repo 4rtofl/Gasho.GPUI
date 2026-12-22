@@ -11,6 +11,7 @@ reactions-automations = אוטומציות
 reactions-automations-list = כל האוטומציות
 reactions-automations-none = אין אוטומציות. כדי ליצור אוטומציה, מבקשים אותה בסשן, למשל "כשמתקבלת סקירה על PR, להריץ { "\u2066/auto-review-triage\u2069" }".
 reactions-with-chrome = עם Chrome
+reactions-with-chrome-tip = הסשנים שיתחילו כוללים את Claude in Chrome
 reactions-draft = טיוטה (עדיין לא נקבע מה לעשות ומתי)
 # { $conditions }: the conditions below, with common-comma between them.
 reactions-conditions = תנאים: { $conditions }
@@ -38,6 +39,7 @@ reactions-older-daemon = הגרסה של gasho-daemon ב-{ $names } ישנה, ו
 reactions-not-found = ה-Reaction הזה לא נמצא. הוא נמחק, או ששרת העבודה שלו לא מחובר.
 reactions-chat-preparing = מכין את השיחה…
 reactions-chat-failed = הכנת השיחה נכשלה.
+reactions-offline = { $server } לא מחובר. אחרי שהחיבור יחזור, אפשר יהיה להמשיך את השיחה.
 reactions-intro-draft = בשיחה הזאת קובעים מה לעשות ומתי. למשל, אפשר לכתוב "כשסקירה מבקשת שינויים ב-PR של 4rtofl/Gasho.Epic, להריץ { "\u2066/auto-review-triage\u2069" } ב-worktree שלו".
 reactions-intro = בשיחה הזאת אפשר לשנות את האירוע, את התנאים ואת ההנחיה, או להשהות. התוצאה של כל ריצה מתפרסמת כאן.
 reactions-pause = השהיה
@@ -62,6 +64,7 @@ reactions-name-empty = יש להזין שם.
 reactions-name-long = השם יכול להכיל עד { $max } תווים.
 reactions-name-taken = בשרת העבודה הזה כבר יש Reaction בשם הזה.
 reactions-not-created = היצירה נכשלה.
+reactions-not-run = ההרצה נכשלה.
 
 ## What starts it (src/automation.rs)
 
@@ -153,7 +156,8 @@ reactions-sort-automation = מיון: אוטומציה
 reactions-sort-reaction = מיון: Reaction
 reactions-name-deleted = { $name } (נמחק)
 reactions-history-not-loaded = טעינת ההיסטוריה נכשלה.
-reactions-failed = הפעולה נכשלה.
+# { $server }: the working server whose records could not be read, and { $why } such as the text above.
+reactions-history-failed = { $server }: { $why }
 
 ## A post in its conversation
 

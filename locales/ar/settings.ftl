@@ -66,12 +66,14 @@ settings-notifications-on = { $count ->
 }
 settings-notifications-off = معطّلة
 # What 「設定を探す」 finds 「通知」 by, never shown.
-settings-notifications-words = إشعارات سطح المكتب الإشعارات على هذا الجهاز الإشعارات في الرئيسية تم بانتظارك جاهز للإدخال خطأ
+settings-notifications-words = جرس إشعارات سطح المكتب الإشعارات على هذا الجهاز الإشعارات في الرئيسية تم بانتظارك جاهز للإدخال خطأ
 
 settings-notify = الإشعارات على هذا الجهاز
 settings-notify-description = أثناء عمل Gasho، تعرض إشعارات النظام اسم الجلسة ونوع الإشعار فقط، ولا تعرض محتوى المحادثة أبدًا. ولا تصل إشعارات إلى هذا الجهاز ما دام Gasho في المقدمة.
 settings-notify-choose = فعّل هذا الخيار لاختيار أنواع الإشعارات.
 settings-notify-not-saved = تعذّر حفظ إعدادات الإشعارات. { $error }
+# { $why }: what the OS says.
+settings-notify-not-shown = تعذّر عرض إشعار على هذا الجهاز: { $why }
 
 settings-home-notify = الإشعارات في الرئيسية
 settings-home-notify-description = الأنواع التي تظهر في قائمة الإشعارات في الرئيسية، وفي العدد بجانب «الرئيسية»، وعلى أيقونات الجرس في الشريط الجانبي وعلامات التبويب. وهي نفسها على كل الأجهزة. تبقى إشعارات الأنواع التي تعطّلها محفوظة. أما ما يصل إلى هذا الجهاز فيحدده «الإشعارات على هذا الجهاز».
@@ -113,7 +115,7 @@ settings-agent-model-description-near = النموذج ومستوى Effort لج�
 settings-model-own = حسب إعداد { $agent } على خادم العمل
 # Under a model set as the default that is not in the list.
 settings-model-not-listed = غير موجود في القائمة
-settings-model-not-listed-claude = غير موجود في قائمة Claude Code على خادم العمل هذا
+settings-model-not-anywhere = غير موجود في قائمة أي خادم عمل
 settings-model-not-on-pro = غير متاح في خطة Pro
 # The last of the models: opens and closes the rest of them.
 settings-more-models = نماذج أخرى
@@ -159,6 +161,17 @@ settings-sidebar-value-items = { $count ->
 }
 # What 「設定を探す」 finds 「サイドバー」 by, never shown.
 settings-sidebar-words = عناوين الـ worktrees حالاتك الخاصة عناصر الشريط الجانبي إعادة الترتيب أدوات أخرى استعادة الترتيب الأصلي
+
+# How the items show: with their names, or as tiles with their icon alone.
+settings-item-look = طريقة عرض عناصر الشريط الجانبي
+settings-item-look-description = كيفية ظهور العناصر في أعلى الشريط الجانبي، من «الرئيسية» إلى «الإعدادات».
+settings-item-look-names = مع الأسماء
+# Beside 名前も出す.
+settings-item-look-standard = { " " }(افتراضي)
+settings-item-look-tiles = الأيقونات فقط
+settings-item-look-not-saved = تعذّر حفظ طريقة عرض عناصر الشريط الجانبي. { $error }
+# What 「設定を探す」 finds 「サイドバー」 by too, never shown.
+settings-item-look-words = طريقة عرض عناصر الشريط الجانبي مع الأسماء الأيقونات فقط مربعات
 
 settings-items = عناصر الشريط الجانبي
 settings-items-description = اسحب أو استخدم ↑↓ لإعادة الترتيب. عطّل عنصرًا أضافه مكوّن إضافي لإخفائه من الشريط الجانبي، ويبقى بإمكانك فتحه من «أدوات أخرى» فوق «الإعدادات».
@@ -214,7 +227,7 @@ settings-plugin-description = إعدادات المكوّن الإضافي.
 
 settings-versions = الإصدارات
 # What 「設定を探す」 finds 「バージョン」 by, never shown.
-settings-versions-words = الإصدارات إصدار gasho-hub gasho-daemon gasho-gpui نسخ تحديث
+settings-versions-words = الإصدارات إصدار gasho-hub gasho-daemon gasho-gpui واجهة API للمكوّنات الإضافية نسخ تحديث
 settings-versions-description = إصدارات Gasho العاملة الآن. عند الإبلاغ عن مشكلة، انسخها كلها والصقها في البلاغ.
 settings-versions-hub = خادم Gasho (gasho-hub)
 settings-versions-build = بناء التطبيق
@@ -236,11 +249,6 @@ settings-versions-open-updates = فتح التحديثات في شاشة الأ�
 ## Errors
 
 settings-file-missing = لم يُعثر على ملف الإعدادات.
-# Before a colon and why.
-settings-not-changed = تعذّر تغيير الإعداد
-settings-not-changed-because = تعذّر تغيير الإعداد. { $error }
-settings-change-timed-out = انتهت مهلة تغيير الإعداد.
-settings-change-connection-lost = انقطع الاتصال أثناء تغيير الإعداد.
 # A change of the headings. { $error } is one of the two below, or why the Gasho server refused.
 settings-not-saved = تعذّر الحفظ: { $error }
 settings-refused = رفض خادم Gasho ذلك.

@@ -20,14 +20,30 @@ sidebar-settings = الإعدادات
 sidebar-accounts = الحسابات
 # Beside アカウント: an account has to be logged in to again.
 sidebar-accounts-login = تسجيل الدخول
+# What the mark on an item tells while the items show as icons alone, after the item's name.
+sidebar-mark-updates = { $count ->
+    [one] يتوفر تحديث واحد
+    [two] يتوفر تحديثان
+    [few] تتوفر { $count } تحديثات
+    [many] يتوفر { $count } تحديثًا
+   *[other] يتوفر { $count } تحديث
+}
+sidebar-mark-notices = { $count ->
+    [one] إشعار واحد
+    [two] إشعاران
+    [few] { $count } إشعارات
+    [many] { $count } إشعارًا
+   *[other] { $count } إشعار
+}
+sidebar-mark-update = يتوفر تحديث
 # At the top of a narrow window, while the Gasho server is not connected.
 sidebar-reconnecting = جارٍ إعادة الاتصال…
 
 ## The Reactions
 
 sidebar-reactions-none = لا توجد Reactions بعد
-sidebar-reactions-unfold = توسيع Reactions
-sidebar-reactions-fold = طي Reactions
+sidebar-reactions-unfold = توسيع
+sidebar-reactions-fold = طي
 # The title of those left out of the row, the one that ran last first.
 sidebar-reactions-by-run = الأحدث تشغيلًا أولًا
 # In place of when a Reaction ran last.
@@ -38,6 +54,9 @@ sidebar-reactions-not-run = لم يعمل بعد
 sidebar-worktrees = Worktrees
 # { $repos }: the repositories the list is narrowed to, with common-comma between.
 sidebar-worktrees-of = Worktrees · { $repos }
+# The buttons at the title's right, under the pointer.
+sidebar-clone = استنساخ مستودع
+sidebar-order-reset = استعادة الترتيب حسب آخر استخدام
 # At a worktree's right, in little room: it is being deleted, or a session in it waits for the person.
 sidebar-worktree-deleting = جارٍ الحذف
 sidebar-worktree-waiting = بانتظارك
@@ -60,6 +79,13 @@ sidebar-filter-by-hand = حالاتك الخاصة
 sidebar-filter-view = العرض
 sidebar-filter-nest = عرض الـ worktrees متداخلة
 sidebar-filter-manage = إضافة مستودعات أو إزالتها…
+# The button that opens it, under the pointer; { $states } is the two after it, with common-comma between.
+sidebar-filter-button = التصفية والتجميع
+sidebar-filter-button-on = التصفية والتجميع ({ $states })
+# { $repos }: the repositories the list is narrowed to, with common-comma between.
+sidebar-filter-on-repos = التصفية: { $repos }
+# { $grouping }: such as sidebar-filter-by-repo.
+sidebar-filter-on-grouping = التجميع حسب: { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -87,7 +113,6 @@ sidebar-launch-in = بدء جلسة جديدة في { $group }
 sidebar-launch-with-agent = البدء مع اختيار الوكيل
 sidebar-launch-with-account = البدء مع اختيار الوكيل والحساب
 sidebar-launch-failed = تعذّر بدء الجلسة.
-sidebar-launch-failed-why = تعذّر بدء الجلسة: { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

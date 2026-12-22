@@ -77,7 +77,7 @@ accounts-logged-in = تم تسجيل الدخول.
 accounts-logged-out = تم تسجيل الخروج من { $name }.
 accounts-removed = تمت إزالة { $name }.
 accounts-added = تمت إضافة { $name }.
-accounts-cvp-on = تم تفعيل CVP لـ { $name }.
+accounts-cvp-on = تم تفعيل CVP لـ { $name }. تُظهر جلسات Opus وSonnet وMythos لهذا الحساب «CVP» بجانب اسم النموذج.
 accounts-cvp-off = تم تعطيل CVP لـ { $name }.
 accounts-switched = تم التبديل إلى { $name }. ستستخدمه الجلسات الجديدة.
 # { $count }: how many of Codex's turns stopped.

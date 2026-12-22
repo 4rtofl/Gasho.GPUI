@@ -41,7 +41,6 @@ senju-revoke = إلغاء الإذن
 # The button that opens the dialog below.
 senju-grant = السماح بشاشة
 senju-not-revoked = تعذّر إلغاء الإذن.
-senju-connection-lost = انقطع الاتصال، فتعذّر التأكد من النتيجة.
 
 ## The dialog that allows a session a screen
 

@@ -77,6 +77,9 @@ turns-heading = סבב { $turn } · ממך
 turns-heading-at = סבב { $turn } · ממך · { $time }
 # Over what a Reaction posted. { $name }: the Reaction's.
 turns-heading-post = סבב { $turn } · { $name } רץ · { $time }
+# A Reaction's post in the list of the turns: what happened, and which Reaction it is of.
+turns-post-event = אירוע: { $event }
+turns-post-ran = { $name } רץ
 # To the page of the turn that asked.
 turns-answers-ask = תשובה לשאלה שבסבב { $turn }
 # To the page of the turn that answers, { $prompt } its prompt.

@@ -46,6 +46,7 @@ composer-chat-placeholder = اكتب رسالة…
 composer-read-only = لا يمكن الكتابة إلى هذه الجلسة من Gasho
 # A badge: what is written is a shell command.
 composer-shell = أمر shell
+composer-shell-tip = ما يبدأ بـ «!» يُنفَّذ كأمر shell مباشرة، في وضع shell من Claude Code
 # The send button, under the pointer.
 composer-send = إرسال
 composer-send-run = تشغيل
@@ -140,13 +141,10 @@ composer-schedule-cancel = إلغاء
 # Takes away a message that failed.
 composer-schedule-dismiss = إزالة
 # The message being written is to be sent at once again.
-composer-schedule-clear = إلغاء الجدولة
 composer-schedule-no-files = لا يمكن جدولة رسالة معها مرفقات. أزل المرفقات أو ألغِ الجدولة.
 composer-schedule-past = فات وقت الإرسال. اختر وقتًا آخر.
 composer-schedule-not-kept = تعذّرت الجدولة.
-composer-schedule-not-kept-why = تعذّرت الجدولة: { $error }
 composer-schedule-not-canceled = تعذّر الإلغاء.
-composer-schedule-not-canceled-why = تعذّر الإلغاء: { $error }
 # The dialog that picks the time.
 composer-schedule-heading = جدولة رسالة
 composer-schedule-edit-heading = تغيير وقت الإرسال

@@ -11,6 +11,7 @@ reactions-automations = الأتمتة
 reactions-automations-list = كل عمليات الأتمتة
 reactions-automations-none = لا توجد عمليات أتمتة. لإنشاء واحدة، اطلبها في جلسة، مثل «عند مراجعة PR، شغّل { "\u2066/auto-review-triage\u2069" }.»
 reactions-with-chrome = مع Chrome
+reactions-with-chrome-tip = يتوفر Claude in Chrome في الجلسات التي تبدؤها
 reactions-draft = مسودة (لم يُحدَّد بعد ما الذي تفعله ومتى)
 # { $conditions }: the conditions below, with common-comma between them.
 reactions-conditions = الشروط: { $conditions }
@@ -38,6 +39,7 @@ reactions-older-daemon = إصدار gasho-daemon قديم على { $names }، ل
 reactions-not-found = لم يُعثر على هذا الـ Reaction. إما أنه حُذف، أو أن خادم العمل الخاص به غير متصل.
 reactions-chat-preparing = جارٍ تجهيز المحادثة…
 reactions-chat-failed = تعذّر تجهيز المحادثة.
+reactions-offline = { $server } غير متصل. يمكنك متابعة المحادثة بعد عودة الاتصال.
 reactions-intro-draft = حدّد في هذه المحادثة ما الذي يفعله ومتى. اكتب مثلًا «عند ورود مراجعة تطلب تغييرات على PR في 4rtofl/Gasho.Epic، شغّل { "\u2066/auto-review-triage\u2069" } في الـ worktree الخاص به.»
 reactions-intro = في هذه المحادثة، يمكنك تغيير الحدث والشروط والتوجيه، أو الإيقاف المؤقت. وتُنشر هنا نتيجة كل تشغيل.
 reactions-pause = إيقاف مؤقت
@@ -62,6 +64,7 @@ reactions-name-empty = أدخل اسمًا.
 reactions-name-long = الحد الأقصى لطول الاسم { $max } حرفًا.
 reactions-name-taken = يوجد Reaction آخر بهذا الاسم على خادم العمل هذا.
 reactions-not-created = تعذّر الإنشاء.
+reactions-not-run = تعذّر التشغيل.
 
 ## What starts it (src/automation.rs)
 
@@ -155,7 +158,8 @@ reactions-sort-automation = الفرز: الأتمتة
 reactions-sort-reaction = الفرز: Reaction
 reactions-name-deleted = { $name } (محذوف)
 reactions-history-not-loaded = تعذّر تحميل السجل.
-reactions-failed = تعذّر تنفيذ ذلك.
+# { $server }: the working server whose records could not be read, and { $why } such as the text above.
+reactions-history-failed = { $server }: { $why }
 
 ## A post in its conversation
 

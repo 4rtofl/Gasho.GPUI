@@ -8,7 +8,8 @@
 
 clone-launch-title = התחלת סשן חדש
 clone-launch-note = מתחיל סשן בשרת עבודה. אפשר לכתוב לו מ-Gasho.
-clone-launch-note-claude = מפעיל claude --remote-control בשרת עבודה. אפשר לכתוב לו מ-Gasho, וגם להשתמש בו מהאפליקציה הרשמית.
+# { $command }: claude --remote-control, in the font of code.
+clone-launch-note-claude = מפעיל { $command } בשרת עבודה. אפשר לכתוב לו מ-Gasho, וגם להשתמש בו מהאפליקציה הרשמית.
 clone-launch-no-server = אין שרת עבודה שיכול להתחיל סשן. נדרש שרת עבודה מחובר שיכול לפתוח מסופים לסשנים (פרטים בשורה על המסוף ב-gasho-daemon doctor).
 # Over the field that picks one.
 clone-launch-server = שרת עבודה
@@ -41,13 +42,13 @@ clone-launch-new-folder-name = שם התיקייה שתיווצר בתוך הת�
 clone-launch-make = יצירה
 clone-launch-making = יוצר…
 clone-launch-made = התיקייה נוצרה ונבחרה
-# Before a colon and why.
-clone-launch-not-made = יצירת התיקייה נכשלה
+clone-launch-not-made = יצירת התיקייה נכשלה.
 clone-launch-repo = מאגר (owner/name או URL של GitHub)
 clone-launch-repo-example = לדוגמה: owner/repo
 clone-launch-clone-name = שם התיקייה (לא חובה; אם ריק, שם המאגר)
 clone-launch-clone-name-empty = יש להזין שם לתיקייה שאליה ישוכפל המאגר.
-clone-launch-clone-note = מריץ gh repo clone באמצעות GitHub CLI ב-{ $server }. נדרשת התחברות ב-gh. שכפול של מאגר גדול נמשך כמה דקות.
+# { $command }: gh repo clone, in the font of code.
+clone-launch-clone-note = מריץ { $command } באמצעות GitHub CLI ב-{ $server }. נדרשת התחברות ב-gh. שכפול של מאגר גדול נמשך כמה דקות.
 clone-launch-clone = שכפול
 clone-launch-cloning = משכפל…
 clone-launch-cloned = { $repo } שוכפל

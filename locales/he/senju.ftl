@@ -41,7 +41,6 @@ senju-revoke = ביטול ההרשאה
 # The button that opens the dialog below.
 senju-grant = מתן הרשאה למסך
 senju-not-revoked = ביטול ההרשאה נכשל.
-senju-connection-lost = החיבור נותק, ולכן התוצאה אינה ידועה.
 
 ## The dialog that allows a session a screen
 

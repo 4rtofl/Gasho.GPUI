@@ -20,14 +20,26 @@ sidebar-settings = הגדרות
 sidebar-accounts = חשבונות
 # Beside アカウント: an account has to be logged in to again.
 sidebar-accounts-login = נדרשת התחברות
+# What the mark on an item tells while the items show as icons alone, after the item's name.
+sidebar-mark-updates = { $count ->
+    [one] עדכון אחד זמין
+    [two] 2 עדכונים זמינים
+   *[other] { $count } עדכונים זמינים
+}
+sidebar-mark-notices = { $count ->
+    [one] התראה אחת
+    [two] 2 התראות
+   *[other] { $count } התראות
+}
+sidebar-mark-update = יש עדכון זמין
 # At the top of a narrow window, while the Gasho server is not connected.
 sidebar-reconnecting = מתחבר מחדש…
 
 ## The Reactions
 
 sidebar-reactions-none = אין עדיין Reactions
-sidebar-reactions-unfold = הרחבת Reactions
-sidebar-reactions-fold = כיווץ Reactions
+sidebar-reactions-unfold = הרחבה
+sidebar-reactions-fold = כיווץ
 # The title of those left out of the row, the one that ran last first.
 sidebar-reactions-by-run = לפי הריצה האחרונה
 # In place of when a Reaction ran last.
@@ -38,6 +50,9 @@ sidebar-reactions-not-run = עדיין לא רץ
 sidebar-worktrees = worktrees
 # { $repos }: the repositories the list is narrowed to, with common-comma between.
 sidebar-worktrees-of = worktrees · { $repos }
+# The buttons at the title's right, under the pointer.
+sidebar-clone = שכפול מאגר
+sidebar-order-reset = חזרה לסדר לפי השימוש האחרון
 # At a worktree's right, in little room: it is being deleted, or a session in it waits for the person.
 sidebar-worktree-deleting = במחיקה
 sidebar-worktree-waiting = ממתין
@@ -60,6 +75,13 @@ sidebar-filter-by-hand = סטטוסים משלך
 sidebar-filter-view = תצוגה
 sidebar-filter-nest = קינון של worktrees
 sidebar-filter-manage = הוספה והסרה של מאגרים…
+# The button that opens it, under the pointer; { $states } is the two after it, with common-comma between.
+sidebar-filter-button = סינון וקיבוץ
+sidebar-filter-button-on = סינון וקיבוץ ({ $states })
+# { $repos }: the repositories the list is narrowed to, with common-comma between.
+sidebar-filter-on-repos = סינון: { $repos }
+# { $grouping }: such as sidebar-filter-by-repo.
+sidebar-filter-on-grouping = קיבוץ לפי: { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -91,7 +113,6 @@ sidebar-launch-in = התחלת סשן חדש ב-{ $group }
 sidebar-launch-with-agent = התחלה עם סוכן לבחירה
 sidebar-launch-with-account = התחלה עם סוכן וחשבון לבחירה
 sidebar-launch-failed = התחלת הסשן נכשלה.
-sidebar-launch-failed-why = התחלת הסשן נכשלה: { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 

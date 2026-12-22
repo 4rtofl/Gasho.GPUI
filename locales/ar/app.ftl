@@ -13,13 +13,18 @@ app-notification-question = لدى { $session } سؤال لك
 app-notification-plan = { $session } بانتظار موافقتك على الخطة
 app-notification-permission = { $session } بانتظار إذنك
 app-notification-idle = { $session } جاهزة للإدخال
+# What a desktop notification says under the session’s name.
+app-notice-done = اكتمل الرد
+app-notice-permission = بانتظارك
+app-notice-idle = جاهزة للإدخال
+app-notice-error = توقفت بسبب خطأ
 app-notification-open = فتح
 
 ## Before the connection (src/ui/auth.rs)
 
-app-connecting = جارٍ الاتصال بـ gasho-hub…
-app-connect-failed = لا يمكن الاتصال بـ gasho-hub
-app-connect-failed-note = تحقّق من عنوان URL للخادم، ثم أعد الاتصال.
+app-connecting = جارٍ الاتصال بخادم Gasho…
+app-connect-failed = لا يمكن الاتصال بخادم Gasho
+app-connect-failed-note = تجري إعادة المحاولة تلقائيًا. إذا غيّرت عنوان URL، فاضغط «إعادة الاتصال».
 app-server-url = عنوان URL للخادم
 app-reconnect = إعادة الاتصال
 app-register-again = إعادة التسجيل
@@ -89,7 +94,6 @@ app-palette-folder = المجلد { $folder }
 
 ## The fields made with the window (src/ui/mod.rs): what each says while it is empty
 
-app-new-name = الاسم الجديد
 app-new-heading-name = اسم العنوان الجديد
 app-heading-name = اسم العنوان
 app-filter-conversations = التصفية حسب التوجيه أو السطر الأول
@@ -115,12 +119,9 @@ app-agent-needs-login = لاستخدامه، شغّل { $command } على { $ser
 app-agent-not-checked = لا يمكن التحقق من حالة { $agent } على { $server }.
 # { $action }: what the + does, such as 「この worktree で新しいセッションを起動」.
 app-launch-tip = { $action }: { $agent } (انقر بالزر الأيمن أو اضغط مطوّلًا لاختيار وكيل)
-app-no-server-launches = لا يوجد خادم عمل يمكنه بدء جلسة.
 app-folder-missing = أدخل مجلدًا.
 app-launched = بدأت الجلسة
 app-launched-warning = بدأت الجلسة ({ $warning })
-app-launch-failed = تعذّر بدء الجلسة
-app-launch-failed-why = تعذّر بدء الجلسة: { $error }
 app-not-launched = تعذّر بدء الجلسة.
 # { $worktree }: its name. { $why }: a sentence.
 app-not-launched-in = جلسة جديدة في «{ $worktree }»: { $why }
@@ -132,22 +133,14 @@ app-register-folder-in-menu = يمكنك إضافة هذا المجلد من «�
 
 ## The open session (src/ui/mod.rs)
 
-app-result-lost = انقطع الاتصال قبل وصول النتيجة. إن لم يصل ما أرسلته، فأرسله مرة أخرى.
-app-refused = لم يقبله gasho-hub: { $error }
 app-send-failed = تعذّر الإرسال
-app-send-failed-why = تعذّر الإرسال: { $error }
 app-not-sent = تعذّر الإرسال.
 # Over the message box, for a prompt sent as the connection was lost.
 app-sent-unknown = انقطع الاتصال بخادم Gasho، وقد لا يكون توجيهك قد أُرسل. التوجيه الذي يصل أثناء عمل Claude يظهر في المحادثة بعد انتهاء العمل. إن لم يظهر، فأعده إلى مربع الرسالة وأرسله مرة أخرى.
 app-sent-unknown-unread = انقطع الاتصال بخادم Gasho، وقد لا يكون توجيهك قد أُرسل. التوجيه الذي يصل أثناء عمل Claude يظهر في المحادثة بعد انتهاء العمل. مرّر إلى الأعلى لتحميل ما قيل أثناء انقطاع الاتصال. إن لم تجده هناك أيضًا، فأعده إلى مربع الرسالة وأرسله مرة أخرى.
-app-hub-connection-lost = انقطع الاتصال بـ gasho-hub.
-app-resume-unknown = انقطع الاتصال، وقد لا تكون الجلسة قد استؤنفت.
-app-stopped = تمت المقاطعة
-app-stop-failed = تعذّرت المقاطعة
 app-task-not-stopped = تعذّر الإيقاف.
-app-task-stop-failed = تعذّر الإيقاف
 app-not-answered = تعذّر إرسال الإجابة.
-app-cancel-failed = تعذّر الإلغاء
+app-cancel-failed = تعذّر الإلغاء.
 app-background-not-kept = تعذّر حفظ حالة قائمة الخلفية (مفتوحة أو مطوية). { $error }
 app-skills-outdated = إصدار gasho-daemon على خادم العمل هذا قديم ولا يدعم اقتراح المهارات. حدّث gasho-daemon.
 app-skills-failed = تعذّر تحميل المهارات: { $error }
@@ -170,15 +163,15 @@ app-file-not-saved = تعذّر الحفظ: { $error }
 
 app-history-not-loaded = تعذّر تحميل المحادثات السابقة.
 app-history-not-reopened = تعذّرت إعادة فتح المحادثة.
-app-history-read-failed = تعذّر تحميل السجل. { $error }
-app-history-resume-failed = تعذّر الاستئناف. { $error }
 
 ## Told over the page (src/ui/mod.rs)
 
 app-log-out-failed = تعذّر تسجيل الخروج: { $error }
-app-not-marked-read = تعذّر التعليم كمقروء: { $error }
 # { $worktree }: its name. { $reason } may be app-unknown-reason.
-app-worktree-not-moved = تعذّر نقل «{ $worktree }» ({ $reason }).
+app-worktree-not-moved = تعذّر نقل { $worktrees } ({ $reason }).
+# The { $worktrees } above: the first of them, and one after others.
+app-worktree-not-moved-first = { "\u200F" }«{ $worktree }»
+app-worktree-not-moved-next = { "\u200F" }{ $worktrees }، «{ $worktree }»
 app-sidebar-not-kept = تعذّر حفظ حالة الشريط الجانبي. { $error }
 
 ## An agent on a working server (src/state.rs)
@@ -246,25 +239,28 @@ app-config-failed = لا يمكن قراءة ملف الإعدادات أو ال
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
-app-hub-unauthorized = لم يعد تسجيل هذا الجهاز صالحًا. أعد تسجيله.
+app-hub-unauthorized = هذا الجهاز غير مسجَّل.
 app-hub-too-old = إصدار gasho-hub هذا قديم جدًا. إصدار البروتوكول فيه هو { $protocol }، وهذا التطبيق يعمل مع الإصدارات من { $from } إلى { $to }.
 app-hub-too-new = إصدار تطبيق GPUI هذا قديم جدًا. إصدار البروتوكول في gasho-hub هو { $protocol }، وهذا التطبيق يعمل مع الإصدارات من { $from } إلى { $to }.
 app-hub-url = يجب أن يبدأ عنوان URL بـ { "\u2066http://\u2069" } أو { "\u2066https://\u2069" }: { $url }
 # { $why } and { $then } are other errors of this list.
-app-hub-not-there = لا يستجيب { $url } على أنه gasho-hub ({ $why }). { $then }
+app-hub-not-there = لا يستجيب { $url } على أنه خادم Gasho ({ $why }). { $then }
 # { $url }: the address given, which said that gasho-hub is at { $hub }.
-app-hub-not-where-told = العنوان { $hub } الذي يشير إليه { $url } لا يستجيب على أنه gasho-hub ({ $why })
-app-hub-no-answer = لا يمكن الاتصال: { $error }
-app-hub-unreachable = لا يمكن الاتصال بـ gasho-hub: { $error }
+app-hub-not-where-told = العنوان { $hub } الذي يشير إليه { $url } لا يستجيب على أنه خادم Gasho ({ $why })
+app-hub-unreachable = لا يمكن الاتصال بخادم Gasho.
 # { $what }: a path, such as /api/health, or gasho-hub. { $status }: such as 502.
-app-hub-status = أعاد { $what } الحالة { $status }
-app-hub-status-why = أعاد gasho-hub الحالة { $status }: { $why }
-app-hub-odd-answer = الرد من { $path } ليس من ردود gasho-hub
+app-hub-status = أعاد { $path } الحالة { $status }
+app-hub-status-alone = أعاد خادم Gasho الحالة { $status }
+app-hub-status-why = أعاد خادم Gasho الحالة { $status }: { $why }
+app-hub-odd-answer = الرد من { $path } ليس من ردود خادم Gasho
 app-hub-not-ok = أعاد { $path } القيمة ok: false
-app-hub-path-unread = لا يمكن قراءة { $path }: { $error }
 app-hub-not-json = الرد من { $path } ليس JSON بالشكل { "\u2066{\"hub\"}\u2069" }
 app-hub-not-url = قيمة hub في { $path } ليست عنوان URL: { $value }
-app-hub-no-cookie = لا يحتوي رد gasho-hub على ملف تعريف الارتباط gasho_device
+app-hub-no-cookie = لا يحتوي رد خادم Gasho على ملف تعريف الارتباط gasho_device
+# Why this device could not be registered.
+app-hub-refused-too-often = محاولات كثيرة جدًا. انتظر بضع دقائق، ثم أدخل الرمز مرة أخرى.
+app-hub-refused-code = الرمز غير صحيح، أو سبق استخدامه، أو انتهت صلاحيته.
+app-hub-refused = خطأ ({ $status }): { $why }
 app-hub-answer-unread = لا يمكن قراءة الرد: { $error }
 app-hub-file-unread = تعذّرت قراءة الملف ({ $status })
 app-hub-file-unread-why = تعذّرت قراءة الملف ({ $status }): { $why }
@@ -285,7 +281,6 @@ app-ws-url = لا يمكن الاتصال بـ { $url }: { $error }
 app-ws-cookie = لا يمكن وضع الرمز المميز المحفوظ في ملف تعريف ارتباط
 app-ws-no-wait = لا يمكن إعداد انتظار WebSocket: { $error }
 app-ws-no-thread = لا يمكن بدء مؤشر ترابط WebSocket: { $error }
-app-ws-over = الاتصال بـ gasho-hub مغلق
 app-ws-handshake = انتهت مهلة المصافحة
 app-ws-ping = لا يستجيب gasho-hub لطلبات ping
 app-ws-closed = أغلق gasho-hub الاتصال

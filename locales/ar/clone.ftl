@@ -8,7 +8,8 @@
 
 clone-launch-title = بدء جلسة جديدة
 clone-launch-note = تبدأ جلسة على خادم عمل، ويمكنك الكتابة إليها من Gasho.
-clone-launch-note-claude = يُشغَّل claude --remote-control على خادم عمل. يمكنك الكتابة إليه من Gasho، واستخدامه من التطبيق الرسمي أيضًا.
+# { $command }: claude --remote-control, in the font of code.
+clone-launch-note-claude = يُشغَّل { $command } على خادم عمل. يمكنك الكتابة إليه من Gasho، واستخدامه من التطبيق الرسمي أيضًا.
 clone-launch-no-server = لا يوجد خادم عمل يمكنه بدء جلسة. يلزم خادم عمل متصل يمكنه فتح طرفيات للجلسات (انظر السطر الخاص بالطرفية في gasho-daemon doctor).
 # Over the field that picks one.
 clone-launch-server = خادم العمل
@@ -41,13 +42,13 @@ clone-launch-new-folder-name = اسم المجلد الذي سيُنشأ داخ�
 clone-launch-make = إنشاء
 clone-launch-making = جارٍ الإنشاء…
 clone-launch-made = تم إنشاء المجلد وتحديده
-# Before a colon and why.
-clone-launch-not-made = تعذّر إنشاء المجلد
+clone-launch-not-made = تعذّر إنشاء المجلد.
 clone-launch-repo = المستودع (owner/name أو عنوان URL على GitHub)
 clone-launch-repo-example = مثال: owner/repo
 clone-launch-clone-name = اسم المجلد (اختياري؛ إن تُرك فارغًا، يُستخدم اسم المستودع)
 clone-launch-clone-name-empty = أدخل اسمًا للمجلد الذي سيُستنسخ المستودع إليه.
-clone-launch-clone-note = يُشغَّل gh repo clone عبر GitHub CLI على { $server }. يلزم تسجيل الدخول إلى gh. تستغرق المستودعات الكبيرة بضع دقائق.
+# { $command }: gh repo clone, in the font of code.
+clone-launch-clone-note = يُشغَّل { $command } عبر GitHub CLI على { $server }. يلزم تسجيل الدخول إلى gh. تستغرق المستودعات الكبيرة بضع دقائق.
 clone-launch-clone = استنساخ
 clone-launch-cloning = جارٍ الاستنساخ…
 clone-launch-cloned = تم استنساخ { $repo }

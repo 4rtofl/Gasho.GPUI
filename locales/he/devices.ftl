@@ -10,6 +10,9 @@ devices-title = מכשירים
 # The headings over the cards of the working servers and over the list of the browsers.
 devices-machines = שרתי עבודה
 devices-browsers = דפדפנים
+# The ＋ buttons beside those two headings, under the pointer.
+devices-add-machine = רישום שרת עבודה
+devices-add-browser = רישום דפדפן
 devices-shown-once-connected = יוצג אחרי החיבור לשרת Gasho.
 devices-no-machines = אין עדיין שרתי עבודה
 devices-no-senju = אין עדיין Senju
@@ -60,6 +63,8 @@ devices-latest-unknown = עדיין לא ידוע אם יש גרסאות חדש�
 devices-all-latest = הכול מעודכן
 # { $ago }: how long ago, such as 5 minutes ago.
 devices-checked = נבדק { $ago }
+# The button that checks, under the pointer.
+devices-check-now = בדיקה עכשיו
 
 ## The steps of an update
 
@@ -94,6 +99,8 @@ devices-hub-version-unknown = gasho-hub · גרסה לא ידועה
 devices-version-unknown = גרסה לא ידועה
 devices-not-connected-yet = עדיין לא התחבר
 devices-this-device = המכשיר הזה
+# When a browser was last connected, under the pointer.
+devices-last-seen = החיבור האחרון
 # 「すべて更新」 updates it after the one it updates now.
 devices-queued = בתור
 
@@ -131,13 +138,20 @@ devices-update-hub-title = לעדכן את שרת Gasho לגרסה { $version }?
 devices-revert-hub-title = להחזיר את שרת Gasho לגרסה { $version }?
 devices-update-all-title = { $count ->
     [one] לעדכן פריט אחד?
-    [two] לעדכן 2 פריטים לפי הסדר?
-   *[other] לעדכן { $count } פריטים לפי הסדר?
+    [two] לעדכן 2 פריטים?
+   *[other] לעדכן { $count } פריטים?
+}
+# { $version }: the one all of them go to.
+devices-update-all-title-to = { $count ->
+    [one] לעדכן פריט אחד לגרסה { $version }?
+    [two] לעדכן 2 פריטים לגרסה { $version }?
+   *[other] לעדכן { $count } פריטים לגרסה { $version }?
 }
 devices-update-run = עדכון
 devices-revert-run = חזרה לגרסה
 devices-update-starting = מתחיל…
 devices-changes-since = הצגת השינויים מאז { $version } ב-GitHub
+devices-changes-tip = הצגת השינויים ב-GitHub
 # { $version } is already on the machine.
 devices-machine-switches = עובר לגרסה { $version }, שכבר מותקנת, ומפעיל מחדש את gasho-daemon.
 devices-machine-installs = מתקין את גרסה { $version }, בודק שאפשר להפעיל אותה, ואז עובר אליה ומפעיל מחדש את gasho-daemon. אם זה לא יצליח, דבר לא ישתנה.
@@ -166,7 +180,7 @@ devices-hub-drains = לפני ההפעלה מחדש, השרת ממתין לסי�
 devices-hub-restart = במהלך ההפעלה מחדש (כמה שניות) לא ניתן להתחבר ל-Gasho. הסשנים ממשיכים לפעול בשרתי העבודה.
 devices-hub-goes-back = אם הגרסה החדשה לא תעלה כראוי (תיעצר תוך דקה), הגרסה הקודמת תחזור אוטומטית.
 devices-hub-reloads = דפים פתוחים ייטענו מחדש עם המסכים החדשים אחרי שהחיבור יחזור. בדף שיש בו טיוטה שלא נשלחה בתיבת ההודעה, תופיע שאלה לפני הטעינה מחדש.
-devices-update-all-note = העדכונים מתבצעים מלמעלה למטה, כל אחד אחרי שהקודם הסתיים. מה שלא יצליח יישאר ללא שינוי, והשאר ימשיכו. אם עוזבים את המסך הזה, השאר לא יתעדכנו.
+devices-update-all-note = העדכונים מתבצעים מלמעלה למטה. הסשנים לא נעצרים. אם עוזבים את המסך הזה, השאר לא יתעדכנו.
 
 ## Why an update did not go
 
@@ -175,9 +189,8 @@ devices-start-unconfirmed = לא ניתן היה לוודא שהעדכון הת�
 devices-start-failed = התחלת העדכון נכשלה.
 # Before ": " and the reason.
 devices-start-failed-why = התחלת העדכון נכשלה
-# { $why }: a sentence, such as devices-result-unknown.
+# { $why }: a sentence, such as common-result-lost.
 devices-not-started = התחלת העדכון לגרסה { $version } נכשלה. { $why }
-devices-result-unknown = החיבור לשרת Gasho נותק, ולכן התוצאה אינה ידועה.
 devices-gave-up = העדכון לגרסה { $version } לא הסתיים אחרי 10 דקות, ולכן השאר המשיכו בלי להמתין לו.
 
 ## The dialogs that rename a device and take its registration back
@@ -209,6 +222,8 @@ devices-code-expired = פג תוקף
 devices-code-again = קבלת קוד חדש
 devices-register-browser = יש לפתוח את Gasho במכשיר החדש ולהזין את הקוד הזה.
 devices-register-machine = יש להריץ את הפקודה הזאת במחשב שרוצים לרשום.
+# The button beside the code, under the pointer.
+devices-register-copy = העתקת קוד הרישום
 
 ## Claude Codes started outside Gasho (src/outside.rs)
 

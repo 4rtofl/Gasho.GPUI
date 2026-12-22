@@ -51,6 +51,8 @@ tabs-history-open = פתיחה
 # Back to the home.
 tabs-home = בית
 tabs-session-account = החשבון של הסשן הזה (לא ברירת המחדל)
+# { $model }: the model asked for through an API key.
+tabs-session-api = חיבור ה-API של הסשן הזה ({ $model })
 tabs-waiting = ממתין לך
 tabs-files = קבצים
 tabs-files-tip = פתיחת הקבצים שבתיקייה של הסשן הזה

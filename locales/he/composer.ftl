@@ -46,6 +46,7 @@ composer-chat-placeholder = כתיבת הודעה…
 composer-read-only = לא ניתן לכתוב לסשן הזה מ-Gasho
 # A badge: what is written is a shell command.
 composer-shell = פקודת shell
+composer-shell-tip = קלט שמתחיל ב-"!" מופעל ישירות כפקודת shell, במצב shell של Claude Code
 # The send button, under the pointer.
 composer-send = שליחה
 composer-send-run = הרצה
@@ -128,13 +129,10 @@ composer-schedule-cancel = ביטול
 # Takes away a message that failed.
 composer-schedule-dismiss = הסרה
 # The message being written is to be sent at once again.
-composer-schedule-clear = ללא תזמון
 composer-schedule-no-files = לא ניתן לתזמן הודעה עם קבצים מצורפים. יש להסיר אותם, או לוותר על התזמון.
 composer-schedule-past = מועד השליחה כבר עבר. יש לבחור מועד אחר.
 composer-schedule-not-kept = התזמון נכשל.
-composer-schedule-not-kept-why = התזמון נכשל: { $error }
 composer-schedule-not-canceled = הביטול נכשל.
-composer-schedule-not-canceled-why = הביטול נכשל: { $error }
 # The dialog that picks the time.
 composer-schedule-heading = תזמון הודעה
 composer-schedule-edit-heading = שינוי מועד השליחה

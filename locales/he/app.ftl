@@ -13,13 +13,18 @@ app-notification-question = { $session }: יש שאלה אליך
 app-notification-plan = { $session }: התוכנית ממתינה לאישור שלך
 app-notification-permission = { $session }: בקשת הרשאה ממתינה לך
 app-notification-idle = { $session }: מוכן לקלט
+# What a desktop notification says under the session’s name.
+app-notice-done = העבודה הסתיימה
+app-notice-permission = ממתין לך
+app-notice-idle = מוכן לקלט
+app-notice-error = נעצר עקב שגיאה
 app-notification-open = פתיחה
 
 ## Before the connection (src/ui/auth.rs)
 
-app-connecting = מתחבר ל-gasho-hub…
-app-connect-failed = החיבור ל-gasho-hub נכשל
-app-connect-failed-note = יש לבדוק את ה-URL של השרת ולהתחבר שוב.
+app-connecting = מתחבר לשרת Gasho…
+app-connect-failed = החיבור לשרת Gasho נכשל
+app-connect-failed-note = החיבור מנוסה שוב באופן אוטומטי. אחרי שינוי ה-URL, יש ללחוץ על "חיבור מחדש".
 app-server-url = URL של השרת
 app-reconnect = חיבור מחדש
 app-register-again = רישום מחדש
@@ -89,7 +94,6 @@ app-palette-folder = תיקייה { $folder }
 
 ## The fields made with the window (src/ui/mod.rs): what each says while it is empty
 
-app-new-name = שם חדש
 app-new-heading-name = שם הכותרת החדשה
 app-heading-name = שם הכותרת
 app-filter-conversations = סינון לפי הנחיה או שורה ראשונה
@@ -115,12 +119,9 @@ app-agent-needs-login = כדי להשתמש בו, יש להריץ { $command } �
 app-agent-not-checked = לא ניתן לבדוק את המצב של { $agent } ב-{ $server }.
 # { $action }: what the + does, such as 「この worktree で新しいセッションを起動」.
 app-launch-tip = { $action }: { $agent } (לבחירת סוכן: לחיצה ימנית או לחיצה ארוכה)
-app-no-server-launches = אין שרת עבודה שיכול להתחיל סשן.
 app-folder-missing = יש להזין תיקייה.
 app-launched = הסשן התחיל
 app-launched-warning = הסשן התחיל ({ $warning })
-app-launch-failed = התחלת הסשן נכשלה
-app-launch-failed-why = התחלת הסשן נכשלה: { $error }
 app-not-launched = התחלת הסשן נכשלה.
 # { $worktree }: its name. { $why }: a sentence.
 app-not-launched-in = סשן חדש ב-"{ $worktree }": { $why }
@@ -132,22 +133,14 @@ app-register-folder-in-menu = אפשר להוסיף את התיקייה הזאת
 
 ## The open session (src/ui/mod.rs)
 
-app-result-lost = החיבור נותק, ולכן התוצאה אינה ידועה. אם הפעולה לא בוצעה, יש לשלוח שוב.
-app-refused = gasho-hub לא קיבל את הבקשה: { $error }
 app-send-failed = השליחה נכשלה
-app-send-failed-why = השליחה נכשלה: { $error }
 app-not-sent = השליחה נכשלה.
 # Over the message box, for a prompt sent as the connection was lost.
 app-sent-unknown = החיבור לשרת Gasho נותק, ולכן ייתכן שההנחיה לא נשלחה. הנחיה שמגיעה בזמן ש-Claude בעבודה מופיעה בשיחה רק אחרי שהעבודה מסתיימת. אם היא לא מופיעה, יש להחזיר אותה לתיבת ההודעה ולשלוח שוב.
 app-sent-unknown-unread = החיבור לשרת Gasho נותק, ולכן ייתכן שההנחיה לא נשלחה. הנחיה שמגיעה בזמן ש-Claude בעבודה מופיעה בשיחה רק אחרי שהעבודה מסתיימת. גלילה למעלה טוענת את מה שנאמר בזמן הניתוק. אם ההנחיה לא מופיעה גם שם, יש להחזיר אותה לתיבת ההודעה ולשלוח שוב.
-app-hub-connection-lost = החיבור ל-gasho-hub נותק.
-app-resume-unknown = החיבור נותק, ולכן לא ידוע אם הסשן המשיך.
-app-stopped = הופסק
-app-stop-failed = לא ניתן היה להפסיק
 app-task-not-stopped = העצירה נכשלה.
-app-task-stop-failed = העצירה נכשלה
 app-not-answered = שליחת התשובה נכשלה.
-app-cancel-failed = הביטול נכשל
+app-cancel-failed = הביטול נכשל.
 app-background-not-kept = לא ניתן היה לשמור אם רשימת הרקע פתוחה או סגורה. { $error }
 app-skills-outdated = הגרסה של gasho-daemon בשרת העבודה הזה ישנה מדי ולא יכולה להציע מיומנויות. יש לעדכן את gasho-daemon.
 app-skills-failed = טעינת המיומנויות נכשלה: { $error }
@@ -170,15 +163,15 @@ app-file-not-saved = השמירה נכשלה: { $error }
 
 app-history-not-loaded = טעינת השיחות הקודמות נכשלה.
 app-history-not-reopened = הפתיחה מחדש של השיחה נכשלה.
-app-history-read-failed = טעינת ההיסטוריה נכשלה. { $error }
-app-history-resume-failed = המשך השיחה נכשל. { $error }
 
 ## Told over the page (src/ui/mod.rs)
 
 app-log-out-failed = ההתנתקות נכשלה: { $error }
-app-not-marked-read = הסימון כנקרא נכשל: { $error }
 # { $worktree }: its name. { $reason } may be app-unknown-reason.
-app-worktree-not-moved = ההעברה של "{ $worktree }" נכשלה ({ $reason }).
+app-worktree-not-moved = ההעברה של { $worktrees } נכשלה ({ $reason }).
+# The { $worktrees } above: the first of them, and one after others.
+app-worktree-not-moved-first = { "\u200F" }"{ $worktree }"
+app-worktree-not-moved-next = { "\u200F" }{ $worktrees }, "{ $worktree }"
 app-sidebar-not-kept = שמירת המצב של סרגל הצד נכשלה. { $error }
 
 ## An agent on a working server (src/state.rs)
@@ -240,25 +233,28 @@ app-config-failed = לא ניתן לקרוא את קובץ ההגדרות או �
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
-app-hub-unauthorized = הרישום של המכשיר הזה כבר לא תקף. יש לרשום אותו מחדש.
+app-hub-unauthorized = המכשיר הזה לא רשום.
 app-hub-too-old = הגרסה של gasho-hub ישנה מדי. הפרוטוקול שלו הוא { $protocol }, והאפליקציה הזאת תומכת בפרוטוקולים { $from } עד { $to }.
 app-hub-too-new = הגרסה הזאת של אפליקציית GPUI ישנה מדי. הפרוטוקול של gasho-hub הוא { $protocol }, והאפליקציה הזאת תומכת בפרוטוקולים { $from } עד { $to }.
 app-hub-url = ה-URL חייב להתחיל ב-{ "\u2066http://\u2069" } או ב-{ "\u2066https://\u2069" }: { $url }
 # { $why } and { $then } are other errors of this list.
-app-hub-not-there = { $url } לא עונה כמו gasho-hub ({ $why }). { $then }
+app-hub-not-there = { $url } לא עונה כמו שרת Gasho ({ $why }). { $then }
 # { $url }: the address given, which said that gasho-hub is at { $hub }.
-app-hub-not-where-told = { $hub }, הכתובת שהתקבלה מ-{ $url }, לא עונה כמו gasho-hub ({ $why })
-app-hub-no-answer = החיבור נכשל: { $error }
-app-hub-unreachable = החיבור ל-gasho-hub נכשל: { $error }
+app-hub-not-where-told = { $hub }, הכתובת שהתקבלה מ-{ $url }, לא עונה כמו שרת Gasho ({ $why })
+app-hub-unreachable = החיבור לשרת Gasho נכשל.
 # { $what }: a path, such as /api/health, or gasho-hub. { $status }: such as 502.
-app-hub-status = { $what } החזיר { $status }
-app-hub-status-why = gasho-hub החזיר { $status }: { $why }
-app-hub-odd-answer = התשובה של { $path } היא לא במבנה של gasho-hub
+app-hub-status = { $path } החזיר { $status }
+app-hub-status-alone = שרת Gasho החזיר { $status }
+app-hub-status-why = שרת Gasho החזיר { $status }: { $why }
+app-hub-odd-answer = התשובה של { $path } היא לא במבנה של שרת Gasho
 app-hub-not-ok = { $path } החזיר ok: false
-app-hub-path-unread = לא ניתן לקרוא את { $path }: { $error }
 app-hub-not-json = התשובה של { $path } היא לא JSON עם { "\u2066{\"hub\"}\u2069" }
 app-hub-not-url = הערך של hub ב-{ $path } הוא לא URL: { $value }
-app-hub-no-cookie = בתשובה של gasho-hub אין Cookie בשם gasho_device
+app-hub-no-cookie = בתשובה של שרת Gasho אין Cookie בשם gasho_device
+# Why this device could not be registered.
+app-hub-refused-too-often = יותר מדי ניסיונות. יש להמתין כמה דקות ואז להזין את הקוד שוב.
+app-hub-refused-code = הקוד שגוי, כבר נוצל או שפג תוקפו.
+app-hub-refused = שגיאה ({ $status }): { $why }
 app-hub-answer-unread = לא ניתן לקרוא את התשובה: { $error }
 app-hub-file-unread = קריאת הקובץ נכשלה ({ $status })
 app-hub-file-unread-why = קריאת הקובץ נכשלה ({ $status }): { $why }
@@ -279,7 +275,6 @@ app-ws-url = החיבור ל-{ $url } נכשל: { $error }
 app-ws-cookie = לא ניתן להכניס את הטוקן השמור ל-Cookie
 app-ws-no-wait = לא ניתן ליצור את ההמתנה ל-WebSocket: { $error }
 app-ws-no-thread = לא ניתן ליצור את ה-thread של ה-WebSocket: { $error }
-app-ws-over = החיבור ל-gasho-hub סגור
 app-ws-handshake = תם הזמן שהוקצב ל-handshake
 app-ws-ping = gasho-hub לא עונה ל-ping
 app-ws-closed = gasho-hub סגר את החיבור

@@ -6,7 +6,6 @@
 
 ## Several of the dialogs
 
-dialogs-lost = انقطع الاتصال، فتعذّر التأكد من النتيجة. إذا لم يصل الطلب، فأعد إرساله.
 # { $name }: a working server.
 dialogs-daemon-too-old = حدّث gasho-daemon على { $name } إلى الإصدار 0.9.0 أو أحدث لاستخدام هذه الميزة.
 # Beside a working server's name, as common-folder is beside a folder.
@@ -150,7 +149,6 @@ dialogs-worktree-kept = لم يُحذف لأن فيه { $changes }. وسيُفق
 # Why it cannot be deleted now, as dialogs-worktree-server-gone.
 dialogs-worktree-removing = جارٍ حذفه.
 dialogs-worktree-server-gone = لم يعد خادم العمل الخاص به في القائمة.
-dialogs-worktree-remove-not-sent = انقطع الاتصال قبل إرسال طلب الحذف.
 dialogs-bulk-remove-title = { $count ->
     [one] هل تريد حذف worktree واحد؟
     [two] هل تريد حذف { $count } worktrees؟
@@ -267,6 +265,7 @@ dialogs-menu-account-add-old = حدّث gasho-daemon لاستخدام هذا
 dialogs-menu-account-default = تعيينه افتراضيًا لـ { $provider }
 # Checked while the account is in the Cyber Verification Program.
 dialogs-menu-account-cvp = CVP مفعّل
+dialogs-menu-account-cvp-note = إظهار «CVP» بجانب اسم النموذج في جلسات Opus وSonnet وMythos
 # Of an API connection.
 dialogs-menu-account-remove = إزالة…
 dialogs-menu-account-logout = تسجيل الخروج…

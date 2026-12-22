@@ -52,6 +52,7 @@ plugins-actions = { $count ->
    *[other] { $count } إجراء
 }
 plugins-asks = ما يطلب من Gasho فعله
+plugins-runs = الأوامر التي يشغّلها
 plugins-install = تثبيت
 plugins-installing = جارٍ التثبيت…
 # Said for 2 seconds once it is done, as plugins-updated is.
@@ -70,6 +71,7 @@ plugins-may-remove-session = حذف الجلسات
 plugins-may-remove-worktree = حذف الـ worktrees
 plugins-may-notification = تلقّي إشعارات الجلسات
 plugins-may-terminal = فتح الطرفيات
+plugins-may-process = تشغيل الأوامر
 # { $permissions }: the texts above, with common-comma between them.
 plugins-permissions = الأذونات: { $permissions }
 
@@ -142,10 +144,7 @@ plugins-not-updated-to = تعذّر التحديث إلى { $version }.
 plugins-not-removed = تعذّرت الإزالة.
 # { $failed }: one of the texts above, or common-not-changed. { $why }: why, as a sentence.
 plugins-failed-why = { $failed } { $why }
-plugins-waiting = هناك تغيير آخر ما زال جاريًا.
 # Why a screen that needs a plugin, such as Just Chat or the terminal, cannot be used.
 plugins-is-missing = المكوّن الإضافي غير مثبّت.
 plugins-is-disabled = المكوّن الإضافي معطّل.
 plugins-api-unsupported = هذا الإصدار من واجهة API للمكوّنات الإضافية غير مدعوم.
-# What was asked of a plugin may have been done or not.
-plugins-result-unknown = انقطع الاتصال بخادم Gasho، ولذلك فالنتيجة غير معروفة.

@@ -64,12 +64,14 @@ settings-notifications-on = { $count ->
 }
 settings-notifications-off = כבוי
 # What 「設定を探す」 finds 「通知」 by, never shown.
-settings-notifications-words = התראות במכשיר הזה התראות שולחן עבודה התראות במסך הבית הסתיים ממתין לך מוכן לקלט שגיאה
+settings-notifications-words = פעמון התראות שולחן עבודה התראות במכשיר הזה התראות במסך הבית הסתיים ממתין לך מוכן לקלט שגיאה
 
 settings-notify = התראות במכשיר הזה
 settings-notify-description = כל עוד Gasho פועל, התראות המערכת מציגות רק את שם הסשן ואת סוג ההתראה, ולא את תוכן השיחה. כש-Gasho נמצא בחזית, המכשיר הזה לא מקבל התראות.
 settings-notify-choose = אחרי ההפעלה אפשר לבחור על מה לקבל התראות.
 settings-notify-not-saved = שמירת הגדרות ההתראות נכשלה. { $error }
+# { $why }: what the OS says.
+settings-notify-not-shown = הצגת התראה במכשיר הזה נכשלה: { $why }
 
 settings-home-notify = התראות במסך הבית
 settings-home-notify-description = הסוגים שמופיעים ברשימת ההתראות במסך הבית, במספר שליד "בית" ובפעמונים שבסרגל הצד ובכרטיסיות. זהה בכל המכשירים. התראות מסוגים כבויים עדיין נשמרות. ההגדרה "התראות במכשיר הזה" קובעת אילו התראות יגיעו למכשיר הזה.
@@ -111,7 +113,7 @@ settings-agent-model-description-near = המודל וה-Effort לסשנים חד
 settings-model-own = לפי ההגדרה של { $agent } בשרת העבודה
 # Under a model set as the default that is not in the list.
 settings-model-not-listed = לא ברשימה
-settings-model-not-listed-claude = לא ברשימה של Claude Code בשרת העבודה הזה
+settings-model-not-anywhere = לא ברשימה של אף שרת עבודה
 settings-model-not-on-pro = לא זמין במסלול Pro
 # The last of the models: opens and closes the rest of them.
 settings-more-models = מודלים אחרים
@@ -153,6 +155,17 @@ settings-sidebar-value-items = { $count ->
 }
 # What 「設定を探す」 finds 「サイドバー」 by, never shown.
 settings-sidebar-words = כותרות ל-worktrees סטטוסים משלך פריטים בסרגל הצד שינוי הסדר כלים נוספים החזרת הסדר המקורי
+
+# How the items show: with their names, or as tiles with their icon alone.
+settings-item-look = תצוגת הפריטים בסרגל הצד
+settings-item-look-description = איך מוצגים הפריטים בראש סרגל הצד, מ"בית" ועד "הגדרות".
+settings-item-look-names = עם שמות
+# Beside 名前も出す.
+settings-item-look-standard = { " " }(ברירת מחדל)
+settings-item-look-tiles = סמלים בלבד
+settings-item-look-not-saved = שמירת תצוגת הפריטים בסרגל הצד נכשלה. { $error }
+# What 「設定を探す」 finds 「サイドバー」 by too, never shown.
+settings-item-look-words = תצוגת הפריטים בסרגל הצד עם שמות סמלים בלבד אריחים
 
 settings-items = פריטים בסרגל הצד
 settings-items-description = אפשר לשנות את הסדר בגרירה או במקשי ↑↓. כיבוי של פריט שתוסף הוסיף מסתיר אותו מסרגל הצד, ואז אפשר לפתוח אותו מתוך "כלים נוספים" שמעל "הגדרות".
@@ -204,7 +217,7 @@ settings-plugin-description = ההגדרות של התוסף.
 
 settings-versions = גרסאות
 # What 「設定を探す」 finds 「バージョン」 by, never shown.
-settings-versions-words = גרסאות גרסה gasho-hub gasho-daemon gasho-gpui העתקה עדכון
+settings-versions-words = גרסאות גרסה gasho-hub gasho-daemon gasho-gpui ממשק API לתוספים העתקה עדכון
 settings-versions-description = הגרסאות של Gasho שפועלות עכשיו. בדיווח על תקלה, כדאי להעתיק את כולן ולהדביק אותן.
 settings-versions-hub = שרת Gasho (gasho-hub)
 settings-versions-build = ה-build של האפליקציה
@@ -226,11 +239,6 @@ settings-versions-open-updates = פתיחת העדכונים במסך המכשי
 ## Errors
 
 settings-file-missing = קובץ ההגדרות לא נמצא.
-# Before a colon and why.
-settings-not-changed = שינוי ההגדרה נכשל
-settings-not-changed-because = שינוי ההגדרה נכשל. { $error }
-settings-change-timed-out = הזמן שהוקצב לשינוי ההגדרה הסתיים.
-settings-change-connection-lost = החיבור נותק במהלך שינוי ההגדרה.
 # A change of the headings. { $error } is one of the two below, or why the Gasho server refused.
 settings-not-saved = השמירה נכשלה: { $error }
 settings-refused = שרת Gasho דחה את הבקשה.
