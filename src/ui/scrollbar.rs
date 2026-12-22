@@ -12,6 +12,8 @@
 //! the rows in view ([`gpui::list`]) and knows how tall they all are ([`list_scrollbars`]).
 
 use std::cell::RefCell;
+#[cfg(all(test, target_os = "linux"))]
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -495,7 +497,11 @@ impl Element for Scrollbars {
         {
             let state = state.borrow();
             #[cfg(all(test, target_os = "linux"))]
-            PAINTED.with_borrow_mut(Vec::clear);
+            {
+                PAINTED.with_borrow_mut(Vec::clear);
+                let thumbs = bars.iter().map(Bar::thumb_bounds).collect();
+                PAINTED_ON.with_borrow_mut(|on| on.insert(self.id.to_string(), thumbs));
+            }
             for bar in bars.iter() {
                 let held = state.grab.as_ref().is_some_and(|grab| grab.axis == bar.axis);
                 let lit = held || state.hovered == Some(bar.axis);
@@ -676,11 +682,27 @@ thread_local! {
     static PAINTED: RefCell<Vec<(Bounds<Pixels>, Hsla)>> = RefCell::default();
 }
 
+#[cfg(all(test, target_os = "linux"))]
+thread_local! {
+    /// The thumbs each scroller painted last, by the id of its bars.
+    static PAINTED_ON: RefCell<HashMap<String, Vec<Bounds<Pixels>>>> = RefCell::default();
+}
+
+/// Where the thumbs of the scroller `id` are, as it was painted last: the one down its right first. `None` where it has
+/// no bars, or was not painted.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn thumbs_on(id: &str) -> Option<Vec<Bounds<Pixels>>> {
+    PAINTED_ON.with_borrow(|on| on.get(&format!("{id}-scrollbars")).cloned())
+}
+
 /// Where the thumbs of the scroller painted last are.
 #[cfg(all(test, target_os = "linux"))]
 pub(super) fn painted_thumbs() -> Vec<Bounds<Pixels>> {
     PAINTED.with_borrow(|painted| painted.iter().map(|(bounds, _)| *bounds).collect())
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod conversation;
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
