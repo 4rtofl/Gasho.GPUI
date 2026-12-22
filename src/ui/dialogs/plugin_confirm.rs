@@ -81,7 +81,7 @@ fn commands(names: &[String]) -> gpui::Div {
                 .px(px(6.))
                 .py_0p5()
                 .rounded(px(4.))
-                .bg(SURFACE_RAISED())
+                .bg(HIGHLIGHT())
                 .font_family(MONO)
                 .tw_text_xs()
                 .child(name.clone())
