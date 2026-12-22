@@ -12,7 +12,6 @@ src/attachment.rs
 src/automation.rs
 src/bulk_update.rs
 src/chat_availability.rs
-src/cloneable.rs
 src/config.rs
 src/dashboard.rs
 src/devices_cards.rs
@@ -47,6 +46,7 @@ src/ui/automations.rs
 src/ui/badge.rs
 src/ui/clone_palette.rs
 src/ui/composer.rs
+src/ui/desktop_notices.rs
 src/ui/detail.rs
 src/ui/devices.rs
 src/ui/devices/cards.rs
@@ -98,6 +98,7 @@ src/ui/screens.rs
 src/ui/session_pages.rs
 src/ui/session_tabs.rs
 src/ui/settings.rs
+src/ui/settings/item_look.rs
 src/ui/settings/items.rs
 src/ui/settings/nav.rs
 src/ui/sidebar.rs
@@ -107,6 +108,7 @@ src/ui/sidebar/heading.rs
 src/ui/sidebar/items.rs
 src/ui/sidebar/more.rs
 src/ui/sidebar/reactions.rs
+src/ui/sidebar/tiles.rs
 src/ui/terminal.rs
 src/ui/theme.rs
 src/ui/trial/canary.rs
