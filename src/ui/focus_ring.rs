@@ -573,8 +573,9 @@ mod tests {
             focus: cx.focus_handle(),
             radius: px(9999.),
         });
-        cx.simulate_keystrokes("tab");
         cx.update(|window, cx| window.focus(&button.read(cx).focus.clone(), cx));
+        // Heard only with the focus in the window.
+        cx.simulate_keystrokes("tab");
         cx.update(|_, cx| cx.notify(button.entity_id()));
         let size = cx.debug_bounds("button").expect("drawn").size;
         assert_eq!(drawn::last_corners(), Some(Corners::all(size.height / 2. + px(2.))));
