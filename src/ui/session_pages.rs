@@ -2125,6 +2125,7 @@ fn typed_skill(typed: &SkillUse, scale: f32) -> impl IntoElement + use<> {
                     div()
                         .mt(px(6.))
                         .line_clamp(2)
+                        .text_ellipsis()
                         .tw_text_xs_by(scale)
                         .leading_relaxed()
                         .text_color(MUTED_FG())
@@ -2660,6 +2661,7 @@ fn controls(
                                 .line_height(gpui::relative(1.5))
                                 .text_color(MUTED_FG())
                                 .line_clamp(2)
+                                .text_ellipsis()
                                 .child(preview_prompt(turn)),
                         )
                         // It comes up as the pointer comes onto the ticks, and stays up from one tick to the next.

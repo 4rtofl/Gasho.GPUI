@@ -233,6 +233,7 @@ fn item(card: &ItemCard, avatar: Option<Arc<RenderImage>>) -> AnyElement {
                 .line_height(relative(1.5))
                 .font_weight(FontWeight::MEDIUM)
                 .line_clamp(3)
+                .text_ellipsis()
                 .child(card.title.clone()),
         )
         .child(

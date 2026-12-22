@@ -1564,7 +1564,14 @@ fn render_sent_prompts(
                             .on_click(move |_, _, cx| {
                                 let _ = root.update(cx, |this, cx| this.pick_sent_prompt(row, cx));
                             })
-                            .child(div().flex_1().min_w_0().line_clamp(2).child(item.label.clone()))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .line_clamp(2)
+                                    .text_ellipsis()
+                                    .child(item.label.clone()),
+                            )
                             .children(
                                 times[index]
                                     .clone()

@@ -339,7 +339,6 @@ pub(super) fn render(
         let catalog = live.machines.catalog.as_ref();
         let entries = plugin::plugin_entries(&live.machines.plugins, catalog, &plugins.grid.removal.hidden());
         let query = plugins.search.read(cx).text().to_owned();
-        let online = matches!(live.link, Link::Online);
         plugin::filter_entries(
             &entries,
             plugins.grid.tab,
@@ -348,17 +347,7 @@ pub(super) fn render(
             catalog,
         )
         .into_iter()
-        .map(|e| {
-            plugin_card(
-                e,
-                catalog,
-                card_state(e, live, plugins),
-                online,
-                &plugins.grid.stops,
-                layer,
-                cx,
-            )
-        })
+        .map(|e| plugin_card(e, catalog, card_state(e, live, plugins), &plugins.grid.stops, layer, cx))
         .collect()
     };
     if let Some(toast) = &plugins.grid.removal.toast {
@@ -649,7 +638,6 @@ fn plugin_card(
     e: &PluginEntry,
     catalog: Option<&PluginCatalog>,
     state: CardState,
-    online: bool,
     stops: &Stops,
     layer: &Slots,
     cx: &mut Context<Root>,
@@ -699,17 +687,20 @@ fn plugin_card(
                 .text_size(px(13.))
                 .line_height(px(19.5))
                 .line_clamp(2)
+                .text_ellipsis()
                 .text_color(MUTED_FG())
                 .child(e.description.clone().unwrap_or_default()),
         )
         .when_some(first, |b, (text, t)| {
-            let id = format!("plugin-card-status-{}", e.id);
+            let id = SharedString::from(format!("plugin-card-status-{}", e.id));
             b.child(
                 div()
-                    .debug_selector(move || id)
+                    .id(id.clone())
+                    .debug_selector(move || id.to_string())
                     .truncate()
                     .tw_text_xs()
                     .text_color(rgb(tone(t)))
+                    .tooltip(super::tooltip::text(text.clone()))
                     .child(text),
             )
         }),
@@ -770,7 +761,7 @@ fn plugin_card(
         })
         .children(peek)
         .child(focusable(
-            card_button(e, &state, online, layer, cx),
+            card_button(e, &state, layer, cx),
             &stops.get(format!("card-button-{}", e.id), cx),
         ));
     spotlight_card(
@@ -803,13 +794,7 @@ enum Press {
 /// 「入れる」 or 「更新」, and what they are doing and did (as EasyUI's Morphing Button changes its label in place);
 /// 「入れている」 opens the detail. 「入れる」 and its states show only an icon, their name in the tooltip;
 /// 「入れました」 is drawn as 「入れている」, so that nothing moves when its time is up.
-fn card_button(
-    e: &PluginEntry,
-    state: &CardState,
-    online: bool,
-    layer: &Slots,
-    cx: &Context<Root>,
-) -> Hovered<Stateful<Div>> {
+fn card_button(e: &PluginEntry, state: &CardState, layer: &Slots, cx: &Context<Root>) -> Hovered<Stateful<Div>> {
     let installable = e.catalog.is_some_and(|c| plugin::api_supported(&c.api));
     // (key, label, look, press, enabled)
     let (key, label, look, press, enabled): (usize, &'static str, Look, Press, bool) = match state.busy {
@@ -827,7 +812,6 @@ fn card_button(
         _ if e.info.is_some() => (2, "入れている", Look::Plain, Press::Open, true),
         _ => (6, "入れる", Look::Primary, Press::Install, installable),
     };
-    let enabled = enabled && (press == Press::Open || online);
     // 「入れる」 and its states: an icon alone.
     let icon_only = matches!(key, 0 | 2 | 6);
     let (edge, ground, text): (Hsla, Hsla, gpui::Rgba) = match look {
@@ -939,8 +923,7 @@ pub(super) fn detail(live: &Live, plugins: &Plugins, id: &str, desktop: bool, cx
         return div().into_any_element();
     };
     let state = card_state(e, live, plugins);
-    let online = matches!(live.link, Link::Online);
-    let body = detail_body(e, catalog, &live.machines.list, &state, online, &plugins.grid.stops, cx);
+    let body = detail_body(e, catalog, &live.machines.list, &state, &plugins.grid.stops, cx);
     // Tab goes round the detail's controls alone, held by its focus.
     let body = match &plugins.grid.detail_focus {
         Some(focus) => body.track_focus(focus),
@@ -966,7 +949,6 @@ fn detail_body(
     catalog: Option<&PluginCatalog>,
     machines: &[MachineInfo],
     state: &CardState,
-    online: bool,
     stops: &Stops,
     cx: &Context<Root>,
 ) -> Div {
@@ -1111,7 +1093,7 @@ fn detail_body(
         .child(row().flex_wrap().justify_end().gap_2().map(|b| match info {
             None => {
                 let installing = state.busy == Some(Op::Put);
-                let enabled = online && !installing && e.catalog.is_some_and(|c| plugin::api_supported(&c.api));
+                let enabled = !installing && e.catalog.is_some_and(|c| plugin::api_supported(&c.api));
                 b.child(
                     div()
                         .mr_auto()
@@ -1145,13 +1127,13 @@ fn detail_body(
                     &stops.get("detail-install", cx),
                 ))
             }
-            Some(info) => b.child(detail_actions(e, info, state, online, cx)),
+            Some(info) => b.child(detail_actions(e, info, state, cx)),
         }))
 }
 
 /// The detail's one button: 「v… に更新」 when there is a newer version, else 「無効にする」「有効にする」; ▾ offers the other
 /// one and 「外す」.
-fn detail_actions(e: &PluginEntry, info: &PluginInfo, state: &CardState, online: bool, cx: &Context<Root>) -> Div {
+fn detail_actions(e: &PluginEntry, info: &PluginInfo, state: &CardState, cx: &Context<Root>) -> Div {
     let update = e.update.filter(|_| e.can_update());
     let toggle_label = if info.enabled {
         "無効にする"
@@ -1211,7 +1193,7 @@ fn detail_actions(e: &PluginEntry, info: &PluginInfo, state: &CardState, online:
         } else {
             SplitLook::Plain
         },
-        enabled: online && state.busy.is_none() && !(update.is_some() && state.updating_all),
+        enabled: state.busy.is_none() && !(update.is_some() && state.updating_all),
     }
     .render("plugin-detail-actions")
 }
@@ -1568,6 +1550,7 @@ mod tests {
         }
         // 「外す」, once 「元に戻す」 is no longer offered.
         root.update(cx, |root, cx| root.grid_remove("kept", "kept", cx));
+        redraw(&root, cx);
         advance(&root, cx, UNDO + Duration::from_millis(100));
         assert_eq!(root.read_with(cx, |root, _| on_installed_tab(root)), ["kept", "old"]);
 

@@ -749,7 +749,7 @@ fn a_plugin_for_plugin_api_1_31_can_be_used_and_one_for_1_32_cannot() {
         let entry = entries.iter().find(|e| e.id == id).unwrap();
         status_of(entry, &[], false, None, false)
     };
-    assert_eq!(status("new"), []);
+    assert!(status("new").is_empty());
     assert_eq!(
         status("newer"),
         [(

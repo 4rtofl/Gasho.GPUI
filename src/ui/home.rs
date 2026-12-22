@@ -1592,6 +1592,8 @@ fn render_notifications(
         .track_focus(&state.focus)
         // Let the enclosing tile receive the drop when a tile is dragged over the cards.
         .when(!cx.has_active_drag(), |b| b.block_mouse_except_scroll())
+        // For what a notification says, which inherits it: egpui's `description_lines` cuts it without 「…」.
+        .text_ellipsis()
         .child(stack)
         .into_any_element()
 }

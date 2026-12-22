@@ -283,8 +283,8 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
-        if let Err(e) = live.send(&build(request_id.clone())) {
-            return Some(Err(e.to_string()));
+        if live.send(&build(request_id.clone())).is_err() {
+            return Some(Err("Gasho サーバーにつながっていません。".into()));
         }
         let id = request_id.clone();
         let timer = cx.background_executor().timer(op.wait());
@@ -322,13 +322,14 @@ impl Root {
         }
         self.plugins.errors.remove(plugin);
         if let Some(Err(e)) = self.send_plugin_command(plugin, op, build, cx) {
-            self.plugins.fail(plugin, op, format!("{}{e}", op.failure()).into());
+            self.plugins.fail(plugin, op, e.into());
         }
         cx.notify();
     }
 
     pub(super) fn plugins_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
         let why = result.error.clone().filter(|e| !e.is_empty());
+        let in_all = self.plugins.all.as_ref().is_some_and(|all| all.waits_for(request_id));
         let Some((plugin, op)) = self.plugins.finish(request_id, result.ok, why.clone()) else {
             return;
         };
@@ -336,7 +337,7 @@ impl Root {
             self.plugins.forget(&plugin);
             self.plugins.changes.remove(&plugin);
         }
-        if result.ok && matches!(op, Op::Put | Op::Update) {
+        if result.ok && !in_all && matches!(op, Op::Put | Op::Update) {
             self.grid_done(&plugin, op == Op::Put, cx);
         }
         self.plugin_free(&plugin, op, cx);
