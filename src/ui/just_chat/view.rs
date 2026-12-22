@@ -111,7 +111,7 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, cx: &Co
         .size_full()
         .min_h_0()
         .when(!narrow || !main_alone, |b| {
-            b.child(chat_list(live, &chats, all_read, online, narrow, cx))
+            b.child(chat_list(live, &chats, all_read, narrow, cx))
         })
         .when(!narrow || main_alone, |b| {
             b.child(div().flex().flex_col().flex_1().min_w_0().min_h_0().child(main))
@@ -124,7 +124,6 @@ fn chat_list(
     live: &Live,
     chats: &[(&MachineInfo, &Chat, Option<&SessionInfo>)],
     all_read: bool,
-    online: bool,
     narrow: bool,
     cx: &Context<Root>,
 ) -> Div {
@@ -177,12 +176,9 @@ fn chat_list(
                     .bg(BACKGROUND())
                     .tw_text_sm()
                     .text_color(FOREGROUND())
-                    .when(!online, |b| b.opacity(0.5))
-                    .hover_now(move |b| if online { b.bg(SURFACE_HOVER()) } else { b })
-                    .when(online, |b| {
-                        b.cursor_pointer()
-                            .on_click(cx.listener(|root, _, _, cx| root.chat_page(Page::New, cx)))
-                    })
+                    .hover_now(|b| b.bg(SURFACE_HOVER()))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|root, _, _, cx| root.chat_page(Page::New, cx)))
                     .child(icon("square-pen", 16., FOREGROUND()))
                     .child("新しいチャット"),
             ),
@@ -232,7 +228,7 @@ fn chat_list(
                             div().flex().flex_col().gap(px(2.)).children(
                                 chats
                                     .into_iter()
-                                    .map(|(machine, chat, session)| chat_row(live, machine, chat, session, online, cx)),
+                                    .map(|(machine, chat, session)| chat_row(live, machine, chat, session, cx)),
                             ),
                         )
                 })),
@@ -245,7 +241,6 @@ fn chat_row(
     machine: &MachineInfo,
     chat: &Chat,
     session: Option<&SessionInfo>,
-    online: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement {
     let key = Key::new(&machine.id, &chat.id);
@@ -268,10 +263,8 @@ fn chat_row(
         })
         .when(!current, |b| b.text_color(MUTED_FG()))
         .hover_now(move |b| b.bg(SURFACE_HOVER()).text_color(FOREGROUND()))
-        .when(online, |b| {
-            b.cursor_pointer()
-                .on_click(cx.listener(move |root, _, _, cx| root.chat_select(key.clone(), cx)))
-        })
+        .cursor_pointer()
+        .on_click(cx.listener(move |root, _, _, cx| root.chat_select(key.clone(), cx)))
         .child(agent_mark(chat.options.agent, 16., true))
         .child(
             div()
@@ -654,7 +647,7 @@ fn chat_view(
                             "chat-start-new",
                             "新しいチャットを始める",
                             Kind::Plain,
-                            online,
+                            true,
                             cx,
                             |root, cx| root.chat_page(Page::New, cx),
                         )),

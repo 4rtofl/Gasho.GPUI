@@ -739,16 +739,14 @@ impl Root {
 
     fn chat_select(&mut self, key: Key, cx: &mut Context<Self>) {
         let Some(live) = self.chat_live() else { return };
-        if !matches!(live.link, Link::Online) {
-            return;
-        }
         let again = live.chat.selected() == Some(&key);
         live.chat.select(Page::Chat(key.clone()));
         let listed = live
             .chat
             .chat(&key)
             .is_some_and(|chat| chat_session(live, &key, chat).is_some());
-        let read = !listed && !live.chat.busy(&key);
+        // Not connected, it opens once connected again.
+        let read = matches!(live.link, Link::Online) && !listed && !live.chat.busy(&key);
         if !again {
             self.chat_hide_detail(cx);
         }
@@ -1672,6 +1670,17 @@ mod tests {
         assert!(drawn(cx, "composer-column"), "its conversation's box");
         root.read_with(cx, |root, _| {
             assert_eq!(root.detail_ref().unwrap().transcript.session_id, "session");
+        });
+
+        // The list is pressed all the same, as gasho-web's.
+        let new = cx.debug_bounds("chat-new").expect("drawn").center();
+        cx.simulate_click(new, gpui::Modifiers::none());
+        root.update(cx, |root, _| assert!(root.chat_live().unwrap().chat.page == Page::New));
+        let row = cx.debug_bounds("chat-row/machine/chat").expect("drawn").center();
+        cx.simulate_click(row, gpui::Modifiers::none());
+        root.update(cx, |root, _| {
+            let chat = &root.chat_live().unwrap().chat;
+            assert!(chat.page == Page::Chat(Key::new("machine", "chat")) && chat.pending.is_empty());
         });
     }
 
