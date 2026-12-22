@@ -85,13 +85,13 @@ test("stable is moved only once the plan took the version, by the deploy key, wh
 test("a pull request to stable runs the checks main requires", () => {
   const ci = code("ci.yml");
   // No branch is named: a pull request to any runs them. Only a push to main does.
-  assert.match(ci, /\non:\n {2}pull_request:\n {2}push:\n {4}branches: \[main\]\n/);
+  assert.match(ci, /\non:\n {2}pull_request:\n {4}types: \[[^\]]*\bready_for_review\b[^\]]*\]\n {2}push:\n {4}branches: \[main\]\n/);
   const required = ["fmt", "clippy (linux-x64)", "test (linux-x64)", "darwin-arm64", "windows-x64"];
   const contributing = read("CONTRIBUTING.md");
   for (const check of required) assert.ok(contributing.includes(`- \`${check}\``), check);
   assert.match(job(ci, "fmt"), /name: fmt\n/);
   assert.match(job(ci, "linux"), /name: \$\{\{ matrix\.command \}\} \(linux-x64\)\n[\s\S]*command: \[clippy, test\]/);
-  assert.match(job(ci, "other"), /name: \$\{\{ matrix\.platform \}\}\n[\s\S]*platform: darwin-arm64\n[\s\S]*platform: windows-x64\n/);
+  assert.match(job(ci, "other"), /name: \$\{\{ matrix\.platform \}\}\n[\s\S]*"platform":"darwin-arm64"[\s\S]*"platform":"windows-x64"/);
   for (const name of ["fmt", "linux", "other"]) assert.doesNotMatch(job(ci, name), /\n {4}if: /, `${name} is skipped for no branch`);
 });
 
