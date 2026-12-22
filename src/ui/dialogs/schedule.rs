@@ -333,7 +333,7 @@ impl Root {
 mod tests {
     use super::*;
 
-    const JST: i64 = 9 * 3600;
+    const JST: Clock = |_| 9 * 3600;
     /// 2026-12-17 9:07 in Japan.
     const NOW: i64 = 1_797_466_020_000;
 
@@ -366,6 +366,30 @@ mod tests {
         assert_eq!(schedule::month_of(d.month), (2027, 2));
         d.move_month(-1);
         assert_eq!(schedule::month_of(d.month), (2027, 1));
+    }
+
+    // gasho-web's `SchedulePicker` has a × by its title.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_x_by_its_title_closes_it() {
+        use crate::ui::{parts::window_for_test, tests::root_for_test};
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            root.open_dialog(Dialog::Schedule(pick(schedule::next_slot(NOW, JST))), cx);
+            root
+        });
+        cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+        cx.run_until_parked();
+        let dialog = cx.debug_bounds("schedule-dialog").expect("it is open");
+        let close = cx.debug_bounds("dialog-close").expect("a × in it");
+        assert!(close.right() > dialog.right() - px(48.) && close.bottom() < dialog.top() + px(48.));
+        cx.simulate_click(close.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        root.read_with(cx, |root, _| {
+            assert!(matches!(&root.screen, Screen::Connected(live) if live.dialog.is_none()));
+        });
     }
 
     #[test]

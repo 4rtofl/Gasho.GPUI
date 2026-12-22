@@ -105,6 +105,35 @@ mod tests {
         assert_eq!(clock_time(at + 1., 0), "00:08");
     }
 
+    // The change of a clock's time is told by the time asked of, not by now: New York's, in 2027.
+    #[cfg(windows)]
+    #[test]
+    fn windows_tells_the_offset_of_the_time_asked_of() {
+        use windows::Win32::Foundation::SYSTEMTIME;
+        use windows::Win32::System::Time::DYNAMIC_TIME_ZONE_INFORMATION;
+
+        // The first Sunday of November and the second of March, at 2:00.
+        let change = |month: u16, week: u16| SYSTEMTIME {
+            wMonth: month,
+            wDay: week,
+            wHour: 2,
+            ..SYSTEMTIME::default()
+        };
+        let new_york = DYNAMIC_TIME_ZONE_INFORMATION {
+            Bias: 300,
+            StandardDate: change(11, 1),
+            DaylightDate: change(3, 2),
+            DaylightBias: -60,
+            DynamicDaylightTimeDisabled: true,
+            ..DYNAMIC_TIME_ZONE_INFORMATION::default()
+        };
+        // 2027-03-14 7:00 UTC.
+        let change = 1_805_007_600;
+        assert_eq!(offset_in(Some(&new_york), change - 1), Some(-5 * 3600));
+        assert_eq!(offset_in(Some(&new_york), change), Some(-4 * 3600));
+        assert!(offset_in(None, change).is_some());
+    }
+
     #[test]
     fn the_system_tells_an_offset_of_whole_minutes_within_a_day() {
         let offset = offset_seconds(1_781_136_480);

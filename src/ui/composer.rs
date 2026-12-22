@@ -5122,29 +5122,202 @@ mod details_tests {
         assert!(shown(cx), "typed in again");
     }
 
-    // gasho-web's `flashError`: 5 seconds, from the last one.
+    // gasho-web's `flashError`: in place of the hint, whose line is as high, for 5 seconds from the last one.
     #[test]
-    fn the_error_of_files_not_attached_goes_after_5_seconds() {
+    fn why_files_were_not_attached_is_said_in_place_of_the_hint_for_5_seconds() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, json!({}));
-        let error = |cx: &mut VisualTestContext| {
+        let at_rest = ["message-box", "hints"].map(|part| cx.debug_bounds(part).expect("it is drawn"));
+        let flash = |why: &'static str, cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| root.flash_attach_error(why.into(), cx));
             cx.run_until_parked();
-            root.read_with(cx, |root, _| root.detail_ref().and_then(|d| d.error.clone()))
         };
-        root.update(cx, |root, cx| root.flash_attach_error(Some("1 つめ".into()), cx));
-        cx.executor().advance_clock(Duration::from_secs(3));
-        root.update(cx, |root, cx| root.flash_attach_error(Some("2 つめ".into()), cx));
-        cx.executor().advance_clock(Duration::from_secs(3));
-        assert_eq!(error(cx).as_deref(), Some("2 つめ"));
-        cx.executor().advance_clock(Duration::from_secs(2));
-        assert_eq!(error(cx), None);
-        // One that something else said meanwhile stays.
-        root.update(cx, |root, cx| root.flash_attach_error(Some("添付".into()), cx));
+        let after = |secs: u64, cx: &mut VisualTestContext| {
+            cx.executor().advance_clock(Duration::from_secs(secs));
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            let said = cx.debug_bounds("attach-error").is_some();
+            root.read_with(cx, |root, _| {
+                let detail = root.detail_ref().expect("the session is open");
+                let why = detail.attach_error.as_ref().map(|(why, _)| why.to_string());
+                assert_eq!(why.is_some(), said);
+                why
+            })
+        };
+        flash("1 つめ", cx);
+        assert_eq!(after(3, cx).as_deref(), Some("1 つめ"));
+        let hints = cx.debug_bounds("hints").expect("the hints' line");
+        let error = cx.debug_bounds("attach-error").expect("the error");
+        assert!(hints.contains(&error.center()));
+        assert_eq!(
+            at_rest,
+            ["message-box", "hints"].map(|part| cx.debug_bounds(part).expect("it is drawn")),
+            "nothing moves"
+        );
+        flash("2 つめ", cx);
+        assert_eq!(after(3, cx).as_deref(), Some("2 つめ"));
+        assert_eq!(after(2, cx), None);
+    }
+
+    /// Files of `names` and what they hold, in a folder of their own, dropped on the box.
+    fn drop_files(root: &Entity<Root>, test: &str, files: &[(&str, Vec<u8>)], cx: &mut VisualTestContext) {
+        let dir = std::env::temp_dir().join(format!("gasho-gpui-{test}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let paths = (files.iter())
+            .map(|(name, bytes)| {
+                let path = dir.join(name);
+                std::fs::write(&path, bytes).expect("a file");
+                path
+            })
+            .collect();
+        root.update(cx, |root, cx| root.drop_paths(paths, cx));
+        cx.run_until_parked();
+        std::fs::remove_dir_all(&dir).expect("the folder is ours");
+    }
+
+    // `addFiles` and `removeAttachment` say nothing of what was not sent.
+    #[test]
+    fn why_a_message_was_not_sent_stays_as_files_are_attached_and_taken_off() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"features": ["files"]}));
+        let error =
+            |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.detail_ref().and_then(|d| d.error.clone()));
         root.update(cx, |root, _| {
             root.detail_mut().expect("the session is open").error = Some("送信できませんでした".into())
         });
-        cx.executor().advance_clock(Duration::from_secs(6));
-        assert_eq!(error(cx).as_deref(), Some("送信できませんでした"));
+        drop_files(&root, "keeps-error", &[("a.txt", b"a".to_vec())], cx);
+        let id = root.read_with(cx, |root, _| {
+            root.detail_ref().expect("the session is open").attachments.ids()[0]
+        });
+        assert_eq!(error(cx).as_deref(), Some("送信できませんでした"), "attached");
+        // One too large is said of beside it.
+        let large = vec![0; gasho_gpui::attachment::MAX_FILE_BYTES + 1];
+        drop_files(&root, "keeps-error", &[("large.bin", large)], cx);
+        assert!(cx.debug_bounds("attach-error").is_some());
+        assert_eq!(error(cx).as_deref(), Some("送信できませんでした"), "not attached");
+        root.update(cx, |root, cx| root.remove_attachment(id, cx));
+        assert_eq!(error(cx).as_deref(), Some("送信できませんでした"), "taken off");
+    }
+
+    // `submit` alone minds that a shell command takes no files: they are attached, and the button that sends says why
+    // they are not sent.
+    #[test]
+    fn a_shell_command_takes_files_and_says_it_sends_none_once_sent() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"features": ["files"]}));
+        root.update(cx, |root, cx| {
+            root.inputs[INPUT].update(cx, |input, cx| input.set_text("!ls", cx));
+        });
+        drop_files(&root, "shell", &[("a.txt", b"a".to_vec())], cx);
+        root.update(cx, |root, cx| {
+            root.paste_images(vec![gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![1, 2, 3])], cx);
+        });
+        cx.run_until_parked();
+        let held = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, cx| {
+                let detail = root.detail_ref().expect("the session is open");
+                let why = detail.attach_error.as_ref().map(|(why, _)| why.to_string());
+                let text = root.inputs[INPUT].read(cx).text().to_owned();
+                (text, detail.attachments.names(), why)
+            })
+        };
+        let files = || vec!["a.txt".to_owned(), "image.png".to_owned()];
+        assert_eq!(held(cx), ("!ls".to_owned(), files(), None));
+        let send = cx.debug_bounds("send").expect("the send button is drawn");
+        cx.simulate_click(send.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        let why = "シェルのコマンドには、ファイルを添付できません。添付を外してください。";
+        assert_eq!(held(cx), ("!ls".to_owned(), files(), Some(why.to_owned())));
+        root.read_with(cx, |root, _| {
+            assert_eq!(
+                root.detail_ref().expect("the session is open").error,
+                None,
+                "nothing was sent"
+            );
+        });
+    }
+
+    // `previewUrl` of every `image/` file. What is kept of it is as small as its chip.
+    #[test]
+    fn a_picture_of_any_kind_and_size_has_a_small_thumbnail() {
+        // 1px square, of 2 colours.
+        let gif = [
+            &b"GIF89a\x01\x00\x01\x00\x80\x00\x00"[..],
+            &[0xff, 0, 0, 0, 0, 0xff],
+            b"\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b",
+        ]
+        .concat();
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="4000" height="2000"><rect width="4000" height="2000" fill="#f00"/></svg>"##;
+        // 2px square, gray: 8 entries of 12 bytes, then its 4 pixels.
+        let entry = |tag: u16, value: u32| {
+            [
+                &tag.to_le_bytes()[..],
+                &4u16.to_le_bytes(),
+                &1u32.to_le_bytes(),
+                &value.to_le_bytes(),
+            ]
+            .concat()
+        };
+        let tiff = [
+            b"II*\x00\x08\x00\x00\x00\x08\x00".to_vec(),
+            [
+                (256, 2),
+                (257, 2),
+                (258, 8),
+                (259, 1),
+                (262, 1),
+                (273, 110),
+                (278, 2),
+                (279, 4),
+            ]
+            .map(|(tag, value)| entry(tag, value))
+            .concat(),
+            vec![0; 4],
+            vec![0, 80, 160, 240],
+        ]
+        .concat();
+        // More than 4 MB, and longer than 8192px.
+        let (wide, high) = (8_200u32, 200u32);
+        let bmp = [
+            &b"BM"[..],
+            &(54 + wide * 3 * high).to_le_bytes(),
+            &[0; 4],
+            &54u32.to_le_bytes(),
+            &40u32.to_le_bytes(),
+            &wide.to_le_bytes(),
+            &high.to_le_bytes(),
+            b"\x01\x00\x18\x00",
+            &[0; 24],
+            &vec![0x80; (wide * 3 * high) as usize][..],
+        ]
+        .concat();
+        assert!(bmp.len() > 4 * 1024 * 1024);
+        let files = [
+            ("a.gif", gif),
+            ("b.svg", svg.to_vec()),
+            ("c.tiff", tiff),
+            ("d.bmp", bmp),
+        ];
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"features": ["files"]}));
+        drop_files(&root, "pictures", &files, cx);
+        root.read_with(cx, |root, _| {
+            let detail = root.detail_ref().expect("the session is open");
+            let sizes: Vec<_> = (detail.attachments.items().iter())
+                .map(|file| {
+                    let thumb = detail.attachment_thumbs.get(&file.id);
+                    let size = thumb.unwrap_or_else(|| panic!("{} has a thumbnail", file.name)).size(0);
+                    (file.name.as_str(), size.width.0, size.height.0)
+                })
+                .collect();
+            assert_eq!(
+                sizes,
+                [("a.gif", 1, 1), ("b.svg", 96, 48), ("c.tiff", 2, 2), ("d.bmp", 96, 2)]
+            );
+            // The files are sent as they are.
+            let bytes = |i: usize| &*detail.attachments.items()[i].bytes;
+            assert!((0..4).all(|i| *bytes(i) == files[i].1));
+        });
     }
 
     // gasho-web's `useBackgroundListOpen`: hidden in one session, the list is hidden in the others.

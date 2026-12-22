@@ -129,17 +129,21 @@ mod tests {
     use super::*;
     use crate::state::{CodexLimits, PlanLimits, UsageWindow};
 
-    const JST: i64 = 9 * 3600;
-    const NEW_YORK: i64 = -5 * 3600;
+    const JST: Clock = |_| 9 * 3600;
+    /// From 2026-11-01 6:00 UTC to 2027-03-14 7:00 UTC, 5 hours behind it, and 4 about that: summer time.
+    const NEW_YORK: Clock = |at| {
+        let winter = 1_793_512_800_000..1_805_007_600_000;
+        if winter.contains(&at) { -5 * 3600 } else { -4 * 3600 }
+    };
 
-    /// The instant of a date and time on a clock `offset` seconds east of UTC.
-    fn at(offset: i64, y: i64, mo: i64, d: i64, h: i64, mi: i64) -> i64 {
-        start_of_day(days_from_civil(y, mo, d), offset) + (h * 60 + mi) * 60_000
+    /// When a clock shows a date and time.
+    fn at(clock: Clock, y: i64, mo: i64, d: i64, h: i64, mi: i64) -> i64 {
+        instant(days_from_civil(y, mo, d) * DAY_MS + (h * 60 + mi) * 60_000, clock)
     }
 
     #[test]
     fn the_next_slot_is_the_first_quarter_hour_of_the_clock_after_the_time() {
-        for offset in [JST, NEW_YORK, 5 * 3600 + 1800] {
+        for offset in [JST, NEW_YORK, |_| 5 * 3600 + 1800] {
             assert_eq!(
                 next_slot(at(offset, 2026, 12, 17, 9, 7), offset),
                 at(offset, 2026, 12, 17, 9, 15)
@@ -244,6 +248,53 @@ mod tests {
             "1月2日 23時45分"
         );
         assert_eq!(slot_label(at(JST, 2026, 12, 18, 9, 0), JST), "9:00");
+    }
+
+    // gasho-web takes each time by `Date`: one after the clock changes is what it is picked as, not an hour off it.
+    #[test]
+    fn a_time_past_the_change_of_the_clock_is_the_one_the_clock_shows_then() {
+        // 2027-03-13 14:30 UTC, in winter still.
+        let picked = 1_804_948_200_000;
+        assert_eq!(send_at_label(picked, NEW_YORK), "3月13日 9時30分");
+        // The day after the change, 13:30 UTC.
+        let monday = on_day(picked, days_from_civil(2027, 3, 15), NEW_YORK);
+        assert_eq!(monday, 1_805_117_400_000);
+        assert_eq!(send_at_label(monday, NEW_YORK), "3月15日 9時30分");
+        assert_eq!(slot_label(monday, NEW_YORK), "9:30");
+        assert_eq!(day_of(monday, NEW_YORK), days_from_civil(2027, 3, 15));
+        assert!(slots_of_day(monday, NEW_YORK).contains(&monday));
+        assert_eq!(on_day(monday, days_from_civil(2027, 3, 13), NEW_YORK), picked);
+        // The time the session's usage starts again is said by the clock of then too.
+        assert_eq!(slot_label(next_slot(monday, NEW_YORK), NEW_YORK), "9:45");
+    }
+
+    #[test]
+    fn the_hour_the_clock_skips_has_no_slot_and_the_one_it_goes_through_twice_has_its_first() {
+        let labels = |day: i64| -> Vec<String> {
+            (slots_of_day(day, NEW_YORK).into_iter())
+                .map(|slot| slot_label(slot, NEW_YORK))
+                .collect()
+        };
+        // 2027-03-14 5:00 UTC, its midnight: at 2:00 it is 3:00.
+        let spring = 1_805_000_400_000;
+        assert_eq!(slots_of_day(spring, NEW_YORK)[0], spring);
+        let slots = labels(spring);
+        assert_eq!(slots.len(), 92);
+        assert_eq!(slots[7..9], ["1:45", "3:00"]);
+        // 2:30 is not on the clock: as `Date` has it, 3:30 (7:30 UTC).
+        let half_past_two = on_day(spring, days_from_civil(2027, 3, 13), NEW_YORK) + 9_000_000;
+        assert_eq!(
+            on_day(half_past_two, days_from_civil(2027, 3, 14), NEW_YORK),
+            1_805_009_400_000
+        );
+        // 2026-11-01 4:00 UTC, its midnight: at 2:00 it is 1:00 again.
+        let autumn = 1_793_505_600_000;
+        let slots = labels(autumn);
+        assert_eq!(slots.len(), 96);
+        assert_eq!(slots[4..9], ["1:00", "1:15", "1:30", "1:45", "2:00"]);
+        assert_eq!(slots_of_day(autumn, NEW_YORK)[4], autumn + 3_600_000);
+        // Within the hour's second time, the next slot is still after now (6:07 UTC).
+        assert_eq!(next_slot(1_793_513_220_000, NEW_YORK), 1_793_513_700_000);
     }
 
     #[test]

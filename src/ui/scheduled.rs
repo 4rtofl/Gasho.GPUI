@@ -379,3 +379,179 @@ mod tests {
         assert_eq!(ids, ["a", "c"]);
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod window_tests {
+    use std::time::Duration;
+
+    use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, size};
+    use serde_json::{Value, json};
+
+    use super::super::input::HistoryNav;
+    use super::super::parts::window_for_test;
+    use super::super::test_hub::ws_hub;
+    use super::super::tests::{connect_for_test, root_for_test};
+    use super::*;
+
+    /// A window on the session s1 of a working server that keeps the messages `kept`.
+    fn window(app: &mut TestAppContext, kept: Value) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx) = window_for_test(app, move |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list = vec![
+                serde_json::from_value(json!({
+                    "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0",
+                    "canScheduleMessages": true, "scheduledMessages": kept,
+                    "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}]
+                }))
+                .expect("a machine"),
+            ]
+            .into();
+            live.follow_open_session();
+            root
+        });
+        cx.simulate_resize(size(px(1200.), px(900.)));
+        cx.run_until_parked();
+        (root, cx)
+    }
+
+    fn click(cx: &mut VisualTestContext, selector: &'static str) {
+        let on = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"));
+        cx.simulate_click(on.center(), Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    /// Writes `text` with a time picked an hour from now, and sends it.
+    fn send_later(root: &Entity<Root>, text: &str, cx: &mut VisualTestContext) {
+        root.update(cx, |root, cx| {
+            root.detail_mut().expect("the session is open").send_at = Some(now() + 3_600_000);
+            root.inputs[INPUT].update(cx, |input, cx| input.set_text(text, cx));
+            root.send_input(cx);
+        });
+        cx.run_until_parked();
+    }
+
+    // gasho-web's `submit` is one for a message to be sent later too: it goes in the history of ↑ (`PromptDraft.history`).
+    #[test]
+    fn a_message_to_be_sent_later_is_in_the_history_of_the_box() {
+        let (url, next) = ws_hub(&["schedule.create"]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!([]));
+        root.update(cx, |root, cx| connect_for_test(root, &url, cx));
+        send_later(&root, "あとで続けて", cx);
+        let sent = next();
+        assert_eq!(sent["text"], "あとで続けて");
+        root.update(cx, |root, cx| {
+            let taken = CommandResult {
+                ok: true,
+                ..CommandResult::default()
+            };
+            root.scheduled_result(sent["requestId"].as_str().expect("its id"), &taken, cx);
+            assert_eq!(root.inputs[INPUT].read(cx).text(), "");
+        });
+        root.update(cx, |root, cx| {
+            root.recall_history(HistoryNav::Up, cx);
+            let key = ("m1".to_owned(), "s1".to_owned());
+            assert_eq!(root.prompt_histories[&key].entries(), ["あとで続けて".to_owned()]);
+            assert_eq!(root.inputs[INPUT].read(cx).text(), "あとで続けて");
+        });
+    }
+
+    // `t.length <= maxLength`, whenever it is sent.
+    #[test]
+    fn a_message_too_long_is_not_kept_to_be_sent_later() {
+        let (url, _next) = ws_hub(&["schedule.create"]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!([]));
+        root.update(cx, |root, cx| connect_for_test(root, &url, cx));
+        let long = "あ".repeat(super::super::MAX_INPUT + 1);
+        send_later(&root, &long, cx);
+        root.read_with(cx, |root, cx| {
+            let detail = root.detail_ref().expect("the session is open");
+            assert!(detail.scheduling.is_empty(), "not asked of the working server");
+            assert_eq!(detail.error.as_deref(), Some("入力が長すぎます"));
+            assert_eq!(root.inputs[INPUT].read(cx).text(), long);
+        });
+        send_later(&root, &long[..long.len() - "あ".len()], cx);
+        root.read_with(cx, |root, _| {
+            assert_eq!(root.detail_ref().expect("the session is open").scheduling.len(), 1);
+        });
+    }
+
+    // `ChosenSendAt`: its 予約をやめる is a × (`rounded-md p-0.5` around `size-3.5`).
+    #[test]
+    fn the_time_picked_is_dropped_with_a_x() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!([]));
+        root.update(cx, |root, cx| {
+            root.detail_mut().expect("the session is open").send_at = Some(now() + 3_600_000);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let clear = cx.debug_bounds("schedule-chosen-clear").expect("the × is drawn");
+        assert_eq!(clear.size, size(px(18.), px(18.)));
+        click(cx, "schedule-chosen-clear");
+        assert!(cx.debug_bounds("schedule-chosen").is_none());
+        root.read_with(cx, |root, _| {
+            assert_eq!(root.detail_ref().expect("the session is open").send_at, None);
+        });
+    }
+
+    // `ScheduledMessages`: `disabled={busy === m.id}`, of the row alone whose 取り消し is awaited.
+    #[test]
+    fn a_message_taken_back_stops_its_own_buttons_alone_until_the_answer() {
+        let at = now() + 3_600_000;
+        let kept = |id: &str| json!({"id": id, "sessionId": "s1", "text": "続けて", "sendAt": at, "state": "waiting"});
+        let (url, next) = ws_hub(&["schedule.cancel"]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!([kept("k1"), kept("k2")]));
+        root.update(cx, |root, cx| connect_for_test(root, &url, cx));
+        cx.run_until_parked();
+        click(cx, "scheduled-cancel-k1");
+        let first = next();
+        assert_eq!(first["id"], "k1");
+        // Its own do nothing meanwhile; the other's do.
+        click(cx, "scheduled-cancel-k1");
+        click(cx, "scheduled-edit-k1");
+        root.read_with(cx, |root, _| {
+            assert!(matches!(&root.screen, Screen::Connected(live) if live.dialog.is_none()));
+        });
+        click(cx, "scheduled-cancel-k2");
+        let second = next();
+        assert_eq!(second["id"], "k2", "not k1 again");
+        // Each answer is its own message's.
+        let refused = |why: &str| CommandResult {
+            error: Some(why.into()),
+            ..CommandResult::default()
+        };
+        let answer = |sent: &Value, why: &str, cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| {
+                root.scheduled_result(sent["requestId"].as_str().expect("its id"), &refused(why), cx);
+                root.detail_ref().expect("the session is open").error.clone()
+            })
+        };
+        assert_eq!(
+            answer(&first, "k1 はありません", cx).as_deref(),
+            Some("k1 はありません")
+        );
+        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.run_until_parked();
+        click(cx, "scheduled-cancel-k1");
+        assert_eq!(next()["id"], "k1", "its buttons can be pressed again");
+        assert_eq!(
+            answer(&second, "k2 はありません", cx).as_deref(),
+            Some("k2 はありません")
+        );
+    }
+
+    // `text-rose-300`, of the icon and the time and why it failed alike.
+    #[test]
+    fn a_message_that_failed_is_written_in_rose_300() {
+        assert_eq!(row_ink(true), rgb(ROSE_300));
+        assert_eq!(row_ink(false), rgb(SKY_300));
+    }
+}
