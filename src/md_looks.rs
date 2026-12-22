@@ -297,8 +297,8 @@ impl Walk<'_> {
                 self.children(node);
             }
             Node::Code(_) => {
-                let line = &self.text[from..self.line_end(from)];
-                let open = line.trim_start_matches(' ');
+                // A fenced block starts at its fence, an indented one at its indent.
+                let open = &self.text[from..to];
                 let fence = open.chars().next().filter(|c| *c == '`' || *c == '~');
                 let Some(fence) = fence else {
                     // Indented code.
@@ -310,8 +310,9 @@ impl Walk<'_> {
                     });
                 };
                 let n = open.chars().take_while(|c| *c == fence).count();
-                let close_at = self.line_start(to.saturating_sub(1).max(from));
-                let close_line = self.text[close_at..self.line_end(close_at)].trim();
+                let close_at = self.line_starts(from, to).last().copied().unwrap_or(from);
+                // A full-width space after the marks is code: they close nothing.
+                let close_line = self.text[close_at..self.line_end(close_at)].trim_ascii();
                 let closed = close_at > from && close_line.len() >= n && close_line.chars().all(|c| c == fence);
                 let hidden = !self.on_lines(from, to);
                 self.lines(from, to, |i, last| LineStyle {
