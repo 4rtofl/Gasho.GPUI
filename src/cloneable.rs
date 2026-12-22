@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use crate::palette::fold;
-use crate::state::CloneableRepo;
+use crate::state::{CloneableRepo, RESULT_LOST};
 
 /// How long a list read is used without reading it again (`FRESH_MS`).
 pub const FRESH: Duration = Duration::from_secs(60);
@@ -91,7 +91,7 @@ impl Cloneable {
         for kept in self.kept.values_mut() {
             if kept.loading.take().is_some() {
                 kept.at = Some(now);
-                kept.error = Some("Gasho サーバーとの接続が切れました。".into());
+                kept.error = Some(RESULT_LOST.into());
             }
         }
     }

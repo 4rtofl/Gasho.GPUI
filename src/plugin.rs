@@ -19,7 +19,7 @@ use crate::state::null_as_default;
 
 /// The plugin API gasho-hub serves (its `plugins.API`): a plugin written for the same major and a minor up to it can be
 /// added and updated from the catalog, as gasho-hub accepts it.
-pub const PLUGIN_API: &str = "1.30";
+pub const PLUGIN_API: &str = "1.31";
 
 /// Whether plugins written for `api` ("1.0") can be used: the same major, a minor up to [`PLUGIN_API`]'s.
 pub fn api_supported(api: &str) -> bool {
@@ -718,6 +718,11 @@ impl UpdateAll {
         if let Some((_, request)) = &mut self.running {
             *request = Some(request_id);
         }
+    }
+
+    /// Whether `request_id` is of the command being waited for.
+    pub fn waits_for(&self, request_id: &str) -> bool {
+        matches!(&self.running, Some((_, Some(request))) if request == request_id)
     }
 
     /// The command could not be sent, for `why`.

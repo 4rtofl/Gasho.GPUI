@@ -55,10 +55,6 @@ pub const SENJU: bool = true;
 /// keeps them ([`crate::state::MachineInfo::can_reactions`]).
 pub const REACTIONS: bool = true;
 
-/// antigravity-usage (4rtofl/Gasho.Epic#1053): the usage limits of Antigravity's accounts, where gasho-daemon reads
-/// them ([`crate::state::MachineInfo::can_read_antigravity_usage`]).
-pub const ANTIGRAVITY_USAGE: bool = true;
-
 /// ctrl-enter-send (4rtofl/Gasho.Epic#1035): the settings' 「一般」 and its 「Ctrl+Enter で送信する」: on there, the message
 /// box puts in a line break with Enter and sends with Ctrl+Enter (⌘+Enter).
 pub const CTRL_ENTER_SEND: bool = true;

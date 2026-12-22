@@ -126,14 +126,13 @@ pub(super) struct TabList {
     kind: TabKind,
 }
 
-/// A `session.pin` not answered yet: refused, the tabs of its worktree go back to the order they were in
-/// (4rtofl/Gasho.Web#370).
+/// A `session.pin` not answered yet: refused, its tab goes back where it was (4rtofl/Gasho.Web#370).
 struct Pinning {
     request_id: String,
-    /// [`worktree::key`] of the worktree.
-    worktree: String,
-    /// The order kept for its tabs before; none while they were in the order they started.
-    before: Option<Vec<String>>,
+    machine: String,
+    session_id: String,
+    /// The tabs of its worktree before, in the order they showed.
+    before: Vec<String>,
     /// Whether it pins the tab or unpins it.
     pinned: bool,
 }
@@ -360,6 +359,8 @@ impl Root {
             return;
         };
         let (key, _, shown) = tab_lists(m, s, &self.tab_sort);
+        let before = [&shown.pinned, &shown.others, &shown.reaction];
+        let before: Vec<String> = before.into_iter().flatten().cloned().collect();
         let but = |list: Vec<String>| list.into_iter().filter(|id| id != session_id);
         let tab = [session_id.to_owned()];
         let (pinned_ids, others, reaction) = (but(shown.pinned), but(shown.others), but(shown.reaction));
@@ -376,11 +377,11 @@ impl Root {
         });
         match sent {
             Ok(request_id) => {
-                let before = self.tab_sort.order.get(&key).cloned();
                 let kept = worktree::remember_order(order, self.tab_sort.saved(&key));
                 self.tab_sort.pinning.push(Pinning {
                     request_id,
-                    worktree: key.clone(),
+                    machine: machine.to_owned(),
+                    session_id: session_id.to_owned(),
                     before,
                     pinned,
                 });
@@ -391,8 +392,8 @@ impl Root {
         cx.notify();
     }
 
-    /// The answer to a `session.pin`, if `request_id` is one's (gasho-web's `pinSession`): refused, the tabs go back to
-    /// the order they were in (4rtofl/Gasho.Web#370), and why shows at the top of the screen.
+    /// The answer to a `session.pin`, if `request_id` is one's (gasho-web's `pinSession`): refused, its tab alone goes
+    /// back where it was among those of its list (4rtofl/Gasho.Web#370), and why shows at the top of the screen.
     pub(super) fn pin_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
         let pinning = &mut self.tab_sort.pinning;
         let Some(at) = pinning.iter().position(|p| p.request_id == request_id) else {
@@ -402,7 +403,22 @@ impl Root {
         if result.ok {
             return;
         }
-        self.keep_tab_order(pinning.worktree, pinning.before);
+        let tabs = match &self.screen {
+            Screen::Connected(live) => live.machines.session(&pinning.machine, &pinning.session_id),
+            _ => None,
+        }
+        .map(|(m, s)| tab_lists(m, s, &self.tab_sort));
+        if let Some((key, started, mut shown)) = tabs {
+            for kind in [TabKind::Pinned, TabKind::Others, TabKind::Reaction] {
+                let list = shown.list_mut(kind);
+                if list.contains(&pinning.session_id) {
+                    *list = worktree::put_back(list, &pinning.session_id, &pinning.before);
+                }
+            }
+            let next = shown.flat();
+            let kept = (next != started.flat()).then(|| worktree::remember_order(next, self.tab_sort.saved(&key)));
+            self.keep_tab_order(key, kept);
+        }
         let failed = if pinning.pinned {
             "タブを固定できませんでした。"
         } else {
@@ -516,13 +532,24 @@ fn icon_box(id: impl Into<gpui::ElementId>, box_px: f32) -> Hovered<gpui::Statef
     icon_face(id, box_px).hover_now(lit_icon_box)
 }
 
-/// The banner's `x` (`DismissButton`, `components/outside-sessions.tsx`): an [`icon_button`] that shrinks to 95% while
-/// pressed (`active:scale-95` over `transition`).
+/// The banner's `x` (`DismissButton`, `components/outside-sessions.tsx`): its icon and what is under it brighten under
+/// the pointer (`hover:bg-white/10 hover:text-foreground`), and it shrinks to 95% while pressed (`active:scale-95`),
+/// over `transition`.
 fn dismiss_button(id: &'static str) -> Hovered<Pressed<gpui::Stateful<gpui::Div>>> {
     icon_face(id, 24.)
         .press(0.95, Tween::TRANSITION)
-        .hover_now(lit_icon_box)
-        .child(pressed_icon(icon("x", 14., MUTED_FG())))
+        .hover_along(|b, along| {
+            b.bg(mix_oklab(
+                alpha(0xffffff, 0).into(),
+                alpha(0xffffff, 0x1a).into(),
+                along,
+            ))
+            .child(pressed_icon(icon(
+                "x",
+                14.,
+                mix_oklab(MUTED_FG().into(), FOREGROUND().into(), along),
+            )))
+        })
 }
 
 /// [`icon_box`] at rest.
@@ -1497,17 +1524,23 @@ fn render_history(
                     .gap_2()
                     .px_2()
                     .py(px(6.))
-                    .rounded(px(RADIUS_MD))
+                    .rounded(px(RADIUS_LG))
                     // Another being opened: the rest are drawn at half (`opacity-50`).
                     .when(resuming.is_some_and(|r| r != c.session_id), |b| b.opacity(0.5))
                     .hover_now({
                         let usable = resuming.is_none();
-                        move |b| if usable { b.bg(SURFACE_HOVER()) } else { b }
+                        move |b| if usable { b.bg(SURFACE_RAISED()) } else { b }
                     })
                     .when(resuming.is_none(), |b| {
                         b.cursor_pointer()
+                            .when_some(c.title.clone(), |b, title| b.tooltip(tooltip::text(title)))
                             .on_click(cx.listener(move |this, _, _, cx| this.resume_from_tabs(&id, cx)))
                     })
+                    .children(
+                        marks
+                            .then(|| agent_mark("agent", agent_of(c.agent.as_deref())))
+                            .flatten(),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -1516,20 +1549,8 @@ fn render_history(
                             .flex_col()
                             .child(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .children(
-                                        marks
-                                            .then(|| agent_mark("agent", agent_of(c.agent.as_deref())))
-                                            .flatten(),
-                                    )
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .truncate()
-                                            .child(c.title.clone().unwrap_or_else(|| "（題のない会話）".into())),
-                                    ),
+                                    .truncate()
+                                    .child(c.title.clone().unwrap_or_else(|| "（題のない会話）".into())),
                             )
                             .child(div().truncate().tw_text_xs().text_color(MUTED_FG()).child(second)),
                     )
@@ -1611,9 +1632,13 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
     let mark = open
         .filter(|_| live.machines.shows_agents())
         .and_then(|(_, s)| agent_mark("header-agent", s.agent()));
-    let account = open
-        .and_then(|(m, s)| other_account(m, s))
-        .map(|a| account_name(a).to_owned());
+    let account = open.and_then(|(m, s)| other_account(m, s)).map(|a| {
+        let title = match &a.api {
+            Some(api) => format!("このセッションの API 接続（{}）", api.model),
+            None => "このセッションのアカウント（既定でないもの）".to_owned(),
+        };
+        (account_name(a).to_owned(), title)
+    });
     div()
         .debug_selector(|| "session-header".into())
         .flex_none()
@@ -1680,7 +1705,7 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
                                         .truncate()
                                         .child(place),
                                 )
-                                .children(account.map(|name| {
+                                .children(account.map(|(name, title)| {
                                     div()
                                         .id("header-account")
                                         .debug_selector(|| "header-account".into())
@@ -1689,7 +1714,7 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
                                         .flex()
                                         .items_center()
                                         .gap_1()
-                                        .tooltip(tooltip::text("このセッションのアカウント（既定でないもの）"))
+                                        .tooltip(tooltip::text(title))
                                         .child(icon("circle-user-round", 12., MUTED_FG()))
                                         .child(div().max_w(px(224.)).truncate().child(name))
                                 })),
@@ -2359,6 +2384,29 @@ mod history {
         });
     }
 
+    // gasho-web's `sendCommand` answers what it cannot send with the reason alone: the tabs' 「＋」 and a heading's tell
+    // it with no words of their own before it.
+    #[test]
+    fn a_launch_that_cannot_be_sent_from_a_plus_says_only_why() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| root_for_test("m1", "s1", cx));
+        root.update(cx, |root, cx| {
+            live(root).machines.list = vec![machine()].into();
+            let unsent = live(root);
+            let why = unsent
+                .send(&gasho_gpui::launch::Launch::at("m1", "/app-wt").message("r", false, &unsent.machines))
+                .expect_err("no gasho-hub in a test")
+                .to_string();
+            let why = Some(why.as_str());
+
+            root.launch_in_worktree_as(None, None, cx);
+            assert_eq!(live(root).tab_launch_error.as_deref(), why);
+            root.launch_in(&worktree::key("m1", "/app"), None, None, cx);
+            let launcher = live(root).launcher.as_ref().expect("the launch form");
+            assert_eq!(launcher.error.as_deref(), why);
+        });
+    }
+
     // gasho-web's `SessionHistory`: its button opens the list only on a working server connected that both lists the
     // past conversations and starts sessions (`canResume`, `canLaunch`), and says nothing while it cannot be pressed
     // (`disabled:pointer-events-none`); the list is no wider than the window less 24px (`max-w-[calc(100vw-24px)]`),
@@ -2457,6 +2505,52 @@ mod history {
         let button = cx.debug_bounds("tabs-history").expect("the button");
         let list = cx.debug_bounds("history-popover").expect("the list");
         (button, list)
+    }
+
+    // gasho-web's `title={c.title}`.
+    #[test]
+    fn a_past_conversation_s_whole_title_is_said_under_the_pointer() {
+        let mut app = TestAppContext::single();
+        let title = "入力欄の道具とメニューを揃える ".repeat(8);
+        let mut c1 = past("c1", None, "/app-wt");
+        c1.title = Some(title.clone());
+        let mut c2 = past("c2", None, "/app-wt");
+        c2.title = None;
+        let (root, cx) = window_for_test(&mut app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            live(&mut root).machines.list = vec![machine()].into();
+            root.popover = Some(Popover::History);
+            history(&mut root).list = Some(vec![c1, c2]);
+            root
+        });
+        history_drawn(&root, cx, 1440., 900.);
+        let said = tooltip::said_over(cx, "history-c1").expect("it says its title");
+        assert_eq!(said.0, title);
+        assert!(tooltip::said_over(cx, "history-c2").is_none(), "it has none");
+    }
+
+    // Nothing before what went wrong.
+    #[test]
+    fn a_past_conversation_that_cannot_be_asked_for_says_why_alone() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                live(root).machines.list = vec![machine()].into();
+                let why = live(root)
+                    .send(&ClientToHub::SessionInterrupt {
+                        request_id: "r".into(),
+                        machine: "m1".into(),
+                        session_id: "s1".into(),
+                    })
+                    .expect_err("the tests' window has no connection")
+                    .to_string();
+                root.resume_from_tabs("c1", cx);
+                assert_eq!(history(root).error.as_ref().map(|e| e.to_string()), Some(why.clone()));
+                root.read_tab_history(cx);
+                assert_eq!(history(root).error.as_ref().map(|e| e.to_string()), Some(why));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
     }
 
     // The list placed as Radix places it, by where its button is drawn: under it at its left in a wide window; in
@@ -3258,8 +3352,8 @@ mod dragging {
     }
 
     // gasho-web's `pin` and `pinSession` (4rtofl/Gasho.Web#370): pinned, a tab goes after the pinned ones; unpinned,
-    // before the others, at once; gasho-daemon keeps which are, for every screen. Refused, the tabs go back to the order
-    // they were in, and why shows at the top of the screen.
+    // before the others, at once; gasho-daemon keeps which are, for every screen. Refused, the tab goes back where it
+    // was, and why shows at the top of the screen.
     #[cfg(feature = "canary")]
     #[test]
     fn a_tab_pinned_from_its_menu_goes_after_the_pinned_and_back_where_it_was_when_that_is_refused() {
@@ -3314,9 +3408,39 @@ mod dragging {
         assert_eq!((&sent["sessionId"], &sent["pinned"]), (&json!("s1"), &json!(false)));
         assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s3", "s1", "s2"]))]));
         answer(&root, cx, &sent, json!({"ok": false}), None);
-        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s1", "s3", "s2"]))]));
+        // The order they start in, the pinned ones first: nothing is kept.
+        assert_eq!(saved(&path), BTreeMap::new());
         assert_eq!(shown(cx, &three), ["s1", "s3", "s2"]);
         assert_eq!(notice(&root, cx).as_deref(), Some("タブの固定を解除できませんでした。"));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // gasho-web's `putBack`: refused, only the tab pinned goes back, before the one it was before; the others stay in
+    // the order they were dragged into while the answer was awaited.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn a_tab_refused_to_be_pinned_goes_back_alone_among_the_tabs_moved_meanwhile() {
+        let (url, next) = ws_hub(&["session.pin"]);
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_of(&mut app, &path, &four(&[]), 1400.);
+        root.update(cx, |root, cx| {
+            connect_for_test(root, &url, cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+
+        pick_pin(&root, cx, "s3");
+        let sent = next();
+        assert_eq!(shown(cx, &FOUR), ["s3", "s1", "s2", "s4"]);
+        let s2 = tab(cx, "s2").center();
+        drag(&root, cx, "s1", s2);
+        assert_eq!(shown(cx, &FOUR), ["s3", "s2", "s1", "s4"]);
+
+        answer(&root, cx, &sent, json!({"ok": false}), None);
+        settle(&root, cx);
+        assert_eq!(shown(cx, &FOUR), ["s2", "s1", "s3", "s4"]);
+        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s2", "s1", "s3", "s4"]))]));
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
@@ -3475,6 +3599,7 @@ mod header_tests {
     use super::super::parts::window_for_test;
     use super::super::test_hub::temp_dir;
     use super::super::tests::root_for_test;
+    use super::super::tooltip::said_over;
     use super::*;
 
     /// A window `width` by `height` on s1 of the working server `machine` (m1), keeping its settings in `path`.
@@ -3657,6 +3782,34 @@ mod header_tests {
             assert!(titled(cx, selector), "{selector}");
         }
         assert!(!titled(cx, "meta-repo"), "the repository has none");
+    }
+
+    // The `title` of the header's account (`views/session.tsx`): of an API connection, with its model.
+    #[test]
+    fn the_header_s_account_says_whether_it_is_an_api_connection() {
+        for (account, says) in [
+            ("q1", "このセッションの API 接続（qwen3）"),
+            ("a1", "このセッションのアカウント（既定でないもの）"),
+        ] {
+            let mut app = TestAppContext::single();
+            let mut m1 = machine("0.11.0", json!({"account": account}));
+            m1.as_object_mut().unwrap().extend(
+                json!({
+                    "canPickAccount": true,
+                    "accounts": {"claude": {"accounts": [
+                        {"id": "home", "status": "available", "default": true},
+                        {"id": "a1", "status": "available", "default": false, "email": "work@example.com"},
+                        {"id": "q1", "status": "available", "default": false, "api": {"name": "社内", "model": "qwen3"}}
+                    ]}}
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            );
+            let (_, cx) = on(&mut app, WIDE, m1, None);
+            let (said, _) = said_over(cx, "header-account").expect("not its agent's default");
+            assert_eq!(said, says);
+        }
     }
 
     // gasho-web's `BackLink` is an `inline-flex` button on a line of the header's own text (16px, `leading-normal`):

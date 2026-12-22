@@ -16,7 +16,7 @@ use std::rc::Rc;
 use gasho_gpui::plugin::{
     self, PluginCatalog, PluginDaemonState, PluginInfo, PluginSetting, SettingKind, UpdateAll, UpdateTarget,
 };
-use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo};
+use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, NOT_CONNECTED, RESULT_LOST};
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, Rgba, SharedString, Stateful,
     Subscription, Task, Window, div, prelude::*, px,
@@ -59,7 +59,7 @@ impl Op {
         }
     }
 
-    fn failure(self) -> &'static str {
+    pub(super) fn failure(self) -> &'static str {
         match self {
             Self::Enable | Self::Setting => "変えられませんでした。",
             Self::Put => "入れられませんでした。",
@@ -151,19 +151,19 @@ impl Plugins {
     /// What was waited for will not be answered: the connection is gone. The removals and the settings' changes that
     /// waited are not sent on the next one, and 「すべて更新」 does not go on.
     pub(super) fn connection_lost(&mut self) {
-        const LOST: &str = "接続が切れました。";
         let requests: Vec<String> = self.pending.values().map(|p| p.request_id.clone()).collect();
         for request_id in requests {
-            let finished = self.finish(&request_id, false, Some(LOST.into()));
+            let finished = self.finish(&request_id, false, Some(RESULT_LOST.into()));
             if let Some((plugin, _)) = finished
                 && self.grid.removal.sent.remove(&plugin)
             {
-                self.errors.insert(plugin, LOST.into());
+                self.errors.insert(plugin, RESULT_LOST.into());
             }
         }
         for (plugin, changes) in self.changes.drain() {
             for (asked, _) in changes {
-                self.setting_errors.insert((plugin.clone(), asked.key), LOST.into());
+                self.setting_errors
+                    .insert((plugin.clone(), asked.key), RESULT_LOST.into());
             }
         }
         self.leave();
@@ -283,8 +283,8 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
-        if let Err(e) = live.send(&build(request_id.clone())) {
-            return Some(Err(e.to_string()));
+        if live.send(&build(request_id.clone())).is_err() {
+            return Some(Err(NOT_CONNECTED.into()));
         }
         let id = request_id.clone();
         let timer = cx.background_executor().timer(op.wait());
@@ -322,13 +322,14 @@ impl Root {
         }
         self.plugins.errors.remove(plugin);
         if let Some(Err(e)) = self.send_plugin_command(plugin, op, build, cx) {
-            self.plugins.fail(plugin, op, format!("{}{e}", op.failure()).into());
+            self.plugins.fail(plugin, op, e.into());
         }
         cx.notify();
     }
 
     pub(super) fn plugins_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
         let why = result.error.clone().filter(|e| !e.is_empty());
+        let in_all = self.plugins.all.as_ref().is_some_and(|all| all.waits_for(request_id));
         let Some((plugin, op)) = self.plugins.finish(request_id, result.ok, why.clone()) else {
             return;
         };
@@ -336,7 +337,7 @@ impl Root {
             self.plugins.forget(&plugin);
             self.plugins.changes.remove(&plugin);
         }
-        if result.ok && matches!(op, Op::Put | Op::Update) {
+        if result.ok && !in_all && matches!(op, Op::Put | Op::Update) {
             self.grid_done(&plugin, op == Op::Put, cx);
         }
         self.plugin_free(&plugin, op, cx);
@@ -1065,8 +1066,8 @@ mod tests {
                 waiting(root, "b", "r2", Op::Remove, cx);
                 root.plugins.connection_lost();
                 assert!(root.plugins.pending.is_empty());
-                assert_eq!(root.plugins.errors["a"], "接続が切れました。");
-                assert_eq!(root.plugins.errors["b"], "接続が切れました。");
+                assert_eq!(root.plugins.errors["a"], RESULT_LOST);
+                assert_eq!(root.plugins.errors["b"], RESULT_LOST);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1079,7 +1080,7 @@ mod tests {
             root.update(cx, |root, cx| {
                 root.set_plugin_enabled("github", false, cx);
                 assert!(root.plugins.pending.is_empty());
-                assert!(root.plugins.errors["github"].starts_with("変えられませんでした。"));
+                assert_eq!(root.plugins.errors["github"], NOT_CONNECTED);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1278,7 +1279,7 @@ mod tests {
             root.plugins.connection_lost();
             assert!(root.plugins.pending.is_empty());
             for lost in ["limit", "token"] {
-                assert_eq!(root.plugins.setting_errors[&key(lost)], "接続が切れました。", "{lost}");
+                assert_eq!(root.plugins.setting_errors[&key(lost)], RESULT_LOST, "{lost}");
             }
             // Connected again, only what is changed then is sent.
             let sent = connect_to(root, vec!["plugin.setting"], cx);
@@ -1316,7 +1317,7 @@ mod tests {
             assert_eq!(sent().expect("the change")["key"], "limit");
             root.plugins.connection_lost();
             assert!(!hidden(root));
-            assert_eq!(why(root).as_deref(), Some("接続が切れました。"));
+            assert_eq!(why(root).as_deref(), Some(RESULT_LOST));
 
             let sent = connect_to(root, KINDS.to_vec(), cx);
             change_and_remove(root, cx);
@@ -1603,6 +1604,33 @@ mod tests {
         });
     }
 
+    // 4rtofl/Gasho.Epic#1239 (6-10), as gasho-web's `done`, which only a card's own commands set: 「更新しました」 shows on
+    // the card of a plugin updated by itself, and not on those of the ones 「すべて更新」 updated.
+    #[gpui::test]
+    fn only_a_plugin_updated_by_itself_says_that_it_was(app: &mut TestAppContext) {
+        let root = app.new(|cx| root_for_test("m1", "s1", cx));
+        root.update(app, |root, cx| {
+            let sent = connect_to(root, vec!["plugin.update"], cx);
+            let targets = updatable(root);
+            root.start_plugin_update_all(targets[..2].to_vec(), cx);
+            for plugin in ["a", "b"] {
+                let update = sent().expect("updated by 「すべて更新」");
+                assert_eq!(update["plugin"], plugin);
+                answer(root, &update, true, cx);
+                assert!(root.plugins.grid.done.is_empty(), "{plugin}");
+            }
+            assert!(!root.plugins.updating_all());
+
+            root.update_plugin("c", cx);
+            let update = sent().expect("updated by itself");
+            answer(root, &update, true, cx);
+            let done: Vec<(&str, bool)> = (root.plugins.grid.done.iter())
+                .map(|(id, (installed, _))| (id.as_str(), *installed))
+                .collect();
+            assert_eq!(done, [("c", false)]);
+        });
+    }
+
     // The connection lost while all that is left waits for another command: the run is over, and another can start.
     #[gpui::test]
     fn a_lost_connection_ends_update_all_with_a_plugin_waiting_for_another_command(app: &mut TestAppContext) {
@@ -1620,7 +1648,7 @@ mod tests {
             root.plugins.connection_lost();
             assert!(root.plugins.pending.is_empty());
             assert!(!root.plugins.updating_all());
-            assert_eq!(root.plugins.errors["a"], "接続が切れました。");
+            assert_eq!(root.plugins.errors["a"], RESULT_LOST);
 
             let sent = connect_to(root, vec!["plugin.enable", "plugin.update"], cx);
             root.start_plugin_update_all(targets[..1].to_vec(), cx);
@@ -1637,7 +1665,10 @@ mod tests {
                 updating_first(root, targets, "r1", cx);
                 root.plugins.connection_lost();
                 let all = root.plugins.all.as_ref().unwrap();
-                assert_eq!(all.failures["a"], "1.1.0 に更新できませんでした。接続が切れました。");
+                assert_eq!(
+                    all.failures["a"],
+                    "1.1.0 に更新できませんでした。Gasho サーバーとの接続が切れたので、結果が分かりません。"
+                );
                 assert!(all.is_finished() && all.failures.len() == 1);
                 assert!(root.plugins.errors.is_empty());
             });
@@ -1660,7 +1691,7 @@ mod tests {
                 root.update_plugin("b", cx);
                 assert!(!root.plugins.all.as_ref().unwrap().failures.contains_key("b"));
                 // Its own update says on the card why it could not be sent.
-                assert!(root.plugins.errors["b"].starts_with("更新できませんでした。"));
+                assert_eq!(root.plugins.errors["b"], NOT_CONNECTED);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });

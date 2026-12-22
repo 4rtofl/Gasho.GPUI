@@ -41,8 +41,15 @@ pub const DEVICE_COOKIE: &str = "gasho_device";
 #[derive(Debug, Deserialize, PartialEq)]
 pub struct Health {
     pub ok: bool,
+    #[serde(default)]
     pub version: String,
+    /// 1 for a gasho-hub that tells none, 1.0.2 and before (gasho-web's `PROTOCOL_UNTOLD`).
+    #[serde(default = "protocol_untold")]
     pub protocol: u32,
+}
+
+fn protocol_untold() -> u32 {
+    1
 }
 
 /// gasho-web's `/.well-known/gasho-hub`: the URL to remember in place of the one given. The device's token stays.
@@ -95,6 +102,10 @@ pub enum Error {
     Unauthorized,
     /// gasho-hub answered, with a `protocol` this app cannot use.
     Protocol(ProtocolMismatch),
+    /// Nothing answered at the URL.
+    Unreachable,
+    /// gasho-hub did not register this device: its URL is right, and what it says is of the code or the name.
+    Refused(String),
     Other(String),
 }
 
@@ -107,9 +118,10 @@ pub enum ProtocolMismatch {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Unauthorized => f.write_str("保存済みの認証が無効です。再ペアリングしてください"),
+            Error::Unauthorized => f.write_str("この端末は登録されていません。"),
             Error::Protocol(mismatch) => mismatch.fmt(f),
-            Error::Other(message) => f.write_str(message),
+            Error::Unreachable => f.write_str("Gasho サーバーにつながりません。"),
+            Error::Refused(message) | Error::Other(message) => f.write_str(message),
         }
     }
 }
@@ -186,12 +198,15 @@ pub fn resolve(agent: &ureq::Agent, url: &str) -> Result<String, Error> {
         Ok(()) | Err(Error::Protocol(_)) => return Ok(url),
         Err(why) => why,
     };
-    let hub =
-        well_known(agent, &url).map_err(|e| other(format!("{url} は gasho-hub として答えません（{first}）。{e}")))?;
+    let hub = well_known(agent, &url).map_err(|e| match e {
+        Error::Unreachable => e,
+        e => other(format!("{url} は Gasho サーバーとして答えません（{first}）。{e}")),
+    })?;
     match check_health(agent, &hub) {
         Ok(()) | Err(Error::Protocol(_)) => Ok(hub),
+        Err(Error::Unreachable) => Err(Error::Unreachable),
         Err(why) => Err(other(format!(
-            "{url} が案内した {hub} は gasho-hub として答えません（{why}）"
+            "{url} が案内した {hub} は Gasho サーバーとして答えません（{why}）"
         ))),
     }
 }
@@ -200,14 +215,14 @@ pub(crate) fn check_health(agent: &ureq::Agent, url: &str) -> Result<(), Error> 
     let mut response = agent
         .get(format!("{url}/api/health"))
         .call()
-        .map_err(|e| other(format!("つながりません: {e}")))?;
+        .map_err(|_| Error::Unreachable)?;
     let status = response.status().as_u16();
     if status != 200 {
         return Err(other(format!("/api/health が {status} を返しました")));
     }
     let body = read_body(&mut response).map_err(Error::Other)?;
     let health: Health =
-        serde_json::from_str(&body).map_err(|_| other("/api/health の答えが gasho-hub の形ではありません"))?;
+        serde_json::from_str(&body).map_err(|_| other("/api/health の答えが Gasho サーバーの形ではありません"))?;
     if !health.ok {
         return Err(other("/api/health が ok: false を返しました"));
     }
@@ -224,7 +239,7 @@ fn well_known(agent: &ureq::Agent, url: &str) -> Result<String, Error> {
     let mut response = agent
         .get(format!("{url}{WELL_KNOWN_PATH}"))
         .call()
-        .map_err(|e| other(format!("{WELL_KNOWN_PATH} を読めません: {e}")))?;
+        .map_err(|_| Error::Unreachable)?;
     let status = response.status().as_u16();
     if status != 200 {
         return Err(other(format!("{WELL_KNOWN_PATH} が {status} を返しました")));
@@ -253,9 +268,9 @@ pub fn pair(agent: &ureq::Agent, hub: &str, name: &str, code: &str) -> Result<De
         .post(format!("{hub}/api/pair"))
         .header("content-type", "application/json")
         .send(body)
-        .map_err(|e| other(format!("gasho-hub につながりません: {e}")))?;
+        .map_err(|_| Error::Unreachable)?;
     if response.status().as_u16() != 201 {
-        return Err(status_error(&mut response));
+        return Err(refusal(&mut response));
     }
     let (device_id, token) = device_cookie(
         response
@@ -264,15 +279,30 @@ pub fn pair(agent: &ureq::Agent, hub: &str, name: &str, code: &str) -> Result<De
             .iter()
             .filter_map(|v| v.to_str().ok()),
     )
-    .ok_or_else(|| other("gasho-hub の答えに gasho_device の Cookie がありません"))?;
+    .ok_or_else(|| other("Gasho サーバーの答えに gasho_device の Cookie がありません"))?;
     let body = read_body(&mut response).map_err(Error::Other)?;
     let paired: PairResponse =
-        serde_json::from_str(&body).map_err(|_| other("/api/pair の答えが gasho-hub の形ではありません"))?;
+        serde_json::from_str(&body).map_err(|_| other("/api/pair の答えが Gasho サーバーの形ではありません"))?;
     Ok(Device {
         device_id,
         token,
         name: paired.name,
     })
+}
+
+/// Why gasho-hub did not register this device, as gasho-web's `errorText` tells it.
+fn refusal(response: &mut ureq::http::Response<ureq::Body>) -> Error {
+    let status = response.status();
+    let said = read_body(response)
+        .ok()
+        .and_then(|b| serde_json::from_str::<ErrorBody>(&b).ok())
+        .map_or_else(|| status.canonical_reason().unwrap_or_default().to_owned(), |b| b.error);
+    match status.as_u16() {
+        429 => Error::Refused("試行が多すぎます。数分待ってから、もう一度入力してください。".into()),
+        _ if said.contains("code") => Error::Refused("コードが正しくないか、使用済みか、期限が切れています。".into()),
+        401 => Error::Unauthorized,
+        status => Error::Refused(format!("エラー（{status}）：{said}")),
+    }
 }
 
 /// The `(deviceId, token)` in the `gasho_device` cookie among `Set-Cookie` headers.
@@ -299,12 +329,12 @@ pub fn me(agent: &ureq::Agent, hub: &str, device: &Device) -> Result<Me, Error> 
         .get(format!("{hub}/api/me"))
         .header("cookie", cookie(device))
         .call()
-        .map_err(|e| other(format!("gasho-hub につながりません: {e}")))?;
+        .map_err(|_| Error::Unreachable)?;
     if response.status().as_u16() != 200 {
         return Err(status_error(&mut response));
     }
     let body = read_body(&mut response).map_err(Error::Other)?;
-    serde_json::from_str(&body).map_err(|_| other("/api/me の答えが gasho-hub の形ではありません"))
+    serde_json::from_str(&body).map_err(|_| other("/api/me の答えが Gasho サーバーの形ではありません"))
 }
 
 /// Revokes `device`'s token at gasho-hub.
@@ -314,7 +344,7 @@ pub fn logout(agent: &ureq::Agent, hub: &str, device: &Device) -> Result<(), Err
         .header("content-type", "application/json")
         .header("cookie", cookie(device))
         .send("{}")
-        .map_err(|e| other(format!("gasho-hub につながりません: {e}")))?;
+        .map_err(|_| Error::Unreachable)?;
     if response.status().as_u16() != 200 {
         return Err(status_error(&mut response));
     }
@@ -330,7 +360,7 @@ pub fn list_devices(agent: &ureq::Agent, server: &str, device: &Device) -> Resul
         200,
     )?;
     let body = read_body(&mut response).map_err(Error::Other)?;
-    serde_json::from_str(&body).map_err(|_| other("/api/devices の答えが gasho-hub の形ではありません"))
+    serde_json::from_str(&body).map_err(|_| other("/api/devices の答えが Gasho サーバーの形ではありません"))
 }
 
 pub fn create_pairing_code(agent: &ureq::Agent, server: &str, device: &Device) -> Result<PairingCode, Error> {
@@ -343,7 +373,7 @@ pub fn create_pairing_code(agent: &ureq::Agent, server: &str, device: &Device) -
         201,
     )?;
     let body = read_body(&mut response).map_err(Error::Other)?;
-    serde_json::from_str(&body).map_err(|_| other("/api/pairing-codes の答えが gasho-hub の形ではありません"))
+    serde_json::from_str(&body).map_err(|_| other("/api/pairing-codes の答えが Gasho サーバーの形ではありません"))
 }
 
 pub fn rename_device(agent: &ureq::Agent, server: &str, device: &Device, id: &str, name: &str) -> Result<(), Error> {
@@ -378,7 +408,7 @@ fn device_response(
     response: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
     expected: u16,
 ) -> Result<ureq::http::Response<ureq::Body>, Error> {
-    let mut response = response.map_err(|e| other(format!("gasho-hub につながりません: {e}")))?;
+    let mut response = response.map_err(|_| Error::Unreachable)?;
     if response.status().as_u16() != expected {
         return Err(status_error(&mut response));
     }
@@ -442,7 +472,7 @@ pub fn fetch_media_with_limit(
         .get(url)
         .header("cookie", cookie(device))
         .call()
-        .map_err(|e| other(format!("gasho-hub につながりません: {e}")))?;
+        .map_err(|_| Error::Unreachable)?;
     let status = response.status().as_u16();
     if status == 401 {
         return Err(Error::Unauthorized);
@@ -531,7 +561,7 @@ pub fn download_media(
         .get(url)
         .header("cookie", cookie(device))
         .call()
-        .map_err(|e| other(format!("gasho-hub につながりません: {e}")))?;
+        .map_err(|_| Error::Unreachable)?;
     let status = response.status().as_u16();
     if status == 401 {
         return Err(Error::Unauthorized);
@@ -599,8 +629,8 @@ fn status_error(response: &mut ureq::http::Response<ureq::Body>) -> Error {
         .ok()
         .and_then(|b| serde_json::from_str::<ErrorBody>(&b).ok())
     {
-        Some(body) => other(format!("gasho-hub が {status} を返しました: {}", body.error)),
-        None => other(format!("gasho-hub が {status} を返しました")),
+        Some(body) => other(format!("Gasho サーバーが {status} を返しました: {}", body.error)),
+        None => other(format!("Gasho サーバーが {status} を返しました")),
     }
 }
 

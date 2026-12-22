@@ -70,7 +70,15 @@ pub struct Server {
 
 impl Server {
     pub fn start(handler: impl Fn(&Request) -> Reply + Send + 'static) -> Server {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        Self::listen(TcpListener::bind("127.0.0.1:0").unwrap(), handler)
+    }
+
+    /// [`Self::start`] at a [`closed_url`]: a server that starts later than what asks it.
+    pub fn start_at(url: &str, handler: impl Fn(&Request) -> Reply + Send + 'static) -> Server {
+        Self::listen(TcpListener::bind(url.trim_start_matches("http://")).unwrap(), handler)
+    }
+
+    fn listen(listener: TcpListener, handler: impl Fn(&Request) -> Reply + Send + 'static) -> Server {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));
         let seen = requests.clone();
