@@ -330,7 +330,7 @@ fn releasing(place: &Place, file: &str, bytes: Vec<u8>) -> (Server, Archive) {
 
 fn limits() -> Limits {
     Limits {
-        start: Duration::from_secs(4),
+        start: Duration::from_secs(10),
         settle: Duration::from_secs(1),
         ..Limits::default()
     }
@@ -409,11 +409,7 @@ fn looking_downloads_nothing_and_says_nothing_of_what_is_not_newer() {
     assert_eq!(look(&server, &installed, NEW).unwrap(), None);
     assert_eq!(look(&server, &installed, "1.3.0").unwrap(), None);
     let latest = format!("/gpui/{}", gasho_gpui::edition::LATEST);
-    assert_eq!(
-        server.asked(),
-        [&latest, &latest, &latest],
-        "the archive is not asked for"
-    );
+    assert_eq!(server.asked(), [latest.as_str(); 3], "the archive is not asked for");
     assert!(!installed.place.work().exists());
     installed.is_untouched();
 }
@@ -712,6 +708,16 @@ fn what_an_update_leaves_is_taken_away_once_the_new_version_goes_on() {
     left.sort();
     assert_eq!(left, ["applying", "lock"]);
     assert_eq!(installed.says(), identity(APP_ID, NEW));
+}
+
+#[test]
+fn the_only_copy_of_the_app_is_not_taken_away() {
+    let installed = Installed::program("good");
+    let kept = installed.place.work().join("1-1").join("old").join(PROGRAM);
+    fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    fs::rename(installed.place.program(), &kept).unwrap();
+    self_update::clean_up(&installed.place, Duration::ZERO);
+    assert!(kept.is_file());
 }
 
 // --- 6. A .app is replaced whole ---

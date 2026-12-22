@@ -285,9 +285,13 @@ fn hold(work: &Path) -> io::Result<Option<File>> {
 }
 
 /// Takes away what updates left in `work`, whose lock is held: the version before, once the new one goes on. What is
-/// still in use (on Windows, the version before while a process of it runs) stays for the next time.
-fn sweep(work: &Path) {
-    for entry in fs::read_dir(work).into_iter().flatten().flatten() {
+/// still in use (on Windows, the version before while a process of it runs) stays for the next time. Without an app in
+/// its place, what is there may be the only one left, and stays.
+fn sweep(place: &Place) {
+    if !place.program().is_file() {
+        return;
+    }
+    for entry in fs::read_dir(place.work()).into_iter().flatten().flatten() {
         if entry.file_name() != HELD && entry.file_name() != APPLYING {
             fs::remove_dir_all(entry.path()).ok();
         }
@@ -300,7 +304,7 @@ pub fn clean_up(place: &Place, limit: Duration) {
     let from = Instant::now();
     while work.is_dir() {
         match hold(&work) {
-            Ok(Some(_held)) => return sweep(&work),
+            Ok(Some(_held)) => return sweep(place),
             Ok(None) if from.elapsed() < limit => std::thread::sleep(Duration::from_millis(500)),
             _ => return,
         }
@@ -323,7 +327,7 @@ pub fn prepare(
     let held = hold(&work)
         .map_err(here("更新のロックを取れません"))?
         .ok_or(Error::Busy)?;
-    sweep(&work);
+    sweep(place);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     let run = work.join(format!("{}-{}", now.as_millis(), std::process::id()));
     let name = |target: &Path| target.file_name().map(PathBuf::from).unwrap_or_default();
