@@ -108,6 +108,8 @@ test("CI signs Gasho.app too, checks it as the release does, and starts it from 
 // 8
 test("README says how to cut a Stable, how to fix it, and what a person sets up", () => {
   const readme = read("README.md");
-  const section = readme.slice(readme.indexOf("### Gasho（Stable）を出す"), readme.indexOf("### 署名"));
-  for (const said of ["stable.yml", "gpui-stable-v", "cherry-pick", "STABLE_DEPLOY_KEY", "ルールセット", "Deploy keys", "stable.json"]) assert.ok(section.includes(said), said);
+  // 4rtofl/Gasho.Epic's documents point to the section「リリース」for how the workflow is started.
+  const release = readme.slice(readme.indexOf("\n## リリース\n"));
+  const section = release.slice(release.indexOf("### Gasho（Stable）を出す"), release.indexOf("### 署名"));
+  for (const said of ["stable.yml", "gpui-stable-v", "cherry-pick", "STABLE_DEPLOY_KEY", "ルールセット", "Deploy keys", "`stable.json` の `gpui`", "gh workflow run stable.yml", "GPUI_PRERELEASE"]) assert.ok(section.includes(said), said);
 });

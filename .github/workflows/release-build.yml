@@ -8,7 +8,7 @@
 # the release job packs them and publishes. Both run the scripts of the commit they build (ref): a change here must still
 # work with those of the `stable` branch and of the last tag.
 #
-# What a release has, how macOS's is signed and with which secrets: release.yml and README.md「配り方」.
+# What a release has, how macOS's is signed and with which secrets: release.yml and README.md「リリース」.
 name: Release build
 
 on:
