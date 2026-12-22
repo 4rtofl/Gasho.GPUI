@@ -39,6 +39,7 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::palette;
 use super::skeleton::{Round, skeleton};
+use super::tab_stops::{self, KeyedExt, Stops, act};
 use super::theme::{
     AMBER, AMBER_300, AMBER_400, EMERALD_400, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_LG, RED_300, RED_400,
     SURFACE, SURFACE_HOVER, SURFACE_RAISED, TwShadow, TwText, alpha, border,
@@ -213,6 +214,8 @@ pub struct ClonePalette {
     pub(super) scroll: ScrollHandle,
     /// Where the keys go once the box has gone (the clone started).
     pub(super) list_focus: FocusHandle,
+    /// The ×s of what was picked, which Tab goes to from the box.
+    pub(super) stops: Stops,
     /// Draws the time the clone has taken again each second.
     tick: Option<Task<()>>,
 }
@@ -227,6 +230,7 @@ impl ClonePalette {
             follow: Cell::new(false),
             scroll: ScrollHandle::new(),
             list_focus: cx.focus_handle(),
+            stops: Stops::default(),
             tick: None,
         }
     }
@@ -1262,16 +1266,41 @@ impl Root {
     /// Whether the keys are with the palette's list or a chip's ×.
     pub(super) fn clone_palette_focused(&self, window: &Window, cx: &App) -> bool {
         matches!(&self.screen, Screen::Connected(live)
-            if palette_of(live).is_some_and(|d| d.list_focus.contains_focused(window, cx)))
+        if palette_of(live).is_some_and(|d| {
+            d.list_focus.contains_focused(window, cx) || d.step.in_input() && d.stops.focused(window)
+        }))
     }
 
-    /// The keys the palette takes before its box: ↑↓, Enter, Tab, and Backspace in the empty box.
+    /// Tab (Shift+Tab, `back`) goes round the ×s of what was picked and the box, and nowhere without the box: the keys
+    /// stay in the dialog (Radix's focus trap).
+    fn clone_palette_tab(&self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let Some(d) = palette_of(live).filter(|d| d.step.in_input()) else {
+            return;
+        };
+        let field = self.focus(CLONE_QUERY, cx);
+        tab_stops::round_until(back, window, cx, |window, _| {
+            d.stops.focused(window) || field.is_focused(window)
+        });
+        super::focus_ring::moved_by_key(window, cx);
+    }
+
+    /// The keys the palette takes before its box: ↑↓, Enter, Tab, and Backspace in the empty box. On the × of what was
+    /// picked, Tab alone: the others are the ×'s.
     fn clone_palette_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.inputs[CLONE_QUERY].read(cx).is_composing() {
             return;
         }
         let keystroke = &event.keystroke;
         if keystroke.modifiers.modified() && !(keystroke.key == "tab" && keystroke.modifiers.shift) {
+            return;
+        }
+        let on_x = keystroke.key != "tab"
+            && matches!(&self.screen, Screen::Connected(live)
+            if palette_of(live).is_some_and(|d| d.stops.focused(window)));
+        if on_x {
             return;
         }
         let taken = match keystroke.key.as_str() {
@@ -1287,8 +1316,10 @@ impl Root {
                 self.clone_palette_enter(window, cx);
                 true
             }
-            // The keys stay in the dialog (Radix's focus trap); the chips' × are left to the pointer.
-            "tab" => true,
+            "tab" => {
+                self.clone_palette_tab(keystroke.modifiers.shift, window, cx);
+                true
+            }
             "backspace"
                 if self.focus(CLONE_QUERY, cx).is_focused(window)
                     && self.inputs[CLONE_QUERY].read(cx).text().is_empty() =>
@@ -1338,12 +1369,18 @@ pub(super) fn render(
             let repo = repo.clone();
             ("リポジトリを選び直す", Action::Again(repo))
         });
-        top = top.child(chip("clone-palette-chip-repo", repo.label.clone(), back, cx));
+        top = top.child(chip("clone-palette-chip-repo", repo.label.clone(), back, &d.stops, cx));
     }
     if let (Some(place), Some(repo)) = (&place_chip, &repo_chip) {
         let name = place.path.split('/').rfind(|p| !p.is_empty()).unwrap_or("/");
         let back = in_input.then(|| ("置き場所を選び直す", Action::PickRepo(repo.clone())));
-        top = top.child(chip("clone-palette-chip-place", format!("…/{name}"), back, cx));
+        top = top.child(chip(
+            "clone-palette-chip-place",
+            format!("…/{name}"),
+            back,
+            &d.stops,
+            cx,
+        ));
     }
     top = if in_input {
         top.child(
@@ -1498,8 +1535,15 @@ pub(super) fn render(
 
 /// A repository or folder picked, at the left of the box: its ×, while there is one, goes back to it. It comes in from
 /// transparent.
-fn chip(id: &'static str, label: String, back: Option<(&'static str, Action)>, cx: &Context<Root>) -> impl IntoElement {
+fn chip(
+    id: &'static str,
+    label: String,
+    back: Option<(&'static str, Action)>,
+    stops: &Stops,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let has_back = back.is_some();
+    let stop = stops.stop(id, cx);
     div()
         .debug_selector(move || id.into())
         .flex_none()
@@ -1518,6 +1562,7 @@ fn chip(id: &'static str, label: String, back: Option<(&'static str, Action)>, c
         .when(!has_back, |b| b.px(px(10.)))
         .child(div().min_w_0().truncate().child(label))
         .when_some(back, |b, (_label, action)| {
+            let by_key = action.clone();
             b.child(
                 div()
                     .id(SharedString::from(format!("{id}-back")))
@@ -1539,7 +1584,13 @@ fn chip(id: &'static str, label: String, back: Option<(&'static str, Action)>, c
                             .group_hover_now(SharedString::from(format!("{id}-back")), |s| s.text_color(FOREGROUND())),
                     )
                     .hover_colors(HoverColors::default().bg(gpui::transparent_black(), SURFACE_HOVER()))
-                    .hover_group(SharedString::from(format!("{id}-back"))),
+                    .hover_group(SharedString::from(format!("{id}-back")))
+                    .keyed(
+                        &stop,
+                        act(cx, move |this, window, cx| {
+                            this.clone_palette_run(by_key.clone(), window, cx)
+                        }),
+                    ),
             )
         })
         .with_transition(

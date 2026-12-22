@@ -299,7 +299,8 @@ fn a_row_pressed_with_the_mouse_opens_once_and_leaves_the_message_box_the_keys(a
     assert_eq!(at(&root, cx), before);
 }
 
-// A browser scrolls to what Tab comes to: each row of a list longer than the window, one after another.
+// A browser scrolls to what Tab comes to: each row of a list longer than the window, one after another. In a low window
+// the list scrolls with what is over it.
 #[gpui::test]
 fn tab_brings_the_rows_out_of_view_into_it(app: &mut TestAppContext) {
     let sessions: Vec<Value> = (0..20)
@@ -309,32 +310,34 @@ fn tab_brings_the_rows_out_of_view_into_it(app: &mut TestAppContext) {
         })
         .collect();
     let (root, cx) = listing(app, Grouping::Flat, json!(sessions));
-    cx.simulate_resize(size(px(1400.), px(500.)));
-    redraw(&root, cx);
     let bounds = |cx: &mut VisualTestContext, i: usize| {
         let selector = format!("sortable-{}", worktree::key("m1", &format!("/w{i:02}"))).leak();
         cx.debug_bounds(selector).expect("the row is drawn")
     };
-    let view = cx.debug_bounds("worktrees").expect("what scrolls");
-    assert!(
-        bounds(cx, 19).bottom() > view.bottom(),
-        "the last is out of view at first"
-    );
-    tab_to(&root, cx, &row("/w00"));
-    for i in 1..20 {
-        tab(&root, cx, false);
-        assert_eq!(at(&root, cx), row(&format!("/w{i:02}")));
+    for (height, scrolls) in [(700., "worktrees"), (360., "sidebar-list")] {
+        cx.simulate_resize(size(px(1400.), px(height)));
         redraw(&root, cx);
-        let shown = bounds(cx, i);
+        let view = cx.debug_bounds(scrolls).expect("what scrolls");
         assert!(
-            shown.top() >= view.top() && shown.bottom() <= view.bottom(),
-            "{i}: {shown:?} in {view:?}"
+            bounds(cx, 19).bottom() > view.bottom(),
+            "the last is out of view at first"
         );
+        tab_to(&root, cx, &row("/w00"));
+        for i in 1..20 {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), row(&format!("/w{i:02}")));
+            redraw(&root, cx);
+            let shown = bounds(cx, i);
+            assert!(
+                shown.top() >= view.top() && shown.bottom() <= view.bottom(),
+                "{i}: {shown:?} in {view:?}"
+            );
+        }
+        for i in (0..19).rev() {
+            tab(&root, cx, true);
+            assert_eq!(at(&root, cx), row(&format!("/w{i:02}")));
+        }
+        redraw(&root, cx);
+        assert!(bounds(cx, 0).top() >= view.top(), "back at the top");
     }
-    for i in (0..19).rev() {
-        tab(&root, cx, true);
-        assert_eq!(at(&root, cx), row(&format!("/w{i:02}")));
-    }
-    redraw(&root, cx);
-    assert!(bounds(cx, 0).top() >= view.top(), "back at the top");
 }

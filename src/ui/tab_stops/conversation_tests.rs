@@ -60,7 +60,7 @@ fn message_box() -> String {
 /// Where Tab goes until it comes again to where it went first.
 fn round(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
     let mut gone: Vec<String> = Vec::new();
-    for _ in 0..60 {
+    for _ in 0..100 {
         tab(root, cx, false);
         let now = at(root, cx);
         if gone.first() == Some(&now) {

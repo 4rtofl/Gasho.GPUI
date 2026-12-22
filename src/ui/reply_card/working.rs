@@ -1179,7 +1179,7 @@ mod window_tests {
     /// Where Tab goes round the window, of the places that begin with `to`.
     fn tab_through(root: &Entity<Root>, cx: &mut VisualTestContext, to: &str) -> Vec<String> {
         let mut gone = Vec::new();
-        for _ in 0..40 {
+        for _ in 0..100 {
             tab(root, cx, false);
             let now = at(root, cx);
             if gone.first() == Some(&now) {

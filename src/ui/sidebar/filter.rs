@@ -22,6 +22,7 @@ use super::super::anim::{self, HoverColorsExt, Timing, TransitionExt, mix_oklab}
 use super::super::enter;
 use super::super::icons::icon;
 use super::super::scrollbar::ScrollbarsExt;
+use super::super::tab_stops::{KeyedExt, Stop, act};
 use super::super::theme::{
     FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, SURFACE, SURFACE_RAISED, TwShadow, TwText, border,
 };
@@ -87,7 +88,7 @@ pub(in crate::ui) fn items(choices: &[RepoChoice], manual_offered: bool) -> Vec<
 }
 
 /// The menu's button, `on` while the list is narrowed or grouped, with the menu while `open`.
-pub(super) fn button(on: bool, open: Option<Filter>, cx: &Context<Root>) -> impl IntoElement + use<> {
+pub(super) fn button(on: bool, open: Option<Filter>, stop: &Stop, cx: &Context<Root>) -> impl IntoElement + use<> {
     let below = open.as_ref().is_some_and(|f| f.below);
     div()
         .relative()
@@ -103,6 +104,14 @@ pub(super) fn button(on: bool, open: Option<Filter>, cx: &Context<Root>) -> impl
                     cx.listener(|this, _, _, cx| {
                         this.sidebar.filter_pressed = false;
                         this.toggle_filter(cx);
+                    }),
+                )
+                .keyed(
+                    stop,
+                    act(cx, |this, _, cx| {
+                        this.toggle_filter(cx);
+                        // Opened by a key, its first item is highlighted, as Radix's menu.
+                        this.sidebar.filter_highlight = Some(0);
                     }),
                 ),
         )
