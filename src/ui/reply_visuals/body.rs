@@ -292,6 +292,15 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
                 .collect();
             let currency = spec["currency"].as_str().unwrap_or("USD").to_owned();
             let frames = candle_frames(bars.len());
+            let price = Format {
+                style: Style::Currency,
+                currency: Some(currency.clone()),
+                ..Format::default()
+            };
+            let volume = Format {
+                compact: true,
+                ..Format::default()
+            };
             let chart = CandlestickChart::new(id)
                 .data(bars)
                 .symbol(text(spec, "symbol"))
@@ -302,11 +311,6 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
                 .price_precision(currency_digits(&currency))
                 .currency(currency)
                 .height(280.)
-                .locale(if *i18n::in_use() == JAPANESE {
-                    CandlestickLocale::JaJp
-                } else {
-                    CandlestickLocale::EnUs
-                })
                 .labels(|l| {
                     l.no_data = i18n::text("visuals-candles-no-price").into();
                     // egpui fills the places in as it draws them.
@@ -331,6 +335,14 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md) -> Option<AnyElement> {
                 })
                 .compact(!md.wide)
                 .background(BACKGROUND());
+            // egpui knows Japanese and English alone: the dates are in English in the other languages.
+            let chart = if *i18n::in_use() == JAPANESE {
+                chart.locale(CandlestickLocale::JaJp)
+            } else {
+                chart
+                    .format_price(move |n| price.full(n))
+                    .format_volume(move |n| volume.full(n))
+            };
             let all = frames.iter().any(|(_, bars)| bars.is_none());
             let chart = chart.timeframes(
                 frames
