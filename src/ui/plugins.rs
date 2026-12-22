@@ -8,7 +8,7 @@
 
 use crate::ui::theme::SURFACE;
 use crate::ui::theme::rgb;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 use std::rc::Rc;
@@ -76,6 +76,15 @@ pub(super) struct Pending {
     _timeout: Task<()>,
 }
 
+/// A setting asked to be changed: its key, and for a text or number setting, the text of its field as it was sent.
+struct Asked {
+    key: String,
+    typed: Option<String>,
+}
+
+/// Makes a command of its request's id.
+type Build = Box<dyn FnOnce(String) -> ClientToHub>;
+
 /// The input of a text or number setting, and the subscription that saves it on Enter and as it loses the focus.
 struct Field {
     input: Entity<TextInput>,
@@ -96,7 +105,9 @@ pub(super) struct Plugins {
     /// By plugin id and setting key: why a setting could not be changed, said under it (gasho-web's `SettingRow`).
     pub(super) setting_errors: HashMap<(String, String), SharedString>,
     /// By plugin id: the setting its command waited for changes.
-    setting_sent: HashMap<String, String>,
+    setting_sent: HashMap<String, Asked>,
+    /// By plugin id: the changes of its settings that wait for the command before them, the last of each setting.
+    changes: HashMap<String, VecDeque<(Asked, Build)>>,
     /// The plugins whose settings are open.
     open: HashSet<String>,
     /// By plugin id and setting key.
@@ -121,6 +132,7 @@ impl Plugins {
             errors: HashMap::new(),
             setting_errors: HashMap::new(),
             setting_sent: HashMap::new(),
+            changes: HashMap::new(),
             open: HashSet::new(),
             fields: HashMap::new(),
             all: None,
@@ -136,11 +148,18 @@ impl Plugins {
         std::iter::once(&self.search).chain(self.fields.values().map(|f| &f.input))
     }
 
-    /// What was waited for will not be answered: the connection is gone. 「すべて更新」 does not go on.
+    /// What was waited for will not be answered: the connection is gone. The settings' changes that waited are not sent
+    /// on the next one, and 「すべて更新」 does not go on.
     pub(super) fn connection_lost(&mut self) {
+        const LOST: &str = "接続が切れました。";
         let requests: Vec<String> = self.pending.values().map(|p| p.request_id.clone()).collect();
         for request_id in requests {
-            self.finish(&request_id, false, Some("接続が切れました。".into()));
+            self.finish(&request_id, false, Some(LOST.into()));
+        }
+        for (plugin, changes) in self.changes.drain() {
+            for (asked, _) in changes {
+                self.setting_errors.insert((plugin.clone(), asked.key), LOST.into());
+            }
         }
         self.leave();
     }
@@ -156,9 +175,27 @@ impl Plugins {
         self.all.as_ref().is_some_and(|all| !all.is_finished())
     }
 
+    /// What 「すべて更新」 updates now: none that is being removed, as its card shows no update.
+    pub(super) fn update_targets(&self, live: &Live) -> Vec<UpdateTarget> {
+        let removed = self.grid.removal.hidden();
+        let mut targets = plugin::update_targets(&live.machines.plugins, live.machines.catalog.as_ref());
+        targets.retain(|t| !removed.contains(&t.id));
+        targets
+    }
+
+    /// The text last sent, or waiting to be, for the setting `key` of `plugin`.
+    fn asked_text(&self, plugin: &str, key: &str) -> Option<&str> {
+        let waiting = self.changes.get(plugin).into_iter().flatten().map(|(asked, _)| asked);
+        (self.setting_sent.get(plugin).into_iter())
+            .chain(waiting)
+            .rfind(|asked| asked.key == key)?
+            .typed
+            .as_deref()
+    }
+
     /// Ends the wait for `request_id`: it went (`ok`), or not for `why` (if it says). A failure is kept for the plugin, as
-    /// what was asked when `why` is none; but 「すべて更新」 keeps how the plugin it updates went. The plugin and what it
-    /// was asked, if it was waited for.
+    /// what was asked when `why` is none; but 「すべて更新」 keeps how the plugin it updates went. One not removed is
+    /// shown as installed again. The plugin and what it was asked, if it was waited for.
     fn finish(&mut self, request_id: &str, ok: bool, why: Option<String>) -> Option<(String, Op)> {
         let plugin = self
             .pending
@@ -173,8 +210,14 @@ impl Plugins {
         if !ok && !in_all {
             let error = why.unwrap_or_else(|| pending.op.failure().to_owned());
             self.fail(&plugin, pending.op, error.into());
-        } else {
-            self.setting_sent.remove(&plugin);
+        } else if let Some(asked) = self.setting_sent.remove(&plugin)
+            && let Some(typed) = asked.typed
+            && let Some(field) = self.fields.get_mut(&(plugin.clone(), asked.key))
+        {
+            field.saved = typed;
+        }
+        if !ok && pending.op == Op::Remove {
+            self.grid.removal.sent.remove(&plugin);
         }
         Some((plugin, pending.op))
     }
@@ -182,7 +225,7 @@ impl Plugins {
     /// Says why `op` failed: under the setting it changed, else on the plugin's card.
     fn fail(&mut self, plugin: &str, op: Op, error: SharedString) {
         match self.setting_sent.remove(plugin).filter(|_| op == Op::Setting) {
-            Some(key) => self.setting_errors.insert((plugin.to_owned(), key), error),
+            Some(asked) => self.setting_errors.insert((plugin.to_owned(), asked.key), error),
             None => self.errors.insert(plugin.to_owned(), error),
         };
     }
@@ -244,9 +287,8 @@ impl Root {
             timer.await;
             this.update(cx, |this, cx| {
                 const NO_ANSWER: &str = "応答がありませんでした。";
-                if this.plugins.finish(&id, false, Some(NO_ANSWER.into())).is_some() {
-                    this.plugins_update_all_step(cx);
-                    cx.notify();
+                if let Some((plugin, _)) = this.plugins.finish(&id, false, Some(NO_ANSWER.into())) {
+                    this.plugin_free(&plugin, cx);
                 }
             })
             .ok();
@@ -287,14 +329,17 @@ impl Root {
         };
         if result.ok && op == Op::Remove {
             self.plugins.forget(&plugin);
-        }
-        if !result.ok && op == Op::Remove {
-            // The grid shows it again, with why on its card.
-            self.plugins.grid.removal.sent.remove(&plugin);
+            self.plugins.changes.remove(&plugin);
         }
         if result.ok && matches!(op, Op::Put | Op::Update) {
             self.grid_done(&plugin, op == Op::Put, cx);
         }
+        self.plugin_free(&plugin, cx);
+    }
+
+    /// `plugin` waits for no command now: what waited for that goes on.
+    fn plugin_free(&mut self, plugin: &str, cx: &mut Context<Self>) {
+        self.send_plugin_changes(plugin, cx);
         self.plugins_update_all_step(cx);
         cx.notify();
     }
@@ -311,7 +356,8 @@ impl Root {
     }
 
     /// Goes on with 「すべて更新」: once none is being updated, sends the next plugin's `plugin.update`, skipping those
-    /// updated or removed meanwhile, and going on past one that cannot be sent.
+    /// updated or removed meanwhile, leaving for later those that wait for another command, and going on past one that
+    /// cannot be sent.
     fn plugins_update_all_step(&mut self, cx: &mut Context<Self>) {
         if !self.plugins.updating_all() {
             return;
@@ -320,14 +366,17 @@ impl Root {
             let Screen::Connected(live) = &self.screen else {
                 return;
             };
-            let still: HashSet<String> = plugin::update_targets(&live.machines.plugins, live.machines.catalog.as_ref())
-                .into_iter()
-                .map(|t| t.id)
-                .collect();
-            let Some(all) = &mut self.plugins.all else {
+            let still: HashSet<String> = (self.plugins.update_targets(live).into_iter()).map(|t| t.id).collect();
+            let Plugins {
+                all: Some(all),
+                pending,
+                ..
+            } = &mut self.plugins
+            else {
                 return;
             };
-            let Some(target) = all.begin_next(|t| still.contains(&t.id)) else {
+            let next = all.begin_next_free(|t| still.contains(&t.id), |t| pending.contains_key(&t.id));
+            let Some(target) = next else {
                 break;
             };
             let id = target.id.clone();
@@ -337,13 +386,12 @@ impl Root {
                 |request_id| ClientToHub::PluginUpdate { request_id, plugin: id },
                 cx,
             );
-            let Some(all) = &mut self.plugins.all else {
+            let (Some(all), Some(sent)) = (&mut self.plugins.all, sent) else {
                 return;
             };
             match sent {
-                Some(Ok(request_id)) => all.sent(request_id),
-                Some(Err(why)) => all.send_failed(&why),
-                None => all.send_failed("ほかの変更が終わるのを待っています。"),
+                Ok(request_id) => all.sent(request_id),
+                Err(why) => all.send_failed(&why),
             }
         }
         cx.notify();
@@ -380,52 +428,76 @@ impl Root {
     }
 
     fn set_plugin_setting(&mut self, plugin: &str, key: &str, value: Value, cx: &mut Context<Self>) {
-        if self.plugins.pending.contains_key(plugin) {
-            return;
-        }
-        let (id, key) = (plugin.to_owned(), key.to_owned());
-        self.plugins.setting_errors.remove(&(id.clone(), key.clone()));
-        self.plugins.setting_sent.insert(id.clone(), key.clone());
-        self.plugin_command(
-            plugin,
-            Op::Setting,
-            |request_id| ClientToHub::PluginSetting {
-                request_id,
-                plugin: id,
-                key,
-                value: Some(value),
-            },
-            cx,
-        );
+        self.save_plugin_setting(plugin, key, value, None, cx);
+    }
+
+    /// Saves `value` for a setting: `typed` in its field, if it has one.
+    fn save_plugin_setting(
+        &mut self,
+        plugin: &str,
+        key: &str,
+        value: Value,
+        typed: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let (id, setting) = (plugin.to_owned(), key.to_owned());
+        let build = move |request_id| ClientToHub::PluginSetting {
+            request_id,
+            plugin: id,
+            key: setting,
+            value: Some(value),
+        };
+        let key = key.to_owned();
+        self.change_plugin(plugin, Asked { key, typed }, Box::new(build), cx);
     }
 
     /// Stores a value shared by the clients of a plugin (its web part's `useSharedState`), as its settings are stored.
     #[cfg(feature = "just-chat")]
     pub(super) fn set_plugin_shared(&mut self, plugin: &str, key: &str, value: Value, cx: &mut Context<Self>) {
-        if self.plugins.pending.contains_key(plugin) {
-            return;
-        }
-        let (id, key) = (plugin.to_owned(), key.to_owned());
+        let (id, shared) = (plugin.to_owned(), key.to_owned());
+        let build = move |request_id| ClientToHub::PluginShared {
+            request_id,
+            plugin: id,
+            key: shared,
+            value,
+        };
         // Said under its control in the settings, as a setting's failure is.
-        self.plugins.setting_errors.remove(&(id.clone(), key.clone()));
-        self.plugins.setting_sent.insert(id.clone(), key.clone());
-        self.plugin_command(
-            plugin,
-            Op::Setting,
-            |request_id| ClientToHub::PluginShared {
-                request_id,
-                plugin: id,
-                key,
-                value,
-            },
-            cx,
-        );
+        let (key, typed) = (key.to_owned(), None);
+        self.change_plugin(plugin, Asked { key, typed }, Box::new(build), cx);
+    }
+
+    /// Sends the change of a setting once `plugin` waits for no other command (gasho-web sends each at once), in place
+    /// of one of the same setting that waits still.
+    fn change_plugin(&mut self, plugin: &str, asked: Asked, build: Build, cx: &mut Context<Self>) {
+        self.plugins
+            .setting_errors
+            .remove(&(plugin.to_owned(), asked.key.clone()));
+        let changes = self.plugins.changes.entry(plugin.to_owned()).or_default();
+        changes.retain(|(other, _)| other.key != asked.key);
+        changes.push_back((asked, build));
+        self.send_plugin_changes(plugin, cx);
+    }
+
+    /// Sends the next change of the settings of `plugin` that waits, unless it waits for a command: one that cannot be
+    /// sent is said under its setting, and the next is.
+    fn send_plugin_changes(&mut self, plugin: &str, cx: &mut Context<Self>) {
+        while !self.plugins.pending.contains_key(plugin)
+            && let Some((asked, build)) = self.plugins.changes.get_mut(plugin).and_then(VecDeque::pop_front)
+        {
+            // Why the change before it of the same setting failed.
+            self.plugins
+                .setting_errors
+                .remove(&(plugin.to_owned(), asked.key.clone()));
+            self.plugins.setting_sent.insert(plugin.to_owned(), asked);
+            self.plugin_command(plugin, Op::Setting, build, cx);
+        }
     }
 
     /// Saves what was typed for a text or number setting: on Enter, and as it loses the focus (`onBlur`) when something
-    /// was typed since it was last saved (`typed`).
+    /// was typed since it was last saved, or it could not be (`typed`); not while the same is being saved already.
     fn save_plugin_text(&mut self, plugin: &str, key: &str, typed: bool, cx: &mut Context<Self>) {
-        let Some(field) = self.plugins.fields.get(&(plugin.to_owned(), key.to_owned())) else {
+        let at = (plugin.to_owned(), key.to_owned());
+        let Some(field) = self.plugins.fields.get(&at) else {
             return;
         };
         let input = field.input.read(cx);
@@ -433,7 +505,11 @@ impl Root {
             return;
         }
         let text = input.text().to_owned();
-        if typed && text == field.saved {
+        let done = match self.plugins.asked_text(plugin, key) {
+            Some(asked) => text == asked,
+            None => typed && text == field.saved && !self.plugins.setting_errors.contains_key(&at),
+        };
+        if done {
             return;
         }
         let Screen::Connected(live) = &self.screen else {
@@ -450,7 +526,7 @@ impl Root {
             Some(SettingKind::Number { .. }) => match plugin::parse_number(&text) {
                 Ok(value) => value,
                 Err(why) => {
-                    (self.plugins.setting_errors).insert((plugin.to_owned(), key.to_owned()), why.into());
+                    self.plugins.setting_errors.insert(at, why.into());
                     cx.notify();
                     return;
                 }
@@ -458,10 +534,12 @@ impl Root {
             Some(SettingKind::String { .. }) => Value::String(text.clone()),
             _ => return,
         };
-        if let Some(field) = self.plugins.fields.get_mut(&(plugin.to_owned(), key.to_owned())) {
-            field.saved = text;
+        // As it is saved: "09" is 9.
+        let saved = plugin::setting_text(Some(&value));
+        if saved != text {
+            field.input.update(cx, |input, cx| input.set_text(&saved, cx));
         }
-        self.set_plugin_setting(plugin, key, value, cx);
+        self.save_plugin_setting(plugin, key, value, Some(saved), cx);
     }
 
     /// Opens or folds a plugin's settings. Opened, each text or number setting has an input with its value now.
@@ -646,7 +724,7 @@ pub(super) fn update_all_button(label: String, running: bool, enabled: bool, lay
 
 /// What 「すべて更新」 says: how many it can update, or which one it is updating.
 pub(super) fn update_all_label(plugins: &Plugins, count: usize) -> (String, bool) {
-    match plugins.all.as_ref().and_then(|all| all.progress()) {
+    match (plugins.all.as_ref()).and_then(|all| all.progress().or_else(|| all.waiting())) {
         Some((index, total, target)) => (format!("更新しています（{index}/{total}）：{}", target.name), true),
         None => (format!("すべて更新（{count}）"), false),
     }
@@ -1007,9 +1085,11 @@ mod tests {
                 // gasho-hub's why, as it checks the manifest's `max`.
                 root.plugins.setting_errors.clear();
                 waiting(root, "github", "r1", Op::Setting, cx);
-                root.plugins
-                    .setting_sent
-                    .insert("github".to_owned(), "limit".to_owned());
+                let asked = Asked {
+                    key: "limit".to_owned(),
+                    typed: None,
+                };
+                root.plugins.setting_sent.insert("github".to_owned(), asked);
                 root.plugins_result(
                     "r1",
                     &result(json!({"ok": false, "error": "10 以下にしてください。"})),
@@ -1110,6 +1190,17 @@ mod tests {
             kept(root, "limit", json!(6), cx);
             assert_eq!(text_of(root, "limit", cx), "6");
             assert!(root.plugins.pending.is_empty() && root.plugins.setting_errors.is_empty());
+
+            // Typed otherwise than gasho-hub tells it, it shows as it is kept.
+            type_in(root, "limit", "07", cx);
+            root.save_plugin_text("github", "limit", true, cx);
+            root.save_plugin_text("github", "limit", true, cx);
+            let (_, value, fourth) = next();
+            assert_eq!(value, json!(7));
+            kept(root, "limit", json!(7), cx);
+            answer(root, &fourth, true, cx);
+            assert_eq!(text_of(root, "limit", cx), "7");
+            assert!(root.plugins.pending.is_empty(), "the same is sent once");
 
             // Saved now: leaving the field sends nothing, and a change from another device shows in it.
             root.save_plugin_text("github", "limit", true, cx);

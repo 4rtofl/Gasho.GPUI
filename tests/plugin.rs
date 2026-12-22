@@ -538,6 +538,31 @@ fn update_all_skips_what_was_updated_or_removed_meanwhile_and_stops_when_the_scr
     assert!(all.failures.is_empty());
 }
 
+// 4rtofl/Gasho.Epic#1234 (6-11): one that waits for another command keeps its place, and is updated once it does not.
+#[test]
+fn update_all_leaves_for_later_what_waits_for_another_command() {
+    let mut all = UpdateAll::new(vec![target("a", "1.1.0"), target("b", "2.0.0"), target("c", "3.0.0")]);
+    let next = |all: &mut UpdateAll, busy: &[&str]| {
+        all.begin_next_free(|t| t.id != "c", |t| busy.contains(&t.id.as_str()))
+            .map(|t| t.id)
+    };
+    assert_eq!(next(&mut all, &["a"]), Some("b".into()));
+    assert_eq!(all.progress().map(|(i, n, _)| (i, n)), Some((1, 3)));
+    assert!(all.waiting().is_none(), "b is being updated");
+    all.sent("r1".into());
+    assert!(all.answered("r1", true, None));
+
+    // c was updated meanwhile: a alone is left, and waits.
+    assert_eq!(next(&mut all, &["a"]), None);
+    assert!(!all.is_finished() && all.progress().is_none() && all.failures.is_empty());
+    assert_eq!(all.waiting().map(|(i, n, t)| (i, n, t.id.as_str())), Some((3, 3, "a")));
+
+    assert_eq!(next(&mut all, &[]), Some("a".into()));
+    all.sent("r2".into());
+    assert!(all.answered("r2", true, None));
+    assert!(all.is_finished() && all.waiting().is_none());
+}
+
 #[test]
 fn a_plugin_gasho_took_in_and_a_second_theme_are_told_on_their_cards() {
     let infos: Vec<PluginInfo> = serde_json::from_value(json!([

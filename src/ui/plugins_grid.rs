@@ -369,7 +369,7 @@ pub(super) fn render(
     let catalog = live.machines.catalog.as_ref();
     let entries = plugin::plugin_entries(&live.machines.plugins, catalog, &grid.removal.hidden());
     let counts = plugin::tab_counts(&entries);
-    let targets = plugin::update_targets(&live.machines.plugins, catalog);
+    let targets = plugins.update_targets(live);
     let (all_label, running) = update_all_label(plugins, targets.len());
     let all_enabled = online && !running;
     let desktop = window.viewport_size().width >= px(DESKTOP);

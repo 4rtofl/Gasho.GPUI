@@ -661,6 +661,12 @@ impl UpdateAll {
         Some((self.total - self.queue.len(), self.total, target))
     }
 
+    /// The next to be updated while none is, as [`Self::progress`]: all that are left wait for another command.
+    pub fn waiting(&self) -> Option<(usize, usize, &UpdateTarget)> {
+        let target = self.queue.front().filter(|_| self.running.is_none())?;
+        Some((self.total - self.queue.len() + 1, self.total, target))
+    }
+
     /// Whether nothing is left to do.
     pub fn is_finished(&self) -> bool {
         self.queue.is_empty() && self.running.is_none()
@@ -679,12 +685,32 @@ impl UpdateAll {
     /// Takes the next target off the queue once none is being updated, to send its command; skips those that cannot
     /// be updated any more (`still` says no: updated or removed meanwhile).
     pub fn begin_next(&mut self, still: impl Fn(&UpdateTarget) -> bool) -> Option<UpdateTarget> {
+        self.begin_next_free(still, |_| false)
+    }
+
+    /// As [`Self::begin_next`], leaving for later those that wait for the answer to another command (`busy`): none
+    /// while all that are left do.
+    pub fn begin_next_free(
+        &mut self,
+        still: impl Fn(&UpdateTarget) -> bool,
+        busy: impl Fn(&UpdateTarget) -> bool,
+    ) -> Option<UpdateTarget> {
         if self.running.is_some() {
             return None;
         }
-        let target = std::iter::from_fn(|| self.queue.pop_front()).find(|t| still(t))?;
-        self.running = Some((target.clone(), None));
-        Some(target)
+        let mut at = 0;
+        while let Some(target) = self.queue.get(at) {
+            if !still(target) {
+                self.queue.remove(at);
+            } else if busy(target) {
+                at += 1;
+            } else {
+                let target = self.queue.remove(at)?;
+                self.running = Some((target.clone(), None));
+                return Some(target);
+            }
+        }
+        None
     }
 
     /// The command was sent as `request_id`.
