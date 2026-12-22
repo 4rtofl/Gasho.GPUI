@@ -667,6 +667,7 @@ pub(super) fn morphing_icon(
 mod tests {
     use std::time::{Duration, Instant};
 
+    use gasho_gpui::i18n::{ARABIC, use_language_on_this_thread};
     use gasho_gpui::motion::ease;
     use gpui::{point, size};
 
@@ -725,6 +726,9 @@ mod tests {
             (Turn::Quarter.icon(), Turn::Half.icon()),
             ("chevron-right", "chevron-down")
         );
+        // Pointing left at first, it goes the other way round to point down.
+        use_language_on_this_thread(&ARABIC);
+        assert_eq!((Turn::Quarter.open(), Turn::Half.open()), (-0.25, 0.5));
     }
 
     #[test]

@@ -2,8 +2,11 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
+use std::collections::BTreeMap;
+
 use gasho_gpui::i18n::{
-    ENGLISH, JAPANESE, Language, around, dates, dotted, listed, plain, resolve, use_language_on_this_thread,
+    ARABIC, ENGLISH, HEBREW, JAPANESE, Language, around, dates, dotted, listed, plain, reads_right_to_left, resolve,
+    use_language_on_this_thread,
 };
 
 /// A language with only one text of its own.
@@ -144,6 +147,63 @@ fn no_english_text_has_japanese_in_it() {
         .collect();
     assert!(japanese.is_empty(), "{japanese:#?}");
     assert!(files("ja").contains(is_japanese));
+}
+
+/// The texts of a language by their ids, as its files write them.
+fn written(tag: &str) -> BTreeMap<String, String> {
+    let mut texts: Vec<(String, String)> = Vec::new();
+    for line in files(tag).lines().filter(|line| !line.starts_with('#')) {
+        if let Some((id, text)) = line.split_once(" =").filter(|(id, _)| !id.starts_with(' ')) {
+            texts.push((id.to_owned(), text.to_owned()));
+        } else if let Some((_, text)) = texts.last_mut() {
+            text.push_str(line);
+        }
+    }
+    texts.into_iter().collect()
+}
+
+// That each text is there at all: scripts/check-translations.ts.
+#[test]
+fn what_japanese_words_say_is_said_in_arabic_and_in_hebrew_by_words_of_theirs() {
+    // The units large numbers are cut short with are K, M, B and T in both.
+    let shared = ["number-units"];
+    let japanese = written("ja");
+    for (tag, letters) in [("ar", '\u{0600}'..='\u{06ff}'), ("he", '\u{0590}'..='\u{05ff}')] {
+        let texts = written(tag);
+        let in_others: Vec<&String> = japanese
+            .iter()
+            .filter(|(id, text)| {
+                text.contains(|c: char| c.is_alphabetic() && is_japanese(c)) && !shared.contains(&id.as_str())
+            })
+            .filter(|(id, _)| !texts[*id].contains(|c: char| letters.contains(&c)))
+            .map(|(id, _)| id)
+            .collect();
+        assert!(in_others.is_empty(), "{tag}: {in_others:#?}");
+    }
+}
+
+#[test]
+fn arabic_and_hebrew_are_read_from_right_to_left() {
+    for (language, from_right) in [(&ARABIC, true), (&HEBREW, true), (&ENGLISH, false), (&JAPANESE, false)] {
+        use_language_on_this_thread(language);
+        assert_eq!(reads_right_to_left(), from_right, "{language:?}");
+    }
+}
+
+#[test]
+fn what_is_filled_in_is_marked_off_in_a_language_read_from_right_to_left_alone() {
+    const RUN: [&str; 1] = ["run = On { $where }, run { $command }.\n"];
+    static FROM_RIGHT: Language = Language::new("he", "", &RUN);
+    static FROM_LEFT: Language = Language::new("tlh", "", &RUN);
+    let run = |language: &'static Language| language.text_with("run", [("where", "a".into()), ("command", "b".into())]);
+    assert_eq!(run(&FROM_LEFT), "On a, run b.");
+    assert_eq!(run(&FROM_RIGHT), "On \u{2068}a\u{2069}, run \u{2068}b\u{2069}.");
+    // What is drawn there by itself is marked off by that: half a pair would be left on each side of it.
+    use_language_on_this_thread(&FROM_RIGHT);
+    assert_eq!(
+        around("run", "command", [("where", "a".into())]),
+        ("On \u{2068}a\u{2069}, run ".to_owned(), ".".to_owned())
+    );
 }
 
 #[test]

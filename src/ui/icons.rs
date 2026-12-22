@@ -730,6 +730,8 @@ pub fn icon(name: &'static str, size_px: f32, color: impl Into<Hsla>) -> Svg {
 
 #[cfg(test)]
 mod tests {
+    use gasho_gpui::i18n::{ARABIC, ENGLISH, use_language_on_this_thread};
+
     use super::*;
 
     /// Every Lucide icon gasho-web draws (its `lucide-react` imports in `apps/web/src`, at 42765dd, and the
@@ -892,6 +894,26 @@ mod tests {
                 !ICONS[..i].iter().any(|(n, _)| n == name),
                 "the icon {name} is defined twice"
             );
+        }
+    }
+
+    // 4rtofl/Gasho.Epic#1310.
+    #[test]
+    fn an_icon_that_points_along_the_line_is_the_other_way_round_where_the_line_is_read_from_the_right() {
+        let drawn = |name: &str| Icons.load(&path(name)).unwrap().expect(name).into_owned();
+        let from_left = |name: &str| {
+            use_language_on_this_thread(&ENGLISH);
+            drawn(name)
+        };
+        let from_right = |name: &str| {
+            use_language_on_this_thread(&ARABIC);
+            drawn(name)
+        };
+        for &name in ALONG_THE_LINE {
+            assert_ne!(from_left(name), from_right(name), "{name}");
+        }
+        for name in ["check", "rotate-cw", "chevron-down"] {
+            assert_eq!(from_left(name), from_right(name), "{name}");
         }
     }
 
