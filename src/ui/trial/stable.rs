@@ -4,11 +4,12 @@
 
 //! Gasho's side of [`super`]: none of the trial features.
 
+use egpui::SidebarLook;
 use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, Context, Div, Entity, InteractiveElement, IntoElement, ScrollHandle, SharedString,
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle, SharedString,
     StatefulInteractiveElement, Window,
 };
 
@@ -17,6 +18,7 @@ use super::super::fonts::{MonoText, mono_text};
 use super::super::input::TextInput;
 use super::super::pick_text::PickText;
 use super::super::plus_menu::PlusItem;
+use super::super::settings::Settings;
 use super::super::{Detail, Live, Root, SidebarState, sidebar};
 
 /// The open session's 「＋」 has no items beyond 「ファイルを添付」: the box keeps its attach button.
@@ -141,4 +143,33 @@ impl FileColors {
 /// …as is a code block.
 pub(in crate::ui) fn code_text(_: &Detail, _lang: &str, text: SharedString, _: &Context<Root>) -> MonoText {
     mono_text(text)
+}
+
+/// The sidebar's items are rows with their names (no sidebar-tiles), whatever `gpui.json` says…
+pub(in crate::ui) fn item_tiles(_: &Root, _: &Live, _: &SidebarLook, _: &Context<Root>) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn shows_item_tiles(_: &SidebarState) -> bool {
+    false
+}
+
+/// …which the keys do not come to…
+pub(in crate::ui) fn item_tile_stops(_: &Root, _: &App) -> Vec<FocusHandle> {
+    Vec::new()
+}
+
+pub(in crate::ui) fn item_tile_focused(_: &Root, _: &Window, _: &App) -> bool {
+    false
+}
+
+pub(in crate::ui) fn tab_item_tiles(_: &Root, _back: bool, _: &mut Window, _: &mut App) -> bool {
+    false
+}
+
+/// …and 設定 › サイドバー offers no other way to show them.
+pub(in crate::ui) const ITEM_LOOK: bool = false;
+
+pub(in crate::ui) fn item_look_card(_: &SidebarState, _: &Settings, _: &Context<Root>) -> Option<Div> {
+    None
 }
