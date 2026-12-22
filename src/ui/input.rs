@@ -962,6 +962,12 @@ impl TextInput {
         &self.placeholder
     }
 
+    /// Where its text was last painted, in what font and at what size.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(in crate::ui) fn painted(&self) -> Option<(Point<Pixels>, &gpui::Font, Pixels)> {
+        self.last_paint.as_ref().map(|p| (p.origin, &p.font, p.font_size))
+    }
+
     /// Whether the keys of a list over the field go to the screen.
     pub fn set_intercept(&mut self, on: bool) {
         self.intercept = on;

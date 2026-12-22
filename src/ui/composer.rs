@@ -3797,6 +3797,42 @@ mod chat_box_tests {
         }
     }
 
+    // gasho-web's box (CodeMirror's `editable` off while the working server is offline) has the browser's arrow over
+    // it, as over its placeholder: so has this one, which takes nothing, and the I-beam once it is online again.
+    #[test]
+    fn the_pointer_over_the_box_is_the_arrow_while_the_working_server_is_offline() {
+        use gpui::{CursorStyle, point, px};
+
+        use super::super::parts::cursor_at;
+
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        let over = |cx: &mut VisualTestContext| {
+            let field = root.read_with(cx, |root, _| root.inputs[INPUT].clone());
+            field.read_with(cx, |field, _| field.painted().expect("drawn").0) + point(px(4.), px(4.))
+        };
+        let connected = |connected: bool, cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!()
+                };
+                let mut machines = live.machines.list.to_vec();
+                machines[0].connected = connected;
+                live.machines.list = machines.into();
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+        let at = over(cx);
+        assert_eq!(cursor_at(cx, at), CursorStyle::IBeam, "online");
+        connected(false, cx);
+        let at = over(cx);
+        assert_eq!(cursor_at(cx, at), CursorStyle::Arrow, "offline");
+        connected(true, cx);
+        let at = over(cx);
+        assert_eq!(cursor_at(cx, at), CursorStyle::IBeam, "online again");
+    }
+
     // `prompt-input.tsx`'s `title` of the send button, by the pointer (4rtofl/Gasho.Epic#1139): 停止（Esc） while it
     // stops the agent, else 予約 while a time is picked for the message (`sendLabel`), 実行 for a shell command, or 送信.
     #[test]
