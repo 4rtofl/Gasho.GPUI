@@ -3412,7 +3412,7 @@ mod tests {
                 root.set_home_kind("permission", true, cx);
                 assert_eq!(
                     root.settings.home_kinds.error.as_ref().map(SharedString::as_str),
-                    Some("gasho-hub に接続していません")
+                    Some(gasho_gpui::state::NOT_CONNECTED)
                 );
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();

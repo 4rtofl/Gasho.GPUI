@@ -1899,9 +1899,7 @@ mod dialog_tests {
         let (root, cx) = screen(app);
         type Fail = fn(&mut Root, &mut Context<Root>);
         let failures: [(&str, Fail); 3] = [
-            ("gasho-hub に接続していません", |root, cx| {
-                root.check_latest(cx)
-            }),
+            (NOT_CONNECTED, |root, cx| root.check_latest(cx)),
             (
                 "更新を始められませんでした: 処理中の命令があります",
                 |root, cx| {
