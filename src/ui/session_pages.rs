@@ -17,7 +17,7 @@ use gasho_gpui::reply_turns;
 use gasho_gpui::senju;
 use gasho_gpui::state::{
     CODEX, MachineHookEvent, MachineInfo, PermissionDecision, PermissionRequestInfo, SessionInfo, SessionProfile,
-    SessionStatus, SkillInfo, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn,
+    SessionStatus, SkillInfo, TitleState, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn, TurnTitle,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
@@ -304,16 +304,21 @@ fn turn_after(turns: &[TranscriptTurn], i: usize) -> Option<usize> {
 }
 
 /// A post as the pages take it: a turn that begins where the next turn does (`index`), so that the turn before it
-/// ends there; its time, the event as what it was asked, and the session's last reply as its answer.
-fn post_turn(run: &AutomationRun, index: u64, offset: i64) -> TranscriptTurn {
+/// ends there; its time, and what its tick and its row in the list say: 「{name} が動いた」 of the Reaction `name`, over
+/// 「出来事：…」 (gasho-web's `PagePost`).
+fn post_turn(run: &AutomationRun, name: &str, index: u64, offset: i64) -> TranscriptTurn {
     TranscriptTurn {
         index,
         uuid: format!("{POST_UUID}{}", run.id),
         ts: Some(iso_time(run.at)),
-        prompt: event_text(&run.event, offset),
+        prompt: format!("出来事：{}", event_text(&run.event, offset)),
         end_ts: run.finished_at.map(iso_time),
         answer: run.summary.clone(),
-        title: None,
+        title: Some(TurnTitle {
+            text: format!("{name} が動いた"),
+            state: TitleState::Done,
+            by: "haiku".into(),
+        }),
     }
 }
 
@@ -482,6 +487,7 @@ impl Live {
         let at: Vec<Option<f64>> = turns.iter().map(|t| t.ts.as_deref().and_then(parse_iso)).collect();
         let order = reactions::interleave(&at, &posts.iter().map(|r| r.at).collect::<Vec<_>>());
         let offset = gasho_gpui::local_time::offset_seconds((now_ms() / 1000.) as i64);
+        let name = reaction.map_or("", |(_, a)| a.name.as_str());
         let mut pages = Vec::with_capacity(order.len() + 1);
         let mut places = Vec::with_capacity(order.len() + 1);
         for (k, item) in order.iter().enumerate() {
@@ -495,7 +501,7 @@ impl Live {
                         reactions::Item::Turn(j) => Some(turns[j].index),
                         reactions::Item::Post(_) => None,
                     });
-                    pages.push(post_turn(posts[p], next.unwrap_or(u64::MAX), offset));
+                    pages.push(post_turn(posts[p], name, next.unwrap_or(u64::MAX), offset));
                     places.push(Some(posts[p]));
                 }
             }

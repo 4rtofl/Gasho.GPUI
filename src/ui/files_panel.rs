@@ -1365,7 +1365,8 @@ fn breadcrumbs(
                 .child(
                     div()
                         .id(group.clone())
-                        .max_w_full()
+                        .debug_selector(move || format!("files-crumb-{index}"))
+                        .min_w_0()
                         .flex()
                         .items_center()
                         .gap(px(6.))
@@ -1397,7 +1398,7 @@ fn breadcrumbs(
                                     act(cx, move |this, _, cx| this.open_folder(by_key.clone(), cx)),
                                 ))
                         })
-                        .child(div().max_w_full().truncate().child(name.to_owned()))
+                        .child(div().min_w_0().child(name.to_owned()))
                         .focus_ring(Some(&stop.focus))
                         .button_outline(),
                 )
@@ -1405,11 +1406,11 @@ fn breadcrumbs(
         .when_some(file, |b, file| {
             b.child(separator()).child(
                 div()
+                    .debug_selector(|| "files-crumb-file".into())
                     .flex_none()
                     .max_w_full()
                     .px_1()
                     .py(px(2.))
-                    .truncate()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(FOREGROUND())
                     .child(file.to_owned()),
@@ -2532,6 +2533,7 @@ fn image_preview(
                 .items_center()
                 .gap_x_3()
                 .gap_y_2()
+                .text_color(MUTED_FG())
                 .when_some(natural, |b, natural| {
                     b.child(message(format!("{} × {} px", natural.width, natural.height), MUTED_FG()).tabular_nums())
                 })
@@ -3215,6 +3217,34 @@ mod tests {
         for name in ["cancel-file-create", "submit-file-create"] {
             let button = cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is drawn"));
             assert_eq!(button.size.height, px(36.), "{name}");
+        }
+    }
+
+    // gasho-web's `Breadcrumbs`: a name longer than the panel goes on to the next line (`break-all`), inside the panel.
+    #[test]
+    fn a_name_longer_than_the_panel_wraps_in_the_breadcrumbs() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        let name = format!("{}.md", "a-long-name-".repeat(20));
+        root.update(cx, |root, cx| {
+            root.open_file(format!("{name}/{name}"), cx);
+            root.panel_message(file(&format!("{name}/{name}"), "本文\n"), cx);
+        });
+        cx.run_until_parked();
+        let panel = cx.debug_bounds("panel-heading").expect("the panel's heading");
+        for crumb in ["files-crumb-1", "files-crumb-file"] {
+            let crumb = cx.debug_bounds(crumb).unwrap_or_else(|| panic!("{crumb} is drawn"));
+            assert!(
+                crumb.left() >= panel.left() && crumb.right() <= panel.right(),
+                "{crumb:?} in {panel:?}"
+            );
+            // All of it, on lines of 20px in `py-0.5`: one line holds no more characters than the panel is wide by 5px
+            // each, the narrowest the test's font could be.
+            let lines = (f32::from(crumb.size.height) - 4.) / 20.;
+            assert!(
+                lines >= (name.len() as f32 * 5. / f32::from(panel.size.width)).ceil() && lines >= 2.,
+                "{crumb:?}"
+            );
         }
     }
 

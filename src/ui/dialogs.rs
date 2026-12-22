@@ -858,21 +858,22 @@ impl Dialog {
                 let field = inputs[REACTION_NAME].read(cx);
                 let free = d.busy.is_none();
                 stops.push(control(Control::Close, free));
-                stops.push((Stop::Field(REACTION_NAME), true));
                 if d.picks_server(live) {
                     stops.push(control(Control::ReactionServer, free));
                 }
+                stops.push((Stop::Field(REACTION_NAME), true));
                 stops.push(control(reaction::EMOJI, free));
                 stops.push(control(Control::Cancel, free));
                 stops.push(control(
                     Control::Confirm,
-                    d.ready(field.text()) && !field.is_composing(),
+                    d.ready(field.text(), d.automations(live)) && !field.is_composing(),
                 ));
             }
             #[cfg(feature = "canary")]
             Self::Schedule(d) => {
                 let free = d.busy.is_none();
-                let today = gasho_gpui::schedule::day_of(d.now, d.offset);
+                let today = gasho_gpui::schedule::day_of(d.now, d.clock);
+                stops.push(control(Control::Close, free));
                 stops.push(control(
                     Control::ScheduleMonth(false),
                     free && d.month > gasho_gpui::schedule::first_of_month(today, 0),
@@ -1216,6 +1217,7 @@ fn title(
         .child(pressable(
             div()
                 .id("dialog-close")
+                .debug_selector(|| "dialog-close".into())
                 .flex_none()
                 .rounded(px(RADIUS_SM))
                 // The border its focus shows takes a pixel of the padding: it stays the same size.
@@ -1546,6 +1548,9 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                                         )
                                         .child(
                                             div()
+                                                .id(("registered-repo-path", i))
+                                                .debug_selector(|| "registered-repo-path".into())
+                                                .tooltip(super::tooltip::text(r.path.clone()))
                                                 .truncate()
                                                 .font_family(MONO)
                                                 .tw_text_xs()
@@ -4839,6 +4844,18 @@ mod root_tests {
         for field in ["repo-field-m1", "repo-field-m2"] {
             assert!(cx.debug_bounds(field).is_some(), "{field}");
         }
+    }
+
+    // gasho-web's `title` of a registered repository's path, which the list cuts.
+    #[gpui::test]
+    fn a_registered_repository_s_whole_path_is_said_under_the_pointer(app: &mut gpui::TestAppContext) {
+        let path = "/home/me/work/a-folder-of-folders/another-folder-in-it/and-the-repository-at-the-end";
+        let (_, cx) = repos_window(
+            app,
+            vec![json!({"id": "m1", "name": "box", "connected": true, "repos": [{"path": path}], "folderRepos": []})],
+        );
+        let (said, _) = super::super::tooltip::said_over(cx, "registered-repo-path").expect("the whole path");
+        assert_eq!(said, path);
     }
 
     // gasho-web's `MachineRepos`: a working server whose gasho-daemon tells no repositories (`repos` undefined) is too

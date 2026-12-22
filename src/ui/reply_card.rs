@@ -111,19 +111,20 @@ pub(super) fn background_in_conversation(live: &Live, paged: bool) -> bool {
         && shown()
 }
 
+/// The model a card says `session` runs: "Opus 5.5 CVP" while it runs in the Cyber Verification Program on an Opus, a
+/// Sonnet or a Mythos (the Beta feature cvp-model-label).
+pub(super) fn model_of(session: &SessionInfo) -> Option<SharedString> {
+    let name = reply_turns::model_label(session.model.as_deref())?;
+    let cvp = reply_turns::session_cvp(session, gasho_gpui::trial::CVP_MODEL_LABEL);
+    Some(reply_turns::cvp_model_label(name, cvp).into())
+}
+
 /// What the cards of the open session say.
 pub(super) fn cards_of(live: &Live) -> Option<CardsOf> {
     let (machine, session) = live.open_session()?;
     let detail = live.detail.as_ref()?;
     Some(CardsOf {
-        // "Opus 5.5 CVP" while it runs in the Cyber Verification Program on an Opus, a Sonnet or a Mythos (the Beta
-        // feature cvp-model-label).
-        model: reply_turns::model_label(session.model.as_deref())
-            .map(|name| {
-                let cvp = reply_turns::session_cvp(session, gasho_gpui::trial::CVP_MODEL_LABEL);
-                reply_turns::cvp_model_label(name, cvp)
-            })
-            .map(Into::into),
+        model: model_of(session),
         speaker: SharedString::from(agent_speaker(session.agent()).to_owned()),
         can_send: machine.connected,
         agent: SharedString::from(session.agent().to_owned()),
@@ -143,7 +144,7 @@ pub(super) fn cards_of(live: &Live) -> Option<CardsOf> {
 /// conversation open (`detail`).
 pub(super) fn cards_of_post(machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> CardsOf {
     CardsOf {
-        model: reply_turns::model_label(session.model.as_deref()).map(Into::into),
+        model: model_of(session),
         speaker: SharedString::from(agent_speaker(CLAUDE).to_owned()),
         can_send: false,
         agent: SharedString::from(CLAUDE),

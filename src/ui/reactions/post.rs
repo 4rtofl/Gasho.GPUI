@@ -10,14 +10,16 @@
 
 use gasho_gpui::automation::{AutomationRun, event_text, skip_text};
 use gasho_gpui::state::{CLAUDE, MachineInfo};
-use gpui::{AnyElement, ClipboardItem, Context, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
 
 use super::super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
 use super::super::badge::{Tone, badge};
 use super::super::detail::{self, chat_px};
 use super::super::icons::icon;
+use super::super::markdown_view::COPIED_FOR;
+use super::super::reply_card;
 use super::super::session_tabs::mark_of;
-use super::super::theme::{AMBER_400, FOREGROUND, MUTED_FG, Ping, TwText, alpha, rgb};
+use super::super::theme::{AMBER_400, EMERALD, FOREGROUND, MUTED_FG, Ping, TwText, alpha, rgb};
 use super::super::{Detail, Root};
 
 /// What a post's page shows of its run.
@@ -157,7 +159,7 @@ fn answer(post: &Post<'_>, detail: &Detail, scale: f32, cx: &Context<Root>) -> i
     // What the copy button copies (gasho-web's `copyText`): the reply, or why it started nothing.
     let copied = run.summary.clone().or_else(|| skipped.map(str::to_owned));
     let session = (run.session_id.as_deref()).and_then(|id| post.machine.sessions.iter().find(|s| s.session_id == id));
-    let model = session.and_then(|s| s.model.clone());
+    let model = session.and_then(reply_card::model_of);
     let (status, status_color) = if skipped.is_some() {
         ("見送り", rgb(AMBER_400))
     } else {
@@ -194,6 +196,8 @@ fn answer(post: &Post<'_>, detail: &Detail, scale: f32, cx: &Context<Root>) -> i
     // A session it started that is no longer there (gasho-web's 「終了したセッション」).
     let ended = open.is_none() && run.session_id.is_some();
     let copy_id = SharedString::from(format!("post-copy-{}", run.id));
+    // ✓ for a while once it was copied, as a reply's card has.
+    let was_copied = detail.copied.as_deref() == Some(copy_id.as_ref());
     let footer = div()
         .ml(px(-8.))
         .flex()
@@ -203,11 +207,19 @@ fn answer(post: &Post<'_>, detail: &Detail, scale: f32, cx: &Context<Root>) -> i
         .when_some(copied, |b, text| {
             b.child(
                 card_button(copy_id.clone())
+                    .debug_selector(|| "post-copy".into())
                     .tooltip(super::super::tooltip::text("コピー"))
-                    .child(
-                        icon("copy", 15., MUTED_FG()).group_hover_now(copy_id.clone(), |s| s.text_color(FOREGROUND())),
-                    )
-                    .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))),
+                    .child(if was_copied {
+                        div()
+                            .debug_selector(|| "post-copied".into())
+                            .child(icon("code-check", 15., rgb(EMERALD)))
+                    } else {
+                        div().child(
+                            icon("code-copy", 15., MUTED_FG())
+                                .group_hover_now(copy_id.clone(), |s| s.text_color(FOREGROUND())),
+                        )
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| this.copy_code(&copy_id, &text, COPIED_FOR, cx))),
             )
         })
         .when_some(open, |b, (machine, session)| {
@@ -263,7 +275,14 @@ fn answer(post: &Post<'_>, detail: &Detail, scale: f32, cx: &Context<Root>) -> i
                                 .text_color(FOREGROUND())
                                 .child("Claude"),
                         )
-                        .children(model.map(|m| div().tw_text_xs().text_color(MUTED_FG()).child(m))),
+                        .children(model.map(|m| {
+                            let selector = format!("post-model-{m}");
+                            div()
+                                .debug_selector(move || selector)
+                                .tw_text_xs()
+                                .text_color(MUTED_FG())
+                                .child(m)
+                        })),
                 )
                 .child(
                     div()

@@ -639,9 +639,17 @@ pub(super) fn chevron(
     color: impl Into<Hsla>,
     tween: Tween,
 ) -> Transitioned<Svg> {
-    icon(turn.icon(), size, color).with_transition(id, if open { turn.open() } else { 0. }, tween, |icon, turned| {
-        icon.with_transformation(Transformation::rotate(percentage(turned)))
-    })
+    let id = id.into();
+    let name = id.clone();
+    icon(turn.icon(), size, color).with_transition(
+        id,
+        if open { turn.open() } else { 0. },
+        tween,
+        move |icon, turned| {
+            icon.debug_selector(|| format!("{name}-turned-{:.0}", turned * 360.))
+                .with_transformation(Transformation::rotate(percentage(turned)))
+        },
+    )
 }
 
 /// Lucide's `from` while not `active` and `to` while it is, `size` across, each turning into the other (gasho-web's

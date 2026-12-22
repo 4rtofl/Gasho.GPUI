@@ -566,10 +566,10 @@ fn the_working_server_a_reaction_is_made_on_is_picked_by_the_keys(app: &mut Test
     open_new_reaction(&root, cx, 2);
     let mut stops = vec![Stop::Field(REACTION_NAME)];
     stops.extend(controls([
-        Control::ReactionServer,
         Control::Choices(0),
         Control::Cancel,
         Control::Close,
+        Control::ReactionServer,
     ]));
     assert_eq!(round(&root, cx), stops, "「作成する」 waits for a name");
 
