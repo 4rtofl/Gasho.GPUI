@@ -5,7 +5,7 @@
 //! The keys in the fields of a plugin's settings: ↑ and ↓ in a number's, as in gasho-web's `<input type="number">`, and
 //! Tab, which goes on from each.
 
-use gpui::{Entity, FocusHandle, Focusable, TestAppContext, VisualTestContext, px, size};
+use gpui::{Entity, FocusHandle, Focusable, Modifiers, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::json;
 
 use super::super::anim::set_motion_reduced;
@@ -113,13 +113,48 @@ fn the_arrows_leave_a_text_as_it_is(app: &mut TestAppContext) {
 
 // The screen gives the keys back to the window as it is drawn, but for a field it shows.
 #[gpui::test]
-fn a_field_has_the_keys_until_tab_goes_on_or_another_category_shows(app: &mut TestAppContext) {
+fn a_field_has_the_keys_until_tab_goes_on(app: &mut TestAppContext) {
     let (root, cx) = window(app);
     focus(&root, cx, "size");
     cx.simulate_keystrokes("tab");
     assert!(focused(&root, cx, "token"), "the next one");
     cx.simulate_keystrokes("shift-tab");
     assert!(focused(&root, cx, "size"));
+}
+
+#[gpui::test]
+fn a_field_no_longer_shown_has_the_keys_no_more(app: &mut TestAppContext) {
+    let (root, cx) = window(app);
+    let shown = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        root.update(cx, |root, cx| root.open_plugin_settings("word", cx));
+        redraw(root, cx);
+        focus(root, cx, "size");
+        handle(root, cx, "size")
+    };
+    let left = |root: &Entity<Root>, cx: &mut VisualTestContext, field: &FocusHandle| {
+        redraw(root, cx);
+        cx.update(|window, _| !field.is_focused(window))
+    };
+
+    let field = shown(&root, cx);
     root.update(cx, |root, _| root.settings.show_sidebar());
-    assert!(!focused(&root, cx, "size"), "it is no longer there");
+    assert!(left(&root, cx, &field), "another category");
+
+    // Folded, its fields are drawn on, with no height.
+    let field = shown(&root, cx);
+    let section = cx.debug_bounds("plugin-settings-word").expect("drawn");
+    cx.simulate_click(point(section.center().x, section.top() + px(30.)), Modifiers::none());
+    assert!(left(&root, cx, &field), "folded");
+    cx.update(|window, cx| window.focus(&field, cx));
+    assert!(left(&root, cx, &field), "folded, it takes them no more");
+
+    let field = shown(&root, cx);
+    root.update(cx, |root, cx| {
+        let Screen::Connected(live) = &mut root.screen else {
+            panic!("expected connected screen");
+        };
+        live.machines.plugins[0].enabled = false;
+        root.plugin_fields(cx);
+    });
+    assert!(left(&root, cx, &field), "turned off");
 }
