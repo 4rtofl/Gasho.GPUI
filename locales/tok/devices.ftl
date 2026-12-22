@@ -10,6 +10,9 @@ devices-title = ilo
 # The headings over the cards of the working servers and over the list of the browsers.
 devices-machines = ilo pali
 devices-browsers = ilo lipu
+# The ＋ buttons beside those two headings, under the pointer.
+devices-add-machine = o kama jo e ilo pali
+devices-add-browser = o kama jo e ilo lipu
 devices-shown-once-connected = mi linja tawa ilo lawa Gasho la ona li kama lon ni.
 devices-no-machines = ilo pali li lon ala
 devices-no-senju = Senju li lon ala
@@ -52,6 +55,8 @@ devices-latest-unknown = mi sona ala e nanpa sin
 devices-all-latest = ale li sin
 # { $ago }: how long ago, such as 5 minutes ago.
 devices-checked = mi alasa: { $ago }
+# The button that checks, under the pointer.
+devices-check-now = o alasa e nanpa sin lon tenpo ni
 
 ## The steps of an update
 
@@ -78,6 +83,8 @@ devices-hub-version-unknown = gasho-hub · mi sona ala e nanpa
 devices-version-unknown = mi sona ala e nanpa
 devices-not-connected-yet = ona li linja ala
 devices-this-device = ilo ni
+# When a browser was last connected, under the pointer.
+devices-last-seen = linja pini
 # 「すべて更新」 updates it after the one it updates now.
 devices-queued = awen
 
@@ -113,11 +120,14 @@ devices-update-machine-title = sina wile ala wile sin e ilo gasho-daemon lon “
 devices-revert-machine-title = sina wile ala wile kepeken sin e ilo gasho-daemon { $version } lon “{ $name }”?
 devices-update-hub-title = sina wile ala wile sin e ilo lawa Gasho tawa { $version }?
 devices-revert-hub-title = sina wile ala wile kepeken sin e ilo lawa Gasho { $version }?
-devices-update-all-title = sina wile ala wile sin e ijo { $count } kepeken nasin?
+devices-update-all-title = sina wile ala wile sin e ijo { $count }?
+# { $version }: the one all of them go to.
+devices-update-all-title-to = sina wile ala wile sin e ijo { $count } tawa { $version }?
 devices-update-run = o sin
 devices-revert-run = o kepeken sin
 devices-update-starting = mi open…
 devices-changes-since = o lukin e ante tan { $version } lon ilo GitHub
+devices-changes-tip = o lukin e ante lon ilo GitHub
 # { $version } is already on the machine.
 devices-machine-switches = { $version } li lon ilo. mi ante tawa ona, li open sin e ilo gasho-daemon.
 devices-machine-installs = mi kama jo e { $version }, li lukin e ni: ona li ken ala ken open. ona li ken la mi ante, li open sin e ilo gasho-daemon. pakala li lon la mi ante e ala.
@@ -134,7 +144,7 @@ devices-hub-drains = pali ale pi tenpo ni (pana tawa tenpo pali, open, ilo sin) 
 devices-hub-restart = ona li open sin la (tenpo lili) sina ken ala linja tawa Gasho. tenpo pali li awen pali lon ilo pali.
 devices-hub-goes-back = nanpa sin li open pona ala la (ona li pini lon insa pi 1 min) nanpa pini li kama sin.
 devices-hub-reloads = lipu open li linja sin la ona li lukin sin e lipu sin. toki sina li lon poki sitelen la ona li wile sona e ni: ona o lukin sin anu seme.
-devices-update-all-note = mi open lon sewi. nanpa pini li pini la mi sin e nanpa kama. ijo li pakala la mi ante ala e ona, li awen sin e ante. sina tawa lipu ante la mi awen ala.
+devices-update-all-note = mi sin e ona tan sewi tawa anpa. tenpo pali li pini ala. sina tawa lipu ante la mi sin ala e ante.
 
 ## Why an update did not go
 
@@ -143,9 +153,8 @@ devices-start-unconfirmed = mi sona ala e ni: ona li open ala open.
 devices-start-failed = mi ken ala open e pali sin.
 # Before ": " and the reason.
 devices-start-failed-why = mi ken ala open e pali sin
-# { $why }: a sentence, such as devices-result-unknown.
+# { $why }: a sentence, such as common-result-lost.
 devices-not-started = mi ken ala open e pali sin tawa { $version }. { $why }
-devices-result-unknown = linja tawa ilo lawa Gasho li pakala. tan ni la mi sona ala e pini.
 devices-gave-up = mi sin tawa { $version }. 10 min li pini, taso ona li pini ala. mi awen ala, li tawa ijo kama.
 
 ## The dialogs that rename a device and take its registration back
@@ -177,6 +186,8 @@ devices-code-expired = tenpo li pini
 devices-code-again = o pali e nimi len sin
 devices-register-browser = o open e ilo Gasho lon ilo ante, o pana e nimi len ni.
 devices-register-machine = o pali e nimi lawa ni lon ilo ona.
+# The button beside the code, under the pointer.
+devices-register-copy = o pali sama e nimi len
 
 ## Claude Codes started outside Gasho (src/outside.rs)
 

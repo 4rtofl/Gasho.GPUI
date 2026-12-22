@@ -32,8 +32,8 @@ use super::super::theme::{
 };
 use super::super::{HEADING_NEW, HEADING_TITLE, Live, Root, Route, SETTINGS_QUERY, headings};
 use super::{
-    EFFORTS, Page, agent_effort_name, agent_efforts, agent_models, offers, offers_fable, scrolled_page, sections,
-    selected_model, shows_default_agent,
+    EFFORTS, Page, agent_effort_name, agent_efforts, agent_models, default_model_name, offers, scrolled_page, sections,
+    shows_default_agent,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -211,7 +211,7 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
         },
     ]);
     if let Some(server) = server {
-        let model = selected_model(server.default_model.as_deref(), offers_fable(machines)).map(|m| m.name());
+        let model = default_model_name(machines, server.default_model.as_deref());
         let effort = EFFORTS
             .iter()
             .find(|(id, ..)| Some(*id) == server.default_effort.as_deref())
@@ -279,8 +279,13 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             tile: VIOLET_600,
             value,
             default: false,
-            scope: Some(every_device()),
-            words: String::new(),
+            // With the card of how the items show, which this device keeps, each card says where it is kept.
+            scope: (!super::super::trial::ITEM_LOOK).then(every_device),
+            words: if super::super::trial::ITEM_LOOK {
+                i18n::text("settings-item-look-words").into()
+            } else {
+                String::new()
+            },
         });
     }
     let plugins = super::super::plugins::with_settings(live);
@@ -897,6 +902,8 @@ mod tests {
         assert_eq!(ids(&search(&rows, "opus")), [Category::Claude]);
         assert_eq!(ids(&search(&rows, "ＥＦＦＯＲＴ　ｆａｂｌｅ")), [Category::Claude]);
         assert_eq!(ids(&search(&rows, "15px 見本")), [Category::Display]);
+        assert_eq!(ids(&search(&rows, "ベル")), [Category::Notify]);
+        assert_eq!(ids(&search(&rows, "プラグインの API")), [Category::About]);
         // NFKC, as gasho-web's: half-width katakana, with their (han)dakuten, and circled numbers.
         assert_eq!(ids(&search(&rows, "ｵﾌ")), [Category::Notify]);
         assert_eq!(ids(&search(&rows, "ﾊﾞｰｼﾞｮﾝ")), [Category::About]);

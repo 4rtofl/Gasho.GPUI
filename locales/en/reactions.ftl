@@ -11,6 +11,7 @@ reactions-automations = Automations
 reactions-automations-list = All automations
 reactions-automations-none = There are no automations. To make one, ask for it in a session, such as “When a PR is reviewed, run /auto-review-triage.”
 reactions-with-chrome = With Chrome
+reactions-with-chrome-tip = The sessions it starts have Claude in Chrome
 reactions-draft = Draft (what it does and when isn’t decided yet)
 # { $conditions }: the conditions below, with common-comma between them.
 reactions-conditions = Conditions: { $conditions }
@@ -38,6 +39,7 @@ reactions-older-daemon = gasho-daemon is outdated on { $names }, so the automati
 reactions-not-found = This Reaction can’t be found. It was deleted, or its working server is offline.
 reactions-chat-preparing = Getting the conversation ready…
 reactions-chat-failed = Couldn’t get the conversation ready.
+reactions-offline = { $server } is offline. You can continue the conversation once it connects.
 reactions-intro-draft = Decide in this conversation what it does and when. For example, write “When a review requests changes on a PR in 4rtofl/Gasho.Epic, run /auto-review-triage in its worktree.”
 reactions-intro = In this conversation, you can change its event, conditions, and prompt, or pause it. What it did is posted here each time it runs.
 reactions-pause = Pause
@@ -62,6 +64,7 @@ reactions-name-empty = Enter a name.
 reactions-name-long = Names can be up to { $max } characters long.
 reactions-name-taken = This working server already has a Reaction with that name.
 reactions-not-created = Couldn’t create it.
+reactions-not-run = Couldn’t run it.
 
 ## What starts it (src/automation.rs)
 
@@ -152,7 +155,8 @@ reactions-sort-automation = Sort: Automation
 reactions-sort-reaction = Sort: Reaction
 reactions-name-deleted = { $name } (deleted)
 reactions-history-not-loaded = Couldn’t load the history.
-reactions-failed = It didn’t work.
+# { $server }: the working server whose records could not be read, and { $why } such as the text above.
+reactions-history-failed = { $server }: { $why }
 
 ## A post in its conversation
 

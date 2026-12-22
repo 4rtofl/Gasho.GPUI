@@ -46,6 +46,7 @@ composer-chat-placeholder = o sitelen e toki…
 composer-read-only = ilo Gasho la sina ken ala sitelen
 # A badge: what is written is a shell command.
 composer-shell = nimi lawa
+composer-shell-tip = sitelen li open kepeken “!” la ona li nimi lawa. ilo Claude Code li pali e ona
 # The send button, under the pointer.
 composer-send = o pana
 composer-send-run = o pali
@@ -116,13 +117,10 @@ composer-schedule-cancel = o pana ala
 # Takes away a message that failed.
 composer-schedule-dismiss = o weka
 # The message being written is to be sent at once again.
-composer-schedule-clear = o weka e tenpo kama
 composer-schedule-no-files = toki li jo e lipu la ona li ken ala awen e tenpo kama. o weka e lipu, anu o weka e tenpo kama.
 composer-schedule-past = tenpo ni li pini. o wile e tenpo ante.
 composer-schedule-not-kept = mi ken ala awen e tenpo kama.
-composer-schedule-not-kept-why = mi ken ala awen e tenpo kama: { $error }
 composer-schedule-not-canceled = mi ken ala weka e ona.
-composer-schedule-not-canceled-why = mi ken ala weka e ona: { $error }
 # The dialog that picks the time.
 composer-schedule-heading = pana lon tenpo kama
 composer-schedule-edit-heading = o ante e tenpo pana

@@ -479,10 +479,26 @@ pub fn unregister_plan(machines: &[MachineInfo], kept: &Kept, machine: &str, pat
     }
 }
 
+/// Whether `path` is a folder where gasho-daemon keeps a Reaction's conversation (`reactions/<id>` in its state folder):
+/// a conversation's, one beside it (of a Reaction removed since), or one named for a Reaction (gasho-web's
+/// `isReactionFolder`).
+fn is_reaction_folder(machine: &MachineInfo, path: &str) -> bool {
+    let reactions = || machine.automations.iter().flatten();
+    let parent_end = |path: &str| path.rfind('/').unwrap_or(0);
+    let parent = &path[..parent_end(path)];
+    let among_them = basename(parent) == "reactions";
+    machine
+        .sessions
+        .iter()
+        .filter(|s| s.automation_id.is_some() || reactions().any(|r| r.chat_session_id.as_ref() == Some(&s.session_id)))
+        .any(|s| s.cwd == path || (among_them && s.cwd[..parent_end(&s.cwd)] == *parent))
+        || (among_them && reactions().any(|r| r.id == basename(path)))
+}
+
 /// [`worktrees`], then the worktrees `kept` that have no session now, in the order kept, as gasho-web's
-/// `worktreesByLastUse` lists them: one of a working server not listed, or in a registered repository (whose list tells
-/// whether it is still there) is left out. One whose sessions do not tell the folder it was started from (they are
-/// gone) is nested under the folder kept.
+/// `worktreesByLastUse` lists them: one of a working server not listed, in a registered repository (whose list tells
+/// whether it is still there) or of a Reaction's conversation is left out. One whose sessions do not tell the folder it
+/// was started from (they are gone) is nested under the folder kept.
 pub fn worktrees_with(machines: &[MachineInfo], kept: &Kept) -> Vec<WorktreeEntry> {
     let mut list: Vec<WorktreeEntry> = Vec::new();
     let mut at = HashMap::<(&str, &str), usize>::new();
@@ -577,7 +593,7 @@ pub fn worktrees_with(machines: &[MachineInfo], kept: &Kept) -> Vec<WorktreeEntr
             .iter()
             .flatten()
             .any(|repo| Some(&repo.path) == r.repo_folder.as_ref());
-        if at.contains_key(&k) || registered {
+        if at.contains_key(&k) || registered || is_reaction_folder(machine, &r.path) {
             continue;
         }
         at.insert(k, list.len());
@@ -684,6 +700,16 @@ pub fn remember_order(order: Vec<String>, saved: &[String]) -> Vec<String> {
         .cloned()
         .collect();
     order.into_iter().chain(rest).collect()
+}
+
+/// `ids` with `id` put back where it was in `before`: before the first of those that followed it there, or last when none
+/// of them is in `ids`. The others stay in the order of `ids`, however they moved since (gasho-web's `putBack`).
+pub fn put_back(ids: &[String], id: &str, before: &[String]) -> Vec<String> {
+    let after = before.iter().position(|x| x == id).map_or(0, |at| at + 1);
+    let mut ids: Vec<String> = ids.iter().filter(|x| *x != id).cloned().collect();
+    let at = ids.iter().position(|x| before[after..].contains(x));
+    ids.insert(at.unwrap_or(ids.len()), id.to_owned());
+    ids
 }
 
 /// A repository the list can be narrowed to: one a worktree is in, on one working server (gasho-web's `RepoChoice`).

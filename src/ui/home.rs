@@ -52,8 +52,8 @@ use super::sortable::{Mode, Sorter};
 use super::stat_card::{self, CHART_BLUE, CardTrend, StatCard, stat_card, tile_surface};
 use super::tab_stops;
 use super::theme::{
-    AMBER, AMBER_300, AMBER_400, EMERALD, FOREGROUND, MUTED_FG, NEUTRAL_400, PRIMARY, PRIMARY_FG, RADIUS_2XL,
-    RADIUS_LG, RADIUS_XL, RING, SURFACE, TwShadow, TwText, VIOLET, VIOLET_200, alpha, with_ring,
+    AMBER, AMBER_300, AMBER_400, BACKGROUND, EMERALD, FOREGROUND, MUTED_FG, NEUTRAL_400, PRIMARY, PRIMARY_FG,
+    RADIUS_2XL, RADIUS_LG, RADIUS_XL, RING, SURFACE, TwShadow, TwText, VIOLET, VIOLET_200, alpha, with_ring,
 };
 use super::theme::{CYAN, CYAN_200, NEUTRAL_200, NEUTRAL_500, NEUTRAL_600, NEUTRAL_800};
 use super::tooltip;
@@ -477,12 +477,9 @@ pub fn render_home(
                 .items_center()
                 .gap_2()
                 .when(root.home_tiles.ids != TILE_IDS, |b| {
-                    b.child(
+                    b.child(focusable_button(
                         div()
                             .id("home-reset-order")
-                            .hover_group("home-reset-order")
-                            .track_focus(&root.home_tiles.reset.handle)
-                            .track_scroll(&root.home_tiles.reset.layout)
                             .flex()
                             .items_center()
                             .gap(px(6.))
@@ -492,25 +489,18 @@ pub fn render_home(
                             .tw_text_sm()
                             .text_color(MUTED_FG())
                             .cursor_pointer()
+                            .hover_group("home-reset-order")
                             .hover_now(|b| b.text_color(FOREGROUND()))
-                            .focus(|b| b.bg(SURFACE()).text_color(FOREGROUND()))
-                            .child({
-                                let lit = root.home_tiles.reset.handle.is_focused(window);
-                                icon("rotate-ccw", 16., rgb(if lit { FOREGROUND() } else { MUTED_FG() }))
-                                    .group_hover_now("home-reset-order", |s| s.text_color(FOREGROUND()))
-                            })
+                            .child(
+                                icon("rotate-ccw", 16., MUTED_FG())
+                                    .group_hover_now("home-reset-order", |s| s.text_color(FOREGROUND())),
+                            )
                             .child(i18n::text("home-reset-order"))
-                            .tooltip(tooltip::text(i18n::text("home-reset-order-tip")))
-                            .on_click(cx.listener(|this, _, window, cx| this.reset_home_tiles(window, cx)))
-                            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                                if !event.keystroke.modifiers.modified()
-                                    && matches!(event.keystroke.key.as_str(), "enter" | "space")
-                                {
-                                    this.reset_home_tiles(window, cx);
-                                    cx.stop_propagation();
-                                }
-                            })),
-                    )
+                            .tooltip(tooltip::text(i18n::text("home-reset-order-tip"))),
+                        &root.home_tiles.reset,
+                        |this, window, cx| this.reset_home_tiles(window, cx),
+                        cx,
+                    ))
                 })
                 .when(launch.is_none(), |b| {
                     let focus = buttons.borrow_mut().button(HEADER, "launch".into(), cx);
@@ -529,7 +519,6 @@ pub fn render_home(
                             .tw_text_sm()
                             .font_weight(FontWeight::MEDIUM)
                             .cursor_pointer()
-                            .hover_now(|b| b.opacity(0.9))
                             .child(icon("plus", 16., PRIMARY_FG()))
                             .child(i18n::text("home-new-session")),
                         &focus,
@@ -1308,12 +1297,31 @@ impl Root {
         } else {
             stops[0].clone()
         };
+        // The sidebar's items come before the home's own, where they are tiles the keys come to: Tab goes from the last
+        // of them on to the home, and past the home's last tile, or back from its first control, round to them.
+        let items = super::trial::item_tile_stops(self, cx);
+        let on_item = items.iter().position(|focus| focus.is_focused(window));
+        if let Some(at) = on_item {
+            let next = if m.shift { at.checked_sub(1) } else { Some(at + 1) };
+            if let Some(focus) = next.and_then(|i| items.get(i)) {
+                window.focus(focus, cx);
+                return true;
+            }
+        }
+        let round = match on_item {
+            Some(_) => None,
+            None if m.shift => items.last(),
+            None => items.first(),
+        };
         if self.notifications.focus.contains_focused(window, cx) {
             // egpui's buttons and cards are stops of the window: Tab goes among them by its order, and leaves them for
             // the tiles.
             tab_stops::step(m.shift, window, cx);
             if !self.notifications.focus.contains_focused(window, cx) {
-                edge.focus(None, &self.home_scroll, window, cx);
+                match round.filter(|_| m.shift) {
+                    Some(item) => window.focus(item, cx),
+                    None => edge.focus(None, &self.home_scroll, window, cx),
+                }
             }
             focus_ring::moved_by_key(window, cx);
             return true;
@@ -1328,6 +1336,10 @@ impl Root {
             window.focus(&self.focus, cx);
             left_tiles = true;
         }
+        if let Some(item) = round.filter(|_| !m.shift) {
+            window.focus(item, cx);
+            return true;
+        }
 
         // The notifications come before the tiles: Tab comes into them first, at the first of their stops, and Shift+Tab
         // from the first tile at the last.
@@ -1338,7 +1350,10 @@ impl Root {
             left_tiles && stops.focus_last(window, cx)
         };
         if !entered {
-            edge.focus(None, &self.home_scroll, window, cx);
+            match round.filter(|_| left_tiles) {
+                Some(item) => window.focus(item, cx),
+                None => edge.focus(None, &self.home_scroll, window, cx),
+            }
         }
         true
     }
@@ -1571,8 +1586,8 @@ fn render_notifications(
             m.drag_elastic = 0.35;
             m.drag_distance = 3.;
             m.drag_throw = true;
-            m.icon_gap = 8.;
-            m.description_line_height = None;
+            m.icon_gap = 10.;
+            m.description_line_height = Some(1.375);
             m.description_lines = Some(2);
             m.title_ellipsis = true;
             m.focus_as_border = true;
@@ -1609,6 +1624,8 @@ fn render_notifications(
         .track_focus(&state.focus)
         // Let the enclosing tile receive the drop when a tile is dragged over the cards.
         .when(!cx.has_active_drag(), |b| b.block_mouse_except_scroll())
+        // For what a notification says, which inherits it: egpui's `description_lines` cuts it without 「…」.
+        .text_ellipsis()
         .child(stack)
         .into_any_element()
 }
@@ -1629,6 +1646,7 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
         tokens.by_kind.cache_read,
     ];
     let whole = div()
+        .relative()
         .flex()
         .h(px(8.))
         .gap(px(2.))
@@ -1645,7 +1663,9 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
                         .flex_basis(px(*n as f32 / tokens.total as f32 * width))
                         .bg(rgb(color))
                 }),
-        );
+        )
+        // gpui cuts to a rectangle only: the tile's ground over the corners `rounded-full` cuts.
+        .child(egpui::focus::outline(px(4.), 4., 0., BACKGROUND().into()));
     let legend = div()
         .flex()
         .flex_col()
@@ -1880,10 +1900,13 @@ fn render_operations(
                     .debug_selector(|| "screen-operations".into())
                     .cursor_pointer()
                     .hover_now(|b| b.bg(white(0x0a)))
-                    .child(div().mt(px(2.)).child(icon(
-                        if shown { "chevron-down" } else { "chevron-right" },
+                    .child(div().mt(px(2.)).child(anim::chevron(
+                        SharedString::from(format!("screen-chevron-{key}")),
+                        anim::Turn::Quarter,
+                        shown,
                         14.,
                         NEUTRAL_500(),
+                        Tween::TRANSITION,
                     ))),
                 &focus,
                 move |this, _, cx| {
@@ -2498,9 +2521,10 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod home_window_tests {
-    use gpui::{Entity, TestAppContext, VisualTestContext};
+    use gpui::{Entity, TestAppContext, VisualTestContext, size};
     use serde_json::json;
 
+    use super::super::detail::layer_tests::Written;
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
     use super::*;
@@ -2721,6 +2745,57 @@ mod home_window_tests {
         }
     }
 
+    // 4rtofl/Gasho.Epic#1239 (V2), as the browser's `line-clamp-2` of what a notification says in gasho-web. Nothing
+    // else of the notifications is cut, in the smallest window either.
+    #[test]
+    fn what_a_notification_says_past_two_lines_is_cut_with_an_ellipsis_and_nothing_else_is() {
+        const SHORT: &str = "直しました";
+        let long = "ログインの画面を直し、試験を足しました。".repeat(40);
+        for window in [size(px(1280.), px(800.)), size(px(720.), px(480.))] {
+            let written = std::sync::Arc::new(Written::default());
+            let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+            let (root, cx) = home(&mut app, true);
+            cx.simulate_resize(window);
+            let at = now() - 5.5 * HOUR;
+            let show = |notifications: &[(&str, &str)], cx: &mut VisualTestContext| {
+                let notifications = notifications
+                    .iter()
+                    .map(|(id, body)| {
+                        serde_json::from_value(json!({
+                            "id": id, "machine": "m1", "sessionId": "s1", "at": at, "kind": "done",
+                            "title": "終わりました", "body": body
+                        }))
+                        .unwrap()
+                    })
+                    .collect();
+                root.update(cx, |root, _| {
+                    root.chat_text_size = gasho_gpui::config::CHAT_TEXT_MAX;
+                    let Screen::Connected(live) = &mut root.screen else {
+                        panic!("expected connected screen");
+                    };
+                    live.machines.notifications = notifications;
+                });
+                redraw(&root, cx);
+            };
+            show(&[], cx);
+            show(&[("n1", SHORT), ("n2", &long)], cx);
+            assert!(cx.debug_bounds("notification-n2").is_some(), "the cards are drawn");
+            assert!(written.cut(&long), "{window:?}");
+            let time = relative_time(at, now());
+            for whole in [
+                SHORT,
+                "終わりました",
+                time.as_str(),
+                "新しい通知はありません",
+                "通知（2）",
+                "すべて既読",
+                "すべて表示",
+            ] {
+                assert!(!written.cut(whole), "{whole} in {window:?}");
+            }
+        }
+    }
+
     // gasho-web's `<Tile className="px-2 pb-2">` of the notifications: 16px over the cards, as any tile's, and 8px at
     // their sides and under them, so that their titles have room.
     #[test]
@@ -2808,6 +2883,27 @@ mod home_window_tests {
         press(&root, cx, 0);
         assert_eq!(stops(&root, cx).len(), 1);
         assert!(cx.debug_bounds("screen-calls").is_none());
+
+        // Its ▼ turns a quarter over 150ms as it closes (`transition-transform`, `-rotate-90`), from pointing down to
+        // pointing right.
+        let drawn_after = |root: &Entity<Root>, cx: &mut VisualTestContext, ms: u64| {
+            cx.executor().advance_clock(std::time::Duration::from_millis(ms));
+            redraw(root, cx);
+        };
+        press(&root, cx, 0);
+        let key = root.read_with(cx, |root, _| root.home_tiles.screen_open.iter().next().cloned());
+        let chevron = format!("screen-chevron-{}", key.expect("the open row"));
+        let turned = |cx: &mut VisualTestContext, degrees: u32| {
+            cx.debug_bounds(format!("{chevron}-turned-{degrees}").leak()).is_some()
+        };
+        drawn_after(&root, cx, 200);
+        assert!(turned(cx, 90), "open");
+        press(&root, cx, 0);
+        assert!(!turned(cx, 0), "not at once");
+        drawn_after(&root, cx, 75);
+        assert!(!turned(cx, 90) && !turned(cx, 0), "on its way");
+        drawn_after(&root, cx, 100);
+        assert!(turned(cx, 0), "closed");
 
         // A call opens the session.
         press(&root, cx, 0);

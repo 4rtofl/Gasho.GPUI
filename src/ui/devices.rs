@@ -13,7 +13,7 @@ use gasho_gpui::{
     bulk_update::{self, UpdateAll, UpdateTarget},
     hub::{self, DeviceInfo, PairingCode},
     i18n,
-    state::{ClientToHub, CommandResult},
+    state::{ClientToHub, CommandResult, not_connected},
     usage::now_ms,
 };
 use gpui::{
@@ -32,6 +32,7 @@ use super::{
     icons::icon,
     input::TextInput,
     theme::{BACKGROUND, FOREGROUND, MONO, MUTED_FG, RADIUS_XL, border},
+    tooltip,
 };
 
 pub(super) mod cards;
@@ -123,6 +124,7 @@ enum DeviceReply {
 pub(super) struct Devices {
     /// The devices registered, as gasho-hub listed them.
     rows: Option<Vec<DeviceInfo>>,
+    /// Why they were not read, which shows in the browsers' place.
     error: Option<String>,
     http: Option<DeviceHttp>,
     reload: bool,
@@ -131,7 +133,8 @@ pub(super) struct Devices {
     redraw_at: Cell<f64>,
     pending: HashMap<String, (UpdateTarget, f64)>,
     started: HashMap<Option<String>, String>,
-    /// 「すべて更新」: the run under way, or the last one, whose failures the rows keep saying until the next.
+    /// 「すべて更新」: the run under way, or the last one, whose failures the cards say until the next or until the screen
+    /// is left.
     all: Option<UpdateAll>,
     /// Where the page is scrolled to.
     pub(super) scroll: ScrollHandle,
@@ -176,7 +179,7 @@ impl Devices {
         }
     }
 
-    /// Leaving the screen: the one being updated goes on, the rest are not started.
+    /// Leaving the screen: the one being updated goes on, the rest are not started, and the failures are forgotten.
     pub(super) fn leave(&mut self) {
         if let Some(all) = &mut self.all {
             all.cancel();
@@ -242,6 +245,7 @@ impl Root {
         let given_up = self.devices.pending.len() != pending;
         if given_up {
             let waiting: Vec<String> = self.devices.pending.keys().cloned().collect();
+            let open = self.devices_open();
             match self
                 .update_dialog()
                 .filter(|d| d.request.as_ref().is_some_and(|r| !waiting.contains(r)))
@@ -251,7 +255,9 @@ impl Root {
                     d.request = None;
                     d.error = Some(i18n::text("common-no-reply").into());
                 }
-                None => self.devices.error = Some(i18n::text("devices-start-unconfirmed").into()),
+                None if open => self.notice = Some(i18n::text("devices-start-unconfirmed").into()),
+                // Of 「すべて更新」 left with the screen, which gasho-web does not tell of.
+                None => {}
             }
         }
         given_up || (self.devices_open() && now >= self.devices.redraw_at.get())
@@ -330,6 +336,8 @@ impl Root {
                     dialog.busy = false;
                     dialog.error = Some(error.into());
                 }
+                // Its dialog went with the screen it was over.
+                None if in_dialog => self.notice = Some(error.into()),
                 None => self.devices.error = Some(error),
             },
         }
@@ -513,11 +521,9 @@ impl Root {
     fn check_latest(&mut self, cx: &mut Context<Self>) {
         if let Screen::Connected(live) = &self.screen
             && matches!(live.link, Link::Online)
+            && let Err(error) = live.send(&ClientToHub::LatestCheck)
         {
-            self.devices.error = live
-                .send(&ClientToHub::LatestCheck)
-                .err()
-                .map(|error| error.to_string());
+            self.notice = Some(error.to_string().into());
             cx.notify();
         }
     }
@@ -529,10 +535,10 @@ impl Root {
         }
         let request_id = self.request_id();
         let Screen::Connected(live) = &self.screen else {
-            return Err(i18n::text("common-hub-not-connected").into());
+            return Err(not_connected().into());
         };
         if !matches!(live.link, Link::Online) {
-            return Err(i18n::text("common-hub-not-connected").into());
+            return Err(not_connected().into());
         }
         let message = match &target.machine {
             Some(machine) => ClientToHub::DaemonUpdate {
@@ -554,7 +560,6 @@ impl Root {
         if targets.is_empty() || self.devices.updating_all() {
             return;
         }
-        self.devices.error = None;
         self.devices.all = Some(UpdateAll::new(targets));
         self.update_all_step(cx);
     }
@@ -628,8 +633,9 @@ impl Root {
             } else if let Screen::Connected(live) = &mut self.screen {
                 live.dialog = None;
             }
-        } else if !result.ok && !in_all {
-            self.devices.error = Some(super::failed(&i18n::text("devices-start-failed-why"), result).to_string());
+        } else if !result.ok && !in_all && self.devices_open() {
+            // Off the screen, as `devices_tick`.
+            self.notice = Some(super::failed(&i18n::text("devices-start-failed-why"), result));
         }
         if result.ok {
             self.devices.started.insert(target.machine, target.version);
@@ -872,101 +878,122 @@ pub(super) fn render_update(
     cx: &Context<Root>,
 ) -> impl IntoElement {
     let busy = d.busy();
-    let (title, body, confirm): (String, Div, SharedString) =
-        match &d.ask {
-            UpdateAsk::One(target) => {
-                let (title, lines, from) = one_update_text(live, target);
-                let body = div()
-                    .mt_2()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .tw_text_sm()
-                    .text_color(MUTED_FG())
-                    .children(lines.into_iter().map(|line| div().child(line)))
-                    .children(from.map(|from| {
-                        let url = bulk_update::changes_url(target.machine.is_none(), &from, &target.version);
-                        changes_link("update-changes", &from, url, cx)
-                    }));
-                let label = i18n::text(if busy {
-                    "devices-update-starting"
-                } else if target.back {
-                    "devices-revert-run"
-                } else {
-                    "devices-update-run"
-                });
-                (title, body, label.into())
-            }
-            UpdateAsk::All(targets) => {
-                let items = bulk_update::items(&live.machines, targets);
-                let list =
+    let (title, body, confirm): (String, Div, SharedString) = match &d.ask {
+        UpdateAsk::One(target) => {
+            let (title, lines, from) = one_update_text(live, target);
+            let body = div()
+                .mt_2()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .tw_text_sm()
+                .text_color(MUTED_FG())
+                .children(lines.into_iter().map(|line| div().child(line)))
+                .children(from.map(|from| {
+                    let url = bulk_update::changes_url(target.machine.is_none(), &from, &target.version);
+                    changes_link("update-changes", &from, url, cx)
+                }));
+            let label = i18n::text(if busy {
+                "devices-update-starting"
+            } else if target.back {
+                "devices-revert-run"
+            } else {
+                "devices-update-run"
+            });
+            (title, body, label.into())
+        }
+        UpdateAsk::All(targets) => {
+            let items = bulk_update::items(&live.machines, targets);
+            let list = div()
+                .flex()
+                .flex_col()
+                .rounded(px(RADIUS_XL))
+                .border_1()
+                .border_color(border())
+                .bg(BACKGROUND())
+                .children(targets.iter().zip(&items).enumerate().map(|(i, (target, item))| {
+                    let glyph = if target.machine.is_some() { "monitor" } else { "server" };
+                    let versions = match &item.from {
+                        Some(from) => format!("{from} → {}", item.to),
+                        None => item.to.clone(),
+                    };
+                    let versions = note(versions)
+                        .id(("update-all-versions", i))
+                        .debug_selector(|| format!("update-all-versions-{i}"))
+                        .flex_none()
+                        .font_family(MONO);
+                    let versions = match item.changes.clone() {
+                        Some(url) => versions
+                            .cursor_pointer()
+                            .tooltip(tooltip::text(i18n::text("devices-changes-tip")))
+                            .hover_now(|s| s.underline().text_color(FOREGROUND()))
+                            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+                            .into_any_element(),
+                        None => versions.into_any_element(),
+                    };
+                    // What waits on it: gasho-web does not say it here.
+                    let inputs = (item.inputs > 0).then(|| {
+                        div()
+                            .debug_selector(|| format!("update-all-inputs-{i}"))
+                            .child(i18n::text_with(
+                                "devices-inputs-wait-one",
+                                [("count", i18n::plain(item.inputs))],
+                            ))
+                    });
+                    let requests = (item.requests > 0).then(|| {
+                        div()
+                            .debug_selector(|| format!("update-all-requests-{i}"))
+                            .child(i18n::text_with(
+                                "devices-requests-wait",
+                                [("count", i18n::plain(item.requests))],
+                            ))
+                    });
                     div()
                         .flex()
                         .flex_col()
-                        .rounded(px(RADIUS_XL))
-                        .border_1()
-                        .border_color(border())
-                        .bg(BACKGROUND())
-                        .children(items.iter().enumerate().map(|(i, item)| {
-                            let versions = match &item.from {
-                                Some(from) => format!("{from} → {}", item.to),
-                                None => item.to.clone(),
-                            };
-                            let detail = item.inputs > 0 || item.requests > 0 || item.changes.is_some();
-                            div()
-                                .px_3()
-                                .py_2()
-                                .when(i > 0, |b| b.border_t_1().border_color(border()))
+                        .gap_1()
+                        .px(px(14.))
+                        .py(px(10.))
+                        .when(i > 0, |b| b.border_t_1().border_color(border()))
+                        .child(
+                            row()
+                                .min_w_0()
+                                .gap(px(10.))
                                 .child(
-                                    row()
-                                        .flex_wrap()
-                                        .gap_x_2()
-                                        .text_color(FOREGROUND())
-                                        .child(div().font_weight(FontWeight::MEDIUM).child(item.name.clone()))
-                                        .child(note(versions).font_family(MONO)),
+                                    div()
+                                        .debug_selector(|| format!("update-all-icon-{i}"))
+                                        .flex_none()
+                                        .child(icon(glyph, 16., MUTED_FG())),
                                 )
-                                .when(detail, |b| {
-                                    b.child(
-                                        div()
-                                            .mt(px(2.))
-                                            .flex()
-                                            .flex_col()
-                                            .gap(px(2.))
-                                            .tw_text_xs()
-                                            .when(item.inputs > 0, |b| {
-                                                b.child(i18n::text_with(
-                                                    "devices-inputs-wait-one",
-                                                    [("count", i18n::plain(item.inputs))],
-                                                ))
-                                            })
-                                            .when(item.requests > 0, |b| {
-                                                b.child(i18n::text_with(
-                                                    "devices-requests-wait",
-                                                    [("count", i18n::plain(item.requests))],
-                                                ))
-                                            })
-                                            .children(item.from.as_ref().zip(item.changes.clone()).map(
-                                                |(from, url)| changes_link(("update-all-changes", i), from, url, cx),
-                                            )),
-                                    )
-                                })
-                        }));
-                let body = div()
-                    .mt_2()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .tw_text_sm()
-                    .text_color(MUTED_FG())
-                    .child(list)
-                    .child(div().child(bulk_update::all_note()));
-                (
-                    i18n::text_with("devices-update-all-title", [("count", i18n::plain(items.len()))]),
-                    body,
-                    i18n::text("devices-update-run").into(),
-                )
-            }
-        };
+                                .child(
+                                    div()
+                                        .debug_selector(|| format!("update-all-name-{i}"))
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_color(FOREGROUND())
+                                        .child(item.name.clone()),
+                                )
+                                .child(versions),
+                        )
+                        .children([inputs, requests].into_iter().flatten().map(|waits| waits.tw_text_xs()))
+                }));
+            let body = div()
+                .mt(px(14.))
+                .flex()
+                .flex_col()
+                .gap(px(14.))
+                .text_size(px(13.))
+                .text_color(MUTED_FG())
+                .child(list)
+                .child(div().child(bulk_update::all_note()));
+            (
+                bulk_update::all_title(&items),
+                body,
+                i18n::text("devices-update-run").into(),
+            )
+        }
+    };
     div()
         .flex()
         .flex_col()
@@ -1332,7 +1359,7 @@ mod dialog_tests {
                 assert_eq!(dialog(root), Some((None, None)));
                 // Not connected: it says so in the dialog, which stays open.
                 root.run_device_update(cx);
-                assert_eq!(dialog(root), Some((None, Some("gasho-hub に接続していません".into()))));
+                assert_eq!(dialog(root), Some((None, Some(not_connected().into()))));
 
                 // Sent: 「始めています…」 until the answer comes; a refusal shows in the dialog.
                 root.devices.pending.insert("r1".into(), (target.clone(), now_ms()));
@@ -1486,7 +1513,7 @@ mod dialog_tests {
                 assert!(!root.devices_tick(now + 9_000.));
                 assert!(root.devices_tick(now + 10_000.));
                 assert!(root.devices.pending.is_empty());
-                assert!(root.devices.error.is_some());
+                assert_eq!(root.notice.as_deref(), Some("更新の開始を確認できませんでした。"));
 
                 // Off the screen, nothing it shows is drawn.
                 if let Screen::Connected(live) = &mut root.screen {
@@ -1532,7 +1559,7 @@ mod dialog_tests {
                 assert!(open_rename(root).busy);
 
                 // gasho-hub refuses: the dialog stays, saying why, and the name can be sent again.
-                let refusal = "gasho-hub が 400 を返しました: 名前が長すぎます";
+                let refusal = "Gasho サーバーが 400 を返しました: 名前が長すぎます";
                 answer(root, Err(refusal.into()), cx);
                 let d = open_rename(root);
                 assert!(!d.busy);
@@ -1582,7 +1609,7 @@ mod dialog_tests {
                 root.close_modal(cx);
                 assert!(open_revoke(root).busy);
 
-                let refusal = "gasho-hub が 404 を返しました: 端末が見つかりません";
+                let refusal = "Gasho サーバーが 404 を返しました: 端末が見つかりません";
                 answer(root, Err(refusal.into()), cx);
                 let d = open_revoke(root);
                 assert!(!d.busy);
@@ -1751,6 +1778,244 @@ mod dialog_tests {
     /// Whether `a` and `b` are the same but for the half pixel a layout rounds to.
     fn near(a: gpui::Pixels, b: gpui::Pixels) -> bool {
         (a - b).abs() <= px(1.)
+    }
+
+    /// Whether what `selector` is has a `title`, which shows once the pointer rests on it.
+    fn titled(cx: &mut gpui::VisualTestContext, selector: &'static str) -> bool {
+        let at = bounds(cx, selector).center();
+        cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+        cx.executor().advance_clock(Duration::from_millis(600));
+        cx.run_until_parked();
+        let shown = cx.debug_bounds("tooltip").is_some();
+        cx.simulate_mouse_move(gpui::point(px(1.), px(1.)), None, gpui::Modifiers::none());
+        cx.run_until_parked();
+        shown
+    }
+
+    /// The Gasho server, to be updated to 1.61.0.
+    fn hub_target() -> UpdateTarget {
+        UpdateTarget {
+            machine: None,
+            name: "Gasho サーバー".into(),
+            version: "1.61.0".into(),
+            back: false,
+        }
+    }
+
+    fn refused() -> CommandResult {
+        CommandResult {
+            error: Some("処理中の命令があります".into()),
+            ..Default::default()
+        }
+    }
+
+    // gasho-web's `CardHeader`: a card's name is the page's own 16px, on a line of 24px.
+    #[gpui::test]
+    fn the_names_of_the_cards_are_16px(app: &mut gpui::TestAppContext) {
+        let (_root, cx) = screen(app);
+        for name in ["card-name-hub", "card-name-m1", "card-name-build"] {
+            assert_eq!(bounds(cx, name).size.height, px(24.), "{name}");
+        }
+    }
+
+    // gasho-web's `relativeTime` of no time.
+    #[test]
+    fn a_device_not_known_to_have_connected_shows_a_hyphen() {
+        assert_eq!(cards::last_seen(None, |_| unreachable!("no time to tell")), "-");
+        assert_eq!(cards::last_seen(Some(1.), |at| format!("{at}")), "1");
+    }
+
+    // gasho-web's `title`s of the buttons that are only an icon, of the code, and of a browser's last connection.
+    #[gpui::test]
+    fn the_buttons_without_words_say_what_they_do_under_the_pointer(app: &mut gpui::TestAppContext) {
+        let (root, cx) = screen(app);
+        offer_updates(&root, cx, 1000.);
+        for part in [
+            "devices-latest",
+            "devices-register-machine",
+            "devices-register-browser",
+            "devices-last-seen-beta",
+        ] {
+            assert!(titled(cx, part), "{part}");
+        }
+        cx.update(|window, cx| {
+            root.update(cx, |root, cx| {
+                root.open_device_register(RegisterTab::Browser, window, cx)
+            })
+        });
+        root.update(cx, |root, cx| {
+            let code = PairingCode {
+                code: "ABCD-EFGH".into(),
+                expires_at: now_ms() + 600_000.,
+            };
+            answer(root, Ok(DeviceReply::Pairing(code)), cx);
+        });
+        redraw(&root, cx);
+        redraw(&root, cx);
+        for part in ["register-code", "register-copy-copy"] {
+            assert!(titled(cx, part), "{part}");
+        }
+    }
+
+    // gasho-web's `ConfirmAll`: each on a line, its icon, its name, and its versions, which open its changes on GitHub;
+    // what waits on a working server is this app's own.
+    #[gpui::test]
+    fn the_dialog_of_update_all_has_each_on_a_line_with_its_changes_and_says_what_waits(
+        app: &mut gpui::TestAppContext,
+    ) {
+        let (root, cx) = screen(app);
+        root.update(cx, |root, _| {
+            if let Screen::Connected(live) = &mut root.screen {
+                live.machines.list[0].sessions = vec![gasho_gpui::state::SessionInfo {
+                    session_id: "s1".into(),
+                    pending_inputs: 2,
+                    ..Default::default()
+                }];
+            }
+        });
+        offer_updates(&root, cx, 1000.);
+        let all = bounds(cx, "devices-update-all");
+        cx.simulate_click(all.center(), gpui::Modifiers::none());
+        redraw(&root, cx);
+        redraw(&root, cx);
+        for (icon, name, versions) in [
+            ("update-all-icon-0", "update-all-name-0", "update-all-versions-0"),
+            ("update-all-icon-1", "update-all-name-1", "update-all-versions-1"),
+        ] {
+            let [icon, name, versions] = [icon, name, versions].map(|part| bounds(cx, part));
+            assert!(near(icon.center().y, name.center().y), "{icon:?} before {name:?}");
+            assert!(
+                near(versions.center().y, name.center().y),
+                "{versions:?} after {name:?}"
+            );
+            assert!(near(name.left() - icon.right(), px(10.)), "{icon:?} before {name:?}");
+            assert!(
+                near(versions.left() - name.right(), px(10.)),
+                "{versions:?} after {name:?}"
+            );
+        }
+        bounds(cx, "update-all-inputs-0");
+        for none in ["update-all-requests-0", "update-all-inputs-1", "update-all-requests-1"] {
+            assert!(cx.debug_bounds(none).is_none(), "{none} waits for nothing");
+        }
+        assert!(titled(cx, "update-all-versions-0"));
+        let hub = bounds(cx, "update-all-versions-1");
+        cx.simulate_click(hub.center(), gpui::Modifiers::none());
+        assert_eq!(
+            cx.opened_url().as_deref(),
+            Some("https://github.com/4rtofl/Gasho.Hub/compare/hub-v1.60.0...hub-v1.61.0")
+        );
+    }
+
+    // gasho-web's 「ブラウザ」 has only why the list was not read in its place: what else went wrong is said over the
+    // screen, and the browsers stay listed.
+    #[gpui::test]
+    fn what_was_not_sent_or_refused_is_said_over_the_screen_and_the_browsers_stay_listed(
+        app: &mut gpui::TestAppContext,
+    ) {
+        let (root, cx) = screen(app);
+        type Fail = fn(&mut Root, &mut Context<Root>);
+        let offline = not_connected();
+        let failures: [(&str, Fail); 3] = [
+            (&*offline, |root, cx| root.check_latest(cx)),
+            (
+                "更新を始められませんでした: 処理中の命令があります",
+                |root, cx| {
+                    root.devices.pending.insert("r1".into(), (hub_target(), now_ms()));
+                    root.devices_result("r1", &refused(), cx);
+                },
+            ),
+            ("更新の開始を確認できませんでした。", |root, _| {
+                (root.devices.pending).insert("r2".into(), (hub_target(), now_ms() - 20_000.));
+                assert!(root.devices_tick(now_ms()));
+            }),
+        ];
+        for (why, fail) in failures {
+            root.update(cx, |root, cx| {
+                root.notice = None;
+                fail(root, cx);
+                assert_eq!(root.notice.as_deref(), Some(why));
+                assert_eq!(root.devices.error, None, "{why}");
+            });
+            redraw(&root, cx);
+            redraw(&root, cx);
+            bounds(cx, "notice-text");
+            bounds(cx, "devices-browser-alpha");
+        }
+        root.update(cx, |root, cx| {
+            root.device_answered(false, Err("読めませんでした".into()), cx);
+            assert_eq!(root.devices.error.as_deref(), Some("読めませんでした"));
+        });
+        redraw(&root, cx);
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("devices-browser-alpha").is_none());
+    }
+
+    // gasho-web's `transition-[width] duration-1000` of the bar.
+    #[gpui::test]
+    fn the_bar_of_an_update_moves_to_its_new_width_over_a_second(app: &mut gpui::TestAppContext) {
+        let (root, cx) = screen(app);
+        let step = |cx: &mut gpui::VisualTestContext, step: &str| {
+            root.update(cx, |root, _| {
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.machines.list[0].update = serde_json::from_value(serde_json::json!({
+                        "canUpdate": true, "progress": {"version": "1.61.0", "step": step, "at": 0}
+                    }))
+                    .expect("an update under way");
+                }
+            });
+            redraw(&root, cx);
+        };
+        let filled = |cx: &mut gpui::VisualTestContext| f32::from(bounds(cx, "devices-summary-bar").size.width);
+        let after = |cx: &mut gpui::VisualTestContext, millis: u64| {
+            cx.executor().advance_clock(Duration::from_millis(millis));
+            redraw(&root, cx);
+            filled(cx)
+        };
+        // The second of the five steps, then the fourth: 20%, then 60%.
+        step(cx, "check");
+        let from = filled(cx);
+        assert!(from > 0.);
+        step(cx, "restart");
+        assert!((filled(cx) - from).abs() <= 1., "set off from {from}: {}", filled(cx));
+        let half = after(cx, 500);
+        let to = after(cx, 500);
+        assert!(from < half && half < to, "from {from}, {half}, to {to}");
+        assert!((to - 3. * from).abs() <= 2., "from {from} to {to}");
+    }
+
+    // gasho-web's failures of 「すべて更新」 are the screen's own: gone with it, and the one left to go on is not told of.
+    #[gpui::test]
+    fn leaving_the_screen_forgets_what_update_all_could_not_do(app: &mut gpui::TestAppContext) {
+        let (root, cx) = screen(app);
+        offer_updates(&root, cx, 1000.);
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("connected")
+            };
+            let mut all = UpdateAll::new(bulk_update::targets(&live.machines));
+            assert!(all.begin_next(&live.machines, Instant::now()).is_some());
+            all.send_failed("つながっていません");
+            assert!(all.begin_next(&live.machines, Instant::now()).is_some());
+            all.sent("r1".into());
+            root.devices.all = Some(all);
+            root.devices.pending.insert("r1".into(), (hub_target(), now_ms()));
+        });
+        redraw(&root, cx);
+        redraw(&root, cx);
+        bounds(cx, "machine-m1-note-0");
+        root.update(cx, |root, cx| {
+            root.go(Route::Home, cx);
+            root.devices_result("r1", &refused(), cx);
+            assert_eq!(root.notice, None);
+            root.go(Route::Devices, cx);
+            // Its list is not read again here.
+            root.devices.http = None;
+        });
+        redraw(&root, cx);
+        redraw(&root, cx);
+        bounds(cx, "devices-machine-m1");
+        assert!(cx.debug_bounds("machine-m1-note-0").is_none());
     }
 
     // gasho-web's `SummaryPanel` under 40rem (4rtofl/Gasho.Epic#970): 「今すぐ調べる」 stays at the right of the

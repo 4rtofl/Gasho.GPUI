@@ -12,7 +12,7 @@ use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use crate::i18n;
-use crate::state::{LatestVersions, MachineInfo, Machines, ServerInfo};
+use crate::state::{LatestVersions, MachineInfo, Machines, ServerInfo, result_lost};
 
 /// How long to wait for one working server's update before going on to the next.
 pub const WAIT: Duration = Duration::from_secs(10 * 60);
@@ -169,7 +169,7 @@ pub struct UpdateItem {
     pub changes: Option<String>,
 }
 
-/// What 「すべて更新」's dialog lists, in the order it updates them (gasho-web's `ConfirmUpdateEverything`).
+/// What 「すべて更新」's dialog lists, in the order it updates them (gasho-web's `ConfirmAll`).
 pub fn items(machines: &Machines, targets: &[UpdateTarget]) -> Vec<UpdateItem> {
     targets
         .iter()
@@ -200,6 +200,18 @@ pub fn items(machines: &Machines, targets: &[UpdateTarget]) -> Vec<UpdateItem> {
             }
         })
         .collect()
+}
+
+/// What 「すべて更新」's dialog asks of the `items` it lists: with the version they go to, where it is one for all.
+pub fn all_title(items: &[UpdateItem]) -> String {
+    let count = items.len();
+    match items.split_first() {
+        Some((first, rest)) if rest.iter().all(|item| item.to == first.to) => i18n::text_with(
+            "devices-update-all-title-to",
+            [("count", count.into()), ("version", first.to.as_str().into())],
+        ),
+        _ => i18n::text_with("devices-update-all-title", [("count", count.into())]),
+    }
 }
 
 /// What 「すべて更新」's dialog says under the list.
@@ -330,10 +342,11 @@ impl UpdateAll {
         self.queue.iter().any(|t| t.machine.as_deref() == machine)
     }
 
-    /// Leaves the rest: the screen was left.
+    /// Leaves the rest and forgets what failed: the screen was left (gasho-web keeps both in it).
     pub fn cancel(&mut self) {
         self.queue.clear();
         self.running = None;
+        self.failures.clear();
     }
 
     /// Whether nothing is left to do.
@@ -413,7 +426,7 @@ impl UpdateAll {
     /// connected again.
     pub fn connection_lost(&mut self) {
         if self.running.as_ref().is_some_and(|r| r.request.is_some()) {
-            self.fail_to_start(&i18n::text("devices-result-unknown"));
+            self.fail_to_start(&result_lost());
         }
     }
 

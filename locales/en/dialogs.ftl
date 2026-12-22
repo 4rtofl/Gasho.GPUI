@@ -6,7 +6,6 @@
 
 ## Several of the dialogs
 
-dialogs-lost = The connection was lost, so the result isn’t known. If it didn’t go through, send it again.
 # { $name }: a working server.
 dialogs-daemon-too-old = Update gasho-daemon on { $name } to 0.9.0 or later to use this.
 # Beside a working server's name, as common-folder is beside a folder.
@@ -123,7 +122,6 @@ dialogs-worktree-kept = It wasn’t deleted because it has { $changes }. Deletin
 # Why it cannot be deleted now, as dialogs-worktree-server-gone.
 dialogs-worktree-removing = It’s being deleted.
 dialogs-worktree-server-gone = Its working server is no longer in the list.
-dialogs-worktree-remove-not-sent = The connection was lost before the request to delete it was sent.
 dialogs-bulk-remove-title = { $count ->
     [one] Delete { $count } worktree?
    *[other] Delete { $count } worktrees?
@@ -225,6 +223,7 @@ dialogs-menu-account-add-old = Update gasho-daemon to use this
 dialogs-menu-account-default = Make default for { $provider }
 # Checked while the account is in the Cyber Verification Program.
 dialogs-menu-account-cvp = CVP enabled
+dialogs-menu-account-cvp-note = Show “CVP” by the model name of Opus, Sonnet, and Mythos sessions
 # Of an API connection.
 dialogs-menu-account-remove = Remove…
 dialogs-menu-account-logout = Log out…

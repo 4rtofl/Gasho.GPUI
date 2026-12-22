@@ -6,7 +6,6 @@
 
 ## Several of the dialogs
 
-dialogs-lost = linja li pakala. tan ni la mi sona ala e pini. ona li kama ala la o pana sin
 # { $name }: a working server.
 dialogs-daemon-too-old = sina sin e ilo gasho-daemon lon { $name } tawa 0.9.0 anu sin la sina ken kepeken e ona.
 # Beside a working server's name, as common-folder is beside a folder.
@@ -96,7 +95,6 @@ dialogs-worktree-kept = { $changes } li lon. tan ni la mi weka ala. sina weka la
 # Why it cannot be deleted now, as dialogs-worktree-server-gone.
 dialogs-worktree-removing = mi weka e ona.
 dialogs-worktree-server-gone = ilo pali li lon ala kulupu.
-dialogs-worktree-remove-not-sent = linja li pakala. tan ni la mi pana ala e wile weka.
 dialogs-bulk-remove-title = sina wile ala wile weka e worktree { $count }?
 dialogs-bulk-remove-kept = lipu toki li awen lon ilo pali ona.
 dialogs-bulk-remove-left-out = worktree ni li awen
@@ -183,6 +181,7 @@ dialogs-menu-account-add-old = sina sin e ilo gasho-daemon la sina ken kepeken e
 dialogs-menu-account-default = o nanpa wan pi ilo { $provider }
 # Checked while the account is in the Cyber Verification Program.
 dialogs-menu-account-cvp = CVP li pali
+dialogs-menu-account-cvp-note = tenpo pali Opus en Sonnet en Mythos la “CVP” li lon nimi pi lawa sona
 # Of an API connection.
 dialogs-menu-account-remove = o weka…
 dialogs-menu-account-logout = o tawa selo…

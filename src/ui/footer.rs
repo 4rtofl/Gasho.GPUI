@@ -506,6 +506,7 @@ fn told(id: &str, at: f64, now: f64) -> String {
 fn render_limit(row: &LimitRow, now: f64) -> AnyElement {
     let percent = row.shown_percent(now);
     div()
+        .debug_selector(|| format!("usage-limit-{}", row.label))
         .flex()
         .flex_col()
         .gap_1()
@@ -1230,32 +1231,47 @@ mod footer_tests {
     }
 
     // gasho-web's footer of a session of Antigravity (4rtofl/Gasho.Epic#1053): the 5-hour and weekly limits of its
-    // model's group, asked for each minute as Claude Code's, in Gasho Canary (antigravity-usage).
-    #[cfg(feature = "canary")]
+    // model's group alone, in the footer and in its details.
     #[test]
     fn a_session_of_antigravity_shows_its_model_s_group_s_limits() {
         let mut app = TestAppContext::single();
         let (root, cx) = agy_window(&mut app, agy_usage());
         assert!(bounds(&root, "footer-limit-1", cx).is_some());
         assert!(cx.debug_bounds("footer-limit-2").is_none(), "not the other group's");
-        root.read_with(cx, |root, _| assert!(root.usage_tick.is_some()));
         root.update(cx, |root, cx| root.toggle_popover(Popover::Usage, cx));
         assert!(bounds(&root, "usage-details", cx).is_some());
-
-        // agy told no group (not logged in): nothing to show.
-        let mut app = TestAppContext::single();
-        let (root, cx) = agy_window(&mut app, json!({"antigravity": {"at": 0, "groups": []}}));
-        assert!(bounds(&root, "footer-limit-0", cx).is_none());
+        for (limit, shown) in [
+            ("usage-limit-5時間の上限（Gemini Models）", true),
+            ("usage-limit-週の上限（Gemini Models）", true),
+            ("usage-limit-5時間の上限（Claude and GPT models）", false),
+            ("usage-limit-週の上限（Claude and GPT models）", false),
+        ] {
+            assert_eq!(cx.debug_bounds(limit).is_some(), shown, "{limit}");
+        }
     }
 
-    // Gasho has no antigravity-usage: nothing is asked for, nor shown.
-    #[cfg(not(feature = "canary"))]
+    // agy told no group (not logged in): nothing to show.
     #[test]
-    fn in_gasho_a_session_of_antigravity_shows_no_limits() {
+    fn a_session_of_antigravity_shows_no_limits_where_agy_told_none() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = agy_window(&mut app, json!({"antigravity": {"at": 0, "groups": []}}));
+        assert!(bounds(&root, "session-footer", cx).is_some());
+        assert!(cx.debug_bounds("footer-limit-0").is_none());
+    }
+
+    // …asked for each minute, as Claude Code's.
+    #[test]
+    fn the_footer_asks_for_the_usage_of_antigravity_each_minute() {
+        let (url, next) = ws_hub(&["usage.get"]);
         let mut app = TestAppContext::single();
         let (root, cx) = agy_window(&mut app, agy_usage());
-        assert!(bounds(&root, "footer-limit-0", cx).is_none());
-        root.read_with(cx, |root, _| assert!(root.usage_tick.is_none()));
+        root.update(cx, |root, cx| connect_for_test(root, &url, cx));
+        cx.executor().advance_clock(USAGE_ASK_EVERY);
+        cx.run_until_parked();
+        assert_eq!(
+            next(),
+            json!({"type": "usage.get", "machine": "m1", "maxAgeMs": 300_000, "agent": "antigravity"})
+        );
     }
 
     // A session of Codex shows no Claude.ai plan's limits to ask for.

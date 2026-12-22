@@ -24,11 +24,11 @@ use std::time::{Duration, Instant};
 
 use gasho_gpui::attachment;
 use gasho_gpui::transcript_group::is_shell_input;
-use gpui::{App, FocusHandle, Keystroke, Window};
+use gpui::{App, FocusHandle, Keystroke, ScrollHandle, Window};
 
 use super::focus_ring::focus_by_last_input;
-use super::pickers::{Pickers, Tool};
-use super::{INPUT, Popover, Root, Screen};
+use super::pickers::{BACK, MORE, Pick, Pickers, Tool};
+use super::{History, INPUT, Popover, Root, Screen};
 
 /// The buttons of the toolbar that take the focus.
 pub(super) struct ToolbarFocus {
@@ -71,12 +71,36 @@ impl ToolbarFocus {
 }
 
 impl Root {
-    /// Nothing in the window has the focus, as what had it is no longer drawn: a button under the message box that
-    /// can no longer be pressed, or is gone, gives it up as a browser's `button` does (its focus fixup rule), and the
-    /// screen's first field takes the keys, as with nothing focused. Else the keys would come to the button once it is
-    /// back: Enter to the stop button that the send button turns into as it sends.
+    /// Nothing in the window has the focus, as what had it is no longer drawn: a button under the message box or around
+    /// the conversation, or one of the page shown, that can no longer be pressed, or is gone, gives it up as a browser's
+    /// `button` does (its focus fixup rule), and the screen's first field takes the keys, as with nothing focused. Else
+    /// the keys would come to the button once it is back: Enter to the stop button that the send button turns into as it
+    /// sends.
     pub(super) fn focus_lost(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
-        if self.toolbar_focus.has(window) {
+        // What is around it takes the keys as a control in it goes, as Radix's popover does: a conversation of the list
+        // while one opens again. The panel does as a folder opens from its list, whose rows go.
+        let history = self.open_history().filter(|history| history.stops.focused(window));
+        let around = match history {
+            Some(history) => Some(history.stops.get(History::LIST, cx)),
+            None => (self.files.stops.focused(window)).then(|| self.panel_focus.clone()),
+        };
+        if let Some(around) = around.filter(|around| self.focus.contains(around, window)) {
+            window.focus(&around, cx);
+            window.on_next_frame(|window, _| window.refresh());
+            return;
+        }
+        let of_session = matches!(&self.screen, Screen::Connected(live) if live.detail.as_ref().is_some_and(|detail| {
+            detail.over.focused(window)
+                || detail.viewer_stops.focused(window)
+                || (live.shown_turns().is_some() && detail.stops.focused(window))
+        }));
+        if of_session
+            || history.is_some()
+            || self.toolbar_focus.has(window)
+            || self.sidebar.stops.focused(window)
+            || self.tab_sort.stops.focused(window)
+            || self.files.stops.focused(window)
+        {
             window.blur(cx);
             // gpui draws nothing anew for what its focus-lost listeners do: the field takes the keys on the next frame.
             window.on_next_frame(|window, _| window.refresh());
@@ -99,6 +123,8 @@ pub(super) enum Stop {
 #[derive(Default)]
 pub(super) struct ListKeys {
     pub(super) active: Option<usize>,
+    /// How far the open list is scrolled.
+    pub(super) scroll: ScrollHandle,
     typed: String,
     typed_at: Option<Instant>,
 }
@@ -328,12 +354,19 @@ impl Root {
             return false;
         }
         let key = keystroke.key.as_str();
-        match self.popover {
-            Some(Popover::Model) => return self.model_list_key(key, keystroke, m.shift, window, cx),
-            Some(Popover::Effort) => return self.effort_menu_key(key, keystroke, window, cx),
-            Some(Popover::Tools) => return self.tools_menu_key(key, keystroke, window, cx),
-            Some(Popover::Plus) => return self.plus_menu_key(key, m.shift, window, cx),
-            _ => {}
+        let lit = self.list_keys.active;
+        let by_list = match self.popover {
+            Some(Popover::Model) => Some(self.model_list_key(key, keystroke, m.shift, window, cx)),
+            Some(Popover::Effort) => Some(self.effort_menu_key(key, keystroke, window, cx)),
+            Some(Popover::Tools) => Some(self.tools_menu_key(key, keystroke, window, cx)),
+            Some(Popover::Plus) => Some(self.plus_menu_key(key, m.shift, window, cx)),
+            _ => None,
+        };
+        if let Some(taken) = by_list {
+            if self.list_keys.active != lit {
+                self.show_lit_row();
+            }
+            return taken;
         }
         let Some(stop) = self.focused_stop(window) else {
             return false;
@@ -358,6 +391,17 @@ impl Root {
         true
     }
 
+    /// Scrolls the open list to the row that the keys came to.
+    fn show_lit_row(&self) {
+        let Some(row) = self.list_keys.active else {
+            return;
+        };
+        // Radix's menus have their title over their rows, which the first row brings with it.
+        let titled = matches!(self.popover, Some(Popover::Effort | Popover::Tools));
+        let child = if titled && row > 0 { row + 1 } else { row };
+        self.list_keys.scroll.scroll_to_item(child);
+    }
+
     fn model_list_key(
         &mut self,
         key: &str,
@@ -374,11 +418,20 @@ impl Root {
             return false;
         }
         let at = self.list_keys.active.unwrap_or(0).min(n - 1);
+        let within = pickers.models[0].id == BACK;
         let to = match key {
             "down" => (at + 1) % n,
             "up" => (at + n - 1) % n,
             "home" => 0,
             "end" => n - 1,
+            "right" if pickers.models[at].id == MORE => {
+                self.pick_in_list(Pick::More(true), window, cx);
+                return true;
+            }
+            "left" | "escape" if within => {
+                self.pick_in_list(Pick::More(false), window, cx);
+                return true;
+            }
             "enter" | "space" => {
                 let pick = pickers.pick_model(&pickers.models[at].id);
                 self.pick_in_list(pick, window, cx);

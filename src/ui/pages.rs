@@ -17,6 +17,8 @@ use super::anim::{HoverColorsExt, spinner};
 use super::icons::icon;
 use super::parts::RootLayers;
 use super::scrollbar::ScrollbarsExt;
+use super::session_tabs::TabSort;
+use super::tab_stops::{KeyedExt, Stops, act};
 use super::theme::*;
 use super::{Live, OutsideBanner, Popover, Root, Route, session_tabs};
 
@@ -32,6 +34,7 @@ pub(super) fn render_worktree(
     live: &Live,
     route_machine: &str,
     entry: Option<&WorktreeEntry>,
+    tabs: &TabSort,
     popover: Option<Popover>,
     outside_banner: Option<OutsideBanner>,
     layers: RootLayers,
@@ -67,7 +70,7 @@ pub(super) fn render_worktree(
                             .gap_4()
                             .tw_text_sm()
                             .text_color(MUTED_FG())
-                            .child(home_link("worktree-home", LINE, cx))
+                            .child(home_link("worktree-home", LINE, &tabs.stops, cx))
                             .child(i18n::text(if live.machines.received {
                                 "app-worktree-not-listed"
                             } else {
@@ -85,6 +88,10 @@ pub(super) fn render_worktree(
             .find(|repo| repo.worktrees.iter().any(|w| w.path == entry.path))
     });
     let key = entry.key.clone();
+    let forget = act(cx, move |this, _, cx| {
+        this.forget_worktree(&key);
+        this.replacing(cx, |this, cx| this.go(Route::Home, cx));
+    });
     div()
         .flex_1()
         .min_w_0()
@@ -100,7 +107,7 @@ pub(super) fn render_worktree(
         })
         .when_some(machine, |b, machine| {
             b.child(session_tabs::render_worktree_tabs(
-                live, machine, popover, layers, narrow, cx,
+                live, machine, tabs, popover, layers, narrow, cx,
             ))
         })
         .child(
@@ -120,7 +127,7 @@ pub(super) fn render_worktree(
                         .gap_4()
                         .tw_text_sm()
                         .text_color(MUTED_FG())
-                        .child(home_link("worktree-home", SPACED, cx))
+                        .child(home_link("worktree-home", SPACED, &tabs.stops, cx))
                         .child(
                             div()
                                 .min_w_0()
@@ -141,21 +148,10 @@ pub(super) fn render_worktree(
                                 || i18n::text("app-worktree-of-registered").into(),
                                 |repo| i18n::text_with("app-worktree-of-registered-named", [("repo", repo.into())]),
                             )),
-                            None => b.child(
-                                div().flex().child(
-                                    super::dialogs::secondary(
-                                        "worktree-forget",
-                                        i18n::text("app-worktree-forget"),
-                                        true,
-                                    )
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            this.forget_worktree(&key);
-                                            this.replacing(cx, |this, cx| this.go(Route::Home, cx));
-                                        },
-                                    )),
-                                ),
-                            ),
+                            None => b.child(div().flex().child(tabs.stops.stop("worktree-forget", cx).button(
+                                super::dialogs::secondary("worktree-forget", i18n::text("app-worktree-forget"), true),
+                                Some(forget),
+                            ))),
                         }),
                 )
                 .scrollbars(),
@@ -176,7 +172,12 @@ pub(super) enum NotShown {
 }
 
 /// The page of a session that is not shown (gasho-web's `SessionNotShown`): 「ホーム」, and why.
-pub(super) fn render_session_not_shown(why: &NotShown, layers: &RootLayers<'_>, cx: &Context<Root>) -> AnyElement {
+pub(super) fn render_session_not_shown(
+    why: &NotShown,
+    stops: &Stops,
+    layers: &RootLayers<'_>,
+    cx: &Context<Root>,
+) -> AnyElement {
     let said = match why {
         NotShown::Starting(_) => div()
             .debug_selector(|| "session-starting".into())
@@ -218,7 +219,7 @@ pub(super) fn render_session_not_shown(why: &NotShown, layers: &RootLayers<'_>, 
                         .p_6()
                         .tw_text_sm()
                         .text_color(MUTED_FG())
-                        .child(home_link("session-home", LINE, cx))
+                        .child(home_link("session-home", LINE, stops, cx))
                         .child(said.mt_4()),
                 )
                 .scrollbars(),
@@ -233,7 +234,7 @@ const SPACED: f32 = 16.;
 
 /// 「ホーム」 above the page (gasho-web's `HomeLink` and `BackLink`): an `inline-flex` button at the top of the line it
 /// is on, `line` high.
-fn home_link(id: &'static str, line: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
+fn home_link(id: &'static str, line: f32, stops: &Stops, cx: &Context<Root>) -> impl IntoElement + use<> {
     div().flex().items_start().h(px(line)).child(
         div()
             .id(id)
@@ -246,7 +247,9 @@ fn home_link(id: &'static str, line: f32, cx: &Context<Root>) -> impl IntoElemen
             .hover_now(|b| b.text_color(FOREGROUND()))
             .child(icon("arrow-left", 14., MUTED_FG()))
             .child(i18n::text("app-home"))
-            .on_click(cx.listener(|this, _, _, cx| this.go(Route::Home, cx))),
+            .on_click(cx.listener(|this, _, _, cx| this.go(Route::Home, cx)))
+            .keyed(&stops.stop(id, cx), act(cx, |this, _, cx| this.go(Route::Home, cx)))
+            .button_outline(),
     )
 }
 
@@ -298,7 +301,7 @@ fn protocol_text(mismatch: ProtocolMismatch) -> Cow<'static, str> {
 }
 
 /// The band that tells gasho-hub and this app do not go together: the screen is used all the same. Its button opens
-/// the 端末 screen, where gasho-hub is updated (not shown there), or this app's releases.
+/// the 端末 screen at its updates, where gasho-hub is updated (not shown there), or this app's releases.
 pub(super) fn render_protocol(
     mismatch: ProtocolMismatch,
     route: &Route,
@@ -323,7 +326,7 @@ pub(super) fn render_protocol(
     };
     let action = match mismatch {
         ProtocolMismatch::HubTooOld(_) => (*route != Route::Devices).then(|| {
-            button(i18n::text("app-open-devices")).on_click(cx.listener(|this, _, _, cx| this.go(Route::Devices, cx)))
+            button(i18n::text("app-open-devices")).on_click(cx.listener(|this, _, _, cx| this.open_updates(cx)))
         }),
         ProtocolMismatch::HubTooNew(_) => {
             Some(button(i18n::text("app-open-releases")).on_click(|_, _, cx| cx.open_url(RELEASES)))
@@ -376,6 +379,9 @@ pub(super) fn render_notice(notice: SharedString, narrow: bool, cx: &Context<Roo
                 })),
         )
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod key_tests;
 
 #[cfg(test)]
 mod tests {

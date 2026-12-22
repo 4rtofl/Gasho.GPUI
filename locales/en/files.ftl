@@ -70,7 +70,6 @@ files-empty-file = This file is empty.
 
 files-not-saved = Couldn’t save the file.
 # The connection was lost while a file was being created or saved.
-files-write-uncertain = The connection was lost, so it isn’t known whether the file was written.
 files-conflict = This file has changed since you started editing (Claude may have changed it). If you overwrite it, those changes are lost.
 # The same, as it is said after it was not saved for that.
 files-conflict-refused = The file wasn’t saved. It has changed since you started editing (Claude may have changed it). If you overwrite it, those changes are lost.

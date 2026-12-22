@@ -40,6 +40,7 @@ plugins-confirm-update = o sin
 # { $count }: how many kinds of things it asks Gasho to do, beside a lock.
 plugins-actions = pali { $count }
 plugins-asks = pali pi ilo sin ni lon ilo Gasho
+plugins-runs = ona li pali e nimi lawa ni
 plugins-install = o kama jo
 plugins-installing = mi kama jo e ona…
 # Said for 2 seconds once it is done, as plugins-updated is.
@@ -58,6 +59,7 @@ plugins-may-remove-session = weka e tenpo pali
 plugins-may-remove-worktree = weka e worktree
 plugins-may-notification = kute e toki kama pi tenpo pali
 plugins-may-terminal = open e ilo sitelen
+plugins-may-process = pali e nimi lawa
 # { $permissions }: the texts above, with common-comma between them.
 plugins-permissions = ken: { $permissions }
 
@@ -130,10 +132,7 @@ plugins-not-updated-to = mi ken ala sin tawa { $version }.
 plugins-not-removed = mi ken ala weka e ona.
 # { $failed }: one of the texts above, or common-not-changed. { $why }: why, as a sentence.
 plugins-failed-why = { $failed } { $why }
-plugins-waiting = ijo ante li ante lon tenpo ni. mi awen e pini ona.
 # Why a screen that needs a plugin, such as Just Chat or the terminal, cannot be used.
 plugins-is-missing = sina jo ala e ilo sin ni.
 plugins-is-disabled = ilo sin ni li lape.
 plugins-api-unsupported = ilo ni li ken ala kepeken e API pi ilo sin ni.
-# What was asked of a plugin may have been done or not.
-plugins-result-unknown = linja tawa ilo lawa Gasho li pakala. tan ni la mi sona ala e pini.

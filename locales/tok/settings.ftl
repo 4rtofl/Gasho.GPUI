@@ -60,12 +60,14 @@ settings-notifications = toki kama
 settings-notifications-on = open · nasin { $count }
 settings-notifications-off = lape
 # What 「設定を探す」 finds 「通知」 by, never shown.
-settings-notifications-words = toki kama tawa ilo ni toki kama lon tomo pini wile e sina awen pakala
+settings-notifications-words = ilo kalama toki kama tawa ilo ni toki kama lon tomo pini wile e sina awen pakala
 
 settings-notify = o toki tawa ilo ni
 settings-notify-description = ilo Gasho li pali la OS li pana e nimi pi tenpo pali e nasin pi toki kama. ona li pana ala e toki sina. sina lukin e ilo Gasho la toki li kama ala tawa ilo ni.
 settings-notify-choose = ni li open la sina ken wile e nasin pi toki kama.
 settings-notify-not-saved = mi ken ala awen e nasin pi toki kama. { $error }
+# { $why }: what the OS says.
+settings-notify-not-shown = mi ken ala pana e toki kama lon ilo ni: { $why }
 
 settings-home-notify = toki kama lon tomo
 settings-home-notify-description = nasin ni li lon kulupu pi toki kama, li lon nanpa poka “tomo”, li lon poka, li lon lipu lili. ona li sama lon ilo ale. nasin li lape la toki kama ona li awen lon. “o toki tawa ilo ni” li lawa e toki kama tawa ilo ni.
@@ -107,7 +109,7 @@ settings-agent-model-description-near = ni li lawa sona li Effort pi tenpo pali 
 settings-model-own = sama nasin pi ilo { $agent } lon ilo pali
 # Under a model set as the default that is not in the list.
 settings-model-not-listed = ona li lon ala kulupu
-settings-model-not-listed-claude = ona li lon ala kulupu pi ilo Claude Code lon ilo pali ni
+settings-model-not-anywhere = kulupu pi ilo pali ale la ona li lon ala
 settings-model-not-on-pro = esun Pro la sina ken ala kepeken e ona
 # The last of the models: opens and closes the rest of them.
 settings-more-models = lawa sona ante
@@ -141,6 +143,17 @@ settings-sidebar-value-headings = nimi kulupu worktree { $count }
 settings-sidebar-value-items = ijo { $count } · ijo len { $hidden }
 # What 「設定を探す」 finds 「サイドバー」 by, never shown.
 settings-sidebar-words = nimi kulupu worktree kulupu pi wile sina ijo poka o ante e nasin ilo ante o tawa nasin open
+
+# How the items show: with their names, or as tiles with their icon alone.
+settings-item-look = nasin lukin pi ijo poka
+settings-item-look-description = ijo tan “tomo” tawa “nasin ilo” li lon sewi poka. ni li nasin lukin ona.
+settings-item-look-names = sitelen en nimi
+# Beside 名前も出す.
+settings-item-look-standard = (nanpa wan)
+settings-item-look-tiles = sitelen taso
+settings-item-look-not-saved = mi ken ala awen e nasin lukin pi ijo poka. { $error }
+# What 「設定を探す」 finds 「サイドバー」 by too, never shown.
+settings-item-look-words = nasin lukin pi ijo poka sitelen en nimi sitelen taso supa
 
 settings-items = ijo poka
 settings-items-description = o ante e nasin kepeken luka anu ↑↓. ilo sin li pana e ijo la sina ken len e ona. ijo len li lon “ilo ante” lon sewi pi “nasin ilo”.
@@ -184,7 +197,7 @@ settings-plugin-description = ni li nasin pi ilo sin.
 
 settings-versions = nanpa ilo
 # What 「設定を探す」 finds 「バージョン」 by, never shown.
-settings-versions-words = nanpa ilo gasho-hub gasho-daemon gasho-gpui o pali sama o sin
+settings-versions-words = nanpa ilo gasho-hub gasho-daemon gasho-gpui API pi ilo sin o pali sama o sin
 settings-versions-description = ni li nanpa pi ilo Gasho pi tenpo ni. sina toki e pakala la o pali sama e ale, o pana e ona.
 settings-versions-hub = ilo lawa Gasho (gasho-hub)
 settings-versions-build = nanpa pi sitelen ilo
@@ -206,11 +219,6 @@ settings-versions-open-updates = o open e lipu ilo, e wan ona pi nanpa sin
 ## Errors
 
 settings-file-missing = lipu pi nasin ilo li lon ala.
-# Before a colon and why.
-settings-not-changed = mi ken ala ante e nasin ilo
-settings-not-changed-because = mi ken ala ante e nasin ilo. { $error }
-settings-change-timed-out = tenpo li pini. nasin ilo li ante ala.
-settings-change-connection-lost = mi ante e nasin ilo la linja li pakala.
 # A change of the headings. { $error } is one of the two below, or why the Gasho server refused.
 settings-not-saved = mi ken ala awen e ni: { $error }
 settings-refused = ilo lawa Gasho li ken ala.

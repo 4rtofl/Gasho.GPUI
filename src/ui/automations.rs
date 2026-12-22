@@ -22,6 +22,7 @@ use gasho_gpui::automation::{
     trigger_text,
 };
 use gasho_gpui::i18n;
+use gasho_gpui::local_time;
 use gasho_gpui::motion::DurationSpring;
 use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo};
 use gasho_gpui::usage::now_ms;
@@ -42,6 +43,7 @@ use super::theme::{
     AMBER_400, BACKGROUND, FOREGROUND, MONO, MUTED_FG, NEUTRAL_300, NEUTRAL_800, Ping, RADIUS_2XL, RADIUS_XL, RED_400,
     SUBTLE_FG, TwText, border, switch,
 };
+use super::tooltip;
 use super::{Link, Live, Root, Route, Screen};
 
 /// The runs read from each working server.
@@ -239,14 +241,14 @@ impl Automations {
         );
     }
 
-    /// The rows shown of `runs`: those the search finds, in the order picked.
-    fn rows<'a>(&self, runs: Vec<&'a RunRow>, typed: &str, offset: i64) -> Vec<&'a RunRow> {
+    /// The rows shown of `runs`, each with the name it is shown by: those the search finds, in the order picked.
+    fn rows<'a>(&self, runs: Vec<(&'a RunRow, &str)>, typed: &str, offset: i64) -> Vec<&'a RunRow> {
         let query = typed.trim().to_lowercase();
-        let mut rows: Vec<&RunRow> = runs
+        let mut rows: Vec<(&RunRow, &str)> = runs
             .into_iter()
-            .filter(|r| {
+            .filter(|(r, name)| {
                 query.is_empty()
-                    || format!("{} {}", r.run.name, event_text(&r.run.event, offset))
+                    || format!("{name} {}", event_text(&r.run.event, offset))
                         .to_lowercase()
                         .contains(&query)
                     || r.run.at.to_string().contains(&query)
@@ -254,15 +256,15 @@ impl Automations {
             .collect();
         if let Some((column, descending)) = self.sort {
             // Stable, as `sortRows`: rows of the same value keep the order they were read in.
-            rows.sort_by(|a, b| {
+            rows.sort_by(|(a, a_name), (b, b_name)| {
                 let order = match column {
                     Column::At => a.run.at.total_cmp(&b.run.at),
-                    Column::Name => a.run.name.to_lowercase().cmp(&b.run.name.to_lowercase()),
+                    Column::Name => a_name.to_lowercase().cmp(&b_name.to_lowercase()),
                 };
                 if descending { order.reverse() } else { order }
             });
         }
-        rows
+        rows.into_iter().map(|(r, _)| r).collect()
     }
 }
 
@@ -517,6 +519,11 @@ fn automation_card(
             let selector = format!("automation-switch-{}-{}", m.id, a.id);
             move || selector
         })
+        .tooltip(tooltip::text(i18n::text(if a.enabled {
+            "reactions-enabled"
+        } else {
+            "reactions-paused"
+        })))
         .when(can, |b| {
             b.on_click(cx.listener(move |this, _, _, cx| this.set_automation(&machine, &id, !on, cx)))
         }),
@@ -606,7 +613,13 @@ fn automation_card(
                                     )
                                 })
                                 .when(a.chrome, |b| {
-                                    b.child(outline_badge("globe", i18n::text("reactions-with-chrome")))
+                                    let id = format!("automation-chrome-{}-{}", m.id, a.id);
+                                    b.child(
+                                        outline_badge("globe", i18n::text("reactions-with-chrome"))
+                                            .id(SharedString::from(id.clone()))
+                                            .debug_selector(move || id)
+                                            .tooltip(tooltip::text(i18n::text("reactions-with-chrome-tip"))),
+                                    )
                                 }),
                         )
                         .child(
@@ -692,7 +705,7 @@ fn runs_section(live: &Live, page: &Automations, cards: bool, clock: &Clock, cx:
         live,
         page,
         runs,
-        page.runs_error.as_deref(),
+        page.runs_error.as_slice(),
         cards,
         clock,
         None,
@@ -703,7 +716,8 @@ fn runs_section(live: &Live, page: &Automations, cards: bool, clock: &Clock, cx:
 /// What a row of the Reactions' records opens: the post of its run in its Reaction's conversation.
 pub(super) type OpenPost = fn(&mut Root, &RunRow, &mut Context<Root>);
 
-/// The records `runs` (none until they are read), with why they could not all be read: the table, or 「読み込み中…」.
+/// The records `runs` (none until they are read), with why some could not be read (`errors`, a line each): the table,
+/// or 「読み込み中…」.
 /// `open_post`: they are the Reactions' (4rtofl/Gasho.Epic#823), called so: a row's event opens its post, its name the
 /// Reaction's conversation.
 #[allow(clippy::too_many_arguments)]
@@ -711,7 +725,7 @@ pub(super) fn records(
     live: &Live,
     page: &Automations,
     runs: Option<Vec<&RunRow>>,
-    error: Option<&str>,
+    errors: &[String],
     cards: bool,
     clock: &Clock,
     open_post: Option<OpenPost>,
@@ -722,12 +736,18 @@ pub(super) fn records(
         .flex()
         .flex_col()
         .gap_3()
-        .when_some(error.map(str::to_owned), |b, e| {
-            b.child(div().tw_text_xs().text_color(rgb(RED_400)).child(e))
-        });
+        .children(errors.iter().map(|error| {
+            let selector = format!("records-error-{error}");
+            div()
+                .debug_selector(move || selector)
+                .tw_text_xs()
+                .text_color(rgb(RED_400))
+                .child(error.clone())
+        }));
     match runs {
         None => section.child(
             div()
+                .debug_selector(|| "records-reading".into())
                 .tw_text_sm()
                 .text_color(MUTED_FG())
                 .child(i18n::text("common-loading")),
@@ -748,8 +768,16 @@ fn table(
 ) -> Div {
     let offset = clock.offset();
     let typed = page.search.read(cx).text().to_owned();
-    let rows = page.rows(runs, &typed, offset);
     let reactions = open_post.is_some();
+    // A Reaction's record goes by the name the Reaction has now, as its row shows it; an automation's by the name it
+    // ran by, as gasho-web's.
+    let runs = (runs.into_iter())
+        .map(|r| {
+            let now = automation_of(live, r).filter(|_| reactions);
+            (r, now.map_or(&r.run.name, |a| &a.name).as_str())
+        })
+        .collect();
+    let rows = page.rows(runs, &typed, offset);
     let count = rows.len();
     let shown: Vec<&RunRow> = rows.into_iter().take(page.limit).collect();
     let order = {
@@ -1154,16 +1182,33 @@ fn result_cell(live: &Live, row: &RunRow, reactions: bool, stops: &Stops, cx: &C
         .when_some(r.error.clone(), |b, e| b.child(div().text_color(MUTED_FG()).child(e)))
 }
 
+/// The automation `row` is of, while it is there.
+fn automation_of<'a>(live: &'a Live, row: &RunRow) -> Option<&'a Automation> {
+    (live.machines.list.iter())
+        .find(|m| m.id == row.machine)
+        .and_then(|m| m.automations.iter().flatten().find(|a| a.id == row.run.automation_id))
+}
+
+/// When a run was: 「3 分前」, and its date and seconds under the pointer.
+fn time_cell(row: &RunRow, clock: &Clock) -> impl IntoElement + use<> {
+    let id = format!("automation-run-at-{}-{}", row.machine, row.run.id);
+    div()
+        .id(SharedString::from(id.clone()))
+        .debug_selector(move || id)
+        .tooltip(tooltip::text(local_time::date_time(
+            row.run.at,
+            local_time::offset_seconds((row.run.at / 1000.) as i64),
+        )))
+        .child(clock.relative(row.run.at))
+}
+
 /// The name of a run's automation; a Reaction's, with its emoji or initials, opens its conversation (gasho-web's
 /// `RunsPane`), or says it was removed.
 fn name_cell(live: &Live, row: &RunRow, open_post: Option<OpenPost>, stops: &Stops, cx: &Context<Root>) -> AnyElement {
     if open_post.is_none() {
         return div().min_w_0().child(row.run.name.clone()).into_any_element();
     }
-    let automation = (live.machines.list.iter())
-        .find(|m| m.id == row.machine)
-        .and_then(|m| m.automations.iter().flatten().find(|a| a.id == row.run.automation_id));
-    let Some(a) = automation else {
+    let Some(a) = automation_of(live, row) else {
         return div()
             .min_w_0()
             .truncate()
@@ -1227,7 +1272,7 @@ fn run_row(
         .when(!last, |b| b.border_b_1().border_color(hairline()))
         .text_size(px(13.5))
         .text_color(NEUTRAL_300())
-        .child(pad(None, clock.relative(row.run.at).into_any_element()))
+        .child(pad(None, time_cell(row, clock).into_any_element()))
         .child(
             pad(Some(grow[0]), name_cell(live, row, open_post, stops, cx))
                 .font_weight(FontWeight::MEDIUM)
@@ -1278,10 +1323,7 @@ fn run_card(
         .child(
             div().mt(px(14.)).flex().flex_wrap().gap_y(px(14.)).children(
                 [
-                    field(
-                        "reactions-column-time",
-                        div().child(clock.relative(row.run.at)).into_any_element(),
-                    ),
+                    field("reactions-column-time", time_cell(row, clock).into_any_element()),
                     field("reactions-column-event", event_cell(row, offset, open_post, stops, cx)),
                     field(
                         "reactions-column-result",
@@ -1323,7 +1365,7 @@ mod tests {
         with_page(|page| {
             page.runs = Some(vec![run("1", "b", 1.), run("2", "a", 3.), run("3", "c", 2.)]);
             let rows = |page: &Automations, typed: &str| -> Vec<String> {
-                let runs = page.runs.iter().flatten().collect();
+                let runs = page.runs.iter().flatten().map(|r| (r, r.run.name.as_str())).collect();
                 page.rows(runs, typed, 0).iter().map(|r| r.run.id.clone()).collect()
             };
             let ids = |page: &Automations| rows(page, "");
@@ -1398,6 +1440,7 @@ mod window_tests {
 
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
+    use super::super::tooltip::said_over;
     use super::*;
 
     // The parent's 2 and 3: gasho-web's `AutomationsView` is `p-4 md:p-6`, 16px in from its page in a window narrower
@@ -1439,6 +1482,59 @@ mod window_tests {
             let search = cx.debug_bounds("records-search").expect("the search box is drawn");
             assert_eq!(search.size.height, px(36.), "{width}");
             assert!(cx.debug_bounds("records-count").is_some(), "{width}");
+        }
+    }
+
+    // 4rtofl/Gasho.Epic#1239 (6-12), as gasho-web's `title`s: the mark of Claude in Chrome says what it is, the switch
+    // whether the automation is on, and the time of a record its date and seconds, in the table and in a card.
+    #[test]
+    fn the_marks_the_switches_and_the_times_say_what_they_are_under_the_pointer() {
+        const AT: f64 = 1_796_447_040_000.;
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list = serde_json::from_value(json!([{
+                "id": "m1", "name": "box", "connected": true, "canAutomations": true,
+                "automations": [
+                    {"id": "a1", "name": "ci-fix", "enabled": true, "chrome": true},
+                    {"id": "a2", "name": "nightly", "enabled": false}
+                ]
+            }]))
+            .expect("a machine");
+            live.machines.received = true;
+            root.go(Route::Automations, cx);
+            root.automations.runs = Some(vec![RunRow {
+                machine: "m1".into(),
+                run: serde_json::from_value(json!({
+                    "id": "p1", "automationId": "a1", "name": "ci-fix", "at": AT,
+                    "event": {"kind": "manual", "at": AT}
+                }))
+                .expect("a run"),
+            }]);
+            root
+        });
+        let time = local_time::date_time(AT, local_time::offset_seconds((AT / 1000.) as i64));
+        for width in [1280., 640.] {
+            cx.simulate_resize(size(px(width), px(900.)));
+            for _ in 0..2 {
+                root.update(cx, |_, cx| cx.notify());
+                cx.run_until_parked();
+            }
+            for (part, said) in [
+                (
+                    "automation-chrome-m1-a1",
+                    "起動するセッションに Claude in Chrome が付きます",
+                ),
+                ("automation-switch-m1-a1", "有効"),
+                ("automation-switch-m1-a2", "停止中"),
+                ("automation-run-at-m1-p1", time.as_str()),
+            ] {
+                let (says, _) = said_over(cx, part).unwrap_or_else(|| panic!("{part} says something"));
+                assert_eq!(says, said, "{part} at {width}");
+            }
         }
     }
 }

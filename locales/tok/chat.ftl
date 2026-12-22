@@ -69,8 +69,12 @@ chat-no-session-id = ID pi tenpo pali li kama ala.
 chat-session-missing = tenpo pali li kama pali, taso mi lukin ala e ona.
 chat-session-ended = mi pini e tenpo pali pi toki musi.
 chat-session-not-ended = mi ken ala pini e tenpo pali: { $error }
-chat-session-not-kept = mi ken ala awen e tenpo pali lon kulupu pi toki musi. { $error }
-chat-result-lost = linja li pakala. tan ni la mi sona ala e pini.
+chat-session-not-kept = mi ken ala awen e tenpo pali lon kulupu pi toki musi: { $error }
+chat-launched-not-kept = tenpo pali li open. taso mi ken ala awen e ona lon kulupu pi toki musi: { $error }
+chat-resumed-not-kept = toki li kama pali. taso mi ken ala awen e ona lon kulupu pi toki musi: { $error }
+# A setting of Just Chat. { $why } may be chat-value-not-saved.
+chat-setting-not-kept = mi ken ala awen e ona: { $why }
+chat-value-not-saved = mi ken ala awen e ijo ni.
 chat-answer-unread = mi ken ala lukin e toki pi ilo Just Chat. { $error }
 
 ## What gasho-daemon's log of operations says was done

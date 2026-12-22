@@ -67,7 +67,6 @@ files-empty-file = lipu ni li jo e ala.
 
 files-not-saved = mi ken ala awen e ona.
 # The connection was lost while a file was being created or saved.
-files-write-uncertain = linja li pakala. tan ni la mi sona ala e ni: lipu li awen ala awen.
 files-conflict = sina open ante la ijo ante li ante e lipu ni (ken la ilo Claude). sina awen e lipu sina la ante ona li weka.
 # The same, as it is said after it was not saved for that.
 files-conflict-refused = mi awen ala e lipu. sina open ante la ijo ante li ante e lipu ni (ken la ilo Claude). sina awen e lipu sina la ante ona li weka.

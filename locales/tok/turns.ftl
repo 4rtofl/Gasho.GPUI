@@ -65,6 +65,9 @@ turns-heading = nanpa { $turn } · sina
 turns-heading-at = nanpa { $turn } · sina · { $time }
 # Over what a Reaction posted. { $name }: the Reaction's.
 turns-heading-post = nanpa { $turn } · { $name } li pali · { $time }
+# A Reaction's post in the list of the turns: what happened, and which Reaction it is of.
+turns-post-event = ijo kama: { $event }
+turns-post-ran = { $name } li pali
 # To the page of the turn that asked.
 turns-answers-ask = sona pana tawa nanpa { $turn }
 # To the page of the turn that answers, { $prompt } its prompt.

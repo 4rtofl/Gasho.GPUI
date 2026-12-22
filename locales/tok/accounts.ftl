@@ -71,7 +71,7 @@ accounts-logged-in = sina kama insa.
 accounts-logged-out = { $name } la sina tawa selo.
 accounts-removed = mi weka e { $name }.
 accounts-added = mi kama jo e { $name }.
-accounts-cvp-on = { $name } la CVP li kama pali.
+accounts-cvp-on = { $name } la CVP li kama pali. tenpo pali Opus en Sonnet en Mythos pi nimi jan ni la “CVP” li lon nimi pi lawa sona.
 accounts-cvp-off = { $name } la CVP li lape.
 accounts-switched = mi ante tawa { $name }. tenpo pali sin li kepeken e ona.
 # { $count }: how many of Codex's turns stopped.

@@ -198,7 +198,7 @@ pub(super) fn render_machine(
     let triggers = &root.accounts.triggers;
     let list = listed(m);
     let usage = m.can_read_account_usage;
-    let agy_usage = m.can_read_antigravity_usage && gasho_gpui::trial::ANTIGRAVITY_USAGE;
+    let agy_usage = m.can_read_antigravity_usage;
     let machine_id = m.id.clone();
     let add = manages.then(|| {
         let enabled = !offline;
@@ -353,6 +353,28 @@ fn state_only(m: &MachineInfo) -> Div {
         .child(small_note(i18n::text("accounts-daemon-too-old")))
 }
 
+/// What a row says under the account's name: its kind, its plan (an API connection: its model), 「CVP」 for one of
+/// Claude Code set as in the Cyber Verification Program, and how it is unless it can be used (a logged-in account shows
+/// its plan alone: 「使えます」 tells nothing here).
+fn about(l: &Listed<'_>) -> String {
+    let a = l.account;
+    [
+        Some(l.provider.name().into_owned()),
+        if l.provider == Provider::Api {
+            a.api.as_ref().map(|api| api.model.clone())
+        } else {
+            plan_label(a.plan.as_deref())
+        },
+        (gasho_gpui::trial::CVP_MODEL_LABEL && l.provider == Provider::Claude && a.cvp == Some(true))
+            .then(|| "CVP".to_owned()),
+        (a.status != "available").then(|| status_label(&a.status).into_owned()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ")
+}
+
 /// A row: the kind's mark, the account's name and 「既定」, its kind and plan (an API connection: its model), its
 /// usage, 「ログイン」 for one no longer logged in, and its 「…」.
 #[allow(clippy::too_many_arguments)]
@@ -371,21 +393,7 @@ fn render_row(
     let stop = |control: &str| stops.get(format!("{}/{}/{}/{control}", m.id, l.agent, a.id), cx);
     let name = account_name(a).into_owned();
     let logged_out = a.status == "loginRequired";
-    // A logged-in account shows its plan alone: 「使えます」 tells nothing here.
-    let model = a.api.as_ref().map(|api| api.model.clone());
-    let sub = [
-        Some(l.provider.name().into_owned()),
-        if l.provider == Provider::Api {
-            model
-        } else {
-            plan_label(a.plan.as_deref())
-        },
-        (a.status != "available").then(|| status_label(&a.status).into_owned()),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" · ");
+    let sub = about(l);
     let id = SharedString::from(format!("{}/{}", l.agent, a.id));
     let login = (logged_out && adds(m, l.provider)).then(|| {
         let machine = m.id.clone();
@@ -755,6 +763,36 @@ mod tests {
             !needs_login(&[home_only]),
             "home not logged in is not listed, nor dotted"
         );
+    }
+
+    // 4rtofl/Gasho.Epic#1234 (5-4), as gasho-web's `UnifiedAccountRow` (`cvp && "CVP"`): the row of an account of Claude
+    // Code set as in the Cyber Verification Program says so, after its plan; no other's does. The one list is Gasho
+    // Canary's, as cvp-model-label is.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn the_row_of_an_account_in_the_cyber_verification_program_says_cvp() {
+        let m = server(json!({
+            "claude": {"accounts": [
+                {"id": "c1", "status": "available", "plan": "max", "default": true, "cvp": true},
+                {"id": "c2", "status": "loginRequired", "plan": "max", "default": false, "cvp": true},
+                {"id": "c3", "status": "available", "plan": "max", "default": false, "cvp": false},
+                {"id": "c4", "status": "available", "plan": "max", "default": false},
+                {"id": "q1", "status": "available", "default": false, "cvp": true,
+                    "api": {"name": "Qwen", "model": "qwen3"}},
+            ]},
+        }));
+        let rows: Vec<(&str, String)> = listed(&m).iter().map(|l| (l.account.id.as_str(), about(l))).collect();
+        let expected = [
+            ("c1", "Claude Code · Max · CVP".to_owned()),
+            (
+                "c2",
+                format!("Claude Code · Max · CVP · {}", status_label("loginRequired")),
+            ),
+            ("c3", "Claude Code · Max".to_owned()),
+            ("c4", "Claude Code · Max".to_owned()),
+            ("q1", "API 接続 · qwen3".to_owned()),
+        ];
+        assert_eq!(rows, expected);
     }
 
     #[test]

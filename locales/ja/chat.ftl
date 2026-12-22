@@ -69,8 +69,12 @@ chat-no-session-id = セッションの ID が返りませんでした。
 chat-session-missing = 再開したセッションが見つかりません。
 chat-session-ended = チャットのセッションを終了しました。
 chat-session-not-ended = セッションを終了できませんでした：{ $error }
-chat-session-not-kept = セッションをチャットの一覧に保存できませんでした。{ $error }
-chat-result-lost = 接続が切れたため、結果が分かりません。
+chat-session-not-kept = セッションをチャットの一覧に覚えられませんでした：{ $error }
+chat-launched-not-kept = セッションは起動しましたが、チャットの一覧に覚えられませんでした：{ $error }
+chat-resumed-not-kept = 会話は再開しましたが、チャットの一覧に覚えられませんでした：{ $error }
+# A setting of Just Chat. { $why } may be chat-value-not-saved.
+chat-setting-not-kept = 覚えられませんでした：{ $why }
+chat-value-not-saved = 値を保存できませんでした。
 chat-answer-unread = Just Chat の応答を読み取れませんでした。{ $error }
 
 ## What gasho-daemon's log of operations says was done

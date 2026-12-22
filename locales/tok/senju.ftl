@@ -41,7 +41,6 @@ senju-revoke = o pini e ken
 # The button that opens the dialog below.
 senju-grant = o ken e sitelen ilo
 senju-not-revoked = mi ken ala pini e ken.
-senju-connection-lost = linja li pakala. tan ni la mi sona ala e pini.
 
 ## The dialog that allows a session a screen
 

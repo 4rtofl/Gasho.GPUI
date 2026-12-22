@@ -41,7 +41,6 @@ senju-revoke = Revoke
 # The button that opens the dialog below.
 senju-grant = Allow a screen
 senju-not-revoked = Couldn’t revoke it.
-senju-connection-lost = The connection was lost, so the result is unknown.
 
 ## The dialog that allows a session a screen
 

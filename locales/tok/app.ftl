@@ -13,13 +13,18 @@ app-notification-question = { $session } li pana e toki seme
 app-notification-plan = { $session } li wile e ni: sina ken e nasin pali
 app-notification-permission = { $session } li wile ken
 app-notification-idle = { $session } li awen e wile sina
+# What a desktop notification says under the session’s name.
+app-notice-done = toki li pini
+app-notice-permission = ona li wile e sina
+app-notice-idle = ona li awen e wile sina
+app-notice-error = pakala li pini e pali
 app-notification-open = o open
 
 ## Before the connection (src/ui/auth.rs)
 
-app-connecting = mi linja tawa ilo gasho-hub…
-app-connect-failed = mi ken ala linja tawa ilo gasho-hub
-app-connect-failed-note = o lukin e URL pi ilo lawa, o linja sin.
+app-connecting = mi linja tawa ilo lawa Gasho…
+app-connect-failed = mi ken ala linja tawa ilo lawa Gasho
+app-connect-failed-note = mi awen pali e ni: mi linja sin. sina ante e URL la o luka e “o linja sin”.
 app-server-url = URL pi ilo lawa
 app-reconnect = o linja sin
 app-register-again = o kama jo sin
@@ -89,7 +94,6 @@ app-palette-folder = poki { $folder }
 
 ## The fields made with the window (src/ui/mod.rs): what each says while it is empty
 
-app-new-name = nimi sin
 app-new-heading-name = nimi kulupu sin
 app-heading-name = nimi kulupu
 app-filter-conversations = o alasa lon wile, lon linja nanpa 1
@@ -115,12 +119,9 @@ app-agent-needs-login = o pali e { $command } lon { $server }. ni la sina ken ke
 app-agent-not-checked = mi ken ala lukin e { $agent } lon { $server }.
 # { $action }: what the + does, such as 「この worktree で新しいセッションを起動」.
 app-launch-tip = { $action }: { $agent } (o luka poka anu o luka lon tenpo suli: sina ken wile e jan ilo)
-app-no-server-launches = ilo pali ala li ken open e tenpo pali
 app-folder-missing = o pana e poki
 app-launched = mi open e ona
 app-launched-warning = mi open e ona ({ $warning })
-app-launch-failed = mi ken ala open
-app-launch-failed-why = mi ken ala open: { $error }
 app-not-launched = mi ken ala open.
 # { $worktree }: its name. { $why }: a sentence.
 app-not-launched-in = tenpo pali sin lon “{ $worktree }”: { $why }
@@ -132,22 +133,14 @@ app-register-folder-in-menu = “o ante e kulupu pi poki pali…” lon nena ala
 
 ## The open session (src/ui/mod.rs)
 
-app-result-lost = linja li pakala. tan ni la mi sona ala e pini. ona li kama ala la o pana sin
-app-refused = ilo gasho-hub li ken ala: { $error }
 app-send-failed = mi ken ala pana
-app-send-failed-why = mi ken ala pana: { $error }
 app-not-sent = mi ken ala pana.
 # Over the message box, for a prompt sent as the connection was lost.
 app-sent-unknown = linja tawa ilo lawa Gasho li pakala. mi sona ala e ni: wile li pana ala pana. ilo Claude li pali la wile sina li kama lon toki lon pini pali. ona li kama ala la o tawa e ona tawa poki sitelen, o pana sin.
 app-sent-unknown-unread = linja tawa ilo lawa Gasho li pakala. mi sona ala e ni: wile li pana ala pana. ilo Claude li pali la wile sina li kama lon toki lon pini pali. o tawa sewi lon toki la mi lukin e toki pi tenpo pakala. ona li lon ala la o tawa e ona tawa poki sitelen, o pana sin.
-app-hub-connection-lost = linja tawa ilo gasho-hub li pakala
-app-resume-unknown = linja li pakala. mi sona ala e ni: ona li kama ala kama pali
-app-stopped = mi pini e pali
-app-stop-failed = mi ken ala pini e pali
 app-task-not-stopped = mi ken ala pini e pali.
-app-task-stop-failed = mi ken ala pini e pali
 app-not-answered = mi ken ala pana e sona.
-app-cancel-failed = mi ken ala weka e pana
+app-cancel-failed = mi ken ala weka e pana.
 app-background-not-kept = mi ken ala awen e open pi kulupu monsi. { $error }
 app-skills-outdated = ilo gasho-daemon lon ilo pali ni li sin ala. tan ni la mi ken ala pana e sona pali. o sin e ilo gasho-daemon.
 app-skills-failed = mi ken ala lukin e sona pali: { $error }
@@ -170,15 +163,15 @@ app-file-not-saved = mi ken ala awen e ona: { $error }
 
 app-history-not-loaded = mi ken ala lukin e toki pini.
 app-history-not-reopened = mi ken ala open sin e toki.
-app-history-read-failed = mi ken ala lukin e toki pini. { $error }
-app-history-resume-failed = ona li ken ala kama pali. { $error }
 
 ## Told over the page (src/ui/mod.rs)
 
 app-log-out-failed = sina ken ala tawa selo: { $error }
-app-not-marked-read = mi ken ala awen e ni: sina lukin e ona: { $error }
 # { $worktree }: its name. { $reason } may be app-unknown-reason.
-app-worktree-not-moved = mi ken ala tawa e “{ $worktree }” ({ $reason }).
+app-worktree-not-moved = mi ken ala tawa e { $worktrees } ({ $reason }).
+# The { $worktrees } above: the first of them, and one after others.
+app-worktree-not-moved-first = “{ $worktree }”
+app-worktree-not-moved-next = { $worktrees } e “{ $worktree }”
 app-sidebar-not-kept = mi ken ala awen e poka. { $error }
 
 ## An agent on a working server (src/state.rs)
@@ -228,25 +221,28 @@ app-config-failed = mi ken ala lukin, li ken ala sitelen lon lipu pi nasin ilo: 
 
 ## Errors of gasho-hub's answers (src/hub.rs)
 
-app-hub-unauthorized = ilo lawa li sona ala e ilo ni. o kama jo sin e ona
+app-hub-unauthorized = ilo lawa Gasho li jo ala e ilo ni.
 app-hub-too-old = ilo gasho-hub li sin ala mute. protocol ona li { $protocol }. ilo ni li ken { $from } – { $to }.
 app-hub-too-new = ilo GPUI ni li sin ala mute. protocol pi ilo lawa li { $protocol }. ilo ni li ken { $from } – { $to }.
 app-hub-url = URL o open kepeken http:// anu https://: { $url }
 # { $why } and { $then } are other errors of this list.
-app-hub-not-there = { $url } li toki ala sama ilo gasho-hub ({ $why }). { $then }
+app-hub-not-there = { $url } li toki ala sama ilo lawa Gasho ({ $why }). { $then }
 # { $url }: the address given, which said that gasho-hub is at { $hub }.
-app-hub-not-where-told = { $url } li toki e { $hub }. taso ona li toki ala sama ilo gasho-hub ({ $why })
-app-hub-no-answer = mi ken ala linja: { $error }
-app-hub-unreachable = mi ken ala linja tawa ilo gasho-hub: { $error }
+app-hub-not-where-told = { $url } li toki e { $hub }. taso ona li toki ala sama ilo lawa Gasho ({ $why })
+app-hub-unreachable = mi ken ala linja tawa ilo lawa Gasho.
 # { $what }: a path, such as /api/health, or gasho-hub. { $status }: such as 502.
-app-hub-status = { $what } li pana e { $status }
-app-hub-status-why = ilo gasho-hub li pana e { $status }: { $why }
-app-hub-odd-answer = toki tan { $path } li sama ala toki pi ilo gasho-hub
+app-hub-status = { $path } li pana e { $status }
+app-hub-status-alone = ilo lawa Gasho li pana e { $status }
+app-hub-status-why = ilo lawa Gasho li pana e { $status }: { $why }
+app-hub-odd-answer = toki tan { $path } li sama ala toki pi ilo lawa Gasho
 app-hub-not-ok = { $path } li pana e ok: false
-app-hub-path-unread = mi ken ala lukin e { $path }: { $error }
 app-hub-not-json = toki tan { $path } li JSON { "{" }"hub"{ "}" } ala
 app-hub-not-url = hub lon { $path } li URL ala: { $value }
-app-hub-no-cookie = toki pi ilo gasho-hub li jo ala e Cookie gasho_device
+app-hub-no-cookie = toki pi ilo lawa Gasho li jo ala e Cookie gasho_device
+# Why this device could not be registered.
+app-hub-refused-too-often = pana sina li mute ike. o awen lon tenpo lili, o pana sin e nimi len.
+app-hub-refused-code = ken la nimi len li pakala. ken la jan li kepeken e ona lon tenpo pini. ken la tenpo ona li pini.
+app-hub-refused = pakala ({ $status }): { $why }
 app-hub-answer-unread = mi ken ala lukin e toki: { $error }
 app-hub-file-unread = mi ken ala lukin e lipu ({ $status })
 app-hub-file-unread-why = mi ken ala lukin e lipu ({ $status }): { $why }
@@ -267,7 +263,6 @@ app-ws-url = mi ken ala linja tawa { $url }: { $error }
 app-ws-cookie = nimi len awen li ken ala kama Cookie
 app-ws-no-wait = mi ken ala pali e ilo awen WebSocket: { $error }
 app-ws-no-thread = mi ken ala pali e linja pali WebSocket: { $error }
-app-ws-over = linja tawa ilo gasho-hub li pini
 app-ws-handshake = tenpo pi open linja li pini
 app-ws-ping = ilo gasho-hub li toki ala tawa ping
 app-ws-closed = ilo gasho-hub li pini e linja

@@ -46,6 +46,7 @@ composer-chat-placeholder = Write a message…
 composer-read-only = Can’t write to this session from Gasho
 # A badge: what is written is a shell command.
 composer-shell = Shell
+composer-shell-tip = Input that starts with “!” runs as a shell command, in Claude Code’s shell mode
 # The send button, under the pointer.
 composer-send = Send
 composer-send-run = Run
@@ -125,13 +126,10 @@ composer-schedule-cancel = Cancel
 # Takes away a message that failed.
 composer-schedule-dismiss = Dismiss
 # The message being written is to be sent at once again.
-composer-schedule-clear = Don’t schedule
 composer-schedule-no-files = Can’t schedule a message with attachments. Remove them, or don’t schedule it.
 composer-schedule-past = The time to send it has passed. Choose another time.
 composer-schedule-not-kept = Couldn’t schedule it.
-composer-schedule-not-kept-why = Couldn’t schedule it: { $error }
 composer-schedule-not-canceled = Couldn’t cancel it.
-composer-schedule-not-canceled-why = Couldn’t cancel it: { $error }
 # The dialog that picks the time.
 composer-schedule-heading = Schedule a message
 composer-schedule-edit-heading = Change when it’s sent

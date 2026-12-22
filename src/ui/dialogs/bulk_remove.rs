@@ -6,16 +6,17 @@ use crate::ui::theme::rgb;
 use std::collections::VecDeque;
 
 use gasho_gpui::i18n;
-use gasho_gpui::state::{CommandResult, MachineInfo, MachineList, WorktreeChanges};
+use gasho_gpui::state::{CommandResult, MachineInfo, MachineList, WorktreeChanges, not_connected};
 use gasho_gpui::worktree::{self, WorktreeEntry, is_inside, remove_problem};
 use gpui::{Context, FontWeight, SharedString, div, prelude::*, px};
 
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
+use super::super::tooltip;
 use super::remove_in_turn::{Again, RemoveInTurn, ToRemove};
 use super::{
     Control, Dialog, DialogFocus, Root, Route, Stop, changes_text, checkbox, danger, lost, other_agent,
-    pressable_button, removal_text, removal_unsent, secondary, shows_removed_worktree, stops_work,
+    pressable_button, removal_text, secondary, shows_removed_worktree, stops_work,
 };
 
 /// Removing the worktrees selected together, one after another (gasho-web's `BatchRemoveDialog`). Those that cannot be
@@ -186,7 +187,7 @@ impl BulkRemove {
             self.targets[i].outcome = Outcome::Failed(lost(), None);
         }
         for i in self.pending.drain(..) {
-            self.targets[i].outcome = Outcome::Failed(removal_unsent(), None);
+            self.targets[i].outcome = Outcome::Failed(not_connected().into(), None);
         }
     }
 }
@@ -226,7 +227,16 @@ pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) ->
             .border_color(border())
             .tw_text_sm()
     };
-    let targets = d.removable().map(|t| {
+    // A worktree's name, cut where it does not fit, with its folder in full under the pointer.
+    let name = |i: usize, t: &Target| {
+        div()
+            .id(("worktrees-remove-name", i))
+            .debug_selector(move || format!("worktrees-remove-name-{i}"))
+            .truncate()
+            .tooltip(tooltip::text(t.entry.path.clone()))
+            .child(t.entry.title().to_owned())
+    };
+    let targets = d.targets.iter().enumerate().filter(|(_, t)| !t.left_out).map(|(i, t)| {
         let place = [
             t.entry.repo.clone(),
             Some(t.entry.machine_name.clone()),
@@ -244,7 +254,7 @@ pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) ->
                     .flex()
                     .items_baseline()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().truncate().child(t.entry.title().to_owned()))
+                    .child(name(i, t).flex_1().min_w_0())
                     .when(matches!(t.outcome, Outcome::Removed), |b| {
                         b.child(
                             div()
@@ -260,7 +270,7 @@ pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) ->
                 b.child(div().tw_text_xs().text_color(rgb(color)).child(text))
             })
     });
-    let left_out = d.targets.iter().filter(|t| t.left_out).map(|t| {
+    let left_out = d.targets.iter().enumerate().filter(|(_, t)| t.left_out).map(|(i, t)| {
         let reason = match &t.outcome {
             Outcome::Excluded(reason) => reason.clone(),
             _ => String::new(),
@@ -269,7 +279,7 @@ pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) ->
             .px_2()
             .py(px(6.))
             .text_color(MUTED_FG())
-            .child(div().truncate().child(t.entry.title().to_owned()))
+            .child(name(i, t))
             .child(div().tw_text_xs().child(reason))
     });
     let label = if busy {

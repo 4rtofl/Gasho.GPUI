@@ -8,7 +8,8 @@
 
 clone-launch-title = o open e tenpo pali sin
 clone-launch-note = tenpo pali li open lon ilo pali. sina ken sitelen tan ilo Gasho.
-clone-launch-note-claude = claude --remote-control li open lon ilo pali. sina ken sitelen tan ilo Gasho, li ken lawa tan ilo Anthropic.
+# { $command }: claude --remote-control, in the font of code.
+clone-launch-note-claude = { $command } li open lon ilo pali. sina ken sitelen tan ilo Gasho, li ken lawa tan ilo Anthropic.
 clone-launch-no-server = ilo pali ala li ken open. ilo pali o linja, o ken pali e ilo sitelen pi tenpo pali (o lukin e ilo sitelen lon doctor pi ilo gasho-daemon).
 # Over the field that picks one.
 clone-launch-server = ilo pali
@@ -41,13 +42,13 @@ clone-launch-new-folder-name = nimi pi poki sin lon poki ni
 clone-launch-make = o pali
 clone-launch-making = mi pali e ona…
 clone-launch-made = mi pali e poki, li kepeken e ona
-# Before a colon and why.
-clone-launch-not-made = mi ken ala pali e poki
+clone-launch-not-made = mi ken ala pali e poki.
 clone-launch-repo = poki pali (owner/name anu URL lon ilo GitHub)
 clone-launch-repo-example = sama ni: owner/repo
 clone-launch-clone-name = nimi poki (ken. ala la nimi pi poki pali)
 clone-launch-clone-name-empty = o pana e nimi pi poki clone.
-clone-launch-clone-note = GitHub CLI lon { $server } li pali e gh repo clone. o kama insa kepeken gh. poki pali li suli la ona li wile e tenpo.
+# { $command }: gh repo clone, in the font of code.
+clone-launch-clone-note = GitHub CLI lon { $server } li pali e { $command }. o kama insa kepeken gh. poki pali li suli la ona li wile e tenpo.
 clone-launch-clone = o clone
 clone-launch-cloning = mi clone…
 clone-launch-cloned = mi clone e { $repo }

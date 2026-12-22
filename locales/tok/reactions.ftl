@@ -11,6 +11,7 @@ reactions-automations = pali ilo
 reactions-automations-list = kulupu
 reactions-automations-none = pali ilo li lon ala. o toki lon tenpo pali, sama ni: “PR li kama jo e lukin la o pali e /auto-review-triage”.
 reactions-with-chrome = kepeken Chrome
+reactions-with-chrome-tip = tenpo pali li open la ona li jo e ilo Claude in Chrome
 reactions-draft = pali li pini ala (mi sona ala e ni: seme li pali lon tenpo seme)
 # { $conditions }: the conditions below, with common-comma between them.
 reactions-conditions = ni li wile: { $conditions }
@@ -38,6 +39,7 @@ reactions-older-daemon = ilo gasho-daemon lon { $names } li sin ala. tan ni la p
 reactions-not-found = Reaction ni li lon ala. ken la ona li weka. ken la ilo pali ona li linja ala.
 reactions-chat-preparing = mi pali e toki…
 reactions-chat-failed = mi ken ala pali e toki.
+reactions-offline = { $server } li linja ala. ona li linja la sina ken awen toki.
 reactions-intro-draft = toki ni la o wile e ni: seme li pali lon tenpo seme. o sitelen sama ni: “lipu PR lon 4rtofl/Gasho.Epic li kama jo e wile ante la o pali e /auto-review-triage lon worktree ona”.
 reactions-intro = toki ni la sina ken ante e ijo kama, e wile, e toki pana, li ken lape e ona. ona li pali la pini li kama lon ni.
 reactions-pause = o lape
@@ -62,6 +64,7 @@ reactions-name-empty = o sitelen e nimi.
 reactions-name-long = nimi li ken jo e sitelen { $max } taso.
 reactions-name-taken = ilo pali ni li jo e Reaction pi nimi sama.
 reactions-not-created = mi ken ala pali e ona.
+reactions-not-run = ona li ken ala pali.
 
 ## What starts it (src/automation.rs)
 
@@ -149,7 +152,8 @@ reactions-sort-automation = nasin: pali ilo
 reactions-sort-reaction = nasin: Reaction
 reactions-name-deleted = { $name } (ona li weka)
 reactions-history-not-loaded = mi ken ala lukin e lipu pali.
-reactions-failed = mi ken ala.
+# { $server }: the working server whose records could not be read, and { $why } such as the text above.
+reactions-history-failed = { $server }: { $why }
 
 ## A post in its conversation
 

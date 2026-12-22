@@ -46,6 +46,7 @@ plugins-actions = { $count ->
    *[other] { $count } actions
 }
 plugins-asks = What it asks Gasho to do
+plugins-runs = Commands it runs
 plugins-install = Install
 plugins-installing = Installing…
 # Said for 2 seconds once it is done, as plugins-updated is.
@@ -64,6 +65,7 @@ plugins-may-remove-session = Delete sessions
 plugins-may-remove-worktree = Delete worktrees
 plugins-may-notification = Receive session notifications
 plugins-may-terminal = Open terminals
+plugins-may-process = Run commands
 # { $permissions }: the texts above, with common-comma between them.
 plugins-permissions = Permissions: { $permissions }
 
@@ -136,10 +138,7 @@ plugins-not-updated-to = Couldn’t update to { $version }.
 plugins-not-removed = Couldn’t remove it.
 # { $failed }: one of the texts above, or common-not-changed. { $why }: why, as a sentence.
 plugins-failed-why = { $failed } { $why }
-plugins-waiting = Another change is still in progress.
 # Why a screen that needs a plugin, such as Just Chat or the terminal, cannot be used.
 plugins-is-missing = The plugin isn’t installed.
 plugins-is-disabled = The plugin is disabled.
 plugins-api-unsupported = This version of the plugin API isn’t supported.
-# What was asked of a plugin may have been done or not.
-plugins-result-unknown = The connection to the Gasho server was lost, so the result is unknown.

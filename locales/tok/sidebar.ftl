@@ -20,14 +20,18 @@ sidebar-settings = nasin ilo
 sidebar-accounts = nimi jan
 # Beside アカウント: an account has to be logged in to again.
 sidebar-accounts-login = o kama insa
+# What the mark on an item tells while the items show as icons alone, after the item's name.
+sidebar-mark-updates = ijo { $count } li ken sin
+sidebar-mark-notices = toki kama { $count } li lon
+sidebar-mark-update = nanpa sin li lon
 # At the top of a narrow window, while the Gasho server is not connected.
 sidebar-reconnecting = mi linja sin…
 
 ## The Reactions
 
 sidebar-reactions-none = Reaction li lon ala
-sidebar-reactions-unfold = o open e Reactions
-sidebar-reactions-fold = o len e Reactions
+sidebar-reactions-unfold = o open
+sidebar-reactions-fold = o len
 # The title of those left out of the row, the one that ran last first.
 sidebar-reactions-by-run = pali sin li sewi
 # In place of when a Reaction ran last.
@@ -38,6 +42,9 @@ sidebar-reactions-not-run = ona li pali ala
 sidebar-worktrees = worktree
 # { $repos }: the repositories the list is narrowed to, with common-comma between.
 sidebar-worktrees-of = worktree · { $repos }
+# The buttons at the title's right, under the pointer.
+sidebar-clone = o clone e poki pali
+sidebar-order-reset = o tawa nasin pi kepeken pini
 # At a worktree's right, in little room: it is being deleted, or a session in it waits for the person.
 sidebar-worktree-deleting = mi weka
 sidebar-worktree-waiting = wile e sina
@@ -60,6 +67,13 @@ sidebar-filter-by-hand = kulupu pi wile sina
 sidebar-filter-view = lukin
 sidebar-filter-nest = worktree lon insa
 sidebar-filter-manage = o ante e kulupu pi poki pali…
+# The button that opens it, under the pointer; { $states } is the two after it, with common-comma between.
+sidebar-filter-button = alasa en nasin kulupu
+sidebar-filter-button-on = alasa en nasin kulupu ({ $states })
+# { $repos }: the repositories the list is narrowed to, with common-comma between.
+sidebar-filter-on-repos = alasa: { $repos }
+# { $grouping }: such as sidebar-filter-by-repo.
+sidebar-filter-on-grouping = nasin kulupu: { $grouping }
 
 ## The headings the worktrees are grouped under, and what each gathers
 
@@ -87,7 +101,6 @@ sidebar-launch-in = o open e tenpo pali sin lon { $group }
 sidebar-launch-with-agent = o wile e jan ilo, o open
 sidebar-launch-with-account = o wile e jan ilo e nimi jan, o open
 sidebar-launch-failed = mi ken ala open.
-sidebar-launch-failed-why = mi ken ala open: { $error }
 
 ## A session's state in a badge (src/ui/badge.rs)
 
