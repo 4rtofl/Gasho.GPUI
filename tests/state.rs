@@ -211,18 +211,24 @@ fn a_snapshot_replaces_the_machines_and_the_last_of_an_id_wins() {
 }
 
 #[test]
-fn a_machine_replaces_the_one_with_its_id_in_place_or_comes_last() {
+fn a_machine_registered_or_renamed_takes_its_place_by_name() {
     let mut machines = Machines::default();
-    machines.apply(snapshot(vec![machine("m1", "a"), machine("m2", "b")]));
+    machines.apply(snapshot(vec![machine("m1", "a"), machine("m2", "c")]));
+    // Registered: whatever its case, among the others.
     machines.apply(HubToClient::Machine {
-        machine: Box::new(machine("m1", "renamed")),
-    });
-    machines.apply(HubToClient::Machine {
-        machine: Box::new(machine("m3", "c")),
+        machine: Box::new(machine("m3", "B")),
     });
     assert_eq!(
         machines.list,
-        vec![machine("m1", "renamed"), machine("m2", "b"), machine("m3", "c")]
+        vec![machine("m1", "a"), machine("m3", "B"), machine("m2", "c")]
+    );
+    // Renamed.
+    machines.apply(HubToClient::Machine {
+        machine: Box::new(machine("m1", "renamed")),
+    });
+    assert_eq!(
+        machines.list,
+        vec![machine("m3", "B"), machine("m2", "c"), machine("m1", "renamed")]
     );
 }
 

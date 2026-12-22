@@ -26,7 +26,7 @@ use gasho_gpui::folders::{
     PickedRepo, PlaceWhy, child_path, daemon_at_least, folder_name_problem, place_choices, typed_repo,
 };
 use gasho_gpui::motion::{Tween, ease};
-use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo};
+use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, NOT_CONNECTED};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels, ScrollHandle,
     SharedString, Size, Task, Window, deferred, div, point, prelude::*, px, rgba,
@@ -1122,9 +1122,7 @@ impl Root {
             },
             other => other,
         };
-        let live = self
-            .live_mut()
-            .ok_or_else(|| "gasho-hub に接続していません".to_owned())?;
+        let live = self.live_mut().ok_or_else(|| NOT_CONNECTED.to_owned())?;
         live.send(&command).map(|()| request_id).map_err(|e| e.to_string())
     }
 

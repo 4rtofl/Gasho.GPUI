@@ -12,7 +12,9 @@ use std::collections::HashMap;
 
 use crate::ui::theme::rgb;
 use gasho_gpui::senju::{self, POLICIES, SenjuState};
-use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, ScreenGrant, SenjuInfo, SenjuPolicy, SessionInfo};
+use gasho_gpui::state::{
+    ClientToHub, CommandResult, MachineInfo, RESULT_LOST, ScreenGrant, SenjuInfo, SenjuPolicy, SessionInfo,
+};
 use gasho_gpui::usage::{now_ms, relative_time};
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px, rgba};
 
@@ -77,14 +79,10 @@ impl SenjuOps {
     /// The connection is lost: what was sent is not answered.
     pub(super) fn connection_lost(&mut self) {
         for (_, (machine, session_id, _)) in self.revoking.drain() {
-            self.errors.insert(
-                (machine, session_id),
-                "接続が切れたため、確かめられませんでした。".into(),
-            );
+            self.errors.insert((machine, session_id), RESULT_LOST.into());
         }
         for (_, (device, _)) in self.policies.drain() {
-            self.policy_errors
-                .insert(device, "接続が切れたため、確かめられませんでした。".into());
+            self.policy_errors.insert(device, RESULT_LOST.into());
         }
     }
 }
@@ -491,6 +489,21 @@ mod tests {
 
     /// What the app is sent of the Senjus.
     const KINDS: &[&str] = &["permission.answer", "screen.grant", "screen.revoke", "senju.policy.set"];
+
+    // gasho-web's `endWaits`.
+    #[test]
+    fn what_was_sent_on_a_connection_lost_says_that_its_result_is_not_known() {
+        let mut senju = SenjuOps::default();
+        let grant = ("m1".to_owned(), "s2".to_owned());
+        senju
+            .revoking
+            .insert("r1".into(), (grant.0.clone(), grant.1.clone(), "d1".into()));
+        senju.policies.insert("r2".into(), ("d2".into(), SenjuPolicy::Off));
+        senju.connection_lost();
+        assert!(senju.revoking.is_empty() && senju.policies.is_empty());
+        assert_eq!(senju.errors[&grant], RESULT_LOST);
+        assert_eq!(senju.policy_errors["d2"], RESULT_LOST);
+    }
 
     /// DELL-PC, which the session s2 operates, and mac, which no session may use.
     fn devices() -> Value {
