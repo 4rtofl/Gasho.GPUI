@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # Gasho.GPUI
 
-[Gasho](https://github.com/4rtofl/Gasho.Epic) のネイティブアプリです。[GPUI](https://www.gpui.rs/)（crates.io の `gpui`）で作ります。macOS・Linux・Windows で動かします。
+[Gasho](https://github.com/4rtofl/Gasho.Epic) のネイティブアプリです。[GPUI](https://www.gpui.rs/) で作ります。crates.io の `gpui` 0.3.0 に、画面の並びを左右逆にする指定を足した [4rtofl/gpui](https://github.com/4rtofl/gpui) を使います（変えた中身は、その `FORK.md`）。macOS・Linux・Windows で動かします。
 
 1 つのコミットから、正規版の **Gasho**（`cargo build`）と、trial の機能を持つ **Gasho Canary**（`cargo build --features canary`）の 2 つのアプリを組みます。名前・ID・設定の置き場が違うので、1 台の機械で同時に動かせます。分け方は [docs/canary.md](docs/canary.md) にあります。
 

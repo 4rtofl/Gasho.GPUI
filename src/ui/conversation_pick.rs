@@ -29,10 +29,10 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Element, ElementId, EntityId, GlobalElementId,
-    Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, Styled, StyledText, TextAlign, TextLayout,
-    WeakEntity, Window, canvas, fill, point, px, rgba, size,
+    AnyElement, App, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Element, ElementId, EntityId,
+    GlobalElementId, Hitbox, HitboxBehavior, HorizontalMap, InspectorElementId, IntoElement, LayoutId, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, Styled,
+    StyledText, TextAlign, TextLayout, WeakEntity, Window, canvas, fill, point, px, rgba, size,
 };
 use icu_segmenter::WordSegmenter;
 use icu_segmenter::options::WordBreakInvariantOptions;
@@ -40,7 +40,8 @@ use icu_segmenter::options::WordBreakInvariantOptions;
 use super::Root;
 use super::fonts::{MonoText, mono_text};
 use super::pick_text::{LINE_BREAK, PICKED};
-use super::rich_text::{CODE_ROOM, Inlines, RichText, index_at, lines_of};
+use super::reading;
+use super::rich_text::{CODE_OPEN, Inlines, RichText, code_rooms, index_at, lines_of};
 
 /// How a box a piece of text is in sets it apart from the text around it, as Chromium's `TextIterator` does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,7 +88,7 @@ pub(super) enum Copied {
     /// What it draws.
     #[default]
     Drawn,
-    /// What it draws but these stretches: the room around its inline code ([`CODE_ROOM`]), drawn as spaces.
+    /// What it draws but these stretches: the room around its inline code ([`code_rooms`]), drawn as spaces.
     Without(Rc<[Range<usize>]>),
     /// Code it draws with its tabs as spaces: this, as written.
     Code(SharedString),
@@ -99,9 +100,14 @@ impl Copied {
         if inlines.grounds.is_empty() {
             return Self::Drawn;
         }
-        let room = CODE_ROOM.len();
         let rooms = (inlines.grounds.iter())
-            .flat_map(|ground| [ground.start..ground.start + room, ground.end - room..ground.end])
+            .flat_map(|ground| {
+                let (open, close) = code_rooms(inlines.text[ground.clone()].starts_with(CODE_OPEN));
+                [
+                    ground.start..ground.start + open.len(),
+                    ground.end - close.len()..ground.end,
+                ]
+            })
             .collect();
         Self::Without(rooms)
     }
@@ -299,12 +305,35 @@ struct Drawn {
     boxes: Rc<[ScrollHandle]>,
     /// A button's text, which a double or a triple click does not pick (Chromium's `HandleDoubleClick` on a button).
     in_button: bool,
+    /// Where its places are in the window, and where the pointer's and the pick's grounds are: apart only for code and
+    /// the like, from left to right on screens read from right to left ([`reading::left_to_right`]).
+    maps: (HorizontalMap, HorizontalMap),
 }
 
 impl Drawn {
-    /// What of it can be seen.
+    /// What of it can be seen, where the pointer is.
     fn shown(&self) -> Bounds<Pixels> {
-        self.layout.bounds().intersect(&self.clip)
+        let (own, outer) = self.maps;
+        own.bounds_in(outer, self.layout.bounds().intersect(&self.clip))
+    }
+
+    /// The place in its text nearest to the pointer at `position`, and whether it ends a line that wraps.
+    fn nearest(&self, position: Point<Pixels>) -> (usize, bool) {
+        let (own, outer) = self.maps;
+        let position = outer.point_in(own, position);
+        index_at(&self.layout, self.align, self.layout.bounds(), position)
+    }
+
+    /// Where the line that its byte `at` is on ends, for the line break after it to be marked there.
+    fn line_end(&self, at: usize) -> Option<Point<Pixels>> {
+        let place = self.layout.position_for_index(at)?;
+        if self.layout.is_left_to_right() {
+            return Some(place);
+        }
+        let ends = (self.layout.bounds_for_range(0..self.text.len(), self.align).into_iter())
+            .filter(|line| line.top() == place.y)
+            .map(|line| line.right());
+        Some(point(ends.fold(place.x, Pixels::max), place.y))
     }
 
     /// The grounds of its bytes `from` to `to`, one a line, and of the line breaks picked with them: each of its own
@@ -320,13 +349,14 @@ impl Drawn {
         let end = match grounds.last() {
             _ if !on || (from < to && self.text.ends_with('\n')) => None,
             // Where an aligned line ends.
-            Some(last) if from < to => Some(mark(last.top_right())),
-            _ => self.layout.position_for_index(to).map(mark),
+            Some(last) if from < to && self.layout.is_left_to_right() => Some(mark(last.top_right())),
+            _ => self.line_end(to).map(mark),
         };
         let breaks = (self.text[from..to].match_indices('\n')).map(|(i, _)| from + i);
-        grounds.extend(breaks.filter_map(|at| self.layout.position_for_index(at).map(mark)));
+        grounds.extend(breaks.filter_map(|at| self.line_end(at).map(mark)));
         grounds.extend(end);
-        grounds
+        let (own, outer) = self.maps;
+        grounds.into_iter().map(|ground| own.bounds_in(outer, ground)).collect()
     }
 }
 
@@ -560,7 +590,7 @@ impl State {
             let shown = piece.shown();
             point(position.x, position.y.min(shown.bottom() - px(1.)).max(shown.top()))
         };
-        let (at, upstream) = index_at(&piece.layout, piece.align, piece.layout.bounds(), position);
+        let (at, upstream) = piece.nearest(position);
         Some((Spot::new(&piece.key, at.min(piece.text.len())), upstream))
     }
 
@@ -629,15 +659,16 @@ impl TextPicks {
         kind: Kind,
         key: impl Into<SharedString>,
         text: impl Into<SharedString>,
-    ) -> Picked<StyledText> {
+    ) -> AnyElement {
         let text = text.into();
-        self.piece(StyledText::new(text.clone()), Mark::of(kind, key, text))
+        let piece = self.piece(StyledText::new(text.clone()), Mark::of(kind, key, text.clone()));
+        reading::as_it_reads(&text, piece)
     }
 
-    /// `text` in the monospace font, in a block of its own, `key`.
-    pub(super) fn mono_block(&self, key: impl Into<SharedString>, text: impl Into<SharedString>) -> Picked<MonoText> {
+    /// `text` in the monospace font, in a block of its own, `key`, from left to right.
+    pub(super) fn mono_block(&self, key: impl Into<SharedString>, text: impl Into<SharedString>) -> AnyElement {
         let text = text.into();
-        self.piece(mono_text(text.clone()), Mark::of(Kind::Block, key, text))
+        reading::left_to_right(self.piece(mono_text(text.clone()), Mark::of(Kind::Block, key, text)))
     }
 
     fn drawn(&self, piece: Drawn) {
@@ -817,7 +848,8 @@ impl TextPicks {
             let piece = &state.drawn[i];
             let (from, to, on) = state.in_piece(range, i);
             let grounds = piece.grounds(from, to, on);
-            window.with_content_mask(Some(ContentMask { bounds: piece.clip }), |window| {
+            let clip = piece.maps.0.bounds_in(piece.maps.1, piece.clip);
+            window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
                 for ground in &grounds {
                     window.paint_quad(fill(*ground, rgba(PICKED)));
                 }
@@ -879,8 +911,12 @@ impl TextPicks {
         );
         // GPUI's place is in a text at the left of its box, however it is aligned.
         let lines = lines_of(&piece.layout, text, 0..text.len(), piece.align, piece.layout.bounds());
-        let shift = lines.first().map_or(px(0.), |line| line.left - start.x);
-        Some(point(place.x + shift, place.y + piece.layout.line_height() / 2.))
+        let shift = match lines.first() {
+            Some(line) if piece.layout.is_left_to_right() => line.left - start.x,
+            _ => px(0.),
+        };
+        let place = point(place.x + shift, place.y + piece.layout.line_height() / 2.);
+        Some(piece.maps.0.point_in(HorizontalMap::default(), place))
     }
 }
 
@@ -1021,6 +1057,7 @@ impl<E: Laid> Element for Picked<E> {
             clip,
             boxes: self.picks.boxes.clone(),
             in_button: !self.mark.text_cursor,
+            maps: (window.horizontal_map(), window.outer_horizontal_map()),
         });
         (prepainted, hitboxes)
     }

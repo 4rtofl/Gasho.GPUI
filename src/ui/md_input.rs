@@ -10,10 +10,8 @@ use std::ops::Range;
 
 use gasho_gpui::md_looks::{LineStyle, Look, Style};
 
-/// The room on each side of inline code (gasho-web's `padding: 0.125rem 0.375rem`): a thin and a four-per-em space,
-/// as the conversation's inline code has. A run's font size cannot change inside a line in GPUI, so its padding is
-/// spaces in what is drawn.
-pub(super) const CODE_ROOM: &str = super::rich_text::CODE_ROOM;
+use super::reading;
+use super::rich_text::code_rooms;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -165,6 +163,7 @@ fn display_line(
     }
     cuts.sort_by_key(|(r, kind)| (r.start, *kind != Kind::Room || r.start != r.end));
     let source = &text[line.clone()];
+    let (open, close) = code_rooms(reading::has_right_to_left(source));
     let mut segs = Vec::new();
     let mut shown = String::new();
     let mut at = 0;
@@ -196,7 +195,7 @@ fn display_line(
             Kind::Hidden => {}
             Kind::Bullet => shown.push('•'),
             Kind::Room => {
-                shown.push_str(CODE_ROOM);
+                shown.push_str(if room_at.len() % 2 == 0 { open } else { close });
                 room_at.push(from..shown.len());
             }
             Kind::Same => unreachable!(),
