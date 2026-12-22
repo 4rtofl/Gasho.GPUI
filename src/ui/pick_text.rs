@@ -172,6 +172,17 @@ pub(super) struct PickText {
     seen: Seen,
 }
 
+impl PickText {
+    /// See [`MonoText::colored`].
+    #[cfg(feature = "canary")]
+    pub(super) fn colored(self, colors: Vec<(std::ops::Range<usize>, gpui::Hsla)>) -> Self {
+        Self {
+            text: self.text.colored(colors),
+            ..self
+        }
+    }
+}
+
 impl Element for PickText {
     type RequestLayoutState = ();
     type PrepaintState = ();

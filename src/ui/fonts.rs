@@ -10,8 +10,12 @@
 //! <https://github.com/yamatoiizuka/gen-interface-jp>, the version of the npm package `gen-interface-jp` gasho-web uses.
 
 use std::borrow::Cow;
+#[cfg(feature = "canary")]
+use std::ops::Range;
 use std::sync::OnceLock;
 
+#[cfg(feature = "canary")]
+use gpui::Hsla;
 use gpui::{
     App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, SharedString, StyledText,
     TextRun, Window,
@@ -115,21 +119,68 @@ pub fn cjk_in_sans(text: &str, runs: Vec<TextRun>) -> Vec<TextRun> {
     split
 }
 
+/// `run`, the whole of `text`, with the pieces `colors` in their colors.
+#[cfg(feature = "canary")]
+fn in_colors(text: &str, run: &TextRun, colors: &[(Range<usize>, Hsla)]) -> Vec<TextRun> {
+    let piece = |range: Range<usize>, color: Hsla| TextRun {
+        len: range.len(),
+        color,
+        ..run.clone()
+    };
+    let mut runs = Vec::with_capacity(colors.len() * 2 + 1);
+    let mut start = 0;
+    for (range, color) in colors {
+        // gpui does not lay out runs that are not the text's.
+        if range.start < start || range.is_empty() || text.get(range.clone()).is_none() {
+            continue;
+        }
+        if range.start > start {
+            runs.push(piece(start..range.start, run.color));
+        }
+        runs.push(piece(range.clone(), *color));
+        start = range.end;
+    }
+    if start < text.len() {
+        runs.push(piece(start..text.len(), run.color));
+    }
+    runs
+}
+
 /// Text in the window's font, with its CJK in [`sans`]: for the text of an element in [`MONO`](super::theme::MONO).
 pub fn mono_text(text: impl Into<SharedString>) -> MonoText {
     let text = text.into();
     MonoText {
         styled: StyledText::new(text.clone()),
         text,
+        #[cfg(feature = "canary")]
+        colors: Vec::new(),
     }
 }
 
 pub struct MonoText {
     text: SharedString,
     styled: StyledText,
+    #[cfg(feature = "canary")]
+    colors: Vec<(Range<usize>, Hsla)>,
 }
 
 impl MonoText {
+    /// Its pieces in `colors` (their bytes in the text, in order) in these colors, the rest in the window's.
+    #[cfg(feature = "canary")]
+    pub fn colored(self, colors: Vec<(Range<usize>, Hsla)>) -> Self {
+        Self { colors, ..self }
+    }
+
+    /// What its text is drawn in; none where that is all the window's style.
+    fn runs(&self, window: &Window) -> Option<Vec<TextRun>> {
+        let run = || window.text_style().to_run(self.text.len());
+        #[cfg(feature = "canary")]
+        if !self.colors.is_empty() {
+            return Some(cjk_in_sans(&self.text, in_colors(&self.text, &run(), &self.colors)));
+        }
+        (!self.text.is_ascii()).then(|| cjk_in_sans(&self.text, vec![run()]))
+    }
+
     /// Where its text was laid out, once it is prepainted.
     pub fn layout(&self) -> &gpui::TextLayout {
         self.styled.layout()
@@ -155,8 +206,10 @@ impl Element for MonoText {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        if !self.text.is_ascii() {
-            let runs = cjk_in_sans(&self.text, vec![window.text_style().to_run(self.text.len())]);
+        let runs = self.runs(window);
+        #[cfg(all(test, target_os = "linux"))]
+        laid_out::add(&self.text, runs.as_deref());
+        if let Some(runs) = runs {
             self.styled = StyledText::new(self.text.clone()).with_runs(runs);
         }
         self.styled.request_layout(id, inspector_id, window, cx)
@@ -187,6 +240,42 @@ impl Element for MonoText {
     ) {
         self.styled
             .paint(id, inspector_id, bounds, request_layout, prepaint, window, cx);
+    }
+}
+
+/// The texts laid out, with the colors of each, for the tests to tell what is drawn in which.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) mod laid_out {
+    use std::cell::RefCell;
+
+    use gpui::{Hsla, SharedString, TextRun};
+
+    /// A text's pieces, each with its color; none where it is all in the window's.
+    pub(in crate::ui) type Pieces = Vec<(String, Hsla)>;
+
+    thread_local! {
+        static SEEN: RefCell<Option<Vec<(SharedString, Pieces)>>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn add(text: &SharedString, runs: Option<&[TextRun]>) {
+        SEEN.with_borrow_mut(|seen| {
+            let Some(seen) = seen else {
+                return;
+            };
+            let mut at = 0;
+            let pieces = runs.unwrap_or_default().iter().map(|run| {
+                let start = at;
+                at += run.len;
+                (text[start..at].to_owned(), run.color)
+            });
+            seen.push((text.clone(), pieces.collect()));
+        });
+    }
+
+    /// What was laid out since the last call, in order; nothing the first time, from which on it is kept.
+    pub(in crate::ui) fn take() -> Vec<(SharedString, Pieces)> {
+        SEEN.with_borrow_mut(|seen| seen.replace(Vec::new()))
+            .unwrap_or_default()
     }
 }
 
@@ -244,6 +333,30 @@ mod tests {
         assert_eq!(
             parts(&cjk_in_sans(text, vec![run(text.len(), "Menlo")])),
             [(text.len(), "Menlo")]
+        );
+    }
+
+    #[cfg(feature = "canary")]
+    #[test]
+    fn pieces_have_their_colors_and_the_rest_the_run_s() {
+        let (red, blue) = (gpui::red(), gpui::blue());
+        let text = "let 名 = 1;";
+        let pieces = |colors: &[(Range<usize>, Hsla)]| -> Vec<(usize, Hsla)> {
+            in_colors(text, &run(text.len(), "Menlo"), colors)
+                .iter()
+                .map(|run| (run.len, run.color))
+                .collect()
+        };
+        let own = Hsla::default();
+        assert_eq!(
+            pieces(&[(0..3, red), (10..11, blue)]),
+            [(3, red), (7, own), (1, blue), (1, own)]
+        );
+        assert_eq!(pieces(&[(0..text.len(), red)]), [(text.len(), red)]);
+        // Of another text: past its end, in the middle of a letter, over the piece before.
+        assert_eq!(
+            pieces(&[(0..3, red), (2..4, blue), (5..6, blue), (11..40, blue)]),
+            [(3, red), (9, own)]
         );
     }
 

@@ -32,6 +32,8 @@ mod footer;
 mod gauge;
 mod graph_panel;
 mod heatmap;
+#[cfg(feature = "canary")]
+mod highlight;
 mod home;
 pub mod icons;
 mod input;
