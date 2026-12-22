@@ -237,9 +237,12 @@ impl RenderOnce for Select {
                     };
                     field
                         .cursor_pointer()
-                        .on_click(move |_, window, cx| {
-                            window.focus(&focus, cx);
-                            if open { closing(cx) } else { opening(cx) }
+                        .on_click(move |event, window, cx| {
+                            // Enter and Space did theirs as they were pressed: let go, they would close the list again.
+                            if !event.is_keyboard() {
+                                window.focus(&focus, cx);
+                                if open { closing(cx) } else { opening(cx) }
+                            }
                         })
                         .on_key_down(keys)
                 }
@@ -375,10 +378,16 @@ mod tests {
         (field, cx)
     }
 
-    fn press(field: &Entity<Field>, cx: &mut VisualTestContext, keys: &str) -> (Vec<usize>, bool) {
-        cx.simulate_keystrokes(keys);
-        field.update(cx, |_, cx| cx.notify());
-        cx.run_until_parked();
+    /// `keys` pressed and let go one after another, as GPUI clicks what has the focus as Enter and Space are let go.
+    fn press(field: &Entity<Field>, cx: &mut VisualTestContext, keys: &'static str) -> (Vec<usize>, bool) {
+        for key in keys.split(' ') {
+            cx.simulate_keystrokes(key);
+            cx.simulate_event(gpui::KeyUpEvent {
+                keystroke: gpui::Keystroke::parse(key).unwrap(),
+            });
+            field.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
         let picked = field.read_with(cx, |field, _| field.picked.clone());
         (picked, cx.debug_bounds("s-list").is_some())
     }
