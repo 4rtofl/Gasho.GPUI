@@ -9270,6 +9270,21 @@ mod tests {
         bytes
     }
 
+    /// A GIF of one pixel, black and white in turn, with a frame for each of `delays` (in 100ths of a second).
+    pub(super) fn gif(delays: &[u16]) -> Vec<u8> {
+        let mut bytes = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff".to_vec();
+        for (i, delay) in delays.iter().enumerate() {
+            bytes.extend([0x21, 0xf9, 4, 4]);
+            bytes.extend(delay.to_le_bytes());
+            bytes.extend([0, 0]);
+            bytes.extend([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0]);
+            // The pixel's color, in LZW.
+            bytes.extend([2, 2, if i % 2 == 0 { 0x44 } else { 0x4c }, 1, 0]);
+        }
+        bytes.push(0x3b);
+        bytes
+    }
+
     /// Connects `root` to the hub at `url` (a [`super::test_hub::ws_hub`]), as it connects once it has signed in.
     pub(super) fn connect_for_test(root: &mut Root, url: &str, cx: &mut Context<Root>) {
         use std::{sync::mpsc, time::Duration};
