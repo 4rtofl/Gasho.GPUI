@@ -19,7 +19,7 @@ use super::super::anim::{GroupHoverExt, HoverColors, HoverColorsExt};
 use super::super::focus_ring::{FocusRingExt, focus_visible};
 use super::super::icons::icon;
 use super::super::tab_stops::{BUTTON_KEYS, Stops, act, pressable};
-use super::super::theme::{AMBER, FOREGROUND, RADIUS_LG, SIDEBAR_BG, SURFACE_RAISED, alpha, rgb};
+use super::super::theme::{AMBER, FOREGROUND, RADIUS_LG, SIDEBAR_BG, SURFACE_RAISED, TwText, alpha, rgb};
 use super::super::{Command, Live, Root, Route, Screen, SidebarState, accounts, plugins, tooltip};
 use super::{ROW_HEIGHT, items, more, route_page, row_text};
 
