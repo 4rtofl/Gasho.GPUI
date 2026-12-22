@@ -357,6 +357,11 @@ pub fn border() -> Rgba {
     color(Var::Border)
 }
 
+/// `border-border/60`: the thin lines in what is drawn itself with [`border`].
+pub fn border_60() -> Rgba {
+    super::alpha(border(), 0x99)
+}
+
 /// `--border-hover`: white at 22%.
 pub fn border_hover() -> Rgba {
     color(Var::BorderHover)

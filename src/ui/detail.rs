@@ -546,7 +546,7 @@ pub(super) const RISE: Tween = Tween::new(160, ease::FRAMER_EASE_IN_OUT);
 
 /// The borders and grounds of the folds of tool calls.
 fn fold_border() -> gpui::Rgba {
-    rgba(0xffffff0f)
+    border_60()
 }
 
 fn fold_ground() -> gpui::Rgba {
@@ -2649,7 +2649,8 @@ fn shell_card(
                         .track_scroll(&scroll)
                         .px(px(14.))
                         .py(px(10.))
-                        .when(has_command, |b| b.border_t_1().border_color(fold_border()))
+                        // `border-white/[0.06]`, whatever the theme's border is.
+                        .when(has_command, |b| b.border_t_1().border_color(rgba(0xffffff0f)))
                         .bg(alpha(0x000000, 0x40))
                         .font_family(MONO)
                         .tw_text_xs_by(scale)
@@ -4472,7 +4473,7 @@ pub(super) mod layer_tests {
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
     use super::super::Screen;
-    use super::super::parts::window_for_test;
+    use super::super::parts::{painted_boxes, painted_lines, window_for_test};
     use super::super::tests::root_for_test;
     use super::*;
 
@@ -5163,6 +5164,11 @@ pub(super) mod layer_tests {
                 .any(|kept| !kept.is_empty() && text.contains(kept))
         }
 
+        /// Whether `text` was drawn, as a line or as lines cut where it wraps.
+        pub(in crate::ui) fn drew(&self, text: &str) -> bool {
+            self.0.lock().expect("not poisoned").iter().any(|line| line == text)
+        }
+
         /// Forgets what was drawn so far.
         pub(in crate::ui) fn clear(&self) {
             self.0.lock().expect("not poisoned").clear();
@@ -5424,6 +5430,90 @@ pub(super) mod layer_tests {
         let [open, count, errors] = line(cx);
         assert_eq!(count.left() - open.left(), px(count_left), "open");
         assert_eq!(open.right() - errors.right(), px(10.), "open");
+    }
+
+    // 4rtofl/Gasho.Epic#1239 (2-17, 8-13): gasho-web's `border-border/60` and `bg-border/60` are 60% of a theme's
+    // `--border`. What a shell command printed keeps its own line (`border-white/[0.06]`).
+    #[test]
+    fn the_thin_lines_of_the_conversation_are_60_percent_of_the_theme_s_border() {
+        const THEME_60: u32 = 0x33669999;
+        super::super::theme::set(&[("border".to_owned(), "#336699".to_owned())].into());
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let mut shown = |entries: serde_json::Value, open: Option<&str>| {
+            root.update(cx, |root, cx| {
+                let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+                transcript.loaded = true;
+                transcript.entries = serde_json::from_value(entries).expect("the entries");
+                transcript.revision += 1;
+                if let Some(key) = open {
+                    root.toggle_fold(key, cx);
+                }
+            });
+            redraw(&root, cx);
+            let across: Vec<_> = (painted_lines(cx).into_iter())
+                .filter(|(line, _)| line.size.height == px(1.))
+                .collect();
+            (across, painted_boxes(cx))
+        };
+
+        // The tools folded, open: the box and the line over its calls.
+        let call = |id: &str| serde_json::json!({"type": "tool_use", "id": id, "name": "Read", "input": "{}", "summary": "a.md"});
+        let result = |id: &str| serde_json::json!({"type": "tool_result", "toolUseId": id, "content": "out"});
+        let (lines, boxes) = shown(
+            serde_json::json!([
+                {"uuid": "a", "role": "assistant", "blocks": [call("t1"), call("t2")]},
+                {"uuid": "r", "role": "user", "blocks": [result("t1"), result("t2")]}
+            ]),
+            Some("tools-0-0"),
+        );
+        let fold = boxes.iter().find(|b| b.sides == [true; 4] && b.border == THEME_60);
+        let fold = fold.unwrap_or_else(|| panic!("the fold: {boxes:?}")).bounds;
+        let mut lines = lines.iter().filter(|(line, _)| fold.contains(&line.center()));
+        assert!(lines.any(|(_, color)| *color == THEME_60), "over its calls");
+
+        // A table's rows: a line under each cell.
+        let (lines, _) = shown(
+            serde_json::json!([
+                {"uuid": "q", "role": "user", "blocks": [{"type": "text", "text": "表で"}]},
+                {"uuid": "t", "role": "assistant", "blocks": [
+                    {"type": "text", "text": "| 名前 | 数 |\n| --- | --- |\n| a | 1 |\n| b | 2 |"}
+                ]}
+            ]),
+            None,
+        );
+        let cells: Vec<_> = lines.iter().filter(|(_, color)| *color == THEME_60).collect();
+        let beside = |a: &gpui::Bounds<Pixels>, b: &gpui::Bounds<Pixels>| a.top() == b.top() && a.right() == b.left();
+        assert!(
+            cells.iter().any(|(a, _)| cells.iter().any(|(b, _)| beside(a, b))),
+            "under a row: {lines:?}"
+        );
+
+        // The line where the conversation was summed up, on both sides of its words.
+        let (lines, _) = shown(
+            serde_json::json!([
+                {"uuid": "s", "role": "user", "compaction": "summary", "blocks": [{"type": "text", "text": "ここまで"}]}
+            ]),
+            None,
+        );
+        let sides = lines.iter().filter(|(_, color)| *color == THEME_60).count();
+        assert_eq!(sides, 2, "{lines:?}");
+
+        let (lines, _) = shown(
+            serde_json::json!([
+                {"uuid": "c", "role": "user", "blocks": [{"type": "text", "text": "<bash-input>ls</bash-input>"}]},
+                {"uuid": "o", "role": "user", "blocks": [
+                    {"type": "text", "text": "<bash-stdout>a.md</bash-stdout><bash-stderr></bash-stderr>"}
+                ]}
+            ]),
+            None,
+        );
+        let of = |wanted: u32| lines.iter().filter(|(_, color)| *color == wanted).count();
+        assert!(
+            of(0xffffff0f) > 0 && of(THEME_60) == 0,
+            "over what it printed: {lines:?}"
+        );
     }
 
     // 4rtofl/Gasho.Epic#1239 (V2), as the browser's `line-clamp-2` of an item in gasho-web's `ScrollProgressNav`. The

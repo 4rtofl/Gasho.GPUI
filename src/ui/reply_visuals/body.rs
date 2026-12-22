@@ -327,6 +327,7 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                     ];
                 })
                 .compact(!md.wide)
+                // The theme's, where gasho-web keeps `#0a0a0a`: its canvas cannot read a CSS variable.
                 .background(BACKGROUND());
             let all = frames.iter().any(|(_, bars)| bars.is_none());
             let chart = chart.timeframes(
