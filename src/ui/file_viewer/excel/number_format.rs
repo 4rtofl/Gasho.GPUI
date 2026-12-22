@@ -1,0 +1,840 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! A number as Excel in Japanese shows it by its cell's format: `yyyy"年"m"月"d"日"`, `0.0%`, `"¥"#,##0`. The colors a
+//! format asks for are not kept, and a fraction (`# ?/?`) is shown as a number is without a format.
+
+/// The code of the format a file names by its number alone, as Excel in Japanese shows it.
+pub(super) fn built_in(id: u32) -> &'static str {
+    match id {
+        1 => "0",
+        2 => "0.00",
+        3 => "#,##0",
+        4 => "#,##0.00",
+        5 | 6 => "\"¥\"#,##0;\"¥\"\\-#,##0",
+        7 | 8 => "\"¥\"#,##0.00;\"¥\"\\-#,##0.00",
+        9 => "0%",
+        10 => "0.00%",
+        11 => "0.00E+00",
+        14 => "yyyy/m/d",
+        15 => "d-mmm-yy",
+        16 => "d-mmm",
+        17 => "mmm-yy",
+        18 => "h:mm AM/PM",
+        19 => "h:mm:ss AM/PM",
+        20 => "h:mm",
+        21 => "h:mm:ss",
+        22 => "yyyy/m/d h:mm",
+        27..=29 | 36 | 50 | 54 | 57 => "[$-411]ge.m.d",
+        51 | 58 => "[$-411]ggge\"年\"m\"月\"d\"日\"",
+        30 => "m/d/yy",
+        31 => "yyyy\"年\"m\"月\"d\"日\"",
+        32 => "h\"時\"mm\"分\"",
+        33 => "h\"時\"mm\"分\"ss\"秒\"",
+        34 | 52 | 55 => "yyyy\"年\"m\"月\"",
+        35 | 53 | 56 => "m\"月\"d\"日\"",
+        37 | 38 => "#,##0;\\-#,##0",
+        39 | 40 => "#,##0.00;\\-#,##0.00",
+        41 => "#,##0;\\-#,##0;\"-\"",
+        42 => "\"¥\"#,##0;\"¥\"\\-#,##0;\"¥\"\"-\"",
+        43 => "#,##0.00;\\-#,##0.00;\"-\"",
+        44 => "\"¥\"#,##0.00;\"¥\"\\-#,##0.00;\"¥\"\"-\"",
+        45 => "mm:ss",
+        46 => "[h]:mm:ss",
+        47 => "mm:ss.0",
+        48 => "##0.0E+0",
+        _ => "General",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Token {
+    Literal(String),
+    /// `0`, `#` or `?`.
+    Digit(char),
+    Point,
+    Comma,
+    Percent,
+    /// `E+` (true) or `E-`.
+    Exponent(bool),
+    General,
+    Year(usize),
+    Month(usize),
+    Day(usize),
+    /// `aaa` or `aaaa`: the day of the week in Japanese.
+    Weekday(usize),
+    /// `g` to `ggg`, and `e` or `ee`: the Japanese era, and the year of it.
+    Era(usize),
+    EraYear(usize),
+    Hour(usize),
+    Minute(usize),
+    Second(usize),
+    /// `.0` to `.000` after the seconds.
+    SecondFraction(usize),
+    /// `[h]`, `[m]` or `[s]`: all the hours, minutes or seconds there are.
+    Elapsed(char, usize),
+    /// `AM/PM`, or `A/P` (short).
+    AmPm {
+        short: bool,
+    },
+}
+
+/// One of the parts of a format, for the numbers it is for.
+#[derive(Debug, Clone, Default)]
+struct Section {
+    /// `[>=100]`.
+    condition: Option<(Compare, f64)>,
+    tokens: Vec<Token>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Compare {
+    Less,
+    AtMost,
+    Greater,
+    AtLeast,
+    Equal,
+    Not,
+}
+
+impl Compare {
+    fn holds(self, value: f64, with: f64) -> bool {
+        match self {
+            Compare::Less => value < with,
+            Compare::AtMost => value <= with,
+            Compare::Greater => value > with,
+            Compare::AtLeast => value >= with,
+            Compare::Equal => value == with,
+            Compare::Not => value != with,
+        }
+    }
+}
+
+/// How the numbers of a cell are shown.
+#[derive(Debug, Clone)]
+pub(super) struct NumberFormat {
+    sections: Vec<Section>,
+}
+
+impl NumberFormat {
+    pub(super) fn new(code: &str) -> Self {
+        // The long date and the time as the system shows them.
+        let code = if code.contains("[$-F800]") {
+            built_in(31)
+        } else if code.contains("[$-F400]") {
+            built_in(21)
+        } else if code.is_empty() {
+            "General"
+        } else {
+            code
+        };
+        let mut sections = sections(code);
+        // The fourth is for texts, which are shown as they are.
+        sections.truncate(3);
+        Self { sections }
+    }
+
+    /// `value` as the cell shows it. `from_1904`: the days of the file's dates are counted from 1904, and not 1900.
+    pub(super) fn show(&self, value: f64, from_1904: bool) -> String {
+        let (section, signed) = self.section(value);
+        let shown = if section.tokens.iter().any(is_date) {
+            show_date(&section.tokens, value, from_1904)
+        } else {
+            show_number(&section.tokens, value, signed)
+        };
+        // What Excel leaves around a number to line it up with the others of its column.
+        shown.trim().to_owned()
+    }
+
+    /// The section for `value`, and whether a minus is put before a negative number: one of a section of its own has
+    /// what that section says.
+    fn section(&self, value: f64) -> (&Section, bool) {
+        let sections = &self.sections;
+        if sections.iter().any(|section| section.condition.is_some()) {
+            let holds = |section: &&Section| match section.condition {
+                Some((compare, with)) => compare.holds(value, with),
+                None => true,
+            };
+            let section = sections.iter().find(holds).unwrap_or(&sections[0]);
+            let negatives = matches!(section.condition, Some((Compare::Less | Compare::AtMost, with)) if with <= 0.);
+            return (section, !negatives);
+        }
+        match sections.len() {
+            2.. if value < 0. => (&sections[1], false),
+            3.. if value == 0. => (&sections[2], false),
+            _ => (&sections[0], true),
+        }
+    }
+}
+
+fn is_date(token: &Token) -> bool {
+    !matches!(
+        token,
+        Token::Literal(_)
+            | Token::Digit(_)
+            | Token::Point
+            | Token::Comma
+            | Token::Percent
+            | Token::Exponent(_)
+            | Token::General
+    )
+}
+
+/// The parts of `code`, which `;` parts: at least one.
+fn sections(code: &str) -> Vec<Section> {
+    let mut sections = vec![Section::default()];
+    let mut left = code;
+    while let Some(c) = left.chars().next() {
+        let section = sections.last_mut().expect("it starts with one");
+        let (token, rest) = match c {
+            ';' => {
+                sections.push(Section::default());
+                left = &left[1..];
+                continue;
+            }
+            '[' => {
+                let (inside, rest) = left[1..].split_once(']').unwrap_or((&left[1..], ""));
+                (bracket(inside, section), rest)
+            }
+            _ => token(left, &section.tokens),
+        };
+        left = rest;
+        match (token, section.tokens.last_mut()) {
+            (Some(Token::Literal(more)), Some(Token::Literal(text))) => text.push_str(&more),
+            (Some(token), _) => section.tokens.push(token),
+            (None, _) => {}
+        }
+    }
+    for section in &mut sections {
+        minutes(&mut section.tokens);
+    }
+    sections
+}
+
+/// What is in brackets: `$¥-411`, a currency's sign before the language; `h`, all the hours; `>=100`, a condition of
+/// the section. The rest (`Red`, `DBNum1`) changes nothing here.
+fn bracket(inside: &str, section: &mut Section) -> Option<Token> {
+    if let Some(currency) = inside.strip_prefix('$') {
+        let sign = currency.split('-').next().unwrap_or_default();
+        return (!sign.is_empty()).then(|| Token::Literal(sign.to_owned()));
+    }
+    let first = inside.chars().next()?.to_ascii_lowercase();
+    if matches!(first, 'h' | 'm' | 's') && inside.chars().all(|c| c.eq_ignore_ascii_case(&first)) {
+        return Some(Token::Elapsed(first, inside.len()));
+    }
+    for (sign, compare) in [
+        ("<=", Compare::AtMost),
+        (">=", Compare::AtLeast),
+        ("<>", Compare::Not),
+        ("<", Compare::Less),
+        (">", Compare::Greater),
+        ("=", Compare::Equal),
+    ] {
+        if let Some(with) = inside.strip_prefix(sign) {
+            section.condition = with.trim().parse().ok().map(|with| (compare, with));
+            break;
+        }
+    }
+    None
+}
+
+/// The token `left` starts with, after those `before` it, and what is left after it.
+fn token<'a>(left: &'a str, before: &[Token]) -> (Option<Token>, &'a str) {
+    let c = left.chars().next().unwrap_or_default();
+    let after = &left[c.len_utf8()..];
+    let literal = |text: &str| Some(Token::Literal(text.to_owned()));
+    // The character after `c`, and what is left after both.
+    let next = || {
+        let end = after.chars().next().map_or(0, char::len_utf8);
+        after.split_at(end)
+    };
+    let starts = |word: &str| left.get(..word.len()).is_some_and(|s| s.eq_ignore_ascii_case(word));
+    let run = left.chars().take_while(|other| other.eq_ignore_ascii_case(&c)).count();
+    let word = |token: Token| (Some(token), &left[run..]);
+    match c {
+        '"' => {
+            let (text, rest) = after.split_once('"').unwrap_or((after, ""));
+            (literal(text), rest)
+        }
+        '\\' => {
+            let (text, rest) = next();
+            (literal(text), rest)
+        }
+        // As wide as the next character, and that character as often as the cell has room for.
+        '_' => (literal(" "), next().1),
+        '*' => (None, next().1),
+        _ if starts("General") => (Some(Token::General), &left[7..]),
+        _ if starts("AM/PM") => (Some(Token::AmPm { short: false }), &left[5..]),
+        _ if starts("A/P") => (Some(Token::AmPm { short: true }), &left[3..]),
+        '0' | '#' | '?' => (Some(Token::Digit(c)), after),
+        '.' => {
+            let zeros = after.chars().take_while(|&c| c == '0').count();
+            let seconds = matches!(before.last(), Some(Token::Second(_) | Token::Elapsed('s', _)));
+            if seconds && zeros > 0 {
+                (Some(Token::SecondFraction(zeros)), &after[zeros..])
+            } else {
+                (Some(Token::Point), after)
+            }
+        }
+        ',' => (Some(Token::Comma), after),
+        '%' => (Some(Token::Percent), after),
+        'E' | 'e' if after.starts_with(['+', '-']) => (Some(Token::Exponent(after.starts_with('+'))), &after[1..]),
+        'y' | 'Y' => word(Token::Year(run)),
+        'm' | 'M' => word(Token::Month(run)),
+        'd' | 'D' => word(Token::Day(run)),
+        'h' | 'H' => word(Token::Hour(run)),
+        's' | 'S' => word(Token::Second(run)),
+        'g' | 'G' => word(Token::Era(run)),
+        'e' | 'E' => word(Token::EraYear(run)),
+        'a' | 'A' if run >= 3 => word(Token::Weekday(run)),
+        _ => (literal(&left[..c.len_utf8()]), after),
+    }
+}
+
+/// `m` is the minutes after the hours or before the seconds, and the month elsewhere.
+fn minutes(tokens: &mut [Token]) {
+    let times: Vec<usize> = (0..tokens.len()).filter(|&i| is_date(&tokens[i])).collect();
+    for (at, &i) in times.iter().enumerate() {
+        let Token::Month(run @ 1..=2) = tokens[i] else {
+            continue;
+        };
+        let before = at.checked_sub(1).map(|before| &tokens[times[before]]);
+        let after = times.get(at + 1).map(|&after| &tokens[after]);
+        if matches!(before, Some(Token::Hour(_) | Token::Elapsed('h', _)))
+            || matches!(after, Some(Token::Second(_) | Token::Elapsed('s', _)))
+        {
+            tokens[i] = Token::Minute(run);
+        }
+    }
+}
+
+/// A number's 15 digits, all that Excel keeps of it, as an integer; and where its point is: after the first digit, that
+/// many digits on.
+fn digits(value: f64) -> (u64, i32) {
+    let written = format!("{:.14e}", value.abs());
+    let (digits, exponent) = written.split_once('e').unwrap_or(("0", "0"));
+    let digits = digits.chars().filter(char::is_ascii_digit).collect::<String>();
+    (digits.parse().unwrap_or(0), exponent.parse().unwrap_or(0))
+}
+
+/// `value` without its sign, rounded to `decimals` of them as Excel rounds, half of one up: its digits before the
+/// point, none for 0, and after it.
+fn rounded(value: f64, decimals: usize) -> (String, String) {
+    let (digits, exponent) = digits(value);
+    let kept = exponent + 1 + decimals as i32;
+    let mut all = match kept {
+        ..0 => String::new(),
+        0..15 => {
+            let unit = 10u64.pow((15 - kept) as u32);
+            ((digits + unit / 2) / unit).to_string()
+        }
+        15.. => format!("{digits}{}", "0".repeat((kept - 15) as usize)),
+    };
+    if all.len() < decimals {
+        all.insert_str(0, &"0".repeat(decimals - all.len()));
+    }
+    let after = all.split_off(all.len() - decimals);
+    (all.trim_start_matches('0').to_owned(), after)
+}
+
+/// A number as Excel shows one without a format, in 11 characters at most with the point; but all the digits of a whole
+/// one, which it would write as 1.23457E+11.
+fn general(value: f64) -> String {
+    if !value.is_finite() {
+        return value.to_string();
+    }
+    let (digits, exponent) = digits(value);
+    if digits == 0 {
+        return "0".into();
+    }
+    let sign = if value < 0. { "-" } else { "" };
+    let decimal = |value: f64, decimals: usize| {
+        let (before, after) = rounded(value, decimals);
+        let before = if before.is_empty() { "0" } else { &before };
+        match after.trim_end_matches('0') {
+            "" => before.to_owned(),
+            after => format!("{before}.{after}"),
+        }
+    };
+    if (-4..15).contains(&exponent) {
+        return format!("{sign}{}", decimal(value, (9 - exponent.max(0)).max(0) as usize));
+    }
+    let written = format!("{:.5e}", value.abs());
+    let (mantissa, exponent) = written.split_once('e').unwrap_or((&written, "0"));
+    let exponent: i32 = exponent.parse().unwrap_or(0);
+    format!(
+        "{sign}{}E{}{:02}",
+        decimal(mantissa.parse().unwrap_or(0.), 5),
+        if exponent < 0 { '-' } else { '+' },
+        exponent.abs()
+    )
+}
+
+fn is_digit(token: &Token) -> bool {
+    matches!(token, Token::Digit(_))
+}
+
+fn show_number(tokens: &[Token], value: f64, signed: bool) -> String {
+    let minus = if signed && value < 0. { "-" } else { "" };
+    // `?/?`, or `?/8`.
+    let fraction = |pair: &[Token]| {
+        is_digit(&pair[0])
+            && matches!(&pair[1], Token::Literal(text) if text.starts_with('/')
+                && text[1..].chars().all(|c| c.is_ascii_digit()))
+    };
+    if tokens.windows(2).any(fraction) {
+        return general(value);
+    }
+    let literals = |tokens: &[Token], number: &str| -> String {
+        let shown = tokens.iter().map(|token| match token {
+            Token::Literal(text) => text.as_str(),
+            Token::General => number,
+            Token::Percent => "%",
+            _ => "",
+        });
+        shown.collect()
+    };
+    let Some(first) = tokens.iter().position(is_digit) else {
+        // Only texts, or 「General」 among them.
+        return if tokens.contains(&Token::General) {
+            format!("{minus}{}", literals(tokens, &general(value.abs())))
+        } else {
+            literals(tokens, "")
+        };
+    };
+
+    let exponent = tokens.iter().position(|token| matches!(token, Token::Exponent(_)));
+    let end = exponent.unwrap_or(tokens.len());
+    let point = tokens[..end].iter().position(|token| *token == Token::Point);
+    let whole = &tokens[..point.unwrap_or(end)];
+    let part = point.map_or(&[][..], |point| &tokens[point + 1..end]);
+    let last = tokens[..end].iter().rposition(is_digit).unwrap_or(first);
+    let last_whole = whole.iter().rposition(is_digit).unwrap_or(0);
+    // A comma between the digits groups them by three; one after them all divides by a thousand.
+    let grouped = whole.iter().take(last_whole).skip(first).any(|t| *t == Token::Comma);
+    let thousands = tokens[last..end].iter().filter(|token| **token == Token::Comma).count();
+    let percents = tokens.iter().filter(|token| **token == Token::Percent).count();
+    let mut value = value.abs() * 100f64.powi(percents as i32) / 1000f64.powi(thousands as i32);
+    let decimals = part.iter().filter(|token| is_digit(token)).count();
+
+    let mut power = 0;
+    if exponent.is_some() && value > 0. {
+        let step = whole.iter().filter(|token| is_digit(token)).count().max(1) as i32;
+        power = digits(value).1.div_euclid(step) * step;
+        value /= 10f64.powi(power);
+        // 9.99 rounds to 10.0, which is 1.0 of the next power.
+        if rounded(value, decimals).0.len() as i32 > step {
+            power += step;
+            value /= 10f64.powi(step);
+        }
+    }
+    let (before, after) = rounded(value, decimals);
+    let zero = before.is_empty() && after.bytes().all(|b| b == b'0');
+
+    let mut shown = if whole.iter().any(is_digit) {
+        whole_part(whole, &before, grouped)
+    } else {
+        literals(whole, "") + &before
+    };
+    if point.is_some() {
+        shown.push('.');
+        shown.push_str(&fraction_part(part, &after));
+    }
+    if let Some(at) = exponent {
+        shown.push('E');
+        if power < 0 {
+            shown.push('-');
+        } else if tokens[at] == Token::Exponent(true) {
+            shown.push('+');
+        }
+        shown.push_str(&whole_part(&tokens[at + 1..], &power.abs().to_string(), false));
+    }
+    if zero { shown } else { format!("{minus}{shown}") }
+}
+
+/// The digits `number` in the places `tokens` has for them, from the last. The first place has all that are left, and
+/// one without a digit has what it asks for: 0, a space or nothing.
+fn whole_part(tokens: &[Token], number: &str, grouped: bool) -> String {
+    let mut digits = number.bytes().rev().map(char::from).peekable();
+    let first = tokens.iter().position(is_digit);
+    let mut placed = 0;
+    // From the last character to the first.
+    let mut shown = String::new();
+    for (i, token) in tokens.iter().enumerate().rev() {
+        match token {
+            Token::Literal(text) => shown.extend(text.chars().rev()),
+            Token::Percent => shown.push('%'),
+            Token::Digit(place) => loop {
+                let digit = digits.next().or((*place == '0').then_some('0'));
+                match digit {
+                    Some(digit) => {
+                        if grouped && placed > 0 && placed % 3 == 0 {
+                            shown.push(',');
+                        }
+                        shown.push(digit);
+                        placed += 1;
+                    }
+                    None if *place == '?' => shown.push(' '),
+                    None => {}
+                }
+                if Some(i) != first || digits.peek().is_none() {
+                    break;
+                }
+            },
+            _ => {}
+        }
+    }
+    shown.chars().rev().collect()
+}
+
+/// The digits `number` after the point, in the places `tokens` has for them, without the zeros at the end a `#` or a
+/// `?` has the place of.
+fn fraction_part(tokens: &[Token], number: &str) -> String {
+    let places = tokens.iter().filter_map(|token| match token {
+        Token::Digit(place) => Some(*place),
+        _ => None,
+    });
+    let kept = (places.zip(number.chars()).enumerate())
+        .filter(|(_, (place, digit))| *place == '0' || *digit != '0')
+        .last()
+        .map_or(0, |(i, _)| i + 1);
+    let mut digits = number.chars().enumerate();
+    let mut shown = String::new();
+    for token in tokens {
+        match token {
+            Token::Literal(text) => shown.push_str(text),
+            Token::Percent => shown.push('%'),
+            Token::Digit(place) => match digits.next() {
+                Some((i, digit)) if i < kept => shown.push(digit),
+                _ if *place == '?' => shown.push(' '),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    shown
+}
+
+/// A day, and the time of it.
+struct Moment {
+    year: i64,
+    month: usize,
+    day: i64,
+    /// From Sunday.
+    weekday: usize,
+    /// The days since the first there is, whose hours `[h]` counts too.
+    days: i64,
+    milliseconds: i64,
+}
+
+const DAY: i64 = 24 * 60 * 60 * 1000;
+
+/// The moment `value` days after the file's first day, rounded to `step` milliseconds. None for one Excel has not.
+fn moment(value: f64, from_1904: bool, step: i64) -> Option<Moment> {
+    // 9999-12-31 is the last day.
+    if !(0. ..2_958_466.).contains(&value) {
+        return None;
+    }
+    let time = (value * DAY as f64 / step as f64).round() as i64 * step;
+    let (days, milliseconds) = (time / DAY, time % DAY);
+    // From here on, as counted from 1900.
+    let serial = if from_1904 { days + 1462 } else { days };
+    let (year, month, day) = match serial {
+        // Excel has a day 0, and a February 29 in 1900, which had none.
+        0 => (1900, 1, 0),
+        60 => (1900, 2, 29),
+        1..60 => civil(serial - 25568),
+        _ => civil(serial - 25569),
+    };
+    Some(Moment {
+        year,
+        month,
+        day,
+        weekday: (serial + 6).rem_euclid(7) as usize,
+        days,
+        milliseconds,
+    })
+}
+
+/// The date `days` after 1970-01-01 (Howard Hinnant's `civil_from_days`).
+fn civil(days: i64) -> (i64, usize, i64) {
+    let days = days + 719_468;
+    let era = days.div_euclid(146_097);
+    let of_era = days.rem_euclid(146_097);
+    let year_of_era = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month = (5 * of_year + 2) / 153;
+    let day = of_year - (153 * month + 2) / 5 + 1;
+    let month = if month < 10 { month + 3 } else { month - 9 };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (year, month as usize, day)
+}
+
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+const WEEKDAYS: [&str; 7] = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+];
+const WEEKDAYS_IN_JAPANESE: [&str; 7] = ["日", "月", "火", "水", "木", "金", "土"];
+/// The Japanese eras there are dates of, the last first: the year, the month and the day each began, and its names.
+const ERAS: [(i64, usize, i64, [&str; 3]); 5] = [
+    (2019, 5, 1, ["R", "令", "令和"]),
+    (1989, 1, 8, ["H", "平", "平成"]),
+    (1926, 12, 25, ["S", "昭", "昭和"]),
+    (1912, 7, 30, ["T", "大", "大正"]),
+    (1868, 1, 25, ["M", "明", "明治"]),
+];
+
+fn show_date(tokens: &[Token], value: f64, from_1904: bool) -> String {
+    let fraction = tokens.iter().find_map(|token| match token {
+        Token::SecondFraction(run) => Some(*run),
+        _ => None,
+    });
+    let step = 10i64.pow(3 - fraction.unwrap_or(0).min(3) as u32);
+    let Some(at) = moment(value, from_1904, step) else {
+        return general(value);
+    };
+    let half = tokens.iter().any(|token| matches!(token, Token::AmPm { .. }));
+    let seconds = at.milliseconds / 1000;
+    let hour = seconds / 3600;
+    let all_seconds = at.days * 24 * 60 * 60 + seconds;
+    let (first_year, .., era) = ERAS
+        .iter()
+        .find(|(year, month, day, _)| (at.year, at.month, at.day) >= (*year, *month, *day))
+        .unwrap_or(&ERAS[ERAS.len() - 1]);
+    let short = |name: &str| name[..3].to_owned();
+    let padded = |number: i64, run: usize| {
+        if run >= 2 {
+            format!("{number:02}")
+        } else {
+            number.to_string()
+        }
+    };
+    let shown = tokens.iter().map(|token| match token {
+        Token::Literal(text) => text.clone(),
+        Token::Point => ".".into(),
+        Token::Comma => ",".into(),
+        Token::Percent => "%".into(),
+        Token::Year(1..=2) => format!("{:02}", at.year % 100),
+        Token::Year(_) => at.year.to_string(),
+        Token::Month(3) => short(MONTHS[at.month - 1]),
+        Token::Month(4) => MONTHS[at.month - 1].into(),
+        Token::Month(5..) => MONTHS[at.month - 1][..1].into(),
+        Token::Month(run) => padded(at.month as i64, *run),
+        Token::Day(3) => short(WEEKDAYS[at.weekday]),
+        Token::Day(4..) => WEEKDAYS[at.weekday].into(),
+        Token::Day(run) => padded(at.day, *run),
+        Token::Weekday(3) => WEEKDAYS_IN_JAPANESE[at.weekday].into(),
+        Token::Weekday(_) => format!("{}曜日", WEEKDAYS_IN_JAPANESE[at.weekday]),
+        Token::Era(run) => era[(*run).min(3) - 1].into(),
+        Token::EraYear(run) => padded(at.year - first_year + 1, *run),
+        Token::Hour(run) if half => padded((hour + 11) % 12 + 1, *run),
+        Token::Hour(run) => padded(hour, *run),
+        Token::Minute(run) => padded(seconds / 60 % 60, *run),
+        Token::Second(run) => padded(seconds % 60, *run),
+        Token::SecondFraction(run) => {
+            let fraction = format!("{:03}{}", at.milliseconds % 1000, "0".repeat(run.saturating_sub(3)));
+            format!(".{}", &fraction[..*run])
+        }
+        Token::Elapsed('h', run) => padded(all_seconds / 3600, *run),
+        Token::Elapsed('m', run) => padded(all_seconds / 60, *run),
+        Token::Elapsed(_, run) => padded(all_seconds, *run),
+        Token::AmPm { short } => {
+            let name = if hour < 12 { "AM" } else { "PM" };
+            name[..if *short { 1 } else { 2 }].into()
+        }
+        Token::Digit(_) | Token::Exponent(_) | Token::General => String::new(),
+    });
+    shown.collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[track_caller]
+    fn shows(code: &str, values: &[(f64, &str)]) {
+        let format = NumberFormat::new(code);
+        for (value, shown) in values {
+            assert_eq!(format.show(*value, false), *shown, "{value} by {code}");
+        }
+    }
+
+    /// 2026-12-22 13:05:09.
+    const NOW: f64 = 46378. + (13. * 3600. + 5. * 60. + 9.) / 86400.;
+
+    #[test]
+    fn a_date_is_shown_as_its_format_writes_it() {
+        shows(
+            "yyyy/m/d",
+            &[
+                (NOW, "2026/12/22"),
+                (1., "1900/1/1"),
+                (60., "1900/2/29"),
+                (61., "1900/3/1"),
+            ],
+        );
+        shows(
+            "yyyy-mm-dd h:mm:ss",
+            &[(NOW, "2026-12-22 13:05:09"), (46023., "2026-01-01 0:00:00")],
+        );
+        shows("yyyy\"年\"m\"月\"d\"日\"\\(aaa\\)", &[(NOW, "2026年12月22日(火)")]);
+        shows(
+            "[$-411]ggge\"年\"m\"月\"d\"日\";@",
+            &[
+                (NOW, "令和8年12月22日"),
+                (43585., "平成31年4月30日"),
+                (43586., "令和1年5月1日"),
+            ],
+        );
+        shows("[$-411]ge.m.d", &[(NOW, "R8.12.22")]);
+        shows("d-mmm-yy", &[(NOW, "22-Dec-26")]);
+        shows("dddd, mmmm dd, yyyy", &[(NOW, "Tuesday, December 22, 2026")]);
+        shows("[$-F800]dddd\\,\\ mmmm\\ dd\\,\\ yyyy", &[(NOW, "2026年12月22日")]);
+        shows("aaaa", &[(NOW, "火曜日")]);
+        // The month and the minutes are both `m`.
+        shows("m/d h:mm", &[(NOW, "12/22 13:05")]);
+        shows("mm:ss", &[(NOW, "05:09")]);
+        shows("h:mm AM/PM", &[(NOW, "1:05 PM"), (0.5, "12:00 PM"), (0., "12:00 AM")]);
+        shows("[h]:mm:ss", &[(1.5, "36:00:00"), (0.25, "6:00:00")]);
+        shows("[mm]:ss.0", &[(0.0625 + 0.25 / 86400., "90:00.3")]);
+        // 13:00, whose part of a day is a little less than it.
+        shows("h:mm:ss", &[(45943.541666666664, "13:00:00")]);
+        // No date of Excel's.
+        shows("yyyy/m/d", &[(-1., "-1"), (3e6, "3000000")]);
+        assert_eq!(NumberFormat::new("yyyy/m/d").show(44916., true), "2026/12/22");
+    }
+
+    #[test]
+    fn a_percentage_and_money_are_shown_as_their_formats_write_them() {
+        shows("0%", &[(0.125, "13%"), (1., "100%"), (-0.05, "-5%")]);
+        shows("0.0%", &[(0.1234, "12.3%"), (0., "0.0%")]);
+        shows(
+            "\"¥\"#,##0;[Red]\"¥\"\\-#,##0",
+            &[(1234567.5, "¥1,234,568"), (-980., "¥-980"), (0., "¥0")],
+        );
+        shows("[$¥-411]#,##0", &[(1234567., "¥1,234,567"), (-980., "-¥980")]);
+        shows("[$€-2]\\ #,##0.00", &[(1234.5, "€ 1,234.50")]);
+        shows(
+            "_(\"$\"* #,##0.00_);_(\"$\"* \\(#,##0.00\\);_(\"$\"* \"-\"??_);_(@_)",
+            &[(1234.5, "$1,234.50"), (-1234.5, "$(1,234.50)"), (0., "$-")],
+        );
+        shows("#,##0\"円\"", &[(1980., "1,980円")]);
+    }
+
+    #[test]
+    fn a_number_is_shown_as_its_format_writes_it() {
+        // Half of a unit goes up, also where the number is a little less than it as the machine keeps it.
+        shows(
+            "0.00",
+            &[
+                (1.005, "1.01"),
+                (0.125, "0.13"),
+                (-2.5, "-2.50"),
+                (1e20, "100000000000000000000.00"),
+            ],
+        );
+        shows(
+            "#,##0",
+            &[
+                (1234.5, "1,235"),
+                (999.5, "1,000"),
+                (-1000., "-1,000"),
+                (0.4, "0"),
+                (-0.4, "0"),
+            ],
+        );
+        shows("#,###", &[(0., ""), (12., "12")]);
+        shows("#.##", &[(1.5, "1.5"), (2., "2."), (0.25, ".25")]);
+        shows(".00", &[(12.5, "12.50"), (0.25, ".25")]);
+        shows("00000", &[(42., "00042")]);
+        shows("000-0000", &[(1500001., "150-0001"), (600001., "060-0001")]);
+        shows("#,##0,", &[(1234567., "1,235")]);
+        shows("0.0,,\"M\"", &[(12345678., "12.3M")]);
+        shows(
+            "0.00E+00",
+            &[(12345., "1.23E+04"), (0.00099999, "1.00E-03"), (0., "0.00E+00")],
+        );
+        shows("##0.0E+0", &[(12345., "12.3E+3")]);
+        shows(
+            "[>=1000]#,##0\"以上\";[<0]\"負\"0;0",
+            &[(1500., "1,500以上"), (5., "5"), (-5., "負5")],
+        );
+        shows("0;;", &[(3., "3"), (-3., ""), (0., "")]);
+        shows("\"なし\"", &[(3., "なし")]);
+        shows("General\"件\"", &[(3., "3件"), (-3., "-3件")]);
+        // A fraction is not written as one.
+        shows("# ?/?", &[(0.5, "0.5")]);
+        shows("0/8", &[(0.5, "0.5")]);
+    }
+
+    #[test]
+    fn a_number_without_a_format_has_the_digits_excel_shows() {
+        shows(
+            "General",
+            &[
+                (0., "0"),
+                (1234567., "1234567"),
+                (123456789012., "123456789012"),
+                (0.1 + 0.2, "0.3"),
+                (1. / 3., "0.333333333"),
+                (1234.56789012, "1234.56789"),
+                (-12.5, "-12.5"),
+                (0.00012, "0.00012"),
+                (1.5e20, "1.5E+20"),
+                (0.0000012345, "1.2345E-06"),
+            ],
+        );
+        shows("", &[(3., "3")]);
+    }
+
+    #[test]
+    fn a_format_that_means_nothing_shows_something_and_does_not_crash() {
+        for code in [
+            "[",
+            "\"",
+            "\\",
+            "_",
+            "*",
+            "[$",
+            "[>",
+            "E+",
+            ".",
+            "0.",
+            ",",
+            "%",
+            ";;;;;",
+            "AM",
+            "[h",
+            "y",
+            "日",
+            "0日0.日0",
+        ] {
+            for value in [0., -1.5, 1e300, 1e-300, f64::NAN, f64::INFINITY, 46378.5] {
+                NumberFormat::new(code).show(value, false);
+            }
+        }
+        for id in 0..70 {
+            NumberFormat::new(built_in(id)).show(NOW, false);
+        }
+    }
+}
