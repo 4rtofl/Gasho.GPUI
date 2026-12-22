@@ -100,7 +100,11 @@ fn session_name(session: &SessionInfo) -> String {
     let given = |v: &Option<String>| v.clone().filter(|v| !v.is_empty());
     given(&session.title)
         .or_else(|| given(&session.name))
-        .or_else(|| session.cwd.split('/').rfind(|part| !part.is_empty()).map(str::to_owned))
+        .or_else(|| {
+            let cwd = &session.cwd;
+            let folder = cwd.split('/').rfind(|part| !part.is_empty()).unwrap_or(cwd);
+            (!cwd.is_empty()).then(|| folder.to_owned())
+        })
         .unwrap_or_else(|| session.session_id.chars().take(8).collect())
 }
 
@@ -412,7 +416,8 @@ mod tests {
             is("design", done)
         );
         assert_eq!(label(session(None, None, "/work/repo/")), is("repo", done));
-        assert_eq!(label(session(None, None, "/")), is("01234567", done));
+        assert_eq!(label(session(None, None, "/")), is("/", done));
+        assert_eq!(label(session(None, None, "")), is("01234567", done));
 
         let by_plugin = GashoNotification {
             title: "テストが 3 件落ちました".into(),
