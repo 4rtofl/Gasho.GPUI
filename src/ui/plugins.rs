@@ -1276,6 +1276,70 @@ mod tests {
         });
     }
 
+    // 4rtofl/Gasho.Epic#1234 (6-2): a removal asked for while the plugin waits for the answer to a change of its settings
+    // is sent once, after that answer and before the changes that wait too. Not removed, or never sent as the connection
+    // is lost, the plugin shows as installed again, with why on its card.
+    #[gpui::test]
+    fn a_removal_asked_for_while_a_setting_is_saved_is_sent_after_it(app: &mut TestAppContext) {
+        const KINDS: [&str; 2] = ["plugin.setting", "plugin.remove"];
+        let root = app.new(|cx| root_for_test("m1", "s1", cx));
+        root.update(app, |root, cx| {
+            installed(root);
+            let hidden = |root: &Root| root.plugins.grid.removal.hidden().contains("github");
+            let why = |root: &Root| root.plugins.errors.get("github").map(|e| e.to_string());
+            // Two settings changed one after the other, then 「外す」, and the screen left.
+            let change_and_remove = |root: &mut Root, cx: &mut Context<Root>| {
+                root.set_plugin_setting("github", "limit", json!(9), cx);
+                root.set_plugin_setting("github", "notify", json!(true), cx);
+                root.plugins.grid.removal.waiting = Some(("github".to_owned(), "GitHub".to_owned()));
+                root.plugins_leave(cx);
+                assert!(hidden(root), "being removed");
+            };
+
+            // The connection is lost before the answer: neither the removal nor the other change is sent on the next.
+            let sent = connect_to(root, KINDS.to_vec(), cx);
+            change_and_remove(root, cx);
+            assert_eq!(sent().expect("the change")["key"], "limit");
+            root.plugins.connection_lost();
+            assert!(!hidden(root));
+            assert_eq!(why(root).as_deref(), Some("接続が切れました。"));
+
+            let sent = connect_to(root, KINDS.to_vec(), cx);
+            change_and_remove(root, cx);
+            let limit = sent().expect("the change");
+            assert_eq!(limit["key"], "limit");
+            answer(root, &limit, true, cx);
+            let removal = sent().expect("the removal, after its answer");
+            assert_eq!(
+                (&removal["type"], &removal["plugin"]),
+                (&json!("plugin.remove"), &json!("github"))
+            );
+            assert!(hidden(root));
+            assert_eq!(why(root), None);
+
+            // Refused: why stays on the card as the change that waited goes on.
+            answer(root, &removal, false, cx);
+            assert!(!hidden(root));
+            let notify = sent().expect("the change that waited");
+            assert_eq!(notify["key"], "notify");
+            assert_eq!(why(root).as_deref(), Some("10 以下にしてください。"));
+            answer(root, &notify, true, cx);
+            assert_eq!(why(root).as_deref(), Some("10 以下にしてください。"));
+
+            // Refused the change before it: the removal goes all the same. Removed: nothing more is sent.
+            change_and_remove(root, cx);
+            answer(root, &sent().expect("the change"), false, cx);
+            let removal = sent().expect("the removal, after its answer");
+            assert_eq!(removal["type"], "plugin.remove");
+            answer(root, &removal, true, cx);
+            assert!(
+                root.plugins.pending.is_empty(),
+                "sent once, and the other change let go"
+            );
+            assert!(hidden(root), "until gasho-hub tells it is gone");
+        });
+    }
+
     #[test]
     fn its_settings_open_on_the_settings_screen_with_inputs_for_the_text_and_number_settings_of_the_server() {
         gpui_platform::headless().run(|cx| {
