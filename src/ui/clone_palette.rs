@@ -26,7 +26,7 @@ use gasho_gpui::folders::{
     PickedRepo, PlaceWhy, child_path, daemon_at_least, folder_name_problem, place_choices, typed_repo,
 };
 use gasho_gpui::motion::{Tween, ease};
-use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo};
+use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, NOT_CONNECTED};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels, ScrollHandle,
     SharedString, Size, Task, Window, deferred, div, point, prelude::*, px, rgba,
@@ -43,6 +43,7 @@ use super::theme::{
     AMBER, AMBER_300, AMBER_400, EMERALD_400, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_LG, RED_300, RED_400,
     SURFACE, SURFACE_HOVER, SURFACE_RAISED, TwShadow, TwText, alpha, border,
 };
+use super::tooltip;
 use super::{CLONE_QUERY, LaunchPlacement, Live, Root, Screen, trial};
 
 /// The one colour besides black and greys: the mark of the row picked, what goes on, and the steps done (`ACCENT`).
@@ -1122,9 +1123,7 @@ impl Root {
             },
             other => other,
         };
-        let live = self
-            .live_mut()
-            .ok_or_else(|| "gasho-hub に接続していません".to_owned())?;
+        let live = self.live_mut().ok_or_else(|| NOT_CONNECTED.to_owned())?;
         live.send(&command).map(|()| request_id).map_err(|e| e.to_string())
     }
 
@@ -1338,12 +1337,24 @@ pub(super) fn render(
             let repo = repo.clone();
             ("リポジトリを選び直す", Action::Again(repo))
         });
-        top = top.child(chip("clone-palette-chip-repo", repo.label.clone(), back, cx));
+        top = top.child(chip(
+            "clone-palette-chip-repo",
+            repo.label.clone(),
+            repo.spec.clone(),
+            back,
+            cx,
+        ));
     }
     if let (Some(place), Some(repo)) = (&place_chip, &repo_chip) {
         let name = place.path.split('/').rfind(|p| !p.is_empty()).unwrap_or("/");
         let back = in_input.then(|| ("置き場所を選び直す", Action::PickRepo(repo.clone())));
-        top = top.child(chip("clone-palette-chip-place", format!("…/{name}"), back, cx));
+        top = top.child(chip(
+            "clone-palette-chip-place",
+            format!("…/{name}"),
+            format!("{} {}", place.machine_name, place.path),
+            back,
+            cx,
+        ));
     }
     top = if in_input {
         top.child(
@@ -1394,7 +1405,7 @@ pub(super) fn render(
     let scroller = div()
         .id("clone-palette-scroll")
         .debug_selector(|| "clone-palette-scroll".into())
-        .flex_none()
+        // In a low window it shrinks, and what is under it stays (`min-h-0 shrink`).
         .h(px(LIST_HEIGHT))
         .min_h_0()
         .overflow_y_scroll()
@@ -1462,6 +1473,7 @@ pub(super) fn render(
         .child(scroller)
         .child(steps);
     let width = f32::from(viewport.width);
+    let from_top = px(if width >= 640. { TOP } else { 12. });
     let overlay = div()
         .id("clone-palette-overlay")
         .occlude()
@@ -1475,12 +1487,13 @@ pub(super) fn render(
         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_modal(cx)))
         .child(enter::panel(
             "clone-palette-enter",
-            // `top-[calc(var(--safe-top)+0.75rem)] sm:top-16`, `max-h-[calc(100dvh-var(--safe-top)-1.5rem)]`.
+            // `top-[calc(var(--safe-top)+0.75rem)] sm:top-16`, and `max-h-[calc(100dvh-var(--safe-top)-1.5rem)]`, but
+            // from where it starts: from `sm:top-16`, gasho-web's runs out of a low window with the steps.
             div()
                 .debug_selector(|| "clone-palette-frame".into())
                 .w(px(WIDTH.min(width - 16.)))
-                .mt(px(if width >= 640. { TOP } else { 12. }))
-                .max_h(viewport.height - px(24.))
+                .mt(from_top)
+                .max_h(viewport.height - from_top - px(12.))
                 .flex()
                 .flex_col(),
             div()
@@ -1496,12 +1509,20 @@ pub(super) fn render(
         .into_any_element()
 }
 
-/// A repository or folder picked, at the left of the box: its ×, while there is one, goes back to it. It comes in from
-/// transparent.
-fn chip(id: &'static str, label: String, back: Option<(&'static str, Action)>, cx: &Context<Root>) -> impl IntoElement {
+/// A repository or folder picked, at the left of the box, `title` the whole of it: its ×, while there is one, goes back
+/// to it. It comes in from transparent.
+fn chip(
+    id: &'static str,
+    label: String,
+    title: String,
+    back: Option<(&'static str, Action)>,
+    cx: &Context<Root>,
+) -> impl IntoElement {
     let has_back = back.is_some();
     div()
+        .id(id)
         .debug_selector(move || id.into())
+        .tooltip(tooltip::text(title))
         .flex_none()
         .h(px(28.))
         .max_w(px(224.))
@@ -1664,7 +1685,17 @@ fn render_row(
                     m.title_weight = FontWeight::NORMAL;
                 });
             if let Some(sub) = sub {
-                line = line.description(sub.clone());
+                let id = SharedString::from(format!("clone-palette-sub-{key}"));
+                let selector = id.to_string();
+                line = line.description(
+                    div()
+                        .id(id)
+                        .debug_selector(move || selector)
+                        .tooltip(tooltip::text(sub.clone()))
+                        .w_full()
+                        .truncate()
+                        .child(sub.clone()),
+                );
             }
             if let Some(right) = right {
                 line = line.trailing(div().tw_text_xs().text_color(MUTED_FG()).child(right.clone()));
@@ -1850,6 +1881,7 @@ mod root_tests {
 
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
+    use super::super::tooltip::said_over;
     use super::super::{CLONE_QUERY, Root, Screen};
     use super::{Action, Dialog, Place, Row, SKELETON_WIDTHS, Step, Tone, actions, elapsed, rows};
 
@@ -2141,6 +2173,55 @@ mod root_tests {
         let highlight = cx.debug_bounds("spotlight-search-highlight").expect("drawn");
         assert_eq!((highlight.top(), highlight.size.height), (row.top(), row.size.height));
         assert_eq!((row.left() - list.left(), list.right() - row.right()), (px(6.), px(6.)));
+    }
+
+    // gasho-web's list shrinks (`min-h-0 shrink`) in a window too low for the whole palette: the steps under it stay in
+    // the window, down to the lowest a window goes (`window_min_size`).
+    #[gpui::test]
+    fn in_a_low_window_the_list_shrinks_and_the_steps_stay_in_view(app: &mut gpui::TestAppContext) {
+        let (root, cx) = palette_window(app);
+        cx.simulate_resize(gpui::size(px(720.), px(480.)));
+        cx.update(|window, cx| root.update(cx, |root, cx| root.open_clone_palette(window, cx)));
+        cx.run_until_parked();
+        let list = cx.debug_bounds("clone-palette-scroll").expect("drawn");
+        let steps = cx.debug_bounds("clone-palette-steps").expect("drawn");
+        assert!(list.size.height > px(46.) && list.size.height < px(380.), "{list:?}");
+        assert_eq!((steps.top(), steps.size.height), (list.bottom(), px(40.)));
+        assert!(steps.bottom() < px(480.), "{steps:?}");
+    }
+
+    // gasho-web's `title`s: the chips' (the repository as it is cloned; the working server and the whole folder) and the
+    // second line's of a row.
+    #[gpui::test]
+    fn what_the_palette_cuts_shows_whole_under_the_pointer(app: &mut gpui::TestAppContext) {
+        let (root, cx) = palette_window(app);
+        cx.simulate_resize(gpui::size(px(1440.), px(900.)));
+        cx.update(|window, cx| root.update(cx, |root, cx| root.open_clone_palette(window, cx)));
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            let Some(Dialog::ClonePalette(d)) = &mut live.dialog else {
+                panic!("the palette is not open");
+            };
+            d.step = Step::Name {
+                repo: PickedRepo {
+                    spec: "https://github.com/owner/repo.git".into(),
+                    ..picked("owner/repo")
+                },
+                place: place(),
+            };
+            cx.notify();
+        });
+        cx.run_until_parked();
+        for (selector, says) in [
+            ("clone-palette-chip-repo", "https://github.com/owner/repo.git"),
+            ("clone-palette-chip-place", "box /home/me/work"),
+            ("clone-palette-sub-target", "owner/repo を box に clone します"),
+        ] {
+            let (said, _) = said_over(cx, selector).unwrap_or_else(|| panic!("{selector} says nothing"));
+            assert_eq!(said, says, "{selector}");
+        }
     }
 
     // Enter picks the row, Backspace in the empty box goes back, ↑↓ go round; the clone, its answers, and what is next.

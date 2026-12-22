@@ -24,7 +24,7 @@ use gasho_gpui::{
     },
     local_time,
     markdown::{Block, Html, parse},
-    state::{ClientToHub, CommandResult, DirEntry, DirListing, FileContent, FileImage},
+    state::{ClientToHub, CommandResult, DirEntry, DirListing, FileContent, FileImage, RESULT_LOST},
     usage::{now_ms, relative_time},
     worktree::basename,
 };
@@ -717,17 +717,16 @@ impl Root {
 
     pub(super) fn panel_file_connection_lost(&mut self, cx: &mut Context<Self>) {
         self.files.loading = false;
-        let uncertain = "接続が切れたため、書き込み結果を確認できませんでした。";
         for (_, write) in std::mem::take(&mut self.files.writes) {
             match write {
                 Write::Create { folder, .. } if self.files.key(true) == Some(&folder) => {
                     if let Some(form) = &mut self.files.create {
-                        form.error = Some(uncertain.into());
+                        form.error = Some(RESULT_LOST.into());
                     }
                 }
                 Write::Save { key, .. } => {
                     if let Some(draft) = self.files.drafts.get_mut(&key) {
-                        draft.error = Some(uncertain.into());
+                        draft.error = Some(RESULT_LOST.into());
                     }
                 }
                 _ => {}
@@ -1342,7 +1341,8 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
                 .child(
                     div()
                         .id(group.clone())
-                        .max_w_full()
+                        .debug_selector(move || format!("files-crumb-{index}"))
+                        .min_w_0()
                         .flex()
                         .items_center()
                         .gap(px(6.))
@@ -1369,17 +1369,17 @@ fn breadcrumbs(root: &str, folder: &str, file: Option<&str>, cx: &Context<Root>)
                             b.cursor_pointer()
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_folder(path.clone(), cx)))
                         })
-                        .child(div().max_w_full().truncate().child(name.to_owned())),
+                        .child(div().min_w_0().child(name.to_owned())),
                 )
         }))
         .when_some(file, |b, file| {
             b.child(separator()).child(
                 div()
+                    .debug_selector(|| "files-crumb-file".into())
                     .flex_none()
                     .max_w_full()
                     .px_1()
                     .py(px(2.))
-                    .truncate()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(FOREGROUND())
                     .child(file.to_owned()),
@@ -2507,6 +2507,7 @@ fn image_preview(
                 .items_center()
                 .gap_x_3()
                 .gap_y_2()
+                .text_color(MUTED_FG())
                 .when_some(natural, |b, natural| {
                     b.child(message(format!("{} × {} px", natural.width, natural.height), MUTED_FG()).tabular_nums())
                 })
@@ -2618,8 +2619,21 @@ mod tests {
                     "counted again once edited"
                 );
 
-                // Saved, the text written is shown.
+                // The connection lost while it is saved, whether it was is not known: the text written stays.
                 let key = root.files.key(false).unwrap().clone();
+                root.files.writes.insert(
+                    "lost".into(),
+                    Write::Save {
+                        key: key.clone(),
+                        value: "1\n2\n3\n4".into(),
+                    },
+                );
+                root.panel_file_connection_lost(cx);
+                let draft = root.files.draft().unwrap();
+                assert_eq!(draft.error.as_deref(), Some(RESULT_LOST));
+                assert_eq!(draft.input.read(cx).text(), "1\n2\n3\n4");
+
+                // Saved, the text written is shown.
                 root.files.writes.insert(
                     "save".into(),
                     Write::Save {
@@ -3177,6 +3191,34 @@ mod tests {
         for name in ["cancel-file-create", "submit-file-create"] {
             let button = cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is drawn"));
             assert_eq!(button.size.height, px(36.), "{name}");
+        }
+    }
+
+    // gasho-web's `Breadcrumbs`: a name longer than the panel goes on to the next line (`break-all`), inside the panel.
+    #[test]
+    fn a_name_longer_than_the_panel_wraps_in_the_breadcrumbs() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        let name = format!("{}.md", "a-long-name-".repeat(20));
+        root.update(cx, |root, cx| {
+            root.open_file(format!("{name}/{name}"), cx);
+            root.panel_message(file(&format!("{name}/{name}"), "本文\n"), cx);
+        });
+        cx.run_until_parked();
+        let panel = cx.debug_bounds("panel-heading").expect("the panel's heading");
+        for crumb in ["files-crumb-1", "files-crumb-file"] {
+            let crumb = cx.debug_bounds(crumb).unwrap_or_else(|| panic!("{crumb} is drawn"));
+            assert!(
+                crumb.left() >= panel.left() && crumb.right() <= panel.right(),
+                "{crumb:?} in {panel:?}"
+            );
+            // All of it, on lines of 20px in `py-0.5`: one line holds no more characters than the panel is wide by 5px
+            // each, the narrowest the test's font could be.
+            let lines = (f32::from(crumb.size.height) - 4.) / 20.;
+            assert!(
+                lines >= (name.len() as f32 * 5. / f32::from(panel.size.width)).ceil() && lines >= 2.,
+                "{crumb:?}"
+            );
         }
     }
 

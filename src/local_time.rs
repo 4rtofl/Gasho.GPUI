@@ -56,24 +56,33 @@ fn system_offset(at: i64) -> Option<i64> {
 }
 
 #[cfg(windows)]
-fn system_offset(_at: i64) -> Option<i64> {
-    use windows::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_ID_INVALID, TIME_ZONE_INFORMATION};
-    /// What `GetTimeZoneInformation` returns while summer time is in effect (`Win32_System_SystemServices`).
-    const TIME_ZONE_ID_DAYLIGHT: u32 = 2;
-    let mut zone = TIME_ZONE_INFORMATION::default();
-    // SAFETY: `GetTimeZoneInformation` writes only the struct given, which lives through the call.
-    let id = unsafe { GetTimeZoneInformation(&mut zone) };
-    if id == TIME_ZONE_ID_INVALID {
-        return None;
+fn system_offset(at: i64) -> Option<i64> {
+    offset_in(None, at)
+}
+
+/// The offset from UTC at `at` in `zone`, or in the system's where none is given.
+#[cfg(windows)]
+fn offset_in(zone: Option<&windows::Win32::System::Time::DYNAMIC_TIME_ZONE_INFORMATION>, at: i64) -> Option<i64> {
+    use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTimeEx};
+    /// A `FILETIME` counts from 1601-01-01, this many seconds before 1970-01-01, by 100 ns.
+    const SINCE_1601: i64 = 11_644_473_600;
+    const PER_SECOND: i64 = 10_000_000;
+
+    let utc = u64::try_from(at.checked_add(SINCE_1601)?.checked_mul(PER_SECOND)?).ok()?;
+    let from = FILETIME {
+        dwLowDateTime: utc as u32,
+        dwHighDateTime: (utc >> 32) as u32,
+    };
+    let (mut then, mut shown, mut to) = (SYSTEMTIME::default(), SYSTEMTIME::default(), FILETIME::default());
+    // SAFETY: each reads only the structs given it and writes only the last, all of which live through the calls.
+    unsafe {
+        FileTimeToSystemTime(&from, &mut then).ok()?;
+        SystemTimeToTzSpecificLocalTimeEx(zone.map(std::ptr::from_ref), &then, &mut shown).ok()?;
+        SystemTimeToFileTime(&shown, &mut to).ok()?;
     }
-    // The bias is in minutes west of UTC: now, the time of year's added to it.
-    let bias = zone.Bias
-        + if id == TIME_ZONE_ID_DAYLIGHT {
-            zone.DaylightBias
-        } else {
-            zone.StandardBias
-        };
-    Some(-i64::from(bias) * 60)
+    let local = (u64::from(to.dwHighDateTime) << 32) | u64::from(to.dwLowDateTime);
+    Some((local as i64 - utc as i64) / PER_SECOND)
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -103,6 +112,30 @@ mod tests {
         assert_eq!(clock_time(at, -5 * 3600), "19:07");
         assert_eq!(clock_time(at, 5 * 3600 + 45 * 60), "05:52");
         assert_eq!(clock_time(at + 1., 0), "00:08");
+    }
+
+    // The change of a clock's time is told by the time asked of, not by now: New York's, in 2027.
+    #[cfg(windows)]
+    #[test]
+    fn windows_tells_the_offset_of_the_time_asked_of() {
+        use windows::Win32::System::Time::{DYNAMIC_TIME_ZONE_INFORMATION, EnumDynamicTimeZoneInformation};
+
+        // 2027-03-14 7:00 UTC.
+        let change = 1_805_007_600;
+        assert!(offset_in(None, change).is_some(), "the system's");
+        // Windows reads a zone's rules by its name in the registry: one of those it lists.
+        let new_york = (0..)
+            .map_while(|index| {
+                let mut zone = DYNAMIC_TIME_ZONE_INFORMATION::default();
+                // SAFETY: it writes only the struct given, which lives through the call.
+                (unsafe { EnumDynamicTimeZoneInformation(index, &mut zone) } == 0).then_some(zone)
+            })
+            .find(|zone| {
+                String::from_utf16_lossy(&zone.TimeZoneKeyName).trim_end_matches('\0') == "Eastern Standard Time"
+            })
+            .expect("New York's zone");
+        assert_eq!(offset_in(Some(&new_york), change - 1), Some(-5 * 3600));
+        assert_eq!(offset_in(Some(&new_york), change), Some(-4 * 3600));
     }
 
     #[test]

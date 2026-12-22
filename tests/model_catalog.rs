@@ -134,7 +134,7 @@ fn the_session_screen_lists_the_catalog_with_the_default_and_marks_the_one_used_
     assert_eq!(listed.top[0].id, "default");
     assert_eq!(
         listed.top[0].description.as_deref(),
-        Some("Opus 5.5 · Most capable for complex work")
+        Some("Claude Code の既定（おすすめ）のモデル")
     );
     assert_eq!(listed.top[5].id, "claude-mythos-5-2");
     assert_eq!(listed.more[5].id, "claude-opus-4-8");
@@ -151,6 +151,34 @@ fn the_session_screen_lists_the_catalog_with_the_default_and_marks_the_one_used_
     );
     assert!(!switches(&options, Some("Mythos 5.2"), "claude-mythos-5-2"));
     assert!(switches(&options, Some("Opus 5.5"), "claude-mythos-5-2"));
+}
+
+// gasho-web's `catalogDescription`: one of /model's aliases is told of in Gasho's Japanese, and so is a model Claude
+// Code tells of in an alias's words; the others are told of as Claude Code does, or not at all where it does not.
+#[test]
+fn an_alias_and_a_model_told_of_in_its_words_are_told_of_in_japanese_and_the_others_as_claude_code_does() {
+    let mut catalog = catalog();
+    let mut describe = |id: &str, description: &str| {
+        let model = catalog.iter_mut().find(|m| m.value == id).expect("listed");
+        model.description = Some(description.into());
+    };
+    describe("claude-opus-4-8", "Most capable for complex work");
+    // The default's words are not an alias's.
+    describe("claude-opus-4-7", "Opus 5.5 · Most capable for complex work");
+    let listed = catalog_choices(&catalog, None, None, true);
+    let told = |id: &str| {
+        let choice = listed.top.iter().chain(&listed.more).find(|c| c.id == id);
+        choice.expect("listed").description.as_deref()
+    };
+    assert_eq!(told("opus"), Some("複雑な作業にも、普段の作業にも"));
+    assert_eq!(told("haiku"), Some("短い質問に、いちばん速く答える"));
+    assert_eq!(told("claude-opus-4-8"), told("opus"));
+    assert_eq!(
+        told("claude-opus-4-7"),
+        Some("Opus 5.5 · Most capable for complex work")
+    );
+    assert_eq!(told("claude-mythos-5-2"), Some("For verified cyber defense work"));
+    assert_eq!(told("claude-opus-4-6"), None);
 }
 
 // A chat's list has no default; what the session uses comes first as KEEP when the list does not have it.
