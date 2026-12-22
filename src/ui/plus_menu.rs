@@ -11,6 +11,7 @@
 
 use egpui::PromptToolButton;
 use gasho_gpui::attachment;
+use gasho_gpui::i18n;
 use gasho_gpui::transcript_group::is_shell_input;
 use gpui::{App, ClickEvent, Context, FocusHandle, SharedString, Window, deferred, div, prelude::*, px};
 
@@ -43,12 +44,12 @@ pub(super) struct PlusItem {
 pub(super) fn rows(allow_attachments: bool, shell: bool, attachments: usize, added: &[PlusItem]) -> Vec<PlusItem> {
     let attach = allow_attachments.then(|| PlusItem {
         id: "attach",
-        label: "ファイルを添付".into(),
+        label: i18n::text("composer-attach").into(),
         icon: "paperclip",
         disabled: if shell {
-            Some("シェルのコマンドには添付できません".into())
+            Some(i18n::text("composer-attach-not-to-shell").into())
         } else if attachments >= attachment::MAX_FILES {
-            Some(format!("添付できるファイルは {} 個までです", attachment::MAX_FILES).into())
+            Some(attachment::too_many_files().into())
         } else {
             None
         },
@@ -74,7 +75,7 @@ pub(super) fn render(
             div()
                 .id("plus-menu-tip")
                 .flex_none()
-                .tooltip(super::tooltip::text("ファイルを添付など"))
+                .tooltip(super::tooltip::text(i18n::text("composer-plus-tip")))
                 .child(
                     PromptToolButton::new("plus-menu-button")
                         .disabled(!enabled)

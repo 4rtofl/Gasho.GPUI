@@ -9,8 +9,11 @@
 //! which 変更 moves (`schedule.edit`) and 取り消し takes back (`schedule.cancel`). gasho-daemon keeps and sends them:
 //! nothing here calls an AI.
 
+use std::borrow::Cow;
+
+use gasho_gpui::i18n;
 use gasho_gpui::local_time::offset_seconds;
-use gasho_gpui::schedule::{default_send_at, next_slot, send_at_label};
+use gasho_gpui::schedule::{default_send_at, next_slot, send_at_label, sends_at_label};
 use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, ScheduledMessage, SessionInfo};
 use gasho_gpui::usage::now_ms;
 use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*, px, rgba};
@@ -44,7 +47,7 @@ const ICON: &str = "calendar-clock";
 pub(super) fn plus_item(machine: &MachineInfo) -> Option<PlusItem> {
     machine.can_schedule_messages.then(|| PlusItem {
         id: "schedule",
-        label: "メッセージを予約".into(),
+        label: i18n::text("composer-schedule").into(),
         icon: ICON,
         disabled: None,
         run: |root, window, cx| root.open_schedule(None, window, cx),
@@ -84,7 +87,7 @@ pub(super) fn render(
     }
     let offset = offset(now());
     let busy = detail.scheduling.is_some();
-    let link = |id: SharedString, label: &'static str, press: LinkPress| {
+    let link = |id: SharedString, label: Cow<'static, str>, press: LinkPress| {
         let selector = id.clone();
         div()
             .id(id)
@@ -134,23 +137,27 @@ pub(super) fn render(
                     .flex()
                     .flex_col()
                     .child(if failed {
-                        format!("{}の予約は失敗しました", send_at_label(at, offset))
+                        i18n::text_with("composer-schedule-failed", [("time", send_at_label(at, offset).into())])
                     } else {
-                        format!("{}に送信", send_at_label(at, offset))
+                        sends_at_label(at, offset)
                     })
                     .children(m.error.clone().filter(|_| failed))
                     .child(div().truncate().text_color(MUTED_FG()).child(m.text.clone())),
             )
             .child(link(
                 format!("scheduled-edit-{id}").into(),
-                "変更",
+                i18n::text("composer-schedule-change"),
                 Box::new(move |this: &mut Root, window: &mut Window, cx: &mut Context<Root>| {
                     this.open_schedule(Some((id.clone(), at)), window, cx)
                 }),
             ))
             .child(link(
                 format!("scheduled-cancel-{cancel_id}").into(),
-                if failed { "消す" } else { "取り消し" },
+                i18n::text(if failed {
+                    "composer-schedule-dismiss"
+                } else {
+                    "composer-schedule-cancel"
+                }),
                 Box::new(move |this: &mut Root, _: &mut Window, cx: &mut Context<Root>| {
                     this.cancel_scheduled(&cancel_id, cx)
                 }),
@@ -161,23 +168,17 @@ pub(super) fn render(
             .items_center()
             .debug_selector(|| "schedule-chosen".into())
             .child(icon(ICON, 14., rgb(SKY_300)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(format!("{}に送信", send_at_label(at, offset))),
-            )
+            .child(div().flex_1().min_w_0().truncate().child(sends_at_label(at, offset)))
             .child(link(
                 "schedule-chosen-edit".into(),
-                "変更",
+                i18n::text("composer-schedule-change"),
                 Box::new(|this: &mut Root, window: &mut Window, cx: &mut Context<Root>| {
                     this.open_schedule(None, window, cx)
                 }),
             ))
             .child(link(
                 "schedule-chosen-clear".into(),
-                "予約をやめる",
+                i18n::text("composer-schedule-clear"),
                 Box::new(|this: &mut Root, _: &mut Window, cx: &mut Context<Root>| {
                     if let Some(detail) = this.detail_mut() {
                         detail.send_at = None;
@@ -251,7 +252,11 @@ impl Root {
                     detail.error = None;
                     detail.scheduling = Some(Waiting { request_id, text: None });
                 }
-                Err(e) => detail.error = Some(format!("取り消せませんでした: {e}").into()),
+                Err(e) => {
+                    let error =
+                        i18n::text_with("composer-schedule-not-canceled-why", [("error", e.to_string().into())]);
+                    detail.error = Some(error.into());
+                }
             }
         }
         cx.notify();
@@ -274,14 +279,14 @@ impl Root {
             return true;
         }
         let refused = if !detail.attachments.is_empty() {
-            Some("添付ファイルつきのメッセージは予約できません。添付を外すか、予約をやめてください。")
+            Some("composer-schedule-no-files")
         } else if send_at <= now() {
-            Some("送る日時を過ぎました。日時を選び直してください。")
+            Some("composer-schedule-past")
         } else {
             None
         };
         let sent = match refused {
-            Some(refused) => Err(SharedString::from(refused)),
+            Some(refused) => Err(SharedString::from(i18n::text(refused))),
             None if text.is_empty() => return true,
             None => live
                 .send(&ClientToHub::ScheduleCreate {
@@ -291,7 +296,9 @@ impl Root {
                     text: text.to_owned(),
                     send_at,
                 })
-                .map_err(|e| format!("予約できませんでした: {e}").into()),
+                .map_err(|e| {
+                    i18n::text_with("composer-schedule-not-kept-why", [("error", e.to_string().into())]).into()
+                }),
         };
         if let Some(detail) = &mut live.detail {
             detail.notice = None;
@@ -319,11 +326,11 @@ impl Root {
             return;
         };
         if !result.ok {
-            let failed = if waiting.text.is_some() {
-                "予約できませんでした。"
+            let failed = i18n::text(if waiting.text.is_some() {
+                "composer-schedule-not-kept"
             } else {
-                "取り消せませんでした。"
-            };
+                "composer-schedule-not-canceled"
+            });
             detail.said(result, failed);
             cx.notify();
             return;

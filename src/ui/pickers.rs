@@ -12,6 +12,8 @@
 //! [`PROMPT_TOOLS`](gasho_gpui::state::PROMPT_TOOLS)); without it, Ultracode is in the effort menu.
 
 use crate::ui::theme::rgb;
+use std::borrow::Cow;
+
 use egpui::{PromptModelList, PromptModelListPlacement, PromptModelRow, PromptToolButton};
 use gasho_gpui::i18n;
 use gasho_gpui::model::{self, Choice, Current, KEEP, OwnSwitch};
@@ -141,11 +143,11 @@ impl Tool {
         }
     }
 
-    fn description(self) -> &'static str {
-        match self {
-            Self::Ultracode => "どの作業も複数のエージェントで進める（このセッションだけ）",
-            Self::Fast => "出力を速くする（このセッションだけ。使用量のクレジットを使う）",
-        }
+    fn description(self) -> Cow<'static, str> {
+        i18n::text(match self {
+            Self::Ultracode => "composer-ultracode-note",
+            Self::Fast => "composer-fast-note",
+        })
     }
 
     fn id(self) -> &'static str {
@@ -178,12 +180,15 @@ impl Tools {
 
     /// The button's tooltip (gasho-web's `title`): 送るときに切り替えます while any is pending, else the tools offered
     /// ("Ultracode と Fast").
-    pub(super) fn title(self) -> String {
+    pub(super) fn title(self) -> Cow<'static, str> {
         if self.pending() {
-            return "送るときに切り替えます".into();
+            return i18n::text("composer-switches-on-send");
         }
-        let names: Vec<&str> = self.rows().map(|(tool, _)| tool.name()).collect();
-        names.join(" と ")
+        match (self.ultracode, self.fast) {
+            (Some(_), Some(_)) => i18n::text("composer-tools-both"),
+            (None, Some(_)) => Tool::Fast.name().into(),
+            _ => Tool::Ultracode.name().into(),
+        }
     }
 }
 
@@ -193,9 +198,9 @@ impl Pickers {
         if more && !self.more.is_empty() {
             let back = Choice {
                 id: BACK.into(),
-                name: "戻る".into(),
+                name: i18n::text("common-back").into(),
                 default_on: None,
-                description: Some("その他のモデル".into()),
+                description: Some(i18n::text("composer-model-others").into()),
                 now: false,
             };
             let opened = std::iter::once(back).chain(self.more.iter().cloned()).collect();
@@ -259,10 +264,10 @@ pub(super) fn catalog_of<'a>(machine: &'a MachineInfo, session: &SessionInfo) ->
 fn model_names<'a>(
     machine: &'a MachineInfo,
     catalog: Option<&[CatalogModel]>,
-) -> std::borrow::Cow<'a, [gasho_gpui::state::ModelOption]> {
+) -> Cow<'a, [gasho_gpui::state::ModelOption]> {
     match catalog {
-        Some(catalog) => std::borrow::Cow::Owned(model::catalog_options(catalog)),
-        None => std::borrow::Cow::Borrowed(&machine.models),
+        Some(catalog) => Cow::Owned(model::catalog_options(catalog)),
+        None => Cow::Borrowed(&machine.models),
     }
 }
 
@@ -282,7 +287,7 @@ fn with_more(listed: model::Listed) -> (Vec<Choice>, Vec<Choice>) {
     if !listed.more.is_empty() {
         top.push(Choice {
             id: MORE.into(),
-            name: "その他のモデル".into(),
+            name: i18n::text("composer-model-others").into(),
             default_on: None,
             description: None,
             now: false,
@@ -631,12 +636,8 @@ fn own_pickers(
 }
 
 fn note(model: Option<String>, effort: Option<String>) -> String {
-    let names: Vec<String> = [model, effort]
-        .into_iter()
-        .flatten()
-        .filter(|n| !n.is_empty())
-        .collect();
-    format!("送るときに {} に切り替えます", names.join("・"))
+    let names = i18n::dotted([model, effort].into_iter().flatten().filter(|n| !n.is_empty()));
+    i18n::text_with("composer-switches-on-send-to", [("names", names.into())])
 }
 
 /// What the keys need of the buttons: the focus they take, and the row of their open list that is lit.
@@ -722,9 +723,9 @@ pub(super) fn render(
                     tipped(
                         "pick-effort-tip",
                         if pending {
-                            "送るときに切り替えます"
+                            i18n::text("composer-switches-on-send")
                         } else {
-                            "Effort"
+                            "Effort".into()
                         },
                         button(
                             "pick-effort",
@@ -856,14 +857,14 @@ fn tools_menu(tools: Tools, active: Option<usize>, on: &Listeners<Root>) -> impl
             .line_height(px(20.))
             .occlude()
             .on_mouse_down_out(on.listener(|this: &mut Root, _, _, cx| this.dismiss_popover(cx)))
-            .child(menu_title("ツール"))
+            .child(menu_title(i18n::text("composer-tools-heading")))
             .children(rows),
     )
     .with_priority(1)
 }
 
 /// The title of a menu of the toolbar (`text-[12px] text-neutral-500`).
-fn menu_title(title: &'static str) -> impl IntoElement {
+fn menu_title(title: Cow<'static, str>) -> impl IntoElement {
     div()
         .px(px(10.))
         .pt_1()
@@ -879,7 +880,7 @@ fn menu_title(title: &'static str) -> impl IntoElement {
 /// picked differs, and the switch. It keeps the menu open.
 fn tool_row(tool: Tool, switch: Switch, row: usize, lit: bool, on: &Listeners<Root>) -> gpui::Stateful<gpui::Div> {
     let description = if switch.pending() {
-        "送るときに切り替えます"
+        i18n::text("composer-switches-on-send")
     } else {
         tool.description()
     };
@@ -904,7 +905,7 @@ fn tool_row(tool: Tool, switch: Switch, row: usize, lit: bool, on: &Listeners<Ro
                         .items_center()
                         .gap_2()
                         .child(menu_name(tool.name().into()))
-                        .when(now, |b| b.child(now_badge("いまオン"))),
+                        .when(now, |b| b.child(now_badge(i18n::text("composer-tool-on-now")))),
                 )
                 .child(menu_description(description.into())),
         )
@@ -926,11 +927,11 @@ fn effort_menu_button(
     let ultra_on = pickers.ultracode.is_some_and(|u| u.value);
     let pending = slider.pending() || pickers.ultracode.is_some_and(Switch::pending);
     let title = if pending {
-        "送るときに切り替えます"
+        i18n::text("composer-switches-on-send")
     } else if pickers.ultracode.is_some() {
-        "Effort と Ultracode"
+        i18n::text("composer-effort-and-ultracode")
     } else {
-        "Effort"
+        "Effort".into()
     };
     let level = slider
         .selected()
@@ -1005,7 +1006,7 @@ fn effort_menu(
                             .items_center()
                             .gap_2()
                             .child(menu_name(level.name.clone()))
-                            .when(now, |b| b.child(now_badge("いま"))),
+                            .when(now, |b| b.child(now_badge(i18n::text("composer-now")))),
                     )
                     .when_some(level.description.clone(), |b, d| b.child(menu_description(d.into()))),
             )
@@ -1047,7 +1048,7 @@ fn effort_menu(
             .line_height(px(20.))
             .occlude()
             .on_mouse_down_out(on.listener(|this: &mut Root, _, _, cx| this.dismiss_popover(cx)))
-            .child(menu_title("Effort"))
+            .child(menu_title("Effort".into()))
             .children(levels)
             .children(ultracode),
     )
@@ -1102,7 +1103,7 @@ pub(super) fn menu_description(text: SharedString) -> impl IntoElement {
 }
 
 /// The effort menu's mark of what the session uses now (gasho-web's `NowBadge`): いま, or いまオン on ultracode.
-fn now_badge(text: &'static str) -> impl IntoElement {
+fn now_badge(text: Cow<'static, str>) -> impl IntoElement {
     div()
         .flex_none()
         .rounded_full()
@@ -1228,7 +1229,7 @@ fn model_list(
                 row = row.description(description);
             }
             if m.now {
-                row = row.badge("いま");
+                row = row.badge(i18n::text("composer-now"));
             }
             row
         })

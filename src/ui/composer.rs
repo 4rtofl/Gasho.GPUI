@@ -9,6 +9,7 @@
 //! (`plugins/conversation.tsx`), with no hints but a line of what became of the last input under it.
 
 use crate::ui::theme::rgb;
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use egpui::{
@@ -17,6 +18,7 @@ use egpui::{
 };
 use gasho_gpui::attachment;
 use gasho_gpui::emoji;
+use gasho_gpui::i18n;
 use gasho_gpui::motion::{Spring, Tween};
 use gasho_gpui::reply_turns;
 use gasho_gpui::senju;
@@ -57,13 +59,13 @@ use super::{
 
 mod motion;
 
-/// Claude Code's effort levels, lowest first, with its own names.
+/// Claude Code's effort levels, lowest first, with its own names, and the ids of the texts that say what each does.
 pub(super) const EFFORTS: &[(&str, &str, &str)] = &[
-    ("low", "Low", "速さを優先する"),
-    ("medium", "Medium", "標準"),
-    ("high", "High", "じっくり考える"),
-    ("xhigh", "xHigh", "さらにじっくり考える"),
-    ("max", "Max", "いちばんじっくり考える"),
+    ("low", "Low", "composer-effort-low"),
+    ("medium", "Medium", "composer-effort-medium"),
+    ("high", "High", "composer-effort-high"),
+    ("xhigh", "xHigh", "composer-effort-xhigh"),
+    ("max", "Max", "composer-effort-max"),
 ];
 
 pub fn render(
@@ -84,14 +86,14 @@ pub fn render(
         .open_session()
         .is_some_and(|(_, session)| session.profile == Some(SessionProfile::Chat));
     let body = match live.open_session() {
-        None if detail.awaiting => note("セッションが始まるのを待っています…").into_any_element(),
+        None if detail.awaiting => note(i18n::text("composer-session-starting")).into_any_element(),
         None => div()
             .flex()
             .items_center()
             .gap_3()
-            .child(note("このセッションは終了しました"))
+            .child(note(i18n::text("composer-session-ended")))
             .child(
-                quiet_button("gone-close", "閉じる", true)
+                quiet_button("gone-close", i18n::text("common-close"), true)
                     .on_click(cx.listener(|this, _, _, cx| this.close_session(cx))),
             )
             .into_any_element(),
@@ -114,7 +116,7 @@ pub fn render(
                 .flex_col()
                 .when(requests_over_box(session, carded), |b| {
                     let screens = screen_cards(live);
-                    b.child(render_requests(session, detail, "", machine.connected, view.tall, screens, cx).mb_2())
+                    b.child(render_requests(session, detail, None, machine.connected, view.tall, screens, cx).mb_2())
                 })
                 .when(background_over_box(session, detail, background), |b| {
                     b.child(render_background(machine, session, detail, view.layers.root, cx))
@@ -200,12 +202,7 @@ fn render_send_failed(detail: &Detail) -> Option<impl IntoElement + use<>> {
             .text_size(px(12.))
             .line_height(px(18.))
             .text_color(rgb(ROSE_500))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .child("送れませんでした。入力は欄に戻しました。"),
-            ),
+            .child(div().min_w_0().truncate().child(i18n::text("composer-not-sent"))),
     )
 }
 
@@ -222,16 +219,20 @@ fn said(
     } else if let Some(notice) = &detail.notice {
         (notice.clone(), rgb(AMBER_400))
     } else if !machine.connected {
-        ("working server がオフラインです。".into(), MUTED_FG())
+        (i18n::text("common-working-server-offline").into(), MUTED_FG())
     } else if session.pending_inputs > 0 {
-        let waiting = session.pending_inputs;
-        (
-            format!("送信待ち {waiting} 件。作業が終わったら順に送ります。").into(),
-            MUTED_FG(),
-        )
+        (waiting_to_send(session).into(), MUTED_FG())
     } else {
         (note?.into(), MUTED_FG())
     })
+}
+
+/// How many inputs wait on the working server to be sent, as the line under the box says it.
+fn waiting_to_send(session: &SessionInfo) -> String {
+    i18n::text_with(
+        "composer-waiting-to-send",
+        [("count", i18n::plain(session.pending_inputs))],
+    )
 }
 
 /// The line of [`said`], `mt-1.5 px-3 text-xs`.
@@ -308,14 +309,14 @@ fn to_latest_risen(risen: f32) -> (f32, f32) {
     (0.8 + 0.2 * risen, 6. * (1. - risen))
 }
 
-/// The cards of the permission requests, oldest first. `prefix`: put before each card's heading (which turn asks,
-/// while the pages show another one).
+/// The cards of the permission requests, oldest first. `turn`: which turn asks, while the pages show another one: each
+/// card's heading says it first ([`headed`]).
 /// The cards of the requests, in a window `tall` high. `screens`: the working servers, while the trial feature senju is
 /// enabled, for the questions of screen tools to have cards of their own ([`screen_cards`]).
 fn render_requests(
     session: &SessionInfo,
     detail: &Detail,
-    prefix: &str,
+    turn: Option<usize>,
     connected: bool,
     tall: Pixels,
     screens: Option<&[MachineInfo]>,
@@ -337,7 +338,7 @@ fn render_requests(
             let agent = session.agent();
             match (permission_card(request, screens.is_some()), form) {
                 (PermissionCard::Terminal(reason), _) => {
-                    render_terminal_answer(i, request, reason, session, prefix, tall).into_any_element()
+                    render_terminal_answer(i, request, reason, session, turn, tall).into_any_element()
                 }
                 (PermissionCard::Questions(questions), Some(form)) => {
                     let asks = Asks {
@@ -345,14 +346,14 @@ fn render_requests(
                         request,
                         questions,
                         agent,
-                        prefix,
+                        turn,
                         tall,
                         held,
                     };
                     render_questions(&asks, form, detail, cx).into_any_element()
                 }
                 (PermissionCard::Plan(plan), Some(form)) => {
-                    render_plan(i, request, plan, form, detail, agent, prefix, held, cx).into_any_element()
+                    render_plan(i, request, plan, form, detail, agent, turn, held, cx).into_any_element()
                 }
                 (PermissionCard::Screen(ask), Some(form)) => {
                     let asks = ScreenAsks {
@@ -361,12 +362,12 @@ fn render_requests(
                         ask,
                         machines: screens.unwrap_or_default(),
                         agent,
-                        prefix,
+                        turn,
                         held,
                     };
                     render_screen(&asks, form, detail, cx).into_any_element()
                 }
-                _ => render_permission(i, request, detail, prefix, agent, held, cx).into_any_element(),
+                _ => render_permission(i, request, detail, turn, agent, held, cx).into_any_element(),
             }
         }))
 }
@@ -429,12 +430,10 @@ fn render_waiting(
             .py_2()
             .border_b_1()
             .border_color(rgba(0xffffff0f))
-            .child(
-                div()
-                    .tw_text_xs()
-                    .text_color(MUTED_FG())
-                    .child(format!("送った指示 {} 件", rows.len())),
-            )
+            .child(div().tw_text_xs().text_color(MUTED_FG()).child(i18n::text_with(
+                "composer-waiting-heading",
+                [("count", i18n::plain(rows.len()))],
+            )))
             .children(rows.into_iter().enumerate().map(|(i, row)| {
                 let cancel = row.id.clone().filter(|_| machine.can_cancel_input);
                 let this_cancelling = cancel.is_some() && cancelling == cancel;
@@ -478,7 +477,7 @@ fn render_waiting(
                                     // In the disabled button's half opacity, as `disabled:opacity-50` shows it.
                                     spinning("cancel-input-spinner", "loader-circle", 14., MUTED_FG(), 0.5, over)
                                 } else {
-                                    "取り消す".into_any_element()
+                                    i18n::text("composer-waiting-cancel").into_any_element()
                                 },
                                 Look::Quiet,
                                 enabled,
@@ -514,7 +513,7 @@ pub(super) fn waiting_rows(
 ) -> Vec<WaitingRow> {
     let shown = |text: &str, files: &[String]| {
         if text.is_empty() {
-            files.join("、")
+            i18n::listed(files)
         } else {
             text.to_owned()
         }
@@ -524,14 +523,14 @@ pub(super) fn waiting_rows(
         .filter_map(|p| {
             let (note, uncancellable) = match p.state {
                 // One that begins a turn shows as its page meanwhile.
-                PendingState::Sending if !p.page => ("送っています…", false),
-                PendingState::Queued if queued.is_none() => ("作業が終わったら送ります", false),
-                PendingState::Sent if p.while_working => ("今の手順が終わったら届きます · 取り消せません", true),
+                PendingState::Sending if !p.page => ("composer-waiting-sending", false),
+                PendingState::Queued if queued.is_none() => ("composer-waiting-until-done", false),
+                PendingState::Sent if p.while_working => ("composer-waiting-for-step", true),
                 _ => return None,
             };
             Some(WaitingRow {
                 text: shown(&p.text, &p.files),
-                note: note.into(),
+                note: i18n::text(note).into(),
                 uncancellable,
                 id: None,
             })
@@ -540,18 +539,18 @@ pub(super) fn waiting_rows(
     // One not typed as an instruction of its own: Claude Code's waits for a confirmation to be answered; Antigravity's
     // (sent while it comes back from hibernation or switches its effort level) goes into the work the one before begins
     // (gasho-web's `joins`).
-    let joins = if agent == CLAUDE {
-        "確認に答えたら届きます"
+    let joins = i18n::text(if agent == CLAUDE {
+        "composer-waiting-for-answer"
     } else {
-        "前の指示の作業に加わります"
-    };
+        "composer-waiting-to-join"
+    });
     let mut number = next_number;
     for input in queued.unwrap_or_default() {
         let note = if input.next {
             number += 1;
-            format!("作業が終わったら送ります · {} 件目になります", number - 1)
+            i18n::text_with("composer-waiting-until-done-turn", [("turn", i18n::plain(number - 1))])
         } else {
-            joins.into()
+            joins.clone().into()
         };
         rows.push(WaitingRow {
             text: shown(&input.text, &input.files),
@@ -578,7 +577,6 @@ fn render_carded(
 ) -> impl IntoElement + use<> {
     let asking = pages.card.expect("a card to show");
     let question = asking.questions.is_some() || asking.tool_name == "AskUserQuestion";
-    let prefix = pages.prefix.map(|total| format!("{total} 件目 · ")).unwrap_or_default();
     let queued = session.queued_inputs.as_ref().is_some_and(|q| !q.is_empty());
     let id = asking.id.clone();
     let line = detail
@@ -606,7 +604,7 @@ fn render_carded(
                 .child(render_requests(
                     session,
                     detail,
-                    &prefix,
+                    pages.prefix,
                     machine.connected,
                     tall,
                     screens,
@@ -621,19 +619,25 @@ fn render_carded(
                         .px_1()
                         .pt_2()
                         .when(queued, |b| {
-                            b.child(div().flex_1().min_w_0().tw_text_xs().text_color(MUTED_FG()).child(
-                                if asking.questions.is_some() {
-                                    "答えずに止めると、送った指示の 1 件目が次の指示になります"
-                                } else {
-                                    "拒否すると、送った指示の 1 件目が次の指示になります"
-                                },
-                            ))
+                            b.child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .tw_text_xs()
+                                    .text_color(MUTED_FG())
+                                    .child(i18n::text(if asking.questions.is_some() {
+                                        "composer-next-if-stopped"
+                                    } else {
+                                        "composer-next-if-denied"
+                                    })),
+                            )
                         })
                         .child(
                             div().ml_auto().child(
-                                card_button("write-instead", "指示を書く", Look::Quiet, true).on_click(
-                                    cx.listener(move |this, _, window, cx| this.write_instead(&id, window, cx)),
-                                ),
+                                card_button("write-instead", i18n::text("composer-write-instead"), Look::Quiet, true)
+                                    .on_click(
+                                        cx.listener(move |this, _, window, cx| this.write_instead(&id, window, cx)),
+                                    ),
                             ),
                         ),
                 ),
@@ -643,7 +647,7 @@ fn render_carded(
         })
 }
 
-fn note(text: &'static str) -> impl IntoElement {
+fn note(text: Cow<'static, str>) -> impl IntoElement {
     div()
         .flex_1()
         .min_w_0()
@@ -734,6 +738,18 @@ fn card_title(
         .child(title.into())
 }
 
+/// A card's `heading`, with the number of the turn that asks before it while the pages show another one.
+fn headed(turn: Option<usize>, heading: impl Into<String>) -> String {
+    let heading = heading.into();
+    match turn {
+        Some(turn) => i18n::text_with(
+            "composer-heading-of-turn",
+            [("turn", i18n::plain(turn)), ("heading", heading.into())],
+        ),
+        None => heading,
+    }
+}
+
 /// Whether the card of `request` sends nothing now ([`Detail::answer_held`]).
 fn held(detail: &Detail, request: &PermissionRequestInfo) -> bool {
     detail.answer_held(&request.id)
@@ -747,7 +763,7 @@ fn sending_label(
     label: impl Into<SharedString>,
 ) -> SharedString {
     match detail.answers.get(&request.id) {
-        Some(Answer::Sending { pressed: sent, .. }) if *sent == pressed => "送信中…".into(),
+        Some(Answer::Sending { pressed: sent, .. }) if *sent == pressed => i18n::text("common-sending").into(),
         _ => label.into(),
     }
 }
@@ -798,24 +814,21 @@ fn render_terminal_answer(
     request: &PermissionRequestInfo,
     reason: &str,
     session: &SessionInfo,
-    prefix: &str,
+    turn: Option<usize>,
     tall: Pixels,
 ) -> impl IntoElement + use<> {
-    let reason = match reason {
-        "expired" => "質問の待ち時間が切れたため、Gasho からは答えられなくなりました。端末で答えてください。",
-        "undelivered" => "この質問は Gasho に届かなかったため、Gasho からは答えられません。端末で答えてください。",
-        _ => "この質問は Gasho から答えられなくなりました。端末で答えてください。",
-    };
+    let reason = i18n::text(match reason {
+        "expired" => "composer-terminal-expired",
+        "undelivered" => "composer-terminal-undelivered",
+        _ => "composer-terminal-unanswerable",
+    });
     let terminal = session.terminal.as_deref().filter(|name| !name.is_empty());
     let (command, instructions) = match terminal {
         Some(name) => (
             format!("gasho-daemon attach {name}"),
-            "working server で次のコマンドを実行すると、このセッションの端末が開きます（Ctrl+] で抜けます）。",
+            i18n::text("composer-terminal-attach"),
         ),
-        None => (
-            "gasho-daemon attach".into(),
-            "working server で次のコマンドを実行すると、セッションの端末の一覧が出ます。",
-        ),
+        None => ("gasho-daemon attach".into(), i18n::text("composer-terminal-list")),
     };
     let questions = request.questions.as_deref().unwrap_or_default();
     let heading = terminal_heading(request, session.agent());
@@ -830,7 +843,7 @@ fn render_terminal_answer(
                 .tw_text_xs()
                 .text_color(rgb(AMBER_300))
                 .child(icon("message-circle-question", 16., rgb(AMBER_400)))
-                .child(format!("{prefix}{heading}"))
+                .child(headed(turn, heading))
                 .child(
                     div()
                         .debug_selector(|| "terminal-badge".into())
@@ -841,7 +854,7 @@ fn render_terminal_answer(
                         .bg(alpha(AMBER, 0x26))
                         .text_size(px(11.))
                         .font_weight(FontWeight::MEDIUM)
-                        .child("端末で答える"),
+                        .child(i18n::text("composer-terminal-badge")),
                 ),
         )
         .child(div().px_3().pt_1().tw_text_xs().child(reason))
@@ -937,10 +950,14 @@ fn render_terminal_answer(
                         .debug_selector(move || format!("copy-attach-{index}")),
                 )
                 .when(terminal.is_none(), |b| {
-                    let before = format!("一覧からこのセッションのフォルダー（{}）の名前を選び、", session.cwd);
-                    let attach = "gasho-daemon attach <名前>";
+                    let (before, after) = i18n::around(
+                        "composer-terminal-pick",
+                        "command",
+                        [("folder", session.cwd.as_str().into())],
+                    );
+                    let attach = i18n::text("composer-terminal-pick-command");
                     let inlines = Inlines {
-                        text: format!("{before}{attach} で開いてください（Ctrl+] で抜けます）。").into(),
+                        text: format!("{before}{attach}{after}").into(),
                         pieces: vec![Piece {
                             range: before.len()..before.len() + attach.len(),
                             style: HighlightStyle::default(),
@@ -970,24 +987,24 @@ fn render_terminal_answer(
                                 .hover_now(|b| b.underline())
                                 .on_click(move |_, _, cx| cx.open_url(&url))
                                 .child(icon("external-link", 14., FOREGROUND()))
-                                .child("公式アプリで開く"),
+                                .child(i18n::text("composer-open-official-app")),
                         )
                     },
                 ),
         )
 }
 
-/// What the cards' buttons say of themselves under the pointer (gasho-web's `title`).
-const ANSWER_ALL: &str = "すべての質問に答えてください";
-const EDIT_BY_EDIT: &str = "ファイルの編集のたびに、権限の確認を出します";
-const STOP_PLAN: &str = "計画を承認せずに、Claude の作業を止めます。Claude は次の指示を待ちます";
+/// What a card of questions by `agent` is headed with.
+fn question_from(agent: &str) -> String {
+    i18n::text_with("composer-question-from", [("agent", agent_speaker(agent).into())])
+}
 
 /// A permission's card's heading, by its tool (gasho-web's `PermissionCard`).
 fn permission_heading(request: &PermissionRequestInfo, agent: &str) -> String {
     match request.tool_name.as_str() {
-        "AskUserQuestion" => format!("{} からの質問", agent_speaker(agent)),
-        "ExitPlanMode" => "計画の承認".into(),
-        _ => "権限の確認".into(),
+        "AskUserQuestion" => question_from(agent),
+        "ExitPlanMode" => i18n::text("composer-plan-heading").into(),
+        _ => i18n::text("composer-permission-heading").into(),
     }
 }
 
@@ -995,7 +1012,7 @@ fn permission_heading(request: &PermissionRequestInfo, agent: &str) -> String {
 /// `TerminalAnswerCard`).
 fn terminal_heading(request: &PermissionRequestInfo, agent: &str) -> String {
     if request.tool_name == "AskUserQuestion" || request.questions.is_some() {
-        format!("{} からの質問", agent_speaker(agent))
+        question_from(agent)
     } else {
         request.tool_name.clone()
     }
@@ -1004,19 +1021,21 @@ fn terminal_heading(request: &PermissionRequestInfo, agent: &str) -> String {
 /// A permission's 拒否, by the agent that asks.
 fn deny_title(agent: &str) -> String {
     if agent == CLAUDE {
-        "Claude は作業を止めて、次の指示を待ちます".into()
+        i18n::text("composer-permission-deny-claude").into()
     } else {
-        let speaker = agent_speaker(agent);
-        format!("{speaker} に拒否を伝えます。{speaker} は、拒否されたことを受けて応答します")
+        i18n::text_with(
+            "composer-permission-deny-agent",
+            [("agent", agent_speaker(agent).into())],
+        )
     }
 }
 
 /// A card of questions' 答えずに止める, by the agent that asks.
 fn stop_questions_title(agent: &str) -> String {
     if agent == CLAUDE {
-        "質問に答えずに、Claude の作業を止めます。Claude は次の指示を待ちます".into()
+        i18n::text("composer-question-stop-claude").into()
     } else {
-        format!("質問に答えずに、{} に返します", agent_speaker(agent))
+        i18n::text_with("composer-question-stop-agent", [("agent", agent_speaker(agent).into())])
     }
 }
 
@@ -1025,7 +1044,7 @@ fn render_permission(
     index: usize,
     request: &PermissionRequestInfo,
     detail: &Detail,
-    prefix: &str,
+    turn: Option<usize>,
     agent: &str,
     held: bool,
     cx: &Context<Root>,
@@ -1033,14 +1052,14 @@ fn render_permission(
     let idle = !held;
     // An older daemon can show these tools without the data needed to answer them.
     let needs_response = matches!(request.tool_name.as_str(), "AskUserQuestion" | "ExitPlanMode");
-    let answer = |id: &'static str, label: String, decision: PermissionDecision, pressed: Pressed, look: Look| {
+    let answer = |id: &'static str, label: SharedString, decision: PermissionDecision, pressed: Pressed, look: Look| {
         let permission = request.id.clone();
         let label = sending_label(detail, request, pressed, label);
         card_button((id, index), label, look, idle).when(idle, |b| {
             b.on_click(cx.listener(move |this, _, _, cx| this.answer(&permission, decision, cx)))
         })
     };
-    let heading = format!("{prefix}{}", permission_heading(request, agent));
+    let heading = headed(turn, permission_heading(request, agent));
     let input_key = format!("perm-input-{}", request.id);
     let input_open = detail.toggled.contains(&input_key);
     card(AMBER)
@@ -1122,7 +1141,7 @@ fn render_permission(
                             MUTED_FG(),
                             Tween::TRANSITION,
                         ))
-                        .child("入力"),
+                        .child(i18n::text("composer-permission-input")),
                 )
                 .when(input_open, |b| {
                     b.child(
@@ -1150,7 +1169,7 @@ fn render_permission(
                     .pt_2()
                     .tw_text_xs()
                     .text_color(MUTED_FG())
-                    .child("この working server の gasho-daemon は古いため、Gasho からは答えられません。端末か公式アプリで答えてください。"),
+                    .child(i18n::text("composer-permission-old-daemon")),
             )
         })
         .child(
@@ -1165,7 +1184,7 @@ fn render_permission(
                 .when(!needs_response, |b| {
                     b.child(answer(
                         "allow",
-                        "許可".into(),
+                        i18n::text("composer-permission-allow").into(),
                         PermissionDecision::Allow,
                         Pressed::Allow,
                         Look::Primary,
@@ -1176,42 +1195,47 @@ fn render_permission(
                     b.child(
                         answer(
                             "always",
-                            format!("今後も許可（{always}）"),
+                            i18n::text_with("composer-permission-always", [("what", always.as_str().into())]).into(),
                             PermissionDecision::Always,
                             Pressed::Always,
                             Look::Secondary,
                         )
                         .max_w_full()
                         .truncate()
-                        .tooltip(tooltip::text(format!("今後は確認せずに許可します：{always}"))),
+                        .tooltip(tooltip::text(i18n::text_with(
+                            "composer-permission-always-tip",
+                            [("what", always.as_str().into())],
+                        ))),
                     )
                 })
-                .child(answer(
-                    "deny",
-                    if request.tool_name == "AskUserQuestion" {
-                        "答えずに止める"
-                    } else {
-                        "拒否"
-                    }
-                    .into(),
-                    PermissionDecision::Deny,
-                    Pressed::Deny,
-                    Look::Deny,
+                .child(
+                    answer(
+                        "deny",
+                        i18n::text(if request.tool_name == "AskUserQuestion" {
+                            "composer-question-stop"
+                        } else {
+                            "composer-permission-deny"
+                        })
+                        .into(),
+                        PermissionDecision::Deny,
+                        Pressed::Deny,
+                        Look::Deny,
+                    )
+                    .tooltip(tooltip::text(deny_title(agent))),
                 )
-                .tooltip(tooltip::text(deny_title(agent))))
                 .children(answer_error_note(detail, request, index)),
         )
 }
 
 /// What a card of questions asks (gasho-web's `QuestionCard`): its place among the cards, the request and its
-/// questions, the agent that asks, what is put before its heading, the window's height, and whether it sends nothing
-/// now (`disabled`).
+/// questions, the agent that asks, the turn its heading says ([`headed`]), the window's height, and whether it sends
+/// nothing now (`disabled`).
 struct Asks<'a> {
     index: usize,
     request: &'a PermissionRequestInfo,
     questions: &'a [AskedQuestion],
     agent: &'a str,
-    prefix: &'a str,
+    turn: Option<usize>,
     tall: Pixels,
     held: bool,
 }
@@ -1225,9 +1249,6 @@ fn panel_face() -> Div {
         .border_color(border())
         .shadow(TwShadow::Xl.layers())
 }
-
-/// What a question's card says of an answer that Claude takes as a message (`answerAsMessage`).
-const AS_MESSAGE: &str = "この質問には、Gasho から直接は答えられません。答えると、端末の質問を閉じてから、答えを次の発言として Claude に送ります。";
 
 /// A question's tile (`PANEL_TILE`, round for a question that takes one answer and square for one that takes several):
 /// quiet, or sky when what it stands for is chosen.
@@ -1278,7 +1299,7 @@ fn render_questions(
         request,
         questions,
         agent,
-        prefix,
+        turn,
         tall,
         held,
     } = *asks;
@@ -1324,7 +1345,12 @@ fn render_questions(
                 }))
         })
         .when(!can_stop, |b| b.opacity(0.4))
-        .child(sending_label(detail, request, Pressed::Deny, "答えずに止める"))
+        .child(sending_label(
+            detail,
+            request,
+            Pressed::Deny,
+            i18n::text("composer-question-stop"),
+        ))
         // `STOP text-neutral-500`: red under the pointer, unless it cannot be pressed.
         .hover_colors(if can_stop {
             HoverColors::default()
@@ -1358,8 +1384,15 @@ fn render_questions(
                 }))
         })
         .when(!ready, |b| b.opacity(0.4))
-        .when(!form.draft.is_complete(), |b| b.tooltip(tooltip::text(ANSWER_ALL)))
-        .child(sending_label(detail, request, Pressed::Allow, "回答する"))
+        .when(!form.draft.is_complete(), |b| {
+            b.tooltip(tooltip::text(i18n::text("composer-question-answer-all")))
+        })
+        .child(sending_label(
+            detail,
+            request,
+            Pressed::Allow,
+            i18n::text("composer-question-answer"),
+        ))
         // `bg-neutral-100 hover:bg-white`, not while it cannot be pressed (`disabled:hover:bg-neutral-100`).
         .hover_colors(HoverColors::default().bg(NEUTRAL_100(), rgb(if ready { rgb(0xffffff) } else { NEUTRAL_100() })))
         .focus_ring(Some(&controls.answer.handle))
@@ -1385,7 +1418,7 @@ fn render_questions(
                         .tw_text_xs()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(NEUTRAL_400())
-                        .child(format!("{prefix}{} からの質問", agent_speaker(agent))),
+                        .child(headed(turn, question_from(agent))),
                 )
                 .child(
                     div()
@@ -1409,7 +1442,8 @@ fn render_questions(
                     .pb_1()
                     .text_size(px(12.))
                     .text_color(NEUTRAL_500())
-                    .child(AS_MESSAGE),
+                    // An answer that Claude takes as a message (`answerAsMessage`).
+                    .child(i18n::text("composer-question-as-message")),
             )
         })
         .child(
@@ -1450,11 +1484,15 @@ fn render_questions(
                         .text_size(px(12.))
                         .map(|said| match detail.answers.get(&request.id) {
                             Some(Answer::Failed(error)) => said.text_color(DESTRUCTIVE()).child(error.clone()),
-                            Some(Answer::Sent { .. }) => said.text_color(rgb(SKY_300)).child("送りました"),
-                            _ => said.text_color(NEUTRAL_500()).child(format!(
-                                "{} / {} 問に答えました",
-                                form.draft.answered(),
-                                questions.len()
+                            Some(Answer::Sent { .. }) => said
+                                .text_color(rgb(SKY_300))
+                                .child(i18n::text("composer-question-sent")),
+                            _ => said.text_color(NEUTRAL_500()).child(i18n::text_with(
+                                "composer-question-answered",
+                                [
+                                    ("answered", i18n::plain(form.draft.answered())),
+                                    ("total", i18n::plain(questions.len())),
+                                ],
                             )),
                         }),
                 )
@@ -1646,7 +1684,7 @@ fn render_question(
                         div()
                             .text_size(px(11.5))
                             .text_color(NEUTRAL_500())
-                            .child("いくつでも選べます"),
+                            .child(i18n::text("composer-question-many")),
                     )
                 }),
         )
@@ -1681,15 +1719,15 @@ pub(super) fn screen_cards(live: &Live) -> Option<&[MachineInfo]> {
 }
 
 /// What a question of a screen tool's card shows (gasho-web's `ScreenCard`): its place among the cards, the request and
-/// what it asks for, the working servers that name the session that operates the Senju, the agent that asks, what is
-/// put before its heading, and whether it sends nothing now.
+/// what it asks for, the working servers that name the session that operates the Senju, the agent that asks, the turn
+/// its heading says ([`headed`]), and whether it sends nothing now.
 struct ScreenAsks<'a> {
     index: usize,
     request: &'a PermissionRequestInfo,
     ask: &'a ScreenAsk,
     machines: &'a [MachineInfo],
     agent: &'a str,
-    prefix: &'a str,
+    turn: Option<usize>,
     held: bool,
 }
 
@@ -1709,7 +1747,7 @@ fn render_screen(
         ask,
         machines,
         agent,
-        prefix,
+        turn,
         held,
     } = *asks;
     let idle = !held;
@@ -1717,13 +1755,12 @@ fn render_screen(
     let composing = field.as_ref().is_some_and(|f| f.read(cx).is_composing());
     let ready = idle && !composing;
     let refusing = detail.toggled.contains(&format!("revise-{}", request.id));
-    let level = senju::level_text(ask.level);
     let note = match &ask.holder {
-        Some(holder) => Some(format!(
-            "今は「{}」が操作しています。このセッションに移すと、あちらは操作できなくなります。",
-            senju::screen_session_name(holder, machines)
+        Some(holder) => Some(i18n::text_with(
+            "senju-ask-held",
+            [("session", senju::screen_session_name(holder, machines).into())],
         )),
-        None => (ask.level == ScreenLevel::Operate).then(|| "操作するには、見るのも含みます。".to_owned()),
+        None => (ask.level == ScreenLevel::Operate).then(|| i18n::text("senju-ask-operate-note").into()),
     };
     let head = div()
         .flex()
@@ -1747,7 +1784,7 @@ fn render_screen(
                     div()
                         .tw_text_xs()
                         .text_color(rgb(AMBER_300))
-                        .child(format!("{prefix}画面の許可")),
+                        .child(headed(turn, i18n::text("senju-ask-heading"))),
                 )
                 .child(
                     div()
@@ -1756,7 +1793,7 @@ fn render_screen(
                         .min_w_0()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(FOREGROUND())
-                        .child(format!("{} の画面を{level}", ask.device_name)),
+                        .child(senju::ask_text(ask)),
                 )
                 .when_some(note, |b, note| {
                     b.child(
@@ -1769,15 +1806,14 @@ fn render_screen(
                     )
                 }),
         );
-    let speaker = agent_speaker(agent).to_owned();
     let (back, close, open) = (request.id.clone(), request.id.clone(), request.id.clone());
     // 断る sends "deny", with what was written or without it.
     let refused_label = match detail.answers.get(&request.id) {
         Some(Answer::Sending {
             pressed: Pressed::Deny | Pressed::Revise,
             ..
-        }) => SharedString::from("送信中…"),
-        _ => "断る".into(),
+        }) => i18n::text("common-sending"),
+        _ => i18n::text("senju-ask-refuse"),
     };
     let body = if refusing {
         div()
@@ -1800,9 +1836,14 @@ fn render_screen(
                         }),
                     )
                     .child(
-                        card_button(("screen-back", index), "戻る", Look::Quiet, idle).when(idle, |b| {
-                            b.on_click(cx.listener(move |this, _, window, cx| this.close_revise(&close, window, cx)))
-                        }),
+                        card_button(("screen-back", index), i18n::text("common-back"), Look::Quiet, idle).when(
+                            idle,
+                            |b| {
+                                b.on_click(
+                                    cx.listener(move |this, _, window, cx| this.close_revise(&close, window, cx)),
+                                )
+                            },
+                        ),
                     )
                     .children(answer_error_note(detail, request, index)),
             )
@@ -1843,8 +1884,9 @@ fn render_screen(
             .child(
                 card_button(("screen-deny", index), refused_label, Look::Deny, ready)
                     .when_some(form.revise.as_ref(), |b, button| b.track_focus(button))
-                    .tooltip(tooltip::text(format!(
-                        "断ります。このセッションでは聞き直しません。添えた文は {speaker} に伝わります"
+                    .tooltip(tooltip::text(i18n::text_with(
+                        "senju-ask-refuse-tip",
+                        [("agent", agent_speaker(agent).into())],
                     )))
                     .when(ready, |b| {
                         b.on_click(cx.listener(move |this, _, window, cx| this.open_revise(&open, window, cx)))
@@ -1867,11 +1909,10 @@ fn render_plan(
     form: &PermissionForm,
     detail: &Detail,
     agent: &str,
-    prefix: &str,
+    turn: Option<usize>,
     held: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let speaker = agent_speaker(agent).to_owned();
     let idle = !held;
     let feedback = form.fields.first().cloned();
     let composing = feedback.as_ref().is_some_and(|f| f.read(cx).is_composing());
@@ -1879,7 +1920,7 @@ fn render_plan(
     let ready = idle && !composing;
     let revise_key = format!("revise-{}", request.id);
     let revising = detail.toggled.contains(&revise_key);
-    let approve = |id: &'static str, label: &'static str, mode: PlanMode, pressed: Pressed, look: Look| {
+    let approve = |id: &'static str, label: Cow<'static, str>, mode: PlanMode, pressed: Pressed, look: Look| {
         let permission = request.id.clone();
         card_button((id, index), sending_label(detail, request, pressed, label), look, ready).when(ready, |b| {
             b.on_click(cx.listener(move |this, _, _, cx| this.approve_plan(&permission, mode, cx)))
@@ -1892,7 +1933,7 @@ fn render_plan(
             "clipboard-list",
             VIOLET_400,
             VIOLET_300,
-            format!("{prefix}計画の承認"),
+            headed(turn, i18n::text("composer-plan-heading")),
         ))
         .child(
             div()
@@ -1900,7 +1941,10 @@ fn render_plan(
                 .pt_1()
                 .tw_text_xs()
                 .text_color(MUTED_FG())
-                .child(format!("{speaker} が計画を立てました。この計画で進めますか？")),
+                .child(i18n::text_with(
+                    "composer-plan-question",
+                    [("agent", agent_speaker(agent).into())],
+                )),
         )
         .child(
             div()
@@ -1937,7 +1981,12 @@ fn render_plan(
                                 .child(
                                     card_button(
                                         ("plan-send", index),
-                                        sending_label(detail, request, Pressed::Revise, "送る"),
+                                        sending_label(
+                                            detail,
+                                            request,
+                                            Pressed::Revise,
+                                            i18n::text("composer-plan-send"),
+                                        ),
                                         Look::Primary,
                                         ready && written,
                                     )
@@ -1946,11 +1995,12 @@ fn render_plan(
                                     }),
                                 )
                                 .child(
-                                    card_button(("plan-back", index), "戻る", Look::Quiet, idle).when(idle, |b| {
-                                        b.on_click(cx.listener(move |this, _, window, cx| {
-                                            this.close_revise(&close_revise, window, cx);
-                                        }))
-                                    }),
+                                    card_button(("plan-back", index), i18n::text("common-back"), Look::Quiet, idle)
+                                        .when(idle, |b| {
+                                            b.on_click(cx.listener(move |this, _, window, cx| {
+                                                this.close_revise(&close_revise, window, cx);
+                                            }))
+                                        }),
                                 )
                                 .children(answer_error_note(detail, request, index)),
                         ),
@@ -1967,7 +2017,7 @@ fn render_plan(
                         .pb(px(10.))
                         .child(approve(
                             "plan-auto",
-                            "はい、auto モードで進める",
+                            i18n::text("composer-plan-auto"),
                             PlanMode::Auto,
                             Pressed::Auto,
                             Look::Primary,
@@ -1975,17 +2025,17 @@ fn render_plan(
                         .child(
                             approve(
                                 "plan-default",
-                                "はい、編集はその都度承認する",
+                                i18n::text("composer-plan-edits"),
                                 PlanMode::Default,
                                 Pressed::Default,
                                 Look::Secondary,
                             )
-                            .tooltip(tooltip::text(EDIT_BY_EDIT)),
+                            .tooltip(tooltip::text(i18n::text("composer-plan-edits-tip"))),
                         )
                         .child(
                             card_button(
                                 ("plan-revise", index),
-                                "直してほしいところを伝える",
+                                i18n::text("composer-plan-revise"),
                                 Look::Secondary,
                                 ready,
                             )
@@ -1999,11 +2049,11 @@ fn render_plan(
                         .child(
                             card_button(
                                 ("plan-stop", index),
-                                sending_label(detail, request, Pressed::Deny, "止める"),
+                                sending_label(detail, request, Pressed::Deny, i18n::text("composer-plan-stop")),
                                 Look::Quiet,
                                 ready,
                             )
-                            .tooltip(tooltip::text(STOP_PLAN))
+                            .tooltip(tooltip::text(i18n::text("composer-plan-stop-tip")))
                             .when(ready, |b| {
                                 b.on_click(
                                     cx.listener(move |this, _, _, cx| this.answer(&stop, PermissionDecision::Deny, cx)),
@@ -2030,7 +2080,7 @@ fn render_background(
     let now = now_ms();
     // `STOP` (`panel.tsx`): quiet until pointed at, then red over `duration-150`. While it cannot be pressed
     // (`disabled:pointer-events-none`), the pointer finds nothing: no red, and nothing said of it.
-    let stop_button = |id: gpui::ElementId, label: &'static str, color: gpui::Rgba, title: &'static str| {
+    let stop_button = |id: gpui::ElementId, label: Cow<'static, str>, color: gpui::Rgba, title: Cow<'static, str>| {
         div()
             .id(id)
             .flex_none()
@@ -2079,7 +2129,7 @@ fn render_background(
                         .tw_text_xs()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(NEUTRAL_400())
-                        .child("バックグラウンドで実行中"),
+                        .child(i18n::text("composer-background-heading")),
                 )
                 .child(
                     div()
@@ -2098,13 +2148,13 @@ fn render_background(
                     b.child(
                         stop_button(
                             "stop-all".into(),
-                            if stopping_all {
-                                "止めています…"
+                            i18n::text(if stopping_all {
+                                "composer-background-stopping"
                             } else {
-                                "すべて止める"
-                            },
+                                "composer-background-stop-all"
+                            }),
                             NEUTRAL_500(),
-                            "バックグラウンドで動いているものを、すべて止めます",
+                            i18n::text("composer-background-stop-all-tip"),
                         )
                         .debug_selector(|| "stop-all".into())
                         .when(enabled, |b| {
@@ -2179,9 +2229,13 @@ fn render_background(
                         .child(
                             stop_button(
                                 ("stop-task", i).into(),
-                                if stopping { "止めています…" } else { "止める" },
+                                i18n::text(if stopping {
+                                    "composer-background-stopping"
+                                } else {
+                                    "composer-background-stop"
+                                }),
                                 NEUTRAL_300(),
-                                "Claude Code のタスクの一覧で止めます。止めたことは Claude に伝わります",
+                                i18n::text("composer-background-stop-tip"),
                             )
                             .debug_selector(move || format!("stop-task-{i}"))
                             .border_1()
@@ -2274,8 +2328,14 @@ fn hibernation_note(machine: &MachineInfo, session: &SessionInfo, asked: Option<
         return None;
     }
     let (note, failed) = match (session.hibernation.as_deref(), &session.resume_error) {
-        (Some("resuming"), _) => (format!("{} を再開しています。", agent_name(session.agent())), false),
-        (Some("hibernated"), Some(error)) => (format!("再開できませんでした：{error}"), true),
+        (Some("resuming"), _) => (
+            i18n::text_with("composer-resuming", [("agent", agent_name(session.agent()).into())]),
+            false,
+        ),
+        (Some("hibernated"), Some(error)) => (
+            i18n::text_with("composer-not-resumed", [("error", error.as_str().into())]),
+            true,
+        ),
         _ => return None,
     };
     let text = asked.and_then(|asked| asked.of(session)).map_or(note, str::to_owned);
@@ -2351,7 +2411,7 @@ fn render_hibernation(
                         .when(!waking, |b| {
                             b.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.wake(cx)))
                         })
-                        .child("もう一度再開"),
+                        .child(i18n::text("composer-resume-again")),
                 )
             })
             .into_any_element(),
@@ -2424,11 +2484,11 @@ struct Toolbar {
     top: Option<AnyElement>,
 }
 
-/// What the message box says while it is empty, where the conversation is not shown in pages.
-pub(super) const PROMPT_PLACEHOLDER: &str = "Agent への指示を入力…";
+/// The text of what the message box says while it is empty, where the conversation is not shown in pages.
+pub(super) const PROMPT_PLACEHOLDER: &str = "composer-placeholder";
 
-/// What a chat's box says while it is empty (gasho-web's MessageInput).
-pub(super) const CHAT_PLACEHOLDER: &str = "メッセージを入力…";
+/// The text of what a chat's box says while it is empty (gasho-web's MessageInput).
+pub(super) const CHAT_PLACEHOLDER: &str = "composer-chat-placeholder";
 
 /// The pages' parts at the top of a box of [`RADIUS_COMPOSER`] (`-mx-2 -mt-2`): over its padding, to its sides.
 fn top_edge(top: AnyElement) -> Div {
@@ -2544,7 +2604,7 @@ fn render_prompt(
             .py_2()
             .text_size(px(15.))
             .text_color(NEUTRAL_500())
-            .child("Gasho からは入力できません")
+            .child(i18n::text("composer-read-only"))
             .into_any_element()
     };
     let toolbar_row = div()
@@ -2575,7 +2635,7 @@ fn render_prompt(
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(AMBER_300))
                             .child(div().font_family(MONO).font_weight(FontWeight::SEMIBOLD).child("!"))
-                            .child("シェル"),
+                            .child(i18n::text("composer-shell")),
                     )
                 })
                 .when(!view.plus.is_empty(), |b| {
@@ -2615,13 +2675,15 @@ fn render_prompt(
                     let background_spinner =
                         spinner("background-spinner", "loader-circle", 16., rgb(SKY_400)).over(view.layers.root);
                     let background_count = session.background.len();
-                    let holder = div().id("toggle-background-tip").flex_none().tooltip(tooltip::text(
-                        if detail.background_open {
-                            "バックグラウンドで実行中の一覧を隠す"
-                        } else {
-                            "バックグラウンドで実行中の一覧を出す"
-                        },
-                    ));
+                    let tip = i18n::text(if detail.background_open {
+                        "composer-background-hide"
+                    } else {
+                        "composer-background-show"
+                    });
+                    let holder = div()
+                        .id("toggle-background-tip")
+                        .flex_none()
+                        .tooltip(tooltip::text(tip));
                     b.child(
                         act_on_key_down(
                             holder,
@@ -2706,7 +2768,7 @@ fn render_prompt(
                 this.back_in_box(cx);
             }
         }))
-        .drop_label("ドロップして添付")
+        .drop_label(i18n::text("composer-drop"))
         .drop_icon(|color| icon("paperclip", 18., color).into_any_element())
         .colors(move |c| {
             // `ring-1` in `ring-white/[0.09] focus-within:ring-white/25`, and in a shell command `ring-amber-400/40
@@ -2757,7 +2819,7 @@ fn send_button(
     stop: bool,
     ready: bool,
     streaming: bool,
-    title: &'static str,
+    title: Cow<'static, str>,
     detail: &Detail,
     view: &View<'_>,
     cx: &Context<Root>,
@@ -2837,13 +2899,13 @@ fn send_button(
 
 /// `prompt-input.tsx`'s `title` of the send button: 停止（Esc） while it stops the agent (`stop`), else 予約 while a
 /// time is picked for the message (`scheduled`, its `sendLabel`), 実行 for a shell command (`shell`), or 送信.
-fn send_title(stop: bool, scheduled: bool, shell: bool) -> &'static str {
-    match (stop, scheduled, shell) {
-        (true, _, _) => "停止（Esc）",
-        (_, true, _) => "予約",
-        (_, _, true) => "実行",
-        _ => "送信",
-    }
+fn send_title(stop: bool, scheduled: bool, shell: bool) -> Cow<'static, str> {
+    i18n::text(match (stop, scheduled, shell) {
+        (true, _, _) => "composer-send-stop",
+        (_, true, _) => "composer-send-schedule",
+        (_, _, true) => "composer-send-run",
+        _ => "composer-send",
+    })
 }
 
 /// Sets whether the pointer is over the send button of the open session's screen to `to`, drawing the window's state
@@ -3069,23 +3131,24 @@ fn status(
     if let Some(notice) = &detail.notice {
         return Some((notice.clone(), rgb(AMBER_400)));
     }
-    let text = if !machine.connected {
-        "working server がオフラインです。".to_owned()
+    let text: SharedString = if !machine.connected {
+        i18n::text("common-working-server-offline").into()
     } else if session.hibernation.as_deref().is_some_and(|h| !h.is_empty()) {
         // Coming back, or why it could not, is said above the box.
         return None;
     } else if session.pending_inputs > 0 && !(paged && session.queued_inputs.is_some()) {
-        format!("送信待ち {} 件。作業が終わったら順に送ります。", session.pending_inputs)
+        waiting_to_send(session).into()
     } else if session.status == SessionStatus::Waiting && session.permission_requests.is_empty() {
-        if session.waiting_for.as_deref() == Some("input needed") {
-            "この質問は Gasho に届いていないため、端末か公式アプリで答えてください。（質問中の gasho-daemon の再起動や時間切れ、更新前に起動したセッションで起こります）".to_owned()
+        i18n::text(if session.waiting_for.as_deref() == Some("input needed") {
+            "composer-question-not-arrived"
         } else {
-            "確認を待っています。端末か公式アプリで答えてください。".to_owned()
-        }
+            "composer-waiting-elsewhere"
+        })
+        .into()
     } else {
         return None;
     };
-    Some((text.into(), MUTED_FG()))
+    Some((text, MUTED_FG()))
 }
 
 /// The line of [`status`], `mt-1.5 px-3 text-xs`. Only for a session Gasho started: the other's box says why it takes
@@ -3115,16 +3178,16 @@ fn render_status(
 /// after it on its line 入力欄に戻す and 閉じる (`ml-1.5`, `ml-3`), underlined (`font-medium underline
 /// decoration-amber-400/50`). One paragraph, as gasho-web's `<p>`, so that the buttons follow the note's last line.
 fn render_unsent(unsent: super::detail::UnsentView, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let put_back = if unsent.count > 1 {
-        format!("入力欄に戻す（残り {} 件）", unsent.count)
+    let put_back: Cow<'static, str> = if unsent.count > 1 {
+        i18n::text_with("composer-unsent-put-back-of", [("count", i18n::plain(unsent.count))]).into()
     } else {
-        "入力欄に戻す".to_owned()
+        i18n::text("composer-unsent-put-back")
     };
     let note = super::unknown_sent(unsent.unread);
     // Two spaces and four, about the 6px and 12px of the buttons' margins at `text-xs`.
     let put_back_at = note.len() + 2;
     let dismiss_at = put_back_at + put_back.len() + 4;
-    let text = format!("{note}  {put_back}    閉じる");
+    let text = format!("{note}  {put_back}    {}", i18n::text("composer-unsent-dismiss"));
     let link = |enabled: bool| HighlightStyle {
         font_weight: Some(FontWeight::MEDIUM),
         underline: Some(UnderlineStyle {
@@ -3210,9 +3273,24 @@ fn render_hints(
             .min_w_0()
             .truncate()
             .text_color(rgb(ROSE_500))
-            .child("送れませんでした。入力は欄に戻しました。")
+            .child(i18n::text("composer-not-sent"))
             .into_any_element()
     } else if session.managed {
+        // The keys stand where the language has them in the sentence, the items' gap in place of the spaces about them.
+        let (before_send, after_send) = i18n::around(
+            if shell {
+                "composer-hint-run"
+            } else {
+                "composer-hint-send"
+            },
+            "keys",
+            [],
+        );
+        let (before_break, after_break) = i18n::around("composer-hint-break", "keys", []);
+        let words = |text: String| {
+            let text = text.trim();
+            (!text.is_empty()).then(|| div().child(text.to_owned()))
+        };
         div()
             .flex_1()
             .min_w_0()
@@ -3221,24 +3299,22 @@ fn render_hints(
             // gasho-web's on a desktop: `<Kbd>↵</Kbd> で送信<span class="ml-2" /><Kbd>⇧</Kbd><Kbd>↵</Kbd> で改行`, as
             // the items of `Hint`'s `flex items-center gap-1`.
             .gap_1()
+            .children(words(before_send).map(|b| b.flex_none().whitespace_nowrap()))
             .children(ctrl_enter_send.then(|| key(send_key).debug_selector(|| "hint-send-key".into())))
             .child(key("↵"))
-            .child(div().flex_none().whitespace_nowrap().child(if shell {
-                "でシェルのコマンドを実行"
-            } else {
-                "で送信"
-            }))
+            .children(words(after_send).map(|b| b.flex_none().whitespace_nowrap()))
             .child(div().flex_none().ml_2())
+            .children(words(before_break).map(|b| b.flex_none().whitespace_nowrap()))
             .children((!ctrl_enter_send).then(|| key("⇧")))
             .child(key("↵"))
-            .child(div().min_w_0().truncate().child("で改行"))
+            .children(words(after_break).map(|b| b.min_w_0().truncate()))
             .into_any_element()
     } else {
         div()
             .flex_1()
             .min_w_0()
             .truncate()
-            .child("Gasho から起動したセッションではないため、入力を送信できません")
+            .child(i18n::text("composer-hint-not-started-here"))
             .into_any_element()
     };
     let line = div()
@@ -4056,7 +4132,7 @@ mod chat_box_tests {
             root.update(cx, |_, cx| cx.notify());
             cx.run_until_parked();
             let placeholder = root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).placeholder().to_owned());
-            assert_eq!(placeholder, asks, "{profile}");
+            assert_eq!(placeholder, &*i18n::text(asks), "{profile}");
         }
     }
 

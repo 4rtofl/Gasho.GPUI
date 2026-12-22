@@ -8,6 +8,7 @@
 //! and Page Down), a press or a drag on it, and a click on a level's name.
 
 use crate::ui::theme::rgb;
+use gasho_gpui::i18n;
 use gpui::{
     ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, deferred, div, prelude::*, px,
     relative, rgba,
@@ -114,7 +115,7 @@ pub(super) fn render(slider: &Slider, change: Change, on: &Listeners<Root>) -> i
     let along = if last == 0 { 0. } else { shown as f32 / last as f32 };
     let selected = slider.selected();
     let now = selected.is_some_and(|level| Some(&level.id) == slider.current.as_ref());
-    let name = selected.map_or_else(|| "不明".to_owned(), |level| level.name.clone());
+    let name = selected.map_or_else(|| i18n::text("common-unknown").into(), |level| level.name.clone());
     let description = selected.and_then(|level| level.description.clone());
     let moved = |i: usize| slider.moved(i).map(|level| level.id.clone());
     let press = |i: usize| {
@@ -289,7 +290,7 @@ fn now_badge() -> impl IntoElement {
         .py(px(1.))
         .text_size(px(10.5))
         .text_color(NEUTRAL_400())
-        .child("いま")
+        .child(i18n::text("composer-now"))
 }
 
 #[cfg(test)]

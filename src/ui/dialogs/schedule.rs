@@ -9,6 +9,7 @@
 
 use std::rc::Rc;
 
+use gasho_gpui::i18n::{self, dates};
 use gasho_gpui::schedule;
 use gasho_gpui::state::{ClientToHub, CommandResult};
 use gpui::{App, Context, FontWeight, SharedString, Window, div, prelude::*, px};
@@ -17,9 +18,7 @@ use super::super::anim::HoverColorsExt;
 use super::super::icons::icon;
 use super::super::select::{OnPick, Select, SelectOption};
 use super::super::theme::*;
-use super::{Control, Dialog, DialogFocus, LOST, Root, Screen, error_text, pressable_button, primary, secondary};
-
-const WEEKDAYS: [&str; 7] = ["日", "月", "火", "水", "木", "金", "土"];
+use super::{Control, Dialog, DialogFocus, Root, Screen, error_text, lost, pressable_button, primary, secondary};
 
 pub struct SchedulePick {
     pub machine: String,
@@ -85,7 +84,7 @@ impl SchedulePick {
 
     pub(super) fn connection_lost(&mut self) {
         if self.busy.take().is_some() {
-            self.error = Some(LOST.into());
+            self.error = Some(lost());
         }
     }
 
@@ -95,8 +94,8 @@ impl SchedulePick {
         if result.ok {
             return Some(true);
         }
-        let error = result.error.as_deref().unwrap_or("日時を変えられませんでした。");
-        self.error = Some(error.to_owned().into());
+        let error = (result.error.clone()).map_or_else(|| i18n::text("composer-schedule-not-changed"), Into::into);
+        self.error = Some(error.into());
         Some(false)
     }
 }
@@ -138,17 +137,17 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
             div()
                 .tw_text_sm()
                 .font_weight(FontWeight::MEDIUM)
-                .child(format!("{year}年{month}月")),
+                .child(dates::year_month(year, month)),
         )
         .child(nav("schedule-next-month", "chevron-right", 1, true));
-    let weekdays = div().flex().children(WEEKDAYS.iter().map(|w| {
+    let weekdays = div().flex().children(dates::weekdays().into_iter().map(|w| {
         div()
             .flex_1()
             .pb_1()
             .text_center()
             .tw_text_xs()
             .text_color(MUTED_FG())
-            .child(*w)
+            .child(w)
     }));
     let weeks = schedule::month_weeks(d.month).into_iter().map(|week| {
         div().flex().children(week.into_iter().map(|day| {
@@ -209,7 +208,12 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
         .items_center()
         .gap_3()
         .tw_text_sm()
-        .child(div().flex_none().text_color(MUTED_FG()).child("時刻"))
+        .child(
+            div()
+                .flex_none()
+                .text_color(MUTED_FG())
+                .child(i18n::text("composer-schedule-time")),
+        )
         .child(
             div()
                 .flex_1()
@@ -217,7 +221,11 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
         );
     let past = d.at < earliest;
     let ready = d.ready();
-    let confirm = if busy { "変更しています…" } else { "確定" };
+    let confirm = i18n::text(if busy {
+        "common-changing"
+    } else {
+        "composer-schedule-confirm"
+    });
     div()
         .flex()
         .flex_col()
@@ -225,18 +233,18 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
             div()
                 .tw_text_base()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(if d.editing.is_some() {
-                    "予約の日時を変更"
+                .child(i18n::text(if d.editing.is_some() {
+                    "composer-schedule-edit-heading"
                 } else {
-                    "メッセージを予約"
-                }),
+                    "composer-schedule-heading"
+                })),
         )
         .child(
             div()
                 .mt_2()
                 .tw_text_xs()
                 .text_color(MUTED_FG())
-                .child("選んだ日時に、gasho-daemon がこのセッションへ送ります。画面を閉じていても送られます。"),
+                .child(i18n::text("composer-schedule-note")),
         )
         .child(div().mt_4().child(header).child(weekdays).children(weeks))
         .child(time)
@@ -246,9 +254,9 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
                 .tw_text_sm()
                 .debug_selector(|| "schedule-says".into())
                 .child(if past {
-                    "過ぎた日時は選べません。".to_owned()
+                    i18n::text("composer-schedule-pick-later").into()
                 } else {
-                    format!("{}に送信", schedule::send_at_label(d.at, d.offset))
+                    schedule::sends_at_label(d.at, d.offset)
                 }),
         )
         .children(error_text(d.error.clone()).map(|e| div().mt_2().child(e)))
@@ -259,7 +267,7 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
                 .justify_end()
                 .gap_2()
                 .child(pressable_button(
-                    secondary("schedule-cancel", "やめる", !busy),
+                    secondary("schedule-cancel", i18n::text("common-stop-doing"), !busy),
                     focus.get(&Control::Cancel),
                     !busy,
                     cx,

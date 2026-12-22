@@ -8,6 +8,7 @@
 //! ([`crate::local_time::offset_seconds`]).
 
 use crate::dashboard::civil_from_days;
+use crate::i18n::{self, dates};
 use crate::state::{CodexLimitWindow, SessionInfo};
 
 /// How long a slot of the picker is, in ms.
@@ -104,7 +105,19 @@ pub fn month_weeks(day: i64) -> Vec<[Option<i64>; 7]> {
 pub fn send_at_label(at: i64, offset: i64) -> String {
     let (_, month, day) = civil_from_days(day_of(at, offset));
     let minutes = (at + offset * 1000).rem_euclid(DAY_MS) / 60_000;
-    format!("{month}月{day}日 {}時{:02}分", minutes / 60, minutes % 60)
+    i18n::text_with(
+        "composer-schedule-at",
+        [
+            ("date", dates::month_day(month, day).into()),
+            ("hour", i18n::plain(minutes / 60)),
+            ("minute", format!("{:02}", minutes % 60).into()),
+        ],
+    )
+}
+
+/// 「12月18日 9時00分に送信」: that a message is sent at `at`.
+pub fn sends_at_label(at: i64, offset: i64) -> String {
+    i18n::text_with("composer-schedule-sends", [("time", send_at_label(at, offset).into())])
 }
 
 /// "9:00" of a slot on the clock.
