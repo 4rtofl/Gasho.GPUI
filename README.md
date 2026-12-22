@@ -69,6 +69,8 @@ UI は、Web 版と同じ Gen Interface JP（Inter と Noto Sans JP を合わせ
 
 等幅の欄（`MONO`）の中のかな・漢字・全角の文字も、Gen Interface JP で出します。GPUI の代わりのフォント（fallbacks）では、アプリに足したフォントを指せないためです。
 
+Gasho Canary の Viewer は、フォントを埋め込んでいない PDF の日本語も、どの OS でも Gen Interface JP で描きます（`src/ui/file_viewer/pdf.rs`）。日本語・中国語・韓国語のほかの文字は、PDF を描くライブラリの hayro が持つ Foxit の書体で描きます。hayro が持つ Foxit の書体と Adobe の CMap（どちらも BSD-3-Clause）の使用許諾の文面は、`assets/licenses/foxit-fonts-BSD.txt` と `assets/licenses/adobe-cmaps-BSD.txt` にあり、リリースのアーカイブにも入ります。
+
 ### アイコンと Windows の exe、macOS の Dock、Linux のタスクバー
 
 アプリのアイコンは、Web 版のホーム画面のアイコンと同じ Noto Emoji の 🙏（SIL OFL 1.1）です。元の絵 `assets/icon/icon-512.png` は Gasho.Web の `apps/web/public/icons/icon-512.png` そのままで、Windows の `assets/icon/gasho.ico` は、それを手の所で切り詰め、16・32・48・256 px で描いたものです（作り方は `assets/windows/gasho.rc` にある）。使用許諾の文面は `assets/licenses/noto-emoji-OFL.txt` にあり、リリースのアーカイブにも入ります。Gasho Canary のアイコン（`assets/icon-canary/`）は、同じ絵の色相を回した仮のものです（作り方は `REUSE.toml` にある）。
@@ -101,8 +103,8 @@ macOS と Linux では、起動したときにアプリがアイコンを出し�
 - リリースの本文には、前のタグからの PR と、わかれば gitlink を進めた Gasho.Epic の PR とその Issue を書きます
 - タグを push したのに公開できなかった版は、次の起動でその版だけを公開します
 - マシンごとに、その OS のランナーで `scripts/native.ts` が `cargo build --release --locked --features canary` します。2 つのアプリを別々に出す [4rtofl/Gasho.Epic#1017](https://github.com/4rtofl/Gasho.Epic/issues/1017) まで、リリースは Gasho Canary です（`GASHO_NATIVE_FEATURES=canary`、[docs/canary.md](docs/canary.md)）。darwin-arm64 の `gasho-gpui` は、そのあと Developer ID で署名し、公証に通します（下の「署名」）。`scripts/pack.ts` が `dist/release/` に次のファイルを作り、`scripts/check-release.ts` が大きさ・SHA-256・中身を確かめます。`gasho-gpui.exe` は PE のヘッダーとリソースを読み、サブシステムが GUI であること、版の情報（製品名 `Gasho Canary` と版）と ID 1 のアイコンがあることも確かめます
-  - `gasho-gpui-darwin-arm64.tar.gz`・`gasho-gpui-linux-x64.tar.gz`（`gasho-gpui` と、同梱のフォントとアイコンの使用許諾 `licenses/gen-interface-jp-OFL.txt`・`licenses/noto-emoji-OFL.txt` が入る）
-  - `gasho-gpui-windows-x64.zip`（`gasho-gpui.exe` と、同じ 2 つの使用許諾が入る）
+  - `gasho-gpui-darwin-arm64.tar.gz`・`gasho-gpui-linux-x64.tar.gz`（`gasho-gpui` と、同梱のフォントとアイコンなどの使用許諾 `licenses/gen-interface-jp-OFL.txt`・`licenses/noto-emoji-OFL.txt`・`licenses/foxit-fonts-BSD.txt`・`licenses/adobe-cmaps-BSD.txt` が入る）
+  - `gasho-gpui-windows-x64.zip`（`gasho-gpui.exe` と、同じ 4 つの使用許諾が入る）
   - `manifest.json`（版と、ファイルごとの名前・SHA-256・大きさ）
 - アーカイブには provenance（artifact attestations）を付けます。`gh attestation verify <アーカイブ> -R 4rtofl/Gasho.GPUI` で確かめられます
 

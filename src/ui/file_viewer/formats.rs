@@ -3,9 +3,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The formats whose contents the Viewer shows. To add one: its row in [`FORMATS`], with what reads its bytes; what
-//! they are read into, in [`Contents`]; and what draws that, in the Viewer's `Stage`.
+//! they are read into, in [`Contents`]; and what draws that, in the Viewer's `Stage`. One shown as pages needs only its
+//! row, with what makes a PDF of it ([`Reads::Pages`]).
 
 use serde::{Deserialize, Serialize};
+
+use super::{MAX_BYTES, TOO_LARGE};
 
 /// What the bytes of a file are read into, by the process that reads them (`reader.rs`), for the window to draw.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -16,6 +19,16 @@ pub(super) enum Contents {
     Unknown,
 }
 
+/// How the bytes of a file are read.
+#[derive(Clone, Copy)]
+pub(super) enum Reads {
+    /// At once, into what the Viewer shows.
+    Whole(fn(Vec<u8>) -> Contents),
+    /// Into a PDF, whose pages are drawn as they come into view (`pages.rs`), or into why it cannot be, as the Viewer
+    /// says it.
+    Pages(fn(Vec<u8>) -> Result<Vec<u8>, String>),
+}
+
 pub(super) struct Format {
     /// What names it to the process that reads it.
     pub(super) id: &'static str,
@@ -24,18 +37,27 @@ pub(super) struct Format {
     /// The largest file it reads, and what is said of a larger one.
     pub(super) max_bytes: u64,
     pub(super) too_large: &'static str,
-    pub(super) read: fn(Vec<u8>) -> Contents,
+    pub(super) reads: Reads,
 }
 
 /// The first that takes a file's name reads the file. A text goes by any name, and is told by its bytes: it is the last.
-static FORMATS: &[Format] = &[Format {
-    id: "text",
-    takes: |_| true,
-    // As gasho-daemon reads one for the file panel.
-    max_bytes: 1024 * 1024,
-    too_large: "この形式の中身は表示できません（テキストのファイルなら、1MB まで表示できます）。",
-    read: text,
-}];
+static FORMATS: &[Format] = &[
+    Format {
+        id: "pdf",
+        takes: |name| extension(name).is_some_and(|extension| extension.eq_ignore_ascii_case("pdf")),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Pages(Ok),
+    },
+    Format {
+        id: "text",
+        takes: |_| true,
+        // As gasho-daemon reads one for the file panel.
+        max_bytes: 1024 * 1024,
+        too_large: "この形式の中身は表示できません（テキストのファイルなら、1MB まで表示できます）。",
+        reads: Reads::Whole(text),
+    },
+];
 
 impl Format {
     pub(super) fn of(name: &str) -> Option<&'static Format> {

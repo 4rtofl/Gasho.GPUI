@@ -5,7 +5,7 @@
 //! A file's bytes are read into its [`Contents`] by another process, this app started again for that file alone: one
 //! that a broken file crashes, holds forever or fills the memory of is ended, and the app goes on. It is given the
 //! format's name and the most memory it may hold, the bytes on its standard input, and answers the contents as JSON on
-//! its standard output.
+//! its standard output. One that reads pages goes on: `pages.rs`.
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
@@ -15,8 +15,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use super::formats::{Contents, Format};
-use super::memory;
+use super::formats::{Contents, Format, Reads};
+use super::{memory, pages};
 
 /// The app's first argument when it is started to read a file, before the format's name and the memory it may hold.
 const READ_FILE: &str = "--read-file";
@@ -25,9 +25,9 @@ pub(super) const WITHIN: Duration = Duration::from_secs(30);
 /// The most memory the process that reads a file may hold: 1 GiB.
 const MAX_MEMORY: usize = 1024 * 1024 * 1024;
 /// The longest answer taken.
-const MAX_ANSWER: u64 = 64 * 1024 * 1024;
+pub(super) const MAX_ANSWER: u64 = 64 * 1024 * 1024;
 /// How often the process is looked at.
-const LOOK: Duration = Duration::from_millis(5);
+pub(super) const LOOK: Duration = Duration::from_millis(5);
 
 /// Why a file was not read.
 #[derive(Debug, PartialEq, Eq)]
@@ -56,21 +56,25 @@ thread_local! {
     pub(super) static READER: std::cell::Cell<Option<fn() -> Command>> = const { std::cell::Cell::new(None) };
 }
 
-/// This app, started to read a file of `format`.
-pub(super) fn command(format: &Format) -> Command {
+/// What starts this app to read a file of `format`: more than once, for one read as pages.
+pub(super) fn command(format: &'static Format) -> impl Fn() -> Command + Send + 'static {
     #[cfg(test)]
-    if let Some(reader) = READER.get() {
-        return reader();
+    let reader = READER.get();
+    move || {
+        #[cfg(test)]
+        if let Some(reader) = reader {
+            return reader();
+        }
+        // On Linux, the file the app runs from, also after an update put another in its place.
+        let app: PathBuf = if cfg!(target_os = "linux") {
+            "/proc/self/exe".into()
+        } else {
+            std::env::current_exe().unwrap_or_default()
+        };
+        let mut command = Command::new(app);
+        command.arg(READ_FILE).arg(format.id).arg(MAX_MEMORY.to_string());
+        command
     }
-    // On Linux, the file the app runs from, also after an update put another in its place.
-    let app: PathBuf = if cfg!(target_os = "linux") {
-        "/proc/self/exe".into()
-    } else {
-        std::env::current_exe().unwrap_or_default()
-    };
-    let mut command = Command::new(app);
-    command.arg(READ_FILE).arg(format.id).arg(MAX_MEMORY.to_string());
-    command
 }
 
 /// What `command` ([`command`]) reads `bytes` into, given `within` to do it, and ended once `stop` is set.
@@ -134,9 +138,13 @@ pub(super) fn run_if_asked() {
 fn answer(format: Option<OsString>, max_memory: Option<OsString>) -> Option<()> {
     let format = Format::by_id(format?.to_str()?)?;
     memory::limit(max_memory?.to_str()?.parse().ok()?);
+    let read = match format.reads {
+        Reads::Whole(read) => read,
+        Reads::Pages(to_pdf) => return pages::serve(to_pdf),
+    };
     let mut bytes = Vec::new();
     std::io::stdin().lock().read_to_end(&mut bytes).ok()?;
     let mut output = std::io::stdout().lock();
-    serde_json::to_writer(&mut output, &(format.read)(bytes)).ok()?;
+    serde_json::to_writer(&mut output, &read(bytes)).ok()?;
     output.flush().ok()
 }

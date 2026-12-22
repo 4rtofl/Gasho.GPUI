@@ -8,11 +8,16 @@
 //! has for it.
 //!
 //! The file is read through gasho-hub's `/media/`: its size first, then its bytes when a format may read that many. The
-//! bytes are read into what is shown by a process of its own (`reader.rs`). Closing the Viewer stops both.
+//! bytes are read into what is shown by a process of its own (`reader.rs`), which for a PDF goes on to draw its pages as
+//! they come into view (`pages.rs`, `page_pane.rs`). Closing the Viewer stops both.
 
 mod formats;
 mod local;
 mod memory;
+mod page_layout;
+mod page_pane;
+mod pages;
+mod pdf;
 mod reader;
 #[cfg(test)]
 mod tests;
@@ -29,7 +34,9 @@ use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
 use gpui::{AnyElement, Context, FontWeight, Pixels, SharedString, Size, Task, Window, div, prelude::*, px, rgba};
 
-use self::formats::{Contents, Format, kind};
+use self::formats::{Contents, Format, Reads, kind};
+use self::page_pane::PagePane;
+use self::pages::{PageSize, Pages};
 use self::text::TextPane;
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
@@ -91,8 +98,15 @@ struct FileViewer {
 enum Stage {
     Reading,
     Text(Box<TextPane>),
+    Pages(Box<PagePane>),
     /// Why what is in the file is not shown.
     Said(SharedString),
+}
+
+/// What the bytes of a file were read into.
+enum ReadFile {
+    Whole(Contents),
+    Pages(Pages, Vec<PageSize>),
 }
 
 impl Drop for FileViewer {
@@ -256,7 +270,13 @@ impl Root {
                     let bytes = remote
                         .read(format.max_bytes, &stopped)
                         .map_err(|error| error.to_string())?;
-                    reader::read(command, bytes, reader::WITHIN, &stopped).map_err(|failure| failure.said().to_owned())
+                    match format.reads {
+                        Reads::Whole(_) => reader::read(command(), bytes, reader::WITHIN, &stopped)
+                            .map(ReadFile::Whole)
+                            .map_err(|failure| failure.said().to_owned()),
+                        Reads::Pages(_) => pages::open(command, bytes, reader::WITHIN, stopped)
+                            .map(|(pages, sizes)| ReadFile::Pages(pages, sizes)),
+                    }
                 })
                 .await;
             this.update(cx, |this, cx| this.viewed_file_read(&stop, read, cx)).ok();
@@ -298,14 +318,15 @@ impl Root {
         }
     }
 
-    fn viewed_file_read(&mut self, stop: &Arc<AtomicBool>, read: Result<Contents, String>, cx: &mut Context<Self>) {
+    fn viewed_file_read(&mut self, stop: &Arc<AtomicBool>, read: Result<ReadFile, String>, cx: &mut Context<Self>) {
         let Some(viewer) = self.file_viewer_of(stop) else {
             return;
         };
         viewer.stage = match read {
-            Ok(Contents::Text(text)) if text.is_empty() => Stage::Said("空のファイルです。".into()),
-            Ok(Contents::Text(text)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
-            Ok(Contents::Unknown) => Stage::Said(NOT_SHOWN.into()),
+            Ok(ReadFile::Whole(Contents::Text(text))) if text.is_empty() => Stage::Said("空のファイルです。".into()),
+            Ok(ReadFile::Whole(Contents::Text(text))) => Stage::Text(Box::new(TextPane::new(&text, cx))),
+            Ok(ReadFile::Whole(Contents::Unknown)) => Stage::Said(NOT_SHOWN.into()),
+            Ok(ReadFile::Pages(pages, sizes)) => Stage::Pages(Box::new(PagePane::new(pages, sizes))),
             Err(why) => Stage::Said(why.into()),
         };
         cx.notify();
@@ -592,6 +613,7 @@ fn render_stage(
                 .bg(SURFACE())
                 .child(pane.render(&viewer.name, &root.files, detail, cx));
         }
+        Stage::Pages(pane) => return stage.bg(SURFACE()).child(pane.render(cx)),
         Stage::Said(said) => said.clone(),
         Stage::Reading => "読み込み中…".into(),
     };
@@ -609,7 +631,7 @@ fn render_stage(
         .child(div().debug_selector(move || selector).child(said))
 }
 
-/// Under the box: the file's kind and size, how its text is shown, 「別のアプリで開く」 and 「保存」.
+/// Under the box: the file's kind and size, how its text or its pages are shown, 「別のアプリで開く」 and 「保存」.
 fn render_info(
     root: &Root,
     detail: &Detail,
@@ -617,7 +639,12 @@ fn render_info(
     online: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let text = matches!(viewer.stage, Stage::Text(_));
+    let options = match &viewer.stage {
+        Stage::Text(_) => Some(view_options(&root.files, is_markdown(&viewer.name), cx).into_any_element()),
+        Stage::Pages(pane) => Some(pane.render_options(cx).into_any_element()),
+        _ => None,
+    };
+    let options_shown = options.is_some();
     let facts = viewer.facts();
     let selector = format!("file-viewer-facts {facts}");
     let can_open = online && !viewer.opening;
@@ -657,13 +684,11 @@ fn render_info(
         .tabular_nums()
         .text_color(MUTED_FG())
         .child(div().debug_selector(move || selector).child(facts))
-        // It goes to the right by itself, and the buttons with it.
-        .when(text, |b| {
-            b.child(view_options(&root.files, is_markdown(&viewer.name), cx))
-        })
+        .children(options)
         .child(
             div()
-                .when(!text, |b| b.ml_auto())
+                // The options go to the right by themselves, and the buttons with them.
+                .when(!options_shown, |b| b.ml_auto())
                 .flex()
                 .items_center()
                 .gap(px(6.))
