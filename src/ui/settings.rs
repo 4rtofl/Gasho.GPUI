@@ -33,6 +33,7 @@ use super::badge::{Tone, badge};
 use super::clock::Clock;
 use super::composer::EFFORTS;
 use super::detail::{Files, chat_scale, render_item};
+use super::focus_ring::focus_visible;
 use super::fonts::mono_text;
 use super::gauge::{GaugeStep, Pick};
 use super::icons::icon;
@@ -45,6 +46,8 @@ use super::theme::*;
 use super::tooltip;
 use super::{Detail, HEADING_NEW, HEADING_TITLE, Link, Live, Root, Screen, failed, headings};
 
+#[cfg(all(test, target_os = "linux"))]
+mod heading_tests;
 mod items;
 mod nav;
 
@@ -718,6 +721,24 @@ impl Root {
         self.set_value(HEADING_TITLE, title, cx);
         window.focus(&self.focus(HEADING_TITLE, cx), cx);
         cx.notify();
+    }
+
+    /// Where Tab came to a heading's name, puts its field in its place, all of the name chosen: as a browser's Tab
+    /// comes to an `input`.
+    pub(super) fn write_heading_tabbed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let there = |h: &&WorktreeHeading| {
+            let stop = self.settings.stops.get(heading_name_stop(&h.id), cx);
+            stop.is_focused(window)
+        };
+        let heading = headings(live).and_then(|hs| hs.iter().find(there));
+        let Some((id, title)) = heading.map(|h| (h.id.clone(), self.settings.headings.title(h).to_owned())) else {
+            return;
+        };
+        self.start_heading_rename(&id, &title, window, cx);
+        self.inputs[HEADING_TITLE].update(cx, |field, cx| field.select_all(cx));
     }
 
     /// Esc in the field of a heading's name: back to the name it has (gasho-web's `setDraft(heading.title)`).
@@ -1894,11 +1915,21 @@ fn heading_button(
     pressable(button, &settings.stops.get(stop, cx), BUTTON_KEYS, act)
 }
 
+/// The field of a heading's name, which takes no more than its `maxLength` (gasho-web's `HeadingSettingsSection`).
+pub(super) fn heading_field(placeholder: &'static str, cx: &mut Context<TextInput>) -> TextInput {
+    TextInput::new(false, "", placeholder, cx)
+        .field()
+        .tab_stop()
+        .max_len(MAX_HEADING_TITLE)
+}
+
 /// A heading's name as a field (gasho-web's `FIELD`: `rounded-lg border border-border bg-background px-2.5 py-1.5
 /// text-sm`), which a press or Enter puts the field to write it over in place of.
 fn heading_name(heading: &WorktreeHeading, settings: &Settings, cx: &Context<Root>) -> AnyElement {
     let title = settings.headings.title(heading).to_owned();
     let id = heading.id.clone();
+    let stop = settings.stops.get(heading_name_stop(&heading.id), cx);
+    let focus = stop.clone();
     let field = div()
         .id(SharedString::from(format!("heading-name-{}", heading.id)))
         .debug_selector({
@@ -1919,10 +1950,15 @@ fn heading_name(heading: &WorktreeHeading, settings: &Settings, cx: &Context<Roo
         .child(title.clone());
     pressable(
         field,
-        &settings.stops.get(heading_name_stop(&heading.id), cx),
+        &stop,
         LINK_KEYS,
         Some(act(cx, move |this, window, cx| {
-            this.start_heading_rename(&id, &title, window, cx)
+            let pressed = !focus_visible(&focus, window, cx);
+            this.start_heading_rename(&id, &title, window, cx);
+            if pressed {
+                let at = window.mouse_position();
+                this.inputs[HEADING_TITLE].update(cx, |field, _| field.press_once_drawn(at));
+            }
         })),
     )
 }
