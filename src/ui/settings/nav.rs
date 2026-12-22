@@ -412,7 +412,7 @@ impl Root {
     }
 
     /// Back to the screen the settings were opened from.
-    fn leave_settings(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn leave_settings(&mut self, cx: &mut Context<Self>) {
         let from = self.settings.nav.from.clone().unwrap_or(Route::Home);
         self.go(from, cx);
     }

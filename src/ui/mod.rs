@@ -293,6 +293,9 @@ pub struct SidebarState {
     more_open: bool,
     more_highlight: Option<usize>,
     more_pressed: bool,
+    /// 「リポジトリを追加」's panel (the trial feature add-repo, Gasho Canary's).
+    #[cfg(feature = "canary")]
+    add_repo: sidebar::add_repo::AddRepo,
     /// The repositories picked to narrow the list to, by [`worktree::RepoChoice::key`]: it is narrowed to those of them
     /// a worktree is in ([`worktree::narrowed`]); none narrows nothing.
     repos: HashSet<String>,
@@ -358,6 +361,17 @@ struct Placing {
 }
 
 impl SidebarState {
+    /// Whether a menu of its own, or the panel of a trial feature, is open.
+    fn menu_open(&self) -> bool {
+        self.filter_open || self.more_open || trial::sidebar_panel_open(self)
+    }
+
+    fn close_menus(&mut self) {
+        self.filter_open = false;
+        self.more_open = false;
+        trial::close_sidebar_panel(self);
+    }
+
     /// The sidebar as it was left, unfolded: a width out of [`sidebar::MIN_WIDTH`] and [`sidebar::MAX_WIDTH`] is
     /// brought within them.
     fn restore(kept: &config::Sidebar) -> Self {
@@ -376,6 +390,8 @@ impl SidebarState {
             more_open: false,
             more_highlight: None,
             more_pressed: false,
+            #[cfg(feature = "canary")]
+            add_repo: sidebar::add_repo::AddRepo::default(),
             repos: kept.repos.iter().cloned().collect(),
             unnested: kept.unnested,
             window_height: 0.,
@@ -419,7 +435,10 @@ impl SidebarState {
     /// drawer is closed.
     fn fit(&mut self, window_width: f32) {
         self.window_width = window_width;
-        self.narrow = sidebar::is_narrow(window_width);
+        let was_narrow = std::mem::replace(&mut self.narrow, sidebar::is_narrow(window_width));
+        if self.narrow != was_narrow {
+            trial::close_sidebar_panel(self);
+        }
         if !self.narrow {
             self.drawer = false;
         }
@@ -3126,6 +3145,8 @@ impl Root {
                 live.at_work.forget();
                 live.sync_watch();
                 self.remove_in_turn_lost();
+                #[cfg(feature = "canary")]
+                self.add_repo_lost();
                 self.clear_inflight_inputs();
                 self.resends_lost(cx);
                 self.read_failed_media_again(cx);
@@ -3139,6 +3160,8 @@ impl Root {
                 live.senju.connection_lost();
                 live.connection_lost();
                 self.remove_in_turn_lost();
+                #[cfg(feature = "canary")]
+                self.add_repo_lost();
                 self.clear_inflight_inputs();
                 self.resends_lost(cx);
                 self.panel_connection_lost(cx);
@@ -3397,7 +3420,10 @@ impl Root {
                 }
                 if let Some((request_id, result)) = answered {
                     #[cfg(feature = "canary")]
-                    self.scheduled_result(&request_id, &result, cx);
+                    {
+                        self.scheduled_result(&request_id, &result, cx);
+                        self.add_repo_result(&request_id, &result, cx);
+                    }
                     self.handle_input_result(&request_id, &result, cx);
                     self.resend_result(&request_id, &result, cx);
                     self.tool_result(&request_id, &result, cx);
@@ -5345,6 +5371,8 @@ impl Render for Root {
         self.sync_dialog_focus(cx);
         self.sync_offer_lists(window, cx);
         self.sync_menu_focus(window, cx);
+        #[cfg(feature = "canary")]
+        self.sync_add_repo(window, cx);
         self.sync_accounts_focus(window, cx);
         self.focus_opened_dialog(window, cx);
         if let Some(opener) = self.closed_opener() {
@@ -5658,7 +5686,7 @@ impl Render for Root {
         let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));
         // Before the sidebar, whose filter menu is deferred after it.
         let page = page.when(
-            menu.is_some() || self.sidebar.filter_open || self.sidebar.more_open || self.reactions.more_open,
+            menu.is_some() || self.sidebar.menu_open() || self.reactions.more_open,
             |b| b.child(dialogs::menu_backdrop(window, cx)),
         );
         // Beside the page, or, in a window narrower than [`sidebar::NARROW`], a drawer over it that egpui draws: the
@@ -6483,8 +6511,7 @@ impl Root {
 
     /// Folds the sidebar to its icons or unfolds it; while the window is narrow, opens or closes the drawer instead.
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.sidebar.filter_open = false;
-        self.sidebar.more_open = false;
+        self.sidebar.close_menus();
         if self.sidebar.narrow {
             self.sidebar.drawer = !self.sidebar.drawer;
         } else {
@@ -6513,8 +6540,7 @@ impl Root {
     fn close_drawer(&mut self, cx: &mut Context<Self>) {
         if self.sidebar.drawer {
             self.sidebar.drawer = false;
-            self.sidebar.filter_open = false;
-            self.sidebar.more_open = false;
+            self.sidebar.close_menus();
             cx.notify();
         }
     }
@@ -6560,8 +6586,7 @@ impl Root {
 
     fn pick_grouping(&mut self, grouping: Grouping, cx: &mut Context<Self>) {
         self.sidebar.grouping = grouping;
-        self.sidebar.filter_open = false;
-        self.sidebar.more_open = false;
+        self.sidebar.close_menus();
         self.keep_sidebar();
         cx.notify();
     }
@@ -6680,8 +6705,7 @@ impl Root {
             return;
         }
         let machine = machine.map(|m| m.id.clone()).unwrap_or_default();
-        self.sidebar.filter_open = false;
-        self.sidebar.more_open = false;
+        self.sidebar.close_menus();
         self.open_launcher(&machine, "", placement, cx);
     }
 
@@ -6697,6 +6721,7 @@ impl Root {
     fn additional_fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
         let unobscured = self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing());
         self.form_fields()
+            .chain(trial::sidebar_field(&self.sidebar))
             .chain(self.accounts.inputs().filter(move |_| unobscured))
             .chain(unobscured.then(|| self.panel_file_input()).flatten())
             .chain(
@@ -6735,8 +6760,7 @@ impl Root {
             || self.modal_open()
             || self.menu.is_some()
             || self.popover.is_some()
-            || self.sidebar.filter_open
-            || self.sidebar.more_open
+            || self.sidebar.menu_open()
             || self.reactions.more_open
             || self.sidebar.drawer
             || self.accounts.open
@@ -6876,8 +6900,7 @@ impl Root {
                     && !self.modal_open()
                     && self.menu.is_none()
                     && self.popover.is_none()
-                    && !self.sidebar.filter_open
-                    && !self.sidebar.more_open
+                    && !self.sidebar.menu_open()
                     && !self.accounts.open
                     && self.step_sorted(sorting.unwrap_or_default(), cx) => {}
             "up" | "down" if self.palette.is_some() && !m.modified() => self.step_palette(if up { -1 } else { 1 }, cx),
@@ -6946,8 +6969,7 @@ impl Root {
         }
         self.menu = None;
         self.popover = None;
-        self.sidebar.filter_open = false;
-        self.sidebar.more_open = false;
+        self.sidebar.close_menus();
         self.palette_opener = window.focused(cx);
         self.palette = Some(0);
         self.palette_scroll = palette::scroll();
@@ -7019,7 +7041,7 @@ impl Root {
             Command::Previous => self.move_worktree(-1, cx),
             Command::RemoveSession => self.ask_remove_open(cx),
             Command::Launch => self.new_session(LaunchPlacement::Modal, cx),
-            Command::Repos => self.open_repos(window, cx),
+            Command::Repos => trial::register_repos(self, window, cx),
             Command::CloneRepo => self.open_clone(window, cx),
             #[cfg(feature = "just-chat")]
             Command::Chat => self.open_chat(cx),

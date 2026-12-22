@@ -46,6 +46,9 @@ impl Launching {
     }
 }
 
+/// The room over a heading.
+pub(super) const ABOVE: f32 = 8.;
+
 /// The heading of `group`, whose worktrees are `entries`; `first` in the list, with nothing above it.
 pub(super) fn render(
     group: &Group,
@@ -197,7 +200,7 @@ pub(super) fn render(
         .flex()
         .items_center()
         .gap(px(2.))
-        .pt_2()
+        .pt(px(ABOVE))
         .child(button)
         .children(launch_button(group, entries, live, look, cx))
         .into_any_element()
