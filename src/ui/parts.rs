@@ -391,7 +391,6 @@ impl Render for Shell {
                 this.drag_edges(event, cx);
                 this.drag_panel_image(event, cx);
                 this.drag_attached_image(event, cx);
-                this.drag_sorted(event.position, cx);
                 this.drag_tab(event.position, cx);
                 this.drag_home_tile(event.position, cx);
                 this.drag_sidebar_item(event.position, cx);
@@ -414,7 +413,6 @@ impl Render for Shell {
                     this.release_edges(cx);
                     this.stop_panel_image_drag(cx);
                     this.stop_attached_image_drag(cx);
-                    this.release_sorted(cx);
                     this.release_tab(cx);
                     this.release_home_tile(cx);
                     this.release_sidebar_item(cx);
@@ -424,6 +422,8 @@ impl Render for Shell {
             .size_full()
             .bg(BACKGROUND())
             .map(window_text)
+            // Before all the rest, for a click to know the drag it ends: gpui tells the last drawn of the mouse first.
+            .child(follow_sorted(&self.root))
             .child(Beneath {
                 over: AnyView::from(self.root.clone())
                     .cached(StyleRefinement::default().size_full())
@@ -473,6 +473,29 @@ impl Render for Shell {
                 )
             })
     }
+}
+
+/// Follows the row of the sidebar held wherever the mouse goes in the window, as gasho-web's listeners on `window`: the
+/// drawer of a narrow window and its backdrop keep the mouse from what they are drawn over, the window's view too.
+fn follow_sorted(root: &Entity<Root>) -> impl IntoElement {
+    let (moved, released) = (root.clone(), root.clone());
+    canvas(
+        |_, _, _| {},
+        move |_, (), window, _| {
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase.bubble() {
+                    moved.update(cx, |this, cx| this.drag_sorted(event.position, cx));
+                }
+            });
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                if phase.bubble() && event.button == MouseButton::Left {
+                    released.update(cx, |this, cx| this.release_sorted(cx));
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 /// `over` laid out and prepainted first, and `under` after it, once `over` has laid out where it goes; `under` painted

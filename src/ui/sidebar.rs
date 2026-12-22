@@ -302,9 +302,9 @@ fn sortable(
         .when(press, |b| {
             b.on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     this.press_sorted(pressed.0.clone(), &pressed.1, event.position);
-                    this.keep_from_drawer(window, cx);
+                    this.keep_from_drawer(cx);
                 }),
             )
         });
@@ -2181,11 +2181,7 @@ pub(super) mod tests {
         ] {
             open(cx);
             let at = laid(&root, cx, sorted.clone()).center();
-            cx.update(|window, cx| window.blur(cx));
             assert!(pulled(cx, at, 100.), "{sorted}");
-            // Pressed, it still takes the focus from the field it was in, as what is around it does.
-            let focused = cx.update(|window, cx| root.read(cx).focus.is_focused(window));
-            assert!(focused, "{sorted}");
         }
         let path = root.read_with(cx, |root, _| root.path.clone().unwrap());
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();

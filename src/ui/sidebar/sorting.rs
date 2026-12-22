@@ -563,14 +563,10 @@ impl Root {
     }
 
     /// The press on an item in the drawer is that item's alone, and does not pull the drawer (gasho-web's
-    /// `stopPropagation`): what the window does of a press, taking the focus from a field, is done here.
-    pub(super) fn keep_from_drawer(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.sidebar.narrow {
-            return;
-        }
-        cx.stop_propagation();
-        if !window.default_prevented() {
-            window.focus(&self.focus, cx);
+    /// `stopPropagation`).
+    pub(super) fn keep_from_drawer(&self, cx: &mut Context<Self>) {
+        if self.sidebar.narrow {
+            cx.stop_propagation();
         }
     }
 
