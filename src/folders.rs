@@ -5,9 +5,6 @@
 //! The folders of the launcher and the clone dialog, as gasho-web's `lib/folders.ts` decides them: the names a new
 //! folder or a clone may have, where a clone goes, and the folders offered to start a session in.
 
-#[allow(unused_imports)]
-use crate::state::DirEntry;
-
 /// Why `name` cannot be the name of a new folder, or `None`. A name, not a path: one folder at a time.
 pub fn folder_name_problem(name: &str) -> Option<&'static str> {
     if name.is_empty() {
