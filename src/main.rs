@@ -7,16 +7,25 @@
 
 mod ui;
 
+use std::process::ExitCode;
+
+use gasho_gpui::self_update::{self, Identity};
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 
-fn main() {
+fn main() -> ExitCode {
+    let me = Identity::of_this_build();
+    let opened = match self_update::command(std::env::args_os().skip(1), &me) {
+        self_update::Command::Done(code) => return code.into(),
+        self_update::Command::Open(opening) => opening,
+    };
     gpui_platform::application()
         .with_assets(ui::icons::Icons)
-        .run(|cx: &mut App| {
+        .run(move |cx: &mut App| {
             // The Dock's and the taskbar's icon on macOS and Linux; Windows has it from the exe.
             gasho_gpui::app_icon::show();
             ui::fonts::load(cx);
             let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+            let back = opened.back.clone();
             let opening = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -30,16 +39,19 @@ fn main() {
                     }),
                     ..Default::default()
                 },
-                |window, cx| {
+                move |window, cx| {
                     // gpui's Wayland window leaves the titlebar's title out of its xdg_toplevel: set here, it gets it.
                     window.set_window_title(gasho_gpui::edition::NAME);
-                    cx.new(|cx| ui::Shell::new(window, cx))
+                    cx.new(|cx| ui::Shell::new(back, window, cx))
                 },
             );
             cx.spawn(async move |cx| {
                 opening.await.expect("open the window");
+                // Told to the process that updated the app, if one did: it would put the version before back.
+                opened.opened(&me);
                 cx.update(|cx| cx.activate(true));
             })
             .detach();
         });
+    ExitCode::SUCCESS
 }

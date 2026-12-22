@@ -25,6 +25,7 @@ use std::ops::Deref;
 use std::rc::Rc;
 use std::time::Duration;
 
+use gasho_gpui::self_update::Back;
 use gasho_gpui::usage::now_ms;
 use gpui::{
     AnyElement, AnyView, App, Bounds, Canvas, ContentMask, Context, Element, ElementId, Empty, Entity, GlobalElementId,
@@ -374,9 +375,10 @@ pub struct Shell {
 }
 
 impl Shell {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// The window's view, opened after the update `back`, if one did not go through.
+    pub fn new(back: Option<Back>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
-            root: cx.new(|cx| Root::new(window, cx)),
+            root: cx.new(|cx| Root::new(back, window, cx)),
         }
     }
 }

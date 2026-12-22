@@ -18,6 +18,8 @@
 // It is Gasho, unless GASHO_NATIVE_FEATURES=canary builds Gasho Canary (the cargo feature canary, docs/canary.md):
 // release.yml sets it until 4rtofl/Gasho.Epic#1017 releases the two apps apart.
 //
+// It looks for its own updates when it is built for release (GASHO_GPUI_UPDATES, updatesOf below; docs/self-update.md).
+//
 //   node scripts/native.ts               for this machine
 //   node scripts/native.ts <platform>    for one of RELEASE_TARGETS (the release builds each on a runner of its own:
 //                                        .github/workflows/release.yml)
@@ -86,6 +88,15 @@ export function featuresOf(env: NodeJS.ProcessEnv = process.env): string[] {
   throw new Error(`GASHO_NATIVE_FEATURES is ${features}: it is canary or not set`);
 }
 
+/**
+ * GASHO_GPUI_UPDATES as cargo builds the app with it: where the app looks for its own updates (src/self_update/feed.rs,
+ * docs/self-update.md). A build for release looks at the releases (release), unless it is set to a URL to try the
+ * updates; a dev build does not look, its version being older than every release.
+ */
+export function updatesOf(profile: Profile, env: NodeJS.ProcessEnv = process.env): string {
+  return env.GASHO_GPUI_UPDATES || (profile === "release" ? "release" : "");
+}
+
 /** cargo's arguments to build gasho-gpui for target (none: this machine) in profile, with features. */
 export function cargoBuildArgs(target: string | undefined, profile: Profile, features: string[] = []): string[] {
   return [
@@ -106,7 +117,11 @@ function build(platform: string, target: string | undefined): void {
   const profile = profileOf();
   const features = featuresOf();
   if (target) execFileSync("rustup", ["target", "add", target], { stdio: "inherit", cwd: ROOT });
-  execFileSync("cargo", cargoBuildArgs(target, profile, features), { stdio: "inherit", cwd: ROOT });
+  execFileSync("cargo", cargoBuildArgs(target, profile, features), {
+    stdio: "inherit",
+    cwd: ROOT,
+    env: { ...process.env, GASHO_GPUI_UPDATES: updatesOf(profile) },
+  });
   const targetDir = process.env.CARGO_TARGET_DIR ? path.resolve(ROOT, process.env.CARGO_TARGET_DIR) : path.join(ROOT, "target");
   const name = binaryName(platform);
   const dir = path.join(ROOT, NATIVE, platform);

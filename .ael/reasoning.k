@@ -91,3 +91,15 @@ ael.Assumption("ael_reads_directory_names") {
     description = "AEL が Cargo の package 名を読むようになったら（0xff-ai/ael#138。main では #149 で直り、まだリリースに入っていない）、library_crate と just_chat_crate を外す。"
     if_broken = "AEL が package 名を読むようになると、外の子の component と中の component の両方に同じ import が結ばれ、回り道が要らなくなる。"
 }
+
+ael.Decision("self_update_reads_releases") {
+    title = "自分のリリースだけは配布元から読む"
+    statement = "アプリの自己更新は、gasho-hub を通さず、配布元（gasho.4rtofl.org/gpui）から自分のリリースの manifest.json とアーカイブを読む。端末のトークンは送らず、読むのは hub.rs の Releases だけにする。"
+    description = "4rtofl/Gasho.Epic#998 で決めた。constraint.hub_only が決めている、gasho-hub と gasho-daemon へのつなぎ方は変えない。"
+    rationale = "gasho-hub につながらないときや、gasho-hub とアプリの版が合わないときにも更新できる。gasho-hub がアプリのファイルを中継する口を持たずに済む。窓を知らない形にして、壊れた版からの戻しを、窓を開かない試験（tests/self_update.rs）で確かめる。"
+    governs = [ref.component("self_update"), ref.component("hub_client")]
+    motivated_by = [ref.constraint("three_platforms")]
+    rejected_alternatives = {
+        through_the_hub = "gasho-hub がアプリのリリースを中継する口が要り、つながらないときに更新できない。"
+    }
+}

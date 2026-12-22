@@ -215,17 +215,17 @@ fn worktree_place(entry: &WorktreeEntry) -> String {
 
 /// Tailwind 4's amber-500 at 30%, 40% and 10%: the border, a button's border and the ground of a band above the page.
 const BAND_BORDER: u32 = 0xfe9a004d;
-const BAND_BUTTON_BORDER: u32 = 0xfe9a0066;
-const BAND_BG: u32 = 0xfe9a001a;
+pub(super) const BAND_BUTTON_BORDER: u32 = 0xfe9a0066;
+pub(super) const BAND_BG: u32 = 0xfe9a001a;
 /// amber-200: a band's text.
-const BAND_TEXT: u32 = 0xfee685;
+pub(super) const BAND_TEXT: u32 = 0xfee685;
 /// amber-100: a band's buttons.
-const BAND_BUTTON: u32 = 0xfef3c6;
+pub(super) const BAND_BUTTON: u32 = 0xfef3c6;
 /// The releases of this app, where a newer one is got.
 const RELEASES: &str = "https://github.com/4rtofl/Gasho.GPUI/releases/latest";
 
 /// A band above the page, as gasho-web's notices (`App.tsx`): 16 from the sides, 12 while the window is `narrow`.
-fn band(narrow: bool) -> Div {
+pub(super) fn band(narrow: bool) -> Div {
     div()
         .flex_none()
         .flex()

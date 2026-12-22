@@ -121,6 +121,10 @@ node scripts/check-launch.ts <gasho-gpui>   # 偽の gasho-hub につないで�
 node scripts/release.ts plan      # 次に公開する版を見る（gh が要る。GASHO_GITLINK_URL で gitlink を、GASHO_VERSIONS_URL で versions.json を差し替えられる）
 ```
 
+### アプリが自分で更新する
+
+配ったアプリは、起動したときと 1 時間ごとに、自分の新しいリリースを調べ、あれば画面の上の帯で知らせます。「更新して開き直す」を押すと、落として確かめ、自分を置き換えて開き直します。新しい版が起動しなければ、前の版に戻します。Gasho と Gasho Canary は、それぞれのリリースだけを見ます。流れと、版をまたいで守ることは [docs/self-update.md](docs/self-update.md) にあります。`cargo build` で組んだアプリは調べません（`scripts/native.ts` の release のビルドが、調べるように組みます）。
+
 ### 署名
 
 リリースの darwin-arm64 の gasho-gpui は、Apple の Developer ID Application の証明書で署名し、Apple の公証（notarization）に通して出します（4rtofl/Gasho.Epic#1161）。gasho-hub（4rtofl/Gasho.Hub）・gasho-daemon（4rtofl/Gasho.Daemon）と同じ形です。linux-x64 と windows-x64 の成果物は変わりません。

@@ -23,6 +23,8 @@ Gasho.GPUI は、1 つのコミットから 2 つのアプリを組みます（[
 | 窓の `app_id`（Wayland）・`WM_CLASS`（X11）、デスクトップのエントリーとアイコンの名前 | `gasho-gpui` | `gasho-gpui-canary` |
 | macOS の bundle id（定数だけ。署名の identifier は [#1017](https://github.com/4rtofl/Gasho.Epic/issues/1017) まで `org.4rtofl.gasho-gpui` のまま） | `org.4rtofl.gasho-gpui` | `org.4rtofl.gasho-gpui-canary` |
 | 設定ファイル（`gasho/` の下） | `gpui.json` | `gpui-canary.json` |
+| 自分の新しいリリースを調べる先（[自己更新](self-update.md)） | `/gpui/stable/latest.json` | `/gpui/latest.json` |
+| リリースのタグ | `gpui-stable-v<版>` | `gpui-v<版>` |
 | アイコン | `assets/icon/` | `assets/icon-canary/`（色相を回した仮の絵） |
 
 値は `src/edition.rs` にまとまっています。Windows の exe の名前とアイコンは、`build.rs` が `CARGO_FEATURE_CANARY` を見て選びます。

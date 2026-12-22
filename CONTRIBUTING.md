@@ -54,6 +54,8 @@ chmod +x build-linux-x64/gasho-gpui  # Artifact では実行の権限が落ち�
 # Gasho Canary は -n build-linux-x64-canary
 ```
 
+自己更新を試すときは、`-f version=<x.y.z>`（この版として組む）と `-f updates=http://127.0.0.1:<ポート>/gpui`（ここに新しい版を聞く）を付けて流します（[docs/self-update.md](docs/self-update.md)）。
+
 `build.yml` を変えた PR では、`pull_request` でも走ります（その PR の run から同じように受け取れます）。Artifact は Ubuntu 24.04（glibc 2.39）で作るので、それより古い glibc の機械では動きません。動かすには、Ubuntu なら `libxkbcommon-x11-0` が要ります（`sudo apt-get install libxkbcommon-x11-0`）。画面を撮るコンテナ `gasho-senju-spike:xvfb` には、もう入っています。
 
 ### 前の会話を読み込んだときの表示位置

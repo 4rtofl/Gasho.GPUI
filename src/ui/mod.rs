@@ -98,6 +98,7 @@ mod trail;
 mod trial;
 mod unanswered;
 mod undo_toast;
+mod update_band;
 #[cfg(feature = "canary")]
 mod week_pace;
 pub mod window_controls;
@@ -134,6 +135,7 @@ use gasho_gpui::question::QuestionDraft;
 #[cfg(feature = "canary")]
 use gasho_gpui::question_bubbles::QuestionBubbles;
 use gasho_gpui::reply_image::{ReplyImage, reply_image};
+use gasho_gpui::self_update::Back;
 use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
@@ -2543,11 +2545,13 @@ pub struct Root {
     /// ([`gasho_gpui::trial::CTRL_ENTER_SEND`]).
     ctrl_enter_send: bool,
     window_active: bool,
+    /// The app's own updates.
+    updates: update_band::Updates,
     parts: parts::Parts,
 }
 
 impl Root {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(back: Option<Back>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let path = config::path().map_err(|e| e.to_string());
         // Gasho Canary starts from a copy of Gasho's settings, once, where none is set apart by `GASHO_GPUI_CONFIG`.
         if let Ok(path) = &path
@@ -2772,10 +2776,12 @@ impl Root {
             notify,
             ctrl_enter_send,
             window_active: window.is_window_active(),
+            updates: update_band::Updates::of_this_build(back),
             parts: parts::Parts::new(cx),
         };
         root.restore_sidebar(kept);
         root.connect(cx);
+        root.watch_updates(cx);
         root
     }
 
@@ -5715,6 +5721,7 @@ impl Render for Root {
                 live.protocol
                     .map(|mismatch| pages::render_protocol(mismatch, &live.route, self.sidebar.narrow, cx)),
             )
+            .children(self.render_update(cx))
             .children(
                 self.notice
                     .clone()
@@ -9634,6 +9641,7 @@ mod tests {
             notify: config::Notify::default(),
             ctrl_enter_send: false,
             window_active: false,
+            updates: update_band::Updates::default(),
             parts: parts::Parts::new(cx),
         }
     }

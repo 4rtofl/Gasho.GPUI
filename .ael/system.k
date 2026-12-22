@@ -226,6 +226,25 @@ impl.Bind(ref.component("platform")) {
     ]
 }
 
+ael.Component("self_update") {
+    title = "アプリの自己更新"
+    statement = "自分の新しいリリースを調べ、落として確かめ、今のアプリと置き換え、起動しなければ前の版に戻す。"
+    description = "手順と約束は docs/self-update.md（4rtofl/Gasho.Epic#998）。画面の帯は ui が持つ。"
+    parent = ref.component("library")
+    uses = [
+        ael.Use(ref.component("hub_client")) {purpose = "リリースを読んで落とす（hub.rs の Releases）。HTTP の crate は直に使わない。"}
+        ael.Use(ref.component("platform")) {purpose = "利用者のデータのフォルダーの場所を聞く。"}
+    ]
+    forbids = [
+        ael.Forbid(ref.component("gpui")) {per = [ref.decision("self_update_reads_releases")]}
+        ael.Forbid(ref.component("http_stack")) {per = [ref.decision("self_update_reads_releases")]}
+    ]
+}
+
+impl.Bind(ref.component("self_update")) {
+    owns = [impl.glob("src/self_update.rs"), impl.glob("src/self_update/**")]
+}
+
 # バイナリ（src/main.rs と src/ui/）。
 
 ael.Component("ui") {
