@@ -55,10 +55,6 @@ pub const SENJU: bool = true;
 /// keeps them ([`crate::state::MachineInfo::can_reactions`]).
 pub const REACTIONS: bool = true;
 
-/// antigravity-usage (4rtofl/Gasho.Epic#1053): the usage limits of Antigravity's accounts, where gasho-daemon reads
-/// them ([`crate::state::MachineInfo::can_read_antigravity_usage`]).
-pub const ANTIGRAVITY_USAGE: bool = true;
-
 /// ctrl-enter-send (4rtofl/Gasho.Epic#1035): the settings' 「一般」 and its 「Ctrl+Enter で送信する」: on there, the message
 /// box puts in a line break with Enter and sends with Ctrl+Enter (⌘+Enter).
 pub const CTRL_ENTER_SEND: bool = true;
@@ -79,11 +75,8 @@ pub const MODEL_CATALOG: bool = true;
 pub const GITHUB_REF_CARDS: bool = true;
 
 /// wasm-plugins (4rtofl/Gasho.Epic#1177): the views of plugins of plugin API 2, drawn from their trees (for now, the
-/// bubble of a reply's text picked), and their app parts run in this app ([`crate::app_part`], [`crate::plugin_views`]);
-/// and the dialog that adds a plugin says what its parts of plugin API 2 are let do ([`crate::plugin::install_asks`]).
-pub const WASM_PLUGINS: bool = true;
-
-/// …and `gasho-gpui wasm-check <app.wasm>` runs a component as an app part, with no window, and says as JSON what it
+/// bubble of a reply's text picked), and their app parts run in this app ([`crate::app_part`], [`crate::plugin_views`]),
+/// are Gasho Canary's modules alone. `gasho-gpui wasm-check <app.wasm>` runs a component as an app part, with no window, and says as JSON what it
 /// drew ([`crate::app_part::check_main`]): CI checks with it that the signed build of macOS runs the code wasmtime
 /// compiles. The code to exit with, when `args` are that command's; none, when the app is to start.
 pub fn wasm_check(args: &[String]) -> Option<i32> {

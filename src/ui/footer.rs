@@ -23,6 +23,7 @@ use super::anim::HoverColorsExt;
 use super::stat_card::CHART_BLUE;
 use super::theme::*;
 use super::tooltip;
+use super::trial;
 use super::{Link, Live, Popover, Root, reads_agy_usage};
 
 /// The footer's widths from which it shows more (gasho-web's container queries): the context's tokens (`@4xl`), the
@@ -469,7 +470,7 @@ fn heading(label: String, percent: Option<u32>, color: gpui::Rgba) -> impl IntoE
         .children(percent.map(|p| div().flex_none().text_color(color).child(format!("{p}%"))))
 }
 
-fn meter(percent: u32, color: gpui::Rgba) -> impl IntoElement {
+fn meter(percent: u32, color: gpui::Rgba) -> gpui::Div {
     div()
         .w_full()
         .h(px(6.))
@@ -484,7 +485,7 @@ fn meter(percent: u32, color: gpui::Rgba) -> impl IntoElement {
         )
 }
 
-fn small(text: impl Into<gpui::SharedString>) -> gpui::Div {
+pub(super) fn small(text: impl Into<gpui::SharedString>) -> gpui::Div {
     div().tw_text_xs().text_color(MUTED_FG()).child(text.into())
 }
 
@@ -492,13 +493,17 @@ fn small(text: impl Into<gpui::SharedString>) -> gpui::Div {
 fn render_limit(row: &LimitRow, now: f64) -> AnyElement {
     let percent = row.shown_percent(now);
     div()
+        .debug_selector(|| format!("usage-limit-{}", row.label))
         .flex()
         .flex_col()
         .gap_1()
         .when(percent.is_none(), |b| b.opacity(0.6))
         .child(heading(row.label.clone(), percent, FOREGROUND()))
-        .children(percent.map(|p| meter(p, tone_bar(tone(f64::from(p))))))
-        .children(row.resets_at.map(|at| small(reset_label(at, now))))
+        .children(percent.map(|p| trial::limit_meter(row, now, meter(p, tone_bar(tone(f64::from(p)))))))
+        .children(
+            row.resets_at
+                .map(|at| trial::limit_reset(row, now, small(reset_label(at, now)))),
+        )
         .into_any_element()
 }
 
@@ -1084,6 +1089,61 @@ mod footer_tests {
         assert!(cx.debug_bounds("usage-memory").is_some());
     }
 
+    /// The details open on a session of Claude Code whose last reply told the 5-hour limit and, with `week`, the
+    /// weekly one, half of its week passed.
+    fn details_window(app: &mut TestAppContext, week: bool) -> (Entity<Root>, &mut VisualTestContext) {
+        let resets_at = now_ms() + 3.5 * 86_400_000.;
+        let limit = json!({"percent": 28, "resetsAt": resets_at});
+        let mut limits = json!({"at": now_ms(), "fiveHour": limit});
+        if week {
+            limits["sevenDay"] = limit;
+        }
+        let (root, cx) = window(app, 1200., json!({"limits": limits}), json!({}));
+        root.update(cx, |root, cx| root.toggle_popover(Popover::Usage, cx));
+        bounds(&root, "usage-details", cx).expect("the details open");
+        (root, cx)
+    }
+
+    // week-pace (4rtofl/Gasho.Epic#1223), in Gasho Canary: the line stands out of the week's bar, which stays 6px high,
+    // at its middle in the middle of the week; the day is on the reset's line, at its right end.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn the_details_mark_where_the_week_is_now() {
+        let mut app = TestAppContext::single();
+        let (_, cx) = details_window(&mut app, true);
+        let [meter, line, reset, day] = ["week-pace-meter", "week-pace-line", "week-pace-reset", "week-pace-day"]
+            .map(|s| cx.debug_bounds(s).unwrap_or_else(|| panic!("{s} is drawn")));
+        assert_eq!(meter.size.height, px(6.));
+        assert!(
+            (line.center().x - meter.center().x).abs() <= px(1.),
+            "{line:?} on {meter:?}"
+        );
+        assert!(line.top() < meter.top() && line.bottom() > meter.bottom());
+        assert_eq!((day.top(), day.bottom()), (reset.top(), reset.bottom()));
+        assert!(reset.right() < day.left(), "{reset:?}, then {day:?}");
+        assert!((day.right() - meter.right()).abs() <= px(1.), "{day:?} under {meter:?}");
+    }
+
+    // The context's bar and the 5-hour limit's have no week.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn the_details_mark_no_week_without_a_weekly_limit() {
+        let mut app = TestAppContext::single();
+        let (_, cx) = details_window(&mut app, false);
+        assert!(cx.debug_bounds("week-pace-line").is_none());
+        assert!(cx.debug_bounds("week-pace-day").is_none());
+    }
+
+    // Gasho has no week-pace.
+    #[cfg(not(feature = "canary"))]
+    #[test]
+    fn in_gasho_the_details_do_not_mark_where_the_week_is_now() {
+        let mut app = TestAppContext::single();
+        let (_, cx) = details_window(&mut app, true);
+        assert!(cx.debug_bounds("week-pace-line").is_none());
+        assert!(cx.debug_bounds("week-pace-day").is_none());
+    }
+
     // gasho-web's 「読み直す」: once a read failed, while the working server is online.
     #[test]
     fn a_failed_read_offers_to_read_again() {
@@ -1161,32 +1221,47 @@ mod footer_tests {
     }
 
     // gasho-web's footer of a session of Antigravity (4rtofl/Gasho.Epic#1053): the 5-hour and weekly limits of its
-    // model's group, asked for each minute as Claude Code's, in Gasho Canary (antigravity-usage).
-    #[cfg(feature = "canary")]
+    // model's group alone, in the footer and in its details.
     #[test]
     fn a_session_of_antigravity_shows_its_model_s_group_s_limits() {
         let mut app = TestAppContext::single();
         let (root, cx) = agy_window(&mut app, agy_usage());
         assert!(bounds(&root, "footer-limit-1", cx).is_some());
         assert!(cx.debug_bounds("footer-limit-2").is_none(), "not the other group's");
-        root.read_with(cx, |root, _| assert!(root.usage_tick.is_some()));
         root.update(cx, |root, cx| root.toggle_popover(Popover::Usage, cx));
         assert!(bounds(&root, "usage-details", cx).is_some());
-
-        // agy told no group (not logged in): nothing to show.
-        let mut app = TestAppContext::single();
-        let (root, cx) = agy_window(&mut app, json!({"antigravity": {"at": 0, "groups": []}}));
-        assert!(bounds(&root, "footer-limit-0", cx).is_none());
+        for (limit, shown) in [
+            ("usage-limit-5時間の上限（Gemini Models）", true),
+            ("usage-limit-週の上限（Gemini Models）", true),
+            ("usage-limit-5時間の上限（Claude and GPT models）", false),
+            ("usage-limit-週の上限（Claude and GPT models）", false),
+        ] {
+            assert_eq!(cx.debug_bounds(limit).is_some(), shown, "{limit}");
+        }
     }
 
-    // Gasho has no antigravity-usage: nothing is asked for, nor shown.
-    #[cfg(not(feature = "canary"))]
+    // agy told no group (not logged in): nothing to show.
     #[test]
-    fn in_gasho_a_session_of_antigravity_shows_no_limits() {
+    fn a_session_of_antigravity_shows_no_limits_where_agy_told_none() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = agy_window(&mut app, json!({"antigravity": {"at": 0, "groups": []}}));
+        assert!(bounds(&root, "session-footer", cx).is_some());
+        assert!(cx.debug_bounds("footer-limit-0").is_none());
+    }
+
+    // …asked for each minute, as Claude Code's.
+    #[test]
+    fn the_footer_asks_for_the_usage_of_antigravity_each_minute() {
+        let (url, next) = ws_hub(&["usage.get"]);
         let mut app = TestAppContext::single();
         let (root, cx) = agy_window(&mut app, agy_usage());
-        assert!(bounds(&root, "footer-limit-0", cx).is_none());
-        root.read_with(cx, |root, _| assert!(root.usage_tick.is_none()));
+        root.update(cx, |root, cx| connect_for_test(root, &url, cx));
+        cx.executor().advance_clock(USAGE_ASK_EVERY);
+        cx.run_until_parked();
+        assert_eq!(
+            next(),
+            json!({"type": "usage.get", "machine": "m1", "maxAgeMs": 300_000, "agent": "antigravity"})
+        );
     }
 
     // A session of Codex shows no Claude.ai plan's limits to ask for.

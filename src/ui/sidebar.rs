@@ -6,7 +6,7 @@
 //! worktree they were started from, narrowed to some repositories), and the button that folds it to its icons.
 
 use crate::ui::theme::rgb;
-use crate::ui::theme::{NEUTRAL_300, NEUTRAL_950};
+use crate::ui::theme::{NEUTRAL_300, NEUTRAL_900, NEUTRAL_950};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -34,9 +34,11 @@ use super::theme::{
     AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, NEUTRAL_400, NEUTRAL_DOT, Ping, RADIUS_LG, RADIUS_MD, RING,
     SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, StatusDot, TwShadow, TwText, UNKNOWN_DOT, alpha, dot, status_dot,
 };
-use super::{Live, Root, Route, Screen, SidebarState, settings, window_controls};
+use super::{Live, Root, Route, Screen, SidebarState, settings, trial, window_controls};
 use sorting::SortList;
 
+#[cfg(feature = "canary")]
+pub(super) mod add_repo;
 mod filter;
 pub(super) mod heading;
 pub(super) mod items;
@@ -45,6 +47,8 @@ pub(super) mod more;
 pub(super) use heading::{Launching, launch_menu_items};
 pub(super) mod reactions;
 pub(super) mod sorting;
+#[cfg(feature = "canary")]
+pub(super) mod tiles;
 
 /// A badge coming (`initial={{ opacity: 0 }}`, no transition): framer-motion's own for an opacity.
 const BADGE: Tween = Tween::FRAMER_DEFAULT;
@@ -68,7 +72,9 @@ pub(super) fn row_text() -> gpui::Rgba {
     NEUTRAL_400()
 }
 /// neutral-900: the ground of a row under the mouse.
-const ROW_HOVER: u32 = 0x171717;
+fn row_hover() -> gpui::Rgba {
+    NEUTRAL_900()
+}
 /// White at 4.5% and its ring at 25%: a row selected together with others, as Web marks it.
 const SELECTED_BG: u32 = 0xffffff0b;
 const SELECTED_RING: u32 = 0xffffff40;
@@ -237,23 +243,29 @@ impl Reveal {
                     }
                     return;
                 };
-                let view = scroll.bounds();
-                let mut offset = scroll.offset();
-                if row.top() < view.top() {
-                    offset.y += view.top() - row.top();
-                } else if row.bottom() > view.bottom() {
-                    offset.y -= (row.bottom() - view.bottom()).min(row.top() - view.top());
-                }
-                if offset != scroll.offset() {
-                    scroll.set_offset(offset);
-                    window.request_animation_frame();
-                }
+                bring_into_view(row, &scroll, window);
                 *revealed.borrow_mut() = open.clone();
             },
             |_, _, _, _| {},
         )
         .flex_none()
         .h_0()
+    }
+}
+
+/// Scrolls the list in `scroll` as little as brings the part of it laid out at `row` whole into view, or its top where
+/// it is too tall.
+fn bring_into_view(row: Bounds<Pixels>, scroll: &ScrollHandle, window: &mut gpui::Window) {
+    let view = scroll.bounds();
+    let mut offset = scroll.offset();
+    if row.top() < view.top() {
+        offset.y += view.top() - row.top();
+    } else if row.bottom() > view.bottom() {
+        offset.y -= (row.bottom() - view.bottom()).min(row.top() - view.top());
+    }
+    if offset != scroll.offset() {
+        scroll.set_offset(offset);
+        window.request_animation_frame();
     }
 }
 
@@ -292,17 +304,22 @@ fn sortable(
         .when(press, |b| {
             b.on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, _| {
-                    this.press_sorted(pressed.0.clone(), &pressed.1, event.position)
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.press_sorted(pressed.0.clone(), &pressed.1, event.position);
+                    this.keep_from_drawer(cx);
                 }),
             )
         });
     state.sort.item(sorted, id, generation, body).into_any_element()
 }
 
-/// The id of the row of the open page or worktree, which egpui's ground of the open row glides to.
-fn active_id(live: &Live, open: Option<&str>) -> SharedString {
+/// The id of the row of the open page or worktree, which egpui's ground of the open row glides to: none for a page while
+/// the pages have no rows (`tiles`).
+fn active_id(live: &Live, open: Option<&str>, tiles: bool) -> SharedString {
     if let Some(page) = route_page(&live.route) {
+        if tiles {
+            return SharedString::default();
+        }
         // A page hidden in 「その他のツール」 is shown there.
         return if items::items(live).hides(Some(page)) {
             "nav-more".into()
@@ -340,6 +357,9 @@ fn lit_icon(name: &'static str) -> impl FnOnce(Hsla) -> AnyElement + 'static {
 /// The pages: those set in the order set, 「その他のツール」, 設定, and, below the sidebar's width, アカウント; folded to
 /// icons, the Reactions have a row under them too.
 fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
+    if let Some(tiles) = super::trial::item_tiles(root, live, look, cx) {
+        return tiles;
+    }
     let state = &root.sidebar;
     let (collapsed, labels, labelled) = (look.collapsed, look.labels, look.labelled());
     let open_page = route_page(&live.route);
@@ -430,6 +450,11 @@ fn reactions_section(root: &Root, live: &Live, _: &SidebarLook, cx: &Context<Roo
         .into_any_element()
 }
 
+/// The room between the buttons beside the worktrees' title, and at the right of the last; and a button's side.
+const TITLE_GAP: f32 = 4.;
+const TITLE_RIGHT: f32 = 12.;
+const TITLE_BUTTON: f32 = 24.;
+
 /// The worktrees' title with the buttons beside it, and under it the notice of the last row dropped under another
 /// heading that could not be put there. Folded to icons, a line.
 fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
@@ -466,11 +491,11 @@ fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
             .relative()
             .flex()
             .items_center()
-            .gap_1()
+            .gap(px(TITLE_GAP))
             .pt_4()
             .pb_1()
             .pl(px(18.))
-            .pr(px(12.))
+            .pr(px(TITLE_RIGHT))
             .child(
                 div()
                     .flex_1()
@@ -483,18 +508,16 @@ fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
             // Bright while the list is narrowed or grouped, as gasho-web's.
             .child(filter::button(
                 !list.narrowed.is_empty() || list.grouping != Grouping::Flat,
+                filter::label(list.repos, list.narrowed, list.grouping),
                 filter,
                 cx,
             ))
-            .child(
-                section_button("repo-clone", "book-open", false, false).on_click(cx.listener(|this, _, window, cx| {
-                    this.close_drawer(cx);
-                    this.open_clone(window, cx);
-                })),
-            )
+            .child(trial::repo_button(root, live, list.ordered, cx))
             .when(list.ordered, |b| {
                 b.child(
                     section_button("order-reset", "list-restart", false, false)
+                        .debug_selector(|| "order-reset".into())
+                        .tooltip(super::tooltip::text("最後に使った順に戻す"))
                         .on_click(cx.listener(|this, _, _, cx| this.reset_order(cx))),
                 )
             })
@@ -553,6 +576,7 @@ fn rows(root: &Root, live: &Live, sidebar_look: &SidebarLook, cx: &Context<Root>
             sorted.as_ref().is_some_and(|sorted| state.sort.raised(sorted, &key)),
             state.sort.dragging(),
         );
+        let entry = &list.entries[rows[0].index];
         let body = div()
             .flex()
             .flex_col()
@@ -565,6 +589,9 @@ fn rows(root: &Root, live: &Live, sidebar_look: &SidebarLook, cx: &Context<Root>
                     row
                 }
             }));
+        // Under its heading, the repository is lit whole.
+        let folder = entry.repo_folder.as_deref().filter(|_| list.grouping != Grouping::Repo);
+        let body = trial::lit_repo(state, &entry.machine_id, folder, 0., body);
         match sorted {
             Some(sorted) => sortable(state, sorted, key, generation, true, body, cx),
             None => body.into_any_element(),
@@ -613,10 +640,18 @@ fn rows(root: &Root, live: &Live, sidebar_look: &SidebarLook, cx: &Context<Root>
                         rows.iter()
                             .map(|rows| block(rows, sorted.clone(), Look { lit: false, ..look })),
                     );
+                let body = match &group.repo {
+                    Some((machine, folder)) if list.grouping == Grouping::Repo => {
+                        trial::lit_repo(state, machine, Some(folder), heading::ABOVE, body)
+                    }
+                    _ => body,
+                };
                 sortable(state, SortList::Groups, id, generation, false, body, cx)
             }))
         })
+        .children(trial::no_repos(live, look.collapsed, cx))
         .child(state.reveal.open_in_view(list.open, &state.list_scroll))
+        .children(trial::lit_repo_in_view(state, &state.list_scroll))
         .into_any_element()
 }
 
@@ -756,7 +791,7 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
         }
         sections.push(section(&entity, true, title));
         sections.push(section(&entity, false, rows));
-        active_id(live, lists.open.as_deref())
+        active_id(live, lists.open.as_deref(), super::trial::shows_item_tiles(state))
     };
     let width = state.shown_width();
     let login = super::accounts::needs_login(&live.machines.list, super::accounts::unified());
@@ -788,7 +823,7 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
             m.fade = SidebarTween::new(0.15, Easing::EASE_OUT);
             m.tip = SidebarTween::new(0.12, Easing::EASE_OUT);
             m.tip_slide = Some(Easing::EASE_IN_OUT);
-            m.drawer_drag = false;
+            m.drawer_drag = true;
             m.drawer_closes_on_press = true;
             m.tabular_nums = true;
             m.drawer_footer = false;
@@ -808,7 +843,7 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
             c.border = SIDEBAR_BORDER().into();
             c.primary = FOREGROUND().into();
             c.muted = row_text().into();
-            c.hover_background = rgb(ROW_HOVER).into();
+            c.hover_background = row_hover().into();
             c.active_background = SECONDARY().into();
             c.badge_background = SECONDARY().into();
             c.title = SUBTLE_FG().into();
@@ -983,10 +1018,10 @@ fn nav_row(id: impl Into<ElementId>, active: bool) -> Hovered<Stateful<Div>> {
 /// `AccountsButton`, `data-[state=open]:bg-neutral-900`).
 pub(super) fn button_row(id: impl Into<ElementId>, active: bool) -> Hovered<Stateful<Div>> {
     nav_row(id, active)
-        .when(active, |b| b.bg(rgb(ROW_HOVER)))
+        .when(active, |b| b.bg(row_hover()))
         .hover_now(move |b| {
             if !active {
-                b.bg(rgb(ROW_HOVER)).text_color(FOREGROUND())
+                b.bg(row_hover()).text_color(FOREGROUND())
             } else {
                 b
             }
@@ -1097,11 +1132,16 @@ fn count(label: impl Into<SharedString>) -> impl IntoElement {
 /// A button at the right of a section's title (gasho-web's `SECTION_BUTTON`): its icon bright while it is `on`, and
 /// under the pointer, on a ground that comes in, unless `still`, as gasho-web's while its menu is open (Radix's modal
 /// menu leaves the page out of the pointer's reach).
-fn section_button(id: &'static str, name: &'static str, on: bool, still: bool) -> Hovered<gpui::Stateful<gpui::Div>> {
+pub(super) fn section_button(
+    id: &'static str,
+    name: &'static str,
+    on: bool,
+    still: bool,
+) -> Hovered<gpui::Stateful<gpui::Div>> {
     div()
         .id(id)
         .flex_none()
-        .size(px(24.))
+        .size(px(TITLE_BUTTON))
         .flex()
         .items_center()
         .justify_center()
@@ -1408,7 +1448,7 @@ pub(super) mod tests {
     use std::time::Duration;
 
     use gasho_gpui::config;
-    use gasho_gpui::state::{CommandResult, MachineInfo, SessionStatus};
+    use gasho_gpui::state::{CommandResult, MachineInfo, NOT_CONNECTED, SessionStatus};
     use gasho_gpui::worktree::{self, grouping};
     use gasho_gpui::ws;
     use gpui::{Entity, Keystroke, MouseMoveEvent, Point, point};
@@ -1824,6 +1864,8 @@ pub(super) mod tests {
             "group-repo",
             "group-status",
             "nest",
+            // Gasho Canary registers them in a panel of its own.
+            #[cfg(not(feature = "canary"))]
             "repo-manage",
         ]
         .into_iter()
@@ -2049,6 +2091,156 @@ pub(super) mod tests {
         assert_eq!(folded.size, size(px(56. - 2. * 8.), px(44.)), "folded");
     }
 
+    // gasho-web's `title`s of the buttons beside the worktrees' title: the filter's tells what the list is narrowed to
+    // and how it is grouped.
+    #[test]
+    fn the_buttons_beside_the_list_s_title_say_what_they_do_under_the_pointer() {
+        use super::super::tooltip::said_over;
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = heading_window(&mut app, Grouping::Flat);
+        let says = |cx: &mut gpui::VisualTestContext, button: &'static str| {
+            laid(&root, cx, button.into());
+            said_over(cx, button).map(|(text, _)| text)
+        };
+        assert_eq!(says(cx, "repo-filter").as_deref(), Some("絞り込みと分け方"));
+        // Gasho Canary has 「リポジトリを追加」 there.
+        #[cfg(not(feature = "canary"))]
+        assert_eq!(says(cx, "repo-clone").as_deref(), Some("リポジトリを clone"));
+
+        root.update(cx, |root, cx| {
+            root.pick_repo(Some(&worktree::key("m1", "/r2")), cx);
+            root.pick_repo(Some(&worktree::key("m1", "/r1")), cx);
+        });
+        assert_eq!(
+            says(cx, "repo-filter").as_deref(),
+            Some("絞り込みと分け方（絞り込み：gasho、Tools）")
+        );
+        root.update(cx, |root, cx| {
+            root.pick_grouping(Grouping::Repo, cx);
+            root.sidebar
+                .group_order
+                .insert(Grouping::Repo, vec![worktree::key("m1", "/r2")]);
+        });
+        assert_eq!(
+            says(cx, "repo-filter").as_deref(),
+            Some("絞り込みと分け方（絞り込み：gasho、Tools、分け方：リポジトリごと）")
+        );
+        assert_eq!(says(cx, "order-reset").as_deref(), Some("最後に使った順に戻す"));
+
+        root.update(cx, |root, cx| root.toggle_filter(cx));
+        assert_eq!(says(cx, "repo-filter"), None, "its menu is open");
+        let path = root.read_with(cx, |root, _| root.path.clone().unwrap());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // gasho-web's drawer (motion's `drag="x"`): pulled to the left by more than 80px and let go, it closes. A press on
+    // what is sorted is that one's alone (`stopPropagation`).
+    #[test]
+    fn the_drawer_pulled_to_the_left_closes_but_not_by_what_is_sorted() {
+        use gpui::{Modifiers, MouseButton, VisualTestContext, size};
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = heading_window(&mut app, Grouping::Repo);
+        cx.simulate_resize(size(px(740.), px(900.)));
+        let redraw = |cx: &mut VisualTestContext| {
+            for _ in 0..2 {
+                root.update(cx, |_, cx| cx.notify());
+                cx.run_until_parked();
+            }
+        };
+        let open = |cx: &mut VisualTestContext| {
+            redraw(cx);
+            root.update(cx, |root, cx| root.open_drawer(cx));
+            redraw(cx);
+            // Once it has slid in.
+            cx.executor().advance_clock(Duration::from_millis(800));
+            redraw(cx);
+        };
+        // Pulled by `by` px in 0.8 s, too slow for its speed to close it; whether it is open then.
+        let pulled = |cx: &mut VisualTestContext, from: Point<Pixels>, by: f32| {
+            let (none, held) = (Modifiers::none(), Some(MouseButton::Left));
+            cx.simulate_mouse_down(from, MouseButton::Left, none);
+            for step in 1..=4 {
+                cx.executor().advance_clock(Duration::from_millis(200));
+                cx.simulate_mouse_move(from - point(px(by * step as f32 / 4.), px(0.)), held, none);
+            }
+            cx.simulate_mouse_up(from - point(px(by), px(0.)), MouseButton::Left, none);
+            redraw(cx);
+            root.read_with(cx, |root, _| root.sidebar.drawer)
+        };
+
+        open(cx);
+        // Under the rows, where nothing is.
+        let empty = point(px(150.), px(800.));
+        assert!(pulled(cx, empty, 60.), "not far enough");
+        cx.executor().advance_clock(Duration::from_millis(800));
+        assert!(!pulled(cx, empty, 100.), "closed");
+
+        // A row alone under its heading is not sorted: the row is one of the undivided list.
+        for (grouping, sorted) in [
+            (Grouping::Flat, format!("sortable-{}", worktree::key("m1", "/r2"))),
+            (Grouping::Repo, format!("heading-{}", worktree::key("m1", "/r1"))),
+        ] {
+            root.update(cx, |root, cx| root.pick_grouping(grouping, cx));
+            open(cx);
+            let at = laid(&root, cx, sorted.clone()).center();
+            assert!(pulled(cx, at, 100.), "{sorted}");
+        }
+        let path = root.read_with(cx, |root, _| root.path.clone().unwrap());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // gasho-web follows a row held over the whole window (`pointermove` on `window`): it is dragged in the drawer too,
+    // which with its backdrop keeps the mouse from what is under them, and is let go over the backdrop.
+    #[test]
+    fn a_row_is_dragged_in_the_drawer_and_let_go_over_its_backdrop() {
+        use gpui::{Modifiers, MouseButton, VisualTestContext, size};
+
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = super::super::parts::window_for_test(&mut app, |cx| {
+            let mut root = saving_root(&paired(), cx).0;
+            root.sidebar.grouping = Grouping::Flat;
+            root
+        });
+        cx.simulate_resize(size(px(740.), px(900.)));
+        cx.run_until_parked();
+        root.update(cx, |root, cx| root.open_drawer(cx));
+        cx.run_until_parked();
+        // Once it has slid in.
+        cx.executor().advance_clock(Duration::from_millis(800));
+        let row = |cx: &mut VisualTestContext, path: &str| laid(&root, cx, format!("sortable-m1\u{1f}{path}"));
+        let route = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| match &root.screen {
+                Screen::Connected(live) => live.route.clone(),
+                _ => unreachable!(),
+            })
+        };
+        let opened = route(cx);
+        let (a, c) = (row(cx, "/a"), row(cx, "/c"));
+        assert!(a.top() < c.top());
+
+        let (none, held) = (Modifiers::none(), Some(MouseButton::Left));
+        cx.simulate_mouse_down(c.center(), MouseButton::Left, none);
+        let over = a.center() - point(px(0.), px(10.));
+        for _ in 0..2 {
+            cx.simulate_mouse_move(over, held, none);
+        }
+        assert!(root.read_with(cx, |root, _| root.sidebar.sort.dragging()));
+        // Right of the drawer.
+        let backdrop = point(px(700.), over.y);
+        cx.simulate_mouse_move(backdrop, held, none);
+        cx.simulate_mouse_up(backdrop, MouseButton::Left, none);
+        root.read_with(cx, |root, _| {
+            assert!(!root.sidebar.sort.dragging());
+            assert_eq!(order(root), ["/c", "/a", "/b"]);
+            assert!(root.sidebar.drawer, "still open");
+        });
+        assert_eq!(route(cx), opened);
+        let path = root.read_with(cx, |root, _| root.path.clone().unwrap());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
     // gasho-web's sidebar on a phone: the drawer has no foot, and アカウント is the last of its pages, under 設定, with
     // 「要ログイン」 while a login is needed; it opens the accounts' screen and closes the drawer. A wide window keeps
     // the button at the sidebar's foot, and its pages have no アカウント.
@@ -2256,6 +2448,31 @@ pub(super) mod tests {
         said(&root, cx);
         over(cx, folded.center());
         assert!(said(&root, cx).contains(&"tools-name · Tools · box".to_owned()));
+    }
+
+    // 4rtofl/Gasho.Epic#1239 (8-13): gasho-web's `hover:bg-neutral-900`, which a theme's `--color-neutral-900` colors.
+    #[test]
+    fn a_row_under_the_pointer_is_on_the_theme_s_neutral_900() {
+        use gpui::Modifiers;
+
+        super::super::theme::set(&[("neutral-900".to_owned(), "#202122".to_owned())].into());
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = heading_window(&mut app, Grouping::Flat);
+        for row in [
+            format!("worktree-{}", worktree::key("m1", "/r2")),
+            "sidebar-accounts".to_owned(),
+        ] {
+            let at = laid(&root, cx, row.clone());
+            cx.simulate_mouse_move(at.center(), None, Modifiers::none());
+            laid(&root, cx, row.clone());
+            cx.executor().advance_clock(Duration::from_secs(1));
+            laid(&root, cx, row.clone());
+            let boxes = super::super::parts::painted_boxes(cx);
+            assert!(
+                (boxes.iter()).any(|b| b.ground == 0x202122ff && b.bounds.contains(&at.center())),
+                "{row} at {at:?}: {boxes:?}"
+            );
+        }
     }
 
     // As gasho-web's `:hover`, a key leaves the list holding its order while the pointer is over it; and folded, the
@@ -2586,10 +2803,16 @@ pub(super) mod tests {
         let first = format!("repo-{}", worktree::key("m1", "/repo00")).leak();
         let repos = cx.debug_bounds("repo-filter-repos").unwrap();
         assert_eq!(cx.debug_bounds(first).unwrap().size.width, repos.size.width - px(6.));
+        // The menu's last item: Gasho Canary's has none that registers repositories (add-repo).
+        let last = if cfg!(feature = "canary") {
+            "nest"
+        } else {
+            "repo-manage"
+        };
         // The menu's border and padding.
         let inside_menu = |cx: &mut gpui::VisualTestContext| {
             let menu = cx.debug_bounds("repo-filter-menu").unwrap();
-            menu.size.width - px(2. + 12.) - cx.debug_bounds("repo-manage").unwrap().size.width
+            menu.size.width - px(2. + 12.) - cx.debug_bounds(last).unwrap().size.width
         };
         assert_eq!(inside_menu(cx), px(0.));
 
@@ -2602,8 +2825,8 @@ pub(super) mod tests {
             repos.size.height < px(256.) && repos.size.height >= px(32.),
             "{repos:?}"
         );
-        let manage = cx.debug_bounds("repo-manage").unwrap();
-        assert!(manage.bottom() <= menu.bottom(), "the parts under it show whole");
+        let last = cx.debug_bounds(last).unwrap();
+        assert!(last.bottom() <= menu.bottom(), "the parts under it show whole");
 
         // Lower than its parts that do not shrink: the menu scrolls, and gives up its bar's room.
         cx.simulate_resize(size(px(1400.), px(240.)));
@@ -3051,6 +3274,82 @@ pub(super) mod tests {
                 assert_eq!(shown_groups(root), groups_of(&[("h1", &["/a"]), ("h2", &["/b", "/c"])]));
                 root.hold_list(false);
                 assert_eq!(shown_groups(root), groups_of(&[("h1", &["/a"]), ("h2", &["/b", "/c"])]));
+
+                if let Screen::Connected(live) = &mut root.screen
+                    && let Some((client, _)) = live.ws.take()
+                {
+                    client.join();
+                }
+                server.join().unwrap();
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // gasho-web's `moveRow`: once each of a drop is answered, those refused are told together, each reason once, and
+    // stand where they were.
+    #[test]
+    fn the_rows_refused_of_a_drop_are_told_together_and_stand_where_they_were() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| saving_root(&paired(), cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                with_headings(root);
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.machines.list[0].worktree_headings.clear();
+                }
+                root.pick_grouping(Grouping::Manual, cx);
+                let [a, b, c] = ["/a", "/b", "/c"].map(|p| worktree::key("m1", p));
+                root.sidebar.selection = HashSet::from([b.clone(), c.clone()]);
+                root.hold_list(true);
+                let dropped = |root: &mut Root, cx: &mut Context<Root>| {
+                    let next = moving(&[("h1", &[&b]), ("h2", &[]), (grouping::OTHER, &[&a, &c])]);
+                    root.reorder(SortList::Moving, next, cx);
+                };
+                let told = |root: &Root| root.sidebar.move_error.as_ref().map(|(text, _)| text.to_string());
+                let before = groups_of(&[("h1", &[]), ("h2", &[]), (grouping::OTHER, &["/a", "/b", "/c"])]);
+                assert_eq!(shown_groups(root), before);
+
+                // Not connected: neither is sent.
+                dropped(root, cx);
+                let error = told(root).expect("why neither was sent");
+                assert!(error.starts_with("「b」「c」を移せませんでした（"), "{error}");
+                assert_eq!(shown_groups(root), before);
+
+                let (sent, server) = connected_hub(root, 4, cx);
+                let answers = [
+                    (
+                        ["見出しがありません"; 2],
+                        "「b」「c」を移せませんでした（見出しがありません）。",
+                    ),
+                    (
+                        ["見出しがありません", "書き込めません"],
+                        "「b」「c」を移せませんでした（見出しがありません、書き込めません）。",
+                    ),
+                ];
+                for (reasons, sentence) in answers {
+                    dropped(root, cx);
+                    let asked: [serde_json::Value; 2] =
+                        std::array::from_fn(|_| sent.recv_timeout(Duration::from_secs(5)).unwrap());
+                    assert_eq!([&asked[0]["path"], &asked[1]["path"]], ["/b", "/c"]);
+                    assert_eq!(
+                        shown_groups(root),
+                        groups_of(&[("h1", &["/b", "/c"]), ("h2", &[]), (grouping::OTHER, &["/a"])])
+                    );
+                    // The answers come in another order.
+                    for i in [1, 0] {
+                        assert_eq!(told(root), None, "one is not answered yet");
+                        let refused = CommandResult {
+                            ok: false,
+                            error: Some(reasons[i].into()),
+                            ..Default::default()
+                        };
+                        root.place_result(asked[i]["requestId"].as_str().unwrap(), &refused, cx);
+                    }
+                    assert_eq!(told(root).as_deref(), Some(sentence));
+                    assert_eq!(shown_groups(root), before);
+                }
 
                 if let Screen::Connected(live) = &mut root.screen
                     && let Some((client, _)) = live.ws.take()
@@ -3841,7 +4140,7 @@ pub(super) mod tests {
                 assert!(root.escape_last(true, cx));
                 assert!(root.sidebar.drawer);
                 let error = root.detail_ref().and_then(|d| d.error.clone()).unwrap_or_default();
-                assert!(error.starts_with("中断できませんでした"), "{error}");
+                assert_eq!(error, NOT_CONNECTED);
 
                 // Once the session stopped, Esc closes the drawer, even from the message box, and the panel stays.
                 let Screen::Connected(live) = &mut root.screen else {

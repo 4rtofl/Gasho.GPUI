@@ -7,6 +7,7 @@
 //! policy, its desktop and how it stands; and what a question with `screen` offers to answer.
 
 use crate::dashboard::session_label;
+use crate::devices_cards::{CardNote, Tone};
 use crate::state::{
     MachineInfo, PermissionDecision, ScreenAsk, ScreenGrant, ScreenLevel, ScreenSession, SenjuInfo, SenjuPolicy,
 };
@@ -109,6 +110,27 @@ pub fn state_text(state: SenjuState) -> &'static str {
         SenjuState::NeedsHuman => "人の操作が要ります",
         SenjuState::Ready => "接続中",
     }
+}
+
+/// What a Senju's card says when something keeps it from being used: its kill switch, and what it waits for the person
+/// to do (gasho-web's `SenjuCard`'s `notes`).
+pub fn notes(senju: &SenjuInfo) -> Vec<CardNote> {
+    let warn = |text: String| CardNote {
+        tone: Tone::Warn,
+        text,
+        detail: None,
+        command: None,
+    };
+    let mut notes = vec![];
+    if senju_state(senju) == SenjuState::Stopped {
+        notes.push(warn(
+            "止めるスイッチが入っています。画面の道具の呼び出しはすべて断り、許可も消えました。".to_owned(),
+        ));
+    }
+    if let Some(needs) = senju.needs_human.as_ref().filter(|_| senju.connected) {
+        notes.push(warn(needs.clone()));
+    }
+    notes
 }
 
 /// A grant, as the session's card says it: 「DELL-PC・操作する」.
@@ -228,6 +250,37 @@ mod tests {
         let mut waiting = base;
         waiting["needsHuman"] = json!("UAC の確認に答えてください");
         assert_eq!(senju_state(&senju(waiting)), SenjuState::NeedsHuman);
+    }
+
+    // gasho-web's `SenjuCard`: what it waits for the person to do is said in its own words, with no lead of its own,
+    // and only while it is connected; the kill switch, while it is on.
+    #[test]
+    fn a_senjus_notes_say_what_it_waits_for_in_its_own_words() {
+        let words = |value: serde_json::Value| -> Vec<(Tone, String)> {
+            notes(&senju(value)).into_iter().map(|n| (n.tone, n.text)).collect()
+        };
+        let base = json!({"id": "s1", "name": "DELL-PC", "connected": true, "screens": [], "policy": "ask"});
+        assert_eq!(words(base.clone()), []);
+        let mut waiting = base.clone();
+        waiting["needsHuman"] = json!("UAC の確認に答えてください");
+        assert_eq!(
+            words(waiting.clone()),
+            [(Tone::Warn, "UAC の確認に答えてください".to_owned())]
+        );
+        let mut stopped = waiting.clone();
+        stopped["stopped"] = json!(true);
+        assert_eq!(
+            words(stopped),
+            [
+                (
+                    Tone::Warn,
+                    "止めるスイッチが入っています。画面の道具の呼び出しはすべて断り、許可も消えました。".to_owned()
+                ),
+                (Tone::Warn, "UAC の確認に答えてください".to_owned()),
+            ]
+        );
+        waiting["connected"] = json!(false);
+        assert_eq!(words(waiting), [], "offline, it says nothing of it");
     }
 
     #[test]

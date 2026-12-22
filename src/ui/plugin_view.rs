@@ -30,7 +30,7 @@ use gpui::{
 };
 use serde_json::Value;
 
-use super::icons::{self, icon};
+use super::icons::icon;
 use super::input::{InputEvent, TextInput};
 use super::plugin_tree_view::{Act, Drawing};
 use super::theme::*;
@@ -781,7 +781,7 @@ pub(super) fn bubble(live: &Live, window: &Window, cx: &mut Context<Root>) -> Op
                     item.contribution
                         .icon
                         .as_deref()
-                        .and_then(icons::named)
+                        .and_then(super::plugin_tree_view::named)
                         .map(|n| icon(n, 14., MUTED_FG())),
                 )
                 .child(label)

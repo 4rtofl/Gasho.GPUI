@@ -2,7 +2,8 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The worktree landing page, the page of a session that is not shown, and the bands above the page.
+//! The worktree landing page, the page of a session that is not shown, the bands above the page, and the padding of
+//! the pages.
 
 use crate::ui::theme::rgb;
 use gasho_gpui::hub::ProtocolMismatch;
@@ -17,6 +18,13 @@ use super::scrollbar::ScrollbarsExt;
 use super::theme::*;
 use super::{Live, OutsideBanner, Popover, Root, Route, session_tabs};
 
+/// The padding round a page's content, gasho-web's `p-4 md:p-6` (the home, the automations, the accounts and the
+/// Reactions' records): 16 in a window narrower than [`super::sidebar::NARROW`], 24 from there.
+pub(super) fn padding(narrow: bool) -> f32 {
+    if narrow { 16. } else { 24. }
+}
+
+/// The page of a worktree, in a window `narrow` or not.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_worktree(
     live: &Live,
@@ -25,7 +33,7 @@ pub(super) fn render_worktree(
     popover: Option<Popover>,
     outside_banner: Option<OutsideBanner>,
     layers: RootLayers,
-    window_width: f32,
+    narrow: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let machine = entry
@@ -57,7 +65,7 @@ pub(super) fn render_worktree(
                             .gap_4()
                             .tw_text_sm()
                             .text_color(MUTED_FG())
-                            .child(home_link("worktree-home", cx))
+                            .child(home_link("worktree-home", LINE, cx))
                             .child(if live.machines.received {
                                 "この worktree はサイドバーにありません。"
                             } else {
@@ -78,11 +86,11 @@ pub(super) fn render_worktree(
     div()
         .flex_1().min_w_0().h_full().flex().flex_col()
         .when_some(outside_banner, |b, banner| b.child(session_tabs::render_outside_banner(banner, super::window_controls::shown(), cx)))
-        .when_some(machine, |b, machine| b.child(session_tabs::render_worktree_tabs(live, machine, popover, layers, window_width, cx)))
+        .when_some(machine, |b, machine| b.child(session_tabs::render_worktree_tabs(live, machine, popover, layers, narrow, cx)))
         .child(div().id("worktree-page").flex_1().min_h_0().overflow_y_scroll().child(
             div().mx_auto().w_full().max_w(px(768.)).p_6().flex().flex_col().gap_4().tw_text_sm().text_color(MUTED_FG())
-                .child(home_link("worktree-home", cx))
-                .child(div().min_w_0()
+                .child(home_link("worktree-home", SPACED, cx))
+                .child(div().min_w_0().debug_selector(|| "worktree-name".into())
                     .child(div().truncate().tw_text_lg().font_weight(FontWeight::SEMIBOLD).text_color(FOREGROUND()).child(entry.title().to_owned()))
                     .child(div().truncate().tw_text_xs().child(worktree_place(entry))))
                 .child("この worktree にセッションはありません。タブの右の「＋」で新しいセッションを起動するか、左の履歴から過去の会話を開き直せます。")
@@ -153,7 +161,7 @@ pub(super) fn render_session_not_shown(why: &NotShown, layers: &RootLayers<'_>, 
                         .p_6()
                         .tw_text_sm()
                         .text_color(MUTED_FG())
-                        .child(home_link("session-home", cx))
+                        .child(home_link("session-home", LINE, cx))
                         .child(said.mt_4()),
                 )
                 .scrollbars(),
@@ -161,9 +169,15 @@ pub(super) fn render_session_not_shown(why: &NotShown, layers: &RootLayers<'_>, 
         .into_any_element()
 }
 
-/// 「ホーム」 above the page (gasho-web's `HomeLink` and `BackLink`).
-fn home_link(id: &'static str, cx: &Context<Root>) -> impl IntoElement + use<> {
-    div().flex().child(
+/// The line 「ホーム」 is on where a paragraph follows it with `mt-4`: one of the page's `text-sm`.
+const LINE: f32 = 20.;
+/// …and where it is under `space-y-4`: the button's own margin ends the line, as high as the button.
+const SPACED: f32 = 16.;
+
+/// 「ホーム」 above the page (gasho-web's `HomeLink` and `BackLink`): an `inline-flex` button at the top of the line it
+/// is on, `line` high.
+fn home_link(id: &'static str, line: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
+    div().flex().items_start().h(px(line)).child(
         div()
             .id(id)
             .debug_selector(move || id.into())
@@ -231,7 +245,7 @@ fn protocol_text(mismatch: ProtocolMismatch) -> &'static str {
 }
 
 /// The band that tells gasho-hub and this app do not go together: the screen is used all the same. Its button opens
-/// the 端末 screen, where gasho-hub is updated (not shown there), or this app's releases.
+/// the 端末 screen at its updates, where gasho-hub is updated (not shown there), or this app's releases.
 pub(super) fn render_protocol(
     mismatch: ProtocolMismatch,
     route: &Route,
@@ -256,7 +270,7 @@ pub(super) fn render_protocol(
     };
     let action = match mismatch {
         ProtocolMismatch::HubTooOld(_) => (*route != Route::Devices)
-            .then(|| button("端末の画面を開く").on_click(cx.listener(|this, _, _, cx| this.go(Route::Devices, cx)))),
+            .then(|| button("端末の画面を開く").on_click(cx.listener(|this, _, _, cx| this.open_updates(cx)))),
         ProtocolMismatch::HubTooNew(_) => {
             Some(button("GPUI アプリのリリースを開く").on_click(|_, _, cx| cx.open_url(RELEASES)))
         }
@@ -423,6 +437,56 @@ mod not_shown_tests {
         root.read_with(cx, |root, _| {
             assert!(matches!(&root.screen, Screen::Connected(live) if live.route == Route::Home));
         });
+    }
+
+    // gasho-web's `BackLink` and `HomeLink` are `inline-flex` buttons on a line of the page's `text-sm`, 20px high, at
+    // its top: what follows them (`mt-4`, `space-y-4`) begins 36px under the button's top.
+    #[test]
+    fn what_follows_home_begins_under_the_line_it_is_on() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, true, json!([]));
+        assert_eq!(shown(&root, cx), [false, false, true, false]);
+        let home = cx.debug_bounds("session-home").expect("「ホーム」 is drawn");
+        let said = cx.debug_bounds("session-missing").expect("why it is not shown");
+        assert_eq!(home.size.height, px(16.));
+        assert_eq!(said.top() - home.top(), px(20. + 16.));
+    }
+
+    // gasho-web's `WorktreeView` of a worktree in the sidebar puts 「ホーム」 under `space-y-4`: the button's own
+    // margin ends the line it is on, so the worktree's name begins 32px under the button's top, not 36.
+    #[test]
+    fn a_worktree_s_name_begins_under_home_and_its_margin() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, true, json!([]));
+        root.update(cx, |root, cx| {
+            let kept = gasho_gpui::worktree::Kept {
+                worktrees: vec![gasho_gpui::worktree::Remembered {
+                    machine: "m1".into(),
+                    path: "/work/docs".into(),
+                    label: "docs".into(),
+                    repo: None,
+                    git: true,
+                    branch: Some("docs".into()),
+                    repo_folder: None,
+                }],
+                parents: Vec::new(),
+            };
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list.keep(kept.clone());
+            live.route = Route::Worktree {
+                machine: "m1".into(),
+                path: "/work/docs".into(),
+            };
+            root.sidebar.kept = kept;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let home = cx.debug_bounds("worktree-home").expect("「ホーム」 is drawn");
+        let name = cx.debug_bounds("worktree-name").expect("the worktree's name");
+        assert_eq!(home.size.height, px(16.));
+        assert_eq!(name.top() - home.top(), px(16. + 16.));
     }
 
     // gasho-web's `startingSession`: a session a start from here answered with says it is starting for 30 seconds

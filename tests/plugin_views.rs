@@ -152,8 +152,6 @@ fn without_the_trial_feature_no_view_is_added() {
     let i = &plugins[0];
     let c = &contributed(&plugins, "answerSelection", true)[0];
     assert!(!sources(i, &c.contribution, c.place_part, false, &machines(), Some("m1")).contains(&Source::App));
-    // A trial feature: Gasho Canary's alone.
-    assert_eq!(gasho_gpui::trial::WASM_PLUGINS, cfg!(feature = "canary"));
 }
 
 #[test]

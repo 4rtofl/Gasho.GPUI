@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The menu at the right of the worktrees' title, as gasho-web's `repo-filter.tsx`: it narrows the list to some
-//! repositories, groups it, nests it, and opens the dialog that registers repositories. It opens at the right of its
+//! repositories, groups it, nests it, and, in Gasho, opens the dialog that registers repositories. It opens at the right of its
 //! button beside the page, and below it in the drawer, moved up over it as far as it needs to fit; the repositories'
 //! rows scroll in a box of about eight rows, which shrinks first on a low window, while the parts under it show whole.
 //! Pressing outside it, or its button again, closes it.
@@ -18,7 +18,6 @@ use gpui::{
     point, prelude::*, px, size,
 };
 
-use super::super::Root;
 use super::super::anim::{self, HoverColorsExt, Timing, TransitionExt, mix_oklab};
 use super::super::enter;
 use super::super::icons::icon;
@@ -26,6 +25,7 @@ use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::{
     FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, SURFACE, SURFACE_RAISED, TwShadow, TwText, border,
 };
+use super::super::{Root, tooltip, trial};
 
 /// The room between the menu and its button, and between the menu and the window's edges (gasho-web's `GAP`, `EDGE`).
 const GAP: f32 = 4.;
@@ -81,12 +81,30 @@ pub(in crate::ui) fn items(choices: &[RepoChoice], manual_offered: bool) -> Vec<
     std::iter::once(FilterItem::Repo(None))
         .chain(choices.iter().map(|c| FilterItem::Repo(Some(c.key.clone()))))
         .chain(groupings(manual_offered).map(|(g, ..)| FilterItem::Grouping(g)))
-        .chain([FilterItem::Nest, FilterItem::Manage])
+        .chain([FilterItem::Nest])
+        .chain(trial::registers_in_filter().then_some(FilterItem::Manage))
         .collect()
 }
 
-/// The menu's button, `on` while the list is narrowed or grouped, with the menu while `open`.
-pub(super) fn button(on: bool, open: Option<Filter>, cx: &Context<Root>) -> impl IntoElement + use<> {
+/// What the menu's button says of itself: what the list is narrowed to and how it is grouped, where it is.
+pub(super) fn label(choices: &[RepoChoice], narrowed: &HashSet<String>, grouping: Grouping) -> String {
+    let picked: Vec<&str> = choices
+        .iter()
+        .filter(|c| narrowed.contains(&c.key))
+        .map(|c| c.name.as_str())
+        .collect();
+    let picked = (!picked.is_empty()).then(|| format!("絞り込み：{}", picked.join("、")));
+    let grouped = groupings(true)
+        .find(|(g, ..)| *g == grouping && *g != Grouping::Flat)
+        .map(|(.., name)| format!("分け方：{name}"));
+    match picked.into_iter().chain(grouped).collect::<Vec<_>>().join("、") {
+        states if states.is_empty() => "絞り込みと分け方".into(),
+        states => format!("絞り込みと分け方（{states}）"),
+    }
+}
+
+/// The menu's button, `on` while the list is narrowed or grouped, saying `label`, with the menu while `open`.
+pub(super) fn button(on: bool, label: String, open: Option<Filter>, cx: &Context<Root>) -> impl IntoElement + use<> {
     let below = open.as_ref().is_some_and(|f| f.below);
     div()
         .relative()
@@ -94,6 +112,7 @@ pub(super) fn button(on: bool, open: Option<Filter>, cx: &Context<Root>) -> impl
         .child(
             super::section_button("repo-filter", "list-filter", on, open.is_some())
                 .debug_selector(|| "repo-filter".into())
+                .when(open.is_none(), |b| b.tooltip(tooltip::text(label)))
                 // Pressed with the menu open, the press is not one outside it ([`menu`]): the menu closes as Radix's
                 // does, by its button.
                 .capture_any_mouse_down(cx.listener(|this, _, _, _| this.sidebar.filter_pressed = true))
@@ -250,12 +269,14 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
             "worktree を入れ子にする".into_any_element(),
             FilterItem::Nest,
         )))
-        .child(section(None).child(item(
-            "repo-manage".into(),
-            icon("folder-git-2", 16., MUTED_FG()).into_any_element(),
-            "リポジトリを登録・解除…".into_any_element(),
-            FilterItem::Manage,
-        )))
+        .when(trial::registers_in_filter(), |b| {
+            b.child(section(None).child(item(
+                "repo-manage".into(),
+                icon("folder-git-2", 16., MUTED_FG()).into_any_element(),
+                "リポジトリを登録・解除…".into_any_element(),
+                FilterItem::Manage,
+            )))
+        })
         .scrollbars();
     let (corner, offset) = if filter.below {
         (Anchor::TopRight, point(px(0.), px(GAP)))
@@ -462,8 +483,8 @@ fn radio(id: impl Into<ElementId>, checked: bool) -> impl IntoElement {
 mod tests {
     use super::*;
 
-    // The keys go through the items in the order they show: 「すべて」, the repositories, the groupings, then 「入れ子」 and
-    // 「登録・解除…」; 「手で決めた状態」 only where a gasho-hub keeps headings.
+    // The keys go through the items in the order they show: 「すべて」, the repositories, the groupings, then 「入れ子」 and,
+    // in Gasho, 「登録・解除…」; 「手で決めた状態」 only where a gasho-hub keeps headings.
     #[test]
     fn the_keys_go_through_the_filter_s_items_in_the_order_they_show() {
         let choices = [RepoChoice {
@@ -471,19 +492,19 @@ mod tests {
             name: "r".into(),
             machine_name: "m".into(),
         }];
-        assert_eq!(
-            items(&choices, true),
-            vec![
-                FilterItem::Repo(None),
-                FilterItem::Repo(Some("m\u{0}/r".into())),
-                FilterItem::Grouping(Grouping::Flat),
-                FilterItem::Grouping(Grouping::Repo),
-                FilterItem::Grouping(Grouping::Status),
-                FilterItem::Grouping(Grouping::Manual),
-                FilterItem::Nest,
-                FilterItem::Manage,
-            ]
-        );
+        let mut shown = vec![
+            FilterItem::Repo(None),
+            FilterItem::Repo(Some("m\u{0}/r".into())),
+            FilterItem::Grouping(Grouping::Flat),
+            FilterItem::Grouping(Grouping::Repo),
+            FilterItem::Grouping(Grouping::Status),
+            FilterItem::Grouping(Grouping::Manual),
+            FilterItem::Nest,
+        ];
+        if cfg!(not(feature = "canary")) {
+            shown.push(FilterItem::Manage);
+        }
+        assert_eq!(items(&choices, true), shown);
         assert!(!items(&choices, false).contains(&FilterItem::Grouping(Grouping::Manual)));
     }
 

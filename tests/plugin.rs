@@ -9,9 +9,8 @@ use std::collections::HashSet;
 use gasho_gpui::plugin::{
     ABSORBED_NOTE, CatalogPlugin, PluginCatalog, PluginDaemonState, PluginGenre, PluginInfo, PluginTab, SettingKind,
     Tone, UpdateAll, UpdateTarget, WEB_PART_NOTE, api_supported, available, by_genre, compare_versions, enabled_themes,
-    filter_entries, genre_name, genre_of, install_asks, installed, monogram, not_in_catalog, parse_number,
-    permissions_text, plugin_entries, plugin_note, setting_text, setting_value, status_of, tab_counts, update_targets,
-    updates_of,
+    filter_entries, genre_name, genre_of, installed, monogram, not_in_catalog, parse_number, permissions_text,
+    plugin_entries, plugin_note, setting_text, setting_value, status_of, tab_counts, update_targets, updates_of,
 };
 use gasho_gpui::state::{ClientToHub, HubToClient, Machines};
 use serde_json::{Value, json};
@@ -148,8 +147,8 @@ fn the_plugin_api_must_have_the_same_major_and_a_minor_up_to_ours() {
     assert!(api_supported("1.0"));
     assert!(api_supported("1.21"));
     assert!(api_supported("1.24"));
-    assert!(api_supported("1.30"));
-    assert!(!api_supported("1.31"));
+    assert!(api_supported("1.31"));
+    assert!(!api_supported("1.32"));
     assert!(!api_supported("2.0"));
     assert!(!api_supported("1"));
     assert!(!api_supported("x.y"));
@@ -539,6 +538,31 @@ fn update_all_skips_what_was_updated_or_removed_meanwhile_and_stops_when_the_scr
     assert!(all.failures.is_empty());
 }
 
+// 4rtofl/Gasho.Epic#1234 (6-11): one that waits for another command keeps its place, and is updated once it does not.
+#[test]
+fn update_all_leaves_for_later_what_waits_for_another_command() {
+    let mut all = UpdateAll::new(vec![target("a", "1.1.0"), target("b", "2.0.0"), target("c", "3.0.0")]);
+    let next = |all: &mut UpdateAll, busy: &[&str]| {
+        all.begin_next_free(|t| t.id != "c", |t| busy.contains(&t.id.as_str()))
+            .map(|t| t.id)
+    };
+    assert_eq!(next(&mut all, &["a"]), Some("b".into()));
+    assert_eq!(all.progress().map(|(i, n, _)| (i, n)), Some((1, 3)));
+    assert!(all.waiting().is_none(), "b is being updated");
+    all.sent("r1".into());
+    assert!(all.answered("r1", true, None));
+
+    // c was updated meanwhile: a alone is left, and waits.
+    assert_eq!(next(&mut all, &["a"]), None);
+    assert!(!all.is_finished() && all.progress().is_none() && all.failures.is_empty());
+    assert_eq!(all.waiting().map(|(i, n, t)| (i, n, t.id.as_str())), Some((3, 3, "a")));
+
+    assert_eq!(next(&mut all, &[]), Some("a".into()));
+    all.sent("r2".into());
+    assert!(all.answered("r2", true, None));
+    assert!(all.is_finished() && all.waiting().is_none());
+}
+
 #[test]
 fn a_plugin_gasho_took_in_and_a_second_theme_are_told_on_their_cards() {
     let infos: Vec<PluginInfo> = serde_json::from_value(json!([
@@ -599,6 +623,44 @@ fn the_grid_has_a_card_for_each_plugin_installed_or_in_the_catalog_by_name() {
     let entries = plugin_entries(&infos, Some(&catalog), &removed);
     assert!(entries.iter().find(|e| e.id == "git").unwrap().info.is_none());
     assert_eq!(tab_counts(&entries), [1, 3, 0]);
+}
+
+// 4rtofl/Gasho.Epic#1234 (6-1), as gasho-web's `pluginEntries`: what a plugin's parts of plugin API 2 (`wasm`) ask of
+// Gasho is among what the plugin asks, once; of the version installed, or else of the catalog's.
+#[test]
+fn a_card_has_what_the_parts_of_plugin_api_2_ask_too() {
+    let infos = [
+        info(
+            json!({"id": "git", "manifest": {"name": "Git", "version": "1.0.0", "permissions": ["session.input"],
+            "wasm": {"api": "2.0", "permissions": ["process", "session.input"], "commands": ["git"]}}}),
+        ),
+        info(json!({"id": "old", "manifest": {"name": "Old", "version": "1.0.0"}})),
+    ];
+    let catalog: PluginCatalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+        {"id": "git", "version": "1.1.0", "api": "1.0"},
+        {"id": "old", "version": "1.1.0", "api": "1.0", "wasm": {"permissions": ["terminal"]}},
+        {"id": "word", "version": "1.1.0", "api": "1.0", "wasm": {"api": "2.0", "permissions": ["process"],
+            "commands": ["claude"]}},
+        {"id": "null", "version": "1.1.0", "api": "1.0", "wasm": {"permissions": null, "commands": null}}]}))
+    .unwrap();
+    let entries = plugin_entries(&infos, Some(&catalog), &HashSet::new());
+    let asks: Vec<(&str, Vec<&str>)> = entries
+        .iter()
+        .map(|e| (e.id.as_str(), e.permissions.iter().map(String::as_str).collect()))
+        .collect();
+    assert_eq!(
+        asks,
+        [
+            ("git", vec!["session.input", "process"]),
+            ("null", vec![]),
+            ("old", vec![]),
+            ("word", vec!["process"]),
+        ]
+    );
+    assert_eq!(
+        permissions_text(&entries[3].permissions).as_deref(),
+        Some("権限：コマンドを動かす")
+    );
 }
 
 #[test]
@@ -674,36 +736,6 @@ fn what_is_to_know_of_a_plugin_comes_most_pressing_first() {
     );
 }
 
-/// 完了の条件 10：入れる前の確認に、process の許可と commands を出す（trial の機能 wasm-plugins のある Gasho Canary）。
-#[test]
-fn the_install_dialog_tells_the_process_permission_and_its_commands() {
-    let p: CatalogPlugin = serde_json::from_value(json!({
-        "id": "runner", "name": "Runner", "version": "1.0.0", "api": "1.21", "daemon": true,
-        "permissions": ["session.input"],
-        "wasm": {"api": "2.0", "permissions": ["process"], "commands": ["gh", "git"]},
-        "release": "r", "file": "f", "sha256": "0", "size": 1,
-    }))
-    .unwrap();
-    assert_eq!(
-        install_asks(&p, true),
-        vec!["セッションに発言を送る", "コマンドを動かす", "動かすコマンド：gh、git"]
-    );
-    // Without the trial feature wasm-plugins (Gasho), as now.
-    assert_eq!(install_asks(&p, false), vec!["セッションに発言を送る"]);
-    // A plugin of plugin API 2 that asks only for "process" is asked about too.
-    let only: CatalogPlugin = serde_json::from_value(json!({
-        "id": "runner", "name": "Runner", "version": "1.0.0", "api": "1.21", "daemon": true,
-        "wasm": {"api": "2.0", "permissions": ["process"], "commands": ["make"]},
-        "release": "r", "file": "f", "sha256": "0", "size": 1,
-    }))
-    .unwrap();
-    assert_eq!(
-        install_asks(&only, true),
-        vec!["コマンドを動かす", "動かすコマンド：make"]
-    );
-    assert!(install_asks(&only, false).is_empty());
-}
-
 #[test]
 fn a_plugin_of_plugin_api_2_is_read_with_its_components_and_contributions() {
     let i = info(json!({
@@ -734,4 +766,33 @@ fn a_plugin_of_plugin_api_2_is_read_with_its_components_and_contributions() {
     let old = info(json!({"id": "x", "daemon": {"m1": {"state": "running"}}}));
     assert!(old.manifest.wasm.is_none() && old.components.is_empty() && old.hub.is_none());
     assert!(!old.daemon["m1"].wasm);
+}
+
+// 4rtofl/Gasho.Epic#1239 (6-5), as gasho-web's `PLUGIN_API`: a plugin for plugin API 1.31 is added and updated as any
+// other, and the card of one for 1.32 says that this Gasho cannot use it.
+#[test]
+fn a_plugin_for_plugin_api_1_31_can_be_used_and_one_for_1_32_cannot() {
+    let catalog: PluginCatalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+        {"id": "new", "version": "1.1.0", "api": "1.31"},
+        {"id": "newer", "version": "1.1.0", "api": "1.32"}]}))
+    .unwrap();
+    let status = |id: &str| {
+        let entries = plugin_entries(&[], Some(&catalog), &HashSet::new());
+        let entry = entries.iter().find(|e| e.id == id).unwrap();
+        status_of(entry, &[], false, None, false)
+    };
+    assert!(status("new").is_empty());
+    assert_eq!(
+        status("newer"),
+        [(
+            "この Gasho では使えません（プラグインの API 1.32 が要ります）。".to_owned(),
+            Tone::Warning
+        )]
+    );
+    let infos: Vec<PluginInfo> = serde_json::from_value(json!([
+        {"id": "new", "enabled": true, "manifest": {"name": "new", "version": "1.0.0"}},
+        {"id": "newer", "enabled": true, "manifest": {"name": "newer", "version": "1.0.0"}}]))
+    .unwrap();
+    let targets = update_targets(&infos, Some(&catalog));
+    assert_eq!(targets.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["new"]);
 }

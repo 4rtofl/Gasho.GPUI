@@ -24,7 +24,7 @@ export function witOf(metadata: { packages: { name: string; manifest_path: strin
 
 if (import.meta.main) {
   const metadata = JSON.parse(
-    execFileSync("cargo", ["metadata", "--format-version", "1", "--locked"], {
+    execFileSync("cargo", ["metadata", "--format-version", "1", "--locked", "--features", "canary"], {
       cwd: root,
       encoding: "utf8",
       maxBuffer: 256 << 20,

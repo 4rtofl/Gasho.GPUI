@@ -27,10 +27,10 @@ use super::super::{
 use super::Pane;
 
 /// When ci-fix last ran.
-const T: f64 = 1_796_447_040_000.;
-const HOUR: f64 = 3_600_000.;
+pub(super) const T: f64 = 1_796_447_040_000.;
+pub(super) const HOUR: f64 = 3_600_000.;
 
-fn live(root: &mut Root) -> &mut Live {
+pub(super) fn live(root: &mut Root) -> &mut Live {
     let Screen::Connected(live) = &mut root.screen else {
         panic!("expected connected screen");
     };
@@ -57,10 +57,18 @@ fn set_up(live: &mut Live, can: bool) {
     live.machines.received = true;
 }
 
-fn window(app: &mut TestAppContext, width: f32, can: bool, route: Route) -> (Entity<Root>, &mut VisualTestContext) {
+/// A window `width` wide on `route`, with the working server of [`set_up`]. ci-fix's conversation was the one opened
+/// last (gasho-web's `lastOpened`): the screen opens it while nothing is picked.
+pub(super) fn window(
+    app: &mut TestAppContext,
+    width: f32,
+    can: bool,
+    route: Route,
+) -> (Entity<Root>, &mut VisualTestContext) {
     let (root, cx) = window_for_test(app, |cx| {
         let mut root = root_for_test("m1", "s1", cx);
         set_up(live(&mut root), can);
+        root.reactions.last = Some(super::key("m1", "a1"));
         root.go(route, cx);
         // As the machines come from gasho-hub: the Reactions seen for the first time are taken as read.
         root.sync_reactions(cx);
@@ -71,12 +79,12 @@ fn window(app: &mut TestAppContext, width: f32, can: bool, route: Route) -> (Ent
     (root, cx)
 }
 
-fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+pub(super) fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
     root.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
 }
 
-fn at(cx: &mut VisualTestContext, selector: &str) -> Option<Bounds<Pixels>> {
+pub(super) fn at(cx: &mut VisualTestContext, selector: &str) -> Option<Bounds<Pixels>> {
     cx.debug_bounds(selector.to_owned().leak())
 }
 
@@ -84,7 +92,7 @@ fn pages(root: &mut Root) -> Vec<&'static str> {
     items::items(live(root)).shown.iter().map(|item| item.page).collect()
 }
 
-fn turn(index: u64, at: f64) -> TranscriptTurn {
+pub(super) fn turn(index: u64, at: f64) -> TranscriptTurn {
     TranscriptTurn {
         index,
         uuid: format!("u{index}"),
@@ -96,7 +104,7 @@ fn turn(index: u64, at: f64) -> TranscriptTurn {
     }
 }
 
-fn run(id: &str, at: f64, summary: Option<&str>) -> AutomationRun {
+pub(super) fn run(id: &str, at: f64, summary: Option<&str>) -> AutomationRun {
     serde_json::from_value(json!({
         "id": id, "automationId": "a1", "name": "ci-fix", "at": at, "sessionId": "r1",
         "event": {"kind": "manual", "at": at},
@@ -175,6 +183,19 @@ fn the_chevron_folds_the_stack_and_the_heading_opens_the_screen(app: &mut TestAp
     cx.simulate_click(title.center(), gpui::Modifiers::none());
     redraw(&root, cx);
     root.update(cx, |root, _| assert_eq!(live(root).route, Route::Automations));
+}
+
+// gasho-web's `title` of it.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn the_chevron_says_whether_it_folds_or_unfolds(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, Route::Home);
+    for says in ["畳む", "開く"] {
+        let said = super::super::tooltip::said_over(cx, "reactions-fold").map(|(text, _)| text);
+        assert_eq!(said.as_deref(), Some(says));
+        root.update(cx, |root, cx| root.toggle_fold_reactions(cx));
+        redraw(&root, cx);
+    }
 }
 
 // Folded, the Reactions are the smile's row, with the blue dot while one has posts not read.
@@ -269,10 +290,10 @@ fn a_reactions_circle_keeps_its_middle_while_it_lifts_and_drops(app: &mut TestAp
 }
 
 // The prototype's two columns: the list (288 wide) with 「新しい Reaction」, 「記録」 and the groups, beside the
-// conversation of the one that ran last, open on its session.
+// conversation of the one opened last, open on its session.
 #[cfg(feature = "canary")]
 #[gpui::test]
-fn the_screen_lists_the_reactions_beside_the_conversation_of_the_one_that_ran_last(app: &mut TestAppContext) {
+fn the_screen_lists_the_reactions_beside_the_conversation_of_the_one_opened_last(app: &mut TestAppContext) {
     let (root, cx) = window(app, 1280., true, Route::Automations);
     let list = at(cx, "reaction-list").expect("the list is drawn");
     assert_eq!(f32::from(list.size.width), 288.);
@@ -372,6 +393,7 @@ fn the_list_tells_of_an_older_gasho_daemon_and_reading_follows_a_clock_ahead(app
     let ahead = gasho_gpui::usage::now_ms() + 24. * HOUR;
     let (root, cx) = window_for_test(app, |cx| {
         let mut root = root_for_test("m1", "s1", cx);
+        root.reactions.last = Some(super::key("m1", "a1"));
         let live = live(&mut root);
         set_up(live, true);
         live.machines.list[0].automations.as_mut().unwrap()[0].last_run_at = Some(ahead);
@@ -419,6 +441,134 @@ fn on_a_narrow_window_the_list_and_the_conversation_take_the_width_in_turn(app: 
             }
         )
     });
+}
+
+/// The Reaction whose row of the list is lit as the one open (gasho-web's `aria-current`), by its key.
+fn lit(cx: &mut VisualTestContext) -> Option<&'static str> {
+    let current = at(cx, "reaction-current")?;
+    ["m1/a1", "m1/a2", "m1/a3", "m1/a4"]
+        .into_iter()
+        .find(|key| at(cx, &format!("reaction-row-{key}")).is_some_and(|row| row.contains(&current.center())))
+}
+
+/// The session of the conversation open.
+fn open_session(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
+    root.read_with(cx, |root, _| root.detail_ref().map(|d| d.transcript.session_id.clone()))
+}
+
+// The parent's 6 (gasho-web's `fallback`, `groups[0]?.items[0]`, from 4rtofl/Gasho.Web#274): with nothing picked and
+// none opened before, the screen opens the first Reaction of its list, of 作りかけ, else of 有効, else of 停止中, each as
+// the working servers list them, whichever ran last; from then on it is the one opened last. One opened before that is
+// gone counts as none.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn with_none_opened_before_the_screen_opens_the_first_of_its_list(app: &mut TestAppContext) {
+    // `set_up`'s: ci-fix ran last, epic-review is a draft.
+    let (root, cx) = window_for_test(app, |cx| {
+        let mut root = root_for_test("m1", "s1", cx);
+        set_up(live(&mut root), true);
+        root.go(Route::Automations, cx);
+        root
+    });
+    cx.simulate_resize(size(gpui::px(1280.), gpui::px(900.)));
+    redraw(&root, cx);
+    redraw(&root, cx);
+    assert_eq!(open_session(&root, cx).as_deref(), Some("c2"), "作りかけ first");
+    assert_eq!(lit(cx), Some("m1/a2"));
+    root.update(cx, |root, _| {
+        assert_eq!(root.reactions.last.as_deref(), Some("m1/a2"), "the one opened last now")
+    });
+
+    // No draft: the first of 有効 as listed, not ci-fix, which ran after it, nor nightly, paused, which ran last.
+    let (root, cx) = window_for_test(app, |cx| {
+        let mut root = root_for_test("m1", "s1", cx);
+        root.reactions.last = Some(super::key("m1", "removed"));
+        let live = live(&mut root);
+        live.machines.list = serde_json::from_value(json!([{
+            "id": "m1", "name": "box", "connected": true, "canAutomations": true, "canReactions": true,
+            "sessions": [
+                {"sessionId": "s1", "cwd": "/repo", "status": "idle", "managed": true},
+                {"sessionId": "c1", "cwd": "/repo", "status": "idle", "managed": true, "automationId": "a1"},
+                {"sessionId": "c3", "cwd": "/repo", "status": "idle", "managed": true, "automationId": "a3"},
+                {"sessionId": "c4", "cwd": "/repo", "status": "idle", "managed": true, "automationId": "a4"}
+            ],
+            "automations": [
+                {"id": "a4", "name": "nightly", "enabled": false, "lastRunAt": T + HOUR, "chatSessionId": "c4"},
+                {"id": "a3", "name": "pr-watch", "enabled": true, "lastRunAt": T - HOUR, "chatSessionId": "c3"},
+                {"id": "a1", "name": "ci-fix", "enabled": true, "lastRunAt": T, "chatSessionId": "c1"}
+            ]
+        }]))
+        .unwrap();
+        live.machines.received = true;
+        root.go(Route::Automations, cx);
+        root
+    });
+    cx.simulate_resize(size(gpui::px(1280.), gpui::px(900.)));
+    redraw(&root, cx);
+    redraw(&root, cx);
+    assert_eq!(open_session(&root, cx).as_deref(), Some("c3"), "有効's first");
+    assert_eq!(lit(cx), Some("m1/a3"));
+}
+
+// The parent's 4 (gasho-web's `fallback`, on a computer's screen alone: `desktop`, 768px and wider): in a narrower
+// window, with nothing picked, the list opens no conversation and lights no row, the one opened before neither. Widened
+// to 768px, the screen opens the one opened last beside the list, and lights it; narrowed again, the list alone, none
+// lit.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn in_a_narrow_window_nothing_picked_opens_nothing_and_lights_no_row(app: &mut TestAppContext) {
+    let (root, cx) = window_for_test(app, |cx| {
+        let mut root = root_for_test("m1", "s1", cx);
+        set_up(live(&mut root), true);
+        root.reactions.last = Some(super::key("m1", "a1"));
+        root.go(Route::Home, cx);
+        root
+    });
+    cx.simulate_resize(size(gpui::px(720.), gpui::px(900.)));
+    redraw(&root, cx);
+    root.update(cx, |root, cx| root.open_reactions(cx));
+    redraw(&root, cx);
+    redraw(&root, cx);
+    assert!(at(cx, "reaction-list").is_some());
+    assert!(at(cx, "reaction-chat").is_none());
+    assert_eq!(lit(cx), None);
+    assert_ne!(open_session(&root, cx).as_deref(), Some("c1"), "ci-fix's is not opened");
+
+    cx.simulate_resize(size(gpui::px(768.), gpui::px(900.)));
+    redraw(&root, cx);
+    redraw(&root, cx);
+    assert!(at(cx, "reaction-chat").is_some());
+    assert_eq!(lit(cx), Some("m1/a1"));
+    assert_eq!(open_session(&root, cx).as_deref(), Some("c1"));
+
+    cx.simulate_resize(size(gpui::px(720.), gpui::px(900.)));
+    redraw(&root, cx);
+    redraw(&root, cx);
+    assert!(at(cx, "reaction-list").is_some());
+    assert!(at(cx, "reaction-chat").is_none());
+    assert_eq!(lit(cx), None);
+    assert_ne!(open_session(&root, cx).as_deref(), Some("c1"), "ci-fix's went");
+}
+
+// The parent's 2 for the records (gasho-web's `RunsPane`, `p-4 md:p-6`): 16px round them in a window narrower than
+// 768px, 24px from there.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn the_records_are_16px_in_below_768px_and_24px_from_there(app: &mut TestAppContext) {
+    for (width, padding) in [(720., 16.), (767., 16.), (768., 24.), (1280., 24.)] {
+        let (root, cx) = window(app, width, true, Route::Automations);
+        root.update(cx, |root, cx| root.open_reaction_runs(cx));
+        redraw(&root, cx);
+        redraw(&root, cx);
+        let pane = at(cx, "reaction-records").expect("the records' pane");
+        let records = at(cx, "records").expect("the records");
+        let padding = gpui::px(padding);
+        assert_eq!(
+            (records.left() - pane.left(), records.top() - pane.top()),
+            (padding, padding),
+            "{width}"
+        );
+    }
 }
 
 // The parent's 「会話」: a run is a post, a page among the turns in the order of time (the turn before it ends where
@@ -477,6 +627,41 @@ fn a_run_is_a_post_among_the_pages_of_its_conversation(app: &mut TestAppContext)
     });
 }
 
+// gasho-web's `RunPost`: the line of its event under its heading is `text-[15px]` at the conversation's `leading-[1.8]`,
+// 27px high whatever the conversation's text size, then 24px (`mb-6`) to what its session does.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn a_post_s_event_is_a_line_of_15px_text_at_1_8(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, Route::Automations);
+    root.update(cx, |root, _| {
+        let live = live(root);
+        live.detail.as_mut().expect("the conversation is open").transcript.turns =
+            Some(vec![turn(0, T - HOUR), turn(4, T + HOUR)]);
+        live.reaction_records.told("m1", run("p1", T, None));
+    });
+    root.update(cx, |root, cx| root.go_page(1, cx));
+    redraw(&root, cx);
+    let event = at(cx, "post-event").expect("its event");
+    assert_eq!(f32::from(event.size.height), 27.);
+    let working = at(cx, "post-working").expect("what its session does");
+    assert_eq!(working.top(), event.bottom() + gpui::px(24.));
+}
+
+// gasho-web's `ReactionsView`: 「この Reaction は見つかりません。…」 is a line at the top left of the right (`p-6`),
+// across all of it, not a `Notice` in the middle of a 512px column.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn a_reaction_not_found_is_said_at_the_top_left_of_the_right(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, Route::Automations);
+    root.update(cx, |root, cx| root.open_reaction("m1", "gone", cx));
+    redraw(&root, cx);
+    let screen = at(cx, "reactions").expect("the screen");
+    let list = at(cx, "reaction-list").expect("the list");
+    let note = at(cx, "reactions-note").expect("見つかりません");
+    assert_eq!((note.left(), note.top()), (list.right(), screen.top()));
+    assert_eq!(note.right(), screen.right());
+}
+
 // The parent's Modal: the glyph, the name and the emoji, 「絵文字なし」 first; 「作成する」 once a name is written.
 #[cfg(feature = "canary")]
 #[gpui::test]
@@ -501,7 +686,7 @@ fn the_dialog_makes_a_reaction_with_a_name_and_an_emoji(app: &mut TestAppContext
             (d.editing.as_deref(), d.machine.as_str(), d.emoji.as_deref()),
             (None, "m1", None)
         );
-        assert!(!d.ready(""));
+        assert!(!d.ready("", &[]));
     });
 
     root.update(cx, |root, cx| root.close_modal(cx));
@@ -514,12 +699,17 @@ fn the_dialog_makes_a_reaction_with_a_name_and_an_emoji(app: &mut TestAppContext
             panic!("the dialog is open");
         };
         assert_eq!((d.editing.as_deref(), d.emoji.as_deref()), (Some("a1"), Some("🩹")));
-        assert!(!d.ready("ci-fix"), "nothing changed yet");
+        assert!(!d.ready("ci-fix", &[]), "nothing changed yet");
     });
 }
 
 /// Answers what was sent as `wire` as gasho-hub does.
-fn answer(root: &Entity<Root>, cx: &mut VisualTestContext, wire: &serde_json::Value, result: serde_json::Value) {
+pub(super) fn answer(
+    root: &Entity<Root>,
+    cx: &mut VisualTestContext,
+    wire: &serde_json::Value,
+    result: serde_json::Value,
+) {
     root.update(cx, |root, cx| {
         let event =
             json!({"type": "command.result", "requestId": wire["requestId"], "machine": "m1", "result": result});
@@ -555,6 +745,7 @@ fn a_conversation_that_could_not_be_had_says_why_in_its_place_with_a_retry(app: 
         )
     });
     let retry = at(cx, "reaction-chat-retry").expect("「もう一度」");
+    assert_eq!(f32::from(retry.size.height), 36., "`BUTTON_PRIMARY`, `h-9`");
     cx.simulate_click(retry.center(), Modifiers::none());
     let wire = sent().expect("asked for again");
     assert_eq!(&wire["id"], &json!("a1"));
@@ -723,7 +914,7 @@ fn pick_in_palette(root: &Entity<Root>, cx: &mut VisualTestContext, label: &str)
 }
 
 // The parent's 「コマンドパレットに「Reactions」と、狭い窓のときの「アカウント」を載せる」 (gasho-web's `paletteItems`):
-// 「Reactions」 after the sidebar's pages while they show, before 「設定」, opening the one that ran last; on a narrow
+// 「Reactions」 after the sidebar's pages while they show, before 「設定」, opening the one opened last; on a narrow
 // window, 「アカウント」 after 「設定」, as its sidebar has it.
 #[cfg(feature = "canary")]
 #[gpui::test]
@@ -841,6 +1032,46 @@ fn the_message_box_tells_the_page_of_the_latest_turn_past_the_posts_after_it(app
     });
 }
 
+// gasho-web's Reaction conversation has the session screen's `Composer`, with its "＋" menu: 「メッセージを予約」 and
+// 「アカウントを切り替え」 are chosen from it as on the session screen.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn the_message_box_of_a_reaction_has_the_plus_menu_of_the_session_screen(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, Route::Automations);
+    root.update(cx, |root, _| {
+        let live = live(root);
+        let mut machine = live.machines.list[0].clone();
+        machine.can_schedule_messages = true;
+        machine.can_switch_account = true;
+        machine.can_pick_account = true;
+        machine.accounts = serde_json::from_value(json!({"claude": {"accounts": [
+            {"id": "home", "status": "available", "default": true},
+            {"id": "work", "status": "available", "default": false}
+        ]}}))
+        .unwrap();
+        live.machines.list = vec![machine].into();
+    });
+    let click = |cx: &mut VisualTestContext, selector: &str| {
+        redraw(&root, cx);
+        let on = at(cx, selector).unwrap_or_else(|| panic!("{selector} is drawn"));
+        cx.simulate_click(on.center(), Modifiers::none());
+        redraw(&root, cx);
+    };
+    redraw(&root, cx);
+    assert!(at(cx, "attach-files").is_none(), "＋ is in its place");
+    click(cx, "plus-menu-button");
+    click(cx, "plus-schedule");
+    root.update(cx, |root, _| {
+        assert!(matches!(live(root).dialog, Some(Dialog::Schedule(_))));
+        live(root).dialog = None;
+    });
+    click(cx, "plus-menu-button");
+    click(cx, "plus-switch-account");
+    root.update(cx, |root, _| {
+        assert!(matches!(&live(root).dialog, Some(Dialog::SwitchAccount(d)) if d.session_id == "c1"));
+    });
+}
+
 /// The session r1 a post of ci-fix is at work in, as its working server lists it, with `background` running.
 fn at_work_in_r1(live: &mut Live, background: serde_json::Value) {
     let session =
@@ -865,6 +1096,143 @@ fn r1_entries(from: u64, to: u64) -> Vec<serde_json::Value> {
                 "blocks": [{"type": "text", "text": format!("{i} 件目")}]}),
         })
         .collect()
+}
+
+/// The records, with two posts of ci-fix: p1, and p2 two hours after it. Its conversation c1 was not read yet, and a
+/// gasho-hub is there to ask for it.
+#[cfg(feature = "canary")]
+fn records_with_two_posts(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
+    let (root, cx) = window(app, 1280., true, Route::Automations);
+    root.update(cx, |root, cx| {
+        let _ = connect_to(root, vec![], cx);
+        let records = &mut live(root).reaction_records;
+        records.told("m1", run("p1", T, Some("CI を直しました。")));
+        records.told("m1", run("p2", T + 2. * HOUR, Some("もう一度直しました。")));
+        records.machines.get_mut("m1").expect("told").read = true;
+        root.open_reaction_runs(cx);
+    });
+    redraw(&root, cx);
+    (root, cx)
+}
+
+/// c1's turns come: one before p1, and one between the two posts.
+#[cfg(feature = "canary")]
+fn c1_turns_come(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    let turn = |index: u64, at: f64| {
+        json!({"index": index, "uuid": format!("u{index}"), "ts": iso_time(at),
+            "prompt": "指示"})
+    };
+    let page = json!({"type": "transcript.page", "machine": "m1", "sessionId": "c1", "start": 0, "total": 0,
+        "entries": [], "turns": [turn(0, T - HOUR), turn(4, T + HOUR)]});
+    root.update(cx, |root, cx| {
+        assert!(
+            root.detail_ref().is_some_and(|d| d.loading.is_some()),
+            "c1 is asked for"
+        );
+        root.ws_event(hub_event(page), cx);
+    });
+    redraw(root, cx);
+}
+
+/// The run whose post is the page shown, with how many pages there are.
+#[cfg(feature = "canary")]
+fn post_shown(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Option<String>, usize) {
+    root.update(cx, |root, _| {
+        let live = live(root);
+        let pages = live.pages().expect("its pages");
+        let count = pages.turns.len();
+        let at = live
+            .detail
+            .as_ref()
+            .expect("a conversation is open")
+            .paging
+            .current(count);
+        (pages.post(at).map(|run| run.id.clone()), count)
+    })
+}
+
+// 4rtofl/Gasho.Epic#1234 (6-13), as gasho-web's `focusPost`: 「出来事」 of the records opens the page of its post, also
+// where the conversation's turns come after it opens, among which the post has another place.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn a_record_s_event_opens_its_post_once_the_turns_are_read(app: &mut TestAppContext) {
+    let (root, cx) = records_with_two_posts(app);
+    root.update(cx, |root, cx| root.open_reaction_post("m1", "a1", "p1", cx));
+    redraw(&root, cx);
+    c1_turns_come(&root, cx);
+    assert_eq!(post_shown(&root, cx), (Some("p1".to_owned()), 4));
+
+    // Shown once: the pages are the user's to turn from there, whatever comes.
+    root.update(cx, |root, cx| {
+        root.go_page(3, cx);
+        root.sync_reactions(cx);
+    });
+    redraw(&root, cx);
+    assert_eq!(post_shown(&root, cx), (Some("p2".to_owned()), 4));
+}
+
+// 4rtofl/Gasho.Epic#1234 (6-13): gone to another page or conversation before the turns come, the user is not taken back
+// to the post: the conversation shows its latest page, as it opens.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn a_record_s_event_takes_no_one_back_who_went_elsewhere_before_the_turns_came(app: &mut TestAppContext) {
+    type Away = fn(&mut Root, &mut gpui::Context<Root>);
+    let ways: [(&str, Away); 5] = [
+        ("another page", |root, cx| {
+            root.go_page(0, cx);
+            root.go_page(1, cx);
+        }),
+        ("another Reaction", |root, cx| {
+            root.open_reaction("m1", "a2", cx);
+            root.open_reaction("m1", "a1", cx);
+        }),
+        ("the records", |root, cx| {
+            root.open_reaction_runs(cx);
+            root.open_reaction("m1", "a1", cx);
+        }),
+        ("the home", |root, cx| {
+            root.go(Route::Home, cx);
+            root.open_reactions(cx);
+        }),
+        ("another session", |root, cx| {
+            root.open_session("m1", "s1", cx);
+            root.open_reactions(cx);
+        }),
+    ];
+    let (root, cx) = records_with_two_posts(app);
+    for (way, away) in ways {
+        root.update(cx, |root, cx| {
+            root.open_reaction_runs(cx);
+            // Not read in the way before: its turns are to come again.
+            live(root).hidden = Default::default();
+            root.open_reaction_post("m1", "a1", "p1", cx);
+        });
+        redraw(&root, cx);
+        root.update(cx, away);
+        redraw(&root, cx);
+        c1_turns_come(&root, cx);
+        assert_eq!(post_shown(&root, cx), (Some("p2".to_owned()), 4), "{way}");
+    }
+}
+
+// 4rtofl/Gasho.Epic#1234 (6-13): nor is one who went back to the list of a narrow window, once it is wide again and
+// opens the conversation by itself.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn a_record_s_event_is_forgotten_once_back_at_the_list_of_a_narrow_window(app: &mut TestAppContext) {
+    let (root, cx) = records_with_two_posts(app);
+    cx.simulate_resize(size(gpui::px(600.), gpui::px(900.)));
+    redraw(&root, cx);
+    root.update(cx, |root, cx| root.open_reaction_post("m1", "a1", "p1", cx));
+    redraw(&root, cx);
+    let back = at(cx, "reactions-back").expect("the arrow back");
+    cx.simulate_click(back.center(), Modifiers::none());
+    redraw(&root, cx);
+    assert!(at(cx, "reaction-chat").is_none(), "the list alone");
+    cx.simulate_resize(size(gpui::px(1280.), gpui::px(900.)));
+    redraw(&root, cx);
+    c1_turns_come(&root, cx);
+    assert_eq!(post_shown(&root, cx), (Some("p2".to_owned()), 4));
 }
 
 /// `transcript.page` of r1, with the entries `start..end` of `total`, and the turns when it is the latest page.

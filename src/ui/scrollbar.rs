@@ -12,6 +12,8 @@
 //! the rows in view ([`gpui::list`]) and knows how tall they all are ([`list_scrollbars`]).
 
 use std::cell::RefCell;
+#[cfg(all(test, target_os = "linux"))]
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -28,7 +30,7 @@ use super::theme::{MUTED_FG, border_hover};
 use gasho_gpui::motion::ease;
 
 /// `::-webkit-scrollbar { width: 6px; height: 6px }`: the thumb's thickness, and the room the content gives up for it.
-const THICKNESS: f32 = 6.;
+pub(super) const THICKNESS: f32 = 6.;
 /// Chromium's shortest thumb, for a `::-webkit-scrollbar-thumb` of no length of its own: 17px on gasho-web, at any
 /// length of the bar.
 const MIN_THUMB: f32 = 17.;
@@ -39,6 +41,12 @@ const PAGE: f32 = 0.875;
 const FIRST_REPEAT: Duration = Duration::from_millis(250);
 /// …and then this often.
 const REPEAT: Duration = Duration::from_millis(50);
+
+/// The room a scroller tracking `handle` gave up to its vertical bar as it was laid out last: the bar's 6px while it
+/// overflowed, else none. What measures the scroller's width as gasho-web's container queries do takes it off.
+pub(super) fn vertical_bar_room(handle: &ScrollHandle) -> f32 {
+    if handle.max_offset().y > px(0.) { THICKNESS } else { 0. }
+}
 
 /// Scrollbars on a scroller, given as it is made.
 pub(super) trait ScrollbarsExt {
@@ -60,6 +68,7 @@ fn scrollbars(scroller: Stateful<Div>) -> Scrollbars {
         id: ElementId::NamedChild(Arc::new(id), "scrollbars".into()),
         scroller: Some(Scroller::Div(scroller)),
         handle: None,
+        beside: false,
         element: None,
         layout: Layout::default(),
     }
@@ -83,6 +92,7 @@ pub(super) fn list_scrollbars(id: impl Into<ElementId>, frame: Div, scroll: impl
         id: id.into(),
         scroller: Some(Scroller::List(frame, Rc::new(scroll))),
         handle: None,
+        beside: false,
         element: None,
         layout: Layout::default(),
     }
@@ -136,6 +146,8 @@ pub(super) struct Scrollbars {
     id: ElementId,
     scroller: Option<Scroller>,
     handle: Option<ScrollHandle>,
+    /// [`Scrollbars::beside_content`].
+    beside: bool,
     element: Option<AnyElement>,
     layout: Layout,
 }
@@ -145,6 +157,23 @@ impl Scrollbars {
     pub(super) fn handle(mut self, handle: &ScrollHandle) -> Self {
         self.handle = Some(handle.clone());
         self
+    }
+
+    /// Lays the bar in the room the content leaves at its side, which is as wide or wider: the content gives up none,
+    /// and lies the same with the bar and without (`scrollbar-gutter: stable both-edges`).
+    pub(super) fn beside_content(mut self) -> Self {
+        self.beside = true;
+        self
+    }
+}
+
+/// The scroller's style.
+impl Styled for Scrollbars {
+    fn style(&mut self) -> &mut StyleRefinement {
+        match self.scroller.as_mut().expect("styled before it is laid out") {
+            Scroller::Div(scroller) => scroller.style(),
+            Scroller::List(frame, _) => frame.style(),
+        }
     }
 }
 
@@ -357,7 +386,7 @@ impl Element for Scrollbars {
                 );
                 let borders = borders(style);
                 // Taffy gives up the room on every axis that scrolls, where Chromium does on those that overflow.
-                if gutter.x || gutter.y {
+                if (gutter.x || gutter.y) && !self.beside {
                     style.scrollbar_width = Some(px(THICKNESS).into());
                 }
                 let element = scroller.track_scroll(&handle).into_any_element();
@@ -366,7 +395,7 @@ impl Element for Scrollbars {
             Scroller::List(mut frame, list) => {
                 let style = frame.style();
                 let borders = borders(style);
-                if gutter.y {
+                if gutter.y && !self.beside {
                     style.padding.right = Some(px(THICKNESS).into());
                 }
                 (
@@ -489,7 +518,11 @@ impl Element for Scrollbars {
         {
             let state = state.borrow();
             #[cfg(all(test, target_os = "linux"))]
-            PAINTED.with_borrow_mut(Vec::clear);
+            {
+                PAINTED.with_borrow_mut(Vec::clear);
+                let thumbs = bars.iter().map(Bar::thumb_bounds).collect();
+                PAINTED_ON.with_borrow_mut(|on| on.insert(self.id.to_string(), thumbs));
+            }
             for bar in bars.iter() {
                 let held = state.grab.as_ref().is_some_and(|grab| grab.axis == bar.axis);
                 let lit = held || state.hovered == Some(bar.axis);
@@ -670,11 +703,27 @@ thread_local! {
     static PAINTED: RefCell<Vec<(Bounds<Pixels>, Hsla)>> = RefCell::default();
 }
 
+#[cfg(all(test, target_os = "linux"))]
+thread_local! {
+    /// The thumbs each scroller painted last, by the id of its bars.
+    static PAINTED_ON: RefCell<HashMap<String, Vec<Bounds<Pixels>>>> = RefCell::default();
+}
+
+/// Where the thumbs of the scroller `id` are, as it was painted last: the one down its right first. `None` where it has
+/// no bars, or was not painted.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn thumbs_on(id: &str) -> Option<Vec<Bounds<Pixels>>> {
+    PAINTED_ON.with_borrow(|on| on.get(&format!("{id}-scrollbars")).cloned())
+}
+
 /// Where the thumbs of the scroller painted last are.
 #[cfg(all(test, target_os = "linux"))]
 pub(super) fn painted_thumbs() -> Vec<Bounds<Pixels>> {
     PAINTED.with_borrow(|painted| painted.iter().map(|(bounds, _)| *bounds).collect())
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod conversation;
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {

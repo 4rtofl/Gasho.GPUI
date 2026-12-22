@@ -12,7 +12,9 @@ use std::collections::HashMap;
 
 use crate::ui::theme::rgb;
 use gasho_gpui::senju::{self, POLICIES, SenjuState};
-use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, ScreenGrant, SenjuInfo, SenjuPolicy, SessionInfo};
+use gasho_gpui::state::{
+    ClientToHub, CommandResult, MachineInfo, RESULT_LOST, ScreenGrant, SenjuInfo, SenjuPolicy, SessionInfo,
+};
 use gasho_gpui::usage::{now_ms, relative_time};
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px, rgba};
 
@@ -77,14 +79,10 @@ impl SenjuOps {
     /// The connection is lost: what was sent is not answered.
     pub(super) fn connection_lost(&mut self) {
         for (_, (machine, session_id, _)) in self.revoking.drain() {
-            self.errors.insert(
-                (machine, session_id),
-                "接続が切れたため、確かめられませんでした。".into(),
-            );
+            self.errors.insert((machine, session_id), RESULT_LOST.into());
         }
         for (_, (device, _)) in self.policies.drain() {
-            self.policy_errors
-                .insert(device, "接続が切れたため、確かめられませんでした。".into());
+            self.policy_errors.insert(device, RESULT_LOST.into());
         }
     }
 }
@@ -291,11 +289,13 @@ fn state_dot(state: SenjuState) -> gpui::Hsla {
 
 /// A Senju's card on the 端末 screen: whether it is connected, stopped or waits for the person (its words), the session
 /// that operates it, and its policy, which gasho-hub keeps and tells every client and gasho-daemon again once changed.
-/// It is headed as a working server's, with the 「…」 that renames it and revokes its registration.
+/// It is headed as a working server's, with the 「…」 that renames it and revokes its registration. From gasho-web's
+/// `sm:` (`wide`), its notes are in under its name and its policies two in a row.
 pub(super) fn senju_card(
     live: &Live,
     devices: &devices::Devices,
     s: &SenjuInfo,
+    wide: bool,
     over: &Slots,
     cx: &Context<Root>,
 ) -> AnyElement {
@@ -305,19 +305,15 @@ pub(super) fn senju_card(
     let mut parts = vec![match state {
         SenjuState::Offline => format!(
             "オフライン・{}",
-            s.last_seen
-                .map_or_else(|| "—".to_owned(), |at| relative_time(at, now_ms()))
+            cards::last_seen(s.last_seen, |at| relative_time(at, now_ms()))
         ),
         _ => senju::state_text(state).to_owned(),
     }];
     parts.extend(s.platform.as_deref().and_then(senju::platform_text).map(str::to_owned));
-    parts.extend(s.version.as_ref().map(|v| format!("gasho-senju {v}")));
-    let mut notes = vec![];
-    if state == SenjuState::Stopped {
-        notes.push("止めるスイッチが入っています。画面の道具の呼び出しはすべて断り、許可も消えました。".to_owned());
-    }
-    if let Some(needs) = s.needs_human.as_ref().filter(|_| s.connected) {
-        notes.push(format!("人の操作が要ります：{needs}"));
+    let version = s.version.as_ref().map(|v| format!("gasho-senju {v}"));
+    let mut words = parts.join("・");
+    if version.is_some() {
+        words.push('・');
     }
     let id = s.id.clone();
     let option = |at: usize, policy: &senju::Policy| {
@@ -379,7 +375,26 @@ pub(super) fn senju_card(
         .items_center()
         .gap(px(6.))
         .child(div().flex_none().size(px(6.)).rounded_full().bg(state_dot(state)))
-        .child(div().min_w_0().truncate().child(parts.join("・")));
+        .child(
+            // As a working server's: 「gasho-senju X」 goes on under the rest where there is no room beside it.
+            div()
+                .min_w_0()
+                .flex()
+                .flex_wrap()
+                .child(
+                    div()
+                        .debug_selector(|| format!("senju-state-{}", s.id))
+                        .min_w_0()
+                        .child(words),
+                )
+                .children(version.map(|version| {
+                    div()
+                        .debug_selector(|| format!("senju-version-{}", s.id))
+                        .min_w_0()
+                        .font_family(MONO)
+                        .child(version)
+                })),
+        );
     cards::card()
         .debug_selector(|| "senju-card".into())
         .child(cards::card_header(
@@ -391,18 +406,7 @@ pub(super) fn senju_card(
             cards::card_menu(live, devices, Some(s.id.as_str()), cx),
             over,
         ))
-        .children(notes.into_iter().map(|text| {
-            div()
-                .mx_4()
-                .mb_3()
-                .px_3()
-                .py_2()
-                .rounded(px(RADIUS_LG))
-                .bg(soft(AMBER))
-                .tw_text_xs()
-                .text_color(rgb(AMBER_200))
-                .child(text)
-        }))
+        .children(cards::notes(&format!("senju-{}", s.id), senju::notes(s), wide))
         .when_some(s.operator.as_ref(), |b, operator| {
             b.child(
                 div()
@@ -440,7 +444,7 @@ pub(super) fn senju_card(
                 .child(
                     div()
                         .grid()
-                        .grid_cols(2)
+                        .grid_cols(if wide { 2 } else { 1 })
                         .gap(px(6.))
                         .children(POLICIES.iter().enumerate().map(|(at, p)| option(at, p))),
                 )
@@ -485,6 +489,21 @@ mod tests {
 
     /// What the app is sent of the Senjus.
     const KINDS: &[&str] = &["permission.answer", "screen.grant", "screen.revoke", "senju.policy.set"];
+
+    // gasho-web's `endWaits`.
+    #[test]
+    fn what_was_sent_on_a_connection_lost_says_that_its_result_is_not_known() {
+        let mut senju = SenjuOps::default();
+        let grant = ("m1".to_owned(), "s2".to_owned());
+        senju
+            .revoking
+            .insert("r1".into(), (grant.0.clone(), grant.1.clone(), "d1".into()));
+        senju.policies.insert("r2".into(), ("d2".into(), SenjuPolicy::Off));
+        senju.connection_lost();
+        assert!(senju.revoking.is_empty() && senju.policies.is_empty());
+        assert_eq!(senju.errors[&grant], RESULT_LOST);
+        assert_eq!(senju.policy_errors["d2"], RESULT_LOST);
+    }
 
     /// DELL-PC, which the session s2 operates, and mac, which no session may use.
     fn devices() -> Value {
@@ -807,6 +826,100 @@ mod tests {
         cx.simulate_resize(size(px(1200.), px(2400.)));
         draw(&root, cx);
         (root, cx)
+    }
+
+    #[cfg(feature = "canary")]
+    fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> gpui::Bounds<gpui::Pixels> {
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"))
+    }
+
+    #[cfg(feature = "canary")]
+    /// The window `width` wide, tall enough for the Senjus' cards, drawn in the room it leaves.
+    fn resize(root: &Entity<Root>, cx: &mut VisualTestContext, width: f32) {
+        cx.simulate_resize(size(px(width), px(2400.)));
+        draw(root, cx);
+        draw(root, cx);
+    }
+
+    // gasho-web's `Notes`, as the other cards have them: what a Senju waits for the person to do is in amber words, not
+    // in a box, in under its name from 640px (`sm:pl-12`) and at the card's padding (`px-4`) below it.
+    #[cfg(feature = "canary")]
+    #[gpui::test]
+    fn a_senjus_notes_are_its_cards_words_in_under_its_name_as_the_others(app: &mut TestAppContext) {
+        let (root, cx) = devices_screen(app);
+        root.update(cx, |root, _| {
+            if let Screen::Connected(live) = &mut root.screen
+                && let Some(senju) = live.machines.senju.as_mut()
+            {
+                senju[0].needs_human = Some("UAC の確認に答えてください".into());
+            }
+        });
+        for (width, indent) in [(1200., 32.), (639., 0.)] {
+            resize(&root, cx, width);
+            let (note, option) = (bounds(cx, "senju-d1-note-0"), bounds(cx, "senju-policy-d1-0"));
+            assert_eq!(
+                note.left() - option.left(),
+                px(indent),
+                "{width}px wide: the note from {note:?}, the first policy from {option:?}"
+            );
+        }
+    }
+
+    // gasho-web's `SenjuCard`: 「gasho-senju X」 goes on under its state where the card is too narrow for both, as a
+    // working server's version does, and is not cut.
+    #[cfg(feature = "canary")]
+    #[gpui::test]
+    fn a_senjus_version_goes_under_its_state_where_the_card_is_too_narrow_for_both(app: &mut TestAppContext) {
+        let (root, cx) = devices_screen(app);
+        root.update(cx, |root, _| {
+            if let Screen::Connected(live) = &mut root.screen
+                && let Some(senju) = live.machines.senju.as_mut()
+            {
+                senju[0].version = Some("0.1.0-canary.20261222.1".into());
+            }
+        });
+        for (width, wraps) in [(1200., false), (360., true)] {
+            resize(&root, cx, width);
+            let (state, version) = (bounds(cx, "senju-state-d1"), bounds(cx, "senju-version-d1"));
+            assert_eq!(
+                version.top() >= state.bottom(),
+                wraps,
+                "{width}px wide: {version:?} after {state:?}"
+            );
+            let card = bounds(cx, "senju-card");
+            assert!(
+                version.right() < card.right(),
+                "{width}px wide: {version:?} in {card:?}"
+            );
+        }
+    }
+
+    // gasho-web's `grid gap-1.5 sm:grid-cols-2`: the policies two in a row from 640px, one under another below it.
+    #[cfg(feature = "canary")]
+    #[gpui::test]
+    fn a_senjus_policies_lie_two_in_a_row_from_640px_and_one_under_another_below_it(app: &mut TestAppContext) {
+        let (root, cx) = devices_screen(app);
+        for width in [640., 1200.] {
+            resize(&root, cx, width);
+            let (first, second) = (bounds(cx, "senju-policy-d1-0"), bounds(cx, "senju-policy-d1-1"));
+            assert_eq!(first.top(), second.top(), "{width}px wide");
+            assert_eq!(second.left() - first.right(), px(6.), "{width}px wide");
+        }
+        resize(&root, cx, 639.);
+        let policies: Vec<_> = [
+            "senju-policy-d1-0",
+            "senju-policy-d1-1",
+            "senju-policy-d1-2",
+            "senju-policy-d1-3",
+        ]
+        .into_iter()
+        .map(|selector| bounds(cx, selector))
+        .collect();
+        for pair in policies.windows(2) {
+            assert_eq!(pair[0].left(), pair[1].left(), "one column: {pair:?}");
+            assert_eq!(pair[1].top() - pair[0].bottom(), px(6.), "one under another: {pair:?}");
+        }
     }
 
     // gasho-web's 「Senju」 section: headed as the others (`SectionHeading`), and while the Gasho server cannot be

@@ -21,7 +21,7 @@ use gpui::{AssetSource, Hsla, SharedString, Styled, Svg, px, svg};
 const OPEN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">"#;
 
 /// The icons by name: the body of each, between [`OPEN`] and `</svg>`.
-const ICONS: &[(&str, &str)] = &[
+pub(super) const ICONS: &[(&str, &str)] = &[
     (
         "home",
         r#"<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>"#,
@@ -394,6 +394,10 @@ const ICONS: &[(&str, &str)] = &[
         r#"<path d="M12 20v2"/><path d="M12 2v2"/><path d="M17 20v2"/><path d="M17 2v2"/><path d="M2 12h2"/><path d="M2 17h2"/><path d="M2 7h2"/><path d="M20 12h2"/><path d="M20 17h2"/><path d="M20 7h2"/><path d="M7 20v2"/><path d="M7 2v2"/><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="8" y="8" width="8" height="8" rx="1"/>"#,
     ),
     (
+        "calendar-clock",
+        r#"<path d="M16 14v2.2l1.6 1"/><path d="M16 2v3"/><path d="M21 7.338V5a2 2 0 00-2-2H5a2 2 0 00-2 2v14a2 2 0 002 2h2.338"/><path d="M3 9h5.859"/><path d="M8 2v3"/><circle cx="16" cy="16" r="6"/>"#,
+    ),
+    (
         "calendar-days",
         r#"<path d="M8 2v3"/><path d="M16 2v3"/><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M8 13h.01"/><path d="M12 13h.01"/><path d="M16 13h.01"/><path d="M8 17h.01"/><path d="M12 17h.01"/><path d="M16 17h.01"/>"#,
     ),
@@ -716,11 +720,6 @@ impl AssetSource for Icons {
 }
 
 /// The icon `name`, `size_px` square, in `color`.
-/// The icon of `name` (a plugin's, given as text), when there is one of that name.
-pub fn named(name: &str) -> Option<&'static str> {
-    ICONS.iter().find(|(n, _)| *n == name).map(|(n, _)| *n)
-}
-
 pub fn icon(name: &'static str, size_px: f32, color: impl Into<Hsla>) -> Svg {
     svg()
         .path(format!("icons/{name}.svg"))
@@ -733,8 +732,9 @@ pub fn icon(name: &'static str, size_px: f32, color: impl Into<Hsla>) -> Svg {
 mod tests {
     use super::*;
 
-    /// Every Lucide icon gasho-web draws (its `lucide-react` imports in `apps/web/src`, at 42765dd), by the name it is
-    /// kept under here: the kebab case of the name gasho-web imports it by, the first of them where it has several.
+    /// Every Lucide icon gasho-web draws (its `lucide-react` imports in `apps/web/src`, at 42765dd, and the
+    /// `CalendarClock` of its scheduled messages, from 4b488b1), by the name it is kept under here: the kebab case of the
+    /// name gasho-web imports it by, the first of them where it has several.
     const GASHO_WEB_DRAWS: &[&str] = &[
         "app-window",
         "arrow-down",
@@ -745,6 +745,7 @@ mod tests {
         "book",
         "book-open",
         "bot",
+        "calendar-clock",
         "calendar-days",
         "check",
         "chevron-down",

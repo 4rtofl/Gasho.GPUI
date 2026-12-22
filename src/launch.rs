@@ -239,7 +239,7 @@ impl LaunchFlow {
                 session_id: result.session_id.clone(),
             }
         } else {
-            LaunchOutcome::Failed(result.error.clone().unwrap_or_else(|| "理由は不明です".into()))
+            LaunchOutcome::Failed(result.error.clone().unwrap_or_else(|| "起動できませんでした。".into()))
         };
         *self = Self::Idle;
         Some(outcome)

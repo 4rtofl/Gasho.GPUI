@@ -46,6 +46,9 @@ impl Launching {
     }
 }
 
+/// The room over a heading.
+pub(super) const ABOVE: f32 = 8.;
+
 /// The heading of `group`, whose worktrees are `entries`; `first` in the list, with nothing above it.
 pub(super) fn render(
     group: &Group,
@@ -170,8 +173,9 @@ pub(super) fn render(
         })
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(move |this, event: &MouseDownEvent, _, _| {
-                this.press_sorted(SortList::Groups, &press, event.position)
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                this.press_sorted(SortList::Groups, &press, event.position);
+                this.keep_from_drawer(cx);
             }),
         )
         .on_click(cx.listener(move |this, _, _, cx| {
@@ -197,7 +201,7 @@ pub(super) fn render(
         .flex()
         .items_center()
         .gap(px(2.))
-        .pt_2()
+        .pt(px(ABOVE))
         .child(button)
         .children(launch_button(group, entries, live, look, cx))
         .into_any_element()
@@ -366,7 +370,7 @@ impl Root {
                     launch,
                 })
             }
-            Err(e) => self.open_failed_launch(launch, Some(format!("起動できませんでした: {e}")), vec![], cx),
+            Err(e) => self.open_failed_launch(launch, Some(e.to_string()), vec![], cx),
         }
         cx.notify();
     }

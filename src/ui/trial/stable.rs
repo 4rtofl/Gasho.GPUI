@@ -4,11 +4,20 @@
 
 //! Gasho's side of [`super`]: none of the trial features.
 
+use egpui::SidebarLook;
 use gasho_gpui::state::{HubToClient, MachineInfo, SessionInfo};
-use gpui::{AnyElement, Context, Entity, InteractiveElement, Pixels, Point, Window};
+use gasho_gpui::usage::LimitRow;
+use gasho_gpui::worktree::grouping::Grouping;
+use gpui::{
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, Point, ScrollHandle,
+    StatefulInteractiveElement, Window,
+};
 
+use super::super::dialogs::Menu;
+use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
-use super::super::{Detail, Live, Root};
+use super::super::settings::Settings;
+use super::super::{Detail, Live, Root, SidebarState, sidebar, tooltip};
 
 /// The open session's 「＋」 has no items beyond 「ファイルを添付」: the box keeps its attach button.
 pub(in crate::ui) fn plus_items(_live: &Live) -> Vec<PlusItem> {
@@ -51,9 +60,105 @@ pub(in crate::ui) fn sends_later(_: &Detail) -> bool {
     false
 }
 
+/// Where the clone's screen says a repository it could not register can be.
+pub(in crate::ui) const REGISTER_HINT: &str =
+    "絞り込みのメニューの「リポジトリを登録・解除…」から、このフォルダーを登録できます。";
+
+/// The button beside the worktrees' title that brings a repository in: it clones one from GitHub.
+pub(in crate::ui) fn repo_button(_: &Root, _: &Live, _ordered: bool, cx: &Context<Root>) -> AnyElement {
+    sidebar::section_button("repo-clone", "book-open", false, false)
+        .debug_selector(|| "repo-clone".into())
+        .tooltip(tooltip::text("リポジトリを clone"))
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.close_drawer(cx);
+            this.open_clone(window, cx);
+        }))
+        .into_any_element()
+}
+
+/// The filter's menu has 「リポジトリを登録・解除…」 (no add-repo).
+pub(in crate::ui) fn registers_in_filter() -> bool {
+    true
+}
+
+/// The command palette's 「リポジトリを登録・解除…」 opens the dialog.
+pub(in crate::ui) fn register_repos(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
+    root.open_repos(window, cx);
+}
+
+pub(in crate::ui) fn sidebar_panel_open(_: &SidebarState) -> bool {
+    false
+}
+
+pub(in crate::ui) fn close_sidebar_panel(_: &mut SidebarState) {}
+
+pub(in crate::ui) fn sidebar_field(_: &SidebarState) -> Option<&Entity<TextInput>> {
+    None
+}
+
+/// The list says nothing with no repository in it.
+pub(in crate::ui) fn no_repos(_: &Live, _collapsed: bool, _: &Context<Root>) -> Option<AnyElement> {
+    None
+}
+
+/// No repository is lit in the list.
+pub(in crate::ui) fn lit_repo(_: &SidebarState, _machine: &str, _folder: Option<&str>, _top: f32, body: Div) -> Div {
+    body
+}
+
+pub(in crate::ui) fn lit_repo_in_view(_: &SidebarState, _: &ScrollHandle) -> Option<AnyElement> {
+    None
+}
+
+/// The menu of the worktree `key`'s row renames and removes it alone.
+pub(in crate::ui) fn worktree_menu(_: &Live, _: Grouping, key: &str) -> Menu {
+    Menu::Worktree(key.to_owned())
+}
+
+/// A weekly limit's bar in the usage details is its share alone (no week-pace)…
+pub(in crate::ui) fn limit_meter(_: &LimitRow, _now: f64, meter: Div) -> Div {
+    meter
+}
+
+/// …and only when it starts again is under it.
+pub(in crate::ui) fn limit_reset(_: &LimitRow, _now: f64, reset: Div) -> Div {
+    reset
+}
+
+/// The sidebar's items are rows with their names (no sidebar-tiles), whatever `gpui.json` says…
+pub(in crate::ui) fn item_tiles(_: &Root, _: &Live, _: &SidebarLook, _: &Context<Root>) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn shows_item_tiles(_: &SidebarState) -> bool {
+    false
+}
+
+/// …which the keys do not come to…
+pub(in crate::ui) fn item_tile_stops(_: &Root, _: &App) -> Vec<FocusHandle> {
+    Vec::new()
+}
+
+pub(in crate::ui) fn item_tile_focused(_: &Root, _: &Window, _: &App) -> bool {
+    false
+}
+
+pub(in crate::ui) fn tab_item_tiles(_: &Root, _back: bool, _: &mut Window, _: &mut App) -> bool {
+    false
+}
+
+/// …and 設定 › サイドバー offers no other way to show them.
+pub(in crate::ui) const ITEM_LOOK: bool = false;
+
+pub(in crate::ui) fn item_look_card(_: &SidebarState, _: &Settings, _: &Context<Root>) -> Option<Div> {
+    None
+}
+
 /// No plugin's view of plugin API 2 is drawn, and no app part runs (no wasm-plugins): nothing is kept for them.
 #[derive(Default)]
-pub(in crate::ui) struct PluginViews;
+pub(in crate::ui) struct PluginViews {
+    _none: (),
+}
 
 impl PluginViews {
     /// No app part waits for an answer of gasho-hub's.

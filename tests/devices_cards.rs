@@ -706,6 +706,20 @@ fn the_gasho_server_is_told_as_a_working_server_with_its_own_steps() {
     assert_eq!(hub_part(Some(&untold), true, &o, &t), hub_card());
 }
 
+// gasho-web's `hubTo`: while the Gasho server cannot be reached, its card tells no version 「すべて更新」 would take
+// it to.
+#[test]
+fn the_gasho_servers_card_tells_no_version_to_go_to_while_it_cannot_be_reached() {
+    let l = latest("1.5.0", "1.4.0");
+    let o = PartOf {
+        to: Some("1.4.0".into()),
+        ..knowing(Some(&l))
+    };
+    let server = hub("1.3.0");
+    assert_eq!(hub_part(Some(&server), true, &o, &At(NOW)).to.as_deref(), Some("1.4.0"));
+    assert_eq!(hub_part(Some(&server), false, &o, &At(NOW)).to, None);
+}
+
 #[test]
 fn the_gasho_servers_card_says_since_when_it_cannot_write_its_database() {
     let t = At(NOW);

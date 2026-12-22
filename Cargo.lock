@@ -2077,6 +2077,7 @@ dependencies = [
  "gasho-wasm-host",
  "gpui",
  "gpui_platform",
+ "icu_normalizer",
  "icu_segmenter",
  "indexmap",
  "libc",

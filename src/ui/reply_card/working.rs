@@ -113,7 +113,9 @@ pub(super) fn render(
             }
             None => div()
                 .debug_selector(|| "working-said".into())
+                // gpui cuts lines broken at `\n` only with an ellipsis set.
                 .line_clamp(4)
+                .text_ellipsis()
                 .text_size(chat_px(14., drawn.scale))
                 .line_height(relative(RELAXED))
                 .text_color(FOREGROUND())
@@ -452,6 +454,7 @@ fn activity_of(
         hidden: before,
         wide: drawn.wide,
         scale: drawn.scale,
+        picks: drawn.detail.text_picks.clone(),
     }
 }
 
@@ -515,8 +518,7 @@ fn told_fold(key: &str, told: &str, open: bool, drawn: &Drawn<'_>, cx: &Context<
         .debug_selector(|| "working-told".into())
         .mt_2()
         .border_t_1()
-        // `border-border/60`.
-        .border_color(gpui::rgba(0xffffff0f))
+        .border_color(border_60())
         .pt(px(6.))
         .flex()
         .flex_col()
@@ -892,6 +894,23 @@ mod window_tests {
         assert!(moving(&root, cx).is_empty(), "no orb");
     }
 
+    // gasho-web's `line-clamp-4` on what Claude said last: four lines at most, a text of more lines cut after its
+    // fourth.
+    #[test]
+    fn what_claude_said_last_shows_four_lines_at_most() {
+        let mut app = TestAppContext::single();
+        let mut entries = conversation(false);
+        let lines: Vec<String> = (1..=8).map(|i| format!("{i} 行目")).collect();
+        entries[7]["blocks"][0]["text"] = json!(lines.join("\n"));
+        let (_, cx) = window(&mut app, session("busy", false, false), entries);
+        let said = cx.debug_bounds("working-said").expect("what it said last");
+        let line = 14. * RELAXED;
+        assert!(
+            (said.size.height - px(4. * line)).abs() < px(line / 2.),
+            "four lines: {said:?}"
+        );
+    }
+
     // `showsWorking` once the turn is done: the latest turn, whose agent said it waits, shows what it waits for and,
     // folded under its heading, what it wrote; a turn before it shows its card.
     #[test]
@@ -914,6 +933,46 @@ mod window_tests {
         change(&root, cx, session("idle", true, false), conversation(true));
         assert!(!drawn(cx, "working-turn"));
         assert!(drawn(cx, "reply-card"), "a turn before the latest");
+    }
+
+    // 4rtofl/Gasho.Epic#1239 (2-17): gasho-web's `border-border/60` and `bg-border/60`, which a theme's `--border` colors.
+    #[test]
+    fn the_thin_lines_of_a_turn_are_60_percent_of_the_theme_s_border() {
+        use super::super::super::parts::painted_lines;
+
+        const THEME_60: u32 = 0x33669999;
+        super::super::super::theme::set(&[("border".to_owned(), "#336699".to_owned())].into());
+        let mut app = TestAppContext::single();
+        let (_, cx) = window(&mut app, session("idle", true, false), conversation(false));
+        let told = cx.debug_bounds("working-told").expect("what it wrote");
+        // Painted at whole pixels of the screen.
+        let near = |a: gpui::Pixels, b: gpui::Pixels| (a - b).abs() < px(1.);
+        let lines = painted_lines(cx);
+        assert!(
+            (lines.iter()).any(|(line, color)| *color == THEME_60
+                && line.size.height == px(1.)
+                && near(line.top(), told.top())
+                && near(line.left(), told.left())),
+            "over what it wrote, at {told:?}: {lines:?}"
+        );
+
+        // A step open: the timeline's line, and the edge of the step's parts.
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, session("busy", false, false), conversation(false));
+        click(cx, "activity-step");
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        redraw(&root, cx);
+        let parts = cx.debug_bounds("activity-parts").expect("the step is open");
+        let lines = painted_lines(cx);
+        let beside_parts: Vec<bool> = (lines.iter())
+            .filter(|(line, color)| *color == THEME_60 && line.size.width == px(1.))
+            .map(|(line, _)| near(line.left(), parts.left()))
+            .collect();
+        assert!(
+            beside_parts.contains(&true),
+            "beside its parts, at {parts:?}: {lines:?}"
+        );
+        assert!(beside_parts.contains(&false), "the timeline's: {lines:?}");
     }
 
     // gasho-web's `VisualSkeleton` in what the agent wrote while it waits (`ReplyVisuals` under `VisualTurnOf`): while

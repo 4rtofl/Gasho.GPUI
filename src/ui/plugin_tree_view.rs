@@ -72,7 +72,7 @@ fn gap_px(gap: Gap) -> f32 {
 }
 
 fn plugin_icon(name: &str, size: f32, color: Rgba) -> Option<AnyElement> {
-    icons::named(name).map(|n| icon(n, size, color).into_any_element())
+    named(name).map(|n| icon(n, size, color).into_any_element())
 }
 
 /// A box around something: `rounded-lg border`.
@@ -693,4 +693,9 @@ impl Drawing<'_> {
                 .into_any_element(),
         }
     }
+}
+
+/// The icon of `name` (a plugin's, given as text), when this app has one of that name.
+pub(super) fn named(name: &str) -> Option<&'static str> {
+    icons::ICONS.iter().find(|(n, _)| *n == name).map(|(n, _)| *n)
 }

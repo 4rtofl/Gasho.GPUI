@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use gasho_gpui::state::{
     ANTIGRAVITY, AccountLogin, AgentAccount, AgentAccounts, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo,
-    Machines, SessionStatus, agent_name, display_name,
+    Machines, RESULT_LOST, SessionStatus, agent_name, display_name,
 };
 use gasho_gpui::usage::{account_usage_line, antigravity_usage_lines, now_ms};
 use gpui::{
@@ -31,7 +31,7 @@ use super::theme::{
     AMBER, AMBER_400, BACKGROUND, EMERALD, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL,
     RED_400, SURFACE, SURFACE_RAISED, TwShadow, TwText, alpha, border, border_hover, command_line,
 };
-use super::{Link, Live, Root, Route, Screen, sidebar};
+use super::{Link, Live, Root, Route, Screen, sidebar, tooltip};
 
 pub(super) mod unified;
 
@@ -231,7 +231,9 @@ impl AgentUi {
             Operation::Logout { name, .. } => format!("{name} をログアウトしました。"),
             Operation::Cvp {
                 name, enabled: true, ..
-            } => format!("{name} の CVP を有効にしました。"),
+            } => format!(
+                "{name} の CVP を有効にしました。このアカウントの Opus・Sonnet・Mythos のセッションで、モデル名に「CVP」と出します。"
+            ),
             Operation::Cvp { name, .. } => format!("{name} の CVP を無効にしました。"),
             Operation::Switch { name, provider, .. } => {
                 let done = match provider {
@@ -337,7 +339,7 @@ impl Accounts {
         self.usage_read = None;
         for row in self.machines.values_mut().flat_map(|agents| agents.values_mut()) {
             if row.pending.take().is_some() {
-                row.notice = Some(Err("Gasho サーバーとの接続が切れました。".into()));
+                row.notice = Some(Err(RESULT_LOST.into()));
             }
             row.code = None;
             row.confirm = None;
@@ -393,9 +395,9 @@ impl Accounts {
 }
 
 /// The logged-in accounts whose usage the list shows, as gasho-web's `usageTargets`: of the connected working servers
-/// whose gasho-daemon reads it; Antigravity's too in Gasho Canary ([`gasho_gpui::trial::ANTIGRAVITY_USAGE`]).
+/// whose gasho-daemon reads it; Antigravity's too in the one list ([`unified()`]), which alone has their rows.
 fn usage_targets(machines: &Machines) -> Vec<(String, &'static str, String)> {
-    let agy = gasho_gpui::trial::ANTIGRAVITY_USAGE;
+    let agy = unified();
     machines
         .list
         .iter()
@@ -847,10 +849,11 @@ pub(super) fn render_page(root: &Root, live: &Live, narrow: bool, cx: &Context<R
                 .flex()
                 .flex_col()
                 .gap_4()
-                .p(px(if narrow { 16. } else { 24. }))
+                .p(px(super::pages::padding(narrow)))
                 .tw_text_sm()
                 .child(
                     div()
+                        .debug_selector(|| "accounts-title".into())
                         .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("アカウント"))
                         .child(div().text_color(MUTED_FG()).child(note)),
                 )
@@ -1291,18 +1294,27 @@ fn render_agent(
 /// is being read, or why it was not (in amber). Antigravity's: a line for each group of models, and nothing when agy
 /// told none (not logged in).
 fn usage_note(known: Option<&gasho_gpui::state::MachineUsage>, agent: &str) -> Option<Div> {
+    // Each line is cut where there is no room for it, and told in full under the pointer.
+    let note = |lines: Vec<String>, warn: bool| {
+        div()
+            .flex()
+            .flex_col()
+            .children(lines.into_iter().enumerate().map(|(i, line)| {
+                small_note(line.clone())
+                    .id(("account-usage", i))
+                    .debug_selector(|| format!("account-usage-{i}"))
+                    .tooltip(tooltip::text(line))
+                    .truncate()
+                    .tabular_nums()
+                    .when(warn, |b| b.text_color(rgb(AMBER_400)))
+            }))
+    };
     if agent == ANTIGRAVITY {
         let lines = antigravity_usage_lines(known, now_ms());
         if lines.is_empty() {
-            let error = known.and_then(|k| k.error.clone())?;
-            return Some(small_note(error).truncate().text_color(rgb(AMBER_400)));
+            return Some(note(vec![known.and_then(|k| k.error.clone())?], true));
         }
-        return Some(
-            div()
-                .flex()
-                .flex_col()
-                .children(lines.into_iter().map(|line| small_note(line).truncate().tabular_nums())),
-        );
+        return Some(note(lines, false));
     }
     let line = account_usage_line(known, agent, now_ms());
     let none = agent == CLAUDE && known.and_then(|k| k.usage.as_ref()).is_some_and(|u| !u.available);
@@ -1314,12 +1326,7 @@ fn usage_note(known: Option<&gasho_gpui::state::MachineUsage>, agent: &str) -> O
         None => known.and_then(|k| k.error.clone())?,
     };
     let warn = line.is_none() && !none && !reading;
-    Some(
-        small_note(text)
-            .truncate()
-            .tabular_nums()
-            .when(warn, |b| b.text_color(rgb(AMBER_400))),
-    )
+    Some(note(vec![text], warn))
 }
 
 /// `Check` and 「既定」 in a pill of the primary at 15% (`rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px]`).
@@ -1600,6 +1607,12 @@ mod tests {
         assert!(row.pending.is_none());
         assert_eq!(row.notice, Some(Err("アカウントが見つかりません。".into())));
 
+        row.pending = Some(("lost".into(), switch()));
+        accounts.connection_lost();
+        let row = accounts.machines.get_mut("first").unwrap().get_mut(CODEX).unwrap();
+        assert!(row.pending.is_none());
+        assert_eq!(row.notice, Some(Err(RESULT_LOST.into())));
+
         row.pending = Some(("retry".into(), switch()));
         accounts.result(
             &machines,
@@ -1676,6 +1689,33 @@ mod tests {
         );
         assert!(row.confirm.is_none());
         assert_eq!(row.notice, Some(Ok("a1@example.com をログアウトしました。".into())));
+    }
+
+    // gasho-web's `setCvp`: turned on, it says where the sessions show it.
+    #[test]
+    fn turning_the_cvp_on_says_where_it_shows() {
+        let switched = |enabled: bool| {
+            let mut row = AgentUi::default();
+            let operation = Operation::Cvp {
+                account: "a1".into(),
+                name: "a1@example.com".into(),
+                enabled,
+            };
+            let done = CommandResult {
+                ok: true,
+                ..Default::default()
+            };
+            row.finish(operation, &done, 1);
+            row.notice
+        };
+        assert_eq!(
+            switched(true),
+            Some(Ok("a1@example.com の CVP を有効にしました。このアカウントの Opus・Sonnet・Mythos のセッションで、モデル名に「CVP」と出します。".into()))
+        );
+        assert_eq!(
+            switched(false),
+            Some(Ok("a1@example.com の CVP を無効にしました。".into()))
+        );
     }
 
     #[test]
@@ -1878,7 +1918,7 @@ mod tests {
     }
 
     // gasho-web's `usageTargets` (4rtofl/Gasho.Epic#1053): Antigravity's accounts too, of a gasho-daemon that reads
-    // them, in Gasho Canary (antigravity-usage).
+    // them, in the one list of Gasho Canary (unified-accounts), which has their rows.
     #[test]
     fn the_usage_of_antigravity_s_accounts_is_read_in_gasho_canary_only() {
         let server: MachineInfo = serde_json::from_value(json!({
@@ -1942,5 +1982,188 @@ mod tests {
         let [hint, command] = ["login-hint", "login-command"]
             .map(|name| cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is drawn")));
         assert_eq!(command.top() - hint.bottom(), px(6.));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod window_tests {
+    use std::time::Duration;
+
+    use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, size};
+    use serde_json::json;
+
+    use super::super::parts::window_for_test;
+    use super::super::test_hub::ws_hub;
+    use super::super::tests::{connect_for_test, root_for_test};
+    use super::*;
+
+    fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        for _ in 0..2 {
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+    }
+
+    /// The accounts' screen in a window `width` wide, with two accounts of Claude Code on m1: home, the default, and c2.
+    fn accounts_window(app: &mut TestAppContext, width: f32) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx) = window_for_test(app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            root.go(super::super::Route::Accounts, cx);
+            if let Screen::Connected(live) = &mut root.screen {
+                live.machines.list = vec![
+                    serde_json::from_value(json!({
+                        "id": "m1", "name": "box", "connected": true, "canManageAccounts": true,
+                        "canReadAccountUsage": true, "canSetAccountCvp": true,
+                        "accounts": {"claude": {"accounts": [
+                            {"id": "home", "status": "available", "email": "you@example.com", "default": true},
+                            {"id": "c2", "status": "available", "email": "work@example.com", "default": false,
+                             "cvp": true},
+                        ]}},
+                    }))
+                    .expect("a machine"),
+                ]
+                .into();
+                root.accounts.sync(&live.machines.list, false);
+            }
+            root
+        });
+        cx.simulate_resize(size(px(width), px(900.)));
+        redraw(&root, cx);
+        (root, cx)
+    }
+
+    // gasho-web's `AccountUsage`: its line is cut where the list is too narrow, and its `title` tells all of it, in lines
+    // no wider than the window.
+    #[test]
+    fn an_account_s_usage_is_told_in_full_under_the_pointer() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = accounts_window(&mut app, 420.);
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("connected")
+            };
+            let failed = gasho_gpui::state::MachineUsage {
+                error: Some("使用量を読めませんでした。".repeat(8)),
+                ..Default::default()
+            };
+            let account = ("m1".into(), CLAUDE.into(), Some("c2".into()));
+            live.machines.account_usage.insert(account, failed);
+        });
+        redraw(&root, cx);
+        let line = cx
+            .debug_bounds("account-usage-0")
+            .expect("why it was not read is drawn");
+        cx.simulate_mouse_move(line.center(), None, Modifiers::none());
+        cx.executor().advance_clock(Duration::from_millis(600));
+        cx.run_until_parked();
+        let tip = cx.debug_bounds("tooltip").expect("it is told in full");
+        assert!(
+            tip.left() >= px(0.) && tip.right() <= px(420.),
+            "in the window: {tip:?}"
+        );
+        assert!(tip.size.height > px(24.), "in more than one line: {tip:?}");
+        cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tooltip").is_none(), "gone once the pointer leaves");
+    }
+
+    // gasho-web's `CheckboxItem` of 「CVP が有効」: what it does under its name, a switch 28 by 16 at its right, and a line
+    // between it and what is above and below it (`my-1 h-px`).
+    #[cfg(feature = "canary")]
+    #[test]
+    fn the_cvp_s_item_says_what_it_does_and_has_a_switch() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = accounts_window(&mut app, 1280.);
+        root.update(cx, |root, cx| {
+            let menu = super::super::dialogs::Menu::Account {
+                machine: "m1".into(),
+                agent: CLAUDE,
+                account: "c2".into(),
+            };
+            root.open_menu(menu, point(px(400.), px(200.)), cx);
+        });
+        redraw(&root, cx);
+        let mut bounds = |name: &'static str| cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is drawn"));
+        let [default, cvp, logout] =
+            ["menu-account-default", "menu-account-cvp", "menu-account-logout"].map(&mut bounds);
+        assert_eq!(cvp.top() - default.bottom(), px(9.));
+        assert_eq!(logout.top() - cvp.bottom(), px(9.));
+        let [note, switch] = ["menu-account-cvp-note", "menu-account-cvp-switch"].map(&mut bounds);
+        assert_eq!(switch.size, size(px(28.), px(16.)));
+        assert_eq!(cvp.right() - switch.right(), px(10.));
+        assert!(note.right() <= switch.left(), "{note:?} beside {switch:?}");
+    }
+
+    // As the list opens, the usage of Antigravity's accounts is asked for only where the list has their rows: the one
+    // list of Gasho Canary (unified-accounts).
+    #[test]
+    fn the_list_asks_for_the_usage_of_the_accounts_it_shows() {
+        let (url, next) = ws_hub(&["usage.get"]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let home = json!({"accounts": [{"id": "home", "status": "available", "default": true}]});
+            live.machines.list = ["m1", "m2"]
+                .map(|id| {
+                    serde_json::from_value(json!({
+                        "id": id, "name": id, "connected": true, "canReadAccountUsage": true,
+                        "canReadAntigravityUsage": true, "accounts": {"claude": home, "antigravity": home},
+                    }))
+                    .expect("a machine")
+                })
+                .to_vec()
+                .into();
+            root
+        });
+        root.update(cx, |root, cx| {
+            connect_for_test(root, &url, cx);
+            root.toggle_accounts(cx);
+        });
+        let asked: &[(&str, &str)] = if cfg!(feature = "canary") {
+            &[("m1", CLAUDE), ("m1", ANTIGRAVITY), ("m2", CLAUDE), ("m2", ANTIGRAVITY)]
+        } else {
+            &[("m1", CLAUDE), ("m2", CLAUDE)]
+        };
+        for (machine, agent) in asked {
+            let message = next();
+            assert_eq!(
+                (&message["machine"], &message["agent"]),
+                (&json!(machine), &json!(agent))
+            );
+        }
+    }
+
+    // The parent's 2: gasho-web's `AccountsView` is `p-4 md:p-6`, 16px in from its page in a window narrower than
+    // 768px and 24px from there, by the window's width.
+    #[test]
+    fn the_screen_is_16px_in_below_768px_and_24px_from_there() {
+        for (width, padding) in [(720., 16.), (767., 16.), (768., 24.), (1280., 24.)] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window_for_test(&mut app, |cx| {
+                let mut root = root_for_test("m1", "s1", cx);
+                root.go(super::super::Route::Accounts, cx);
+                root
+            });
+            cx.simulate_resize(size(px(width), px(900.)));
+            for _ in 0..2 {
+                root.update(cx, |_, cx| cx.notify());
+                cx.run_until_parked();
+            }
+            let page = cx.debug_bounds("accounts-page").expect("the screen is drawn");
+            let title = cx.debug_bounds("accounts-title").expect("its title is drawn");
+            let padding = px(padding);
+            assert_eq!(
+                (
+                    title.left() - page.left(),
+                    title.top() - page.top(),
+                    page.right() - title.right()
+                ),
+                (padding, padding, padding),
+                "{width}"
+            );
+        }
     }
 }

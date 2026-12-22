@@ -48,9 +48,6 @@ pub const SENJU: bool = false;
 /// reactions: the automations are shown as 「自動処理」.
 pub const REACTIONS: bool = false;
 
-/// antigravity-usage: no usage limits of Antigravity's accounts are read nor shown.
-pub const ANTIGRAVITY_USAGE: bool = false;
-
 /// ctrl-enter-send: neither the settings' 「一般」 nor the choice saved is seen, and Enter sends.
 pub const CTRL_ENTER_SEND: bool = false;
 
@@ -63,11 +60,8 @@ pub const MODEL_CATALOG: bool = false;
 /// github-ref-cards:the numbers in a reply are not read: `#123` is text, and an address the link it was.
 pub const GITHUB_REF_CARDS: bool = false;
 
-/// wasm-plugins: no plugin's view is offered nor drawn, no app part is run, and the dialog that adds a plugin says
-/// what it said before plugin API 2.
-pub const WASM_PLUGINS: bool = false;
-
-/// …and no command runs a component: the app starts, whatever its arguments.
+/// wasm-plugins: no plugin's view is offered nor drawn, no app part is run (Gasho is built without wasmtime), and no
+/// command runs a component: the app starts, whatever its arguments.
 pub fn wasm_check(_args: &[String]) -> Option<i32> {
     None
 }
