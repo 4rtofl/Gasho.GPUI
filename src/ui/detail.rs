@@ -46,6 +46,7 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::markdown_view::{self, Look, Md, Pictures};
 use super::parts::RootLayers;
+use super::scrollbar::{Scrollbars, ScrollbarsExt, THICKNESS};
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, act};
 use super::theme::*;
 use super::tooltip;
@@ -662,7 +663,16 @@ pub(super) fn render_conversation(
         .max_h_full()
         .flex()
         .flex_col()
-        .block_mouse_except_scroll()
+        // All of it but over the conversation's scrollbar.
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right(px(THICKNESS))
+                .bottom_0()
+                .block_mouse_except_scroll(),
+        )
         .child(behind_composer())
         .child(composer)
         .child(
@@ -780,7 +790,7 @@ fn behind_alpha(y: f32, height: f32) -> f32 {
 }
 
 /// The conversation behind the message box, darkening from 40px above it. gpui draws nothing from what is drawn behind
-/// it, so it does not blur it as gasho-web's `backdrop-blur-md` does.
+/// it, so it does not blur it as gasho-web's `backdrop-blur-md` does. It leaves the conversation's scrollbar as it is.
 fn behind_composer() -> impl IntoElement {
     gpui::canvas(
         |_, _, _| {},
@@ -812,7 +822,7 @@ fn behind_composer() -> impl IntoElement {
     )
     .absolute()
     .left_0()
-    .right_0()
+    .right(px(THICKNESS))
     .top(px(-BEHIND_ABOVE))
     .bottom_0()
 }
@@ -1243,6 +1253,10 @@ fn render_transcript(
         })
         // `pb-12` under the rows, and the message box over the end of the conversation.
         .child(div().flex_none().h(px(32.) + detail.composer_height))
+        .scrollbars()
+        .handle(&detail.scroll)
+        // The column stays over the message box's, which has no bar.
+        .beside_content()
         .into_any_element();
     let rows = if let Some((_, top, layout)) = anchor {
         AnchorElement {
@@ -1574,7 +1588,9 @@ fn render_sent_prompts(
                                     .clone()
                                     .map(|time| div().flex_none().tabular_nums().text_color(MUTED_FG()).child(time)),
                             )
-                    })),
+                    }))
+                    .scrollbars()
+                    .handle(&list),
             )
             .into_any_element();
             menu.layout_as_root(
@@ -2609,7 +2625,8 @@ fn shell_card(
                         .when(!stdout.is_empty(), |b| b.child(div().child(mono_text(stdout))))
                         .when(!stderr.is_empty(), |b| {
                             b.child(div().text_color(rgb(RED_300)).child(mono_text(stderr)))
-                        }),
+                        })
+                        .scrollbars(),
                 )
             })
             .when_some(footer, |b, footer| {
@@ -2706,7 +2723,8 @@ fn render_compaction(
                         detail,
                         scale,
                         cx,
-                    )),
+                    ))
+                    .scrollbars(),
             )
         })
         .into_any_element()
@@ -3208,7 +3226,7 @@ fn timeline_step(
 
 /// The text of a part of a fold, scrolled on its own past 320px (`max-h-80 overflow-auto whitespace-pre-wrap
 /// break-all font-mono leading-relaxed text-foreground/80`).
-pub(super) fn fold_text(id: String, text: &str, scale: f32) -> gpui::Stateful<gpui::Div> {
+pub(super) fn fold_text(id: String, text: &str, scale: f32) -> Scrollbars {
     div()
         .id(SharedString::from(id))
         .max_h(px(320.))
@@ -3219,6 +3237,7 @@ pub(super) fn fold_text(id: String, text: &str, scale: f32) -> gpui::Stateful<gp
         .text_color(alpha(FOREGROUND(), 0xcc))
         // A very long output would take long to lay out; the start of it says what it was.
         .child(mono_text(clip(text, 20_000)))
+        .scrollbars()
 }
 
 /// The group of a fold's line, whose icons are drawn in its text's color as it is hovered.
@@ -3877,7 +3896,7 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
             };
             if viewer.actual {
                 // As large as the image with its margin, and at least as the stage, so that it scrolls to each edge.
-                stage.overflow_scroll().child(
+                let shown = stage.overflow_scroll().child(
                     div()
                         .w(px(room.width.max(natural.width + 16.)))
                         .h(px(room.height.max(natural.height + 16.)))
@@ -3885,7 +3904,8 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                         .items_center()
                         .justify_center()
                         .child(picture(image.clone(), natural.width, natural.height)),
-                )
+                );
+                shown.scrollbars().into_any_element()
             } else {
                 let fit = image_view::fit_scale(
                     natural,
@@ -3895,25 +3915,28 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                     },
                 )
                 .max(0.);
-                stage.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(picture(image.clone(), natural.width * fit, natural.height * fit)),
-                )
+                let fitted = div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(picture(image.clone(), natural.width * fit, natural.height * fit));
+                stage.child(fitted).into_any_element()
             }
         }
-        (Some(MediaEntry::Failed), _) => stage.child(said(
-            "表示できません（ファイルが消えたか、移された可能性があります）".into(),
-        )),
+        (Some(MediaEntry::Failed), _) => stage
+            .child(said(
+                "表示できません（ファイルが消えたか、移された可能性があります）".into(),
+            ))
+            .into_any_element(),
         (Some(MediaEntry::Unsupported(mime)), _) => {
             let mime = if mime.is_empty() { "種類不明" } else { mime.as_str() };
-            stage.child(said(format!("この形式は表示できません（{mime}）")))
+            stage
+                .child(said(format!("この形式は表示できません（{mime}）")))
+                .into_any_element()
         }
-        _ => stage,
+        _ => stage.into_any_element(),
     };
     // In the middle of the window, over the image whether it fits or scrolls (gasho-web's `fixed top-1/2`).
     let side = |id: &'static str, name: &'static str, by: isize, title: &'static str| {
