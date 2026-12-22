@@ -4,18 +4,21 @@
 
 //! Gasho's side of [`super`]: none of the trial features.
 
+use egpui::SidebarLook;
 use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, Context, Div, Entity, InteractiveElement, IntoElement, Pixels, ScrollHandle, Size,
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, ScrollHandle, Size,
     StatefulInteractiveElement, Window,
 };
 
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
-use super::super::{Detail, Live, Root, SidebarState, sidebar};
+use super::super::settings::Settings;
+use super::super::tab_stops::{KeyedExt, act};
+use super::super::{Detail, Live, Root, SidebarState, sidebar, tooltip};
 use super::OpenFile;
 
 /// The open session's 「＋」 has no items beyond 「ファイルを添付」: the box keeps its attach button.
@@ -64,13 +67,19 @@ pub(in crate::ui) const REGISTER_HINT: &str =
     "絞り込みのメニューの「リポジトリを登録・解除…」から、このフォルダーを登録できます。";
 
 /// The button beside the worktrees' title that brings a repository in: it clones one from GitHub.
-pub(in crate::ui) fn repo_button(_: &Root, _: &Live, _ordered: bool, cx: &Context<Root>) -> AnyElement {
+pub(in crate::ui) fn repo_button(root: &Root, _: &Live, _ordered: bool, cx: &Context<Root>) -> AnyElement {
+    let state = &root.sidebar;
     sidebar::section_button("repo-clone", "book-open", false, false)
         .debug_selector(|| "repo-clone".into())
+        .tooltip(tooltip::text("リポジトリを clone"))
         .on_click(cx.listener(|this, _, window, cx| {
             this.close_drawer(cx);
             this.open_clone(window, cx);
         }))
+        .keyed(
+            &state.stops.stop("repo-clone", cx),
+            act(cx, |this, window, cx| this.open_clone(window, cx)),
+        )
         .into_any_element()
 }
 
@@ -157,5 +166,34 @@ pub(in crate::ui) fn panel_file_asked(_: &mut Root, _path: &str) {}
 pub(in crate::ui) fn panel_file_read(_: &mut Root, _path: &str, _shown: bool, _: &mut Context<Root>) {}
 
 pub(in crate::ui) fn panel_file_button(_: &Detail, _path: &str, _: &Context<Root>) -> Option<AnyElement> {
+    None
+}
+
+/// The sidebar's items are rows with their names (no sidebar-tiles), whatever `gpui.json` says…
+pub(in crate::ui) fn item_tiles(_: &Root, _: &Live, _: &SidebarLook, _: &Context<Root>) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn shows_item_tiles(_: &SidebarState) -> bool {
+    false
+}
+
+/// …which the keys do not come to…
+pub(in crate::ui) fn item_tile_stops(_: &Root, _: &App) -> Vec<FocusHandle> {
+    Vec::new()
+}
+
+pub(in crate::ui) fn item_tile_focused(_: &Root, _: &Window, _: &App) -> bool {
+    false
+}
+
+pub(in crate::ui) fn tab_item_tiles(_: &Root, _back: bool, _: &mut Window, _: &mut App) -> bool {
+    false
+}
+
+/// …and 設定 › サイドバー offers no other way to show them.
+pub(in crate::ui) const ITEM_LOOK: bool = false;
+
+pub(in crate::ui) fn item_look_card(_: &SidebarState, _: &Settings, _: &Context<Root>) -> Option<Div> {
     None
 }

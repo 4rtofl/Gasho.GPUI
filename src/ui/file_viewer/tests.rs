@@ -236,7 +236,8 @@ mod window {
     use gpui::{Entity, Modifiers, TestAppContext, TestDispatcher, VisualTestContext, px, size};
     use serde_json::json;
 
-    use super::super::super::parts::{Written, window_for_test};
+    use super::super::super::detail::layer_tests::Written;
+    use super::super::super::parts::window_for_test;
     use super::super::super::test_hub::{Reply, Server};
     use super::super::super::tests::root_for_test;
     use super::super::super::{Root, Screen};
@@ -814,7 +815,7 @@ mod window {
         type_text(&root, cx, "A");
         assert!(near(largest_row().1, [19.2, 33.6]));
         close(&root, cx);
-        assert_eq!(written.added.load(Ordering::Relaxed), 0);
+        assert_eq!(written.fonts_added(), 0);
     }
 
     // Condition 5 of #725.
