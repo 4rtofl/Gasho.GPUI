@@ -344,6 +344,24 @@ fn work_steps_view(
                 StepState::Current if !open => step_now(&row_key, &s.calls, drawn).map(IntoElement::into_any_element),
                 _ => None,
             };
+            let description = if s.calls.is_empty() {
+                description
+            } else {
+                // egpui's row takes the focus itself: it is marked inside it, from its title's line, above this, for Tab
+                // to bring it into view.
+                let id = format!("work-step-{row_key}");
+                let mark = drawn.detail.marks.stop(id.clone(), cx);
+                let row = mark
+                    .drawn(div().id(SharedString::from(id.clone())))
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .top(px(-24. * drawn.scale))
+                    .child(mark.mark(format!("{id}-mark").into()));
+                let description = div().relative().flex().flex_col().children(description).child(row);
+                Some(description.into_any_element())
+            };
             let opens = (!s.calls.is_empty()).then(|| {
                 let (card, step) = (turn_key.to_owned(), key.clone());
                 let content = state.drawn_open(&key, now).then(|| {
@@ -500,6 +518,8 @@ fn told_fold(key: &str, told: &str, open: bool, drawn: &Drawn<'_>, cx: &Context<
     };
     let scale = drawn.scale;
     let toggle = key.to_owned();
+    let id = SharedString::from(format!("working-told-{key}"));
+    let stop = drawn.detail.stops.stop(id.clone(), cx);
     let blocks = drawn.detail.transcript_cache.card_markdown(told);
     let body = div()
         .text_size(chat_px(14., scale))
@@ -514,7 +534,24 @@ fn told_fold(key: &str, told: &str, open: bool, drawn: &Drawn<'_>, cx: &Context<
             scale,
             cx,
         ));
-    div()
+    let fold = smooth_accordion(
+        id.clone(),
+        div()
+            .w_full()
+            .min_w_0()
+            .truncate()
+            .text_size(chat_px(14., scale))
+            .font_weight(FontWeight::NORMAL)
+            .line_height(relative(RELAXED))
+            .child(title),
+        open,
+        true,
+        cx.listener(move |this, _, _, cx| this.toggle_told(&toggle, cx)),
+        body,
+        cx,
+    )
+    .focus_handle(&stop.focus);
+    stop.drawn(div().id(SharedString::from(format!("{id}-line"))))
         .debug_selector(|| "working-told".into())
         .mt_2()
         .border_t_1()
@@ -522,22 +559,7 @@ fn told_fold(key: &str, told: &str, open: bool, drawn: &Drawn<'_>, cx: &Context<
         .pt(px(6.))
         .flex()
         .flex_col()
-        .child(smooth_accordion(
-            SharedString::from(format!("working-told-{key}")),
-            div()
-                .w_full()
-                .min_w_0()
-                .truncate()
-                .text_size(chat_px(14., scale))
-                .font_weight(FontWeight::NORMAL)
-                .line_height(relative(RELAXED))
-                .child(title),
-            open,
-            true,
-            cx.listener(move |this, _, _, cx| this.toggle_told(&toggle, cx)),
-            body,
-            cx,
-        ))
+        .child(fold)
 }
 
 /// The work the session runs in the background, in the conversation (`BackgroundList`), under `title`: each with how
@@ -796,6 +818,7 @@ mod window_tests {
 
     use super::super::super::anim;
     use super::super::super::parts::window_for_test;
+    use super::super::super::tab_stops::session_tests::{at, press_and_let_go, tab};
     use super::super::super::tests::{hub_event, root_for_test};
     use super::super::window_tests::{click, moving, redraw, set_with};
     use super::*;
@@ -1191,6 +1214,61 @@ mod window_tests {
         redraw(&root, cx);
         assert!(work_open(&root, cx).is_empty());
         assert!(!drawn(cx, "work-calls"));
+    }
+
+    /// Where Tab goes round the window, of the places that begin with `to`.
+    fn tab_through(root: &Entity<Root>, cx: &mut VisualTestContext, to: &str) -> Vec<String> {
+        let mut gone = Vec::new();
+        for _ in 0..40 {
+            tab(root, cx, false);
+            let now = at(root, cx);
+            if gone.first() == Some(&now) {
+                break;
+            }
+            gone.push(now);
+        }
+        gone.retain(|at| at.starts_with(to));
+        gone
+    }
+
+    // gasho-web's `Stepper`: the row of a step that has calls is a `<button>`, and Enter opens them.
+    #[test]
+    fn tab_comes_to_the_steps_with_calls_and_enter_opens_them() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, session("busy", false, false), Value::Array(working()));
+        let steps = tab_through(&root, cx, "step:work-step-");
+        assert_eq!(
+            steps,
+            ["step:work-step-0-0:読む", "step:work-step-0-1:書く"],
+            "not the one to come, which has none"
+        );
+        while at(&root, cx) != steps[1] {
+            tab(&root, cx, false);
+        }
+        assert!(work_open(&root, cx).is_empty());
+        press_and_let_go(&root, cx, "enter");
+        assert_eq!(work_open(&root, cx), ["1:書く"]);
+        assert!(drawn(cx, "work-calls"));
+        assert_eq!(at(&root, cx), steps[1], "open, it keeps the focus");
+    }
+
+    // gasho-web's `SmoothAccordionItem` is a `<button>`: Tab comes to what the agent wrote while it waits, and Enter
+    // unfolds it.
+    #[test]
+    fn tab_comes_to_what_the_waiting_agent_wrote_and_enter_unfolds_it() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, session("idle", true, false), conversation(false));
+        assert_eq!(
+            tab_through(&root, cx, "session:working-told"),
+            ["session:working-told-0"]
+        );
+        while at(&root, cx) != "session:working-told-0" {
+            tab(&root, cx, false);
+        }
+        press_and_let_go(&root, cx, "enter");
+        assert_eq!(state(&root, cx), (false, true), "open");
+        press_and_let_go(&root, cx, "enter");
+        assert_eq!(state(&root, cx), (false, false), "folded again");
     }
 
     // The ring shows only while the latest call of the step now runs.

@@ -10,7 +10,7 @@
 #![cfg_attr(not(feature = "canary"), allow(dead_code, unused_imports))]
 
 use gasho_gpui::automation::AutomationRun;
-use gasho_gpui::state::TranscriptTurn;
+use gasho_gpui::state::{RESULT_LOST, TranscriptTurn};
 use gasho_gpui::usage::iso_time;
 use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
 use serde_json::json;
@@ -20,7 +20,7 @@ use super::super::sidebar::heading::tests::{connect, connect_to};
 use super::super::sidebar::items;
 use super::super::theme::SECONDARY;
 use super::super::{
-    Live, Root, Route, Screen,
+    INPUT, Live, Root, Route, Screen,
     parts::window_for_test,
     tests::{hub_event, root_for_test},
 };
@@ -716,6 +716,151 @@ pub(super) fn answer(
         root.ws_event(hub_event(event), cx);
     });
     redraw(root, cx);
+}
+
+/// m1's connection to gasho-hub, as gasho-hub tells it.
+#[cfg(feature = "canary")]
+fn told_connected(root: &Entity<Root>, cx: &mut VisualTestContext, connected: bool) {
+    root.update(cx, |root, cx| {
+        // As before the first snapshot: the count of what waits would go to the app icon, over a real session bus.
+        live(root).machines.received = false;
+        let event = json!({"type": "machine", "machine": {
+            "id": "m1", "name": "box", "connected": connected, "canAutomations": true, "canReactions": true,
+            "sessions": [{"sessionId": "c1", "cwd": "/repo", "status": "idle", "managed": true, "automationId": "a1"}],
+            "automations": [
+                {"id": "a1", "name": "ci-fix", "enabled": true, "lastRunAt": T, "chatSessionId": "c1",
+                 "trigger": {"type": "schedule", "at": "09:00"}}
+            ]
+        }});
+        root.ws_event(hub_event(event), cx);
+        live(root).machines.received = true;
+    });
+    redraw(root, cx);
+}
+
+// gasho-web's `useAllRuns`: what ran while the working server alone was away was not told.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn the_records_of_a_working_server_are_read_again_once_it_is_back(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, Route::Automations);
+    let sent = root.update(cx, |root, cx| {
+        live(root).reaction_records = Default::default();
+        connect(root, "automation.runs", cx)
+    });
+    told_connected(&root, cx, true);
+    let wire = sent().expect("automation.runs");
+    answer(
+        &root,
+        cx,
+        &wire,
+        json!({"ok": true, "automationRuns": [run_json("r1", T)]}),
+    );
+    let shown = |cx: &mut VisualTestContext| {
+        root.update(cx, |root, _| {
+            let posts = live(root).reaction_records.posts("m1", "a1");
+            posts.iter().map(|r| r.id.clone()).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(shown(cx), ["r1"]);
+    told_connected(&root, cx, true);
+    assert_eq!(sent(), None, "read once while it is connected");
+
+    // Away while another screen shows, too.
+    root.update(cx, |root, cx| root.go(Route::Home, cx));
+    told_connected(&root, cx, false);
+    told_connected(&root, cx, true);
+    assert_eq!(sent(), None, "not until they are shown");
+    root.update(cx, |root, cx| root.go(Route::Automations, cx));
+    let wire = sent().expect("read again");
+    let read = json!({"ok": true, "automationRuns": [run_json("r2", T + HOUR), run_json("r1", T)]});
+    answer(&root, cx, &wire, read);
+    assert_eq!(shown(cx), ["r1", "r2"]);
+
+    told_connected(&root, cx, false);
+    assert_eq!(sent(), None, "not while it is away");
+    told_connected(&root, cx, true);
+    assert!(sent().is_some(), "read again on the screen");
+}
+
+// gasho-web's `RunsPane`: what was read shows until it is read again.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn the_records_read_before_a_working_server_was_away_show_as_they_are_read_again(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, Route::Automations);
+    let sent = root.update(cx, |root, cx| {
+        root.open_reaction_runs(cx);
+        live(root).reaction_records = Default::default();
+        connect(root, "automation.runs", cx)
+    });
+    told_connected(&root, cx, true);
+    let height = |cx: &mut VisualTestContext| {
+        redraw(&root, cx);
+        let reading = at(cx, "records-reading").is_some();
+        (!reading).then(|| at(cx, "records").expect("the records").size.height)
+    };
+    assert_eq!(height(cx), None, "read for the first time: nothing to show");
+    let wire = sent().expect("automation.runs");
+    let two = [run_json("r2", T + HOUR), run_json("r1", T)];
+    answer(&root, cx, &wire, json!({"ok": true, "automationRuns": two}));
+    let rows = height(cx).expect("the two read");
+
+    told_connected(&root, cx, false);
+    assert_eq!(height(cx), Some(rows), "away");
+    told_connected(&root, cx, true);
+    let wire = sent().expect("read again");
+    assert_eq!(height(cx), Some(rows), "being read again");
+    let three = [
+        run_json("r3", T + 2. * HOUR),
+        run_json("r2", T + HOUR),
+        run_json("r1", T),
+    ];
+    answer(&root, cx, &wire, json!({"ok": true, "automationRuns": three}));
+    assert!(height(cx).is_some_and(|h| h > rows), "with what ran meanwhile");
+}
+
+// 4rtofl/Gasho.Epic#1235 (8-12): the words of every other screen.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn what_was_asked_on_a_connection_lost_says_that_its_result_is_not_known(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, Route::Automations);
+    root.update(cx, |root, cx| {
+        let sent = connect(root, "automation.run", cx);
+        root.run_reaction("m1", "a1", cx);
+        sent().expect("automation.run");
+        root.reactions_connection_lost();
+        assert_eq!(root.reactions.error("m1/a1"), Some(RESULT_LOST));
+    });
+}
+
+#[cfg(feature = "canary")]
+fn run_json(id: &str, at: f64) -> serde_json::Value {
+    json!({"id": id, "automationId": "a1", "name": "ci-fix", "at": at, "event": {"kind": "manual", "at": at}})
+}
+
+// gasho-web's `Conversation`: 「{m.name} はオフラインです。…」 before all else, and the conversation back with its server.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn the_conversation_of_an_offline_working_server_says_so_in_its_place(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, Route::Automations);
+    assert!(at(cx, "composer-column").is_some(), "its conversation is open");
+    root.update(cx, |root, cx| root.set_value(INPUT, "書きかけ", cx));
+    told_connected(&root, cx, false);
+    assert!(at(cx, "reaction-offline").is_some());
+    assert!(at(cx, "composer-column").is_none());
+
+    // One whose conversation was not open is not waited for either.
+    root.update(cx, |root, cx| {
+        root.leave_reaction_chat(cx);
+        live(root).machines.list[0].automations.as_mut().unwrap()[0].chat_session_id = None;
+        root.sync_reactions(cx);
+    });
+    redraw(&root, cx);
+    assert!(at(cx, "reaction-offline").is_some());
+
+    told_connected(&root, cx, true);
+    assert!(at(cx, "reaction-offline").is_none());
+    assert!(at(cx, "composer-column").is_some());
+    root.update(cx, |root, cx| assert_eq!(root.value(INPUT, cx), "書きかけ"));
 }
 
 // The parent's 「`automation.chat` の失敗に「もう一度」を出す」 (gasho-web's `Conversation`): a conversation that could not
