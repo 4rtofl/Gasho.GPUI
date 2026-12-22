@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use gpui::{
-    Bounds, Entity, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, prelude::*, px, size,
+    Bounds, Entity, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
 };
 use serde_json::{Value, json};
 
@@ -159,7 +159,8 @@ fn a_number_tile_has_no_room_for_a_line_it_does_not_have() {
     assert_eq!(tile_height(json!({"label": "件数", "value": 9, "trend": []})), bare);
     assert_eq!(tile_height(json!({"label": "件数", "value": 9, "trend": [5]})), bare);
     let line = tile_height(json!({"label": "件数", "value": 9, "trend": [4, 9]}));
-    assert!(line > bare + px(40.), "the line: {line:?} over {bare:?}");
+    // `pt-3` and the line's 52px, in place of `pb-4`.
+    near(line - bare, px(12. + 52. - 16.));
 }
 
 // gasho-web's `rounded-[20px] ring-1 ring-[var(--cc-border)]`.

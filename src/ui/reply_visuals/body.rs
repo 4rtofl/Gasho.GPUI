@@ -601,8 +601,7 @@ fn stat(id: SharedString, s: &Value, spec: &Value, animate: bool) -> Stat {
             .trend(trend.iter().map(number).collect())
             .trend_labels(trend_labels(s, trend.len()));
     } else {
-        // Replace the empty sparkline and cancel the footer's pt-3.
-        card = card.footer(div().mt(px(-12.)));
+        card = card.reserve_sparkline(false);
     }
     Stat {
         id,
