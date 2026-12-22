@@ -437,12 +437,9 @@ pub fn render_home(
                 .items_center()
                 .gap_2()
                 .when(root.home_tiles.ids != TILE_IDS, |b| {
-                    b.child(
+                    b.child(focusable_button(
                         div()
                             .id("home-reset-order")
-                            .hover_group("home-reset-order")
-                            .track_focus(&root.home_tiles.reset.handle)
-                            .track_scroll(&root.home_tiles.reset.layout)
                             .flex()
                             .items_center()
                             .gap(px(6.))
@@ -452,25 +449,18 @@ pub fn render_home(
                             .tw_text_sm()
                             .text_color(MUTED_FG())
                             .cursor_pointer()
+                            .hover_group("home-reset-order")
                             .hover_now(|b| b.text_color(FOREGROUND()))
-                            .focus(|b| b.bg(SURFACE()).text_color(FOREGROUND()))
-                            .child({
-                                let lit = root.home_tiles.reset.handle.is_focused(window);
-                                icon("rotate-ccw", 16., rgb(if lit { FOREGROUND() } else { MUTED_FG() }))
-                                    .group_hover_now("home-reset-order", |s| s.text_color(FOREGROUND()))
-                            })
+                            .child(
+                                icon("rotate-ccw", 16., MUTED_FG())
+                                    .group_hover_now("home-reset-order", |s| s.text_color(FOREGROUND())),
+                            )
                             .child("並びを元に戻す")
-                            .tooltip(tooltip::text("タイルを最初の並びに戻します"))
-                            .on_click(cx.listener(|this, _, window, cx| this.reset_home_tiles(window, cx)))
-                            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                                if !event.keystroke.modifiers.modified()
-                                    && matches!(event.keystroke.key.as_str(), "enter" | "space")
-                                {
-                                    this.reset_home_tiles(window, cx);
-                                    cx.stop_propagation();
-                                }
-                            })),
-                    )
+                            .tooltip(tooltip::text("タイルを最初の並びに戻します")),
+                        &root.home_tiles.reset,
+                        |this, window, cx| this.reset_home_tiles(window, cx),
+                        cx,
+                    ))
                 })
                 .when(launch.is_none(), |b| {
                     let focus = buttons.borrow_mut().button(HEADER, "launch".into(), cx);
@@ -489,7 +479,6 @@ pub fn render_home(
                             .tw_text_sm()
                             .font_weight(FontWeight::MEDIUM)
                             .cursor_pointer()
-                            .hover_now(|b| b.opacity(0.9))
                             .child(icon("plus", 16., PRIMARY_FG()))
                             .child("新しいセッション"),
                         &focus,
@@ -1580,8 +1569,8 @@ fn render_notifications(
             m.drag_elastic = 0.35;
             m.drag_distance = 3.;
             m.drag_throw = true;
-            m.icon_gap = 8.;
-            m.description_line_height = None;
+            m.icon_gap = 10.;
+            m.description_line_height = Some(1.375);
             m.description_lines = Some(2);
             m.title_ellipsis = true;
             m.focus_as_border = true;
@@ -1881,10 +1870,13 @@ fn render_operations(
                     .debug_selector(|| "screen-operations".into())
                     .cursor_pointer()
                     .hover_now(|b| b.bg(white(0x0a)))
-                    .child(div().mt(px(2.)).child(icon(
-                        if shown { "chevron-down" } else { "chevron-right" },
+                    .child(div().mt(px(2.)).child(anim::chevron(
+                        SharedString::from(format!("screen-chevron-{key}")),
+                        anim::Turn::Quarter,
+                        shown,
                         14.,
                         NEUTRAL_500(),
+                        Tween::TRANSITION,
                     ))),
                 &focus,
                 move |this, _, cx| {
@@ -2839,6 +2831,27 @@ mod home_window_tests {
         press(&root, cx, 0);
         assert_eq!(stops(&root, cx).len(), 1);
         assert!(cx.debug_bounds("screen-calls").is_none());
+
+        // Its ▼ turns a quarter over 150ms as it closes (`transition-transform`, `-rotate-90`), from pointing down to
+        // pointing right.
+        let drawn_after = |root: &Entity<Root>, cx: &mut VisualTestContext, ms: u64| {
+            cx.executor().advance_clock(std::time::Duration::from_millis(ms));
+            redraw(root, cx);
+        };
+        press(&root, cx, 0);
+        let key = root.read_with(cx, |root, _| root.home_tiles.screen_open.iter().next().cloned());
+        let chevron = format!("screen-chevron-{}", key.expect("the open row"));
+        let turned = |cx: &mut VisualTestContext, degrees: u32| {
+            cx.debug_bounds(format!("{chevron}-turned-{degrees}").leak()).is_some()
+        };
+        drawn_after(&root, cx, 200);
+        assert!(turned(cx, 90), "open");
+        press(&root, cx, 0);
+        assert!(!turned(cx, 0), "not at once");
+        drawn_after(&root, cx, 75);
+        assert!(!turned(cx, 90) && !turned(cx, 0), "on its way");
+        drawn_after(&root, cx, 100);
+        assert!(turned(cx, 0), "closed");
 
         // A call opens the session.
         press(&root, cx, 0);

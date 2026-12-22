@@ -5,9 +5,9 @@
 use std::path::PathBuf;
 
 use gasho_gpui::attachment::{
-    AttachmentQueue, DedupKey, FileKind, IncomingFile, MAX_FILE_BYTES, MAX_FILES, MAX_THUMBNAIL_BYTES, MAX_TOTAL_BYTES,
-    MessagePart, SentAttachment, THUMBNAIL_EDGE_PX, allows_attachments, base64_encode, can_send,
-    downsample_bgra_to_bmp, empty_shell_input, format_bytes, guess_mime, image_dimensions, is_stop_shown, kind_of,
+    AttachmentQueue, DedupKey, FileKind, IncomingFile, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, MessagePart,
+    SentAttachment, THUMBNAIL_EDGE_PX, allows_attachments, base64_encode, can_send, downsample_bgra_to_bmp,
+    empty_shell_input, first_gif_frame, format_bytes, guess_mime, image_dimensions, is_stop_shown, kind_of,
     message_parts, read_local_batch, read_local_file, remote_file_name, sent_attachment, should_decode_thumbnail,
     summarize_problems, validate_send,
 };
@@ -236,7 +236,9 @@ fn shell_mode_rejects_attachments_and_send_validation() {
     assert!(!empty_shell_input("!ls"));
     assert!(!can_send("!", 0, false));
     assert!(can_send("!ls", 0, false));
-    assert!(!can_send("!ls", 1, false));
+    // Pressed, the send button says why (`flashError`).
+    assert!(can_send("!ls", 1, false));
+    assert!(!can_send("!", 1, false));
 
     // Stop button turns back into Send when attachments exist.
     assert!(is_stop_shown(true, true, "", 0));
@@ -490,17 +492,90 @@ fn thumbnail_bounds_and_bmp_downsampling() {
     assert_eq!(image_dimensions(Some("image/png"), &bomb_png), Some((20_000, 20_000)));
     assert!(!should_decode_thumbnail(Some("image/png"), &bomb_png));
 
-    // GIFs and oversize buffers are never decoded for preview thumbnails.
-    assert!(!should_decode_thumbnail(Some("image/gif"), b"GIF89a\x01\x00\x01\x00"));
+    // gasho-web previews every `image/` file: a photo of more than 4 MB, and one longer than 8192px.
     let mut big_png = png_header(100, 100);
-    big_png.resize(MAX_THUMBNAIL_BYTES + 1, 0);
-    assert!(!should_decode_thumbnail(Some("image/png"), &big_png));
+    big_png.resize(4 * 1024 * 1024 + 1, 0);
+    assert!(should_decode_thumbnail(Some("image/png"), &big_png));
+    assert!(should_decode_thumbnail(Some("image/png"), &png_header(16_000, 4_000)));
+    assert!(should_decode_thumbnail(Some("image/gif"), b"GIF89a\x01\x00\x02\x00"));
+    assert_eq!(
+        image_dimensions(Some("image/gif"), b"GIF89a\x01\x00\x02\x00"),
+        Some((1, 2))
+    );
+    // An SVG has no pixels: it is drawn as large as its thumbnail.
+    assert!(should_decode_thumbnail(Some("image/svg+xml"), b"<svg/>"));
+    assert!(!should_decode_thumbnail(Some("image/svg+xml"), b""));
+
+    // Every frame of an animated WebP is decoded: only a small one is.
+    let webp = |flags: u8, side: u32| {
+        let mut b = Vec::from(&b"RIFF\x16\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00"[..]);
+        b.extend_from_slice(&[flags, 0, 0, 0]);
+        b.extend_from_slice(&(side - 1).to_le_bytes()[..3]);
+        b.extend_from_slice(&(side - 1).to_le_bytes()[..3]);
+        b
+    };
+    assert_eq!(
+        image_dimensions(Some("image/webp"), &webp(0x02, 5_000)),
+        Some((5_000, 5_000))
+    );
+    assert!(should_decode_thumbnail(Some("image/webp"), &webp(0, 5_000)));
+    assert!(!should_decode_thumbnail(Some("image/webp"), &webp(0x02, 5_000)));
+    assert!(should_decode_thumbnail(Some("image/webp"), &webp(0x02, 500)));
 
     // Downsampling a 300x150 BGRA frame produces a 96x48 valid 24-bit BMP.
     let bgra = vec![0x80u8; 300 * 150 * 4];
     let bmp = downsample_bgra_to_bmp(&bgra, 300, 150, THUMBNAIL_EDGE_PX, 0x222222).unwrap();
     assert_eq!(image_dimensions(Some("image/bmp"), &bmp), Some((96, 48)));
     assert!(should_decode_thumbnail(Some("image/bmp"), &bmp));
+}
+
+#[test]
+fn a_tiff_tells_its_size_in_both_byte_orders() {
+    let tiff = |little: bool| {
+        let short = |n: u16| if little { n.to_le_bytes() } else { n.to_be_bytes() };
+        let long = |n: u32| if little { n.to_le_bytes() } else { n.to_be_bytes() };
+        let mut b = Vec::from(if little { *b"II" } else { *b"MM" });
+        b.extend(short(42));
+        b.extend(long(8));
+        b.extend(short(2));
+        // The width as a LONG, and the height as a SHORT.
+        b.extend([short(256), short(4)].concat());
+        b.extend([long(1), long(70_000)].concat());
+        b.extend([short(257), short(3)].concat());
+        b.extend(long(1));
+        b.extend([short(300), short(0)].concat());
+        b
+    };
+    for little in [true, false] {
+        assert_eq!(image_dimensions(Some("image/tiff"), &tiff(little)), Some((70_000, 300)));
+    }
+    assert_eq!(image_dimensions(Some("image/tiff"), &tiff(true)[..20]), None);
+}
+
+// gpui decodes every frame of a GIF, each as large as the picture: the thumbnail is of the first.
+#[test]
+fn the_first_frame_of_a_gif_is_a_gif_of_its_own() {
+    // 1px square, with a table of 2 colours.
+    let head = [&b"GIF89a\x01\x00\x01\x00\x80\x00\x00"[..], &[0xff, 0, 0, 0, 0, 0xff]].concat();
+    let looping = b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00";
+    let control = b"\x21\xf9\x04\x00\x0a\x00\x00\x00";
+    let image = b"\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00";
+    // The second has a table of its own.
+    let local = [
+        &b"\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x80"[..],
+        &[0; 6],
+        b"\x02\x02\x4c\x01\x00",
+    ]
+    .concat();
+    let one = [&head[..], looping, control, image, b"\x3b"].concat();
+    let two = [&head[..], looping, control, image, control, &local[..], b"\x3b"].concat();
+    assert_eq!(first_gif_frame(&two), Some(one.clone()));
+    assert_eq!(first_gif_frame(&one), Some(one.clone()));
+    let own_colours = [&head[..], &local[..], b"\x3b"].concat();
+    assert_eq!(first_gif_frame(&own_colours), Some(own_colours.clone()));
+    // Cut short, or with nothing drawn.
+    assert_eq!(first_gif_frame(&one[..one.len() - 4]), None);
+    assert_eq!(first_gif_frame(&[&head[..], b"\x3b"].concat()), None);
 }
 
 #[test]

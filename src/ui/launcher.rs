@@ -16,19 +16,22 @@ use gasho_gpui::folders::{
 use gasho_gpui::launch::{LaunchFlow, account_choices, agent_choices, launch_account, offers_agent_choice};
 use gasho_gpui::state::{AgentAccount, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo, Machines, agent_name};
 use gasho_gpui::usage::{account_usage_line, now_ms};
-use gpui::{AnyElement, App, Context, Entity, FocusHandle, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Context, Div, Entity, FocusHandle, Font, FontWeight, SharedString, Stateful, StyledText, TextRun,
+    Window, div, prelude::*, px,
+};
 
 use super::accounts::account_choice_name;
-use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
-use super::dialogs::{Control, DialogFocus, Stop, field_label, modal, notice_box, pressable_button};
+use super::anim::{self, GroupHoverExt, HoverColorsExt, Hovered, Slots};
+use super::dialogs::{
+    Control, DialogFocus, Stop, field_label, modal, notice_box, pressable_button, primary, secondary,
+};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
 use super::select::{OnPick, SelectOption, select};
 use super::theme::*;
-use super::{
-    CLONE_AS, CLONE_REPO, FOLDER, FOLDER_NAME, LAUNCH_NAME, Launcher, Live, Root, Screen, ScrollFocus, Tool, failed,
-};
+use super::{CLONE_AS, CLONE_REPO, FOLDER, FOLDER_NAME, LAUNCH_NAME, Launcher, Live, Root, Screen, ScrollFocus, Tool};
 
 /// The title of the form, on the home and in the dialog.
 const TITLE: &str = "新しいセッションを起動する";
@@ -307,16 +310,18 @@ fn content(
                 .flex_col()
                 .when(dialog, |b| b.gap_1())
                 .child(title)
-                .child(
-                    div()
-                        .tw_text_xs()
-                        .text_color(MUTED_FG())
-                        .child(if live.machines.list.iter().any(offers_agent_choice) {
-                            "working server でセッションを起動します。Gasho から入力できます。"
-                        } else {
-                            "working server で claude --remote-control を起動します。Gasho から入力でき、公式アプリからも操作できます。"
-                        }),
-                ),
+                .child(div().tw_text_xs().text_color(MUTED_FG()).child(
+                    if live.machines.list.iter().any(offers_agent_choice) {
+                        "working server でセッションを起動します。Gasho から入力できます。".into_any_element()
+                    } else {
+                        WithCommand {
+                            before: "working server で ".into(),
+                            command: "claude --remote-control",
+                            after: " を起動します。Gasho から入力でき、公式アプリからも操作できます。",
+                        }
+                        .into_any_element()
+                    },
+                )),
         )
         .child(close_button(&drawn));
     let body = match selected_machine(live, launcher) {
@@ -604,7 +609,7 @@ fn render_form(
                     .child(
                         tool_footer(child_path(&cwd, if name.is_empty() { "…" } else { &name })).child(
                             pressable_button(
-                                quiet_button(
+                                tool_action(
                                     "make-folder",
                                     if working == Some(Tool::Folder) {
                                         "作っています…"
@@ -634,10 +639,12 @@ fn render_form(
             folders = folders.child(
                 tool_panel()
                     .child(field_label("リポジトリ（owner/name か、GitHub の URL）").child(inputs[CLONE_REPO].clone()))
-                    .child(field_label("フォルダーの名前（任意。空ならリポジトリの名前）").child(inputs[CLONE_AS].clone()))
+                    .child(
+                        field_label("フォルダーの名前（任意。空ならリポジトリの名前）").child(inputs[CLONE_AS].clone()),
+                    )
                     .child(
                         tool_footer(child_path(&cwd, &target)).child(pressable_button(
-                            quiet_button(
+                            tool_action(
                                 "clone-here",
                                 if working == Some(Tool::Clone) {
                                     "clone しています…"
@@ -658,10 +665,11 @@ fn render_form(
                             |this, _, cx| this.clone_in_launcher(cx),
                         )),
                     )
-                    .child(div().tw_text_xs().text_color(MUTED_FG()).child(format!(
-                        "{} の GitHub CLI で gh repo clone します。gh のログインが要ります。大きいリポジトリでは数分かかります。",
-                        machine.name
-                    ))),
+                    .child(div().tw_text_xs().text_color(MUTED_FG()).child(WithCommand {
+                        before: format!("{} の GitHub CLI で ", machine.name),
+                        command: "gh repo clone",
+                        after: " します。gh のログインが要ります。大きいリポジトリでは数分かかります。",
+                    })),
             );
         }
         None => {}
@@ -701,7 +709,7 @@ fn render_form(
                 )
                 .when(shown, |b| {
                     b.child(pressable_button(
-                        quiet_button("pick-made", "このフォルダーを選ぶ", !busy),
+                        tool_action("pick-made", "このフォルダーを選ぶ", !busy),
                         drawn.get(Control::PickMade),
                         !busy,
                         cx,
@@ -851,20 +859,53 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, drawn: &Drawn) ->
                 .justify_end()
                 .gap_2()
                 .child(pressable_button(
-                    quiet_button("trust-cancel", "やめる", true),
+                    secondary("trust-cancel", "やめる", true),
                     drawn.get(Control::TrustCancel),
                     true,
                     cx,
                     |this, _, cx| this.cancel_trust(cx),
                 ))
                 .child(pressable_button(
-                    button("trust", "信頼して起動する", enabled),
+                    primary("trust", "信頼して起動する", enabled),
                     drawn.get(Control::Trust),
                     enabled,
                     cx,
                     |this, _, cx| this.trust_launch(cx),
                 )),
         )
+}
+
+/// A button of the form's tools (gasho-web's `cn(BUTTON_SECONDARY, "ml-auto h-8 shrink-0 px-3")`).
+fn tool_action(id: &'static str, label: &'static str, enabled: bool) -> Hovered<Stateful<Div>> {
+    secondary(id, label, enabled).ml_auto().h(px(32.)).px_3()
+}
+
+/// A line of the form with a command in it, which is in [`MONO`] (gasho-web's `<code className="font-mono">`).
+#[derive(IntoElement)]
+struct WithCommand {
+    before: String,
+    command: &'static str,
+    after: &'static str,
+}
+
+impl RenderOnce for WithCommand {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let Self { before, command, after } = self;
+        let style = window.text_style();
+        let mono = Font {
+            family: MONO.into(),
+            ..style.font()
+        };
+        let runs = vec![
+            style.to_run(before.len()),
+            TextRun {
+                font: mono,
+                ..style.to_run(command.len())
+            },
+            style.to_run(after.len()),
+        ];
+        StyledText::new(format!("{before}{command}{after}")).with_runs(runs)
+    }
 }
 
 /// How the launch form's field names an account: as among those to pick from, the default said so, and its `usage`
@@ -1070,10 +1111,12 @@ impl Root {
         };
         let path = result.path.clone().filter(|_| result.ok);
         let Some(path) = path else {
-            launcher.tool_error = Some(match tool {
-                Tool::Folder => failed("フォルダーを作れませんでした", result),
-                Tool::Clone => failed("clone できませんでした", result),
-            });
+            let otherwise = match tool {
+                Tool::Folder => "フォルダーを作れませんでした。",
+                Tool::Clone => "clone できませんでした。",
+            };
+            let said = result.error.as_deref().unwrap_or(otherwise);
+            launcher.tool_error = Some(said.to_owned().into());
             cx.notify();
             return;
         };
@@ -1128,11 +1171,12 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod window_tests {
+    use gasho_gpui::launch::Launch;
     use gpui::{TestAppContext, VisualTestContext, size};
     use serde_json::json;
 
     use super::super::parts::window_for_test;
-    use super::super::tests::root_for_test;
+    use super::super::tests::{hub_event, root_for_test};
     use super::super::{LaunchPlacement, Screen};
     use super::*;
 
@@ -1205,5 +1249,153 @@ mod window_tests {
         let cx = form(&mut app, 1280.);
         let button = cx.debug_bounds("launch").expect("起動する");
         assert_eq!(button.size.height, px(36.));
+    }
+
+    /// The launch form in its dialog on m1, whose folders are /a and /b; m2 has /c. Both can start Codex, and make
+    /// folders and clone.
+    fn form_of_two(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
+        let (root, cx) = window_for_test(app, |cx| {
+            let mut root = root_for_test("m1", "s1", cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            let agents = json!({"codex": {"canLaunch": true, "status": "available"}});
+            live.machines.list = serde_json::from_value(json!([
+                {"id": "m1", "name": "box", "connected": true, "canLaunch": true, "daemonVersion": "0.11.0",
+                 "folders": ["/a", "/b"], "agents": agents},
+                {"id": "m2", "name": "other", "connected": true, "canLaunch": true, "daemonVersion": "0.11.0",
+                 "folders": ["/c"], "agents": agents}
+            ]))
+            .unwrap();
+            root
+        });
+        cx.simulate_resize(size(px(1280.), px(1000.)));
+        root.update(cx, |root, cx| root.new_session(LaunchPlacement::Modal, cx));
+        cx.run_until_parked();
+        (root, cx)
+    }
+
+    // gasho-web's `onChange` of the working server (`views/launch.tsx`): the agent, the folder picked, Claude Code's
+    // question and what was told go back; what was typed and the tool open stay.
+    #[test]
+    fn another_working_server_keeps_what_was_typed_and_the_tool_open() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = form_of_two(&mut app);
+        let typed = [
+            (LAUNCH_NAME, "調べもの"),
+            (FOLDER, "/typed/here"),
+            (FOLDER_NAME, "docs"),
+            (CLONE_REPO, "owner/tool"),
+            (CLONE_AS, "tool-2"),
+        ];
+        cx.update(|window, cx| {
+            root.update(cx, |root, cx| {
+                root.pick_launch_agent(CODEX, cx);
+                root.pick_launch_folder(Some("/b".into()), cx);
+                root.toggle_tool(Tool::Clone, window, cx);
+                for (field, text) in typed {
+                    root.set_value(field, text, cx);
+                }
+            })
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("clone-here").is_some(), "the tool is open");
+        root.update(cx, |root, cx| {
+            let launcher = root.launcher_mut().unwrap();
+            launcher.account = Some("work".into());
+            launcher.flow = LaunchFlow::NeedsTrust {
+                launch: Launch::at("m1", "/b"),
+                warnings: vec![],
+            };
+            launcher.error = Some("起動できない理由".into());
+            launcher.tool_error = Some("clone できない理由".into());
+            launcher.made = vec![("m1".into(), "/b/made".into())];
+            launcher.made_notice = Some(("clone しました".into(), "/b/made".into(), true));
+            root.launcher_machine("m2", cx);
+        });
+        cx.run_until_parked();
+
+        assert!(cx.debug_bounds("clone-here").is_some(), "the tool stays open");
+        root.update(cx, |root, cx| {
+            for (field, text) in typed {
+                assert_eq!(root.value(field, cx), text);
+            }
+            assert_eq!(root.visible_fields(cx), &[LAUNCH_NAME, CLONE_REPO, CLONE_AS]);
+            assert_eq!(
+                root.launcher_cwd(cx),
+                Some(("m2".into(), "/c".into())),
+                "its first folder"
+            );
+            let launcher = root.launcher_mut().unwrap();
+            assert_eq!((launcher.agent, launcher.account.as_ref()), (None, None));
+            assert_eq!(launcher.flow, LaunchFlow::Idle);
+            assert_eq!((&launcher.error, &launcher.tool_error), (&None, &None));
+            assert!(launcher.made_notice.is_none());
+            assert_eq!(launcher.made_on("m1"), ["/b/made"], "offered again on m1");
+
+            // The folder typed is there again once one is to be typed.
+            root.pick_launch_folder(None, cx);
+            assert_eq!(root.launcher_cwd(cx), Some(("m2".into(), "/typed/here".into())));
+        });
+    }
+
+    // gasho-web's `r.error ?? "起動できませんでした。"`, `… "フォルダーを作れませんでした。"` and `… "clone できませんでした。"`.
+    #[test]
+    fn a_refusal_is_told_as_the_server_says_it_else_in_gasho_web_s_words() {
+        for error in [Some("owner/none というリポジトリは見つかりません"), None] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = form_of_two(&mut app);
+            root.update(cx, |root, cx| {
+                let mut refused = |root: &mut Root, id: &str| {
+                    root.ws_event(
+                        hub_event(json!({
+                            "type": "command.result", "requestId": id, "machine": "m1",
+                            "result": {"ok": false, "error": error}
+                        })),
+                        cx,
+                    )
+                };
+                let launcher = root.launcher_mut().unwrap();
+                launcher.flow.sent(Launch::at("m1", "/a"), "launch".into(), false);
+                refused(root, "launch");
+                let said = root.launcher_mut().unwrap().error.take();
+                assert_eq!(said.as_deref(), Some(error.unwrap_or("起動できませんでした。")));
+                for (tool, otherwise) in [
+                    (Tool::Folder, "フォルダーを作れませんでした。"),
+                    (Tool::Clone, "clone できませんでした。"),
+                ] {
+                    root.launcher_mut().unwrap().working = Some((tool, "tool".into()));
+                    refused(root, "tool");
+                    let said = root.launcher_mut().unwrap().tool_error.take();
+                    assert_eq!(said.as_deref(), Some(error.unwrap_or(otherwise)), "{tool:?}");
+                }
+            });
+        }
+    }
+
+    // gasho-web's `sendCommand` answers what it cannot send with the reason alone.
+    #[test]
+    fn a_launch_that_cannot_be_sent_says_only_why() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = form_of_two(&mut app);
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &root.screen else {
+                panic!("expected connected screen");
+            };
+            let launch = Launch::at("m1", "/a");
+            let why = live
+                .send(&launch.message("r", false, &live.machines))
+                .expect_err("no gasho-hub in a test")
+                .to_string();
+            root.launch(cx);
+            let launcher = root.launcher_mut().unwrap();
+            assert_eq!(launcher.error.take().as_deref(), Some(why.as_str()));
+            launcher.flow = LaunchFlow::NeedsTrust {
+                launch,
+                warnings: vec![],
+            };
+            root.trust_launch(cx);
+            assert_eq!(root.launcher_mut().unwrap().error.as_deref(), Some(why.as_str()));
+        });
     }
 }

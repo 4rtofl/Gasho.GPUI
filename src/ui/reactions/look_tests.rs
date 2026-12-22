@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use gasho_gpui::automation::event_text;
 use gasho_gpui::local_time;
+use gasho_gpui::motion::Tween;
 use gasho_gpui::turns;
 use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::{Value, json};
@@ -17,17 +18,29 @@ use serde_json::{Value, json};
 use super::super::REACTION_NAME;
 use super::super::automations::Column;
 use super::super::dialogs::{Control, Dialog, Stop};
-use super::super::input::TextInput;
+use super::super::input::{InputEvent, TextInput};
 use super::super::markdown_view::COPIED_FOR;
 use super::super::sidebar::heading::tests::{connect, connect_to};
 use super::super::tooltip::said_over;
 use super::super::{Root, Route, Screen};
+use super::EMOJIS;
 use super::screen_tests::{HOUR, T, answer, at, live, redraw, run, turn, window};
 
 fn click(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str) {
     let on = at(cx, selector).unwrap_or_else(|| panic!("{selector} is drawn"));
     cx.simulate_click(on.center(), Modifiers::none());
     redraw(root, cx);
+}
+
+/// The name field heard as `Root::new` hears its fields, which the tests' window does not: Enter, Tab and what is typed.
+fn hear_the_name(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    root.update_in(cx, |root, window, cx| {
+        let field = root.inputs[REACTION_NAME].clone();
+        cx.subscribe_in(&field, window, |root, _, event: &InputEvent, window, cx| {
+            root.input_event(REACTION_NAME, event, window, cx)
+        })
+        .detach();
+    });
 }
 
 /// The dialog of a new Reaction, opened with its name field ready to type in.
@@ -80,6 +93,7 @@ fn a_name_there_already_is_said_as_it_is_typed_and_cannot_be_sent(app: &mut Test
     const PROBLEM: &str = "reaction-dialog-problem-この working server に、同じ名前の Reaction があります。";
     let (root, cx) = window(app, 1280., true, Route::Automations);
     let sent = root.update(cx, |root, cx| connect(root, "automation.create", cx));
+    hear_the_name(&root, cx);
     new_reaction(&root, cx);
     assert!(at(cx, PROBLEM).is_none());
     assert!(!can_send(&root, cx), "no name yet");
@@ -127,6 +141,7 @@ fn a_name_too_long_is_said_and_cannot_be_sent(app: &mut TestAppContext) {
 fn why_it_was_refused_goes_as_the_name_is_typed_again(app: &mut TestAppContext) {
     let (root, cx) = window(app, 1280., true, Route::Automations);
     let sent = root.update(cx, |root, cx| connect(root, "automation.create", cx));
+    hear_the_name(&root, cx);
     new_reaction(&root, cx);
     cx.simulate_input("nightly");
     cx.simulate_keystrokes("enter");
@@ -309,6 +324,7 @@ fn the_button_says_it_is_being_removed_until_the_answer_comes(app: &mut TestAppC
 #[gpui::test]
 fn an_emoji_not_offered_has_its_own_cell_at_the_end(app: &mut TestAppContext) {
     let (root, cx) = window(app, 1280., true, Route::Automations);
+    hear_the_name(&root, cx);
     let edit = |root: &Entity<Root>, cx: &mut VisualTestContext| {
         root.update_in(cx, |root, window, cx| {
             root.open_reaction_dialog(Some(("m1".into(), "a1".into())), window, cx)
@@ -329,7 +345,14 @@ fn an_emoji_not_offered_has_its_own_cell_at_the_end(app: &mut TestAppContext) {
         live(root).machines.list[0].automations.as_mut().unwrap()[0].emoji = Some("🦀".into())
     });
     edit(&root, cx);
-    assert!(at(cx, "reaction-emoji-23").is_some(), "after the 23 offered");
+    // Until the dialog has come in: as it starts to, it is transparent, and gpui keeps no quad of what cannot be seen.
+    cx.executor().advance_clock(Tween::ANIMATE_IN.duration);
+    redraw(&root, cx);
+    let elsewhere = at(cx, "reaction-emoji-23").expect("after the 23 offered");
+    // The one above it: gpui rounds the edges of each to the screen's pixels, so that columns of one width differ by one.
+    let above = at(cx, "reaction-emoji-15").expect("offered");
+    assert_eq!(elsewhere.left(), above.left(), "under it");
+    assert_eq!(elsewhere.size, above.size, "as wide, alone in its row");
     let picked_look = border_alpha(cx, "reaction-emoji-23");
     assert!(picked_look > 0., "shown as the one picked");
     click(&root, cx, "reaction-emoji-0");
@@ -340,9 +363,11 @@ fn an_emoji_not_offered_has_its_own_cell_at_the_end(app: &mut TestAppContext) {
     root.update_in(cx, |root, window, cx| {
         window.focus(&root.focus(REACTION_NAME, cx), cx);
     });
-    cx.simulate_keystrokes("tab left right");
-    redraw(&root, cx);
-    assert_eq!(picked(&root, cx).as_deref(), Some("🦀"));
+    for (keys, emoji) in [("tab", "🦀"), ("left", EMOJIS[22]), ("right", "🦀")] {
+        cx.simulate_keystrokes(keys);
+        redraw(&root, cx);
+        assert_eq!(picked(&root, cx).as_deref(), Some(emoji), "{keys}");
+    }
 }
 
 // 6-27 (gasho-web's form): the working server it is made on, then its name, then its emoji.
@@ -351,7 +376,7 @@ fn a_new_reaction_asks_its_working_server_then_its_name_then_its_emoji(app: &mut
     let (root, cx) = window(app, 1280., true, Route::Automations);
     and_working_servers(&root, cx, &[("m2", "mini")]);
     new_reaction(&root, cx);
-    let server = at(cx, "reaction-server").expect("two working servers: which one");
+    let server = at(cx, "reaction-server-field").expect("two working servers: which one");
     let name = at(cx, "reaction-dialog-glyph").expect("its glyph, beside its name");
     let emoji = at(cx, "reaction-emoji-none").expect("the emoji");
     assert!(server.bottom() < name.top(), "{server:?} over {name:?}");
