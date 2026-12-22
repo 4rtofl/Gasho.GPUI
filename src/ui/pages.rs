@@ -2,7 +2,8 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The worktree landing page, the page of a session that is not shown, and the bands above the page.
+//! The worktree landing page, the page of a session that is not shown, the bands above the page, and the padding of
+//! the pages.
 
 use crate::ui::theme::rgb;
 use gasho_gpui::hub::ProtocolMismatch;
@@ -17,6 +18,14 @@ use super::scrollbar::ScrollbarsExt;
 use super::theme::*;
 use super::{Live, OutsideBanner, Popover, Root, Route, session_tabs};
 
+/// The padding round a page's content, gasho-web's `p-4 md:p-6` (the home, the automations, the accounts and the
+/// Reactions' records): 16 in a window narrower than [`super::sidebar::NARROW`], 24 from there.
+pub(super) fn padding(narrow: bool) -> f32 {
+    if narrow { 16. } else { 24. }
+}
+
+/// The page of a worktree, in a window `narrow` or not.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_worktree(
     live: &Live,
     route_machine: &str,
@@ -24,6 +33,7 @@ pub(super) fn render_worktree(
     popover: Option<Popover>,
     outside_banner: Option<OutsideBanner>,
     layers: RootLayers,
+    narrow: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let machine = entry
@@ -76,7 +86,7 @@ pub(super) fn render_worktree(
     div()
         .flex_1().min_w_0().h_full().flex().flex_col()
         .when_some(outside_banner, |b, banner| b.child(session_tabs::render_outside_banner(banner, super::window_controls::shown(), cx)))
-        .when_some(machine, |b, machine| b.child(session_tabs::render_worktree_tabs(live, machine, popover, layers, cx)))
+        .when_some(machine, |b, machine| b.child(session_tabs::render_worktree_tabs(live, machine, popover, layers, narrow, cx)))
         .child(div().id("worktree-page").flex_1().min_h_0().overflow_y_scroll().child(
             div().mx_auto().w_full().max_w(px(768.)).p_6().flex().flex_col().gap_4().tw_text_sm().text_color(MUTED_FG())
                 .child(home_link("worktree-home", SPACED, cx))

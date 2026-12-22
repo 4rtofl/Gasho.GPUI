@@ -396,15 +396,24 @@ impl Root {
     }
 }
 
-pub(super) fn render(live: &Live, page: &Automations, width: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
+/// The screen, `width` wide, in a window `narrow` or not.
+pub(super) fn render(
+    live: &Live,
+    page: &Automations,
+    width: f32,
+    narrow: bool,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let machines = with_automations(live);
     let many = machines.len() > 1;
     let clock = &Clock::new(now_ms());
+    let padding = super::pages::padding(narrow);
     let content = div()
+        .debug_selector(|| "automations-content".into())
         .w_full()
         .max_w(px(768.))
         .mx_auto()
-        .p_6()
+        .p(px(padding))
         .flex()
         .flex_col()
         .gap_6()
@@ -432,7 +441,7 @@ pub(super) fn render(live: &Live, page: &Automations, width: f32, cx: &Context<R
             });
         content
             .child(list)
-            .child(runs_section(live, page, width - 48. < CARDS_BELOW, clock, cx))
+            .child(runs_section(live, page, width - 2. * padding < CARDS_BELOW, clock, cx))
     };
     div()
         .id("automations")
@@ -695,6 +704,7 @@ pub(super) fn records(
     cx: &Context<Root>,
 ) -> Div {
     let section = div()
+        .debug_selector(|| "records".into())
         .flex()
         .flex_col()
         .gap_3()
@@ -738,6 +748,7 @@ fn table(
         .gap_3()
         .child(
             div()
+                .debug_selector(|| "records-search".into())
                 .flex()
                 .items_center()
                 .flex_1()
@@ -755,6 +766,7 @@ fn table(
         )
         .child(
             div()
+                .debug_selector(|| "records-count".into())
                 .flex_none()
                 .text_size(px(12.5))
                 .tabular_nums()
@@ -1347,5 +1359,57 @@ mod tests {
                 Some("変えられませんでした。")
             );
         });
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod window_tests {
+    use gpui::{TestAppContext, size};
+    use serde_json::json;
+
+    use super::super::parts::window_for_test;
+    use super::super::tests::root_for_test;
+    use super::*;
+
+    // The parent's 2 and 3: gasho-web's `AutomationsView` is `p-4 md:p-6`, 16px in from its page in a window narrower
+    // than 768px and 24px from there, by the window's width. Its records' `DataTable` makes the search box `h-10
+    // text-[16px]` and hides the count only below `sm` (640px), narrower than any window of Gasho's (720px at the
+    // least): so at 720px, the search box is 36px high, with the count beside it.
+    #[test]
+    fn the_screen_is_16px_in_below_768px_and_24px_from_there_and_its_search_is_as_from_640px() {
+        for (width, padding) in [(720., 16.), (767., 16.), (768., 24.), (1280., 24.)] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window_for_test(&mut app, |cx| {
+                let mut root = root_for_test("m1", "s1", cx);
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!("the tests' window is connected")
+                };
+                live.machines.list = serde_json::from_value(json!([{
+                    "id": "m1", "name": "box", "connected": true, "canAutomations": true,
+                    "automations": [{"id": "a1", "name": "ci-fix", "enabled": true}]
+                }]))
+                .expect("a machine");
+                live.machines.received = true;
+                root.go(Route::Automations, cx);
+                root.automations.runs = Some(Vec::new());
+                root
+            });
+            cx.simulate_resize(size(px(width), px(900.)));
+            for _ in 0..2 {
+                root.update(cx, |_, cx| cx.notify());
+                cx.run_until_parked();
+            }
+            let content = cx.debug_bounds("automations-content").expect("the screen is drawn");
+            let records = cx.debug_bounds("records").expect("its records are drawn");
+            let padding = px(padding);
+            assert_eq!(
+                (records.left() - content.left(), content.right() - records.right()),
+                (padding, padding),
+                "{width}"
+            );
+            let search = cx.debug_bounds("records-search").expect("the search box is drawn");
+            assert_eq!(search.size.height, px(36.), "{width}");
+            assert!(cx.debug_bounds("records-count").is_some(), "{width}");
+        }
     }
 }

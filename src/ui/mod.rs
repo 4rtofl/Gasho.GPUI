@@ -5346,7 +5346,12 @@ impl Render for Root {
         }
         let window_width = f32::from(window.viewport_size().width);
         self.sidebar.window_height = f32::from(window.viewport_size().height);
+        let was_narrow = self.sidebar.narrow;
         self.sidebar.fit(window_width);
+        // With nothing picked, the Reactions' screen opens a conversation on a computer's window alone.
+        if self.sidebar.narrow != was_narrow && self.reactions_open() {
+            self.sync_reactions(cx);
+        }
         // The list beside the アカウント button goes with it as the window narrows: the drawer has none.
         if self.sidebar.narrow && self.accounts.open {
             self.close_accounts(cx);
@@ -5530,7 +5535,8 @@ impl Render for Root {
                 let entry = live.machines.list.worktrees().iter().find(|e| e.key == key);
                 let outside_banner = self.outside_banner_for(live, machine, path);
                 let layers = self.parts.layers();
-                pages::render_worktree(live, machine, entry, self.popover, outside_banner, layers, cx)
+                let narrow = self.sidebar.narrow;
+                pages::render_worktree(live, machine, entry, self.popover, outside_banner, layers, narrow, cx)
                     .into_any_element()
             }
             (Route::Devices, _, _) => {
@@ -5546,7 +5552,7 @@ impl Render for Root {
                 reactions::render(self, live, f32::from(window.viewport_size().width), main_width, cx)
             }
             (Route::Automations, _, _) => {
-                automations::render(live, &self.automations, main_width, cx).into_any_element()
+                automations::render(live, &self.automations, main_width, self.sidebar.narrow, cx).into_any_element()
             }
             #[cfg(feature = "just-chat")]
             (Route::JustChat, _, _) => just_chat::render(self, live, f32::from(window.viewport_size().width), cx),

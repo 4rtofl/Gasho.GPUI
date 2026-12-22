@@ -43,6 +43,7 @@ use super::badge;
 use super::focus_ring::{self, FocusRingExt};
 use super::heatmap::activity_heatmap;
 use super::icons::icon;
+use super::pages;
 use super::screens::{self, SenjuOps};
 use super::scrollbar::ScrollbarsExt;
 use super::sortable::{Mode, Sorter};
@@ -62,9 +63,8 @@ const METER_EMERALD: u32 = 0x10b981;
 /// A meter's fill as its share changes (`transition-[width] duration-500`, `stat-card.tsx`, `memory-meters.tsx`).
 const METER: Tween = Tween::TRANSITION.lasting(500);
 const GAP: f32 = 16.;
-/// The home's content is at most this wide (`max-w-7xl`), with 24 around it.
+/// The home's content is at most this wide (`max-w-7xl`), with [`pages::padding`] round it.
 const MAX_WIDTH: f32 = 1280.;
-const PADDING: f32 = 24.;
 /// Sessions shown before "すべて表示".
 const SESSIONS_SHOWN: usize = 9;
 const OPERATIONS_SHOWN: usize = 6;
@@ -341,9 +341,9 @@ fn now() -> f64 {
         .map_or(0., |d| d.as_millis() as f64)
 }
 
-/// The home's content width when the right of the window is `main` wide.
-pub fn content_width(main: f32) -> f32 {
-    main.min(MAX_WIDTH) - 2. * PADDING
+/// The home's content width when the right of the window is `main` wide, in a window `narrow` or not.
+pub fn content_width(main: f32, narrow: bool) -> f32 {
+    main.min(MAX_WIDTH) - 2. * pages::padding(narrow)
 }
 
 /// The columns of the grid: as many as hold 210 each with the gaps between them, two at the least.
@@ -394,7 +394,8 @@ pub fn render_home(
 ) -> impl IntoElement + use<> {
     let machines = &live.machines.list;
     let now = now();
-    let width = content_width(main_width);
+    let narrow = root.sidebar.narrow;
+    let width = content_width(main_width, narrow);
     let columns = columns(width);
     let column_width = (width - GAP * (columns - 1) as f32) / columns as f32;
     let tile_width = |size: Size| {
@@ -412,6 +413,7 @@ pub fn render_home(
     buttons.borrow_mut().redraw();
 
     let header = div()
+        .debug_selector(|| "home-header".into())
         .flex()
         .flex_wrap()
         .items_end()
@@ -812,15 +814,17 @@ pub fn render_home(
         }));
     div()
         .id("home")
+        .debug_selector(|| "home".into())
         .size_full()
         .overflow_y_scroll()
         .track_scroll(&root.home_scroll)
         .child(
             div()
+                .debug_selector(|| "home-content".into())
                 .w_full()
                 .max_w(px(MAX_WIDTH))
                 .mx_auto()
-                .p(px(PADDING))
+                .p(px(pages::padding(narrow)))
                 .flex()
                 .flex_col()
                 .gap_4()
@@ -2631,6 +2635,38 @@ mod home_window_tests {
         root.update(cx, |root, cx| root.go(Route::Devices, cx));
         redraw(&root, cx);
         assert_eq!(at(&root, cx).1, px(0.), "the devices, from their top");
+    }
+
+    // gasho-web's `p-4 md:p-6` round the home: 16px in a window narrower than 768px, 24px from there, by the window's
+    // width (the media query), not the page's. Its columns (`@container/home`) share what is left inside it.
+    #[test]
+    fn the_home_is_16px_in_from_its_page_below_768px_and_24px_from_there() {
+        // The window's width, the padding, and the columns of the tiles in what is left.
+        for (width, padding, columns) in [(720., 16., 3.), (767., 16., 3.), (768., 24., 2.), (1280., 24., 4.)] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = home(&mut app, true);
+            cx.simulate_resize(gpui::size(px(width), px(900.)));
+            redraw(&root, cx);
+            redraw(&root, cx);
+            let page = cx.debug_bounds("home").expect("the home is drawn");
+            let content = cx.debug_bounds("home-content").expect("its content is drawn");
+            let header = cx.debug_bounds("home-header").expect("its header is drawn");
+            let busy = cx.debug_bounds("home-tile-busy").expect("a number tile is drawn");
+            let padding = px(padding);
+            assert_eq!(content.origin, page.origin, "{width}");
+            assert_eq!(
+                (header.left() - content.left(), header.top() - content.top()),
+                (padding, padding),
+                "{width}"
+            );
+            assert_eq!(busy.left(), header.left(), "{width}");
+            // On half pixels.
+            let column = (page.size.width - padding * 2. - px(GAP) * (columns - 1.)) / columns;
+            assert!(
+                (busy.size.width - column).abs() <= px(0.5),
+                "{width}: {busy:?}, {column:?} wide"
+            );
+        }
     }
 
     // gasho-web's `<Tile className="px-2 pb-2">` of the notifications: 16px over the cards, as any tile's, and 8px at

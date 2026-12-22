@@ -149,7 +149,7 @@ pub fn render(
                             cx,
                         ))
                         .when(!chat, |b| {
-                            b.child(render_hints(machine, session, detail, input, cx))
+                            b.children(render_hints(machine, session, detail, input, view.narrow, cx))
                                 .children(render_status(machine, session, detail, pages.is_some()))
                                 .children(view.unsent.map(|unsent| render_unsent(unsent, cx)))
                         })
@@ -2493,9 +2493,10 @@ fn render_prompt(
     let can_attach =
         managed && machine.connected && allow_attachments && !shell && attachments_len < attachment::MAX_FILES;
     let session_buttons = matches!(toolbar.buttons, Buttons::Session(_));
-    // A chat's box has no hints under it: it says how long the text is beside its send button once near the limit.
+    // A chat's box has no hints under it, nor a session's in a narrow window: it says how long the text is beside its
+    // send button once near the limit.
     let count = input_len(&text);
-    let near_limit = !session_buttons && count > MAX_INPUT * 85 / 100;
+    let near_limit = (!session_buttons || view.narrow) && count > MAX_INPUT * 85 / 100;
     // The model and effort buttons: the session screen's (gasho-web's `Composer`, with the effort level in a menu), or
     // a chat's. Neither is pressed while the working server is offline (`disabled={offline}`).
     let pickers = match &toolbar.buttons {
@@ -3164,13 +3165,20 @@ fn render_unsent(unsent: super::detail::UnsentView, cx: &Context<Root>) -> impl 
         .child(styled)
 }
 
+/// The line under the box: the keys that send and the count, or the box's own error. In a `narrow` window, the error
+/// alone, none without it (gasho-web's session screen on a phone: `showCount={!phone}`, `hint={phone ? false :
+/// undefined}`), the count beside the send button near the limit ([`render_prompt`]).
 fn render_hints(
     machine: &MachineInfo,
     session: &SessionInfo,
     detail: &Detail,
     input: Entity<TextInput>,
+    narrow: bool,
     cx: &Context<Root>,
-) -> impl IntoElement + use<> {
+) -> Option<impl IntoElement + use<>> {
+    if narrow && session.managed && detail.send_failed.is_none() {
+        return None;
+    }
     let text = input.read(cx).text();
     let count = input_len(text);
     let shell = session.allows_shell(machine) && is_shell_input(text);
@@ -3233,7 +3241,7 @@ fn render_hints(
             .child("Gasho から起動したセッションではないため、入力を送信できません")
             .into_any_element()
     };
-    div()
+    let line = div()
         .debug_selector(|| "hints".into())
         .min_h(px(24.))
         .flex()
@@ -3245,9 +3253,10 @@ fn render_hints(
         .tw_text_xs()
         .text_color(NEUTRAL_500())
         .child(left)
-        .when(session.managed, |b| {
+        .when(session.managed && !narrow, |b| {
             b.child(
                 div()
+                    .debug_selector(|| "hints-count".into())
                     .flex_none()
                     .tabular_nums()
                     // gasho-web's `over && "text-rose-500"`: red only past the limit.
@@ -3258,7 +3267,8 @@ fn render_hints(
                     }))
                     .child(format!("{count}/{MAX_INPUT}")),
             )
-        })
+        });
+    Some(line)
 }
 
 /// Preview chips for files attached to the composer, matching gasho-web's `PromptInput` (egpui's [`PromptChips`]): the
@@ -3470,12 +3480,17 @@ mod chat_box_tests {
 
     /// A window 1200px wide on the session s1, idle, with what `session` says of it besides.
     fn window(app: &mut TestAppContext, session: Value) -> (Entity<Root>, &mut VisualTestContext) {
+        window_at(app, 1200., session)
+    }
+
+    /// [`window`], `width` wide.
+    fn window_at(app: &mut TestAppContext, width: f32, session: Value) -> (Entity<Root>, &mut VisualTestContext) {
         let (root, cx) = window_for_test(app, move |cx| {
             let mut root = root_for_test("m1", "s1", cx);
             set_session(&mut root, &session);
             root
         });
-        cx.simulate_resize(size(px(1200.), px(900.)));
+        cx.simulate_resize(size(px(width), px(900.)));
         cx.run_until_parked();
         (root, cx)
     }
@@ -3563,6 +3578,50 @@ mod chat_box_tests {
         assert_eq!(count.right() + px(8.), send.left());
         // `text-[11.5px]` on the page's lines of 1.5 (17.25px), on whole pixels.
         assert_eq!(count.size.height, px(17.));
+    }
+
+    // gasho-web's session screen in a window narrower than `DESKTOP` (768px): `PromptInput` with `showCount={!phone}` and
+    // `hint={phone ? false : undefined}`. Under the box, no line of the keys and the count: what the session says follows
+    // the box (`mt-1.5`), and the count shows beside the send button once the text passes 85% of the limit
+    // (`nearLimit && !showCount`). The box's own error still takes the line (`min-h-[1.5rem] pt-2`), with no count. From
+    // 768px, the line of the keys and the count, and none beside the send button.
+    #[test]
+    fn below_768px_the_box_has_no_keys_nor_count_under_it_and_the_count_shows_beside_send_near_the_limit() {
+        for width in [720., 767.] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window_at(&mut app, width, json!({"pendingInputs": 1}));
+            let message_box = bounds(&root, "message-box", cx).expect("the box is drawn");
+            assert!(cx.debug_bounds("hints").is_none(), "{width}");
+            let status = cx.debug_bounds("session-status").expect("the status is drawn");
+            assert_eq!(status.top(), message_box.bottom() + px(6.), "{width}");
+            type_in(&root, &"a".repeat(17_000), cx);
+            assert!(bounds(&root, "chat-count", cx).is_none(), "{width}");
+            type_in(&root, &"a".repeat(17_001), cx);
+            let count = bounds(&root, "chat-count", cx).expect("the count is drawn");
+            let send = cx.debug_bounds("send").expect("the send button is drawn");
+            assert_eq!(count.right() + px(8.), send.left(), "{width}");
+            assert!(cx.debug_bounds("hints").is_none(), "{width}");
+
+            let failed: CommandResult =
+                serde_json::from_value(json!({"ok": false, "error": "セッションが見つかりません。"}))
+                    .expect("a result");
+            root.update(cx, |root, cx| {
+                root.sending_inputs.push(Sending::for_test(("m1", "s1"), "r1", "hi"));
+                root.handle_input_result("r1", &failed, cx);
+            });
+            let message_box = bounds(&root, "message-box", cx).expect("the box is drawn");
+            let line = cx.debug_bounds("hints").expect("the error's line");
+            assert_eq!(line.top(), message_box.bottom(), "{width}");
+            assert!(cx.debug_bounds("send-failed").is_some(), "{width}");
+            assert!(cx.debug_bounds("hints-count").is_none(), "{width}");
+        }
+
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_at(&mut app, 768., json!({}));
+        assert!(bounds(&root, "hints", cx).is_some());
+        assert!(cx.debug_bounds("hints-count").is_some());
+        type_in(&root, &"a".repeat(17_001), cx);
+        assert!(bounds(&root, "chat-count", cx).is_none(), "it is under the box");
     }
 
     // gasho-web's PromptInput says 「送れませんでした。入力は欄に戻しました。」 for 5 seconds on its line under the box,

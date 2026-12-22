@@ -347,7 +347,8 @@ fn with_run(runs: &mut Vec<RunRow>, machine: &str, run: AutomationRun) {
 /// What the right of the Reactions screen shows (gasho-web's route `automations`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) enum Pane {
-    /// Nothing picked: the conversation opened last, else the Reaction that ran last, else the screen with none.
+    /// Nothing picked: on a computer's window, the conversation opened last, else the first Reaction of the list
+    /// ([`Reactions::picked`]); else the screen with none.
     #[default]
     Latest,
     /// The records of the runs (`#/automations/runs`).
@@ -439,18 +440,20 @@ impl Reactions {
         (self.waiting.values()).any(|ask| matches!(ask, Ask::Chat { machine: m, id: i } if m == machine && i == id))
     }
 
-    /// The Reaction the pane shows the conversation of, among `list`: the one picked, else the one opened last, else the
-    /// one that ran last.
-    pub(super) fn picked<'a>(&self, list: &[Listed<'a>]) -> Option<Listed<'a>> {
+    /// The Reaction the pane shows the conversation of, among `list`: the one picked; with none picked, in a window not
+    /// `narrow`, the one opened last, else the first of the list's groups (gasho-web's `fallback`, `groups[0]?.items[0]`).
+    /// A narrow window shows the list alone then, none of it lit (gasho-web's `desktop`).
+    pub(super) fn picked<'a>(&self, list: &[Listed<'a>], narrow: bool) -> Option<Listed<'a>> {
         match &self.pane {
             Pane::Runs => None,
             Pane::Chat { machine, id } => list
                 .iter()
                 .find(|r| r.machine.id == *machine && r.automation.id == *id)
                 .copied(),
+            Pane::Latest if narrow => None,
             Pane::Latest => (self.last.as_ref())
                 .and_then(|last| list.iter().find(|r| r.key() == *last).copied())
-                .or_else(|| by_last_run(list.to_vec()).first().copied()),
+                .or_else(|| groups(list).first().and_then(|(_, items)| items.first().copied())),
         }
     }
 
@@ -547,7 +550,7 @@ impl Root {
         self.open_reaction(machine, id, cx);
     }
 
-    /// 「Reactions」: the conversation opened last.
+    /// 「Reactions」: the conversation opened last, else the first of the list; on a narrow window, the list.
     pub(super) fn open_reactions(&mut self, cx: &mut Context<Self>) {
         self.reactions.confirm_remove = None;
         self.reactions.pane = Pane::Latest;
@@ -603,7 +606,9 @@ impl Root {
         } else {
             Vec::new()
         };
-        let picked = on_screen.then(|| self.reactions.picked(&list)).flatten();
+        let picked = on_screen
+            .then(|| self.reactions.picked(&list, self.sidebar.narrow))
+            .flatten();
         // One just made, before its working server lists it: its conversation opens all the same.
         let made = match (&self.reactions.pane, picked) {
             (Pane::Chat { machine, id }, None) if on_screen => {
