@@ -5,6 +5,7 @@
 //! Gasho Canary's side of [`super`]: the trial features the screens have, each in a module of its own.
 
 use gasho_gpui::state::{MachineInfo, SessionInfo};
+use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{AnyElement, Context, Div, Entity, InteractiveElement, IntoElement, ScrollHandle, Window};
 
@@ -12,7 +13,7 @@ use super::super::dialogs::Menu;
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
 use super::super::sidebar::add_repo;
-use super::super::{Detail, Live, Root, SidebarState, dialogs, question_bubble, scheduled};
+use super::super::{Detail, Live, Root, SidebarState, dialogs, question_bubble, scheduled, week_pace};
 
 /// The items the trial features add to the open session's 「＋」 after 「ファイルを添付」, each where the working server
 /// answers it: 「メッセージを予約」 (scheduled-messages, 4rtofl/Gasho.Epic#849) and 「アカウントを切り替え」
@@ -123,4 +124,15 @@ pub(in crate::ui) fn lit_repo_in_view(state: &SidebarState, scroll: &ScrollHandl
 /// The menu of the worktree `key`'s row: it takes off the worktree's repository too where no heading's menu does.
 pub(in crate::ui) fn worktree_menu(live: &Live, grouping: Grouping, key: &str) -> Menu {
     add_repo::worktree_menu(live, grouping, key)
+}
+
+/// The bar `meter` of the limit `row` in the usage details, with a line over it where a weekly limit's week is now
+/// (week-pace, 4rtofl/Gasho.Epic#1223)…
+pub(in crate::ui) fn limit_meter(row: &LimitRow, now: f64, meter: Div) -> Div {
+    week_pace::over_meter(row, now, meter)
+}
+
+/// …and 「現在：7日中3日目」 at the right of `reset`, when it starts again.
+pub(in crate::ui) fn limit_reset(row: &LimitRow, now: f64, reset: Div) -> Div {
+    week_pace::beside_reset(row, now, reset)
 }

@@ -5,6 +5,7 @@
 //! Gasho's side of [`super`]: none of the trial features.
 
 use gasho_gpui::state::{MachineInfo, SessionInfo};
+use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
     AnyElement, Context, Div, Entity, InteractiveElement, IntoElement, ScrollHandle, StatefulInteractiveElement, Window,
@@ -108,4 +109,14 @@ pub(in crate::ui) fn lit_repo_in_view(_: &SidebarState, _: &ScrollHandle) -> Opt
 /// The menu of the worktree `key`'s row renames and removes it alone.
 pub(in crate::ui) fn worktree_menu(_: &Live, _: Grouping, key: &str) -> Menu {
     Menu::Worktree(key.to_owned())
+}
+
+/// A weekly limit's bar in the usage details is its share alone (no week-pace)…
+pub(in crate::ui) fn limit_meter(_: &LimitRow, _now: f64, meter: Div) -> Div {
+    meter
+}
+
+/// …and only when it starts again is under it.
+pub(in crate::ui) fn limit_reset(_: &LimitRow, _now: f64, reset: Div) -> Div {
+    reset
 }

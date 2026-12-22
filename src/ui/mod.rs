@@ -92,6 +92,8 @@ mod tooltip;
 mod trail;
 mod trial;
 mod undo_toast;
+#[cfg(feature = "canary")]
+mod week_pace;
 pub mod window_controls;
 
 pub use parts::Shell;
