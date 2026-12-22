@@ -1068,6 +1068,13 @@ mod tests {
         assert_eq!(cannot_run(&a), None);
         a.folder = Some(AutomationFolder::Worktree);
         assert!(cannot_run(&a).is_some_and(|why| why.contains("worktree")));
+        // It starts in the folder of the session that stopped, and ▷ has none.
+        a.trigger = Some(AutomationTrigger::Session {
+            folder: "/w".into(),
+            state: None,
+            body: None,
+        });
+        assert!(cannot_run(&a).is_some_and(|why| why.contains("止まったセッション")));
     }
 
     #[test]

@@ -497,6 +497,66 @@ mod tests {
         assert_eq!(trigger(r#"{"type":"later","repo":"o/r"}"#), AutomationTrigger::Unknown);
     }
 
+    /// The automations of a session that stopped (4rtofl/Gasho.Epic#1251), as gasho-daemon tells of them: both ways it
+    /// stops, one with words to look for, and either way.
+    const STOPPED: [&str; 3] = [
+        r#"{"type":"session","in":"/w/epic","state":"question"}"#,
+        r#"{"type":"session","in":"/w/epic","state":"ended","body":"❓"}"#,
+        r#"{"type":"session","in":"/w/epic","body":"どちら"}"#,
+    ];
+
+    fn stopped_event(state: &str) -> AutomationEvent {
+        serde_json::from_value(serde_json::json!({
+            "kind": "session", "at": 0, "state": state, "title": "#241 直す", "sessionId": "s", "cwd": "/w/epic/1",
+        }))
+        .unwrap()
+    }
+
+    fn started_where_it_stopped(trigger: &str) -> Automation {
+        automation(serde_json::json!({
+            "id": "a", "name": "answer", "trigger": serde_json::from_str::<Value>(trigger).unwrap(),
+            "folder": {"type": "worktree"}, "prompt": "{session}", "enabled": true, "createdAt": 0, "activeSince": 0,
+        }))
+    }
+
+    #[cfg(feature = "canary")]
+    #[test]
+    fn a_session_that_stopped_is_said_with_how_where_and_which_in_gasho_canary() {
+        let said = [
+            ("セッションが質問で止まったとき", vec!["/w/epic の中のセッション"]),
+            (
+                "セッションがターンを終えたとき",
+                vec!["/w/epic の中のセッション", "最後の返答に「❓」がある"],
+            ),
+            (
+                "セッションが質問で止まったときか、ターンを終えたとき",
+                vec!["/w/epic の中のセッション", "質問か最後の返答に「どちら」がある"],
+            ),
+        ];
+        for (json, (event, conditions)) in STOPPED.into_iter().zip(said) {
+            assert_eq!(trigger_text(&trigger(json)), event, "{json}");
+            assert_eq!(condition_texts(&trigger(json)), conditions, "{json}");
+            assert_eq!(
+                folder_text(&started_where_it_stopped(json)),
+                "止まったセッションのフォルダー"
+            );
+        }
+        // The record: what happened, and the session it happened to.
+        assert_eq!(event_text(&stopped_event("question"), 0), "セッションの質問 #241 直す");
+        assert_eq!(event_text(&stopped_event("ended"), 0), "ターンの終了 #241 直す");
+    }
+
+    #[cfg(not(feature = "canary"))]
+    #[test]
+    fn a_session_that_stopped_is_an_event_gasho_cannot_read() {
+        for json in STOPPED {
+            assert_eq!(trigger_text(&trigger(json)), "この版の Gasho では読めないきっかけ");
+            assert!(condition_texts(&trigger(json)).is_empty());
+            assert_eq!(folder_text(&started_where_it_stopped(json)), "PR のブランチの worktree");
+        }
+        assert_eq!(event_text(&stopped_event("ended"), 0), "session #241 直す（ended）");
+    }
+
     #[test]
     fn the_conditions_are_said_in_gasho_webs_order() {
         assert_eq!(
@@ -565,10 +625,7 @@ mod tests {
         let automations = told.automations.unwrap();
         assert_eq!(automations.len(), 1);
         assert!(automations[0].chrome);
-        assert_eq!(
-            folder_text(automations[0].folder.as_ref().unwrap()),
-            "PR のブランチの worktree"
-        );
+        assert_eq!(folder_text(&automations[0]), "PR のブランチの worktree");
         let absent: Told = serde_json::from_str("{}").unwrap();
         assert!(absent.automations.is_none());
     }
