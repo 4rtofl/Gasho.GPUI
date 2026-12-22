@@ -1,0 +1,246 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+use g2rusl::{Now, State, Tree, check};
+
+use super::follow::Follow;
+use super::layout::{self, Kind};
+use super::path::{Segment, read, rounded};
+use super::ticks::{ACROSS, UP, between, snap, step};
+use super::{Cut, cut, ticket_of};
+use crate::markdown::{Block, Html, Inline, parse};
+
+fn paragraph(text: &str) -> Vec<Inline> {
+    match parse(text, Html::Text).into_iter().next() {
+        Some(Block::Paragraph(spans)) => spans,
+        other => panic!("not a paragraph: {other:?}"),
+    }
+}
+
+fn text(text: &str) -> Inline {
+    Inline::Text(text.into())
+}
+
+#[test]
+fn a_ticket_is_a_line_of_its_own_of_six_letters_and_digits() {
+    for line in ["[g2:6tqf2d]", "  [g2:6tqf2d]\t"] {
+        assert_eq!(ticket_of(line), Some("6tqf2d"), "{line:?}");
+    }
+    for line in [
+        "",
+        "[g2:]",
+        "[g2:6tqf2]",
+        "[g2:6tqf2dd]",
+        "[g2:6tqf2-]",
+        "[g2:６tqf2]",
+        "[g3:6tqf2d]",
+        "札 [g2:6tqf2d]",
+        "[g2:6tqf2d]。",
+    ] {
+        assert_eq!(ticket_of(line), None, "{line:?}");
+    }
+}
+
+// 完了の条件 1: the card is in the ticket's place, and the words around it stay as they are.
+#[test]
+fn a_paragraph_is_cut_at_the_tickets_of_the_cards_there_are() {
+    let is = |ticket: &str| ticket != "nocard";
+    assert_eq!(cut(&paragraph("札の無い\n段落"), is), None);
+    assert_eq!(cut(&paragraph("[g2:nocard]"), is), None);
+    assert_eq!(
+        cut(&paragraph("[g2:6tqf2d]"), is),
+        Some(vec![Cut::Card("6tqf2d".into())])
+    );
+    assert_eq!(
+        cut(
+            &paragraph("前の **文**\n[g2:nocard]\n[g2:6tqf2d]\n[g2:abc123]\n後の文 [g2:abc123]"),
+            is
+        ),
+        Some(vec![
+            Cut::Lines(vec![
+                text("前の "),
+                Inline::Strong(vec![text("文")]),
+                Inline::Break,
+                text("[g2:nocard]"),
+            ]),
+            Cut::Card("6tqf2d".into()),
+            Cut::Card("abc123".into()),
+            Cut::Lines(vec![text("後の文 [g2:abc123]")]),
+        ])
+    );
+    // As code, it is no ticket.
+    assert_eq!(cut(&paragraph("`[g2:6tqf2d]`"), is), None);
+}
+
+#[test]
+fn a_path_is_read_as_svg_writes_it() {
+    use Segment::{Close, Curve, Line, Move};
+    assert_eq!(
+        read("M1 2l3,4H10v-1.5.5zm1 1 1 0"),
+        [
+            Move((1., 2.)),
+            Line((4., 6.)),
+            Line((10., 6.)),
+            Line((10., 4.5)),
+            Line((10., 5.)),
+            Close,
+            Move((2., 3.)),
+            Line((3., 3.)),
+        ]
+    );
+    assert_eq!(
+        read("M0 0C1 0 2 1 2 2S3 4 4 4"),
+        [
+            Move((0., 0.)),
+            Curve((1., 0.), (2., 1.), (2., 2.)),
+            // The first control point mirrors the last one of the curve before.
+            Curve((2., 3.), (3., 4.), (4., 4.)),
+        ]
+    );
+    assert_eq!(
+        read("M0 0Q3 0 3 3T6 6"),
+        [
+            Move((0., 0.)),
+            Curve((2., 0.), (3., 1.), (3., 3.)),
+            Curve((3., 5.), (4., 6.), (6., 6.)),
+        ]
+    );
+    // What is no path ends it, and what is before stays.
+    assert_eq!(read("M1 1L2 2X3 3"), [Move((1., 1.)), Line((2., 2.))]);
+    for none in ["", "L1 1", "1 2", "M", "M1", "M1e999 0", "あ"] {
+        assert!(read(none).is_empty(), "{none:?}");
+    }
+}
+
+#[test]
+fn an_arc_goes_round_its_middle_to_its_end() {
+    // Half a circle of 10 around (10, 0), clockwise on the screen: over the top.
+    let arc = read("M0 0A10 10 0 0 1 20 0");
+    assert_eq!(arc.len(), 3);
+    let Segment::Curve(_, _, top) = arc[1] else {
+        panic!("{arc:?}")
+    };
+    assert!((top.0 - 10.).abs() < 1e-9 && (top.1 + 10.).abs() < 1e-9, "{top:?}");
+    assert!(matches!(arc[2], Segment::Curve(_, _, to) if to == (20., 0.)));
+    // The flags need no room after them, and radii too short grow.
+    assert_eq!(read("M0 0a1 1 0 0120 0").len(), 3);
+    assert_eq!(read("M0 0A0 5 0 0 1 9 9")[1], Segment::Line((9., 9.)));
+}
+
+#[test]
+fn a_rectangle_s_corners_are_no_rounder_than_it_is_wide() {
+    let square = rounded((0., 0.), 10., 4., 99.);
+    assert_eq!(square[0], Segment::Move((2., 0.)));
+    assert_eq!(square.len(), 1 + 4 * 2 + 1);
+    assert_eq!(rounded((0., 0.), 10., 4., 0.).len(), 5);
+}
+
+#[test]
+fn the_numbers_of_a_side_are_round_and_few() {
+    assert_eq!(step(9. / 3.3, UP), 3.);
+    assert_eq!(between(0., 9., 3.), [0., 3., 6., 9.]);
+    assert_eq!(step(1. / 6., ACROSS), 0.2);
+    assert_eq!(between(0., 1., 0.2), [0., 0.2, 0.4, 0.6, 0.8, 1.]);
+    assert_eq!(between(-5., 5., 5.), [-5., 0., 5.]);
+    assert!(between(0., 1e9, 1.).len() <= 24);
+    for none in [0., -1., f64::NAN, f64::INFINITY] {
+        assert_eq!(step(none, UP), 1.);
+    }
+    assert!(between(f64::NAN, 1., 1.).is_empty());
+}
+
+#[test]
+fn a_slider_stops_at_its_steps() {
+    assert_eq!(snap(33.4, 5., 100., 5.), 35.);
+    assert_eq!(snap(f64::from(0.7f32), 0.5, 2., 0.1), 0.7);
+    assert_eq!(snap(120., 0., 100., 10.), 100.);
+    assert_eq!(snap(-3., 0., 100., 10.), 0.);
+    // The last step may be shorter.
+    assert_eq!(snap(10., 0., 10., 3.), 9.);
+}
+
+// 完了の条件 2 の「絵がすぐ変わる」: it goes there smoothly, and gets there.
+#[test]
+fn numbers_go_to_where_they_are_set_and_stop_there() {
+    let mut follow = Follow::default();
+    assert!(!follow.go(1, &[0., 10.], 0.016), "shown at once first");
+    assert!(follow.go(1, &[100., 10.], 0.016));
+    let on_the_way = follow.shown()[0];
+    assert!(on_the_way > 0. && on_the_way < 100., "{on_the_way}");
+    let frames = (0..120).take_while(|_| follow.go(1, &[100., 10.], 0.016)).count();
+    assert!(frames < 60, "within a second: {frames}");
+    assert_eq!(follow.shown(), [100., 10.]);
+    assert!(!follow.go(2, &[1., 2.], 0.016), "of another drawing");
+    assert_eq!(follow.shown(), [1., 2.]);
+}
+
+fn tree(source: &str, set: &[(&str, f64)]) -> Tree {
+    let checked = check(source);
+    let program = checked.program.unwrap_or_else(|| panic!("{:?}", checked.diagnostics));
+    let mut state: State = program.start();
+    for (name, value) in set {
+        state.set(name, *value).expect("a value");
+    }
+    program.run(&mut state, &Now::default()).expect("a tree")
+}
+
+const ESTIMATE: &str = include_str!("../../../tests/fixtures/g2rusl/estimate.g2");
+const SUN: &str = include_str!("../../../tests/fixtures/g2rusl/sun.g2");
+
+#[test]
+fn the_parts_of_a_card_are_in_groups_and_its_picture_apart() {
+    let kinds = |source| -> Vec<(Kind, usize)> {
+        let tree = tree(source, &[]);
+        layout::groups(&tree).iter().map(|g| (g.kind, g.nodes.len())).collect()
+    };
+    assert_eq!(
+        kinds(ESTIMATE),
+        [
+            (Kind::Sliders, 2),
+            (Kind::Values, 1),
+            (Kind::Notes, 1),
+            (Kind::Actions, 1)
+        ]
+    );
+    assert_eq!(
+        kinds(SUN),
+        [
+            (Kind::Picture, 1),
+            (Kind::Other, 1),
+            (Kind::Values, 1),
+            (Kind::Other, 2)
+        ]
+    );
+}
+
+// 完了の条件 7: what a card has fits in it, as narrow as in a window 320px wide.
+#[test]
+fn the_sides_and_the_sliders_fit_their_room() {
+    let (picture, rest) = layout::beside(700.);
+    assert!((picture + rest + layout::BESIDE - 700.).abs() < 0.01);
+    assert!((picture / rest - 1.22).abs() < 0.01);
+    assert_eq!(layout::bars(600.), 36);
+    for room in [190f32, 220., 280., 400.] {
+        assert!(layout::bars(room) as f32 * 7. - 4. + 60. <= room, "{room}");
+    }
+    assert_eq!(layout::value_size(1, false, false), 52.);
+    assert_eq!(layout::value_size(2, false, false), 40.);
+    assert_eq!(layout::value_size(7, false, false), 28.);
+    assert_eq!(layout::value_size(1, true, false), 44.);
+}
+
+// 完了の条件 9: a frame of a drawing leaves the conversation as it is, and a change of what it lays out does not.
+#[test]
+fn a_tree_whose_drawing_alone_moved_is_laid_out_alike() {
+    let checked = check(SUN);
+    let program = checked.program.expect("a card");
+    let (mut state, mut now) = (program.start(), Now::default());
+    let first = program.run(&mut state, &now).expect("a tree");
+    assert!(program.tick(&state, &mut now, 0.1).expect("ticks"));
+    let next = program.run(&mut state, &now).expect("a tree");
+    assert_ne!(first, next);
+    assert!(layout::alike(&first, &next));
+    state.set("pick", "木星").expect("a planet");
+    assert!(!layout::alike(&next, &program.run(&mut state, &now).expect("a tree")));
+}
