@@ -11,10 +11,12 @@
 use std::time::Duration;
 
 use gasho_gpui::state::{AgentAccount, CLAUDE, ClientToHub, CommandResult, MachineInfo, SessionInfo, SessionStatus};
-use gpui::{Context, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui::{Context, FocusHandle, FontWeight, SharedString, Window, div, prelude::*, px};
 
 use super::super::accounts::{account_choice_name, plan_label};
+use super::super::focus_ring::FocusRingExt;
 use super::super::plus_menu::PlusItem;
+use super::super::radios::Radios;
 use super::super::screens::radio;
 use super::super::theme::*;
 use super::{Control, Dialog, DialogFocus, LOST, Root, Screen, error_text, pressable_button, primary, secondary};
@@ -161,22 +163,30 @@ impl SwitchAccount {
         self.picked(&targets(m, s)).map(|a| a.id.clone())
     }
 
-    /// What Tab goes through: each account to switch to, then the buttons.
+    /// What Tab goes through: the accounts to switch to, then the buttons.
     pub(super) fn stops(&self, live: &Live) -> Vec<(Control, bool)> {
         let free = self.busy.is_none();
-        let targets = self.session(live).map(|(m, s)| targets(m, s)).unwrap_or_default();
-        let mut stops: Vec<_> = targets
-            .iter()
-            .map(|a| (Control::SwitchTarget(a.id.clone()), free))
-            .collect();
+        let mut stops = vec![];
+        if self.session(live).is_some_and(|(m, s)| !targets(m, s).is_empty()) {
+            stops.push((TARGETS, free));
+        }
         stops.push((Control::Cancel, free));
         stops.push((Control::Confirm, self.to_send(live).is_some()));
         stops
     }
 }
 
-/// An account to switch to: its circle, its name, and its plan at the right where it is known.
-fn target_row(account: &AgentAccount, on: bool, enabled: bool) -> gpui::Stateful<gpui::Div> {
+/// The dialog's radio buttons: the accounts to switch to.
+const TARGETS: Control = Control::Choices(0);
+
+/// An account to switch to: its circle, ringed while the keys brought `focus` to it, its name, and its plan at the
+/// right where it is known.
+fn target_row(
+    account: &AgentAccount,
+    on: bool,
+    enabled: bool,
+    focus: Option<&FocusHandle>,
+) -> gpui::Stateful<gpui::Div> {
     let selector = format!("switch-account-target-{}", account.id);
     let id = SharedString::from(selector.clone());
     div()
@@ -193,7 +203,7 @@ fn target_row(account: &AgentAccount, on: bool, enabled: bool) -> gpui::Stateful
         .when(on, |b| b.bg(alpha(PRIMARY(), 0x0f)))
         .when(enabled, |b| b.cursor_pointer())
         .when(!enabled, |b| b.opacity(0.5))
-        .child(radio(on))
+        .child(radio(on).focus_ring(focus).browser_outline())
         .child(
             div()
                 .flex_1()
@@ -217,22 +227,25 @@ pub(super) fn render(
     let free = d.busy.is_none();
     let found = d.session(live);
     let targets = found.map(|(m, s)| targets(m, s)).unwrap_or_default();
-    let picked = d.picked(&targets).map(|a| a.id.clone());
+    let picked = d.picked(&targets).map(|a| a.id.as_str());
+    let ids: Vec<String> = targets.iter().map(|a| a.id.clone()).collect();
+    let radios = Radios::new(
+        vec![free; targets.len()],
+        targets.iter().position(|a| picked == Some(a.id.as_str())),
+        focus.get(&TARGETS),
+        &focus.panel,
+        cx,
+        move |this, i, cx| this.pick_switch_account(&ids[i], cx),
+    );
     let hibernated = found.is_some_and(|(_, s)| s.hibernation.as_deref() == Some("hibernated"));
     let own = found.and_then(|(m, s)| current_account(m, s)).map(account_choice_name);
     // Not while it switches: what the session does meanwhile is the switch's own.
     let blocked = found.and_then(|(m, s)| refused(m, s)).filter(|_| free);
     let ready = d.to_send(live).is_some();
-    let rows = targets.iter().map(|a| {
-        let id = a.id.clone();
-        pressable_button(
-            target_row(a, picked.as_ref() == Some(&a.id), free),
-            focus.get(&Control::SwitchTarget(a.id.clone())),
-            free,
-            cx,
-            move |this, _, cx| this.pick_switch_account(&id, cx),
-        )
-    });
+    let rows = targets
+        .iter()
+        .enumerate()
+        .map(|(i, a)| radios.option(i, target_row(a, picked == Some(a.id.as_str()), free, radios.focus(i))));
     let error = d.error.clone().or(blocked.map(Into::into));
     div()
         .flex()
@@ -654,5 +667,73 @@ mod window_tests {
             dialog(&root, cx, |d| (d.busy.is_some(), d.error.clone())),
             Some((false, Some(NO_REPLY.into())))
         );
+    }
+
+    /// `keys` pressed one after another, and the control of the dialog that has the focus then.
+    fn press(root: &Entity<Root>, cx: &mut VisualTestContext, keys: &str) -> Option<Control> {
+        for key in keys.split(' ') {
+            cx.simulate_keystrokes(key);
+            draw(root, cx);
+        }
+        cx.update(|window, cx| {
+            let mut controls = root.read(cx).dialog_focus.controls.iter();
+            controls
+                .find(|(_, focus)| focus.handle.is_focused(window))
+                .map(|(control, _)| control.clone())
+        })
+    }
+
+    // 4rtofl/Gasho.Epic#1236, 3-22: gasho-web's radio buttons, a browser's: Tab comes to the accounts once, at the one
+    // picked, and ↑↓ pick the one before or after it, round the ends. Only 「切り替える」 switches.
+    #[gpui::test]
+    fn the_accounts_are_one_stop_and_the_arrows_pick_among_them(app: &mut TestAppContext) {
+        let accounts = json!({"accounts": {"claude": {"accounts": [
+            {"id": "home", "status": "available", "email": "home@example.com", "default": true},
+            {"id": "work", "status": "available", "email": "work@example.com", "default": false},
+            {"id": "side", "status": "available", "email": "side@example.com", "default": false}
+        ]}}});
+        let (root, cx, next) = window(app, session(json!({})), accounts);
+        click(&root, cx, "plus-menu-button");
+        click(&root, cx, "plus-switch-account");
+        let picked = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            dialog(root, cx, |d| (d.account.clone(), d.busy.is_some() || d.error.is_some()))
+        };
+        let one = |account: &str| Some((Some(account.to_owned()), false));
+        assert_eq!(picked(&root, cx), one("work"));
+        for (key, account) in [
+            ("down", "side"),
+            ("down", "work"),
+            ("up", "side"),
+            ("up", "work"),
+            ("down", "side"),
+        ] {
+            assert_eq!(press(&root, cx, key), Some(Control::Choices(0)), "{key}");
+            assert_eq!(picked(&root, cx), one(account), "{key}");
+        }
+        press(&root, cx, "enter space");
+        assert_eq!(picked(&root, cx), one("side"), "nothing is sent");
+
+        assert_eq!(press(&root, cx, "tab"), Some(Control::Cancel));
+        assert_eq!(press(&root, cx, "tab"), Some(Control::Confirm));
+        assert_eq!(press(&root, cx, "tab"), Some(Control::Choices(0)));
+        press(&root, cx, "shift-tab enter");
+        assert_eq!(next()["account"], "side");
+    }
+
+    // 8-16: closed, the focus goes back to the 「＋」 it was opened from (gasho-web's `lib/focus-back.ts`).
+    #[gpui::test]
+    fn closed_it_gives_the_focus_back_to_the_plus(app: &mut TestAppContext) {
+        let (root, cx, _next) = window(app, session(json!({})), json!({}));
+        click(&root, cx, "plus-menu-button");
+        click(&root, cx, "plus-switch-account");
+        let on_plus =
+            |cx: &mut VisualTestContext| cx.update(|window, cx| root.read(cx).toolbar_focus.attach.is_focused(window));
+        assert!(!on_plus(cx), "the keys are the dialog's");
+        press(&root, cx, "escape");
+        assert!(dialog(&root, cx, |_| ()).is_none());
+        assert!(on_plus(cx));
+        let ringed =
+            cx.update(|window, cx| egpui::focus::is_focus_visible(&root.read(cx).toolbar_focus.attach, window, cx));
+        assert!(ringed, "closed by a key, the button shows its ring");
     }
 }

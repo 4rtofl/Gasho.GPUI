@@ -10,12 +10,12 @@ use egpui::SmoothAccordionItem;
 use gpui::{App, ClickEvent, ElementId, Hsla, IntoElement, Window};
 
 use super::anim::motion_reduced;
-use super::theme::{FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_XL, SURFACE, SURFACE_HOVER, border};
+use super::theme::{FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_XL, RING, SURFACE, SURFACE_HOVER, alpha, border};
 
 /// A fold of its own (`SmoothAccordionItem`): `title` on one line, cut with an ellipsis (`text-sm font-medium` unless
 /// it sets its own), and a chevron at its right, turned 180° by springSnappy while it is open; `body`, drawn while it is
 /// open and while it folds, opens and folds its height and opacity by springGentle. `bare`, it has no frame, to sit in
-/// what holds it. `on_toggle` opens and folds it.
+/// what holds it. `on_toggle` opens and folds it, as its title is pressed or, with the focus, Enter or Space is.
 pub(super) fn smooth_accordion(
     id: impl Into<ElementId>,
     title: impl IntoElement,
@@ -29,8 +29,6 @@ pub(super) fn smooth_accordion(
         .open(open)
         .bare(bare)
         .animated(!motion_reduced(cx))
-        // gasho-web's fold has no focus ring, and no stop for the Tab key.
-        .focusable(false)
         .on_toggle(on_toggle)
         .colors(|c| {
             c.background = SURFACE().into();
@@ -41,6 +39,8 @@ pub(super) fn smooth_accordion(
             c.chevron = MUTED_FG().into();
             c.chevron_hover = FOREGROUND().into();
             c.body = FOREGROUND().into();
+            // `focus-visible:ring-2 focus-visible:ring-ring/50`.
+            c.focus_ring = alpha(RING(), 0x80).into();
         })
         .metrics(|m| {
             m.radius = Some(RADIUS_XL);

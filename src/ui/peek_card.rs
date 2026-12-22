@@ -42,7 +42,7 @@ pub(super) fn peek_card(
         .colors(|c| {
             c.background = SURFACE_RAISED().into();
             c.text = FOREGROUND().into();
-            // gasho-web draws no ring about the button.
+            // Its ring is drawn by what is around it, as gasho-web's: egpui's is thinner and further out.
             c.focus_ring = gpui::transparent_black();
         })
         .motion(|m| {
