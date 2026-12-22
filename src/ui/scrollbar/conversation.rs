@@ -205,7 +205,7 @@ fn what_scrolls_in_the_conversation_has_a_thumb_where_it_overflows() {
     ]);
     let (root, cx) = window(&mut app, json!({}), entries, 900.);
     root.update(cx, |root, _| {
-        let toggled = &mut root.detail_mut().expect("the session is open").toggled;
+        let toggled = root.detail_mut().expect("the session is open").toggled.make_mut();
         toggled.extend(["compaction-1", "tools-2-0", "2-0"].map(str::to_owned));
     });
     settle(&root, cx);
@@ -291,7 +291,7 @@ fn the_cards_of_what_claude_asks_have_a_thumb_where_they_overflow() {
     let (root, cx) = window(&mut app, asked(json!(requests)), json!([]), 900.);
     has_one_down("permissions");
     root.update(cx, |root, _| {
-        let toggled = &mut root.detail_mut().expect("the session is open").toggled;
+        let toggled = root.detail_mut().expect("the session is open").toggled.make_mut();
         toggled.insert("perm-input-p0".to_owned());
     });
     settle(&root, cx);
