@@ -354,6 +354,11 @@ impl Settings {
         self.nav.show(Category::Plugins);
     }
 
+    /// Whether the category picked is that of the plugins' settings.
+    pub(super) fn at_plugins(&self) -> bool {
+        self.category() == Some(Category::Plugins)
+    }
+
     /// Shows the category 「サイドバー」, at its items (「サイドバーの項目を設定する」 of 「その他のツール」).
     pub(super) fn show_sidebar(&mut self) {
         self.nav.show(Category::Sidebar);

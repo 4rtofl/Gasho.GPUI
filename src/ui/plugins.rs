@@ -145,7 +145,12 @@ impl Plugins {
     }
 
     pub(super) fn inputs(&self) -> impl Iterator<Item = &Entity<TextInput>> + use<'_> {
-        std::iter::once(&self.search).chain(self.fields.values().map(|f| &f.input))
+        std::iter::once(&self.search).chain(self.setting_inputs())
+    }
+
+    /// The fields of the text and number settings, which the settings screen shows.
+    pub(super) fn setting_inputs(&self) -> impl Iterator<Item = &Entity<TextInput>> + use<'_> {
+        self.fields.values().map(|f| &f.input)
     }
 
     /// What was waited for will not be answered: the connection is gone. The removals and the settings' changes that
@@ -667,7 +672,7 @@ impl Root {
             }
             // `<input maxLength>`: no longer than the setting's `maxLength` as it is typed.
             let input = cx.new(|cx| {
-                let input = TextInput::new(false, &text, "", cx).field().tab_stop();
+                let input = TextInput::new(false, &text, "", cx).field().pass_tab();
                 match max {
                     Some(max) => input.max_len(max),
                     None => input,
